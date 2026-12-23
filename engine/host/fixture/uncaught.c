@@ -6,7 +6,7 @@ static void probes_uncaught(const char *js, Probe *tab, int *n) {
 
     fold_row(&tt, &why, !!strstr(js, "\"/api/uncaught\""), "NOT REACHED: no idle callback ran after the timers");
     fold_row(&tt, &why, param_value_is(js, "/api/uncaught", "log",
-                                       "Emicro11.after.Etimer11.then.Etext11.Elong11.Fframe11.Eevery11.Eidle11"),
+                                       "Emicro11.after.Etimer11.then.Etext11.Elong11.Egone11.Fframe11.Eevery11.Eidle11"),
              "Web IDL \"invoke a callback function\" with \"report\": a callback's throw fired no `error` at its own "
              "realm's global, fired it after a later microtask, or gave a message Chrome does not");
     const Probe rows[] = { { "uncaught-callbacks", tt, "/api/uncaught", SESS_EXPLORE, why } };
