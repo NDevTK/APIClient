@@ -36,6 +36,7 @@ typedef union {
     CssGridAutoFlow  grid_auto_flow;  /* CSS_COMPUTED_SHAPE_GRID_AUTO_FLOW */
     CssPerspective   perspective;     /* CSS_COMPUTED_SHAPE_PERSPECTIVE */
     CssZoom          zoom;            /* CSS_COMPUTED_SHAPE_ZOOM */
+    CssContainIntrinsic contain_intrinsic;   /* CSS_COMPUTED_SHAPE_CONTAIN_INTRINSIC */
     /* The record owns these three, whose size would be every value's; NULL is `none`, which an origin has not. */
     CssTransformList     *transform_list;      /* CSS_COMPUTED_SHAPE_TRANSFORM_LIST */
     CssTransformFunction *transform_function;  /* CSS_COMPUTED_SHAPE_TRANSFORM_FUNCTION */
