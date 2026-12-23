@@ -222,7 +222,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, ink_writes) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -230,6 +230,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    sheet_writes: the writes to a style sheet, a rule or a tree's list of sheets (flow_running_sheets_written), which the
      payment for an author sheet set is stamped with.
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
+   ink_writes: the writes to what a document looks like (visual_update.h), which its kept paint is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path.
    forced_at, pinned_at, driven_at: one past the path work at which the path first held each mark a request is judged
@@ -2530,6 +2531,10 @@ void  flow_running_cascade_ink_written(void);
    event. The layout the flow keeps stays, and the styles of `el` and of what is below it in the flat tree are let go. */
 void  flow_running_effect_ink_written(lxb_dom_element_t *el);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
+/* The ink of `el` and of what is below it, or of anything where it is NULL, was written (core/rendering/visual_update.h): the
+   paint kept with the running flow's layout is told. The second is the path's count of them, 0 with no flow running. */
+void     flow_running_ink_written(lxb_dom_element_t *el);
+uint64_t flow_running_ink_writes(void);
 /* The slot the running flow keeps its layout in, NULL with no flow running; its layout freed; and a write to what
    layout reads beside the cascade, which counts and frees it. A write to a cascade input frees it too. */
 struct LayoutJob **flow_running_layout(void);

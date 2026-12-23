@@ -1855,6 +1855,17 @@ void flow_running_effect_ink_written(lxb_dom_element_t *el)
     if (pc != NULL) flow_ink_written(&pc->layout_inputs, el);
 }
 
+void flow_running_ink_written(lxb_dom_element_t *el)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc == NULL) return;
+    pc->ink_writes++;
+    if (g_running->layout != NULL) kept_paint_written(layout_job_kept_paint(g_running->layout), el, pc->ink_writes);
+}
+
+uint64_t flow_running_ink_writes(void) { return g_running != NULL ? g_running->pc.ink_writes : 0; }
+
 static void flow_layout_drop(Flow *f)
 {
     LayoutJob *job = f->layout;
