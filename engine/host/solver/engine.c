@@ -18644,8 +18644,7 @@ void engine_park_give_back(Flow *f) {
            "a member's state was given back outside a park, before its record was written, or inside another's write");
     if (flow_cold(f)) return;
     JS_GCResidencyBegin(rt);
-    f->park_owed = flow_host_owed(f) != 0;
-    flow_sale_begin(f);
+    flow_sale_begin(f, true);
     stand_ins = pending_stand_ins_take(&f->pending, f->trail_seen);
     flow_release_bulk(ctx, f);
     JS_GCOwe(rt);
@@ -19677,7 +19676,7 @@ static int engine_sale_release(Flow *tail) {
        owed. An unwritten stub keeps it among its stand-ins, which ask the allocator for nothing, and its rebuild or
        the park rows it at the same reply clock, since a stub does not move. */
     if (tail->sold) engine_trail_arrivals(tail);
-    SALE_STEP(funded, "flow_sale_begin", flow_sale_begin(tail));
+    SALE_STEP(funded, "flow_sale_begin", flow_sale_begin(tail, funded != 0));
     /* The stand-ins before the bulk release frees the register, so each park the stub still owes its replay is
        named by a register that is restored with it. A written stub's bytes name its records, so its stand-ins are
        copies (its sale is funded); an unwritten one's register becomes its stand-ins in place. */
