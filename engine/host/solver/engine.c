@@ -18624,7 +18624,6 @@ void engine_park_give_back(Flow *f) {
            "a member's state was given back outside a park, before its record was written, or inside another's write");
     if (flow_cold(f)) return;
     JS_GCResidencyBegin(rt);
-    f->park_owed = flow_host_owed(f) != 0;
     flow_sale_begin(f);
     stand_ins = pending_stand_ins_take(&f->pending, f->trail_seen);
     flow_release_bulk(ctx, f);

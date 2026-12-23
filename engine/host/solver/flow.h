@@ -811,9 +811,6 @@ typedef struct Flow {
        answers would declare the frontier stalled while runnable siblings were never asked. Cleared only by an
        event on this member's own register or timeline (flow_clear_host_owed, flow_wake_owed_holding). */
     unsigned char owed;
-    /* It rested on the host when the open park, having written it, made it a stub (engine_park_give_back), whose
-       own `owed` a sale clears. */
-    unsigned char park_owed;
     /* The moment of this timeline's clock, in milliseconds, whose timer or frame it waits for while it is host-owed
        in an instance whose clock is paced (engine.h's engine_pace_clock); 0 while it waits for no moment. Written at
        the rest and read by the host after the step, so it is no path state. */
@@ -2422,7 +2419,7 @@ Flow *flow_worst(const Flow *exclude);
    since a marked flow is out of the pick and a second report means its mark was cleared without an event. */
 void  flow_set_host_owed(Flow *f);
 
-/* How many members have reported themselves host-owed, those a park made stubs of included (`park_owed`). Beside the census's `blocked` (which asks the register),
+/* How many members have reported themselves host-owed. Beside the census's `blocked` (which asks the register),
    a gap means marks are cleared faster than the sweep lays them; equal numbers on a stalled frontier is
    healthy. */
 int   flow_host_owed_count(void);
@@ -2431,8 +2428,6 @@ int   flow_host_owed_count(void);
    weighed it, which a caller comparing its incumbent against the scan's maximum needs; published so that the
    mark keeps one writer rather than being inferred from the step code. */
 int   flow_host_owed(const Flow *f);
-/* The same of a member a park may have made a stub of since. */
-int   flow_stood_owed(const Flow *f);
 
 /* The host answered this flow, so it is askable again. One clear per event, on the flow the event reached: a
  * reply provided into its register, an answer delivered, a record or operation attached to it. Tied to the
