@@ -43,6 +43,7 @@
     X(LAYOUT_Q_FLEX_PLACE, "css-flexbox-1 §9.5 \"Main-Axis Alignment\"' and §9.6's operands of every item") \
     X(LAYOUT_Q_INTRINSIC_INLINE, "css-sizing-3 §5.1 \"Intrinsic Sizes\"' inline sizes of one box") \
     X(LAYOUT_Q_CONTENT_BOX, "CSS 2.1 §8.1 \"Box dimensions\"' content extent of one box on one axis") \
+    X(LAYOUT_Q_OFFSET, "CSS 2.1 §10.1's border-box offset of one box from the box that places it") \
     X(LAYOUT_Q_ORIGIN, "CSS 2 §8.1 \"Box dimensions\"' border-box origin of one box") \
     X(LAYOUT_Q_FLEX_MAIN_BLOCK, "css-flexbox-1 §9.9.1 \"Flex Container Intrinsic Main Sizes\"' block-axis size") \
     X(LAYOUT_Q_TABLE_WIDTHS, \
@@ -52,6 +53,8 @@
     X(LAYOUT_Q_CB_EXTENT, "CSS 2.1 §10.1 \"Definition of 'containing block'\"' extent of a containing block") \
     X(LAYOUT_Q_PERCENTAGE_HEIGHT, "css-flexbox-1 §9.8 \"Definite and Indefinite Sizes\"' percentages below an item") \
     X(LAYOUT_Q_BASELINE, "css-align-3 §9.1 \"Determining the Baselines of a Box\"' first baseline of a container") \
+    X(LAYOUT_Q_OVERFLOW_REACH, "css-overflow-3 §3.3's reach of what is in a box on one side") \
+    X(LAYOUT_Q_OVERFLOWS, "whether a box's scrolling area is past its edge on one axis") \
     X(LAYOUT_Q_SCROLLING_AREA, "CSSOM VIEW §2 \"Terminology\"' scrolling area extent on one axis") \
     X(LAYOUT_Q_SCROLL_BARS, "css-overflow-3 §5.1 \"Scrollbar Contributions to Sizing\"' scroll bars of one container")
 
