@@ -4827,19 +4827,13 @@ static void doc_rec_inert(Document *d)
     global = JS_GetGlobalObject(d->realm);
     born = JS_ObjFlowGen(global);
     JS_FreeValue(d->realm, global);
-    gen = JS_FlowGen();
-    DCHECK(born <= gen, "a realm's global is younger than the live flow generation — the counter only rises");
-    JS_SetFlowGen(born);
-    JS_FlowRealizeBegin();
+    gen = JS_FlowRealizeBegin(born);
     inert = doc_rec_new(d->realm, lxb_html_interface_document(owner), "about:blank", DOCUMENT_IFACE_DOCUMENT,
                         document_kind(d->is_xml, d->is_xml ? "application/xml" : "text/html"),
                         /*about_base_url*/ NULL, /*is_iframe_srcdoc*/ false);
     /* The record holds the wrapper. */
     JS_FreeValue(d->realm, doc_finish(d->realm, inert));
-    JS_FlowRealizeEnd();
-    DCHECK(JS_FlowGen() == born, "the flow generation moved while the inert template document's record was built — "
-                                 "restoring the saved number would put back a value below the live one");
-    JS_SetFlowGen(gen);
+    JS_FlowRealizeEnd(born, gen);
 }
 
 /* HTML §4.12.3's appropriate template contents owner document. The inert document is made at the first ask and
