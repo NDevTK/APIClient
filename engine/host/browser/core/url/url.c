@@ -944,7 +944,8 @@ static bool url_parse_into(UrlRecord *url, const char *input_raw, size_t raw_len
     for (pointer = 0; pointer <= len; pointer++) {
         int c = (pointer < len) ? (unsigned char)input[pointer] : -1;
         int reprocess = 1;
-        if (c < 0 && eof_state) *eof_state = state;
+        /* The first arrival alone: §4.4's authority state reads its bytes again once their end has ended it. */
+        if (c < 0 && eof_state && *eof_state < 0) *eof_state = state;
         while (reprocess) {
             reprocess = 0;
             switch (state) {
@@ -1476,8 +1477,6 @@ static UrlPrefixState url_prefix_parse(const char *prefix, size_t len, const Url
     case ST_SPECIAL_AUTHORITY_SLASHES:        return URL_PREFIX_SPECIAL_AUTHORITY_SLASHES;
     case ST_SPECIAL_AUTHORITY_IGNORE_SLASHES: return URL_PREFIX_SPECIAL_AUTHORITY_IGNORE_SLASHES;
     case ST_AUTHORITY:                        return URL_PREFIX_AUTHORITY;
-    case ST_HOST:                             return URL_PREFIX_HOST;
-    case ST_PORT:                             return URL_PREFIX_PORT;
     case ST_FILE:                             return URL_PREFIX_FILE;
     case ST_FILE_SLASH:                       return URL_PREFIX_FILE_SLASH;
     case ST_FILE_HOST:                        return URL_PREFIX_FILE_HOST;
@@ -1487,8 +1486,8 @@ static UrlPrefixState url_prefix_parse(const char *prefix, size_t len, const Url
     case ST_QUERY:                            return URL_PREFIX_QUERY;
     case ST_FRAGMENT:                         return URL_PREFIX_FRAGMENT;
     }
-    DFAIL("§4.4's basic URL parser reached the end of a prefix in a state this file does not name — the "
-          "hostname override is entered only through url_parse_override, never by a fresh parse");
+    DFAIL("§4.4's basic URL parser first reached the end of a prefix in a state no fresh parse is in there: the "
+          "host and port states read an authority already ended, and the hostname override is url_parse_override's");
     return URL_PREFIX_FAILED;
 }
 
@@ -1508,7 +1507,7 @@ UrlPrefixState url_prefix_record(const char *prefix, size_t len, const UrlRecord
 
 bool url_prefix_decides_host(UrlPrefixState s)
 {
-    return s == URL_PREFIX_FAILED || s == URL_PREFIX_PORT || s == URL_PREFIX_PATH_START || s == URL_PREFIX_PATH ||
+    return s == URL_PREFIX_FAILED || s == URL_PREFIX_PATH_START || s == URL_PREFIX_PATH ||
            s == URL_PREFIX_OPAQUE_PATH || s == URL_PREFIX_QUERY || s == URL_PREFIX_FRAGMENT;
 }
 
@@ -2014,6 +2013,20 @@ static char *url_page_prefix(JSContext *ctx, JSValueConst v, size_t *n)
     }
 }
 
+/* The state §4.4 is in after the page bytes `in` (`v`'s url_page_prefix) of URL input `v`, whose record is left in
+   `page` (initialised here; the caller frees). An authority `v`'s next unit or its end ends in every world is past:
+   the record holds its host and port. */
+static UrlPrefixState url_input_state(JSValueConst v, const char *in, size_t len, const UrlRecord *base, int encoding,
+                                      UrlRecord *page)
+{
+    UrlPrefixState st = url_prefix_parse(in, len, base, encoding, page);
+
+    if ((st == URL_PREFIX_AUTHORITY || st == URL_PREFIX_FILE_HOST) &&
+        (!concolic_is(v) || concolic_rest_after_prefix(v, "/?#") == CONCOLIC_REST_ENDS))
+        return page->scheme ? URL_PREFIX_PATH_START : URL_PREFIX_FAILED;
+    return st;
+}
+
 /* The URL_* members, as bits, that a §4.4 parse whose page bytes end in state `s` (building `page`) has decided
    whatever bytes follow. Past the authority (path start, path, opaque path, query, fragment) no later byte
    returns the machine to the scheme, userinfo, host or port states or fails the parse, so those members are the
@@ -2187,7 +2200,7 @@ static unsigned url_setter_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
     if (concolic_kept_operands(rec, "href=", &ops) == 2) {
         size_t len;
         char *in = url_page_prefix(ctx, ops[1], &len);
-        unsigned m = url_prefix_decided(url_prefix_parse(in, len, NULL, encoding_utf8(), page), page);
+        unsigned m = url_prefix_decided(url_input_state(ops[1], in, len, NULL, encoding_utf8(), page), page);
 
         free(in);
         return m;
@@ -2263,7 +2276,7 @@ static bool url_input_base(JSContext *ctx, const JSValue *ops, int n, UrlRecord 
     } else if (concolic_is(ops[1])) {
         char *bd = url_page_prefix(ctx, ops[1], &len);
 
-        *mask = url_prefix_decided(url_prefix_parse(bd, len, NULL, encoding_utf8(), b), b);
+        *mask = url_prefix_decided(url_input_state(ops[1], bd, len, NULL, encoding_utf8(), b), b);
         free(bd);
     } else if (JS_IsString(ops[1])) {
         const char *bs = JS_ToCString(ctx, ops[1]);
@@ -2302,7 +2315,7 @@ static unsigned url_record_decided(JSContext *ctx, JSValueConst rec, UrlRecord *
     in = url_page_prefix(ctx, ops[0], &len);
     if (np > 0 && part[0].prefix == '/' && part[0].led) url_bytes_append(&in, &len, "/");   /* its first unit */
     have_base = url_input_base(ctx, ops, n, &base, &base_mask);
-    st = url_prefix_parse(in, len, have_base ? &base : NULL, url_record_encoding(ctx, rec), page);
+    st = url_input_state(ops[0], in, len, have_base ? &base : NULL, url_record_encoding(ctx, rec), page);
     decided = url_prefix_decided(st, page) & base_mask;
     if (decided & 1u << URL_HOST) {
         url_input_parts(part, np, st, page, len ? in[len - 1] : 0, of);
@@ -3025,8 +3038,8 @@ char *url_address_spelling(JSContext *ctx, JSValueConst v, const char *document_
     if (!concolic_is(ops[0])) return NULL;
     in = url_page_prefix(ctx, ops[0], &len);
     have_base = url_input_base(ctx, ops, n, &base, &base_mask);
-    if ((url_prefix_decided(url_prefix_parse(in, len, have_base ? &base : NULL, url_record_encoding(ctx, rec[0]), &page),
-                            &page) & base_mask & 1u << URL_HOST) && !url_prefix_ends_in_dots(in, len)) {
+    if ((url_prefix_decided(url_input_state(ops[0], in, len, have_base ? &base : NULL, url_record_encoding(ctx, rec[0]),
+                                            &page), &page) & base_mask & 1u << URL_HOST) && !url_prefix_ends_in_dots(in, len)) {
         out = url_serialize(&page, /*exclude_fragment*/ false);
         CHECK(out != NULL, "url: OOM spelling what an unknown URL's page bytes decide");
         *skip = len;
@@ -3098,50 +3111,54 @@ char *url_unknown_in_fragment_alone(JSContext *ctx, JSValueConst address)
     return out;
 }
 
-/* The record of an unknown base's own page bytes ahead of its first unknown byte, into `b` (initialised by the
-   caller), where those bytes already decide the base's scheme and host: the unknown bytes after them reach its
+/* The record of an unknown base's own page bytes ahead of its first unknown byte, into `b` (initialised here; the
+   caller frees), where those bytes already decide the base's scheme and host: the unknown bytes after them reach its
    path, query or fragment and no later byte returns §4.4's machine to the host states. 0 where they do not. */
 static int url_base_page_record(JSContext *ctx, JSValueConst base, UrlRecord *b)
 {
     size_t n;
     char *disp;
-    int ok;
+    UrlPrefixState st;
 
     DCHECK(concolic_is(base), "a base's page record was asked of a known base, which is parsed whole");
     disp = url_page_prefix(ctx, base, &n);
-    ok = url_prefix_decides_host(url_prefix_state(disp, n, NULL)) && url_parse(b, disp, n, NULL);
+    st = url_input_state(base, disp, n, NULL, encoding_utf8(), b);
     free(disp);
-    return ok;
+    return st != URL_PREFIX_FAILED && url_prefix_decides_host(st);
 }
 
 /* Whether the attacker's bytes in `input` can pick the host of its parse against `base` (JS_UNDEFINED for
-   null): the page's own bytes ahead of the first unknown byte leave §4.4's machine short of deciding it. An
+   null): the page's own bytes ahead of the first unknown byte leave §4.4's machine short of deciding it, and what
+   follows them is no Number, whose spelling moves a host the page began to no site of the attacker's. An
    unknown base decides the host of every input that does not decide it alone, with a null base, unless the
    base's own page bytes decide it (url_base_page_record): `new URL(path, location.href)` resolves against an
    address whose unknown bytes are its query and fragment, so the input is asked against those page bytes. */
 static int url_input_host_open(JSContext *ctx, JSValueConst input, JSValueConst base)
 {
-    UrlRecord b;
+    UrlRecord b, page;
     UrlPrefixState st;
     char *disp;
-    const char *bs;
     size_t n;
     int have_base = 0;
 
-    disp = url_page_prefix(ctx, input, &n);
-    url_record_init(&b);
     if (JS_IsString(base)) {
-        bs = JS_ToCString(ctx, base);
+        const char *bs = JS_ToCString(ctx, base);
+
         CHECK(bs != NULL, "url: OOM reading a URL base");
         have_base = url_parse(&b, bs, strlen(bs), NULL);
         JS_FreeCString(ctx, bs);
     } else if (concolic_is(base)) {
         have_base = url_base_page_record(ctx, base, &b);
+    } else {
+        url_record_init(&b);
     }
-    st = url_prefix_state(disp, n, have_base ? &b : NULL);
-    url_record_free(&b);
+    disp = url_page_prefix(ctx, input, &n);
+    st = url_input_state(input, disp, n, have_base ? &b : NULL, encoding_utf8(), &page);
     free(disp);
+    url_record_free(&page);
+    url_record_free(&b);
     if (concolic_is(base) && !have_base) return st == URL_PREFIX_FAILED || !url_prefix_decides_host(st);
+    if (st == URL_PREFIX_AUTHORITY && concolic_rest_after_prefix(input, "/?#") == CONCOLIC_REST_NUMBER) return 0;
     return !url_prefix_decides_host(st);
 }
 

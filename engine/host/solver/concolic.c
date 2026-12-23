@@ -12898,6 +12898,40 @@ int concolic_component_parts(JSValueConst v, ConcolicPart *parts, int cap)
     return n;
 }
 
+ConcolicRest concolic_rest_after_prefix(JSValueConst v, const char *delims)
+{
+    CatStack st = { NULL, 0, 0 };
+    ConcolicRest r = CONCOLIC_REST_ENDS;
+    int met = 0;   /* a hole: what precedes the first is the page's prefix */
+
+    DCHECK(concolic_is(v) && delims != NULL && *delims, "what follows a prefix was asked of a known value");
+    st.it = reclaim_malloc(sizeof *st.it);
+    CHECK(st.it, "concolic: OOM walking a concatenation's operands");
+    st.it[0] = (CatItem){ v, NULL };
+    st.n = st.cap = 1;
+    while (st.n && r != CONCOLIC_REST_ANY) {
+        CatItem t = st.it[--st.n];
+        ConcolicPart part;
+
+        if (t.lit) {
+            if (!met || !*t.lit) continue;
+            if (!strchr(delims, *t.lit)) r = CONCOLIC_REST_ANY;
+            break;
+        }
+        if (cat_is(JS_GetConcolicRecord(t.v))) { cat_push_sides(&st, JS_GetConcolicRecord(t.v)); continue; }
+        met = 1;
+        if (component_part(t.v, &part) && part.led && strchr(delims, part.prefix)) {
+            if (part.prefix == '/') break;   /* never empty; a query's or a fragment's may be */
+        } else if (cty_of_operand(t.v) == CTY_NUMBER) {
+            r = CONCOLIC_REST_NUMBER;
+        } else {
+            r = CONCOLIC_REST_ANY;
+        }
+    }
+    free(st.it);
+    return r;
+}
+
 void concolic_parts_free(ConcolicPart *parts, int n)
 {
     for (int i = 0; i < n; i++) free(parts[i].bytes);
