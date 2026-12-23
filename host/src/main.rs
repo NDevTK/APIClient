@@ -666,7 +666,7 @@ fn sandbox_selftest() -> ! {
             std::ffi::OsStr::new(engine_process::SWITCH),
             std::ffi::OsStr::new(engine_process::SELFTEST),
         ],
-        None,
+        b"",
     )
     .unwrap_or_else(|r| refused(&r));
     match inst.qjs_teardown() {
@@ -708,7 +708,6 @@ fn network_selftest(net: &Path) -> bool {
         args: &argv,
         env: &[],
         read: &[net],
-        code: None,
         channel: child,
         priority: apiclient_sandbox::Priority::UserBlocking,
     })
@@ -869,10 +868,7 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
                 }
             };
             match shipped_engine::read(&path, || arg("--store"), compiling) {
-                Ok(e) => (
-                    EngineBinary::Wasm(std::sync::Arc::new(e.compiled)),
-                    e.digest,
-                ),
+                Ok(e) => (EngineBinary::Wasm(e.compiled), e.digest),
                 Err(why) => {
                     // Another start need not wait for this one, which does nothing any more.
                     drop(singleton);

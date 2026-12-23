@@ -48,7 +48,7 @@ typedef union LjAnswer {
    took it back or staged it. `ctx` is the sizing context the question was asked in, which its body runs in wherever a drive
    computes it; `outer` is the context the job returns to when the body answers or suspends, and `v` which of the question's
    memo slots is its own. `reads` is what the body's runs asked of the context (core/layout/sizing_context.h), and `storage`
-   what its current run holds of its answer, owned. */
+   what is held of its answer, owned, from `held` on what the staged walk holds and above it the current run's. */
 typedef struct {
     LayoutQuestion q;
     LjState        state;
@@ -56,7 +56,7 @@ typedef struct {
     SizingContext  ctx, outer;
     unsigned       v;
     SizingReads    reads;
-    LjStorage     *storage;
+    LjStorage     *storage, *held;
     LayoutWalkCursor cur;
 } LjEntry;
 
@@ -177,6 +177,7 @@ struct LayoutJob {
     LineBoxRecord       line_boxes;  /* core/layout/line_box.h's fills, for this job */
     IntrinsicSizeRecord intrinsic;   /* core/layout/intrinsic_size.h's measurements, for this job */
     KeptPaint           paint;       /* the last whole paint read off these answers */
+    KeptHit             hit;         /* the last hit test's */
     StyleWriteLog       style_writes;
     SelectorUndet       decline;     /* a resting match's decline, borrowed, until layout_job_fork keeps it */
     SelectorPred        kept;        /* the decline's predicate, owned until its fork is answered */
@@ -194,8 +195,6 @@ struct LayoutJob {
     LjInputs            inputs;      /* what its answers read, as its last activation ended; meaningful where `left` */
     bool                left;        /* an activation ended since it was made or restarted */
     uint64_t            takes;       /* how many steps took it from its flow */
-    bool                picture;     /* layout_job_take_for_picture's, until layout_job_take takes it */
-    bool                provisional, supposed;   /* layout_job_provisional's */
     const Flow         *flow;        /* the flow whose step entered it, NULL before its first activation */
 };
 
@@ -300,9 +299,10 @@ static void lj_memo_grow(LayoutJob *job)
     job->memo_cap = cap;
 }
 
-static void lj_storage_free(LjStorage *b)
+/* The blocks of `b` before `end`, freed. */
+static void lj_storage_free(LjStorage *b, const LjStorage *end)
 {
-    while (b != NULL) {
+    while (b != end) {
         LjStorage *next = b->next;
 
         free(b);
@@ -350,7 +350,7 @@ static void lj_answers_free(LayoutJob *job, bool shed)
         if (s->gen != job->gen) continue;
         if (shed && s->a != NULL) s->was = layout_answer_digest(s->kind, s->a);
         s->a = NULL;
-        lj_storage_free(s->storage);
+        lj_storage_free(s->storage, NULL);
         s->storage = NULL;
     }
     for (i = 0; i < job->answer_chunks; i++) free(job->answers[i]);
@@ -379,7 +379,7 @@ static void lj_entry_push(LayoutJob *job, LayoutQuestion q, unsigned v)
     job->stack[job->n].ctx = job->stack[job->n].outer = job->sizing.current;
     job->stack[job->n].v = v;
     job->stack[job->n].reads = 0;
-    job->stack[job->n].storage = NULL;
+    job->stack[job->n].storage = job->stack[job->n].held = NULL;
     job->n++;
 }
 
@@ -433,7 +433,7 @@ static void lj_reopen(LayoutJob *job, LjSlot *s)
         job->answer_free = cell;
         s->a = NULL;
     }
-    LJ_KEPT(job, lj_storage_free(s->storage));
+    LJ_KEPT(job, lj_storage_free(s->storage, NULL));
     s->storage = NULL;
     LJ_COUNT(job, asked_again, 1);
     s->paid = false;
@@ -475,6 +475,7 @@ static void lj_release(LayoutJob *job)
     layout_marks_release(&job->marks);
     kept_paint_release(&job->paint);
     lj_answers_free(job, false);
+    for (size_t i = 0; i < job->n; i++) lj_storage_free(job->stack[i].storage, NULL);
     free(job->stack);
     free(job->memo);
     free(job->bars);
@@ -493,7 +494,7 @@ static void lj_restart(LayoutJob *job)
     LayoutJob *prev = job->alive_prev, *next = job->alive_next;
     const Flow *flow = job->flow;
     int64_t own = job->own;
-    bool after_change = job->cascade.after_change, picture = job->picture;
+    bool after_change = job->cascade.after_change;
 
     DCHECK(job != g_entered, "a layout job was restarted while its activation holds the thread");
     DCHECKF(lj_all_suspended(job) && job->drives == 0 && !job->resting,
@@ -509,7 +510,6 @@ static void lj_restart(LayoutJob *job)
     job->flow = flow;
     job->own = job->held = own;
     job->cascade.after_change = after_change;
-    job->picture = picture;
 }
 
 static LayoutJob *lj_new(void)
@@ -596,38 +596,19 @@ bool layout_job_kept(void)
     return slot != NULL && *slot != NULL && lj_may_keep() && lj_inputs_stand(*slot);
 }
 
-static LayoutJob *lj_take(bool picture)
+LayoutJob *layout_job_take(void)
 {
     LayoutJob **slot = flow_running_layout(), *job;
 
-    if (!layout_job_kept() || ((*slot)->provisional && !picture)) {
+    if (!layout_job_kept()) {
         flow_running_layout_drop();
-        job = lj_new();
-    } else {
-        job = *slot;
-        *slot = NULL;
-        job->takes++;
-        METRIC_ADD(jobs_kept, 1);
+        return lj_new();
     }
-    job->picture = picture;
+    job = *slot;
+    *slot = NULL;
+    job->takes++;
+    METRIC_ADD(jobs_kept, 1);
     return job;
-}
-
-LayoutJob *layout_job_take(void) { return lj_take(false); }
-LayoutJob *layout_job_take_for_picture(void) { return lj_take(true); }
-
-bool layout_job_for_picture(void) { return g_entered != NULL && g_entered->picture; }
-
-void layout_job_provisional(bool supposed)
-{
-    DCHECK(g_entered != NULL && g_entered->picture, "a test was answered for the picture under a layout page code asked for");
-    g_entered->provisional = true;
-    if (supposed) g_entered->supposed = true;
-}
-
-void layout_job_told_page(void)
-{
-    if (g_entered != NULL && g_entered->supposed) flow_mark_supposed();
 }
 
 CssCascadeRecord *layout_job_cascade_of(LayoutJob *job) { return &job->cascade; }
@@ -637,7 +618,6 @@ LayoutJob *layout_job_take_after_change(void)
     LayoutJob *job = lj_new();
 
     job->cascade.after_change = true;
-    job->picture = true;   /* a style change event is the document's own, whoever caused it */
     return job;
 }
 
@@ -704,6 +684,7 @@ bool layout_job_kept_names(const lxb_dom_element_t *el)
 KeptPaint *layout_job_kept_paint(LayoutJob *job) { return &job->paint; }
 StyleWriteLog *layout_job_style_writes(LayoutJob *job) { return &job->style_writes; }
 KeptPaint *layout_job_entered_paint(void) { return &lj_current()->paint; }
+KeptHit *layout_job_entered_hit(void) { return &lj_current()->hit; }
 
 void layout_input_written(void)
 {
@@ -795,7 +776,6 @@ static void *lj_step_clone(JSContext *ctx, void *root, void **cursors[], int ncu
        cascade mode, plus the kept predicate: the fork the sibling answers at its next entry. */
     copy = lj_new();
     copy->cascade.after_change = src->cascade.after_change;
-    copy->picture = src->picture;
     if (src->kept.held) {
         copy->kept = src->kept;
         copy->kept.over = JS_DupValue(ctx, src->kept.over);
@@ -1325,7 +1305,6 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
         fresh->checked = job;
         fresh->flow = job->flow;
         fresh->cascade.after_change = job->cascade.after_change;
-        fresh->picture = job->picture;
         fresh->costs.unpriced = APICLIENT_UNPRICED_DEPTH();
         g_entered = fresh;
         sizing_context_enter_as(&job->sizing, job->sizing.current);
@@ -1553,6 +1532,16 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
     return false;
 }
 
+bool layout_job_reask_is_open(LayoutQuestion q, unsigned v)
+{
+    const LayoutJob *job = lj_current();
+    const SizingContext at = lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
+
+    for (size_t i = job->n; i > 0; i--)
+        if (job->stack[i - 1].ctx == at && layout_question_same(job->stack[i - 1].q, q)) return true;
+    return false;
+}
+
 bool layout_job_reask(LayoutQuestion q, unsigned v)
 {
     LayoutJob *job = lj_current();
@@ -1676,8 +1665,8 @@ static void lj_suspend(LayoutJob *job, size_t at)
     DCHECKF(job->sizing.current == job->stack[at].ctx, "a layout body suspended in sizing context %u, asked in %u; a "
             "sizing its body began ends before the body returns", (unsigned)job->sizing.current,
             (unsigned)job->stack[at].ctx);
-    LJ_KEPT(job, lj_storage_free(job->stack[at].storage));
-    job->stack[at].storage = NULL;
+    LJ_KEPT(job, lj_storage_free(job->stack[at].storage, job->stack[at].held));
+    job->stack[at].storage = job->stack[at].held;
     job->stack[at].state = LJ_SUSPENDED;
     job->nest--;
     job->sizing.current = job->stack[at].outer;
@@ -1944,6 +1933,7 @@ void layout_job_walk_stage(LayoutQuestionKind kind, const lxb_dom_element_t *el,
     LjEntry *e = lj_body(lj_current(), kind, el);
 
     e->cur = *c;
+    e->held = e->storage;
     e->staged = e->resumed = true;
 }
 

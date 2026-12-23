@@ -11,12 +11,10 @@
 //! spawns calls `enter_reaper_if_requested` first in main.
 
 use std::ffi::OsStr;
-use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-mod code_file;
 pub mod frame;
 pub mod local_socket;
 pub mod platform;
@@ -35,8 +33,6 @@ use linux as backend;
 mod windows;
 #[cfg(windows)]
 use windows as backend;
-#[cfg(windows)]
-pub use windows::code_file::{make_code_executable, make_code_readable, map_code};
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -45,8 +41,6 @@ use macos as backend;
 compile_error!(
     "host/sandbox has a Linux, a Windows and a macOS backend, the targets the host ships for"
 );
-
-pub use code_file::CodeFile;
 
 /// What a sandboxed process is for, which decides everything its backend grants it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,8 +142,6 @@ pub struct Spec<'a> {
     /// (Windows, to the role's AppContainer package); the program confines itself to them where the process
     /// confines itself (Landlock).
     pub read: &'a [&'a Path],
-    /// The code the program maps to run, handed to it open; only an engine's role takes one.
-    pub code: Option<&'a CodeFile>,
     pub channel: ChildEnd,
     pub priority: Priority,
 }
@@ -305,11 +297,10 @@ impl Sandboxed {
     }
 }
 
-/// Proof that `lockdown` ran in this process, holding its channel and its code until the program takes them.
+/// Proof that `lockdown` ran in this process, holding its channel until the program takes it.
 pub struct Locked {
     role: Role,
     channel: Option<Channel>,
-    code: Option<File>,
 }
 
 /// Proof that the role's final policy is in force on every thread.
@@ -321,11 +312,10 @@ pub struct Sealed {
 /// beneath, the spawner's `Spec::read`) besides what the role's backend policy grants. Called first in main,
 /// while the process has one thread.
 pub fn lockdown(role: Role, read: &[&Path]) -> Locked {
-    let (stream, code) = backend::lockdown(role, read);
+    let stream = backend::lockdown(role, read);
     Locked {
         role,
         channel: Some(Channel(stream)),
-        code,
     }
 }
 
@@ -335,11 +325,6 @@ impl Locked {
         self.channel
             .take()
             .expect("a sandboxed process takes its channel once")
-    }
-
-    /// The spawner's `Spec::code`, which no process can write; None where it placed none, and once it was taken.
-    pub fn code(&mut self) -> Option<File> {
-        self.code.take()
     }
 
     /// Puts the role's final policy in force on every thread; nothing after it leaves the sandbox.

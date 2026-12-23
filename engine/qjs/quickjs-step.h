@@ -776,8 +776,6 @@ typedef struct JSStepHdr {
    whose "not started" reads as its own first value is one that re-names the member it has already named every
    time the wrapper is re-entered. Beside the field it is the sentinel for, so the two cannot drift. */
 #define KEYS_PROBE_UNASKED (-1)
-/* `keys_pred` asks whether the record is undefined or null, before whether it holds a member. */
-#define KEYS_PROBE_NULLISH (-2)
     /* the [[GetOwnProperty]] sub-sequence's own cursor, for the same reason keys_phase has one: Web IDL's
        record<> conversion asks for a key's DESCRIPTOR and then READS that key, so the two are in flight in the
        same stage and a shared phase would answer one at the other's call site. */

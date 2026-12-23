@@ -674,14 +674,13 @@ int engine_process_main(void)
         case K_PAINT_SERIAL: answer_string(qjs_paint_serial(take_str(&c, "document name")), "qjs_paint_serial"); break;
         case K_PAINT_AHEAD: {
             uint64_t margin = take_u64(&c, "a margin");
-            uint8_t *bytes;
+            const uint8_t *bytes;
             uint8_t f[8];
 
             CHECKF(margin <= INT_MAX, "the zone asked for %llu device pixels past the window", (unsigned long long)margin);
             bytes = qjs_paint_ahead((unsigned)margin);
             put_u64(f, qjs_paint_ahead_bytes());
             answer(K_ANSWER_BYTES, f, sizeof f, (const char *)bytes, qjs_paint_ahead_bytes());
-            free(bytes);
             break;
         }
         case K_REQUEST_PAINT_EVERY_WORLD: qjs_request_paint_every_world(); answer_unit(); break;

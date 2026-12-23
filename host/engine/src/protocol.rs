@@ -28,8 +28,7 @@ pub const INIT_FACTS: usize = 20;
 /// A message from the zone to the engine process.
 #[derive(Debug, PartialEq)]
 pub enum Call {
-    /// The compiled module (wasmtime's serialization, made by the zone), empty where the process holds it open
-    /// (apiclient_sandbox::CodeFile), and the instance's first grant of the
+    /// The compiled module (wasmtime's serialization, made by the zone) and the instance's first grant of the
     /// platform's room and its ceiling (as `Step`'s); answered by `Ready`.
     Module {
         compiled: Vec<u8>,
@@ -101,9 +100,6 @@ pub enum Call {
     SpillWritten(u64),
     /// The answer to the process's `SpillRead`: the bytes asked for, None for a read the zone refused.
     SpillBytes(Option<Vec<u8>>),
-    /// The answer to the process's `RoomWant`: the bytes of the platform's room it may commit from now on, as a step states
-    /// its share.
-    RoomGrant(u64),
     /// qjs_host_reply: the answer to the rendezvous `req` (a qjs_host_requests id) that is a network send, with
     /// qjs_provide's `how`, grants and `reach`, the reply record's JSON and its body, None for a network error.
     HostReply {
@@ -414,7 +410,7 @@ impl Call {
             | Call::ParkBlobPut(_)
             | Call::RequestPark
             | Call::ParkRoom(_) => AnswerType::Unit,
-            Call::SpillWritten(_) | Call::SpillBytes(_) | Call::RoomGrant(_) => return None,
+            Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
     }
 }
@@ -444,8 +440,6 @@ pub enum Event {
         key: u64,
         len: u64,
     },
-    /// The platform refused the instance `bytes` it cannot go on without, answered by `Call::RoomGrant`.
-    RoomWant(u64),
     /// The answer to `Call::Paint`.
     Picture(Picture),
 }
@@ -593,8 +587,7 @@ impl Event {
             Event::Output { .. }
             | Event::SpillWrite(_)
             | Event::SpillRead { .. }
-            | Event::SpillDrop { .. }
-            | Event::RoomWant(_) => None,
+            | Event::SpillDrop { .. } => None,
             Event::Picture(_) => Some(AnswerType::Picture),
         }
     }
@@ -673,7 +666,6 @@ const SEAT_HISTORY_ENTRY: u8 = 72;
 const SET_SEEN: u8 = 73;
 const PAINT_AHEAD: u8 = 74;
 const SET_READERS: u8 = 75;
-const ROOM_GRANT: u8 = 76;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -683,7 +675,6 @@ const SPILL_WRITE: u8 = 0x86;
 const SPILL_READ: u8 = 0x87;
 const SPILL_DROP: u8 = 0x88;
 const PICTURE: u8 = 0x89;
-const ROOM_WANT: u8 = 0x8a;
 
 struct Writer(Vec<u8>);
 
@@ -1035,11 +1026,6 @@ impl Call {
                 w.bytes(text);
                 w.frame()
             }
-            Call::RoomGrant(bytes) => {
-                let mut w = Writer::new(ROOM_GRANT);
-                w.u64(*bytes);
-                w.frame()
-            }
             Call::SpillWritten(key) => {
                 let mut w = Writer::new(SPILL_WRITTEN);
                 w.u64(*key);
@@ -1366,7 +1352,6 @@ impl Call {
             },
             NOVELTY_LEARN => Call::NoveltyLearn(r.bytes()?),
             SPILL_WRITTEN => Call::SpillWritten(r.u64()?),
-            ROOM_GRANT => Call::RoomGrant(r.u64()?),
             SPILL_BYTES => match r.u8()? {
                 0 => Call::SpillBytes(None),
                 1 => Call::SpillBytes(Some(r.bytes()?)),
@@ -1473,11 +1458,6 @@ impl Event {
                 w.u64(*len);
                 w.frame()
             }
-            Event::RoomWant(bytes) => {
-                let mut w = Writer::new(ROOM_WANT);
-                w.u64(*bytes);
-                w.frame()
-            }
             Event::SpillDrop { key, len } => {
                 let mut w = Writer::new(SPILL_DROP);
                 w.u64(*key);
@@ -1557,7 +1537,6 @@ impl Event {
                 off: r.u64()?,
                 len: r.u64()?,
             },
-            ROOM_WANT => Event::RoomWant(r.u64()?),
             SPILL_DROP => Event::SpillDrop {
                 key: r.u64()?,
                 len: r.u64()?,
@@ -1725,7 +1704,6 @@ mod tests {
             Call::ParkRoom(1 << 40),
             Call::PaintAhead(900),
             Call::SpillWritten(9),
-            Call::RoomGrant(1 << 30),
             Call::SpillBytes(None),
             Call::SpillBytes(Some(b"blob".to_vec())),
             Call::HostReply {
@@ -1865,7 +1843,6 @@ mod tests {
                 len: 2,
             },
             Event::SpillDrop { key: 3, len: 4 },
-            Event::RoomWant(1 << 20),
             Event::Picture(picture()),
             Event::Picture(Picture {
                 world: b"baseline".to_vec(),

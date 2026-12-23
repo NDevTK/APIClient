@@ -846,23 +846,6 @@ static void json_probe_end(JSContext *ctx, JSJsonReviver *s)
     s->text_str = JS_UNDEFINED;
 }
 
-/* §25.5.2 step 1's ToString of an unknown text's example, owned, or JS_UNDEFINED where the flow holds none it can say so
-   of (js_concolic_codec_operand). An item no page stored reads as null, so `JSON.parse(localStorage.getItem(k))` parses
-   the text "null" on a first visit. */
-static JSValue json_example_text(JSContext *ctx, JSValueConst text)
-{
-    JSValue example = g_concolic.example(ctx, text), str;
-
-    if (JS_IsString(example)) return example;
-    if (!js_concolic_codec_operand(text, example)) {
-        JS_FreeValue(ctx, example);
-        return JS_UNDEFINED;
-    }
-    str = JS_ToString(ctx, example);
-    JS_FreeValue(ctx, example);
-    return str;
-}
-
 static int js_json_parse_vstep(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSJsonReviver *s = st;
@@ -888,9 +871,13 @@ static int js_json_parse_vstep(JSContext *ctx, void *st, JSValue cb_result, JSVa
             s->probe_real = JS_OUTCOME_REAL_UNSTATED;
             s->probe_phase = PROBE_PH_DONE;   /* …unless the branch below finds an example to run */
             if (js_value_is_concolic(text)) {
-                JSValue example = json_example_text(ctx, text);
-
-                if (JS_IsException(example)) return -1;
+                /* A NON-STRING EXAMPLE IS "CANNOT SAY", AND IT IS THE SAME LINE THE PARSE ARM DRAWS. §25.5.2
+                   JSON.parse ( text [ , reviver ] ) step 1 is `? ToString(text)`, so an example that is not
+                   already a String would have to be coerced before the parse — and the parse arm below refuses
+                   exactly that (it takes the example only `if (JS_IsString(example))`). Declaring a completion
+                   from a coercion the arm would not perform would make the declaration and the arm two answers
+                   to one question. */
+                JSValue example = g_concolic.example(ctx, text);
                 if (JS_IsString(example)) {
                     s->text_str = example;
                     s->probe_phase = PROBE_PH_PARSE;
@@ -1025,9 +1012,7 @@ static int js_json_parse_vstep(JSContext *ctx, void *st, JSValue cb_result, JSVa
                sibling and a memcpy'd `text` would be freed twice. HOW ITS ABSENCE SHOWS: the parse time for an
                unknown text's example is exactly double the parse time for the same bytes handed to JSON.parse
                concretely — measurable on a document whose unknown text carries a large learned reply body. */
-            JSValue example = json_example_text(ctx, text);
-
-            if (JS_IsException(example)) return -1;
+            JSValue example = g_concolic.example(ctx, text);
             s->unknown = js_dup(text);
             if (JS_IsString(example)) {
                 s->text_str = example;

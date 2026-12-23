@@ -2175,8 +2175,9 @@ static void paint_surface_fields(JsonBuf *b, const DisplayLayer *l)
    person's input scrolls it), `held <mover> <x0> <y0> <x1> <y1>`, `picture <mover> <x> <y> <width> <height>` and `surface <mover>`
    with qjs_paint_layers' fields, each followed by a `clip <mover> <x0> <y0> <x1> <y1>` for every clip over it that moves apart
    from it; a mover is `still`, `scroll`, `stick:<start>:<end>:<back>:<on>`, its rule in device pixels
-   (core/layout/sticky_position.h), or `thumb:<start>:<range>:<travel>` (core/paint/scrollbar_theme.h). Of a page that cannot be scrolled so, and where there is no room for it, the one line
-   `not <why>`. The caller's to free, since nothing here reads it again. */
+   (core/layout/sticky_position.h), or `thumb:<start>:<range>:<travel>` (core/paint/scrollbar_theme.h). Of a page that cannot be scrolled so, the one line `not <why>`. Valid until the next ask
+   or qjs_teardown. */
+static char  *g_ahead;
 static size_t g_ahead_n;
 
 /* The mover's word, with the space before it. */
@@ -2214,26 +2215,28 @@ static void paint_ahead_rect(JsonBuf *b, const char *word, const DisplayMover *m
     json_buf_raw(b, line);
 }
 
-QJS_EXPORT uint8_t *qjs_paint_ahead(unsigned margin)
+QJS_EXPORT const uint8_t *qjs_paint_ahead(unsigned margin)
 {
     JSContext *docctx = paint_page_realm();
     PaintedFrame shown;
     DisplayAhead ahead = { 0 };
     DocumentPaintScroll window;
     JsonBuf b = { 0 };
-    char line[256], *text = NULL, *bytes = NULL;
+    char line[256], *text;
     size_t head, at;
     double dpr;
 
+    free(g_ahead);
+    g_ahead = NULL;
     g_ahead_n = 0;
     CHECK(margin <= INT_MAX, "the zone asked for more of a page past its window than a device coordinate counts");
     if (docctx == NULL || !painted_frame_shown(docctx, &shown)) ahead.why = "no frame";
     else (void)document_paint_raster_ahead(shown.frame, shown.scroll, (int)margin, &ahead, &window);
     if (ahead.why != NULL) {
         g_ahead_n = (size_t)snprintf(line, sizeof line, "not %s\n\n", ahead.why);
-        bytes = strdup(line);
-        CHECK(bytes != NULL, "out of memory for why there is no picture ahead of the window");
-        return (uint8_t *)bytes;
+        g_ahead = strdup(line);
+        CHECK(g_ahead != NULL, "out of memory for a picture ahead of the window");
+        return (const uint8_t *)g_ahead;
     }
     dpr = document_paint_ratio(shown.frame);
     snprintf(line, sizeof line, "ahead %llu %d %d\n", (unsigned long long)document_paint_content(shown.frame, shown.scroll),
@@ -2264,27 +2267,20 @@ QJS_EXPORT uint8_t *qjs_paint_ahead(unsigned margin)
         if (ahead.layers.v[i].kind == DISPLAY_LAYER_PICTURE) g_ahead_n += raster_surface_bytes(&ahead.layers.v[i].picture);
     g_ahead_n += head;
     CHECKF(g_ahead_n <= UINT_MAX, "a picture ahead of the window is %zu bytes, which this ABI's lengths do not count", g_ahead_n);
-    bytes = lexbor_malloc(g_ahead_n);
-    if (bytes == NULL) {
-        free(text);
-        display_ahead_free(&ahead);
-        bytes = strdup("not no room\n\n");
-        CHECK(bytes != NULL, "out of memory for why there is no picture ahead of the window");
-        g_ahead_n = strlen(bytes);
-        return (uint8_t *)bytes;
-    }
-    memcpy(bytes, text, head);
+    g_ahead = malloc(g_ahead_n);
+    CHECK(g_ahead != NULL, "out of memory for a picture ahead of the window");
+    memcpy(g_ahead, text, head);
     free(text);
     at = head;
     for (size_t i = 0; i < ahead.layers.n; i++) {
         const DisplayLayer *l = &ahead.layers.v[i];
 
         if (l->kind != DISPLAY_LAYER_PICTURE) continue;
-        memcpy(bytes + at, l->picture.px, raster_surface_bytes(&l->picture));
+        memcpy(g_ahead + at, l->picture.px, raster_surface_bytes(&l->picture));
         at += raster_surface_bytes(&l->picture);
     }
     display_ahead_free(&ahead);
-    return (uint8_t *)bytes;
+    return (const uint8_t *)g_ahead;
 }
 
 QJS_EXPORT unsigned qjs_paint_ahead_bytes(void) { return (unsigned)g_ahead_n; }
@@ -2700,6 +2696,8 @@ QJS_EXPORT void qjs_teardown(void)
     /* The last image, this file's for the same reason: outside the runtime's heap, so only this line releases it,
        after the realm because the surface outlives the objects the paint read. `g_painted` goes with it, so a
        resumed session that painted nothing does not answer a length from the previous one's register. */
+    free(g_ahead);
+    g_ahead = NULL;
     g_ahead_n = 0;
     display_layers_free(&g_layers);
     raster_surface_init(&g_paint, 0, 0);

@@ -16,6 +16,7 @@
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_HIT_TEST_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <lexbor/dom/dom.h>
 
@@ -38,6 +39,17 @@ typedef struct {
     lxb_dom_element_t *plane;
     bool bounded, on_bar;          /* whether the point was told from the window's scroll bars, and is on one: over no element */
 } HitTest;
+
+/* The last hit test for the frontmost target that walked the running flow's kept layout: it stands while nothing the walk reads was
+   written, so the page that asks elementFromPoint() of the point its mouse listener was handed is answered with what found that
+   listener. It names no element past such a write. Zeroed, none. */
+typedef struct {
+    bool held, on_bar;
+    double x, y;
+    const lxb_dom_node_t *root;
+    lxb_dom_element_t *front;
+    uint64_t styles, ink, scrolls;   /* the flow's counts of each kind of write as it ended */
+} KeptHit;
 
 /* Starts a hit test of the boxes of the tree under `root` (an element) at client point (x, y). */
 void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y);

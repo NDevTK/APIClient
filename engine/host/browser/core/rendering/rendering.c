@@ -1583,7 +1583,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             steps_20_and_21(docctx);
             u = lexbor_calloc(1, sizeof *u);
             CHECK(u != NULL, "update the rendering step 22 could not allocate its paint");
-            u->job = layout_job_take_for_picture();
+            u->job = layout_job_take();
             s->paint = u;
         }
         g_updated = 1;

@@ -404,7 +404,6 @@ static int js_for_in_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
                and the reader who acts on one acts on it once. */
             if (js_value_is_concolic(s->cur)) {
                 JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
-                if (g_concolic.link_enumerates_nothing(ctx, s->cur)) return for_in_finish(ctx, s);
                 r = step_fork_run(ctx, &s->hdr, s->cur, FOR_IN_CHAIN_END_Q, 2, proto_chain_real(ctx, s->cur), &arm);
                 if (r) return r;
                 if (arm == PROTO_CHAIN_ENDS)                           /* step 5.f */

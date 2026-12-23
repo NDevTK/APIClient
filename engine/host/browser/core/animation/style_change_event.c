@@ -209,7 +209,7 @@ static int walk_extent_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
     bool ready;
     int rc;
 
-    if (w->laid == NULL) w->laid = layout_job_take_for_picture();
+    if (w->laid == NULL) w->laid = layout_job_take();
     if ((rc = layout_job_fork(ctx, hdr, w->laid))) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(w->laid);

@@ -67,7 +67,7 @@ typedef void (*RasterSpanFn)(void *user, int y, int x, int len, double coverage)
 
 /* Fill `edges` into the device region [left, left + width) x [top, top + height) under `rule`, calling `sink` for every
    run of nonzero coverage in device coordinates, and return the number of runs. The coverage of a pixel does
-   not depend on the region, only whether it is reported. What it holds is one band of rows, kept from fill to fill.
+   not depend on the region, only whether it is reported. Nothing is allocated that outlives the call.
    THE REGION IS THE FILL'S AND NOT A SURFACE'S, so a caller may fill into a coverage mask, a counter or a
    bitmap without this component knowing which. Pixels outside it are never reported, which is
    §4.12.5.1.22 "Drawing model"'s own last step — "When compositing onto the output bitmap, pixels that would

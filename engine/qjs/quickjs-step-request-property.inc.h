@@ -480,26 +480,6 @@ int step_ownkeys_run(JSContext *ctx, JSStepHdr *h, JSValueConst obj, JSValue in,
                 (int)JS_VALUE_GET_TAG(obj));
         /* Only an unknown can have an unknown key set. The hook answers JS_UNINITIALIZED for one whose key set is
            its example's or whose type set leaves it no Object, which is where that condition lives. */
-        /* A record this path's own run holds as undefined or null has no key, and one an earlier visit left may: the question
-           is the page's own `== null`, so that a later one asks nothing. Where it is answered no the record's example is
-           contradicted, and its members are asked below. */
-        if (h->keys_probe == KEYS_PROBE_UNASKED && JS_IsUninitialized(h->keys_pred) && js_value_is_concolic(obj) &&
-            g_concolic.base_nullish(ctx, obj)) {
-            JSValue pair[2] = { js_dup(obj), JS_NULL };
-
-            g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_LOOSE);
-            h->keys_pred = pair[0];
-            h->keys_probe = KEYS_PROBE_NULLISH;
-        }
-        if (h->keys_probe == KEYS_PROBE_NULLISH) {
-            r = step_tobool_run(ctx, h, h->keys_pred, "[[OwnPropertyKeys]] of undefined or null", &arm);
-            if (r) return r < 0 ? -1 : r;
-            JS_FreeValue(ctx, h->keys_pred);
-            h->keys_pred = JS_UNINITIALIZED;
-            h->keys_probe = KEYS_PROBE_UNASKED;
-            DCHECK(arm == g_concolic.base_nullish(ctx, obj),
-                   "an unknown's own keys were asked past `== null`, and the path's value for it is not the arm it took");
-        }
         if (h->keys_probe == KEYS_PROBE_UNASKED) {
             if (JS_IsUninitialized(h->keys_pred) && js_value_is_concolic(obj))
                 h->keys_pred = g_concolic.own_keys_pred(ctx, obj);

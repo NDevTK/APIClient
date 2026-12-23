@@ -1751,30 +1751,15 @@ static char *decide_key(JSValueConst cond) {
    decision, so it must not consume a slot (a consumed slot would make the next branch read another's answer). */
 int decide_value_arm(JSValueConst cond)
 {
-    bool negated;
-    char *key = decide_value_question(cond, &negated);
+    char *key = decide_key(cond);
     int arm;
 
     if (!key) return -1;
-    arm = decide_question_arm(key, negated);
+    arm = concolic_branch_decided(key);
     free(key);
-    return arm;
-}
-
-char *decide_value_question(JSValueConst cond, bool *negated)
-{
-    DCHECK(negated != NULL, "a branch question was spelled with nowhere to put its polarity");
-    *negated = concolic_branch_neg(cond) != 0;
-    return decide_key(cond);
-}
-
-/* The key is the predicate's and the answer is the value's: they differ by the polarity, the same XOR decide_branch
-   applies to the arm it returns. -1 is not decided and has no complement. */
-int decide_question_arm(const char *question, bool negated)
-{
-    const int arm = concolic_branch_decided(question);
-
-    return arm < 0 ? arm : (arm ^ (negated ? 1 : 0));
+    /* The key is the predicate's and the answer is this value's; for a negation they differ by the polarity,
+       the same XOR decide_branch applies to the arm it returns. -1 is not decided and has no complement. */
+    return arm < 0 ? arm : (arm ^ concolic_branch_neg(cond));
 }
 
 /* The arrival slot `slot`, which a replay is passing over before it has landed, is owed in place: the record keeps
@@ -2174,9 +2159,7 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     *forked = engine_prepare_fork(ctx, dblob, pblob, key, restartable, site, assumed_slot, env_slot,
                                   assumed_slot >= 0 || env_slot >= 0 ? dec_priced_name(subject) : NULL,
                                   real_arm != REAL_ARM_UNOBSERVED ? (int)decide_forced_root(subject)
-                                                                  : (int)FLOW_FORCED_NONE,
-                                  g_order_ask ? FLOW_BRANCH_ORDER
-                                  : real_arm != REAL_ARM_UNOBSERVED ? FLOW_BRANCH_EXAMPLE : FLOW_BRANCH_UNREAD);
+                                                                  : (int)FLOW_FORCED_NONE);
     /* This flow's own arm, onto the head the freeze emptied, under the question both arms answer, so the sibling
        and every later replay of this path check the slot against what they ask and diverge on a mismatch. */
     dec_append(take, asked, dec_subject_sig(subject));
@@ -2401,10 +2384,6 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
        sibling's frozen constraint does not carry this flow's arm. */
     if (key) concolic_constrain_branch(key, arm, real_arm != REAL_ARM_UNOBSERVED && real_arm == arm);
     if (key && g_ans) dec_answer_met(key, asked, arm);
-    /* The arm a slot records beside the page's own run, whose own is the first (dec_fork_here). A refined arm takes no slot
-       and is no choice: what the path decided before entails it. */
-    if (g_c != c0 && arm == 0 && real_arm == REAL_ARM_UNOBSERVED && !g_order_ask && engine_session_forks())
-        flow_mark_beside();
     DCHECK(g_c <= dec_total(), "the decision cursor ran past the vector — a branch answered without consuming "
                                "its recorded slot, so the next one will read that slot as its own");
     /* A slot made or consumed (a candidate's replay may consume several, its delivery's among them) is where the

@@ -60,8 +60,7 @@ if (STRAY_WORDS.length || REGIME_WORDS.length > 1) {
    spelling; `-Wno-unknown-warning-option` would swallow a GCC-only one and it would mute nothing.
    `-Wno-unused`, `-Wno-sign-compare` and `-Wno-format-overflow` are unmeasured, not decided.
    A component record's read accessor returns a const pointer and only its `_for_write` accessor captures, so a
-   discarded qualifier is a write that skipped the capture: an error, never a warning.
-   A format whose conversions are not its arguments reads whatever stands where the argument would: an error too. */
+   discarded qualifier is a write that skipped the capture: an error, never a warning. */
 /* Named residual: `-Wno-implicit-fallthrough` is a live suppression that only engine/qjs needs. What is not
    covered: host sources compile with implicit fallthrough muted, because the flag set is global, while
    engine/qjs's switch-based interpreter falls through on purpose. What the next diff builds: a per-source
@@ -71,7 +70,7 @@ if (STRAY_WORDS.length || REGIME_WORDS.length > 1) {
 const QUIET_WARNINGS = ["-Wno-unknown-warning-option", "-Wno-unused", "-Wno-sign-compare",
   "-Wno-format-overflow", "-Wno-implicit-fallthrough",
   "-Werror=implicit-function-declaration", "-Werror=array-bounds",
-  "-Werror=incompatible-pointer-types-discards-qualifiers", "-Werror=format"];
+  "-Werror=incompatible-pointer-types-discards-qualifiers"];
 
 
 const ENGINE = dirname(fileURLToPath(import.meta.url));
