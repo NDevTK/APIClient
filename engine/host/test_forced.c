@@ -2651,6 +2651,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/varspace.h"
 #include "fixture/varpaint.h"
 #include "fixture/transformpaint.h"
+#include "fixture/scrollextent.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
@@ -3597,6 +3598,7 @@ TF_DOCS[] = {
     { "varspace", HTML_VARSPACE },
     { "varpaint", HTML_VARPAINT },
     { "transformpaint", HTML_TRANSFORMPAINT },
+    { "scrollextent", HTML_SCROLLEXTENT },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },

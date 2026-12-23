@@ -34,6 +34,8 @@ typedef struct {
     bool every;                    /* begun with hit_test_begin_every: each target is kept, not the frontmost alone */
     lxb_dom_element_t **hits;      /* every target so far, back to front; js_malloc'd, owned, for the caller's visit */
     size_t nhits, cap;
+    lxb_dom_element_t *plane_of;   /* the element whose nearest transformed box, itself counted, `plane` is, NULL for none */
+    lxb_dom_element_t *plane;
 } HitTest;
 
 /* Starts a hit test of the boxes of the tree under `root` (an element) at client point (x, y). */
