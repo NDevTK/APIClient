@@ -60,6 +60,9 @@ pub struct NavigationController {
     /// The steps whose entries the active document's instance holds, a run its own history steps stay inside;
     /// empty once that instance no longer presents the document.
     held: std::ops::Range<usize>,
+    /// Those of the document an ongoing navigation of the person's leaves, which has it still if the navigation is
+    /// stopped.
+    kept: std::ops::Range<usize>,
     /// The ongoing navigation and how its document will be applied.
     ongoing: Option<(NavigationId, Application)>,
     minted: u64,
@@ -71,6 +74,7 @@ impl NavigationController {
             entries: Vec::new(),
             current: None,
             held: 0..0,
+            kept: 0..0,
             ongoing: None,
             minted: 0,
         }
@@ -205,12 +209,29 @@ impl NavigationController {
         };
         self.current = Some(step);
         self.held = step..step + 1;
+        self.kept = 0..0;
     }
 
-    /// The active document's instance no longer presents it (it is gone, or the person navigated away), so none of
-    /// its entries can be traversed to in it.
+    /// The active document's instance is gone, so none of its entries can be traversed to in it.
     pub fn document_gone(&mut self) {
         self.held = 0..0;
+        self.kept = 0..0;
+    }
+
+    /// The person's navigation away from the active document has begun its fetch: until it is stopped, no entry is
+    /// that document's to traverse to.
+    pub fn document_left(&mut self) {
+        if !self.held.is_empty() {
+            self.kept = std::mem::take(&mut self.held);
+        }
+    }
+
+    /// The person's ongoing navigation, if any, aborted (§7.4.2.5): the active document stays, with its entries.
+    pub fn stop(&mut self) {
+        self.ongoing = None;
+        if !self.kept.is_empty() {
+            self.held = std::mem::take(&mut self.kept);
+        }
     }
 
     /// A history step the active document's instance states it applied, `delta` steps from the current one, to an
@@ -310,6 +331,30 @@ mod tests {
 
     fn urls(h: &NavigationController) -> Vec<&str> {
         h.entries.iter().map(|e| e.url.as_str()).collect()
+    }
+
+    #[test]
+    fn a_stopped_navigation_leaves_the_document_its_entries() {
+        let mut h = NavigationController::new();
+        h.stop();
+        go(&mut h, "https://a.test/x");
+        h.applied(Applied::Push, 1, "https://a.test/x#y")
+            .expect("a push");
+        let first = h.navigate("https://b.test/");
+        h.document_left();
+        let second = h.navigate("https://c.test/");
+        h.document_left();
+        assert!(!h.is_ongoing(first) && h.is_ongoing(second));
+        h.stop();
+        assert!(!h.is_ongoing(second));
+        assert_eq!(h.current_url(), Some("https://a.test/x#y"));
+        assert_eq!(h.traverse_by_delta(-1), Some(Traversal::SameDocument(-1)));
+        h.document_gone();
+        h.stop();
+        assert!(matches!(
+            h.traverse_by_delta(-1),
+            Some(Traversal::CrossDocument(..))
+        ));
     }
 
     #[test]

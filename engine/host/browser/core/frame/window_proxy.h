@@ -1027,6 +1027,9 @@ bool window_proxy_ever_navigated(JSValueConst proxy);
    is answered. Per flow. */
 uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy);
 
+/* The same, set to null: the navigation is given up, and a child navigable stops delaying its parent's `load`. Per flow. */
+void window_proxy_clear_ongoing_navigation(JSValueConst proxy);
+
 /* The navigable's ongoing navigation as the running flow sees it: the ID of the navigation last begun on it, or 0
    for none. Per flow. */
 uint32_t window_proxy_ongoing_navigation(JSValueConst proxy);
