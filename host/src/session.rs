@@ -6874,8 +6874,9 @@ impl Session {
     /// The waiting routes Level 1 may pick, as its candidates. One whose document is loading, or has an instance whose
     /// frontier is not done, waits for it: that instance explores what a second load of the address would. One load of
     /// a site is out at a time, since a document whose load is out is the site's unserved document being served.
+    /// None is loaded while the system is short of room (process.rs's room_is_short): one more instance would end another.
     fn route_candidates(&self) -> Vec<level1::Candidate> {
-        if self.stopping() {
+        if self.stopping() || room_is_short(&self.limits.tier) {
             return Vec::new();
         }
         let loading: Vec<&str> = self
