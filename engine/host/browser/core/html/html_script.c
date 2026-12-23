@@ -1724,6 +1724,7 @@ int html_script_exec_wait(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr)
     if (x->stage == SX_FETCH) {
         int taken = engine_parser_script_take(ctx, x->slot, &x->reply);
 
+        if (taken == ENGINE_PARSER_SCRIPT_OWED) return JS_STEP_YIELD;
         if (taken == 0) {
             x->spun = true;
             return step_spin_run(ctx, hdr, x->slot);

@@ -168,7 +168,9 @@ int64_t engine_park_parser_script(JSContext *ctx, const char *url, lxb_dom_eleme
 /* The reply to the park `slot` names, once it has landed on the running flow's path: 1 with `*reply` the reply
    record or a network error's null (owned) and the park gone from the register; 0 while it has not landed, and
    the parse asking spins (step_spin_run, under `slot`) and is re-entered once it has; -1 when no such park is held,
-   which is HTML §7.5.11 "Aborting a document load" step 2 cancelling it. */
+   which is HTML §7.5.11 "Aborting a document load" step 2 cancelling it; and ENGINE_PARSER_SCRIPT_OWED where the path
+   is past its point and the host still owes an answer, the rest taken: the machine yields and asks again. */
+enum { ENGINE_PARSER_SCRIPT_OWED = 2 };
 int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply);
 struct DynBody;
 /* HTML §8.1.4.2 "Fetching scripts"' classic decode of `reply`'s body in `doc_ctx`'s encoding, as a shared body
