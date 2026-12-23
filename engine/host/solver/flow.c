@@ -3161,6 +3161,10 @@ void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     flow_observed_class_moved(f);
 }
 
+int flow_drives_called(const Flow *f) {
+    return !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
+}
+
 int flow_path_driven(const Flow *f) {
     DCHECK(f != NULL, "a flow was asked whether it is this tool's own act, of no flow");
     DCHECK(f->orphan == 0 || f->orphan == 1,
@@ -3174,7 +3178,7 @@ int flow_path_driven(const Flow *f) {
     DCHECK(f->path_peer_driven == 0 || f->path_peer_driven == 1,
            "a flow's peer drive mark is neither set nor clear — flow_take_peer_marks writes it as a bit");
     return flow_mark_held(f, f->resume_pc.driven_at,
-                          f->orphan || f->user_acts_n > 0 || f->cand_src != NULL || f->path_peer_driven);
+                          flow_drives_called(f) > 0 || f->user_acts_n > 0 || f->cand_src != NULL || f->path_peer_driven);
 }
 
 int flow_attacker_acts_only(const Flow *f) {
@@ -3183,7 +3187,7 @@ int flow_attacker_acts_only(const Flow *f) {
 
 int flow_path_victim_driven(const Flow *f) {
     DCHECK(f != NULL, "a flow was asked whether a victim act or a drive gates its path, of no flow");
-    return f->orphan || victim_acts(f) > 0 || f->cand_src != NULL || f->path_peer_driven;
+    return flow_drives_called(f) > 0 || victim_acts(f) > 0 || f->cand_src != NULL || f->path_peer_driven;
 }
 
 int flow_path_victim_act(const Flow *f) {
@@ -8355,6 +8359,17 @@ static void flow_owed_unlink(Flow *f) {
     else g_owed_head = f->owed_next;
     if (f->owed_next) f->owed_next->owed_prev = f->owed_prev;
     f->owed_prev = f->owed_next = NULL;
+}
+
+long flow_restored_unasked(void) {
+    long n = 0;
+
+    for (int i = 0; flow_at(i); i++) {
+        const Flow *f = flow_at(i);
+
+        n += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
+    }
+    return n;
 }
 
 int flow_host_owed_count(void) {

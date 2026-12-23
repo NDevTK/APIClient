@@ -22610,10 +22610,11 @@ int main(int argc, char **argv) {
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
     /* A member read back whole stands at its coordinate from the start; one that waits there for a request the zone
        refused is never picked, and its series is not asked. */
-    for (int i = 0; resumed_doc && flow_at(i); i++) {
-        const Flow *f = flow_at(i);
+    if (resumed_doc) {
+        EngineFrontierCensus fc;
 
-        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
+        engine_frontier_census(&fc);
+        rs_rest = fc.restored_unasked;
     }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&

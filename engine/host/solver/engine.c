@@ -9326,7 +9326,6 @@ static int engine_orphan_claim_open(void) {
    would mint a member from inside a compile with no flow switched in, which the take asserts against. A body
    nobody claimed is held instead (engine_orphan_hold). Answers the mark to raise (quickjs.h's JSOrphanBornFn). */
 static int engine_orphan_hold(JSContext *ctx, JSValueConst fn);
-/* How many drives `f`'s path has called. */
 /* The names a drive's member is recorded and claimed by: JS_OrphanHash's of its body and JS_OrphanClosureName's of the
    closure, but one name of its own for an inline handler whose text the attacker writes, whose bytes no two worlds
    share. */
@@ -9341,13 +9340,9 @@ static uint64_t engine_closure_name(JSContext *ctx, JSValueConst fn) {
     return own ? own : JS_OrphanClosureName(ctx, fn);
 }
 
-static int engine_drives_called(const Flow *f) {
-    return f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
-}
-
 static int engine_orphan_born(JSContext *ctx, JSValueConst fn, int argc, void *opaque) {
     (void)opaque;
-    if (flow_running() && flow_running()->orphan) JS_ClosureSetDrives(fn, (uint32_t)engine_drives_called(flow_running()));
+    if (flow_running() && flow_running()->orphan) JS_ClosureSetDrives(fn, (uint32_t)flow_drives_called(flow_running()));
     /* The latch first, before the hash: this hook runs for every function object a page builds, so a session
        with no residue pays one load and one branch, not a fold over source text. */
     if (!g_orphan_claims_closed) {
@@ -10318,7 +10313,7 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
         return 0;
     }
     f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f), f->page_epoch,
-                                       (uint32_t)engine_drives_called(f));
+                                       (uint32_t)flow_drives_called(f));
     f->orphan_walk_gen = gen;
     f->orphan_walk_coord = engine_clock_coord();
     return engine_orphan_take(ctx, f);
@@ -10457,7 +10452,7 @@ static void engine_row_took(Flow *f, bool seed) {
    later event repeats its body in the chain and names its unknowns by its chain position (engine_orphan_call). */
 static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc, uint64_t hash, const char *why,
                               char *act) {
-    const int called = engine_drives_called(f);
+    const int called = flow_drives_called(f);
     const uint32_t doc = engine_fn_doc(ctx, fn);
     int pos = 0, recorded;
     void *dblob;
@@ -10951,7 +10946,7 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
     CHECK(key, "engine: OOM naming a scroll act");
     flow_act_asked_push(f, key);   /* before the fork, so both arms stand in the answer */
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_USER_SCROLL);
-    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    at = flow_drives_called(f);
     arm = decide_completion("(the person scrolls an observed target into view)", &dblob);
     if (arm == 1) {   /* a replay whose recorded path scrolled: this flow is the scrolling arm */
         DCHECK(dblob == NULL, "a recorded scroll choice handed back a sibling's decision state");
@@ -11026,7 +11021,7 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
     act = reclaim_strdup(CLOSE_REQUEST_ACT);
     CHECK(act, "engine: OOM spelling a close-request act");
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_CLOSE_REQUEST);
-    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    at = flow_drives_called(f);
     arm = decide_completion("(a potential close request arrives at the document)", &dblob);
     if (arm == 1) {   /* a replay whose recorded path sent it: this flow is the arm that performs it */
         DCHECK(dblob == NULL, "a recorded close-request choice handed back a sibling's decision state");
@@ -11086,7 +11081,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     act = strdup(OPEN_AGAIN_ACT);
     CHECK(act, "engine: OOM spelling an open act");
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_OPEN_AGAIN);
-    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    at = flow_drives_called(f);
     arm = decide_completion("(the attacker opens this page's address again in a new window)", &dblob);
     if (arm == 1) {   /* a replay whose recorded path opened the page again: this flow is that arm */
         DCHECK(dblob == NULL, "a recorded open choice handed back a sibling's decision state");
@@ -11400,7 +11395,7 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     if (strcmp(a->target, "document") && strcmp(a->target, "window") &&
         (el = element_by_creation_name(doc, document, a->target)) == NULL)
         return STEP_UNIT_NONE;
-    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    at = flow_drives_called(f);
     if (tool && !strcmp(a->kind, "scroll")) {
         char *loc;
 
@@ -18017,8 +18012,9 @@ static void engine_park_shed_stub(JSContext *ctx, Flow *f)
  * reaches a member, since the step answers ENGINE_STEP_PARKING and the ABI's intake refuses until DONE. So the
  * registry the cursor stands in keeps its members and their order, which `members` asserts at every step. */
 typedef enum { PARK_IDLE = 0, PARK_RESTORES, PARK_CUTS, PARK_VISITS, PARK_WRITES } ParkPhase;
-/* The members resting on the host as the park began to write, since a stub made after its write rests on nobody. */
-static long g_park_stood_owed;
+/* The members resting on the host as the park began to write, and those of them a residue gave back whole that never ran, since a
+   stub made after its write rests on nobody. */
+static long g_park_stood_owed, g_park_stood_unasked;
 static struct {
     ParkPhase phase;
     int next;       /* the registry position the phase resumes at */
@@ -18124,6 +18120,7 @@ static bool engine_park_step(JSContext *ctx)
         engine_retract_operations(ctx);
         cold_park_begin();
         g_park_stood_owed = flow_host_owed_count();
+        g_park_stood_unasked = flow_restored_unasked();
         g_park.phase = PARK_WRITES;
         return false;
     }
@@ -22116,6 +22113,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->park_moved_segs    = g_park_moved_segs;
     out->park_given_back    = g_park_given_back;
     out->host_owed          = g_park_given_back ? g_park_stood_owed : flow_host_owed_count();
+    out->restored_unasked   = g_park_given_back ? g_park_stood_unasked : flow_restored_unasked();
     out->park_shed_stubs    = g_park_shed_stubs;
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;
