@@ -478,6 +478,7 @@ static void dec_leave_path(void) {
     flow_priced_truncate(g_c);   /* the slots above the cursor are no longer this flow's */
     flow_born_cut(g_c);
     dec_cut_at_cursor();
+    solve_candidate_left(flow_running());
 }
 
 /* End the chain at the cursor: freeze the surviving prefix as dec_leave_path's comment says, and release this
@@ -2659,6 +2660,9 @@ int solver_decide_restartable_at(JSContext *ctx, JSValueConst cond, int nonforki
 /* decide.h's solver_outcome_key: the one speller of an outcome question's key, used by the walk and by the settle,
  * which must file facts under the names the walk looks up. */
 char *solver_outcome_key(JSValueConst over, const char *op, int c) {
+    return solver_outcome_key_of(concolic_ident_c(over), op, c);
+}
+char *solver_outcome_key_of(const char *ident, const char *op, int c) {
     /* Sized from the bound on `c`: solver_outcome asserts `n <= SOLVER_FORKED_BIT` (0x100) and outcome_next
        answers below n, so the widest value is `255`. A truncated completion would file two completions under one
        key; the DCHECKF fails if the bound and this size stop agreeing. */
@@ -2670,7 +2674,7 @@ char *solver_outcome_key(JSValueConst over, const char *op, int c) {
             "the outcome seam could not spell the completion its question is about (%d) — `which` is sized "
             "from SOLVER_FORKED_BIT, which bounds every completion a machine may declare, so a completion that "
             "does not fit means that bound and this buffer have stopped agreeing", c);
-    f[0] = concolic_ident_c(over); f[1] = op; f[2] = which;
+    f[0] = ident; f[1] = op; f[2] = which;
     return concolic_ident_compose("outcome", f, 3);
 }
 

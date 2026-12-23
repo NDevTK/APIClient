@@ -2847,12 +2847,16 @@ static void flow_resume_meet(Flow *f, int64_t coord) {
    the coordinate is made (a move at the coordinate itself, such as a unit's entry, comes before the work past it).
    Having made no move past the parked count on the way (flow_stand_at would have met it), it stands where the parked
    path stood when it holds the parked count of moves. A step that closes at the coordinate itself holding that count
-   stands there too, as the parked path's park did; holding fewer, its moves at the coordinate are still to come. Its
+   stands there too, as the parked path's park did; holding fewer, its moves at the coordinate are still to come, and so
+   is a wait the parked path made there, which moves its reply clock and lands replies with no work and no move. Its
    next move may come at no later pick, since the value order need not pick the member again, so the meet is asked
    here, at a point of the path. Asked at each step's close. */
 static void flow_resume_reach(Flow *f) {
     if (!f->resume_armed || f->resume_met || f->pc.path_work < f->resume_pc.path_work) return;
-    if (f->pc.path_work == f->resume_pc.path_work && f->pc.stand_moves < f->resume_pc.stand_moves) return;
+    if (f->pc.path_work == f->resume_pc.path_work &&
+        (f->pc.stand_moves < f->resume_pc.stand_moves || f->pc.reply_skip < f->resume_pc.reply_skip ||
+         f->pc.replies_taken < f->resume_pc.replies_taken))
+        return;
     DCHECKF(f->pc.stand_moves == f->resume_pc.stand_moves,
             "a replayed member reached its parked coordinate (path work %lld, parked %lld) with %lld stand moves, "
             "where its parked path had made %lld — its replay made fewer moves below the coordinate than the parked "
@@ -4158,28 +4162,30 @@ void flow_assembly_begin(Flow *f) {
     g_flows_assembling++;
 }
 
-/* The member's date (FlowBirth) becomes `path`, its path's work at the fork it just made. */
+/* The member's date (FlowBirth) becomes `path`, its path's length at the fork it just made. */
 static void flow_redate(Flow *f, int64_t path) {
     const int in = f->ix_in;
 
     DCHECKF((FlowBirth)path << 64 >= (f->ix_t.seq >> 64) << 64,
-            "a member forked at path work %lld, behind the fork it was last dated at", (long long)path);
+            "a member forked at path length %lld, behind the fork it was last dated at", (long long)path);
     if (in) flow_ix_remove(f);
     f->ix_t.seq = (FlowBirth)path << 64 | (uint64_t)f->ix_t.seq;
     if (in) flow_ix_insert(f);
 }
 
 void flow_assembly_end(Flow *f, Flow *parent) {
+    const int64_t length = f->pc.path_work + FLOW_FORK_WORK * (f->dec_blob ? decide_blob_cursor(f->dec_blob) : 0);
+
     DCHECK(f != NULL && f->assembling && !f->ix_in && !flow_host_owed(f),
            "a sibling's assembly ended on a flow that was not being assembled, or one something indexed or marked "
            "host-owed mid-assembly");
     f->assembling = 0;
     g_flows_assembling--;
     DCHECK(f->ix_t.seq >> 64 == 0 && f->pc.path_work >= 0, "a member's birth was dated twice");
-    f->ix_t.seq |= (FlowBirth)f->pc.path_work << 64;
+    f->ix_t.seq |= (FlowBirth)length << 64;
     flow_observed_class_moved(f);   /* what the assembly copied after the site: the marks, a drive, a payload, the acts */
     flow_ix_insert(f);
-    flow_redate(parent, f->pc.path_work);
+    flow_redate(parent, length);
 }
 
 int flow_assembling(void) { return g_flows_assembling; }
