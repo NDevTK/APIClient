@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks core/css/css_property_consumer.c's table against the code: a row's consumer names the property, or calls the row's
 // reader, in its own sources. A row that claims a consumer the code does not have is a declaration with no effect that no run
-// reports.
+// reports. A row that claims to reach no layout is not named where layout reads (core/css/css_property_consumer.h).
 //
 //   node engine/propconsumergate.mjs [root]
 //
@@ -25,6 +25,22 @@ const SOURCES = {
   ANIMATION: ['animation/css_animations.c', 'animation/css_transitions.c'],
   STYLE: ['css/css_container.c', 'css/container_selector.c'],
 };
+// The sources whose answers a layout job keeps across a change of ink (core/layout/layout_job.h).
+SOURCES.LAID = ['layout/', 'dom/element_view.c'];
+const HIT_TEST = 'layout/hit_test.c';   // reads the styles as they are when it is asked, and is kept by nothing
+// Named there for another reason than its computed value.
+const BACKGROUND = ['attachment', 'clip', 'color', 'image', 'origin', 'position', 'size'].map((s) => `background-${s}`);
+const SIDES = ['top', 'right', 'bottom', 'left'];
+const APART = new Map([
+  // layout_theme.c: whether the author's origin declares one takes a control's theme away. No animated value does.
+  ...[...BACKGROUND, ...SIDES.map((s) => `border-${s}-color`)].map((n) => [n, 'layout_theme.c']),
+  // used_value.c works a radius out for painting and the hit test.
+  ...['top-left', 'top-right', 'bottom-left', 'bottom-right'].map((c) => [`border-${c}-radius`, 'used_value.c']),
+  // layout_theme.c: css_property_effect_reach answers for the fields it is read of.
+  ['box-shadow', 'layout_theme.c'],
+  // table_wrapper.c: which of a table's two boxes a property is of.
+  ['opacity', 'table_wrapper.c'],
+]);
 const UNREAD = new Set(['PLATFORM', 'NONE_YET']);
 
 function* files(dir) {
@@ -58,8 +74,10 @@ function code(source) {
 const text = new Map();
 for (const f of files(core)) text.set(relative(core, f), code(readFileSync(f, 'utf8')));
 
-function reads(consumer, token) {
-  for (const [f, s] of text) if (SOURCES[consumer].some((p) => f.startsWith(p)) && token.test(s)) return true;
+function reads(consumer, token, apart) {
+  for (const [f, s] of text)
+    if (SOURCES[consumer].some((p) => f.startsWith(p)) && !(consumer === 'LAID' && (f === HIT_TEST || f === `layout/${apart}`)) &&
+        token.test(s)) return true;
   return false;
 }
 
@@ -68,7 +86,7 @@ const tokenOf = (name, reader) =>
   reader ? new RegExp(`\\b${reader}\\s*\\(`)
          : new RegExp(`"${escaped(name)}"|\\bCSS_PROPERTY_${name.toUpperCase().replace(/-/g, '_')}\\b`);
 
-const rows = [...(text.get(TABLE) ?? '').matchAll(/\{ "([a-z-]+)", CSS_CONSUMER_([A-Z_]+), (?:NULL|"(\w+)"), (?:true|false) \}/g)];
+const rows = [...(text.get(TABLE) ?? '').matchAll(/\{ "([a-z-]+)", CSS_CONSUMER_([A-Z_]+), CSS_REACH_([A-Z]+), (?:NULL|"(\w+)"), (?:true|false) \}/g)];
 const failures = [];
 if (rows.length === 0) failures.push(`${TABLE} has no row this gate can read`);
 // The gate's own controls: a property layout reads is found there, and an invented one nowhere.
@@ -76,7 +94,9 @@ if (!reads('LAYOUT', tokenOf('width'))) failures.push('the armed control failed:
 if (reads('LAYOUT', tokenOf('invented-property'))) failures.push('the negative control failed: `invented-property` was found');
 for (let i = 1; i < rows.length; i++)
   if (rows[i - 1][1] >= rows[i][1]) failures.push(`the rows are not in byte order at \`${rows[i][1]}\``);
-for (const [, name, consumer, reader] of rows) {
+for (const [, name, consumer, reach, reader] of rows) {
+  if (reach !== 'LAYOUT' && reads('LAID', tokenOf(name, reader), APART.get(name)))
+    failures.push(`\`${name}\` claims to reach no layout, and a layout source ${reader ? `calls ${reader}()` : 'names it'}`);
   if (UNREAD.has(consumer)) continue;
   if (!SOURCES[consumer]) failures.push(`\`${name}\` names ${consumer}, which this gate has no sources for`);
   else if (!reads(consumer, tokenOf(name, reader)))

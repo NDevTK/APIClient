@@ -17,6 +17,7 @@
 
 #include "quickjs.h"
 #include "core/css/css_cascaded_style.h"
+#include "core/css/css_property_consumer.h"
 
 /* Adds the declarations of `el`'s effect stack to its open collection `s` at Order of Appearance position `seq`. Asked inside a
    cascade record that applies animations (css_cascade_pass_animations_apply), after `el`'s own rules were matched. */
@@ -31,6 +32,10 @@ char *effect_stack_animation_value(JSContext *ctx, lxb_dom_element_t *el, JSValu
    value is: for each property it animates, the two keyframes around its progress and how far between them it is, which is
    left out between two keyframes that declare the same. OWNED. */
 char *effect_stack_sample(JSContext *ctx, JSValueConst animation);
+
+/* The most a property the effect `fx` of an animation has keyframes for reaches (core/css/css_property_consumer.h), in effect or
+   not, and the element it reaches in `*el`, a pseudo-element's originating one: NULL where it has no target or no keyframes. */
+CssPropertyReach effect_stack_reach(JSContext *ctx, JSValueConst fx, lxb_dom_element_t **el);
 
 /* Web Animations §6.4's commitStyles() partial effect stack: `el`'s effects of a composite order up to `animation`'s, and its own
    whatever its replace state, over the base style. `put` is given each property `animation` targets with its value there. Asked

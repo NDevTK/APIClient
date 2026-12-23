@@ -187,9 +187,10 @@ void layout_job_release(LayoutJob *job);
 LayoutJob *layout_job_take_after_change(void);
 /* An input of layout was written that is no cascade input. */
 void layout_input_written(void);
-/* A cascade input was written that no answer of layout's is a function of, and `job` is what the flow keeps: its styles go
-   and its layout stays (solver/flow.c's flow_running_cascade_ink_written). */
-void layout_job_restyled(LayoutJob *job);
+/* A cascade input was written that no answer of layout's is a function of, and `job` is what the flow keeps: the styles it
+   reaches go, those of `el` and of what is below it or every one where `el` is NULL, and its layout stays (solver/flow.c's
+   flow_running_cascade_ink_written). */
+void layout_job_restyled(LayoutJob *job, lxb_dom_element_t *el);
 /* Whether the running flow keeps a layout the next step would take. */
 bool layout_job_kept(void);
 /* Frees `job` whatever it holds: a flow's kept one at a write or the flow's teardown (solver/flow.c). */
@@ -315,8 +316,8 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at);
 void layout_job_drive_end(LayoutJobDrive *d);
 
 /* A drive whose driver rests (a step machine's, on its entered job). `begin_resting` asserts it is the job's
-   outermost drive, takes every suspended entry the last activation left as its own and computes them first, so
-   the step asks again over their answers; it answers false when an allowance was spent computing them, and the
+   outermost drive, takes every suspended entry the last activation left as its own and computes them first, and asks the
+   styles a restyle let go, so the step asks again over their answers; it answers false when an allowance was spent computing them, and the
    step then rests asking nothing, since an ask could meet one of them still suspended
    (a driver whose loop drives first may discard the answer, which that drive repeats). `spent` answers whether
    this activation has spent rest_unit_items(REST_UNIT_LAYOUT_WORK) of engine work, tested its

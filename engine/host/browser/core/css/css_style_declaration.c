@@ -5244,29 +5244,6 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     return s;
 }
 
-/* Whether a declaration of `name` reaches ink alone: no layout question (core/layout/layout_question.h) and nothing a
-   layout job records reads its computed value. */
-static bool cssd_ink_property(const char *name)
-{
-    static const char *const INK[] = {
-        "accent-color", "background-attachment", "background-clip", "background-color", "background-image",
-        "background-origin", "background-position", "background-repeat", "background-size", "border-bottom-color",
-        "border-bottom-left-radius", "border-bottom-right-radius", "border-left-color", "border-right-color",
-        "border-top-color", "border-top-left-radius", "border-top-right-radius", "box-shadow", "caret-color", "color",
-        "cursor", "fill", "fill-opacity", "fill-rule", "image-rendering", "mask-clip", "mask-composite", "mask-image",
-        "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "opacity", "outline-color", "outline-offset",
-        "outline-style", "outline-width", "pointer-events", "stop-color", "stop-opacity", "stroke-linecap",
-        "stroke-linejoin", "stroke-opacity", "text-decoration-color", "text-decoration-line", "text-decoration-style",
-        "text-shadow", "transition-behavior", "transition-delay", "transition-duration", "transition-property",
-        "transition-timing-function", "user-select",
-    };
-    size_t i;
-
-    for (i = 0; i < sizeof INK / sizeof INK[0]; i++)
-        if (strcmp(INK[i], name) == 0) return true;
-    return false;
-}
-
 /* What the declarations of rule `rule` of `view`, parsed as `p`, reach. */
 static CssomStateEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, uint32_t rule)
 {
@@ -5278,14 +5255,14 @@ static CssomStateEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleC
     if (sd != NULL) {
         for (j = 0; j < sd->n; j++) {
             if (sd->value[j] == NULL) continue;
-            if (!cssd_ink_property(sd->name[j])) return CSSOM_STATE_LAYOUT;
+            if (css_property_reach(sd->name[j]) == CSS_REACH_LAYOUT) return CSSOM_STATE_LAYOUT;
             effect = CSSOM_STATE_INK;
         }
         return effect;
     }
     k = cssd_block_new(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len);
     for (j = 0; j < k->d.n && effect != CSSOM_STATE_LAYOUT; j++)
-        effect = cssd_ink_property(k->d.v[j].name) ? CSSOM_STATE_INK : CSSOM_STATE_LAYOUT;
+        effect = css_property_reach(k->d.v[j].name) == CSS_REACH_LAYOUT ? CSSOM_STATE_LAYOUT : CSSOM_STATE_INK;
     css_matched_block_unref(&k->shared);
     return effect;
 }
@@ -5389,6 +5366,17 @@ bool cssom_style_ask(lxb_dom_element_t *el)
            "an element's style answered \"not yet\" with no question suspended and no allowance spent, so its "
            "step's next activation would ask the same thing over the same state for ever");
     return ready;
+}
+
+bool cssom_restyled_ask(void)
+{
+    lxb_dom_element_t *el;
+
+    while ((el = css_cascade_pass_let_go()) != NULL) {
+        if (!cssom_style_ask(el)) return false;
+        css_cascade_pass_let_go_asked();
+    }
+    return true;
 }
 
 void cssom_style_settle(lxb_dom_element_t *el)
