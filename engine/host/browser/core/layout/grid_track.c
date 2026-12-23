@@ -127,19 +127,32 @@ static CssPx gt_minimum_contribution(lxb_dom_element_t *item, IntrinsicInlineSiz
     return intrinsic_outer_contribution(item, used).min_content;
 }
 
-/* One item's contributions to its row (§11.5), which are one outer size here. The item is a block container
-   whose min-content and max-content block sizes are both its automatic block size (css-sizing-3 §5.1
-   "Intrinsic Sizes"), measured at its used column width, and §6.6's content size suggestion is that same
-   size, so the minimum contribution equals them. A percentage among the item's block-axis sizes is cyclic
-   here, and css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes" treats a preferred or
+/* The row's twin of `gt_minimum_contribution`'s inner size, for an item `content` tall whose height behaves as auto. */
+static CssPx gt_row_minimum(lxb_dom_element_t *item, CssPx content, bool content_based, const CssPx *area_max)
+{
+    CssPx m, around;
+
+    if (intrinsic_declared_sizing_px(item, INTRINSIC_AXIS_VERTICAL, "min-height", CSS_KEYWORD_AUTO, &m)) return m;
+    if (scroll_container_is(item) || !content_based) return css_px(0.0);
+    if (area_max == NULL) return content;
+    around = css_px_add(css_px_add(used_value_border_edge_from_content_px(item, css_px(0.0), true),
+                                   item_edges_wrapper_extent(item, true)),
+                        css_px_add(used_value_px(item, "margin-top"), used_value_px(item, "margin-bottom")));
+    return css_px_min(content, css_px_max(css_px_sub(*area_max, around), css_px(0.0)));
+}
+
+/* One item's contributions to its row (§11.5): `*minimum`, and `*content` for its min-content and max-content ones, which are
+   one size. The item is a block container whose min-content and max-content block sizes are both its automatic block size
+   (css-sizing-3 §5.1 "Intrinsic Sizes"), measured at its used column width. A percentage among the item's block-axis sizes
+   is cyclic here, and css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes" treats a preferred or
    maximum one as its initial value and resolves a minimum one against zero: the row context this runs in
    gives the item's grid area no block size, so used_value.c's percentage arms answer both. A `calc()`
    minimum mixing a length is refused by name. False is "not yet". */
-static bool gt_row_contribution_ask(lxb_dom_element_t *item, CssPx *out)
+static bool gt_row_contribution_ask(lxb_dom_element_t *item, bool content_based, const CssPx *area_max, GridContribution *out)
 {
     static const char *const SIZES[] = { "height", "min-height", "max-height" };
     ReplacedElement rep;
-    CssPx content, unused;
+    CssPx content, unused, least, around;
     char buf[160];
     size_t i;
 
@@ -169,9 +182,12 @@ static bool gt_row_contribution_ask(lxb_dom_element_t *item, CssPx *out)
     }
     /* A table item's wrapper holds its captions outside the table box (core/layout/item_edges.h). */
     if (!item_edges_ask(item)) return false;
-    *out = css_px_add(css_px_add(used_value_border_edge_from_content_px(item, content, true),
-                                 item_edges_wrapper_extent(item, true)),
-                      css_px_add(used_value_px(item, "margin-top"), used_value_px(item, "margin-bottom")));
+    least = rep.replaced || !used_value_height_behaves_as_auto(item) ? content
+                                                                     : gt_row_minimum(item, content, content_based, area_max);
+    around = css_px_add(item_edges_wrapper_extent(item, true),
+                        css_px_add(used_value_px(item, "margin-top"), used_value_px(item, "margin-bottom")));
+    out->minimum = css_px_add(used_value_border_edge_from_content_px(item, least, true), around);
+    out->min_content = out->max_content = css_px_add(used_value_border_edge_from_content_px(item, content, true), around);
     return true;
 }
 
@@ -460,7 +476,7 @@ static bool gt_area_fixed_max(const GridAxisSizing *g, size_t start, size_t span
 }
 
 /* One item's contributions on the axis. Columns: §11.5's minimum contribution and the min-content and max-content ones.
-   Rows: the one outer size for all three. False is "not yet". */
+   Rows: the minimum one, and one size for both others. False is "not yet". */
 static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named, GridContribution *out)
 {
     IntrinsicInlineSizes c;
@@ -489,9 +505,8 @@ static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named,
         return true;
     }
     if (g->vertical) {
-        if (!gt_row_contribution_ask(item, &out->minimum)) return false;
-        out->min_content = out->max_content = out->minimum;
-        return true;
+        return gt_row_contribution_ask(item, gt_auto_minimum_applies(g, out->start, out->span),
+                                       gt_area_fixed_max(g, out->start, out->span, &area_max) ? &area_max : NULL, out);
     }
     if (!intrinsic_inline_sizes_ask(item)) return false;
     c = intrinsic_inline_contributions(item);
