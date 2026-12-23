@@ -88,21 +88,26 @@ void css_transform_matrix_map(CssTransformMatrix m, CssPx x, CssPx y, CssPx *out
    a matrix that is singular, or a point on the plane's horizon. */
 bool css_transform_matrix_unmap(CssTransformMatrix m, CssPx x, CssPx y, CssPx *out_x, CssPx *out_y);
 
+/* The smallest rectangle, axis-aligned, that holds the four corners `m` maps those of `r` (x, y, width, height) to, back into
+   `r`: Geometry Interfaces §3's DOMRect has no angle, so it is what css-transforms-1 §2's client rectangles and css-overflow-3
+   §3.3's scrollable overflow measure of a transformed box. */
+void css_transform_matrix_map_rect(CssTransformMatrix m, CssPx r[4]);
+
 /* §2's matrix of `list` with no reference box, every function post-multiplied left to right: Geometry Interfaces
    §6.2's "Transform all <transform-function>s to 4x4 abstract matrices". Every length must be absolute (asserted;
    an unwritten length is a zeroed absolute one). */
 CssTransformMatrix3d css_transform_list_matrix3d(const CssTransformList *list);
 
-/* §2's CURRENT TRANSFORMATION MATRIX — "From the perspective of the user an element effectively accumulates
-   all the transform properties of its ancestors as well as any local transform applied to it", computed as
-   that section says: "by post-multiplying all transformation matrices starting from the viewport coordinate
-   system and ending with the transformation matrix of an element". The chain is `el` and its ancestor ELEMENTS
-   in its own document, which is the same chain core/css/css_transform.h walks and the same one CSSOM VIEW §6's
-   "the transforms that apply to the element and its ancestors" names. */
-CssTransformMatrix css_transform_matrix_current(lxb_dom_element_t *el);
-/* The product over `el` and its ancestors below `stop`, one of them or NULL for all: the map from `el`'s place in layout to
-   the plane `stop`'s content is laid on. */
+/* css-transforms-1 §2's current transformation matrix, "computed by post-multiplying all transformation matrices starting from the
+   viewport coordinate system and ending with the transformation matrix of an element", over `el` and its ancestor elements below
+   `stop`, one of them, or for NULL all: the map from `el`'s place in layout to the plane `stop`'s content is laid on. */
 CssTransformMatrix css_transform_matrix_within(lxb_dom_element_t *el, lxb_dom_element_t *stop);
+/* The same map with every box where the scroll positions put it: each matrix applies to its element's box after what scrolls
+   inside it and before what it scrolls in, so a scaled box in a scroll container is scrolled by the container's own pixels. It
+   answers in the layout's coordinates of `stop` with `stop`'s own displacement not taken off, or for NULL in those of the
+   initial containing block, which the window's scroll moves. The caller has asked `el`'s displacement
+   (core/layout/sticky_position.h) beside css_transform_matrix_current_ask. */
+CssTransformMatrix css_transform_matrix_shown(lxb_dom_element_t *el, lxb_dom_element_t *stop);
 
 /* Whether `el`'s own matrix can be more than a translation of its plane, so its box is painted on a plane of its own
    (core/dom/element_view.h's ElementViewFrame). Read from computed values alone. */
