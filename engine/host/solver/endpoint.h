@@ -325,11 +325,13 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
      `shaped`: a piece of the request is the attacker's (`attackerRooted`).
      `opened`: the page sends it once it is open as this run opened it, by itself or after a person's act: some sighting's
        path posts no message of the attacker's and takes no arm over an attacker source that its own run did not.
-     `triggered`: each reached sighting needs such a message or value, so the request is not sent without the attacker.
+     `triggered`: each reached sighting needs such a message or value, so the request is not sent without the attacker,
+       and a run handed only what an attacker's page does sent it (a `verified` witness).
+     `unproven`: the same, and no such run sent it: the values its path took may be none an address or a message has.
      `none`: no sighting is reached.
    `victimAct` is null where no sighting reads `opened`, else whether each that does stands behind a person's act.
    `triggers` holds what the others needed, each once, as `{victimAct, sources}` in `attackerNeeds`' form, and is empty for
-   every other part: a shaped request states what its own piece needs in `attackerNeeds`. */
+   `shaped`, `opened` and `none`: a shaped request states what its own piece needs in `attackerNeeds`. */
 /* `attackerRooted`: false, or `{address?, headers?, body?, victimAct}`, which marks the record
    security-relevant: each piece an attacker source rooted on a path an attacker reaches (every act on it one the
    attacker performs or a victim performs on the page) names its first such sighting's root (`headers` as an

@@ -139,6 +139,8 @@ pub enum PartKind {
     Shaped,
     /// The request is sent only where an attacker brings something about: `triggers`.
     Triggered,
+    /// Sent only for a message or a value of the attacker's, which no run handed only that has shown it can bring.
+    Unproven,
     /// The open page sends it, by itself or after a person's act.
     Opened,
     /// No sighting is on a path an attacker reaches.
