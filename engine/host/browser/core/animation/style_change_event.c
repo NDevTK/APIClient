@@ -163,8 +163,14 @@ static int walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSCo
     int rc;
 
     if (*walk == NULL) {
-        lxb_dom_document_t *doc = document_associated(docctx);
+        JSValue record = document_animations_record(docctx);
 
+        /* The time the animated values answer at is this task's before a cascade record holds one. */
+        JS_FreeValue(docctx, document_animations_now(docctx, record));
+        JS_FreeValue(docctx, record);
+    }
+    if (*walk == NULL) {
+        lxb_dom_document_t *doc = document_associated(docctx);
         bool stale = document_animations_style_stale(docctx);
 
         if (!stale && !loads) return 0;
