@@ -186,6 +186,8 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "overflow-wrap", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "overflow-x", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "overflow-y", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
+    { "overscroll-behavior-x", CSS_CONSUMER_INPUT, CSS_REACH_NOTHING, NULL, true },
+    { "overscroll-behavior-y", CSS_CONSUMER_INPUT, CSS_REACH_NOTHING, NULL, true },
     { "padding-bottom", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "padding-left", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "padding-right", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },

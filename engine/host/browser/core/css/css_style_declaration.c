@@ -4638,6 +4638,9 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     /* css-scrollbars-1 §2's scrollbar-color and css-overflow-3 §5.2's scrollbar-gutter, each `Initial: auto`; lexbor's registry
        has neither. */
     { "scrollbar-color", "auto" }, { "scrollbar-gutter", "auto" },
+    /* css-overscroll-1 §4.3 and §4.4, each `Initial: auto`; lexbor's registry has none. */
+    { "overscroll-behavior-x", "auto" }, { "overscroll-behavior-y", "auto" },
+    { "overscroll-behavior-inline", "auto" }, { "overscroll-behavior-block", "auto" },
     /* css-images-3 §4.6 "Positioning Objects: the object-position property", `Initial: 50% 50%`; lexbor's registry has
        none. */
     { "object-position", "50% 50%" },
