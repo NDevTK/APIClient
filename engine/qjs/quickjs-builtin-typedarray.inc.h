@@ -215,8 +215,8 @@ bool JS_IsDetachedBufferSource(JSValueConst obj)
 static size_t js_buffer_view_byte_length(JSObject *p);
 
 /* The most recent span still describing byte `b`, or NULL — the recency and witness rules js_ab_span_get
-   applies, asked per byte. */
-static const JSArrayBufferSpan *js_ab_span_owner(const JSArrayBuffer *abuf, uint32_t b)
+   applies, asked per byte; `examples` asks it of the world every unknown offset is its example in. */
+static const JSArrayBufferSpan *js_ab_span_owner(const JSArrayBuffer *abuf, uint32_t b, bool examples)
 {
     int i;
 
@@ -225,8 +225,11 @@ static const JSArrayBufferSpan *js_ab_span_owner(const JSArrayBuffer *abuf, uint
 
         if (b < s->offset || (uint64_t)b >= (uint64_t)s->offset + s->extent)
             continue;
-        if (s->kind == JS_AB_SPAN_ANY)
+        if (s->kind == JS_AB_SPAN_ANY) {
+            if (examples && s->stored)
+                continue;
             return s;
+        }
         if (s->kind == JS_AB_SPAN_IMAGE) {
             if (abuf->data[b] == str8(JS_VALUE_GET_STRING(s->image))[b - s->offset])
                 return s;
@@ -240,9 +243,10 @@ static const JSArrayBufferSpan *js_ab_span_owner(const JSArrayBuffer *abuf, uint
 }
 
 /* The unknown pieces of bytes [lo, hi) of `abuf` (whose object is `bufobj`), each run of bytes one span still
-   describes, with offsets relative to `lo`; *ppieces is owned by the caller (JS_FreeBufferUnknowns). */
+   describes, with offsets relative to `lo`; *ppieces is owned by the caller (JS_FreeBufferUnknowns). `examples` is
+   js_ab_span_owner's. */
 static int js_ab_unknown_pieces(JSContext *ctx, const JSArrayBuffer *abuf, JSObject *bufobj, uint32_t lo,
-                                uint32_t hi, JSUnknownPiece **ppieces)
+                                uint32_t hi, JSUnknownPiece **ppieces, bool examples)
 {
     JSUnknownPiece *pieces = NULL;
     uint32_t b, e;
@@ -252,11 +256,11 @@ static int js_ab_unknown_pieces(JSContext *ctx, const JSArrayBuffer *abuf, JSObj
     if (abuf->n_span == 0 || abuf->detached || abuf->data == NULL)
         return 0;
     for (b = lo; b < hi; b = e) {
-        const JSArrayBufferSpan *s = js_ab_span_owner(abuf, b);
+        const JSArrayBufferSpan *s = js_ab_span_owner(abuf, b, examples);
         JSUnknownPiece *u;
 
         e = b + 1;
-        while (e < hi && js_ab_span_owner(abuf, e) == s)
+        while (e < hi && js_ab_span_owner(abuf, e, examples) == s)
             e++;
         if (!s)
             continue;
@@ -329,8 +333,7 @@ static int js_ta_window_at_unknown_offset(JSContext *ctx, const JSTypedArray *ta
     return 1;
 }
 
-/* see quickjs-step.h */
-int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **ppieces)
+static int js_buffer_source_unknowns(JSContext *ctx, JSValueConst obj, bool examples, JSUnknownPiece **ppieces)
 {
     JSArrayBuffer *abuf = js_buffer_source_buffer(obj);
     JSObject *p = JS_VALUE_GET_OBJ(obj), *bufobj = p;
@@ -358,8 +361,8 @@ int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **p
         hi = lo + (uint32_t)js_buffer_view_byte_length(p);
         extent = js_dup(ta->length_unknown);
     }
-    n = abuf->data == NULL ? 0 : js_ab_unknown_pieces(ctx, abuf, bufobj, lo, hi, ppieces);
-    if (ta && !JS_IsUninitialized(ta->offset_unknown) && hi > lo)
+    n = abuf->data == NULL ? 0 : js_ab_unknown_pieces(ctx, abuf, bufobj, lo, hi, ppieces, examples);
+    if (ta && !JS_IsUninitialized(ta->offset_unknown) && hi > lo && !(examples && js_concolic_held(ta->offset_unknown)))
         n = js_ta_window_at_unknown_offset(ctx, ta, hi - lo, ppieces, n);
     if (JS_IsUninitialized(extent))
         return n;
@@ -387,6 +390,34 @@ int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **p
     JS_FreeValue(ctx, extent);
     *ppieces = pieces;
     return n + 1;
+}
+
+/* see quickjs-step.h */
+int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **ppieces)
+{
+    return js_buffer_source_unknowns(ctx, obj, false, ppieces);
+}
+
+int JS_BufferSourceExampleUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **ppieces)
+{
+    return js_buffer_source_unknowns(ctx, obj, true, ppieces);
+}
+
+JSValue JS_NewArrayBufferOfSource(JSContext *ctx, JSValueConst obj)
+{
+    const JSArrayBuffer *src = js_buffer_source_buffer(obj);
+    JSObject *p = JS_VALUE_GET_OBJ(obj);
+    const bool whole = p->class_id == JS_CLASS_ARRAY_BUFFER || p->class_id == JS_CLASS_SHARED_ARRAY_BUFFER;
+    const uint32_t at = whole ? 0 : p->u.typed_array->offset;
+    uint32_t n = 0;
+    JSValue r;
+
+    if (!src->detached && src->data)
+        n = whole ? (uint32_t)src->byte_length : (uint32_t)js_buffer_view_byte_length(p);
+    r = JS_NewArrayBufferCopy(ctx, n ? src->data + at : (const uint8_t *)"", n);
+    if (!JS_IsException(r))
+        js_ab_spans_copy(ctx, js_buffer_source_buffer(r), 0, src, at, n);
+    return r;
 }
 
 void JS_FreeBufferUnknowns(JSContext *ctx, JSUnknownPiece *pieces, int n)
@@ -1696,7 +1727,8 @@ static void js_ta_set_span_at(JSContext *ctx, JSTAIdx *s, JSObject *p, int64_t k
     ops[1] = js_int64(k);
     at = g_concolic.derived(ctx, step, ops, 2, s->off_have ? js_int64(s->idx + k) : JS_UNDEFINED);
     DCHECK(!JS_IsUninitialized(at), "an unknown targetOffset derived no unknown target index");
-    js_ab_span_set_any(ctx, p->u.typed_array->buffer, at, js_value_is_concolic(v) ? v : JS_UNINITIALIZED);
+    js_ab_span_set_any(ctx, p->u.typed_array->buffer, at, js_value_is_concolic(v) ? v : JS_UNINITIALIZED,
+                       s->off_have);
     JS_FreeValue(ctx, at);
 }
 
@@ -1799,17 +1831,37 @@ static int js_ta_set_from_ta_unknown(JSContext *ctx, JSTAIdx *s, JSValue cb_resu
         bool got = js_get_fast_array_element(ctx, sp, (uint32_t)k, &vals[k]);
         DCHECK(got, "a source element below its stored count has no value");
     }
-    for (k = 0; k < n; k++) {
-        if (!JS_IsUninitialized(s->offset_v))
-            js_ta_set_span_at(ctx, s, p, k, vals[k], ta_index_step);
-        if (!JS_IsUninitialized(s->offset_v) && !s->off_have) {
-            JS_FreeValue(ctx, vals[k]);
-        } else if (JS_SetPropertyValue(ctx, js_object_value(p), js_int64(s->idx + k), vals[k], JS_PROP_THROW) < 0) {
-            for (k++; k < n; k++) JS_FreeValue(ctx, vals[k]);
-            js_free(ctx, vals);
-            return -1;
+    if (!JS_IsUninitialized(s->offset_v)) {
+        /* A run of known elements is one write at an unknown place. */
+        for (k = 0; k < n; k++)
+            if (k == 0 || js_value_is_concolic(vals[k]) || js_value_is_concolic(vals[k - 1]))
+                js_ta_set_span_at(ctx, s, p, k, vals[k], ta_index_step);
+    }
+    if (JS_IsUninitialized(s->offset_v) || s->off_have) {
+        if (p->class_id == sp->class_id && JS_IsUninitialized(sta->offset_unknown) &&
+            JS_IsUninitialized(ta->offset_unknown) && !typed_array_is_immutable(p)) {
+            /* step 21's byte copy, with what the source's bytes are of */
+            const int shift = typed_array_size_log2(p->class_id);
+            JSArrayBuffer *to = ta->buffer->u.array_buffer, *of = sta->buffer->u.array_buffer;
+
+            cow_capture_bytes(ctx, p);
+            js_ab_spans_copy(ctx, to, ta->offset + (uint32_t)(s->idx << shift), of, sta->offset, (uint32_t)(n << shift));
+            if (n > 0)
+                memmove(to->data + ta->offset + (s->idx << shift), of->data + sta->offset, (size_t)n << shift);
+        } else {
+            for (k = 0; k < n; k++) {
+                const JSValue el = vals[k];
+
+                vals[k] = JS_UNDEFINED;
+                if (JS_SetPropertyValue(ctx, js_object_value(p), js_int64(s->idx + k), el, JS_PROP_THROW) < 0) {
+                    for (; k < n; k++) JS_FreeValue(ctx, vals[k]);
+                    js_free(ctx, vals);
+                    return -1;
+                }
+            }
         }
     }
+    for (k = 0; k < n; k++) JS_FreeValue(ctx, vals[k]);
     js_free(ctx, vals);
     if (!JS_IsUninitialized(sta->length_unknown) && n == sp->u.array.count) {
         v = js_ta_get_past_example(ctx, sp, (uint32_t)n);
@@ -1818,7 +1870,7 @@ static int js_ta_set_from_ta_unknown(JSContext *ctx, JSTAIdx *s, JSValue cb_resu
                 js_ta_set_span_at(ctx, s, p, n, v, ta_index_step);
             } else {
                 at = js_ta_byte_index(ctx, ta, (s->idx + n) << typed_array_size_log2(p->class_id));
-                js_ab_span_set_any(ctx, ta->buffer, at, v);
+                js_ab_span_set_any(ctx, ta->buffer, at, v, true);   /* the example's source ends before it */
                 JS_FreeValue(ctx, at);
             }
         }
