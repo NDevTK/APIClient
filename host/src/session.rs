@@ -4003,7 +4003,8 @@ impl Session {
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
-        let findings = v.panel.findings.fold(feed);
+        let folded = v.panel.findings.fold(feed);
+        let findings = v.panel.findings.solver_works(solver.works(), feed) || folded;
         let page = v.history.current_url();
         let moved = page.is_some_and(|url| v.panel.api.on_page(url));
         let api = v.panel.api.fold(feed) || moved;
