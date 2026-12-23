@@ -363,6 +363,17 @@ static const char *const LH_SCROLL_PADDING[] = {
 static const char *const LH_SCROLL_PADDING_BLOCK[]  = { "scroll-padding-block-start",  "scroll-padding-block-end"  };
 static const char *const LH_SCROLL_PADDING_INLINE[] = { "scroll-padding-inline-start", "scroll-padding-inline-end" };
 
+/* css-overscroll-1 §4.1's `overscroll-behavior`, "overscroll-behavior-x and overscroll-behavior-y in that order". */
+static const char *const LH_OVERSCROLL[] = { "overscroll-behavior-x", "overscroll-behavior-y" };
+
+/* The keyword set of a longhand whose whole value is one keyword and which lexbor's registry does not carry. */
+static bool css_sh_own_keyword_longhand(const char *longhand, CssKeywordSet *set)
+{
+    if (strncmp(longhand, "overscroll-behavior-", 20) != 0) return false;
+    *set = CSS_KEYWORDS_OVERSCROLL_BEHAVIOR;
+    return true;
+}
+
 /* Component `w` (`n` bytes) as registry longhand `longhand`'s specified value, numbers in `form`, or NULL where
    its grammar refuses it. A CSS-wide keyword is a whole value (css-cascade-5 §3 "Shorthand Properties") and
    never a component, though the longhand's own grammar admits it. OWNED. */
@@ -1192,6 +1203,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
             { "inset", SIDES, 4 },
             { "inset-block", LH_INSET_BLOCK, 2 },         { "inset-inline", LH_INSET_INLINE, 2 },
             { "margin-block", LH_MARGIN_BLOCK, 2 },       { "margin-inline", LH_MARGIN_INLINE, 2 },
+            { "overscroll-behavior", LH_OVERSCROLL, 2 },
             { "padding-block", LH_PADDING_BLOCK, 2 },     { "padding-inline", LH_PADDING_INLINE, 2 },
             { "scroll-margin", LH_SCROLL_MARGIN, 4 },     { "scroll-margin-block", LH_SCROLL_MARGIN_BLOCK, 2 },
             { "scroll-margin-inline", LH_SCROLL_MARGIN_INLINE, 2 },
@@ -1217,8 +1229,17 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
             comp = (m == 4) ? SIDE_OF[n][side] : ((side == 1 && n > 1) ? 1 : 0);
             for (k = 0; k < n; k++) {
                 /* A row's longhands share one `Value:` line, so `lh[k]`'s grammar is component k's. */
-                c[k] = css_scroll_offset_is(lh[k]) ? css_scroll_offset_component(lh[k], w[k], wl[k])
-                                                   : registry_component(lh[k], w[k], wl[k], form);
+                CssKeywordSet set;
+                const char *kw;
+
+                if (css_scroll_offset_is(lh[k])) {
+                    c[k] = css_scroll_offset_component(lh[k], w[k], wl[k]);
+                } else if (css_sh_own_keyword_longhand(lh[k], &set)) {
+                    kw = css_sh_keyword_in(set, w[k], wl[k]);
+                    c[k] = kw != NULL ? css_sh_strdup(kw) : NULL;
+                } else {
+                    c[k] = registry_component(lh[k], w[k], wl[k], form);
+                }
                 if (c[k] == NULL) break;
             }
             out = (k == n) ? c[comp] : NULL;
@@ -1295,6 +1316,7 @@ static char *table_longhand_value(const char *longhand, const char *value)
 bool css_shorthand_validates_longhand(const char *longhand)
 {
     int side, part;
+    CssKeywordSet set;
     bool settings;
 
     DCHECK(longhand != NULL, "the longhand-grammar question was asked about a NULL property name");
@@ -1331,6 +1353,7 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "object-position") == 0) return true;
     /* css-scroll-snap-1's scroll-padding and scroll-margin; core/css/css_scroll_offset.h owns their grammar. */
     if (css_scroll_offset_is(longhand)) return true;
+    if (css_sh_own_keyword_longhand(longhand, &set)) return true;
     /* css-backgrounds-3 §6.1's `box-shadow` and css-text-decor-4 §4's `text-shadow`; core/css/css_shadow.h. */
     if (strcmp(longhand, "box-shadow") == 0 || strcmp(longhand, "text-shadow") == 0) return true;
     /* SEVEN OF css-backgrounds-3 §2.10's EIGHT, for the same reason and with the same split: lexbor's registry
@@ -1364,6 +1387,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     const char *w[1], *kw;
     size_t wl[1];
     int side, part = border_part_index(longhand, &side);
+    CssKeywordSet set;
     int n;
 
     (void)side;
@@ -1421,6 +1445,11 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
         return kw != NULL ? css_sh_strdup(kw) : NULL;
     }
     if (strcmp(longhand, "object-position") == 0) return css_position_specified(value, strlen(value), false);
+    if (css_sh_own_keyword_longhand(longhand, &set)) {
+        if (css_shorthand_components(value, w, wl, 1) != 1) return NULL;
+        kw = css_sh_keyword_in(set, w[0], wl[0]);
+        return kw != NULL ? css_sh_strdup(kw) : NULL;
+    }
     if (css_scroll_offset_is(longhand))
         return css_shorthand_components(value, w, wl, 1) == 1 ? css_scroll_offset_component(longhand, w[0], wl[0]) : NULL;
     if (strcmp(longhand, "box-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_BOX);
@@ -1669,6 +1698,8 @@ static const CssShorthandRow SHORTHANDS[] = {
       "url(\"m.png\") 40% 50% / 10em auto round fill-box no-clip exclude luminance", NULL, NULL },
     /* css-ui-4 §3.1. */
     { "outline",       LH_OUTLINE,        3, CSS_SH_OUTLINE,   "red solid 1px", NULL, NULL },
+    /* css-overscroll-1 §4.1. */
+    { "overscroll-behavior", LH_OVERSCROLL, 2, CSS_SH_TWO_AXIS, "none contain", NULL, NULL },
     /* css-logical-1 §4.4's two rows. */
     { "padding-block", LH_PADDING_BLOCK,  2, CSS_SH_TWO_AXIS,  "3% 4px",          NULL, NULL },
     { "padding-inline", LH_PADDING_INLINE, 2, CSS_SH_TWO_AXIS, "0px 2em",         NULL, NULL },
@@ -2981,6 +3012,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "aspect-ratio",
         /* Pointer Events 4 §7.1, declared standalone. */
         "touch-action",
+        /* css-overscroll-1 §4.1's `overscroll-behavior`, in the table above, is the only shorthand over the first two. */
+        "overscroll-behavior-x", "overscroll-behavior-y", "overscroll-behavior-inline", "overscroll-behavior-block",
         /* css-scroll-snap-1 §5.1's `scroll-margin`, `scroll-margin-block` and `scroll-margin-inline` and §4.2's three
            of scroll-padding, in the table above, are the only shorthands over these. */
         "scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
