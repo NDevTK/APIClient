@@ -5312,10 +5312,8 @@ static CssCascadedStyle *cssd_cascaded_style_of(lxb_dom_element_t *el)
    value — the declaration that won — which is not yet the computed value and is not yet CSSOM §9's resolved
    value; css_computed_value.c owns both of those steps. NULL is "no declaration won", which css-cascade-5 §7.1
    and §7.2 are written for; §7.3's cascade-dependent keywords are discharged inside the sort. */
-char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
+const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name)
 {
-    const char *v;
-
     DCHECK(g_ready, "the cascade was resolved before cssom_init built the CSS parser it parses every layer "
                     "with — the component is initialised with the DOM, so a caller reaching it first is a "
                     "component ordered ahead of the browser's own setup");
@@ -5329,7 +5327,13 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
             "the cascade was asked for `%s`, a name outside CSSOM §2's supported set; a block of properties drops "
             "a declaration of such a name (cssd_decls_collect_declaration), so the read can only answer NULL. "
             "Build the property, or read the supported name it stands for", name);
-    v = css_cascaded_style_value(cssd_cascaded_style_of(el), name);
+    return css_cascaded_style_value(cssd_cascaded_style_of(el), name);
+}
+
+char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
+{
+    const char *v = cssom_cascaded_borrowed(el, name);
+
     return v != NULL ? cssd_strdup(v) : NULL;
 }
 
