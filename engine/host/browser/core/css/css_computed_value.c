@@ -3867,6 +3867,25 @@ static char *computed_background_image(lxb_dom_element_t *el, char *spec)
     return json_buf_take(&b);
 }
 
+/* A computed `cursor` with its images' addresses absolute (css-values-4 §4.5.1 "Relative URLs"). CONSUMES `v`. */
+static char *computed_cursor_images(lxb_dom_element_t *el, char *v)
+{
+    const char *at = v, *start = v;
+    CssCursorImage image;
+    JsonBuf b = { 0 };
+
+    while (css_cursor_next_image(&at, &image)) {
+        computed_image_item(el, "cursor", image.item, strlen(image.item), &b);
+        start += strlen(image.item);
+        json_buf_raw_n(&b, start, (size_t)(at - start));
+        start = at;
+        free(image.item);
+    }
+    json_buf_raw(&b, at);
+    free(v);
+    return json_buf_take(&b);
+}
+
 /* The next top-level comma-separated item of a computed list at `*pos`, trimmed. `*pos` starts at 0 and is
    SIZE_MAX once the last item is taken, after which this answers false. */
 static bool cv_list_next(const char *s, size_t *pos, const char **item, size_t *len)
@@ -4217,7 +4236,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         char *out = css_cursor_computed(spec, css_element_color_scheme(el));
 
         free(spec);
-        return out;
+        return computed_cursor_images(el, out);
     }
     /* css-transforms-2 §8: "the keyword none or an absolute length". */
     case CSS_PROPERTY_PERSPECTIVE: {
