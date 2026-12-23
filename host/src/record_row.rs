@@ -313,7 +313,7 @@ pub fn finding(f: &FindingRow) -> Record {
         Some(r) => format!("{} {}", r.method, r.url),
         None => format!("through {}", f.sink),
     });
-    said.push(if record_detail::opened_address(&f.attack).is_some() {
+    said.push(if record_detail::proof_address(f).is_some() {
         "one link proves it".to_owned()
     } else {
         "proven in several steps".to_owned()

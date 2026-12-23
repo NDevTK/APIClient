@@ -6,6 +6,7 @@
 #include "core/dom/creation_name.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
+#include "core/events/listener_act.h"
 #include "solver/act_record.h"
 #include "solver/act_replay.h"
 #include "solver/engine.h"
@@ -31,6 +32,13 @@ void act_record(struct Flow *f, JSContext *ctx, const char *by, const char *kind
         return;
     }
     flow_recipe_act_push(f, by, kind, document_doc(ctx), name ? name : word, detail, document_readiness_of(document));
+    if (!strcmp(by, "person") && engine_session_forks()) {
+        char *loc = el ? listener_act_target_locator(ctx, lxb_dom_interface_node((lxb_dom_element_t *)el)) : NULL;
+
+        person_gestures_add(ctx, &f->gestures, kind, name ? name : word, loc ? loc : word ? word : "document", detail,
+                            flow_drives_called(f), f->user_acts_n);
+        free(loc);
+    }
     free(name);
     if (!strcmp(by, "person")) act_replay_took(f);
     /* The person's world states each of the person's acts to the zone as it is performed, with its due point, so

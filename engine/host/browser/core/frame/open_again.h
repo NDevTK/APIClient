@@ -22,6 +22,10 @@ bool open_again_available(JSContext *ctx);
 /* A frame performing the open on the running flow: the second document is enqueued as a document-load job of
    this navigable, with the session shed emptied and the name forgotten first. Owned by the caller's flow. */
 JSValue *open_again_flow(JSContext *ctx);
+/* The same for `address`, another page of this origin that reads what this one stored (solver/state_chain.h): in a new
+   window too, or with `same_window` by the attacker page moving the window it opened (HTML §7.2.4's `location`, which any
+   origin's script may set through a WindowProxy), whose session shed and name stay. */
+JSValue *open_reader_flow(JSContext *ctx, const char *address, bool same_window);
 
 /* The agent's half: registers the open's step machine with the runtime, and gives the id back. */
 void open_again_init(JSContext *ctx);
