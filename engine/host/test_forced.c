@@ -2528,6 +2528,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/driverow.h"
 #include "fixture/drivenname.h"
 #include "fixture/parkmarks.h"
+#include "fixture/agentcompile.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -3004,6 +3005,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/compilejoin.h"
 #include "fixture/modpreload.h"
 #include "fixture/deferframe.h"
+#include "fixture/deferstarve.h"
+#include "fixture/framestarve.h"
 #include "fixture/slicelen.h"
 #include "fixture/strsearch.h"
 #include "fixture/rxsearch.h"
@@ -3432,6 +3435,7 @@ TF_DOCS[] = {
     { "driverow", HTML_DRIVEROW },
     { "drivenname", HTML_DRIVENNAME },
     { "parkmarks", HTML_PARKMARKS, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "agentcompile", HTML_AGENTCOMPILE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -3952,6 +3956,8 @@ TF_DOCS[] = {
     { "compilejoinclassic", HTML_COMPILEJOINCLASSIC },
     { "modpreload", HTML_MODPRELOAD },
     { "deferframe", HTML_DEFERFRAME },
+    { "deferstarve", HTML_DEFERSTARVE },
+    { "framestarve", HTML_FRAMESTARVE },
     { "candcontra", HTML_CANDCONTRA },
     { "candweak", HTML_CANDWEAK },
     { "candoutcome", HTML_CANDOUTCOME },

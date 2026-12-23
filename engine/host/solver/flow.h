@@ -252,7 +252,7 @@ enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_N
        FLOW_ROW_ALL = 31 };
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
-    X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
+    X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, agent_rest, 0, 1) X(int, in_compile, 0, 1) \
     X(int, reporting, 0, FLOW_REPORTING_JAVASCRIPT_NAV) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, handler_compile, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
@@ -830,6 +830,8 @@ typedef struct Flow {
     FlowAgent *agents;
     int n_agents;
     int cur_agent;
+    int agent_rest;   /* the path has given the selected agent a quantum inside its unit, so the next step's start may
+                         select another (flow_agent_next) */
     /* Whether this flow stands inside the compile of the row at `script_i`: a stint of it ran in this flow and
      * left the compile parked. The compile itself (its parse, then its code generation) rests on the row's body
      * and is advanced by every world standing at the row (solver/dyn_body.h's dyn_body_compile_stint), so the
@@ -1564,6 +1566,9 @@ void flow_job_push_arrived(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSV
    the two share a clock: an order over arrival is the one §8.1.7.1 "Definitions" and §8.1.7.3 "Processing
    model" step 2.1 admit that no page can starve. Not a bound; only two stamps are ever compared. */
 uint64_t flow_work_seq_next(void);
+/* The stamp of a task put ahead of every arrival (HTML §8.1.7.3 step 2.1's choice of a queue, made for a starved
+   source); no item is issued it by the clock, and one flow's queue holds one such task at a time. */
+#define FLOW_WORK_SEQ_AHEAD ((uint64_t)1)
 /* The clock moved past `stamp`, one a member the cold tier restores carries from the session that issued it, so
    every stamp issued after it is younger than all of that member's. */
 void flow_work_seq_past(uint64_t stamp);

@@ -1454,13 +1454,20 @@ static void engine_timer_take_turn(JSContext *ctx) {
    task on the rendering task source when a navigable has a rendering opportunity. Registered by the rendering
    component, like the timer step. It is asked immediately before the timer step and yields to a timer that
    expires first, so the one virtual clock runs its two sources in the order their moments fall. */
-static int (*g_rendering_hook)(JSContext *ctx, bool due_only);
-void engine_set_rendering_hook(int (*fn)(JSContext *ctx, bool due_only))
+static int (*g_rendering_hook)(JSContext *ctx);
+static bool (*g_rendering_starved_hook)(JSContext *ctx);
+static void (*g_rendering_ahead_hook)(JSContext *ctx);
+void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*starved)(JSContext *ctx),
+                                void (*queue_ahead)(JSContext *ctx))
 {
+    DCHECK((fn == NULL) == (starved == NULL) && (fn == NULL) == (queue_ahead == NULL),
+           "the rendering task source was claimed in part — its three steps are one component's");
     DCHECK(fn == NULL || g_rendering_hook == NULL,
            "a second component claimed §8.1.7.3's in-parallel half — there is one rendering task source per event "
            "loop, and a second claim would silently replace the first");
     g_rendering_hook = fn;
+    g_rendering_starved_hook = starved;
+    g_rendering_ahead_hook = queue_ahead;
 }
 
 /* The event loop's idle rung: Cooperative Scheduling of Background Tasks §5.1 and §5.2, registered by the
@@ -1495,7 +1502,7 @@ static int g_step_clock_asks;
 static int engine_clock_render_asked(JSContext *ctx) {
     g_clock_render_asks++;
     g_step_clock_asks++;
-    return g_rendering_hook != NULL && g_rendering_hook(ctx, false);
+    return g_rendering_hook != NULL && g_rendering_hook(ctx);
 }
 static int engine_clock_timer_asked(JSContext *ctx) {
     g_clock_timer_asks++;
@@ -7474,9 +7481,15 @@ static int g_in_step;
    dispatch) is banked by that step, so the step opens its compile and frameless brackets here and that work is
    classified by its kind, not read as framed. */
 static int64_t g_zeroed_compile, g_zeroed_frameless;
+/* The compile counter where the retired count was last taken or zeroed: what stands in the count is of the path but for
+   the compile work since, which a replay that finds the body's parse held does not repeat. */
+static int64_t g_taken_compile;
 static void engine_retired_zeroed(void) {
-    g_zeroed_compile = (int64_t)JS_FlowCompileWorkLife();
+    g_zeroed_compile = g_taken_compile = (int64_t)JS_FlowCompileWorkLife();
     g_zeroed_frameless = (int64_t)JS_FlowFramelessWorkLife();
+}
+static uint64_t engine_standing_ran(void) {
+    return JS_FlowPeekRetiredWork() - (uint64_t)((int64_t)JS_FlowCompileWorkLife() - g_taken_compile);
 }
 
 static int64_t engine_step_ran(void);
@@ -7505,7 +7518,7 @@ int64_t engine_reply_due(const Flow *f) {
     return engine_reply_clock(f) + ENGINE_REPLY_LATENCY_WORK;
 }
 
-/* The reply clock `f`'s timeline stands at for what arrives now: its own, and for a member the cold tier rebuilt, not
+/* The reply clock `f`'s timeline stands at for a document joining now: its own, and for a member the cold tier rebuilt, not
    below the clock its parked path had reached (path work plus reply skip), since its timeline stood there when the
    residue was taken. A replay is behind that clock below its parked path work, and also at that path work while it
    still waits where the parked path waited, its skip short of the parked one. */
@@ -7705,6 +7718,12 @@ static void engine_stand_rest(JSContext *ctx) {
         left += ENGINE_QUANTUM_WORK;
     } while (left <= 0);
     JS_FlowStandArm(left);
+    /* A flow of several agents chooses between them here, a point of its path: its step ends at this poll
+       (preempt_hook), and the next one's start selects (flow_agent_next). */
+    if (f->n_agents > 1) {
+        f->agent_rest = 1;
+        JS_RequestFlowYield();
+    }
 }
 
 /* Raised by a decision that stood its member under a page frame for the fork its hook assembles next
@@ -7731,11 +7750,11 @@ static void engine_arm_reask(Flow *f) {
             "an arm re-asking at path work %lld (framed %lld) re-dispatched %lld units (framed %lld) — more than "
             "its parent's whole path at the ask", (long long)f->pc.reask_path, (long long)f->pc.reask_framed,
             (long long)engine_step_ran(), (long long)engine_step_framed());
-    DCHECKF((uint64_t)f->pc.reask_agent >= JS_FlowPeekRetiredWork(),
+    DCHECKF((uint64_t)f->pc.reask_agent >= engine_standing_ran(),
             "an arm re-asking with its agent charged %lld at the ask holds %llu units retired and not banked — more "
             "than its agent's whole charge there", (long long)f->pc.reask_agent,
-            (unsigned long long)JS_FlowPeekRetiredWork());
-    flow_agent_running(f)->work = (uint64_t)f->pc.reask_agent - JS_FlowPeekRetiredWork();
+            (unsigned long long)engine_standing_ran());
+    flow_agent_running(f)->work = (uint64_t)f->pc.reask_agent - engine_standing_ran();
     JS_FlowBirthShareLoad((uint32_t)f->pc.reask_share);
     JS_FlowStandArm(f->pc.stand_next - f->pc.reask_framed);
     if (decide_cursor() == f->pc.reask_slot) f->pc.reask_slot = 0;
@@ -7798,7 +7817,7 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
         g_fork_ask.framed = f->pc.framed_work + engine_step_framed();
         g_fork_ask.clock = g_step_loop_clock >= 0 ? g_step_loop_clock : g_fork_ask.path + f->pc.reply_skip;
         g_fork_ask.share = JS_FlowBirthShareRead();
-        g_fork_ask.agent = (int64_t)(flow_agent_running(f)->work + JS_FlowPeekRetiredWork());
+        g_fork_ask.agent = (int64_t)(flow_agent_running(f)->work + engine_standing_ran());
     } else if (f->pc.reask_slot != 0) {
         engine_arm_reask(f);
     }
@@ -13197,7 +13216,13 @@ static int64_t g_slice_walk = 0;
    selected agent's charge. With no flow running the units would be no timeline's work, so the interpreter banks
    none there (quickjs.c's poll). */
 static void engine_work_bank(JSContext *ctx, uint64_t units) {
+    const uint64_t compiled = (uint64_t)((int64_t)JS_FlowCompileWorkLife() - g_taken_compile);
+
     (void)ctx;
+    g_taken_compile += (int64_t)compiled;
+    DCHECKF(compiled <= units,
+            "a bank of %llu units follows %llu of compile work since the count was last taken — the count holds the "
+            "compile's units among its own", (unsigned long long)units, (unsigned long long)compiled);
     DCHECK(flow_running() != NULL, "work was banked with no flow running — it is no timeline's work, and the "
                                    "interpreter's poll banks only under a flow base");
     DCHECKF(units <= (uint64_t)(INT64_MAX - g_service_work),
@@ -13210,8 +13235,9 @@ static void engine_work_bank(JSContext *ctx, uint64_t units) {
        agent's charge stands at the ask, where engine_arm_reask places it. A delivery's composition is the
        instance's work too (g_compose_work). */
     if (flow_running()->pc.reask_slot != 0 || g_composing) return;
-    /* The selected agent's charge, which flow_select_agent compares between the flow's agents. */
-    flow_agent_running(flow_running())->work += units;
+    /* The selected agent's charge, which flow_select_agent compares between the flow's agents: its path's, so no
+       compile. */
+    flow_agent_running(flow_running())->work += units - compiled;
 }
 
 /* See engine.h. Banked at the reading rather than at the poll before it: the poll falls wherever a call, a back-edge or
@@ -13277,9 +13303,11 @@ static void engine_trail_arrivals(Flow *f) {
         }
         JS_FreeValue(pending_ctx(), e);
     }
-    /* A record arriving while a replay's clock is below its parked one answers a park its recorded path had not been
-       answered on by that clock, so on that path it arrives there at the earliest. */
-    arrive_at = engine_reply_clock_resumed(f);
+    /* Where this path takes it: its own clock, which a replay below its parked clock proceeds from too (a residue read
+       under another build names no reply, so its replay asks again for what its parked path had been answered), and
+       never below the row before it, which the parked path took. */
+    arrive_at = engine_reply_clock(f);
+    if (f->trail && reply_trail_clock(f->trail) > arrive_at) arrive_at = reply_trail_clock(f->trail);
     for (int i = 0; i < n; i++) {
         DCHECKF(reply_trail_row_of(f->trail, rows[i].slot) == NULL,
                 "the park of slot %lld took reply record %llu and its path's trail already names a record for it — "
@@ -13581,6 +13609,8 @@ static int preempt_hook(int kind) {
     /* A candidate that has emitted its search's measurement (Flow.cand_measured) is done: it parks at the next
        dispatch and its next step retires it. */
     if (cur && cur->cand_measured) return 1;
+    /* The rest of the path at which a flow of several agents chooses between them (engine_stand_rest). */
+    if (cur && cur->agent_rest) return 1;
     /* A read parked for a snapshot standing before it (solver/source_cut.h): the ladder's first rung takes the
        snapshot at the flow's next step, before the frame resumes into the read. */
     if (cur && source_cut_due(cur)) return 1;
@@ -14785,6 +14815,7 @@ typedef enum {
     NEXT_PARSE_END,
     NEXT_TIMER_ARRIVED,
     NEXT_AWAIT_DUE_REPLY,       /* a reply's due point is reached and its bytes have not arrived */
+    NEXT_RENDERING,             /* rendering is starved and another task is ready (RENDERING_STARVED_MS) */
     NEXT_SPIN_END,              /* the task that continues a parse whose spin has met its goal */
     NEXT_DEADLINE_RACE,         /* the deadline race is asked; its other answer is NEXT_DELIVER_REPLY */
     NEXT_DELIVER_REPLY,
@@ -14952,6 +14983,17 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     deliv_seq = stack_empty ? flow_pending_ready_next_seq(f) : 0;
     timer_seq = stack_empty && g_timer_due_hook ? g_timer_due_hook(ctx) : 0;
     spin_seq = stack_empty ? flow_spin_due(ctx, f, &nu.spin_key) : 0;
+    /* HTML §8.1.7.3 Processing model step 2.1's choice between a frame and a ready task, for every source: a spin's
+       continuation, a reply, a timer, the row at the cursor and a queued task. With none ready the rungs below
+       run-a-task move the clock to the next frame. A rendering task already put ahead waits where an act the
+       run-task rung offered first ran. */
+    if (stack_empty && !flow_task_precedes(f, FLOW_WORK_SEQ_AHEAD + 1) &&
+        (spin_seq != 0 || deliv_seq != 0 || timer_seq != 0 || flow_job_pending(f) > 0 ||
+         flow_row_class(f) == ROW_COMPILES || flow_row_class(f) == ROW_FAILED) &&
+        g_rendering_starved_hook != NULL && g_rendering_starved_hook(ctx)) {
+        nu.arm = NEXT_RENDERING;
+        return nu;
+    }
     /* The spin's continuation is a networking task, ordered by arrival against the queued tasks, the reply the
        delivery would take, a due timer task and the row at the cursor. */
     if (spin_seq != 0 && !flow_task_precedes(f, spin_seq) && (deliv_seq == 0 || spin_seq < deliv_seq)) {
@@ -15236,10 +15278,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
     if (!f->compose && witness_verify_over(f)) f->cand_measured = 1;
     /* The rest point between two steps, where the scheduler names the agent this step runs. */
     FlowNextUnit nu = flow_next_unit(ctx, f);
-    if (nu.arm == NEXT_AGENT) {
-        flow_select_agent(ctx, f);
-        if (f->cur_agent != 0) return flow_step_agent(ctx, f);
-    }
+    if (nu.arm == NEXT_AGENT) flow_select_agent(ctx, f);
+    f->agent_rest = 0;
+    if (nu.arm == NEXT_AGENT && f->cur_agent != 0) return flow_step_agent(ctx, f);
     const int framed_at_entry = (flow_frame(f) != NULL);
     for (int pass = 0;; pass++) {
         /* A later pass continues the turn past a task this step performed, which an arm forked on it holds. */
@@ -15532,6 +15573,13 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_AWAIT_DUE_REPLY;
                 return FLOW_STEP_OWED;
             }
+            /* The rendering task goes to the head of the queue, and the run-task rung, which offers another party's
+               act first, takes it on the next step. */
+            if (nu.arm == NEXT_RENDERING) {
+                g_step_unit = STEP_UNIT_RENDERING_STARVED;
+                g_rendering_ahead_hook(ctx);
+                return 0;
+            }
             /* HTML §8.1.7.3 spin the event loop step 6's task for a parse whose goal is met: "replace the JavaScript
                execution context stack with old stack", the parse's parked continuation, and perform the steps
                after the spin. */
@@ -15768,20 +15816,15 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 /* HTML §13.2.7's execute the deferred scripts step 1.1, "Spin the event loop until the first script in the list of
                    scripts that will execute when the document has finished parsing has its ready to be
                    parser-executed set to true …", once per such row. §8.1.7.3's spin stops the parser's task and
-                   queues a new one to continue, so the row's arrival is re-minted, and a rendering task whose frame
-                   is already due on the clock arrived first: it is queued ahead of the re-mint, and the arrival
-                   comparison runs it before the row. A frame still ahead belongs after the continuation.
-                   Named residual. Not covered: a timer already due at the spin, and §13.2.6.4.8's spin for a
-                   parser-blocking script that is ready. Next diff builds: the timer source asked at the spin
-                   through the same due-only rule. How its absence would show: a `setTimeout(f, 0)` from a
+                   queues a new one to continue, so the row's arrival is re-minted.
+                   Named residual. Not covered: a timer already due at the spin. Next diff builds: the timer source
+                   asked at the spin for what is due on the clock. How its absence would show: a `setTimeout(f, 0)` from a
                    parser-inserted script running after a deferred script. */
                 if (nu.arm == NEXT_PARSE_SPIN) {
-                    int queued = g_rendering_hook != NULL && g_rendering_hook(ctx, true);
-
                     f->spin_row = f->dyn_id[f->script_i];
                     flow_rows_own(f);
                     f->dyn_run[f->script_i] = flow_work_seq_next();
-                    g_step_unit = queued ? STEP_UNIT_PARSE_SPIN_RENDERING : STEP_UNIT_PARSE_SPIN;
+                    g_step_unit = STEP_UNIT_PARSE_SPIN;
                     return 0;
                 }
                 engine_stand_unit(f, &nu);
@@ -20873,8 +20916,8 @@ static int engine_sched_slice(void) {
             if (flow_running() == cur) {
                 uint64_t left = JS_FlowTakeRetiredWork();
 
-                engine_retired_zeroed();
                 if (left != 0) engine_work_bank(ctx, left);
+                engine_retired_zeroed();
             }
             /* Where the step's answer goes onto the flow: the one point every arm of flow_step converges on, so a
                new arm cannot forget to be recorded. The arm declares its name; it is kept here, read by the `@COLD`
@@ -21001,8 +21044,8 @@ static int engine_sched_slice(void) {
             if (flow_running() == cur) {
                 uint64_t tail = JS_FlowTakeRetiredWork();
 
-                engine_retired_zeroed();
                 if (tail != 0) engine_work_bank(ctx, tail);
+                engine_retired_zeroed();
             }
             /* What this step retired, its tail included: the aging charge and the overrun test's operand. */
             const int64_t step_work = g_service_work - step_work0;
