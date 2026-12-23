@@ -1053,7 +1053,16 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
             "arrived",
             &format!("{} got to {}", s.reached, p.search.sink),
         );
-        l.opt("stopped by", &s.no_breakout);
+        l.field(
+            "state",
+            if s.over {
+                "nothing left to try"
+            } else {
+                "more to try"
+            },
+        );
+        let why = s.why.as_deref().map(|w| plain_words::stopped(w).to_owned());
+        l.opt("stopped by", &why);
         for (k, together) in s.sender_demand.iter().enumerate() {
             l.field(if k == 0 { "needs" } else { "or" }, &senders(together));
         }

@@ -363,7 +363,7 @@ typedef struct {
     int cut_seeded;
     const char *cut_why;
     /* The §4.4 context of a navigation's witness that holds no breakout (solve_url_nav_breakouts' token, static),
-       from the last witness derived; NULL while every witness read held one or none was read (`noBreakout`). */
+       from the last witness derived; NULL while every witness read held one or none was read (`why`). */
     const char *nav_why;
     /* `source-encodes` when the last derivation built no escape under the measured delivery table while the
        same witnesses hold escapes under a table where every byte arrives: the source's transform, measured on
@@ -5563,6 +5563,21 @@ static void emit_policy_blocks(JsonBuf *b, int i) {
 typedef struct { long unserved, cold, live; } SearchTally;
 PAGED_DEFINE(SearchTallies, SearchTally)
 
+/* Why no payload of the row `r` has run (solve.h's `why`), one word of the engine's: what a derivation measured, and
+   where the search is `over`, how far its candidates got; `policies` counts the refusals the row lists. NULL for a search
+   that may still go on and measured nothing. A search is over once every payload it built has been tried and none of its
+   flows is left: nothing further of it runs, which never says the sink is safe. */
+static const char *search_why(const Cand *r, int over, int policies) {
+    DCHECK(!r->nav_why || !r->enc_why,
+           "a navigation search states a delivery refusal — its derivation reports its own reason");
+    if (r->origin_none) return "origin-not-ownable";
+    if (r->nav_why || r->enc_why) return r->nav_why ? r->nav_why : r->enc_why;
+    if (!over) return NULL;
+    if (policies > 0) return "policy";
+    if (!cand_has_escape(r)) return r->nwit > 0 ? "no-escape" : r->contradicted > 0 ? "page-check" : "not-reached";
+    return r->reached > 0 ? "did-not-run" : r->contradicted > 0 ? "page-check" : "changed-on-the-way";
+}
+
 int solve_json_array(JsonBuf *b, JSContext *ctx) {
     int n = 0;
     json_buf_raw(b, "[");
@@ -5587,19 +5602,18 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         SearchTallies_at(&tally, (size_t)(e - g_pending))->unserved++;
         if (flow_cold(uf)) SearchTallies_at(&tally, (size_t)(e - g_pending))->cold++;
     }
-    /* The live flows of each search, walked once for the population assert below; dev-only, as the assert is. */
-#if APICLIENT_DEV
+    /* The live flows of each search, walked once. */
     for (int k = 0; k < flow_count(); k++) {
         Cand *e = flow_search(flow_at(k));
 
         if (e) SearchTallies_at(&tally, (size_t)(e - g_pending))->live++;
     }
-#endif
     for (int i = 0; i < g_pending_n; i++) {
         char t[32];
         Cand r;
         long unserved = 0, unserved_cold = 0, live_flows = 0;
-        int writes = 0;
+        int writes = 0, over = 1, policies = 0;
+        const char *why;
 
         if (g_pending[i].by_recipe || solved(g_pending[i].sink, g_pending[i].src) || row_first(i) != i) continue;
         r = g_pending[row_furthest(i)];
@@ -5610,12 +5624,15 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             unserved += SearchTallies_at(&tally, (size_t)k)->unserved;
             unserved_cold += SearchTallies_at(&tally, (size_t)k)->cold;
             live_flows += SearchTallies_at(&tally, (size_t)k)->live;
+            policies += g_pending[k].nblock;
+            over = over && !search_pending(&g_pending[k]) && !g_pending[k].compose_tag && g_pending[k].snd.n == 0;
             writes++;
         }
+        over = over && r.tried > 0 && live_flows == 0;
         if (n++) json_buf_raw(b, ",");
         json_buf_raw(b, "{"); json_buf_key(b, "sink"); json_buf_str(b, sink_name(r.sink));
         json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, r.src);
-        json_buf_raw(b, ","); json_buf_key(b, "search"); json_buf_str(b, "parked");
+        json_buf_raw(b, ","); json_buf_key(b, "search"); json_buf_str(b, over ? "over" : "parked");
         json_buf_raw(b, ","); json_buf_key(b, "tried");
         snprintf(t, sizeof t, "%d", r.tried); json_buf_raw(b, t);
         /* `writes`: how many searches this row folds, one per write (Cand). The counts are their sums; what
@@ -5765,13 +5782,9 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             json_buf_raw(b, ","); json_buf_key(b, "witnessed");
             snprintf(t, sizeof t, "%d", r.nwit); json_buf_raw(b, t);
         }
-        /* One key: the navigation class's §4.4 reading, the delivery's refusal, which every other derived class
-           states, and a message's origin, whose check no sender the attacker owns meets. */
-        DCHECK(!r.nav_why || !r.enc_why,
-               "a navigation search states a delivery refusal — its derivation reports its own reason");
-        if (r.nav_why || r.enc_why || r.origin_none) {
-            json_buf_raw(b, ","); json_buf_key(b, "noBreakout");
-            json_buf_str(b, r.origin_none ? "origin-not-ownable" : r.nav_why ? r.nav_why : r.enc_why);
+        why = search_why(&r, over, policies);
+        if (why) {
+            json_buf_raw(b, ","); json_buf_key(b, "why"); json_buf_str(b, why);
         }
         emit_delivery_probed(b, &r);
         /* `probes`: how many of `payloads`' entries are probes, from their labels. `payloads.length > probes` is
