@@ -12,8 +12,8 @@
 #include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-/* The containers of context `parent` and one more. None is in a context twice for its sizing, and a trial of one is entered only
-   inside a trial of it with other bars, to measure it (core/layout/scroll_bars.h), so a job's contexts are finite by
+/* The containers of context `parent` and one more. None is in a context twice for its sizing, and a trial of one is entered
+   inside a trial of it only to measure it, and none inside that (core/layout/scroll_bars.h), so a job's contexts are finite by
    construction, and a cycle through a sizing or a trial meets its own question. */
 struct ScContext {
     SizingContext parent;
@@ -138,9 +138,9 @@ static SizingContext sc_enter(uint64_t key)
 
 SizingContext sizing_context_enter(const lxb_dom_element_t *container) { return sc_enter(sc_key(container, SIZING_SIZED)); }
 
-SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y)
+SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y, bool measured)
 {
-    return sc_enter(sc_key(of, SIZING_TRIAL + (x ? 1u : 0u) + (y ? 2u : 0u)));
+    return sc_enter(sc_key(of, SIZING_TRIAL + (x ? 1u : 0u) + (y ? 2u : 0u) + (measured ? 4u : 0u)));
 }
 
 void sizing_context_try_end(SizingContext outer)
@@ -291,6 +291,14 @@ bool sizing_context_tried(const lxb_dom_node_t *of, bool *x, bool *y)
     return sc_answer(c, sc_key(of, SIZING_BAR_X), x) && sc_answer(c, sc_key(of, SIZING_BAR_Y), y);
 }
 
+bool sizing_context_measures(const lxb_dom_node_t *of, bool *x, bool *y)
+{
+    const SizingContexts *c = sc_held();
+    const int bars = sc_trial(c, c->current, 0, of);
+
+    return bars >= 4 && sizing_context_tried(of, x, y);
+}
+
 void sizing_context_bar_read(const lxb_dom_node_t *of, bool side, bool has)
 {
     SizingContexts *c = sc_held();
@@ -331,6 +339,15 @@ static bool sc_holds(const SizingContexts *c, uint64_t item)
         if (!scroll_bars_found(sc_of(key), sc_kind(key) == SIZING_BAR_Y, &in)) return false;
     }
     return in == ((item & 1) != 0);
+}
+
+bool sizing_reads_tell_of_bars(SizingReads reads)
+{
+    const SizingContexts *c = sc_held();
+
+    for (uint32_t i = 0; i < sc_size(c, reads); i++)
+        if (sc_kind(sc_key_of(c->item[c->set[reads - 1].at + i])) != SIZING_SIZED) return true;
+    return false;
 }
 
 bool sizing_reads_hold(SizingReads reads)

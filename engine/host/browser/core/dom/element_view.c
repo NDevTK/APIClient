@@ -1306,10 +1306,13 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         METRIC_ADD(client_extent_rests, 1);
         return JS_STEP_YIELD;
     }
-    if (!s->viewport) *presult = ev_length_long(ctx, px);
-    else {
-        ev_target(hdr->this_val, &t);
-        *presult = ev_env_long(ctx, &t, vertical ? "clientHeight" : "clientWidth", floor(px.px + 0.5));
+    if (s->viewport) {
+        const char *member = vertical ? "clientHeight" : "clientWidth";
+
+        *presult = viewport_env_value(document_active_realm_of(lxb_dom_interface_node(el->node.owner_document)), member,
+                                      idl_member_types("Element", member), ev_long(ctx, floor(px.px + 0.5)));
+    } else {
+        *presult = ev_length_long(ctx, px);
     }
     return JS_STEP_DONE;
 }

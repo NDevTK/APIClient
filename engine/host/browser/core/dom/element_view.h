@@ -136,8 +136,7 @@
  * transforms that apply to the element and its ancestors", which has no computed `transform` to apply and
  * crashes naming the computed-value rule css_computed_value.c's own transform crash already asks for. A
  * rectangle reported without that last one would be a WRONG rectangle rather than an absent one — an author's
- * declaration silently dropped — which is why it is a crash and not the zero-scroll-bar reading every other
- * member here makes: no scroll bar is a UA CHOICE this model makes, a dropped `transform` is not.
+ * declaration silently dropped — which is why it is a crash.
  *
  * A BOX'S GEOMETRY IS NOT A UA CHOICE, so it is not the kind of thing a concolic answers, and the padding edge
  * is now the case that DEMONSTRATES that rather than the case that postponed it. viewport.h states the test: a

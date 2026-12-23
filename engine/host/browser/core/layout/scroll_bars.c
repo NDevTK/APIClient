@@ -92,10 +92,10 @@ static bool sb_question_ask(lxb_dom_element_t *el, unsigned code, bool *out)
    Named residual. Not covered: a box narrower than its own side bar, whose padding box is below zero wide, where Chrome
    159.0.8154.112 gives the bottom bar too. Next diff builds: the padding box's extent before its floor. Absence shows as: a
    14px wide `overflow: auto` box over tall content with a `clientHeight` 15px greater than Chrome's. */
-static bool sb_exceeds_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool x, bool y, bool vertical, bool *out)
+static bool sb_exceeds_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool x, bool y, bool measured, bool vertical, bool *out)
 {
     const double ratio = sb_ratio(lxb_dom_interface_node(el));
-    const SizingContext outer = sizing_context_try(doc != NULL ? doc : lxb_dom_interface_node(el), x, y);
+    const SizingContext outer = sizing_context_try(doc != NULL ? doc : lxb_dom_interface_node(el), x, y, measured);
     CssPx area, room;
     bool ready;
 
@@ -117,15 +117,15 @@ bool scroll_bars_question_run(LayoutQuestion q, LayoutAnswer *a)
     const SbStyle s = sb_style(window ? sb_window_from(doc) : el, window);
     bool x = s.has.x, y = s.has.y;
 
-    if (measured) return sb_exceeds_ask(el, NULL, x, y, false, &a->scroll_bar);
+    if (measured) return sb_exceeds_ask(el, NULL, x, y, true, false, &a->scroll_bar);
     if (!side) {
         if (s.asks.y && !sb_question_ask(el, sb_code(window, true), &y)) return false;
-        return sb_exceeds_ask(el, doc, x, y, false, &a->scroll_bar);
+        return sb_exceeds_ask(el, doc, x, y, false, false, &a->scroll_bar);
     }
-    if (!sb_exceeds_ask(el, doc, x, false, true, &y)) return false;
+    if (!sb_exceeds_ask(el, doc, x, false, false, true, &y)) return false;
     if (!y && s.asks.x) {
-        if (!sb_exceeds_ask(el, doc, x, false, false, &x)) return false;
-        if (x && !sb_exceeds_ask(el, doc, true, false, true, &y)) return false;
+        if (!sb_exceeds_ask(el, doc, x, false, false, false, &x)) return false;
+        if (x && !sb_exceeds_ask(el, doc, true, false, false, true, &y)) return false;
     }
     a->scroll_bar = y;
     return true;
@@ -265,17 +265,24 @@ CssPx scroll_bars_window_extent_px(lxb_dom_node_t *doc, bool vertical)
 bool scroll_bars_measure_begin(ScrollBarsMeasure *m, lxb_dom_element_t *el)
 {
     SbStyle style;
-    bool x;
+    bool x, y;
 
     memset(m, 0, sizeof *m);
     m->room = css_px(0.0);
     if (!sb_is_container(el)) return true;
     style = sb_style(el, false);
     x = style.has.x;
+    /* What its content reads of its height while that is being measured, as a box held to its bottom does, is the height with the bars
+       it is measured with. */
+    if ((style.asks.x || style.asks.y) && sizing_context_measures(lxb_dom_interface_node(el), &x, &y)) {
+        sizing_context_bar_read(lxb_dom_interface_node(el), false, x);
+        if (x) m->room = sb_thickness(el);
+        return true;
+    }
     if (style.asks.x && !sb_question_ask(el, SB_MEASURED, &x)) return false;
     if (x) m->room = sb_thickness(el);
     if (style.asks.x || style.asks.y) {
-        m->outer = sizing_context_try(lxb_dom_interface_node(el), x, style.has.y);
+        m->outer = sizing_context_try(lxb_dom_interface_node(el), x, style.has.y, true);
         m->entered = true;
     }
     return true;
