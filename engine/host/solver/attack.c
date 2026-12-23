@@ -16,6 +16,7 @@
 #include "core/json_buf.h"
 #include "solver/act_list.h"
 #include "solver/attack.h"
+#include "solver/attacker_window.h"
 #include "solver/concolic.h"
 #include "solver/flow.h"
 #include "solver/reclaim.h"
@@ -68,12 +69,13 @@ static void attack_place(void *ud, const char *src, const char *kind, const char
 /* One post step: HTML §9.3.3 "Posting messages" from the attacker window on `route`, after `after` of the
    person's acts. */
 static void attack_post(void *ud, int after, const char *route, const char *origin, const char *owned,
-                        const char *data)
+                        const char *data, const char *frames)
 {
     JsonBuf *b = ud;
 
     json_buf_raw(b, ",{");
     json_buf_key(b, "step"); json_buf_str(b, "post");
+    if (frames) { json_buf_raw(b, ","); json_buf_key(b, "frames"); json_buf_printf(b, "[%s]", frames); }
     json_buf_raw(b, ","); json_buf_key(b, "route"); json_buf_str(b, route);
     if (origin) {
         json_buf_raw(b, ","); json_buf_key(b, "origin"); json_buf_raw(b, origin);
@@ -117,7 +119,7 @@ char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
     JsonBuf b = { 0 };
     /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
        answered, and a page that rewrote its URL before the fire rewrote it after that open. */
-    const char *answered = document_creation_url(ctx);
+    const char *answered = document_creation_url(attacker_window_opened(ctx));
     AttackOpen o = { reclaim_strdup(answered), NULL, NULL, { 0 } };
     char *out;
 

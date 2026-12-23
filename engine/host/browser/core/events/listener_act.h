@@ -15,7 +15,8 @@
    for another user-interface event, `input` for a person typing into the text control whose
    `input`, `keyup` or `change` listener `fn` is, `drop` for a person dropping a file on the target, `message`
    for a postMessage to the Window; `target` is a locator a page script can resolve (`#id` for a unique
-   identifier, otherwise a tag path from the document element, or `document` / `window`); `handler` is the
+   identifier, otherwise a tag path from the document element, or `document` / `window`) in the document `frames`
+   leads to (listener_act_frames, absent for a document nothing frames); `handler` is the
    listener's own `name` where it is a non-empty identifier, or the text of an inline handler, for a reader. Asked in the running flow's world, so
    it reads the registrations that world holds. malloc'd. */
 char *listener_act_of(JSContext *ctx, JSValueConst fn);
@@ -72,6 +73,15 @@ JSValue listener_act_target(JSContext *ctx, JSValueConst fn, JSValue *view);
    invoke): a node of this realm's document, or its Window's proxy. A new reference, JS_UNDEFINED where neither
    holds it. */
 JSValue listener_act_current_target(JSContext *ctx, JSValueConst fn);
+
+/* The path to this realm's document from the outermost document of this agent that frames it, as the elements of a
+   JSON array of locators: each step its container's `target` locator in its parent's document, outermost first, and
+   empty for a document nothing here frames. An act of a framed document states it as `frames`. malloc'd.
+
+   Named residual. Not covered: a document with ancestors in a peer instance, whose path starts at this agent's
+   outermost document. Next diff builds: the rest of the path from the zone's frame-tree record. Absence shows
+   as: an act naming a frame path that does not start at the top-level document. */
+char *listener_act_frames(JSContext *ctx);
 
 /* An act's `target` locator for element `n` of this realm's document — `#id` for a unique identifier, otherwise
    a tag path from the document element — or NULL where neither names it. malloc'd. */
