@@ -11,7 +11,7 @@ static const char HTML_STATESINKS[] =
     "<!doctype html><html>"
     "<body>"
     "<script>"
-    "eval(\"'\" + state.code + \"'\");"   /* @S JS: source lands INSIDE a §12.9.4 SingleStringCharacters state -> solve_js.c derives that state's own exit, `';X9()//` */
+    "eval(\"'\" + state.code + \"'\");"   /* @S JS: source lands INSIDE a §12.9.4 SingleStringCharacters state -> solve_js.c keeps the expression, `'-W-'` */
     /* @S JS, A SECOND §12 STATE, and the one that says the derivation is a derivation. The hole lands in a
        §12.4 SingleLineComment, which NONE of the five deleted CANDS_JS payloads could fit: every one of them
        continued the comment it was already inside, so this sink was unsolvable BY CONSTRUCTION and reported

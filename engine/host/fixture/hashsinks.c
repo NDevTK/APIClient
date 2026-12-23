@@ -35,10 +35,10 @@ static void probes_hashsinks(const char *js, Probe *tab, int *n) {
     const char *ss = js;
     /* THE SOURCE'S BROWSER TRANSFORM, asserted end to end: a breakout through the REAL Location, whose value
        the browser percent-encodes per the fragment set and prefixes with `#`. The apostrophe is not in that set,
-       so `';W//` arrives intact and fires — and it fires through `'#';W//'`, the leading `#` included.
+       so `'-W-'` arrives intact and fires — and it fires through `'#'-W-''`, the leading `#` included.
        Before the transform existed the payload was handed over raw, so this fired for the wrong reason and an
        HTML-context breakout through the same source would have fired too, which a browser would not. */
-    int s_loc = s_poc(ss, "eval", LOCATION_HASH_SRC, "';" TF_WITNESS "//");
+    int s_loc = s_poc(ss, "eval", LOCATION_HASH_SRC, "'-" TF_WITNESS "-'");
     /* THE POSITIVE HALF OF THE SAME MECHANISM. The attribute-value write of the same root is a REAL raw-hash
        XSS, and the escape is built entirely out of bytes the fragment set does not hold: the apostrophe leaves
        §13.2.5.37, the solidus is §13.2.5.39's second exit into §13.2.5.40 "Self-closing start tag state" whose

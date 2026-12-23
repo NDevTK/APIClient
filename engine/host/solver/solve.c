@@ -3420,6 +3420,21 @@ static void observe_delivery(Cand *e, const char *out) {
     if (changed && e->nwit > 0) derive_from_witness(e);
 }
 
+/* What a breakout that arrived in `code` shows of a quote it begins with: a backslash the page wrote before it. The page's
+   own backslash before the hole is no such one, since a breakout that begins after it pays the escape it opened. */
+static void observe_escape(Cand *e, const char *code, const char *own)
+{
+    const char *pl = flow_running()->cand_payload, *w = strstr(pl, own);
+    const size_t head = w ? (size_t)(w - pl) : 0;
+
+    if (!head || (pl[0] != '\'' && pl[0] != '"' && pl[0] != '`')) return;
+    for (const char *m = code; (m = strstr(m, own)) != NULL; m += strlen(own)) {
+        if ((size_t)(m - code) <= head || memcmp(m - head, pl, head) || m[-(ptrdiff_t)head - 1] != '\\') continue;
+        if (solve_delivered_escape(&e->deliv, pl[0]) && e->nwit > 0) derive_from_witness(e);
+        return;
+    }
+}
+
 /* A breakout of this search just arrived at its own sink. This is the one place `reached` moves, so the classes
    cannot come to disagree about what it counts. */
 static void breakout_arrived(Cand *e) {
@@ -3771,6 +3786,7 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
                 CandWitness w;
                 const char *m, *own = cand_witness(flow_running(), w);
                 breakout_arrived(e);
+                observe_escape(e, code, own);
                 /* The context-escaped rung for the JS class, asked of the same §12 scan that built the escape at
                    every occurrence of the marker; the first that begins an input element answers, since the
                    rung is a boolean about the search. */
