@@ -11632,6 +11632,8 @@ static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate, bool rest)
     if (row) {
         row->row = bits | (rest ? FLOW_ROW_ENDS : 0);
         row->row_since = since;
+        JS_OrphanListFree(JS_GetRuntime(ctx), row->orphan_fresh);   /* a replay's, off the row it was a drive of */
+        row->orphan_fresh = NULL;
         flow_observed_class_moved(row);
         /* Off the site of the world that left it, whose service is that world's own; so its replay stands too. */
         if (row != f)
