@@ -629,13 +629,13 @@ static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, in
     JSRuntime *rt = ctx->rt;
     JSArrayBuffer *abuf = bufobj->u.array_buffer;
     JSArrayBufferSpan *s = NULL;
+    const bool past = (int64_t)offset + length > (int64_t)abuf->byte_length;   /* of a longer world than the example */
     int i;
 
     DCHECK(length >= 1 && length <= 8,
            "a typed-array element span was recorded with a width no element has — 10.4.5.18's element types "
            "are 1, 2, 4 and 8 bytes wide and the witness buffer is sized for the largest");
-    if (abuf->detached || abuf->data == NULL ||
-        (int64_t)offset + length > (int64_t)abuf->byte_length)
+    if (abuf->detached || abuf->data == NULL || (past && JS_IsUninitialized(abuf->length_unknown)))
         return;   /* 10.4.5.18 step 3 skipped the store, so there is nothing to describe */
     cow_capture_buffer_bytes(ctx, bufobj);
     for (i = abuf->n_span - 1; i >= 0; i--) {
@@ -652,7 +652,8 @@ static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, in
     s->stored = 0;
     s->offset = offset;
     s->extent = (uint32_t)length;
-    memcpy(s->witness, &abuf->data[offset], (size_t)length);
+    memset(s->witness, 0, sizeof s->witness);
+    if (!past) memcpy(s->witness, &abuf->data[offset], (size_t)length);
     s->unknown = js_dup(unknown);
     s->index = JS_UNINITIALIZED;
     s->image = JS_UNINITIALIZED;
@@ -665,22 +666,27 @@ static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, in
    index's example.
    IT IS NEVER MERGED WITH AN EXISTING ONE, unlike the AT kind. Two unknown-index writes are two facts about two
    values, and a read covered by both answers with the later — picking the older would be a claim that the
-   second write did not happen. */
+   second write did not happen.
+   An `index` that is a Number is the first byte of a write whose length is the unknown: it covers that byte on. */
 static void js_ab_span_set_any(JSContext *ctx, JSObject *bufobj, JSValueConst index,
                                JSValueConst unknown, bool stored)
 {
     JSRuntime *rt = ctx->rt;
     JSArrayBuffer *abuf = bufobj->u.array_buffer;
     JSArrayBufferSpan *s;
+    int64_t from = 0;
 
-    if (abuf->detached || abuf->data == NULL || abuf->byte_length <= 0)
+    if (JS_VALUE_GET_TAG(index) == JS_TAG_INT) from = JS_VALUE_GET_INT(index);
+    DCHECK(from >= 0 && (from > 0 || js_value_is_concolic(index) || JS_VALUE_GET_TAG(index) == JS_TAG_INT),
+           "a write at an unknown offset names neither an unknown nor the byte it starts at");
+    if (abuf->detached || abuf->data == NULL || from >= abuf->byte_length)
         return;
     cow_capture_buffer_bytes(ctx, bufobj);
     s = js_ab_span_push(rt, abuf);
     s->kind = JS_AB_SPAN_ANY;
     s->stored = stored;
-    s->offset = 0;
-    s->extent = (uint32_t)abuf->byte_length;   /* see JSArrayBufferSpan: whole-buffer until a domain hook exists */
+    s->offset = (uint32_t)from;
+    s->extent = (uint32_t)(abuf->byte_length - from);   /* see JSArrayBufferSpan: to the end until a domain hook exists */
     memset(s->witness, 0, sizeof s->witness);
     s->unknown = JS_IsUninitialized(unknown) ? JS_UNINITIALIZED : js_dup(unknown);
     s->index = js_dup(index);
@@ -735,8 +741,10 @@ static void js_ab_span_free_values(JSRuntime *rt, JSArrayBufferSpan *s)
    span whose image does, and every ANY span (it has no witness, see JSArrayBufferSpan). */
 static bool js_ab_span_live(const JSArrayBuffer *abuf, const JSArrayBufferSpan *sp)
 {
-    if (abuf->detached || (uint64_t)sp->offset + sp->extent > (uint64_t)abuf->byte_length)
+    if (abuf->detached)
         return false;
+    if ((uint64_t)sp->offset + sp->extent > (uint64_t)abuf->byte_length)   /* JSArrayBufferSpan: a longer world's */
+        return sp->kind == JS_AB_SPAN_AT && !JS_IsUninitialized(abuf->length_unknown);
     if (sp->kind == JS_AB_SPAN_AT)
         return memcmp(abuf->data + sp->offset, sp->witness, sp->extent) == 0;
     if (sp->kind == JS_AB_SPAN_IMAGE)
@@ -747,8 +755,7 @@ static bool js_ab_span_live(const JSArrayBuffer *abuf, const JSArrayBufferSpan *
 /* A block copy of [src_off, src_off + n) of `src` to `dst_off` of `dst` carries the spans describing those
    bytes, and runs before the bytes move so a source witness is read before an overlapping copy overwrites it.
    An AT span wholly inside the range keeps its witness, which the copy makes the destination's bytes; an IMAGE
-   span is clipped to the range; an ANY span meeting the range covers the whole destination, its offset being
-   unknown. A stale span describes nothing and is not carried. `src` may be `dst`. */
+   span is clipped to the range, and so is an ANY span, whose write may have fallen on any byte copied. A stale span describes nothing and is not carried. `src` may be `dst`. */
 static void js_ab_spans_copy(JSContext *ctx, JSArrayBuffer *dst, uint32_t dst_off,
                              const JSArrayBuffer *src, uint32_t src_off, uint32_t n)
 {
@@ -791,12 +798,12 @@ static void js_ab_spans_copy(JSContext *ctx, JSArrayBuffer *dst, uint32_t dst_of
             (void)js_dup(d->unknown);
         } else {
             DCHECK(s.kind == JS_AB_SPAN_ANY, "a buffer span has a kind this copy does not carry");
-            if (dst->byte_length <= 0)
+            if ((int64_t)dst_off + (int64_t)(lo - src_off) >= dst->byte_length)
                 continue;
             d = js_ab_span_push(ctx->rt, dst);
             *d = s;
-            d->offset = 0;
-            d->extent = (uint32_t)dst->byte_length;
+            d->offset = dst_off + (uint32_t)(lo - src_off);   /* the bytes copied, wherever the write fell in them */
+            d->extent = (uint32_t)min_int64((int64_t)(hi - lo), (int64_t)dst->byte_length - d->offset);
             js_ab_span_dup_values(d);
         }
     }

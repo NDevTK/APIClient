@@ -931,7 +931,7 @@ static JSValue JS_ReadArrayBufferSpans(BCReaderState *s)
 
         if (bc_get_u8(s, &kind) || bc_get_leb128(s, &off) || bc_get_leb128(s, &ext) || bc_get_u8(s, &mask))
             goto fail;
-        if (kind > JS_AB_SPAN_IMAGE || mask > 15 || ext == 0 || (uint64_t)off + ext > (uint64_t)abuf->byte_length ||
+        if (kind > JS_AB_SPAN_IMAGE || mask > 15 || ext == 0 || ((uint64_t)off + ext > (uint64_t)abuf->byte_length && kind != JS_AB_SPAN_AT) ||
             (kind == JS_AB_SPAN_AT && ext > 8) || ((mask & BC_AB_SPAN_STORED) && kind != JS_AB_SPAN_ANY)) {
             JS_ThrowSyntaxError(ctx, "invalid array buffer span");
             goto fail;
