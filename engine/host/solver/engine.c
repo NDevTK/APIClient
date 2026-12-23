@@ -7814,7 +7814,8 @@ static void engine_arm_reask(Flow *f) {
 
 static EngineSwitchCensus g_switch_census;
 /* The turn of the member holding the thread, from its dispatch: it lasts until its share was charged a quantum of new
-   work, forks and searches included, or the member asks again a question it forked at in this turn from the same call
+   work, forks and searches included, and at least as much as the turn re-executed (flow.c's share_clock_dispatch), or,
+   past that, the member asks again a question it forked at in this turn from the same call
    path, which is a loop's next iteration and reaches nothing the last one did not. The order ranks a fork's arms
    alike and dates both at the fork, so without a turn the thread leaves a world at each fork it makes and pays an
    install to come back (docs/scheduler-policy.md). `g_turn_asked` is a table by call path whose entries stand while
@@ -7822,18 +7823,20 @@ static EngineSwitchCensus g_switch_census;
 #define TURN_ASKED_N 2048
 _Static_assert(ENGINE_QUANTUM_WORK / FLOW_FORK_WORK < TURN_ASKED_N / 2, "a turn's forks fill less than half its table");
 static struct { uint64_t path; int64_t turn; } g_turn_asked[TURN_ASKED_N];
-static int64_t g_turn, g_turn_work0;
+static int64_t g_turn, g_turn_work0, g_turn_replay0;
 static bool g_turn_repeats;
 static void engine_turn_begin(void) {
     g_turn++;
     g_turn_work0 = flow_share_new_work();
+    g_turn_replay0 = flow_prefix_work_lifetime();
     g_turn_repeats = false;
     flow_pull_begin();
 }
 static bool engine_turn_lasts(void) {
+    const int64_t ran = flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0;
+
     return (flow_running() && flow_short_of_park(flow_running())) ||
-           (!g_turn_repeats &&
-            flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0 < ENGINE_QUANTUM_WORK);
+           ran < flow_prefix_work_lifetime() - g_turn_replay0 || (!g_turn_repeats && ran < ENGINE_QUANTUM_WORK);
 }
 /* The holder forked at the call path the page's code stands on. */
 static void engine_turn_ask(JSContext *ctx) {
