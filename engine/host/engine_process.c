@@ -365,20 +365,20 @@ static uint64_t picture_layers(const char *text, uint64_t n, int send)
 }
 
 /* The image `px` that `qjs_paint` or `qjs_paint_document` answered, with its registers, as protocol.rs's
-   `Picture`: the world, the title, its grade, the framed, complete and loaded flags, the canvas colour, the two
+   `Picture`: the world, its grade, the framed, complete and loaded flags, the canvas colour, the two
    sides, the first picture's run and the layers above it. The shape rules `Picture::check` refuses by are asserted here before
    the send, so a picture the zone would refuse is this engine's defect at its origin. */
 static void answer_picture(const uint8_t *px)
 {
     unsigned n = qjs_paint_bytes(), w = qjs_paint_width(), h = qjs_paint_height();
     int framed = qjs_paint_framed(), complete = qjs_paint_complete(), loaded = qjs_paint_loaded();
-    const char *world = qjs_paint_world(), *forced = qjs_paint_forced(), *title = qjs_paint_title();
+    const char *world = qjs_paint_world(), *forced = qjs_paint_forced();
     const char *layers = qjs_paint_layers();
-    uint8_t head[FRAME_HEAD], wl[8], tl[8], mid[4 + 3 + 16 + 8];
-    size_t world_n = strlen(world), title_n = qjs_paint_title_bytes();
+    uint8_t head[FRAME_HEAD], wl[8], mid[4 + 3 + 16 + 8];
+    size_t world_n = strlen(world);
     uint64_t area = (uint64_t)w * h, layers_n = picture_layers(layers, n, 0);
     int grade = !strcmp(forced, "baseline") ? 0 : !strcmp(forced, "unforced") ? 1 : 2;
-    struct iovec v[6];
+    struct iovec v[4];
 
     DCHECKF(area * 4 == n && (px != NULL || n == 0), "qjs_paint answered %u bytes for a %ux%u surface", n, w, h);
     DCHECKF(framed || area == 0, "a %ux%u picture of a world no frame was painted in", w, h);
@@ -386,7 +386,6 @@ static void answer_picture(const uint8_t *px)
     DCHECKF(world_n > 0 && (grade == 0) == !strcmp(world, "baseline") && (grade != 2 || !strcmp(forced, "forced")),
             "a picture of world `%s` graded `%s`", world, forced);
     put_u64(wl, world_n);
-    put_u64(tl, title_n);
     mid[0] = (uint8_t)grade;
     mid[1] = (uint8_t)framed;
     mid[2] = (uint8_t)complete;
@@ -396,14 +395,12 @@ static void answer_picture(const uint8_t *px)
     put_u64(mid + 15, h);
     put_u64(mid + 23, n);
     CHECK(fflush(stdout) == 0 && fflush(stderr) == 0, "the engine process could not flush its streams");
-    put_head(head, ACEP_HEAD + 8 + world_n + 8 + title_n + sizeof mid + n + layers_n, K_PICTURE);
+    put_head(head, ACEP_HEAD + 8 + world_n + sizeof mid + n + layers_n, K_PICTURE);
     v[0] = (struct iovec){ head, sizeof head };
     v[1] = (struct iovec){ wl, sizeof wl };
     v[2] = (struct iovec){ (void *)world, world_n };
-    v[3] = (struct iovec){ tl, sizeof tl };
-    v[4] = (struct iovec){ (void *)title, title_n };
-    v[5] = (struct iovec){ mid, sizeof mid };
-    write_all(v, 6);
+    v[3] = (struct iovec){ mid, sizeof mid };
+    write_all(v, 4);
     if (n > 0) {
         struct iovec run = { (void *)px, n };
 

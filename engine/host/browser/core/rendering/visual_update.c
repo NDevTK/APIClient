@@ -4,6 +4,7 @@
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/realm.h"
+#include "core/css/child_change.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/layout/layout_job.h"   /* the inputs of the kept layout */
@@ -29,7 +30,7 @@ static JSValue vu_record(JSContext *docctx)
 }
 
 /* What the record holds, each holding what the one before it asks of a frame. */
-typedef enum { VU_NONE, VU_SCROLLED, VU_CHANGED } VuPending;
+typedef enum { VU_NONE, VU_TITLED, VU_SCROLLED, VU_CHANGED } VuPending;
 
 static void vu_set(JSContext *docctx, VuPending pending)
 {
@@ -52,6 +53,7 @@ static VuPending vu_get(JSContext *docctx)
 
 bool visual_update_pending(JSContext *docctx) { return vu_get(docctx) != VU_NONE; }
 bool visual_update_repaints(JSContext *docctx) { return vu_get(docctx) == VU_CHANGED; }
+bool visual_update_moves(JSContext *docctx) { return vu_get(docctx) >= VU_SCROLLED; }
 
 uint32_t visual_update_frame_unraised(JSContext *docctx)
 {
@@ -89,6 +91,7 @@ static void vu_ink(lxb_dom_document_t *doc, lxb_dom_element_t *el)
 }
 
 void visual_update_document_ink_changed(lxb_dom_document_t *doc) { vu_ink(doc, NULL); }
+void visual_update_document_titled(lxb_dom_document_t *doc) { vu_raise(doc, VU_TITLED); }
 void visual_update_document_scrolled(lxb_dom_document_t *doc) { vu_raise(doc, VU_SCROLLED); }
 
 void visual_update_document_changed(lxb_dom_document_t *doc)
@@ -133,7 +136,8 @@ static void vu_children_changed(JSContext *ctx, lxb_dom_node_t *parent)
     (void)ctx;
     DCHECK(parent != NULL && parent->owner_document != NULL,
            "DOM §4.2.3's children changed steps named a parent that has no node document");
-    visual_update_document_changed(parent->owner_document);
+    if (!child_change_is_unseen(parent)) visual_update_document_changed(parent->owner_document);
+    else if (node_is_connected(parent)) visual_update_document_titled(parent->owner_document);
 }
 
 void visual_update_init(JSContext *ctx)

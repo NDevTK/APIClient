@@ -667,6 +667,17 @@ bool layout_job_boxes_written(LayoutJob *job, const ElementTable *reached)
     return true;
 }
 
+bool layout_job_kept_names(const lxb_dom_element_t *el)
+{
+    const LayoutJob *job;
+
+    DCHECK(layout_job_kept(), "what a kept layout names was asked with none kept");
+    job = *flow_running_layout();
+    return css_cascade_record_names(&job->cascade, el) || layout_marks_name(&job->marks, el) ||
+           style_write_log_names(&job->style_writes, el) || element_table_has(&job->paint.written, el) ||
+           element_table_has(&job->paint.above, el);
+}
+
 KeptPaint *layout_job_kept_paint(LayoutJob *job) { return &job->paint; }
 StyleWriteLog *layout_job_style_writes(LayoutJob *job) { return &job->style_writes; }
 KeptPaint *layout_job_entered_paint(void) { return &lj_current()->paint; }
