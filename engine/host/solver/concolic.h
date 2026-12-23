@@ -698,6 +698,9 @@ void        concolic_pieces_asked(JSContext *ctx, JSValueConst cond, int against
    it is derived of browser state (concolic_declare_source_state), is what a proof's state step must hold, so the state
    is composed from it. */
 void        concolic_state_asked(JSValueConst cond, int arm);
+/* The branch over the truthiness of a builtin's type test (`cond`, or its negation: Number.isInteger, Array.isArray), on its
+   arm `arm`: the true arm narrows the types of the value tested to those that pass. */
+void        concolic_type_test_facet(JSValueConst cond, int arm);
 /* The branch over the truthiness of a RegExp match's result (`cond`, or its negation), on its arm `arm`: files
    the compiled program on the subject as matching it on the true arm and as not matching it on the false arm
    (none for a match begun at a lastIndex the page set), the string domain's members (concolic_compose_head). */
@@ -1316,6 +1319,11 @@ JSValue     concolic_starts_with(JSContext *ctx, JSValueConst s, JSValueConst pr
    its `length` and its elements are the members the page's own reads of that result name. Its example is the
    split of `s`'s example; an Array where that example is determined. Owned result. */
 JSValue     concolic_split(JSContext *ctx, JSValueConst s, char sep);
+/* ECMAScript §22.1.3.22 String.prototype.slice over the unknown string `s`, for a component that reads a part of a text it was
+   given: the value the page's own `s.slice(from, to)` mints, in UTF-16 code units, `to` UINT32_MAX for the end. `example`
+   (consumed) is that part of `s`'s example, or JS_UNDEFINED where it has none; the answer itself where the flow proved it.
+   Owned. */
+JSValue     concolic_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint32_t to, JSValue example);
 /* JSConcolicHooks.rel for < <= > >= — the ordering twin of cmp, and it composes its operator and BOTH operands
    into the result's identity exactly as the equality hook does. It composed neither, which made every ordering
    over one source ONE predicate: `parseInt(gCS(a).width) < 700` decided `parseInt(gCS(b).width) < 300`. */

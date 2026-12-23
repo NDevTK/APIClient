@@ -3,6 +3,7 @@
    escape for each is that state's own exit transition, not a vector chosen beside it. */
 #include "solver/solve_html.h"
 #include "solver/solve.h"
+#include "solver/solve_js.h"
 #include "check.h"
 #include <lexbor/html/html.h>
 #include <lexbor/dom/dom.h>
@@ -11,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/dom/node_interface.h"   /* the ONE place a Document is made — see that header */
+#include "core/html/event_handler_attribute.h"
 #include "core/html/html_parse.h"      /* …and the ONE place one is parsed, which owns the tokens it produces */
 #include "core/svg/svg_load_event.h"   /* which svg elements Chrome treats as outermost */
 #include "solver/reclaim.h"
@@ -288,18 +290,21 @@ static int firing_element(char b[][160], const SolveDelivered *d) {
    percent-encoded at its own sink, which is a search state solve.h already reports (`survivedBy` against
    `sourceEncodes`) and never a fire. Answers whether it emitted, so `n` counts escapes that exist. */
 static int emit_one(SolveHtmlEmit emit, void *user, int *n, const SolveDelivered *d, const char *fmt, ...) {
-    char b[512];
+    char *b = NULL;
     va_list ap;
-    int k;
+    int k, sent;
 
     va_start(ap, fmt);
-    k = vsnprintf(b, sizeof b, fmt, ap);
+    k = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
-    CHECK(k > 0 && (size_t)k < sizeof b, "solve_html: a constructed breakout did not fit its buffer");
-    if (!solve_delivered_ok(d, b)) return 0;
-    emit(user, b);
-    (*n)++;
-    return 1;
+    CHECK(k > 0 && (b = reclaim_malloc((size_t)k + 1)) != NULL, "solve_html: OOM writing a breakout");
+    va_start(ap, fmt);
+    vsnprintf(b, (size_t)k + 1, fmt, ap);
+    va_end(ap);
+    sent = solve_delivered_ok(d, b);
+    if (sent) { emit(user, b); (*n)++; }
+    free(b);
+    return sent;
 }
 
 /* THE ONE FACT THE DOM DOES NOT RECORD — which of §13.2.5.36/.37/.38 an attribute value is in — asked of the
@@ -623,6 +628,61 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
     return n;
 }
 
+/* An event handler content attribute's value is a program (HTML §8.1.8.1 "Event handlers"), so its hole is left in ECMAScript's
+   grammar and the value stays open. The program is what the tokenizer decoded, so a byte that would end the value, or that
+   does not arrive as itself, is written as a character reference (§13.2.5.73). */
+typedef struct { HoleState st; const SolveDelivered *d; SolveHtmlEmit emit; void *user; int built; } HandlerHole;
+
+static int handler_byte_needs_reference(const HandlerHole *h, char c) {
+    if (c == '&' || !solve_delivered_byte(h->d, c)) return 1;
+    if (h->st == HOLE_ATTR_UNQUOTED) return strchr(" \t\n\f\r>\"'`=<", c) != NULL;
+    return c == (h->st == HOLE_ATTR_DOUBLE ? '"' : '\'');
+}
+
+static void handler_emit(void *u, const char *breakout) {
+    HandlerHole *h = u;
+    char *out = reclaim_malloc(strlen(breakout) * 6 + 1), *o = out;
+
+    const char *const witness = strstr(breakout, solve_witness()), *const after = witness + strlen(solve_witness());
+
+    CHECK(out != NULL, "solve_html: OOM writing a handler's breakout into its attribute");
+    DCHECK(witness != NULL, "a script breakout was built around no witness");
+    for (const char *c = breakout; *c; c++) {
+        /* The witness stays whole, since a run is recognised by it; it holds no byte any of these values ends at. */
+        if (c >= witness && c < after) { *o++ = *c; continue; }
+        DCHECK((unsigned char)*c < 0x80, "a script breakout holds a byte outside ASCII, which no one-byte reference writes");
+        if (handler_byte_needs_reference(h, *c)) o += sprintf(o, "&#%d;", *c);
+        else *o++ = *c;
+    }
+    *o = 0;
+    emit_one(h->emit, h->user, &h->built, h->d, "%s", out);
+    free(out);
+}
+
+static int construct_handler(HoleState st, const Locate *lo, const SolveDelivered *d, SolveHtmlEmit emit, void *user) {
+    const size_t loclen = sizeof SOLVE_HTML_LOCATOR - 1, jslen = sizeof SOLVE_JS_LOCATOR - 1;
+    const char *at = memmem(lo->val, lo->val_n, SOLVE_HTML_LOCATOR, loclen);
+    HandlerHole h = { st, d, emit, user, 0 };
+    SolveDelivered all;
+    size_t head;
+    char *js;
+
+    DCHECK(at != NULL, "a handler attribute was named the locator's place and its value does not hold it");
+    if (!event_handler_attribute_is(lo->el, (const char *)lo->attr, lo->attr_n)) return 0;
+    head = (size_t)(at - (const char *)lo->val);
+    js = reclaim_malloc(lo->val_n - loclen + jslen + 1);
+    CHECK(js != NULL, "solve_html: OOM copying a handler's program");
+    memcpy(js, lo->val, head);
+    memcpy(js + head, SOLVE_JS_LOCATOR, jslen);
+    memcpy(js + head + jslen, at + loclen, lo->val_n - head - loclen);
+    js[lo->val_n - loclen + jslen] = 0;
+    /* Every byte has a spelling here, so which arrive is asked of the spelling. */
+    solve_delivered_all(&all);
+    solve_js_breakouts(js, &all, handler_emit, &h);
+    free(js);
+    return h.built;
+}
+
 /* ONE OCCURRENCE: parse the witness, name the state its bytes are in, construct that state's escape. A state
    with no escape rule CRASHES here naming itself — that is the work queue, and it is a different thing from a
    search that has not solved (CLAUDE.md forbids asserting on THAT). */
@@ -685,6 +745,7 @@ static int breakouts_at(const char *witness, size_t after, const SolveDelivered 
                "handler needs (HTML 13.2.5.33 duplicate-attribute), so a value with no owner would be "
                "given one blind");
         n = construct(attr_state_of(witness, after), &lo, d, j, witness, after, emit, user);
+        n += construct_handler(attr_state_of(witness, after), &lo, d, emit, user);
         break;
     case LOC_ATTR_NAME:
         DCHECK(lo.el != NULL,

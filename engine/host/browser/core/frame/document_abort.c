@@ -8,6 +8,7 @@
 #include "core/frame/window_proxy.h"
 #include "core/html/document_open.h"   /* step 4's script-created parser */
 #include "core/html/html_iframe.h"   /* a Document's document-tree child navigables */
+#include "core/loader/http_refresh.h"
 #include "core/timing/task_source.h"
 #include "solver/flow.h"
 #include "solver/quantum.h"
@@ -86,7 +87,7 @@ JSValue document_descendant_navigables(JSContext *ctx, JSContext *realm)
 /* The global task abort a document and its descendants step 3 queues for one descendant navigable: "Abort
    descendantNavigable's active document", read when the task runs. Step 3.2's salvageable propagation has no
    field to write, as above. The task is queued in the descendant's active window, so §7.5.10 step 5 drops it if
-   that document is destroyed first. Its one argument is the descendant's WindowProxy. */
+   that document is destroyed first. Its arguments are the descendant's WindowProxy and whether loading stops. */
 #define ABORT_KID_STAGES(X) \
     X(ABORT_KID, "HTML §7.5.11 abort a document and its descendants step 3.1")
 enum { ABORT_KID_STAGES(JS_STEP_STAGE_ENUM) };
@@ -119,6 +120,7 @@ static int abort_kid_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
                    "§7.5.11's descendant abort task ran for a navigable whose active document this agent no longer "
                    "holds materialized, while the task queued in that document's window was not dropped with it");
             s->started = 1;
+            if (JS_ToBool(ctx, step_arg(&s->hdr, 1))) http_refresh_cancel(window_proxy_realm(ctx, kid));
         }
         r = document_abort_run(window_proxy_realm(ctx, kid), window_proxy_doc(kid), &s->a, cb_result, out_cb,
                                out_argc);
@@ -136,7 +138,7 @@ static const JSTrampStepDef abort_kid_def = {
 
 static int g_abort_kid_stepid = -1, g_stop_stepid = -1;
 
-int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, DocumentAbortRun *a, JSValue in,
+int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, DocumentAbortRun *a, bool stopping, JSValue in,
                                        JSValue **out_cb, int *out_argc)
 {
     JSContext *realm;
@@ -160,6 +162,7 @@ int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, Docum
         DCHECK(!window_proxy_destroyed(proxy),
                "§7.5.11 abort a document and its descendants was given a navigable with no active document");
         a->queued = 1;
+        http_refresh_cancel(realm);
         /* Steps 2 and 3, in tree order (the standard asks "in what order?"). */
         kids = document_descendant_navigables(ctx, realm);
         len = JS_GetPropertyStr(ctx, kids, "length");
@@ -169,10 +172,11 @@ int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, Docum
         for (i = 0; i < n; i++) {
             JSValue kid = JS_GetPropertyUint32(ctx, kids, i);
             JSContext *kr = window_proxy_realm(ctx, kid);
-            JSValue fn = JS_NewCFunction2(kr, NULL, "abortDescendant", 1, JS_CFUNC_step, g_abort_kid_stepid);
+            JSValue fn = JS_NewCFunction2(kr, NULL, "abortDescendant", 2, JS_CFUNC_step, g_abort_kid_stepid);
+            JSValueConst args[2] = { kid, JS_NewBool(ctx, stopping) };
 
             CHECK(!JS_IsException(fn), "§7.5.11: OOM queueing a descendant navigable's abort task");
-            JS_EnqueueCallTask(kr, fn, 1, (JSValueConst *)&kid, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
+            JS_EnqueueCallTask(kr, fn, 2, args, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
             JS_FreeValue(kr, fn);
             JS_FreeValue(ctx, kid);
         }
@@ -216,7 +220,7 @@ static int stop_run(JSContext *ctx, JSValueConst proxy, StopRun *r, JSValue in, 
         in = JS_UNDEFINED;
         r->informed = 1;
     }
-    return document_abort_and_descendants_run(ctx, proxy, &r->abort, in, out_cb, out_argc);
+    return document_abort_and_descendants_run(ctx, proxy, &r->abort, /*stopping*/ true, in, out_cb, out_argc);
 }
 
 #define STOP_MEMBER_STAGES(X) X(STOP_MEMBER_RUN = IDL_STEP_FIRST, "HTML §7.2.2.1 Opening and closing windows: stop()")

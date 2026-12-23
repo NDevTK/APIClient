@@ -260,6 +260,8 @@ pub struct PanelState {
     /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
     pub solver: Solver,
+    /// How many of the page's requests the solver has made again and how many the page made, while it is behind.
+    pub behind: Option<(u64, u64)>,
 }
 
 /// Where the work on the page in view stands.
@@ -304,6 +306,7 @@ impl PanelState {
             rows,
             detail: None,
             solver: Solver::Done,
+            behind: None,
         }
     }
 }
@@ -342,7 +345,7 @@ pub enum PanelIntent {
 /// document's many lines.
 const STYLE: &str = "html, body { cursor: default; margin: 0; padding: 0; background: #ffffff; font-family: sans-serif; \
 font-size: 12px; color: #202124; }\
-body { height: 100vh; border-left: 1px solid #dadce0; }\
+html { overflow: hidden; }body { height: 100vh; border-left: 1px solid #dadce0; }\
 #head { height: 28px; display: flex; align-items: center; padding: 0 8px; background: #f1f3f4; \
 border-bottom: 1px solid #dadce0; }\
 #close { width: 24px; height: 24px; line-height: 24px; text-align: center; font-size: 16px; color: #5f6368; }\
@@ -404,7 +407,8 @@ background: #f1f3f4; }\
 #range { flex-grow: 1; color: #5f6368; }\
 #run { margin-right: 8px; color: #5f6368; }\
 .pager { width: 24px; height: 22px; line-height: 22px; text-align: center; color: #3c4043; }\
-.pager.off { color: #bdc1c6; }";
+.pager.off { color: #bdc1c6; }\
+#head, .chip, #to-list, #grant, #copies-label, #foot { user-select: none; }";
 
 /// The panel's document with `slots` row slots, as many as the panel ever shows, whose elements the records of `records` name
 /// by ID; the foot stands at the panel's bottom whatever is shown.
@@ -664,7 +668,12 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         _ if !state.filter.is_empty() => {
             format!("Nothing here holds \u{201c}{}\u{201d}.", field(&state.filter))
         }
-        (Tab::Findings, true) => "Nothing proven yet. The solver is still looking.".to_owned(),
+        (Tab::Findings, true) => format!(
+            "Nothing proven yet. The solver is still looking.{}",
+            state.behind.map_or(String::new(), |(made, of)| format!(
+                " It loads the page again on its own and has made {made} of the {of} requests this page made."
+            ))
+        ),
         (Tab::Findings | Tab::Api, false) if state.solver == Solver::Stopped => {
             "The solver's engine ended before it was done, so this says nothing about the page. Reload to try again.".to_owned()
         }
@@ -729,9 +738,12 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         format!("{unit} {}\u{2013}{} of {total}", first + 1, first + shown)
     };
     r.push(("range".into(), "#text", range));
+    let behind = state
+        .behind
+        .map(|(made, of)| format!("solver running, at {made} of the page's {of} requests"));
     let run = match state.solver {
         Solver::Waiting => "solver waits: the last visit is being saved",
-        Solver::Running => "solver running",
+        Solver::Running => behind.as_deref().unwrap_or("solver running"),
         Solver::Page => "solver done, the page still works",
         Solver::Done => "solver done",
         Solver::Stopped => "solver stopped: its engine ended",
@@ -907,6 +919,10 @@ mod tests {
             records(&s, 1, room(1))
                 .contains("empty\t#text\tNothing proven yet. The solver is still looking.\n")
         );
+        s.behind = Some((40, 62));
+        let r = records(&s, 1, room(1));
+        assert!(r.contains("run\t#text\tsolver running, at 40 of the page's 62 requests\n"));
+        assert!(r.contains(" has made 40 of the 62 requests this page made.\n"));
         s.solver = Solver::Done;
         s.unproven = 2;
         let r = records(&s, 1, room(1));

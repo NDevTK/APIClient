@@ -22,6 +22,10 @@
  * §3's manually added faces are not in the walk. Next diff builds: the first-available-font ask at the
  * metrics reads that need a face, and CSS Font Loading §4.2's font source. Absence shows as no font request
  * for a block whose only use of the family is its line height. */
+/* NAMED RESIDUAL. Not covered: CSS Font Loading's script interfaces, `FontFace` and `document.fonts`, which are absent
+ * together: loaders take `window.FontFace` as the sign that `document.fonts.load()` answers, and have a way without it
+ * (Web Font Loader's FontWatcher). Next diff builds: §2's FontFace with `load()`, `loaded` and `status`, and §3's
+ * FontFaceSet, over this walk's loads. Absence shows as: a ReferenceError at a page's unguarded `new FontFace()`. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_FONT_SELECTOR_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_FONT_SELECTOR_H
 

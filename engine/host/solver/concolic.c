@@ -171,8 +171,8 @@ typedef struct {
        decide.c files the arm as that operand's type facet (concolic_equality_facet) rather than a pin. Owned. */
     char *typeof_of;
     char *cmp_typeof_of;
-    /* Whether this value is a typeof result (`is_typeof`), or an equality whose subject is one (`cmp_typeof`),
-       whatever its operand: a typeof outcome is a fact about its operand's type, never a value to pin. */
+    /* Which name of its operand's type this value is (a TYPE_NAME_* kind, `is_typeof`), or the one an equality's subject is
+       (`cmp_typeof`), 0 for neither, whatever the operand: a typeof outcome is a fact about its operand's type, never a value to pin. */
     signed char is_typeof, cmp_typeof;
     /* The CONCOLIC_TYF_* types its mint states the compared value takes (`subj_types`, on an equality; for a
        typeof subject, its operand's), and on a typeof result its operand's (`typeof_types`): what §13.15.3's
@@ -207,8 +207,12 @@ typedef struct {
     uint32_t read_at;
     /* On a member read, the parent's `src` where the parent owns it, so a call through the member can narrow
        the parent's type facet (concolic_call_hook); on an ordering whose subject owns its `src`, that `src`,
-       narrowed on the arm (concolic_ordering_facet). NULL otherwise. Owned. */
+       narrowed on the arm (concolic_ordering_facet); on a type test, the value tested (`true_types`). NULL
+       otherwise. Owned. */
     char *facet_src;
+    /* The types (CONCOLIC_TYF_*) the value `facet_src` names takes wherever this predicate is truthy, as a type test's
+       operand does; 0 for no such predicate. */
+    unsigned short true_types;
     /* The call predicate's fields, a third class beside the equality's and the ordering's: a call determines
        neither a value nor an interval and still narrows. Written together by pred_set_strpred and read together
        by concolic_strpred; `sp_meth` is the presence test, as `rel_op != REL_NONE` is the ordering's. */
@@ -332,6 +336,9 @@ typedef struct {
     char *kept_op;
     JSValue *kept;
     int kept_n;
+    /* On a text JSON.stringify wrote with one structure in every world, what it wrote with each unknown as its example or
+       null (JSConcolicHooks.json_template), a String; JS_UNINITIALIZED on every other value. */
+    JSValue json_text;
     /* ECMAScript §6.1 ECMAScript Language Types: the set of types this value takes in every world, as CTY_*
        bits. Stated only by a mint whose algorithm fixes its result's type (concolic_type_state), and asserted
        there against the example; 0 is unstated, never "no type", so a value no mint typed stays unknown-typed. */
@@ -435,9 +442,10 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     { offsetof(Concolic, match_prog), JS_REC_POD_ARRAY, 1, c_match_prog_len, NULL },
 };
 #undef C_CSTR
-static const uint16_t CONCOLIC_VALS[] = { offsetof(Concolic, example), offsetof(Concolic, proto) };
+static const uint16_t CONCOLIC_VALS[] = { offsetof(Concolic, example), offsetof(Concolic, proto),
+                                         offsetof(Concolic, json_text) };
 static const JSRecordLayout CONCOLIC_LAYOUT = {
-    sizeof(Concolic), CONCOLIC_VALS, 2, CONCOLIC_FIELDS, (int)(sizeof CONCOLIC_FIELDS / sizeof CONCOLIC_FIELDS[0]),
+    sizeof(Concolic), CONCOLIC_VALS, 3, CONCOLIC_FIELDS, (int)(sizeof CONCOLIC_FIELDS / sizeof CONCOLIC_FIELDS[0]),
     NULL
 };
 
@@ -8822,6 +8830,32 @@ static unsigned tyf_of_typeof(const char *name)
     return 0;
 }
 
+/* What names a value's type in a String. */
+enum { TYPE_NAME_TYPEOF = 1, TYPE_NAME_TAG };   /* §13.5.3 typeof; §20.1.3.6 Object.prototype.toString */
+
+/* The types with a value whose name of `kind` is `name`, and in `*only` those whose every value has it. A tag's Object may
+   be any, since a page names its @@toStringTag, and a primitive's is its own type's.
+   Named residual. Not covered: a page that writes @@toStringTag into a primitive's prototype, whose tag is then not its
+   type's. Next diff builds: the realm's @@toStringTag of that prototype read into the name. Absence shows as: an arm of a
+   tag's equality on a page that defines Symbol.toStringTag on Number.prototype that no value takes. */
+static unsigned tyf_of_name(int kind, const char *name, unsigned *only)
+{
+    static const struct { const char *tag; unsigned tyf; } PRIMITIVE[] = {
+        { "[object Undefined]", CONCOLIC_TYF_UNDEFINED }, { "[object Null]", CONCOLIC_TYF_NULL },
+        { "[object Boolean]", CONCOLIC_TYF_BOOLEAN }, { "[object String]", CONCOLIC_TYF_STRING },
+        { "[object Symbol]", CONCOLIC_TYF_SYMBOL }, { "[object Number]", CONCOLIC_TYF_NUMBER },
+        { "[object BigInt]", CONCOLIC_TYF_BIGINT },
+    };
+    size_t n = strlen(name);
+
+    if (kind == TYPE_NAME_TYPEOF) return *only = tyf_of_typeof(name);
+    DCHECK(kind == TYPE_NAME_TAG, "a type's name was read under no kind");
+    *only = 0;
+    for (size_t i = 0; i < sizeof PRIMITIVE / sizeof PRIMITIVE[0]; i++)
+        if (!strcmp(PRIMITIVE[i].tag, name)) *only = PRIMITIVE[i].tyf;
+    return *only | (!strncmp(name, "[object ", 8) && name[n - 1] == ']' ? TYF_OBJECTS : 0u);
+}
+
 /* The facet bits a type set covers (every bit for the empty set, which states nothing), and back. */
 static unsigned tyf_of_cty(unsigned ty)
 {
@@ -9029,9 +9063,30 @@ void concolic_ordering_facet(JSValueConst cond, int holds)
                                         ~(holds ? CONCOLIC_TYF_UNDEFINED : 0u));
 }
 
+/* JSConcolicHooks.true_only_of. */
+static void concolic_true_only_of_hook(JSValueConst r, JSValueConst subject, unsigned lang_types)
+{
+    Concolic *p = JS_GetConcolicRecord(r);
+    const Concolic *c = JS_GetConcolicRecord(subject);
+
+    DCHECK(p != NULL && c != NULL && lang_types != 0, "a type test over no unknown, or one no type passes, was stated");
+    DCHECK(p->facet_src == NULL, "a type test was stated on a value that is an ordering or a member's read");
+    if (c->src_own != 1 || !CSRC(c)) return;
+    p->facet_src = reclaim_strdup(CSRC(c));
+    CHECK(p->facet_src, "concolic: OOM naming a type test's subject");
+    p->true_types = (unsigned short)lang_types;
+}
+
+void concolic_type_test_facet(JSValueConst cond, int arm)
+{
+    const Concolic *c = JS_GetConcolicRecord(cond);
+
+    if (arm && c && c->true_types) type_facet_narrow(c->facet_src, c->true_types);
+}
+
 /* The types the equality `c` admits for the value it compares on the arm where it `holds`, and in `*subject`
-   the `src` whose facet holds that value's types (NULL where it owns none): a typeof outcome by §13.5.3.1's
-   row for its operand, a `==` by §7.2.13, any other equality by §7.2.14. */
+   the `src` whose facet holds that value's types (NULL where it owns none): a type's name by the types that have
+   it (tyf_of_name), a `==` by §7.2.13, any other equality by §7.2.14. */
 static unsigned eq_admitted(JSContext *ctx, const Concolic *c, int holds, const char **subject)
 {
     double num = 0;
@@ -9039,10 +9094,10 @@ static unsigned eq_admitted(JSContext *ctx, const Concolic *c, int holds, const 
 
     *subject = NULL;
     if (c->cmp_typeof) {
-        unsigned row = c->cmp_kind == CONCOLIC_LIT_STRING ? tyf_of_typeof(c->cmp_tok) : 0;
+        unsigned only = 0, some = c->cmp_kind == CONCOLIC_LIT_STRING ? tyf_of_name(c->cmp_typeof, c->cmp_tok, &only) : 0;
 
         *subject = c->cmp_typeof_of;
-        return holds ? row : CONCOLIC_TYF_ALL & ~row;
+        return holds ? some : CONCOLIC_TYF_ALL & ~only;
     }
     if (c->cmp_src_own == 1 && CSRC(c)) *subject = CSRC(c);
     if (c->cmp_algo != JS_CONCOLIC_EQ_LOOSE) return tyf_strict((ConcolicLit)c->cmp_kind, c->cmp_tok, holds);
@@ -9538,9 +9593,10 @@ static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
     if (s->cut_recv && !s->cut_list) cut_record(d, s->cut_recv, s->cut_tok, s->cut_stop, 0);
     d->rel_op  = s->rel_op;
     d->rel_num = s->rel_num;
-    if (s->rel_op != REL_NONE && s->facet_src) {
+    if ((s->rel_op != REL_NONE || s->true_types) && s->facet_src) {
         d->facet_src = reclaim_strdup(s->facet_src);
-        CHECK(d->facet_src, "concolic: OOM carrying an ordering's subject through a negation");
+        CHECK(d->facet_src, "concolic: OOM carrying a predicate's subject through a negation");
+        d->true_types = s->true_types;
     }
     if (s->rel_tok) {
         d->rel_tok = reclaim_strdup(s->rel_tok);
@@ -10306,6 +10362,18 @@ JSValue concolic_split(JSContext *ctx, JSValueConst s, char sep)
     r = concolic_string_method(ctx, s, "split", 1, (JSValueConst *)&sv, ex);
     JS_FreeValue(ctx, sv);
     return r;
+}
+
+JSValue concolic_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint32_t to, JSValue example)
+{
+    const bool whole = to == UINT32_MAX;
+    JSValue args[2] = { JS_NewUint32(ctx, from), JS_NewUint32(ctx, to) };
+
+    DCHECK(concolic_is(s) && from <= to, "a slice was minted over an operand that is not unknown, or ends before it starts");
+    DCHECK(JS_IsString(example) == (concolic_example_present(s) != 0), "a slice's example and its operand's do not stand "
+                                                                       "together");
+    if (JS_IsString(example) && concolic_example_state(s) == CONCOLIC_EX_DETERMINED) return example;
+    return concolic_string_method(ctx, s, "slice", whole ? 1 : 2, (JSValueConst *)args, example);
 }
 
 JSValue concolic_strict_equal(JSContext *ctx, JSValueConst a, JSValueConst b) {
@@ -11255,6 +11323,25 @@ int concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out)
     if (!c || !c->kept_op || strcmp(c->kept_op, op)) return 0;
     *out = c->kept;
     return c->kept_n;
+}
+
+/* JSConcolicHooks' json_template_set and json_template. */
+static void concolic_json_template_set(JSValueConst v, JSValue text)
+{
+    Concolic *c = JS_GetConcolicRecord(v);
+
+    DCHECK(c && c->kept_op && !strcmp(c->kept_op, "JSON.stringify") && JS_IsString(text) && !JS_IsString(c->json_text),
+           "a text's structure was stated of a value JSON.stringify did not just write");
+    c->json_text = text;
+}
+
+static int concolic_json_template(JSValueConst v, JSValueConst *text, const JSValue **ops)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+
+    if (!c || !JS_IsString(c->json_text)) return 0;
+    *text = c->json_text;
+    return concolic_kept_operands(v, "JSON.stringify", ops);
 }
 
 int concolic_concat_sides(JSValueConst v, JSValueConst side[2], const char **lit)
@@ -12509,15 +12596,15 @@ static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst k
     return r;
 }
 
+static JSValue type_name_mint(JSContext *ctx, JSValueConst v, int kind, JSValue example);
+
 /* `typeof` an unknown is unknown. A concolic is a host object of a callable class (so `x.indexOf(...)` works),
    so a plain typeof would answer "function" and `typeof x === "function"` would take an arm decided by the
    solver's representation. The answer is a concolic carrying the operand's root, so the comparison after it
    forks. Its example is the operator run on the operand's example, where the operand holds one this flow has
    not contradicted: a session sending that value gets that type, and an address composed from it is sent. */
 JSValue concolic_typeof_hook(JSContext *ctx, JSValueConst v) {
-    const char *sh, *f[1];
-    char *shape, *ident;
-    JSValue r, example = JS_UNDEFINED;
+    JSValue example = JS_UNDEFINED;
     ConcolicExState st;
 
     DCHECK(concolic_is(v), "concolic_typeof_hook was asked of a value that is not unknown; the engine asks it only on "
@@ -12538,21 +12625,40 @@ JSValue concolic_typeof_hook(JSContext *ctx, JSValueConst v) {
         JS_FreeValue(ctx, ex);
         CHECK(!JS_IsException(example), "concolic: OOM spelling the type of an unknown's example");
     }
+    return type_name_mint(ctx, v, TYPE_NAME_TYPEOF, example);
+}
+
+/* JSConcolicHooks.type_tag. */
+static JSValue concolic_type_tag_hook(JSContext *ctx, JSValueConst v, JSValue text)
+{
+    DCHECK(concolic_is(v), "Object.prototype.toString's tag was asked over a value that is not unknown");
+    return type_name_mint(ctx, v, TYPE_NAME_TAG, text);
+}
+
+/* The unknown String naming the type of `v` as `kind` does, `example` (consumed) its value over v's example or
+   JS_UNDEFINED. */
+static JSValue type_name_mint(JSContext *ctx, JSValueConst v, int kind, JSValue example)
+{
+    const char *sh, *f[1];
+    char *shape, *ident;
+    JSValue r;
+
     /* The operand's shape, not its src: every derivation off one source inherits the src, so `typeof (x+1)`
        and `typeof (x+2)` would share a shape over two identities, and the page wrote typeof of the derived
        value. */
     sh = concolic_shape_c(v);
-    shape = shape_cat("typeof ", sh ? sh : "{}");
+    shape = kind == TYPE_NAME_TYPEOF ? shape_cat("typeof ", sh ? sh : "{}")
+                                     : shape_cat("Object.prototype.toString.call(", sh ? sh : "{}", ")");
     f[0] = concolic_ident_c(v);
-    ident = concolic_ident_compose("typeof", f, 1);
+    ident = concolic_ident_compose(kind == TYPE_NAME_TYPEOF ? "typeof" : "typeTag", f, 1);
     r = concolic_derived(ctx, shape, shape, concolic_root_c(v), root_whose_of(v), ident, example);
     free(shape);
-    concolic_type_state(r, CTY_STRING);   /* §13.5.3.1's every row is a String */
+    concolic_type_state(r, CTY_STRING);
     {
         const Concolic *oc = JS_GetConcolicRecord(v);
         Concolic *rc = JS_GetConcolicRecord(r);
 
-        if (rc) rc->is_typeof = 1;
+        if (rc) rc->is_typeof = (signed char)kind;
         if (rc) rc->typeof_types = (unsigned short)tyf_stated(oc);
         if (rc && oc->src_own == 1 && CSRC(oc)) {
             rc->typeof_of = reclaim_strdup(CSRC(oc));
@@ -12618,6 +12724,7 @@ JSValue concolic_isarray_hook(JSContext *ctx, JSValueConst v) {
     ident = concolic_ident_compose("isArray", f, 1);
     r = concolic_alloc(ctx, shape, concolic_src_c(v), concolic_root_c(v), root_whose_of(v), ident, example);
     free(shape);
+    concolic_true_only_of_hook(r, v, CONCOLIC_TYF_OBJECT);
     return r;
 }
 
@@ -14365,6 +14472,7 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
     /* Nobody has asked for this value's prototype yet, a state rather than a zero (see the field), written at
        the one mint every concolic goes through. */
     c->proto = JS_UNINITIALIZED;
+    c->json_text = JS_UNINITIALIZED;
     c->rel_op = REL_NONE;   /* reclaim_calloc already zeroes it; stated beside cmp_op so the two stay one act */
     if (g_probed && ident) probed_see(ctx, ident, example);
     obj = JS_NewConcolic(ctx, c);
@@ -16334,7 +16442,9 @@ static JSValue census_call(JSContext *ctx, JSValueConst callee, JSValueConst thi
 
 static JSConcolicHooks g_hooks = {
     .add = census_add, .cmp = census_cmp,
-    .rel = census_rel, .type_of = census_type_of, .is_array = concolic_isarray_hook,
+    .rel = census_rel, .type_of = census_type_of, .is_array = concolic_isarray_hook, .type_tag = concolic_type_tag_hook,
+    .true_only_of = concolic_true_only_of_hook,
+    .json_template_set = concolic_json_template_set, .json_template = concolic_json_template,
     .json_parse = concolic_new_json_parse, .member_never_callable = concolic_member_never_callable,
     .link_enumerates_nothing = concolic_link_enumerates_nothing,
     .member_get_never_throws = concolic_member_get_never_throws, .import_namespace = concolic_import_namespace,

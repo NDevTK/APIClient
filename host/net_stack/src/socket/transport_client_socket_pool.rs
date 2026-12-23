@@ -545,6 +545,18 @@ impl Pool {
         self.refusals.borrow_mut().remove(&send)
     }
 
+    /// Whether the pool may still state something of `send` to the zone: its request waits, its connect job runs on though
+    /// it was cancelled, or its tunnel's challenge is with the zone.
+    pub fn holds(&self, send: u64) -> bool {
+        self.asked.borrow().as_ref().is_some_and(|r| r.send == send)
+            || self.abandoned_challenges.borrow().contains(&send)
+            || self
+                .groups
+                .borrow()
+                .values()
+                .any(|g| g.pending.iter().any(|r| r.send == send))
+    }
+
     /// The send whose Connect is to be asked of the zone now, and why: one at a time, the zone answering each
     /// before the next.
     pub fn next_connect(&self) -> Option<(u64, ConnectCause)> {

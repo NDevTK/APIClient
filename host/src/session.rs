@@ -146,6 +146,11 @@ const LONG_TASK: Duration = Duration::from_millis(50);
 /// scheduler currency reads.
 const UNLOAD_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// How long the browser's exit goes on for a keepalive request not yet written, once the pages have closed: Chrome
+/// 159.0.8154.112 writes a beacon that waited for one of the page's six connections 0.15 s after the close, and is gone 0.2 to
+/// 0.45 s after it whatever a server holds.
+const EXIT_SENDS: Duration = Duration::from_millis(400);
+
 /// HTML §7.1.5's flags this file reads, as notice.rs's SANDBOX_FLAGS orders them.
 const SANDBOXED_AUXILIARY_NAVIGATION: u16 = 1 << 1;
 const SANDBOX_PROPAGATES_TO_AUXILIARY: u16 = 1 << 10;
@@ -415,6 +420,7 @@ fn navigation_request(
         again: false,
         asker: role.into(),
         asks_redirects: false,
+        keepalive: false,
     }
 }
 
@@ -1213,6 +1219,7 @@ struct PanelView {
     filter: TextFilter,
     /// Where the solving stood as the last turn saw it.
     solver: Solver,
+    behind: Option<(u64, u64)>,
     /// The state the panel was last handed; None before it first opened.
     shown: Option<PanelState>,
     /// Whether the panel has the person's keys: they clicked in it last, and not in the page or the toolbar.
@@ -1451,6 +1458,7 @@ impl PanelView {
             };
             state.typing = self.filter.editing.as_ref().map(halves);
             state.solver = self.solver;
+            state.behind = self.behind;
             let edge = match self.cursor {
                 Some(RowCursor::First) => state.rows.first(),
                 Some(RowCursor::Last) => state.rows.last(),
@@ -1953,6 +1961,8 @@ pub struct Session {
     /// session has taken (platform::close_requests).
     quit: Quit,
     closes_taken: u64,
+    /// When the stop no longer waits for a keepalive request to be written (EXIT_SENDS); None before the pages have closed.
+    exit_sends: Option<Instant>,
     /// No instance ran and nothing was owed to one while one rested on what only a peer or the person could bring, so
     /// the session ended: every frontier is written down as at the person's stop.
     rested: bool,
@@ -2470,6 +2480,7 @@ impl Session {
             level1: Level1::default(),
             held: Held::default(),
             quit: Quit::Idle,
+            exit_sends: None,
             closes_taken: 0,
             rested: false,
             instances: Vec::new(),
@@ -2812,6 +2823,7 @@ impl Session {
                 api: RecordList::new(Tab::Api),
                 filter: TextFilter::default(),
                 solver: Solver::Running,
+                behind: None,
                 shown: None,
                 focused: false,
                 cursor: None,
@@ -3146,6 +3158,10 @@ impl Session {
     /// Each process of the person's world whose pages the person has left ends: its frontier is written down, as at the
     /// person's stop, and once it is its record is taken and the process torn down. What the page's unloading sent stays
     /// owed to the network process, as a keepalive request outlives its document (Fetch §2.2.5 Requests).
+    ///
+    /// Named residual. Not covered: Fetch §2.4 Fetch groups' termination of the left page's other requests, which go on so that
+    /// the solving run is answered from their replies. Next diff: ZoneFetch gives them up as `end_fetches` does, the acts kept
+    /// as ones the person's world was never answered. Its absence shows as a server's connections to a left page staying open.
     fn end_left(&mut self, stepping: impl Fn(usize) -> bool) {
         for i in 0..self.instances.len() {
             let x = &self.instances[i];
@@ -3324,6 +3340,18 @@ impl Session {
             self.instances[k].yielded |= self.reg.group(self.instances[k].id) == Some(group);
         }
         Yield::Waits
+    }
+
+    /// How many of the requests the page in view made the solver's own run of it has made again, and how many the page did,
+    /// while it is behind (solver/engine.h's engine_page_run_json).
+    fn behind_page(&self) -> Option<(u64, u64)> {
+        let root = self.view.as_ref()?.root?;
+        let made = |x: &Instance| x.page_run.get("requests")?.as_u64();
+        let page = made(&self.instances[self.index_of(root)])?;
+        let mut of = (0..self.instances.len())
+            .filter(|&i| !self.instances[i].observed && self.stage(i) != 2);
+        let solver = made(&self.instances[of.next()?])?;
+        (solver < page).then_some((solver, page))
     }
 
     /// The frontier of every solving instance of `group` is written down from its next step on, for its process to end.
@@ -3547,6 +3575,14 @@ impl Session {
                 self.person_closed(&out);
                 self.note_rests();
                 self.wake_stalled();
+                if !self.person_closing() {
+                    self.exit_sends
+                        .get_or_insert_with(|| Instant::now() + EXIT_SENDS);
+                }
+                let late = self.exit_sends.is_some_and(|t| t <= Instant::now());
+                for id in self.zone.end_fetches(&mut self.net, !late) {
+                    self.waiting.remove(&id);
+                }
                 if let Some(s) = &mut self.singleton {
                     s.finishing();
                     self.starts.clear();
@@ -3722,6 +3758,7 @@ impl Session {
                 .chain(early_due)
                 .chain(quit_due)
                 .chain(self.close_due())
+                .chain(self.exit_sends.filter(|&t| t > Instant::now()))
                 .chain(self.busy_due())
                 .min();
             let next = self.pump.next_any(due).unwrap_or_else(|| {
@@ -3900,6 +3937,7 @@ impl Session {
     /// due point, which `relay_person_act` hands the solving instance re-executing that world.
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
         let solver = self.solver();
+        let behind = self.behind_page().filter(|_| solver == Solver::Running);
         let Some(v) = &mut self.view else {
             return;
         };
@@ -4119,7 +4157,9 @@ impl Session {
         let page = v.history.current_url();
         let moved = page.is_some_and(|url| v.panel.api.on_page(url));
         let api = v.panel.api.fold(feed) || moved;
-        let turned = std::mem::replace(&mut v.panel.solver, solver) != solver;
+        let stood = (v.panel.solver, v.panel.behind);
+        (v.panel.solver, v.panel.behind) = (solver, behind);
+        let turned = stood != (solver, behind);
         if api || refused || gaps || findings || turned {
             let findings = v.panel.findings.count(Section::Proven).0;
             let requests = v.panel.api.count(Section::Requests).0;
@@ -5144,33 +5184,28 @@ impl Session {
     /// Whether a fetch that is out answers the seed, a load, an instance that has not finished, or a keepalive
     /// request: Fetch §2.4 Fetch groups terminates a record at its group's termination only when "keepalive is
     /// false", so a keepalive send stays owed after its instance ends, until the network process answers it. The
-    /// person's stop is the browser's exit, which waits on no server: Chrome 155.0.8059.84 exits within 0.4 s with
-    /// a pagehide beacon's TLS handshake or a navigation's response held by its server. So after the stop a
-    /// keepalive send is owed only until the network process states its request written, one whose asking moment real
-    /// time has not reached is owed nothing, and a load for the
-    /// person's world (the seed's, a navigation's, one its instances asked) is owed nothing.
-    /// Named residual. Not covered: a send whose request waits on its peer (a held handshake, a full window),
-    /// which Chrome's exit abandons. Next diff: the network process states a send that waits on its peer's bytes,
-    /// and the stop owes such a send nothing. Absence shows as: a stopped host staying up while a close beacon's
-    /// server holds its TLS handshake.
+    /// person's stop is the browser's exit, which waits on no server: from then on nothing is owed but the writing of a
+    /// keepalive request whose moment has come, for EXIT_SENDS at the most. An instance that waits for a reply is written down
+    /// with its request unanswered, and a session that resumes it asks again.
     fn owes(&self) -> bool {
-        let exiting = self.stopping();
-        if !exiting && !self.waiting_trunks.is_empty() {
-            return true;
+        if self.stopping() {
+            return self
+                .waiting
+                .keys()
+                .any(|&id| !self.zone.early(id) && !self.zone.written(&self.net, id));
         }
-        let person = |at: &InstanceId| self.instances[self.index_of(*at)].observed;
-        self.waiting.iter().any(|(&id, t)| match t {
-            Then::Seed { .. } | Then::PersonSend(_) => !exiting,
-            Then::Provision(p) => !(exiting && person(&p.at)),
-            Then::TopLevel(t) => !(exiting && person(&t.at)),
-            Then::Route { .. } => true,
-            Then::Pay { at, payment, .. } => {
-                (payment.keepalive()
-                    && !(exiting && (self.zone.early(id) || self.zone.written(&self.net, id))))
-                    || !self.instances[self.index_of(*at)].state.ended()
-            }
-            Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
-        })
+        !self.waiting_trunks.is_empty()
+            || self.waiting.values().any(|t| match t {
+                Then::Seed { .. }
+                | Then::PersonSend(_)
+                | Then::Provision(_)
+                | Then::TopLevel(_)
+                | Then::Route { .. } => true,
+                Then::Pay { at, payment, .. } => {
+                    payment.keepalive() || !self.instances[self.index_of(*at)].state.ended()
+                }
+                Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
+            })
     }
 
     /// What each instance rests on, kept before the stop wakes it.
@@ -5666,20 +5701,8 @@ impl Session {
     /// performs, else refused.
     fn clipboard_write(&mut self, i: usize, on: Selection, text: &str) {
         let me = &mut self.instances[i];
-        let done = if me.clipboard.take_write(on) {
-            clipboard::write_text(on, text)
-        } else {
-            Err("no act of the person's writes it".to_owned())
-        };
-        let (verb, why) = match done {
-            Ok(()) => ("@CLIPBOARDWRITTEN", None),
-            Err(why) => ("@CLIPBOARDREFUSED", Some(why)),
-        };
-        eprintln!(
-            "[host] {verb} {}",
-            serde_json::json!({"instance": me.id.0, "of": "write", "on": format!("{on:?}"), "person": me.observed,
-                               "bytes": text.len(), "why": why})
-        );
+        let whose = serde_json::json!({"instance": me.id.0, "person": me.observed});
+        clipboard_access::write(&mut me.clipboard, on, text, whose);
     }
 
     /// The zone's record of the person's act it handed instance `i` (attest_person_act), which a window's person does.

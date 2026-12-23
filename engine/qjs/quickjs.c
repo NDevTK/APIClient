@@ -26957,6 +26957,9 @@ typedef struct JSJsonStr {
        writes nothing, so with a concrete root every world this walk stands for completes with the root's own
        type, and only an unknown root leaves that open. */
     uint8_t root_open;
+    /* Whether an unknown may have been written as no value of its own: a replacer function saw it, it is `space`, or its
+       example is a function or a symbol. */
+    uint8_t untemplated;
     uint8_t b_live;        /* the buffer holds an allocation, so it owes a free */
     uint8_t pro;           /* SJP_* */
     int64_t pn, pi;        /* the replacer array's length and cursor */
@@ -56650,6 +56653,7 @@ typedef struct JSParseState {
     const uint8_t *buf_ptr;
     const uint8_t *buf_end;
     const uint8_t *counted_ptr;   /* how far the source has been counted (js_parse_count_bytes) */
+    uint32_t work_frac;           /* the 1024ths of a unit of work its input has come to past the last whole one */
     const uint8_t *line_start; /* first character of the current line */
 
     /* current function code */
@@ -56834,6 +56838,7 @@ typedef struct JSONFrame {
     uint32_t idx;           /* ARRAY: the next element index */
     JSAtom prop_name;       /* OBJECT: the key whose value is being parsed (owned), else JS_ATOM_NULL */
     uint8_t is_array;
+    int hole;               /* the place in JSONParse.ops of the unknown whose text this container is, or 0 */
 } JSONFrame;
 
 /* THE PARSE'S WHOLE STATE, owned by the CALLER. Flattening the recursion took the parse off the C STACK; this
@@ -56848,6 +56853,12 @@ typedef struct JSONParse {
     JSONParseRecord *pr_root;/* the caller's record, which owns the whole tree on the failure path */
     uint8_t resume;
     uint8_t root_null_proto; /* the root object is made with a null prototype (JS_ParseJSONHostRecord) */
+    /* What JSON.stringify wrote the text from (JSJsonStr.ops), borrowed from the text parsed, or NULL: the first value that
+       begins at or past byte `hole_at` is the one the unknown of triple `op` was written as, and `hole` is that unknown's
+       place in `ops` while a primitive or the opening of a container for it is read, 0 for none. */
+    const JSValue *ops;
+    int nops, op, hole;
+    size_t hole_at;
 } JSONParse;
 enum { JPR_START = 0, JPR_VALUE, JPR_DONE_VALUE, JPR_ARRAY_ELEMENT, JPR_OBJECT_KEY };
 
@@ -58123,6 +58134,16 @@ static JSAtom parse_ident(JSParseState *s, const uint8_t **pp,
    Deleting the guard is what makes that claim falsifiable rather than decorative: if some path still reaches
    here through C recursion, it now overflows the stack and CRASHES LOUD at the point that recursed, instead of
    being laundered into a RangeError the caller reports as if the source were at fault. */
+/* The work of `n` more units of `s`'s input, a source byte or a codegen pass's unit: whole units, the remainder carried by
+   the parse, so a compile's work is a function of its text however it is cut into stints. */
+static uint64_t js_parse_units(JSParseState *s, uint64_t n)
+{
+    const uint64_t work = n * g_flow_control.parse_units_per_ki + s->work_frac;
+
+    s->work_frac = (uint32_t)(work & 1023);
+    return work >> 10;
+}
+
 /* Counts the source bytes from the counted mark up to `to` (a scan cursor, or buf_ptr) once each, a rescan behind
    the mark adding nothing, and answers their work, which the caller charges: a script's as compile work
    (js_compile_count_to), JSON text's as frameless work. */
@@ -58135,7 +58156,7 @@ static uint64_t js_parse_count_bytes_to(JSParseState *s, const uint8_t *to)
 
         DCHECK_PRICED("an assert's condition or a dev build's second derivation tokenized script — the bytes are "
                       "work a release build does not retire. Check the compile's result, not a second compile");
-        units = n * g_flow_control.parse_units_per_byte;
+        units = js_parse_units(s, n);
         g_flow_parse_bytes += n;
         s->counted_ptr = to;
     }
@@ -58146,7 +58167,7 @@ static uint64_t js_parse_count_bytes_to(JSParseState *s, const uint8_t *to)
    as the compile's work as js_compile_count_to's is. */
 static void js_script_recount_bytes(JSParseState *s, const uint8_t *from, const uint8_t *to)
 {
-    uint64_t units = (uint64_t)(to - from) * g_flow_control.parse_units_per_byte;
+    uint64_t units = js_parse_units(s, (uint64_t)(to - from));
 
     DCHECK_PRICED("an assert's condition or a dev build's second derivation rescanned a template part — its bytes "
                   "are work a release build does not retire. Check the compile's result, not a second compile");
@@ -70367,14 +70388,14 @@ void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out)
     out->births = g_work_births;
 }
 
-/* One unit of a pass's input, retired as engine work in the opcode unit: a pass processes it as the dispatch
-   processes an opcode. */
-static inline void js_codegen_charge(uint64_t units)
+/* `input` units of a pass's input (an instruction emitted, a variable resolved), retired as engine work at a source
+   byte's rate. */
+static inline void js_codegen_charge(JSCodegen *cg, uint64_t input)
 {
     DCHECK_PRICED("an assert's condition or a dev build's second derivation ran a codegen pass — its input is "
                   "work a release build does not retire. Check the compile's result, not a second compile");
-    g_codegen_input += units;
-    js_compile_charge(units, &g_work_codegen);
+    g_codegen_input += input;
+    js_compile_charge(js_parse_units(cg->ps, input), &g_work_codegen);
 }
 
 /* Does the pass give the thread back before the unit at `cursor`: the parse's own question
@@ -70827,7 +70848,7 @@ static __exception int resolve_variables(JSContext *ctx, JSFunctionDef *s, JSCod
 
     /* first pass for runtime checks (must be done before the
        variables are created) */
-    js_codegen_charge(s->global_var_count);
+    js_codegen_charge(cg, s->global_var_count);
     for(i = 0; i < s->global_var_count; i++) {
         JSGlobalVar *hf = &s->global_vars[i];
         int flags;
@@ -70880,7 +70901,7 @@ static __exception int resolve_variables(JSContext *ctx, JSFunctionDef *s, JSCod
             cg->col_num = col_num;
             return CG_RESTED;
         }
-        js_codegen_charge(1);
+        js_codegen_charge(cg, 1);
         op = bc_buf[pos];
         len = opcode_info[op].size;
         pos_next = pos + len;
@@ -71306,7 +71327,7 @@ static int compute_pc2line_info(JSFunctionDef *s, JSCodegen *cg)
                 cg->last_pc = last_pc;
                 return CG_RESTED;
             }
-            js_codegen_charge(1);
+            js_codegen_charge(cg, 1);
             uint32_t pc = s->source_loc_slots[i].pc;
             int line_num = s->source_loc_slots[i].line_num;
             int col_num = s->source_loc_slots[i].col_num;
@@ -71675,7 +71696,7 @@ static __exception int resolve_labels(JSContext *ctx, JSFunctionDef *s, JSCodege
             cg->col_num = col_num;
             return CG_RESTED;
         }
-        js_codegen_charge(1);
+        js_codegen_charge(cg, 1);
         op = bc_buf[pos];
         len = opcode_info[op].size;
         pos_next = pos + len;
@@ -72451,7 +72472,7 @@ static __exception int resolve_jumps(JSContext *ctx, JSFunctionDef *s, JSCodegen
                 cg->pos = i;
                 return CG_RESTED;
             }
-            js_codegen_charge(1);
+            js_codegen_charge(cg, 1);
             DCHECK(i == 0 || jp->pos > s->jump_slots[i - 1].pos,
                    "the jumps are not recorded in address order, which the shift lookup's binary search needs");
             delta = 3;
@@ -72507,7 +72528,7 @@ static __exception int resolve_jumps(JSContext *ctx, JSFunctionDef *s, JSCodegen
             cg->pos = i;
             return CG_RESTED;
         }
-        js_codegen_charge(1);
+        js_codegen_charge(cg, 1);
         if (i < s->label_count) {
             LabelSlot *ls = &s->label_slots[i];
             ls->addr -= cg->shift[jumps_before(s, ls->addr)];
@@ -72543,7 +72564,7 @@ static __exception int resolve_jumps_patch(JSContext *ctx, JSFunctionDef *s, JSC
             cg->pos = j;
             return CG_RESTED;
         }
-        js_codegen_charge(1);
+        js_codegen_charge(cg, 1);
         diff1 = s->label_slots[jp1->label].addr - jp1->pos;
         switch (jp1->size) {
         case 1:
@@ -72668,7 +72689,7 @@ static __exception int compute_stack_size(JSContext *ctx, JSFunctionDef *fd, JSC
         if (js_codegen_rest(cg, cg->pos))
             return CG_RESTED;
         cg->pos++;
-        js_codegen_charge(1);
+        js_codegen_charge(cg, 1);
         pos = s->pc_stack[--s->pc_stack_len];
         stack_len = s->stack_level_tab[pos];
         catch_pos = s->catch_pos_tab[pos];
@@ -72881,7 +72902,7 @@ static int js_create_function_pre(JSContext *ctx, JSFunctionDef *fd, JSCodegen *
             cg->pre_k = k;
             return CG_RESTED;
         }
-        js_codegen_charge(1);
+        js_codegen_charge(cg, 1);
         if (k < n1) {
             /* recompute scope linkage */
             fd->scopes[k].first = -1;
@@ -72914,7 +72935,7 @@ static int js_create_function_pre(JSContext *ctx, JSFunctionDef *fd, JSCodegen *
 #ifndef QJS_DISABLE_PARSER
     if (fd->has_eval_call) {
         add_eval_variables(ctx, fd);
-        js_codegen_charge(1);
+        js_codegen_charge(cg, 1);
     }
 #endif // QJS_DISABLE_PARSER
     cg->pre_m = 0;
@@ -72930,7 +72951,7 @@ static int js_create_function_pre(JSContext *ctx, JSFunctionDef *fd, JSCodegen *
             return CG_RESTED;
         }
         if (k < ng) {
-            js_codegen_charge(1);
+            js_codegen_charge(cg, 1);
             if (add_closure_var(ctx, fd, JS_CLOSURE_MODULE_DECL, k, fd->global_vars[k].var_name,
                                 fd->global_vars[k].is_const, fd->global_vars[k].is_lexical, JS_VAR_NORMAL) < 0)
                 return -1;
@@ -72938,12 +72959,12 @@ static int js_create_function_pre(JSContext *ctx, JSFunctionDef *fd, JSCodegen *
         }
         me = &m->export_entries[k - ng];
         if (me->export_type != JS_EXPORT_TYPE_LOCAL) {
-            js_codegen_charge(1);
+            js_codegen_charge(cg, 1);
             continue;
         }
         idx = find_closure_var(ctx, fd, me->local_name);
         /* The lookup scans the closure variables up to its answer. */
-        js_codegen_charge(1 + (idx < 0 ? fd->closure_var_count : idx));
+        js_codegen_charge(cg, 1 + (idx < 0 ? fd->closure_var_count : idx));
         if (idx < 0) {
             JS_ThrowSyntaxErrorAtom(ctx, "exported variable '%s' does not exist", me->local_name);
             return -1;
@@ -73039,7 +73060,7 @@ static int js_net_sites_scan(JSContext *ctx, JSFunctionDef *fd, JSCodegen *cg)
             cg->pos = (int)p;
             return CG_RESTED;
         }
-        js_codegen_charge(1);
+        js_codegen_charge(cg, 1);
         DCHECKF(short_opcode_info(buf[p]).size > 0 && p + short_opcode_info(buf[p]).size <= len,
                 "the final bytecode decode stopped at byte %u of %u", p, len);
         if (buf[p] != OP_get_var || !js_net_site_spelled(fd, buf, len, p))
@@ -73343,7 +73364,7 @@ static int js_create_function_step(JSContext *ctx, JSCodegen *cg)
             if (cg->root_pre_done)
                 cg->pre = cg->pre->next;
             cg->root_pre_done = true;
-            js_codegen_charge(1);
+            js_codegen_charge(cg, 1);
             list_for_each_safe(el, el1, &cur->child_list) {
                 JSFunctionDef *kid = list_entry(el, JSFunctionDef, link);
                 list_del(&kid->link);

@@ -2674,6 +2674,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     }
     /* A comparison over an occurrence index narrows that index's set, whatever operator spelled it. */
     concolic_search_facet(cond, arm);
+    concolic_type_test_facet(cond, arm);
     /* A branch over a RegExp match's result files what the match fixes on its subject. */
     concolic_match_facet(cond, arm);
     if (real == REAL_ARM_UNOBSERVED || arm != real) concolic_state_asked(cond, arm);

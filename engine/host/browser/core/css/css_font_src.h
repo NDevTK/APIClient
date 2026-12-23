@@ -12,8 +12,8 @@
  * registry has no `src` — it is not a property — so a `src` declaration reached CSSOM as an unknown name whose
  * RAW TEXT was stored verbatim, and `css_shorthand_validates_longhand("src")` answering false is what kept it
  * there. Verbatim is a defensible answer for a descriptor nothing reads; it stops being one the moment a
- * consumer has to resolve urls out of it, which is what CSS Font Loading §2.2 "The load() method" does with
- * the `[[Urls]]` slot core/fonts/font_face.c fills.
+ * consumer has to resolve urls out of it, which is what core/css/css_font_selector.h does to
+ * load a face.
  *
  * The parsed list has one reader: css-fonts-4 §4.3.3 "Selecting items in the src", asked by
  * core/css/css_font_selector.h when a face is loaded. It takes the items from css_font_src_items below, over

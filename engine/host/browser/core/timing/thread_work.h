@@ -6,12 +6,11 @@
  * retired, and the work discarded, so a rate can be re-read against `stepUs`. CPU prices a kind here and is
  * never an input: the clock, the slice and the aging are functions of the flow's path.
  *
- * The charge. Each kind's bytes move the clock in the opcode unit, at a fixed rate: what one byte of the kind
- * costs this engine's thread, over what one retired opcode costs it, both read off this census at one build
- * (6a224bbe, dev): an opcode loop page retired 66,000,021 units in 14,663,592 us of `stepUs` (0.222 us each),
- * and grafana's census gave script parse 1,415,828 bytes in 296,358 us, decode 1,450,457 in 13,032, HTML
- * 15,069 in 260, CSS 29,841 in 3,156. A rate is a calibration like EVENT_LOOP_WORK_PER_MS, not a measurement
- * the clock takes: the clock stays a function of the bytes a flow's path consumed. */
+ * The charge. Each kind's input moves the clock in the opcode unit, at a fixed rate: what 1024 of it cost this engine's
+ * thread, over what a retired opcode costs it, both read off release runs of three saved sites (docs/scheduler-policy.md's
+ * "What a unit of work costs" has the table): 0.2 us a unit of page code, its property reads, calls and concolic operations
+ * included. A rate is a calibration like EVENT_LOOP_WORK_PER_MS, not a measurement the clock takes: the clock stays a
+ * function of the bytes a flow's path consumed. */
 #ifndef ENGINE_HOST_BROWSER_CORE_TIMING_THREAD_WORK_H
 #define ENGINE_HOST_BROWSER_CORE_TIMING_THREAD_WORK_H
 
@@ -19,24 +18,18 @@
    callback) charge nothing, so the slice and the aging do not see them. Next diff builds: a kind per such
    component, charged by its input at a rate read off this census, as the kinds below are. Absence shows as: a
    step whose `stepUs` is large against its `stepWork` beside the census's per-opcode price. */
-#define THREAD_WORK_UNITS_PER_BYTE_SCRIPT 1   /* 0.209 us per byte over 0.222 us per opcode */
+#define THREAD_WORK_UNITS_PER_KIB_SCRIPT 341   /* the source's bytes and the codegen passes' input alike */
 #define THREAD_WORK_UNITS_PER_KIB_DECODE 41
-#define THREAD_WORK_UNITS_PER_KIB_HTML 78
-#define THREAD_WORK_UNITS_PER_KIB_CSS 490
-#define THREAD_WORK_UNITS_PER_KIB_XML 364  /* HTML's rate times XML's CPU per byte over HTML's, one sample */
+#define THREAD_WORK_UNITS_PER_KIB_HTML 123
+#define THREAD_WORK_UNITS_PER_KIB_CSS 123
+#define THREAD_WORK_UNITS_PER_KIB_XML 455   /* one site's 957 parses */
 /* The orphan take marks the running flow's world and tests each closure it marks (quickjs.c's JS_OrphanWalkStep)
    in an analysis span, so this rate sets only how often the take offers the host its turn and spends the slice,
-   per 1024 objects marked and constants read. The `orphanrest` fixture (2211ec3e, dev, load ~5.5) read 3,000,234
-   index entries in 107,231 us of its stints' spans (twOrphanWalkUs), 35.7 ns each, against 137.6 ns a unit of
-   stepUs over stepWork with the spans and the charged units taken out, so 266 units. A placeholder: an index entry
-   of a timeline list, not a marked object, over one fixture's uniform closures, until the same reading of the
-   reach from a real site whose takes run. */
-#define THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES 266
+   per 1024 objects marked and constants read. */
+#define THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES 1147
 /* The cycle collector, per 1024 units of its work (quickjs.h's JS_GCStep: an object or edge visited, an object
-   freed): what solver/engine.c's engine_collect_slice counts a slice's quantum and residency's collections in.
-   The `gcchurn` fixture (bff7adf2, dev, load ~20) spent 122,291 us of collector slices on 8,139,551 units, 15.0 ns
-   each, against 64.6 ns a unit of stepUs over stepWork in the same census, so 0.233 units. */
-#define THREAD_WORK_UNITS_PER_KI_GC 238
+   freed): what solver/engine.c's engine_collect_slice counts a slice's quantum and residency's collections in. */
+#define THREAD_WORK_UNITS_PER_KI_GC 181
 /* A member's sale and a written stub's restore (solver/engine.c's engine_sale_charge), per 1024 items their passes
    read: the census's heap and DOM entries and the things its reach walk counted, and each flow graph pass's roots,
    objects and anchors. Residency work, never a flow's. A placeholder, not a value: the orphan walk's price per
@@ -49,24 +42,19 @@
 #define THREAD_WORK_UNITS_PER_KI_PARK_BYTES 235
 #define THREAD_WORK_UNITS_PER_PARK_VISIT 32
 /* What 1024 JS object births retire on their flow's clock (quickjs.h's JSFlowControlHooks.birth_units_per_ki): their
-   share of the whole-heap collections the heap's growth owes (quickjs.c's js_trigger_gc). A placeholder, not a
-   value: on gitpod's recorded replay (8ac4dbdb, release) a collection did 9.08 units of collector work per live JS
-   object at its begin, and that run's heap, taken at the begins of its 671 collections, reaches its thresholds of
-   half again eight times over 31,257,720 births, 5,594,297 objects of input: 386 units per 1024 births at this
-   collector rate. What sets it is the census's gcWork over gcBirths on real sites run with this trigger. */
-#define THREAD_WORK_UNITS_PER_KI_BIRTHS 386
+   share of the whole-heap collections the heap's growth owes (quickjs.c's js_trigger_gc), 11 units of collector work a
+   birth at the collector's rate: 8 and 14 on two of the sites; the third, whose worlds stand on deep frames, did 293 for its
+   forks' heap, which no birth of a path makes. */
+#define THREAD_WORK_UNITS_PER_KI_BIRTHS 1991
 /* An Intl host question (core/intl/intl_host.h), priced by the bytes it asks with, which both hosts are asked
-   with alike: 20,000 time zone offset questions asked with 220,000 bytes took 20,314 us at load ~16 (1d05ecec,
-   dev), against 0.13 us a unit of stepUs over stepWork in the same census, so 727 units per KiB. */
-#define THREAD_WORK_UNITS_PER_KIB_INTL 727
+   with alike. One site's 240,240 bytes. */
+#define THREAD_WORK_UNITS_PER_KIB_INTL 1490
 /* Layout, per 1024 items of each kind's input: a CSS 2.1 §9.4.1 question answered (core/layout/layout_job.h's
    BF_BOX and BF_WALK memo entries), a line box item taken (a character collected with its advance measured, so
    a glyph run is priced by its characters, a css-sizing-3 §2.1 walk position or a §9.4.2 fill position, with a
-   box's §10.8.1 metrics counted as THREAD_WORK_LINE_ITEMS_PER_METRIC items). A relative least-squares fit of each
-   kind's own span CPU over its inputs on five fixture documents (5c3814b1, dev) gave 42.4 us a question with
-   0.236 us an item, each document within a factor of 1.7 of the fit; over 0.222 us an opcode that is 191 and 1.06
-   units. A line item is one unit, which a charge of one item rounds to at any rate up to 1024. */
-#define THREAD_WORK_UNITS_PER_KI_LAYOUT_BOXES (191 * 1024)
+   box's §10.8.1 metrics counted as THREAD_WORK_LINE_ITEMS_PER_METRIC items). A question's price is its own body's CPU;
+   an item's is one unit, which a charge of one rounds to at any rate up to 1024. */
+#define THREAD_WORK_UNITS_PER_KI_LAYOUT_BOXES (480 * 1024)
 #define THREAD_WORK_UNITS_PER_KI_LINE_ITEMS 1024
 /* An author match, per 1024 steps, a step being one name of an element looked up in one sheet's rule set
    (core/css/element_rule_collector.h): 0.13 us, and 0.15 us with the element's own names, over 0.222 us an opcode. An
@@ -81,46 +69,39 @@
 #define THREAD_WORK_LINE_ITEMS_PER_METRIC 100
 /* A CSSOM build, per KiB of the serialized rule text its rule objects are made from (core/css/css_rule.c's
    build_top: a rule's selector or prelude and its block, serialized by the parse and built into an object),
-   a rule itself counting as THREAD_WORK_CSSOM_BYTES_PER_RULE bytes. Both numbers are placeholders, not
-   values: a two-term fit over two fixture documents (`linkrest`, `sheetrest`), whose sheets are uniform rules
-   no real site writes. What sets them is the same fit over real sites' stylesheets: the census's
-   twCssomBuildSpans/Input/Us rows read from runs on several JS-heavy app pages, against each run's CPU per unit
-   of its other work, with every site's sheets within a stated factor of the fit. */
-#define THREAD_WORK_UNITS_PER_KIB_CSSOM 361
-/* The author origin's emission, per 1024 rules visited: 1 us a rule over 0.222 us an opcode, over a saved site's 52 sheets. */
-#define THREAD_WORK_UNITS_PER_KI_EMITTED_RULES 4608
+   a rule itself counting as THREAD_WORK_CSSOM_BYTES_PER_RULE bytes, a placeholder no site has set. */
+#define THREAD_WORK_UNITS_PER_KIB_CSSOM 940
+/* The author origin's emission, per 1024 rules visited. */
+#define THREAD_WORK_UNITS_PER_KI_EMITTED_RULES (9 * 1024)
 #define THREAD_WORK_CSSOM_BYTES_PER_RULE 48
 /* A resting tree walk (a named-property lookup, a live collection) rests at every node and is charged one node per
    rest, so the per-call floor above (rounded up) prices a node at one unit whatever the rate; the rate states that
    floor. */
 #define THREAD_WORK_UNITS_PER_KI_DOM_ELEMENTS 1024
 /* A style ask, charged once per element and job when the cascade record first holds its closed match
-   (core/css/css_cascade_pass.c): its input is the one ask, priced at the per-call floor of one unit, which the
-   rate states. The record's later serves charge nothing, as a layout memo hit does. */
-#define THREAD_WORK_UNITS_PER_KI_STYLE_ASKS 1024
-/* An image decode, per KiB of the encoded bytes revealed to its decoder (core/image/image_decoder.c). A placeholder,
-   not a value: five synthetic images (an 800x600 plasma as JPEG, PNG, lossless WebP and GIF, and a 300x200 PNG)
-   took 41,375 us of thread CPU over 2,032 KiB natively at load ~12 (Wuffs at -O2), 20.4 us a KiB, over 0.222 us an
-   opcode. Named residual. Not covered: the decoder's work follows the pixels it writes as well as the bytes it
-   reads, so a small datastream naming a large image is undercharged. Next diff builds: a second term charged per
-   row written, fitted with this one on real sites' images. Absence shows as: a step whose `stepUs` is large
-   against its `stepWork` while twImageDecodeBytes moved by little. */
-#define THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE 92
+   (core/css/css_cascade_pass.c): what the passes over an element's styles cost beyond the match, which is charged by its
+   steps: its cascaded and computed values read by the style change event's walk (transitions, image and font loads). The
+   record's later serves charge nothing, as a layout memo hit does. */
+#define THREAD_WORK_UNITS_PER_KI_STYLE_ASKS (300 * 1024)
+/* An image decode, per KiB of the encoded bytes revealed to its decoder (core/image/image_decoder.c). Named residual.
+   Not covered: the decoder's work follows the pixels it writes as well as the bytes it reads, so a small datastream
+   naming a large image is undercharged. Next diff builds: a second term charged per row written, fitted with this
+   one on real sites' images. Absence shows as: a step whose `stepUs` is large against its `stepWork` while
+   twImageDecodeBytes moved by little. */
+#define THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE 181
 /* A text shape, per Ki code points handed to HarfBuzz or segmented for it (core/layout/text_run.c's shape
-   phases). A placeholder, not a value: one unit a code point, a line item's price, fitted to nothing. What sets
-   it is a fit of twTextShapeUs over twTextShapeCodePoints on real sites' text against each run's CPU per unit of
-   its other work. */
-#define THREAD_WORK_UNITS_PER_KI_TEXT_SHAPE 1024
+   phases). */
+#define THREAD_WORK_UNITS_PER_KI_TEXT_SHAPE 2457
 /* A string domain's search (libregexp.h's lre_domain_step, solver/concolic.c's composition), per 1024 words of its
-   work (lre_domain_work: configurations visited, state words written, hashed and compared). A placeholder, not a
-   value: the `strdomrest` fixture's composition (ad6e1245, dev, load ~10) took 21,497 us of its spans for
-   3,694,100 words, 5.8 ns a word, over 0.222 us an opcode; one fixture's modular programs. What sets it is
-   twStringDomainUs over twStringDomainWords on real sites' compositions. */
-#define THREAD_WORK_UNITS_PER_KI_DOMAIN_WORDS 27
+   work (lre_domain_work: configurations visited, state words written, hashed and compared). */
+#define THREAD_WORK_UNITS_PER_KI_DOMAIN_WORDS 16
 /* A box read off a layout that stands: its box tests, rectangles and clips, which are answers held and count nothing.
    39.9 us a box over 0.222 us an opcode, from 176 boxes of one fixture document in the dev build. A placeholder: what sets
    it is twBoxReadUs over twBoxReadInput on real sites. */
 #define THREAD_WORK_UNITS_PER_KI_BOXES_READ (180 * 1024)
+/* A pair of a page's header list read (core/fetch/headers.c's pairs_at): a property read twice and a String's bytes copied.
+   A placeholder, not a value: what sets it is a profile's share of these reads over twHeaderReadInput on real sites. */
+#define THREAD_WORK_UNITS_PER_KI_HEADERS_READ (4 * 1024)
 /* What a path pays for an answer of layout's, in units already. */
 #define THREAD_WORK_UNITS_PER_KI_LAYOUT_UNITS 1024
 /* A canvas's painting, per Ki pixels a stage of an operation passes over. A placeholder, not a value: 20 ns a pixel over
@@ -157,6 +138,7 @@ typedef enum {
                                    (core/layout/layout_cost.h); the kinds above that compute one count their input alone */
     THREAD_WORK_BOX_READ,       /* boxes the hit test and a scrolling area read (core/layout/hit_test.c,
                                    core/layout/scrolling_area.c) */
+    THREAD_WORK_HEADER_READ,    /* pairs of a header list read (core/fetch/headers.c) */
     THREAD_WORK_SHEET_EMIT,     /* rules of a tree's sheets emitted for the cascade (core/css/css_author_sheets.c) */
     THREAD_WORK_N
 } ThreadWorkKind;

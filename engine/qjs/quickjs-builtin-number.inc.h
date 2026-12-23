@@ -127,10 +127,40 @@ static JSValue js_num_ctor_fini(JSContext *ctx, void *st, bool take_result)
 /* Number.isNaN / Number.isFinite do NOT coerce (21.1.2.2 / 21.1.2.4 step 1 rejects a non-Number outright), so
    they run none of the page's code and read the number directly rather than borrowing the coercing global's
    body — which is now a step machine and cannot be called from C at all. */
+static bool js_number_nan(double d) { return isnan(d); }
+static bool js_number_finite(double d) { return isfinite(d); }
+static bool js_number_integral(double d) { return isfinite(d) && floor(d) == d; }
+
+/* §21.1.2.2 to §21.1.2.5 over an unknown argument `v`: false in every world where step 1 finds no Number in its type set,
+   and otherwise the solver's predicate `op`, true of a Number only, whose example is `holds` of the one `v` holds. */
+static JSValue js_number_question(JSContext *ctx, JSValueConst v, const char *op, bool (*holds)(double))
+{
+    JSValue ex, e = JS_UNDEFINED, r;
+    double d;
+
+    if (!(g_concolic.lang_types(v) & JS_LANG_TYPE_NUMBER)) return JS_FALSE;
+    if (js_concolic_held(v)) {
+        ex = js_concolic_operand(ctx, v);
+        if (JS_IsException(ex)) return ex;
+        if (JS_IsNumber(ex)) {
+            if (JS_ToFloat64(ctx, &d, ex) < 0) return JS_EXCEPTION;   /* a Number: reads the value, runs nothing */
+            e = js_bool(holds(d));
+        } else {
+            e = JS_FALSE;
+        }
+        JS_FreeValue(ctx, ex);
+    }
+    r = g_concolic.predicate(ctx, v, op, NULL, 0, JS_UNINITIALIZED, e);
+    if (js_value_is_concolic(r)) g_concolic.true_only_of(r, v, JS_LANG_TYPE_NUMBER);
+    return r;
+}
+
 static JSValue js_number_isNaN(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
 {
     double d;
+    if (js_value_is_concolic(argv[0]))
+        return js_number_question(ctx, argv[0], "Number.isNaN", js_number_nan);
     if (!JS_IsNumber(argv[0]))
         return JS_FALSE;
     if (unlikely(JS_ToFloat64(ctx, &d, argv[0])))   /* a Number: reads the value, runs nothing */
@@ -142,6 +172,8 @@ static JSValue js_number_isFinite(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv)
 {
     double d;
+    if (js_value_is_concolic(argv[0]))
+        return js_number_question(ctx, argv[0], "Number.isFinite", js_number_finite);
     if (!JS_IsNumber(argv[0]))
         return JS_FALSE;
     if (unlikely(JS_ToFloat64(ctx, &d, argv[0])))
@@ -153,6 +185,8 @@ static JSValue js_number_isInteger(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
     int ret;
+    if (js_value_is_concolic(argv[0]))
+        return js_number_question(ctx, argv[0], "Number.isInteger", js_number_integral);
     ret = JS_NumberIsInteger(ctx, argv[0]);
     if (ret < 0)
         return JS_EXCEPTION;
@@ -164,6 +198,8 @@ static JSValue js_number_isSafeInteger(JSContext *ctx, JSValueConst this_val,
                                        int argc, JSValueConst *argv)
 {
     double d;
+    if (js_value_is_concolic(argv[0]))
+        return js_number_question(ctx, argv[0], "Number.isSafeInteger", is_safe_integer);
     if (!JS_IsNumber(argv[0]))
         return JS_FALSE;
     if (unlikely(JS_ToFloat64(ctx, &d, argv[0])))

@@ -117,6 +117,8 @@ pub struct FetchRequest {
     /// Whether a redirect ends the fetch with `Outcome::Redirect`, for its asker to judge the target before it is
     /// requested: an instance's navigation, whose policies the instance holds.
     pub asks_redirects: bool,
+    /// Fetch §2.2.5's keepalive: the person's world's request goes on after its fetch group ended.
+    pub keepalive: bool,
 }
 
 /// The newest load of a top-level document by GET that was not an attack's own open of the address.
@@ -762,6 +764,21 @@ struct Fetch {
 }
 
 impl Fetch {
+    /// Whether an exchange of it may start under `leaves`.
+    fn leaves(&self, leaves: Leaves) -> bool {
+        match leaves {
+            Leaves::Every => true,
+            Leaves::Keepalive => {
+                self.r.keepalive
+                    && self
+                        .hop
+                        .as_ref()
+                        .is_some_and(|h| h.answerer == Answerer::Person)
+            }
+            Leaves::Nothing => false,
+        }
+    }
+
     /// `r`, whose URL is `first`, before its first hop.
     fn new(r: FetchRequest, top_level: Option<String>, first: Url) -> Fetch {
         let navigation = matches!(
@@ -903,6 +920,15 @@ struct Parked {
     x: Exchange,
 }
 
+/// Which exchanges may start.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaves {
+    Every,
+    /// The pages' fetch groups ended (Fetch §2.4 Fetch groups): the person's world's keepalive requests alone.
+    Keepalive,
+    Nothing,
+}
+
 /// The next step a hop's answer leads to.
 enum Next {
     Hop,
@@ -948,6 +974,7 @@ pub struct ZoneFetch {
     /// Exchanges whose request real time has not reached the asking moment of, by when it does and the order they came.
     early: BTreeMap<(Instant, u64), Parked>,
     early_next: u64,
+    leaves: Leaves,
     /// Fetches that ended since `take_finished`.
     finished: Vec<(FetchId, Outcome)>,
 }
@@ -978,6 +1005,7 @@ impl ZoneFetch {
             awaiting_observed: Vec::new(),
             early: BTreeMap::new(),
             early_next: 0,
+            leaves: Leaves::Every,
             finished: Vec::new(),
         }
     }
@@ -1576,6 +1604,47 @@ impl ZoneFetch {
         None
     }
 
+    /// The session ends: every fetch being made is dropped unanswered, one on the wire given up, and none starts any more;
+    /// where `keepalive`, the person's world's keepalive requests still start and go on. Answers the fetches dropped, whose
+    /// askers are told nothing, so each reads its request as not answered.
+    pub fn end_fetches(&mut self, net: &mut NetProcess, keepalive: bool) -> BTreeSet<FetchId> {
+        self.leaves = if keepalive {
+            Leaves::Keepalive
+        } else {
+            Leaves::Nothing
+        };
+        let leaves = self.leaves;
+        let (gone, kept): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.fetches)
+            .into_iter()
+            .partition(|(_, f)| !f.leaves(leaves));
+        self.fetches = kept;
+        let gone: BTreeSet<FetchId> = gone.into_keys().collect();
+        let stays = |p: &Parked| !gone.contains(&p.fetch);
+        self.early.retain(|_, p| stays(p));
+        self.behind_send.retain(stays);
+        self.awaiting_observed.retain(stays);
+        for waiting in self.by_key.values_mut() {
+            waiting.retain(stays);
+        }
+        let sends: Vec<u64> = self
+            .sends
+            .iter()
+            .filter(|(_, o)| gone.contains(&o.fetch))
+            .map(|(&send, _)| send)
+            .collect();
+        for send in sends {
+            let out = self.sends.remove(&send).expect("listed above");
+            net.cancel(send);
+            if let Some(c) = out.cached {
+                let key = c.tx.writes().cloned();
+                self.cache.abandon(c.tx);
+                self.release(net, key);
+            }
+            self.release_behind(net, &out.x.act);
+        }
+        gone
+    }
+
     /// Whether fetch `id` waits for real time to reach its asking moment.
     pub fn early(&self, id: FetchId) -> bool {
         self.early.values().any(|p| p.fetch == id)
@@ -1590,6 +1659,10 @@ impl ZoneFetch {
     /// time reaches the moment its world's clock asked for it, so no server receives a page's requests faster than a
     /// browser would send them; one identical to it answered meanwhile answers it.
     fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, mut x: Exchange) {
+        // One asked once the session ends stays unsent until `end_fetches` drops it.
+        if !self.fetches[&id].leaves(self.leaves) {
+            return;
+        }
         if matches!(x.answerer, Answerer::Tool | Answerer::Record) {
             if let Some((r, grant)) = self.recorded_for(&x) {
                 self.relied(id, grant.as_ref());

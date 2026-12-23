@@ -216,6 +216,8 @@ bool block_flow_context_floats_ask(lxb_dom_element_t *el, lxb_dom_element_t ***v
 /* Whether node `a` precedes node `b` in tree order (an ancestor precedes its descendants): the order §9.5.1's
    "earlier in the source document" reads. */
 bool block_flow_node_precedes(const lxb_dom_node_t *a, const lxb_dom_node_t *b);
+/* How many of the `n` floats `v`, in tree order as the ask above gives them, precede node `of`: the first ones. */
+size_t block_flow_floats_before(lxb_dom_element_t *const *v, size_t n, const lxb_dom_node_t *of);
 
 /* The box whose block formatting context `el`'s contents are in: `el` itself where it establishes one (CSS 2.2
    §9.4.1's list), else its nearest ancestor that does, else the root element. */

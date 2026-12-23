@@ -168,7 +168,9 @@ int64_t engine_park_parser_script(JSContext *ctx, const char *url, lxb_dom_eleme
 /* The reply to the park `slot` names, once it has landed on the running flow's path: 1 with `*reply` the reply
    record or a network error's null (owned) and the park gone from the register; 0 while it has not landed, and
    the parse asking spins (step_spin_run, under `slot`) and is re-entered once it has; -1 when no such park is held,
-   which is HTML §7.5.11 "Aborting a document load" step 2 cancelling it. */
+   which is HTML §7.5.11 "Aborting a document load" step 2 cancelling it; and ENGINE_PARSER_SCRIPT_OWED where the path
+   is past its point and the host still owes an answer, the rest taken: the machine yields and asks again. */
+enum { ENGINE_PARSER_SCRIPT_OWED = 2 };
 int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply);
 struct DynBody;
 /* HTML §8.1.4.2 "Fetching scripts"' classic decode of `reply`'s body in `doc_ctx`'s encoding, as a shared body
@@ -1078,9 +1080,10 @@ void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *
    was is taken after them. */
 void engine_join_route_owed(struct Flow *f, const Journal *route);
 /* Writes where the page's own run stands (flow.h's flow_page_run) as one JSON object at the end of `b`: how many paths are
-   of it and what the furthest is doing, its work, the requests it made and the person's acts it took again, out of those
-   it was given; the request or operation it waits for; what its class was served, an open step's work left out; and, where
-   none stands, why the last one left. */
+   of it; what the furthest is doing (waiting for an answer, compiling, running, or rebuilding, which runs its path again up
+   to where it stood) and whether the cold tier holds it; its work, the requests it made and the person's acts it took
+   again, out of those it was given; the request or operation it waits for; what its class was served, an open step's work
+   left out; where none stands, why the last one left; and the uncaught errors the page's own run reported. */
 void engine_page_run_json(JsonBuf *b);
 /* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
    it left and the deepest program it started are this document's, raised into the row census (the deepest row

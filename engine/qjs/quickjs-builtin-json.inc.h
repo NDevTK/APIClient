@@ -184,6 +184,72 @@ static void json_free_parse_record(JSContext *ctx, JSONParseRecord *pr)
 
 /* 'pr' can be NULL */
 
+/* The bytes of the String `v` in the UTF-8 the tokenizer reads. */
+static size_t json_utf8_len(JSValueConst v)
+{
+    JSString *p = JS_VALUE_GET_STRING(v);
+    size_t n = 0;
+
+    for (uint32_t i = 0; i < p->len; i++) {
+        const uint32_t c = p->is_wide_char ? str16(p)[i] : str8(p)[i];
+
+        if (is_hi_surrogate(c) && i + 1 < p->len && is_lo_surrogate(str16(p)[i + 1])) {
+            i++;
+            n += 4;
+        } else {
+            n += utf8_encode_len(c);
+        }
+    }
+    return n;
+}
+
+/* The next unknown of the text is that of the first triple from `op` on that has a segment (one without stands inside
+   another's value), and its value begins past that segment, which follows byte `end`. */
+static void json_hole_next(JSONParse *p, int op, size_t end)
+{
+    while (op + 1 < p->nops && JS_IsUndefined(p->ops[op])) op += 3;
+    p->hole = 0;
+    p->op = op;
+    p->hole_at = op + 1 < p->nops ? end + json_utf8_len(p->ops[op]) : SIZE_MAX;
+}
+
+/* What the parse makes of the text JSON.stringify wrote the unknown `u` as, `val` (consumed) being the value it made of
+   the bytes written: `u` itself where that is u in every world, a String quoted and read back, and otherwise the unknown
+   JSON.parse(JSON.stringify(u)), with `val` as its example where the bytes are those of u's example. */
+static JSValue json_hole_value(JSContext *ctx, JSValueConst u, JSValue val)
+{
+    const unsigned types = g_concolic.lang_types(u), same = JS_LANG_TYPE_STRING | JS_LANG_TYPE_BOOLEAN | JS_LANG_TYPE_NULL;
+    JSValue none, ops[4], text, r;
+    unsigned made = types & (same | JS_LANG_TYPE_NUMBER);
+
+    if (!(types & ~same)) {
+        JS_FreeValue(ctx, val);
+        return js_dup(u);
+    }
+    if (js_concolic_held(u)) {
+        JSValue ex = js_concolic_operand(ctx, u);
+
+        if (JS_IsUndefined(ex)) { JS_FreeValue(ctx, val); val = JS_UNDEFINED; }
+        JS_FreeValue(ctx, ex);
+    } else {
+        JS_FreeValue(ctx, val);
+        val = JS_UNDEFINED;
+    }
+    none = js_empty_string(ctx->rt);
+    ops[0] = none; ops[1] = none; ops[2] = unsafe_unconst(u); ops[3] = none;   /* the root's own serialization */
+    text = g_concolic.derived(ctx, "JSON.stringify", vc(ops), 4, JS_UNDEFINED);
+    JS_FreeValue(ctx, none);
+    if (!js_value_is_concolic(text)) { JS_FreeValue(ctx, text); return val; }   /* a candidate's own bytes */
+    r = g_concolic.json_parse(ctx, text, val);
+    JS_FreeValue(ctx, text);
+    if (!js_value_is_concolic(r)) return r;
+    if (types & JS_LANG_TYPE_NUMBER) made |= JS_LANG_TYPE_NULL;   /* §25.5.4.2 step 9.b: NaN and the infinities */
+    if (types & (JS_LANG_TYPE_OBJECT | JS_LANG_TYPE_BIGINT)) made |= same | JS_LANG_TYPE_NUMBER | JS_LANG_TYPE_OBJECT;
+    if (types & ~(same | JS_LANG_TYPE_NUMBER)) made |= JS_LANG_TYPE_UNDEFINED | JS_LANG_TYPE_NULL;
+    g_concolic.result_types(ctx, r, made);
+    return r;
+}
+
 /* ONE STEP of the parse — one completed VALUE, or one stint of a string token's body (json_parse_string_step,
    `budget_period` bytes). 0 = done (p->val is the result), 1 = MORE (the parse is offering the thread; call
    again to continue at the exact point), -1 = threw. The MORE is
@@ -228,11 +294,17 @@ static int json_parse_step(JSParseState *s, JSONParse *p)
         top->idx = 0;                                                                   \
         top->prop_name = JS_ATOM_NULL;                                                  \
         top->is_array = (is_array_);                                                    \
+        top->hole = p->hole;                                                            \
+        p->hole = 0;                                                                    \
     } while (0)
 
  parse_value:
     if (pr_cur)
         pr_cur->value = JS_UNDEFINED;
+    if (p->ops && (size_t)(s->token.ptr - s->buf_start) >= p->hole_at) {
+        p->hole = p->op + 2;
+        p->hole_at = SIZE_MAX;
+    }
 
     switch(s->token.val) {
     case '{':
@@ -333,6 +405,11 @@ static int json_parse_step(JSParseState *s, JSONParse *p)
     }
     if (json_next_token(s))
         goto fail;
+    if (p->hole) {
+        val = json_hole_value(ctx, p->ops[p->hole], val);
+        if (JS_IsException(val)) { val = JS_NULL; goto fail; }
+        json_hole_next(p, p->op + 3, s->last_ptr - s->buf_start);
+    }
     /* fall through: a completed value belongs to the frame below it, if there is one */
 
  value_done:
@@ -475,6 +552,11 @@ static int json_parse_step(JSParseState *s, JSONParse *p)
     val = top->container;
     top->container = JS_UNDEFINED;
     DCHECK(top->prop_name == JS_ATOM_NULL, "a finished JSON object frame still holds a key");
+    if (top->hole) {
+        val = json_hole_value(ctx, p->ops[top->hole], val);
+        if (JS_IsException(val)) { val = JS_NULL; goto fail; }
+        json_hole_next(p, p->op + 3, s->last_ptr - s->buf_start);
+    }
     goto value_done;
 
  fail:
@@ -519,6 +601,8 @@ static JSValue JS_ParseJSON_internal(JSContext *ctx, const char *buf, size_t buf
     p->resume = JPR_START;
     p->pr_root = pr;
     p->root_null_proto = (uint8_t)root_null_proto;
+    p->ops = NULL;
+    p->hole = 0;
     if (json_next_token(s))
         goto fail;
     do {
@@ -635,6 +719,8 @@ static int js_json_parse_state_start(JSContext *ctx, JSJsonReviver *s, JSONParse
     s->jp.resume = JPR_START;
     s->jp.pr_root = pr_root;
     s->jp.root_null_proto = 0;
+    s->jp.ops = NULL;
+    s->jp.hole = 0;
     s->parsing = 1;
     if (json_next_token(&s->jps))
         return -1;
@@ -887,6 +973,29 @@ static int js_json_parse_vstep(JSContext *ctx, void *st, JSValue cb_result, JSVa
             s->parsing = 0;
             s->probe_real = JS_OUTCOME_REAL_UNSTATED;
             s->probe_phase = PROBE_PH_DONE;   /* …unless the branch below finds an example to run */
+            if (js_value_is_concolic(text) && !JS_IsFunction(ctx, step_arg(&s->hdr, 1))) {
+                /* A text JSON.stringify wrote is a JSON text of one structure in every world, its unknowns quoted by the
+                   algorithm that wrote it, so ParseJSON of it is no question and only their values are unknown. One the
+                   page joined together itself keeps every completion open.
+                   Named residual. Not covered: a reviver, whose walk takes the path of an unknown text. Next diff
+                   builds: the record of a value read for an unknown (json_parse_record_init_primitive), whose source is
+                   no text the page has. Absence shows as: `JSON.parse(localStorage.x, reviver)` over a text the page
+                   stringified forking on whether it parses. */
+                const JSValue *ops;
+                JSValueConst model;
+                const int n = g_concolic.json_template(text, &model, &ops);
+
+                if (n > 0) {
+                    s->text_str = js_dup(model);
+                    s->early = 1;
+                    s->hdr.stage = JP_PARSE;
+                    if (js_json_parse_state_start(ctx, s, NULL)) return -1;
+                    s->jp.ops = ops;
+                    s->jp.nops = n;
+                    json_hole_next(&s->jp, 0, 0);
+                    goto parse;
+                }
+            }
             if (js_value_is_concolic(text)) {
                 JSValue example = json_example_text(ctx, text);
 
@@ -1055,6 +1164,7 @@ static int js_json_parse_vstep(JSContext *ctx, void *st, JSValue cb_result, JSVa
         if (js_json_parse_begin(ctx, s))
             return -1;
     }
+ parse:
     if (s->hdr.stage == JP_PARSE) {
         /* THE PARSE, one completed value per entry. A YIELD returns with the stage still JP_PARSE, so the
            resume falls straight back in here and json_parse_step continues at the exact character it stopped
@@ -1067,6 +1177,7 @@ static int js_json_parse_vstep(JSContext *ctx, void *st, JSValue cb_result, JSVa
         if (r < 0) {
             s->parsing = 0;
             free_token(&s->jps, &s->jps.token);
+            DCHECK(s->jp.ops == NULL, "a text JSON.stringify wrote is no JSON text");
             if (!JS_IsUndefined(s->unknown)) {
                 /* THE EXAMPLE CONTRADICTS THE ARM THIS FLOW IS. This flow is the PARSE completion of an
                    unknown text; the concrete example the source carries happens not to be a JSON text, which
@@ -1777,8 +1888,12 @@ static int sj_take_unknown(JSContext *ctx, JSJsonStr *s, JSValue *pv, JSValueCon
        decision over `JSON.stringify(v, r, space)` that does not carry to another delivery of that space. */
     if (pv != &s->space && s->span_sp == 0)
         s->span_sp = s->sp;
-    if (JS_IsUndefined(ex))
+    if (JS_IsUndefined(ex)) {
         s->exampleless = 1;
+        if (pv != &s->space) ex = JS_NULL;   /* written so that the text has the place of a value no example gives */
+    }
+    if (pv == &s->space || JS_IsFunction(ctx, step_arg(&s->hdr, 1)) || JS_IsFunction(ctx, ex) || JS_IsSymbol(ex))
+        s->untemplated = 1;
     if (pv != &s->space && s->sp == 1)
         s->root_open = 1;
     JS_FreeValue(ctx, *pv);
@@ -1787,12 +1902,12 @@ static int sj_take_unknown(JSContext *ctx, JSJsonStr *s, JSValue *pv, JSValueCon
 }
 
 /* THE RESULT, ONCE THE WALK HAS PRODUCED ITS TEXT. `text` is what the serialization built with every unknown
-   standing on its own example, and it is CONSUMED. With no unknown met it IS the answer; with one, the answer
+   standing on its own example, or on null where it has none, and it is CONSUMED. With no unknown met it IS the answer; with one, the answer
    is the derived unknown String and `text` is its example — or no example at all, when some unknown had no
    concrete to contribute and the text is therefore a string no run of this page produces. */
 static JSValue sj_finish(JSContext *ctx, JSJsonStr *s, JSValue text)
 {
-    JSValue c, tail;
+    JSValue c, tail, model;
     const int wrote = !JS_IsUndefined(text);   /* the root's settled value wrote a text */
     int i;
 
@@ -1805,6 +1920,7 @@ static JSValue sj_finish(JSContext *ctx, JSJsonStr *s, JSValue text)
         JS_FreeValue(ctx, text);
         return JS_EXCEPTION;
     }
+    model = js_dup(text);
     if (s->exampleless) {
         JS_FreeValue(ctx, text);
         text = JS_UNDEFINED;
@@ -1816,6 +1932,10 @@ static JSValue sj_finish(JSContext *ctx, JSJsonStr *s, JSValue text)
     /* A concrete root fixes the completion's type: unknown members change the text, not whether there is one. */
     if (!s->root_open && js_value_is_concolic(c) && g_concolic.lang_types(c) == JS_LANG_TYPE_ALL)
         g_concolic.type_fix(ctx, c, wrote ? JS_LANG_TYPE_STRING : JS_LANG_TYPE_UNDEFINED);
+    if (wrote && !s->root_open && !s->untemplated && js_value_is_concolic(c))
+        g_concolic.json_template_set(c, model);
+    else
+        JS_FreeValue(ctx, model);
     for (i = 0; i < s->nops; i++) JS_FreeValue(ctx, s->ops[i]);
     s->nops = 0;
     return c;
