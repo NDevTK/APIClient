@@ -294,7 +294,9 @@ lxb_css_selectors_state_pseudo_element_function_part(lxb_css_parser_t *parser,
             return lxb_css_parser_memory_fail(parser);
         }
 
+        /* The next name is given a buffer of its own: the dup writes into the one it is handed. */
         lexbor_mraw_free(mraw, name.data);
+        name = (lexbor_str_t) {0};
         lxb_css_syntax_parser_consume(parser);
         lxb_css_parser_token_m(parser, token);
     }

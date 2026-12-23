@@ -1593,6 +1593,7 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
     lxb_selectors_predicate_t class_pred;
     const lexbor_str_t *host_trg;
     lxb_dom_node_t *asked = node;
+    const lxb_selectors_nested_t *scope = selectors->current;
     bool matched;
 
     /* Selectors 4 §8.4: "A virtual scoping root is featureless and cannot be the subject of the selector." The
@@ -1668,6 +1669,10 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
             /* The list is asked of the part, and the rest of the compound, after it, of the host. */
             if (asked != node) {
                 entry->node = asked;
+
+                if (selectors->current != scope) {
+                    selectors->current->start = node;
+                }
             }
 
             return matched;
