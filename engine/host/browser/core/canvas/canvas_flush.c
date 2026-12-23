@@ -228,7 +228,7 @@ static bool flush_shadow_begin(CanvasFlush *f, const CanvasState *s)
     size_t i, n;
 
     if (s->shadow_color.a <= 0 || (s->shadow_blur == 0 && s->shadow_x == 0 && s->shadow_y == 0)) return false;
-    f->kernel = filter_effect_blur_kernel(s->shadow_blur / 2, &f->radius);
+    f->kernel = filter_effect_blur_kernel(s->shadow_blur / 2, true, &f->radius);
     within = (CanvasRegion){ -f->radius, -f->radius, f->out.width + f->radius, f->out.height + f->radius };
     for (i = 0; i < f->edges.n; i++) {
         f->edges.v[i].x0 += s->shadow_x;
@@ -465,7 +465,7 @@ static void flush_filter_run(CanvasFlush *f, const CanvasState *s)
             if (f->line < h) return;
         }
         lexbor_free(f->kernel);
-        f->kernel = filter_effect_blur_kernel(e.sigma, &f->radius);
+        f->kernel = filter_effect_blur_kernel(e.sigma, true, &f->radius);
         f->line = 0;
         f->stage = f->radius > 0 ? FLUSH_EFFECT_ROWS : e.kind == FILTER_EFFECT_SHADOW ? FLUSH_EFFECT_UNDER : FLUSH_EFFECT;
         if (f->stage == FLUSH_EFFECT) f->effect++;

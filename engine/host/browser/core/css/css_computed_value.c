@@ -897,7 +897,7 @@ CssDisplay css_hypothetical_static_display(lxb_dom_element_t *el)
 
 /* ---- the BOX-MODEL LENGTHS' computed value ---------------------------------------------------------------- */
 
-/* THE REALM THE ELEMENT'S OWN DOCUMENT IS THE ACTIVE DOCUMENT OF, or NULL — which is what a relative unit
+/* The realm the element's own document is styled under (core/dom/document.h's document_style_realm_of), or NULL — which is what a relative unit
    absolutizes against, and it is the ELEMENT's and never the running flow's: an iframe's initial containing
    block is 300 CSS pixels wide and the top-level traversable's is 1280, so a `50vw` in one document is a
    different number from a `50vw` in the other and a remembered realm would answer both with whichever asked
@@ -911,7 +911,7 @@ static JSContext *css_cv_realm(lxb_dom_element_t *el)
            "a computed value was derived for an element whose node has no owner document — every node this "
            "engine mints belongs to the document that created it");
     if (n->owner_document == NULL) return NULL;
-    return document_active_realm_of(lxb_dom_interface_node(n->owner_document));
+    return document_style_realm_of(lxb_dom_interface_node(n->owner_document));
 }
 
 /* A computed value that IS an absolute length, with every other arm's field left in the one state a reader of
@@ -3332,6 +3332,24 @@ bool css_computed_filter_is_none(lxb_dom_element_t *el, const char *name)
     return none;
 }
 
+FilterEffect *css_computed_filter_effects(lxb_dom_element_t *el, const char *name, uint32_t *n)
+{
+    char *v = css_computed_value(el, name);
+    CssCvFontCtx slot;
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+    FilterEffect *out;
+    CssColor current;
+    bool ok = css_used_color(el, "color", &current);
+
+    DCHECKF(v != NULL && ok, "the computed `%s` or the used `color` of an element came back as none", name);
+    if (strstr(v, "url(") != NULL)
+        DFAILF("filter-effects-1 §5's reference to a `filter` element in `%s` applies nothing: BUILD the element's primitives as "
+               "effects", name);
+    out = css_filter_effects(css_cv_realm(el), &font, v, ok ? &current : NULL, n);
+    free(v);
+    return out;
+}
+
 bool css_computed_clip_path_is_none(lxb_dom_element_t *el)
 {
     char *v = css_computed_value(el, "clip-path");
@@ -3341,6 +3359,20 @@ bool css_computed_clip_path_is_none(lxb_dom_element_t *el)
     none = strcasecmp(v, "none") == 0;
     free(v);
     return none;
+}
+
+static bool cv_list_next(const char *s, size_t *pos, const char **item, size_t *len);
+
+bool css_computed_has_mask(lxb_dom_element_t *el)
+{
+    char *v = css_computed_value(el, "mask-image");
+    size_t pos = 0, len;
+    const char *item;
+    bool any = false;
+
+    while (!any && cv_list_next(v, &pos, &item, &len)) any = !(len == 4 && strncasecmp(item, "none", 4) == 0);
+    free(v);
+    return any;
 }
 
 bool css_computed_clip_region(lxb_dom_element_t *el, const CssPx box[4], CssPx out[4])
@@ -3510,6 +3542,14 @@ bool css_computed_length_text_on(lxb_dom_element_t *el, const char *text, CssLen
     CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-position");
 
     return css_length_parse(css_cv_realm(el), &font, text, CSS_KEYWORDS_NONE, out);
+}
+
+bool css_computed_position_text_on(lxb_dom_element_t *el, const char *text, size_t len, CssLength out[2])
+{
+    CssCvFontCtx slot;
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-position");
+
+    return css_position_compute_text(text, len, false, css_cv_realm(el), &font, out);
 }
 
 /* css-values-4 §4.5.1 "Relative URLs": the computed value of a relative URL is "the resolved absolute URL", a fragment-only
@@ -3746,7 +3786,7 @@ static char *computed_list_style_image(lxb_dom_element_t *el, char *spec)
 /* css-backgrounds-3 §2.3 "Image Sources: the background-image property": `Computed value: list, each item either
    an <image> or the keyword none`. Items are split at top-level commas, outside quotes and parentheses, and
    joined by ", " (CSSOM §6.7.2's comma-separated list). CONSUMES `spec`. */
-static char *computed_background_image(lxb_dom_element_t *el, char *spec)
+static char *computed_image_list(lxb_dom_element_t *el, const char *name, char *spec)
 {
     JsonBuf b = { 0 };
     size_t i = 0, start = 0, depth = 0;
@@ -3769,11 +3809,10 @@ static char *computed_background_image(lxb_dom_element_t *el, char *spec)
 
             while (s < e && spec[s] == ' ') s++;
             while (e > s && spec[e - 1] == ' ') e--;
-            DCHECKF(e > s, "`background-image: %s` holds an empty list item, which <bg-image># does not admit",
-                    spec);
+            DCHECKF(e > s, "`%s: %s` holds an empty list item, which <bg-image># does not admit", name, spec);
             if (start > 0) json_buf_raw(&b, ", ");
             if (e - s == 4 && strncasecmp(spec + s, "none", 4) == 0) json_buf_raw(&b, "none");
-            else computed_image_item(el, "background-image", spec + s, e - s, &b);
+            else computed_image_item(el, name, spec + s, e - s, &b);
             if (c == '\0') break;
             start = i + 1;
         }
@@ -3845,13 +3884,34 @@ static int cv_words(const char *v, size_t n, const char **w, size_t *wl, int max
     return cnt;
 }
 
+/* css-masking-1 §7.5 and §7.6: `Computed value: list`, whose legacy `border`, `padding` and `content` are the boxes they name.
+   CONSUMES `spec`. */
+static char *computed_mask_box(char *spec)
+{
+    JsonBuf b = { 0 };
+    const char *item;
+    size_t len, pos = 0;
+    bool first = true;
+
+    while (cv_list_next(spec, &pos, &item, &len)) {
+        if (!first) json_buf_raw(&b, ", ");
+        first = false;
+        json_buf_raw_n(&b, item, len);
+        if ((len == 6 && memcmp(item, "border", 6) == 0) || (len == 7 && memcmp(item, "padding", 7) == 0) ||
+            (len == 7 && memcmp(item, "content", 7) == 0))
+            json_buf_raw(&b, "-box");
+    }
+    free(spec);
+    return json_buf_take(&b);
+}
+
 /* css-backgrounds-3 §2.6 "Positioning Images: the background-position property": `Computed value: a list,
    each item a pair of offsets (horizontal and vertical) from the top left origin, each offset given as a
    computed <length-percentage> value`. CONSUMES `spec`. */
-static char *computed_background_position(lxb_dom_element_t *el, char *spec)
+static char *computed_layer_position(lxb_dom_element_t *el, const char *name, char *spec)
 {
     CssCvFontCtx slot;
-    CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-position");
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
     const lxb_css_property_background_position_t *bp;
     const lxb_css_rule_declaration_t *d;
     CssValueParse vp;
@@ -3891,10 +3951,10 @@ static char *computed_background_position(lxb_dom_element_t *el, char *spec)
 
 /* §2.9 "Sizing Images: the background-size property": `Computed value: as specified, but with lengths made
    absolute`. CONSUMES `spec`. */
-static char *computed_background_size(lxb_dom_element_t *el, char *spec)
+static char *computed_layer_size(lxb_dom_element_t *el, const char *name, char *spec)
 {
     CssCvFontCtx slot;
-    CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-size");
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
     JsonBuf b = { 0 };
     const char *item;
     size_t len, pos = 0;
@@ -3932,6 +3992,28 @@ static char *computed_background_size(lxb_dom_element_t *el, char *spec)
     return json_buf_take(&b);
 }
 
+/* A mask longhand's computed list `v` with one item a layer of the element's mask-image, cut or repeated to it, as Chrome
+   159.0.8154.112 computes the eight (its `background` longhands keep the declared count). CONSUMES `v`. */
+static char *cv_mask_layers(lxb_dom_element_t *el, char *v)
+{
+    char *images = css_computed_value(el, "mask-image");
+    size_t pos = 0, vpos = 0, len, vlen;
+    const char *item, *vitem;
+    JsonBuf b = { 0 };
+
+    while (cv_list_next(images, &pos, &item, &len)) {
+        if (!cv_list_next(v, &vpos, &vitem, &vlen)) {
+            vpos = 0;
+            (void)cv_list_next(v, &vpos, &vitem, &vlen);
+        }
+        if (item != images) json_buf_raw(&b, ", ");
+        json_buf_raw_n(&b, vitem, vlen);
+    }
+    free(images);
+    free(v);
+    return json_buf_take(&b);
+}
+
 static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
 {
     const char *name = css_property_name(id);
@@ -3962,7 +4044,8 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_LIST_STYLE_IMAGE:
         return computed_list_style_image(el, spec);
     case CSS_PROPERTY_BACKGROUND_IMAGE:
-        return computed_background_image(el, spec);
+    case CSS_PROPERTY_MASK_IMAGE:   /* css-masking-1 §7.1 states the same line */
+        return computed_image_list(el, name, spec);
     /* css-backgrounds-3 §2.7 "Painting Area: the background-clip property": `Computed value: list, each item a
        keyword as specified`; core/css/css_background_shorthand.c serializes the declared keywords. */
     case CSS_PROPERTY_BACKGROUND_CLIP:
@@ -3971,10 +4054,21 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_BACKGROUND_ATTACHMENT:
     case CSS_PROPERTY_BACKGROUND_ORIGIN:
         return spec;
+    case CSS_PROPERTY_MASK_REPEAT:
+    case CSS_PROPERTY_MASK_COMPOSITE:
+    case CSS_PROPERTY_MASK_MODE:
+        return cv_mask_layers(el, spec);
+    case CSS_PROPERTY_MASK_ORIGIN:
+    case CSS_PROPERTY_MASK_CLIP:
+        return cv_mask_layers(el, computed_mask_box(spec));
     case CSS_PROPERTY_BACKGROUND_POSITION:
-        return computed_background_position(el, spec);
+        return computed_layer_position(el, name, spec);
+    case CSS_PROPERTY_MASK_POSITION:
+        return cv_mask_layers(el, computed_layer_position(el, name, spec));
     case CSS_PROPERTY_BACKGROUND_SIZE:
-        return computed_background_size(el, spec);
+        return computed_layer_size(el, name, spec);
+    case CSS_PROPERTY_MASK_SIZE:
+        return cv_mask_layers(el, computed_layer_size(el, name, spec));
     case CSS_PROPERTY_CONTAIN:
         return computed_contain(spec);
     case CSS_PROPERTY_CONTAINER_TYPE:
@@ -4369,6 +4463,7 @@ CssResolvedKind css_resolved_kind(const char *name)
     /* The same sentence for a property whose whole value is a <color> outside §9's list (SVG 2 §14.2.4.2's
        stop-color): "The resolved value of a <color> is its used value". */
     if (strcmp(name, "stop-color") == 0) return CSS_RESOLVED_USED;
+    if (strcmp(name, "filter") == 0 || strcmp(name, "backdrop-filter") == 0) return CSS_RESOLVED_USED;
     /* And for the <color> inside a <shadow> (css-text-decor-4 §4's `text-shadow`, which §9 does not list beside
        `box-shadow`). Chrome 155 resolves it the same way: `currentcolor 3px 4px` under `color: red` reads
        `rgb(255, 0, 0) 3px 4px 0px`, and a child inherits the keyword and reads its own `color`. */
@@ -4730,7 +4825,8 @@ static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, Css
            "list. That list is this file's own table, read from §9's text, so a name outside it is a caller "
            "asking a question §9 answers somewhere else — `width` resolves to a used value only IF RENDERED, "
            "`top` only IF POSITIONED, and anything else resolves to its COMPUTED value");
-    DCHECK(strcmp(name, "box-shadow") != 0 && strcmp(name, "text-shadow") != 0,
+    DCHECK(strcmp(name, "box-shadow") != 0 && strcmp(name, "text-shadow") != 0 && strcmp(name, "filter") != 0 &&
+               strcmp(name, "backdrop-filter") != 0,
            "CSSOM §9's used colour was asked for a shadow, whose value is a list of `<shadow>`s and not one "
            "`<color>`: css_shadow_resolved answers it in `css_resolved_value`'s own arm");
     return cv_used_color_derive(el, name, out);
@@ -5138,7 +5234,9 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         CssColor color;
         char text[CSS_COLOR_FUNCTION_MAX];
 
-        if (strcmp(name, "box-shadow") == 0 || strcmp(name, "text-shadow") == 0) {
+        const bool filter = strcmp(name, "filter") == 0 || strcmp(name, "backdrop-filter") == 0;
+
+        if (filter || strcmp(name, "box-shadow") == 0 || strcmp(name, "text-shadow") == 0) {
             /* The computed lengths are absolute already, so what the used value adds is each `currentcolor`
                resolved against the used `color`. */
             char *v = css_computed_value(el, name), *text;
@@ -5148,7 +5246,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
                 free(v);
                 break;
             }
-            text = css_shadow_resolved(v, &color);
+            text = filter ? css_filter_resolved(v, &color) : css_shadow_resolved(v, &color);
             free(v);
             {
                 JSValue r = JS_NewString(ctx, text);

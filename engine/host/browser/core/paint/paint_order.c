@@ -14,6 +14,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
 #include "core/layout/layout_job.h"
@@ -204,7 +205,13 @@ static bool po_offers_content(lxb_dom_element_t *el)
 {
     TableBoxKind k = table_box_kind(css_computed_display(el));
 
-    if (table_box_kind_is_tabular_container(k)) return table_box_holds_anonymous_cell(el);
+    if (table_box_kind_is_tabular_container(k)) {
+        lxb_dom_element_t **cells;
+        size_t n = table_box_anonymous_cells(el, &cells);
+
+        layout_job_scratch_free(cells);
+        return n != 0;
+    }
     return !table_box_kind_is_internal(k) || k == TABLE_BOX_CELL;
 }
 
@@ -351,7 +358,7 @@ static PaintStep po_content_step(lxb_dom_element_t *el)
 
 /* Where one stacking context (or pseudo-context) of the walk stands: the CSS 2.1 §E.2 step it is at. */
 typedef enum {
-    PO_CTX_GROUP = 0,  /* PAINT_STEP_GROUP_BEGIN, for a context whose opacity is below 1 */
+    PO_CTX_GROUP = 0,  /* PAINT_STEP_GROUP_BEGIN, for a context whose opacity is below 1 or that has a mask */
     PO_CTX_ROOT,       /* step 1 */
     PO_CTX_STEP_2,
     PO_CTX_NEGATIVE,   /* step 3 */
@@ -373,7 +380,8 @@ typedef enum {
     PO_TABLE_ROW_GROUPS,       /* item 4 */
     PO_TABLE_ROWS,             /* item 5 */
     PO_TABLE_CELLS,            /* item 6 */
-    PO_TABLE_BORDERS,          /* item 7 */
+    PO_TABLE_BORDERS,          /* item 7, the table's own or every collapsed one */
+    PO_TABLE_CELL_BORDERS,     /* item 7, each cell's of the separated model */
     PO_TABLE_DONE
 } PoTablePhase;
 
@@ -388,7 +396,8 @@ typedef struct {
     bool               group;     /* the context is offered between PAINT_STEP_GROUP_BEGIN and _END */
     PoContextPhase     phase;
     PoList             blocks;    /* step 4's set, read again at step 7; built on entering step 4 */
-    PoList             members;   /* the current step's positioned members (3, 8, 9) or floats (5) */
+    PoList             positioned; /* steps 3, 8 and 9's members by level, then in tree order; none for a pseudo-context */
+    PoList             members;   /* the current step's floats (5) or outlined boxes (10) */
     bool               built;     /* `members` holds the current step's list */
     bool               self;      /* step 7 has offered the element's own content */
     size_t             i;
@@ -428,6 +437,28 @@ static void po_push_frame(PaintOrderCursor *c, const PoFrame *f)
     c->stack[c->n++] = *f;
 }
 
+static bool po_blends(lxb_dom_element_t *el)
+{
+    return !css_computed_keyword_is(el, "mix-blend-mode", CSS_KEYWORD_NORMAL);
+}
+
+/* Whether stacking context `ce` is painted as one image before it meets what is under it: css-color-4 §3.3's opacity,
+   css-masking-1's masks and clipping paths, filter-effects-1's filters, compositing-1 §3.4.1 "The mix-blend-mode property",
+   and one of its `members` that blends, which "must blend with all the underlying content of the stacking context that that
+   element belongs to" (§3.2 "Behavior specific to HTML") and nothing below it. The root's group is the canvas itself. */
+static bool po_context_groups(lxb_dom_element_t *ce, const PoList *members)
+{
+    size_t i;
+
+    if (css_computed_opacity(ce) < 1.0 || css_computed_has_mask(ce) || !css_computed_clip_path_is_none(ce) ||
+        !css_computed_filter_is_none(ce, "filter") || !css_computed_filter_is_none(ce, "backdrop-filter") || po_blends(ce))
+        return true;
+    if (po_is_root_element(lxb_dom_interface_node(ce))) return false;
+    for (i = 0; i < members->n; i++)
+        if (stacking_context_forms(members->v[i]) && po_blends(members->v[i])) return true;
+    return false;
+}
+
 static void po_push_context(PaintOrderCursor *c, lxb_dom_element_t *ce, bool pseudo)
 {
     PoFrame f;
@@ -444,7 +475,11 @@ static void po_push_context(PaintOrderCursor *c, lxb_dom_element_t *ce, bool pse
     f.pseudo = pseudo;
     /* A pseudo-context forms no stacking context, so its opacity is 1 (css-color-4 §3.3: "less than 1, it forms
        a stacking context"). */
-    f.group = !pseudo && css_computed_opacity(ce) < 1.0;
+    if (!pseudo) {
+        po_collect(ce, PO_SET_POSITIONED, &f.positioned);
+        po_sort_by_level(&f.positioned);
+        f.group = po_context_groups(ce, &f.positioned);
+    }
     f.phase = f.group ? PO_CTX_GROUP : PO_CTX_ROOT;
     po_push_frame(c, &f);
 }
@@ -582,12 +617,24 @@ static bool po_table_next(PoFrame *t, PaintStep *step, lxb_dom_element_t **el)
             t->tphase = PO_TABLE_BORDERS;
             break;
         case PO_TABLE_BORDERS:
-            /* Item 7, offered whole — see paint_order.h's residual. */
-            t->tphase = PO_TABLE_DONE;
+            t->c = 0;
+            t->j = 0;
+            t->tphase = table_border_collapse_selected(t->tref) ? PO_TABLE_DONE : PO_TABLE_CELL_BORDERS;
             if (t->tref.element == NULL) break;
             *step = PAINT_STEP_TABLE_BORDERS;
             *el = t->el;
             return true;
+        case PO_TABLE_CELL_BORDERS:
+            while (t->c < t->nrows) {
+                if (t->j >= t->rows[t->c].ncells) { t->c++; t->j = 0; continue; }
+                box = t->rows[t->c].cells[t->j++].element;
+                if (box == NULL || !po_table_level(t, box)) continue;
+                *step = PAINT_STEP_TABLE_BORDERS;
+                *el = box;
+                return true;
+            }
+            t->tphase = PO_TABLE_DONE;
+            break;
         case PO_TABLE_DONE:
             return false;
         }
@@ -605,6 +652,7 @@ static void po_frame_release(PoFrame *f)
         return;
     }
     po_list_free(&f->blocks);
+    po_list_free(&f->positioned);
     po_list_free(&f->members);
 }
 
@@ -676,16 +724,10 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
                Steps 3 and 9 are "in z-index order ... then tree order" and step 8 "in tree order": the stable sort
                by level leaves step 8's members (all level 0) in the tree order they were collected in. */
             if (f->pseudo) { f->phase = f->phase == PO_CTX_NEGATIVE ? PO_CTX_BLOCKS : PO_CTX_DONE; break; }
-            if (!f->built) {
-                po_collect(ce, PO_SET_POSITIONED, &f->members);
-                if (f->phase != PO_CTX_ZERO) po_sort_by_level(&f->members);
-                f->built = true;
-                f->i = 0;
-            }
-            while (f->i < f->members.n) {
+            while (f->i < f->positioned.n) {
                 int level;
 
-                d = f->members.v[f->i++];
+                d = f->positioned.v[f->i++];
                 level = stacking_level(d);
                 if (f->phase == PO_CTX_NEGATIVE ? level >= 0 : (f->phase == PO_CTX_POSITIVE ? level <= 0 : level != 0))
                     continue;
@@ -697,8 +739,7 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
                 po_push_context(c, d, !stacking_context_forms(d));
                 goto pushed;
             }
-            po_list_free(&f->members);
-            f->built = false;
+            f->i = 0;
             f->phase = f->phase == PO_CTX_NEGATIVE ? PO_CTX_BLOCKS
                      : f->phase == PO_CTX_ZERO ? PO_CTX_POSITIVE : PO_CTX_DONE;
             break;
@@ -794,6 +835,7 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
             }
             po_list_free(&f->members);
             f->built = false;
+            f->i = 0;
             f->phase = PO_CTX_ZERO;
             *el = ce;
             return true;

@@ -94,7 +94,7 @@ bool table_widths_question_run(LayoutQuestion q, LayoutAnswer *a);
    It must not read the containing block, so it is not `table_widths` read out: inside a float or inline-block,
    CSS 2.2 §10.3.5's shrink-to-fit asks the ancestor's `intrinsic_inline_sizes`, which asks this table again
    (`<div style="float:left"><table>…</table></div>` would recurse without end). Its operands stay
-   containing-block-free (table_column_width.c's percentage arms crash; CAPMIN resolves cyclic percentages to
+   containing-block-free (a column's percentage is a bound on the columns' sum; CAPMIN resolves cyclic percentages to
    zero under css-sizing-3 §5.2.1). The answer is the table box's content width, like `TableUsedWidths.content`;
    the caller's §3.3 conversion over the table box's surround yields §17.4's wrapper width. */
 IntrinsicInlineSizes table_intrinsic_inline_sizes(TableRef table, const TableGrid *grid);
@@ -111,12 +111,6 @@ IntrinsicInlineSizes table_intrinsic_inline_sizes(TableRef table, const TableGri
    content box under `content-box`, which is this less core/layout/table_column_width.h's
    `table_cell_border_edges`. */
 CssPx table_cell_used_border_box(const TableUsedWidths *widths, const TableGridCell *cell);
-
-/* CSS 2.1 §17.2.1's anonymous cell `cell`'s used content width: the border box above less its edges, zero or a
-   crash (core/layout/table_column_width.h's `table_anonymous_cell_edges`), floored at zero. It is the width of
-   its one inline formatting context's line boxes and the containing block of every box inside it. */
-CssPx table_anonymous_cell_used_content_width(TableRef table, const TableUsedWidths *widths,
-                                              const TableGridCell *cell);
 
 /* Releases what `table_widths` stored. A zero-column answer holds NULL and is accepted. */
 void table_widths_release(TableUsedWidths *w);

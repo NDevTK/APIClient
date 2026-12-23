@@ -148,6 +148,7 @@
 #include "core/css/css_legacy_name_alias.h"
 #include "core/css/css_transition_shorthand.h"
 #include "core/css/css_background_shorthand.h"
+#include "core/css/css_mask_shorthand.h"
 #include "core/css/css_shipped_property.h"
 #include "core/css/css_property_consumer.h"
 #include "core/css/css_shorthand.h"
@@ -2142,12 +2143,14 @@ static bool cssd_pseudo_is_boxed(lxb_css_selector_pseudo_element_id_t id)
 
 /* The element whose rules style `subject`, the pseudo-element of it they name or __UNDEF, and for a use element's instance the
    root of the tree it is matched in: a pseudo-element's rules are matched on its originating element, and an instance's on the
-   element it copies, inside its tree. */
+   element it copies, inside its tree. No rule styles an anonymous cell, whose tree is its container's. */
 static lxb_dom_element_t *cssd_match_origin(lxb_dom_element_t *subject, lxb_css_selector_pseudo_element_id_t *pseudo,
                                             const lxb_dom_node_t **tree_root)
 {
-    const PseudoElement *pe = pseudo_element_from(subject);
+    const PseudoElement *pe = pseudo_element_anonymous_cell(subject);
 
+    if (pe != NULL) subject = pe->originating;
+    pe = pseudo_element_from(subject);
     *pseudo = pe != NULL ? pe->id : LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
     *tree_root = pe != NULL && pe->corresponding != NULL ? lxb_dom_interface_node(pe->tree_root) : NULL;
     return pe == NULL ? subject : pe->corresponding != NULL ? pe->corresponding : pe->originating;
@@ -2237,6 +2240,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     const bool element = pseudo_element_from(subject) == NULL;
     uint32_t nscopes;
     const CssMatchScope *scopes = css_match_result_scopes(m, &nscopes);
+    const uint32_t matched = pseudo_element_anonymous_cell(subject) != NULL ? 0 : nscopes;
     CssMatchPosition *at = css_match_result_position(m);
     uint64_t tested = 0, declared = 0, steps = at->begun ? 0 : THREAD_WORK_SELECTOR_STEPS_PER_ELEMENT;
     bool closed = false, collecting = false, parked;
@@ -2246,7 +2250,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 
     thread_work_begin(&tw);
     at->begun = true;
-    for (; at->scope < nscopes; at->scope++, at->sheet = 0) {
+    for (; at->scope < matched; at->scope++, at->sheet = 0) {
     const CssMatchScope *on = &scopes[at->scope];
     const CssAuthorSheets *sheets = on->sheets;
 
@@ -4840,6 +4844,19 @@ char *cssom_initial_value(const char *name)
             return out;
         }
     }
+    /* css-masking-1's eight, whose `Initial:` lines core/css/css_mask_shorthand.c states. */
+    {
+        const char *mk = css_mask_shorthand_initial(name);
+
+        if (mk != NULL) {
+            char *out = reclaim_strdup(mk);
+
+            DCHECK(e == NULL, "a mask longhand is also in lexbor's property registry; delete the value from "
+                              "core/css/css_mask_shorthand.c's MK_INITIAL");
+            CHECK(out != NULL, "cssom: OOM copying an initial value");
+            return out;
+        }
+    }
     /* CSS Animations 1 §4's eight, whose `Initial:` lines core/css/css_animation_shorthand.c states. */
     {
         const char *an = css_animation_shorthand_initial(name);
@@ -4918,8 +4935,10 @@ static CssAuthorSheets *cssd_author_sheets(lxb_dom_node_t *root, bool rests)
    no tree, or that of the element an instance copies (core/dom/pseudo_element.h). */
 static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
 {
-    const PseudoElement *pe = pseudo_element_from(el);
+    const PseudoElement *pe = pseudo_element_anonymous_cell(el);
 
+    if (pe != NULL) el = pe->originating;
+    pe = pseudo_element_from(el);
     return node_root(lxb_dom_interface_node(pe == NULL ? el : pe->corresponding != NULL ? pe->corresponding : pe->originating));
 }
 
@@ -5173,7 +5192,9 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
        Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (::backdrop and
        ::placeholder). Next diff: their rows in UA_PSEUDO. Its
        absence shows as a pseudo-element's UA-declared property answering its inherited or initial value. */
-    if (pseudo_element_from(el) != NULL && pseudo_element_from(el)->corresponding == NULL) {
+    if (pseudo_element_anonymous_cell(el) != NULL) {
+        css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, ++seq, 0, "table-cell");
+    } else if (pseudo_element_from(el) != NULL && pseudo_element_from(el)->corresponding == NULL) {
         cssd_ua_pseudo_collect(el, s, ++seq);
     } else {
         const PseudoElement *pe = pseudo_element_from(el);
@@ -5191,6 +5212,107 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     css_cascade_pass_cascaded_hold(s);
     css_cascaded_style_resolve(s);
     return s;
+}
+
+/* Whether a declaration of `name` reaches ink alone: no layout question (core/layout/layout_question.h) and nothing a
+   layout job records reads its computed value. */
+static bool cssd_ink_property(const char *name)
+{
+    static const char *const INK[] = {
+        "accent-color", "background-attachment", "background-clip", "background-color", "background-image",
+        "background-origin", "background-position", "background-repeat", "background-size", "border-bottom-color",
+        "border-bottom-left-radius", "border-bottom-right-radius", "border-left-color", "border-right-color",
+        "border-top-color", "border-top-left-radius", "border-top-right-radius", "box-shadow", "caret-color", "color",
+        "cursor", "fill", "fill-opacity", "fill-rule", "image-rendering", "mask-clip", "mask-composite", "mask-image",
+        "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "opacity", "outline-color", "outline-offset",
+        "outline-style", "outline-width", "pointer-events", "stop-color", "stop-opacity", "stroke-linecap",
+        "stroke-linejoin", "stroke-opacity", "text-decoration-color", "text-decoration-line", "text-decoration-style",
+        "text-shadow", "transition-behavior", "transition-delay", "transition-duration", "transition-property",
+        "transition-timing-function", "user-select",
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof INK / sizeof INK[0]; i++)
+        if (strcmp(INK[i], name) == 0) return true;
+    return false;
+}
+
+/* What the declarations of rule `rule` of `view`, parsed as `p`, reach. */
+static CssomStateEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, uint32_t rule)
+{
+    const CssomExactDeclarations *sd = view->decls != NULL ? view->decls[rule] : NULL;
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    CssdBlock *k;
+    unsigned j;
+
+    if (sd != NULL) {
+        for (j = 0; j < sd->n; j++) {
+            if (sd->value[j] == NULL) continue;
+            if (!cssd_ink_property(sd->name[j])) return CSSOM_STATE_LAYOUT;
+            effect = CSSOM_STATE_INK;
+        }
+        return effect;
+    }
+    k = cssd_block_new(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len);
+    for (j = 0; j < k->d.n && effect != CSSOM_STATE_LAYOUT; j++)
+        effect = cssd_ink_property(k->d.v[j].name) ? CSSOM_STATE_INK : CSSOM_STATE_LAYOUT;
+    css_matched_block_unref(&k->shared);
+    return effect;
+}
+
+/* The same for one sheet. A sheet the flow's path never paid to parse was asked by no match, so nothing was resolved
+   against it; its rules are unread and may reach anything. */
+static CssomStateEffect cssd_sheet_state_effect(const CssAuthorSheets *sheets, const CssAuthorSheet *sheet,
+                                                RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+{
+    CssdSheetParse scratch = { 0 };
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    const RuleFeature *f;
+    const CssdSheetParse *p;
+    uint32_t nf, i;
+    bool parked;
+    size_t j;
+
+    if (sheet->len == 0) return CSSOM_STATE_NONE;
+    if (flow_running_paid(FLOW_PAID_SHEET_UNITS, css_sheet_content_short(&sheet->digest), sheet->len) == 0)
+        return CSSOM_STATE_LAYOUT;
+    p = cssd_sheet_parsed(css_author_sheets_count(sheets), sheet->view.text, sheet->len, &sheet->digest, false, &parked,
+                          &scratch);
+    if (p->rules != NULL) {
+        f = rule_set_features(p->set, state, &nf);
+        for (i = 0; i < nf && effect != CSSOM_STATE_LAYOUT; i++) {
+            CssomStateEffect reached;
+
+            for (j = 0; j < n && !rule_feature_admits(&f[i], el[j]); j++) {}
+            if (j == n || f[i].rule >= sheet->view.n) continue;
+            reached = cssd_rule_effect(p, &sheet->view, f[i].rule);
+            if (reached > effect) effect = reached;
+        }
+    }
+    if (p == &scratch) cssd_sheet_parse_drop(&scratch);
+    return effect;
+}
+
+CssomStateEffect cssom_state_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+{
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    const lxb_dom_node_t *root;
+    size_t r;
+    uint32_t i;
+
+    css_computed_style_require_record();
+    thread_work_residency_begin();
+    for (r = 0; effect != CSSOM_STATE_LAYOUT && (root = css_cascade_pass_author_paid_at(r)) != NULL; r++) {
+        const CssAuthorSheets *sheets = cssd_author_sheets((lxb_dom_node_t *)root, false);
+
+        for (i = 0; i < css_author_sheets_count(sheets) && effect != CSSOM_STATE_LAYOUT; i++) {
+            CssomStateEffect reached = cssd_sheet_state_effect(sheets, css_author_sheets_at(sheets, i), state, el, n);
+
+            if (reached > effect) effect = reached;
+        }
+    }
+    thread_work_residency_end();
+    return effect;
 }
 
 CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)
@@ -7043,6 +7165,8 @@ static void cssd_own_init(void)
         cssd_own_add(CSSD_INITIAL_UNREGISTERED[i].name);
     for (i = 0; i < CSS_BACKGROUND_SHORTHAND_N; i++)
         cssd_own_add(CSS_BACKGROUND_SHORTHAND_LONGHANDS[i]);
+    for (i = 0; i < CSS_MASK_SHORTHAND_N; i++)
+        cssd_own_add(CSS_MASK_SHORTHAND_LONGHANDS[i]);
     for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
         cssd_own_add(CSS_ANIMATION_SHORTHAND_LONGHANDS[i]);
     for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++)
@@ -7183,6 +7307,10 @@ const char *cssom_supported_css_property_named(const char *name)
     for (i = 0; i < CSS_BACKGROUND_SHORTHAND_N; i++)
         if (strcmp(CSS_BACKGROUND_SHORTHAND_LONGHANDS[i], name) == 0)
             return CSS_BACKGROUND_SHORTHAND_LONGHANDS[i];
+    /* css-masking-1's eight, asked of the component that owns their grammars. */
+    for (i = 0; i < CSS_MASK_SHORTHAND_N; i++)
+        if (strcmp(CSS_MASK_SHORTHAND_LONGHANDS[i], name) == 0)
+            return CSS_MASK_SHORTHAND_LONGHANDS[i];
     /* CSS Animations 1 §4's eight, asked of the component that owns their grammars. */
     for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
         if (strcmp(CSS_ANIMATION_SHORTHAND_LONGHANDS[i], name) == 0)

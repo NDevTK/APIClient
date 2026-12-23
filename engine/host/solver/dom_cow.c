@@ -255,6 +255,7 @@ static void dom_held_add(int k)
 typedef struct DomSeg { DomUndo *e; int n; int depth; struct DomSeg *base; int refcount;
                         uint64_t *newsites; int n_newsites; uint64_t digest; } DomSeg;
 static DomSeg *g_dom_base = NULL;
+static uint64_t g_dom_loads;   /* how often another head or base was installed (dom_delta_removed) */
 
 /* THE CHAIN THAT IS CURRENTLY APPLIED TO THE DOCUMENT, and the whole reason a switch is not O(delta).
  *
@@ -1498,14 +1499,22 @@ static lxb_dom_node_t *dom_parse_root_of(lxb_dom_node_t *n) {
     }
 }
 
-/* Is this node parked in some flow's delta as REMOVED? Then it is shared-tree state on loan, not private. The
-   whole chain, not just the head: a sibling's base segment holds its removals too. Dev-only and O(delta). */
+/* Whether this node is parked in some flow's delta as removed: shared-tree state on loan, not private. The whole
+   chain, not just the head: a sibling's base segment holds its removals too. Dev-only. A placement asks it of one
+   root for every node it moves, so what it read of the installed delta for that root is not read again. */
 static bool dom_delta_removed(lxb_dom_node_t *n) {
-    for (int i = 0; i < g_dom_undo_n; i++)
-        if (g_dom_undo[i].kind == 2 && g_dom_undo[i].node == n) return true;
-    for (DomSeg *s = g_dom_base; s; s = s->base)
-        for (int i = 0; i < s->n; i++)
-            if (s->e[i].kind == 2 && s->e[i].node == n) return true;
+    static const lxb_dom_node_t *asked;
+    static uint64_t asked_load;
+    static int asked_n;
+
+    if (asked != n || asked_load != g_dom_loads || asked_n > g_dom_undo_n) {
+        for (DomSeg *s = g_dom_base; s; s = s->base)
+            for (int i = 0; i < s->n; i++)
+                if (s->e[i].kind == 2 && s->e[i].node == n) return true;
+        asked = n; asked_load = g_dom_loads; asked_n = 0;
+    }
+    for (; asked_n < g_dom_undo_n; asked_n++)
+        if (g_dom_undo[asked_n].kind == 2 && g_dom_undo[asked_n].node == n) return true;
     return false;
 }
 
@@ -3158,6 +3167,7 @@ void *dom_cow_fork(void) {
     g_dom_flow_new_n = 0;   /* they belong to the frozen segment now; the fresh head introduces none yet */
     g_dom_seg_live++; g_dom_seg_entries_live += seg->n;
     g_dom_undo = NULL; g_dom_undo_n = 0; g_dom_undo_cap = 0;   /* fresh empty head for the running flow */
+    g_dom_loads++;
     dom_held_reset(true);
     g_dom_base = seg;
     g_dom_installed = seg;   /* the frozen head belongs to the applied chain now, not to anyone's head */
@@ -3165,8 +3175,8 @@ void *dom_cow_fork(void) {
     return seg;
 }
 /* Take / install the shared BASE chain alongside the head (a flow's full DOM delta is head + base chain). */
-void *dom_base_take(void) { void *b = g_dom_base; g_dom_base = NULL; return b; }
-void dom_base_load(void *base) { g_dom_base = (DomSeg *)base; }
+void *dom_base_take(void) { void *b = g_dom_base; g_dom_base = NULL; g_dom_loads++; return b; }
+void dom_base_load(void *base) { g_dom_base = (DomSeg *)base; g_dom_loads++; }
 /* RELEASE one flow's reference on the document's frozen chain — the DOM twin of cow_delta_release, and the same
    walk for the same reason. The document comes back down to the deepest segment that SURVIVES the release and
    no further: a segment a sibling still holds stays applied (a switch to that sibling then costs nothing), and a
@@ -3207,12 +3217,14 @@ void *dom_buf_take(int *n, int *cap) {
 
     *n = g_dom_undo_n; *cap = g_dom_undo_cap;
     g_dom_undo = NULL; g_dom_undo_n = 0; g_dom_undo_cap = 0;
+    g_dom_loads++;
     dom_held_reset(true);
     return b;
 }
 /* A loaded head's keys are indexed by the dom_apply that shows it (dom_flow_rebuild). */
 void dom_buf_load(void *buf, int n, int cap) {
     g_dom_undo = (DomUndo *)buf; g_dom_undo_n = n; g_dom_undo_cap = cap;
+    g_dom_loads++;
     dom_held_reset(n == 0);
 }
 void *dom_buf_fit(void *buf, int n, int *cap)
