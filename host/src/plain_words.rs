@@ -60,6 +60,15 @@ pub fn stopped(why: &str) -> &str {
     }
 }
 
+/// How a search that has more to try stands, by whether the solver `works`.
+pub fn open_search(works: bool) -> &'static str {
+    if works {
+        "still being tried"
+    } else {
+        "not finished"
+    }
+}
+
 /// What stopped search `s` over `sink`, where it says: `stopped`'s words, with the characters the browser encodes named.
 pub fn stopped_search(s: &ParkedSearch, sink: &str) -> Option<String> {
     let why = s.why.as_deref().filter(|_| s.missing.is_empty())?;
