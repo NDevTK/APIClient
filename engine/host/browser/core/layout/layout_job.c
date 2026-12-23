@@ -636,6 +636,9 @@ void layout_job_rested(LayoutJob *job)
     DCHECK(!job->decline.undetermined,
            "a layout job rests holding a borrowed decline — its value and strings are valid only until the next "
            "match, so the owning machine calls layout_job_fork before it yields");
+    /* A walk that scrolls one box after another goes on over a layout whose viewport has moved: it measures the next
+       from what it left empty. */
+    if (job->scroll_read != 0 && job->scroll_read != flow_running_viewport_scrolls() + 1) lj_restart(job);
     job->rests++;
     METRIC_ADD(job_rests, 1);
     JS_FlowStepRest();
