@@ -4646,6 +4646,8 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "perspective", "none" },
     /* css-transforms-2 §7 "The transform-style Property", `Initial: flat`; lexbor's registry carries none. */
     { "transform-style", "flat" },
+    /* css-transforms-2 §10 "The backface-visibility Property", `Initial: visible`; nor this one. */
+    { "backface-visibility", "visible" },
     /* filter-effects-1 §5 "Graphic filters: the filter property" and filter-effects-2 §2 "Backdrop filters: the
        backdrop-filter property", each `Initial: none`; lexbor's registry carries neither. */
     { "filter", "none" }, { "backdrop-filter", "none" },

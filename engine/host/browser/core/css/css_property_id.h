@@ -203,6 +203,7 @@ typedef enum {
     X(RESIZE,              "resize",              LXB_CSS_PROPERTY_RESIZE,         KEYWORD, ALL, RESIZE)          \
     X(TEXT_RENDERING,      "text-rendering",      LXB_CSS_PROPERTY_TEXT_RENDERING, KEYWORD, ALL, TEXT_RENDERING)  \
     X(TRANSFORM_BOX,       "transform-box",       LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, TRANSFORM_BOX)       \
+    X(BACKFACE_VISIBILITY, "backface-visibility", LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, BACKFACE_VISIBILITY) \
     X(TRANSFORM_STYLE,     "transform-style",     LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, TRANSFORM_STYLE)     \
     X(TRANSFORM,           "transform",           LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_LIST, ALL, NONE)         \
     X(TRANSLATE,           "translate",           LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_FUNCTION, ALL, NONE)     \
