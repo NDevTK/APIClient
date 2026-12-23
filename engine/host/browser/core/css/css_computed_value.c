@@ -2966,20 +2966,18 @@ void css_computed_border_radius(lxb_dom_element_t *el, int corner, CssLength out
    in engine/build.mjs does not suppress, both measured.
    OWNED: `spec` is this function's to return or to free. */
 /* css-fonts-4 §2.1 "Font family: the font-family property": `Computed value: list, each item a string and/or
-   <generic-font-family> keywords`, which is the specified list, so the specified text is the answer. A text
+   <generic-font-family> keywords`, which is the specified list, serialized again as a substitution may have written it. A text
    outside §2.1's grammar can reach here only through a substitution, and css-values-5 makes that invalid at
    computed-value time: the property behaves as `unset`, which for an inherited property is the parent's
    computed value, or the initial value at the root. Its reader is core/fonts/font_matching.h.
    OWNED: `spec` is this function's to return or to free. */
 static char *computed_font_family(lxb_dom_element_t *el, char *spec)
 {
-    CssFontFamilyList list = { 0 };
     lxb_dom_element_t *parent;
-    bool ok = css_font_family_list(spec, &list);
+    char *family = css_wide_keyword(spec) ? NULL : css_font_family_value(spec);
 
-    css_font_family_list_free(&list);
-    if (ok) return spec;
     free(spec);
+    if (family != NULL) return family;
     parent = css_parent_element(el);
     if (parent == NULL) return cssom_initial_value("font-family");
     /* Inside the derivation of `font-family`, whose fill derived the parent's first. */
