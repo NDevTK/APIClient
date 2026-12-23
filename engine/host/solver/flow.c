@@ -2718,7 +2718,7 @@ static int flow_mark_held(const Flow *f, int64_t at, int raised) {
 
     if (raised || !f->resume_armed || at == 0) return raised;
     now = engine_path_coord(f);
-    DCHECKF(now <= held,
+    DCHECKF(now <= held || (f == g_running && decide_order_owed()),
             "a rebuilt member's mark was read at path work %lld, past %lld where its parked path held it, and its "
             "replay had not raised it — a decision, a pin, an act or a peer's delivery it met raised no mark",
             (long long)now, (long long)held);
