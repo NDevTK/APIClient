@@ -10364,6 +10364,18 @@ JSValue concolic_split(JSContext *ctx, JSValueConst s, char sep)
     return r;
 }
 
+JSValue concolic_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint32_t to, JSValue example)
+{
+    const bool whole = to == UINT32_MAX;
+    JSValue args[2] = { JS_NewUint32(ctx, from), JS_NewUint32(ctx, to) };
+
+    DCHECK(concolic_is(s) && from <= to, "a slice was minted over an operand that is not unknown, or ends before it starts");
+    DCHECK(JS_IsString(example) == (concolic_example_present(s) != 0), "a slice's example and its operand's do not stand "
+                                                                       "together");
+    if (JS_IsString(example) && concolic_example_state(s) == CONCOLIC_EX_DETERMINED) return example;
+    return concolic_string_method(ctx, s, "slice", whole ? 1 : 2, (JSValueConst *)args, example);
+}
+
 JSValue concolic_strict_equal(JSContext *ctx, JSValueConst a, JSValueConst b) {
     JSValue sp[2];
 

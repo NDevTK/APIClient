@@ -45,6 +45,7 @@
 #include "core/html/html_base_element.h"   /* §4.2.3's frozen base URL, whose two facts this record holds */
 #include "core/html/html_meta_csp.h"       /* §4.2.5.3's pragma: what one `<meta>` delivers to this container */
 #include "core/html/html_meta_default_style.h"
+#include "core/loader/http_refresh.h"
 #include "core/html/html_meta_referrer.h"  /* §4.2.5.1's `referrer`: the referrer policy one `<meta>` sets */
 #include "core/url/url.h"                  /* §2.4.3's fallback base URL asks whether an address matches about: */
 #include "core/frame/fragment_scroll.h"
@@ -2540,6 +2541,7 @@ static void completely_finish_loading(JSContext *ctx)
         JS_SetPropertyStr(ctx, rec, "loadedAt", JS_NewFloat64(ctx, hr_time_current_time_value(ctx)));
         JS_FreeValue(ctx, rec);
     }
+    http_refresh_document_loaded(ctx);
     container = window_proxy_container(ctx, proxy);                                          /* step 3 */
     cn = node_of(container);
     /* The container is in a peer's agent. A navigation produced this document, since an initial about:blank
@@ -4531,6 +4533,7 @@ void document_init(JSContext *ctx)
        document_install_proto below, so its declaration is paired here. */
     focus_init(ctx);
     autofocus_init(ctx);
+    http_refresh_init(ctx);
     /* The regions of unknown markup, which HTML §7.2.2.3's named access asks. */
     unknown_markup_init(ctx);
     data_block_init(ctx);
@@ -4612,6 +4615,7 @@ void document_install_proto(JSContext *ctx)
     document_current_script_install(ctx, proto);
     /* With the realm, so that a flow finds the lists there. */
     autofocus_install_document(ctx);
+    http_refresh_install_document(ctx);
     unknown_markup_install_document(ctx);
     data_block_install_document(ctx);
     {
@@ -5249,6 +5253,7 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
                 document_meta_csp_process(lxb_dom_interface_element(cur));
                 document_meta_referrer_changed(lxb_dom_interface_element(cur));
                 html_meta_default_style_changed(lxb_dom_interface_element(cur));
+                http_refresh_meta_changed(lxb_dom_interface_element(cur));
             }
             if (cur->first_child) { cur = cur->first_child; continue; }
             while (cur && !cur->next) cur = cur->parent;
@@ -5379,6 +5384,7 @@ void document_agent_free(JSRuntime *rt)
     fullscreen_free(rt);
     unknown_markup_free();
     data_block_free(rt);
+    http_refresh_free();
     autofocus_free();
     focus_free();
     render_blocking_free();
