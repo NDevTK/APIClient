@@ -1,5 +1,6 @@
 /* THE EVENT LOOP'S OWN STATE — HTML §8.1.7. See event_loop.h for why it is a heap record and not three
    statics, and why it is per-agent while §8.7 Timers's map of active timers is per-global. */
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -844,19 +845,22 @@ bool event_loop_paced_wait(JSContext *ctx)
     JSValue best = JS_UNDEFINED, now;
     EventLoopDeadlineName name;
     bool holds = false;
+    const int asked = decide_cursor();
+    const bool recorded = flow_deliver_came(flow_running(), asked, INT_MAX);
     int src;
 
-    if (!engine_clock_paced()) return false;
+    if (!engine_clock_paced() && !recorded) return false;
     if ((src = el_earliest_deadline(ctx, &best, &name)) >= 0) {
         now = event_loop_now(ctx);
         holds = event_loop_before(ctx, now, best);
         /* An arrival at hand is due first by its example, and the path may be the one whose arm puts the deadline
-           first: the race the source's step would ask is asked here, so that arm waits too. */
-        if (holds && el_arrival_at_hand_before(ctx, best))
+           first: the race the source's step would ask is asked here, so that arm waits too. A replay asks it here
+           where its recorded path rested past that ask, for a record handed to it there. */
+        if (holds && (recorded || el_arrival_at_hand_before(ctx, best)))
             holds = event_loop_race_commutes(ctx, (EventLoopDeadline)src)
                   ? event_loop_deadline_first_commuting(ctx, best, name.s)
                   : event_loop_deadline_first(ctx, (EventLoopDeadline)src, best, name.s);
-        holds = holds && el_paced_holds(ctx, best);
+        holds = holds && (el_paced_holds(ctx, best) || flow_deliver_came(flow_running(), asked, decide_cursor()));
         JS_FreeValue(ctx, now);
     }
     JS_FreeValue(ctx, best);
@@ -867,6 +871,7 @@ int event_loop_race_arrival(JSContext *ctx, int stamped)
 {
     JSValue best = JS_UNDEFINED, now;
     EventLoopDeadlineName best_name;
+    const int asked = decide_cursor();
     int src = -1, first = 0, ran, ahead;
     bool holds;
 
@@ -894,7 +899,8 @@ int event_loop_race_arrival(JSContext *ctx, int stamped)
           : event_loop_race_commutes(ctx, (EventLoopDeadline)src)
           ? event_loop_deadline_before_arrival_commuting(ctx, best, best_name.s)
           : event_loop_deadline_before_arrival(ctx, best, best_name.s);
-    holds = first && ahead && el_paced_holds(ctx, best);
+    holds = first && ahead &&
+            (el_paced_holds(ctx, best) || flow_deliver_came(flow_running(), asked, decide_cursor()));
     JS_FreeValue(ctx, now);
     JS_FreeValue(ctx, best);
     /* A candidate whose delivery contradicted its recorded path at that ask has no timeline from here: the
