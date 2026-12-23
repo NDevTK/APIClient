@@ -14682,7 +14682,7 @@ static int classic_compile(DynBody *pb, JSContext *realm, const char *name, int 
     cr = compile_paid_stint(pb, realm, name, flags, /*module*/0, &fn);
     thread_work_end(&tw, THREAD_WORK_SCRIPT_PARSE, JS_FlowParseBytesLife() - parsed0);
     /* A stint that meets the slice is one the parse's rest seam did not fire in. */
-    if ((int64_t)((JS_FlowParseBytesLife() - parsed0) * THREAD_WORK_UNITS_PER_BYTE_SCRIPT) >= ENGINE_QUANTUM_WORK)
+    if ((int64_t)(((JS_FlowParseBytesLife() - parsed0) * THREAD_WORK_UNITS_PER_KIB_SCRIPT) >> 10) >= ENGINE_QUANTUM_WORK)
         *stint |= CLASSIC_STINT_OVER;
     if (cr == 0) {
         DCHECK(dyn_body_compile_parked(pb) && JS_IsUndefined(fn),
@@ -18046,7 +18046,7 @@ static const JSFlowControlHooks FC_EXPLORE = { .branch = engine_branch_hook, .ou
                                                .budget = engine_budget_hook,
                                                .budget_period = ENGINE_QUANTUM_ASK_EVERY,
                                                .work = engine_work_hook,
-                                               .parse_units_per_byte = THREAD_WORK_UNITS_PER_BYTE_SCRIPT,
+                                               .parse_units_per_ki = THREAD_WORK_UNITS_PER_KIB_SCRIPT,
                                                .stand = engine_stand_rest,
                                                .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS,
                                                .checkpoint_due = engine_checkpoint_due_hook };
@@ -18057,7 +18057,7 @@ static const JSFlowControlHooks FC_OBSERVED = { .preempt = preempt_hook,      /*
                                                .budget_period = ENGINE_QUANTUM_ASK_EVERY,
                                                .work = engine_work_hook,     /* and its clock runs as an exploring
                                                                                 flow's does */
-                                               .parse_units_per_byte = THREAD_WORK_UNITS_PER_BYTE_SCRIPT,
+                                               .parse_units_per_ki = THREAD_WORK_UNITS_PER_KIB_SCRIPT,
                                                .stand = engine_stand_rest,
                                                .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS,
                                                .checkpoint_due = engine_checkpoint_due_hook };
