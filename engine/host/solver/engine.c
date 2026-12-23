@@ -12777,6 +12777,17 @@ static char *page_run_waits(JSContext *ctx, const Flow *f)
     return NULL;
 }
 
+/* What the page's own run waits for, named where its step rested on the host (page_run_rests): the result is composed at the
+   RAM floor, where a name is not built. `f` is compared and never read. */
+static struct { const Flow *f; char *name; } g_page_run_rest;
+
+static void page_run_rests(JSContext *ctx, const Flow *f)
+{
+    free(g_page_run_rest.name);
+    g_page_run_rest.f = f;
+    g_page_run_rest.name = f ? page_run_waits(ctx, f) : NULL;
+}
+
 /* See engine.h. */
 void engine_page_run_json(JsonBuf *b)
 {
@@ -12787,7 +12798,7 @@ void engine_page_run_json(JsonBuf *b)
     if (r.left) json_buf_str(b, r.left);
     else json_buf_raw(b, "null");
     if (f) {
-        char *waits = flow_host_owed(f) ? page_run_waits(pending_ctx(), f) : NULL;
+        const char *waits = flow_host_owed(f) && g_page_run_rest.f == f ? g_page_run_rest.name : NULL;
 
         json_buf_printf(b, ",\"work\":%lld,\"requests\":%lld,\"acts\":%d,\"actsGiven\":%d,\"doing\":\"%s\",\"waits\":",
                         (long long)r.work, (long long)f->park_slots, f->person.done, act_replay_list_n(f->person.list),
@@ -12795,7 +12806,6 @@ void engine_page_run_json(JsonBuf *b)
                         : f->in_compile ? "compiling" : "running");
         if (waits) json_buf_str(b, waits);
         else json_buf_raw(b, "null");
-        free(waits);
     }
     json_buf_raw(b, "}");
 }
@@ -21825,6 +21835,7 @@ static int engine_sched_slice(void) {
                flow's trail answers (engine_trail_land). */
             host_requests_decline_unaddressed();
             if (cur) engine_trail_land(ctx, cur, r == FLOW_STEP_OWED);
+            if (cur && r == FLOW_STEP_OWED && flow_observed(cur)) page_run_rests(ctx, cur);
             /* Nothing is cleared by progress: no step can answer another flow's wait, since every kind on the
                register (a fetch reply, an external script's text, a synchronous request's answer, a routed record,
                a cross-agent operation) is filled by the host, which does not run until this slice returns.
@@ -22882,6 +22893,7 @@ void solver_agent_free(JSContext *ctx)
     DCHECK(g_idle_hook == NULL,
            "the event loop's idle rung was still registered when the solver's agent state was released — "
            "core/scheduling/idle_callback.c claimed it and gives it back at idle_callback_free");
+    page_run_rests(ctx, NULL);
     DCHECK(g_checkpoint_hook == NULL,
            "the end-of-microtask-checkpoint step was still registered when the solver's agent state was "
            "released — core/indexeddb/idb_transaction.c claimed it and gives it back at idb_transaction_free");
