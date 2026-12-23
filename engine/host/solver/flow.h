@@ -349,8 +349,9 @@ typedef struct PersonPath { struct ActTakes *takes; int n, list, done, yielded; 
    there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
    the path's sink writes before the write its route was frozen at. The candidate reads every write of its search's
    call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate, and
-   `taken` which of the paths the search has replayed is this one's (Cand's `taken`), 0 for a resumed one. */
-typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search, taken; } FlowCandWrite;
+   `taken` which of the paths the search has replayed is this one's (Cand's `taken`), 0 for a resumed one. `probes`: some
+   gate of it is the probe, which its world reads as an example (cand_install). */
+typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search, taken; bool probes; } FlowCandWrite;
 
 /* A member of the frontier. Its fields stand in four classes, by what a rebuild by re-execution (flow_rebuild_begin)
    does with them; a new field is placed in the class that is true of it, and no code lists a class by name.
