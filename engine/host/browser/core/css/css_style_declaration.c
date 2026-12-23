@@ -1172,7 +1172,11 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
        this engine has not built, and its drop is the gap a run reports. */
     if ((d->context == CSSOM_BLOCK_UNRESTRICTED || d->context == CSSOM_BLOCK_KEYFRAME) && !d->descriptors &&
         !(name[0] == '-' && name[1] == '-') && cssom_supported_css_property_named(name) == NULL) {
-        if (!d->query && css_shipped_property_is(name))
+        const char *reset = css_shorthand_unsupported_value(name);
+
+        /* A block that `border` and a side's own border wrote reads back with the longhands `border` resets, each at the one
+           value it has here. */
+        if (!d->query && css_shipped_property_is(name) && (reset == NULL || value == NULL || strcmp(value, reset) != 0))
             DFAILF_DETAIL(name, "a page declares `%s`, a property the followed Chrome ships and this engine has not "
                           "built, so the declaration is dropped as an unknown one. Build the property (its grammar, "
                           "computed value and every effect), or the supported property it aliases", name);
