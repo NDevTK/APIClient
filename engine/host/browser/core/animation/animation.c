@@ -1053,20 +1053,30 @@ void animation_frame_service(JSContext *ctx, JSValueConst animation)
     JS_FreeValue(ctx, slots);
 }
 
-/* An animation without end owes its frames where a person sees them.
-   Named residual: elsewhere it owes none, so CSS Animations' `animationiteration` for it fires only at frames something
-   else asks for. The next diff makes an animation with an owning element whose iteration boundary lies ahead owe the frame
-   that reaches it. Its absence shows as an infinite CSS animation's iteration events stopping on a document no window shows
-   that has no other rendering work. */
+/* An animation without end owes its frames where a person sees them or a listener hears its events. Elsewhere its time goes on
+   without them (document_animations_now). One whose time passed its end between two frames owes the frame that finishes it, which
+   gives it a hold time (§4.5.12 "Updating the finished state"). */
 bool animation_needs_frame(JSContext *ctx, JSValueConst animation)
 {
-    JSValue slots = animation_slots(ctx, animation);
+    JSValue slots = animation_slots(ctx, animation), hold = sget(ctx, slots, "hold");
+    const int state = an_play_state(ctx, slots);
     bool needs = an_task(ctx, slots) != AN_TASK_NONE ||
-                 (an_play_state(ctx, slots) == AN_RUNNING &&
-                  (!an_effect_end_infinite(ctx, slots) || (an_has_frames(ctx, slots) && rendering_frames_shown())));
+                 ((state == AN_RUNNING || (state == AN_FINISHED && !animation_time_resolved(hold))) &&
+                  (!an_effect_end_infinite(ctx, slots) || (an_has_frames(ctx, slots) && rendering_frames_shown()) ||
+                   css_animations_heard(ctx, animation)));
 
+    JS_FreeValue(ctx, hold);
     JS_FreeValue(ctx, slots);
     return needs;
+}
+
+bool animation_skips_frames(JSContext *ctx, JSValueConst animation)
+{
+    JSValue slots = animation_slots(ctx, animation);
+    const bool endless = an_play_state(ctx, slots) == AN_RUNNING && an_effect_end_infinite(ctx, slots);
+
+    JS_FreeValue(ctx, slots);
+    return endless && !animation_needs_frame(ctx, animation);
 }
 
 bool animation_moves_style(JSContext *ctx, JSValueConst animation)

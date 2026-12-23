@@ -701,12 +701,28 @@ static bool target_has_listener(JSContext *ctx, JSValueConst target, const char 
 }
 
 static JSValue dispatch_get_parent(JSContext *ctx, JSValueConst target, JSValueConst ev);
+static bool dispatch_root_is_shadow_root(JSContext *ctx, JSValueConst t, bool want_closed);
+static bool dispatch_is_closed_shadow_root(JSContext *ctx, JSValueConst t);
+
+/* `ev`, not being dispatched, given the path a dispatch at `target` begins with (DOM §2.9 step 6.3), which a shadow
+   root's get the parent reads: a walk over the targets `ev` would reach asks that algorithm outside a dispatch. The walk
+   ends by emptying the path again. */
+static void path_walk_begin(JSContext *ctx, JSValueConst target, JSValueConst ev)
+{
+    JSValue path = event_path_new(ctx);
+
+    event_path_append(ctx, path, target, dispatch_root_is_shadow_root(ctx, target, false), target, JS_NULL, JS_NULL,
+                      dispatch_is_closed_shadow_root(ctx, target), false);
+    event_set_path(ctx, ev, path);
+    JS_FreeValue(ctx, path);
+}
 
 static bool path_has_listener(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type, bool blocking)
 {
     JSValue at = JS_DupValue(ctx, target);
     bool has = false;
 
+    path_walk_begin(ctx, target, ev);
     while (JS_IsObject(at) && !(has = target_has_listener(ctx, at, type, blocking))) {
         JSValue parent = dispatch_get_parent(ctx, at, ev);
 
@@ -714,6 +730,7 @@ static bool path_has_listener(JSContext *ctx, JSValueConst target, JSValueConst 
         at = parent;
     }
     JS_FreeValue(ctx, at);
+    event_set_path(ctx, ev, JS_NULL);
     return has;
 }
 
@@ -735,6 +752,7 @@ bool event_target_path_listens_any(JSContext *ctx, JSValueConst target, JSValueC
     bool has = false;
     size_t i;
 
+    path_walk_begin(ctx, target, ev);
     while (JS_IsObject(at) && !has) {
         JSValue parent;
 
@@ -750,6 +768,7 @@ bool event_target_path_listens_any(JSContext *ctx, JSValueConst target, JSValueC
         at = parent;
     }
     JS_FreeValue(ctx, at);
+    event_set_path(ctx, ev, JS_NULL);
     return has;
 }
 

@@ -247,7 +247,14 @@ static void ca_cancel_event(JSContext *ctx, JSValueConst animation)
     JS_FreeValue(ctx, slots);
 }
 
-void css_animations_frame_events(JSContext *ctx, JSValueConst animation)
+static void ca_frame_event(JSContext *ctx, JSValueConst animation, JSValueConst owner, bool queues, const char *type,
+                           double elapsed_ms)
+{
+    if (queues) ca_queue(ctx, animation, owner, type, elapsed_ms);
+}
+
+/* `queues`: whether the frame's events are queued. */
+static void ca_frame(JSContext *ctx, JSValueConst animation, bool queues)
 {
     JSValue slots, owner;
     AnimationPhase now, prev;
@@ -275,28 +282,28 @@ void css_animations_frame_events(JSContext *ctx, JSValueConst animation)
         JS_FreeValue(ctx, p);
     }
     if ((prev == ANIMATION_PHASE_IDLE || prev == ANIMATION_PHASE_BEFORE) && now == ANIMATION_PHASE_ACTIVE) {
-        ca_queue(ctx, animation, owner, "animationstart", istart);
+        ca_frame_event(ctx, animation, owner, queues, "animationstart", istart);
     } else if ((prev == ANIMATION_PHASE_IDLE || prev == ANIMATION_PHASE_BEFORE) && now == ANIMATION_PHASE_AFTER) {
-        ca_queue(ctx, animation, owner, "animationstart", istart);
-        ca_queue(ctx, animation, owner, "animationend", iend);
+        ca_frame_event(ctx, animation, owner, queues, "animationstart", istart);
+        ca_frame_event(ctx, animation, owner, queues, "animationend", iend);
     } else if (prev == ANIMATION_PHASE_ACTIVE && now == ANIMATION_PHASE_BEFORE) {
-        ca_queue(ctx, animation, owner, "animationend", istart);
+        ca_frame_event(ctx, animation, owner, queues, "animationend", istart);
     } else if (prev == ANIMATION_PHASE_ACTIVE && now == ANIMATION_PHASE_ACTIVE) {
         if (has_it && !isnan(prev_it) && it != prev_it) {
             /* The table's †: the iteration boundary crossed, times the iteration duration. */
             double boundary = prev_it > it ? it + 1 : it;
 
             iduration = animation_effect_number(ctx, animation, "duration");
-            ca_queue(ctx, animation, owner, "animationiteration",
+            ca_frame_event(ctx, animation, owner, queues, "animationiteration",
                      (boundary - animation_effect_number(ctx, animation, "iterationStart")) * iduration);
         }
     } else if (prev == ANIMATION_PHASE_ACTIVE && now == ANIMATION_PHASE_AFTER) {
-        ca_queue(ctx, animation, owner, "animationend", iend);
+        ca_frame_event(ctx, animation, owner, queues, "animationend", iend);
     } else if (prev == ANIMATION_PHASE_AFTER && now == ANIMATION_PHASE_ACTIVE) {
-        ca_queue(ctx, animation, owner, "animationstart", iend);
+        ca_frame_event(ctx, animation, owner, queues, "animationstart", iend);
     } else if (prev == ANIMATION_PHASE_AFTER && now == ANIMATION_PHASE_BEFORE) {
-        ca_queue(ctx, animation, owner, "animationstart", iend);
-        ca_queue(ctx, animation, owner, "animationend", istart);
+        ca_frame_event(ctx, animation, owner, queues, "animationstart", iend);
+        ca_frame_event(ctx, animation, owner, queues, "animationend", istart);
     } else if (prev != ANIMATION_PHASE_IDLE && prev != ANIMATION_PHASE_AFTER && now == ANIMATION_PHASE_IDLE) {
         /* The active time Web Animations §4.5.14's cancel recorded at its moment. Named residual: an animation
            made idle without a cancel (its timeline set to null) reports the previous frame's active time. The next
@@ -309,7 +316,7 @@ void css_animations_frame_events(JSContext *ctx, JSValueConst animation)
         if (JS_IsNumber(at)) JS_ToFloat64(ctx, &cancel_ms, at);
         JS_FreeValue(ctx, at);
         JS_SetPropertyStr(ctx, slots, "cancelActiveTime", JS_UNDEFINED);
-        ca_queue(ctx, animation, owner, "animationcancel", cancel_ms);
+        ca_frame_event(ctx, animation, owner, queues, "animationcancel", cancel_ms);
     }
     JS_SetPropertyStr(ctx, slots, "cssPrevPhase", JS_NewInt32(ctx, (int32_t)now));
     JS_SetPropertyStr(ctx, slots, "cssPrevIteration", has_it ? JS_NewFloat64(ctx, it) : JS_NULL);
@@ -319,7 +326,22 @@ void css_animations_frame_events(JSContext *ctx, JSValueConst animation)
         JS_SetPropertyStr(ctx, slots, "cssPrevActive",
                           animation_active_time(ctx, animation, true, &a) ? JS_NewFloat64(ctx, a) : JS_NULL);
     }
+    JS_SetPropertyStr(ctx, slots, "cssSkips", JS_NewBool(ctx, animation_skips_frames(ctx, animation)));
     JS_FreeValue(ctx, owner);
+    JS_FreeValue(ctx, slots);
+}
+
+void css_animations_frame_events(JSContext *ctx, JSValueConst animation) { ca_frame(ctx, animation, true); }
+
+void css_animations_frame_skipped(JSContext *ctx, JSValueConst animation)
+{
+    JSValue slots, skips;
+
+    if (!css_animations_is(ctx, animation)) return;
+    slots = animation_slots(ctx, animation);
+    skips = JS_GetPropertyStr(ctx, slots, "cssSkips");
+    if (JS_ToBool(ctx, skips) > 0) ca_frame(ctx, animation, false);
+    JS_FreeValue(ctx, skips);
     JS_FreeValue(ctx, slots);
 }
 

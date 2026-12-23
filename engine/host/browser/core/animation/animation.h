@@ -67,6 +67,8 @@ void animation_frame_service(JSContext *ctx, JSValueConst animation);
 /* Does this animation owe its Document another update animations and send events: a pending task, or a running
    playback whose end the timeline has not reached? */
 bool animation_needs_frame(JSContext *ctx, JSValueConst animation);
+/* Whether `animation` runs without end and owes no frame: nobody sees one, and nothing hears of one. */
+bool animation_skips_frames(JSContext *ctx, JSValueConst animation);
 /* Does it owe that frame, and has its effect keyframes, so that the frame shows another style? */
 bool animation_moves_style(JSContext *ctx, JSValueConst animation);
 /* Records what the effect of `animation`, one with keyframes, gives at its time now. True where that is not what the last
