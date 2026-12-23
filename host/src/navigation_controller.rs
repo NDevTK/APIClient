@@ -13,6 +13,8 @@
 //! seated. How its absence would show: Back to such an entry loading the document anew where Chrome fires `popstate`,
 //! and `history.length` counted from one in a document the person or a link to another origin led to.
 
+use crate::fetch::DocumentRecord;
+
 /// A navigation of the traversable (§7.4.2.1's navigation ID), which the zone mints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NavigationId(u64);
@@ -46,11 +48,26 @@ pub enum Traversal {
     CrossDocument(NavigationId, String),
 }
 
-/// A session history entry (§7.4.1.1): its URL, and its document state (§7.4.1.2) by the zone's identity for it.
+/// Who a session history entry's document was asked for by, of its document state (§7.4.1.2): its request referrer, as
+/// Referrer Policy left it, and the document that initiated the navigation, None for the person. Chrome 159.0.8154.112
+/// asks for the entry again as that request was: a reload or Back to a page a cross-site link led to sends the
+/// referrer it was sent, `Sec-Fetch-Site: cross-site`, and no `SameSite=Strict` cookie.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Source {
+    pub referrer: String,
+    pub initiator: Option<DocumentRecord>,
+}
+
+/// A session history entry (§7.4.1.1): its URL, and its document state (§7.4.1.2) by the zone's identity for it, with
+/// that state's source.
+/// Named residual. Not covered: the state's POST resource, which a navigation to the entry sends again. Next diff keeps
+/// its body and type here, and asks the person before they are sent. Absence shows as: Back to a page a form's POST made
+/// asking for its address with GET, where Chrome asks to confirm the form's resubmission.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
     url: String,
     document_state: u64,
+    source: Source,
 }
 
 pub struct NavigationController {
@@ -144,6 +161,17 @@ impl NavigationController {
         id
     }
 
+    /// The source of the request the ongoing navigation `id` sends: its entry's for a reload or a traversal, and the
+    /// person alone for an address they typed.
+    pub fn source(&self, id: NavigationId) -> Source {
+        let entry = match self.ongoing {
+            Some((o, Application::Reload)) if o == id => self.current,
+            Some((o, Application::Traverse(t))) if o == id => Some(t),
+            _ => None,
+        };
+        entry.map_or_else(Source::default, |e| self.entries[e].source.clone())
+    }
+
     /// Whether `id` is still the ongoing navigation: one a later navigation or traversal superseded is aborted
     /// (§7.4.2.5 Aborting navigation), and its response makes no document of the traversable.
     pub fn is_ongoing(&self, id: NavigationId) -> bool {
@@ -159,26 +187,33 @@ impl NavigationController {
             panic!("a navigation finalized with none ongoing");
         };
         assert_eq!(ongoing, id, "a superseded navigation was finalized");
-        self.apply(application, url);
+        self.apply(application, url, None);
     }
 
-    /// A navigation of the page's own made a document at `url` the traversable's active one, as `finalize` does the
-    /// person's; an ongoing one of theirs goes on.
-    pub fn loaded(&mut self, handling: Application, url: &str) -> Result<(), String> {
+    /// A navigation of the page's own, asked for by `source`, made a document at `url` the traversable's active one, as
+    /// `finalize` does the person's; an ongoing one of theirs goes on.
+    pub fn loaded(
+        &mut self,
+        handling: Application,
+        url: &str,
+        source: Source,
+    ) -> Result<(), String> {
         if self.current.is_none() || matches!(handling, Application::Traverse(_)) {
             return Err(format!(
                 "a {handling:?} of a traversable's document that has none"
             ));
         }
-        self.apply(handling, url);
+        self.apply(handling, url, Some(source));
         Ok(())
     }
 
-    fn apply(&mut self, application: Application, url: &str) {
+    /// `source` is None for the person's navigation, which leaves its entry the one it has.
+    fn apply(&mut self, application: Application, url: &str, source: Option<Source>) {
         self.minted += 1;
         let fresh = Entry {
             url: url.to_owned(),
             document_state: self.minted,
+            source: source.clone().unwrap_or_default(),
         };
         let step = match (application, self.current) {
             (Application::Replace, Some(c)) => {
@@ -197,6 +232,9 @@ impl NavigationController {
             }
             (Application::Reload, Some(c)) => {
                 self.entries[c].url = url.to_owned();
+                if let Some(source) = source {
+                    self.entries[c].source = source;
+                }
                 c
             }
             (Application::Traverse(t), Some(_)) => {
@@ -246,11 +284,16 @@ impl NavigationController {
         let rewritable = |from: &str| can_have_url_rewritten(from, url);
         match step {
             Applied::Push if delta == 1 && rewritable(&self.entries[c].url) => {
-                let document_state = self.entries[c].document_state;
+                let Entry {
+                    document_state,
+                    source,
+                    ..
+                } = self.entries[c].clone();
                 self.entries.truncate(c + 1);
                 self.entries.push(Entry {
                     url: url.to_owned(),
                     document_state,
+                    source,
                 });
                 self.current = Some(c + 1);
                 self.held = self.held.start..c + 2;
@@ -417,17 +460,31 @@ mod tests {
     #[test]
     fn a_pages_own_load_is_an_entry_of_its_own() {
         let mut h = NavigationController::new();
-        assert!(h.loaded(Application::Push, "https://a.test/").is_err());
+        assert!(
+            h.loaded(Application::Push, "https://a.test/", Source::default())
+                .is_err()
+        );
         go(&mut h, "https://a.test/");
         h.applied(Applied::Push, 1, "https://a.test/#b")
             .expect("a push");
         // A person's navigation under way is of the document the page leads to meanwhile.
         let typed = h.navigate("https://c.test/");
-        h.loaded(Application::Push, "https://a.test/linked")
+        let linked = Source {
+            referrer: "https://a.test/".to_owned(),
+            initiator: None,
+        };
+        h.loaded(Application::Push, "https://a.test/linked", linked.clone())
             .expect("a link followed");
         assert!(h.is_ongoing(typed));
-        h.loaded(Application::Replace, "https://a.test/moved")
-            .expect("location.replace");
+        let again = h.reload();
+        assert_eq!(h.source(again), linked);
+        h.stop();
+        h.loaded(
+            Application::Replace,
+            "https://a.test/moved",
+            Source::default(),
+        )
+        .expect("location.replace");
         assert_eq!(
             urls(&h),
             [
