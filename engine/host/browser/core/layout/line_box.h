@@ -173,8 +173,8 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
                                bool vertical, CssPx *lo, CssPx *hi);
 
 /* Where the border boxes of the inline boxes on this context's lines reach on one physical axis, in the frame of
-   `line_box_content_span_ask` and by the rectangles of `line_box_inline_fragments_ask`, in one pass over the context rather than one
-   a box. `*any` is false where none has an area, with `*lo` and `*hi` unwritten. Left out are the boxes that are moved on their line
+   `line_box_content_span_ask` and by the rectangles of `line_box_inline_fragments_ask`, where any of them passes what that answers
+   of the axis: `*any` is false otherwise, with `*lo` and `*hi` unwritten. Left out are the boxes that are moved on their line
    and those inside them, whose place core/layout/flow_position.h answers. Asked after `line_box_atomics_ask` and
    `line_box_extents_ask` for the same key; false ("not yet") as they are. */
 bool line_box_inline_areas_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, bool vertical, bool *any,
