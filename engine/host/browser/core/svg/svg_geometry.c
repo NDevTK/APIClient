@@ -133,12 +133,17 @@ static void svg_points(RasterPath *p, const char *s, bool close)
     if (close && !first) raster_path_close_path(p);
 }
 
+void svg_geometry_path_data(const char *d, RasterPath *p)
+{
+    static const SvgPathSink SINK = { sp_move, sp_line, sp_quad, sp_cubic, sp_ellipse, sp_close };
+
+    svg_path_data_walk(d, &SINK, p);
+}
+
 /* `el`'s equivalent path (SVG 2 §9 "Paths" and §10 "Basic Shapes") into `p`, in its user units. False when the
    shape is not rendered (a zero or negative size, or no path data). */
 bool svg_geometry_equivalent_path(lxb_dom_element_t *el, double vw, double vh, RasterPath *p)
 {
-    static const SvgPathSink SINK = { sp_move, sp_line, sp_quad, sp_cubic, sp_ellipse, sp_close };
-
     if (svg_geometry_name_is(el, "path")) {
         /* Named residual: SVG 2 §9.3.2 makes `d` a property; the attribute is read, not the computed value. The
            next diff maps the `d` presentation attribute and types the property; its absence shows as a `d`
@@ -146,7 +151,7 @@ bool svg_geometry_equivalent_path(lxb_dom_element_t *el, double vw, double vh, R
         char *d = svg_attr(el, "d");
 
         if (d == NULL) return false;
-        svg_path_data_walk(d, &SINK, p);
+        svg_geometry_path_data(d, p);
         free(d);
     } else if (svg_geometry_name_is(el, "rect")) {
         double x = svg_geometry_length(el, "x", SVG_AXIS_X, vw, vh, 0), y = svg_geometry_length(el, "y", SVG_AXIS_Y, vw, vh, 0);

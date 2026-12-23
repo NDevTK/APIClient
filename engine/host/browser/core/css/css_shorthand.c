@@ -1615,7 +1615,7 @@ static const CssShorthandRow SHORTHANDS[] = {
     { "animation",     CSS_ANIMATION_SHORTHAND_LONGHANDS, CSS_ANIMATION_SHORTHAND_N, CSS_SH_ANIMATION,
       "1s linear 0s infinite alternate both paused spin", NULL, NULL },
     { "background",    CSS_BACKGROUND_SHORTHAND_LONGHANDS, CSS_BACKGROUND_SHORTHAND_N, CSS_SH_BACKGROUND,
-      "url(chess.png) 40% 50% / 10em auto round fixed border-box gray", NULL, NULL },
+      "url(\"chess.png\") 40% 50% / 10em auto round fixed border-box gray", NULL, NULL },
     { "border",        LH_BORDER,        17, CSS_SH_BORDER,    "1px solid red", NULL, NULL },
     { "border-bottom", LH_BORDER_BOTTOM,  3, CSS_SH_ALL_OF,    "1px solid red", BORDER_PART_INITIAL, NULL },
     { "border-color",  LH_BORDER_COLOR,   4, CSS_SH_FOUR_SIDE, "red green", NULL, NULL },
@@ -1677,7 +1677,7 @@ static const CssShorthandRow SHORTHANDS[] = {
     { "margin-inline", LH_MARGIN_INLINE,  2, CSS_SH_TWO_AXIS,  "3% auto",         NULL, NULL },
     /* css-masking-1 §7.9: every term away from its initial, in the order the serialization writes them. */
     { "mask",          CSS_MASK_SHORTHAND_LONGHANDS, CSS_MASK_SHORTHAND_N, CSS_SH_MASK,
-      "url(m.png) 40% 50% / 10em auto round fill-box no-clip exclude luminance", NULL, NULL },
+      "url(\"m.png\") 40% 50% / 10em auto round fill-box no-clip exclude luminance", NULL, NULL },
     /* css-ui-4 §3.1. */
     { "outline",       LH_OUTLINE,        3, CSS_SH_OUTLINE,   "red solid 1px", NULL, NULL },
     /* css-logical-1 §4.4's two rows. */

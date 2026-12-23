@@ -2610,6 +2610,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/namealias.h"
 #include "fixture/maskimage.h"
 #include "fixture/svgimage.h"
+#include "fixture/svgimagepaint.h"
+#include "fixture/clippath.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -3493,6 +3495,8 @@ TF_DOCS[] = {
     { "namealias", HTML_NAMEALIAS },
     { "maskimage", HTML_MASKIMAGE },
     { "svgimage", HTML_SVGIMAGE },
+    { "svgimagepaint", HTML_SVGIMAGEPAINT },
+    { "clippath", HTML_CLIPPATH },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -3950,10 +3954,10 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "scrollbarwidth", "scrollbar-width" },
 };
 
-/* The stacking contexts below are asked of these four, whose own effects are not painted. */
+/* The stacking contexts below are asked of these three, whose own effects are not painted. */
 static void tf_effects_excuse(bool on)
 {
-    static const char *const NAME[] = { "backdrop-filter", "clip-path", "filter", "mix-blend-mode" };
+    static const char *const NAME[] = { "backdrop-filter", "filter", "mix-blend-mode" };
 
     for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
 }

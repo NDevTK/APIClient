@@ -3611,6 +3611,14 @@ bool css_computed_length_text_on(lxb_dom_element_t *el, const char *text, CssLen
     return css_length_parse(css_cv_realm(el), &font, text, CSS_KEYWORDS_NONE, out);
 }
 
+bool css_computed_position_text_on(lxb_dom_element_t *el, const char *text, size_t len, CssLength out[2])
+{
+    CssCvFontCtx slot;
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-position");
+
+    return css_position_compute_text(text, len, false, css_cv_realm(el), &font, out);
+}
+
 /* css-values-4 §4.5.1 "Relative URLs": the computed value of a relative URL is "the resolved absolute URL", a fragment-only
    one stays as written (§4.5.2 "Fragment URLs"), and one "that the UA cannot resolve to an absolute URL is the specified
    value". An inherited value is the parent's computed one, absolute already. */

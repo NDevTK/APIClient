@@ -105,6 +105,8 @@ bool css_computed_length_on(lxb_dom_element_t *el, double n, const char *unit, C
 /* A computed `<length-percentage>` text (`10px`, `20%`, `calc(20% + 10px)`) read back on `el`, as a painter
    reads a background longhand's computed list. False for text that is not one. */
 bool css_computed_length_text_on(lxb_dom_element_t *el, const char *text, CssLength *out);
+/* The same of a `<position>` text: its offsets from the top left corner, horizontal then vertical. */
+bool css_computed_position_text_on(lxb_dom_element_t *el, const char *text, size_t len, CssLength out[2]);
 
 /* The computed value of the gradient `item` (one `<image>` of `el`'s `property`), its currentcolor resolved
    to `el`'s used `color` and its lengths on `el`'s font. False for an item that is not a gradient or whose

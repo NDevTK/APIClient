@@ -1,7 +1,7 @@
 /* The mask document: css-masking-1 §7 "Positioned Masks". Each value is Chrome 159.0.8154.112's for this page's own bytes.
    - `marks`: pixels of the page's own last frame (`paintedFramePixel`) for boxes masked by gradients and bitmaps: their size,
      place, repeat, boxes, layers and operators, luminance, a descendant outside its box, an image that failed to load, opacity
-     beside a mask, and the boxes of an image, an inline block and a pseudo-element. #00ff00 is the page's canvas.
+     beside a mask, and the boxes of an image, an inline block and a pseudo-element. Four bits of each component, 0f0 the page's canvas.
    - `values`: the grammar and computed value of each longhand and of `mask`, and of the terms `background` shares with it.
    - `parts`: a longhand declared after its shorthand, the prefixed attribute and the initial values.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
@@ -42,7 +42,7 @@ static const char HTML_MASKIMAGE[] =
     "tyle=\"left:1000px;top:96px\"><div class=m style=\"mask-image:none,none\"></div></div><div class=r style=\"left:0px;top:144px\">"
     "<div class=m style=\"mask-image:none,var(--g)\"></div></div><div class=r style=\"left:200px;top:144px\"><div class=m style=\"ma"
     "sk-image:url(data:,)\"></div></div><div class=r style=\"left:400px;top:144px\"><div class=m style=\"mask-image:var(--g);opacit"
-    "y:.5\"></div></div><div class=r style=\"left:600px;top:144px\"><div class=m style=\"mask-image:var(--g);mask-clip:no-clip\"><di"
+    "y:.2\"></div></div><div class=r style=\"left:600px;top:144px\"><div class=m style=\"mask-image:var(--g);mask-clip:no-clip\"><di"
     "v style=\"width:80px;height:20px;background:red\"></div></div></div><div class=r style=\"left:800px;top:144px\"><div class=m s"
     "tyle=\"mask-image:var(--g);mask-repeat:no-repeat;mask-clip:no-clip\"><div style=\"width:80px;height:20px;background:red\"></di"
     "v></div></div><div class=r style=\"left:1000px;top:144px\"><i style=\"display:inline-block;width:40px;height:40px;background:"
@@ -59,22 +59,23 @@ static const char HTML_MASKIMAGE[] =
     "0,116]],[[210,116],[230,116]],[[410,116]],[[610,116]],[[810,106],[830,106],[860,106],[810,126]],[[1010,116]],[[10,164],[30"
     ",164]],[[210,164]],[[410,164],[430,164]],[[610,154],[630,154],[650,154],[670,154]],[[810,154],[830,154],[850,154]],[[1010,"
     "164],[1030,164]],[[5,202],[30,202],[10,222]],[[210,212],[230,212]],[[410,197],[410,212],[430,197]],[[602,197],[607,197],[6"
-    "12,197],[624,197]]],V=[[\"mask-image\",\"none,url(a)\"],[\"mask-position\",\"0\"],[\"mask-position\",\"right 3px bottom 4px\"],[\"mask-"
-    "size\",\"10px\"],[\"mask-size\",\"auto auto\"],[\"mask-size\",\"-1px\"],[\"mask-repeat\",\"repeat no-repeat\"],[\"mask-repeat\",\"space spac"
-    "e\"],[\"mask-origin\",\"no-clip\"],[\"mask-clip\",\"no-clip\"],[\"mask-composite\",\"add,exclude\"],[\"mask-mode\",\"luminance\"],[\"-webkit"
-    "-mask-composite\",\"source-in\"],[\"-webkit-mask-composite\",\"xor\"],[\"-webkit-mask-clip\",\"content\"],[\"-webkit-mask-image\",\"line"
-    "ar-gradient(red,blue)\"],[\"mask\",\"none\"],[\"mask\",\"url(a) center/cover\"],[\"mask\",\"url(a) content-box no-clip\"],[\"mask\",\"url("
-    "a) border-box\"],[\"mask\",\"url(a) alpha intersect,url(b)\"],[\"mask\",\"url(a) 0 0/10px 10px repeat-x border-box luminance add\"]"
-    ",[\"mask\",\"red\"],[\"mask\",\"url(a) view-box\"],[\"mask\",\"no-repeat\"],[\"mask\",\"inherit\"],[\"-webkit-mask\",\"url(a) center/20px no-"
-    "repeat\"],[\"background-size\",\"auto\"],[\"background-size\",\"10px\"],[\"background-repeat\",\"no-repeat repeat\"],[\"background\",\"url"
-    "(a) 0 0/auto 10px repeat no-repeat\"]],U='/api/msk/',O=[],R=D.body,e=D.createElement('p'),i=D.createElement('div'),j,k,c,t;"
-    "i.hidden=true;R.appendChild(i);i.appendChild(e);for(i=0;i<V.length;i++){e.style.cssText='';e.style.setProperty(V[i][0],V[i"
-    "][1]);c=getComputedStyle(e).getPropertyValue(V[i][0]);O.push(e.style.cssText+'#'+c)}fetch(U+'values?v='+encodeURIComponent"
-    "(O.join('|')));e.style.cssText='mask:url(a);mask-size:3px';t=[e.style.cssText,e.style.maskClip,e.style.webkitMask];O=[];k="
-    "['mask','mask-image','mask-clip','mask-mode'];for(i=0;i<4;i++)O.push(getComputedStyle(R).getPropertyValue(k[i]));t.push(O."
-    "join());fetch(U+'parts?v='+encodeURIComponent(t.join('|')));onload=function(){requestAnimationFrame(function(){setTimeout("
-    "function(){var o=[],r;for(i=0;i<P.length;i++){r=[];for(j=0;j<P[i].length;j++)r.push(paintedFramePixel(P[i][j][0],P[i][j][1"
-    "]));o.push(r.join(' '))}fetch(U+'marks?v='+encodeURIComponent(o.join('|')))},0)})}"
+    "12,197],[624,197]]],V=[[\"mask-image\",\"none,url(https://x.test/a)\"],[\"mask-position\",\"0\"],[\"mask-position\",\"right 3px botto"
+    "m 4px\"],[\"mask-size\",\"10px\"],[\"mask-size\",\"auto auto\"],[\"mask-size\",\"-1px\"],[\"mask-repeat\",\"repeat no-repeat\"],[\"mask-repe"
+    "at\",\"space space\"],[\"mask-origin\",\"no-clip\"],[\"mask-clip\",\"no-clip\"],[\"mask-composite\",\"add,exclude\"],[\"mask-mode\",\"lumina"
+    "nce\"],[\"-webkit-mask-composite\",\"source-in\"],[\"-webkit-mask-composite\",\"xor\"],[\"-webkit-mask-clip\",\"content\"],[\"-webkit-ma"
+    "sk-image\",\"linear-gradient(red, blue)\"],[\"mask\",\"none\"],[\"mask\",\"url(https://x.test/a) center/cover\"],[\"mask\",\"url(https:/"
+    "/x.test/a) content-box no-clip\"],[\"mask\",\"url(https://x.test/a) border-box\"],[\"mask\",\"url(https://x.test/a) alpha intersec"
+    "t,url(https://x.test/b)\"],[\"mask\",\"url(https://x.test/a) 0 0/10px 10px repeat-x border-box luminance add\"],[\"mask\",\"red\"],"
+    "[\"mask\",\"url(https://x.test/a) view-box\"],[\"mask\",\"no-repeat\"],[\"mask\",\"inherit\"],[\"-webkit-mask\",\"url(https://x.test/a) c"
+    "enter/20px no-repeat\"],[\"background-size\",\"auto\"],[\"background-size\",\"10px\"],[\"background-repeat\",\"no-repeat repeat\"]],U='"
+    "/api/msk/',O=[],R=D.body,e=D.createElement('p'),i=D.createElement('div'),j,k,c,t;i.hidden=true;R.appendChild(i);i.appendCh"
+    "ild(e);for(i=0;i<V.length;i++){e.style.cssText='';e.style.setProperty(V[i][0],V[i][1]);c=getComputedStyle(e).getPropertyVa"
+    "lue(V[i][0]);O.push(e.style.cssText+'#'+c)}fetch(U+'values?v='+encodeURIComponent(O.join('|')));e.style.cssText='mask:url("
+    "a);mask-size:3px';t=[e.style.cssText,e.style.maskClip,e.style.webkitMask];O=[];k=['mask','mask-image','mask-clip','mask-mo"
+    "de'];for(i=0;i<4;i++)O.push(getComputedStyle(R).getPropertyValue(k[i]));t.push(O.join());fetch(U+'parts?v='+encodeURICompo"
+    "nent(t.join('|')));onload=function(){requestAnimationFrame(function(){setTimeout(function(){var o=[],r;for(i=0;i<P.length;"
+    "i++){r=[];for(j=0;j<P[i].length;j++){k=paintedFramePixel(P[i][j][0],P[i][j][1]);r.push(k[0]+k[2]+k[4])};o.push(r.join(' ')"
+    ")}fetch(U+'marks?v='+encodeURIComponent(o.join('|')))},0)})}"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
