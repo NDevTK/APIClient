@@ -38,6 +38,7 @@ Compare two builds by the processor time: the time follows the load of the machi
 `performance.now()`, `Date.now()` and the timers of our pages count work, so a page measures what an operation is charged and
 never how long it takes.
 `testing/page_visits_native.mjs` visits thirty pages and states the engine processes and their memory after each.
+`testing/page_room_native.mjs` grows a page beside its solver in a memory cgroup too small for both.
 `testing/two_sessions_native.mjs` uses it to open the panel, resize and close over sessions
 that share a profile:
 
