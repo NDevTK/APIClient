@@ -11534,6 +11534,8 @@ int tf_exploring(void) { return g_sess == SESS_EXPLORE; }
 
 int tf_resuming(void) { return g_sess == SESS_RESUME_SAME || g_sess == SESS_RESUME_OTHER; }
 
+int tf_resuming_other_build(void) { return g_sess == SESS_RESUME_OTHER; }
+
 /* The zone's held sends of the cold page's in-flight request (fixture/cold.c holds and pays them): the park
    session keeps what it still holds at its end beside the store (`<path>.zone`), and a resume answers each await
    from what the park session kept. */
