@@ -510,6 +510,29 @@ int html_prescan_byte_stream(const char *p, size_t n)
     return aborted ? sniff_get_xml_encoding(p, n) : result;
 }
 
+/* The encoding `content_type_value`'s charset parameter names, or -1. */
+static int sniff_transport_encoding(const char *content_type_value)
+{
+    MimeType m;
+    const bool ok = mime_type_extract(&m, content_type_value);
+    const int enc = mime_type_legacy_extract_encoding(ok ? &m : NULL, -1);
+
+    mime_type_free(&m);
+    return enc;
+}
+
+int xml_encoding_sniff(const char *bytes, size_t n, const char *content_type_value)
+{
+    int enc = encoding_bom_sniff(bytes, n);
+
+    if (enc < 0) enc = sniff_transport_encoding(content_type_value);
+    /* XML 1.0's Appendix F.1 "Detection Without External Encoding Information". */
+    if (enc < 0 && n >= 4 && memcmp(bytes, "\x3C\x00\x3F\x00", 4) == 0) enc = encoding_lookup("utf-16le", 8);
+    if (enc < 0 && n >= 4 && memcmp(bytes, "\x00\x3C\x00\x3F", 4) == 0) enc = encoding_lookup("utf-16be", 8);
+    if (enc < 0) enc = sniff_get_xml_encoding(bytes, n);
+    return enc < 0 ? encoding_utf8() : enc;
+}
+
 /* §13.2.3.2's ENCODING SNIFFING ALGORITHM, in its own step order. Every step that this engine cannot take is
  * one the standard writes as OPTIONAL, and each says so at its site — none of them is a hole this file fills
  * with a plausible value. */
@@ -552,13 +575,8 @@ int html_encoding_sniff(const char *bytes, size_t n, const char *content_type_va
        halves in one algorithm — it answers the FALLBACK both when there is no charset parameter and when the
        one there is names a label §4.2 cannot resolve, which is exactly "specifies … and it is supported" — so
        -1 as the fallback makes "no" a distinguishable answer without a second parse of the header. */
-    {
-        MimeType m;
-        bool ok = mime_type_extract(&m, content_type_value);
-        enc = mime_type_legacy_extract_encoding(ok ? &m : NULL, -1);
-        mime_type_free(&m);
-        if (enc >= 0) return enc;
-    }
+    enc = sniff_transport_encoding(content_type_value);
+    if (enc >= 0) return enc;
 
     /* Step 5: "Optionally, prescan the byte stream to determine its encoding, with the end condition being
        when the user agent decides that scanning further bytes would not be efficient … The aforementioned

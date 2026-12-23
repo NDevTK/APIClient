@@ -87,6 +87,8 @@ void css_cascade_record_release(CssCascadeRecord *r);
 void css_cascade_record_shed(CssCascadeRecord *r);
 /* Lets the answers of `el`, of its pseudo-elements and of everything below it in the flat tree go for good, paid or not, and keeps the sheet sets and the pseudo-elements' records, whose addresses layout's answers
    name: the inputs of those matches moved and the sheets did not. `stamped` is let go with the write (layout_job_inputs_moved). */
+/* Whether the record holds anything of `el`. */
+bool css_cascade_record_names(const CssCascadeRecord *r, const lxb_dom_element_t *el);
 void css_cascade_record_restyle(CssCascadeRecord *r, lxb_dom_element_t *el);
 /* An element whose style the held record made and a restyle let go, NULL when each was asked again; and that it was. Layout's
    kept answers were computed from its style, so nothing that reads them asks for it (css_style_declaration.h's
@@ -124,6 +126,8 @@ void css_cascade_input_written(void);
 /* The same of a write of the child list, the data or an attribute of `n`, before it is made. A tree no document shows, one being
    built or a picture's own document, has no style and no box in any record: its write is counted and moves none. */
 void css_cascade_tree_written(const lxb_dom_node_t *n);
+/* Whether `n` is in a tree a document shows, whose records hold its styles and boxes. */
+bool css_cascade_tree_is_shown(const lxb_dom_node_t *n);
 /* The same of a style sheet, one of its rules or media, or a tree's list of sheets: it also gives the running flow another
    state of its sheets (flow_running_sheets), under which core/css/css_author_sheets.h keeps their emission. */
 void css_cascade_sheets_written(void);
@@ -190,6 +194,11 @@ void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned whic
 lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating,
                                                   lxb_css_selector_pseudo_element_id_t id);
 
+/* The part `id` of a scroll bar of `originating` that is in `state` (lxb_selectors_scrollbar_state_t), one record for each state,
+   held as those are. */
+lxb_dom_element_t *css_cascade_pass_scrollbar_part(lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id,
+                                                   uint32_t state);
+
 /* The instance of `corresponding` under `parent` (core/dom/pseudo_element.h), one record per pair held as those are. */
 lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent);
 
@@ -210,7 +219,8 @@ lxb_dom_element_t *css_cascade_pass_restyled(lxb_dom_element_t *subject, uint32_
    NULL. */
 struct PseudoElement *css_cascade_pass_anonymous_cell_known(lxb_dom_element_t *container, const lxb_dom_node_t *member, int kind);
 
-/* Whether a rule whose subject names `originating`'s pseudo-element `id` may apply to it, from its closed author
+/* Whether a rule whose subject names `originating`'s pseudo-element `id`, or `originating` where that is one of its own `id`,
+   may apply to it, from its closed author
    match (core/css/css_match_result.h's pseudo_styled bits, which also carry the UA origin's pseudo-element
    rules); its match is closed in this job (asserted). */
 bool css_cascade_pass_pseudo_styled(const lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id);
@@ -231,6 +241,10 @@ void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has);
    none), a function of the styles of the element and its ancestors and of the tree. */
 bool css_cascade_pass_containing_block_held(lxb_dom_element_t *el, unsigned *which, lxb_dom_element_t **of);
 void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned which, lxb_dom_element_t *of);
+
+/* The same for whether `el` generates a sticky box or is moved by one (core/layout/sticky_position.c), a function of the same. */
+bool css_cascade_pass_sticky_held(lxb_dom_element_t *el, bool *out);
+void css_cascade_pass_sticky_hold(lxb_dom_element_t *el, bool moved);
 
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. Asking for it is reading `el`'s style

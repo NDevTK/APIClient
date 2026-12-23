@@ -375,7 +375,6 @@ mod tests {
     fn page() -> Picture {
         Picture {
             world: b"baseline".to_vec(),
-            title: String::new(),
             grade: Grade::Baseline,
             framed: true,
             complete: true,

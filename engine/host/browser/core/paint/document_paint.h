@@ -109,10 +109,6 @@ extern const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT;
    which is immutable, so its reader need not rasterize it again. A name for the host and never page state. */
 uint64_t document_paint_serial(const DocumentPaintFrame *f);
 
-/* The document's title when `f` was painted (HTML §3.1.7's getter steps), a scalar value string of `*n` bytes
-   borrowed for the frame's lifetime, which may hold U+0000. */
-const char *document_paint_title(const DocumentPaintFrame *f, size_t *n);
-
 /* A finished frame's canvas colour as opaque 0xRRGGBB: CSS 2.1 §14.2's background colour over the canvas surface
    (css-color-adjust-1 §2.4), and none of the background's images. A window shows it wherever a frame has no pixel, as
    where the person makes the window larger than the last one: Chrome 159 paints rgb(34, 68, 102) there for

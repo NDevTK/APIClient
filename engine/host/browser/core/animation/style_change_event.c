@@ -209,7 +209,7 @@ static int walk_extent_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
     bool ready;
     int rc;
 
-    if (w->laid == NULL) w->laid = layout_job_take();
+    if (w->laid == NULL) w->laid = layout_job_take_for_picture();
     if ((rc = layout_job_fork(ctx, hdr, w->laid))) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(w->laid);
@@ -240,7 +240,7 @@ static int walk_extent_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
 static int walk_styles_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
 {
     LayoutJobDrive d;
-    bool ready, rested = false;
+    bool ready, rested = false, above = false;   /* `above`: the styles over the cursor are asked in this activation */
     int rc;
 
     rc = layout_job_fork(ctx, hdr, w->job);
@@ -254,7 +254,8 @@ static int walk_styles_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
 
         if (!walk_enter(w)) break;
         if (w->hidden == NULL && flat_tree_parent(w->cursor) == NULL) w->hidden = w->cursor;
-        if (w->hidden == NULL && !walk_style_ask(w->cursor)) break;
+        if (w->hidden == NULL && !(above ? cssom_style_ask(el) : walk_style_ask(w->cursor))) break;
+        above = above || w->hidden == NULL;
         if (w->loads && !css_font_selector_declared(w->root)) w->loads = false;
         if (!w->loads && !w->resolves) {
             w->cursor = NULL;

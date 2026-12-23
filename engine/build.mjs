@@ -60,7 +60,8 @@ if (STRAY_WORDS.length || REGIME_WORDS.length > 1) {
    spelling; `-Wno-unknown-warning-option` would swallow a GCC-only one and it would mute nothing.
    `-Wno-unused`, `-Wno-sign-compare` and `-Wno-format-overflow` are unmeasured, not decided.
    A component record's read accessor returns a const pointer and only its `_for_write` accessor captures, so a
-   discarded qualifier is a write that skipped the capture: an error, never a warning. */
+   discarded qualifier is a write that skipped the capture: an error, never a warning.
+   A format whose conversions are not its arguments reads whatever stands where the argument would: an error too. */
 /* Named residual: `-Wno-implicit-fallthrough` is a live suppression that only engine/qjs needs. What is not
    covered: host sources compile with implicit fallthrough muted, because the flag set is global, while
    engine/qjs's switch-based interpreter falls through on purpose. What the next diff builds: a per-source
@@ -70,7 +71,7 @@ if (STRAY_WORDS.length || REGIME_WORDS.length > 1) {
 const QUIET_WARNINGS = ["-Wno-unknown-warning-option", "-Wno-unused", "-Wno-sign-compare",
   "-Wno-format-overflow", "-Wno-implicit-fallthrough",
   "-Werror=implicit-function-declaration", "-Werror=array-bounds",
-  "-Werror=incompatible-pointer-types-discards-qualifiers"];
+  "-Werror=incompatible-pointer-types-discards-qualifiers", "-Werror=format"];
 
 
 const ENGINE = dirname(fileURLToPath(import.meta.url));
@@ -1522,9 +1523,9 @@ const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_check_request_policy",
                  "qjs_paint_width", "qjs_paint_height",
                  "qjs_paint_offers", "qjs_paint_marks", "qjs_paint_complete",
                  "qjs_paint_offer_outcome", "qjs_paint_decline", "qjs_paint_elements",
-                 "qjs_paint_world", "qjs_paint_forced", "qjs_paint_framed", "qjs_paint_title", "qjs_paint_title_bytes", "qjs_paint_loaded", "qjs_paint_canvas_color", "qjs_paint_serial", "qjs_paint_ahead", "qjs_paint_ahead_bytes",
+                 "qjs_paint_world", "qjs_paint_forced", "qjs_paint_framed", "qjs_paint_loaded", "qjs_paint_canvas_color", "qjs_paint_serial", "qjs_paint_ahead", "qjs_paint_ahead_bytes",
                  "qjs_request_paint_every_world", "qjs_set_observed_world", "qjs_set_presented", "qjs_pace_clock", "qjs_paced_wait", "qjs_paced_reached", "qjs_set_popups_allowed",
-                 "qjs_person_pointer", "qjs_person_move_waiting", "qjs_person_wheel", "qjs_person_traverse", "qjs_person_fragment", "qjs_person_command", "qjs_watch_proof", "qjs_set_seen", "qjs_set_readers", "qjs_seat_history_entry", "qjs_person_resize", "qjs_person_key", "qjs_person_leave", "qjs_apply_view_state",
+                 "qjs_person_pointer", "qjs_person_gathered_waiting", "qjs_person_wheel", "qjs_person_traverse", "qjs_person_fragment", "qjs_person_command", "qjs_watch_proof", "qjs_set_seen", "qjs_set_readers", "qjs_seat_history_entry", "qjs_person_resize", "qjs_person_key", "qjs_person_leave", "qjs_apply_view_state",
                  "qjs_person_hit_intent", "qjs_set_replays_person", "qjs_person_act", "qjs_person_ended",
                  "qjs_person_navigate", "qjs_person_quit", "qjs_person_display"];
 

@@ -1758,6 +1758,7 @@ static int js_img_dimension_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     }
     while (matched && s->rendered && block_flow_drive_deferred(&d)) {
         if (used_value_content_ask(el, vertical, &px)) {
+            px = css_unscaled_px(el, px);
             done = true;
             break;
         }

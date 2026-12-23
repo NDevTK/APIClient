@@ -2085,6 +2085,10 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(timer_holders_unread, c.timer_holders_unread);
     METRIC_SET(drives_undispatched, c.drives_undispatched);
     METRIC_SET(drives_undispatched_framed, c.drives_undispatched_framed);
+    METRIC_SET(journal_entries, c.journal_entries);
+    METRIC_SET(journal_entries_max, c.journal_entries_max);
+    METRIC_SET(journal_rows, c.journal_rows);
+    METRIC_SET(journal_bytes, c.journal_bytes);
     METRIC_SET(clock_deadline_arrival_race_asked_life, adv_raced_arrival);
     METRIC_SET(out_of_programs, c.out_of_programs);
     METRIC_SET(out_of_programs_unrun, c.out_of_programs_unrun);
@@ -2374,7 +2378,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     JsonBuf novelty = JSON_BUF_AT_REST;
     /* …and the unbuilt code this instance crossed (solver/gap_report.h). Emitted on every document, an empty
        list included, since an absent field and a run that crossed none are different statements. */
-    JsonBuf gaps = JSON_BUF_AT_REST;
+    JsonBuf gaps = JSON_BUF_AT_REST, pageRun = JSON_BUF_AT_REST;
     /* …and what the records' paths assumed, which they name by number (solver/endpoint.h). */
     JsonBuf facts = JSON_BUF_AT_REST, sets = JSON_BUF_AT_REST;
     /* …and the name and place of each driven function a record's value names (solver/driven_function.h). */
@@ -2416,6 +2420,8 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     ok &= quantum_json(&quantum);
     ok &= novelty_json(&novelty);
     ok &= gap_report_json(&gaps);
+    engine_page_run_json(&pageRun);
+    ok &= !pageRun.lost;
     if (ok) ok &= driven_functions_json(&driven, (const JsonBuf *const[]){ &eps, &facts, &sinks, &posts }, 4);
     /* The census objects, borrowed from `c` when the host has just composed them for its census lines. */
     const JsonBuf *wfqp = c ? &c->wfq : &wfq;
@@ -2430,7 +2436,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         json_buf_free(&env); json_buf_free(&observed);
         json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
         json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
-        json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps); json_buf_free(&driven);
+        json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps); json_buf_free(&pageRun); json_buf_free(&driven);
         json_buf_lose(doc);
         return 0;
     }
@@ -2521,7 +2527,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         {
             const JsonBuf *const pieces[] = { &facts, &sets, &eps, &sinks, &refires, &errs, &errsRetracted,
                                               &errsExplored, &posts, &env,
-                                              &observed, &driven, &gaps,
+                                              &observed, &driven, &gaps, &pageRun,
                                               &scensus, &layoutm, &concolicm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
                                               &absent, &splits, &left, &novelty, &quantum };
         json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"facts\":%s,\"sets\":%s,\"fetchCallSites\":%s,"
@@ -2540,7 +2546,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"environment\":%s,"
                              "\"observedWorld\":%s,"
                              "\"drivenFunctions\":%s,"
-                             "\"_instanceGaps\":%s,"
+                             "\"_instanceGaps\":%s,\"pageRun\":%s,"
                              /* `_switches` is not `_unitsDone`'s denominator. A switch is counted only where the
                                 pick returns a different member (engine.c, beside flow_credit_pick); a unit at
                                 every entry into flow_step, so `_unitsDone / _switches` can exceed 1. The
@@ -2674,7 +2680,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"_parkFunded\":%ld,\"_parkUnfunded\":%ld,\"_parkWhy\":\"%s\"}",
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
-                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
                      engine_jobs_queued(), engine_jobs_run(), engine_units_done(), held, made, segf,
                      routedDelivered, routedRefused, routedZeroDelivery, engine_peer_marks_refused(),
@@ -2720,6 +2726,6 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         json_buf_free(&env); json_buf_free(&observed);
     json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
     json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
-    json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps); json_buf_free(&driven);
+    json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps); json_buf_free(&pageRun); json_buf_free(&driven);
     return !doc->lost;
 }

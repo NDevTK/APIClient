@@ -26,6 +26,7 @@
 #include "core/html/popover.h"
 #include "core/input/mouse_pointer.h"
 #include "core/dom/attr.h"   /* attr_value_concolic — the value the attribute holds */
+#include "core/layout/layout_job.h"   /* layout_job_for_picture */
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include "solver/dom_cow.h"
@@ -305,6 +306,36 @@ static bool sel_undet_compose(SelectorUndet *u, const lxb_dom_attr_t *attr,
        could never be granted. */
     u->forkable = concolic_ident_c(taint) != NULL && sel_undet_satisfiable(u);
     return u->forkable;
+}
+
+/* The bytes the picture's match compares an attribute holding `taint` by: the unknown's example, or the empty string where it
+   holds none. Read before the next ask or the match's end, which frees them. */
+STATIC_ACTIVATION static const char *g_picture_value;
+STATIC_ACTIVATION static JSContext *g_picture_ctx;
+
+static void sel_picture_value_free(void)
+{
+    if (g_picture_value != NULL) JS_FreeCString(g_picture_ctx, g_picture_value);
+    g_picture_value = NULL;
+    g_picture_ctx = NULL;
+}
+
+static void sel_picture_value(const lxb_dom_node_t *node, JSValueConst taint, lexbor_str_t *out)
+{
+    JSContext *ctx = document_realm_of((lxb_dom_node_t *)node);
+    JSValue ex = ctx != NULL ? concolic_example_string(ctx, taint) : JS_UNDEFINED;
+    size_t len = 0;
+
+    sel_picture_value_free();
+    if (JS_IsString(ex)) {
+        g_picture_ctx = ctx;
+        g_picture_value = JS_ToCStringLen(ctx, &len, ex);
+        CHECK(g_picture_value != NULL, "selectors: OOM reading an unknown's example for the picture");
+    }
+    if (ctx != NULL) JS_FreeValue(ctx, ex);
+    layout_job_provisional(g_picture_value == NULL);
+    out->data = (lxb_char_t *)(g_picture_value != NULL ? g_picture_value : "");
+    out->length = len;
 }
 
 /* The predicate's constraint key — `step_fork_run`'s `op`, spelled from the four fields through this one entry, so
@@ -592,6 +623,12 @@ static lxb_selectors_value_t host_attr_value_read(const lxb_dom_node_t *node,
         }
     }
 
+    /* The rendering step's own layout asks no question of the path (layout_job_take_for_picture). */
+    if (layout_job_for_picture()) {
+        sel_picture_value(node, taint, out);
+        return LXB_SELECTORS_VALUE_HOST;
+    }
+
     /* WHICH ASK DECLINED, for the crash at `selector_match_node` and for the fork's key after it. RECORDED
        AFTER THE SUPPLY AND NOT BEFORE IT, because a supplied ask is not a decline: counting one would report a
        match that declined on nothing as having declined once, and the count is what a reader of the crash uses
@@ -789,6 +826,12 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
                                          out_undet);
 }
 
+void selector_match_scrollbar_state(uint32_t state)
+{
+    DCHECK(g_arena != NULL && !g_in_match, "a scroll bar part's state was set inside a match");
+    g_arena->scrollbar_state = state;
+}
+
 bool selector_match_in(lxb_dom_node_t *node, const SelectorTree *in, const lxb_css_selector_list_t *list,
                        lxb_css_selector_pseudo_element_id_t pseudo, lxb_css_selector_specificity_t *out_spec,
                        SelectorUndet *out_undet)
@@ -864,6 +907,7 @@ bool selector_match_pseudo_element(lxb_dom_node_t *node, const lxb_dom_node_t *s
        a subtree — `el.querySelectorAll('div p')` finds a <p> under `el` whose <div> ancestor is OUTSIDE it. */
     lxb_selectors_match_pseudo_element(g_arena, node, scope, list, pseudo, sel_hit_cb, &h);
     g_in_match = false;
+    sel_picture_value_free();
 
     /* THE THIRD ANSWER, HANDED TO A CALLER THAT SAID IT COULD KEEP IT. `g_arena->unknown` is Kleene's value
        carried out of the match and the record is which ask produced it; the two are ONE fact and the assert

@@ -178,8 +178,7 @@ static bool hev_null_offset_parent(const HevTarget *t)
    as hev_hidden_from's: for a fixed element whose fixed containing block is in a shadow tree it is slotted into,
    the three engines answer the nearest absolute containing block the element can see (that file's "fixed
    element assigned to a slot within a fixed containing block" subtests), where §7's fixed bullet finds none.
-   The different-effective-zoom bullet is unreachable: `zoom` is outside this engine's supported property set,
-   so every effective zoom is 1. Running out of element parents is "no more parent of ancestor in the flat
+   Running out of element parents is "no more parent of ancestor in the flat
    tree", since the flat tree holds the root element and no Document. */
 static lxb_dom_element_t *hev_offset_parent(const HevTarget *t)
 {
@@ -212,6 +211,8 @@ static lxb_dom_element_t *hev_offset_parent(const HevTarget *t)
                       document_body_of(lxb_dom_interface_node(t->node->owner_document)) == a ||
                       (is_static && (hev_html_local_name_is(a, "td") || hev_html_local_name_is(a, "th") ||
                                      hev_html_local_name_is(a, "table")));
+        /* Blink's walk is over boxes, so a zoom change on an element that has none does not end it. */
+        matches = matches || (element_view_has_box(a) && css_effective_zoom(anc) != css_effective_zoom(el));
         if (!matches) continue;
         /* §7 states its first two bullets over a BOX — a containing block is a box, and step 3 of `offsetTop`
            goes on to subtract this element's top PADDING EDGE — while `display: contents` gives an element none.
@@ -248,13 +249,9 @@ static CssPx hev_padding_edge_origin(lxb_dom_element_t *el, bool vertical)
     return css_px_add(vertical ? o.y : o.x, b.px);
 }
 
-/* §7's `offsetTop`/`offsetLeft`, in the spec's own three steps. Every number below is UNSCALED by construction
-   rather than by undoing anything: CSS Viewport §4 makes the unscaled value "the scaled value divided by the
-   element's effective zoom", every effective zoom here is 1, and a used value is already in CSS
-   pixels. "Ignoring any transforms that apply to the element and its ancestors" is satisfied for the same kind
-   of reason and is the ONE place §7 is easier than §6: §6's `getClientRects()` step 3 must APPLY the transforms
-   and therefore crashes for want of a computed `transform`, while §7 must IGNORE them and a flow-laid-out
-   border box already has none applied. */
+/* §7's `offsetTop`/`offsetLeft`, in the spec's own three steps. The coordinates are used values, so the difference is
+   divided by the element's effective zoom at the end (element_view_unscaled_long). "Ignoring any transforms that apply to
+   the element and its ancestors" holds because a flow-laid-out border box has none applied. */
 static JSValue hev_offset_position(JSContext *ctx, const HevTarget *t, bool vertical)
 {
     lxb_dom_element_t *el = lxb_dom_interface_element(t->node);
@@ -271,7 +268,7 @@ static JSValue hev_offset_position(JSContext *ctx, const HevTarget *t, bool vert
     sticky_position_shift(el, shift);
     o.x = css_px_add(o.x, shift[0]);
     o.y = css_px_add(o.y, shift[1]);
-    if (op == NULL) return element_view_length_long(ctx, vertical ? o.y : o.x);
+    if (op == NULL) return element_view_unscaled_long(ctx, el, vertical ? o.y : o.x);
     /* Known interop divergence from step 3, taken deliberately: with the body element as offsetParent and not
        positioned, Gecko (`Element::GetOffsetRect`, which adds the body's own position) and Blink
        (`LayoutBoxModelObject::AdjustedPositionRelativeTo`, which adds a non-positioned body's location) measure
@@ -281,12 +278,12 @@ static JSValue hev_offset_position(JSContext *ctx, const HevTarget *t, bool vert
        border. */
     if (document_body_of(lxb_dom_interface_node(t->node->owner_document)) == lxb_dom_interface_node(op) &&
         !hev_establishes_abspos_containing_block(op))
-        return element_view_length_long(ctx, vertical ? o.y : o.x);
+        return element_view_unscaled_long(ctx, el, vertical ? o.y : o.x);
     sticky_position_shift(op, shift);
     /* step 3. Both edges contain the offset parent's border width, an atom named by its definition, so it
        cancels however many derivations the two edges took. */
-    return element_view_length_long(ctx, css_px_sub(vertical ? o.y : o.x,
-                                                    css_px_add(hev_padding_edge_origin(op, vertical), shift[vertical])));
+    return element_view_unscaled_long(ctx, el, css_px_sub(vertical ? o.y : o.x,
+                                                          css_px_add(hev_padding_edge_origin(op, vertical), shift[vertical])));
 }
 
 /* ---- §7's `offsetWidth` and `offsetHeight` --------------------------------------------------------------- */
@@ -335,17 +332,17 @@ static JSValue hev_offset_extent(JSContext *ctx, const HevTarget *t, bool vertic
         layout_job_scratch_free(frags);
         element_view_enclosing_box_px((const CssPx (*)[4])r, n, box);
         free(r);
-        return element_view_length_long(ctx, vertical ? box[3] : box[2]);
+        return element_view_unscaled_long(ctx, el, vertical ? box[3] : box[2]);
     }
     /* A table element's principal box is CSS 2.1 §17.4's table wrapper box, one fragment, and its border box is
        its content box (the wrapper takes the initial border and padding): "The width of the table wrapper box
        is the border-edge width of the table box inside it", and its height is its stack of captions and table
        box. */
     if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE)
-        return element_view_length_long(ctx, vertical ? block_flow_table_wrapper_height(el)
+        return element_view_unscaled_long(ctx, el, vertical ? block_flow_table_wrapper_height(el)
                                                       : used_value_border_edge_px(el, false));
     /* step 2, for a principal box of one fragment */
-    return element_view_length_long(ctx, used_value_border_edge_px(el, vertical));
+    return element_view_unscaled_long(ctx, el, used_value_border_edge_px(el, vertical));
 }
 
 /* ---- the members and the per-realm install --------------------------------------------------------------- */

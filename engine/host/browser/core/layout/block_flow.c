@@ -2042,6 +2042,21 @@ static bool bf_top_run_before_walk_ask(lxb_dom_element_t *ce, BfRun *out, bool *
     return true;
 }
 
+/* `el`'s top content edge where a child has clearance, which its margins are resolved at: `at`, before that child's. A walk
+   that ran before recorded it, and one with a child that has none another. */
+static void bf_frame_at_clearance(lxb_dom_element_t *el, const BfWalk *w, CssPx at, bool *has_frame, CssPx *frame_top)
+{
+    char buf[160];
+
+    DCHECKF(!w->escaping || !*has_frame || css_px_sub(*frame_top, at).px == 0.0,
+            "%s: its walk recorded a top content edge while its margins still escaped, and not the one clearance resolves",
+            box_subject(el, buf, sizeof buf));
+    if (*has_frame) return;
+    flow_placement_bfc_frame_record(el, at);
+    *frame_top = at;
+    *has_frame = true;
+}
+
 /* CSS 2.2 §9.5.2 "Controlling flow next to floats: the clear property" for child `ce` of `el`'s stack, whose
    top margin run `ce_top` (§8.3.1, its own margin and those escaping into it) the walk `w` is about to place. `*cleared` is whether `ce` has clearance and `*top` is then
    its top border edge in the context root's frame: "the bottom outer edge" of the lowest float it clears. Each
@@ -2060,7 +2075,6 @@ static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, BfRun
     lxb_dom_element_t **v;
     CssPx hyp, bottom = css_px(0.0), frame_clear;
     size_t n, i, last = 0;
-    char cbuf[160];
 
     *cleared = false;
     if (!block_flow_clear_sides(ce, &left, &right)) return true;
@@ -2074,18 +2088,11 @@ static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, BfRun
         last = i + 1;
         if (w->escaping && block_flow_static_position_containing_block(v[i]) == el) held_float = true;
     }
-    if (held_float && !*has_frame) {
-        flow_placement_bfc_frame_record(el, frame_clear);
-        *frame_top = frame_clear;
-        *has_frame = true;
-    }
+    if (held_float) bf_frame_at_clearance(el, w, frame_clear, has_frame, frame_top);
     if (!bf_require_floats_placeable(el, ce, v, last, NULL)) {
         layout_job_scratch_free(v);
         return true;
     }
-    DCHECKF(!w->escaping || !*has_frame || css_px_sub(*frame_top, frame_clear).px == 0.0,
-            "%s: its walk recorded a top content edge for its parent while the margins still escaped, and not the "
-            "one clearance resolves", box_subject(ce, cbuf, sizeof cbuf));
     for (i = 0; i < last; i++) {
         FlowFloatBox fb;
         CssPx edge;
@@ -2101,11 +2108,7 @@ static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, BfRun
     }
     layout_job_scratch_free(v);
     if (!any || (!held_float && hyp.px >= bottom.px)) return true;
-    if (!*has_frame) {
-        flow_placement_bfc_frame_record(el, frame_clear);
-        *frame_top = frame_clear;
-        *has_frame = true;
-    }
+    bf_frame_at_clearance(el, w, frame_clear, has_frame, frame_top);
     *cleared = true;
     *top = bottom;
     return true;
@@ -3592,6 +3595,10 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
        containment. */
     if (layout_text_control_default_size(el, &inline_size, out)) return true;
     if (list_box_is(el)) return list_box_content_block_size_ask(el, out);
+    if (used_value_height_is_none_in_sized_cell(el)) {
+        *out = css_px(0.0);
+        return true;
+    }
     if (!scroll_bars_measure_begin(&m, el)) return false;
     done = bf_auto_height_ask(el, out);
     scroll_bars_measure_end(&m);

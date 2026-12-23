@@ -33,14 +33,26 @@ typedef enum {
     LG_BLOCK_START, LG_BLOCK_END, LG_INLINE_START, LG_INLINE_END,
     LG_HORIZONTAL, LG_VERTICAL,
     LG_BLOCK_DIM, LG_INLINE_DIM,
+    LG_TOP_LEFT, LG_TOP_RIGHT, LG_BOTTOM_RIGHT, LG_BOTTOM_LEFT,
+    LG_START_START, LG_START_END, LG_END_START, LG_END_END,
 } LgRole;
 
-#define LG_IS_PHYSICAL(r) ((r) <= LG_LEFT || (r) == LG_HORIZONTAL || (r) == LG_VERTICAL)
+#define LG_IS_CORNER(r)   ((r) >= LG_TOP_LEFT)
+#define LG_IS_PHYSICAL(r) ((r) <= LG_LEFT || (r) == LG_HORIZONTAL || (r) == LG_VERTICAL || \
+                           (LG_IS_CORNER(r) && (r) <= LG_BOTTOM_LEFT))
 #define LG_IS_SIDE(r)     ((r) <= LG_INLINE_END)
 #define LG_ABSTRACT_SIDE_AT(r) ((unsigned)((r) - LG_BLOCK_START))   /* 0..3, the side table's column index */
 _Static_assert((int)CSS_PHYSICAL_TOP == (int)LG_TOP && (int)CSS_PHYSICAL_RIGHT == (int)LG_RIGHT &&
                    (int)CSS_PHYSICAL_BOTTOM == (int)LG_BOTTOM && (int)CSS_PHYSICAL_LEFT == (int)LG_LEFT,
                "css_logical.h's physical sides and the table's physical roles are one order");
+
+/* The two sides each corner role is at, by role less LG_TOP_LEFT. css-logical-1 §4.6 "Flow-Relative Corner Rounding" names a
+   flow-relative one "with the first start/end giving the block axis side, and the second the inline-axis side". */
+static const LgRole LG_CORNER[8][2] = {
+    { LG_TOP, LG_LEFT }, { LG_TOP, LG_RIGHT }, { LG_BOTTOM, LG_RIGHT }, { LG_BOTTOM, LG_LEFT },
+    { LG_BLOCK_START, LG_INLINE_START }, { LG_BLOCK_START, LG_INLINE_END },
+    { LG_BLOCK_END, LG_INLINE_START }, { LG_BLOCK_END, LG_INLINE_END },
+};
 
 /* css-writing-modes-4 §6.4 "Abstract-to-Physical Mappings" — THE TABLE, transcribed cell by cell from its
    eight columns. §6.4's own lead-in is "The following table summarizes the abstract-to-physical mappings
@@ -182,6 +194,41 @@ static const struct { const char *name; CssLogicalGroup group; LgRole role; } LG
     { "overflow-y",            CSS_LOGICAL_GROUP_OVERFLOW, LG_VERTICAL   },
     { "overflow-inline",       CSS_LOGICAL_GROUP_OVERFLOW, LG_INLINE_DIM },
     { "overflow-block",        CSS_LOGICAL_GROUP_OVERFLOW, LG_BLOCK_DIM  },
+
+    /* css-scroll-snap-1 §"Flow-relative Longhands for scroll-margin" — `Logical property group: scroll-margin`. */
+    { "scroll-margin-top",             CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_TOP          },
+    { "scroll-margin-right",           CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_RIGHT        },
+    { "scroll-margin-bottom",          CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_BOTTOM       },
+    { "scroll-margin-left",            CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_LEFT         },
+    { "scroll-margin-block-start",     CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_BLOCK_START  },
+    { "scroll-margin-block-end",       CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_BLOCK_END    },
+    { "scroll-margin-inline-start",    CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_INLINE_START },
+    { "scroll-margin-inline-end",      CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_INLINE_END   },
+    /* css-scroll-snap-1 §"Flow-relative Longhands for scroll-padding" — `Logical property group: scroll-padding`. */
+    { "scroll-padding-top",            CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_TOP          },
+    { "scroll-padding-right",          CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_RIGHT        },
+    { "scroll-padding-bottom",         CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_BOTTOM       },
+    { "scroll-padding-left",           CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_LEFT         },
+    { "scroll-padding-block-start",    CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_BLOCK_START  },
+    { "scroll-padding-block-end",      CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_BLOCK_END    },
+    { "scroll-padding-inline-start",   CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_INLINE_START },
+    { "scroll-padding-inline-end",     CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_INLINE_END   },
+
+    /* css-overscroll-1 §4.3 and §4.4, as css-overflow-3 §3.1 pairs overflow's axes. */
+    { "overscroll-behavior-x",      CSS_LOGICAL_GROUP_OVERSCROLL, LG_HORIZONTAL },
+    { "overscroll-behavior-y",      CSS_LOGICAL_GROUP_OVERSCROLL, LG_VERTICAL   },
+    { "overscroll-behavior-inline", CSS_LOGICAL_GROUP_OVERSCROLL, LG_INLINE_DIM },
+    { "overscroll-behavior-block",  CSS_LOGICAL_GROUP_OVERSCROLL, LG_BLOCK_DIM  },
+
+    /* css-logical-1 §4.6 "Flow-Relative Corner Rounding" — `Logical property group: border-radius`. */
+    { "border-top-left-radius",     CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_TOP_LEFT },
+    { "border-top-right-radius",    CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_TOP_RIGHT },
+    { "border-bottom-right-radius", CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_BOTTOM_RIGHT },
+    { "border-bottom-left-radius",  CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_BOTTOM_LEFT },
+    { "border-start-start-radius",  CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_START_START },
+    { "border-start-end-radius",    CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_START_END },
+    { "border-end-start-radius",    CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_END_START },
+    { "border-end-end-radius",      CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_END_END },
 };
 #define LG_N(a) ((unsigned)(sizeof(a) / sizeof((a)[0])))
 
@@ -225,8 +272,8 @@ static LgDirection logical_direction(lxb_dom_element_t *el)
    power-of-two open-addressed table at most half full whose slot holds a row plus one (zero is empty); and by
    (group, role), the row plus one. */
 #define LG_INDEX_CAP 256u
-#define LG_GROUP_N   ((unsigned)CSS_LOGICAL_GROUP_OVERFLOW + 1u)
-#define LG_ROLE_N    ((unsigned)LG_INLINE_DIM + 1u)
+#define LG_GROUP_N   ((unsigned)CSS_LOGICAL_GROUP_BORDER_RADIUS + 1u)
+#define LG_ROLE_N    ((unsigned)LG_END_END + 1u)
 _Static_assert(LG_N(LG_PROP) * 2 <= LG_INDEX_CAP, "css-logical-1 §4's name index must stay at most half full");
 static uint8_t g_lg_by_name[LG_INDEX_CAP];
 static uint8_t g_lg_by_role[LG_GROUP_N][LG_ROLE_N];
@@ -311,6 +358,23 @@ static LgRole logical_abstract_role(lxb_dom_element_t *el, LgRole physical)
     return LG_BLOCK_START;
 }
 
+/* The corner of the other mapping logic at the two sides `corner`'s two map to, in either order. */
+static LgRole logical_corner_partner(lxb_dom_element_t *el, LgRole corner)
+{
+    const LgRole *at = LG_CORNER[corner - LG_TOP_LEFT];
+    const bool physical = LG_IS_PHYSICAL(corner);
+    const LgRole a = physical ? logical_abstract_role(el, at[0]) : logical_physical_role(el, at[0]);
+    const LgRole b = physical ? logical_abstract_role(el, at[1]) : logical_physical_role(el, at[1]);
+    const unsigned from = physical ? 4u : 0u;
+
+    for (unsigned i = from; i < from + 4u; i++)
+        if ((LG_CORNER[i][0] == a && LG_CORNER[i][1] == b) || (LG_CORNER[i][0] == b && LG_CORNER[i][1] == a))
+            return (LgRole)(LG_TOP_LEFT + i);
+    DFAIL("two adjacent sides of a box mapped to a pair no corner is at: css-writing-modes-4 §6.4's block and inline "
+          "sides are perpendicular in every column, which css_logical_init asserts");
+    return corner;
+}
+
 bool css_logical_axis_is_vertical(lxb_dom_element_t *el, CssLogicalAxis axis)
 {
     LgRole physical;
@@ -363,7 +427,8 @@ const char *css_logical_partner_of(lxb_dom_element_t *el, const char *longhand)
     at = logical_row_of(longhand);
     if (at < 0) return NULL;
     role = LG_PROP[at].role;
-    role = LG_IS_PHYSICAL(role) ? logical_abstract_role(el, role) : logical_physical_role(el, role);
+    if (LG_IS_CORNER(role)) role = logical_corner_partner(el, role);
+    else role = LG_IS_PHYSICAL(role) ? logical_abstract_role(el, role) : logical_physical_role(el, role);
     return logical_name_of(LG_PROP[at].group, role);
 }
 
@@ -433,18 +498,20 @@ void css_logical_init(void)
     /* EVERY GROUP IS COMPLETE ON BOTH SIDES. A group missing one role is a partner lookup that answers NULL
        for a property the table claims is in a group, which the cascade would read as "this property has no
        pair" and resolve as a single property's — the silent half of the defect this component exists to end. */
-    for (g = CSS_LOGICAL_GROUP_MARGIN; g <= CSS_LOGICAL_GROUP_OVERFLOW; g++) {
-        unsigned sides = 0, dims = 0;
+    for (g = CSS_LOGICAL_GROUP_MARGIN; g < (int)LG_GROUP_N; g++) {
+        unsigned sides = 0, dims = 0, corners = 0;
 
         for (i = 0; i < LG_N(LG_PROP); i++) {
             if (LG_PROP[i].group != (CssLogicalGroup)g) continue;
             if (LG_IS_SIDE(LG_PROP[i].role)) sides |= 1u << (unsigned)LG_PROP[i].role;
+            else if (LG_IS_CORNER(LG_PROP[i].role)) corners |= 1u << (unsigned)(LG_PROP[i].role - LG_TOP_LEFT);
             else dims |= 1u << (unsigned)(LG_PROP[i].role - LG_HORIZONTAL);
         }
-        DCHECK((sides == 0xFFu && dims == 0u) || (sides == 0u && dims == 0xFu),
+        DCHECK((sides == 0xFFu && dims == 0u && corners == 0u) || (sides == 0u && dims == 0xFu && corners == 0u) ||
+                   (sides == 0u && dims == 0u && corners == 0xFFu),
                "a css-logical-1 §4 logical property group is not COMPLETE: it must hold either all four "
                "physical sides and all four flow-relative ones, or both physical dimensions and both "
-               "abstract ones, and it holds neither set. A group with a missing member answers no partner "
+               "abstract ones, or the eight corners, and it holds none of the three. A group with a missing member answers no partner "
                "for the properties that are present, so their declarations cascade alone");
     }
     /* THE INDEXES, and the two invariants they rest on: NO NAME APPEARS TWICE — css-logical-1 §4 says "(Each

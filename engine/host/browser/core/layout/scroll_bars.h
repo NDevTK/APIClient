@@ -29,23 +29,36 @@
    (core/layout/scroll_container.h). False ("not yet") while a layout it depends on is deferred. */
 bool scroll_bar_ask(lxb_dom_element_t *el, bool side, bool *out);
 bool scroll_bar_window_ask(lxb_dom_node_t *doc, bool side, bool *out);
-/* The room they take on one axis, and what of it is before the content: the vertical bar's under `rtl`. */
+/* The room they take on one axis, with the gutters `scrollbar-gutter` keeps at the sides, and what of it is before the content:
+   the vertical bar's under `rtl`, and one gutter of `both-edges`.
+   Named residual. Not covered: Chrome 159.0.8154.112 leaves a gutter with no bar out of what the box scrolls by, and the end of
+   its content under it. Next diff builds: that range beside the scrolling area's. Absence shows as: a box with a `stable` gutter and
+   content wider than itself whose largest `scrollLeft` is 15 past Chrome's. */
+bool scroll_bars_room_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
 CssPx scroll_bars_px(lxb_dom_element_t *el, bool vertical);
 CssPx scroll_bars_leading_px(lxb_dom_element_t *el, bool vertical);
 bool scroll_bars_leading_ask(lxb_dom_element_t *el);
-/* The window's extent on one axis less its bars: the initial containing block layout is in. */
+/* The window's extent on one axis less its bars and gutters: the initial containing block layout is in, which begins `leading`
+   from the window's edge. And less its bars alone, which is what Chrome 159.0.8154.112 answers `clientWidth` and
+   `visualViewport.width` by. */
+CssPx scroll_bars_window_leading_px(lxb_dom_node_t *doc, bool vertical);
+bool scroll_bars_window_client_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out);
 bool scroll_bars_window_extent_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out);
 CssPx scroll_bars_window_extent_px(lxb_dom_node_t *doc, bool vertical);
 
-/* Whether the bars of `el`, or with NULL of the window over `doc`, are `scrollbar-width: thin`'s. */
-bool scroll_bars_are_thin(lxb_dom_element_t *el, lxb_dom_node_t *doc);
+/* The element whose `scrollbar-width`, `scrollbar-color` and `color-scheme` the bars of `el` have, or with NULL those of the
+   window over `doc`: itself, or the root (css-scrollbars-1 §2 and §3). NULL for a window over no box. */
+lxb_dom_element_t *scroll_bars_style_of(lxb_dom_element_t *el, lxb_dom_node_t *doc);
 
-/* The bars `overflow: scroll` alone gives, and the room they take: what a box adds to its container's measurement of it, which
-   Blink makes before it knows whether an `auto` box needs a bar. */
+/* The element whose rules draw those bars, NULL where they are the platform's (core/layout/custom_scrollbar.h). */
+lxb_dom_element_t *scroll_bars_custom_source(lxb_dom_element_t *el, lxb_dom_node_t *doc);
+
+/* The bars `overflow: scroll` alone gives, and the room they and any gutter take: what a box adds to its container's
+   measurement of it, which Blink makes before it knows whether an `auto` box needs a bar. */
 CssPx scroll_bars_forced_px(lxb_dom_element_t *el, bool vertical);
 
-/* The same of the window, by the root element's own `overflow`: Chrome 159.0.8154.112 leaves `vw` whole beside the bars `body`'s
-   gives. */
+/* The same of the window, by the root element's own `overflow` and gutters: Chrome 159.0.8154.112 leaves `vw` whole beside
+   the bars `body`'s gives. */
 CssPx scroll_bars_window_forced_px(lxb_dom_node_t *doc, bool vertical);
 
 /* An `auto` container's own content height is measured in a trial with no bar down its side: a box as high as its content

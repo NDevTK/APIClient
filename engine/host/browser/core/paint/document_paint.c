@@ -32,10 +32,8 @@
 #include "core/paint/display_list_places.h"
 #include "core/paint/display_list_raster.h"
 #include "core/paint/document_paint.h"
-#include "core/paint/paint_layer_scrollable_area.h"
 #include "core/paint/kept_paint.h"
 #include "core/paint/painted_frame.h"
-#include "core/paint/scrollable_area_painter.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 #include "core/layout/box_tree.h"
 #include "quickjs.h"
@@ -71,10 +69,6 @@ struct DocumentPaintFrame {
     BoxPaintCensus census;
     bool           complete;
     unsigned       elements;
-    /* The document's title at this paint (HTML §3.1.7's getter steps), a scalar value string of `title_n` bytes:
-       step 22 updates the user interface of the node navigable too, whose tab shows it. */
-    char          *title;
-    uint32_t       title_n;
     uint64_t       serial;     /* document_paint_serial */
     JSValue       *scroller;   /* the elements of the scroll containers `dl` numbers, from `finish` */
     /* How far down the person's input scrolls the window, then each of those containers, in CSS pixels, from `finish`; `scroll_n`
@@ -210,10 +204,6 @@ DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx)
         f->h = whole->h;
         memcpy(f->canvas, whole->surface, sizeof f->canvas);
         memcpy(f->surface, whole->surface, sizeof f->surface);
-        f->title_n = whole->title_n;
-        f->title = f->title_n ? malloc(f->title_n) : NULL;
-        CHECK(f->title != NULL || f->title_n == 0, "update the rendering step 22 could not hold its frame's title");
-        if (f->title_n) memcpy(f->title, whole->title, f->title_n);
         f->elements = whole->elements;
         f->whole = JS_DupValue(ctx, object);
         f->ctx = ctx;
@@ -244,16 +234,6 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
            "a document was painted with no layout job holding the thread — step 22's caller enters the job "
            "the walk's layout questions and computed values are asked on");
     f = dp_frame_new(ctx);
-    {
-        size_t raw_n, n;
-        char *raw = document_title(lxb_dom_interface_node(doc), &raw_n);
-
-        f->title = encoding_scalar_value_string(raw, raw_n, &n);
-        free(raw);
-        /* A title past 4 GiB is a document past the instance's linear memory. */
-        CHECKF(n <= UINT32_MAX, "a title of %zu bytes is past a frame's count", n);
-        f->title_n = (uint32_t)n;
-    }
 
     /* CSS 2.1 §2.3.1 "The canvas": "rendering generally occurs within a finite region of the canvas, established
        by the user agent according to the target medium". A document no navigable presents has none, and the
@@ -378,27 +358,11 @@ bool document_paint_ready(DocumentPaintFrame *f)
     return box_paint_ready(f->walk) && (!box_paint_ended(f->walk) || dp_measure_scroll(f));
 }
 
-/* The window's scroll bars, over the page, which nothing of it reaches: Chrome clips it to what is beside them. They are no offer
-   of the walk, so a frame made from another lays its own. */
-static void dp_window_bars(DocumentPaintFrame *f)
-{
-    lxb_dom_node_t *doc = lxb_dom_interface_node(document_associated(f->ctx)), *root = document_document_element_of(doc);
-    CssPx window[4] = { css_px(0.0), css_px(0.0), viewport_icb_width(f->ctx), viewport_icb_height(f->ctx) };
-    const double scroll[2] = { viewport_window_scroll(f->ctx, false), viewport_window_scroll(f->ctx, true) };
-    const uint32_t from = (uint32_t)f->dl.n;
-    ScrollbarSet bars;
-
-    DCHECK(root != NULL, "a frame was walked over a document with no element");
-    LAYOUT_READ(paint_layer_scrollbars_ask(NULL, doc, window, false, &bars));
-    scrollable_area_paint(&f->dl, &bars, (DisplayState){ 0, 0 }, 0, scroll,
-                          css_element_color_scheme(lxb_dom_interface_element(root)) == CSS_COLOR_SCHEME_DARK);
-    if (document_paint_is_patched(f)) dp_place(f, 1, from, (uint32_t)f->dl.n);
-}
-
 void document_paint_finish(DocumentPaintFrame *f)
 {
     DCHECK(f != NULL, "a paint was finished through nothing");
     if (f->walk != NULL) {
+        uint32_t bars[2];
         size_t n;
         lxb_dom_element_t *const *el = box_paint_scrollers(f->walk, &n);
 
@@ -410,15 +374,15 @@ void document_paint_finish(DocumentPaintFrame *f)
         f->measure = NULL;
         /* A false answer is a painter that met an operand it could not compute and stopped; every mark it laid
            stays in the list, so the frame is a partial picture rather than none. */
+        box_paint_window_bars(f->walk, &bars[0], &bars[1]);
         f->complete = box_paint_end(f->walk);
         f->walk = NULL;
         if (document_paint_is_patched(f)) {
             dp_place_standing(f, f->kept->n);
-            if (f->complete) dp_window_bars(f);
+            dp_place(f, 1, bars[0], bars[1]);
             f->piece = f->piece_n ? realloc(f->piece, f->piece_n * sizeof *f->piece) : f->piece;
             f->piece_cap = f->piece_n;
         } else {
-            if (f->complete) dp_window_bars(f);
             f->elements = dp_element_count(f->root);
         }
         if (f->complete) {
@@ -501,7 +465,7 @@ uint32_t document_paint_canvas_color(const DocumentPaintFrame *f)
 }
 
 /* The layout of a finished frame (quickjs.h's JSRecordLayout), by which a published frame's object releases,
-   marks and writes it: the title's bytes, the display list's marks, its bitmaps with their pixels and its paths
+   marks and writes it: the display list's marks, its bitmaps with their pixels and its paths
    with their doubles and their gradients' stops, its gradient images with their stops and interpolations, each
    array exactly its count (display_list_seal), and the three pointers a frame holds only
    while it paints. */
@@ -645,12 +609,7 @@ static uint32_t dp_embeds(const void *r)
 {
     return ((const DocumentPaintFrame *)r)->embed_n;
 }
-static uint32_t dp_title_bytes(const void *r)
-{
-    return ((const DocumentPaintFrame *)r)->title_n;
-}
 static const JSRecordField DP_FRAME_FIELDS[] = {
-    { offsetof(DocumentPaintFrame, title), JS_REC_POD_ARRAY, 1, dp_title_bytes, NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, v), JS_REC_POD_ARRAY, sizeof(DisplayMark),
       dp_marks, NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, img), JS_REC_INLINE_ARRAY, 0, dp_bitmaps,
@@ -712,16 +671,7 @@ void document_paint_frame_free(JSContext *ctx, DocumentPaintFrame *f)
     free(f->embed);
     free(f->measure);
     display_list_free(&f->dl);
-    free(f->title);
     free(f);
-}
-
-const char *document_paint_title(const DocumentPaintFrame *f, size_t *n)
-{
-    DCHECK(f != NULL && n != NULL, "a frame's title was asked of no frame, or with nowhere to put its length");
-    *n = f->title_n;
-    /* A frame restored from its record holds no buffer for an empty title. */
-    return f->title_n ? f->title : "";
 }
 
 bool document_paint_embeds(const DocumentPaintFrame *f)

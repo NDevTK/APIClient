@@ -209,6 +209,7 @@ static bool ltc_theme_part_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx
                                                                           : NATIVE_THEME_PART_RADIO,
                            inline_size, block_size);
     DCHECK(inline_size->px == block_size->px, "a checkbox or radio theme part is not square");
+    *inline_size = *block_size = css_px_scale(*inline_size, css_effective_zoom(el));
     return true;
 }
 
@@ -231,15 +232,16 @@ static CssPx ltc_menu_list_line(lxb_dom_element_t *el, LayoutThemeAppearance app
 
 /* LayoutThemeDefault::PopupInternalPaddingStart and End (inline) and Top and Bottom (block) of a select whose
    effective appearance is not `none`: 4, 1 plus the menu list arrow (MenuListArrowWidthInDIP, the
-   kScrollbarUpArrow part's width, at an effective zoom of 1), and 1 and 1; all 0 for `none`. */
-static void ltc_menu_list_padding(LayoutThemeAppearance appearance, CssPx *inline_pad, CssPx *block_start,
-                                  CssPx *block_pad)
+   kScrollbarUpArrow part's width), and 1 and 1, all at the select's effective zoom; all 0 for `none`. */
+static void ltc_menu_list_padding(lxb_dom_element_t *el, LayoutThemeAppearance appearance, CssPx *inline_pad,
+                                  CssPx *block_start, CssPx *block_pad)
 {
+    double zoom = css_effective_zoom(el);
     CssPx arrow, unused;
 
     native_theme_part_size(NATIVE_THEME_PART_SCROLLBAR_UP_ARROW, &arrow, &unused);
-    *inline_pad = appearance != LAYOUT_THEME_APPEARANCE_NONE ? css_px(4.0 + 1.0 + arrow.px) : css_px(0.0);
-    *block_start = appearance != LAYOUT_THEME_APPEARANCE_NONE ? css_px(1.0) : css_px(0.0);
+    *inline_pad = appearance != LAYOUT_THEME_APPEARANCE_NONE ? css_px((4.0 + 1.0 + arrow.px) * zoom) : css_px(0.0);
+    *block_start = appearance != LAYOUT_THEME_APPEARANCE_NONE ? css_px(zoom) : css_px(0.0);
     *block_pad = css_px(2.0 * block_start->px);
 }
 
@@ -261,7 +263,7 @@ static bool ltc_menu_list_size(lxb_dom_element_t *el, CssPx *inline_size, CssPx 
         return false;
     }
     if (!layout_theme_select_uses_menu_list(el)) return false;
-    ltc_menu_list_padding(appearance, &inline_pad, &block_start, &block_pad);
+    ltc_menu_list_padding(el, appearance, &inline_pad, &block_start, &block_pad);
     *inline_size = css_px(ceil(intrinsic_menu_list_label_width(el).px) + inline_pad.px);
     *block_size = appearance != LAYOUT_THEME_APPEARANCE_NONE ? css_px_add(ltc_font_height(el), block_pad)
                                                              : ltc_menu_list_line(el, appearance);
@@ -336,7 +338,7 @@ bool layout_text_control_baseline(lxb_dom_element_t *el, CssPx *from_content_top
         LayoutThemeAppearance appearance = layout_theme_effective_appearance(el);
         CssPx inline_pad, block_start, block_pad, inner;
 
-        ltc_menu_list_padding(appearance, &inline_pad, &block_start, &block_pad);
+        ltc_menu_list_padding(el, appearance, &inline_pad, &block_start, &block_pad);
         line = ltc_menu_list_line(el, appearance);
         inner = css_px_add(line, block_pad);
         content = used_value_content_px(el, true);

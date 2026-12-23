@@ -366,6 +366,9 @@ void element_view_enclosing_box_px(const CssPx (*r)[4], size_t n, CssPx out[4]);
    defect §per-realm names — one fact answered from two places.
    `px` carries the environment fact it derives from (css_length.h) and the domain rides the answer. */
 JSValue element_view_length_long(JSContext *ctx, CssPx px);
+/* `px` of `el`'s own box as a `long` member reports it: css-viewport-1 §4.1 "DOM and CSSOM interaction"'s unscaled length, by
+   `el`'s effective zoom, through the conversion above. */
+JSValue element_view_unscaled_long(JSContext *ctx, lxb_dom_element_t *el, CssPx px);
 
 /* §6's step-3 FRAGMENT COUNT — how many box fragments an element's principal box generates, which is one
    question and two crashes. §6's `getClientRects()` returns one DOMRect per fragment; §7's `offsetWidth` and

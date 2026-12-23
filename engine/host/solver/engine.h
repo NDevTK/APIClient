@@ -18,6 +18,7 @@
 #include "core/json_buf.h"   /* JsonBuf: engine_sale_census_json writes into the caller's */
 #include "core/loader/script_type.h"   /* ScriptType: which HTML §8.1.4.4 run algorithm runs a row */
 #include "core/timing/task_source.h"   /* TaskSource: the HTML §8.1.7.1 task source, if any, that queued a row */
+#include "solver/journal.h"
 #include "solver/step_unit.h"          /* the arms of flow_step; EngineStepUnitRuns counts per arm */
 #include "solver/step_answer.h"        /* what engine_sched_step answers its host */
 #include "solver/reply_record.h"       /* the words a provide states its answer in */
@@ -233,9 +234,9 @@ void engine_set_timer_active_hook(int (*fn)(JSContext *ctx));
    the enqueue asserts that it was. */
 void engine_task_arrival(uint64_t seq);
 /* HTML §8.1.7.3's in-parallel half, the rendering task source (rendering.h). Asked immediately before the timer
-   step: both are due on the one virtual clock, and this one defers to a timer that expires first. `starved` reads
-   whether rendering goes ahead of a ready task, and `queue_ahead` queues its task there. */
-void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*starved)(JSContext *ctx),
+   step: both are due on the one virtual clock, and this one defers to a timer that expires first. `goes_ahead` reads
+   whether rendering can go ahead of a ready task, `at_once` or when it is starved, and `queue_ahead` queues its task there. */
+void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*goes_ahead)(JSContext *ctx, bool at_once),
                                 void (*queue_ahead)(JSContext *ctx));
 /* The event loop's idle rung: Cooperative Scheduling of Background Tasks §5.1 Start an idle period algorithm
    and §5.2 Invoke idle callbacks algorithm (core/scheduling/idle_callback.h). Asked below rendering and timers,
@@ -274,14 +275,14 @@ void engine_set_checkpoint_hook(void (*fn)(JSContext *ctx));
  *   - The flow's own scheduler step, when `restartable` (solver_decide_restartable) says re-running the step
  *     reaches the asking code again. The sibling is assembled here with no frame and replays its recorded arm.
  *     Returns 0: nothing is owed and the FORKED bit is not raised.
- * A C body that is neither has no resume point, and this DFAILs naming `site`; the fix is to declare it with
- * JS_CFUNC_STEP_DEF, never to ask less. It does not stash unconditionally, because an unconsumed stash would
- * abort the next fork far from its cause. `asked` is the constraint key, or NULL. `assumed_slot` and `env_slot`
+ * A C body that is neither has no resume point, and this DFAILs naming `site`: declare it with JS_CFUNC_STEP_DEF. An
+ * unconsumed stash would abort the next fork far from its cause, so it stashes for no other caller. `asked` is the constraint key, or NULL. `assumed_slot` and `env_slot`
  * are the sibling's priced arm (solver/flow.h's FlowPathMarks) and `priced_name` its subject's root, non-NULL
- * exactly when one of them is a slot; `against` is that arm's FlowForcedBy where its example contradicts it. Requires
- * a running flow in a forking session (asserted). */
+ * exactly when one of them is a slot; `against` is that arm's FlowForcedBy where its example contradicts it,
+ * `branch` the question it answers (FlowBranchKind). Requires a running flow in a forking session (asserted). */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against);
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against,
+                        int branch);
 
 /* Whether this session forks at all (explore vs verify). The interpreter and step driver read the policy
  * through the flow-control hook table, whose absent `branch`/`outcome` already mean the ordinary arm (-1, or
@@ -472,9 +473,13 @@ typedef struct {
    task boundary, where the timeline runs core/input/mouse_event_manager.h's. Host time, between steps; only in the
    person's non-forking world (asserted). */
 void engine_person_pointer(uint32_t doc, const EnginePointer *a);
-/* Whether a move the zone handed waits for its timeline: the zone holds the next one until none does, so a busy page's
-   queue holds one move at most between two presses. */
-int engine_person_move_waiting(void);
+/* Whether a move or a wheel the zone handed waits for its timeline, which takes one a frame (engine.c's engine_act_turn): the
+   zone holds the next one until none does, and gathers the wheels, so a busy page's queue holds one at most between two
+   presses. */
+int engine_person_gathered_waiting(void);
+/* How many of the person's acts have come to the running timeline: the ones it performed and, in the person's world, the ones
+   waiting for it. */
+int64_t engine_person_acts_come(void);
 /* A mouse wheel the person turned over a document: the pointer's point, the delta in CSS pixels as WheelEvent states it
    (positive rightwards and downwards) and the ENGINE_KEY_* modifiers held. */
 typedef struct {
@@ -1058,22 +1063,25 @@ void engine_perform_rebuilt(struct Flow *f, const char *record, int64_t at, int6
 /* Append a question `f`'s path held queued when its park handed it back (flow.h's `op_back`), as the cold tier read
    it, in queue order. */
 void engine_perform_back_rebuilt(struct Flow *f, const char *record);
-/* A join the cold tier read off `f`'s recipe, naming the joined document `name` (its world-registry name): owed and
-   due at reply clock `at` when `owed` (flow.h's `join_q`), else taken by its path at reply clock `at` (`join_log`),
-   and `taken` when the member is restored and its parked run had laid it. Read in the order the park wrote them. */
-void engine_join_rebuilt(struct Flow *f, const char *name, int64_t at, bool taken, bool owed);
-/* A refusal the cold tier read off `f`'s recipe: its path took the trusted zone's refusal `why` of its park at slot
-   `slot`, whose request was `req` (`method url`; flow.h's `decl_slot`), counted by another build's run when `foreign`. Read in the order the park
-   wrote them. */
-void engine_decline_rebuilt(struct Flow *f, int64_t slot, const char *req, const char *why, bool foreign);
+/* An entry of `f`'s journal as the cold tier read it (solver/journal.h), each kind in the order the park wrote it: a join
+   of the document `name` (its world-registry name) due at reply clock `due`, `taken` where the member is restored past
+   its take; and a refusal `why` of the park at `slot`, whose request was `req` (`method url`), recorded by another
+   build's run when `foreign`. */
+void engine_join_rebuilt(struct Flow *f, const char *name, int64_t due, bool taken);
+void engine_refusal_rebuilt(struct Flow *f, int64_t slot, int64_t due, const char *req, const char *why, bool foreign);
 /* A candidate `f` standing on a route whose path took the operations `log` at the reply clocks `at`, asked at the
    points `sent` (`n` of them, its flow.h `op_log`, `op_at` and `op_sent`): those past what `f` already holds (a cut
    arm holds its snapshot's, a prefix, whose entries past `op_done` its snapshot's replay still owed) are owed to its
    replay. */
 void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *at, const int64_t *sent, int n);
-/* …and the joins that route's path took (`n` documents `docs` at reply clocks `at`, its flow.h `join_log` and
-   `join_at`): those past what `f` already holds leave its queue and are owed to its replay at the route's clock. */
-void engine_join_route_owed(struct Flow *f, const uint32_t *docs, const int64_t *at, int n);
+/* …and the joins that route's path was handed, `route`, in place of `f`'s own of the same documents; one the route never
+   was is taken after them. */
+void engine_join_route_owed(struct Flow *f, const Journal *route);
+/* Writes where the page's own run stands (flow.h's flow_page_run) as one JSON object at the end of `b`: how many paths are
+   of it and what the furthest is doing, its work, the requests it made and the person's acts it took again, out of those
+   it was given; the request or operation it waits for; what its class was served, an open step's work left out; and, where
+   none stands, why the last one left. */
+void engine_page_run_json(JsonBuf *b);
 /* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
    it left and the deepest program it started are this document's, raised into the row census (the deepest row
    left, the deepest program started) as ENGINE_LEAVE_ROW and the compile raise them for a cursor moved here. */

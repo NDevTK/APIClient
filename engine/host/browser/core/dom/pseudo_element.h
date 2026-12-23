@@ -19,6 +19,7 @@
 #include <stddef.h>
 
 #include <lexbor/css/selectors/pseudo_const.h>
+#include <lexbor/selectors/selectors.h>
 #include <lexbor/html/html.h>
 
 #include "check.h"
@@ -27,6 +28,8 @@ typedef struct PseudoElement {
     lxb_html_element_t                   element;       /* first: an lxb_dom_element_t * names the record */
     lxb_dom_element_t                   *originating;   /* borrowed; a source-document element, or an instance's parent */
     lxb_css_selector_pseudo_element_id_t id;            /* __UNDEF for an instance and an anonymous box */
+    uint32_t                             scrollbar_state; /* a part of a scroll bar's: which, as its pseudo-classes tell it
+                                                             (lxb_selectors_scrollbar_state_t) */
     lxb_dom_element_t                   *corresponding; /* borrowed; the element an instance copies, else NULL */
     lxb_dom_element_t                   *tree_root;     /* borrowed; the element the root of its shadow tree copies */
     lxb_dom_node_t                      *cell_first;    /* borrowed; the node of an anonymous cell's first member, else NULL */

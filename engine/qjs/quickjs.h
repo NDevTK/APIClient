@@ -3464,6 +3464,9 @@ typedef struct JSConcolicHooks {
     /* Whether IsCallable(Get(v, key)) is false for every value the unknown `v` can be — 1 when the host can say
        so, 0 when it cannot. 27.5.1.3 step 2.i asks it of an unknown resolution with no example for `then`. */
     int (*member_never_callable)(JSContext *ctx, JSValueConst v, JSAtom key);
+    /* Whether neither `link`, an unknown prototype, nor any link above it holds an enumerable String key in every world:
+       14.7.5.10.2.1's walk is then over at it whatever it is. 0 when the host cannot say. */
+    int (*link_enumerates_nothing)(JSContext *ctx, JSValueConst link);
     /* Whether Get(v, key) completes normally for every value the unknown `v` can be — 1 when the host can say so,
        0 when it cannot. 27.5.1.3 step 2.g's abrupt `then` read is a completion only where this answers 0. */
     int (*member_get_never_throws)(JSContext *ctx, JSValueConst v, JSAtom key);
@@ -3735,7 +3738,7 @@ typedef struct JSConcolicHooks {
 #define JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(X) \
     X(derived) X(example) X(call) X(type_fix) X(type_facet) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
-    X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
+    X(string_length_reached) X(json_parse) X(member_never_callable) X(link_enumerates_nothing) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
     X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(base_nullish) X(global_bound) X(global_unbound) X(key_owner) \
     X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array) X(add) X(cmp) X(rel)     \
