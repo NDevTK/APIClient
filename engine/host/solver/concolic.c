@@ -4938,6 +4938,17 @@ int concolic_root_delivered_any(const char *root)
     return 0;
 }
 
+int concolic_root_attackers_any(const char *root)
+{
+    const char *p;
+    size_t n;
+    int row;
+
+    for (int i = 0; root_member(root, i, &p, &n); i++)
+        if ((row = attacker_row(p, n)) >= 0 && g_srcs[row].deliver != SRC_DELIVER_USER_INPUT) return 1;
+    return 0;
+}
+
 int concolic_root_delivered_all(const char *root)
 {
     const char *p;

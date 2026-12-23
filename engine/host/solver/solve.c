@@ -277,7 +277,7 @@ typedef struct {
     AttackMissing *missing;
     int nmissing;
     char *forced_poc;
-    /* Whether such a fire rested on the state this search's own source is and nothing else, so no other fire of it
+    /* Whether such a fire rested on this search's own source alone, state or typed text, so no other fire of it
        rests on less and it seeds nothing further. */
     int settled;
     /* The runway position as its two halves, emitted as `runwayWalked`/`runwayOf`, so a best of 3/8000 is not
@@ -698,7 +698,8 @@ static int fire_forced(JSContext *ctx, Flow *f, Cand *e) {
     DCHECK(f == flow_running(), "a forced fire was recorded for a flow that does not hold the thread");
     candidate_measured();   /* the list is this candidate's output */
     e->fired_forced++;
-    if (n == 1 && !strcmp(missing[0].kind, "state") && !concolic_root_delivered_any(e->root)) {
+    if (n == 1 && (!strcmp(missing[0].kind, "state") || !strcmp(missing[0].kind, "typed")) &&
+        !concolic_root_attackers_any(e->root)) {
         e->settled = 1;
         search_settled(e);
     }
