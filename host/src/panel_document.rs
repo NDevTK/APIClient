@@ -250,13 +250,15 @@ pub struct PanelState {
     pub solver: Solver,
 }
 
-/// Where the solving of the page stands.
+/// Where the work on the page in view stands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Solver {
     /// It waits for the last session's host to write its own solving down.
     Waiting,
     Running,
-    /// It ran what it could reach.
+    /// The solver ran what it could reach, and the page itself is loading or at work on a task or a frame.
+    Page,
+    /// The solver ran what it could reach, and the page rests.
     Done,
     /// Every engine that solved is gone.
     Stopped,
@@ -706,6 +708,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
     let run = match state.solver {
         Solver::Waiting => "solver waits: the last visit is being saved",
         Solver::Running => "solver running",
+        Solver::Page => "solver done, the page still works",
         Solver::Done => "solver done",
         Solver::Stopped => "solver stopped: its engine ended",
     };

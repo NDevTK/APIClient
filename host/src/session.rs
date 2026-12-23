@@ -130,6 +130,10 @@ const PEER_RECORD_LATENCY_WORK: u64 = 5_000_000;
 /// A placeholder: no measurement chose it.
 const PICK_LAG: u64 = 3;
 
+/// How long the page in view works without a rest before the window says so: the length from which Long Tasks API §1
+/// Introduction counts a task as one the person notices.
+const LONG_TASK: Duration = Duration::from_millis(50);
+
 /// How long the person waits on a page that is asked to unload, as Chrome does (render_frame_host_impl.cc's
 /// kUnloadTimeout, 500 ms): on a check if unloading is canceled, before a navigation's fetch or a close of the browser
 /// goes on as if the page answered "continue", and on a closed page's unloading. Measured in Chrome 155.0.8059.84: the
@@ -665,6 +669,8 @@ struct Instance {
     left: bool,
     /// The unload of the document it left ended (`unload.done`).
     unloaded: bool,
+    /// Since when the page it shows the person is at work without a rest.
+    busy: Option<Instant>,
     /// Its page is left and unloaded, so its frontier is written down and its process ends (end_left).
     ends: bool,
     /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
@@ -2914,6 +2920,7 @@ impl Session {
             seated_at: None,
             after_unload: None,
             unloaded: false,
+            busy: None,
             ends: false,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
@@ -3101,10 +3108,45 @@ impl Session {
         }
     }
 
+    /// Where the work on the page in view stands, the one state the toggle and the panel show. The solving instances of pages
+    /// the person left count for nothing here; one that rests until something new reaches it has run what it could.
+    fn solver(&self) -> Solver {
+        let loading = self.view.as_ref().is_some_and(|v| v.shown.loading);
+        let of = |i: &usize| !self.instances[*i].observed && self.stage(*i) != 2;
+        let own: Vec<State> = (0..self.instances.len())
+            .filter(of)
+            .map(|i| self.instances[i].state)
+            .collect();
+        let busy = |x: &Instance| x.busy.is_some_and(|t| t.elapsed() >= LONG_TASK);
+        if !self.waiting_trunks.is_empty() {
+            Solver::Waiting
+        } else if own.is_empty() || own.contains(&State::Running) {
+            Solver::Running
+        } else if own.iter().all(|s| *s == State::Gone) {
+            Solver::Stopped
+        } else if loading || self.instances.iter().any(busy) {
+            Solver::Page
+        } else {
+            Solver::Done
+        }
+    }
+
+    /// When the page in view, at work now, will have been so for LONG_TASK, while the window says it is done.
+    fn busy_due(&self) -> Option<Instant> {
+        let done = self
+            .view
+            .as_ref()
+            .is_some_and(|v| v.panel.solver == Solver::Done);
+        let since = self.instances.iter().filter_map(|x| x.busy);
+        since.map(|t| t + LONG_TASK).min().filter(|_| done)
+    }
+
     /// Each instance's standing in the sharing of the system's room: the person's pages in view, what has work to run, and
     /// what has none.
     fn stand(&mut self) {
         for x in &mut self.instances {
+            x.busy = (x.observed && !x.left && x.state == State::Running)
+                .then(|| x.busy.unwrap_or_else(Instant::now));
             if x.process.peer_id().is_none() {
                 continue;
             }
@@ -3439,6 +3481,7 @@ impl Session {
                 .chain(early_due)
                 .chain(quit_due)
                 .chain(self.close_due())
+                .chain(self.busy_due())
                 .min();
             let next = self.pump.next_any(due).unwrap_or_else(|| {
                 assert!(
@@ -3599,6 +3642,7 @@ impl Session {
     /// person's answer to the wait. The instance states each act it performs as `person.act`, at its target and
     /// due point, which `relay_person_act` hands the solving instance re-executing that world.
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
+        let solver = self.solver();
         let Some(v) = &mut self.view else {
             return;
         };
@@ -3800,19 +3844,6 @@ impl Session {
         let page = v.history.current_url();
         let moved = page.is_some_and(|url| v.panel.api.on_page(url));
         let api = v.panel.api.fold(feed) || moved;
-        // One that rests until something new reaches it has run what it could.
-        let mut solvers = self.instances.iter().filter(|x| !x.observed).peekable();
-        let gone = self.instances.iter().filter(|x| !x.observed);
-        let mut gone = gone.map(|x| x.state == State::Gone).peekable();
-        let solver = if !self.waiting_trunks.is_empty() {
-            Solver::Waiting
-        } else if solvers.peek().is_none() || solvers.any(|x| x.state == State::Running) {
-            Solver::Running
-        } else if gone.peek().is_some() && gone.all(|g| g) {
-            Solver::Stopped
-        } else {
-            Solver::Done
-        };
         let turned = std::mem::replace(&mut v.panel.solver, solver) != solver;
         if api || refused || gaps || findings || turned {
             let findings = v.panel.findings.count(Section::Proven).0;
@@ -7977,6 +8008,7 @@ impl Session {
             last_partial: Instant::now(),
             partial_took: Duration::ZERO,
             unloaded: false,
+            busy: None,
             ends: false,
             partial_owed: false,
             inbox: Vec::new(),
