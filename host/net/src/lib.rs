@@ -127,6 +127,8 @@ struct Out {
     proxy: Option<String>,
     peer: broker::Peer,
     credentials: CredentialState,
+    /// The zone gave the send up (`cancel`): its answer is dropped.
+    cancelled: bool,
 }
 
 /// The running network process, held in the zone's pump. Sends are issued without waiting: each is answered
@@ -292,10 +294,10 @@ impl NetProcess {
 
     /// Closes the channel, which ends the process's loop, and answers how it ended within the pump's grace.
     pub fn finish(mut self) -> Exit {
+        let unanswered = self.out.values().filter(|o| !o.cancelled).count();
         assert!(
-            self.out.is_empty(),
-            "the network process was ended with {} sends unanswered",
-            self.out.len()
+            unanswered == 0,
+            "the network process was ended with {unanswered} sends unanswered"
         );
         match self.peer.take() {
             Some(p) => p.end_and_reap(END_GRACE),
@@ -363,9 +365,24 @@ impl NetProcess {
                 proxy,
                 peer,
                 credentials,
+                cancelled: false,
             },
         );
         Ok(id)
+    }
+
+    /// Gives up send `id`, which is out: the process ends it as it stands and no answer of it is handed on.
+    pub fn cancel(&mut self, id: u64) {
+        let out = self
+            .out
+            .get_mut(&id)
+            .expect("a send is cancelled while it is out");
+        assert!(!out.cancelled, "send {id} is cancelled once");
+        out.cancelled = true;
+        self.peer
+            .as_ref()
+            .expect("a process with a send out has its peer")
+            .send(ToProcess::Cancel { id }.encode());
     }
 
     /// Test only: the zone sends bodies in UploadChunk messages of at most `bytes` bytes, so a test crosses a
@@ -511,11 +528,11 @@ impl NetProcess {
                 return Ok(None);
             }
         };
-        if self.out.remove(&id).is_none() {
+        let Some(out) = self.out.remove(&id) else {
             return Err(format!(
                 "the network process answered id {id}, which is no send that is out"
             ));
-        }
+        };
         self.proxy_auth.end(id);
         self.written.remove(&id);
         if self.connecting.as_ref().is_some_and(|c| c.send == id) {
@@ -524,7 +541,7 @@ impl NetProcess {
             ));
         }
         self.record_once();
-        Ok(Some((id, answer)))
+        Ok((!out.cancelled).then_some((id, answer)))
     }
 
     /// Send `id`'s CONNECT met a 407 whose sanitized head is `head`, which is input: a send that is out through an
@@ -725,9 +742,11 @@ impl NetProcess {
     fn answer_all(&mut self, why: &str, done: &mut Vec<(u64, Answer)>) {
         self.connecting = None;
         self.written.clear();
-        for id in std::mem::take(&mut self.out).into_keys() {
+        for (id, out) in std::mem::take(&mut self.out) {
             self.proxy_auth.end(id);
-            done.push((id, Err(SendError::Network(why.to_owned()))));
+            if !out.cancelled {
+                done.push((id, Err(SendError::Network(why.to_owned()))));
+            }
         }
     }
 
