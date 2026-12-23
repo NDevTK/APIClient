@@ -45,6 +45,8 @@ void node_text_visit(JSContext *ctx, void *s, JSStepVisit *v);
 /* A getter id over DOM §4.11's child text content, the textContent getter's element arm walking Text children
    only: HTML §4.12.1 The script element's `text` getter. Declared per agent. */
 int node_child_text_getter_id(JSContext *ctx);
+/* …and of a `DOMString text` whose setter steps are string replace all within the element (HTML §4.5.1 The a element). */
+int node_text_replace_setter_id(JSContext *ctx);
 /* A getter id over DOM §4.4's get text content, for HTMLScriptElement's own `textContent`. Declared per agent. */
 int node_text_content_getter_id(JSContext *ctx);
 
