@@ -17,7 +17,7 @@
 METRIC(live, "live", GAUGE, "member", AGENT, "solver/cold.c", INT)
 METRIC(framed, "framed", GAUGE, "member", AGENT, "solver/cold.c", INT)
 METRIC(blocked, "blocked", GAUGE, "member", AGENT, "solver/cold.c", INT)
-METRIC(owed, "owed", GAUGE, "member", AGENT, "solver/flow.c", INT)
+METRIC(owed, "owed", GAUGE, "member", AGENT, "solver/engine.c", INT)
 /* `finished` and `sold` carry their two populations: an exploration flow retiring is coverage
    gained, a candidate member retiring is search spent on a payload that did not fire.
    `*Cands` count members, not sessions — engine_sibling_assemble copies the candidate identity
@@ -423,6 +423,7 @@ METRIC(paged_park_spent, "pagedParkSpent", LIFETIME, "ask", PROCESS, "solver/eng
    bytes and frozen segments (the second also in `chainSpilled`). */
 METRIC(park_moved_stubs, "parkMovedStubs", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 METRIC(park_moved_segs, "parkMovedSegs", LIFETIME, "segment", PROCESS, "solver/engine.c", INT)
+METRIC(park_given_back, "parkGivenBack", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 /* …and the written stubs whose snapshot the stop's park shed before its walk, since each one's record is its
    recipe: sheds counted in `snapsShed` that are no exit of `pagedAsks`. */
 METRIC(park_shed_stubs, "parkShedStubs", LIFETIME, "member", PROCESS, "solver/engine.c", INT)

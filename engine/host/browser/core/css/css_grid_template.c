@@ -6,10 +6,12 @@
 #include <strings.h>
 
 #include "check.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_grid_template.h"
 #include "core/css/css_grid_template_areas.h"
 #include "core/css/css_length.h"
+#include "core/css/css_math.h"
 #include "core/css/css_shorthand.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -130,15 +132,7 @@ static int gt_tokens_into(const char *v, size_t n, GtTok **out)
             v++;
             t[k].kind = GT_TOK_NAMES;
         } else {
-            int depth = 0;
-
-            while (v < end && (depth > 0 || (!isspace((unsigned char)*v) && *v != '/' && *v != '[' &&
-                                             *v != '"' && *v != '\''))) {
-                if (*v == '(') depth++;
-                else if (*v == ')' && --depth < 0) return -1;
-                v++;
-            }
-            if (depth != 0) return -1;
+            v = css_component_value_end(v, end);
             t[k].kind = GT_TOK_WORD;
         }
         t[k].s = s;
@@ -151,7 +145,7 @@ static int gt_tokens_into(const char *v, size_t n, GtTok **out)
 /* ---- §7.2's track sizes -----------------------------------------------------------------------------------
    Each production is checked and written in its canonical specified form: keywords lower-cased, a flex or a
    length number in css_length.h's CSS number form with its unit lower-cased (a unitless zero is
-   `0px`), a math function as written, and `, ` between a function's arguments. `*fixed` reports a
+   `0px`), a math function as css-values-4 §10.13 serializes it, and `, ` between a function's arguments. `*fixed` reports a
    `<fixed-breadth>` or a `<fixed-size>`, which §7.2's `<auto-track-list>` requires beside an `<auto-repeat>`. */
 
 /* A literal number followed by `unit`-letters (or `%`) over the whole span: the number's value and the unit. */
@@ -217,7 +211,10 @@ static bool gt_breadth(const char *s, size_t n, bool inflexible, GtBuf *out, boo
         free(num);
         return true;
     }
-    gt_put(out, s, n);
+    unit = css_math_specified_serialize(s, n, LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE, LXB_CSS_NUMBER_FORM_CSSOM);
+    if (unit == NULL) return false;
+    gt_puts(out, unit);
+    free(unit);
     return true;
 }
 

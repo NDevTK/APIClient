@@ -57,6 +57,8 @@ pub enum Intent {
     Back,
     Forward,
     Reload,
+    /// The loading of the page, and the navigation away from it, stopped.
+    Stop,
     Address,
     /// The solver panel opened or closed.
     Panel,
@@ -76,6 +78,7 @@ impl Shown for ChromeState {
             b"back" => Intent::Back,
             b"forward" => Intent::Forward,
             b"reload" => Intent::Reload,
+            b"stop" => Intent::Stop,
             b"address" => Intent::Address,
             b"panel" => Intent::Panel,
             _ => return None,
@@ -100,6 +103,7 @@ align-items: center; padding: 0 10px; }\
 border-bottom: 1px solid #dadce0; }\
 .button { width: 32px; height: 32px; line-height: 32px; text-align: center; font-size: 18px; color: #3c4043; }\
 .button.off { color: #bdc1c6; }\
+.button.none { display: none; }\
 #omnibox { flex-grow: 1; height: 30px; line-height: 30px; margin-left: 6px; padding: 0 14px; \
 background: #f1f3f4; cursor: text; border-radius: 15px; white-space: nowrap; overflow: hidden; }\
 #omnibox.editing { background: #ffffff; border: 2px solid #1a73e8; line-height: 26px; }\
@@ -145,6 +149,7 @@ pub fn document() -> String {
          <div id=\"crashed\" class=\"off\">This page crashed. Reload to try again.</div></div><div id=\"bar\"><div id=\"back\" class=\"button\" data-intent=\"back\">&#x2190;</div>\
          <div id=\"forward\" class=\"button\" data-intent=\"forward\">&#x2192;</div>\
          <div id=\"reload\" class=\"button\" data-intent=\"reload\">&#x21BB;</div>\
+         <div id=\"stop\" class=\"button none\" data-intent=\"stop\">&#x2715;</div>\
          <div id=\"omnibox\" data-intent=\"address\"><span id=\"address\"></span><span id=\"caret\"></span>\
          <span id=\"address-after\"></span></div><div id=\"panel\" data-intent=\"panel\"><span id=\"panel-found\">\
          </span><span id=\"panel-findings\" class=\"off\"></span></div></div>\
@@ -212,6 +217,25 @@ pub fn records(state: &ChromeState) -> String {
         ("crashed", "class", if state.crashed { "" } else { "off" }),
         ("back", "class", button(state.can_back)),
         ("forward", "class", button(state.can_forward)),
+        // One place, as Chromium's reload button: what a click there asks is what it showed.
+        (
+            "reload",
+            "class",
+            if state.loading {
+                "button none"
+            } else {
+                "button"
+            },
+        ),
+        (
+            "stop",
+            "class",
+            if state.loading {
+                "button"
+            } else {
+                "button none"
+            },
+        ),
         ("omnibox", "class", omnibox),
         ("address", "#text", &before),
         ("caret", "class", caret),
@@ -301,7 +325,7 @@ mod tests {
             toolbar,
             "spinner\tclass\tidle\ntab-title\t#text\tExample Domain\ncrashed\tclass\toff\n\
              back\tclass\tbutton off\n\
-             forward\tclass\tbutton off\nomnibox\tclass\t\naddress\t#text\thttps://example.com/\n\
+             forward\tclass\tbutton off\nreload\tclass\tbutton\nstop\tclass\tbutton none\nomnibox\tclass\t\naddress\t#text\thttps://example.com/\n\
              caret\tclass\toff\naddress-after\t#text\t\npanel\tclass\t\n\
              panel-found\t#text\tWorking \u{B7} nothing yet\npanel-findings\tclass\toff\n\
              panel-findings\t#text\t0 findings\n"
@@ -326,6 +350,7 @@ mod tests {
             ("back", Intent::Back),
             ("forward", Intent::Forward),
             ("reload", Intent::Reload),
+            ("stop", Intent::Stop),
             ("address", Intent::Address),
             ("panel", Intent::Panel),
         ] {

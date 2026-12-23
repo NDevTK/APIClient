@@ -218,11 +218,11 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    replies_taken: the replies taken (flow_deliver_one_reply), which name the arrival slots a replay takes them at.
    entries_pushed: register entries pushed (flow_entry_next); an ordinal names the arrival a deadline races.
    cascade_inputs: the cascade inputs written (core/css/css_cascade_pass.h), a layout record's stamp and a Document's
-     style change event's (document_animations_style_stale). layout_inputs, viewport_scrolls: layout's (layout_job.h). */
+     style change event's (document_animations_style_stale). layout_inputs: layout's (layout_job.h). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, viewport_scrolls) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -263,7 +263,7 @@ enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_N
     X(int, path_pinned, 0, 1) X(int, cand_eval_owned, 0, 1) X(int, cand_at_write, 0, 1) \
     X(int, cand_markup_exec, 0, 1) X(int, cand_escaped, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) \
-    X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
+    X(uint32_t, replies_landed, 0, UINT32_MAX) X(uint32_t, answers_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
     X(uint64_t, agents[0].work, 0, INT64_MAX) \
     X(int, route_slots_end, 0, INT32_MAX) \
     X(int, orphan_claim_at, 0, INT32_MAX) X(int, orphan_want, 0, 1) X(int, orphan_seated, 0, 1) \
@@ -329,8 +329,14 @@ typedef enum {
 /* What a path performed of the person's acts it re-executes (solver/act_replay.c): the list they are of (0 for the one
    relayed to this instance, else a resumed park's), the points it took them at, shared with every path that took the
    same ones, `n` of them this path's, and how many this run has performed. A rebuild by re-execution sets `done` to 0
-   and performs each at its point. */
-typedef struct PersonPath { struct ActTakes *takes; int n, list, done; } PersonPath;
+   and performs each at its point. `hold` is the hold of answers for the first act it has not taken
+   (act_replay_holds_answers), and `yielded` one more than the act this run gave a hold up for, 0 for none: a fact of
+   the run, which a fork carries and a path taken over does not. */
+/* Where a path held back the answers not landed on it for an act: from its reply clock and decision cursor when it
+   began, `landed` one more than the answers on it then (0 for no hold), to where it gave that up with the act not taken,
+   `until_clock` -1 where it did not. */
+typedef struct ActHold { int64_t landed, from_clock, until_clock; int from_cursor, until_cursor; } ActHold;
+typedef struct PersonPath { struct ActTakes *takes; int n, list, done, yielded; ActHold hold; } PersonPath;
 
 /* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
    there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
@@ -720,9 +726,11 @@ typedef struct Flow {
     PersonPath person;
     /* solver/act_replay.c's reading of this path's reply trail for relayed act `act_seen_for - 1` (0 for none): the
        trail head it read last, the record id it read last, and the observed replies matching the act's due input
-       it counted. A cache over the path: zero in a new flow and reset by a rebuild, whose trail is read afresh. */
+       it counted, and the park the last one it needs answered. A cache over the path: zero in a new flow and reset by
+       a rebuild, whose trail is read afresh. */
     const struct ReplyTrailRow *act_seen_row;
     uint64_t act_seen_last;
+    int64_t  act_seen_slot;
     int      act_seen_n, act_seen_for;
     /* The acts another party performs this flow has been asked about since its page code last ran, whichever arm
        it took (engine.c's engine_user_scroll and engine_listener_act), each a key naming the act (malloc'd);
@@ -973,6 +981,9 @@ typedef struct Flow {
        more while the next reply has landed and a deadline its race put first runs before the delivery. A fork
        carries it; a replay re-derives it. */
     uint32_t replies_landed;
+    /* The entries of its register that landed on this path (pending_land_due), which names the point among them where
+       the path took an act of another party (solver/act_replay.h). A fork carries it; a replay re-derives it. */
+    uint32_t answers_landed;
     /* How many timers stood in the maps of active timers when this timeline's last step ended (the timer
        component's count through engine_set_timer_active_hook), or -1 while no step of it has ended in this
        session. A fork carries the parent's reading, which the arm's own first step replaces. */
@@ -2504,8 +2515,6 @@ const Flow *flow_running_cascade_writes(uint64_t *gen);
 struct LayoutJob **flow_running_layout(void);
 void  flow_running_layout_drop(void);
 void  flow_running_layout_written(void);
-void  flow_running_viewport_scrolled(void);
-uint64_t flow_running_viewport_scrolls(void);   /* 0 with no flow running */
 /* The same of the style sheets: a write raises `sheet_writes` and `cascade_inputs`, and gives the path a new state. */
 void  flow_running_sheets_written(void);
 /* Which state of the style sheets the running flow reads, a name for sharing what is derived from them: two asks of one name

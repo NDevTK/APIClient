@@ -195,6 +195,10 @@ bool viewport_canvas_region(JSContext *ctx, CssPx out[4]);
    identity, so a branch over it keeps both arms. `types` is the declared type of the member `computed`
    serializes for, as concolic_new takes it. */
 JSValue viewport_env_derived(CssPx len, const char *op, unsigned types, JSValue computed);
+/* The same seam for a value that is a function of the `n` lengths at `lens` (a track listing, a resolved matrix), whose
+   domain is the union of their facts: `op` names the crossing and every other operand of it by value. Handed back
+   unchanged where no length derives from a fact. CONSUMES `computed`. */
+JSValue viewport_env_derived_joint(const CssPx *lens, size_t n, const char *op, unsigned types, JSValue computed);
 /* The crossing of a length as its own number of CSS pixels. */
 #define VIEWPORT_LENGTH_NUMBER "the length in CSS pixels"
 

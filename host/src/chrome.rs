@@ -163,7 +163,7 @@ pub fn run<S: Shown>(
             c.gone(f);
         }
     }
-    if let Some(p) = c.process.take()
+    if let Some(mut p) = c.process.take()
         && let Err(f) = p.qjs_teardown()
     {
         bad_message::gone(World::Chrome, None, &f);

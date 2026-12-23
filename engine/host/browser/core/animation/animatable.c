@@ -7,8 +7,11 @@
 #include "core/agent_state.h"
 #include "core/animation/animatable.h"
 #include "core/animation/animation.h"
+#include "core/animation/animation_holder.h"
+#include "core/animation/css_transitions.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/document_animations.h"
+#include "core/animation/keyframe_effect.h"
 #include "core/animation/style_change_event.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"
@@ -28,22 +31,31 @@ static uint32_t an_len(JSContext *ctx, JSValueConst arr)
 }
 
 /* Is the animation's associated effect's target `root` or below it (an inclusive descendant when `inclusive`,
-   §4.6.7's two definitions)? */
+   §4.6.7's two definitions)? A subtree has the pseudo-elements that generate boxes. */
 static bool targets_within(JSContext *ctx, JSValueConst animation, lxb_dom_node_t *root, bool inclusive,
                            bool subtree)
 {
-    JSValue slots = animation_slots(ctx, animation), fx = JS_GetPropertyStr(ctx, slots, "effect"), t;
+    JSValue slots = animation_slots(ctx, animation), fx = JS_GetPropertyStr(ctx, slots, "effect"), t, of;
     lxb_dom_node_t *n;
-    bool within = false;
+    bool within = false, pseudo;
 
     JS_FreeValue(ctx, slots);
     if (!JS_IsObject(fx)) { JS_FreeValue(ctx, fx); return false; }
     t = JS_GetPropertyStr(ctx, fx, "target");
+    of = JS_GetPropertyStr(ctx, fx, "pseudo");
     JS_FreeValue(ctx, fx);
     n = node_of(t);
+    pseudo = JS_IsString(of);
+    if (pseudo) {
+        JSValue holder = animation_holder_for(ctx, t, of, false);
+
+        if (!JS_IsObject(holder) || !css_transitions_found_rendered(ctx, holder)) n = NULL;
+        JS_FreeValue(ctx, holder);
+    }
+    JS_FreeValue(ctx, of);
     JS_FreeValue(ctx, t);
     if (n == NULL) return false;
-    if (n == root) within = inclusive;
+    if (n == root) within = inclusive && (!pseudo || subtree);
     else if (subtree)
         for (n = n->parent; n != NULL && !within; n = n->parent) within = n == root;
     return within;
@@ -117,16 +129,9 @@ static int js_get_animations_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
             return JS_STEP_ABRUPT;
         }
     } else {
-        JSValueConst options = argc > 0 ? argv[0] : JS_UNDEFINED;
-        JSValue pseudo = idl_dict_get(ctx, options, "pseudoElement");
-
         DCHECK(target != NULL && target->type == LXB_DOM_NODE_TYPE_ELEMENT,
                "Element.getAnimations ran on a receiver the declaration's brand did not refuse");
-        if (!JS_IsNull(pseudo) && !JS_IsUndefined(pseudo))
-            DFAIL("Web Animations §6.8 getAnimations() step 2 was given a pseudoElement — build its pseudo-element "
-                  "parsing and the CSS animations a pseudo-element owns, which this build generates for none");
-        JS_FreeValue(ctx, pseudo);
-        subtree = idl_dict_bool(ctx, options, "subtree");
+        subtree = idl_dict_bool(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, "subtree");
     }
     rc = style_change_event_run_for(ctx, hdr, &s->walk, target);
     if (rc) return rc;
@@ -142,6 +147,7 @@ static const IdlStepDecl GA_DECL = {
 void animatable_install_element_members(JSContext *ctx, JSValueConst element_proto)
 {
     DCHECK(g_id_element >= 0, "Element.getAnimations was installed before Web Animations was declared");
+    keyframe_effect_install_element_members(ctx, element_proto);
     idl_install_method(ctx, element_proto, "getAnimations", g_id_element);
 }
 
@@ -154,14 +160,14 @@ void animatable_install_document_or_shadow_root_members(JSContext *ctx, JSValueC
 void animatable_init(JSContext *ctx)
 {
     static const IdlArgType ARGS[1] = { IDL_DICT };
-    /* GetAnimationsOptions: `CSSOMString? pseudoElement = null`, `boolean subtree = false`, in sorted order. */
+    /* GetAnimationsOptions' `boolean subtree = false`. §6.8 has a `pseudoElement` beside it, which Chrome 159.0.8154.112 does not
+       read. */
     static const IdlDictMember OPTIONS[] = {
-        { "pseudoElement", IDL_DOMSTRING_NULLABLE, false, NULL, 0, NULL, IDL_DEFAULT_NULL },
         { "subtree", IDL_BOOLEAN, false, NULL, 0, NULL, IDL_DEFAULT_FALSE },
     };
 
     DCHECK(g_id_element < 0, "animatable_init ran twice — §6.8's member is declared once per agent");
-    g_id_element = idl_method_id_step(ctx, ARGS, 1, OPTIONS, 2, &GA_DECL, GA_ELEMENT);
+    g_id_element = idl_method_id_step(ctx, ARGS, 1, OPTIONS, 1, &GA_DECL, GA_ELEMENT);
     idl_optional_from(0);   /* `optional GetAnimationsOptions options = {}` */
     idl_this_iface(element_is, "Element");
     g_id_root = idl_method_id_step(ctx, NULL, 0, NULL, 0, &GA_DECL, GA_ROOT);

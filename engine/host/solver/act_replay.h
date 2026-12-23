@@ -42,6 +42,12 @@ void act_replay_took(struct Flow *f);
    point again, or where it rests (`resting`) if a path sharing its route only in part never stands there, and a
    replay below its recorded coordinate takes no act its path had not taken. */
 bool act_replay_point_reached(const struct Flow *f, int k, bool resting);
+/* Whether path `f` holds back the answers not yet landed on it: its next act is due by the inputs it consumed (`after`
+   names the last one before the act), so an answer that landed now would come before an act the recorded path took
+   first. Where a path held them is logged, so a re-execution of it holds them there. */
+bool act_replay_holds_answers(JSContext *ctx, struct Flow *f);
+/* `f`, holding answers back, has nothing left to run and cannot take the act: they land, the act after them. */
+void act_replay_yield(struct Flow *f);
 /* `dst`, which holds none, takes the points of `src`, with `done` of them performed on its run; and gives them back. */
 void act_replay_path_share(PersonPath *dst, const PersonPath *src, int done);
 void act_replay_path_release(PersonPath *p);
@@ -55,20 +61,20 @@ const char *act_replay_list_text(int list, int i);
 /* Whether the park states `f`'s person path: its list holds an act and it is no re-fire's member. */
 bool act_replay_parked(const struct Flow *f);
 /* Point `i` of the points `p` took. */
-void act_replay_point(const PersonPath *p, int i, int64_t *clock, int *cursor);
+void act_replay_point(const PersonPath *p, int i, int64_t *clock, int *cursor, ActHold *hold);
 /* A resumed park's list, of a person's world that ended with its session: opened empty, then each act appended
    (act_replay_add's answer); and the path of a resumed member over it, its points appended in order. */
 int act_replay_list_resumed(void);
 const char *act_replay_list_add(int list, const char *record);
-void act_replay_path_resumed(struct Flow *f, int list);
-void act_replay_point_resumed(struct Flow *f, int64_t clock, int cursor);
+void act_replay_path_resumed(struct Flow *f, int list, ActHold hold);
+void act_replay_point_resumed(struct Flow *f, int64_t clock, int cursor, ActHold hold);
 
 /* The index of the next act path `f` performs in its list, or -1 when it has performed every act of it. */
 int act_replay_next(const struct Flow *f);
 /* Act `k` of path `f`'s list, borrowed for the instance's life. */
 const RecipeAct *act_replay_at(const struct Flow *f, int k);
-/* Whether `f`'s path has consumed act `k`'s due input: the reply its `after` names, by its occurrence among the
-   observed replies of that method, URL and body; an act's due point naming the act before it or nothing holds.
+/* Whether `f`'s path has consumed act `k`'s due input: the reply its `after` names has landed, by its occurrence among
+   the observed replies of that method, URL and body; an act's due point naming the act before it or nothing holds.
    Answered from the rows of `f`'s reply trail added since its last ask, so a path asks in time linear in the
    replies it consumed in all. */
 bool act_replay_input_consumed(JSContext *ctx, struct Flow *f, int k);

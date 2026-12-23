@@ -395,6 +395,55 @@ JSValue viewport_env_derived(CssPx len, const char *op, unsigned types, JSValue 
     return concolic_source_wrap_joint_derived(len.realm, m.shapes, m.srcs, n, types, ident, computed);
 }
 
+JSValue viewport_env_derived_joint(const CssPx *lens, size_t n, const char *op, unsigned types, JSValue computed)
+{
+    ViewportEnvMembers m;
+    const char *keys[CSS_ENV_FACT_COUNT] = { NULL }, **fields;
+    CssPxSum sum;
+    CssPx all;
+    char *ident = NULL, (*fixed)[32], **terms;
+    bool known = true, moves = false;
+    size_t i;
+    int nm;
+
+    DCHECK((lens != NULL || n == 0) && op != NULL && *op, "a joint crossing was asked with no lengths or no name");
+    css_px_sum_init(&sum);
+    for (i = 0; i < n; i++) {
+        css_px_sum_add(&sum, lens[i]);
+        if (lens[i].env == CSS_ENV_NONE) continue;
+        known = known && lens[i].form->known;
+        moves = moves || !lens[i].form->known || lens[i].form->n > 0;
+    }
+    /* A length's set is the union of its operands' (css_length.h), so the sum's is every fact the value reads. */
+    if (n == 0) return computed;
+    all = css_px_sum_value(&sum);
+    if (all.env == CSS_ENV_NONE || !moves) return computed;
+    nm = viewport_env_members(all, &m);
+    if (known) {
+        for (int k = 0; k < nm; k++) keys[m.fact[k]] = m.srcs[k];
+        fields = lexbor_calloc(n + 1, sizeof *fields);
+        fixed = lexbor_calloc(n, sizeof *fixed);
+        terms = lexbor_calloc(n, sizeof *terms);
+        CHECK(fields != NULL && fixed != NULL && terms != NULL, "viewport: OOM spelling a joint crossing");
+        fields[0] = op;
+        for (i = 0; i < n; i++) {
+            if (lens[i].env == CSS_ENV_NONE) {
+                snprintf(fixed[i], sizeof fixed[i], "%.17g", lens[i].px);
+                fields[i + 1] = fixed[i];
+            } else {
+                terms[i] = ve_spell_poly(all.realm, "cssom-length", lens[i].form->c, lens[i].form->m, lens[i].form->n, keys);
+                fields[i + 1] = terms[i];
+            }
+        }
+        ident = concolic_ident_compose("cssom-env-joint", fields, (int)n + 1);
+        for (i = 0; i < n; i++) free(terms[i]);
+        free(terms);
+        free(fixed);
+        free(fields);
+    }
+    return concolic_source_wrap_joint_derived(all.realm, m.shapes, m.srcs, nm, types, ident, computed);
+}
+
 /* An atom spelled by its name (core/css/css_length.h's css_px_atom_name), the digest of its definition with facts
    by index, beside the key of every fact the definition reaches, which says whose facts those indices are. The
    name is the function's, so the spelling is one every session shares, where the atom's number is its realm's;
@@ -622,7 +671,6 @@ void viewport_set_scroll_position(JSContext *ctx, double x, double y, const Elem
     JS_SetPropertyStr(ctx, rec, VP_POS_X, JS_NewFloat64(ctx, x));
     JS_SetPropertyStr(ctx, rec, VP_POS_Y, JS_NewFloat64(ctx, y));
     JS_FreeValue(ctx, rec);
-    layout_viewport_scrolled();
     visual_update_document_ink_changed(document_associated(ctx));
 }
 

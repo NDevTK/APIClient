@@ -4,6 +4,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/dom/document.h"   /* step 4's load parser and the Document's flag */
+#include "core/frame/navigation_abort.h"
 #include "core/frame/window_proxy.h"
 #include "core/html/document_open.h"   /* step 4's script-created parser */
 #include "core/html/html_iframe.h"   /* a Document's document-tree child navigables */
@@ -133,19 +134,7 @@ static const JSTrampStepDef abort_kid_def = {
     .host_steps = 1   /* minted only as a queued task's callee */
 };
 
-static int g_abort_kid_stepid = -1;
-
-void document_abort_init_agent(JSContext *ctx)
-{
-    DCHECK(g_abort_kid_stepid < 0, "§7.5.11's descendant abort task was registered twice in one agent");
-    g_abort_kid_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &abort_kid_def);
-    CHECK(g_abort_kid_stepid >= 0, "§7.5.11's descendant abort task could not be registered with this runtime");
-}
-
-void document_abort_agent_free(void)
-{
-    g_abort_kid_stepid = -1;   /* an index into this runtime's step table, which goes with it */
-}
+static int g_abort_kid_stepid = -1, g_stop_stepid = -1;
 
 int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, DocumentAbortRun *a, JSValue in,
                                        JSValue **out_cb, int *out_argc)
@@ -190,4 +179,124 @@ int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, Docum
         JS_FreeValue(ctx, kids);
     }
     return document_abort_run(realm, window_proxy_doc(proxy), a, in, out_cb, out_argc);   /* step 4 */
+}
+
+/* Stop loading a navigable: its ongoing navigation set to null, which informs the navigation API (§7.4.2.5), then its
+   active document and that one's descendants aborted.
+   Named residual. Not covered: the test that the document's unload counter is 0, which core/frame/document_lifecycle.c does
+   not hold, and what the document is told of the fetches that end: Chrome 159.0.8154.112 rejects a `fetch()` with a
+   TypeError, and fires `abort` at an XMLHttpRequest and `error` at an image. Next diff builds: the counter, and an ended
+   park answered by its own machine's abort. Absence shows as: a page whose spinner turns for ever after `stop()`. */
+typedef struct {
+    uint8_t started, informed;
+    NavigationAbortWork api;
+    DocumentAbortRun abort;
+} StopRun;
+
+static void stop_run_visit(JSContext *ctx, StopRun *r, JSStepVisit *v)
+{
+    if (!r->started) return;
+    navigation_abort_work_visit(ctx, &r->api, v);
+    document_abort_visit(ctx, &r->abort, v);
+}
+
+static int stop_run(JSContext *ctx, JSValueConst proxy, StopRun *r, JSValue in, JSValue **out_cb, int *out_argc)
+{
+    if (!r->started) {
+        r->started = 1;
+        navigation_abort_work_start(&r->api);
+        r->informed = window_proxy_is_remote(proxy) || !window_proxy_materialized(proxy) ||
+                      window_proxy_ongoing_navigation(proxy) == 0;
+        if (!window_proxy_is_remote(proxy)) window_proxy_clear_ongoing_navigation(proxy);
+    }
+    if (!r->informed) {
+        const int rc = navigation_abort_inform_run(window_proxy_realm(ctx, proxy), &r->api, in, out_cb, out_argc);
+
+        if (rc != 0) return rc;
+        in = JS_UNDEFINED;
+        r->informed = 1;
+    }
+    return document_abort_and_descendants_run(ctx, proxy, &r->abort, in, out_cb, out_argc);
+}
+
+#define STOP_MEMBER_STAGES(X) X(STOP_MEMBER_RUN = IDL_STEP_FIRST, "HTML §7.2.2.1 Opening and closing windows: stop()")
+enum { STOP_MEMBER_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const STOP_MEMBER_STEPS[] = { STOP_MEMBER_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static void stop_member_visit(JSContext *ctx, void *st, JSStepVisit *v) { stop_run_visit(ctx, st, v); }
+
+static int stop_member_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv, JSValue cb_result,
+                            JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    JSValueConst nav = window_proxy_this_navigable(ctx, hdr->this_val);
+    int rc;
+
+    (void)argc; (void)argv;
+    *presult = JS_UNDEFINED;
+    DCHECK(hdr->stage == STOP_MEMBER_RUN, "stop() resumed at a stage STOP_MEMBER_STAGES does not name");
+    if (JS_IsUninitialized(nav) || window_proxy_navigable_null(ctx, nav)) {   /* the TypeError is pending; step 1 */
+        JS_FreeValue(ctx, cb_result);
+        return JS_IsUninitialized(nav) ? JS_STEP_ABRUPT : JS_STEP_DONE;
+    }
+    rc = stop_run(ctx, nav, st, cb_result, out_cb, out_argc);   /* step 2 */
+    return rc > 0 ? rc : rc < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+}
+
+const IdlStepDecl DOCUMENT_ABORT_STOP_DECL = { stop_member_step, sizeof(StopRun), stop_member_visit, NULL,
+                                               "HTML §7.2.2.1 stop()", STOP_MEMBER_STEPS };
+
+#define STOP_STAGES(X) X(STOP_RUN, "HTML §7.5.11 stop loading a navigable, for the browser's stop button")
+enum { STOP_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const STOP_STEPS[] = { STOP_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr hdr;   /* first: the driver writes the def and the operand bounds through it */
+    StopRun r;
+} StopState;
+
+static void stop_visit(JSContext *ctx, void *st, JSStepVisit *v) { stop_run_visit(ctx, &((StopState *)st)->r, v); }
+
+static int stop_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    StopState *s = st;
+    int rc;
+
+    STEP_DISPATCH(STOP_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(STOP_RUN);
+        rc = stop_run(ctx, document_window_proxy(ctx), &s->r, cb_result, out_cb, out_argc);
+        return rc > 0 ? rc : rc < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+}
+
+static const JSTrampStepDef stop_def = {
+    sizeof(StopState), stop_step, NULL, 0,
+    .visit = stop_visit,
+    .algorithm = "HTML §7.5.11 stop loading a navigable",
+    .steps = STOP_STEPS,
+    .host_steps = 1   /* minted only as a flow's frame */
+};
+
+JSValue *document_abort_stop_flow(JSContext *ctx)
+{
+    JSValue fn = JS_NewCFunction2(ctx, NULL, "stopLoading", 0, JS_CFUNC_step, g_stop_stepid), *base;
+
+    CHECK(!JS_IsException(fn), "the stop button's function could not be allocated");
+    base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 0, NULL, false);
+    JS_FreeValue(ctx, fn);
+    CHECK(base != NULL, "the stop button's frame could not be allocated");
+    return base;
+}
+
+void document_abort_init_agent(JSContext *ctx)
+{
+    DCHECK(g_abort_kid_stepid < 0, "§7.5.11's descendant abort task was registered twice in one agent");
+    g_abort_kid_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &abort_kid_def);
+    g_stop_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &stop_def);
+    CHECK(g_abort_kid_stepid >= 0 && g_stop_stepid >= 0,
+          "§7.5.11's descendant abort task and stop button could not be registered with this runtime");
+}
+
+void document_abort_agent_free(void)
+{
+    g_abort_kid_stepid = g_stop_stepid = -1;   /* indices into this runtime's step table, which goes with it */
 }

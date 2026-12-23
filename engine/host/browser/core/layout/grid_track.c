@@ -1416,6 +1416,22 @@ bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_node_t *it
     return true;
 }
 
+bool grid_track_sizes_ask(lxb_dom_element_t *container, bool vertical, const CssPx **sizes, size_t *n)
+{
+    const struct GridAxisAnswer *a;
+
+    DCHECK(sizes != NULL && n != NULL, "a grid's track sizes were asked for with nowhere to put them");
+    if (!gt_axis_ask(container, vertical, GRID_SIZING_AVAILABLE, false, &a)) return false;
+    *sizes = a->base;
+    *n = a->ntracks;
+    return true;
+}
+
+void grid_track_sizes(lxb_dom_element_t *container, bool vertical, const CssPx **sizes, size_t *n)
+{
+    LAYOUT_READ(grid_track_sizes_ask(container, vertical, sizes, n));
+}
+
 bool grid_container_max_content_block_size_ask(lxb_dom_element_t *container, bool as_if_empty, CssPx *out)
 {
     const struct GridAxisAnswer *a;

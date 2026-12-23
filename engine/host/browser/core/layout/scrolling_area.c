@@ -27,7 +27,9 @@
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
+#include "core/frame/viewport.h"
 #include "core/layout/used_value.h"
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
 #include "core/timing/thread_work.h"
 
@@ -119,9 +121,8 @@ static bool sa_excluded(lxb_dom_element_t *el, lxb_dom_element_t *descendant)
     lxb_dom_element_t *cb;
     const lxb_dom_node_t *cbn, *a;
 
-    /* §10.1's third case, a `position: fixed` box's containing block, is the viewport: no element's box, and
-       one that does not move when this element scrolls, so the box is in the viewport's area as below. */
-    if (css_computed_keyword_is(descendant, "position", CSS_KEYWORD_FIXED)) return true;
+    /* A box the viewport holds does not move when this element scrolls. */
+    if (used_value_fixed_to_viewport(descendant)) return true;
     cb = used_value_containing_block_link(descendant).element;
     /* §10.1's initial containing block, the root element's and that of an absolutely positioned box with no
        positioned ancestor, is no element's box, so §2's clause neither includes nor excludes a box laid out
@@ -148,7 +149,7 @@ static bool sa_clipped(lxb_dom_element_t *root, lxb_dom_element_t *d, bool verti
     const lxb_dom_node_t *rn = lxb_dom_interface_node(root), *a;
     lxb_dom_element_t *c = d;
 
-    while (!css_computed_keyword_is(c, "position", CSS_KEYWORD_FIXED)) {
+    while (!used_value_fixed_to_viewport(c)) {
         c = used_value_containing_block_link(c).element;
         if (c == NULL || c == root) return false;
         for (a = flat_tree_parent(rn); a != NULL; a = flat_tree_parent(a))
@@ -546,12 +547,15 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
     if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && descend) {
         lxb_dom_element_t *d = lxb_dom_interface_element(n);
 
-        if (element_view_has_box(n) && w->stage == SA_STAGE_EDGE && n != root && w->exclude_under != NULL &&
-            sa_excluded(w->exclude_under, d)) {
+        if (element_view_has_box(n) && w->stage == SA_STAGE_EDGE && n != root &&
+            (w->exclude_under != NULL ? sa_excluded(w->exclude_under, d) : used_value_fixed_to_viewport(d))) {
             /* An excluded box takes its subtree with it: css-overflow-3 §3.3 "Calculating the Scrollable Overflow
                Area" folds into a box's area "the border boxes of all boxes for which it is the containing block"
                and "the scrollable overflow rectangles of all of the above boxes", so what lies inside an excluded
-               box reaches the scrollable overflow of its containing block, which is above this element. */
+               box reaches the scrollable overflow of its containing block, which is above this element. A box the
+               viewport holds is in neither column: CSSOM VIEW §2's row for a viewport names every descendant's box,
+               and Chrome 159.0.8154.112 leaves out one placed past the document's end, which no scroll brings into
+               view. */
             descend = false;
         } else if (element_view_has_box(n)) {
             bool last = false;
@@ -654,7 +658,7 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
     return true;
 }
 
-void scrolling_area_walk_element(ScrollingAreaWalk *w, lxb_dom_element_t *el, bool vertical)
+static void sa_walk_element(ScrollingAreaWalk *w, lxb_dom_element_t *el, bool vertical)
 {
     char nbuf[160];
 
@@ -785,7 +789,7 @@ bool scrolling_area_viewport_ending_edge_at_higher_coordinate(lxb_dom_node_t *do
                                                             vertical);
 }
 
-void scrolling_area_walk_viewport(ScrollingAreaWalk *w, lxb_dom_node_t *doc, CssPx icb_extent, bool vertical)
+static void sa_walk_viewport(ScrollingAreaWalk *w, lxb_dom_node_t *doc, CssPx icb_extent, bool vertical)
 {
     lxb_dom_node_t *rootn;
     bool ending_at_hi;
@@ -838,27 +842,13 @@ void scrolling_area_walk_viewport(ScrollingAreaWalk *w, lxb_dom_node_t *doc, Css
     if (rootn != NULL && element_view_has_box(rootn)) sa_walk_open(w, lxb_dom_interface_element(rootn), NULL);
 }
 
-bool scrolling_area_walk_done(const ScrollingAreaWalk *w)
-{
-    return w->n == NULL;
-}
-
-/* Each step visits one node, charged as a tree walk's node (core/timing/thread_work.h) once its origin answers: which
-   answers were held decides how often one is asked again. */
-bool scrolling_area_walk_step(ScrollingAreaWalk *w)
-{
-    if (!sa_walk_fold(w)) return false;
-    thread_work_charge(THREAD_WORK_DOM_WALK, 1);
-    return true;
-}
-
 /* Named residual: css-overflow-3 §3.3's "Additional padding added to the scrollable overflow rectangle as
    necessary to enable scroll positions that satisfy the requirements of both place-content: start and
    place-content: end alignment" is not added, so in-flow content reaching the padding edge is not followed by
    the box's own end padding. The next diff keeps the in-flow and floated boxes' extreme apart from the
    out-of-flow ones' and adds the end padding to the first. Its absence shows as a padded scroll container's
    scrollWidth or scrollHeight below a browser's by that padding when its content overflows. */
-CssPx scrolling_area_walk_extent(const ScrollingAreaWalk *w)
+static CssPx sa_walk_extent(const ScrollingAreaWalk *w)
 {
     CssPx lo = w->lo, hi = w->hi;
     char nbuf[160];
@@ -878,3 +868,73 @@ CssPx scrolling_area_walk_extent(const ScrollingAreaWalk *w)
     return css_px_sub(hi, lo);
 }
 
+/* The question's parameter: the axis, and which of §2's two columns. */
+static unsigned sa_code(bool vertical, bool viewport) { return 1u + (vertical ? 1u : 0u) + (viewport ? 2u : 0u); }
+
+static bool sa_ask(lxb_dom_element_t *el, unsigned code, CssPx *out)
+{
+    LayoutQuestion q = layout_question(LAYOUT_Q_SCROLLING_AREA, el, code);
+    LayoutAnswer a;
+
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "No box is sized or placed by a scrolling area, so a rule of layout that asks for one has taken an extent of the "
+        "content for the box's own. Fix it at that rule.");
+    if (!layout_job_ask(q, &a)) return false;
+    *out = a.px;
+    return true;
+}
+
+bool scrolling_area_element_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    DCHECK(el != NULL && out != NULL, "a scrolling area was asked for with no element or nowhere to put it");
+    return sa_ask(el, sa_code(vertical, false), out);
+}
+
+bool scrolling_area_viewport_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out)
+{
+    lxb_dom_node_t *root = document_document_element_of(doc);
+    JSContext *dctx = document_active_realm_of(doc);
+
+    DCHECK(out != NULL && dctx != NULL, "a viewport's scrolling area was asked for with nowhere to put it, or of a document "
+                                        "no navigable presents");
+    /* A document with no document element (DOM §4.2.1 lets a page remove it) has no descendant box: the area is the
+       initial containing block. */
+    if (root == NULL) {
+        *out = vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
+        return true;
+    }
+    return sa_ask(lxb_dom_interface_element(root), sa_code(vertical, true), out);
+}
+
+/* Each step visits one node, charged as a tree walk's node (core/timing/thread_work.h) once its fold is whole: which
+   answers were held decides how often one is asked again. */
+bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
+{
+    const bool vertical = ((q.code - 1u) & 1u) != 0, viewport = ((q.code - 1u) & 2u) != 0;
+    LayoutWalkCursor c;
+
+    DCHECKF(q.kind == LAYOUT_Q_SCROLLING_AREA && q.element != NULL && q.code == sa_code(vertical, viewport),
+            "a scrolling area's body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    if (!layout_job_walk_resume(q.kind, q.element, &c)) {
+        if (viewport) {
+            lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(q.element)->owner_document);
+            JSContext *dctx = document_active_realm_of(doc);
+
+            if (!scrolling_area_viewport_ending_edge_ask(doc)) return false;
+            sa_walk_viewport(&c.area, doc, vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx), vertical);
+        } else {
+            sa_walk_element(&c.area, q.element, vertical);
+        }
+    }
+    while (c.area.n != NULL) {
+        lxb_dom_node_t *n = c.area.n;
+
+        if (!layout_job_walk_step() || !sa_walk_fold(&c.area)) return false;
+        /* A box no fold asks a question of is still one whose style decides that. */
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) layout_cost_from_style(lxb_dom_interface_element(n));
+        thread_work_charge(THREAD_WORK_DOM_WALK, 1);
+        layout_job_walk_stage(q.kind, q.element, &c);
+    }
+    a->px = sa_walk_extent(&c.area);
+    return true;
+}

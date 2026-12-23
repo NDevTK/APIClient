@@ -6,21 +6,9 @@
  * (`red;`, `red !important`, `red blue`) answers none, so `input.value = 'red;'` sanitizes to `#000000` as a
  * browser's does.
  *
- * THE ONE PRODUCTION LEXBOR DOES NOT HAVE IS §10.1's `color()`, and it is read HERE over lexbor's own
- * TOKENIZER. Lexbor's colour handler answers `case LXB_CSS_VALUE_COLOR: default: return false` for it, so what
- * is missing is the grammar rule and nothing else: the escapes, comments, numbers and percentages are still
- * tokenized by `lxb_css_syntax_tokenizer_t`, and only the production — a colour space keyword, three
- * `<number> | <percentage> | none` components and an optional slash-separated alpha — is ported here. The two
- * readers are disjoint by construction (a string whose first token is the `color(` function reaches only this
- * one) and the seam is asserted from both sides: the reader checks that the function name it matched is the
- * very value id lexbor declines, and that lexbor still rejects every string this reader was given.
- *
- * THE ARITHMETIC IS THE SPEC'S. Lexbor hands back the parsed FORM — hex digits, rgb() components, an hsl()
- * triple — and converting those to sRGB is CSS Color 4's own §7.1 and §8.1 sample algorithms and §6.1's named
- * colour table, ported as arithmetic and data. The four spaces whose conversion is a matrix pipeline rather
- * than a formula — `lab()`, `lch()`, `oklab()` and `oklch()` — are §11's algorithm and live in their own
- * component, css_color_convert.c; this file's job for them is the part that IS about the parsed value: which
- * percentage reference range each component uses, §9.3/§9.4's parse-time clamping, and `none`.
+ * The arithmetic is the spec's. Lexbor hands back the parsed form (hex digits, a colour function's components, which may be
+ * math functions or a relative colour's channel keywords), and this file gives them their reference ranges and clamps;
+ * css_color_convert.h's §11 converts between spaces, css_math.h evaluates, and §6.1's named colours are data here.
  *
  * `currentcolor` AND THE `<system-color>`s ARE RESOLVED, NOT LOOKED UP. §4.5's parse algorithm resolves the
  * parsed colour to a USED colour against a context element, "or the initial values of the properties if not" —
@@ -38,8 +26,12 @@
 #include "core/css/css_color.h"
 #include "core/css/css_color_convert.h"
 #include "core/css/css_color_mix.h"
+#include "core/css/css_component_value.h"
+#include "core/css/css_length.h"
+#include "core/css/css_math.h"
 #include "core/css/css_system_color.h"
 #include "core/css/css_value_parse.h"
+#include "core/json_buf.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 const CssColor CSS_COLOR_OPAQUE_BLACK =
@@ -277,140 +269,158 @@ static double css_clamp01(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v)
 
 static double css_clamp(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-/* An rgb() component: a `<number>` in the 0-255 reference range, a `<percentage>` in 0%-100%, or `none`.
-   A `none` is reported to the caller as a MISSING COMPONENT rather than resolved here: rgb() is an sRGB value,
-   so a caller that serializes it in the sRGB space is not converting it, and §11 only replaces a missing
-   component with zero when it converts. The zero is stored anyway — §4.4's "a missing component behaves as a
-   zero value" — so nothing downstream has to consult the flag to compute with the colour. */
-static double css_rgb_component(const lxb_css_value_number_percentage_t *np, bool *missing)
+/* A `<length>` inside a component's math function, which only a type-changing function (`sign(1px)`) can hold. */
+static CssPx css_color_length(void *ctx, double n, const char *unit, size_t unit_len)
 {
-    *missing = false;
-    switch (np->type) {
-    case LXB_CSS_VALUE_NONE:        *missing = true; return 0.0;
-    case LXB_CSS_VALUE__NUMBER:     return css_clamp01(np->u.number.num / 255.0);
-    case LXB_CSS_VALUE__PERCENTAGE: return css_clamp01(np->u.percentage.num / 100.0);
-    default:
-        DFAIL("an rgb() component came back from lexbor as neither a number, a percentage nor `none` — those "
-              "are the three the <color> grammar's own component production accepts");
-        return 0.0;
-    }
+    double px;
+
+    (void)ctx;
+    if (css_length_absolute_px(unit, unit_len, n, &px)) return css_px(px);
+    DFAIL("a colour component's math function has a relative <length>, and CSS Color 4 §4.5's colour parse holds no element "
+          "to absolutize it against. BUILD the parse's context element and resolve it through core/css/css_length.h");
+    return css_px(0.0);
 }
 
-/* An `<alpha-value>`: a `<number>` in 0-1, a `<percentage>`, `none`, or ABSENT — and absent is the interesting
-   one, because CSS Color 4 makes an omitted alpha "an implicit value of 1 (fully opaque)" and lexbor leaves the
-   field at the zeroed type its property allocator produced. */
-static double css_alpha(const lxb_css_value_number_percentage_t *np, bool *missing)
+/* A `<hue>` in degrees, in [0, 360) as CSS Color 4 §4.3 "Representing Cylindrical-coordinate Hues: the <hue> syntax" says:
+   "calc(infinity) and calc(-infinity) normalize to 0 degrees". */
+static double css_hue_normalized(double n)
 {
-    *missing = false;
-    switch (np->type) {
-    case LXB_CSS_VALUE__UNDEF:      return 1.0;
-    case LXB_CSS_VALUE_NONE:        *missing = true; return 0.0;
-    case LXB_CSS_VALUE__NUMBER:     return css_clamp01(np->u.number.num);
-    case LXB_CSS_VALUE__PERCENTAGE: return css_clamp01(np->u.percentage.num / 100.0);
-    default:
-        DFAIL("an alpha component came back from lexbor as neither a number, a percentage, `none` nor absent");
-        return 1.0;
-    }
-}
-
-/* An hsl()/hwb() percentage argument in its 0-100 reference range, clamped there at parse time as §7.1's
-   sample code assumes. `none` sets `*missing` and answers §4.4's zero. */
-static double css_percentage(const lxb_css_value_percentage_type_t *pt, bool *missing)
-{
-    *missing = pt->type == LXB_CSS_VALUE_NONE;
-    if (*missing) return 0.0;
-    DCHECK(pt->type == LXB_CSS_VALUE__PERCENTAGE,
-           "an hsl() or hwb() argument came back from lexbor as neither a percentage nor `none`");
-    return css_clamp(pt->percentage.num, 0.0, 100.0);
-}
-
-/* A `<hue>` in degrees, normalized into [0, 360) as CSS Color 4 §4.3 "Representing Cylindrical-coordinate
-   Hues: the <hue> syntax" says. `none` sets `*missing` and answers §4.4's zero. */
-static double css_hue_degrees(const lxb_css_value_hue_t *h, bool *missing)
-{
-    double n;
-
-    *missing = false;
-    if (h->type == LXB_CSS_VALUE_NONE) { *missing = true; return 0.0; }
-    if (h->type == LXB_CSS_VALUE__NUMBER) n = h->u.number.num;
-    else {
-        DCHECK(h->type == LXB_CSS_VALUE__ANGLE,
-               "a <hue> came back from lexbor as neither a number, an angle nor `none`");
-        n = h->u.angle.num;
-        switch (h->u.angle.unit) {
-        case LXB_CSS_UNIT_DEG:  break;
-        case LXB_CSS_UNIT_GRAD: n = n * 360.0 / 400.0; break;
-        case LXB_CSS_UNIT_RAD:  n = n * 180.0 / M_PI; break;
-        case LXB_CSS_UNIT_TURN: n = n * 360.0; break;
-        default:
-            DFAIL("a <hue> carried an angle unit that is not deg, grad, rad or turn — CSS Values 4 defines four");
-            return 0.0;
-        }
-    }
-    if (!isfinite(n)) return 0.0;   /* §4.3: calc(infinity) and calc(-infinity) normalize to 0 degrees */
+    if (!isfinite(n)) return 0.0;
     n = fmod(n, 360.0);
     return n < 0.0 ? n + 360.0 : n;
 }
 
-/* A lab()/lch()/oklab()/oklch() component as the number its own space measures it in. Each function gives
-   its `<percentage>` a reference range, so `pct100` is what 100% means; the signed a and b ranges are
-   symmetric (§9.3's lab "-100% = -125, 100% = 125"). `none` sets `*missing` and answers §4.4's zero. */
-static double css_lab_component(const lxb_css_value_number_percentage_t *np, double pct100, bool *missing)
+/* The value of component `k` as a number whose 100% is `pct100`, an angle in degrees. `channel` holds the origin colour's
+   channels in a relative colour. `none` sets `*missing` and answers §4.4's zero, as does a lone channel keyword whose channel
+   is missing in the origin (`origin_missing`). */
+static double css_color_value(const lxb_css_value_color_component_t *k, double pct100, const double *channel,
+                              unsigned origin_missing, bool *missing)
 {
+    CssMathResolver res = { css_color_length, NULL, NULL, channel };
+    CssMathValue v;
+    lxb_css_math_production_t type;
+    bool ok;
+
     *missing = false;
-    switch (np->type) {
+    switch (k->type) {
     case LXB_CSS_VALUE_NONE:        *missing = true; return 0.0;
-    case LXB_CSS_VALUE__NUMBER:     return np->u.number.num;
-    case LXB_CSS_VALUE__PERCENTAGE: return np->u.percentage.num * pct100 / 100.0;
+    case LXB_CSS_VALUE__NUMBER:     return k->num;
+    case LXB_CSS_VALUE__PERCENTAGE: return k->num * pct100 / 100.0;
+    case LXB_CSS_VALUE__ANGLE:
+        switch (k->unit) {
+        case LXB_CSS_UNIT_DEG:  return k->num;
+        case LXB_CSS_UNIT_GRAD: return k->num * 360.0 / 400.0;
+        case LXB_CSS_UNIT_RAD:  return k->num * 180.0 / M_PI;
+        case LXB_CSS_UNIT_TURN: return k->num * 360.0;
+        default:
+            DFAIL("a <hue> carried an angle unit that is not deg, grad, rad or turn — CSS Values 4 defines four");
+            return 0.0;
+        }
+    case LXB_CSS_VALUE__MATH:
+        break;
     default:
-        DFAIL("a lab(), lch(), oklab() or oklch() component came back from lexbor as neither a number, a "
-              "percentage nor `none` — those are the three each of their component productions accepts");
+        DFAIL("a colour component came back from lexbor with a type its grammar does not give one");
         return 0.0;
     }
+    if (k->math->kind == LXB_CSS_MATH_NODE_CHANNEL) {
+        DCHECK(channel != NULL, "a channel keyword stands in a colour that is not relative");
+        *missing = (origin_missing & (1u << k->math->channel)) != 0;
+        return channel[k->math->channel];
+    }
+    type = lxb_css_math_type_matches(&k->math->type, LXB_CSS_MATH_PRODUCTION_NUMBER)       ? LXB_CSS_MATH_PRODUCTION_NUMBER
+           : lxb_css_math_type_matches(&k->math->type, LXB_CSS_MATH_PRODUCTION_PERCENTAGE) ? LXB_CSS_MATH_PRODUCTION_PERCENTAGE
+                                                                                         : LXB_CSS_MATH_PRODUCTION_ANGLE;
+    ok = css_math_eval_tree(k->math, &res, type, &v);
+    DCHECK(ok && v.tree == NULL, "a colour component's math function lexbor typed does not evaluate to a number");
+    if (!ok) return 0.0;
+    return type == LXB_CSS_MATH_PRODUCTION_PERCENTAGE ? (v.pct_term ? v.pct : v.num.px) * pct100 / 100.0 : v.num.px;
 }
 
-/* §9.3 and §9.4's parse-time clamp of a chroma: "If the provided value is negative, it is clamped to 0 at
-   parsed-value time." There is no upper bound to clamp against — the chroma is "theoretically unbounded". */
-static double css_clamp_chroma(double v) { return v < 0.0 ? 0.0 : v; }
-
-/* Component `i` of `out` and its missing bit. */
-static void css_color_component(CssColor *out, int i, double v, bool missing)
+/* The space a colour function's components are in and what 100% of each is; a hue has none. */
+static CssColorSpace css_color_function_space(const lxb_css_value_color_t *c, double pct100[3])
 {
-    out->c[i] = v;
-    if (missing) out->missing |= CSS_COLOR_MISSING_COMPONENT(i);
+    static const struct { double pct100[3]; CssColorSpace space; } RGB = { { 255.0, 255.0, 255.0 }, CSS_COLOR_SPACE_SRGB },
+        HSL = { { 0.0, 100.0, 100.0 }, CSS_COLOR_SPACE_HSL }, HWB = { { 0.0, 100.0, 100.0 }, CSS_COLOR_SPACE_HWB },
+        LAB = { { 100.0, 125.0, 125.0 }, CSS_COLOR_SPACE_LAB }, OKLAB = { { 1.0, 0.4, 0.4 }, CSS_COLOR_SPACE_OKLAB },
+        LCH = { { 100.0, 150.0, 0.0 }, CSS_COLOR_SPACE_LCH }, OKLCH = { { 1.0, 0.4, 0.0 }, CSS_COLOR_SPACE_OKLCH };
+    const lxb_css_data_t *name;
+    CssColorSpace space = CSS_COLOR_SPACE_SRGB;
+    bool known;
+
+#define CC_SPACE(row) (memcpy(pct100, (row).pct100, sizeof (row).pct100), (row).space)
+    switch (c->type) {
+    case LXB_CSS_VALUE_RGB: case LXB_CSS_VALUE_RGBA: return CC_SPACE(RGB);
+    case LXB_CSS_VALUE_HSL: case LXB_CSS_VALUE_HSLA: return CC_SPACE(HSL);
+    case LXB_CSS_VALUE_HWB:                          return CC_SPACE(HWB);
+    case LXB_CSS_VALUE_LAB:                          return CC_SPACE(LAB);
+    case LXB_CSS_VALUE_OKLAB:                        return CC_SPACE(OKLAB);
+    case LXB_CSS_VALUE_LCH:                          return CC_SPACE(LCH);
+    case LXB_CSS_VALUE_OKLCH:                        return CC_SPACE(OKLCH);
+    default:                                         break;
+    }
+#undef CC_SPACE
+    name = lxb_css_value_by_id(c->u.function.space);
+    known = name != NULL && css_color_space_by_name((const char *)name->name, name->length, &space);
+    CHECK(known, "lexbor's color() state kept a colour space CSS Color 4 §10.1 does not name");
+    pct100[0] = pct100[1] = pct100[2] = 1.0;
+    return space;
 }
 
-/* The alpha of `out` and its missing bit. */
-static void css_color_alpha(CssColor *out, const lxb_css_value_number_percentage_t *np)
+/* The colour a colour function names (CSS Color 4 §4.1), with `origin` the origin colour of a relative one (css-color-5
+   §4.1), which is read in the function's own space. rgb(), hsl() and hwb() resolve to sRGB, clamped into its gamut, except
+   where a colour component of hsl() or hwb() is missing: §16.2.2 "CSS serialization of sRGB values" keeps its function. A
+   relative one resolves to color(srgb), unclamped, except hsl() or hwb() with anything missing, its alpha included (Chrome
+   159.0.8154.112). The others keep their space, with §9.3's and §9.4's parse-time clamps of a
+   lightness and a chroma. */
+static CssColor css_color_function_used(const lxb_css_value_color_t *c, const CssColor *origin)
 {
+    const lxb_css_value_color_function_t *fn = &c->u.function;
+    double pct100[3], channel[4];
+    const CssColorSpace space = css_color_function_space(c, pct100);
+    const bool rgb = space == CSS_COLOR_SPACE_SRGB && c->type != LXB_CSS_VALUE_COLOR;
+    const bool polar = space == CSS_COLOR_SPACE_HSL || space == CSS_COLOR_SPACE_HWB;
+    const int hue = css_color_space_hue_index(space);
+    CssColor out = css_color_make(space, 0.0, 0.0, 0.0, 1.0, 0u, false), from;
+    unsigned lost = 0u;
     bool missing;
-
-    out->a = css_alpha(np, &missing);
-    if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
-}
-
-/* An hsl() or hwb() value (`space` is one of the two), whose three components are `h`, `p1` and `p2`. Both
-   resolve to sRGB (§7, §8), clamped into its gamut as the legacy forms are, except a value with a missing
-   colour component: §16.2.2 "CSS serialization of sRGB values" serializes it in its own function with each
-   `none` kept, and §13.4 carries those components into an interpolation, so it stays in its own space. */
-static bool css_color_legacy_polar(CssColorSpace space, const lxb_css_value_hue_t *h,
-                                   const lxb_css_value_percentage_type_t *p1,
-                                   const lxb_css_value_percentage_type_t *p2,
-                                   const lxb_css_value_number_percentage_t *alpha, CssColor *out)
-{
-    bool missing;
+    double v;
     int i;
 
-    *out = css_color_make(space, 0.0, 0.0, 0.0, 1.0, 0u, false);
-    css_color_component(out, 0, css_hue_degrees(h, &missing), missing);
-    css_color_component(out, 1, css_percentage(p1, &missing), missing);
-    css_color_component(out, 2, css_percentage(p2, &missing), missing);
-    css_color_alpha(out, alpha);
-    if (out->missing & ~CSS_COLOR_MISSING_ALPHA) return true;
-    css_color_convert(out, CSS_COLOR_SPACE_SRGB);
-    for (i = 0; i < 3; i++) out->c[i] = css_clamp01(out->c[i]);
-    out->legacy_srgb = out->missing == 0u;
-    return true;
+    DCHECK((origin != NULL) == (fn->origin != NULL), "a relative colour was resolved without its origin, or one that has none with");
+    if (origin != NULL) {
+        from = *origin;
+        css_color_convert(&from, space);
+        for (i = 0; i < 3; i++) {
+            channel[i] = rgb ? from.c[i] * 255.0 : from.c[i];
+            if (from.missing & CSS_COLOR_MISSING_COMPONENT(i)) lost |= 1u << i;
+        }
+        channel[3] = from.a;
+        if (from.missing & CSS_COLOR_MISSING_ALPHA) lost |= 1u << 3;
+    }
+    for (i = 0; i < 3; i++) {
+        v = css_color_value(&fn->c[i], pct100[i], origin != NULL ? channel : NULL, lost, &missing);
+        if (i == hue) v = css_hue_normalized(v);
+        else if (rgb) v = origin != NULL ? v / 255.0 : css_clamp01(v / 255.0);
+        else if (polar && origin == NULL) v = css_clamp(v, 0.0, 100.0);
+        else if (i == 0 && c->type != LXB_CSS_VALUE_COLOR && !polar) v = css_clamp(v, 0.0, pct100[0]);
+        else if (i == 1 && hue == 2 && v < 0.0) v = 0.0;
+        out.c[i] = v;
+        if (missing) out.missing |= CSS_COLOR_MISSING_COMPONENT(i);
+    }
+    if (fn->c[3].type != LXB_CSS_VALUE__UNDEF) {
+        out.a = css_clamp01(css_color_value(&fn->c[3], 1.0, origin != NULL ? channel : NULL, lost, &missing));
+        if (missing) out.missing |= CSS_COLOR_MISSING_ALPHA;
+    } else if (origin != NULL) {
+        /* css-color-5 §4.1: an omitted alpha "defaults to that of the origin color". */
+        out.a = from.a;
+        out.missing |= from.missing & CSS_COLOR_MISSING_ALPHA;
+    }
+    if (polar && (out.missing & (origin != NULL ? ~0u : ~CSS_COLOR_MISSING_ALPHA)) == 0u) {
+        css_color_convert(&out, CSS_COLOR_SPACE_SRGB);
+        for (i = 0; i < 3 && origin == NULL; i++) out.c[i] = css_clamp01(out.c[i]);
+    }
+    out.legacy_srgb = (rgb || polar) && origin == NULL && out.missing == 0u;
+    return out;
 }
 
 /* ---- a parsed `<color>`, RESOLVED TO A USED COLOUR ----------------------------------------------------------- */
@@ -431,10 +441,13 @@ static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColo
     const lxb_css_data_t *kw;
     const CssNamedColor *named;
     double rgb[3];
-    bool missing;
 
     DCHECK(c->type != LXB_CSS_VALUE_LIGHT_DARK && c->type != LXB_CSS_VALUE_COLOR_MIX,
            "a colour that holds other colours reached the leaf resolution; css_color_to_used walks those");
+    if (lxb_css_value_color_is_function(c)) {
+        *out = css_color_function_used(c, NULL);
+        return true;
+    }
     switch (c->type) {
     case LXB_CSS_VALUE_INITIAL: case LXB_CSS_VALUE_INHERIT:
     case LXB_CSS_VALUE_UNSET:   case LXB_CSS_VALUE_REVERT:
@@ -476,59 +489,6 @@ static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColo
         rgb[0] = rgb[1] = rgb[2] = 0.0;
         return css_color_srgb(rgb, 0.0, out);
 
-    case LXB_CSS_VALUE_RGB: case LXB_CSS_VALUE_RGBA:
-        *out = css_color_make(CSS_COLOR_SPACE_SRGB, 0.0, 0.0, 0.0, 1.0, 0u, false);
-        out->c[0] = css_rgb_component(&c->u.rgb.r, &missing);
-        if (missing) out->missing |= CSS_COLOR_MISSING_COMPONENT(0);
-        out->c[1] = css_rgb_component(&c->u.rgb.g, &missing);
-        if (missing) out->missing |= CSS_COLOR_MISSING_COMPONENT(1);
-        out->c[2] = css_rgb_component(&c->u.rgb.b, &missing);
-        if (missing) out->missing |= CSS_COLOR_MISSING_COMPONENT(2);
-        out->a = css_alpha(&c->u.rgb.a, &missing);
-        if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
-        out->legacy_srgb = out->missing == 0u;
-        return true;
-
-    case LXB_CSS_VALUE_HSL: case LXB_CSS_VALUE_HSLA:
-        return css_color_legacy_polar(CSS_COLOR_SPACE_HSL, &c->u.hsl.h, &c->u.hsl.s, &c->u.hsl.l, &c->u.hsl.a, out);
-
-    case LXB_CSS_VALUE_HWB:
-        /* The whiteness and blackness ride the same record as hsl()'s saturation and lightness. */
-        return css_color_legacy_polar(CSS_COLOR_SPACE_HWB, &c->u.hwb.h, &c->u.hwb.s, &c->u.hwb.l, &c->u.hwb.a, out);
-
-    /* §15.2 and §15.3: the Lab family resolves to its own space. Lexbor parses `oklab()` into `u.lab` and
-       `oklch()` into `u.lch`; each function's percentage reference ranges and §9.3/§9.4's parse-time clamps
-       (L into its range, a negative chroma to 0) are what separate the four. */
-    case LXB_CSS_VALUE_LAB: case LXB_CSS_VALUE_OKLAB: {
-        bool ok = c->type == LXB_CSS_VALUE_OKLAB;
-        double l100 = ok ? 1.0 : 100.0, ab100 = ok ? 0.4 : 125.0, v;
-
-        *out = css_color_make(ok ? CSS_COLOR_SPACE_OKLAB : CSS_COLOR_SPACE_LAB, 0.0, 0.0, 0.0, 1.0, 0u, false);
-        v = css_lab_component(&c->u.lab.l, l100, &missing);
-        css_color_component(out, 0, css_clamp(v, 0.0, l100), missing);
-        v = css_lab_component(&c->u.lab.a, ab100, &missing);
-        css_color_component(out, 1, v, missing);
-        v = css_lab_component(&c->u.lab.b, ab100, &missing);
-        css_color_component(out, 2, v, missing);
-        css_color_alpha(out, &c->u.lab.alpha);
-        return true;
-    }
-
-    case LXB_CSS_VALUE_LCH: case LXB_CSS_VALUE_OKLCH: {
-        bool ok = c->type == LXB_CSS_VALUE_OKLCH;
-        double l100 = ok ? 1.0 : 100.0, c100 = ok ? 0.4 : 150.0, v;
-
-        *out = css_color_make(ok ? CSS_COLOR_SPACE_OKLCH : CSS_COLOR_SPACE_LCH, 0.0, 0.0, 0.0, 1.0, 0u, false);
-        v = css_lab_component(&c->u.lch.l, l100, &missing);
-        css_color_component(out, 0, css_clamp(v, 0.0, l100), missing);
-        v = css_lab_component(&c->u.lch.c, c100, &missing);
-        css_color_component(out, 1, css_clamp_chroma(v), missing);
-        v = css_hue_degrees(&c->u.lch.h, &missing);
-        css_color_component(out, 2, v, missing);
-        css_color_alpha(out, &c->u.lch.a);
-        return true;
-    }
-
     /* §4.5 step 2's used colour for the two kinds of value that need context: `currentcolor` is the caller's
        current colour, or `color`'s initial CanvasText; a `<system-color>` is §15.5's colour in the used
        colour scheme. */
@@ -556,24 +516,6 @@ static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColo
     case LXB_CSS_VALUE_ACCENTCOLOR:      *out = css_system_color(CSS_SYSTEM_COLOR_ACCENTCOLOR, scheme);      return true;
     case LXB_CSS_VALUE_ACCENTCOLORTEXT:  *out = css_system_color(CSS_SYSTEM_COLOR_ACCENTCOLORTEXT, scheme);  return true;
 
-    /* §10.1's color(): a colour in the space it names, its components unclamped (§10.1: out of gamut values
-       "are not invalid, and are retained"), with lexbor's parse-time alpha clamp. */
-    case LXB_CSS_VALUE_COLOR: {
-        const lxb_css_value_color_function_t *fn = &c->u.function;
-        const lxb_css_data_t *space = lxb_css_value_by_id(fn->space);
-        CssColorSpace cs = CSS_COLOR_SPACE_SRGB;
-        bool known = space != NULL && css_color_space_by_name((const char *)space->name, space->length, &cs);
-        int i;
-
-        DCHECK(known, "lexbor's color() state kept a colour space CSS Color 4 §10.1 does not name");
-        if (!known) return false;
-        *out = css_color_make(cs, 0.0, 0.0, 0.0, 1.0, 0u, false);
-        for (i = 0; i < 3; i++) css_color_component(out, i, fn->c[i], (fn->none & (1u << i)) != 0);
-        out->a = fn->alpha;
-        if (fn->none & (1u << 3)) out->missing |= CSS_COLOR_MISSING_ALPHA;
-        return true;
-    }
-
     default:
         break;
     }
@@ -593,16 +535,23 @@ static bool css_color_leaf_to_used(const lxb_css_value_color_t *c, const CssColo
     return false;
 }
 
-/* One open color-mix() of css_color_to_used's walk: the colours of its arguments resolved so far. */
+/* One open color-mix() or relative colour of css_color_to_used's walk: the colours of its arguments resolved so far. */
 typedef struct {
-    const lxb_css_value_color_t *mix;
+    const lxb_css_value_color_t *color;
     CssColor got[2];
     unsigned n;
 } CcMixFrame;
 
+/* The origin of a relative colour, or NULL. */
+static const lxb_css_value_color_t *css_color_origin(const lxb_css_value_color_t *c)
+{
+    return lxb_css_value_color_is_function(c) ? c->u.function.origin : NULL;
+}
+
 /* §4.5 step 2 over a parsed `<color>` at any depth, post-order with a heap stack (nesting is page input):
    css-color-5 §7's light-dark() is its first colour in a light used colour scheme and its second in a dark one,
-   and §3's color-mix() is the mix of its two colours resolved first. */
+   §3's color-mix() is the mix of its two colours resolved first, and §4.1's relative colour reads its origin resolved
+   first. */
 static bool css_color_to_used(const lxb_css_value_color_t *c, const CssColor *current, CssColorScheme scheme,
                               CssColor *out)
 {
@@ -612,7 +561,7 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, const CssColor *cu
     bool ok = true;
 
     for (;;) {
-        while (c->type == LXB_CSS_VALUE_LIGHT_DARK || c->type == LXB_CSS_VALUE_COLOR_MIX) {
+        while (c->type == LXB_CSS_VALUE_LIGHT_DARK || c->type == LXB_CSS_VALUE_COLOR_MIX || css_color_origin(c) != NULL) {
             if (c->type == LXB_CSS_VALUE_LIGHT_DARK) {
                 c = scheme == CSS_COLOR_SCHEME_DARK ? c->u.light_dark.dark : c->u.light_dark.light;
                 continue;
@@ -623,24 +572,30 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, const CssColor *cu
                 CHECK(grown != NULL, "css color: OOM resolving a nested color-mix()");
                 open = grown;
             }
-            open[n].mix = c;
+            open[n].color = c;
             open[n].n = 0;
             n++;
-            c = c->u.mix.color[0];
+            c = c->type == LXB_CSS_VALUE_COLOR_MIX ? c->u.mix.color[0] : css_color_origin(c);
         }
         if (!css_color_leaf_to_used(c, current, scheme, &got)) {
             ok = false;
             break;
         }
-        /* Hand the colour to the innermost open mix; a mix with both colours computes and is handed up. */
+        /* Hand the colour to the innermost open one, which computes once it has its colours and is handed up. */
         while (n > 0) {
+            const lxb_css_value_color_t *up = open[n - 1].color;
+
             open[n - 1].got[open[n - 1].n++] = got;
-            if (open[n - 1].n < 2) break;
-            got = css_color_mix_compute(&open[n - 1].mix->u.mix, open[n - 1].got);
+            if (up->type != LXB_CSS_VALUE_COLOR_MIX) {
+                got = css_color_function_used(up, &open[n - 1].got[0]);
+            } else {
+                if (open[n - 1].n < 2) break;
+                got = css_color_mix_compute(&up->u.mix, open[n - 1].got);
+            }
             n--;
         }
         if (n == 0) break;
-        c = open[n - 1].mix->u.mix.color[1];
+        c = open[n - 1].color->u.mix.color[1];
     }
     free(open);
     if (ok) *out = got;
@@ -671,6 +626,81 @@ static bool css_color_parse_lexbor(const char *text, size_t len, const CssColor 
     if (d != NULL) ok = css_color_to_used((const lxb_css_value_color_t *)d->u.color, current, scheme, out);
     css_value_parse_end(&vp);
     return ok;
+}
+
+static char *css_color_dup(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *out = lexbor_malloc(n);
+
+    CHECK(out != NULL, "css color: OOM writing a specified colour");
+    memcpy(out, s, n);
+    return out;
+}
+
+/* `text` with each of its math functions simplified, or NULL where that changes nothing. */
+static char *css_color_math_simplified(const char *text, lxb_css_number_form_t form)
+{
+    static const lxb_css_math_production_t WANT[] = { LXB_CSS_MATH_PRODUCTION_NUMBER, LXB_CSS_MATH_PRODUCTION_PERCENTAGE,
+                                                      LXB_CSS_MATH_PRODUCTION_ANGLE };
+    const char *p = text, *const end = text + strlen(text), *e, *open;
+    JsonBuf b = { 0 };
+    char *out, *s;
+    size_t i;
+
+    while (p < end) {
+        if (*p == ' ' || *p == ')') {
+            json_buf_raw_n(&b, p++, 1);
+            continue;
+        }
+        e = css_component_value_end(p, end);
+        open = memchr(p, '(', (size_t)(e - p));
+        if (open != NULL && lxb_css_math_function_by_name((const lxb_char_t *)p, (size_t)(open - p)) ==
+                                LXB_CSS_MATH_FUNCTION__UNDEF)
+            e = open + 1;
+        for (i = 0, s = NULL; open != NULL && e != open + 1 && s == NULL && i < sizeof WANT / sizeof WANT[0]; i++)
+            s = css_math_specified_serialize(p, (size_t)(e - p), WANT[i], form);
+        if (s != NULL) json_buf_raw(&b, s);
+        else json_buf_raw_n(&b, p, (size_t)(e - p));
+        free(s);
+        p = e;
+    }
+    out = json_buf_take(&b);
+    CHECK(out != NULL, "css color: OOM writing a specified colour");
+    if (strcmp(out, text) != 0) return out;
+    free(out);
+    return NULL;
+}
+
+char *css_color_specified_serialize(const char *text, lxb_css_number_form_t form)
+{
+    const lxb_css_rule_declaration_t *d;
+    const lxb_css_value_color_t *c;
+    char out[CSS_COLOR_FUNCTION_MAX];
+    CssValueParse vp;
+    CssColor used;
+    bool resolves = false;
+
+    DCHECK(text != NULL, "css color: no text was given for a specified colour");
+    if (strchr(text, '(') == NULL) return NULL;
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_COLOR, text, strlen(text));
+    c = d != NULL ? (const lxb_css_value_color_t *)d->u.color : NULL;
+    if (c != NULL && css_color_origin(c) == NULL)
+        switch (c->type) {
+        case LXB_CSS_VALUE_RGB: case LXB_CSS_VALUE_RGBA: case LXB_CSS_VALUE_HSL: case LXB_CSS_VALUE_HSLA:
+        case LXB_CSS_VALUE_HWB:
+            used = css_color_function_used(c, NULL);
+            css_color_serialize_computed(&used, out);
+            resolves = true;
+            break;
+        default:
+            break;
+        }
+    css_value_parse_end(&vp);
+    if (d == NULL) return NULL;
+    if (!resolves) return css_color_math_simplified(text, form);
+    return strcmp(out, text) != 0 ? css_color_dup(out) : NULL;
 }
 
 /* The next token, whitespace skipped, still unconsumed. Lexbor's tokenizer returns NULL only where it failed to

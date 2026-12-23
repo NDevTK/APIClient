@@ -415,6 +415,8 @@ pub enum Effect {
     RemoteRetracted(String),
     /// `history.step`: a history step the presented document applied, its distance from the current step, and
     /// the target entry's URL (a serialized URL).
+    /// `history.entry`: what the traversable's current entry keeps for the next document there.
+    HistoryEntry(String),
     HistoryStep {
         step: Applied,
         delta: i64,
@@ -1258,6 +1260,23 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             delta,
             url: (*url).to_owned(),
         });
+    }
+    if verb == "history.entry" {
+        // `history.entry <auto|manual> <x> <y> <base64>`: the text the next document at the entry is seated with.
+        let number = |s: &str| s.is_empty() || s.parse::<f64>().is_ok_and(f64::is_finite);
+        let base64 =
+            |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_');
+        let [_, mode @ ("auto" | "manual"), x, y, state] = f[..] else {
+            return Err(EngineFailure(format!(
+                "a history.entry notice is not a scroll restoration mode, a position and a state: {line:?}"
+            )));
+        };
+        if !number(x) || !number(y) || x.is_empty() != y.is_empty() || !state.bytes().all(base64) {
+            return Err(EngineFailure(format!(
+                "a history.entry notice's position or state is none: {line:?}"
+            )));
+        }
+        return Ok(Effect::HistoryEntry(format!("{mode}\t{x}\t{y}\t{state}")));
     }
     if verb == "history.go" {
         let delta = f.get(1).and_then(|d| d.parse::<i32>().ok());

@@ -1275,6 +1275,16 @@ uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy)
     return p->ongoing_navigation;
 }
 
+void window_proxy_clear_ongoing_navigation(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "the navigation of something that is not a WindowProxy was given up");
+    if (p->ongoing_navigation == 0 && p->delaying_navigation == 0) return;
+    proxy_for_write(proxy)->ongoing_navigation = 0;
+    proxy_for_write(proxy)->delaying_navigation = 0;
+}
+
 void window_proxy_navigation_ended(JSValueConst proxy, uint32_t navigation_id)
 {
     const ProxyData *p = proxy_of(proxy);

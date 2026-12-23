@@ -39,7 +39,8 @@ static bool
 lxb_css_math_ser_is_leaf(const lxb_css_math_node_t *node)
 {
     return node->kind == LXB_CSS_MATH_NODE_NUMBER || node->kind == LXB_CSS_MATH_NODE_PERCENTAGE
-           || node->kind == LXB_CSS_MATH_NODE_DIMENSION || node->kind == LXB_CSS_MATH_NODE_NONE;
+           || node->kind == LXB_CSS_MATH_NODE_DIMENSION || node->kind == LXB_CSS_MATH_NODE_NONE
+           || node->kind == LXB_CSS_MATH_NODE_CHANNEL;
 }
 
 static lxb_status_t
@@ -70,6 +71,15 @@ lxb_css_math_ser_leaf(lxb_css_math_ser_t *s, const lxb_css_math_node_t *node, bo
         case LXB_CSS_MATH_NODE_NONE:
             DCHECK(!negate, "clamp()'s `none` argument was written as the negative child of a Sum");
             return lxb_css_math_ser_write(s, "none", 4);
+
+        case LXB_CSS_MATH_NODE_CHANNEL:
+            if (negate) {
+                status = lxb_css_math_ser_write(s, "-1 * ", 5);
+                if (status != LXB_STATUS_OK) {
+                    return status;
+                }
+            }
+            return lxb_css_math_ser_write(s, node->name, strlen(node->name));
 
         case LXB_CSS_MATH_NODE_PERCENTAGE:
             unit = "%";
