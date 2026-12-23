@@ -1600,9 +1600,12 @@ impl PageView {
         self.show_state();
     }
 
-    /// The document the person sees and its picture, while its instance presents the page still.
+    /// The document the person sees and its picture, while it is the page still: of a page left whose picture stands until
+    /// the next one has something to show, nothing is there to act on.
     fn seen(&self) -> Option<(&str, &Picture)> {
-        let last = self.last.as_ref().filter(|l| self.root == Some(l.at))?;
+        let page = self.page.as_ref();
+        let last = self.last.as_ref();
+        let last = last.filter(|l| self.root == Some(l.at) && page == Some(&l.document))?;
         Some((&last.document, &last.picture))
     }
 

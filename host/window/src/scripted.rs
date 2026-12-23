@@ -11,13 +11,16 @@
 //!   close                                as the window's close button asks
 //! The window stands after the last line until the host closes it.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::collections::VecDeque;
+use std::io::BufRead;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use crate::{Button, Display, Input, Key, Modifiers, Rect, Shell, Wake, Waker};
 
+#[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
-enum Act {
+pub enum Act {
     Wait(Duration),
     Resize(f64, f64),
     Input(Input),
@@ -96,62 +99,79 @@ fn display(width: f64, height: f64) -> Display {
 /// The window the script opens on, before any `resize`.
 const OPENED: (f64, f64) = (1400.0, 900.0);
 
-/// `run` with `script` in a platform's place.
-pub fn run_scripted<S: Shell>(script: &str, make: impl FnOnce(Waker) -> S) {
-    let acts = parse(script)
-        .unwrap_or_else(|line| panic!("the window's script holds a line that is no act: {line:?}"));
-    let (tx, wakes) = channel();
-    let mut shell = make(Waker::Scripted(tx));
+/// What the loop is handed: a wake of another thread, the acts of the script's next line, or a line that is no act.
+#[doc(hidden)]
+pub enum Told {
+    Wake(Wake),
+    Acts(Vec<Act>),
+    NoAct(String),
+}
+
+/// `run` with `script` in a platform's place. Each line's acts are made as the line arrives, so a writer that watches what
+/// its last act led to makes the next one then.
+pub fn run_scripted<S: Shell>(
+    script: impl BufRead + Send + 'static,
+    make: impl FnOnce(Waker) -> S,
+) {
+    let (tx, told) = channel();
+    let mut shell = make(Waker::Scripted(tx.clone()));
+    std::thread::spawn(move || {
+        for line in script.lines() {
+            let line = line.expect("the window's script is unreadable");
+            // The loop ends with the window, which the script may outlast.
+            let _ = tx.send(match parse(&line) {
+                Ok(acts) => Told::Acts(acts),
+                Err(line) => Told::NoAct(line),
+            });
+        }
+    });
     let mut size = OPENED;
     shell.opened(display(size.0, size.1));
     paint(&mut shell, size);
-    for act in acts {
-        let repaint = match act {
-            Act::Wait(d) => {
-                if !serve(&mut shell, &wakes, size, Some(Instant::now() + d)) {
-                    return;
+    let mut acts = VecDeque::new();
+    let mut until = None;
+    loop {
+        if until.is_none_or(|t| Instant::now() >= t) {
+            until = None;
+            if let Some(act) = acts.pop_front() {
+                let repaint = match act {
+                    Act::Wait(d) => {
+                        until = Some(Instant::now() + d);
+                        false
+                    }
+                    Act::Resize(width, height) => {
+                        size = (width, height);
+                        shell.resized(display(width, height));
+                        true
+                    }
+                    Act::Input(input) => shell.input(input),
+                    Act::Close => {
+                        shell.closed();
+                        false
+                    }
+                };
+                if repaint {
+                    paint(&mut shell, size);
                 }
                 continue;
             }
-            Act::Resize(width, height) => {
-                size = (width, height);
-                shell.resized(display(width, height));
-                true
-            }
-            Act::Input(input) => shell.input(input),
-            Act::Close => {
-                shell.closed();
-                false
-            }
-        };
-        if repaint {
-            paint(&mut shell, size);
         }
-    }
-    serve(&mut shell, &wakes, size, None);
-}
-
-/// Serves the wakes that arrive until `until`; false once the host closed the window.
-fn serve<S: Shell>(
-    shell: &mut S,
-    wakes: &Receiver<Wake>,
-    size: (f64, f64),
-    until: Option<Instant>,
-) -> bool {
-    loop {
-        let wake = match until {
-            None => wakes.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            Some(t) => wakes.recv_timeout(t.saturating_duration_since(Instant::now())),
+        let next = match until {
+            None => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(t) => told.recv_timeout(t.saturating_duration_since(Instant::now())),
         };
-        match wake {
-            Ok(Wake::Shell) => {
+        match next {
+            Ok(Told::Acts(more)) => acts.extend(more),
+            Ok(Told::NoAct(line)) => {
+                panic!("the window's script holds a line that is no act: {line:?}")
+            }
+            Ok(Told::Wake(Wake::Shell)) => {
                 if shell.woken() {
-                    paint(shell, size);
+                    paint(&mut shell, size);
                 }
             }
-            Ok(Wake::Raise) => {}
-            Ok(Wake::Close) | Err(RecvTimeoutError::Disconnected) => return false,
-            Err(RecvTimeoutError::Timeout) => return true,
+            Ok(Told::Wake(Wake::Raise)) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Told::Wake(Wake::Close)) | Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
@@ -219,7 +239,7 @@ mod tests {
     fn a_scripts_acts_reach_the_shell_in_order() {
         let script = "# the panel\nkey F12 F12 123\n\nresize 800 600\nmove 5 6\npress\nrelease\nwait 1\nclose\n";
         // It returns, so the shell's close reached it: the script's last act was seen.
-        run_scripted(script, |w| Seen(Vec::new(), Some(w)));
+        run_scripted(script.as_bytes(), |w| Seen(Vec::new(), Some(w)));
     }
 
     #[test]
