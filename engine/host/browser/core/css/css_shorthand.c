@@ -19,6 +19,7 @@
 #include "core/css/css_cursor.h"
 #include "core/css/css_aspect_ratio.h"
 #include "core/css/css_font_settings.h"
+#include "core/css/css_style_declaration.h"
 #include "core/css/css_text_size_adjust.h"
 #include "core/css/css_user_select.h"
 #include "core/css/css_touch_action.h"
