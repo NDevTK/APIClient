@@ -12,7 +12,7 @@ void animation_event_install(JSContext *ctx, JSValueConst global);
 void animation_event_free(JSRuntime *rt);
 
 /* A trusted event of `type` the user agent queues: bubbling, not cancelable (Level 1 §5.2), for the CSSAnimation
-   `animation` (borrowed), its `animationName` and `elapsedTime` in seconds, on no pseudo-element. OWNED. */
+   `animation` (borrowed), its `animationName` and `elapsedTime` in seconds, and the pseudo-element its owner is. OWNED. */
 JSValue animation_event_new(JSContext *ctx, const char *type, JSValueConst animation, JSValueConst name,
                             double elapsed_s);
 

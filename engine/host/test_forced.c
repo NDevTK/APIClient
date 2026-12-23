@@ -2626,11 +2626,17 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/percentheight.h"
 #include "fixture/cqpercent.h"
 #include "fixture/keyframes.h"
+#include "fixture/shapevalue.h"
+#include "fixture/interpolation.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
 #include "fixture/resolvedmargin.h"
+#include "fixture/commitstyles.h"
+#include "fixture/animclock.h"
+#include "fixture/pseudoanim.h"
+#include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/gridlisting.h"
 #include "fixture/escapedname.h"
@@ -3549,11 +3555,17 @@ TF_DOCS[] = {
     { "percentheight", HTML_PERCENTHEIGHT },
     { "cqpercent", HTML_CQPERCENT },
     { "keyframes", HTML_KEYFRAMES },
+    { "shapevalue", HTML_SHAPEVALUE },
+    { "interpolation", HTML_INTERPOLATION },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
+    { "commitstyles", HTML_COMMITSTYLES },
+    { "animclock", HTML_ANIMCLOCK },
+    { "pseudoanim", HTML_PSEUDOANIM },
+    { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "gridlisting", HTML_GRIDLISTING },
     { "escapedname", HTML_ESCAPEDNAME },

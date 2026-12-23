@@ -5,10 +5,12 @@
 
 #include "check.h"
 #include "core/animation/animation.h"
+#include "core/animation/animation_holder.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_interpolation.h"
 #include "core/animation/css_transitions.h"
 #include "core/animation/effect_stack.h"
+#include "core/animation/element_animations.h"
 #include "core/animation/keyframe_list.h"
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
@@ -275,7 +277,7 @@ static bool es_keyframes_same(const Keyframe *a, const Keyframe *b)
     return true;
 }
 
-static bool es_mentions_currentcolor(const char *v) { return strcasecmp(v, "currentcolor") == 0; }
+static bool es_mentions_currentcolor(const char *v) { return strcasestr(v, "currentcolor") != NULL; }
 
 /* The colour `currentcolor` is for `name`: the subject's used `color`, or for `color` itself its parent's (CSS Color 4 §6.4
    "The currentcolor keyword"). False for the initial value. */
@@ -390,6 +392,38 @@ static void es_combine(EsStack *k, EsEffect *e, int pass)
         }
 }
 
+/* The result of the effects of `k`, lowest first, in `k->result`. */
+static void es_run(EsStack *k)
+{
+    const EsStack *up;
+    size_t i, j;
+    int pass;
+
+    for (up = g_combining; up != NULL; up = up->up)
+        DCHECK(up->el != k->el, "an element's effect stack read the style it is being combined into: a keyframe's value is "
+                                "computed on a restyled subject, whose every read of its element maps to itself");
+    k->up = g_combining;
+    g_combining = k;
+    for (pass = 0; pass < ES_PASSES && k->n > 0; pass++) {
+        for (i = 0; i < k->n; i++) es_combine(k, &k->effect[i], pass);
+        k->prior = k->nresult;
+        es_shed(&k->base);
+        for (i = 0; i < k->n; i++)
+            for (j = 0; j < k->effect[i].frames.n; j++) es_shed(&k->effect[i].subject[j]);
+    }
+    g_combining = k->up;
+}
+
+static void es_free(EsStack *k)
+{
+    size_t i;
+
+    for (i = 0; i < k->nresult; i++) free(k->result[i].value);
+    for (i = 0; i < k->n; i++) es_effect_free(&k->effect[i]);
+    free(k->result);
+    free(k->effect);
+}
+
 static JSContext *es_realm(lxb_dom_element_t *el)
 {
     JSContext *ctx = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
@@ -400,38 +434,67 @@ static JSContext *es_realm(lxb_dom_element_t *el)
 
 void effect_stack_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq)
 {
-    EsStack k = { .up = g_combining, .el = el };
-    const EsStack *up;
-    size_t i, j;
-    int pass;
+    EsStack k = { .el = el };
+    JSValue holder;
+    size_t i;
+    bool held;
 
     DCHECK(css_cascade_pass_animations_apply(), "an effect stack was collected into an after-change cascade, which CSS "
                                                 "Transitions Level 1 §3 excludes it from");
-    /* An animation holds its element's wrapper as its owning element. */
-    if (!JS_IsObject(node_wrap_peek(lxb_dom_interface_node(el)))) return;
-    for (up = k.up; up != NULL; up = up->up)
-        DCHECK(up->el != el, "an element's effect stack read the style it is being combined into: a keyframe's value is "
-                             "computed on a restyled subject, whose every read of its element maps to itself");
     k.ctx = es_realm(el);
+    holder = animation_holder_peek(k.ctx, el);
+    held = JS_IsObject(holder);
+    JS_FreeValue(k.ctx, holder);
+    if (!held) return;
     if (css_animations_any(el)) es_effects_add(&k, css_animations_of(k.ctx, el), CSS_ORIGIN_ANIMATION);
+    if (element_animations_any(el)) es_effects_add(&k, element_animations_of(k.ctx, el), CSS_ORIGIN_ANIMATION);
     es_effects_add(&k, css_transitions_running(k.ctx, el), CSS_ORIGIN_TRANSITION);
-    g_combining = &k;
-    for (pass = 0; pass < ES_PASSES && k.n > 0; pass++) {
-        for (i = 0; i < k.n; i++) es_combine(&k, &k.effect[i], pass);
-        k.prior = k.nresult;
-        es_shed(&k.base);
-        for (i = 0; i < k.n; i++)
-            for (j = 0; j < k.effect[i].frames.n; j++) es_shed(&k.effect[i].subject[j]);
-    }
-    g_combining = k.up;
-    for (i = 0; i < k.nresult; i++) {
+    es_run(&k);
+    for (i = 0; i < k.nresult; i++)
         css_cascaded_style_add(s, k.result[i].name, k.result[i].origin, false, false, NULL, 0, seq, (uint32_t)i,
                                k.result[i].value);
-        free(k.result[i].value);
+    es_free(&k);
+}
+
+/* The members of `list` (owned) before `animation` in composite order. OWNED. */
+static JSValue es_below(JSContext *ctx, JSValue list, JSValueConst animation)
+{
+    JSValue out = JS_NewArrayInternal(ctx), len = JS_GetPropertyStr(ctx, list, "length");
+    uint32_t n = 0, m = 0, i;
+
+    JS_ToUint32(ctx, &n, len);
+    JS_FreeValue(ctx, len);
+    for (i = 0; i < n; i++) {
+        JSValue a = JS_GetPropertyUint32(ctx, list, i);
+
+        if (animation_composite_order(ctx, a, animation) < 0) JS_DefinePropertyValueUint32(ctx, out, m++, a, JS_PROP_C_W_E);
+        else JS_FreeValue(ctx, a);
     }
-    for (i = 0; i < k.n; i++) es_effect_free(&k.effect[i]);
-    free(k.result);
-    free(k.effect);
+    JS_FreeValue(ctx, list);
+    return out;
+}
+
+void effect_stack_commit(JSContext *ctx, lxb_dom_element_t *el, JSValueConst animation,
+                         void (*put)(void *opaque, const char *name, const char *value), void *opaque)
+{
+    EsStack k = { .ctx = ctx, .el = el };
+    JSValue self = JS_NewArrayInternal(ctx);
+    size_t i;
+
+    DCHECK(css_cascade_pass_animations_apply(), "commitStyles() was computed in an after-change cascade");
+    if (css_animations_any(el)) es_effects_add(&k, es_below(ctx, css_animations_of(ctx, el), animation), CSS_ORIGIN_ANIMATION);
+    es_effects_add(&k, es_below(ctx, element_animations_of(ctx, el), animation), CSS_ORIGIN_ANIMATION);
+    es_effects_add(&k, es_below(ctx, css_transitions_running(ctx, el), animation), CSS_ORIGIN_ANIMATION);
+    i = k.n;
+    JS_DefinePropertyValueUint32(ctx, self, 0, JS_DupValue(ctx, animation), JS_PROP_C_W_E);
+    es_effects_add(&k, self, CSS_ORIGIN_ANIMATION);
+    if (k.n > i) {
+        es_run(&k);
+        for (i = 0; i < k.nresult; i++)
+            if (keyframe_list_animates(&k.effect[k.n - 1].frames, k.result[i].name))
+                put(opaque, k.result[i].name, k.result[i].value);
+    }
+    es_free(&k);
 }
 
 char *effect_stack_animation_value(JSContext *ctx, lxb_dom_element_t *el, JSValueConst animation, const char *prop,
@@ -456,8 +519,8 @@ bool effect_stack_animates(JSContext *ctx, lxb_dom_element_t *el, const char *pr
     bool animates = false;
     size_t i;
 
-    if (!css_animations_any(el)) return false;
-    es_effects_add(&k, css_animations_of(ctx, el), CSS_ORIGIN_ANIMATION);
+    if (css_animations_any(el)) es_effects_add(&k, css_animations_of(ctx, el), CSS_ORIGIN_ANIMATION);
+    if (element_animations_any(el)) es_effects_add(&k, element_animations_of(ctx, el), CSS_ORIGIN_ANIMATION);
     for (i = 0; i < k.n; i++) {
         animates = animates || keyframe_list_animates(&k.effect[i].frames, prop);
         es_effect_free(&k.effect[i]);
