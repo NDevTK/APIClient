@@ -15,6 +15,7 @@
 #include "core/css/css_easing_function.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
+#include "core/json_buf.h"
 #include "solver/static_guard.h"   /* STATIC_ACTIVATION */
 
 /* One effect of the stack that is in effect. */
@@ -263,6 +264,17 @@ static bool es_interval(const EsEffect *e, const char *name, size_t *a, size_t *
     return false;
 }
 
+/* Whether two keyframes give every property one value. */
+static bool es_keyframes_same(const Keyframe *a, const Keyframe *b)
+{
+    size_t i;
+
+    if (a->n != b->n || a->composite != b->composite) return false;
+    for (i = 0; i < a->n; i++)
+        if (strcmp(a->decl[i], b->decl[i]) != 0) return false;
+    return true;
+}
+
 static bool es_mentions_currentcolor(const char *v) { return strcasecmp(v, "currentcolor") == 0; }
 
 /* The colour `currentcolor` is for `name`: the subject's used `color`, or for `color` itself its parent's (CSS Color 4 §6.4
@@ -307,6 +319,34 @@ static char *es_effect_value(EsStack *k, EsEffect *e, const char *name, int pass
     free(b);
     free(held);
     return v;
+}
+
+char *effect_stack_sample(JSContext *ctx, JSValueConst animation)
+{
+    EsEffect e;
+    JsonBuf b = { 0 };
+    size_t i, j, h, ia, ib;
+
+    if (!es_effect_read(ctx, animation, CSS_ORIGIN_ANIMATION, &e)) return es_dup("");
+    json_buf_raw(&b, "in");
+    for (i = 0; i < e.frames.n; i++)
+        for (j = 0; j < e.frames.v[i].n; j += 2) {
+            const char *name = e.frames.v[i].decl[j];
+            double fraction = 0;
+            bool alone;
+
+            for (h = 0; h < i && keyframe_value(&e.frames.v[h], name) == NULL; h++) { }
+            if (h < i) continue;
+            alone = es_interval(&e, name, &ia, &ib, &fraction);
+            if (!alone && (ia == ib || (ia != ES_NEUTRAL && ib != ES_NEUTRAL &&
+                                        es_keyframes_same(&e.frames.v[ia], &e.frames.v[ib]))))
+                alone = true;
+            /* Two neutral keyframes and two keyframes of one content interpolate to themselves. */
+            json_buf_printf(&b, " %ld", ia == ES_NEUTRAL ? -1L : (long)ia);
+            if (!alone) json_buf_printf(&b, ",%ld,%.17g", ib == ES_NEUTRAL ? -1L : (long)ib, fraction);
+        }
+    es_effect_free(&e);
+    return json_buf_take(&b);
 }
 
 /* ---- §5.4.3 "Calculating the result of an effect stack" ----------------------------------------------------------- */

@@ -1098,8 +1098,6 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             if (!s->asnapped) {
                 JSValue now = hr_time_relative(docctx, s->frame_ts);
 
-                /* A running transition moves what the document shows with the clock. */
-                if (document_animations_move_style(docctx)) visual_update_document_changed(document_associated(docctx));
                 s->nanev = document_animations_update(docctx, now);
                 JS_FreeValue(docctx, now);
                 s->av = 0;
