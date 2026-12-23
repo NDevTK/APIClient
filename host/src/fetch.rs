@@ -37,7 +37,8 @@ use apiclient_zone::cors::{
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
-    Facts, Pinned, Reach, Signal, Vector, Zone, signal_name, signal_usable, signal_value_name,
+    Facts, Pinned, Reach, Role, Signal, Vector, Zone, signal_name, signal_usable,
+    signal_value_name,
 };
 use apiclient_zone::egress_url::widenable;
 use apiclient_zone::observed;
@@ -114,6 +115,33 @@ pub struct FetchRequest {
     /// Whether a redirect ends the fetch with `Outcome::Redirect`, for its asker to judge the target before it is
     /// requested: an instance's navigation, whose policies the instance holds.
     pub asks_redirects: bool,
+}
+
+/// The person's newest load of a top-level document by GET: its request, and where a document of the person's began it,
+/// the headers in which it differs from the attacker's own open of the address.
+#[derive(Clone)]
+pub struct PersonNavigation {
+    pub request: FetchRequest,
+    pub differs: Option<Vec<HeaderDiffers>>,
+}
+
+/// A request header field the person's navigation sent with another value than an attack's open sends: `None` for a field
+/// not sent, a `Cookie` by its cookies' names. `varies` says that the response's `Vary` names it (RFC 9110 §12.5.5 Vary), so
+/// that the server itself says its answer may be another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderDiffers {
+    pub name: &'static str,
+    pub sent: Option<String>,
+    pub opened: Option<String>,
+    pub varies: bool,
+}
+
+/// `differs` as solver/attack.h's attack_set_navigated takes it.
+pub fn differs_text(differs: &[HeaderDiffers]) -> String {
+    let rows = differs.iter().map(|d| {
+        serde_json::json!({"name": d.name, "sent": d.sent, "opened": d.opened, "varies": d.varies})
+    });
+    serde_json::Value::Array(rows.collect()).to_string()
 }
 
 /// A reply the engine reads: the final response, its URL list, its filtered type and computed MIME type.
@@ -912,6 +940,8 @@ pub struct ZoneFetch {
     refused_revision: u64,
     next: u64,
     fetches: BTreeMap<FetchId, Fetch>,
+    /// The person's top-level documents by the response's address, without its fragment.
+    navigations: HashMap<String, PersonNavigation>,
     /// The sends out, by the network process's id.
     sends: HashMap<u64, Out>,
     /// Exchanges waiting on a key another observed send is writing.
@@ -946,6 +976,7 @@ impl ZoneFetch {
             refused_revision: 0,
             next: 1,
             fetches: BTreeMap::new(),
+            navigations: HashMap::new(),
             sends: HashMap::new(),
             by_key: HashMap::new(),
             behind_send: Vec::new(),
@@ -954,6 +985,52 @@ impl ZoneFetch {
             early_next: 0,
             finished: Vec::new(),
         }
+    }
+
+    /// The person's newest load of the document at `address`, a parsed URL, or None where they loaded none.
+    pub fn person_navigation(&self, address: &str) -> Option<&PersonNavigation> {
+        self.navigations.get(&without_fragment(address))
+    }
+
+    /// How the request of `f`'s hop `h`, whose reply has stored no cookie yet, differs from an attack's open: a cross-site
+    /// navigation with no referrer, by a click, which sends no `SameSite=Strict` cookie (RFC 6265bis-22 §5.8.3 Retrieval
+    /// Algorithm). `varies` is the reply's to say.
+    fn differs_from_open(&mut self, f: &Fetch, h: &Hop) -> Vec<HeaderDiffers> {
+        let names = |c: Vec<Vec<u8>>| {
+            let c: Vec<String> = c.iter().map(|n| isomorphic(n)).collect();
+            (!c.is_empty()).then(|| c.join("; "))
+        };
+        let mut cookies = |same_site: bool| {
+            let mut f = f.clone();
+            f.hop = Some(Hop {
+                same_site,
+                ..h.clone()
+            });
+            names(f.cookie_names(&mut self.jar))
+        };
+        let sent_site = h
+            .fetch_metadata
+            .iter()
+            .find(|(n, _)| *n == "Sec-Fetch-Site")
+            .map(|(_, v)| v.clone());
+        [
+            ("Referer", h.referer.clone(), None),
+            (
+                "Sec-Fetch-Site",
+                sent_site.clone(),
+                sent_site.as_ref().map(|_| "cross-site".to_owned()),
+            ),
+            ("Cookie", cookies(h.same_site), cookies(false)),
+        ]
+        .into_iter()
+        .filter(|(_, sent, opened)| sent != opened)
+        .map(|(name, sent, opened)| HeaderDiffers {
+            name,
+            sent,
+            opened,
+            varies: false,
+        })
+        .collect()
     }
 
     /// The [URL, set-cookie-string] pairs (JSON) of what a document at `url` may see of the store (cookie_jar's
@@ -2057,6 +2134,10 @@ impl ZoneFetch {
         let how = f.how;
         let grants = f.grants_text();
         let h = f.hop.take().expect("an answered hop is the fetch's hop");
+        let by_person = f.r.asker == Asker::Instance(Role::Person)
+            && f.r.destination == "document"
+            && f.method == "GET";
+        let differs = (by_person && f.r.client.is_some()).then(|| self.differs_from_open(f, &h));
         // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
         if let (true, Some(reply)) = (h.include_credentials, &network) {
             for c in reply
@@ -2249,6 +2330,26 @@ impl ZoneFetch {
             });
         }
         let computed_type = computed_type(&headers, &reply.body);
+        if by_person {
+            let differs = differs.map(|rows| {
+                let vary = vary_names(&headers);
+                rows.into_iter()
+                    .map(|d| HeaderDiffers {
+                        varies: vary
+                            .iter()
+                            .any(|v| v == "*" || v.eq_ignore_ascii_case(d.name)),
+                        ..d
+                    })
+                    .collect()
+            });
+            self.navigations.insert(
+                without_fragment(current.as_str()),
+                PersonNavigation {
+                    request: f.r.clone(),
+                    differs,
+                },
+            );
+        }
         Next::Done(Outcome::Response(Response {
             status: reply.status,
             headers,
@@ -2261,6 +2362,25 @@ impl ZoneFetch {
             referrer: h.referer.clone().unwrap_or_default(),
         }))
     }
+}
+
+/// The names of `headers`' `Vary` (RFC 9110 §12.5.5 Vary).
+fn vary_names(headers: &[Header]) -> Vec<String> {
+    headers
+        .iter()
+        .filter(|h| h.name.eq_ignore_ascii_case(b"vary"))
+        .flat_map(|h| {
+            isomorphic(&h.value)
+                .split(',')
+                .map(|n| n.trim().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// `address`, a URL's serialization, without its fragment, which no server sees.
+fn without_fragment(address: &str) -> String {
+    address.split('#').next().unwrap_or_default().to_owned()
 }
 
 /// MIME Sniffing §7 Determining the computed MIME type of a resource, of a reply with `headers` and `body`.
@@ -2719,6 +2839,75 @@ pub(crate) mod tests {
             headers: Vec::new(),
             body: Vec::new(),
         }
+    }
+
+    /// The person's load of a page another page of theirs led to is kept with the request it made, so a solving root that
+    /// makes it again makes the same act, and with what an attack's open would send otherwise.
+    #[test]
+    fn a_navigation_is_re_executed_as_it_was_made() {
+        let mut z = zone_fetch();
+        let at = Url::parse("https://a.test/b?q#here").expect("a URL");
+        let from = Source::Http {
+            same_site: true,
+            top_level_navigation: true,
+        };
+        for c in [&b"strict=1; SameSite=Strict; Secure"[..], b"lax=1; Secure"] {
+            let _ = z.jar.receive(jar_uri(&at), c, from.clone(), now());
+        }
+        let mut r = crate::pay::seed_request(at.as_str(), CacheMode::Default);
+        r.actor = Actor::Page;
+        r.referrer = "https://a.test/a".to_owned();
+        r.client = Some(DocumentRecord {
+            name: "p1".to_owned(),
+            url: "https://a.test/a".to_owned(),
+            origin: origin_of_url(&at),
+            record: DocRecord {
+                reach: Reach::Observed,
+                driven: false,
+                pinned: false,
+            },
+        });
+        let asked = |z: &mut ZoneFetch, r: FetchRequest| {
+            let first = Url::parse(&r.url).unwrap();
+            let mut f = Fetch::new(r, None, first);
+            let Ok((h, _)) = z.hop_facts(&mut f) else {
+                panic!("a navigation was not judged");
+            };
+            f.hop = Some(h);
+            f
+        };
+        let mut f = asked(&mut z, r);
+        let mut a = answer(200);
+        a.headers.push(Header {
+            name: b"Vary".to_vec(),
+            value: b"Accept, sec-fetch-site".to_vec(),
+        });
+        let act = f.act();
+        let _ = z.after_actual(&mut f, a, None);
+        let kept = z
+            .person_navigation("https://a.test/b?q")
+            .expect("the person's load was not kept")
+            .clone();
+        let row = |name, sent: &str, opened: Option<&str>, varies| HeaderDiffers {
+            name,
+            sent: Some(sent.to_owned()),
+            opened: opened.map(str::to_owned),
+            varies,
+        };
+        assert_eq!(
+            kept.differs.expect("a page began it"),
+            [
+                row("Referer", "https://a.test/a", None, false),
+                row("Sec-Fetch-Site", "same-origin", Some("cross-site"), true),
+                row("Cookie", "strict; lax", Some("lax"), false),
+            ]
+        );
+        let mut again = kept.request;
+        again.asker = Role::Solving.into();
+        again.actor = Actor::Tool;
+        again.driven = Driven::Driven;
+        let g = asked(&mut z, again);
+        assert!(g.act() == act && g.hop().answerer == Answerer::Tool);
     }
 
     /// An act already answered is answered from that record, which states the grant its send relied on: the

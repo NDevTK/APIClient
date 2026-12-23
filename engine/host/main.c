@@ -115,6 +115,7 @@
 #include "solver/result.h"
 #include "solver/observed_world.h"   /* the person's world's facts for the oracle */
 #include "solver/cold.h"
+#include "solver/attack.h"
 #include "solver/solve.h"
 /* The entries below are declared in qjs_abi.h and defined here, so the compiler checks the two against each
    other, `QJS_EXPORT` marker included. A C caller (`test_forced.c --abi`) uses the same declarations, since
@@ -1511,6 +1512,17 @@ QJS_EXPORT void qjs_watch_proof(const char *marker)
            "a proof was watched for outside the person's world, or after its frontier was seeded");
     CHECK(marker != NULL, "the zone handed a proof to watch for with no marker");
     solve_watch_proof(marker);
+}
+
+/* This instance's root document is the reply to a navigation another document began, which the zone answered from its record,
+   and the attacker's own open of the address differs from that request in `differs` (solver/attack.h's
+   attack_set_navigated). Stated after qjs_init and before qjs_begin. */
+QJS_EXPORT void qjs_set_navigated(const char *differs)
+{
+    DCHECK(g_ctx != NULL && !g_begun && !g_observed_world,
+           "a navigated root was stated of the person's world, or after its frontier was seeded");
+    CHECK(differs != NULL && *differs, "the zone stated a navigation that differs in nothing");
+    attack_set_navigated(differs);
 }
 
 /* The person pressed (`pressed` 1) or released (0) a key in the window presenting this instance, solver/engine.h's

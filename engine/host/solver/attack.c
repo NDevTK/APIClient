@@ -170,6 +170,23 @@ static void attack_input_check(void *ud, const char *kind, const char *name)
     CHECK(*what, "attack: OOM naming an input no step sets");
 }
 
+/* attack_set_navigated's statement, or NULL. Owned, written once before a flow runs. */
+static char *g_navigated;
+
+void attack_set_navigated(const char *differs)
+{
+    DCHECK(g_navigated == NULL && differs[0] == '[' && differs[1] == '{',
+           "the navigation the root document answered was stated twice, or with nothing in which it differs");
+    g_navigated = strdup(differs);
+    CHECK(g_navigated != NULL, "attack: OOM keeping how the root document was navigated to");
+}
+
+void attack_free(void)
+{
+    free(g_navigated);
+    g_navigated = NULL;
+}
+
 /* The address the attacker opens to reach `ctx`'s document: the one the traversable was opened at, not that of a document
    the run navigated it to, which the recorded acts reach. Borrowed. */
 static const char *attack_opened_address(JSContext *ctx)
@@ -221,13 +238,14 @@ char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
     json_buf_raw(&b, "{");
     json_buf_key(&b, "step"); json_buf_str(&b, "open");
     json_buf_raw(&b, ","); json_buf_key(&b, "address"); json_buf_str(&b, o.address);
-    if (attack_moves_path(answered, o.address, f->cand_payload)) {
+    if (g_navigated || attack_moves_path(answered, o.address, f->cand_payload)) {
         json_buf_raw(&b, ","); json_buf_key(&b, "serverClaim"); json_buf_str(&b, "same-document");
         if (claimed) {
             *claimed = reclaim_strdup(o.address);
             CHECK(*claimed != NULL, "attack: OOM keeping the address a PoC claims the server answers");
         }
     }
+    if (g_navigated) { json_buf_raw(&b, ","); json_buf_key(&b, "answeredTo"); json_buf_raw(&b, g_navigated); }
     if (o.name) { json_buf_raw(&b, ","); json_buf_key(&b, "name"); json_buf_str(&b, o.name); }
     if (o.referrer) { json_buf_raw(&b, ","); json_buf_key(&b, "referrer"); json_buf_str(&b, o.referrer); }
     json_buf_raw(&b, "}");

@@ -100,6 +100,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_fragment", "(i64)"),
     ("qjs_person_command", "(i64)"),
     ("qjs_watch_proof", "(i64)"),
+    ("qjs_set_navigated", "(i64)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
     ("qjs_person_key", "(i32,i64,i64,i64,i32,i32,i32,i32)"),
@@ -782,6 +783,13 @@ impl EngineInstance {
     pub fn qjs_watch_proof(&mut self, marker: &[u8]) {
         let a = [self.str_arg(marker)];
         self.call("qjs_watch_proof", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    /// qjs_set_navigated: the root document answered another document's navigation, which `differs` from the attack's open.
+    pub fn qjs_set_navigated(&mut self, differs: &[u8]) {
+        let a = [self.str_arg(differs)];
+        self.call("qjs_set_navigated", &a, &mut []);
         self.release_args(&a);
     }
 

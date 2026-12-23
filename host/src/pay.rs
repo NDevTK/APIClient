@@ -64,6 +64,16 @@ pub struct SeedDocument {
     pub header_block: Vec<u8>,
     pub body: Vec<u8>,
     pub record: DocumentRecord,
+    /// Where it is the recorded reply to a navigation of the person's that another document began.
+    pub navigated: Option<Navigated>,
+}
+
+/// The navigation a root document answered: its referrer (HTML §7.5.1), empty for none, and how its request differs from an
+/// attack's open of the address (fetch.rs's differs_text).
+#[derive(Clone)]
+pub struct Navigated {
+    pub referrer: String,
+    pub differs: String,
 }
 
 /// The root document's name, `d1`, the first of the session's document names: the solving instance's.
@@ -154,6 +164,7 @@ pub fn loaded_document(
         computed_type: r.computed_type,
         body: r.body,
         record: doc_record,
+        navigated: None,
     })
 }
 
