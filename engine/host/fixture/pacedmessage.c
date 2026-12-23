@@ -1,3 +1,5 @@
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "test_forced_rows.h"
@@ -10,7 +12,17 @@
 static double g_pm_reached, g_pm_near = -1, g_pm_far = -1;
 static int g_pm_posted;
 
+/* Named residual. Not covered: a paced path's residue under another build. It names no reply, so its replay asks again,
+   and an answer comes at another moment of real time than the recording took it at, on the other side of this
+   document's timers. Only a person's world is paced outside this program (main.c's qjs_pace_clock), and none is
+   resumed. Next diff builds: a recipe that places each answer among its path's questions. Absence shows as:
+   engine/replaygate.mjs asking no resume of this document under another build. */
 static void pacedmessage_begin(void) {
+    if (tf_resuming_other_build()) {
+        printf("NOT ASKED: a paced document's residue is not resumed under another build\n");
+        fflush(stdout);
+        exit(1);
+    }
     if (tf_exploring()) engine_pace_clock();
 }
 
