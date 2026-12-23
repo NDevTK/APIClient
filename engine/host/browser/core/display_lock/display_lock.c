@@ -325,10 +325,16 @@ void display_lock_relevancy_apply(JSContext *docctx)
 
     for (i = 0; i < n; i++) {
         lxb_dom_element_t *el = dl_at(docctx, list, i);
-        const int bits = dl_bits(el);
+        int bits = dl_bits(el);
 
         if (!dl_flag_is_due(bits)) continue;
-        dl_bits_set(el, bits ^ DL_RELEVANT);
+        bits ^= DL_RELEVANT;
+        /* One that was told is told before one whose style this frame gives it a flag at first, as in Blink. */
+        if ((bits & DL_NOTIFIED) && !(bits & DL_QUEUED) && ((bits & DL_RELEVANT) == 0) != ((bits & DL_NOTIFIED_SKIPS) != 0)) {
+            dl_event_queue(el);
+            bits |= DL_QUEUED;
+        }
+        dl_bits_set(el, bits);
         element_table_put(&moved, el);
     }
     thread_work_charge(THREAD_WORK_DOM_WALK, n);

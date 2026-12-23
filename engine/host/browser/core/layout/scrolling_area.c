@@ -534,7 +534,9 @@ static bool sa_seed_in_flow(ScrollingAreaWalk *w)
 
     if (!sa_content_origin(w->root, at)) return false;
     lo = hi = at[w->vertical];
-    if (sa_is_grid_container(w->root)) {
+    if (display_lock_skips(w->root)) {
+        /* What is skipped is not in it. */
+    } else if (sa_is_grid_container(w->root)) {
         if (!grid_container_tracks_ask(w->root, w->vertical, &lo, &hi)) return false;
         lo = css_px_add(at[w->vertical], lo);
         hi = css_px_add(at[w->vertical], hi);
