@@ -38,7 +38,7 @@ const PAGE = `<!doctype html><title>a long page</title><style>body{margin:0 0 0 
 section>div{border-bottom:1px solid #aaa;padding:4px}h2{margin:12px 0}</style><h1>A long page of plain words</h1><img src="http://refused.test/a.png"><input size=30><nav><ul>${
   Array.from({ length: 30 }, (_, i) => `<li><a href="#s${i}">Part ${i}</a></li>`).join('')}</ul></nav>${
   Array.from({ length: 60 }, (_, i) => `<section id=s${i}><h2>Part ${i}</h2>${Array.from({ length: 6 }, (_, k) => `<div><p>${line(i, k).repeat(4)}</p></div>`).join('')}</section>`).join('\n')}
-<script>new Image().src='/never.png';fetch('/never').catch(()=>{});setInterval(()=>{document.title='a long page '+Date.now()%100},500)</script>`;
+<script>new Image().src='/never.png';fetch('/never').catch(()=>{});const titled=setInterval(()=>{document.title='a long page '+Date.now()%100},500);addEventListener('input',()=>clearInterval(titled));setInterval(()=>{},100)</script>`;
 
 const saved = args.saved ? JSON.parse(readFileSync(join(args.saved, 'index.json'))) : { 'http://page.test/': null };
 const first = Object.keys(saved)[0], origin = new URL(first).origin;
@@ -120,6 +120,16 @@ if (await settles(() => places?.y === 0 && places.text, limit)) {
 }
 if (await settles(() => places?.y === 0, limit) && places.field) {
   await act('typing changes the field', [...press(places.field), 'key b KeyB 66 b'], (more) => typed !== null && more.length > 0);
+  // As a person reads before they touch: the page, whose title stands since they typed, shows nothing new for as long as
+  // this and rests between its timers.
+  const REST = 5000;
+  let last = Date.now();
+  for (let n = changes().length, end = last + 60000; Date.now() - last < REST && Date.now() < end;) {
+    await new Promise((r) => setTimeout(r, 50));
+    if (changes().length !== n) [n, last] = [changes().length, Date.now()];
+  }
+  typed = null;
+  await act('typing goes on after the page came to rest', ['key c KeyC 67 c'], (more) => typed !== null && more.length > 0);
 }
 const next = places?.link;
 if (next) {
