@@ -1233,6 +1233,8 @@ typedef struct JSWeakRefRecord {
 typedef struct JSMapRecord {
     int ref_count; /* used during enumeration to avoid freeing the record */
     bool empty; /* true if the record is deleted */
+    uint64_t ord; /* its insertion among every record this process made: a collection's records stand in rising
+                     order, and one a delta takes out and puts back (JS_MapAddRecord) keeps its own */
     struct JSMapState *map;
     struct list_head link;
     struct list_head hash_link;
@@ -2191,6 +2193,9 @@ struct JSObject {
     /* A function object JS_OrphanNestClosure made, whose enclosing frame's cells are the host's unknowns: its
        JS_OrphanHash is folded apart from its body's. Written once, at its creation. */
     uint8_t nest_closed : 1;
+    /* The copy-on-write audit's (JS_CowAuditTake): this object stood at the fingerprint before, which a new one in the
+       storage of a freed one did not. */
+    uint8_t audit_seen : 1;
     uint16_t class_id; /* see JS_CLASS_x */
     /* APIClient forced-exec: the FORK GENERATION at which this object was created (0 = baseline, pre-flow). An
        object is SHARED with a snapshot-forked sibling iff it existed at that flow's fork (flow_gen <= the flow's
@@ -4445,6 +4450,9 @@ static _Thread_local int g_flow_fork_depth;
 /* An analysis span is open (JS_FlowAnalysisBegin): the host's bookkeeping, not the flow's path, makes what is made
    there, so it is no flow's birth (js_flow_birth_retire) and draws no flow's creation ordinal. */
 static _Thread_local int g_flow_analysis_depth;
+/* A residency span is open (JS_FlowResidencyBegin): what is made there re-derives what the path already paid for and
+   made, or looks among what other paths left, so it is no birth and draws no ordinal either. */
+static _Thread_local int g_flow_residency;
 
 static uint64_t orphan_hash_bytes(uint64_t h, const void *p, size_t n);
 static uint64_t orphan_hash_u32(uint64_t h, uint32_t v);
@@ -4455,12 +4463,13 @@ static uint64_t orphan_hash_body(JSRuntime *rt, JSFunctionBytecode *b);
    reaches the bytes, a realization's for every timeline that reads its holder, and a fork assembly's are made only
    where the fork is taken live, so none draws a world's ordinal or has a creation name: the first timeline to read
    a lazy slot or a node realizes it for all, and a replay answers a fork from its record without assembling an arm.
-   An analysis span's are the host's bookkeeping, made by the session's state rather than the path. A host that
+   An analysis span's are the host's bookkeeping, made by the session's state rather than the path, and a residency
+   span's were made on the path before. A host that
    installs no hook mints nothing. A caller whose site costs a walk asks this before composing it. */
 static bool js_creation_mints(void)
 {
     return !JS_FlowInCompileStint() && g_flow_realize_depth == 0 && g_flow_fork_depth == 0 &&
-           g_flow_analysis_depth == 0 && g_concolic.mint_ordinal != js_concolic_none_mint_ordinal;
+           g_flow_analysis_depth == 0 && g_flow_residency == 0 && g_concolic.mint_ordinal != js_concolic_none_mint_ordinal;
 }
 
 /* The ordinal half of a page-created value's name, asked in one place for every carrier (`func`, `regexp`,
@@ -9335,6 +9344,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
     p->doc_built = 0;
     p->doc_namespace = 0;
     p->nest_closed = 0;
+    p->audit_seen = 0;
     p->flow_gen = g_flow_gen;   /* forced-exec: 0 during setup (baseline), else the current fork generation */
     p->first_weak_ref = NULL;
     p->u.opaque = NULL;
@@ -20578,9 +20588,6 @@ static void *tramp_step_state_new(JSContext *ctx, const JSTrampStepDef *sd, JSVa
    owns and performs no step of any algorithm, and the machines it holds are released with it. */
 typedef enum JSStepEnd { JS_STEP_END_ABRUPT, JS_STEP_END_RESULT, JS_STEP_END_RELEASE } JSStepEnd;
 static void js_step_visit_release_state(JSContext *ctx, JSStepVisitFn visit, void *state);
-/* The machines whose `fini` runs now for a release. */
-JS_STATIC_ACTIVATION static int g_step_releases;
-bool JS_StepReleased(void) { return g_step_releases != 0; }
 /* Frees one machine, whose delegate chain the caller has taken. `visit` is the one list of what a state owns: a
    clone reads it to take references and this reads it to release them, so a `fini` states a completion and
    never releases a visited field. The block is freed here too, where tramp_step_state_new allocated it. */
@@ -20634,11 +20641,14 @@ static JSValue tramp_step_state_free_1(JSContext *ctx, void *st, JSStepEnd end)
        (7.4.11's deferred IteratorClose, 25.5.2's frame unwind, a throw handed to the context). It does not
        release what the declaration names and it does not free the block: both of those are the same operation
        for all 183 machines, so both are here. */
-    g_step_releases += end == JS_STEP_END_RELEASE;
-    r = h->def->fini ? h->def->fini(ctx, st, end == JS_STEP_END_RESULT) : JS_UNDEFINED;
-    g_step_releases -= end == JS_STEP_END_RELEASE;
-    if (end == JS_STEP_END_RELEASE) js_step_visit_release_state(ctx, h->def->visit, st);
-    else JS_StepVisitFree(ctx, h->def->visit, st);
+    if (end == JS_STEP_END_RELEASE) {
+        r = JS_UNDEFINED;
+        if (h->def->dropped) h->def->dropped(ctx, st);
+        js_step_visit_release_state(ctx, h->def->visit, st);
+    } else {
+        r = h->def->fini ? h->def->fini(ctx, st, end == JS_STEP_END_RESULT) : JS_UNDEFINED;
+        JS_StepVisitFree(ctx, h->def->visit, st);
+    }
     js_step_census_remove(ctx->rt, h);   /* the block goes next, so the census must let go of it first */
     js_free(ctx, st);
     return r;
@@ -24197,6 +24207,13 @@ enum { ITHP_START = 0, ITHP_DROP_SKIP, ITHP_EMIT, ITHP_FLATMAP_SRC, ITHP_FLATMAP
        ITHP_FLATMAP_ITER_READ, ITHP_FLATMAP_ITER_CALL, ITHP_FLATMAP_NEXT_READ };
    /* ITHP_FLATMAP_CB: `res` is the flatMap mapper's result */   /* ITHP_CB_DONE: the map/filter callback ran ON THE TRAMP; `res` is its result */
 static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue res, JSValue *out);
+/* The record of the helper `p`, captured for the running world: every drive starts here, and what it writes until it
+   delivers is then that world's. */
+static inline JSIteratorHelperData *js_iter_helper_reach(JSContext *ctx, JSObject *p)
+{
+    cow_capture_iter(ctx, p);
+    return p->u.iterator_helper_data;
+}
 /* A lazy helper's CALLBACK threw. The helper object is GC-owned (it IS the JS-visible iterator), so there is
    nothing to free — only the re-entrancy flag its step raised, exactly as the helper's own abrupt arm clears it.
    Its source is closed by the helper's own return/throw, not here. A release does not call it. */
@@ -27267,7 +27284,7 @@ static bool tramp_unwrap_iter_next(JSValueConst *piter, JSValueConst *pnext) {
            wrapped iterator would see an argument the wrapper would have swallowed. */                    \
         if (JS_IsUninitialized(darg)) tramp_unwrap_iter_next(&(diter), &(dnext));                        \
         if (iter_helper_drive_ready((dnext), (diter))) {                                              \
-            JSIteratorHelperData *dh_ = JS_VALUE_GET_OBJ(diter)->u.iterator_helper_data;                 \
+            JSIteratorHelperData *dh_ = js_iter_helper_reach(ctx, JS_VALUE_GET_OBJ(diter));              \
             dh_->executing = 1; dh_->resume_pc = ITHP_START;                                             \
             dh_->drive_mode = ITH_CONSUME; dh_->consumer = (statep); dh_->consumer_kind = (kindc);        \
             ir.cont_st = dh_;                                                                                \
@@ -27499,7 +27516,7 @@ void JS_FlowRetireWork(uint64_t units)
    C stack: a birth the host makes outside one (a reply's record, a delivery, a step's tail after its last bank) is
    on no flow's path, and its retired count would miss the step's work after its frameless count had taken it; nor
    is one a fork's assembly makes, a lazy intrinsic's realization (JS_AutoInitProperty), the host's bookkeeping
-   inside an analysis span (JS_FlowAnalysisBegin) or a compile stint's, whose objects are the compiled body's
+   inside an analysis span (JS_FlowAnalysisBegin), a re-derivation inside a residency span (JS_FlowResidencyBegin) or a compile stint's, whose objects are the compiled body's
    (JS_FLOW_GEN_COMPILE) and which a world paying the body's record does not make. Its caller has left unpriced and
    residency births out. */
 static void js_flow_birth_retire(void)
@@ -27507,7 +27524,7 @@ static void js_flow_birth_retire(void)
     uint64_t units;
 
     if (g_flow_base_gen == NULL || g_flow_base_rt->current_stack_frame == NULL || g_flow_fork_depth != 0 ||
-        g_flow_realize_depth != 0 || g_flow_analysis_depth != 0 || g_compile_stint)
+        g_flow_realize_depth != 0 || g_flow_analysis_depth != 0 || g_flow_residency != 0 || g_compile_stint)
         return;
     g_flow_birth_frac += g_flow_control.birth_units_per_ki;
     if (g_flow_birth_frac < 1024)
@@ -27533,7 +27550,6 @@ uint64_t JS_FlowCompileWorkLife(void) { return g_flow_compile_work; }
    its marks are measured in (JSParseState's `pd_progress`). The residency spans open (JS_FlowResidencyBegin) and
    the compile work run inside them, which retires nothing. */
 static _Thread_local uint64_t g_flow_compile_progress;
-static _Thread_local int g_flow_residency;
 static _Thread_local uint64_t g_flow_residency_work;
 uint64_t JS_FlowCompileProgressLife(void) { return g_flow_compile_progress; }
 void JS_FlowResidencyBegin(void) { g_flow_residency++; }
@@ -27549,11 +27565,23 @@ void JS_FlowAssembleEnd(void)
     DCHECK(g_flow_fork_depth > 0, "a fork's assembly ended with none open");
     g_flow_fork_depth--;
 }
-void JS_FlowRealizeBegin(void) { g_flow_realize_depth++; }
-void JS_FlowRealizeEnd(void)
+uint32_t JS_FlowRealizeBegin(uint32_t born)
+{
+    const uint32_t running = g_flow_gen;
+
+    DCHECKF(born <= running, "a realization's holder is of generation %u, younger than the live one %u — the counter "
+            "only rises", born, running);
+    g_flow_gen = born;
+    g_flow_realize_depth++;
+    return running;
+}
+void JS_FlowRealizeEnd(uint32_t born, uint32_t running)
 {
     DCHECK(g_flow_realize_depth > 0, "a realization ended with none open");
+    DCHECKF(g_flow_gen == born, "a realization of generation %u ended at %u — a fork inside it moved the counter, which "
+            "putting the running number back would lower", born, g_flow_gen);
     g_flow_realize_depth--;
+    g_flow_gen = running;
 }
 void JS_FlowAnalysisBegin(void) { g_flow_analysis_depth++; }
 void JS_FlowAnalysisEnd(void)
@@ -33459,7 +33487,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        driven by do_iter_helper_step, and calling it in place is the iterdrive DCHECK.
                        The same question the ONE .next() drive asks — a sequence asks it too, because a sequence
                        can hold an iterator (AggregateError's errors walk) exactly as a consumer can. */
-                    JSIteratorHelperData *dh = JS_VALUE_GET_OBJ(ir.call_argv[-2])->u.iterator_helper_data;
+                    JSIteratorHelperData *dh = js_iter_helper_reach(ctx, JS_VALUE_GET_OBJ(ir.call_argv[-2]));
                     dh->executing = 1; dh->resume_pc = ITHP_START;
                     dh->drive_mode = ITH_CONSUME; dh->consumer = ir.cd_outer; dh->consumer_kind = ir.cd_outer_kind;
                     ir.cd_outer = NULL; ir.cd_outer_kind = CONT_NONE;
@@ -38314,7 +38342,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        && JS_VALUE_GET_OBJ(ir.call_argv[-2])->u.iterator_helper_data != NULL,
                        "the iterator-helper drive was entered with a receiver that is not a live helper");
                 JSObject *hp = JS_VALUE_GET_OBJ(ir.call_argv[-2]);
-                JSIteratorHelperData *it = hp->u.iterator_helper_data;
+                JSIteratorHelperData *it = js_iter_helper_reach(ctx, hp);
                 DCHECK(ith_mode != ITH_FOROF || ith_off <= -3,
                        "a for-of helper drive carries no enum_rec offset");
                 ir.tramp_cont_forof = 0; ir.tramp_cont_state = NULL; ir.tramp_cont_kind = CONT_NONE;
@@ -50343,6 +50371,8 @@ typedef struct {
     uint32_t n_held;
     bool survey;        /* record a case no writer has (JS_FlowGraphSurvey) rather than stopping on it */
     bool cross;         /* the cross-session form (JSFlowGraphRoots.cross_session, JS_FlowGraphCross*) */
+    bool print;         /* a fingerprint of one body (JS_CowAuditTake): each reference is its address, and nothing is
+                           anchored or entered */
     const JSFlowGraphCross *x;   /* a cross-session write's born names, NULL for none */
     JSObject **order;
     uint32_t n_order, cap_order;
@@ -50523,8 +50553,14 @@ static void fg_host_add(FGWriter *w, JSValueConst v, uint32_t name)
     g->n_hosts++;
 }
 
+#if APICLIENT_DEV
+static void ca_value(FGBuf *out, JSValueConst v);
+#endif
 static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
 {
+#if APICLIENT_DEV
+    if (w->print) { ca_value(out, v); return; }
+#endif
     switch (JS_VALUE_GET_TAG(v)) {
     /* A symbol carries no birth generation and its identity is what it means, so it is named by the live symbol
        itself, the anchor's counted reference keeping it. */
@@ -50622,6 +50658,7 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
 static void fg_key(FGWriter *w, FGBuf *out, JSAtom atom)
 {
     JSAtomStruct *a;
+    if (w->print) { fg_u32(out, atom); return; }
     if (__JS_AtomIsTaggedInt(atom)) { fg_u8(out, 'k'); fg_u32(out, __JS_AtomToUInt32(atom)); return; }
     a = w->ctx->rt->atom_array[atom];
     if (a->atom_type == JS_ATOM_TYPE_SYMBOL || a->atom_type == JS_ATOM_TYPE_GLOBAL_SYMBOL) {
@@ -50647,6 +50684,7 @@ static uint32_t fg_realm(FGWriter *w, JSContext *realm)
 {
     JSFlowGraph *g = w->g;
 
+    if (w->print) return (uint32_t)realm->serial;
     for (uint32_t i = 0; i < g->n_realms; i++)
         if (g->realms[i] == realm) return i;
     if (w->cross && !fg_sealed(w, realm))
@@ -50846,6 +50884,7 @@ static void fg_cell(FGWriter *w, FGBuf *out, JSVarRef *vr)
     uint32_t i;
 
     if (!vr) { fg_u8(out, 'N'); return; }
+    if (w->print) { fg_put(out, &vr, sizeof vr); return; }
     if (fg_map_get(&w->cells, vr, &i)) { fg_u8(out, 'c'); fg_u32(out, i); return; }
     if (!vr->is_detached && fg_map_get(&w->frame_sfs, vr->stack_frame, &i)) {
         if (w->survey) { fg_gap(w, out, FG_GAP_OPEN_CELL, 0); return; }
@@ -50918,6 +50957,7 @@ static uint32_t fg_cfn(FGWriter *w, const void *c, uint8_t kind)
     uint32_t i;
 
     if (!c) return 0;
+    if (w->print) return (uint32_t)(uintptr_t)c;
     if (fg_map_get(&w->cfn_ix, c, &i)) {
         DCHECK(g->cfn_kinds[i] == kind, "flow graph: one C address is named as a function and as a declaration");
         return i + 1;
@@ -80974,6 +81014,7 @@ static int js_iter_helper_return_step(JSContext *ctx, void *st, JSValue cb_resul
         it = JS_GetOpaque2(ctx, s->hdr.this_val, JS_CLASS_ITERATOR_HELPER);
         if (!it)
             return -1;
+        cow_capture_iter(ctx, JS_VALUE_GET_OBJ(s->hdr.this_val));
         if (it->executing) {   /* GeneratorValidate: a source .next() re-entered its own helper */
             JS_ThrowTypeError(ctx, "Iterator Helper is already running");
             return -1;
@@ -83457,7 +83498,10 @@ static JSValue js_iterator_zip_keyed_fini(JSContext *ctx, void *st, bool take_re
 
 static JSIteratorZipData *js_iter_zip_data(JSContext *ctx, JSValueConst this_val)
 {
-    return JS_GetOpaque2(ctx, this_val, JS_CLASS_ITERATOR_ZIP);
+    JSIteratorZipData *it = JS_GetOpaque2(ctx, this_val, JS_CLASS_ITERATOR_ZIP);
+
+    if (it) cow_capture_iter(ctx, JS_VALUE_GET_OBJ(this_val));
+    return it;
 }
 
 static int js_iter_zip_drive_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -83822,6 +83866,7 @@ typedef struct JSMapForEach {
     struct JSMapState *s;      /* borrowed: hdr.this_val holds the collection object alive */
     struct list_head *el;      /* the cursor into s->records */
     struct JSMapRecord *lock;  /* the record this machine holds a ref to across the callback, or NULL */
+    uint64_t ord;              /* the last record visited (JSMapRecord.ord), 0 before the first */
     JSValue cb[5];             /* [thisArg, callback, value, key, collection] */
 } JSMapForEach;
 static const JSTrampStepDef js_map_foreach_def;
@@ -88264,7 +88309,10 @@ static const char *const js_iter_concat_next_steps[] = { CONCAT_PH_STAGES(JS_STE
 
 static JSIteratorConcatData *js_iter_concat_data(JSContext *ctx, JSValueConst this_val)
 {
-    return JS_GetOpaque2(ctx, this_val, JS_CLASS_ITERATOR_CONCAT);
+    JSIteratorConcatData *it = JS_GetOpaque2(ctx, this_val, JS_CLASS_ITERATOR_CONCAT);
+
+    if (it) cow_capture_iter(ctx, JS_VALUE_GET_OBJ(this_val));
+    return it;
 }
 
 /* the current pair is done: drop it and its live iterator, and move on to the next one */
@@ -89615,6 +89663,7 @@ static void js_regexp_attach(JSContext *ctx, JSRegExp *re, JSString *pattern, JS
 }
 
 #include "quickjs-builtin-regexp.inc.h"
+#include "quickjs-iter-record.inc.h"
 #include "quickjs-builtin-json.inc.h"
 #include "quickjs-builtin-reflect.inc.h"
 #include "quickjs-builtin-proxy.inc.h"
@@ -92965,6 +93014,42 @@ int JS_FunctionArgCount(JSValueConst fn)
 {
     DCHECK(JS_FunctionHasBody(fn), "the formal parameter count was asked of a value with no bytecode body");
     return JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode->arg_count;
+}
+
+int JS_FunctionPlaceRead(JSContext *ctx, JSValueConst fn, JSFunctionPlace *out)
+{
+    const JSFunctionBytecode *b;
+
+    DCHECK(JS_FunctionHasBody(fn), "the place of a function was asked of a value with no bytecode body");
+    b = JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode;
+    out->line = b->line_num;
+    out->column = b->col_num;
+    out->params_n = b->arg_count;
+    out->name = NULL;
+    out->script = JS_AtomToCString(ctx, b->filename);
+    if (out->script == NULL)
+        return 0;
+    if (b->func_name != JS_ATOM_NULL && b->func_name != JS_ATOM_empty_string &&
+        (out->name = JS_AtomToCString(ctx, b->func_name)) == NULL) {
+        JS_FreeCString(ctx, out->script);
+        return 0;
+    }
+    return 1;
+}
+
+const char *JS_FunctionParamName(JSContext *ctx, JSValueConst fn, int i)
+{
+    const JSFunctionBytecode *b;
+    const char *name;
+
+    DCHECK(JS_FunctionHasBody(fn), "a parameter's name was asked of a value with no bytecode body");
+    b = JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode;
+    DCHECK(i >= 0 && i < b->arg_count, "a parameter's name was asked past the function's formal parameters");
+    if (b->vardefs[i].var_name == JS_ATOM_NULL)
+        return NULL;
+    name = JS_AtomToCString(ctx, b->vardefs[i].var_name);
+    CHECK(name != NULL, "out of memory naming a function's parameter");
+    return name;
 }
 
 uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn)
@@ -98830,6 +98915,9 @@ static int _JS_AddIntrinsicCallSite(JSContext *ctx)
 
 #include "quickjs-builtin-domexception.inc.h"
 #include "quickjs-builtin-base64.inc.h"
+#if APICLIENT_DEV
+#include "quickjs-cow-audit.inc.h"
+#endif
 
 bool JS_DetectModule(const char *input, size_t input_len)
 {

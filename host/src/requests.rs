@@ -161,6 +161,8 @@ pub struct HeldResponse {
     pub headers: Vec<Header>,
     pub body: Vec<u8>,
     pub how: &'static str,
+    /// The referrer of the Document it creates (fetch.rs's `Response::referrer`).
+    pub referrer: String,
 }
 
 /// The responses the zone holds, by token.
@@ -253,7 +255,7 @@ impl Held {
     }
 }
 
-/// `document.fetch`'s eleven fields after the verb, address last (core/frame/navigable.c's §7.4 step 14 request).
+/// `document.fetch`'s twelve fields after the verb, address last (core/frame/navigable.c's §7.4 step 14 request).
 struct DocumentFetch<'a> {
     /// The name of the Document the navigation creates if its response is the instance's.
     document: &'a str,
@@ -262,6 +264,8 @@ struct DocumentFetch<'a> {
     pinned: Pinned,
     destination: &'a str,
     referrer_policy: ReferrerPolicy,
+    /// `no-referrer`, or the engine's statement of its document's referrer source (pay::referrer_of).
+    referrer: &'a str,
     /// HTML §7.4.5 step 6: None for a GET, else the POST resource's request content-type and body.
     post: Option<(&'a str, Vec<u8>)>,
     /// The token of the redirect whose target the address is; None for a load's first request.
@@ -279,10 +283,10 @@ fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
     if document.is_empty() {
         return Err("no document name".to_owned());
     }
-    let f: Vec<&str> = args.splitn(10, '\t').collect();
-    if f.len() != 10 {
+    let f: Vec<&str> = args.splitn(11, '\t').collect();
+    if f.len() != 11 {
         return Err(format!(
-            "{} fields where the record has eleven",
+            "{} fields where the record has twelve",
             f.len() + 1
         ));
     }
@@ -311,7 +315,7 @@ fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
     } else {
         ReferrerPolicy::named(f[4]).ok_or_else(|| format!("the referrer policy `{}`", f[4]))?
     };
-    let post = match (f[5], f[6], f[7]) {
+    let post = match (f[6], f[7], f[8]) {
         ("GET", "", "-") => None,
         ("POST", ctype, b64) if !ctype.is_empty() && b64 != "-" => Some((
             ctype,
@@ -325,10 +329,13 @@ fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
             ));
         }
     };
-    if f[8].is_empty() {
-        return Err("an empty redirect token".to_owned());
+    if f[5] != "no-referrer" && Url::parse(f[5]).is_err() {
+        return Err(format!("the referrer `{}`", f[5]));
     }
     if f[9].is_empty() {
+        return Err("an empty redirect token".to_owned());
+    }
+    if f[10].is_empty() {
         return Err("no address".to_owned());
     }
     Ok(DocumentFetch {
@@ -339,8 +346,9 @@ fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
         destination: f[3],
         referrer_policy,
         post,
-        redirect: Some(f[8]).filter(|t| *t != "-"),
-        url: f[9],
+        referrer: f[5],
+        redirect: Some(f[9]).filter(|t| *t != "-"),
+        url: f[10],
     })
 }
 
@@ -485,7 +493,7 @@ pub fn answer(
             destination: d.destination.to_owned(),
             mode: Mode::Navigate,
             credentials: "include".to_owned(),
-            referrer: doc.url.clone(),
+            referrer: referrer_of(d.referrer, doc),
             referrer_policy: d.referrer_policy,
             page_headers,
             body,
@@ -635,6 +643,7 @@ pub fn answered(
         how: response.how,
         headers: response.headers,
         body: response.body,
+        referrer: response.referrer,
     };
     // HTML §7.4.5 determines the Document's origin over the response URL. A response of another origin never
     // reaches the asking instance, which is origin-keyed (navigable.c's child_in_this_agent): it learns the
@@ -658,6 +667,7 @@ pub fn answered(
     }
     let how = response.how;
     let (record, body) = (response.record.clone(), response.body.clone());
+    let referrer = response.referrer.clone();
     let token = held.hold(response);
     if !in_agent {
         // An answer and not a reply: it is no response, so the engine records nothing under the request.
@@ -671,6 +681,7 @@ pub fn answered(
     let mut meta: serde_json::Value =
         serde_json::from_str(&record).expect("record_json writes JSON");
     meta["setCookies"] = serde_json::json!([]);
+    meta["referrer"] = serde_json::Value::String(referrer);
     meta["held"] = serde_json::Value::String(token);
     Owed::HostReply {
         req,
@@ -774,38 +785,41 @@ mod tests {
     #[test]
     fn document_fetch_grammar() {
         let d = parse_document_fetch(
-            "d1.1-0123456789abcdef\tderived\tdriven\tunpinned\tdocument\tunsafe-url\tGET\t\t-\t-\thttps://a.test/",
+            "d1.1-0123456789abcdef\tderived\tdriven\tunpinned\tdocument\tunsafe-url\thttps://a.test/p\tGET\t\t-\t-\thttps://a.test/",
         )
         .unwrap();
         assert_eq!(d.document, "d1.1-0123456789abcdef");
         assert_eq!(d.url, "https://a.test/");
         assert!(d.post.is_none());
         let p = parse_document_fetch(
-            "d\tobserved\tundriven\tpinned\tiframe\t\tPOST\ttext/plain\tYQ==\tr7\thttps://a.test/x\ty",
+            "d\tobserved\tundriven\tpinned\tiframe\t\thttps://a.test/p\tPOST\ttext/plain\tYQ==\tr7\thttps://a.test/x\ty",
         )
         .unwrap();
         assert_eq!(p.post.unwrap().1, b"a");
         assert_eq!(p.url, "https://a.test/x\ty");
         assert_eq!((d.redirect, p.redirect), (None, Some("r7")));
         assert!(
-            parse_document_fetch("d\tderived\tdriven\tunpinned\tdocument\t\tGET\t\t-\t-").is_err()
+            parse_document_fetch(
+                "d\tderived\tdriven\tunpinned\tdocument\t\thttps://a.test/p\tGET\t\t-\t-"
+            )
+            .is_err()
         );
-        // The pre-name grammar: its provenance read as the name leaves ten fields.
+        // The pre-name grammar: its provenance read as the name leaves eleven fields.
         assert!(
             parse_document_fetch(
-                "derived\tdriven\tunpinned\tdocument\t\tGET\t\t-\t-\thttps://a.test/"
+                "derived\tdriven\tunpinned\tdocument\t\thttps://a.test/p\tGET\t\t-\t-\thttps://a.test/"
             )
             .is_err()
         );
         assert!(
             parse_document_fetch(
-                "d\tderived\tdriven\tunpinned\tscript\t\tGET\t\t-\t-\thttps://a.test/"
+                "d\tderived\tdriven\tunpinned\tscript\t\thttps://a.test/p\tGET\t\t-\t-\thttps://a.test/"
             )
             .is_err()
         );
         assert!(
             parse_document_fetch(
-                "d\tderived\tdriven\tunpinned\tdocument\t\tGET\tx\t-\t-\thttps://a.test/"
+                "d\tderived\tdriven\tunpinned\tdocument\t\thttps://a.test/p\tGET\tx\t-\t-\thttps://a.test/"
             )
             .is_err()
         );
@@ -829,7 +843,7 @@ mod tests {
         let mut held = Held::default();
         let token = hold(&mut held);
         let line = |doc: &str, marks: &str, token: &str, url: &str| {
-            format!("{doc}\t{marks}\tiframe\t\tGET\t\t-\t{token}\t{url}")
+            format!("{doc}\t{marks}\tiframe\t\thttps://a.test/p\tGET\t\t-\t{token}\t{url}")
         };
         let mut follows = |at, l: String| {
             held.follow_redirect(at, &parse_document_fetch(&l).unwrap(), Instant::now())
@@ -916,6 +930,7 @@ mod tests {
             headers: Vec::new(),
             body: Vec::new(),
             how: "unknown",
+            referrer: String::new(),
         };
         let t = h.hold(r(1));
         assert!(h.get(InstanceId(2), &t, "https://a.test/").is_none());

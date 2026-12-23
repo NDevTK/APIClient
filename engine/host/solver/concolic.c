@@ -4,6 +4,7 @@
 #include "quickjs-step.h"
 #include "libregexp.h"        /* the string domain a delivery is composed from (domain_of) */
 #include "solver/absent.h"
+#include "solver/driven_function.h"
 #include "solver/flow.h"
 #include "solver/pending.h"   /* the session's context, which a JSON row's quoting runs in (json_row_compose) */
 #include "solver/decide.h"    /* the one speller of a constraint key */
@@ -11051,8 +11052,9 @@ static void keyname_record(const char *atom, const char *shape, const char *src,
  * purchase keeps its shape. Memoised on the value; borrowed from it (or the caller's `sh`), never owned here.
  * Named residual. Not covered: two identity-less values first purchased at one site (`o[f(a[i])]` over
  * unnameable `a[i]`). Next diff: the creating flow's count of prior purchases at this site beside the site,
- * riding the PinBlob as the mint count does, keyed by site. How its absence shows: a document writing an
- * unknown key in a loop reports fewer own property names than it wrote, with one keyname entry. */
+ * riding the PinBlob as the mint count does, keyed by site, with the name a fact of the path: here the first world to buy
+ * one names it for all. How its absence shows: a document writing an unknown key in a loop reports fewer own property
+ * names than it wrote, with one keyname entry; the audit (solver/cow_audit.h) names an unknown's record. */
 static const char *keyname_atom(JSContext *ctx, JSValueConst key, const char *sh, const char *ident)
 {
     Concolic *c = JS_GetConcolicRecord(key);
@@ -11065,6 +11067,7 @@ static const char *keyname_atom(JSContext *ctx, JSValueConst key, const char *sh
     if (ident) {
         for (p = (const unsigned char *)ident; *p; p++) { h ^= *p; h *= 0x100000001b3ull; }
         c->key_atom = shapef("%s%c%016llx", sh, KEYNAME_SITE_SEP, (unsigned long long)h);
+        cow_memo_filled(key);
     } else {
         if (!JS_RunningSiteHash(ctx, &site)) return sh;   /* no page frame: there is no site to name it by */
         c->key_atom = shapef("%s%c%016llx", sh, KEYNAME_SITE_SEP, (unsigned long long)site);
@@ -12419,16 +12422,20 @@ static JSValue concolic_exotic_get_prototype(JSContext *ctx, JSValueConst obj) {
        value's own, and two asks about one record are one question here and at the link walk's seam. */
     if (JS_IsUninitialized(c->proto)) {
         JSValue ex, link = JS_UNDEFINED;
+        uint32_t born, running;
 
         /* The example's own link, a primitive's being its wrapper's (§7.1.20 ToObject); a Proxy's is the page's code. */
         if (record_example(ctx, c, &ex) && !JS_IsUndefined(ex) && !JS_IsNull(ex) && !JS_IsProxy(ex))
             link = JS_GetPrototype(ctx, ex);
         JS_FreeValue(ctx, ex);
         CHECK(!JS_IsException(link), "concolic: an example's prototype could not be read");
-        /* The first world to ask makes it for every one that reads the value, so it is no path's birth. */
-        JS_FlowRealizeBegin();
+        /* The first world to ask makes it for every one that reads the value, so it is no path's birth and as old as
+           the value. */
+        born = JS_ObjFlowGen(obj);
+        running = JS_FlowRealizeBegin(born);
         c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, link);
-        JS_FlowRealizeEnd();
+        JS_FlowRealizeEnd(born, running);
+        cow_memo_filled(obj);
     }
     /* concolic_new_derived answers JS_UNINITIALIZED only when no operand is unknown, and the receiver reached
        this entry through this class's own exotic table; said here because JS_GetPrototype's own check would
@@ -12536,6 +12543,7 @@ void concolic_free(JSContext *ctx)
        and its precondition rows are claims in the registry below, so it is released before that registry's
        emptiness is asserted. */
     absent_free();
+    driven_functions_release();
     concolic_undeclare_sources(JSON_ROW_COMPONENT);   /* this component's own claims (concolic_declare_json_source) */
 #if APICLIENT_DEV
     if (g_srcs_n != 0)

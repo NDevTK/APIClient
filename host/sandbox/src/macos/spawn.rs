@@ -14,6 +14,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::Priority;
+
 unsafe extern "C" {
     /// libSystem's posix_spawn extension (spawn.h), which the libc crate does not declare: `fd` stays open in
     /// the program at its own number under POSIX_SPAWN_CLOEXEC_DEFAULT.
@@ -34,6 +36,7 @@ pub(super) struct Launch<'a> {
     pub env: &'a [&'a OsStr],
     /// `(descriptor in this process, number in the program)`; numbers are distinct.
     pub fds: &'a [(RawFd, RawFd)],
+    pub priority: Priority,
 }
 
 pub(crate) struct Process {
@@ -206,6 +209,17 @@ impl Process {
                 libc::posix_spawnattr_init(&mut attr),
                 "posix_spawnattr_init",
             );
+            // The highest class the program's threads can have, which the kernel reads from the spawn attributes: the
+            // documented one for work the person is not waiting on (qos.h).
+            if spec.priority == Priority::BestEffort {
+                spawn_rc(
+                    libc::posix_spawnattr_set_qos_class_np(
+                        &mut attr,
+                        libc::qos_class_t::QOS_CLASS_UTILITY,
+                    ),
+                    "posix_spawnattr_set_qos_class_np",
+                );
+            }
             let mut empty: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut empty);
             spawn_rc(

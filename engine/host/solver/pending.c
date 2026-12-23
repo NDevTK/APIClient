@@ -668,7 +668,8 @@ void pending_order_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
         }
         if (at < 0) return;
         /* The record is this engine's own, made where the flow happened to pass the point. */
-        JS_FlowRealizeBegin();
+        const uint32_t born = JS_ObjFlowGen(reg), running = JS_FlowRealizeBegin(born);
+
         cow_engine_write_begin();
         l = JS_NewArray(pend_ctx());
         CHECK(!JS_IsException(l), "engine: OOM ordering a register's arrivals");
@@ -683,7 +684,7 @@ void pending_order_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
         CHECK(JS_DefinePropertyValue(pend_ctx(), reg, g_arrival_order_atom, l, JS_PROP_C_W_E) >= 0,
               "engine: a register's arrival order could not be defined");
         cow_engine_write_end();
-        JS_FlowRealizeEnd();
+        JS_FlowRealizeEnd(born, running);
     }
 }
 

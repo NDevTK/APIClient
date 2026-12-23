@@ -229,6 +229,9 @@ typedef struct Document {
     bool                 is_iframe_srcdoc;
     /* §4.5's encoding, an id of core/encoding's registry, from the sniffing of the response. */
     int                  encoding;
+    /* HTML §3.1.4's referrer, one of the interned texts, written once by the creator: "" for none, and NULL for a document
+       that no document navigated to, whose referrer is whoever's will. */
+    const char          *referrer;
     /* HTML §7.7's split `X-Frame-Options` header, NULL when there was none; `xfo_stated` once the creator has
        said which. Owned, set once. */
     char               **xfo;
@@ -1907,6 +1910,22 @@ void document_state_x_frame_options(JSContext *ctx, char *const *values, size_t 
     }
     d->n_xfo = n;
     d->xfo_stated = true;
+}
+
+void document_state_referrer(JSContext *ctx, const char *referrer)
+{
+    Document *d = doc_here(ctx);
+
+    DCHECK(d->referrer != NULL && !*d->referrer, "a Document's referrer was stated twice: its creator states it once");
+    d->referrer = referrer ? doc_addr_intern(d, referrer) : NULL;
+}
+
+const char *document_referrer(const lxb_dom_document_t *dom)
+{
+    const Document *d = doc_rec(dom);
+
+    DCHECK(d != NULL, "the referrer of a document with no record was asked");
+    return d->referrer;
 }
 
 bool document_embeddable_cross_origin(JSContext *ctx, const UrlRecord *ancestor)
@@ -4684,6 +4703,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
            "resource reads the body AND the about base URL off the same entry), and a creation carrying one "
            "of them is half of it");
     d->is_iframe_srcdoc = is_iframe_srcdoc;
+    d->referrer = doc_addr_intern(d, "");
     snprintf(d->content_type, sizeof d->content_type, "%s", type);
     d->is_xml = kind.is_xml;
     d->iface = iface;
@@ -4827,19 +4847,13 @@ static void doc_rec_inert(Document *d)
     global = JS_GetGlobalObject(d->realm);
     born = JS_ObjFlowGen(global);
     JS_FreeValue(d->realm, global);
-    gen = JS_FlowGen();
-    DCHECK(born <= gen, "a realm's global is younger than the live flow generation — the counter only rises");
-    JS_SetFlowGen(born);
-    JS_FlowRealizeBegin();
+    gen = JS_FlowRealizeBegin(born);
     inert = doc_rec_new(d->realm, lxb_html_interface_document(owner), "about:blank", DOCUMENT_IFACE_DOCUMENT,
                         document_kind(d->is_xml, d->is_xml ? "application/xml" : "text/html"),
                         /*about_base_url*/ NULL, /*is_iframe_srcdoc*/ false);
     /* The record holds the wrapper. */
     JS_FreeValue(d->realm, doc_finish(d->realm, inert));
-    JS_FlowRealizeEnd();
-    DCHECK(JS_FlowGen() == born, "the flow generation moved while the inert template document's record was built — "
-                                 "restoring the saved number would put back a value below the live one");
-    JS_SetFlowGen(gen);
+    JS_FlowRealizeEnd(born, gen);
 }
 
 /* HTML §4.12.3's appropriate template contents owner document. The inert document is made at the first ask and

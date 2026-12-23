@@ -964,7 +964,7 @@ typedef struct {
     /* What `visit` cannot name and holds no reference: a lexbor handle, a foreign C allocation, or a flag the
        algorithm took and must give back on every exit (HTML's custom element definition's "regardless of
        whether the above steps threw", HTML §4.10.22.4 "Constructing the entry list" step 8's give-back of the
-       constructing-entry-list flag); a flag on the page's state is left where JS_StepReleased (quickjs-step.h). It
+       constructing-entry-list flag). Not run for a flow torn down while it is not switched in: see `dropped`. It
        runs before the declaration is discharged, so it may read owned values.
        idl_args.c folds every declared slot's identity (tag, and payload where that is a pointer) on each side
        of the call and requires them equal: `release` may move reference counts elsewhere but must not free,
@@ -1000,6 +1000,9 @@ typedef struct {
        borrowed view or pointer the body reads at rest before writing it). The pool's own state is audited so,
        and its definition states JSTrampStepDef.plain_rest from this; 0 = not audited. */
     uint8_t     plain_rest;
+    /* JSTrampStepDef.dropped, for this member's state: what it holds outside `visit` and outside the page's state,
+       given back when its flow is torn down while it is not switched in. */
+    void      (*dropped)(JSContext *ctx, void *state);
 } IdlStepDecl;
 
 /* Declare where the optional arguments start. Per §3.6, `undefined` passed for an optional argument with no

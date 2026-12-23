@@ -1313,13 +1313,45 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     JS_FreeCString(ctx, iss);
 }
 
+/* The referrer of an iframe srcdoc document, owned (free()): HTML §7.5.1 leaves it empty for want of a request, and in
+   Chrome 159.0.8154.112 it is what a request from the container's document to another origin would carry under the policy
+   (Referrer Policy §8.3 step 7), so its origin alone under the default one. */
+static char *nav_srcdoc_referrer(JSContext *ctx, const NavLoadState *s)
+{
+    char *policy = nav_request_referrer_policy(ctx, s), *out;
+    UrlRecord u;
+    bool whole = !strcmp(policy, "unsafe-url") || !strcmp(policy, "no-referrer-when-downgrade"), http;
+
+    CHECK(url_parse(&u, document_url(ctx), strlen(document_url(ctx)), NULL), "a document's own address does not parse");
+    http = url_scheme_is_http_s(u.scheme);
+    if (!http || !strcmp(policy, "no-referrer") || !strcmp(policy, "same-origin")) {
+        out = reclaim_strdup("");
+    } else if (whole) {
+        (void)url_member_set(&u, URL_USERNAME, "", 0);
+        (void)url_member_set(&u, URL_PASSWORD, "", 0);
+        out = url_serialize(&u, /*exclude_fragment*/ true);
+    } else {
+        char *origin = url_serialize_origin(&u);
+
+        CHECK(origin != NULL, "navigable: OOM serializing a container's origin");
+        out = malloc(strlen(origin) + 2);
+        if (out) sprintf(out, "%s/", origin);
+        free(origin);
+    }
+    CHECK(out != NULL, "navigable: OOM naming a srcdoc document's referrer");
+    url_record_free(&u);
+    free(policy);
+    return out;
+}
+
 /* §7.4 step 14's request as the zone is asked for it, owned (free()): `document.fetch<TAB><document><TAB>
-   <provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB><method><TAB><content-type><TAB>
-   <body><TAB><url>`, the address last, as on the pending line, so the URL is the remainder. The document is
+   <provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB><referrer><TAB><method><TAB>
+   <content-type><TAB><body><TAB><redirect token><TAB><url>`, the address last, as on the pending line, so the URL is the remainder. The document is
    `incoming`, the name of the Document this navigation creates if its response is this agent's, minted by the
    caller from the navigable's active document so the zone records the response's policies under it
    (host/src/requests.rs); a navigation supersedes its navigable's document, so the name is always new. The marks
-   are the running path's (nav_path_marks); the destination and referrer policy are §7.4.5's request's. The method,
+   are the running path's (nav_path_marks); the destination and referrer policy are §7.4.5's request's. The referrer is
+   Referrer Policy §8.3's source for the initiator's document, `ctx`'s, or `no-referrer`. The method,
    content-type and body are §7.4.5 step 6's: `GET`, the empty string and `-` without a POST resource, else `POST`,
    its request content-type and its request body as RFC 4648 §4 base64. `addr` is the address, or an unknown's
    display shape. */
@@ -1329,6 +1361,8 @@ static char *nav_load_fetch_op(JSContext *ctx, const NavLoadState *s, JSValueCon
     const NavMarks m = nav_path_marks();
     char *dest = nav_request_destination(ctx, proxy);
     char *refpol = nav_request_referrer_policy(ctx, s);
+    char *source = document_referrer_source(ctx);
+    const char *ref = source ? source : "no-referrer";
     const char *ctype = NULL;
     const char *token = redirect ? JS_ToCString(ctx, redirect->token) : NULL;
     char *b64 = NULL;
@@ -1337,13 +1371,14 @@ static char *nav_load_fetch_op(JSContext *ctx, const NavLoadState *s, JSValueCon
     CHECK(redirect == NULL || token != NULL, "navigable: OOM reading a redirect's token");
     if (redirect == NULL || !redirect->to_get) nav_post_resource(ctx, s, &ctype, &b64);   /* §7.4.5 step 6 */
     op = lexbor_malloc((token ? strlen(token) : 1) + strlen(incoming) + strlen(addr) + strlen(m.provenance) + strlen(m.driven) + strlen(m.pinned) +
-                       strlen(dest) + strlen(refpol) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 41);
+                       strlen(dest) + strlen(refpol) + strlen(ref) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 42);
     CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
-    sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", incoming, m.provenance, m.driven, m.pinned,
-            dest, refpol, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", token ? token : "-", addr);
+    sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", incoming, m.provenance, m.driven, m.pinned,
+            dest, refpol, ref, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", token ? token : "-", addr);
     if (token) JS_FreeCString(ctx, token);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
+    free(source);
     free(refpol);
     free(dest);
     return op;
@@ -1658,6 +1693,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        environment's secure-context answer and the record owns two strings. */
     EmbedderPolicy response_ep;
     const char *about_base = NULL;
+    char *referrer = NULL;   /* §7.5.1's referrer of the Document, owned; NULL for none */
     /* The response's whole header list, since several standards each read their own names from it. */
     HeaderList response_headers;
     /* §7.4.5's "let responseCOOP be a NEW opener policy" — the value every arm keeps except a top-level
@@ -1858,6 +1894,17 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         fetch_reply_header_list(ctx, answer, &response_headers);
         /* The response's credentialed Set-Cookie fields, each beside the URL it answered (a redirect hop's
            included), which the trusted zone states on every answer — `[]` for a load that carried no cookies. */
+        {
+            JSValue refv = JS_GetPropertyStr(ctx, answer, "referrer");
+            const char *text = JS_ToCString(ctx, refv);
+
+            DCHECK(JS_IsString(refv), "the zone answered a document load without the referrer its request had, or \"\"");
+            CHECK(text != NULL, "navigable: OOM reading a document load's referrer");
+            referrer = reclaim_strdup(text);
+            CHECK(referrer != NULL, "navigable: OOM keeping a document load's referrer");
+            JS_FreeCString(ctx, text);
+            JS_FreeValue(ctx, refv);
+        }
         cookiesv = JS_GetPropertyStr(ctx, answer, "setCookies");
         DCHECK(JS_IsArray(cookiesv),
                "§7.4 step 14's response answer carries no `setCookies` list — the trusted zone states one on every "
@@ -1897,6 +1944,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     else if (nav_load_has_srcdoc(s)) {
         resource = nav_resource_string(ctx, nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
         CHECK(resource != NULL, "navigable: OOM taking §7.4.5's document resource off the load job");
+        referrer = nav_srcdoc_referrer(ctx, s);
         body = (const uint8_t *)resource;
         body_len = strlen(resource);
         header_list_parse_field_lines(&response_headers, "Content-Type: text/html;charset=utf-8");
@@ -2143,6 +2191,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             document_set_url(cctx, JS_DupValue(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL)), document_url_nav(cctx));
             session_history_set_active_entry_address(cctx);
         }
+        document_state_referrer(cctx, referrer ? referrer : "");
         session_history_document_navigated(cctx, handling);
         JS_FreeCString(ctx, handling);
         /* HTML §7.4.1.2 "Document state"'s resource onto the entry the realm builder has just minted, which
@@ -2205,6 +2254,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     free(resp_csp);
     free(resp_csp_report_only);
     free(resp_integrity);
+    free(referrer);
     free(resp_referrer_policy);
     free(resp_pp);
     free(resp_pp_report_only);

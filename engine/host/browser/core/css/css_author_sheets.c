@@ -497,8 +497,14 @@ bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
         }
         if (!s->building) s->owed = paid && paid_answers == media_query_memo_digest(s->b->media) ? 0 : s->b->emits;
     }
-    if (s->building) done = cas_build(ctx, s, sheets, rests);
-    s->building = s->building && !done;
+    if (s->building) {
+        /* The JS objects a build makes (a media query's asked value) are the shared body's: a path that finds it pays
+           the build's work and makes none of them, so their births are on no path's clock and take no ordinal. */
+        JS_FlowAnalysisBegin();
+        done = cas_build(ctx, s, sheets, rests);
+        JS_FlowAnalysisEnd();
+        s->building = !done;
+    }
     /* A path that did not build the body pays what its own build would have cost, and rests where that would have. */
     if (done && s->owed > 0) {
         uint32_t taken = 0;
