@@ -543,6 +543,8 @@ void iframe_post_connection_steps(JSContext *ctx, lxb_dom_node_t *n)
            "§4.8.5's post-connection steps ran outside the inserted node's document's realm — DOM §4.2.3's steps "
            "belong to the node document, whichever realm performed the insert");
     if (!iframe_element_is(n)) return;
+    /* Step 1: a document no navigable presents (createHTMLDocument's, a DOMParser's) has no browsing context. */
+    if (document_active_realm_of(lxb_dom_interface_node(n->owner_document)) == NULL) return;
     w = node_wrap(ctx, n);
     iframe_create_navigable(ctx, w);                                  /* steps 2 and 3 */
     /* Step 4. A frame with no `src` gets its one `load` from here (§7.5.8 "Finishing the loading process"). */
