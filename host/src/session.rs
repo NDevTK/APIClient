@@ -3718,11 +3718,13 @@ impl Session {
                 }
             }
             Intent::Address => {
-                if v.shown.editing.is_none() {
-                    let a = v.shown.address.clone();
-                    v.shown.editing = Some(TextEdit::of(&a));
-                    v.show_state();
+                // The first click selects the address, and the next puts the caret in it, as Chrome's do.
+                match &mut v.shown.editing {
+                    Some(e) if e.all => e.all = false,
+                    Some(_) => return,
+                    None => v.shown.editing = Some(TextEdit::of_all(&v.shown.address)),
                 }
+                v.show_state();
             }
             Intent::Panel => v.toggle_panel(self.store.feed(), &self.zone, &self.speakers),
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
