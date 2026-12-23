@@ -4525,32 +4525,43 @@ void flow_restore_end(Flow *f) {
 }
 static int64_t g_cold_departed;
 
-/* An unwritten stub's rebuild. A from-baseline member's path-derived fields are flow_new's; a stub keeps its
-   recipe (decision chain, deliveries, commitments, drive chain, candidate, reply trail), its account and its world, so the
-   replay continues the member it was. Its path counters restart and the replay is armed with the ones the path
+/* What a member's path owns, given back; its scalars stand. */
+static void flow_path_release(Flow *f) {
+    source_cut_flow_rebuild(f);
+    for (int k = 0; k < 3 * f->cand_parse_n; k++) free(f->cand_parse[k]);
+    free(f->cand_parse);
+    for (int k = 0; k < f->user_acts_n; k++) free(f->user_acts[k]);
+    free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);
+    flow_acts_asked_release(f);
+    free(f->readers_owed);
+    recipe_acts_release(f);
+    free(f->assumed_slots); free(f->assumed_slot_names);
+    free(f->env_slots); free(f->env_slot_names);
+    free(f->arrival_key); free(f->arrival_ex);
+    flow_paid_unref(f);
+}
+
+/* The path of a member that has run nothing, over a path class that reads zero. */
+static void flow_path_start(Flow *f) {
+    f->pc = (FlowPathCounters){ .stand_next = ENGINE_QUANTUM_WORK, .stand_digest = 14695981039346656037ULL,
+                                .work_digest = 14695981039346656037ULL };
+    f->last_compiled = -1;
+    f->timers_at_step_end = -1;
+}
+
+/* `f`'s path as a fresh member's, for a replay that computes it again. The class is emptied whole (flow.h's Flow), so a
+   field of it is reset by standing there, and one that owns something has its release above. */
+static void flow_path_restart(Flow *f) {
+    flow_dispatch_due_set(f, 0);
+    flow_path_release(f);
+    memset(f->path_at, 0, sizeof *f - offsetof(Flow, path_at));
+    flow_path_start(f);
+}
+
+/* An unwritten stub's rebuild. Its path is a fresh member's (flow_path_restart) and the classes above it in the record
+   (flow.h's Flow) are kept, so the replay continues the member it was. The replay is armed with the counters the path
    had reached, or with the ones an unfinished earlier replay was still re-deriving. */
 static long g_rebuilt, g_resume_stubs, g_resume_stubs_rebuilt;
-
-/* `f`'s flow-record scalars (FLOW_RECORD_SCALARS) at a fresh member's value, for a rebuild whose replay re-derives
-   them from its recipe: each counts or marks what the member's path did. Kept: `owed` (asserted clear by the
-   caller), `paint_owed` (the host's ask for a picture, not the path's), the recipe route's slot mark
-   (`route_slots_end`), the drive's wait (`orphan_claim_at`, `orphan_want`,
-   `orphan_seated`; flow_drive_waits_again and the seat write it), and `orphan_seen`, a count of the product. */
-static void flow_record_scalars_restart(Flow *f) {
-    const Flow kept = { .owed = f->owed, .paint_owed = f->paint_owed, .route_slots_end = f->route_slots_end,
-                        .orphan_claim_at = f->orphan_claim_at, .orphan_want = f->orphan_want,
-                        .orphan_seated = f->orphan_seated, .orphan_seen = f->orphan_seen };
-
-#define FLOW_SCALAR_RESTART(type, name, least, greatest) f->name = (type)0;
-    flow_dispatch_due_set(f, 0);
-    FLOW_RECORD_SCALARS(FLOW_SCALAR_RESTART)
-#undef FLOW_SCALAR_RESTART
-    f->timers_at_step_end = -1;   /* flow_new's: no step has ended */
-    f->owed = kept.owed; f->paint_owed = kept.paint_owed;
-    f->route_slots_end = kept.route_slots_end;
-    f->orphan_claim_at = kept.orphan_claim_at; f->orphan_want = kept.orphan_want;
-    f->orphan_seated = kept.orphan_seated; f->orphan_seen = kept.orphan_seen;
-}
 
 void flow_rebuild_begin(Flow *f) {
     FlowPathCounters reached;
@@ -4573,44 +4584,16 @@ void flow_rebuild_begin(Flow *f) {
     f->cold = 0;
     f->bulk_released = 0;
     g_cold_n--;
-    /* Every field a replay re-derives, at flow_new's value. The flow record's scalars (flow.h's FLOW_RECORD_SCALARS)
-       are path state and restart as a class; the few that are not the path's are kept by name below. */
-    flow_record_scalars_restart(f);
+    flow_path_restart(f);
     f->n_agents = 1;
-    f->sheets_state = 0;
-    f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
-                                .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
-                                .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
+    f->agents[0].work = 0;
     f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0; f->resume_moot = 0;
-    /* The reply trail is kept: it is the recipe's record of the replies the path took, and the replay's parks are
-       answered from it (engine.c's reply_trail_recorded). */
-    f->op_done = 0;   /* the replay re-performs every operation its path took */
-    /* and computes each peer arrival's example again at the ask that first computed it */
-    free(f->arrival_key); f->arrival_key = NULL;
-    free(f->arrival_ex); f->arrival_ex = NULL; f->arrival_n = 0;
-    f->join_done = 0;   /* and re-takes every join, where its path took it */
+    /* How far a replay of the recipe's logs has come: the operations it performs again, the joins it takes again and
+       the person's acts it performs, each where its path did. */
+    f->op_done = 0;
+    f->join_done = 0;
     f->person.yielded = 0;
-    f->person.done = 0;   /* and performs the person's acts, where its path did */
-    f->spin_row = 0; f->last_compiled = -1;
-    f->orphan_walk_gen = 0; f->orphan_walk_coord = 0;
-    free(f->assumed_slots); free(f->assumed_slot_names);
-    free(f->env_slots); free(f->env_slot_names);
-    f->assumed_slots = NULL; f->assumed_slot_names = NULL; f->assumed_slots_n = 0;
-    f->env_slots = NULL; f->env_slot_names = NULL; f->env_slots_n = 0;
-    flow_priced_log_drop(f);
-    flow_paid_unref(f);
-    for (int k = 0; k < f->user_acts_n; k++) free(f->user_acts[k]);
-    free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);
-    f->user_acts = NULL; f->user_act_at = NULL; f->user_act_attacker = NULL; f->user_acts_n = 0;
-    flow_acts_asked_release(f);
-    free(f->readers_owed);
-    f->readers_owed = NULL; f->readers_owed_n = 0;
-    recipe_acts_release(f);
-    f->act_seen_row = NULL;
-    f->act_seen_last = 0;
-    f->act_seen_slot = 0;
-    f->act_seen_n = f->act_seen_for = 0;
-    source_cut_flow_rebuild(f);
+    f->person.done = 0;
     /* And it stands where a from-baseline member stands, at its family's keyless site, so its stand series is
        re-derived from the series' start. */
     flow_site_move(f, flow_site_for(f, 0, 0));
@@ -4980,8 +4963,6 @@ void flow_release(JSContext *ctx, Flow *f) {
     free(f->op_sent); f->op_sent = NULL;
     for (int i = 0; i < f->op_back_n; i++) free(f->op_back[i]);
     free(f->op_back); f->op_back = NULL; f->op_back_n = 0;
-    free(f->arrival_key); f->arrival_key = NULL;
-    free(f->arrival_ex); f->arrival_ex = NULL; f->arrival_n = 0;
     /* The joins it was owed and the ones its path took: handles into the world registry, which owns the names. */
     free(f->join_q); f->join_q = NULL; f->join_q_n = 0;
     free(f->join_qdue); f->join_qdue = NULL;
@@ -5503,13 +5484,10 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     /* `work_gen` beside `work` because they are one quantity (flow_own_silence): the burn and the account generation
        naming its window. Zero matches the fresh account minted below, whose `emit_gen` is also zero, so an
        uncharged flow reads a current window holding nothing. */
-    f->val = 0.0; f->work = 0; f->work_gen = 0; f->visits = 0; f->orphan_seen = 0;
-    f->park_slots = 0; f->trail = NULL; f->trail_seen = 0;
+    f->val = 0.0; f->work = 0; f->work_gen = 0; f->orphan_seen = 0;
+    f->trail = NULL; f->trail_seen = 0;
     f->serial = (uint64_t)g_flows_created;
-    f->sheets_state = 0;
-    f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
-                                .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
-                                .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
+    flow_path_start(f);
     f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0; f->resume_moot = 0;
     /* And the dispatch count, which nothing else writes to zero: a member arrives never-chosen and the number only
        rises. */
@@ -5534,11 +5512,6 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->cand_src = NULL; f->cand_payload = NULL; f->fire = (FireTarget){ 0 };
     f->orphan_claim_fn = JS_UNDEFINED;
     f->orphan_held = JS_UNDEFINED;
-    f->last_compiled = -1;   /* nothing compiled yet; see the no-replay DCHECK at the compile site */
-    f->spin_row = 0;
-    f->replies_landed = 0;
-    f->answers_landed = 0;
-    f->timers_at_step_end = -1;
     f->world = w;
     f->history_floor = 0;
     /* The slot and the member are written as one statement, because they are one fact (flow.h's `reg_i`) and this
@@ -10557,29 +10530,17 @@ void flow_remove(JSContext *ctx, Flow *f) {
         delivery_compose_free(f->compose);
         free(f->cand_head);
         free(f->cand_serve_method); free(f->cand_serve_url); free(f->cand_serve_src);
-        free(f->assumed_slots); free(f->assumed_slot_names);
-        free(f->env_slots); free(f->env_slot_names);
-        flow_paid_unref(f);
         for (int k = 0; k < f->cand_dn; k++) { free(f->cand_dsrc[k]); free(f->cand_dval[k]); }
         free(f->cand_dsrc); free(f->cand_dval);
         for (int k = 0; k < f->cand_gn; k++) { free(f->cand_gsrc[k]); free(f->cand_gval[k]); }
         free(f->cand_gsrc); free(f->cand_gval);
         for (int k = 0; k < f->cand_con; k++) free(f->cand_co[k]);
         free(f->cand_co);
-        for (int k = 0; k < 3 * f->cand_parse_n; k++) free(f->cand_parse[k]);
-        free(f->cand_parse);
         for (int k = 0; k < f->orphan_chain_n; k++) free(f->orphan_acts[k]);
         free(f->orphan_acts);
         free(f->orphan_chain);
         free(f->orphan_chain_doc);
         free(f->orphan_again);
-        for (int k = 0; k < f->user_acts_n; k++) free(f->user_acts[k]);
-        free(f->user_acts);
-        free(f->user_act_at);
-        free(f->user_act_attacker);
-        flow_acts_asked_release(f);
-        free(f->readers_owed);
-        recipe_acts_release(f);
         free(f->agents);
         JS_FreeValue(ctx, f->orphan_claim_fn);
         JS_FreeValue(ctx, f->orphan_held);
@@ -10606,6 +10567,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         flow_site_leave(f);
         acct_depart(f);
         member_drop(f);
+        flow_path_release(f);
         free(f);
         g_flows_n--;
         FLOW_AT(slot) = FLOW_AT(g_flows_n);   /* swap-remove; order is by weight, not position */
