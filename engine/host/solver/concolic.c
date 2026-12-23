@@ -3202,6 +3202,7 @@ void concolic_records_census(JSRuntime *rt, size_t (*block)(const void *p), Conc
 
 
 static int root_declared_row(const char *root);
+static int root_declared_count(const char *root);
 static int row_is_state(int row);
 static int row_base(int row);
 static char *base_read_ident(int row);
@@ -3212,7 +3213,7 @@ static char *base_read_ident(int row);
    piece of `document.cookie`, so what it asks is asked of the piece. */
 static void piece_file(const char *root, const char *recv, const char *of)
 {
-    int row = root ? root_declared_row(root) : -1, n;
+    int row = root && root_declared_count(root) == 1 ? root_declared_row(root) : -1, n;
     char *ident, *key;
     Cons *c;
     SubFacet *a;
