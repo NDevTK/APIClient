@@ -16221,7 +16221,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_HOLD_YIELDED;
                 return 0;
             }
-            else if (pending_next_due(f->pending) > 0 &&
+            /* No clock move while a landed reply is held for the replay: replies are taken in order, so the next one's
+               landing brings no slot ahead of the held one's, and the arm below releases it at this clock, where this
+               path's own replay, whose record takes it at its cursor, takes it too. */
+            else if (pending_next_due(f->pending) > 0 && !(flow_pending_ready(f) && flow_reply_held(f)) &&
                      (pending_next_due(f->pending) <= engine_reply_clock(f) || !pending_next_due_owed(f->pending))) {
                 int64_t due = pending_next_due(f->pending), now = engine_reply_clock(f);
 
