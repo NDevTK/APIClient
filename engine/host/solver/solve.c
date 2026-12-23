@@ -2,6 +2,7 @@
    context, inject it at the source, re-run the page's own code as a candidate flow, and prove it by firing. */
 #include "solver/solve.h"
 #include "solver/attack.h"
+#include "solver/state_chain.h"
 #include "solver/attacker_window.h"
 #include "solver/route_seed.h"   /* a finding whose attack claims what the server answers asks for that page */
 #include "solver/solve_html.h"
@@ -2715,7 +2716,8 @@ static int world_relies_on(void) {
 
 /* `fd`'s recipe with one act left out, for each act and each drive it states, each queued as a member that performs the
    others: one that fires proves the act was not needed (record_sink). An activation is no act of the envelope's own: it
-   follows from the act that caused it. */
+   follows from the act that caused it. What the person did is left out a gesture at a time (person_gesture.h), and once
+   whole, since most of it had no part in a fire. */
 static int g_leaner_n;
 static Recipe *finding_recipe(const Finding *fd) {
     const char *why = NULL;
@@ -2724,10 +2726,28 @@ static Recipe *finding_recipe(const Finding *fd) {
     CHECKF(r != NULL, "solve: a fired recipe this engine wrote does not read back: %s", why);
     return r;
 }
+
+/* How many acts of `r` from act `i` on are one step: a gesture's for the person's, else one. */
+static int recipe_step_len(const Recipe *r, int i) {
+    GestureKind g = GESTURE_NONE;
+    int n = 1;
+
+    if (strcmp(r->act[i].by, "person")) return 1;
+    (void)person_gesture_extends(&g, r->act[i].kind, false);
+    while (i + n < r->nact && !strcmp(r->act[i + n].by, "person") &&
+           person_gesture_extends(&g, r->act[i + n].kind, !strcmp(r->act[i + n].target, r->act[i + n - 1].target)))
+        n++;
+    return n;
+}
+
 static void finding_leaner(const Finding *fd) {
     Recipe *whole = finding_recipe(fd);
+    int persons = 0;
 
-    for (int k = 0; k < whole->ndrive + whole->nact; k++) {
+    for (int i = 0; i < whole->nact; i++) persons += !strcmp(whole->act[i].by, "person");
+    /* The last round leaves out all the person did. */
+    for (int k = 0, step = 1; k < whole->ndrive + whole->nact + (persons > 0); k += step) {
+        const int act = k - whole->ndrive, all = act == whole->nact;
         const unsigned long long low = 100000000000000ull;   /* the least marker of the witness class */
         char marker[SOLVE_WITNESS_MARKER_DIGITS + 1], digest[65], *text;
         const char *why = NULL;
@@ -2735,10 +2755,12 @@ static void finding_leaner(const Finding *fd) {
         size_t len;
         int asked = 0;
 
-        if (k >= whole->ndrive && !strcmp(whole->act[k - whole->ndrive].kind, "activation")) continue;
+        step = act >= 0 && !all ? recipe_step_len(whole, act) : 1;
+        if (act >= 0 && !all && !strcmp(whole->act[act].kind, "activation")) continue;
         r = finding_recipe(fd);
-        if (k < whole->ndrive) recipe_drop_drive(r, k);
-        else recipe_drop_act(r, k - whole->ndrive);
+        if (act < 0) recipe_drop_drive(r, k);
+        else if (all) { for (int i = r->nact - 1; i >= 0; i--) if (!strcmp(r->act[i].by, "person")) recipe_drop_act(r, i); }
+        else for (int i = act + step - 1; i >= act; i--) recipe_drop_act(r, i);
         text = recipe_write(r, &len);
         recipe_free(r);
         recipe_digest_hex(text, len, digest);
@@ -6196,6 +6218,7 @@ void solve_free(void) {
     g_worth_read = (WorthRead){ 0 };
     g_proof_marker = 0;
     attack_free();
+    state_chain_free();
     /* The eval seam is given back first: the engine announces every evaluation while a hook is installed, and
        everything below frees the store add_pending writes into, so a later eval would detect into freed memory.
        NULL is the registration's word for "no host is listening". */

@@ -17,6 +17,7 @@
 #include <stdint.h>   /* int64_t: lifetime counts are 64-bit because `long` is 32 bits in wasm */
 #include <lexbor/dom/dom.h>
 
+#include "solver/person_gesture.h"
 #include "core/dom/element_table.h"
 #include "quickjs.h"
 #include "solver/world.h"
@@ -724,6 +725,7 @@ typedef struct Flow {
        rebuild drops them, since its replay records each again at the rung it re-reaches. */
     struct FlowAct *recipe_acts;
     int             recipe_acts_n;
+    PersonGestures  gestures;   /* the person's of them as an act list states them, in an exploring session; owned the same way */
     /* The person's acts this path performs as recorded inputs (solver/act_replay.h). */
     PersonPath person;
     /* solver/act_replay.c's reading of this path's reply trail for relayed act `act_seen_for - 1` (0 for none): the
@@ -740,6 +742,10 @@ typedef struct Flow {
        reaches is a function of the state that code writes. */
     char **acts_asked;
     int    acts_asked_n;
+    /* The pages the attacker's page may open next (solver/state_chain.h), by their numbers there: each uses a piece of
+       state this path stored an attacker's input in since it was last asked about that page. Copied by a fork, owned. */
+    int   *readers_owed;
+    int    readers_owed_n;
     /* How many times this flow's page code has begun to run on its path (a job, or a program's resume), copied by
        a fork: an orphan take marks the body it hands over at this epoch (quickjs.h's JS_OrphanWalkNew), so a body
        is handed over once per task boundary, and again at a later one once that code has written state the body
@@ -2683,6 +2689,9 @@ void  flow_act_asked_push(Flow *f, char *key);
 void  flow_act_asked_drop(Flow *f, const char *key);
 bool  flow_act_asked(const Flow *f, const char *key);
 void  flow_acts_asked_release(Flow *f);
+/* Reader `k` is owed to `f`, once however often its piece is written; and the first owed one, taken off, or -1. */
+void  flow_reader_owed(Flow *f, int k);
+int   flow_reader_take(Flow *f);
 /* Whether `f` re-executes below the coordinate its rebuild recorded (`resume_pc`): a replay of its own path. */
 int   flow_in_prefix(const Flow *f);
 /* Whether `f` has yet to stand where its parked path stood: below the parked coordinate, or at it with a move or a wait

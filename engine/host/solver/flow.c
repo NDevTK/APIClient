@@ -2607,7 +2607,7 @@ void flow_recipe_act_entail(Flow *f, const char *key, int arm)
     a->entail_arm[a->entail_n++] = (unsigned char)arm;
 }
 
-/* Releases `f`'s recipe acts. */
+/* Releases `f`'s recipe acts, and the person's as gestures. */
 static void recipe_acts_release(Flow *f)
 {
     for (int i = 0; i < f->recipe_acts_n; i++) {
@@ -2621,6 +2621,7 @@ static void recipe_acts_release(Flow *f)
     free(f->recipe_acts);
     f->recipe_acts = NULL;
     f->recipe_acts_n = 0;
+    person_gestures_release(&f->gestures);
 }
 void flow_attacker_act_push(Flow *f, char *act, int at) {
     user_act_append(f, act, at, 1);
@@ -2672,6 +2673,25 @@ void flow_acts_asked_release(Flow *f)
     f->acts_asked_n = 0;
 }
 
+void flow_reader_owed(Flow *f, int k)
+{
+    for (int i = 0; i < f->readers_owed_n; i++) if (f->readers_owed[i] == k) return;
+    f->readers_owed = reclaim_realloc(f->readers_owed, (size_t)(f->readers_owed_n + 1) * sizeof *f->readers_owed);
+    CHECK(f->readers_owed, "engine: OOM keeping the pages that use what a path stored");
+    f->readers_owed[f->readers_owed_n++] = k;
+}
+
+int flow_reader_take(Flow *f)
+{
+    int k;
+
+    if (!f->readers_owed_n) return -1;
+    k = f->readers_owed[0];
+    f->readers_owed_n--;
+    memmove(f->readers_owed, f->readers_owed + 1, (size_t)f->readers_owed_n * sizeof *f->readers_owed);
+    return k;
+}
+
 void flow_user_acts_copy(Flow *dst, const Flow *src)
 {
     DCHECK(dst->user_acts_n == 0 && dst->acts_asked_n == 0,
@@ -2688,6 +2708,7 @@ void flow_user_acts_copy(Flow *dst, const Flow *src)
         CHECK(key, "engine: OOM copying an act question");
         flow_act_asked_push(dst, key);
     }
+    for (int i = 0; i < src->readers_owed_n; i++) flow_reader_owed(dst, src->readers_owed[i]);
     DCHECK(dst->recipe_acts_n == 0, "an arm's recipe acts were copied over ones it already had");
     for (int i = 0; i < src->recipe_acts_n; i++) {
         const FlowAct *a = &src->recipe_acts[i];
@@ -2696,6 +2717,7 @@ void flow_user_acts_copy(Flow *dst, const Flow *src)
         dst->recipe_acts[i].replies = a->replies;
         for (int e = 0; e < a->entail_n; e++) flow_recipe_act_entail(dst, a->entail_key[e], a->entail_arm[e]);
     }
+    person_gestures_copy(&dst->gestures, &src->gestures);
 }
 
 /* Move `f` to class `to` in its own family: off its old class's treap and onto the new one's. */
@@ -4581,6 +4603,8 @@ void flow_rebuild_begin(Flow *f) {
     free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);
     f->user_acts = NULL; f->user_act_at = NULL; f->user_act_attacker = NULL; f->user_acts_n = 0;
     flow_acts_asked_release(f);
+    free(f->readers_owed);
+    f->readers_owed = NULL; f->readers_owed_n = 0;
     recipe_acts_release(f);
     f->act_seen_row = NULL;
     f->act_seen_last = 0;
@@ -4664,10 +4688,11 @@ long flow_restore_stub_count(void) { return g_restore_stubs; }
 long flow_restore_stub_installed_count(void) { return g_restore_stubs_installed; }
 
 void flow_rebuild_end(Flow *f) {
-    DCHECK(f != NULL && !f->cold && !f->ix_in && f->resume_armed && f->started == (f->dec_blob != NULL) &&
-               f != g_running,
-           "a rebuild ended on a member its begin did not make resident, or with no replay armed, or with a recorded "
-           "path and the start mark apart");
+    DCHECK(f != NULL && !f->cold && !f->ix_in && f->resume_armed && f != g_running,
+           "a rebuild ended on a member its begin did not make resident, or with no replay armed");
+    /* One that never ran holds at most its recipe's forced arms. */
+    DCHECK(f->started ? f->dec_blob != NULL : f->dec_blob == NULL || decide_blob_answers_only(f->dec_blob),
+           "a rebuild ended with a recorded path and the start mark apart");
     flow_ix_insert(f);
     frontier_rank_changed();
 }
@@ -5195,6 +5220,7 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
                   (f->orphan_acts ? flow_strv_blocks(f->orphan_acts, f->orphan_chain_n) : 0) +
                   flow_strv_blocks(f->user_acts, f->user_acts_n) + c_alloc_block(f->user_act_at) +
                   c_alloc_block(f->user_act_attacker) + flow_strv_blocks(f->acts_asked, f->acts_asked_n) +
+                  c_alloc_block(f->readers_owed) +
                   c_alloc_block(f->assumed_slots) + c_alloc_block(f->assumed_slot_names) +
                   c_alloc_block(f->env_slots) +
                   c_alloc_block(f->env_slot_names) + c_alloc_block(f->holds);
@@ -10552,6 +10578,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->user_act_at);
         free(f->user_act_attacker);
         flow_acts_asked_release(f);
+        free(f->readers_owed);
         recipe_acts_release(f);
         free(f->agents);
         JS_FreeValue(ctx, f->orphan_claim_fn);
