@@ -33,12 +33,14 @@
 #include <lexbor/css/selectors/pseudo_const.h>
 #include <lexbor/dom/dom.h>
 
+#include "core/css/css_length.h"
 #include "core/css/css_property_consumer.h"
 #include "core/dom/element_table.h"
 
 /* The record's storage, owned by a layout job. `elem` is a power-of-two table keyed by element, NULL with
    `elem_cap` 0 before the first entry; `release` frees everything it holds and leaves it empty. */
 struct CpElement;
+struct CpExtent;
 struct CssAuthorSheets;
 struct CssMatchResult;
 struct CssCascadedStyle;
@@ -65,6 +67,13 @@ typedef struct {
        as: a child with `transition: color` under a parent whose `color` animates starting no transition. */
     bool                     after_change;
     bool                     contained;   /* a query container's extent was asked, which the styles below it may read */
+    /* The query containers' content extents an after-change record reads, on the axes given, and the one it waits for: they are
+       the flow's own layout's (core/animation/style_change_event.c gives them), as Blink evaluates a query on the box laid out,
+       so no layout is made of the after-change styles. A shed keeps them. */
+    struct CpExtent         *extents;     /* owned */
+    size_t                   extents_n, extents_cap;
+    lxb_dom_element_t       *extent_wanted;   /* NULL for none */
+    unsigned                 axes_wanted;     /* CONTAINER_AXIS_HORIZONTAL and _VERTICAL */
 } CssCascadeRecord;
 /* Lets go of what the record holds of layout's, whose answers are to be computed again, and keeps the styles. False where a style
    may have read an answer of layout's. */
@@ -136,6 +145,13 @@ void css_cascade_element_reach_written_at(const lxb_dom_node_t *n, const Element
    originating element's. */
 void css_cascade_effect_written(lxb_dom_element_t *el, CssPropertyReach reach);
 void css_cascade_effect_shown(lxb_dom_element_t *el, CssPropertyReach reach);
+
+/* The content extent of query container `el` the held record was given, an after-change one: false where it was not. And that
+   it waits for it on `axes`, until the record's owner has given it. */
+bool css_cascade_pass_extent(lxb_dom_element_t *el, bool vertical, CssPx *out);
+void css_cascade_pass_extent_want(lxb_dom_element_t *el, unsigned axes);
+bool css_cascade_pass_extent_awaited(void);
+void css_cascade_record_extent_give(CssCascadeRecord *r, bool vertical, CssPx px);
 
 /* The author origin's sheet set for `root` (core/css/css_author_sheets.h), borrowed, opened at its first ask: the caller
    builds on one that is not sealed. */

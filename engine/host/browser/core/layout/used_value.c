@@ -5817,13 +5817,40 @@ static bool uv_content_question_ask(lxb_dom_element_t *el, bool vertical, Layout
     return layout_job_ask(q, a);
 }
 
+/* The question's parameters: the axis, and the extent a container query reads. */
+enum { UV_CONTENT_VERTICAL = 1, UV_CONTENT_QUERIED = 2 };
+
+bool used_value_queried_extent_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    LayoutAnswer a;
+
+    DCHECK(el != NULL && out != NULL, "a query container's extent was asked for with no element or no answer");
+    if (!layout_job_ask(layout_question(LAYOUT_Q_CONTENT_BOX, el, 1u + UV_CONTENT_QUERIED + (vertical ? UV_CONTENT_VERTICAL : 0)), &a))
+        return false;
+    *out = a.content;
+    return true;
+}
+
+CssPx used_value_queried_extent_px(lxb_dom_element_t *el, bool vertical)
+{
+    CssPx out;
+
+    LAYOUT_READ(used_value_queried_extent_ask(el, vertical, &out));
+    return out;
+}
+
 bool used_value_content_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
-    bool vertical = q.code == 2;
+    const bool vertical = ((q.code - 1u) & UV_CONTENT_VERTICAL) != 0;
     bool bar;
 
-    DCHECKF(q.kind == LAYOUT_Q_CONTENT_BOX && q.element != NULL && (q.code == 1 || q.code == 2),
+    DCHECKF(q.kind == LAYOUT_Q_CONTENT_BOX && q.element != NULL && q.code >= 1 && q.code <= 4,
             "a content extent body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    if ((q.code - 1u) & UV_CONTENT_QUERIED) {
+        a->content = css_px_max(css_px_sub(uv_inner_size(q.element, vertical, uv_surround(q.element, vertical)),
+                                           scroll_bars_forced_px(q.element, vertical)), css_px(0.0));
+        return true;
+    }
     if (!scroll_bar_ask(q.element, !vertical, &bar)) return false;
     a->content = uv_content_size(q.element, vertical, uv_surround(q.element, vertical));
     return true;
