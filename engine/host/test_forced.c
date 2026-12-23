@@ -2626,6 +2626,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/percentheight.h"
 #include "fixture/cqpercent.h"
 #include "fixture/keyframes.h"
+#include "fixture/shapevalue.h"
+#include "fixture/interpolation.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
@@ -3549,6 +3551,8 @@ TF_DOCS[] = {
     { "percentheight", HTML_PERCENTHEIGHT },
     { "cqpercent", HTML_CQPERCENT },
     { "keyframes", HTML_KEYFRAMES },
+    { "shapevalue", HTML_SHAPEVALUE },
+    { "interpolation", HTML_INTERPOLATION },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },

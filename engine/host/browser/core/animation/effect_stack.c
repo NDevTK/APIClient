@@ -275,7 +275,7 @@ static bool es_keyframes_same(const Keyframe *a, const Keyframe *b)
     return true;
 }
 
-static bool es_mentions_currentcolor(const char *v) { return strcasecmp(v, "currentcolor") == 0; }
+static bool es_mentions_currentcolor(const char *v) { return strcasestr(v, "currentcolor") != NULL; }
 
 /* The colour `currentcolor` is for `name`: the subject's used `color`, or for `color` itself its parent's (CSS Color 4 §6.4
    "The currentcolor keyword"). False for the initial value. */
