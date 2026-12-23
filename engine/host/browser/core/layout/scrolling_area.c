@@ -245,7 +245,7 @@ static bool sa_inline_box_edge(lxb_dom_element_t *d, bool vertical, bool ending_
 {
     lxb_dom_element_t *establishing = NULL;
     char nbuf[160];
-    CssPx lo, hi, origin;
+    CssPx lo, hi, origin, shift[2];
 
     if (!line_box_inline_margin_span_ask(d, &establishing, vertical, &lo, &hi)) return false;
     DCHECKF(establishing != NULL,
@@ -254,8 +254,8 @@ static bool sa_inline_box_edge(lxb_dom_element_t *d, bool vertical, bool ending_
            "measured in it. core/layout/line_box.c walks past every inline ancestor to a block container and "
            "crashes there when it runs out, so a NULL here is that walk having returned without either",
            box_subject(d, nbuf, sizeof nbuf), vertical ? "block" : "inline", lo.px, hi.px);
-    if (!sa_content_origin(establishing, vertical, &origin)) return false;
-    *out = css_px_add(origin, ending_at_hi ? hi : lo);
+    if (!sa_content_origin(establishing, vertical, &origin) || !flow_inline_shift_ask(d, establishing, shift)) return false;
+    *out = css_px_add(css_px_add(origin, shift[vertical]), ending_at_hi ? hi : lo);
     return true;
 }
 

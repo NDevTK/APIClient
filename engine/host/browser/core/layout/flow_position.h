@@ -147,6 +147,18 @@ typedef struct {
  * the two agree. `el` must be a box on a line (`inline` or `inline-block`, in normal flow, `horizontal-tb`). */
 size_t flow_inline_box_rects(lxb_dom_element_t *el, FlowRect **out);
 
+/* CSS 2.2 §9.4.3 "Relative positioning"'s translation of what inline box `el` holds on the lines of `style`, the box that
+   establishes them: `el`'s own and that of each inline box around it, x and y into `out`. core/layout/line_box.h answers every
+   place without it, since "offsetting a box (B1) in this way has no effect on the box (B2) that follows". Zero where `el` is
+   `style`. `ask` is false ("not yet") while a length it reads is deferred.
+   Named residual. Not covered: the text's own extent in a scrolling area (core/layout/scrolling_area.c), the caret, the
+   character a point is nearest to (core/editing/page_place.c) and the static position of an absolutely positioned box in such
+   an inline box, which are answered where the text would be unshifted. Next diff builds: the shift added where line_box.h's text
+   spans, characters and static positions are read. Absence shows as: a caret beside the raised text of a
+   `sup { position: relative; top: -.5em }`. */
+void flow_inline_shift(lxb_dom_element_t *el, lxb_dom_element_t *style, CssPx out[2]);
+bool flow_inline_shift_ask(lxb_dom_element_t *el, lxb_dom_element_t *style, CssPx out[2]);
+
 /* The same rectangles without a drive of their own: false ("not yet") when the establishing context or its
    origin deferred a question, with nothing stored; true with the array at `*out` and its count at `*count`. */
 bool flow_inline_box_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *count);
