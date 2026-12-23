@@ -6247,6 +6247,11 @@ STAGES.push(onHost(runProgram("JS comment-boundary gate", [join(ENGINE, "jscomme
                        "carry the exit code; it also FAILS if its own control did not arm, because a green " +
                        "line from an unarmed control is a statement about the probe. There is no baseline to " +
                        "update and no allowlist."), STAGE_HOST.SOURCE));
+/* Each supported CSS property's stated consumer reads it (core/css/css_property_consumer.h). */
+STAGES.push(onHost(runProgram("CSS property consumer gate", [join(ENGINE, "propconsumergate.mjs")],
+                       "a row of core/css/css_property_consumer.c names a consumer whose sources do not read the property: " +
+                       "build the read, or say CSS_CONSUMER_NONE_YET so that a page declaring it reports a gap."),
+                   STAGE_HOST.SOURCE));
 /* AND THE CONCOLIC-CROSSING ARGUMENT AUDIT, WHICH IS THE ONE STAGE ON THIS LIST WHOSE SUBJECT IS WHAT A BODY
    DOES WITH ITS OWN DECLARED ARGUMENT. The four audits above ask about a record's fields, a member's NAME, this
    project's spec and a comment's terminator; none of them reads a TYPE. `engine/argaudit.mjs` joins the two

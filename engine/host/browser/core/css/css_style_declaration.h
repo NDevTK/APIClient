@@ -214,6 +214,10 @@ typedef enum {
  * agree without any of them asking the question for itself. */
 char *cssom_serialize_declarations(const char *text, size_t len, CssomBlockContext context);
 
+/* css-conditional-3 §6.1 "Definition of support" for one declaration's text: a style rule keeps it, and its property's effect is
+   built (core/css/css_property_consumer.h). */
+bool cssom_supports_declaration(const char *text, size_t len);
+
 /* The same over a block this engine stored for a rule after a CSSOM write: `context`'s membership applies and its
    refusal of `!important`, which is about parsing a declaration list, does not. OWNED; NULL as above. */
 char *cssom_serialize_stored_declarations(const char *text, size_t len, CssomBlockContext context);

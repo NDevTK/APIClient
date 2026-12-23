@@ -1,3 +1,4 @@
+#include "core/css/css_legacy_name_alias.h"
 #include "core/css/css_value_parse.h"
 
 #include <math.h>
@@ -203,9 +204,17 @@ static void css_gap_selftest(void)
         lxb_css_memory_destroy(mem, true);
         lxb_css_parser_destroy(parser, true);
     }
-    for (k = 0; lxb_css_property_alias_at(k) != NULL; k++) {}
-    CHECKF(k == COUNTOF(ALIAS), "lexbor enumerates %zu legacy name aliases where this table names %zu", k,
-           COUNTOF(ALIAS));
+    /* lexbor's registry answers an alias of each property it types, as the engine's table states it. */
+    {
+        const char *alias, *target;
+
+        for (k = 0; (alias = css_legacy_name_alias_at(k, &target)) != NULL; k++) {
+            const lxb_css_entry_data_t *typed = lxb_css_property_by_name((const lxb_char_t *)target, strlen(target));
+
+            CHECKF(typed == lxb_css_property_by_name((const lxb_char_t *)alias, strlen(alias)),
+                   "lexbor's registry does not answer `%s` as `%s`; run engine/lexbor/utils/lexbor/css/names.py", alias, target);
+        }
+    }
 }
 
 TF_SELFTEST(css_gap_selftest);

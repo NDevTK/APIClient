@@ -3997,13 +3997,6 @@ JS_EXTERN bool JS_FunctionHasBody(JSValueConst v);
 /* The formal parameter count of a function object with a bytecode body (JSFunctionBytecode.arg_count), the
    count the orphan take hands over beside a body. */
 JS_EXTERN int JS_FunctionArgCount(JSValueConst fn);
-/* Where the page wrote `fn`, a function with a bytecode body, as Error.prototype.stack states a frame's place: its
-   script, line and column, with the name the page's bytes give it (NULL for none). `name` and `script` are the
-   caller's (JS_FreeCString). Answers 0 on allocation failure, with nothing to free. */
-typedef struct { const char *name, *script; int line, column, params_n; } JSFunctionPlace;
-JS_EXTERN int JS_FunctionPlaceRead(JSContext *ctx, JSValueConst fn, JSFunctionPlace *out);
-/* The name of its formal parameter `i`, the caller's, or NULL for one with no name (a pattern). */
-JS_EXTERN const char *JS_FunctionParamName(JSContext *ctx, JSValueConst fn, int i);
 /* What the takes cost: `entries / walks` is the mean count of closures one walk lists, and
    `full_candidates / walks_full` the mean candidate population over the walks whose reach ended. An ask of a take is
    answered by a list, by a walk kept from an earlier ask, or by a walk of its own, so a host that counts its asks
@@ -4131,7 +4124,6 @@ typedef struct {
     int64_t bodies, bodies_ran, sites, hit, skipped, unrun;
 } JSNetSiteCensus;
 JS_EXTERN void     JS_NetSiteCensus(JSRuntime *rt, JSNetSiteCensus *out);
-JS_EXTERN uint64_t JS_NetSitesHit(JSRuntime *rt);   /* the census's `hit_ever`, with no walk */
 /* Where a parked flow stands relative to those sites. `frames` counts the frames on its stack that execute a
    body and hold a pc; `frames_ahead` those whose body holds an unreached site at or after that pc;
    `top_ahead` says the deepest counted frame is one, and `top_bytes` is its bytecode distance to that site.
