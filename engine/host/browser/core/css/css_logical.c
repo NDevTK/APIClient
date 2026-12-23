@@ -201,6 +201,12 @@ static const struct { const char *name; CssLogicalGroup group; LgRole role; } LG
     { "scroll-padding-block-end",      CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_BLOCK_END    },
     { "scroll-padding-inline-start",   CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_INLINE_START },
     { "scroll-padding-inline-end",     CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_INLINE_END   },
+
+    /* css-overscroll-1 §4.3 and §4.4, as css-overflow-3 §3.1 pairs overflow's axes. */
+    { "overscroll-behavior-x",      CSS_LOGICAL_GROUP_OVERSCROLL, LG_HORIZONTAL },
+    { "overscroll-behavior-y",      CSS_LOGICAL_GROUP_OVERSCROLL, LG_VERTICAL   },
+    { "overscroll-behavior-inline", CSS_LOGICAL_GROUP_OVERSCROLL, LG_INLINE_DIM },
+    { "overscroll-behavior-block",  CSS_LOGICAL_GROUP_OVERSCROLL, LG_BLOCK_DIM  },
 };
 #define LG_N(a) ((unsigned)(sizeof(a) / sizeof((a)[0])))
 
@@ -244,7 +250,7 @@ static LgDirection logical_direction(lxb_dom_element_t *el)
    power-of-two open-addressed table at most half full whose slot holds a row plus one (zero is empty); and by
    (group, role), the row plus one. */
 #define LG_INDEX_CAP 256u
-#define LG_GROUP_N   ((unsigned)CSS_LOGICAL_GROUP_SCROLL_PADDING + 1u)
+#define LG_GROUP_N   ((unsigned)CSS_LOGICAL_GROUP_OVERSCROLL + 1u)
 #define LG_ROLE_N    ((unsigned)LG_INLINE_DIM + 1u)
 _Static_assert(LG_N(LG_PROP) * 2 <= LG_INDEX_CAP, "css-logical-1 §4's name index must stay at most half full");
 static uint8_t g_lg_by_name[LG_INDEX_CAP];
