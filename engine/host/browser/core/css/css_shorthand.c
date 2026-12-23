@@ -402,11 +402,15 @@ static const char *const LH_SCROLL_PADDING_INLINE[] = { "scroll-padding-inline-s
 /* css-overscroll-1 §4.1's `overscroll-behavior`, "overscroll-behavior-x and overscroll-behavior-y in that order". */
 static const char *const LH_OVERSCROLL[] = { "overscroll-behavior-x", "overscroll-behavior-y" };
 
-/* The keyword set of a longhand whose whole value is one keyword and which lexbor's registry does not carry. */
+/* The keyword set of a longhand whose whole value is one keyword and which lexbor's registry does not carry, or carries with
+   other keywords than Chrome's. */
 static bool css_sh_own_keyword_longhand(const char *longhand, CssKeywordSet *set)
 {
-    if (strncmp(longhand, "overscroll-behavior-", 20) != 0) return false;
-    *set = CSS_KEYWORDS_OVERSCROLL_BEHAVIOR;
+    if (strncmp(longhand, "overscroll-behavior-", 20) == 0) *set = CSS_KEYWORDS_OVERSCROLL_BEHAVIOR;
+    else if (strcmp(longhand, "text-anchor") == 0) *set = CSS_KEYWORDS_TEXT_ANCHOR;
+    else if (strcmp(longhand, "dominant-baseline") == 0) *set = CSS_KEYWORDS_DOMINANT_BASELINE;
+    else if (strcmp(longhand, "alignment-baseline") == 0) *set = CSS_KEYWORDS_ALIGNMENT_BASELINE_DECLARED;
+    else return false;
     return true;
 }
 
@@ -593,7 +597,7 @@ static int vertical_align_term_of(const char *w, size_t n, const char **canon)
 {
     *canon = css_sh_keyword(BASELINE_SOURCE_KEYWORDS, CSS_SH_N(BASELINE_SOURCE_KEYWORDS), w, n);
     if (*canon) return 0;
-    *canon = css_sh_keyword_in(CSS_KEYWORDS_ALIGNMENT_BASELINE, w, n);
+    *canon = css_sh_keyword_in(CSS_KEYWORDS_VERTICAL_ALIGN_BASELINE, w, n);
     if (*canon) return 1;
     *canon = css_sh_keyword_in(CSS_KEYWORDS_BASELINE_SHIFT, w, n);
     if (*canon) return 2;
@@ -2750,9 +2754,9 @@ void css_shorthand_init(void)
             const char *kw = css_keyword_name((CssKeyword)k), *canon = NULL;
             int want = css_sh_keyword(BASELINE_SOURCE_KEYWORDS, CSS_SH_N(BASELINE_SOURCE_KEYWORDS), kw,
                                       strlen(kw)) != NULL ? 0
-                       : css_keyword_set_has(CSS_KEYWORDS_ALIGNMENT_BASELINE, (CssKeyword)k) ? 1
+                       : css_keyword_set_has(CSS_KEYWORDS_VERTICAL_ALIGN_BASELINE, (CssKeyword)k) ? 1
                        : css_keyword_set_has(CSS_KEYWORDS_BASELINE_SHIFT, (CssKeyword)k) ? 2 : -1;
-            int in = (want == 0) + css_keyword_set_has(CSS_KEYWORDS_ALIGNMENT_BASELINE, (CssKeyword)k) +
+            int in = (want == 0) + css_keyword_set_has(CSS_KEYWORDS_VERTICAL_ALIGN_BASELINE, (CssKeyword)k) +
                      css_keyword_set_has(CSS_KEYWORDS_BASELINE_SHIFT, (CssKeyword)k);
             /* The partition is run HERE and not inside the assert: it writes through `canon`, and a DCHECK's
                condition must be side-effect-free (check.h) so that the compiled-out build runs the same
@@ -3160,6 +3164,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
         /* SVG 2 §14.2.4.2's stop properties; no shorthand sets them. */
         "stop-color", "stop-opacity",
+        /* SVG 2 §11.10.1.1's `text-anchor`; no shorthand sets it. */
+        "text-anchor",
         /* css-ui-4 §6.1's `appearance`; no shorthand sets it. */
         "appearance",
         /* css-color-adjust-1 §2.2's `color-scheme`; no shorthand sets it. */
