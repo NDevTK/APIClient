@@ -74,6 +74,17 @@ fn cause(kind: &str, ty: &str, at: &str) -> Option<String> {
     })
 }
 
+/// Where an act or a post goes when the opened page frames its document: the frames' locators, outermost first.
+fn in_frame(step: &Value) -> String {
+    match step.get("frames").and_then(Value::as_array) {
+        Some(f) if !f.is_empty() => {
+            let path: Vec<String> = f.iter().map(text).collect();
+            format!(" in the frame {}", path.join(" > "))
+        }
+        _ => String::new(),
+    }
+}
+
 /// The step an act of the `acts` array states, or None for a message act, which is the attacker's post.
 fn act_step(act: &Value) -> Option<Step> {
     let raw = || Step {
@@ -84,7 +95,7 @@ fn act_step(act: &Value) -> Option<Step> {
         return Some(raw());
     };
     let kind = get(o, "kind").unwrap_or_default();
-    let at = target(&get(o, "target").unwrap_or_default());
+    let at = target(&get(o, "target").unwrap_or_default()) + &in_frame(act);
     let person = |text: String| {
         Some(Step {
             actor: Actor::Person,
@@ -153,8 +164,9 @@ fn attack_step(step: &Value) -> Step {
             return Step { actor, text };
         }
         Some("post") => format!(
-            "The attacker's page posts {} from {} ({}) by its {} route",
+            "The attacker's page posts {}{} from {} ({}) by its {} route",
             g("data").unwrap_or_default(),
+            in_frame(step),
             g("origin").unwrap_or_default(),
             g("originOwned").unwrap_or_default(),
             g("route").unwrap_or_default()
@@ -226,7 +238,7 @@ mod tests {
         let attack = r#"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
             {"step":"open","address":"https://v.test/#p"},
             {"step":"post","route":"opener","origin":"https://a.test","originOwned":"attacker-site",
-             "data":{"k":1},"after":1}]"#;
+             "data":{"k":1},"frames":["#f"],"after":1}]"#;
         let s = steps(Some(acts), Some(attack)).unwrap();
         assert_eq!(
             texts(&s),
@@ -239,7 +251,7 @@ mod tests {
                 (Actor::Person, "Click the element #go"),
                 (
                     Attacker,
-                    "The attacker's page posts {\"k\":1} from https://a.test (attacker-site) by its opener route"
+                    "The attacker's page posts {\"k\":1} in the frame #f from https://a.test (attacker-site) by its opener route"
                 ),
                 (Actor::Person, "Scroll the page"),
                 (

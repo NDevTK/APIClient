@@ -2,6 +2,7 @@
    context, inject it at the source, re-run the page's own code as a candidate flow, and prove it by firing. */
 #include "solver/solve.h"
 #include "solver/attack.h"
+#include "solver/attacker_window.h"
 #include "solver/route_seed.h"   /* a finding whose attack claims what the server answers asks for that page */
 #include "solver/solve_html.h"
 #include "solver/solve_js.h"
@@ -5439,12 +5440,12 @@ static void emit_sender_demand(JsonBuf *b, const SenderDemand *d) {
    matches only declared sources. A root with neither a delivery nor a precondition writes neither; a fired PoC
    always has one (record_sink asserts it), so that silence is a parked search over a source no component
    declares. A missing root is not that fact, which is why it is asserted. The search comes too, for what its path demanded of an attacker's principal. */
-/* The message routes (document_message_routes) beside a cross-document-message delivery; an empty list is the
+/* The message routes (attacker_window_routes) beside a cross-document-message delivery; an empty list is the
    target's response refusing both, and the PoC is not attacker-deliverable. */
 static void emit_message_routes(JsonBuf *b, JSContext *ctx) {
     bool frame, opener;
 
-    document_message_routes(ctx, &frame, &opener);
+    attacker_window_routes(ctx, &frame, &opener);
     json_buf_raw(b, ","); json_buf_key(b, "messageRoutes"); json_buf_raw(b, "[");
     if (frame) json_buf_str(b, "frame");
     if (opener) { if (frame) json_buf_raw(b, ","); json_buf_str(b, "opener"); }

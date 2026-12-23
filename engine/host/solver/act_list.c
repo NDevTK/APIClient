@@ -240,6 +240,25 @@ static const char *act_route(const char *act)
     return "none";
 }
 
+/* The elements of an act's `frames` (listener_act_frames), malloc'd, or NULL for an act that states none. Its locators
+   hold no `]`, and a handler's text beside it is escaped, so it spells no member. */
+static char *act_frames_of(const char *act)
+{
+    static const char KEY[] = "\"frames\":[";
+    const char *at = strstr(act, KEY), *end;
+    char *out;
+
+    if (!at) return NULL;
+    at += sizeof KEY - 1;
+    end = strchr(at, ']');
+    CHECK(end != NULL, "act list: an act's frame path has no end");
+    out = reclaim_malloc((size_t)(end - at) + 1);
+    CHECK(out, "act list: OOM reading an act's frame path");
+    memcpy(out, at, (size_t)(end - at));
+    out[end - at] = 0;
+    return out;
+}
+
 void act_list_each_post(const Flow *f, ActPostFn fn, void *ud)
 {
     int called = act_list_called(f), k, s = 0, before = 0;
@@ -252,13 +271,15 @@ void act_list_each_post(const Flow *f, ActPostFn fn, void *ud)
         {
             char root[96], osrc[96];
             const char *data, *origin;
+            char *frames = act_frames_of(f->orphan_acts[k]);
 
             engine_orphan_message_sources(f, k, root, osrc, sizeof root);
             data = flow_delivery_of(f, root);
             origin = flow_delivery_of(f, osrc);
             DCHECK(data && origin, "a post was asked of a message act the world did not deliver — fire_observed "
                                    "records a PoC only where act_list_json solved every message act");
-            fn(ud, before, act_route(f->orphan_acts[k]), origin, origin ? origin_owned(origin) : NULL, data);
+            fn(ud, before, act_route(f->orphan_acts[k]), origin, origin ? origin_owned(origin) : NULL, data, frames);
+            free(frames);
         }
     }
 }
