@@ -21,6 +21,9 @@ ScriptType script_type_of(const lxb_char_t *ty, size_t tyl);
    non-null; both are element STATE the DOM cannot be asked for, so the caller states them. A parse product is
    parser-inserted with force async false ("It is set to false by the HTML parser … on script elements they
    insert"). */
+/* The attribute the script element `el` states its address in, borrowed: `src`, or an SVG one's `href` or `xlink:href` (SVG 2
+   §16.1.6); NULL where it has none. */
+const char *script_src_attribute(lxb_dom_element_t *el);
 ScriptSchedule script_block_schedule(lxb_dom_element_t *el, ScriptType ty, bool parser_inserted,
                                      bool force_async);
 /* The bundle id, FNV-1a fed one `<script>` at a time in tree order: whether it has a `src` attribute, the

@@ -1998,7 +1998,7 @@ void element_removing_steps(lxb_dom_node_t *n)
     el = lxb_dom_interface_element(n);
     w = node_wrap(ctx, n);
     /* HTML §4.8.5: destroy the child navigable, without unload events. */
-    if (iframe_element_is(n)) iframe_destroy_navigable(ctx, w);
+    if (frame_owner_element_is(n)) iframe_destroy_navigable(ctx, w);
     /* HTML §4.2.6, update a style block: the sheet is removed. */
     html_style_element_update(el);
     /* HTML §3.1.6 "Render-blocking mechanism": an element that is disconnected no longer blocks. */
@@ -2280,7 +2280,7 @@ static int tree_steps_attribute_change(TreeStepBuf *b, JSStepHdr *h, JSValue in,
     dctx = document_realm_of(e->root);
     DCHECK(dctx != NULL, "§4.8.5's attribute change steps reached an `<iframe>` whose document lost its realm "
                          "between the write and the drain of the member that made it");
-    if (iframe_element_is(e->root)) {
+    if (frame_owner_element_is(e->root)) {
         r = iframe_attribute_change_run(dctx, &b->attr, e->root, h, in, out_cb, out_argc);
     } else {
         DCHECK(JS_IsUndefined(in), "a nonce's question makes no request, and was handed an answer to one");

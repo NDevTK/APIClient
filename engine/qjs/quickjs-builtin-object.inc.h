@@ -1747,7 +1747,38 @@ typedef struct JSObjToString {
     JSValue result;    /* DONE (owned) */
     JSValue obj;       /* ToObject's result, HELD across the request that borrows it (owned) */
     JSAtom builtin;    /* the step 5-14 tag, used when step 16 rejects what the Get produced */
+    JSValue unknown;   /* an unknown `this` value, whose example the steps run over (owned), or undefined */
 } JSObjToString;
+
+/* The value the steps run over for the unknown `v`, owned: its example where the flow holds one, else a value of the
+   one primitive type `v` takes, whose tag is every such value's, else JS_UNINITIALIZED. */
+static JSValue objtostr_stand_in(JSContext *ctx, JSValueConst v)
+{
+    if (js_concolic_held(v)) return js_concolic_operand(ctx, v);
+    switch (g_concolic.lang_types(v)) {
+    case JS_LANG_TYPE_UNDEFINED: return JS_UNDEFINED;
+    case JS_LANG_TYPE_NULL:      return JS_NULL;
+    case JS_LANG_TYPE_BOOLEAN:   return JS_FALSE;
+    case JS_LANG_TYPE_STRING:    return js_empty_string(ctx->rt);
+    case JS_LANG_TYPE_NUMBER:    return js_int32(0);
+    default:                     return JS_UNINITIALIZED;
+    }
+}
+
+/* The machine's answer `text` (consumed): for an unknown whose type its tag does not follow from, the unknown tag with
+   `text` as its example. 0, or -1 on an exception. */
+static int objtostr_done(JSContext *ctx, JSObjToString *s, JSValue text)
+{
+    if (JS_IsException(text)) return -1;
+    if (js_value_is_concolic(s->unknown)) {
+        const unsigned types = g_concolic.lang_types(s->unknown);
+
+        if ((types & (types - 1)) || (types & (JS_LANG_TYPE_OBJECT | JS_LANG_TYPE_FUNCTION)) || JS_IsUndefined(text))
+            text = g_concolic.type_tag(ctx, s->unknown, text);
+    }
+    s->result = text;
+    return 0;
+}
 
 /* Steps 16-17 test what the Get produced and build the string, neither of which runs the page's code, so the
    machine ends in the stage that rests at step 15. */
@@ -1763,21 +1794,26 @@ static int js_object_tostring_step(JSContext *ctx, void *st, JSValue cb_result, 
     JSValue tag;
 
     if (s->hdr.stage == OBJTOSTR_TAG_OF) {
-        JSValueConst this_val = s->hdr.this_val;
-        JSValue obj;
+        JSValue this_val, obj;
         int is_array;
         JSObject *p;
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
         s->result = JS_UNDEFINED; s->obj = JS_UNDEFINED; s->builtin = JS_ATOM_NULL;
-        if (JS_IsNull(this_val)) {                       /* steps 1-2 */
-            s->result = js_new_string8(ctx, "[object Null]");
-            return JS_IsException(s->result) ? -1 : 0;
+        s->unknown = JS_UNDEFINED;
+        if (js_value_is_concolic(s->hdr.this_val)) {
+            s->unknown = js_dup(s->hdr.this_val);
+            this_val = objtostr_stand_in(ctx, s->unknown);
+            if (JS_IsException(this_val)) return -1;
+            if (JS_IsUninitialized(this_val)) return objtostr_done(ctx, s, JS_UNDEFINED);
+        } else {
+            this_val = js_dup(s->hdr.this_val);
         }
-        if (JS_IsUndefined(this_val)) {
-            s->result = js_new_string8(ctx, "[object Undefined]");
-            return JS_IsException(s->result) ? -1 : 0;
-        }
+        if (JS_IsNull(this_val))                         /* steps 1-2 */
+            return objtostr_done(ctx, s, js_new_string8(ctx, "[object Null]"));
+        if (JS_IsUndefined(this_val))
+            return objtostr_done(ctx, s, js_new_string8(ctx, "[object Undefined]"));
         obj = JS_ToObject(ctx, this_val);                /* step 3 */
+        JS_FreeValue(ctx, this_val);
         if (JS_IsException(obj))
             return -1;
         s->obj = obj;   /* the STATE owns it from here: cb_coerce is BORROWED and the request outlives this call */
@@ -1821,8 +1857,7 @@ static int js_object_tostring_step(JSContext *ctx, void *st, JSValue cb_result, 
         if (JS_IsException(tag))
             return -1;
     }
-    s->result = JS_ConcatString3(ctx, "[object ", tag, "]");   /* step 17 */
-    return JS_IsException(s->result) ? -1 : 0;
+    return objtostr_done(ctx, s, JS_ConcatString3(ctx, "[object ", tag, "]"));   /* step 17 */
 }
 
 /* WHAT THIS MACHINE OWNS (JSTrampStepDef.visit). */
@@ -1832,6 +1867,7 @@ static void js_object_tostring_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->result);
     v->val(ctx, &s->obj);
     v->atom(ctx, &s->builtin);
+    v->val(ctx, &s->unknown);
 }
 
 static JSValue js_object_tostring_fini(JSContext *ctx, void *st, bool take_result)

@@ -407,7 +407,8 @@ background: #f1f3f4; }\
 #range { flex-grow: 1; color: #5f6368; }\
 #run { margin-right: 8px; color: #5f6368; }\
 .pager { width: 24px; height: 22px; line-height: 22px; text-align: center; color: #3c4043; }\
-.pager.off { color: #bdc1c6; }";
+.pager.off { color: #bdc1c6; }\
+#head, .chip, #to-list, #grant, #copies-label, #foot { user-select: none; }";
 
 /// The panel's document with `slots` row slots, as many as the panel ever shows, whose elements the records of `records` name
 /// by ID; the foot stands at the panel's bottom whatever is shown.

@@ -5701,20 +5701,8 @@ impl Session {
     /// performs, else refused.
     fn clipboard_write(&mut self, i: usize, on: Selection, text: &str) {
         let me = &mut self.instances[i];
-        let done = if me.clipboard.take_write(on) {
-            clipboard::write_text(on, text)
-        } else {
-            Err("no act of the person's writes it".to_owned())
-        };
-        let (verb, why) = match done {
-            Ok(()) => ("@CLIPBOARDWRITTEN", None),
-            Err(why) => ("@CLIPBOARDREFUSED", Some(why)),
-        };
-        eprintln!(
-            "[host] {verb} {}",
-            serde_json::json!({"instance": me.id.0, "of": "write", "on": format!("{on:?}"), "person": me.observed,
-                               "bytes": text.len(), "why": why})
-        );
+        let whose = serde_json::json!({"instance": me.id.0, "person": me.observed});
+        clipboard_access::write(&mut me.clipboard, on, text, whose);
     }
 
     /// The zone's record of the person's act it handed instance `i` (attest_person_act), which a window's person does.

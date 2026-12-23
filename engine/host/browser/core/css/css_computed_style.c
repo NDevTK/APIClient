@@ -277,6 +277,12 @@ void css_computed_style_answer(lxb_dom_element_t *el, CssPropertyId id, const Cs
             "`%s`'s computed value was answered without an ask that came back empty — its one caller asks "
             "before it derives",
             css_property_name(id));
+    if (ccs_bit(s->held, id)) {   /* a derivation that came back to itself answered inside this one, and that answer stands */
+        CssComputedValue again = *v;
+
+        ccs_value_release(css_property_shape(id), &again);
+        return;
+    }
     if (s->n == s->cap) {
         unsigned cap = s->cap != 0 ? s->cap * 2 : 16;
         CssComputedValue *grown = lexbor_realloc(s->value, cap * sizeof *grown);

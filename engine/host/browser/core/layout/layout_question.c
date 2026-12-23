@@ -64,6 +64,8 @@ bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const La
     switch (kind) {
     case LAYOUT_Q_USED_VALUE_PX:
     case LAYOUT_Q_SCROLLING_AREA:  return layout_example_same(a->px, b->px);
+    case LAYOUT_Q_OVERFLOW_REACH:  return scrolling_area_reach_same(&a->reach, &b->reach);
+    case LAYOUT_Q_OVERFLOWS:       return a->overflows == b->overflows;
     case LAYOUT_Q_SCROLL_BARS:     return a->scroll_bar == b->scroll_bar;
     case LAYOUT_Q_UV_SIZED:
         return layout_example_same(a->sized.used, b->sized.used) && a->sized.substituted == b->sized.substituted &&
@@ -84,6 +86,10 @@ bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const La
         return layout_example_same(a->intrinsic.min_content, b->intrinsic.min_content) &&
                layout_example_same(a->intrinsic.max_content, b->intrinsic.max_content);
     case LAYOUT_Q_CONTENT_BOX:     return layout_example_same(a->content, b->content);
+    case LAYOUT_Q_OFFSET:
+        return layout_node_same(a->offset.from != NULL ? lxb_dom_interface_node(a->offset.from) : NULL,
+                                b->offset.from != NULL ? lxb_dom_interface_node(b->offset.from) : NULL) &&
+               layout_example_same(a->offset.by.x, b->offset.by.x) && layout_example_same(a->offset.by.y, b->offset.by.y);
     case LAYOUT_Q_ORIGIN:          return layout_example_same(a->origin.x, b->origin.x) && layout_example_same(a->origin.y, b->origin.y);
     case LAYOUT_Q_FLEX_MAIN_BLOCK: return layout_example_same(a->flex_main_block, b->flex_main_block);
     case LAYOUT_Q_TABLE_WIDTHS:
@@ -116,6 +122,8 @@ uint64_t layout_answer_digest(LayoutQuestionKind kind, const LayoutAnswer *a)
     switch (kind) {
     case LAYOUT_Q_USED_VALUE_PX:
     case LAYOUT_Q_SCROLLING_AREA:  return layout_digest_px(h, a->px);
+    case LAYOUT_Q_OVERFLOW_REACH:  return scrolling_area_reach_digest(h, &a->reach);
+    case LAYOUT_Q_OVERFLOWS:       return layout_digest_u64(h, a->overflows);
     case LAYOUT_Q_SCROLL_BARS:     return layout_digest_u64(h, a->scroll_bar);
     case LAYOUT_Q_UV_SIZED:
         h = layout_digest_u64(layout_digest_px(h, a->sized.used), a->sized.substituted);
@@ -135,6 +143,9 @@ uint64_t layout_answer_digest(LayoutQuestionKind kind, const LayoutAnswer *a)
     case LAYOUT_Q_INTRINSIC_INLINE:
         return layout_digest_px(layout_digest_px(h, a->intrinsic.min_content), a->intrinsic.max_content);
     case LAYOUT_Q_CONTENT_BOX:     return layout_digest_px(h, a->content);
+    case LAYOUT_Q_OFFSET:
+        h = layout_digest_u64(h, (uint64_t)(uintptr_t)a->offset.from);
+        return layout_digest_px(layout_digest_px(h, a->offset.by.x), a->offset.by.y);
     case LAYOUT_Q_ORIGIN:          return layout_digest_px(layout_digest_px(h, a->origin.x), a->origin.y);
     case LAYOUT_Q_FLEX_MAIN_BLOCK: return layout_digest_px(h, a->flex_main_block);
     case LAYOUT_Q_TABLE_WIDTHS:    return table_widths_digest(h, a->table_widths);
