@@ -20,9 +20,10 @@ static void probes_hashpark(const char *js, Probe *tab, int *n) {
        absence fail EARLY. */
     const char *s_park_why = NULL;
  int s_park = 1;
-    fold_row(&s_park, &s_park_why, s_field(ss, "innerHTML", LOCATION_HASH_SRC, "\"search\":\"parked\""),
-             "the innerHTML <- location.hash search is not recorded as PARKED — either the sink was never "
-             "detected (which is the false negative the whole row exists to catch, and `s-loc-park-stage` is "
+    fold_row(&s_park, &s_park_why, s_field(ss, "innerHTML", LOCATION_HASH_SRC, "\"search\":\"over\"") &&
+             s_field(ss, "innerHTML", LOCATION_HASH_SRC, "\"why\":\"source-encodes\""),
+             "the innerHTML <- location.hash search is not recorded as over, stopped by the source's encoding — either "
+             "it still has a run, the sink was never detected (which is the false negative the whole row exists to catch, and `s-loc-park-stage` is "
              "the rung that says which) or the entry carries a `poc` and the row below it is the finding");
     fold_row(&s_park, &s_park_why,
              s_field(ss, "innerHTML", LOCATION_HASH_SRC, "\"sourceEncodes\":\" \\\"<>`\""),
@@ -150,10 +151,10 @@ static void probes_hashpark(const char *js, Probe *tab, int *n) {
            `<` and the `lhQuoted` value only through `"`, both of which the fragment set holds. A declared byte
            awaits the delivery probe's measurement (solve_delivered_await), so every escape the search keeps
            carries no byte the source's declaration encodes — a kept one that does is a regressed delivery
-           table. A search that builds nothing states why (`noBreakout: source-encodes`). */
+           table. A search that builds nothing states why (`why: source-encodes`). */
         { "s-park-keptdeliverable",
           s_park_kept == 0 &&
-              (s_park_built || s_field(ss, "innerHTML", LOCATION_HASH_SRC, "\"noBreakout\":\"source-encodes\"")),
+              (s_park_built || s_field(ss, "innerHTML", LOCATION_HASH_SRC, "\"why\":\"source-encodes\"")),
           "lhHost.innerHTML = location.hash",
           SESS_EXPLORE, .gate = "s-park-ran" },
         /* AND THE NEGATIVE HALF OF THE SAME RUNG, on the sibling that must never solve. The raw-fragment markup

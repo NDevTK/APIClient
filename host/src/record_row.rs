@@ -13,6 +13,7 @@ use apiclient_view::surface::{
 };
 
 use crate::panel_document::{RowRef, RowTone, RowView, Section};
+use crate::plain_words;
 use crate::record_detail;
 use crate::request_text::RequestText;
 
@@ -325,6 +326,15 @@ pub fn parked(p: &ParkedRow) -> Record {
         "{} tried, {reached} arrived there",
         counted(tried, "payload")
     )];
+    // What stopped a search that has nothing left to try, once however many instances ran it; a policy's refusal is
+    // named by its directive below.
+    let over = p.searches.iter().filter(|s| s.over);
+    let whys: BTreeSet<&str> = over.filter_map(|s| s.why.as_deref()).collect();
+    said.extend(
+        whys.iter()
+            .filter(|w| **w != "policy")
+            .map(|w| plain_words::stopped(w).to_owned()),
+    );
     // Each directive once, however many policies and instances it refused a breakout in.
     let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
     let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();
