@@ -214,7 +214,7 @@ static int g_set_css_text_id = -1, g_get_prop_id = -1, g_remove_prop_id = -1, g_
 /* The bound on this engine's OWN supported properties — the half of the id space below that the vendored
    registry does not provide. Declared here because the setter-id array spans the whole space; the list itself
    and why it exists are at `cssd_own_init`. */
-#define CSSD_OWN_MAX 128
+#define CSSD_OWN_MAX 192
 static int g_property_set_id[LXB_CSS_PROPERTY__LAST_ENTRY + CSSD_OWN_MAX];
 static int g_property_get_id[LXB_CSS_PROPERTY__LAST_ENTRY + CSSD_OWN_MAX];
 /* CSSOM §6.6.1's id space resolved to ONE name — defined beside the list it reads, forward-declared here
@@ -909,9 +909,9 @@ static bool cssd_has_math_function(const char *value)
    whose grammar says which position is which, and that grammar lives in the component that owns the shorthand;
    a value that is nonetheless one lone math function is still decided here, because a `{1,4}` repetition or an
    omitted optional makes the one-component spelling legal (`border-image-width: calc(1px)`). */
-/* The longhands lexbor's registry types whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
+/* The longhands whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
    Color: the color property", css-backgrounds-3 §2.2 "Base Color: the background-color property" and §3.1
-   "Line Colors: the border-color properties", css-text-decor-4 §2.3 "Text Decoration Color: the
+   "Line Colors: the border-color properties" with css-logical-1 §4.5.3's of the flow-relative sides, css-text-decor-4 §2.3 "Text Decoration Color: the
    text-decoration-color property", SVG 2 §14.2.4.2 "Properties"' stop-color, and css-ui-4 §3.4 "Outline
    Colors: the outline-color property".
    Named residual: this is a hand list, so a `<color>`-valued longhand not on it (column-rule-color,
@@ -923,6 +923,7 @@ bool css_property_value_is_color(const char *name)
     static const char *const COLOR_LONGHANDS[] = {
         "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
         "border-left-color", "text-decoration-color", "stop-color", "outline-color", "-webkit-text-fill-color",
+        "border-block-start-color", "border-block-end-color", "border-inline-start-color", "border-inline-end-color",
     };
     size_t i;
 
@@ -947,6 +948,8 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
        the revert-rule keyword", so which CSS-wide keywords survive its parse depends on which properties it
        happens to type — a wrong answer per property rather than a missing capability. */
     if (css_wide_keyword(value)) return true;
+    /* A keyword of Chrome's that lexbor's grammar of the property has not. */
+    if (css_shorthand_is_own_keyword(name, value)) return true;
     /* css-values-5: "If a property value contains one or more arbitrary substitution functions, and all of
        those functions are themselves syntactically valid according to their argument grammars, THE ENTIRE
        VALUE'S GRAMMAR MUST BE ASSUMED TO BE VALID AT PARSE TIME." That is the same question the two arms
@@ -4467,6 +4470,19 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
                                     k++, UA_DEFAULT[i].value);
     }
     k = cssd_ua_rules_collect(el, s, seq, k);
+    /* Blink's svg.css: `text, foreignObject { display: block }` and `text { white-space: nowrap }`. */
+    if (lxb_dom_interface_node(el)->ns == LXB_NS_SVG) {
+        const bool text = n == 4 && memcmp(tag, "text", 4) == 0;
+
+        if (text || (n == 13 && memcmp(tag, "foreignObject", 13) == 0)) {
+            css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "block");
+            table_display = true;
+        }
+        if (text) {
+            css_cascaded_style_add_held(s, "white-space-collapse", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "collapse");
+            css_cascaded_style_add_held(s, "text-wrap-mode", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "nowrap");
+        }
+    }
     /* The values below are the static tables' too. */
     /* The initial `inline` is declared only where no UA rule declares `display`: the table, the conditional
        rules, or the form-control rules (meter and progress, which have no table row). */
@@ -4575,6 +4591,15 @@ static void cssd_ua_table_check(void)
 static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNREGISTERED[] = {
     { "border-top-width", "medium" }, { "border-right-width", "medium" },
     { "border-bottom-width", "medium" }, { "border-left-width", "medium" },
+    /* css-logical-1 §4.5's and §4.6's, "Initial: Same as" the physical ones'. */
+    { "border-block-start-width", "medium" }, { "border-block-end-width", "medium" },
+    { "border-inline-start-width", "medium" }, { "border-inline-end-width", "medium" },
+    { "border-block-start-style", "none" }, { "border-block-end-style", "none" },
+    { "border-inline-start-style", "none" }, { "border-inline-end-style", "none" },
+    { "border-block-start-color", "currentcolor" }, { "border-block-end-color", "currentcolor" },
+    { "border-inline-start-color", "currentcolor" }, { "border-inline-end-color", "currentcolor" },
+    { "border-start-start-radius", "0px" }, { "border-start-end-radius", "0px" },
+    { "border-end-start-radius", "0px" }, { "border-end-end-radius", "0px" },
     /* css-fonts-4 §2.7 "Shorthand font property: the font property" resets these to their `Initial:` lines before
        a `font` declaration sets anything; lexbor's registry carries none of the five.
          css-fonts-4 §2.6  Relative sizing: the font-size-adjust property                    -> none
@@ -4638,6 +4663,26 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     /* css-scrollbars-1 §2's scrollbar-color and css-overflow-3 §5.2's scrollbar-gutter, each `Initial: auto`; lexbor's registry
        has neither. */
     { "scrollbar-color", "auto" }, { "scrollbar-gutter", "auto" },
+    /* css-overscroll-1 §4.3 and §4.4, each `Initial: auto`; lexbor's registry has none. */
+    { "overscroll-behavior-x", "auto" }, { "overscroll-behavior-y", "auto" },
+    { "overscroll-behavior-inline", "auto" }, { "overscroll-behavior-block", "auto" },
+    /* css-viewport-1 §4 "The zoom property", `Initial: 1`; lexbor's registry has none. */
+    { "zoom", "1" },
+    /* SVG 2 §11.10.1.1 "Text alignment, the ‘text-anchor’ property", `Initial: start`; lexbor's registry has none. */
+    { "text-anchor", "start" },
+    /* css-images-3 §4.6 "Positioning Objects: the object-position property", `Initial: 50% 50%`; lexbor's registry has
+       none. */
+    { "object-position", "50% 50%" },
+    /* css-scroll-snap-1 §5.1 "Scroll Snapping Area: the scroll-margin property", `Initial: 0`, and
+       css-scroll-snap-1 §4.2 "Scroll Snapport: the scroll-padding property", `Initial: auto`; lexbor's registry has neither. */
+    { "scroll-margin-top", "0px" }, { "scroll-margin-right", "0px" },
+    { "scroll-margin-bottom", "0px" }, { "scroll-margin-left", "0px" },
+    { "scroll-margin-block-start", "0px" }, { "scroll-margin-block-end", "0px" },
+    { "scroll-margin-inline-start", "0px" }, { "scroll-margin-inline-end", "0px" },
+    { "scroll-padding-top", "auto" }, { "scroll-padding-right", "auto" },
+    { "scroll-padding-bottom", "auto" }, { "scroll-padding-left", "auto" },
+    { "scroll-padding-block-start", "auto" }, { "scroll-padding-block-end", "auto" },
+    { "scroll-padding-inline-start", "auto" }, { "scroll-padding-inline-end", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the
        text-shadow property", each `Initial: none`; lexbor's registry carries neither. */
     { "box-shadow", "none" }, { "text-shadow", "none" },
@@ -5481,7 +5526,22 @@ static CssomChangeEffect cssd_sheet_attribute_change(const CssdSheetParse *p, co
    cssd_inline_change_effect reads of the write it is inside of. */
 STATIC_ACTIVATION static const CssDecls *g_declarations_put;
 
-/* What the declarations of a `style` attribute that are in one of its two values and not in the other reach on `el`. */
+/* The declaration of `d` before its `at`th in the same css-logical-1 §4 property group, NULL for none and for a property in no
+   group: "the declarations of both properties" that set one side are cascaded "together as one". */
+static const char *cssd_before_in_group(const CssDecls *d, unsigned at)
+{
+    bool physical;
+    const CssLogicalGroup group = css_logical_group_of(d->v[at].name, &physical);
+
+    while (group != CSS_LOGICAL_GROUP_NONE && at-- > 0)
+        if (css_logical_group_of(d->v[at].name, &physical) == group) return d->v[at].name;
+    return NULL;
+}
+
+static bool cssd_same_name(const char *a, const char *b) { return a == b || (a != NULL && b != NULL && strcmp(a, b) == 0); }
+
+/* What the declarations of a `style` attribute that are in one of its two values and not in the other, or that follow another of
+   their group in it, reach on `el`. */
 static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const RuleAttributeChange *a)
 {
     CssomChangeEffect effect = CSSOM_CHANGE_NONE;
@@ -5506,7 +5566,9 @@ static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const 
             CssomChangeEffect here = CSSOM_CHANGE_ANY;
 
             /* A value the block holds and has no bytes for is a source's. */
-            if (x->exact != NULL && y != NULL && y->exact != NULL && y->important == x->important && strcmp(y->exact, x->exact) == 0)
+            if (x->exact != NULL && y != NULL && y->exact != NULL && y->important == x->important &&
+                strcmp(y->exact, x->exact) == 0 && cssd_same_name(cssd_before_in_group(of[side], i),
+                                                                  cssd_before_in_group(of[!side], (unsigned)k)))
                 continue;
             if (x->exact != NULL && (y == NULL || y->exact != NULL))
                 here = css_property_effect_reach(x->name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;

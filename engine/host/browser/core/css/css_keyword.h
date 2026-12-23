@@ -125,6 +125,13 @@
     X(MATHEMATICAL,       "mathematical") \
     X(HANGING,            "hanging") \
     X(TEXT_TOP,           "text-top") \
+    X(BEFORE_EDGE,        "before-edge") \
+    X(AFTER_EDGE,         "after-edge") \
+    X(TEXT_BEFORE_EDGE,   "text-before-edge") \
+    X(TEXT_AFTER_EDGE,    "text-after-edge") \
+    X(USE_SCRIPT,         "use-script") \
+    X(NO_CHANGE,          "no-change") \
+    X(RESET_SIZE,         "reset-size") \
     X(FIRST,              "first") \
     X(LAST,               "last") \
     X(CLIP,               "clip") \
@@ -162,6 +169,7 @@
     X(PLUS_LIGHTER,       "plus-lighter") \
     X(FILL,               "fill") \
     X(CONTAIN,            "contain") \
+    X(CHAIN,              "chain") \
     X(COVER,              "cover") \
     X(SCALE_DOWN,         "scale-down") \
     X(HORIZONTAL,         "horizontal") \
@@ -298,6 +306,10 @@ typedef enum {
     CSS_KEYWORDS_FONT_VARIANT_POSITION,
     CSS_KEYWORDS_FONT_VARIANT_EMOJI,
     CSS_KEYWORDS_ALIGNMENT_BASELINE,
+    CSS_KEYWORDS_ALIGNMENT_BASELINE_DECLARED,
+    CSS_KEYWORDS_VERTICAL_ALIGN_BASELINE,
+    CSS_KEYWORDS_DOMINANT_BASELINE,
+    CSS_KEYWORDS_TEXT_ANCHOR,
     CSS_KEYWORDS_OVERFLOW,
     CSS_KEYWORDS_MIX_BLEND_MODE,
     CSS_KEYWORDS_ISOLATION,
@@ -306,6 +318,7 @@ typedef enum {
     CSS_KEYWORDS_OBJECT_FIT,
     CSS_KEYWORDS_SCROLLBAR_WIDTH,
     CSS_KEYWORDS_SCROLLBAR_GUTTER,
+    CSS_KEYWORDS_OVERSCROLL_BEHAVIOR,
     CSS_KEYWORDS_RESIZE,
     CSS_KEYWORDS_TEXT_RENDERING,
     CSS_KEYWORDS_TRANSFORM_BOX,

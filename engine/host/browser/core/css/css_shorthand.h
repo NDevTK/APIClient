@@ -43,6 +43,8 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
    types (its parser is the grammar) and for a CSS custom property (`--brand`, whose value is by definition
    whatever the author wrote). */
 bool css_shorthand_validates_longhand(const char *longhand);
+/* Whether `value` is a keyword of `longhand`, one whose values are keywords this component owns where lexbor's grammar has fewer. */
+bool css_shorthand_is_own_keyword(const char *longhand, const char *value);
 
 /* The SPECIFIED value the declaration `longhand: value` gives `longhand` itself, put through that grammar:
    canonicalized where the grammar is a keyword, verbatim where it is a length. NULL when the value does not
@@ -69,6 +71,10 @@ bool css_shorthand_number(const char *w, size_t n, double *out);
    `<length-percentage>`): a literal dimension, a unitless zero, or a math function of that type. A literal's
    number is its first `*number_n` bytes and its unit the rest; `*number_n` is 0 for a math function. */
 bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *number_n);
+/* The same production as CSSOM §6.7.2 "Serializing CSS Values" writes a specified one, numbers in `form`: a math function
+   simplified, a unitless zero as `0px`, a literal as its number and lowercased unit. NULL where the span is not one. Owned
+   by the caller. */
+char *css_shorthand_length_specified(const char *w, size_t n, bool percentage_too, lxb_css_number_form_t form);
 
 /* Whether `value` is a corner's `<length-percentage [0,∞]>{1,2}` (css-backgrounds-3 §4.1 "Curve Radii: the border-radius
    properties"), math functions among them. */

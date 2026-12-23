@@ -798,7 +798,7 @@ static double bp_visible_tiles(double from, double extent, double *at, double si
 
 /* The layer `mark` (its clip area) of the SVG image `img` at `url`, whose first tile is `tile`, `step` apart: a lone tile is the
    document's own marks, and more of them repeat one drawing of it at the device's resolution. */
-static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValueConst img, const double tile[4],
+static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValueConst img, double zoom, const double tile[4],
                          const double step[2])
 {
     double at[2] = { tile[0], tile[1] };
@@ -815,7 +815,7 @@ static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValu
         memcpy(edge.rect, mark->rect, sizeof edge.rect);
         memcpy(edge.radii, mark->radii, sizeof edge.radii);
         display_list_narrow_clip(st->out, &edge);
-        svg_paint_image(svg_image_root(st->ctx, img), &natural, box, st->out);
+        svg_paint_image(svg_image_root(st->ctx, img), &natural, zoom, box, st->out);
         (void)display_list_set_state(st->out, prior);
         return;
     }
@@ -920,8 +920,8 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
         bitmap_image_size(st->ctx, img, &nw, &nh);
         orientation = bitmap_image_drawn_orientation(st->ctx, img, respect);
         nat = image_resource_natural_size(st->ctx, img, respect);
-        nat.width /= dppx;
-        nat.height /= dppx;
+        nat.width *= css_effective_zoom(src) / dppx;
+        nat.height *= css_effective_zoom(src) / dppx;
     }
     origin = bp_layer_value(src, p->origin, i);
     clip = bp_layer_value(src, p->clip, i);
@@ -986,7 +986,7 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
         bp_clip_to_area(box, rect, clip_kind, &mark);
     }
     if (paints && kind == CSS_IMAGE_URL && svg_image_is(st->ctx, img)) {
-        bp_layer_svg(st, &mark, url, img, tile, step);
+        bp_layer_svg(st, &mark, url, img, css_effective_zoom(src), tile, step);
     } else if (paints && kind == CSS_IMAGE_URL) {
         DisplayTile t;
 
@@ -1368,6 +1368,7 @@ static NativeThemeState bp_theme_state(BpState *st, lxb_dom_element_t *el)
     NativeThemeState s = { 0 };
     bool kind = false;
 
+    s.zoom = css_effective_zoom(el);
     s.disabled = html_element_actually_disabled(st->ctx, n, &kind);
     s.dark = css_element_color_scheme(el) == CSS_COLOR_SCHEME_DARK;
     return s;
@@ -1428,7 +1429,7 @@ static bool bp_box_background_and_border(BpState *st, lxb_dom_element_t *el)
         if (!css_used_color(el, "color", &color)) return false;
         used_value_border_widths_px(el, border);
         rtl = css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
-        native_theme_paint_menu_list_arrow(st->out, rect, border[3].px, border[1].px, rtl, &color);
+        native_theme_paint_menu_list_arrow(st->out, rect, border[3].px, border[1].px, rtl, s.zoom, &color);
         return true;
     case LAYOUT_THEME_APPEARANCE_TEXT_FIELD: case LAYOUT_THEME_APPEARANCE_TEXT_AREA:
     case LAYOUT_THEME_APPEARANCE_SEARCH_FIELD:
@@ -1644,6 +1645,8 @@ static ImageOrientation bp_image_orientation(JSContext *ctx, lxb_dom_element_t *
 static bool bp_svg_image(BpState *st, lxb_dom_element_t *el, JSValueConst img)
 {
     const ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
+    const double zoom = css_effective_zoom(el);
+    ImageNaturalSize scaled = natural;
     const DisplayState prior = st->out->state;
     const bool none[2] = { false, false };
     const double content[2] = { used_value_content_px(el, false).px, used_value_content_px(el, true).px };
@@ -1652,11 +1655,13 @@ static bool bp_svg_image(BpState *st, lxb_dom_element_t *el, JSValueConst img)
     CssPx obj[4];
     size_t marks;
 
-    image_concrete_size(&natural, none, content, content, own);
+    scaled.width *= zoom;
+    scaled.height *= zoom;
+    image_concrete_size(&scaled, none, content, content, own);
     bp_object_box(st, el, own, obj, &edge);
     if (!(obj[2].px > 0) || !(obj[3].px > 0)) return false;
     display_list_narrow_clip(st->out, &edge);
-    marks = svg_paint_image(svg_image_root(st->ctx, img), &natural, obj, st->out);
+    marks = svg_paint_image(svg_image_root(st->ctx, img), &natural, zoom, obj, st->out);
     (void)display_list_set_state(st->out, prior);
     return marks > 0;
 }
@@ -1777,7 +1782,7 @@ static void bp_marker_image(BpState *st, lxb_dom_element_t *marker, const ListMa
         const CssPx box[4] = { left, css_px_sub(baseline, image->height), image->width, image->height };
         ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
 
-        svg_paint_image(svg_image_root(st->ctx, img), &natural, box, st->out);
+        svg_paint_image(svg_image_root(st->ctx, img), &natural, css_effective_zoom(marker), box, st->out);
     } else {
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;
@@ -1942,12 +1947,20 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
     }
     /* An outermost `svg` (SVG 2 §8.12): its content is SVG's own rendering model, core/paint/svg_paint.h's. */
     if (n->ns == LXB_NS_SVG) {
-        CssPx box[4];
+        const double own[2] = { used_value_content_px(el, false).px, used_value_content_px(el, true).px };
+        const DisplayState prior = st->out->state;
+        DisplayRRect edge;
+        CssPx box[4], unused[4];
 
         bp_content_box_origin(st, el, &box[0], &box[1]);
         box[2] = used_value_content_px(el, false);
         box[3] = used_value_content_px(el, true);
+        if (scroll_container_content_clip_is(el)) {
+            bp_object_box(st, el, own, unused, &edge);
+            display_list_narrow_clip(st->out, &edge);
+        }
         if (svg_paint_outermost(el, box, st->out) == 0) bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
+        (void)display_list_set_state(st->out, prior);
         return true;
     }
     DFAIL("CSS 2.1 §E.2 \"Painting order\"'s \"the replaced content, atomically\" was offered for an element "
@@ -3164,8 +3177,9 @@ static bool bp_selection(BpState *st, lxb_dom_element_t *el)
    for Testing 159.0.8154.112), as marks over its content box. */
 static bool bp_color_swatch(BpState *st, lxb_dom_element_t *el)
 {
-    CssPx x, y, w = css_px_sub(used_value_content_px(el, false), css_px(4.0));
-    CssPx h = css_px_sub(used_value_content_px(el, true), css_px(8.0));
+    double zoom = css_effective_zoom(el), line = fmax(1.0, floor(zoom));
+    CssPx x, y, w = css_px_sub(used_value_content_px(el, false), css_px(4.0 * zoom));
+    CssPx h = css_px_sub(used_value_content_px(el, true), css_px(8.0 * zoom));
     uint32_t rgb = input_part_color(el);
     DisplayMark m;
     int i;
@@ -3178,10 +3192,10 @@ static bool bp_color_swatch(BpState *st, lxb_dom_element_t *el)
         m.color = css_color_make(CSS_COLOR_SPACE_SRGB, (rgb >> 16) / 255.0, (rgb >> 8 & 0xff) / 255.0,
                                  (rgb & 0xff) / 255.0, 1, 0, true);
         if (i == 0) m.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0x77 / 255.0, 0x77 / 255.0, 0x77 / 255.0, 1, 0, true);
-        m.rect[0] = display_px(css_px_add(x, css_px(2.0 + i)));
-        m.rect[1] = display_px(css_px_add(y, css_px(4.0 + i)));
-        m.rect[2] = display_px(css_px_max(css_px_sub(w, css_px(2.0 * i)), css_px(0.0)));
-        m.rect[3] = display_px(css_px_max(css_px_sub(h, css_px(2.0 * i)), css_px(0.0)));
+        m.rect[0] = display_px(css_px_add(x, css_px(2.0 * zoom + line * i)));
+        m.rect[1] = display_px(css_px_add(y, css_px(4.0 * zoom + line * i)));
+        m.rect[2] = display_px(css_px_max(css_px_sub(w, css_px(2.0 * line * i)), css_px(0.0)));
+        m.rect[3] = display_px(css_px_max(css_px_sub(h, css_px(2.0 * line * i)), css_px(0.0)));
         display_list_append(st->out, &m);
     }
     return true;
