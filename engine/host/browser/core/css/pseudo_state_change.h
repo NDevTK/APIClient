@@ -4,14 +4,14 @@
  *
  * A change reaches a style only through a selector that names the state on a compound an element whose state changes may
  * match (core/css/rule_set.h's features), or through the UA origin's own reading of it. With none, no style moves and
- * nothing is written. Where every such rule declares only properties no layout question reads, the styles are resolved
- * again and the layout stays.
+ * nothing is written. Otherwise the styles it can reach are resolved again, those of the elements whose rules it may move and of
+ * what is below them, and the layout stays where every such rule declares only properties no layout question reads.
  *
- * Named residual. Not covered: a change that reaches some rule resolves every element's style again, and a rule that
- * declares a property layout reads drops the whole layout. Next diff: the features state which elements a change on one
- * reaches (itself, its subtree, its siblings), those alone are resolved again, and layout is dropped only where a computed
- * value it reads came out different. Its absence shows as `_layoutStackedDeferred` rising by a page's boxes for a hover over
- * an element whose `:hover` rule moves no box. */
+ * Named residual. Not covered: a rule a change may move whose values come out as they were is taken for one that moved, and what is
+ * below an element is resolved again where it inherits nothing that moved. Next diff: the computed values before and after
+ * compared, and what is below let go only where one it inherits differs. Its absence shows as `_layoutStackedDeferred` rising by
+ * a page's boxes for a hover over an element whose `:hover` rule declares what it already has.
+ */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_PSEUDO_STATE_CHANGE_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_PSEUDO_STATE_CHANGE_H
 

@@ -1,5 +1,6 @@
 // What a session of many pages costs: links between two sites, reloads and Back, thirty visits in one window. Each page
 // answers a press; once it is left it tells the server that it hides, and the process of the person's that ran it is over.
+// The engine processes and their memory stay level: a page come back to goes on with what its last visit left to solve.
 //
 //   node testing/page_visits_native.mjs --host <apiclient-host> --engine <qjs.cwasm> [--visits <n>] [--log <file>]
 //
@@ -56,20 +57,23 @@ const until = async (met) => {
   for (const end = Date.now() + 60000; !met() && gone === null && Date.now() < end;) await pause(50);
   return met();
 };
-// The host's engine processes, and the resident memory of each in MiB: every process below it that runs as an engine.
+// The host's engine processes, and the resident memory of each in MiB: every process below it that runs as an engine and
+// has none below itself, since the sandbox's init (spawn.rs's REAPER_SWITCH) is started from the engine's own command.
 const engines = () => {
-  const below = new Set([host.pid]), found = [];
+  const below = new Set([host.pid]), found = new Map();
   const all = readdirSync('/proc').filter((n) => /^\d+$/.test(n)).map(Number).sort((a, b) => a - b);
   for (const pid of all) {
     try {
       const status = readFileSync(`/proc/${pid}/status`, 'utf8');
-      if (!below.has(Number(/^PPid:\s*(\d+)/m.exec(status)[1]))) continue;
+      const parent = Number(/^PPid:\s*(\d+)/m.exec(status)[1]);
+      if (!below.has(parent)) continue;
+      found.delete(parent);
       below.add(pid);
       const line = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
-      if (line.includes('--type=engine')) found.push(Math.round(Number(/^VmRSS:\s*(\d+)/m.exec(status)?.[1] ?? 0) / 1024));
+      if (line.includes('--type=engine')) found.set(pid, Math.round(Number(/^VmRSS:\s*(\d+)/m.exec(status)?.[1] ?? 0) / 1024));
     } catch (e) { if (!['ENOENT', 'ESRCH'].includes(e.code)) throw e; }
   }
-  return found;
+  return [...found.values()];
 };
 
 const seen = [];
@@ -83,7 +87,7 @@ const visit = async (press) => {
   const lives = await until(() => count('lives') >= n);
   const over = await until(() => left() >= n - 1 && count('hides') >= n - 1 && count('hidden') >= n - 1);
   const e = engines();
-  seen.push({ ok: up && lives && over, engines: e.length, mib: e });
+  seen.push({ ok: up && lives && over, engines: e.length, largest: Math.max(...e) });
   console.log(`  visit ${n}: ${up ? 'shown' : 'not shown'}, ${lives ? 'answers' : 'does not answer'}, ${left()} ended, ` +
               `${e.length} engine processes, ${e.reduce((a, b) => a + b, 0)} MiB [${e.join(' ')}]`);
   return seen.at(-1).ok;
@@ -97,10 +101,17 @@ server.close();
 if (args.log) writeFileSync(args.log, err);
 rmSync(dir, { recursive: true, force: true });
 const lost = err.split('\n').filter((l) => l.includes('@INSTANCEGONE') || l.includes('@E ')).map((l) => l.slice(0, 400));
+// The person's page, the solver of each of the two pages, and one that is written down as its page is come back to.
+const MOST = 4;
+const [first, last] = [seen[0]?.largest, Math.max(...seen.slice(-4).map((v) => v.largest))];
+const again = [...err.matchAll(/^\[host\] @RESIDUE .*\n/gm)].length;
 const rows = [
   [`${VISITS} pages are shown, answer a press and end once left`, seen.length === VISITS && seen.every((v) => v.ok), `${seen.length}`],
   ['each page tells of its hiding once', count('hides') === seen.length && count('hidden') === seen.length,
    `${count('hides')} pagehide, ${count('hidden')} visibilitychange`],
+  [`at most ${MOST} engine processes at any visit`, seen.every((v) => v.engines <= MOST), `${seen.map((v) => v.engines).join(' ')}`],
+  ['the largest is no larger at the last four visits than half as much again as at the first', last <= first * 1.5, `${first}, then ${last} MiB`],
+  ['a page come back to goes on with its own frontier', again > 0, `${again} resumed`],
   ['the session ends with status 0 and loses no instance', code === '0' && lost.length === 0, `status ${code}; ${JSON.stringify(lost)}`],
 ];
 for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);

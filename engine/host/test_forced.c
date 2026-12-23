@@ -823,13 +823,9 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (!painted_frame_shown(ctx, &shown)) return JS_NULL;
     if (held != shown.serial) {
-        const DisplayList *dl = document_paint_list(shown.frame);
-
         raster_surface_free(&out);
         document_paint_raster(shown.frame, shown.scroll, &out, &count);
-        held = shown.serial;
-        for (size_t i = 0; i < dl->n; i++)
-            if (dl->v[i].kind == DISPLAY_MARK_SURFACE) held = 0;
+        held = document_paint_embeds(shown.frame) ? 0 : shown.serial;
     }
     dx = (int)floor(x * dpr);
     dy = (int)floor(y * dpr);
@@ -2402,6 +2398,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framestands.h"
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
+#include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -3343,9 +3340,12 @@ TF_DOCS[] = {
     { "framestands", HTML_FRAMESTANDS },
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
+    { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
+    { "keptanim", HTML_KEPTANIM },
+    { "keptclass", HTML_KEPTCLASS },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
@@ -14427,7 +14427,7 @@ TF_UNIT void display_list_surface_selftest(void)
     display_list_append(&dl, &m);
     display_list_seal(&dl);
     raster_surface_init(&s, 60, 60);
-    display_list_raster_embedding(&dl, 1.0, NULL, &SRC, &s, &c);
+    display_list_raster_embedding(&DISPLAY_SEQUENCE_ONE(&dl), 1.0, NULL, &SRC, &s, &c);
     CHECKF(c.marks == dl.n, "@SURFACE counted %zu of %zu marks", c.marks, dl.n);
     tf_surface_expect(&s, 25, 25, 0, 0, 255, "the child's picture is not at its content box");
     tf_surface_expect(&s, 10, 10, 0, 128, 0, "the picture is not clipped to the content edge's curve");
@@ -14475,7 +14475,7 @@ TF_UNIT void display_list_surface_selftest(void)
         m.rect[3].px = 30;
         display_list_append(&dl, &m);
         display_list_seal(&dl);
-        display_list_raster_layers(&dl, 1.0, NULL, &SRC, 0, 0, 60, 60, &layers, &c);
+        display_list_raster_layers(&DISPLAY_SEQUENCE_ONE(&dl), 1.0, NULL, &SRC, 0, 0, 60, 60, &layers, &c);
         CHECKF(layers.n == COUNTOF(WANT) && c.marks == dl.n, "@SURFACE layers: %zu layers for %zu marks (%zu "
                "counted), want %zu", layers.n, dl.n, c.marks, COUNTOF(WANT));
         for (size_t k = 0; k < layers.n; k++)

@@ -1830,16 +1830,50 @@ void flow_running_cascade_written(void)
     flow_running_layout_drop();
 }
 
-void flow_running_cascade_ink_written(void)
+void flow_running_cascade_reach_written(const ElementTable *reached, bool layout)
 {
     FlowPathCounters *pc = flow_written_counters();
-    bool kept = layout_job_kept();
+    bool kept;
 
     if (pc == NULL) return;
+    kept = layout_job_kept() && (!layout || layout_job_layout_moved(g_running->layout));
     pc->cascade_inputs++;
-    if (kept) layout_job_restyled(g_running->layout);
-    else flow_running_layout_drop();
+    if (!kept) {
+        flow_running_layout_drop();
+        return;
+    }
+    style_write_log_add(layout_job_style_writes(g_running->layout), pc->cascade_inputs, reached);
+    for (size_t i = 0; i < reached->cap; i++)
+        if (reached->v[i] != NULL) layout_job_restyled(g_running->layout, reached->v[i]);
+    layout_job_inputs_moved(g_running->layout);
 }
+
+void flow_running_effect_ink_written(lxb_dom_element_t *el)
+{
+    FlowPathCounters *pc = flow_written_counters();
+    bool kept;
+
+    if (pc == NULL) return;
+    kept = layout_job_kept();
+    pc->layout_inputs++;
+    if (!kept) {
+        flow_running_layout_drop();
+        return;
+    }
+    layout_job_restyled(g_running->layout, el);
+    layout_job_inputs_moved(g_running->layout);
+}
+
+void flow_running_ink_written(lxb_dom_element_t *el)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc == NULL) return;
+    pc->ink_writes++;
+    if (g_running->layout != NULL) kept_paint_written(layout_job_kept_paint(g_running->layout), el, pc->ink_writes);
+}
+
+uint64_t flow_running_ink_writes(void) { return g_running != NULL ? g_running->pc.ink_writes : 0; }
 
 static void flow_layout_drop(Flow *f)
 {
@@ -3145,15 +3179,23 @@ void flow_mark_forced_arm(FlowForcedBy by) {
     flow_observed_class_moved(g_running);
 }
 
+void flow_mark_supposed(void) {
+    DCHECK(g_running != NULL, "a decision the page is not known to take was recorded with no flow running");
+    DCHECK(engine_session_forks(), "the person's own world took a decision no observation picked");
+    g_running->path_supposed |= FLOW_SUPPOSED_OWN;
+}
+
 void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     DCHECK(f != NULL, "another instance's flow's marks were written onto no flow");
-    DCHECK((m.forced == 0 || m.forced == 1) && (m.pinned == 0 || m.pinned == 1) && (m.driven == 0 || m.driven == 1),
-           "another instance's flow's marks are not three bits — engine.c composes them from the wire's three "
+    DCHECK((m.forced == 0 || m.forced == 1) && (m.pinned == 0 || m.pinned == 1) && (m.driven == 0 || m.driven == 1) &&
+               (m.sent == 0 || m.sent == 1),
+           "another instance's flow's marks are not bits — engine.c composes them from the wire's three "
            "words");
     DCHECK(!m.forced || engine_session_forks(),
            "the person's own world took a forced flow's act from another instance — a forced world's navigation, "
            "delivery or operation reached a timeline of the world the window shows");
     if (m.forced && !f->path_forced) f->forced_by = FLOW_FORCED_PEER;
+    if (m.sent && (m.forced || m.driven)) f->path_supposed |= FLOW_SUPPOSED_PEER;
     f->path_forced |= m.forced;
     f->path_peer_pinned |= m.pinned;
     f->path_peer_driven |= m.driven;
@@ -3207,6 +3249,7 @@ int flow_path_victim_act(const Flow *f) {
 FlowPathMarks flow_path_marks(const Flow *f) {
     const int forced = flow_path_forced(f);
     FlowPathMarks m = { forced, forced && !f->path_forced ? FLOW_FORCED_PARKED : f->forced_by,
+                        f->path_supposed,
                         flow_path_pinned(f) && !f->path_peer_pinned,
                         f->path_peer_driven, f->path_peer_pinned,
                         -1, -1, NULL, FLOW_FORCED_NONE };
@@ -3480,6 +3523,13 @@ int flow_priced_log(Flow *f) {
     f->priced_log.slots = a;
     f->priced_log.env = v;
     return set;
+}
+
+int flow_against_env_chosen(Flow *f) {
+    while (f->priced_log.orders < f->env_slots_n &&
+           !strncmp(f->env_slot_names[f->priced_log.orders], FLOW_ORDER_NAME, sizeof FLOW_ORDER_NAME - 1))
+        f->priced_log.orders++;
+    return f->priced_log.orders < f->env_slots_n;
 }
 
 /* `f`'s priced lists lost a decision, or took one under those its assumption set covers. */
@@ -4007,7 +4057,8 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     sib->born = parent->script_i < parent->dyn_n ? FLOW_BORN_IN_PROGRAMS : FLOW_BORN_AFTER_PROGRAMS;
     /* The marks are monotone, so the parent holds every mark it held at the branch; one it has gained since is
        its own arm's (decide.c marks after the fork takes its blobs) and is not the sibling's. */
-    DCHECK(at_branch.forced <= flow_path_forced(parent) && at_branch.pinned <= flow_path_pinned(parent) &&
+    DCHECK(at_branch.forced <= flow_path_forced(parent) && !(at_branch.supposed & ~parent->path_supposed) &&
+           at_branch.pinned <= flow_path_pinned(parent) &&
            at_branch.peer_driven <= parent->path_peer_driven && at_branch.peer_pinned <= parent->path_peer_pinned &&
            (at_branch.forced == 0 || at_branch.forced == 1) && (at_branch.pinned == 0 || at_branch.pinned == 1) &&
            (at_branch.peer_driven == 0 || at_branch.peer_driven == 1) &&
@@ -4020,7 +4071,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
            sib->picks == 0 &&
            sib->cand_replay == 0.0 && sib->cand_replay_of == 0 && sib->cand_replay_arms == 0 &&
            sib->cand_surv == 0.0 && sib->cand_rung == 0 && sib->path_forced == 0 && sib->forced_by == 0 &&
-           sib->path_pinned == 0 && sib->path_peer_driven == 0 && sib->path_peer_pinned == 0 &&
+           sib->path_supposed == 0 && sib->path_pinned == 0 && sib->path_peer_driven == 0 && sib->path_peer_pinned == 0 &&
            sib->assumed_slots_n == 0 && sib->env_slots_n == 0,
            "a forked sibling was credited, charged, dispatched or decided before inheriting its parent's account — "
            "the inheritance assigns every one of these fields, and `picks` must still be zero because no dispatch "
@@ -4142,6 +4193,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
        from too, and a sibling born clean of it would claim its addresses rest on the document's own bytes. Not in
        the equality, for `path_forced`'s reason. */
     sib->path_pinned = at_branch.pinned;
+    sib->path_supposed = at_branch.supposed;   /* its own arm raises it where it re-executes the branch */
     sib->path_peer_driven = at_branch.peer_driven;
     sib->path_peer_pinned = at_branch.peer_pinned;
     /* The parent's counters hold what its own arm raised since the branch, and the sibling's arm raised its own there. */

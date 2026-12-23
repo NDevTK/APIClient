@@ -83,6 +83,16 @@ typedef struct DocumentPaintFrame DocumentPaintFrame;
    of the three runs with the layout job the walk's questions are asked on entered (asserted at `begin`), so
    every computed value is held in that job's cascade record; the job outlives the walk. */
 DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc);
+/* The same for a document whose ink alone was written since its last frame (core/paint/kept_paint.h): a frame that paints what was
+   written and takes every other mark from the last one painted whole. NULL where the document is painted whole: something else
+   changed, the ink of anything may have, or a box is on a plane of its own and the page is scrolled from where that paint found
+   it.
+   Named residual. Not covered: what is laid again is every offer of a written element, of what is above it and of what is below;
+   and a plane's marks are of the scroll position they were painted at (display_list_lays_beside). Next: the offers a property
+   that is not inherited reaches, its element's alone, and a plane's coordinates taken from its box's corner. Its absence shows as
+   `_paintFramesPatched` standing for a hover over a scrolled page with a transformed box. */
+DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx);
+bool document_paint_is_patched(const DocumentPaintFrame *f);
 bool document_paint_step(DocumentPaintFrame *f);
 /* Whether the next offer's geometry is answered (core/paint/box_paint.h's box_paint_ready: its element's client
    rectangles and the offer's own asks, under a resting drive opened on the entered job), so the offer reads
@@ -111,12 +121,17 @@ const char *document_paint_title(const DocumentPaintFrame *f, size_t *n);
    this colour beneath that child's picture. Absence shows as a dark frame's light text on its light embedder. */
 uint32_t document_paint_canvas_color(const DocumentPaintFrame *f);
 
-/* A finished frame's display list, borrowed for the frame's lifetime: CSS 2.1 §E.2's marks and the bitmaps they
-   index, whatever part of them the rendered region shows. */
+/* Whether a finished frame shows a child navigable. */
+bool document_paint_embeds(const DocumentPaintFrame *f);
+
+/* The marks a finished frame laid itself and the bitmaps they index, borrowed for the frame's lifetime, whatever part of them the
+   rendered region shows: CSS 2.1 §E.2's of the document for one that is not patched. */
 const DisplayList *document_paint_list(const DocumentPaintFrame *f);
 
-/* Where the document `f` was painted of is scrolled to now, in CSS pixels: its window, then each scroll container of
-   document_paint_list's places by number, `*n` of them, the caller's to free. NULL where `f` with only its scroll positions
+/* How many scroll positions a frame is drawn at: its window's, and one for each scroll container its places name. */
+size_t document_paint_scroll_n(const DocumentPaintFrame *f);
+/* Where the document `f` was painted of is scrolled to now, in CSS pixels: its window, then each of those containers, `*n` of
+   them, the caller's to free. NULL where `f` with only its scroll positions
    written is not what the document looks like there (display_list_draws_scroll), and it is painted again. */
 double (*document_paint_scroll_ask(const DocumentPaintFrame *f, JSContext *docctx, size_t *n))[2];
 

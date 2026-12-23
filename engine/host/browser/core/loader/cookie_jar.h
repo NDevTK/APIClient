@@ -144,16 +144,17 @@ char *cookie_jar_default_path(const UrlRecord *uri);
    (cookie_jar_value_source, concolic_string_concat). */
 JSValue cookie_jar_cookie_string(JSContext *ctx, const UrlRecord *uri);
 
-/* Whether some store's cookie-string is exactly `s`: every piece between "; " is one a set-cookie-string stores and
-   the retrieval spells back (RFC 6265bis-22 §5.6 The Set-Cookie Header Field, §5.8.3 Retrieval Algorithm). */
-bool cookie_jar_string_holds(const char *s);
-
-/* Who, other than the site itself, sets every cookie of the cookie-string `s` for a page of `host` (RFC 6265bis-22
-   §5.7 Storage Model, §4.1.3 Cookie Name Prefixes): another host under its registrable domain, by the Domain
-   attribute, and whoever answers the site's plain HTTP. A `__Host-` cookie takes neither and a `__Secure-` one no
-   plain HTTP; a host with no registrable domain (an address, a public suffix) has no such other host. */
+/* Who else than the site's own pages could store every cookie of the cookie-string `s` for a page at `uri`
+   (RFC 6265bis-22 §5.7 Storage Model, §4.1.3 Cookie Name Prefixes), as CookieSetter bits: a page of another host under
+   its registrable domain, by the Domain attribute, and whoever answers the site's plain HTTP. 0 for a string no store
+   holds. A `__Host-` cookie takes neither, a `__Secure-` one and one a stored Secure cookie shadows (§5.7 step 16) no
+   plain HTTP, and a host with no registrable domain (an address, a public suffix) has no such other host.
+   Named residual. Not covered: a Strict-Transport-Security policy over the registrable domain and its subdomains (RFC
+   6797 §8.2), under which no plain HTTP is asked. Next diff builds: that policy of the replies this visit received,
+   told to the engine beside the document. Absence shows as: `plain-http` stated for a site whose own address answers
+   with `includeSubDomains`. */
 typedef enum { COOKIE_SET_BY_SUBDOMAIN = 1, COOKIE_SET_BY_PLAIN_HTTP = 2 } CookieSetter;
-unsigned cookie_jar_string_setters(const UrlHost *host, const char *s);
+unsigned cookie_jar_string_setters(JSContext *ctx, const UrlRecord *uri, const char *s);
 
 /* `value` (consumed), which an HTTP API stored in the cookie `identity` names (the third member of a
    cookie_jar_cookie_list entry), as the source `cookieStore[<identity>]` with those bytes as its example. It is

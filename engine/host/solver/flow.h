@@ -17,6 +17,7 @@
 #include <stdint.h>   /* int64_t: lifetime counts are 64-bit because `long` is 32 bits in wasm */
 #include <lexbor/dom/dom.h>
 
+#include "core/dom/element_table.h"
 #include "quickjs.h"
 #include "solver/world.h"
 #include "solver/fire_target.h"   /* what a candidate flow's fire proves */
@@ -222,7 +223,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, ink_writes) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -230,6 +231,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    sheet_writes: the writes to a style sheet, a rule or a tree's list of sheets (flow_running_sheets_written), which the
      payment for an author sheet set is stamped with.
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
+   ink_writes: the writes to what a document looks like (visual_update.h), which its kept paint is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path.
    forced_at, pinned_at, driven_at: one past the path work at which the path first held each mark a request is judged
@@ -260,7 +262,7 @@ enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_N
     X(int, reporting, 0, FLOW_REPORTING_JAVASCRIPT_NAV) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, handler_compile, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
-    X(int, path_pinned, 0, 1) X(int, cand_eval_owned, 0, 1) X(int, cand_at_write, 0, 1) \
+    X(int, path_supposed, 0, 3) X(int, path_pinned, 0, 1) X(int, cand_eval_owned, 0, 1) X(int, cand_at_write, 0, 1) \
     X(int, cand_markup_exec, 0, 1) X(int, cand_escaped, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) \
     X(uint32_t, replies_landed, 0, UINT32_MAX) X(uint32_t, answers_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
@@ -332,10 +334,13 @@ typedef enum {
    and performs each at its point. `hold` is the hold of answers for the first act it has not taken
    (act_replay_holds_answers), and `yielded` one more than the act this run gave a hold up for, 0 for none: a fact of
    the run, which a fork carries and a path taken over does not. */
-/* Where a path held back the answers not landed on it for an act: from its reply clock and decision cursor when it
-   began, `landed` one more than the answers on it then (0 for no hold), to where it gave that up with the act not taken,
-   `until_clock` -1 where it did not. */
-typedef struct ActHold { int64_t landed, from_clock, until_clock; int from_cursor, until_cursor; } ActHold;
+/* A point of a path: the work it retired up to there, its reply clock and its decision cursor. Each only climbs, and the
+   clock and the cursor can move while the work stands still, so a point is reached once all three are. */
+typedef struct PathPoint { int64_t work, clock; int cursor; } PathPoint;
+/* Where a path held back the answers not landed on it for an act: from the point it began at, `landed` one more than the
+   answers on it then (0 for no hold), to where it gave that up with the act not taken, a point of work -1 where it did
+   not. */
+typedef struct ActHold { int64_t landed; PathPoint from, until; } ActHold;
 typedef struct PersonPath { struct ActTakes *takes; int n, list, done, yielded; ActHold hold; } PersonPath;
 
 /* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
@@ -500,10 +505,6 @@ typedef struct Flow {
     /* Whether the last write this flow handed its marker to was an eval write candidate_write admitted, whose
        code the engine runs in place: js_x9's verdict for code no oracle queued (solve.c). Carried by a fork. */
     int cand_eval_owned;
-    /* The precondition token of state a sink string of this run rested on at a write its search owns (solve.c's
-       cand_sink_cstr), NULL for none: a fire of this run is labelled with it. Static text. Carried by a fork;
-       a rebuilt candidate re-runs the write. */
-    const char *cand_sink_pre;
     /* The URL parses (URL §4.4 URL parsing's basic URL parser) whose input held this candidate's payload, in the
        order they ran, three owned strings each in `cand_parse`: the base's serialization, the input, and the
        result's serialization (solve.c's solve_url_parsed). Carried by a fork; a rebuilt candidate re-runs the
@@ -915,6 +916,17 @@ typedef struct Flow {
      * observation for the pick ledger, which reads what a member's forcing rests on beside its price. Written with
      * the mark's first write, carried with it, read by no weight. FLOW_FORCED_NONE while the mark is clear. */
     int   forced_by;
+    /* Whether this path took a decision the page is not known to take when an attacker visits it, that no priced slot
+       (`assumed_slots`, `env_slots`) states, as FlowSupposed bits. Own: an arm over neither an attacker's source nor a
+       priced subject that no observation picked (solver/decide.c), or a request nobody sent gone on over
+       (solver/engine.c). Peer: a message or operation taken from another instance's flow whose own path was forced or
+       this tool's act. An arm over an attacker's source raises `path_forced` alone, since the attacker chooses the
+       value, and how this document was navigated to raises nothing, since an attacker opens its address itself.
+       Read by attack_reaches (solver/attack.h); monotone and fork-carried, not cold-tier state, as `path_forced`.
+       Named residual. Not covered: a peer's act whose path an attacker does reach, which this counts as supposed. Next
+       diff builds: this mark and the peer's acts as words of the marks token (engine.c's flow_marks_token). Absence
+       shows as: a sink a clicked frame's message reaches, kept as a search that states a `peer`. */
+    int   path_supposed;
     /* Whether this path pinned a value the fork chose rather than an example: a separate fact answering a
      * different question. `path_forced` says what a reply is worth; this says whether an address composed
      * afterwards may rest on bytes this engine chose, which decides whether fetching it may be spent. Set where
@@ -955,9 +967,10 @@ typedef struct Flow {
     const char **env_slot_names;
     int   env_slots_n;
     /* The path's priced decisions as a set of the assumption log (flow_priced_log), over the first `slots` and `env`
-       of the two lists above; a decision that lands under one it holds makes it over the empty prefix. A cache over the
-       lists, fork-carried with them. */
-    struct { int set, slots, env; } priced_log;
+       of the two lists above; a decision that lands under one it holds makes it over the empty prefix. `orders` is how
+       many of `env_slots`' first are known to be orders (flow_against_env_chosen). A cache over the lists,
+       fork-carried with them. */
+    struct { int set, slots, env, orders; } priced_log;
     /* A candidate born on a route (flow_priced_take_route) holds the route's priced decisions before its replay
        re-meets them: one past the highest slot the route held, 0 for none, below which a replayed slot may arrive
        under the flow's last held slot. Fork-carried, and a cold-tier scalar (FLOW_RECORD_SCALARS). */
@@ -2512,9 +2525,17 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    read with the flow it belongs to. With no flow running (host time: a parse before the first flow, a paint) the write raises
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
-/* The same of an input no answer of layout's reads: the layout the flow keeps stays, its styles let go. */
-void  flow_running_cascade_ink_written(void);
+/* The same of an input that moves the styles of the `reached` elements and of what is below them, which inherits, and no other:
+   those are let go, and the layout the flow keeps stays with the others, its answers let go where `layout` reads them. */
+void  flow_running_cascade_reach_written(const ElementTable *reached, bool layout);
+/* A value of `el`'s effect stack that no answer of layout's reads was written: a layout input, which starts no style change
+   event. The layout the flow keeps stays, and the styles of `el` and of what is below it in the flat tree are let go. */
+void  flow_running_effect_ink_written(lxb_dom_element_t *el);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
+/* The ink of `el` and of what is below it, or of anything where it is NULL, was written (core/rendering/visual_update.h): the
+   paint kept with the running flow's layout is told. The second is the path's count of them, 0 with no flow running. */
+void     flow_running_ink_written(lxb_dom_element_t *el);
+uint64_t flow_running_ink_writes(void);
 /* The slot the running flow keeps its layout in, NULL with no flow running; its layout freed; and a write to what
    layout reads beside the cascade, which counts and frees it. A write to a cascade input frees it too. */
 struct LayoutJob **flow_running_layout(void);
@@ -2701,7 +2722,7 @@ void  flow_retire_fitness(Flow *f);
    arm takes absent application state as present, `env_slot` when it goes against an environment unknown's example
    (decide.c's dec_fork_here), and -1 otherwise; at most one is a slot. `against` is the FlowForcedBy of the sibling's
    own arm where its example contradicts it, FLOW_FORCED_NONE otherwise. */
-typedef struct { int forced, forced_by, pinned, peer_driven, peer_pinned, assumed_slot, env_slot; const char *priced_name;
+typedef struct { int forced, forced_by, supposed, pinned, peer_driven, peer_pinned, assumed_slot, env_slot; const char *priced_name;
                  int against; }
     FlowPathMarks;
 /* The producer that first set a flow's `path_forced`, and for a branch its subject's root class (decide.c's
@@ -2718,13 +2739,19 @@ typedef enum {
    monotone. Not a credit or a charge: a fork is rank-neutral, so it does not bump the frontier generation. `by` is
    the producer; the first one is kept as `forced_by`. */
 void  flow_mark_forced_arm(FlowForcedBy by);
+/* Whose supposed decision `path_supposed` states. */
+enum { FLOW_SUPPOSED_OWN = 1, FLOW_SUPPOSED_PEER = 2 };
+/* The running flow just took a decision that raises `path_supposed`'s own bit. */
+void  flow_mark_supposed(void);
 /* The producer's name, for a report. */
 const char *flow_forced_by_name(FlowForcedBy by);
-/* How another instance's flow stood when its act reached this timeline: on a forced arm, on a pin, as a drive. */
-typedef struct { int forced, pinned, driven; } FlowPeerMarks;
+/* How another instance's flow stood when its act reached this timeline: on a forced arm, on a pin, as a drive.
+   `sent` says the act is a message or operation this timeline takes, and not the navigation that made its document. */
+typedef struct { int forced, pinned, driven, sent; } FlowPeerMarks;
 /* `f` takes another instance's flow's marks: a new timeline of a document that flow's navigation produced
    (before its seed, so its program parks carry them), or the timeline taking that flow's routed delivery or
-   operation. The writer of `path_peer_driven` and `path_peer_pinned`, and a writer of `path_forced`. */
+   operation. The writer of `path_peer_driven` and `path_peer_pinned`, and a writer of `path_forced`
+   and `path_supposed`. */
 void  flow_take_peer_marks(Flow *f, FlowPeerMarks m);
 /* Has this flow's path stood on one? Read at the park, because a parked request is a work item that takes its
    provenance with it: it was built on the path the flow had then. */
@@ -2757,6 +2784,13 @@ char **flow_priced_set(const Flow *f, int *n);
 /* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. A call
    adds the ones taken since the last. */
 int    flow_priced_log(Flow *f);
+/* What a priced decision over an order begins its name with (decide.c's dec_priced_name): which of a reply, a timer and a
+   frame comes first is decided by no party and differs between two visits of one page, so any order the event loop
+   allows is a visit's own, and an attack rests on no condition for it. It is priced, since the example's order is explored
+   first. */
+#define FLOW_ORDER_NAME "the order of events: "
+/* Whether some arm of `f`'s path against an environment unknown's example is more than an order. Amortized O(1). */
+int    flow_against_env_chosen(Flow *f);
 /* Visits each of `f`'s priced decisions, each slot list in slot order, with its kind and
    name (borrowed, agent-lifetime); answers how many, which equals flow_assumed(f) + flow_against_env(f). */
 int   flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud);

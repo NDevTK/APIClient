@@ -40,6 +40,42 @@ static const char HTML_KEPTSTATE[] =
            "}"
            "k[2].focus(); t = e.getBoundingClientRect().top; k[1].focus();"
            "fetch('/api/keptstate?s=' + s + '&c=' + c + '&t=' + t + '&u=' + e.getBoundingClientRect().top);");
+/* keptanim: an animation of a colour is moved on twenty times, and the box is read off the layout kept while the element and what
+   inherits from it have the new colour each time; then one of a margin moves the box. */
+static const char HTML_KEPTANIM[] =
+    "<div id=k style='position:absolute'><i id=in>1</i></div>"
+    KL_DOC("var k = document.getElementById('k'), n = document.getElementById('in'), c = 0, t, a, b;"
+           "a = k.animate([{ color: 'rgb(0, 0, 0)' }, { color: 'rgb(200, 0, 0)' }], { duration: 100, fill: 'both' }); a.pause();"
+           "for (; i < 20; i++) {"
+           "  a.currentTime = i * 5; s += e.getBoundingClientRect().top;"
+           "  c += getComputedStyle(n).color === 'rgb(' + i * 10 + ', 0, 0)' ? 1 : 0;"
+           "  c += getComputedStyle(k).color === 'rgb(' + i * 10 + ', 0, 0)' ? 1 : 0;"
+           "}"
+           "b = e.animate([{ marginTop: '0px' }, { marginTop: '40px' }], { duration: 100, fill: 'both' }); b.pause();"
+           "b.currentTime = 50; t = e.getBoundingClientRect().top; b.cancel(); a.cancel();"
+           "c += getComputedStyle(n).color === 'rgb(0, 0, 0)' ? 1 : 0;"
+           "fetch('/api/keptanim?s=' + s + '&c=' + c + '&t=' + t + '&u=' + e.getBoundingClientRect().top);");
+/* keptclass: writes of `class`, `data-*` and `style` whose rules declare ink, on the element, on what is below it and on what is
+   after it, leave the layout, and each colour is the new one; an attribute selector whose answer a class leaves as it was moves
+   nothing; then a class that moves the box by its own rule, by one of an ancestor's and by one of a sibling's. */
+static const char HTML_KEPTCLASS[] =
+    "<style>.a{color:rgb(1,0,0)} .o .d{color:rgb(2,0,0)} .o ~ .s{color:rgb(3,0,0)} [data-k=v]{color:rgb(4,0,0)}"
+    ".p:not(.o):is(.q,.r){color:rgb(5,0,0)} [class*=nope]{margin-top:7px} div:has(> .h){color:rgb(6,0,0)}"
+    ".w ~ #e{margin-top:10px} #e.m{margin-top:20px} .up #e{margin-top:30px}</style>"
+    "<div id=x style='position:absolute'><i id=in class=d>1</i></div><b id=s class=s style='position:absolute'>2</b>"
+    KL_DOC("function $(i) { return document.getElementById(i) } var x = $('x'), n = $('in'), a = $('s'), c = 0, m = [];"
+           "function is(el, r) { c += getComputedStyle(el).color === 'rgb(' + r + ', 0, 0)' ? 1 : 0;"
+           "  s += e.getBoundingClientRect().top }"
+           "for (; i < 5; i++) {"
+           "  x.className = 'a'; is(x, 1); is(n, 1); x.className = 'o'; is(n, 2); is(a, 3); is(x, 0);"
+           "  x.className = ''; x.dataset.k = 'v'; is(x, 4); delete x.dataset.k; x.className = 'p r'; is(n, 5);"
+           "  x.className = 'p o r'; is(x, 0); x.className = 'z'; x.style.color = 'rgb(7, 0, 0)'; is(n, 7);"
+           "  x.style.color = ''; n.className = 'h'; is(x, 6); n.className = 'd'; is(x, 0);"
+           "}"
+           "x.className = 'w'; m.push(e.getBoundingClientRect().top); e.className = 'm';"
+           "m.push(e.getBoundingClientRect().top); document.body.className = 'up'; m.push(e.getBoundingClientRect().top);"
+           "document.body.className = e.className = x.className = ''; m.push(e.getBoundingClientRect().top);"
+           "fetch('/api/keptclass?s=' + s + '&c=' + c + '&m=' + m);");
 #undef KL_DOC
 #undef KL_ROW
 #undef KL_4

@@ -531,6 +531,14 @@ LXB_API const lxb_css_selector_list_t *
 lxb_selectors_selector_noi(const lxb_selectors_t *selectors);
 
 
+/*
+ * Whether an attribute whose value is `value` is one an attribute selector asks for, by its operator and operand
+ * (Selectors 4 Section 6 "Attribute selectors"), the two compared in any ASCII case where `insensitive`.
+ */
+LXB_API bool
+lxb_selectors_attribute_value_match(const lxb_css_selector_attribute_t *attr,
+                                    const lexbor_str_t *value, bool insensitive);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
