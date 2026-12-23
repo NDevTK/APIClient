@@ -1859,7 +1859,13 @@ static bool is_contained_as_empty(lxb_dom_element_t *el, IntrinsicInlineSizes *o
     CssDisplay d;
     CssPx inline_size, block_size;
 
-    /* CalculateMinMaxSizesIgnoringChildren asks a form control's default size before size containment. */
+    /* As CalculateMinMaxSizesIgnoringChildren: css-sizing-4 §5.1's explicit intrinsic inner size, then a form control's default
+       one, then size containment. */
+    if (containment_inline_size(el) && !replaced_element_of(el).replaced &&
+        containment_intrinsic_size(el, false, &out->min_content)) {
+        out->max_content = out->min_content;
+        return true;
+    }
     if (layout_text_control_default_size(el, &inline_size, &block_size)) {
         out->min_content = inline_size;
         out->max_content = inline_size;

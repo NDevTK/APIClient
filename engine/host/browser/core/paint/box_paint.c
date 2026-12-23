@@ -11,6 +11,7 @@
 #include <lexbor/html/html.h>   /* lxb_html_tree_node_is — the ELEMENT TYPE test CSS 2.1 §14.2 is stated over */
 
 #include "check.h"
+#include "core/display_lock/display_lock.h"
 #include "core/html/focus.h"
 #include "core/html/global_attributes.h"
 #include "core/dom/node.h"
@@ -24,6 +25,7 @@
 #include "core/css/css_image.h"
 #include "core/css/css_length.h"
 #include "core/css/css_shadow.h"
+#include "core/css/css_transform.h"
 #include "core/css/css_transform_matrix.h"
 #include "core/css/style_image.h"
 #include "core/css/font_metrics.h"   /* a face's underline position, from its 'post' table */
@@ -1922,6 +1924,7 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
            "component having come apart");
     /* An svg's own shapes answer for themselves (core/paint/svg_paint.c), one of them visible in a hidden svg. */
     if (n->ns != LXB_NS_SVG && bp_hidden(st, el)) return true;
+    if (display_lock_skips(el)) return true;
     if (pseudo_element_from(el) != NULL) {   /* an inside marker drawn as a symbol, whose box lies on the baseline */
         ListMarkerImage image;
         CssPx right, bottom;
@@ -3583,6 +3586,7 @@ static bool bp_group_begin(BpState *st, lxb_dom_element_t *el)
         m.blend = op != COMPOSITE_OPERATOR_COUNT ? (uint8_t)op : COMPOSITE_SOURCE_OVER;
     }
     if (css_transform_paints_apart(el)) m.plane = paint_property_tree_plane_enter(st->tree, el, BP_ASKER);
+    m.one_sided = m.plane != 0 && css_transform_hides_backface(el);
     display_list_append(st->out, &m);
     if (m.plane != 0) {
         (void)display_list_set_state(st->out, (DisplayState){ m.plane, 0 });

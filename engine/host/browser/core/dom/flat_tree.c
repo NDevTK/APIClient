@@ -189,12 +189,19 @@ static lxb_dom_node_t *ft_first_outside(const lxb_dom_node_t *p)
 
 lxb_dom_node_t *flat_tree_covering_next(const lxb_dom_node_t *n, const lxb_dom_node_t *root)
 {
-    lxb_dom_node_t *m, *p;
+    lxb_dom_node_t *m;
 
     DCHECK(n != NULL && root != NULL, "a covering step was asked with no node or no root");
     m = flat_tree_first_child(n);
     if (m == NULL) m = ft_first_outside(n);
-    if (m != NULL) return m;
+    return m != NULL ? m : flat_tree_covering_next_past(n, root);
+}
+
+lxb_dom_node_t *flat_tree_covering_next_past(const lxb_dom_node_t *n, const lxb_dom_node_t *root)
+{
+    lxb_dom_node_t *m, *p;
+
+    DCHECK(n != NULL && root != NULL, "a covering step was asked with no node or no root");
     for (; n != root; n = p) {
         p = flat_tree_covering_parent(n);
         DCHECK(p != NULL, "a covering step climbed past its root, so the node it was asked from is not in the root's "
