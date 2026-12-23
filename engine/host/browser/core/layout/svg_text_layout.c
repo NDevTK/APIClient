@@ -21,7 +21,7 @@ typedef struct {
     size_t n;
 } StList;
 
-#define ST_NONE ((size_t)-1)
+#define ST_NONE SVG_TEXT_NO_BOX
 
 /* One element of the text. */
 typedef struct {
@@ -422,7 +422,7 @@ static void st_glyphs(const StText *t, const TextRunMeasure *m, const TextRunVis
                                                .x = c[i].x + (pen + h->x_offset) / 65536.0 / t->zoom,
                                                .y = c[i].y + b->under - h->y_offset / 65536.0 / t->zoom,
                                                .turn = c[i].turn, .at_x = c[i].x, .at_y = c[i].y,
-                                               .el = b->el, .style = b->style };
+                                               .box = c[i].box };
             pen += h->x_advance;
         }
     }
@@ -477,11 +477,16 @@ void svg_text_layout(lxb_dom_element_t *text, lxb_dom_element_t *style, double v
         free(c);
     }
     text_run_measure_release(&m);
+    out->box = lexbor_malloc(t.n * sizeof *out->box);
+    CHECK(out->box != NULL, "out of memory listing the elements of an SVG text");
+    for (size_t i = 0; i < t.n; i++)
+        out->box[i] = (SvgTextBox){ t.box[i].el, t.box[i].style, t.box[i].parent };
     st_free(&t);
 }
 
 void svg_text_layout_free(SvgTextLayout *t)
 {
+    free(t->box);
     free(t->v);
     memset(t, 0, sizeof *t);
 }

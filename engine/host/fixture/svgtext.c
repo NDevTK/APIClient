@@ -40,6 +40,7 @@ static void probes_svgtext(const char *js, Probe *tab, int *n) {
         { "stroke", "28-44%7C29-57" },
         { "use", "40-52%2C55-67%7C41-65" },
         { "move", "40-65%7C73-100" },
+        { "fade", "10-23%2C46-71%7C31-55" },
         { "a", "10-22%7C31-55" },
         { "display", "%7C" },
         { "grey", "%7C" },

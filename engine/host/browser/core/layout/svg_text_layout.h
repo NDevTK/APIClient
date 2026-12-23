@@ -22,6 +22,15 @@
 #include "core/fonts/font_data.h"
 #include "core/fonts/font_matching.h"
 
+#define SVG_TEXT_NO_BOX ((size_t)-1)
+
+/* An element of the text, `parent` the one around it; the first is the `text` itself. */
+typedef struct {
+    lxb_dom_element_t *el;
+    lxb_dom_element_t *style;    /* whose computed values it is painted with: `el`, or its instance under a `use` */
+    size_t parent;
+} SvgTextBox;
+
 typedef struct {
     uint16_t glyph;
     FontId face;
@@ -29,12 +38,12 @@ typedef struct {
     double em;                   /* the user units one em of it is */
     double x, y;                 /* its origin before the character is turned */
     double turn, at_x, at_y;     /* the degrees its character is turned about its place, and that place */
-    lxb_dom_element_t *el;       /* the element its character is in, and whose computed values it is painted with */
-    lxb_dom_element_t *style;
+    size_t box;                  /* the element its character is in */
 } SvgTextGlyph;
 
 typedef struct {
-    SvgTextGlyph *v;     /* owned: svg_text_layout_free */
+    SvgTextBox *box;     /* owned, as `v` is: svg_text_layout_free */
+    SvgTextGlyph *v;
     size_t n;            /* in the order of the characters, the glyphs of one element's text next to each other */
     bool boxed;          /* the text has a character cell */
     double bbox[4];      /* SVG 2 §8.10 "Bounding boxes": its cells' (x0, y0, x1, y1) */
