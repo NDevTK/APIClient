@@ -249,7 +249,7 @@ static bool rendering_frame_runs_page_code(JSContext *ctx)
                  "OBSERVATIONS steps — INTERSECTION OBSERVER §3.2.10 computes each target's intersection "     \
                  "rectangle, decides its threshold index and QUEUES an IntersectionObserverEntry, which "      \
                  "QUEUES A TASK on the IntersectionObserver task source; the callbacks run from that task and " \
-                 "NOT from this step), one OBSERVER per rest")                                                 \
+                 "NOT from this step), resting inside the targets' layout")                                      \
     X(UR_PAINT,  "HTML §8.1.7.3 update the rendering steps 20-23 (record rendering time; mark paint timing; "  \
                  "update the rendering or user interface, which paints doc's frame; process top layer "       \
                  "removals), resting between CSS 2.1 §E.2's offers")
@@ -277,8 +277,7 @@ typedef struct JSUpdateRendering {
        by step 1, because a `scroll` listener that scrolls again APPENDS — and an append cannot move a pair
        already in the list, so an index below the extent names one pair for the whole walk. */
     uint32_t  nsev, sv;
-    uint32_t  nobs, ob;     /* §3.2.10 step 1's observer list for the current doc, and step 2's cursor */
-    IoUpdateWalk iow;       /* where step 2 stands inside observer `ob` while it is parked at an ask */
+    IoUpdateWalk iow;       /* step 19's walk over docs[i]'s observers */
     /* STEP 16's PER-DOCUMENT STATE. §3.4.5 step 2's observer snapshot for the current TURN of step 16.2's
        loop and its cursor; the triple step 2.4's invoke is built from, held across that invoke (owned); step
        16.1's `resizeObserverDepth`, which is step 16.2.5's argument and step 16.2.6.1's assignment; and the
@@ -288,10 +287,11 @@ typedef struct JSUpdateRendering {
     uint32_t  nro, ro;
     JSValue   robc;         /* §3.4.5 step 2.4's [callback, observer, entries] (owned) */
     int32_t   rodepth;
+    ResizeObserverWalk row; /* step 16.2.5's gather, or §3.4.5 step 2.3 for observer `ro`, while it rests */
+    uint8_t   rostyled;     /* step 16.2.1 has run for THIS turn, whose gather rests */
     uint8_t   robegun;      /* §3.4.5 step 1 has run for THIS turn of step 16.2's loop */
     uint8_t   ro16;         /* where docs[i] stands inside step 16 — UR16_* below */
     ResizeObserverLoopError roerr;
-    uint8_t   obsnapped;    /* that list has been counted for docs[i] */
     uint8_t   fphase;       /* the fire request steps 6, 8 and 10 park on */
     /* WHICH OF STEP 8's TWO FIRES docs[i] is on — CSSOM VIEW §13.1 is two ordered conditions over two
        different targets, the Window and its VisualViewport, and each fire runs the page's listeners. So it is a
@@ -396,8 +396,8 @@ static void js_update_rendering_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->exc);
     v->val(ctx, &s->frame_ts);
     v->val(ctx, &s->layout_start);
-    v->val(ctx, &s->iow.pred);
-    v->val(ctx, &s->iow.ratio);
+    intersection_observer_walk_visit(ctx, &s->iow, v);
+    resize_observer_walk_visit(ctx, &s->row, v);
     report_exception_work_visit(ctx, &s->rep, v);
     STEP_CB_FOREACH(s->cb, k)
         v->val(ctx, &s->cb[k]);
@@ -817,6 +817,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
         s->docs = s->ev = s->target = s->fn = s->exc = s->robc = JS_UNDEFINED;
         s->frame_ts = s->layout_start = JS_UNDEFINED;
         intersection_observer_walk_start(&s->iow);
+        resize_observer_walk_start(&s->row);
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         /* The report's own record, zeroed before anything can throw — a step state arrives with the INTEGER 0
            in every JSValue slot, and the report's teardown frees exactly what it holds. */
@@ -827,11 +828,11 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
         resize_observer_loop_error_start(&s->roerr);
         s->nro = s->ro = 0;
         s->rodepth = 0;
-        s->robegun = s->ro16 = 0;
-        s->i = s->ndocs = s->nframe = s->k = s->nmedia = s->m = s->nobs = s->ob = 0;
+        s->rostyled = s->robegun = s->ro16 = 0;
+        s->i = s->ndocs = s->nframe = s->k = s->nmedia = s->m = 0;
         s->nsev = s->sv = 0;
         s->nanev = s->av = 0;
-        s->fphase = s->cphase = s->snapped = s->msnapped = s->obsnapped = s->ssnapped = s->asnapped = 0;
+        s->fphase = s->cphase = s->snapped = s->msnapped = s->ssnapped = s->asnapped = 0;
         STEP_GOTO(s->hdr.stage, UR_REVEAL, &s->cphase, &s->fphase, NULL);
         /* STEP 1: frameTimestamp is the event loop's LAST RENDER OPPORTUNITY TIME — the moment the in-parallel
            loop recorded when it decided there was one, not the moment this task happens to run. */
@@ -1205,8 +1206,11 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
 
             if (s->ro16 == UR16_LOOP) {
                 if (!s->robegun) {
-                    r = ur_style_recalc(ctx, s, docctx);             /* STEP 16.2.1 — see above */
-                    if (r) return r;
+                    if (!s->rostyled) {
+                        r = ur_style_recalc(ctx, s, docctx);             /* STEP 16.2.1 — see above */
+                        if (r) return r;
+                        s->rostyled = 1;
+                    }
                     /* STEPS 16.2.2 THROUGH 16.2.4 ARE A WORK-SET THAT IS EMPTY BY CONSTRUCTION, asserted
                        two-sidedly rather than skipped. 16.2.3 walks "each element element with 'auto' used
                        value of 'content-visibility'", and this engine's cascade carries no such property at
@@ -1229,20 +1233,9 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                            "then restarts step 16.2's loop before it gathers — which is what makes an initial "
                            "visibility determination reach the style and layout of the SAME frame. Build the "
                            "walk and 16.2.2's flag; core/dom/element_view.c's scrollIntoView wants it too");
-                    /* STEP 16.2.5. The gather measures each observed box, on a layout job this machine
-                       enters for the read, so the box's computed values are held in that job's record.
-                       NAMED RESIDUAL. Not covered: the measure runs whole with no resting drive, so many
-                       observations of wide boxes hold the thread for all of them. Next: RESIZE OBSERVER §3.4.1's
-                       observation sizes asked under a resting drive on a job this state owns. How its absence
-                       shows: a slice overrun inside step 16 with `_layoutJobRests` flat. */
-                    {
-                        LayoutJob *job = layout_job_new();
-
-                        layout_job_enter(job);
-                        resize_observer_gather(docctx, s->rodepth);
-                        layout_job_leave(job);
-                        layout_job_free(job);
-                    }
+                    r = resize_observer_gather(docctx, &s->hdr, &s->row, s->rodepth);   /* STEP 16.2.5 */
+                    if (r) return r;
+                    s->rostyled = 0;
                     if (!resize_observer_has_active(docctx)) {    /* STEP 16.2.7: "Otherwise, break." */
                         s->ro16 = UR16_SKIPPED;
                         continue;
@@ -1258,13 +1251,8 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                        the invoke, because asking again on the resume would mint a second set of entries and
                        overwrite the lastReportedSizes step 2.3.3 has already latched. */
                     if (s->cphase == 0 && JS_IsUndefined(s->robc)) {
-                        /* Its entries' sizes are measured as the gather's are, on a job entered for the read. */
-                        LayoutJob *job = layout_job_new();
-
-                        layout_job_enter(job);
-                        s->robc = resize_observer_broadcast_prepare(docctx, s->ro);
-                        layout_job_leave(job);
-                        layout_job_free(job);
+                        r = resize_observer_broadcast_prepare(docctx, &s->hdr, &s->row, s->ro, &s->robc);
+                        if (r) return r;
                         if (JS_IsUndefined(s->robc)) { s->ro++; continue; }   /* step 2.1 */
                     }
                     {
@@ -1364,7 +1352,6 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                 for (s->i = 0; s->i < s->ndocs; s->i++)
                     step_18(doc_realm(ctx, s));
                 s->i = 0;
-                s->obsnapped = 0;
                 STEP_GOTO(s->hdr.stage, UR_INTERSECT, &s->cphase, &s->fphase, NULL);
                 break;
             }
@@ -1407,11 +1394,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
            and not `doc`'s — those differ for the ordinary case of an implicit-root observer constructed inside
            an iframe, whose root is the top-level browsing context's document. So the UNSAFE moment is handed
            over and §3.2.6 converts it against the realm that owns the entry.
-           ONE OBSERVER PER REST, and not because author code runs — these steps run none, which is the whole
-           point of the stage sitting here and not inside step 16's shape. It is because the walk is O(the
-           page's observers x their targets) and every one of those is geometry: a machine that walks a
-           structure of the PAGE'S SIZE has to be able to rest, and step 2 is the granularity §3.2.10 itself
-           iterates at. */
+           The steps run no author code, so the walk rests only inside its own layout. */
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         for (;;) {
@@ -1421,32 +1404,9 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                 break;
             }
             docctx = doc_realm(ctx, s);
-            if (!s->obsnapped) {
-                s->nobs = intersection_observer_count(docctx);
-                s->ob = 0;
-                s->obsnapped = 1;
-            }
-            if (s->ob >= s->nobs) {
-                s->obsnapped = 0;
-                s->i++;
-                continue;
-            }
-            /* §3.2.10's geometry for one observer, on a layout job entered for the read (NAMED RESIDUAL as at
-               step 16's gather: no resting drive yet, so one observer's targets are measured whole). A park at
-               one of its asks returns here and re-enters at the same observer, where `iow` resumes the walk. */
-            {
-                LayoutJob *job = layout_job_new();
-                int r;
-
-                layout_job_enter(job);
-                r = intersection_observer_update(docctx, &s->hdr, &s->iow, s->ob, s->frame_ts);
-                layout_job_leave(job);
-                layout_job_free(job);
-                if (r) return r;
-            }
-            s->ob++;
-            intersection_observer_walk_start(&s->iow);
-            return JS_STEP_YIELD;
+            r = intersection_observer_update(docctx, &s->hdr, &s->iow, s->frame_ts);
+            if (r) return r;
+            s->i++;
         }
     }
 

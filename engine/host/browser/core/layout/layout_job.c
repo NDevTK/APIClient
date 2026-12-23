@@ -1011,6 +1011,30 @@ int layout_job_fork(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job)
     return 0;
 }
 
+int layout_job_activate(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job, LayoutJobRun run, void *arg)
+{
+    LayoutJobDrive d;
+    bool done;
+    int rc = layout_job_fork(ctx, hdr, job);
+
+    if (rc) return rc;
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+    layout_job_enter(job);
+    done = layout_job_drive_begin_resting(&d) && run(ctx, arg, &d);
+    layout_job_drive_end(&d);
+    layout_job_leave(job);
+    rest_unit_end();
+    if (layout_job_declined(job)) {
+        DCHECK(!done, "a step's layout run answered done over a match that declined, so it read a style no arm of "
+                      "that match's fork decided");
+        rc = layout_job_fork(ctx, hdr, job);
+        return rc ? rc : JS_STEP_YIELD;
+    }
+    if (done) return 0;
+    layout_job_rested(job);
+    return JS_STEP_YIELD;
+}
+
 bool layout_job_parse_take(void)
 {
     LayoutJob *job = lj_current();

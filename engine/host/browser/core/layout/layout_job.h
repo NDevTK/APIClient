@@ -335,6 +335,13 @@ void layout_job_drive_end(LayoutJobDrive *d);
    computing. So an ask under a resting drive answers "not yet" by suspending a question or by spending an
    allowance, and its step rests either way. */
 bool layout_job_drive_begin_resting(LayoutJobDrive *d);
+/* One activation of a step's layout: `run` under a resting drive on `job`, which the step owns. `run` asks, then
+   reads what its asks answered, and answers false ("not yet") where one of them did, holding its place in `arg`. A
+   fork or a shed empties the job, so what `run` reads it asks in the same activation. Returns 0 once `run` answered
+   true, with the job kept for the caller to run again or free, or a step code the machine returns unchanged, after
+   which it calls again. */
+typedef bool (*LayoutJobRun)(JSContext *ctx, void *arg, LayoutJobDrive *d);
+int layout_job_activate(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job, LayoutJobRun run, void *arg);
 bool layout_job_drive_spent(const LayoutJobDrive *d);
 /* Whether the innermost drive is a resting one whose allowance is spent: the one condition, besides a suspended
    question (layout_job_deferred), under which an ask under it answers "not yet". A walk over a page-grown sequence
