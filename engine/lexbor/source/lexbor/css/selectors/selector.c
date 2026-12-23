@@ -350,8 +350,19 @@ static void
 lxb_css_selector_destroy_pseudo_element_function(lxb_css_selector_t *selector,
                                                  lxb_css_memory_t *mem)
 {
-    /* ::slotted() is the one, whose argument is a list as an :is()'s is. */
-    lxb_css_selector_list_destroy_chain(selector->u.pseudo.data);
+    lexbor_str_t *names;
+
+    if (selector->u.pseudo.type != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_PART) {
+        /* ::slotted()'s argument is a list as an :is()'s is. */
+        lxb_css_selector_list_destroy_chain(selector->u.pseudo.data);
+        return;
+    }
+
+    names = selector->u.pseudo.data;
+    if (names != NULL) {
+        lexbor_mraw_free(mem->mraw, names->data);
+        lexbor_mraw_free(mem->mraw, names);
+    }
 }
 
 lxb_status_t
@@ -1065,7 +1076,9 @@ static lxb_status_t
 lxb_css_selector_serialize_pseudo_element_function(lxb_css_selector_t *selector,
                                                    lexbor_serialize_cb_f cb, void *ctx)
 {
+    size_t at, from;
     lxb_status_t status;
+    const lexbor_str_t *names;
     const lxb_css_selectors_pseudo_data_func_t *func;
 
     func = lxb_css_selector_pseudo_element_function_by_id(selector->u.pseudo.type);
@@ -1074,9 +1087,34 @@ lxb_css_selector_serialize_pseudo_element_function(lxb_css_selector_t *selector,
     lxb_css_selector_serialize_write(func->name, func->length);
     lxb_css_selector_serialize_write("(", 1);
 
-    status = lxb_css_selector_serialize_list_chain(selector->u.pseudo.data, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
+    if (selector->u.pseudo.type != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_PART) {
+        status = lxb_css_selector_serialize_list_chain(selector->u.pseudo.data, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+
+        lxb_css_selector_serialize_write(")", 1);
+
+        return LXB_STATUS_OK;
+    }
+
+    names = selector->u.pseudo.data;
+
+    for (at = from = 0; at <= names->length; at++) {
+        if (at != names->length && names->data[at] != ' ') {
+            continue;
+        }
+
+        if (from != 0) {
+            lxb_css_selector_serialize_write(" ", 1);
+        }
+
+        status = lxb_css_selector_serialize_ident(names->data + from, at - from, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+
+        from = at + 1;
     }
 
     lxb_css_selector_serialize_write(")", 1);
