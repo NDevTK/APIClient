@@ -273,7 +273,7 @@ styles = {
     "text-align": {"values": ["start", "end", "left", "right", "center", "justify", "-webkit-left", "-webkit-right", "-webkit-center", "-webkit-match-parent", "-webkit-auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_START}"},
     "text-align-last": {"values": ["auto", "start", "end", "left", "right", "center", "justify"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "text-justify": {"values": ["auto", "none", "inter-word", "inter-character"], "initial": "&(lxb_css_property_text_justify_t) {.type = LXB_CSS_TEXT_JUSTIFY_AUTO}"},
-    "text-indent": {"values": ["_length", "_percentage", "_math", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}}"},
+    "text-indent": {"values": ["_length", "_percentage", "_math", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.type = LXB_CSS_VALUE__LENGTH, .length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}}"},
     "white-space": {"values": ["normal", "pre", "nowrap", "pre-wrap", "break-spaces", "pre-line"], "initial": "&(lxb_css_property_white_space_t) {.type = LXB_CSS_WHITE_SPACE_NORMAL}"},
     "tab-size": {"values": ["_number", "_length"], "initial": "&(lxb_css_property_tab_size_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 8, .is_float = false}}}"},
     "word-break": {"values": ["normal", "keep-all", "break-all", "break-word", "auto-phrase"], "initial": "&(lxb_css_property_word_break_t) {.type = LXB_CSS_WORD_BREAK_NORMAL}"},
