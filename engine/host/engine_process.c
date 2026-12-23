@@ -22,6 +22,7 @@
 #include "engine_process.h"
 #include "qjs_abi.h"
 #include "solver/engine.h"
+#include "solver/ram_limit.h"
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
@@ -51,9 +52,9 @@ enum {
     K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED, K_PERSON_WHEEL, K_PAINT_SERIAL,
     K_PERSON_FRAGMENT, K_WATCH_PROOF,
     K_PERSON_GATHERED_WAITING, K_PARK_ROOM, K_PERSON_COMMAND, K_SEAT_HISTORY_ENTRY, K_SET_SEEN, K_PAINT_AHEAD,
-    K_SET_READERS,
+    K_SET_READERS, K_ROOM_GRANT,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
-    K_SPILL_DROP, K_PICTURE,
+    K_SPILL_DROP, K_PICTURE, K_ROOM_WANT,
 };
 
 static void put_u64(uint8_t *p, uint64_t v)
@@ -225,6 +226,20 @@ static void acep_spill_drop(uint64_t key, size_t len)
 }
 
 static const EngineSpillStore ACEP_SPILL = { acep_spill_write, acep_spill_read, acep_spill_drop };
+
+/* solver/ram_limit.h's ram_limit_want: the zone answers once it made what room it can. The bytes it grants are the WASM
+   instance's to count; this process reads its cgroup again. */
+static void acep_room_want(uint64_t bytes)
+{
+    uint8_t q[FRAME_HEAD + 8], a[FRAME_HEAD + 8];
+    struct iovec v = { q, sizeof q };
+
+    put_head(q, ACEP_HEAD + 8, K_ROOM_WANT);
+    put_u64(q + FRAME_HEAD, bytes);
+    write_all(&v, 1);
+    CHECK(storage_head(a, K_ROOM_GRANT) == ACEP_HEAD + 8, "the zone's RoomGrant carries other than a count of bytes");
+    read_exact(a + FRAME_HEAD, 8, 0);
+}
 
 /* One answer: the kind's fixed fields, then `bn` bytes, after every byte this process wrote to its streams. */
 static void answer(uint8_t kind, const uint8_t *fields, size_t fn, const char *bytes, size_t bn)
@@ -550,6 +565,7 @@ int engine_process_main(void)
     take_room(&c);
     call_end(&c);
     engine_set_spill_store(&ACEP_SPILL);
+    ram_limit_want_host(acep_room_want);
     output_install();
     answer(K_READY, NULL, 0, NULL, 0);
     while (call_read(&c, &kind)) {

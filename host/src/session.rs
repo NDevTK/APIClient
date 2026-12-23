@@ -179,6 +179,21 @@ impl State {
     }
 }
 
+/// The memory kept free for the page the person sees while its solvers run, for the calls it cannot wait in: a frame's pictures and
+/// their copy, some times over. A choice: a window of 1400 by 825 is 4.4 MiB.
+const PAGE_RESERVE: u64 = 64 << 20;
+
+/// What the solvers did for a page that waits for room (solver_yields).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Yield {
+    /// A process of theirs ended, so there is more now.
+    Freed,
+    /// One is writing its frontier down, and its process ends after that.
+    Waits,
+    /// None of them holds any.
+    None,
+}
+
 /// What an instance rested on as its frontier came to be written down.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Rest {
@@ -694,6 +709,8 @@ struct Instance {
     busy: Option<Instant>,
     /// Its page is left and unloaded, so its frontier is written down and its process ends (end_left).
     ends: bool,
+    /// Its room was taken for a page the person sees (make_room), so it ended before it had run what it could.
+    yielded: bool,
     /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
     close: Close,
     close_until: Option<Instant>,
@@ -3027,6 +3044,7 @@ impl Session {
             unloaded: false,
             busy: None,
             ends: false,
+            yielded: false,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
@@ -3224,6 +3242,75 @@ impl Session {
         }
     }
 
+    /// The instances that wait inside their step for memory the platform refused them are given it: the rule is that a page the
+    /// person sees is refused only when nothing else of ours holds any. Its wait stands while a solver gives its room back, and
+    /// what else asks, or asks as the session ends, is given what there is.
+    fn make_room(&mut self, stepping: impl Fn(usize) -> bool) {
+        for i in 0..self.instances.len() {
+            let Some(bytes) = self.instances[i].process.room_wanted() else {
+                continue;
+            };
+            let seen = self.instances[i].observed && !self.instances[i].left && !self.stopping();
+            let mut fits = self.instances[i].process.room_fits(bytes);
+            let mut waits = false;
+            while seen && !fits && !waits {
+                match self.solver_yields(&stepping) {
+                    Yield::Freed => fits = self.instances[i].process.room_fits(bytes),
+                    Yield::Waits => waits = true,
+                    Yield::None => break,
+                }
+            }
+            if waits {
+                continue;
+            }
+            eprintln!(
+                "[host] @ROOM {}",
+                serde_json::json!({"instance": self.instances[i].id.0, "wanted": bytes, "given": fits})
+            );
+            self.instances[i].process.give_room();
+        }
+        // What is asked of the person's page in place, where it cannot wait (process.rs's give_room), finds this much free.
+        let root = self.view.as_ref().and_then(|v| v.root);
+        let page = root.map(|r| &self.instances[self.index_of(r)]);
+        let short = page.is_some_and(|x| {
+            !x.state.ended() && x.process.peer_id().is_some() && !x.process.room_fits(PAGE_RESERVE)
+        });
+        if short && !self.stopping() {
+            let _ = self.solver_yields(&stepping);
+        }
+    }
+
+    /// One step of taking room from the solvers for a page the person sees, one browsing context group after another: those
+    /// behind it first, the oldest first, and its own last. Each writes its frontier down, and its process then ends.
+    ///
+    /// Named residual. Not covered: the solver of the page in view going on once there is room again. Next diff builds: its
+    /// park resumed by end_behind's rule read the other way. Its absence shows as a panel that says the solver is paused beside
+    /// a machine with memory to spare, until the person reloads.
+    fn solver_yields(&mut self, stepping: &impl Fn(usize) -> bool) -> Yield {
+        let live: Vec<usize> = (0..self.instances.len())
+            .filter(|&k| {
+                !self.instances[k].observed && self.instances[k].process.peer_id().is_some()
+            })
+            .collect();
+        let over = |s: &Session, k: usize| s.instances[k].state.ended() && !stepping(k);
+        if let Some(&k) = live.iter().find(|&&k| over(self, k)) {
+            self.end_instance(k);
+            return Yield::Freed;
+        }
+        if live.iter().any(|&k| self.instances[k].ends) {
+            return Yield::Waits;
+        }
+        let first = live.iter().min_by_key(|&&k| (!self.behind(k), k));
+        let Some(group) = first.and_then(|&k| self.reg.group(self.instances[k].id)) else {
+            return Yield::None;
+        };
+        self.end_solving(group);
+        for k in live {
+            self.instances[k].yielded |= self.reg.group(self.instances[k].id) == Some(group);
+        }
+        Yield::Waits
+    }
+
     /// The frontier of every solving instance of `group` is written down from its next step on, for its process to end.
     fn end_solving(&mut self, group: GroupId) {
         for x in &mut self.instances {
@@ -3242,6 +3329,9 @@ impl Session {
             .filter(of)
             .map(|i| self.instances[i].state)
             .collect();
+        let yielded = (0..self.instances.len())
+            .filter(of)
+            .any(|i| self.instances[i].yielded);
         let busy = |x: &Instance| x.busy.is_some_and(|t| t.elapsed() >= LONG_TASK);
         if !self.waiting_trunks.is_empty() {
             Solver::Waiting
@@ -3249,6 +3339,8 @@ impl Session {
             Solver::Running
         } else if own.iter().all(|s| *s == State::Gone) {
             Solver::Stopped
+        } else if yielded {
+            Solver::Paused
         } else if loading || self.instances.iter().any(busy) {
             Solver::Page
         } else {
@@ -3466,8 +3558,9 @@ impl Session {
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
             // nothing else would hand it on.
             self.settle()?;
+            let stepping = |i: usize| out.values().any(|&k| k == i) || pick_of.contains_key(&i);
+            self.make_room(stepping);
             if !self.stopping() && matches!(self.quit, Quit::Idle) {
-                let stepping = |i: usize| out.values().any(|&k| k == i) || pick_of.contains_key(&i);
                 self.end_left(stepping);
                 self.end_behind(stepping);
             }
@@ -8441,6 +8534,7 @@ impl Session {
             unloaded: false,
             busy: None,
             ends: false,
+            yielded: false,
             partial_owed: false,
             inbox: Vec::new(),
             site,
