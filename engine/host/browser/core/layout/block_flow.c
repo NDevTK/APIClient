@@ -3292,10 +3292,13 @@ static bool bf_require_entry(lxb_dom_element_t *el)
         }
         if (top == NULL) return true;
         if (!bf_stack_ask(x, BF_BASELINE_NONE, &unused)) return false;
-        if (!flow_placement_bfc_entry_peek(top, &e))
+        if (!flow_placement_bfc_entry_peek(top, &e)) {
             DFAILF("%s: the walk of %s, its containing block, ended without writing where its formatting context "
                    "puts it, so it is on no stack of that box's", box_subject(top, nbuf, sizeof nbuf),
                    box_subject(x, cbuf, sizeof cbuf));
+            /* A release build puts it at the context's start, so each pass writes an entry and the loop ends. */
+            flow_placement_bfc_entry_record(top, (FlowBfcEntry){ css_px(0.0), css_px(0.0), css_px(0.0), false });
+        }
     }
 }
 
