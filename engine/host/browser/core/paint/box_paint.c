@@ -2052,18 +2052,18 @@ static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, s
     return true;
 }
 
-/* The text of `parent` on glyphs [from, to) with its decorations, or one shadow of both. */
+/* The text of `parent` on glyphs [from, to) over its underlines and overlines, or one shadow of both. */
 static bool bp_text_layer(BpState *st, const BpRun *r, lxb_dom_element_t *parent, size_t from, size_t to,
                           const CssShadow *shadow)
 {
     if (!bp_decorations(st, r, parent, from, to, false, shadow)) return false;
     for (size_t i = from; i < to; i++)
         if (!bp_glyph(st, &r->g[i], r->origin_x, r->origin_y, shadow)) return false;
-    return bp_decorations(st, r, parent, from, to, true, shadow);
+    return true;
 }
 
 /* The shadows of `style`'s text (css-text-decor-4 §4 "Text Shadows: the text-shadow property"), OWNED: "the first shadow is on
-   top", and every one lies under the text and its decorations. A selection's text has none. */
+   top". A selection's text has none. */
 static bool bp_text_shadows(BpState *st, lxb_dom_element_t *style, CssShadow **v, size_t *n)
 {
     char *text;
@@ -2084,14 +2084,17 @@ static bool bp_text_shadows(BpState *st, lxb_dom_element_t *style, CssShadow **v
 static bool bp_text(BpState *st, const BpRun *r, lxb_dom_element_t *parent, lxb_dom_element_t *own, size_t from, size_t to)
 {
     CssShadow *shadow;
-    size_t n;
+    size_t n, i;
     bool ok;
 
     if (from == to) return true;
     ok = bp_text_shadows(st, own, &shadow, &n);
-    while (ok && n > 0) ok = bp_text_layer(st, r, parent, from, to, &shadow[--n]);
+    for (i = n; ok && i > 0; i--) ok = bp_text_layer(st, r, parent, from, to, &shadow[i - 1]);
+    ok = ok && bp_text_layer(st, r, parent, from, to, NULL);
+    /* Chrome 159.0.8154.112 draws a line-through's shadow with the line, over the text. */
+    for (i = n; ok && i > 0; i--) ok = bp_decorations(st, r, parent, from, to, true, &shadow[i - 1]);
     free(shadow);
-    return ok && bp_text_layer(st, r, parent, from, to, NULL);
+    return ok && bp_decorations(st, r, parent, from, to, true, NULL);
 }
 
 /* CSS 2.1 §E.2's STEP 7.2.1, OVER THE BOXES THAT ARE CHILDREN OF `parent` IN THIS FORMATTING CONTEXT — "For
