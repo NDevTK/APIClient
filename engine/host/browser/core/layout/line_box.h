@@ -366,6 +366,12 @@ bool line_box_nth_line_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAv
 bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **establishing,
                                    LineBoxFragment **out, size_t *count);
 
+/* The same, and between the fragments of two of §9.2.1.1's anonymous block boxes one rectangle for the block-level boxes
+   that break `el` there, as Chrome 159.0.8154.112's getClientRects() and offsetWidth report them: as wide as the
+   container's content box, from the first one's border top to the last one's border bottom. */
+bool line_box_inline_boxes_ask(lxb_dom_element_t *el, lxb_dom_element_t **establishing, LineBoxFragment **out,
+                               size_t *count);
+
 /* css-position-3 §3.5.3's static position of absolutely positioned `el` whose hypothetical box is inline-level and
    on a line (`block_flow_static_box_on_line`): `*y` the line-over side of the line box holding its placeholder
    and `*x` the inline position the line reached there, in `LineBoxFragment`'s frame (offsets from

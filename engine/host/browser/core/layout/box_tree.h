@@ -1,18 +1,16 @@
 /* css-display-3 §1 "Introduction"'s box tree on its child axis: the members whose boxes are the children of
  * one box, over css-shadow-1 §4.1 "Flattening the DOM into an Element Tree"'s flat tree (core/dom/flat_tree.h).
- * It differs from the box's flat-tree child list in two ways, and every layout and paint walk over a box's
- * children reads it so the walks agree (core/layout/intrinsic_size.c and core/paint/box_paint.c assert two).
+ * Every layout and paint walk over a box's children reads it, so the walks agree.
  *
  * css-display-3 §2.5 "Box Generation: the none and contents keywords" splices a `contents` element: "the
  * element must be treated as if it had been replaced in the element tree by its contents". The sequence pierces
- * `contents` and nothing else; a `none` element is yielded and each walk skips it under its own CSS 2 §9.2
- * arm. The test reads the computed `display`, because box generation runs after the cascade (§1).
- * core/css/css_computed_value.h's `css_box_parent_display` reads the same computed value for the same relation.
- * §2.5's Note keeps style on the document tree ("any semantics based on the document tree, such as
- * selector-matching, event handling, and property inheritance, are not affected"), so a walk reading an
- * inherited property of a member reads it off the member's own flat-tree parent, never off the box it is spliced
- * into. A Text node of white space alone is no member of a table, row group, row, column or column group box's
- * sequence, as in Chrome (box_tree.c's `bt_table_white_space` states the measurement). */
+ * `contents` and nothing else; a `none` element is yielded and each walk skips it. Style stays on the document tree (§2.5's
+ * Note), so an inherited property of a member is read off the member's own flat-tree parent, never off the box it is spliced into.
+ *
+ * A run of a table's, row group's or row's members that are no part of it has CSS 2.1 §17.2.1 "Anonymous table objects"'
+ * anonymous cell (core/dom/pseudo_element.h's record) for box parent and is its sequence; the part's own sequence, which
+ * core/layout/table_box.h generates the cells from, holds them too. A Text node of white space alone is no member of a table,
+ * row group, row, column or column group box's sequence, as in Chrome (box_tree.c's `bt_table_white_space`). */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_BOX_TREE_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_BOX_TREE_H
 
@@ -148,6 +146,14 @@ bool box_tree_next_in_ask(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend)
    ends at the root. Unlike its two siblings it answers for a spliced `n`, because a spliced element's box
    parent is exactly the box its contents are spliced into. */
 lxb_dom_element_t *box_tree_parent(BoxTreeChild n);
+
+/* The element whose computed values the run of Text node `text`, a flat-tree child of an element, has: its flat-tree parent
+   (css-cascade-5 §7.2 "Inheritance"), or the anonymous cell a table part's own text is in. */
+lxb_dom_element_t *box_tree_text_style(const lxb_dom_node_t *text);
+
+/* Every style box_tree_parent(c) reads: a table part's sequence, whose runs its anonymous cells are. False ("not yet") at the
+   first that parked. */
+bool box_tree_parent_ask(BoxTreeChild c);
 
 /* core/css/css_style_declaration.h's cssom_style_ask of every element `box`'s child sequence resolves a style
    for: each element child, and the children of one §2.5 splices, in document order, while a resting drive's

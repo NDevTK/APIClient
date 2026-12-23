@@ -30,4 +30,12 @@ FontId font_data_web(const char *key);
    the file holds no face this engine can lay text out with. */
 FontId font_data_web_add(const char *key, uint8_t *sfnt, size_t len);
 
+/* The instance of the variable web face `f` at the design position `v[0, n)` (OpenType 'fvar'), a face of its own: of two
+   values of one axis the later counts, a value is held to its axis's range, an axis not given is at its default, and one the
+   face has not is ignored. `f` itself where the face has no axis, and at its default position. */
+FontId font_data_instance(FontId f, const hb_variation_t *v, unsigned n);
+
+/* `glyph`'s horizontal advance in the face, in design units. */
+unsigned font_data_advance_width(FontId f, uint16_t glyph);
+
 #endif

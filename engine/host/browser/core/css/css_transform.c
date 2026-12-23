@@ -114,41 +114,25 @@ bool css_transform_is_css_box_transformable(lxb_dom_element_t *el)
     return css_transform_category(el) == CSS_TRANSFORMABLE_CSS_BOX;
 }
 
-bool css_transform_composed_list(lxb_dom_element_t *el, CssTransformList *out)
+bool css_transform_operations(lxb_dom_element_t *el, CssTransformOperations *out)
 {
-    static const char *const INDIVIDUAL[] = { "translate", "rotate", "scale" };
-    CssTransformFunction own[3];
-    CssTransformList list = { NULL, 0 };
-    size_t n = 0, i;
-    bool has_list;
+    static const CssPropertyId INDIVIDUAL[] = { CSS_PROPERTY_TRANSLATE, CSS_PROPERTY_ROTATE, CSS_PROPERTY_SCALE };
+    const CssTransformFunction *fn;
+    size_t i;
 
-    DCHECK(el != NULL && out != NULL, "css-transforms-2 §6's list was asked of no element or into nowhere");
-    has_list = css_computed_transform_list(el, &list);
+    DCHECK(el != NULL && out != NULL, "css-transforms-2 §6's functions were asked of no element or into nowhere");
+    out->own_n = 0;
     for (i = 0; i < COUNTOF(INDIVIDUAL); i++)
-        if (css_computed_individual_transform(el, INDIVIDUAL[i], &own[n])) n++;
-    if (n == 0) {
-        *out = list;
-        return has_list;
-    }
-    out->n = n + list.n;
-    out->fn = lexbor_malloc(out->n * sizeof *out->fn);
-    CHECK(out->fn != NULL, "css-transforms-2 §6: OOM composing an element's transform functions");
-    memcpy(out->fn, own, n * sizeof *own);
-    if (list.n > 0) memcpy(out->fn + n, list.fn, list.n * sizeof *list.fn);
-    css_transform_list_free(&list);
-    return true;
+        if ((fn = css_computed_individual_transform(el, INDIVIDUAL[i])) != NULL) out->own[out->own_n++] = fn;
+    out->list = css_computed_transform_list(el);
+    return out->own_n > 0 || out->list != NULL;
 }
 
 bool css_transform_is_transformed(lxb_dom_element_t *el)
 {
-    CssTransformList list;
-    bool out;
+    CssTransformOperations ops;
 
-    DCHECK(el != NULL, "css-transforms-1 §2 Terminology's transformed-element question was asked with no "
-                       "element");
-    out = css_transform_composed_list(el, &list);
-    if (out) css_transform_list_free(&list);
-    return out;
+    return css_transform_operations(el, &ops);
 }
 
 /* css-will-change-1 §2 "Hinting at Future Behavior: the will-change property": "If any non-initial value of a
@@ -168,11 +152,10 @@ static bool css_tr_will_change(lxb_dom_element_t *el)
 
 bool css_transform_creates_context(lxb_dom_element_t *el)
 {
-    CssPx d;
-
-    return css_transform_is_css_box_transformable(el) &&
-           (css_transform_is_transformed(el) || css_computed_perspective(el, &d) ||
-            css_computed_transform_style_is_preserve_3d(el) || css_tr_will_change(el));
+    /* The values first, which are `none` on almost every element; what the element is takes its `display` and more. */
+    return (css_transform_is_transformed(el) || !css_computed_perspective(el).none ||
+            css_computed_transform_style_is_preserve_3d(el) || css_tr_will_change(el)) &&
+           css_transform_is_css_box_transformable(el);
 }
 
 /* "clip: any value other than auto". */
@@ -213,6 +196,6 @@ static bool css_tr_groups(lxb_dom_element_t *el)
 bool css_transform_style_used_preserve_3d(lxb_dom_element_t *el)
 {
     DCHECK(el != NULL, "css-transforms-2 §7's used transform-style was asked of no element");
-    return css_transform_is_transformable(el) && css_computed_transform_style_is_preserve_3d(el) &&
+    return css_computed_transform_style_is_preserve_3d(el) && css_transform_is_transformable(el) &&
            !css_tr_groups(el);
 }

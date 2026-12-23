@@ -10,6 +10,7 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/css/css_logical.h"
 #include "core/css/css_property_applies.h"
 #include "core/layout/aspect_ratio.h"
 #include "core/layout/block_flow.h"
@@ -17,6 +18,7 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/layout_unit.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_width.h"
@@ -149,44 +151,6 @@ static CssPx th_cell_box_height(lxb_dom_element_t *cell)
     return css_px_add(block_flow_auto_height(cell), table_cell_vertical_edges(cell));
 }
 
-/* ---- §17.5.3's cell box height for §17.2.1's anonymous cell ---------------------------------------------------
-   Its content is one CSS 2.2 §9.4.2 inline formatting context over its range (core/layout/block_flow.h's
-   `block_flow_anonymous_cell_run`), styled by its container, whose line box width is the cell's used content
-   width (core/layout/table_width.h's `table_anonymous_cell_used_content_width`). §10.6.3's first bullet over
-   those line boxes is its content height, and the same fill's first line box baseline is §17.5.3's cell
-   baseline; with no line box that baseline is "the bottom of content edge of the cell box". Its edges are zero
-   or crash (`table_anonymous_cell_edges`), so the border box is the content box. */
-static LineBoxAvailableWidth th_anonymous_cell_width(TableRef table, const TableUsedWidths *widths,
-                                                     const TableGridCell *cell)
-{
-    return line_box_available_width_stated(table_anonymous_cell_used_content_width(table, widths, cell));
-}
-
-/* The line boxes `th_anonymous_cell_box` reads, asked at the cell's width: the fill's atomic inlines and
-   extents. `widths` is the table's, read once its operands answered (`used_value_table_border_box_ask`). */
-static bool th_anonymous_cell_ask(TableRef table, const TableUsedWidths *widths, const TableGridCell *cell)
-{
-    LineBoxAvailableWidth avail = th_anonymous_cell_width(table, widths, cell);
-    BlockFlowRun run = block_flow_anonymous_cell_run(&cell->box);
-
-    return line_box_atomics_ask(cell->box.container, run, avail) &&
-           line_box_extents_ask(cell->box.container, run, avail);
-}
-
-/* The anonymous cell's box height, and its baseline from the box's top at `*baseline`. */
-static CssPx th_anonymous_cell_box(TableRef table, const TableUsedWidths *widths, const TableGridCell *cell,
-                                   CssPx *baseline)
-{
-    bool any_line_box;
-    CssPx height, first, last;
-
-    DCHECK(cell->box.element == NULL, "an element cell's height was taken as an anonymous cell's");
-    height = line_box_content_height(cell->box.container, block_flow_anonymous_cell_run(&cell->box),
-                                     th_anonymous_cell_width(table, widths, cell), &any_line_box, &first, &last);
-    *baseline = any_line_box ? first : height;
-    return height;
-}
-
 /* ---- §17.5.3's four cell alignments -------------------------------------------------------------------------
    "In the context of tables, values for 'vertical-align' have the following meanings: baseline / top / bottom
    / middle", with "sub, super, text-top, text-bottom, <length>, <percentage> … These values do not apply to
@@ -231,7 +195,6 @@ typedef struct {
     lxb_dom_element_t *element;
     CssPx              height;
     ThAlign            align;
-    CssPx              anonymous_baseline;   /* an anonymous cell's (`element` NULL), from its height's fill */
 } ThRowCell;
 
 /* Whether MIN over `cells` measures baselines: with at most one baseline cell, MIN is `max(H)` by the
@@ -246,19 +209,20 @@ static bool th_row_reads_baselines(const ThRowCell *cells, size_t n)
     return nbaseline > 1;
 }
 
-static CssPx th_row_min(const ThRowCell *cells, size_t n)
+/* `*baseline` is step 1's row baseline, negative where the row measures none. */
+static CssPx th_row_min(const ThRowCell *cells, size_t n, CssPx *baseline)
 {
     CssPx tallest = css_px(0.0), above = css_px(0.0), below = css_px(0.0);
     size_t i;
 
+    *baseline = css_px(-1.0);
     for (i = 0; i < n; i++) tallest = css_px_max(tallest, cells[i].height);
     if (!th_row_reads_baselines(cells, n)) return tallest;
     for (i = 0; i < n; i++) {
         CssPx a;
 
         if (cells[i].align != TH_ALIGN_BASELINE) continue;
-        a = cells[i].element == NULL ? cells[i].anonymous_baseline
-                                     : th_cell_baseline(cells[i].element, cells[i].height);
+        a = th_cell_baseline(cells[i].element, cells[i].height);
         DCHECK(a.px >= -1e-9 && a.px <= cells[i].height.px + 1e-9,
                "CSS 2.1 §17.5.3 Table height algorithms put a cell's BASELINE outside its own cell box. The "
                "section measures it from the top of the cell box — either to \"the baseline of the first "
@@ -270,6 +234,7 @@ static CssPx th_row_min(const ThRowCell *cells, size_t n)
         above = css_px_max(above, a);
         below = css_px_max(below, css_px_sub(cells[i].height, a));
     }
+    *baseline = above;
     /* Step 1 establishes the row's baseline at `above` and step 3's provisional height reaches `above + below`;
        steps 2 and 3 then raise it to any taller cell of the other three alignments, which `tallest` holds. */
     return css_px_max(css_px_add(above, below), tallest);
@@ -281,7 +246,7 @@ static CssPx th_row_min(const ThRowCell *cells, size_t n)
    `auto` contributes nothing ("the row height used for layout is MIN"). A percentage contributes nothing too, a
    recorded choice ("CSS 2.1 does not define how the height of table cells and table rows is calculated when
    their height is specified using percentage values"): it is `auto`'s arm, and resolving against the table's
-   height would be a cycle. An anonymous row or cell (no element) has the initial `height: auto`. */
+   height would be a cycle. An anonymous row (no element) has the initial `height: auto`. */
 static CssPx th_declared_term(lxb_dom_element_t *el)
 {
     CssLength h;
@@ -290,6 +255,19 @@ static CssPx th_declared_term(lxb_dom_element_t *el)
     h = css_computed_length(el, "height");
     if (h.kind == CSS_LENGTH_ABSOLUTE) return css_px_max(h.px, css_px(0.0));
     return css_px(0.0);
+}
+
+/* The same term of a cell, whose row is measured in border boxes: a declared height is its content box's, but its border box's
+   under `box-sizing: border-box` (css-sizing-3 §3.3) and in a quirks mode document, as Chrome 159.0.8154.112 lays it out. */
+static CssPx th_cell_declared_term(lxb_dom_element_t *cell)
+{
+    CssPx h = th_declared_term(cell);
+
+    if (css_computed_length(cell, "height").kind != CSS_LENGTH_ABSOLUTE ||
+        css_computed_keyword_is(cell, "box-sizing", CSS_KEYWORD_BORDER_BOX) ||
+        lxb_dom_interface_node(cell)->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS)
+        return h;
+    return css_px_add(h, table_cell_vertical_edges(cell));
 }
 
 /* ---- The table's own declared height, which §17.5.3 makes a minimum ---------------------------------------
@@ -356,9 +334,8 @@ static bool th_declared_minimum(TableRef ref, CssPx *out)
 static bool th_operands_ask(TableRef table, const TableGrid *grid)
 {
     ThRowCell *bucket;
-    TableUsedWidths widths;
     size_t r, i, n;
-    bool ready = true, have_widths = false;
+    bool ready = true;
 
     DCHECK(grid != NULL && table_ref_same(grid->table, table),
            "CSS 2.1 §17.5.3's inputs were asked with no grid or another table's");
@@ -371,20 +348,6 @@ static bool th_operands_ask(TableRef table, const TableGrid *grid)
         lxb_dom_element_t *cell = grid->cells[i].box.element;
         CssPx unused;
 
-        if (cell == NULL) {
-            /* The table's used width, whose operands are every cell's and caption's intrinsic sizes and the
-               widths on its containing-block chain, is read at the first anonymous cell. */
-            if (!have_widths) {
-                if (!used_value_table_border_box_ask(table, false, &unused)) {
-                    ready = false;
-                    break;
-                }
-                table_widths(table, grid, &widths);
-                have_widths = true;
-            }
-            ready = th_anonymous_cell_ask(table, &widths, &grid->cells[i]);
-            continue;
-        }
         if (replaced_element_of(cell).replaced) continue;
         /* The cell's vertical paddings are a term of its box height (th_cell_vertical_edges_pair). */
         ready = block_flow_auto_height_ask(cell, &unused) && used_value_surround_ask(cell, true);
@@ -397,7 +360,7 @@ static bool th_operands_ask(TableRef table, const TableGrid *grid)
 
             if (c->row != r || c->rowspan != 1) continue;
             bucket[n].element = c->box.element;
-            bucket[n].align = c->box.element == NULL ? TH_ALIGN_BASELINE : th_cell_align(c->box.element);
+            bucket[n].align = th_cell_align(c->box.element);
             n++;
         }
         if (!th_row_reads_baselines(bucket, n)) continue;
@@ -405,13 +368,11 @@ static bool th_operands_ask(TableRef table, const TableGrid *grid)
             CssPx unused;
             bool has;
 
-            /* An anonymous cell's baseline comes from the fill its height asked above. */
-            if (bucket[i].align != TH_ALIGN_BASELINE || bucket[i].element == NULL) continue;
+            if (bucket[i].align != TH_ALIGN_BASELINE) continue;
             ready = block_flow_first_line_box_baseline_ask(bucket[i].element, &unused, &has);
         }
     }
     layout_job_scratch_free(bucket);
-    if (have_widths) table_widths_release(&widths);
     return ready;
 }
 
@@ -420,10 +381,8 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
     CssBorderSpacing spacing;
     TableBoxRow *rows = NULL;
     ThRowCell *bucket = NULL;
-    CssPx used_spacing, declared = css_px(0.0), sum, check_sum, slack;
-    bool is_table_box, has_declared, collapsing, have_widths = false;
-    /* §17.5.2's answer, which an anonymous cell's line box width is read from; taken at the first one. */
-    TableUsedWidths widths;
+    CssPx used_spacing, declared = css_px(0.0), sum, check_sum, slack, *need = NULL;
+    bool is_table_box, has_declared, collapsing;
     size_t nrows, r, i;
     char nbuf[160];
 
@@ -472,7 +431,8 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
     out->nrows = nrows;
     used_spacing = th_used_spacing(spacing.vertical, collapsing);
     out->spacing = used_spacing;
-    out->rows = nrows == 0 ? NULL : layout_job_scratch_calloc(nrows, sizeof(*out->rows));
+    out->rows = nrows == 0 ? NULL : layout_job_scratch_calloc(2 * nrows, sizeof(*out->rows));
+    out->baselines = nrows == 0 ? NULL : out->rows + nrows;
     CHECK(nrows == 0 || out->rows != NULL, "out of memory allocating CSS 2.1 §17.5.3's row heights");
     bucket = grid->ncells == 0 ? NULL : layout_job_scratch_calloc(grid->ncells, sizeof(*bucket));
     CHECK(grid->ncells == 0 || bucket != NULL, "out of memory collecting a row's cells for CSS 2.1 §17.5.3");
@@ -488,22 +448,12 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
             if (c->row != r || c->rowspan != 1) continue;
             DCHECK(n < grid->ncells, "more cells were collected for one row than the grid holds");
             bucket[n].element = c->box.element;
-            if (c->box.element == NULL) {
-                if (!have_widths) {
-                    table_widths(table, grid, &widths);
-                    have_widths = true;
-                }
-                bucket[n].height = th_anonymous_cell_box(table, &widths, c, &bucket[n].anonymous_baseline);
-            } else {
-                bucket[n].height = th_cell_box_height(c->box.element);
-            }
-            /* An anonymous cell has initial values (CSS 2 §9.2.1.1): `vertical-align: baseline`, css-inline-3
-               §4.2's initial value. */
-            bucket[n].align = c->box.element == NULL ? TH_ALIGN_BASELINE : th_cell_align(c->box.element);
-            if (c->box.element != NULL) term = css_px_max(term, th_declared_term(c->box.element));
+            bucket[n].height = th_cell_box_height(c->box.element);
+            bucket[n].align = th_cell_align(c->box.element);
+            term = css_px_max(term, th_cell_declared_term(c->box.element));
             n++;
         }
-        out->rows[r] = css_px_max(term, th_row_min(bucket, n));
+        out->rows[r] = css_px_max(term, th_row_min(bucket, n, &out->baselines[r]));
         DCHECK(out->rows[r].px >= 0.0,
                "CSS 2.1 §17.5.3 Table height algorithms gave a grid row a NEGATIVE used height. Every term is "
                "a declared length floored at zero, a content height core/layout/block_flow.c floors at zero, a "
@@ -511,17 +461,14 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
                "sign, and the rectangle it would put through CSSOM VIEW is one no reader can tell from a "
                "measured one");
     }
-    /* ---- §17.5.3's spanning constraint --------------------------------------------------------------------------
-       "CSS 2.1 does not specify how cells that span more than one row affect row height calculations except
-       that the sum of the row heights involved must be great enough to encompass the cell spanning the rows."
-       A floor to satisfy; the recorded choice puts the whole deficit on the last spanned row, so rows above
-       stay where unspanned rows put them. One sweep in grid order suffices: steps only increase rows and each
-       re-reads the array, and the boundary assert re-checks every cell. A spanning cell's declared `height` is
-       folded in here because the row maximum is over cells in one row. */
+    /* §17.5.3 asks of a cell over several rows "that the sum of the row heights involved must be great enough to encompass
+       the cell spanning the rows", and leaves a row group's `height` undefined; Chrome's distribution answers both
+       (core/layout/table_height_distribution.h), and the boundary assert below re-checks every cell. */
+    need = grid->ncells == 0 ? NULL : layout_job_scratch_calloc(grid->ncells, sizeof *need);
+    CHECK(grid->ncells == 0 || need != NULL,
+          "out of memory holding the least heights of a table's cells that span several rows");
     for (i = 0; i < grid->ncells; i++) {
         const TableGridCell *c = &grid->cells[i];
-        CssPx need, have;
-        size_t k;
 
         if (c->rowspan == 1) continue;
         DCHECK(c->row + c->rowspan <= nrows,
@@ -547,20 +494,9 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
                    "encompass it below belong to a row group it is not in");
         }
 #endif
-        DCHECK(c->box.element != NULL, "an anonymous cell spans more than one row; table_grid places it 1x1");
-        need = css_px_max(th_cell_box_height(c->box.element), th_declared_term(c->box.element));
-        have = css_px_scale(used_spacing, (double) (c->rowspan - 1));
-        for (k = 0; k < c->rowspan; k++) have = css_px_add(have, out->rows[c->row + k]);
-        /* Named residual. Not covered: Chrome distributes a spanning cell's growth over its rows
-           (table_layout_utils.cc's DistributeRowspanCellToRows), and a row group's fixed `height` to its rows
-           before the table's own distribution; here the growth stands in the last spanned row and a group's
-           height only classifies it. Next diff: both, as callers of table_height_distribution.c's rows step.
-           Absence shows as a spanning cell taller than its rows, or a row group with a declared height, laid
-           out differently from Chrome. */
-        if (need.px > have.px)
-            out->rows[c->row + c->rowspan - 1] =
-                css_px_add(out->rows[c->row + c->rowspan - 1], css_px_sub(need, have));
+        need[i] = css_px_max(th_cell_box_height(c->box.element), th_cell_declared_term(c->box.element));
     }
+    table_height_distribute_groups(grid, used_spacing, need, out->rows);
     sum = th_spacing_total(used_spacing, nrows);
     for (r = 0; r < nrows; r++) sum = css_px_add(sum, out->rows[r]);
     /* ---- §17.5's last paragraph over the row groups, asserted against the sum above -------------------------
@@ -626,22 +562,20 @@ static void th_heights(TableRef table, const TableGrid *grid, bool assigned, Tab
            "array and sizing the box from `content` would lay them out in two different rectangles");
     for (i = 0; i < grid->ncells; i++) {
         const TableGridCell *c = &grid->cells[i];
-        CssPx need, have;
+        CssPx have;
         size_t k;
 
-        if (c->rowspan == 1 || c->box.element == NULL) continue;
-        need = css_px_max(th_cell_box_height(c->box.element), th_declared_term(c->box.element));
+        if (c->rowspan == 1) continue;
         have = css_px_scale(used_spacing, (double) (c->rowspan - 1));
         for (k = 0; k < c->rowspan; k++) have = css_px_add(have, out->rows[c->row + k]);
-        DCHECK(have.px >= need.px - 1e-9 * (1.0 + (need.px < 0.0 ? -need.px : need.px)),
+        DCHECK(have.px >= need[i].px - 1e-9 * (1.0 + need[i].px),
                "CSS 2.1 §17.5.3 Table height algorithms states the ONE thing it does require of a row-spanning "
                "cell — \"the sum of the row heights involved must be great enough to encompass the cell "
-               "spanning the rows\" — and the rows this cell covers do not encompass it. The pass above only "
-               "ever increases a row and re-reads the array per cell, so a violation here is two cells' "
-               "requirements having been satisfied against different copies of the heights");
+               "spanning the rows\" — and the rows this cell covers do not encompass it. The distribution only "
+               "ever increases a row");
     }
+    layout_job_scratch_free(need);
     layout_job_scratch_free(bucket);
-    if (have_widths) table_widths_release(&widths);
     table_box_rows_free(rows, nrows);
     DCHECK(out->content.px >= 0.0,
            "CSS 2.1 §17.5.3 gave a table a NEGATIVE used height. Every operand is a non-negative row height, a "
@@ -682,10 +616,11 @@ bool table_heights_question_run(LayoutQuestion q, LayoutAnswer *a)
     th_heights(table, &grid, q.code == 1, &h);
     table_grid_release(&grid);
     /* The answer and its rows live in the job's storage, which no memoized answer outlives. */
-    stored = layout_job_answer_storage(sizeof *stored + h.nrows * sizeof *h.rows);
+    stored = layout_job_answer_storage(sizeof *stored + 2 * h.nrows * sizeof *h.rows);
     *stored = h;
     stored->rows = h.nrows == 0 ? NULL : (CssPx *)(stored + 1);
-    if (h.nrows != 0) memcpy(stored->rows, h.rows, h.nrows * sizeof *h.rows);
+    stored->baselines = h.nrows == 0 ? NULL : stored->rows + h.nrows;
+    if (h.nrows != 0) memcpy(stored->rows, h.rows, 2 * h.nrows * sizeof *h.rows);
     table_heights_release(&h);
     a->table_heights = stored;
     return true;
@@ -702,16 +637,19 @@ static void th_read(TableRef table, const TableGrid *grid, bool assigned, TableU
     if (answer->nrows == 0 && grid->nrows != 0) {
         *out = *answer;
         out->nrows = grid->nrows;
-        out->rows = layout_job_scratch_calloc(grid->nrows, sizeof *out->rows);
+        out->rows = layout_job_scratch_calloc(2 * grid->nrows, sizeof *out->rows);
+        CHECK(out->rows != NULL, "out of memory copying CSS 2.1 §17.5.3's row heights");
+        out->baselines = out->rows + grid->nrows;
         return;
     }
     DCHECKF(answer->nrows == grid->nrows,
             "CSS 2.1 §17.5.3's answer holds %zu rows and the reader's grid of the same table %zu",
             answer->nrows, grid->nrows);
     *out = *answer;
-    out->rows = answer->nrows == 0 ? NULL : layout_job_scratch_alloc(answer->nrows * sizeof *out->rows);
+    out->rows = answer->nrows == 0 ? NULL : layout_job_scratch_alloc(2 * answer->nrows * sizeof *out->rows);
+    out->baselines = answer->nrows == 0 ? NULL : out->rows + answer->nrows;
     CHECK(answer->nrows == 0 || out->rows != NULL, "out of memory copying CSS 2.1 §17.5.3's row heights");
-    if (answer->nrows != 0) memcpy(out->rows, answer->rows, answer->nrows * sizeof *out->rows);
+    if (answer->nrows != 0) memcpy(out->rows, answer->rows, 2 * answer->nrows * sizeof *out->rows);
 }
 
 void table_heights(TableRef table, const TableGrid *grid, TableUsedHeights *out)
@@ -846,4 +784,96 @@ void table_heights_release(TableUsedHeights *h)
     layout_job_scratch_free(h->rows);
     h->rows = NULL;
     h->nrows = 0;
+}
+
+/* `table`'s leading border and padding on the block axis: an anonymous table's are the initial zeroes, or under CSS 2.1 §17.6.2 its
+   half-border. */
+static CssPx th_table_top_edge(TableRef table)
+{
+    if (table.element != NULL) return used_value_leading_edge_px(table.element, true);
+    return table_border_collapse_selected(table) ? table_collapsed_table_edges(table).top : css_px(0.0);
+}
+
+bool table_first_row_baseline_ask(TableRef table, CssPx *out, bool *has)
+{
+    const TableUsedHeights *heights;
+    CssPx base, lowest = css_px(0.0);
+    TableGrid grid;
+    bool ready = true, any = false;
+
+    *has = false;
+    *out = css_px(0.0);
+    if (!table_heights_question_ask(table, true, &heights)) return false;
+    if (heights->nrows == 0) return true;
+    base = heights->baselines[0];
+    table_grid_build(table, &grid);
+    /* A row with one baseline-aligned cell has that cell's baseline, and of one with none "the baseline of that row is the bottom
+       content edge of the lowest cell in the row" (css-tables-3 §3.10.2 "Row layout (first pass)"). */
+    for (size_t i = 0; i < grid.ncells && ready && base.px < 0.0; i++) {
+        lxb_dom_element_t *cell = grid.cells[i].box.element;
+        CssPx top, bottom, own, laid_out;
+        bool line;
+
+        if (grid.cells[i].row != 0 || grid.cells[i].rowspan != 1) continue;
+        ready = block_flow_first_line_box_baseline_ask(cell, &own, &line) && block_flow_laid_out_height_ask(cell, &laid_out);
+        if (!ready) break;
+        th_cell_vertical_edges_pair(cell, &top, &bottom);
+        if (th_cell_align(cell) == TH_ALIGN_BASELINE) {
+            base = css_px_add(top, line ? own : laid_out);
+        } else {
+            CssPx edge = css_px_sub(heights->rows[0], bottom);
+
+            lowest = any ? css_px_max(lowest, edge) : edge;
+            any = true;
+        }
+    }
+    table_grid_release(&grid);
+    if (!ready) return false;
+    if (base.px < 0.0) base = any ? lowest : heights->rows[0];
+    *out = css_px_add(css_px_add(th_table_top_edge(table), table_row_used_block_offset(heights, 0)), base);
+    *has = true;
+    return true;
+}
+
+/* How far baseline-aligned `cell`'s content is lowered to bring its baseline to its row's. False is "not yet". */
+static bool th_baseline_offset_ask(lxb_dom_element_t *cell, CssPx laid_out, CssPx *out)
+{
+    const TableUsedHeights *heights;
+    const TableGridCell *placed;
+    CssPx top, bottom, own, row;
+    TableRef table;
+    TableGrid grid;
+    bool has;
+
+    if (!table_box_table_of_ask(cell, &table) || !table_heights_question_ask(table, true, &heights)) return false;
+    table_grid_build(table, &grid);
+    placed = table_grid_cell_of(&grid, cell);
+    DCHECK(placed != NULL, "a table cell is in no row of the table it is inside");
+    row = placed != NULL && placed->row < heights->nrows ? heights->baselines[placed->row] : css_px(-1.0);
+    table_grid_release(&grid);
+    *out = css_px(0.0);
+    if (row.px < 0.0) return true;   /* the row's one baseline-aligned cell, or a row of none */
+    if (!block_flow_first_line_box_baseline_ask(cell, &own, &has)) return false;
+    th_cell_vertical_edges_pair(cell, &top, &bottom);
+    *out = css_px_max(css_px_sub(css_px_sub(row, top), has ? own : laid_out), css_px(0.0));
+    return true;
+}
+
+bool table_cell_content_offset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    CssPx content, laid_out, slack;
+    ThAlign align;
+
+    DCHECK(el != NULL && out != NULL, "a cell's content offset was asked with no element or nowhere to put it");
+    *out = css_px(0.0);
+    if (table_box_kind(css_computed_display(el)) != TABLE_BOX_CELL ||
+        vertical != css_logical_axis_is_vertical(el, CSS_LOGICAL_AXIS_BLOCK))
+        return true;
+    align = th_cell_align(el);
+    if (align == TH_ALIGN_TOP) return true;
+    if (!used_value_content_ask(el, true, &content) || !block_flow_laid_out_height_ask(el, &laid_out)) return false;
+    if (align == TH_ALIGN_BASELINE) return th_baseline_offset_ask(el, laid_out, out);
+    slack = css_px_max(css_px_sub(content, laid_out), css_px(0.0));
+    *out = align == TH_ALIGN_BOTTOM ? slack : layout_unit_truncate(css_px_scale(slack, 0.5));
+    return true;
 }

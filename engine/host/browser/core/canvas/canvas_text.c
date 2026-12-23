@@ -231,7 +231,7 @@ bool canvas_filter_effects(JSContext *realm, const char *value, const char *font
     DCHECK(size != NULL, "a context's font is no `font` value");
     base.size = cf_size(&base, size);
     free(size);
-    *out = css_filter_effects(realm, &metrics, specified, n);
+    *out = css_filter_effects(realm, &metrics, specified, NULL, n);
     free(specified);
     return true;
 }
@@ -491,7 +491,7 @@ void canvas_text_prepare(JSContext *ctx, const CanvasState *s, const char *text,
     font_matching_resolve(family, NULL, 0, fmin(fmax(cf_weight(weight), 1), 1000), &faces);
     if (s->direction != CANVAS_DIRECTION_INHERIT) rtl = s->direction == CANVAS_DIRECTION_RTL;
     cps = ct_code_points(text, len, &n);
-    css_font_selector_context_faces(ctx, family, weight, style, width, cps, n, &faces);
+    css_font_selector_context_faces(ctx, family, weight, style, width, out->size, cps, n, &faces);
     free(family);
     free(size);
     free(weight);

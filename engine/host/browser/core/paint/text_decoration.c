@@ -192,10 +192,11 @@ static double td_gap(double length, double dash, double gap)
 }
 
 /* A line of dashes or dots, stroked along its middle row: a dash two widths long, or three where a width is under 3, and a gap
-   of one or two; a dot a width across, round where the width is over 3 and else square and never spread to fit. */
+   of one or two; a dot a width across, round where the width is over 3 and else square and never spread to fit. The line
+   runs from one whole pixel to another. */
 static void td_broken(const TdPen *p)
 {
-    const double whole = td_round(p->thickness), length = p->x1 - p->x0;
+    const double whole = td_round(p->thickness), from = floor(p->x0), to = floor(p->x1), length = to - from;
     const double mid = td_round(p->y) + floor(floor(p->thickness) / 2.0) + (fmod(whole, 2.0) != 0.0 ? 0.5 : 0.0);
     const bool dotted = p->style == TD_DOTTED, round = dotted && whole > 3.0;
     const double dash = dotted ? whole : whole < 3.0 ? 3.0 * whole : 2.0 * whole;
@@ -208,15 +209,15 @@ static void td_broken(const TdPen *p)
 
     if (!round) {
         raster_path_init(&path);
-        for (double x = p->x0; x < p->x1; x += step) td_rect(p, &path, x, fmin(x + dash, p->x1), top, bottom - top);
-        td_lay(p, &path, (double[4]){ p->x0 - 1.0, top - 1.0, length + 2.0, bottom - top + 2.0 }, 0);
+        for (double x = from; x < to; x += step) td_rect(p, &path, x, fmin(x + dash, to), top, bottom - top);
+        td_lay(p, &path, (double[4]){ from - 1.0, top - 1.0, length + 2.0, bottom - top + 2.0 }, 0);
         return;
     }
     for (size_t i = 0; i < p->pieces; i++) {
         const TdPiece *c = &p->piece[i];
 
         raster_path_init(&path);
-        for (double x = p->x0 + whole / 2.0; x - r < c->r && x - whole / 2.0 < p->x1; x += step) {
+        for (double x = from + whole / 2.0; x - r < c->r && x - whole / 2.0 < to; x += step) {
             const double k = r * 0.5522847498307936;
 
             if (x + r <= c->l) continue;

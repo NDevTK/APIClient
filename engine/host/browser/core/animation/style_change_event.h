@@ -43,6 +43,9 @@ int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **wal
    start its font loads: the walk starts them, and runs for a pending visual update too, since written text is no cascade
    input. */
 int style_change_event_run_frame(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx);
+/* The same where the text's font loads start whoever is shown the document: at the end of its parse, as Chrome updates its
+   style there before the last delay of the `load` event is counted. */
+int style_change_event_run_loading(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx);
 /* The same over the Document `node` belongs to, whose realm must exist. */
 int style_change_event_run_for(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, lxb_dom_node_t *node);
 

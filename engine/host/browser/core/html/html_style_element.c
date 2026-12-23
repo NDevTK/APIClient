@@ -46,14 +46,16 @@ static JSValue g_key = JS_UNDEFINED;
 static int     g_id_set_disabled = -1;
 static bool    g_ready;
 
-/* Is this node an HTML `style` element? SVG has a `<style>` too and it is a DIFFERENT interface with its own
-   standard (SVGStyleElement), so the namespace is part of the question rather than an afterthought. */
+/* Whether `n` is a `style` element: HTML's, or SVG's, whose "attributes and semantics ... are the same as for the corresponding
+   element in HTML" (SVG 2 §6.2 "Inline style sheets: the 'style' element").
+   Named residual. Not covered: SVGStyleElement's own members, `sheet` and `disabled` among them. Next diff builds: that
+   interface over the same association. Absence shows as: `svgStyle.sheet` undefined where Chrome answers the sheet. */
 static bool style_element_is(lxb_dom_node_t *n)
 {
     size_t len = 0;
     const lxb_char_t *name;
 
-    if (!n || n->type != LXB_DOM_NODE_TYPE_ELEMENT || n->ns != LXB_NS_HTML) return false;
+    if (!n || n->type != LXB_DOM_NODE_TYPE_ELEMENT || (n->ns != LXB_NS_HTML && n->ns != LXB_NS_SVG)) return false;
     name = lxb_dom_element_local_name(lxb_dom_interface_element(n), &len);
     /* The LOCAL name, which is already lowercase for an HTML-namespace element however the markup spelled it —
        the qualified name would carry a prefix an XML-parsed document can give it. */
@@ -175,8 +177,9 @@ bool html_style_element_update_begin(lxb_dom_element_t *el, StyleBlockUpdate *u)
            content, then return." That is CSP §4.2.3 "Should element's inline type behavior be blocked by
            Content Security Policy?" with type "style", which §6.8.2 maps to `style-src-elem` and §6.8.3 falls
            back through `style-src` to `default-src`.
-           §6.7.3.3's nonce arm applies to an inline style as it does to an inline script. */
-        allowed = policy_allows_inline(csp_reporter(realm), document_policy(realm), CSP_INLINE_STYLE, el, nonce,
+           §6.7.3.3's nonce arm applies to an inline style as it does to an inline script.
+           A document drawn in another (document_set_drawn) has a policy of its own, and no file states one. */
+        allowed = document_is_drawn(n) || policy_allows_inline(csp_reporter(realm), document_policy(realm), CSP_INLINE_STYLE, el, nonce,
                                        (const char *)content, clen);
         JS_FreeCString(realm, nonce);
         JS_FreeValue(realm, nonce_slot);
@@ -269,7 +272,8 @@ void html_style_element_update_finish(StyleBlockUpdate *u)
        Named residual. Not covered: Chrome runs these steps for each of the removal and the insertion of a
        `textContent` write, so it queues two events where one is queued here. Next diff builds: children changed
        steps that say which of the two they are for. Absence shows as: one `load` after such a write. */
-    element_load_event_queue(realm, u->wrap, "load", TASK_SOURCE_NETWORKING, /*delays*/ true);
+    if (!document_is_drawn(node_of(u->wrap)))   /* whose elements no script reaches */
+        element_load_event_queue(realm, u->wrap, "load", TASK_SOURCE_NETWORKING, /*delays*/ true);
     JS_FreeValue(realm, u->wrap);
     *u = (StyleBlockUpdate)STYLE_BLOCK_UPDATE_NONE;
 }
@@ -360,7 +364,7 @@ void html_style_element_parsed(JSContext *ctx, lxb_dom_node_t *root, bool popped
    `Object.create(HTMLStyleElement.prototype).sheet` included — so the receiver is the PAGE'S input. */
 static bool style_receiver_ok(JSContext *ctx, JSValueConst this_val, const char *member)
 {
-    if (style_element_is(node_of(this_val))) return true;
+    if (style_element_is(node_of(this_val)) && node_of(this_val)->ns == LXB_NS_HTML) return true;
     JS_ThrowTypeError(ctx, "HTMLStyleElement.%s was reached on something that is not a <style> element", member);
     return false;
 }

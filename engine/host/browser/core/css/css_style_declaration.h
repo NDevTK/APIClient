@@ -27,6 +27,8 @@ void cssom_init(JSContext *ctx);
    and none of those survives into a cascaded value. The one exception is the one §7.3.4 states — a `revert` in
    the user-agent origin "is equivalent to unset" — which is answered as that keyword for §7 to resolve. */
 char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
+/* The same, borrowed from the element's cascaded style until its record lets it go. */
+const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name);
 /* The location of the style sheet the declaration that value came from is in, or NULL for an embedded sheet, a style
    attribute and another origin. BORROWED for the current job. */
 const char *cssom_cascaded_sheet(lxb_dom_element_t *el, const char *name);

@@ -352,19 +352,6 @@ bool block_flow_run_generates_box(lxb_dom_element_t *el, BlockFlowRun run);
    text that follows a legend directly. */
 bool block_flow_run_is_first(lxb_dom_element_t *el, BlockFlowRun run);
 
-/* CSS 2.2 §9.2.1 "Block-level elements and block boxes": "non-replaced table cells are block containers", so
-   CSS 2.1 §17.2.1's anonymous cell (`cell->element == NULL`, core/layout/table_box.h) holds one block container's
-   content, `[first, end)` of `cell->container`'s sequence, and inherits from that container (§9.2.1.1: "The
-   properties of anonymous boxes are inherited from the enclosing non-anonymous box"). Where every member
-   generates an inline-level box or none, the cell "contains no block-level boxes" and establishes one §9.4.2
-   inline formatting context, answered as the run of the container's content its range is, which the intrinsic
-   sizes, the line boxes and the paint of that context take with the container as their style. A block-level
-   member or a float crashes naming the block container over a range it needs; an inline box broken around a
-   block-level box crashes in the walk that meets it. The members' styles are the container's sequence's
-   (core/layout/table_box.h's `table_box_ask`). */
-BlockFlowRun block_flow_anonymous_cell_run(const TableBoxCell *cell);
-
-
 /* CSS 2.2 §9.4.2's condition over `el`'s whole content: "an inline formatting context is established by a block
    container box that contains no block-level boxes". It names the one shape of §9.4.2's context that has an
    element; a mixed container answers false, since its runs are §9.2.1.1's anonymous block boxes. It is exported

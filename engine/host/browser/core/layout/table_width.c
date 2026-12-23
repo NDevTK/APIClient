@@ -21,6 +21,7 @@
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
+#include "core/layout/table_column_distribution.h"
 #include "core/layout/table_column_width.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_width.h"
@@ -60,8 +61,8 @@ static CssPx tw_spacing_total(CssPx spacing, size_t ncols)
    Under §17.6.2 The collapsing border model: "Also, in this model, a table does not have padding (but does
    have margins)", and "The left border width of the table is half of the first cell's collapsed left border,
    and the right border width of the table is half of the last cell's collapsed right border."
-   core/layout/table_border_collapse.h answers that pair; perimeter cells are charged nothing there, so the two
-   meet at the grid line. */
+   core/layout/table_border_collapse.h answers that pair, the outer halves of the
+   perimeter's borders: the inner halves are the outermost cells'. */
 static CssPx tw_table_edges(TableRef ref, bool collapsing)
 {
     static const char *const PADDINGS[2] = { "padding-left", "padding-right" };
@@ -223,30 +224,18 @@ static CssPx tw_capmin(TableRef table)
     return capmin;
 }
 
-/* ---- The distribution -------------------------------------------------------------------------------------
-   §17.5.2.2: "If the used width is greater than MIN, the extra width should be distributed over the columns";
-   §17.5.2.1: "If the table is wider than the columns, the extra space should be distributed over the
-   columns". Neither says how, so the recorded reading splits the extra in proportion to each column's
-   headroom (max less min), equally when all headroom is zero or (fixed algorithm, `head` NULL) absent.
-   A column may end wider than its maximum: MAX chose the used width, it does not cap columns. The last column
-   takes the remainder so the shares sum to `extra`. The ratio uses `css_px_div`, which carries both operands'
-   environment facts (a `rem` cell, a viewport-derived containing block); a `double` divide would drop them. */
-static void tw_distribute(CssPx *cols, const TableColumnWidth *head, size_t n, CssPx extra)
+/* ---- §17.5.2.1's distribution ------------------------------------------------------------------------------
+   "If the table is wider than the columns, the extra space should be distributed over the columns", which does not say how:
+   equally, as the recorded reading. The last column takes the remainder, so the shares sum to `extra`. */
+static void tw_distribute(CssPx *cols, size_t n, CssPx extra)
 {
-    CssPx weight_total = css_px(0.0);
     CssPx given = css_px(0.0);
     size_t i;
 
     if (n == 0 || extra.px <= 0.0) return;
-    if (head != NULL)
-        for (i = 0; i < n; i++) weight_total = css_px_add(weight_total, css_px_sub(head[i].max, head[i].min));
     for (i = 0; i < n; i++) {
-        CssPx share;
+        CssPx share = i + 1 == n ? css_px_sub(extra, given) : css_px_scale(extra, 1.0 / (double) n);
 
-        if (i + 1 == n) share = css_px_sub(extra, given);
-        else if (head != NULL && weight_total.px > 0.0)
-            share = css_px_mul(css_px_sub(head[i].max, head[i].min), css_px_div(extra, weight_total));
-        else share = css_px_scale(extra, 1.0 / (double) n);
         cols[i] = css_px_add(cols[i], share);
         given = css_px_add(given, share);
     }
@@ -289,13 +278,19 @@ static void tw_require_table_box(TableRef ref)
    required by the columns plus cell spacing or borders (MAX)". The spacing is `spacing_total`, zero under
    §17.6.2 The collapsing border model, where borders arrive inside the column widths. Both entries use this
    one sum; the order relation is asserted here since table_column_width.c asserts it per column. */
+/* The width no containing block reaches that a table takes where no finite one satisfies its columns' percentages (Blink's
+   kTableMaxInlineSize). */
+#define TW_UNBOUNDED 1000000.0
+
 typedef struct {
     CssPx min;   /* §17.5.2.2's MIN */
     CssPx max;   /* §17.5.2.2's MAX */
 } TwColumnSums;
 
-static TwColumnSums tw_column_sums(const TableColumnWidth *head, size_t n, CssPx spacing_total)
+static TwColumnSums tw_column_sums(const TableColumnWidth *head, size_t n, CssPx spacing_total, bool percentages)
 {
+    CssPx by_percent = css_px(0.0), rest = css_px(0.0);
+    double percent = 0.0;
     TwColumnSums s;
     size_t i;
 
@@ -307,7 +302,16 @@ static TwColumnSums tw_column_sums(const TableColumnWidth *head, size_t n, CssPx
     for (i = 0; i < n; i++) {
         s.min = css_px_add(s.min, head[i].min);
         s.max = css_px_add(s.max, head[i].max);
+        if (!head[i].has_percent) {
+            rest = css_px_add(rest, head[i].max);
+        } else if (percentages) {
+            percent += head[i].percent;
+            if (head[i].percent > 0.0) by_percent = css_px_max(by_percent, css_px_scale(head[i].max, 100.0 / head[i].percent));
+        }
     }
+    if (percent >= 100.0 && rest.px > 0.0) by_percent = css_px(TW_UNBOUNDED);
+    else if (percent > 0.0 && percent < 100.0) by_percent = css_px_max(by_percent, css_px_scale(rest, 100.0 / (100.0 - percent)));
+    s.max = css_px_max(s.max, css_px_add(by_percent, spacing_total));
     DCHECK(s.min.px >= 0.0 && s.max.px >= s.min.px,
            "CSS 2.1 §17.5.2.2's MIN and MAX came out NEGATIVE or CROSSED. Every term of either is a "
            "non-negative column width or the same non-negative spacing total, and core/layout/"
@@ -356,16 +360,16 @@ static void tw_auto_layout(TableRef table, const TableGrid *grid, CssPx spacing,
     TableColumnWidth *head = NULL;
     TwColumnSums sums;
     CssPx min_sum, max_sum, capmin, used;
-    size_t n, i;
+    size_t n;
 
-    n = table_column_widths(table, grid, &head);
+    n = table_column_widths(table, grid, spacing, &head);
     DCHECK(n == grid->ncols,
            "CSS 2.1 §17.5.2.2's four steps answered a different number of columns than the grid they were run "
            "over holds — that entry answers `grid->ncols` and nothing else, so the two have come apart");
     DCHECK(head != NULL || n == 0,
            "CSS 2.1 §17.5.2.2's four steps answered a non-zero column count with no array — that entry stores "
            "NULL only for a grid with no columns");
-    sums = tw_column_sums(head, n, tw_spacing_total(spacing, n));
+    sums = tw_column_sums(head, n, tw_spacing_total(spacing, n), true);
     min_sum = sums.min;
     max_sum = sums.max;
     capmin = tw_capmin(table);
@@ -390,8 +394,8 @@ static void tw_auto_layout(TableRef table, const TableGrid *grid, CssPx spacing,
         CHECK(out->columns != NULL,
               "CSS 2.1 §17.5.2.2's final rules could not allocate one used width per grid column of the table "
               "being laid out");
-        for (i = 0; i < n; i++) out->columns[i] = head[i].min;
-        tw_distribute(out->columns, head, n, css_px_sub(used, min_sum));
+        table_column_distribute(head, n, css_px_max(css_px_sub(used, tw_spacing_total(spacing, n)), css_px(0.0)), true,
+                                out->columns);
     }
     layout_job_scratch_free(head);
     out->content = used;
@@ -493,8 +497,6 @@ static void tw_fixed_layout(TableRef table, const TableGrid *grid, CssPx spacing
         size_t c;
 
         if (cell->row != 0) continue;
-        /* §17.2.1 Anonymous table objects' anonymous cell has no element and declares no `width`. */
-        if (cell->box.element == NULL) continue;
         cw = css_computed_length(cell->box.element, "width");
         if (css_length_is_keyword(cw, CSS_KEYWORD_AUTO)) continue;
         if (cw.kind == CSS_LENGTH_ABSOLUTE) {
@@ -554,7 +556,7 @@ static void tw_fixed_layout(TableRef table, const TableGrid *grid, CssPx spacing
        the extra space should be distributed over the columns." Step 3 has already spent the surplus unless the
        first row declared every column. */
     out->content = css_px_max(declared, sum);
-    tw_distribute(out->columns, NULL, n, css_px_sub(out->content, sum));
+    tw_distribute(out->columns, n, css_px_sub(out->content, sum));
     layout_job_scratch_free(assigned);
     table_column_boxes_release(&boxes);
 }
@@ -623,9 +625,8 @@ static void tw_widths(TableRef table, const TableGrid *grid, bool assigned, Tabl
        and border)", which is the used columns plus the spacing, so `columns` and `content` describe one box.
        A zero-column table is exempt (no cells, yet its declared `width` and CAPMIN still apply). The tolerance
        is IEEE rounding: `tw_distribute` and this sum add the same terms in different orders.
-       Under §17.6.2 the spacing is zero and the relation is `content` equals the columns: the row-width
-       equation's two half-borders are the table box's (in `edges`), perimeter cells are charged neither, and
-       each interior line is charged once as two neighbouring halves. */
+       Under §17.6.2 the spacing is zero and the relation is `content` equals the columns: each line is charged
+       to its cells by the half inside them, and the perimeter's outer halves are the table box's (in `edges`). */
     DCHECK(out->ncols == 0 ||
                slack.px <= 1e-9 * (1.0 + (out->content.px < 0.0 ? -out->content.px : out->content.px)),
            "CSS 2.1 §17.6 Borders' definition of a table's width — §17.6.1 The separated borders model's "
@@ -720,13 +721,24 @@ void table_widths_unassigned(TableRef table, const TableGrid *grid, TableUsedWid
    shrink-to-fit for a table in a float. `tw_table_edges` would be one (its percentage padding resolves
    against the containing block) and is not needed: the answer is a content-box width and the table's own
    edges are the caller's css-sizing-3 §3.3 conversion. */
+/* Whether `ref` is inside a table cell. The intrinsic sizes of such a table leave its columns' percentages out, as Blink's
+   TableNode::AllowColumnPercentages does, so a table in an `auto` cell is no wider than its content. */
+static bool tw_is_in_cell(TableRef ref)
+{
+    lxb_dom_element_t *box = table_ref_key(ref);
+
+    while ((box = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(box)))) != NULL)
+        if (table_box_kind(css_computed_display(box)) == TABLE_BOX_CELL) return true;
+    return false;
+}
+
 IntrinsicInlineSizes table_intrinsic_inline_sizes(TableRef table, const TableGrid *grid)
 {
     TableColumnWidth *head = NULL;
     IntrinsicInlineSizes out;
     TwColumnSums sums;
     CssBorderSpacing spacing;
-    CssPx capmin;
+    CssPx capmin, used_spacing;
     bool collapsing;
     size_t n;
 
@@ -739,11 +751,12 @@ IntrinsicInlineSizes table_intrinsic_inline_sizes(TableRef table, const TableGri
        MAX ("plus cell spacing or borders") and comes from `tw_used_spacing`, not the property. */
     collapsing = table_border_collapse_selected(table);
     spacing = css_computed_border_spacing(table_ref_inherited_style(table));
-    n = table_column_widths(table, grid, &head);
+    used_spacing = tw_used_spacing(spacing.horizontal, collapsing);
+    n = table_column_widths(table, grid, used_spacing, &head);
     DCHECK(n == grid->ncols,
            "CSS 2.1 §17.5.2.2's four steps answered a different number of columns than the grid they were run "
            "over holds — that entry answers `grid->ncols` and nothing else, so the two have come apart");
-    sums = tw_column_sums(head, n, tw_spacing_total(tw_used_spacing(spacing.horizontal, collapsing), n));
+    sums = tw_column_sums(head, n, tw_spacing_total(used_spacing, n), !tw_is_in_cell(table));
     layout_job_scratch_free(head);
     /* CAPMIN is a term of both sizes: css-tables-3 §3.9.1's rule holds it at both containing blocks,
        max(CAPMIN, MIN) at zero and max(MAX, CAPMIN) at infinity. The caption is the wrapper's (§17.4), but
@@ -800,14 +813,6 @@ CssPx table_cell_used_border_box(const TableUsedWidths *widths, const TableGridC
            "which CSS 2.1 §17.6.1 The separated borders model states \"Lengths may not be negative\" of — so "
            "this is arithmetic that lost a sign rather than a document");
     return w;
-}
-
-CssPx table_anonymous_cell_used_content_width(TableRef table, const TableUsedWidths *widths,
-                                              const TableGridCell *cell)
-{
-    DCHECK(cell != NULL && cell->box.element == NULL, "an anonymous cell's width was asked of an element cell");
-    return css_px_max(css_px_sub(table_cell_used_border_box(widths, cell), table_anonymous_cell_edges(table)),
-                      css_px(0.0));
 }
 
 void table_widths_release(TableUsedWidths *w)

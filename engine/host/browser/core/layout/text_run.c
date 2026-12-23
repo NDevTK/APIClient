@@ -468,7 +468,6 @@ static void tr_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb
 void text_run_measure_text_begin(TextRunMeasure *m, const lxb_dom_node_t *text, TextRunText *t)
 {
     const lxb_dom_character_data_t *cd = (const lxb_dom_character_data_t *)text;
-    lxb_dom_node_t *parent;
 
     DCHECK(m != NULL && text != NULL && t != NULL,
            "a text run was measured with no accumulator, no node or nowhere to hold it");
@@ -481,11 +480,7 @@ void text_run_measure_text_begin(TextRunMeasure *m, const lxb_dom_node_t *text, 
        element tree". So the run's computed values are its flat-tree parent's: a shadow host for a shadow root's
        child, and a slot or a `contents` element where css-display-3 §2.5 splices that parent out of the box
        tree. */
-    parent = flat_tree_parent(text);
-    DCHECK(parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT,
-           "a text node in an inline formatting context has no flat-tree parent element, so the walk that "
-           "reached it left the flat tree (core/layout/box_tree.h walks only flat-tree children)");
-    tr_text_begin(m, lxb_dom_interface_element(parent), cd->data.data, cd->data.data == NULL ? 0 : cd->data.length,
+    tr_text_begin(m, box_tree_text_style(text), cd->data.data, cd->data.data == NULL ? 0 : cd->data.length,
                   t);
     t->src = text;
 }
@@ -661,7 +656,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
 {
     lxb_dom_element_t *style = m->items[r->lo].style;
     HarfBuzzShapeRequest q;
-    hb_feature_t features[FONT_FEATURES_MAX];
+    hb_feature_t *features;
     ThreadWorkSpan span;
     uint32_t *text;
     size_t n, len;
@@ -675,8 +670,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     q.font_size_px = tr_font_size(m, r).px;
     q.script = r->script;
     q.rtl = r->rtl;
-    q.features = features;
-    q.feature_count = font_features_of(style, r->caps.feature, features);
+    q.features = features = font_features_of(style, r->caps.feature, &q.feature_count);
     q.map = r->caps.map;
     q.case_locale = "";
     if (q.map != SMALL_CAPS_KEEP_CASE) {
@@ -690,6 +684,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     thread_work_end(&span, THREAD_WORK_TEXT_SHAPE, to - from);
     thread_work_charge(THREAD_WORK_TEXT_SHAPE, to - from);
     free(text);
+    lexbor_free(features);
     return n;
 }
 

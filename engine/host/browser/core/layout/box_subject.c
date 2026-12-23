@@ -18,18 +18,7 @@ const char *box_subject_computed(lxb_dom_element_t *el, const char *name, char *
     if (buf == NULL || cap == 0) return "(nowhere to compose a computed value)";
     if (el == NULL) return "(no element)";
     if (strcmp(name, "display") == 0) return css_display_name(css_computed_display(el), buf, cap);
-    if (css_computed_models_keyword(name)) {
-        n = snprintf(buf, cap, "%s", css_keyword_name(css_computed_keyword(el, name)));
-        return n < 0 ? "(computed value unavailable)" : buf;
-    }
-    if (css_computed_models_align(name)) {
-        v = css_align_serialize(css_property_id_of(name), css_computed_align(el, name));
-        n = snprintf(buf, cap, "%s", v);
-        free(v);
-        return n < 0 ? "(computed value unavailable)" : buf;
-    }
-    v = css_computed_value(el, name);
-    if (v == NULL) return "(no computed value)";
+    v = css_computed_serialize(el, css_property_id_of(name));
     n = snprintf(buf, cap, "%s", v);
     free(v);
     return n < 0 ? "(computed value unavailable)" : buf;

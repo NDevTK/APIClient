@@ -185,6 +185,43 @@ void raster_surface_composite(RasterSurface *dst, const RasterSurface *src, doub
     }
 }
 
+void raster_surface_combine_alpha(RasterSurface *dst, const RasterSurface *src, RasterAlphaOp op)
+{
+    DCHECKF(src->width == 0 || src->height == 0 ||
+            (src->x >= dst->x && src->y >= dst->y && src->x + src->width <= dst->x + dst->width &&
+             src->y + src->height <= dst->y + dst->height),
+            "a %dx%d mask at (%d, %d) is not inside the %dx%d surface at (%d, %d) it is combined with", src->width, src->height,
+            src->x, src->y, dst->width, dst->height, dst->x, dst->y);
+    for (int r = 0; r < dst->height; r++) {
+        uint8_t *q = dst->px + (size_t)r * (size_t)dst->width * 4 + 3;
+        int y = dst->y + r - src->y;
+
+        for (int c = 0; c < dst->width; c++, q += 4) {
+            int x = dst->x + c - src->x;
+            double b = *q / 255.0, a = 0.0;
+
+            if (x >= 0 && x < src->width && y >= 0 && y < src->height)
+                a = src->px[((size_t)y * (size_t)src->width + (size_t)x) * 4 + 3] / 255.0;
+            switch (op) {
+            case RASTER_ALPHA_ADD:       b = a + b - a * b; break;
+            case RASTER_ALPHA_SUBTRACT:  b = a * (1.0 - b); break;
+            case RASTER_ALPHA_INTERSECT: b = a * b; break;
+            case RASTER_ALPHA_EXCLUDE:   b = a + b - 2.0 * a * b; break;
+            }
+            *q = raster_surface_quantize(b);
+        }
+    }
+}
+
+void raster_surface_luminance_to_alpha(RasterSurface *s)
+{
+    for (size_t i = 0, n = (size_t)s->width * (size_t)s->height; i < n; i++) {
+        uint8_t *q = s->px + i * 4;
+
+        q[3] = raster_surface_quantize((0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]) / 255.0 * (q[3] / 255.0));
+    }
+}
+
 void raster_surface_get(const RasterSurface *s, int x, int y, uint8_t rgba[4])
 {
     DCHECKF(x >= s->x && x - s->x < s->width && y >= s->y && y - s->y < s->height,

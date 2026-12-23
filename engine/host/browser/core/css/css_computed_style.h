@@ -31,6 +31,13 @@ typedef union {
     CssTabSize       tab_size;        /* CSS_COMPUTED_SHAPE_TAB_SIZE */
     CssTextIndent    text_indent;     /* CSS_COMPUTED_SHAPE_TEXT_INDENT */
     CssStyleColor    color;           /* CSS_COMPUTED_SHAPE_COLOR */
+    CssGridLine      grid_line;       /* CSS_COMPUTED_SHAPE_GRID_LINE; the record owns its name */
+    CssGridAutoFlow  grid_auto_flow;  /* CSS_COMPUTED_SHAPE_GRID_AUTO_FLOW */
+    CssPerspective   perspective;     /* CSS_COMPUTED_SHAPE_PERSPECTIVE */
+    /* The record owns these three, whose size would be every value's; NULL is `none`, which an origin has not. */
+    CssTransformList     *transform_list;      /* CSS_COMPUTED_SHAPE_TRANSFORM_LIST */
+    CssTransformFunction *transform_function;  /* CSS_COMPUTED_SHAPE_TRANSFORM_FUNCTION */
+    CssTransformOrigin   *origin;              /* CSS_COMPUTED_SHAPE_ORIGIN */
 } CssComputedValue;
 
 typedef struct CssComputedStyle CssComputedStyle;
@@ -49,9 +56,13 @@ lxb_dom_element_t *css_computed_style_element(const CssComputedStyle *s);
           "cascade reader that is not a step machine owning a job; BUILD it as one (enter the job before the read), " \
           "as CSSOM VIEW §6's members in core/dom/element_view.c do")
 
+/* Inside a hold: the ask a held value answers. True and `*out` when `el`'s record holds `id`, a part the value owns
+   borrowed until the record is released; false marks nothing, and its one caller goes on to `ask`. */
+bool css_computed_style_find(lxb_dom_element_t *el, CssPropertyId id, CssComputedValue *out);
+
 /* Inside a hold: answers true and writes `*out` when `el`'s record holds `id`; a text arm is borrowed until the
    record is released. False marks the pair as being derived, and its one caller derives it and reports it
-   with `answer` with no return between the two, which takes a text arm's ownership; asking a pair already
+   with `answer` with no return between the two, which takes ownership of what the value owns; asking a pair already
    being derived is a derivation that depends on itself, and crashes. */
 bool css_computed_style_ask(lxb_dom_element_t *el, CssPropertyId id, CssComputedValue *out);
 void css_computed_style_answer(lxb_dom_element_t *el, CssPropertyId id, const CssComputedValue *v);

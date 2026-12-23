@@ -378,6 +378,23 @@ static CssTransformMatrix3d css_tm_of_list(const CssTransformList *list, const C
     return out;
 }
 
+/* The same product over an element's operations. */
+static CssTransformMatrix3d css_tm_of_operations(const CssTransformOperations *ops, const CssPx *ref)
+{
+    CssTransformMatrix3d out = css_tm4_identity(), fm;
+    size_t i;
+
+    for (i = 0; i < ops->own_n; i++) {
+        fm = css_tm_of_function(ops->own[i], ref);
+        out = css_tm4_multiply(&out, &fm);
+    }
+    for (i = 0; ops->list != NULL && i < ops->list->n; i++) {
+        fm = css_tm_of_function(&ops->list->fn[i], ref);
+        out = css_tm4_multiply(&out, &fm);
+    }
+    return out;
+}
+
 CssTransformMatrix3d css_transform_list_matrix3d(const CssTransformList *list)
 {
     size_t i, k;
@@ -415,31 +432,31 @@ static CssTransformMatrix css_tm4_flatten(const CssTransformMatrix3d *m)
     return out;
 }
 
-/* Whether `list` reads the reference box on each axis through a percentage translation. */
+/* Whether `fn` reads the reference box on each axis through a percentage translation, added to `*x` and `*y`. */
+static void css_tm_function_reads(const CssTransformFunction *fn, bool *x, bool *y)
+{
+    switch (fn->kind) {
+    case CSS_TF_TRANSLATE:
+    case CSS_TF_TRANSLATE3D:
+        *x |= fn->length[0].kind != CSS_LENGTH_ABSOLUTE;
+        *y |= fn->argc > 1 && fn->length[1].kind != CSS_LENGTH_ABSOLUTE;
+        break;
+    case CSS_TF_TRANSLATE_X:
+        *x |= fn->length[0].kind != CSS_LENGTH_ABSOLUTE;
+        break;
+    case CSS_TF_TRANSLATE_Y:
+        *y |= fn->length[0].kind != CSS_LENGTH_ABSOLUTE;
+        break;
+    default:
+        break;
+    }
+}
+
 static void css_tm_list_reads(const CssTransformList *list, bool *x, bool *y)
 {
     size_t i;
 
-    *x = *y = false;
-    for (i = 0; i < list->n; i++) {
-        const CssTransformFunction *fn = &list->fn[i];
-
-        switch (fn->kind) {
-        case CSS_TF_TRANSLATE:
-        case CSS_TF_TRANSLATE3D:
-            *x |= fn->length[0].kind != CSS_LENGTH_ABSOLUTE;
-            *y |= fn->argc > 1 && fn->length[1].kind != CSS_LENGTH_ABSOLUTE;
-            break;
-        case CSS_TF_TRANSLATE_X:
-            *x |= fn->length[0].kind != CSS_LENGTH_ABSOLUTE;
-            break;
-        case CSS_TF_TRANSLATE_Y:
-            *y |= fn->length[0].kind != CSS_LENGTH_ABSOLUTE;
-            break;
-        default:
-            break;
-        }
-    }
+    for (i = 0; list != NULL && i < list->n; i++) css_tm_function_reads(&list->fn[i], x, y);
 }
 
 /* An origin's offsets from the top left corner of `el`'s reference box, whose size is `ref` where the caller
@@ -487,7 +504,7 @@ static bool css_tm_origin_used_ask(lxb_dom_element_t *el, CssTransformOrigin o)
 
 CssTransformMatrix css_transform_matrix_svg_local(lxb_dom_element_t *el, const double *given, double vw, double vh)
 {
-    CssTransformList list;
+    CssTransformOperations ops;
     CssTransformMatrix3d m, t;
     CssPx origin[3], ref[2];
     double own[4];
@@ -495,7 +512,7 @@ CssTransformMatrix css_transform_matrix_svg_local(lxb_dom_element_t *el, const d
 
     DCHECK(el != NULL && css_transform_category(el) == CSS_TRANSFORMABLE_SVG,
            "an SVG element's own transformation matrix was asked of an element SVG 2 does not lay out");
-    if (!css_transform_composed_list(el, &list)) return css_transform_matrix_identity();
+    if (!css_transform_operations(el, &ops)) return css_transform_matrix_identity();
     if (box == NULL) {
         svg_geometry_reference_box(el, vw, vh, own);
         box = own;
@@ -505,9 +522,8 @@ CssTransformMatrix css_transform_matrix_svg_local(lxb_dom_element_t *el, const d
        property". */
     ref[0] = css_px(box[2]);
     ref[1] = css_px(box[3]);
-    m = css_tm_of_list(&list, ref);
-    css_transform_list_free(&list);
-    css_tm_origin_offsets(el, css_computed_transform_origin(el), ref, origin);
+    m = css_tm_of_operations(&ops, ref);
+    css_tm_origin_offsets(el, *css_computed_transform_origin(el), ref, origin);
     origin[0] = css_px_add(origin[0], css_px(box[0]));
     origin[1] = css_px_add(origin[1], css_px(box[1]));
     t = css_tm4_translation(origin[0], origin[1], origin[2]);
@@ -523,14 +539,14 @@ void css_transform_origin_used(lxb_dom_element_t *el, CssPx out[3])
     DCHECK(el != NULL && out != NULL && css_transform_is_transformable(el),
            "css-transforms-1 §4's used transform-origin was asked of no element, with nowhere to put it, or of "
            "an element its `Applies to: transformable elements` line excludes");
-    css_tm_origin_used(el, css_computed_transform_origin(el), out);
+    css_tm_origin_used(el, *css_computed_transform_origin(el), out);
 }
 
 bool css_transform_origin_used_ask(lxb_dom_element_t *el)
 {
     DCHECK(el != NULL && css_transform_is_transformable(el),
            "css-transforms-1 §4's used transform-origin was asked of no element or of one it does not apply to");
-    return css_tm_origin_used_ask(el, css_computed_transform_origin(el));
+    return css_tm_origin_used_ask(el, *css_computed_transform_origin(el));
 }
 
 void css_perspective_origin_used(lxb_dom_element_t *el, CssPx out[3])
@@ -538,7 +554,7 @@ void css_perspective_origin_used(lxb_dom_element_t *el, CssPx out[3])
     DCHECK(el != NULL && out != NULL && css_transform_is_transformable(el),
            "css-transforms-2 §9's used perspective-origin was asked of no element, with nowhere to put it, or "
            "of an element its `Applies to: transformable elements` line excludes");
-    css_tm_origin_used(el, css_computed_perspective_origin(el), out);
+    css_tm_origin_used(el, *css_computed_perspective_origin(el), out);
 }
 
 bool css_perspective_origin_used_ask(lxb_dom_element_t *el)
@@ -546,15 +562,15 @@ bool css_perspective_origin_used_ask(lxb_dom_element_t *el)
     DCHECK(el != NULL && css_transform_is_transformable(el),
            "css-transforms-2 §9's used perspective-origin was asked of no element or of one it does not apply "
            "to");
-    return css_tm_origin_used_ask(el, css_computed_perspective_origin(el));
+    return css_tm_origin_used_ask(el, *css_computed_perspective_origin(el));
 }
 
 /* What `el`'s matrix reads of layout, decided from its computed values alone. `anchored` is false when the
    list's linear part is the identity: §2's origin bracket T(o)·M·T(−o) is then M exactly for every o, and so
    is the conjugation by the element's own position, so neither is read. */
 typedef struct {
-    bool               applies;      /* a transformable element with a `<transform-list>` */
-    CssTransformList   list;
+    bool               applies;      /* a transformable element with a transform function */
+    CssTransformOperations ops;
     CssTransformOrigin origin;
     bool               anchored;
     bool               read_x, read_y;   /* the reference box's width and height */
@@ -566,9 +582,12 @@ typedef struct {
 static lxb_dom_element_t *css_tm_perspective_parent(lxb_dom_element_t *el, CssPx *d)
 {
     lxb_dom_element_t *parent = css_parent_element(el);
+    CssPerspective p;
 
-    if (parent == NULL || !css_transform_is_transformable(parent) || !css_computed_perspective(parent, d))
-        return NULL;
+    if (parent == NULL) return NULL;
+    p = css_computed_perspective(parent);
+    if (p.none || !css_transform_is_transformable(parent)) return NULL;
+    *d = p.depth;
     return parent;
 }
 
@@ -610,6 +629,7 @@ static bool css_tm_perspective_matrix_ask(lxb_dom_element_t *parent)
 static void css_tm_plan(lxb_dom_element_t *el, CssTmPlan *p)
 {
     CssTransformMatrix3d linear;
+    size_t i;
 
     memset(p, 0, sizeof *p);
     /* An SVG element under another one maps into its parent's user coordinate system, which is not the CSS
@@ -627,20 +647,21 @@ static void css_tm_plan(lxb_dom_element_t *el, CssTmPlan *p)
     }
     /* §3 "The transform Property"'s `Applies to: transformable elements` first, so a declaration on a box it
        does not apply to moves nothing, as core/css/css_transform.h states. */
-    if (!css_transform_is_transformable(el) || !css_transform_composed_list(el, &p->list)) return;
-    linear = css_tm_of_list(&p->list, NULL);
+    if (!css_transform_operations(el, &p->ops) || !css_transform_is_transformable(el)) return;
+    linear = css_tm_of_operations(&p->ops, NULL);
     p->applies = true;
     p->anchored = !css_tm4_is_translation(&linear);
-    css_tm_list_reads(&p->list, &p->read_x, &p->read_y);
+    for (i = 0; i < p->ops.own_n; i++) css_tm_function_reads(p->ops.own[i], &p->read_x, &p->read_y);
+    css_tm_list_reads(p->ops.list, &p->read_x, &p->read_y);
     p->content_box = css_computed_transform_box_is_content(el);
     if (!p->anchored) return;
-    p->origin = css_computed_transform_origin(el);
+    p->origin = *css_computed_transform_origin(el);
     p->read_x |= p->origin.x.kind != CSS_LENGTH_ABSOLUTE;
     p->read_y |= p->origin.y.kind != CSS_LENGTH_ABSOLUTE;
 }
 
-/* The 4x4 of the plan's list within its origin bracket. Consumes the plan's list. */
-static CssTransformMatrix3d css_tm_element_own4(lxb_dom_element_t *el, CssTmPlan *pp)
+/* The 4x4 of the plan's functions within its origin bracket. */
+static CssTransformMatrix3d css_tm_element_own4(lxb_dom_element_t *el, const CssTmPlan *pp)
 {
     CssTransformMatrix3d m, t;
     CssTmPlan p = *pp;
@@ -649,8 +670,7 @@ static CssTransformMatrix3d css_tm_element_own4(lxb_dom_element_t *el, CssTmPlan
 
     if (p.read_x) ref[0] = css_tm_reference_size(el, false);
     if (p.read_y) ref[1] = css_tm_reference_size(el, true);
-    m = css_tm_of_list(&p.list, ref);
-    css_transform_list_free(&p.list);
+    m = css_tm_of_operations(&p.ops, ref);
     if (p.anchored) {
         /* css-transforms-2 §6's steps 2 and 8 bracket the product by the origin's X, Y and Z, which §4
            measures from the reference box's top-left corner and §5 places there ("A reference box adds an
@@ -722,18 +742,18 @@ static void css_tm_resolved_box_check(lxb_dom_element_t *el)
 
 bool css_transform_matrix_resolved(lxb_dom_element_t *el, CssTransformMatrix3d *out)
 {
-    CssTransformList list;
+    const CssTransformList *list;
     CssPx ref[2] = { css_px(0.0), css_px(0.0) };
-    bool x, y;
+    bool x = false, y = false;
 
     DCHECK(el != NULL && out != NULL, "css-transforms-1 §3.2's matrix was asked of no element or into nowhere");
-    if (!css_computed_transform_list(el, &list)) return false;
-    css_tm_list_reads(&list, &x, &y);
+    list = css_computed_transform_list(el);
+    if (list == NULL) return false;
+    css_tm_list_reads(list, &x, &y);
     if (x || y) css_tm_resolved_box_check(el);
     if (x && css_transform_is_css_box_transformable(el)) ref[0] = css_tm_reference_size(el, false);
     if (y && css_transform_is_css_box_transformable(el)) ref[1] = css_tm_reference_size(el, true);
-    *out = css_tm_of_list(&list, ref);
-    css_transform_list_free(&list);
+    *out = css_tm_of_list(list, ref);
     return true;
 }
 
@@ -782,13 +802,13 @@ char *css_transform_matrix3d_serialize(const CssTransformMatrix3d *m)
 
 bool css_transform_matrix_resolved_ask(lxb_dom_element_t *el)
 {
-    CssTransformList list;
-    bool x, y;
+    const CssTransformList *list;
+    bool x = false, y = false;
 
     DCHECK(el != NULL, "css-transforms-1 §3.2's matrix was asked of no element");
-    if (!css_computed_transform_list(el, &list)) return true;
-    css_tm_list_reads(&list, &x, &y);
-    css_transform_list_free(&list);
+    list = css_computed_transform_list(el);
+    if (list == NULL) return true;
+    css_tm_list_reads(list, &x, &y);
     if (!css_transform_is_css_box_transformable(el)) return true;
     return (!x || css_tm_reference_size_ask(el, false)) && (!y || css_tm_reference_size_ask(el, true));
 }
@@ -805,7 +825,6 @@ static bool css_tm_element_ask(lxb_dom_element_t *el, bool carries_depth)
     css_tm_plan(el, &p);
     if (!p.applies && !carries_depth) return true;
     if (p.applies) {
-        css_transform_list_free(&p.list);
         done = (!p.read_x || css_tm_reference_size_ask(el, false)) &&
                (!p.read_y || css_tm_reference_size_ask(el, true));
         if (done && p.anchored) {

@@ -52,17 +52,6 @@ static bool css_pa_display_in(const CssKeyword *set, unsigned n, CssDisplay d)
     return false;
 }
 
-/* §10.2's "table rows, and row groups", and §10.5's "table columns, and column groups" — the two halves of the
-   table exclusion that differ between `width` and `height`, and they differ because a row's width and a
-   column's height are the TABLE's to decide (CSS 2.1 §17.5). */
-static const CssKeyword CSS_TABLE_ROWS[] = {
-    CSS_KEYWORD_TABLE_ROW, CSS_KEYWORD_TABLE_ROW_GROUP, CSS_KEYWORD_TABLE_HEADER_GROUP,
-    CSS_KEYWORD_TABLE_FOOTER_GROUP,
-};
-static const CssKeyword CSS_TABLE_COLUMNS[] = {
-    CSS_KEYWORD_TABLE_COLUMN, CSS_KEYWORD_TABLE_COLUMN_GROUP,
-};
-
 /* §8.4's exclusion, verbatim: every internal table box EXCEPT the cell and the caption, both of which take
    padding. */
 static const CssKeyword CSS_PADDING_EXCLUDED[] = {
@@ -202,10 +191,9 @@ static bool css_property_applies_physical(lxb_dom_element_t *el, const char *nam
         return css_pa_display_in(CSS_OVERFLOW_APPLIES, CSS_PA_N(CSS_OVERFLOW_APPLIES), display);
     }
     if (is_size) {
-        bool horizontal = strcmp(name, "width") == 0;
-
-        applies = !css_pa_display_in(horizontal ? CSS_TABLE_ROWS : CSS_TABLE_COLUMNS,
-                                     horizontal ? CSS_PA_N(CSS_TABLE_ROWS) : CSS_PA_N(CSS_TABLE_COLUMNS), display);
+        /* §10.2's exclusion of "table rows, and row groups" and §10.5's of "table columns, and column groups" are not Chrome's:
+           159.0.8154.112 resolves both properties of each to its box's extent. */
+        applies = true;
     } else if (is_margin) {
         /* §8.3: "all elements except elements with table display types other than table-caption, table and
            inline-table". `table-caption` is an internal table box that DOES take margins, so it is subtracted

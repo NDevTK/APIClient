@@ -15,9 +15,9 @@ void shaped_string(lxb_dom_element_t *style, const uint32_t *cps, size_t n, Shap
 {
     const bool rtl = css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL);
     const CssPx size = css_font_size_px(style);
-    hb_feature_t features[FONT_FEATURES_MAX];
-    HarfBuzzShapeRequest q = { .font_size_px = size.px, .script = USCRIPT_COMMON, .rtl = rtl, .features = features,
-                               .map = SMALL_CAPS_KEEP_CASE, .case_locale = "" };
+    hb_feature_t *features;
+    HarfBuzzShapeRequest q = { .font_size_px = size.px, .script = USCRIPT_COMMON, .rtl = rtl, .map = SMALL_CAPS_KEEP_CASE,
+                               .case_locale = "" };
     FontFallbackList faces;
     double pen = 0.0, raw = 0.0;
     size_t i, j, runs = 0;
@@ -25,7 +25,7 @@ void shaped_string(lxb_dom_element_t *style, const uint32_t *cps, size_t n, Shap
     DCHECK(style != NULL && out != NULL && (cps != NULL || n == 0), "a string was shaped with no style or nowhere");
     *out = (ShapedString){ .width = css_px(0.0) };
     if (n == 0 || size.px == 0.0) return;
-    q.feature_count = font_features_of(style, CSS_KEYWORD_NORMAL, features);
+    q.features = features = font_features_of(style, CSS_KEYWORD_NORMAL, &q.feature_count);
     css_font_fallback_list(style, &faces);
     for (i = 0; i < n; i = j) {
         /* The runs of one face, laid from the left: in the string's order, or from its end where it is right to left. */
@@ -63,6 +63,7 @@ void shaped_string(lxb_dom_element_t *style, const uint32_t *cps, size_t n, Shap
         free(g);
     }
     font_fallback_list_free(&faces);
+    lexbor_free(features);
     /* Each run's snap rounds up by less than 1/64 px. */
     out->width = css_px_atom_enclosed("Blink ShapeResult::SnappedWidth of each run", css_px_scale(size, raw / size.px), 0.0,
                                       (double)runs / 64.0, pen);

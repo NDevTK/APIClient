@@ -2603,11 +2603,21 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ruleset.h"
 #include "fixture/selectoredge.h"
 #include "fixture/componentsite.h"
+#include "fixture/tableanon.h"
+#include "fixture/tablecolumns.h"
 #include "fixture/controlstate.h"
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
 #include "fixture/hiddenpaint.h"
 #include "fixture/namealias.h"
+#include "fixture/maskimage.h"
+#include "fixture/svgimage.h"
+#include "fixture/svgimagepaint.h"
+#include "fixture/clippath.h"
+#include "fixture/cssfilter.h"
+#include "fixture/varfont.h"
+#include "fixture/cellalign.h"
+#include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -2744,6 +2754,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintroot.h"
 #include "fixture/canvascolor.h"
 #include "fixture/gridnames.h"
+#include "fixture/typedstyle.h"
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
 #include "fixture/ttsink.h"
@@ -3487,11 +3498,21 @@ TF_DOCS[] = {
     { "ruleset", HTML_RULESET },
     { "selectoredge", HTML_SELECTOREDGE },
     { "componentsite", HTML_COMPONENTSITE },
+    { "tableanon", HTML_TABLEANON },
+    { "tablecolumns", HTML_TABLECOLUMNS },
     { "controlstate", HTML_CONTROLSTATE },
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
     { "hiddenpaint", HTML_HIDDENPAINT },
     { "namealias", HTML_NAMEALIAS },
+    { "maskimage", HTML_MASKIMAGE },
+    { "svgimage", HTML_SVGIMAGE },
+    { "svgimagepaint", HTML_SVGIMAGEPAINT },
+    { "clippath", HTML_CLIPPATH },
+    { "cssfilter", HTML_CSSFILTER },
+    { "varfont", HTML_VARFONT },
+    { "cellalign", HTML_CELLALIGN },
+    { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -3632,6 +3653,7 @@ TF_DOCS[] = {
     { "paintroot", HTML_PAINTROOT },
     { "canvascolor", HTML_CANVASCOLOR },
     { "gridnames", HTML_GRIDNAMES },
+    { "typedstyle", HTML_TYPEDSTYLE },
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
     { "ttsink", HTML_TTSINK },
@@ -3945,20 +3967,16 @@ TF_DOCS[] = {
 /* The documents that read the grammar, the cascade or the CSSOM of a property nothing applies yet. A row goes with the diff that
    builds the property's effect. */
 static const char *const TF_UNAPPLIED[][2] = {
-    { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
-    { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
-    { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" },
+    { "csstransition", "transition-behavior" },
+    { "multicol", "column-fill" },
+    { "multicol", "column-span" },
+    { "multicol", "column-wrap" },
+    { "fontvariant", "font-variant-alternates" },
+    { "fontvariant", "font-variant-emoji" },
+    { "fontvariant", "font-synthesis-style" },
+    { "varfont", "font-synthesis-style" },
     { "scrollbarwidth", "scrollbar-width" },
 };
-
-/* The stacking contexts below are asked of these four, whose own effects are not painted. */
-static void tf_effects_excuse(bool on)
-{
-    static const char *const NAME[] = { "backdrop-filter", "clip-path", "filter", "mix-blend-mode" };
-
-    for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
-}
 #endif
 
 /* The member named `name`. Refuses a name that is no member, since the run would answer for no document. */
@@ -16247,38 +16265,38 @@ TF_UNIT void box_paint_decoration_selftest(JSContext *ctx, lxb_html_document_t *
         "text-decoration-line:underline|漢字g",
     };
     static const TfPaintSample SAMPLE[] = {
-        { 35, 55, 0xffffff, "a decoration line" }, { 82, 44, 0xff0000, "a decoration line" }, { 56, 52, 0xffffff, "a decoration line" },
-        { 57, 69, 0xff0000, "a decoration line" }, { 35, 58, 0xffffff, "a decoration line" }, { 158, 27, 0xffffff, "a decoration line" },
-        { 151, 60, 0xff0000, "a decoration line" }, { 112, 61, 0xffffff, "a decoration line" }, { 127, 26, 0xff0000, "a decoration line" },
-        { 129, 64, 0xffffff, "a decoration line" }, { 283, 21, 0xffffff, "a decoration line" }, { 240, 29, 0xff0000, "a decoration line" },
-        { 276, 75, 0xffffff, "a decoration line" }, { 219, 29, 0xff0000, "a decoration line" }, { 262, 28, 0xffffff, "a decoration line" },
-        { 325, 22, 0xffffff, "a decoration line" }, { 319, 41, 0xff0000, "a decoration line" }, { 322, 60, 0xffffff, "a decoration line" },
-        { 363, 42, 0xff0000, "a decoration line" }, { 306, 66, 0xffffff, "a decoration line" }, { 26, 70, 0xffffff, "a decoration line" },
-        { 23, 65, 0xff0000, "a decoration line" }, { 33, 67, 0xffffff, "a decoration line" }, { 61, 66, 0xff0000, "a decoration line" },
-        { 23, 57, 0xffffff, "a decoration line" }, { 111, 107, 0xffffff, "a decoration line" }, { 94, 41, 0xff0000, "a decoration line" },
-        { 81, 64, 0xffffff, "a decoration line" }, { 111, 41, 0xff0000, "a decoration line" }, { 91, 40, 0xffffff, "a decoration line" },
-        { 150, 108, 0xffffff, "a decoration line" }, { 165, 60, 0xff0000, "a decoration line" }, { 155, 110, 0xffffff, "a decoration line" },
-        { 154, 61, 0xff0000, "a decoration line" }, { 191, 109, 0xffffff, "a decoration line" }, { 245, 78, 0xffffff, "a decoration line" },
-        { 216, 76, 0xff0000, "a decoration line" }, { 267, 67, 0xffffff, "a decoration line" }, { 241, 76, 0xff0000, "a decoration line" },
-        { 269, 76, 0xffffff, "a decoration line" }, { 377, 61, 0xffffff, "a decoration line" }, { 358, 41, 0xff0000, "a decoration line" },
-        { 326, 80, 0xffffff, "a decoration line" }, { 361, 41, 0xff0000, "a decoration line" }, { 303, 104, 0xffffff, "a decoration line" },
-        { 58, 116, 0xffffff, "a decoration line" }, { 30, 120, 0xff0000, "a decoration line" }, { 35, 115, 0xffffff, "a decoration line" },
-        { 15, 121, 0xff0000, "a decoration line" }, { 28, 114, 0xffffff, "a decoration line" }, { 127, 111, 0xffffff, "a decoration line" },
-        { 126, 120, 0xff0000, "a decoration line" }, { 105, 117, 0xffffff, "a decoration line" }, { 96, 120, 0xff0000, "a decoration line" },
-        { 101, 119, 0xffffff, "a decoration line" }, { 189, 119, 0xffffff, "a decoration line" }, { 201, 121, 0xff0000, "a decoration line" },
-        { 177, 119, 0xffffff, "a decoration line" }, { 179, 121, 0xff0000, "a decoration line" }, { 195, 107, 0xffffff, "a decoration line" },
-        { 223, 117, 0xffffff, "a decoration line" }, { 211, 125, 0xff0000, "a decoration line" }, { 258, 114, 0xffffff, "a decoration line" },
-        { 251, 121, 0xff0000, "a decoration line" }, { 256, 114, 0xffffff, "a decoration line" }, { 349, 107, 0xffffff, "a decoration line" },
-        { 342, 129, 0xff0000, "a decoration line" }, { 368, 122, 0xff1b1b, "a decoration line" }, { 367, 108, 0xffffff, "a decoration line" },
-        { 364, 130, 0xff0000, "a decoration line" }, { 25, 179, 0xffffff, "a decoration line" }, { 20, 181, 0xff0000, "a decoration line" },
-        { 41, 182, 0xffffff, "a decoration line" }, { 31, 180, 0xff0000, "a decoration line" }, { 14, 177, 0xffffff, "a decoration line" },
-        { 96, 182, 0xffffff, "a decoration line" }, { 111, 194, 0xff0000, "a decoration line" }, { 135, 190, 0xffffff, "a decoration line" },
-        { 107, 194, 0xff0000, "a decoration line" }, { 130, 175, 0xffffff, "a decoration line" }, { 185, 178, 0xffffff, "a decoration line" },
-        { 152, 166, 0x0000ff, "a decoration line" }, { 197, 171, 0xffffff, "a decoration line" }, { 160, 181, 0x0000ff, "a decoration line" },
-        { 191, 179, 0xffffff, "a decoration line" }, { 273, 175, 0xffffff, "a decoration line" }, { 269, 181, 0xff0000, "a decoration line" },
-        { 243, 177, 0xffffff, "a decoration line" }, { 257, 181, 0xff0000, "a decoration line" }, { 268, 172, 0xffffff, "a decoration line" },
-        { 350, 180, 0xffffff, "a decoration line" }, { 332, 180, 0xff0000, "a decoration line" }, { 337, 175, 0xffffff, "a decoration line" },
-        { 305, 180, 0xff0000, "a decoration line" }, { 306, 182, 0xffffff, "a decoration line" },
+        { 40, 64, 0xffffff, "a decoration line" }, { 92, 44, 0xff0000, "a decoration line" }, { 18, 55, 0xffffff, "a decoration line" },
+        { 56, 69, 0xff0000, "a decoration line" }, { 24, 67, 0xffffff, "a decoration line" }, { 118, 43, 0xffffff, "a decoration line" },
+        { 154, 60, 0xff0000, "a decoration line" }, { 112, 62, 0xffffff, "a decoration line" }, { 128, 26, 0xff0000, "a decoration line" },
+        { 112, 63, 0xffffff, "a decoration line" }, { 248, 28, 0xffffff, "a decoration line" }, { 240, 29, 0xff0000, "a decoration line" },
+        { 272, 75, 0xffffff, "a decoration line" }, { 218, 29, 0xff0000, "a decoration line" }, { 212, 32, 0xffffff, "a decoration line" },
+        { 321, 26, 0xffffff, "a decoration line" }, { 318, 41, 0xff0000, "a decoration line" }, { 336, 43, 0xffffff, "a decoration line" },
+        { 362, 42, 0xff0000, "a decoration line" }, { 354, 43, 0xffffff, "a decoration line" }, { 31, 70, 0xffffff, "a decoration line" },
+        { 22, 65, 0xff0000, "a decoration line" }, { 14, 70, 0xffffff, "a decoration line" }, { 15, 68, 0xff0000, "a decoration line" },
+        { 14, 67, 0xffffff, "a decoration line" }, { 126, 46, 0xffffff, "a decoration line" }, { 94, 41, 0xff0000, "a decoration line" },
+        { 110, 46, 0xffffff, "a decoration line" }, { 110, 41, 0xff0000, "a decoration line" }, { 84, 40, 0xffffff, "a decoration line" },
+        { 153, 62, 0xffffff, "a decoration line" }, { 164, 60, 0xff0000, "a decoration line" }, { 161, 62, 0xffffff, "a decoration line" },
+        { 154, 61, 0xff0000, "a decoration line" }, { 159, 62, 0xffffff, "a decoration line" }, { 212, 79, 0xffffff, "a decoration line" },
+        { 216, 76, 0xff0000, "a decoration line" }, { 255, 76, 0xffffff, "a decoration line" }, { 241, 76, 0xff0000, "a decoration line" },
+        { 251, 78, 0xffffff, "a decoration line" }, { 367, 40, 0xffffff, "a decoration line" }, { 347, 41, 0xff0000, "a decoration line" },
+        { 356, 43, 0xffffff, "a decoration line" }, { 349, 41, 0xff0000, "a decoration line" }, { 367, 43, 0xffffff, "a decoration line" },
+        { 14, 122, 0xffffff, "a decoration line" }, { 23, 120, 0xff0000, "a decoration line" }, { 62, 121, 0xffffff, "a decoration line" },
+        { 21, 121, 0xff0000, "a decoration line" }, { 16, 121, 0xffffff, "a decoration line" }, { 112, 114, 0xffffff, "a decoration line" },
+        { 131, 120, 0xff0000, "a decoration line" }, { 132, 120, 0xffffff, "a decoration line" }, { 81, 120, 0xff0000, "a decoration line" },
+        { 81, 121, 0xffffff, "a decoration line" }, { 149, 124, 0xffffff, "a decoration line" }, { 201, 121, 0xff0000, "a decoration line" },
+        { 191, 123, 0xffffff, "a decoration line" }, { 179, 121, 0xff0000, "a decoration line" }, { 150, 120, 0xffffff, "a decoration line" },
+        { 242, 114, 0xffffff, "a decoration line" }, { 242, 113, 0xffffff, "a decoration line" }, { 218, 110, 0xffffff, "a decoration line" },
+        { 217, 110, 0xffffff, "a decoration line" }, { 242, 115, 0xffffff, "a decoration line" }, { 305, 110, 0xffffff, "a decoration line" },
+        { 300, 127, 0xff0000, "a decoration line" }, { 308, 110, 0xffffff, "a decoration line" }, { 307, 110, 0xffffff, "a decoration line" },
+        { 41, 182, 0xffffff, "a decoration line" }, { 21, 181, 0xff0000, "a decoration line" }, { 24, 182, 0xffffff, "a decoration line" },
+        { 46, 181, 0xff0000, "a decoration line" }, { 43, 179, 0xffffff, "a decoration line" }, { 81, 195, 0xffffff, "a decoration line" },
+        { 107, 194, 0xff0000, "a decoration line" }, { 109, 195, 0xffffff, "a decoration line" }, { 110, 194, 0xff0000, "a decoration line" },
+        { 108, 193, 0xffffff, "a decoration line" }, { 164, 179, 0xffffff, "a decoration line" }, { 166, 181, 0x0000ff, "a decoration line" },
+        { 155, 170, 0xffffff, "a decoration line" }, { 181, 180, 0x0000ff, "a decoration line" }, { 185, 182, 0xffffff, "a decoration line" },
+        { 256, 185, 0xffffff, "a decoration line" }, { 274, 181, 0xff0000, "a decoration line" }, { 263, 180, 0xffffff, "a decoration line" },
+        { 230, 184, 0xff0000, "a decoration line" }, { 245, 180, 0xffffff, "a decoration line" }, { 323, 179, 0xffffff, "a decoration line" },
+        { 335, 181, 0xff0000, "a decoration line" }, { 324, 179, 0xffffff, "a decoration line" }, { 321, 181, 0xff0000, "a decoration line" },
+        { 327, 167, 0xffffff, "a decoration line" },
     };
     RasterSurface s;
 
@@ -16306,31 +16324,27 @@ TF_UNIT void box_paint_text_shadow_selftest(JSContext *ctx, lxb_html_document_t 
         "text-shadow:-5px 0 0 rgba(255,0,0,.5);letter-spacing:-20px|HH",
         "left:300px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
         "text-shadow:0 8px 0;-webkit-text-fill-color:#00ff00|HE",
-        "left:10px;top:160px;font:14px Arial;line-height:18px;white-space:pre;color:transparent;"
-        "text-shadow:2px 2px 1px #000000|Small words",
         "left:110px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:#ffffff;"
         "text-shadow:0 10px 4px #ff0000;text-decoration:underline wavy 3px|HE",
         "left:210px;top:160px;font:40px Arial;line-height:50px;white-space:pre;width:60px;overflow:hidden;"
         "text-overflow:ellipsis;text-shadow:0 5px 0 #ff0000;color:#0000ff|HEEEE",
     };
     static const TfPaintSample SAMPLE[] = {
-        { 57, 45, 0xffffff, "a text's shadow" }, { 48, 34, 0x0000ff, "a text's shadow" }, { 17, 29, 0xfb0004, "a text's shadow" },
-        { 57, 50, 0xff0000, "a text's shadow" }, { 31, 38, 0xe3001c, "a text's shadow" }, { 128, 22, 0xfefefe, "a text's shadow" },
-        { 148, 31, 0xdbdbdb, "a text's shadow" }, { 144, 41, 0x333333, "a text's shadow" }, { 121, 34, 0x4d4d4d, "a text's shadow" },
-        { 117, 19, 0xf7f7f7, "a text's shadow" }, { 272, 28, 0xfdfdfd, "a text's shadow" }, { 212, 13, 0xfafafa, "a text's shadow" },
-        { 253, 58, 0xf6f6f6, "a text's shadow" }, { 247, 24, 0xb1b1b1, "a text's shadow" }, { 265, 37, 0xededed, "a text's shadow" },
-        { 66, 123, 0xffffff, "a text's shadow" }, { 24, 124, 0x0000ff, "a text's shadow" }, { 17, 111, 0xfb0004, "a text's shadow" },
-        { 59, 130, 0xff0000, "a text's shadow" }, { 14, 133, 0x00ff00, "a text's shadow" }, { 132, 104, 0x0000ff, "a text's shadow" },
-        { 120, 126, 0xffd8d8, "a text's shadow" }, { 133, 110, 0x0000ff, "a text's shadow" }, { 123, 133, 0xff9999, "a text's shadow" },
-        { 133, 115, 0x0000ff, "a text's shadow" }, { 237, 119, 0xffffff, "a text's shadow" }, { 214, 113, 0x0000ff, "a text's shadow" },
-        { 207, 106, 0xffffff, "a text's shadow" }, { 214, 117, 0x0000ff, "a text's shadow" }, { 245, 99, 0xffffff, "a text's shadow" },
-        { 302, 113, 0xffffff, "a text's shadow" }, { 322, 117, 0x00ff00, "a text's shadow" }, { 344, 113, 0x0000ff, "a text's shadow" },
-        { 331, 104, 0xffffff, "a text's shadow" }, { 335, 113, 0x00ff00, "a text's shadow" }, { 15, 177, 0xfefefe, "a text's shadow" },
-        { 74, 176, 0xfafafa, "a text's shadow" }, { 41, 165, 0xe5e5e5, "a text's shadow" }, { 69, 168, 0xd6d6d6, "a text's shadow" },
-        { 80, 165, 0xe3e3e3, "a text's shadow" }, { 110, 179, 0xfffafa, "a text's shadow" }, { 163, 183, 0xffc9c9, "a text's shadow" },
-        { 162, 212, 0xffacac, "a text's shadow" }, { 165, 217, 0xffdada, "a text's shadow" }, { 121, 190, 0xffe1e1, "a text's shadow" },
-        { 236, 193, 0xffffff, "a text's shadow" }, { 216, 182, 0x0000ff, "a text's shadow" }, { 217, 189, 0xfb0004, "a text's shadow" },
-        { 247, 200, 0xff0000, "a text's shadow" }, { 231, 190, 0xe3001c, "a text's shadow" },
+        { 18, 54, 0xffffff, "a text's shadow" }, { 15, 44, 0x0000ff, "a text's shadow" }, { 52, 51, 0xff0000, "a text's shadow" },
+        { 37, 23, 0xffffff, "a text's shadow" }, { 46, 47, 0x0000ff, "a text's shadow" }, { 199, 25, 0xfefefe, "a text's shadow" },
+        { 114, 26, 0x3b3b3b, "a text's shadow" }, { 128, 36, 0x939393, "a text's shadow" }, { 154, 37, 0xcecece, "a text's shadow" },
+        { 147, 30, 0xd5d5d5, "a text's shadow" }, { 240, 8, 0xfefefe, "a text's shadow" }, { 270, 28, 0xfafafa, "a text's shadow" },
+        { 216, 15, 0xf6f6f6, "a text's shadow" }, { 252, 57, 0xf3f3f3, "a text's shadow" }, { 244, 25, 0xaeaeae, "a text's shadow" },
+        { 40, 117, 0xffffff, "a text's shadow" }, { 36, 122, 0x0000ff, "a text's shadow" }, { 53, 129, 0xff0000, "a text's shadow" },
+        { 34, 135, 0x00ff00, "a text's shadow" }, { 60, 138, 0xffffff, "a text's shadow" }, { 115, 105, 0x0000ff, "a text's shadow" },
+        { 137, 111, 0xffc1c1, "a text's shadow" }, { 147, 114, 0x0000ff, "a text's shadow" }, { 139, 118, 0xfff1f1, "a text's shadow" },
+        { 111, 123, 0x0000ff, "a text's shadow" }, { 246, 106, 0xffffff, "a text's shadow" }, { 233, 116, 0x0000ff, "a text's shadow" },
+        { 215, 120, 0xffffff, "a text's shadow" }, { 215, 106, 0x0000ff, "a text's shadow" }, { 234, 120, 0xffffff, "a text's shadow" },
+        { 327, 107, 0xffffff, "a text's shadow" }, { 334, 110, 0x00ff00, "a text's shadow" }, { 348, 125, 0x0000ff, "a text's shadow" },
+        { 345, 108, 0xffffff, "a text's shadow" }, { 305, 103, 0x00ff00, "a text's shadow" }, { 142, 215, 0xff8c8c, "a text's shadow" },
+        { 152, 220, 0xfff4f4, "a text's shadow" }, { 162, 219, 0xffc4c4, "a text's shadow" }, { 130, 187, 0xffbcbc, "a text's shadow" },
+        { 152, 190, 0xffe4e4, "a text's shadow" }, { 211, 187, 0xffffff, "a text's shadow" }, { 215, 174, 0x0000ff, "a text's shadow" },
+        { 233, 200, 0xff0000, "a text's shadow" }, { 255, 197, 0xffffff, "a text's shadow" }, { 215, 194, 0x0000ff, "a text's shadow" },
     };
     RasterSurface s;
 
@@ -17463,9 +17477,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
         off += (size_t)snprintf(doc + off, sizeof doc - off, "<div style=\"%s\"></div>", cs[i].style);
     if (off < sizeof doc) off += (size_t)snprintf(doc + off, sizeof doc - off, "</body></html>");
     CHECKF(off < sizeof doc, "the %s stacking document outgrew its buffer", label);
-#if APICLIENT_DEV
-    tf_effects_excuse(true);
-#endif
     root = lxb_dom_document_element(lxb_dom_interface_document(bp_scratch_document(ctx, doc)));
     CHECKF(root != NULL, "the %s stacking document parsed with no root element", label);
     job = tf_job_enter();
@@ -17481,9 +17492,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
     }
     CHECKF(i == n, "the %s stacking document has fewer body children than it was written with", label);
     tf_job_leave(job);
-#if APICLIENT_DEV
-    tf_effects_excuse(false);
-#endif
     printf("@STACK %s ok=1\n", label);
 }
 

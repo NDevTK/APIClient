@@ -115,7 +115,7 @@ double font_metrics_advance_measure_em(FontId font, uint32_t codepoint,
        returning a ratio across a change of face: OpenType states every advance "in font design units" and
        'head'.unitsPerEm is what the em is worth in them. */
     if (direction == FONT_METRICS_ADVANCE_HORIZONTAL)
-        return (double)open_type_metrics_advance_width(face, glyph) / face->units_per_em;
+        return (double)font_data_advance_width(font, glyph) / face->units_per_em;
     return (double)open_type_metrics_advance_height(face, glyph) / face->units_per_em;
 }
 

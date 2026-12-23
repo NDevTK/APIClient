@@ -221,6 +221,8 @@
 
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
+#include "core/graphics/composite_operator.h"
+#include "core/graphics/filter_effect.h"
 #include "core/css/css_gradient.h"
 #include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
@@ -246,6 +248,17 @@ static inline DisplayPx display_px_sum(CssPx a, CssPx b)
     return (DisplayPx){ a.px + b.px, a.env | b.env };
 }
 
+/* How a group's image meets the one it is painted into. A mask is a group of its layers inside the group it masks, painted last:
+   MASK leaves of that group's image what the mask covers. Its layers join by css-masking-1 §7.8's operators, each a group. */
+typedef enum {
+    DISPLAY_GROUP_OVER = 0,   /* css-color-4 §3.3: over it, at the group's opacity */
+    DISPLAY_GROUP_MASK,
+    DISPLAY_GROUP_MASK_ADD,
+    DISPLAY_GROUP_MASK_SUBTRACT,
+    DISPLAY_GROUP_MASK_INTERSECT,
+    DISPLAY_GROUP_MASK_EXCLUDE
+} DisplayGroupOp;
+
 /* WHAT A MARK SAYS. The enum is a VOCABULARY and its order carries no meaning whatever — CSS 2.1 §E.2's order
    is the LIST's, and a reader who takes a kind's ordinal for a paint order has read the wrong component. */
 typedef enum {
@@ -266,6 +279,8 @@ typedef enum {
     DISPLAY_MARK_GROUP_END,
     DISPLAY_MARK_PATH,           /* one SVG shape's fill or stroke (SVG 2 §13 "Painting"): the list's path
                                     `path` names, painted in `color` and clipped to `rect` */
+    DISPLAY_MARK_BACKDROP,       /* a `backdrop-filter`'s image (filter-effects-2 §2): the pixels under the open group, through
+                                    the mark's effects, inside `rect` and its `radii`. A group's first mark */
     DISPLAY_MARK_GRADIENT,       /* a css-images-4 §3 gradient's tiles, painted inside `rect` and its `radii`:
                                     the list's gradient `gradient` names */
     DISPLAY_MARK_IMAGE,          /* ONE image, composited into `rect`. CSS 2.1 §E.2 "Painting order" reaches an
@@ -494,8 +509,13 @@ typedef struct {
     DisplayPx         radii[4][2];
     /* Whether `rect` is a box's, whose edges are drawn at the device pixels nearest them; a shadow's box then is. */
     uint8_t           whole_px;
-    /* The GROUP_BEGIN kind's opacity, in [0, 1). */
+    /* The GROUP_BEGIN kind's opacity, in [0, 1], and how its image meets the one it is painted into. */
     double            opacity;
+    uint8_t           group_op;         /* a DisplayGroupOp */
+    uint8_t           group_luminance;  /* a mask layer's luminance is its coverage (css-masking-1 §7.2) */
+    uint8_t           blend;            /* a CompositeOperator, source-over but under `mix-blend-mode` */
+    /* The effects applied to a GROUP_BEGIN's finished image or to a BACKDROP's: `effect_n` of the list's from `effect`. */
+    uint32_t          effect, effect_n;
     /* The GROUP_BEGIN kind's bounds beside `rect`, written by the list: whether a mark it holds is the canvas,
        whose area is infinite, and the index + 1 of the group enclosing it (0 for none). */
     uint32_t          group_parent;
@@ -553,6 +573,10 @@ typedef struct {
     DisplayTile   *tile;
     size_t         tile_n;
     size_t         tile_cap;
+    /* The filter effects of this list's groups and backdrops, owned here for the bitmaps' reason. */
+    FilterEffect  *effect;
+    size_t         effect_n;
+    size_t         effect_cap;
     /* The index + 1 of the innermost GROUP_BEGIN not yet closed, 0 for none: the group an appended mark's
        visual rect is united into. */
     size_t         open_group;
@@ -628,6 +652,9 @@ const DisplayBitmap *display_list_bitmap(const DisplayList *dl, uint32_t index);
 uint32_t display_list_add_path(DisplayList *dl, const DisplayPath *path);
 /* The path a `DISPLAY_MARK_PATH` names; the index is asserted in range. */
 const DisplayPath *display_list_path(const DisplayList *dl, uint32_t index);
+
+/* Takes a copy of the `n` effects `e`, in CSS pixels, and answers the index a mark names the first by. */
+uint32_t display_list_add_effects(DisplayList *dl, const FilterEffect *e, uint32_t n);
 
 /* Takes ownership of `gradient`, its used value's stops and interpolations included (the caller's copy is
    left empty), and answers the index a `DISPLAY_MARK_GRADIENT` names it by. The tile is asserted finite and

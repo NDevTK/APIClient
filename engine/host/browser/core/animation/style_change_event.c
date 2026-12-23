@@ -179,6 +179,11 @@ int style_change_event_run_frame(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
     return walk_run(ctx, hdr, walk, docctx, visual_update_pending(docctx));
 }
 
+int style_change_event_run_loading(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx)
+{
+    return walk_run(ctx, hdr, walk, docctx, true);
+}
+
 int style_change_event_run_for(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, lxb_dom_node_t *node)
 {
     JSContext *docctx;

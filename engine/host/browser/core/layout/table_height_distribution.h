@@ -19,4 +19,11 @@
    least their current sum; a table with no rows is left as it is. */
 void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacing, CssPx content, CssPx *rows);
 
+/* Grows `rows`, each at its unspanned cells' minimum, to what ComputeSectionMinimumRowBlockSizes asks of them before
+   the table's own height is distributed. First to hold the cells of `grid` that span several rows (CSS 2.1 §17.5.3:
+   "the sum of the row heights involved must be great enough to encompass the cell spanning the rows"), `need[i]` being
+   the least border-box height of the grid's cell `i` and `need` NULL where none spans; then each row group to a
+   `height` given as a length. */
+void table_height_distribute_groups(const TableGrid *grid, CssPx spacing, const CssPx *need, CssPx *rows);
+
 #endif

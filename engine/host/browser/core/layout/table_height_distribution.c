@@ -18,6 +18,7 @@
 typedef struct {
     bool   constrained;
     bool   has_pct;
+    bool   spans_start;   /* a row in which a cell over several rows starts */
     double pct;
 } ThdTrack;
 
@@ -67,29 +68,33 @@ static void thd_spread(CssPx *rows, const size_t *idx, size_t n, CssPx share, co
 /* DistributeExcessBlockSizeToRows over the `n` rows from `first`, whose group is now `desired` tall: percentage
    rows toward their percentage of it, then unconstrained non-empty rows in proportion to their heights, else
    empty rows equally where every non-empty row is constrained (the unconstrained ones among them, where there
-   are), else every non-empty row in proportion. `t` holds each row's facts, percentages already capped. */
-static void thd_rows(CssPx *rows, const ThdTrack *t, size_t first, size_t n, CssPx spacing, CssPx desired)
+   are), else every non-empty row in proportion. `t` holds each row's facts, percentages already capped.
+   For a cell over several rows (`spanning`) a percentage has no basis and constrains nothing, the rows after the first
+   in which another such cell starts grow first, equally, and rows that are all empty give it all to the last. */
+static void thd_rows(CssPx *rows, const ThdTrack *t, size_t first, size_t n, CssPx spacing, CssPx desired, bool spanning)
 {
-    size_t *pct = layout_job_scratch_alloc(4 * n * sizeof *pct), *free_ne = pct + n, *empty = free_ne + n, *ne = empty + n;
+    size_t *pct = layout_job_scratch_alloc(5 * n * sizeof *pct), *free_ne = pct + n, *empty = free_ne + n, *ne = empty + n;
+    size_t *starts = ne + n, nstarts = 0;
     size_t npct = 0, nfree_ne = 0, nempty = 0, nfree_empty = 0, nne = 0, nfixed_ne = 0, i;
     CssPx total = css_px(0.0), owed = css_px(0.0), free_total = css_px(0.0), room, *weight = rows;
 
     CHECK(pct != NULL, "out of memory sorting a table's rows for height distribution");
     for (i = first; i < first + n; i++) {
-        bool is_empty = rows[i].px == 0.0;
+        bool is_empty = rows[i].px == 0.0, constrained = t[i].constrained && !(spanning && t[i].has_pct);
 
         total = css_px_add(total, rows[i]);
-        if (t[i].has_pct && t[i].pct != 0.0 && thd_deficit(&t[i], rows[i], desired).px > 0.0) {
+        if (spanning && i != first && t[i].spans_start) starts[nstarts++] = i;
+        if (!spanning && t[i].has_pct && t[i].pct != 0.0 && thd_deficit(&t[i], rows[i], desired).px > 0.0) {
             owed = css_px_add(owed, thd_deficit(&t[i], rows[i], desired));
             pct[npct++] = i;
             is_empty = false;
         }
         if (is_empty) {
             empty[nempty++] = i;
-            if (!t[i].constrained) nfree_empty++;
+            if (!constrained) nfree_empty++;
         } else {
             ne[nne++] = i;
-            if (t[i].constrained) nfixed_ne++;
+            if (constrained) nfixed_ne++;
             else { free_ne[nfree_ne++] = i; free_total = css_px_add(free_total, rows[i]); }
         }
     }
@@ -108,9 +113,13 @@ static void thd_rows(CssPx *rows, const ThdTrack *t, size_t first, size_t n, Css
         layout_job_scratch_free(d);
     }
     if (room.px > 0.0) {
-        if (nfree_ne > 0) {
+        if (nstarts > 0) {
+            thd_spread(rows, starts, nstarts, room, NULL, css_px(0.0));
+        } else if (nfree_ne > 0) {
             thd_spread(rows, free_ne, nfree_ne, room, weight, free_total);
-        } else if (nempty > 0 && (nempty == n || nempty + nfixed_ne == n)) {
+        } else if (spanning && nempty == n) {
+            thd_spread(rows, &empty[n - 1], 1, room, NULL, css_px(0.0));
+        } else if (!spanning && nempty > 0 && (nempty == n || nempty + nfixed_ne == n)) {
             size_t k, m = 0;
 
             /* The unconstrained empty rows where there are any, else every empty row. */
@@ -218,32 +227,96 @@ static void thd_groups(ThdGroup *s, size_t ns, CssPx content, CssPx spacing)
     layout_job_scratch_free(grow);
 }
 
-void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacing, CssPx content, CssPx *rows)
+/* Every row's facts, a newly allocated scratch: its own `height` and those of the cells it anchors that span no other
+   row, the percentages of one group's rows capped to sum to at most 100, in order. */
+static ThdTrack *thd_row_tracks(const TableGrid *grid)
 {
-    ThdTrack *t;
-    ThdGroup *s;
+    ThdTrack *t = layout_job_scratch_calloc(grid->nrows, sizeof *t);
     size_t g, r, i;
 
-    DCHECK(grid != NULL && table_ref_same(grid->table, table) && (rows != NULL || grid->nrows == 0),
-           "a table's height was distributed over a grid that is not its own, or with no row heights");
-    if (grid->nrows == 0) return;
-    t = layout_job_scratch_calloc(grid->nrows, sizeof *t);
-    s = layout_job_scratch_calloc(grid->ngroups, sizeof *s);
-    CHECK(t != NULL && s != NULL, "out of memory holding a table's row facts for height distribution");
-    /* A row's facts are its own `height` and those of the cells it anchors that span no other row. */
+    CHECK(t != NULL, "out of memory holding a table's row facts for height distribution");
     for (r = 0; r < grid->nrows; r++) thd_track_read(grid->rows[r], &t[r]);
-    for (i = 0; i < grid->ncells; i++)
-        if (grid->cells[i].rowspan == 1) thd_track_read(grid->cells[i].box.element, &t[grid->cells[i].row]);
+    for (i = 0; i < grid->ncells; i++) {
+        ThdTrack *row = &t[grid->cells[i].row];
+
+        if (grid->cells[i].rowspan == 1) thd_track_read(grid->cells[i].box.element, row);
+        else row->spans_start = true;
+    }
     for (g = 0; g < grid->ngroups; g++) {
         const TableGridRowGroup *run = &grid->groups[g];
         double pct_total = 0.0;
 
-        /* A group's row percentages are capped to sum to at most 100, in order (ComputeSectionMinimumRowBlockSizes). */
         for (r = run->first; r < run->first + run->nrows; r++) {
             if (!t[r].has_pct) continue;
             t[r].pct = t[r].pct < 100.0 - pct_total ? t[r].pct : 100.0 - pct_total;
             pct_total += t[r].pct;
         }
+    }
+    return t;
+}
+
+/* RowspanCell's order: over the same rows the taller cell, of one inside the other the inner, else the upper. */
+static bool thd_spans_before(const TableGridCell *a, CssPx a_need, const TableGridCell *b, CssPx b_need)
+{
+    bool a_in_b = a->row >= b->row && a->row + a->rowspan <= b->row + b->rowspan;
+    bool b_in_a = b->row >= a->row && b->row + b->rowspan <= a->row + a->rowspan;
+
+    if (a_in_b && b_in_a) return a_need.px > b_need.px;
+    if (a_in_b || b_in_a) return a_in_b;
+    return a->row < b->row;
+}
+
+void table_height_distribute_groups(const TableGrid *grid, CssPx spacing, const CssPx *need, CssPx *rows)
+{
+    ThdTrack *t;
+    size_t *order, n = 0, i, k, g;
+
+    if (grid->nrows == 0) return;
+    DCHECK(rows != NULL, "a table's row groups were given their heights with no row heights");
+    t = thd_row_tracks(grid);
+    order = layout_job_scratch_alloc((grid->ncells + 1) * sizeof *order);
+    CHECK(order != NULL, "out of memory ordering a table's cells that span several rows");
+    /* A stable insertion, as std::stable_sort keeps the grid's order among equals. */
+    for (i = 0; i < grid->ncells; i++) {
+        if (grid->cells[i].rowspan == 1) continue;
+        DCHECK(need != NULL, "a cell spans several rows and no least height was given for it");
+        for (k = n++; k > 0 && thd_spans_before(&grid->cells[i], need[i], &grid->cells[order[k - 1]], need[order[k - 1]]);
+             k--)
+            order[k] = order[k - 1];
+        order[k] = i;
+    }
+    for (k = 0; k < n; k++) {
+        const TableGridCell *c = &grid->cells[order[k]];
+
+        thd_rows(rows, t, c->row, c->rowspan, spacing, need[order[k]], true);
+    }
+    for (g = 0; g < grid->ngroups; g++) {
+        const TableGridRowGroup *run = &grid->groups[g];
+        CssLength h;
+
+        if (run->element == NULL) continue;
+        h = css_computed_length(run->element, "height");
+        if (h.kind == CSS_LENGTH_ABSOLUTE) thd_rows(rows, t, run->first, run->nrows, spacing, h.px, false);
+    }
+    layout_job_scratch_free(order);
+    layout_job_scratch_free(t);
+}
+
+void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacing, CssPx content, CssPx *rows)
+{
+    ThdTrack *t;
+    ThdGroup *s;
+    size_t g, r;
+
+    DCHECK(grid != NULL && table_ref_same(grid->table, table) && (rows != NULL || grid->nrows == 0),
+           "a table's height was distributed over a grid that is not its own, or with no row heights");
+    if (grid->nrows == 0) return;
+    t = thd_row_tracks(grid);
+    s = layout_job_scratch_calloc(grid->ngroups, sizeof *s);
+    CHECK(s != NULL, "out of memory holding a table's row group facts for height distribution");
+    for (g = 0; g < grid->ngroups; g++) {
+        const TableGridRowGroup *run = &grid->groups[g];
+
         thd_track_read(run->element, &s[g].track);
         s[g].body = thd_is_body(grid, g);
         s[g].size = css_px_scale(spacing, (double)(run->nrows - 1));
@@ -251,7 +324,7 @@ void table_height_distribute(TableRef table, const TableGrid *grid, CssPx spacin
     }
     thd_groups(s, grid->ngroups, content, spacing);
     for (g = 0; g < grid->ngroups; g++)
-        if (s[g].grown) thd_rows(rows, t, grid->groups[g].first, grid->groups[g].nrows, spacing, s[g].size);
+        if (s[g].grown) thd_rows(rows, t, grid->groups[g].first, grid->groups[g].nrows, spacing, s[g].size, false);
     layout_job_scratch_free(t);
     layout_job_scratch_free(s);
 }

@@ -175,71 +175,11 @@ static JSValue ct_match(JSContext *ctx, const CtLists *l)
     return match;
 }
 
-/* `prop`'s computed value on `el` as the text Level 1 §3 compares, each shape through its own entry: a length's
-   line height's, tab size's and border spacing's example (a CssPx's example is what C compares), anything else as
-   css_computed_value writes it. OWNED. */
+/* `prop`'s computed value on `el` as the text Level 1 §3 compares, a length's being its example, which is what C
+   compares. OWNED. */
 static char *ct_value(lxb_dom_element_t *el, const char *prop)
 {
-    CssComputedShape shape = css_property_shape(css_property_id_of(prop));
-
-    if (shape == CSS_COMPUTED_SHAPE_LENGTH) {
-        CssLength len = css_computed_length(el, prop);
-
-        if (len.kind == CSS_LENGTH_KEYWORD) {
-            char *k = strdup(css_keyword_name(len.keyword));
-
-            CHECK(k != NULL, "CSS Transitions: OOM reading a computed keyword");
-            return k;
-        }
-        return css_length_serialize(&len);
-    }
-    if (shape == CSS_COMPUTED_SHAPE_LINE_HEIGHT) {
-        CssLineHeight lh = css_computed_line_height(el);
-        char *v = lh.kind == CSS_LINE_HEIGHT_NORMAL ? strdup("normal")
-                : lh.kind == CSS_LINE_HEIGHT_NUMBER ? css_length_serialize_number(lh.number, "")
-                                                    : css_length_serialize_px(lh.px.px);
-
-        CHECK(v != NULL, "CSS Transitions: OOM reading a computed line height");
-        return v;
-    }
-    if (shape == CSS_COMPUTED_SHAPE_KEYWORD) {
-        char *k = strdup(css_keyword_name(css_computed_keyword(el, prop)));
-
-        CHECK(k != NULL, "CSS Transitions: OOM reading a computed keyword");
-        return k;
-    }
-    if (shape == CSS_COMPUTED_SHAPE_TAB_SIZE) {
-        CssTabSize t = css_computed_tab_size(el);
-        char *v = t.is_number ? css_length_serialize_number(t.number, "") : css_length_serialize_px(t.px.px);
-
-        CHECK(v != NULL, "CSS Transitions: OOM reading a computed tab size");
-        return v;
-    }
-    if (shape == CSS_COMPUTED_SHAPE_TEXT_INDENT) {
-        CssTextIndent t = css_computed_text_indent(el);
-        const char *keywords = css_text_indent_keywords(t);
-        char *length = css_length_serialize(&t.length), *out;
-        size_t n = strlen(length) + strlen(keywords) + 1;
-
-        out = malloc(n);
-        CHECK(out != NULL, "CSS Transitions: OOM reading a computed text-indent");
-        snprintf(out, n, "%s%s", length, keywords);
-        free(length);
-        return out;
-    }
-    if (shape == CSS_COMPUTED_SHAPE_BORDER_SPACING) {
-        CssBorderSpacing bs = css_computed_border_spacing(el);
-        char *h = css_length_serialize_px(bs.horizontal.px), *v = css_length_serialize_px(bs.vertical.px);
-        size_t n = strlen(h) + strlen(v) + 2;
-        char *out = malloc(n);
-
-        CHECK(out != NULL, "CSS Transitions: OOM reading a computed border spacing");
-        snprintf(out, n, "%s %s", h, v);
-        free(h);
-        free(v);
-        return out;
-    }
-    return css_computed_value(el, prop);
+    return css_computed_serialize(el, css_property_id_of(prop));
 }
 
 /* ---- the before-change style ------------------------------------------------------------------------------- */
