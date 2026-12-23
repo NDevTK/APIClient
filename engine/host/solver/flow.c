@@ -2668,9 +2668,11 @@ static int flow_mark_held(const Flow *f, uint32_t bit, int raised) {
 }
 
 /* The running member's step closed: `resume_past` counts it where the member stands past its parked series, and the
-   marks it was parked with stand on its own counters from its coordinate on, for its next park. */
+   marks it was parked with stand on its own counters from its coordinate on, for its next park. Its class is what it
+   was parked with up to there and its path's from there (flow_observed_class), and no write marks the crossing. */
 static void flow_resume_step_closed(Flow *f) {
     if (!f->resume_armed) return;
+    flow_observed_class_moved(f);
     if (!flow_in_prefix(f)) f->pc.marks |= f->resume_pc.marks;
     if (f->resume_met && f->resume_past < 2) f->resume_past++;
 }
@@ -3662,7 +3664,6 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
         g_running->pc.framed_work += ran - frameless;
         flow_prefix_charge(g_running->at->code, us - g_running->site_banked);
         g_running->site_banked = 0;
-        flow_observed_class_moved(g_running);   /* its path says its share once it has left the prefix */
         flow_resume_reach(g_running);
         flow_resume_step_closed(g_running);
         flow_ix_rekey(g_running);
