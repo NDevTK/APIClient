@@ -42,8 +42,8 @@ void act_replay_took(struct Flow *f);
    point again, or where it rests (`resting`) if a path sharing its route only in part never stands there, and a
    replay below its recorded coordinate takes no act its path had not taken. */
 bool act_replay_point_reached(const struct Flow *f, int k, bool resting);
-/* Whether path `f` holds back the answers not yet landed on it: its next act is due by the inputs it consumed (`after`
-   names the last one before the act), so an answer that landed now would come before an act the recorded path took
+/* Whether path `f` holds back the answers not yet landed on it: the reply its next act is due on has landed (`after`
+   names the last one delivered before the act), so an answer that landed now would come before an act the recorded path took
    first. Where a path held them is logged, so a re-execution of it holds them there. */
 bool act_replay_holds_answers(JSContext *ctx, struct Flow *f);
 /* Whether path `f` took its next act before, so that its point states where it takes it again. */
