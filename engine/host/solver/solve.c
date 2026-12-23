@@ -12,6 +12,7 @@
 #include "core/json_buf.h"
 #include "core/frame/csp_directive_list.h"   /* the policy that refused a breakout, as text */
 #include "core/dom/document.h"
+#include "core/dom/creation_name.h"
 #include "core/dom/node.h"             /* node_next_in, the pre-order successor bounded to a subtree */
 #include "core/events/event_target.h"  /* the handler script name and which attributes are event handlers */
 #include "solver/concolic.h"
@@ -389,6 +390,8 @@ typedef struct {
     /* No origin the attacker can own meets what this route matched a message's origin against (cand_composed), so the
        route seeds nothing more. Released with it. */
     unsigned char origin_none;
+    /* A candidate's click could reach no point of its target (solve_click_unreachable). */
+    unsigned char click_none;
     /* The drives the flow standing at this sink had called (its chain's called members: each body's locator and
        the document ordinal it was called in), frozen with `reinject` because the decisions replayed are those of
        a run that called these bodies in this order. Each candidate is seated on them (engine_orphan_wait_seat).
@@ -1917,6 +1920,7 @@ static void cand_route_release(Cand *e) {
     e->route_on_drive = 0;
     e->origin_none = 0;
     e->route_rank = ROUTE_UNDRIVEN;
+    e->click_none = 0;
     e->pg_demand = PG_UNEXAMINED;
     sender_pins_free(&e->pp);
     free(e->dl_tmpl); e->dl_tmpl = NULL;
@@ -2796,6 +2800,20 @@ SolveWriteSite solve_write_site_here(JSContext *ctx) {
     SolveWriteSite w = { 0, 0 };
 
     w.frames = JS_RunningCallPathHash(ctx, &w.path);
+    return w;
+}
+
+SolveWriteSite solve_write_site_of(JSContext *ctx, const lxb_dom_element_t *el, const char *attr) {
+    SolveWriteSite w = solve_write_site_here(ctx);
+    char *name;
+
+    if (w.frames) return w;
+    name = el ? element_creation_name(el) : NULL;
+    w.frames = 1;
+    w.path = UINT64_C(0xcbf29ce484222325);
+    for (const char *s = attr; *s; s++) w.path = (w.path ^ (unsigned char)*s) * UINT64_C(0x100000001b3);
+    for (const char *s = name; s && *s; s++) w.path = (w.path ^ (unsigned char)*s) * UINT64_C(0x100000001b3);
+    free(name);
     return w;
 }
 
@@ -3705,17 +3723,17 @@ static int url_escape_rung(Cand *e, JSContext *ctx, const char *url) {
 }
 /* location = arg (or el.href = arg): a URL-context sink. A candidate run's navigation carrying the context probe
    is the witness, read with the document base beside it, which the navigation's parse resolves against. */
-static void url_sink_at(JSContext *ctx, JSValueConst arg) {
+static void url_sink_at(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     if (is_verifying()) {
         Cand *e;
         const char *url, *rests;
         int run, escaped = 0;
-        cand_note_write(SINK_URL, solve_write_site_here(ctx));
+        cand_note_write(SINK_URL, at);
         /* What the argument's bytes cannot say (see solve_eval_sink). */
         if (!concolic_candidate_delivered()) return;
         if (!(url = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
         if (holds_own_witness(url)) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
-        if (!(e = candidate_write(SINK_URL, solve_write_site_here(ctx)))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
+        if (!(e = candidate_write(SINK_URL, at))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         run = filter_survived(url);   /* at this search's own write; see solve_eval_sink */
         /* The partition the other classes make: the context probe carries the inert locator and no witness, a
@@ -3742,7 +3760,7 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
         JS_FreeCString(ctx, url);
         return;
     }
-    detect_sink(ctx, arg, SINK_URL, solve_write_site_here(ctx));
+    detect_sink(ctx, arg, SINK_URL, at);
 }
 
 /* innerHTML = arg: an HTML-context sink. Detection records the source; the candidate run re-parses the injected
@@ -3913,6 +3931,21 @@ static int serve_of(const Flow *f, const char *src) {
     return f->cand_serve_url && !strcmp(f->cand_serve_src, src) ? -1 : -2;
 }
 
+const char *solve_candidate_payload(void) {
+    const Flow *f = flow_running();
+
+    return f && f->cand_verifying && f->cand_src && f->fire.kind == FIRE_SINK ? f->cand_payload : NULL;
+}
+
+void solve_click_unreachable(void) {
+    Flow *f = flow_running();
+    Cand *e;
+
+    DCHECK(solve_candidate_payload() != NULL, "a click was refused outside an @S candidate's world");
+    f->cand_measured = 1;
+    if ((e = flow_search(f)) != NULL) e->click_none = 1;
+}
+
 const char *solve_attacker_serve(const char *method, const char *url) {
     const Flow *f = flow_running();
     Refire *rf;
@@ -3947,14 +3980,15 @@ const char *solve_attacker_serve_url(const char *src, const char **method) {
 
 /* The six sink entries, each run inside an analysis span (core/timing/thread_work.h): what a detection or a
    candidate's arrival does here reads the search table other flows wrote, so none of it is the flow's work. */
-void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
+void solve_eval_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     ThreadWorkAnalysis a;
 
     thread_work_analysis_begin(&a);
-    eval_sink_at(ctx, arg, solve_write_site_here(ctx));
+    eval_sink_at(ctx, arg, at);
     sink_write_passed();
     thread_work_analysis_end(&a);
 }
+void solve_eval_sink(JSContext *ctx, JSValueConst arg) { solve_eval_sink_of(ctx, arg, solve_write_site_here(ctx)); }
 void solve_program_sink(JSContext *ctx, JSValueConst text, SolveWriteSite at) {
     ThreadWorkAnalysis a;
 
@@ -3984,14 +4018,15 @@ void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const 
     JS_FreeValue(ctx, body);
     free(rs);
 }
-bool solve_url_sink(JSContext *ctx, JSValueConst arg) {
+bool solve_url_sink(JSContext *ctx, JSValueConst arg) { return solve_url_sink_of(ctx, arg, solve_write_site_here(ctx)); }
+bool solve_url_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     ThreadWorkAnalysis a;
     const Flow *f = flow_running();
     bool before = f && f->cand_measured;
 
     DCHECK(!before, "a candidate that emitted its measurement wrote another URL sink before it retired");
     thread_work_analysis_begin(&a);
-    url_sink_at(ctx, arg);
+    url_sink_at(ctx, arg, at);
     sink_write_passed();
     thread_work_analysis_end(&a);
     return f && f->cand_measured;
@@ -5681,6 +5716,7 @@ static const char *search_why(const Cand *r, int over, int policies) {
     DCHECK(!r->nav_why || !r->enc_why,
            "a navigation search states a delivery refusal — its derivation reports its own reason");
     if (r->origin_none) return "origin-not-ownable";
+    if (r->click_none && r->reached == 0) return "not-clickable";
     if (r->nav_why || r->enc_why) return r->nav_why ? r->nav_why : r->enc_why;
     if (!over) return NULL;
     if (policies > 0) return "policy";

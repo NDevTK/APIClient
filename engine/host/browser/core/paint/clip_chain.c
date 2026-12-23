@@ -145,6 +145,19 @@ void clip_region_free(ClipRegion *region)
     region->rounded_n = 0;
 }
 
+bool clip_rrect_has_area(const ClipRRect *r, const ClipRRect *clip)
+{
+    double x0 = r->rect[0].px, y0 = r->rect[1].px, x1 = x0 + r->rect[2].px, y1 = y0 + r->rect[3].px;
+
+    if (clip) {
+        x0 = fmax(x0, clip->rect[0].px);
+        y0 = fmax(y0, clip->rect[1].px);
+        x1 = fmin(x1, clip->rect[0].px + clip->rect[2].px);
+        y1 = fmin(y1, clip->rect[1].px + clip->rect[3].px);
+    }
+    return x0 < x1 && y0 < y1;
+}
+
 bool clip_rrect_contains(const ClipRRect *r, double x, double y)
 {
     double x0 = r->rect[0].px, y0 = r->rect[1].px, x1 = x0 + r->rect[2].px, y1 = y0 + r->rect[3].px;
