@@ -17,11 +17,16 @@
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
+/* The items of a node, `n` of them in room for a power of two, `room` one past it, 0 for none, from `at` of the job's. */
+struct LcList { uint32_t at, n; uint8_t room; };
+
 /* `el` is what is asked again, by `kind`: LC_PART's is by its holder alone, LC_SCAN's by `scan`, and any other's is the question
-   `kind - LC_QUESTION` of `code`, in memo slot `v`. `due` is what of `own` no path has paid. `edges` is the first of the node's
-   edges, one past its index, 0 for none. `run` numbers its computation in the job, a new one at each restart, and `last` and `in`
-   are the runs that read it and that took its outside last. `epoch` is the write it was found to stand after last, and `changed`
-   the one its answer came out differently after. `items` and `nitem` are its outside, in room for a power of two. */
+   `kind - LC_QUESTION` of `code`, in memo slot `v`. `due` is what of `own` no path has paid. `styles` is the first of the styles it
+   is computed from beside `el`'s, one past its index, 0 for none. `run` numbers its computation in the job, a new one at each
+   restart, and `last` is the run that read it last. `epoch` is the write it was found to stand after last, and `changed` the one
+   its answer came out differently after. `reads` is what it read, in order. `outside` is what of that is outside its element, made
+   of `reads` where a write is first asked about (lc_close), which `closed` says it was, and `in` is the last closing that met it;
+   `moved` is that something it read inside its element had come out differently by then. */
 struct LcNode {
     uint64_t                 own, due;
     lxb_dom_element_t       *el;
@@ -29,13 +34,13 @@ struct LcNode {
         struct { unsigned code, v; } q;
         LayoutCostScan scan;
     } ask;
-    uint32_t                 edges, last, in, run;
+    uint32_t                 styles, last, in, run;
     LayoutMarkOf             about;
     uint32_t                 epoch, changed;
-    uint32_t                 items, nitem;
+    struct LcList            reads, outside;
     uint32_t                 check;    /* its place among those being found to stand, or those held, as LC_CHECK has it, 0 for none */
-    uint8_t                  kind, room;   /* `room` one past the power, 0 for none */
-    bool                     whole, paid;
+    uint8_t                  kind;
+    bool                     whole, paid, closed, closing, moved;
     bool                     bars;     /* layout_cost_tells_of_bars */
 #if APICLIENT_DEV
     uint32_t                 seen;     /* layout_cost_under's walk that met it last */
@@ -45,18 +50,21 @@ enum { LC_PART = 0, LC_SCAN, LC_QUESTION };
 _Static_assert(LC_QUESTION + LAYOUT_Q__COUNT <= UINT8_MAX, "a cost node's kind does not hold every layout question's");
 
 /* A fact is written in run `run` of `writer`, and is one while that is the writer's; written in no scope, it is one until the next
-   write, and `run` is the last. `upto` is how much of its outside the writer had taken as it wrote it, which it is computed from,
-   and `epoch` the write that much was found to stand after last. `in` and `changed` are as a node's. */
+   write, and `run` is the last. `upto` is how much the writer had read as it wrote it, which it is computed from, and
+   `epoch` the write that much was found to stand after last. `last`, `in` and `changed` are as a node's. */
 struct LcFact {
     LayoutCostNode writer;
-    uint32_t       run, changed, in, upto, epoch;
+    uint32_t       run, changed, last, in, upto, epoch;
 };
 
-/* What an answer was computed from outside its element: a name and which it is of. */
-enum { LC_ITEM_NODE = 0, LC_ITEM_FACT, LC_ITEM_LOOK };
-#define LC_ITEM(kind, name) ((name) << 2 | (uint32_t)(kind))
-#define LC_ITEM_KIND(i) ((i) & 3u)
-#define LC_ITEM_NAME(i) ((i) >> 2)
+/* What an answer was computed from: a name and which it is of. LC_ITEM_ASIDE is layout_cost_read_aside's node, LC_ITEM_NONE a fact
+   looked at alone (layout_cost_look_fact), and LC_ITEM_LOOK an element whose style was read. */
+enum { LC_ITEM_NODE = 0, LC_ITEM_ASIDE, LC_ITEM_FACT, LC_ITEM_NONE, LC_ITEM_LOOK };
+#define LC_ITEM(kind, name) ((name) << 3 | (uint32_t)(kind))
+#define LC_ITEM_KIND(i) ((i) & 7u)
+#define LC_ITEM_NAME(i) ((i) >> 3)
+/* An item of an outside, and how many of the reads were taken as it was met. */
+struct LcOutside { uint32_t item, from; };
 #define LC_CHECK(held, at) (((at) << 1 | (uint32_t)(held)) + 1)
 
 /* A node being found to stand by `end` of its outside: `at` of it does, and `stale` is that it does not. `low` is the lowest of the check that its
@@ -73,13 +81,10 @@ struct LcHeld {
     uint32_t       low, was;
 };
 
-/* An answer the node is computed from, or one whose computation wrote what it read (layout_cost_scope), so
-   a cycle is no error: a node, or, where `to` is 0, an element's style. */
-struct LcEdge {
-    LayoutCostNode     to;
-    uint32_t           next;   /* as `edges` */
-    lxb_dom_element_t *style;
-    bool               aside;  /* layout_cost_read_aside's */
+/* A style a node is computed from. */
+struct LcStyle {
+    lxb_dom_element_t *el;
+    uint32_t           next;   /* as `styles` */
 };
 
 /* What is computed, 0 for no answer's work; `again` where the node was whole before, which adds nothing to it. */
@@ -96,9 +101,12 @@ int64_t layout_cost_paid(void) { return g_paid; }
 void layout_costs_release(LayoutCosts *c)
 {
     free(c->node);
-    free(c->edge);
+    free(c->style);
     free(c->fact);
     free(c->item);
+    free(c->out);
+    free(c->looked);
+    free(c->closing);
     free(c->scope);
     free(c->walk);
     free(c->check);
@@ -141,20 +149,6 @@ static struct LcFact *lc_fact(LayoutCosts *c, LayoutCostFact f)
     return &c->fact[f - 1];
 }
 
-static void lc_edge(LayoutCosts *c, LayoutCostNode from, LayoutCostNode to, lxb_dom_element_t *style, bool aside)
-{
-    uint32_t e = c->edge_free;
-
-    if (e != 0) {
-        c->edge_free = c->edge[e - 1].next;
-    } else {
-        c->edge = lc_grow(c->edge, c->nedge, &c->edge_cap, sizeof *c->edge);
-        e = ++c->nedge;
-    }
-    c->edge[e - 1] = (struct LcEdge){ to, lc_node(c, from)->edges, style, aside };
-    lc_node(c, from)->edges = e;
-}
-
 /* The state of a node that is begun. */
 static void lc_begin(LayoutCosts *c, LayoutCostNode k)
 {
@@ -163,7 +157,6 @@ static void lc_begin(LayoutCosts *c, LayoutCostNode k)
     CHECK(c->runs < UINT32_MAX, "a layout job computed more answers than it can number");
     v->run = ++c->runs;
     v->epoch = layout_marks_now();
-    if (v->kind != LC_SCAN) lc_edge(c, k, 0, v->el, false);
 }
 
 static LayoutCostNode lc_new(unsigned kind, lxb_dom_element_t *el, const lxb_dom_element_t *about)
@@ -172,7 +165,7 @@ static LayoutCostNode lc_new(unsigned kind, lxb_dom_element_t *el, const lxb_dom
     const LayoutMarkOf mark = layout_mark_of(about);
 
     DCHECK(el != NULL, "a layout cost's node is about no element");
-    CHECK(c->n < UINT32_MAX >> 2, "a layout job's cost nodes ran out of names");
+    CHECK(c->n < UINT32_MAX >> 3, "a layout job's cost nodes ran out of names");
     c->node = lc_grow(c->node, c->n, &c->cap, sizeof *c->node);
     c->node[c->n++] = (struct LcNode){ .kind = (uint8_t)kind, .el = el, .about = mark };
     lc_begin(c, c->n);
@@ -203,16 +196,16 @@ void layout_cost_restart(LayoutCostNode k)
 {
     LayoutCosts *c = lc_held();
     struct LcNode *v = lc_node(c, k);
-    uint32_t e = v->edges;
+    uint32_t e = v->styles;
 
     if (e != 0) {
-        while (c->edge[e - 1].next != 0) e = c->edge[e - 1].next;
-        c->edge[e - 1].next = c->edge_free;
-        c->edge_free = v->edges;
+        while (c->style[e - 1].next != 0) e = c->style[e - 1].next;
+        c->style[e - 1].next = c->style_free;
+        c->style_free = v->styles;
     }
     v->own = v->due = 0;
-    v->edges = v->nitem = v->last = v->in = 0;
-    v->whole = v->paid = v->bars = false;
+    v->styles = v->last = v->reads.n = v->outside.n = 0;
+    v->whole = v->paid = v->closed = v->moved = v->bars = false;
     lc_begin(c, k);
 }
 
@@ -336,8 +329,30 @@ static uint32_t lc_visit(LayoutCosts *c, uint32_t n, LayoutCostNode k)
 /* The node behind an item: itself, a fact's writer, or 0. */
 static LayoutCostNode lc_item_node(LayoutCosts *c, uint32_t item)
 {
-    if (LC_ITEM_KIND(item) == LC_ITEM_NODE) return LC_ITEM_NAME(item);
-    return LC_ITEM_KIND(item) == LC_ITEM_FACT ? lc_fact(c, LC_ITEM_NAME(item))->writer : 0;
+    const uint32_t kind = LC_ITEM_KIND(item);
+
+    if (kind == LC_ITEM_LOOK) return 0;
+    return kind == LC_ITEM_FACT || kind == LC_ITEM_NONE ? lc_fact(c, LC_ITEM_NAME(item))->writer : LC_ITEM_NAME(item);
+}
+
+/* The node whose cost `by` has as its own by having read `item`, or 0. Two questions of one kind about one element that differ in
+   what else they answer write the same facts, each those it reads: which was asked first is no cost of the other. */
+static LayoutCostNode lc_item_cost(LayoutCosts *c, LayoutCostNode by, uint32_t item)
+{
+    const LayoutCostNode of = LC_ITEM_KIND(item) == LC_ITEM_NONE ? 0 : lc_item_node(c, item);
+
+    if (of == 0 || LC_ITEM_KIND(item) != LC_ITEM_FACT) return of;
+    return lc_node(c, by)->kind >= LC_QUESTION && lc_node(c, by)->kind == lc_node(c, of)->kind &&
+                   lc_node(c, by)->el == lc_node(c, of)->el
+               ? 0 : of;
+}
+
+/* Node `to`, where a path has it to pay, added to the `n` still to visit. */
+static uint32_t lc_pay_visit(LayoutCosts *c, uint32_t n, LayoutCostNode to)
+{
+    if (to == 0 || lc_node(c, to)->paid || !lc_node(c, to)->whole) return n;
+    lc_node(c, to)->paid = true;
+    return lc_visit(c, n, to);
 }
 
 /* The path pays for `k` and all under it that it has not. What a computation still under way wrote beside its answer (a box's
@@ -346,102 +361,172 @@ static LayoutCostNode lc_item_node(LayoutCosts *c, uint32_t item)
 static void lc_pay(LayoutCosts *c, LayoutCostNode k)
 {
     uint64_t owed = 0;
-    uint32_t n = lc_visit(c, 0, k), e, i;
+    uint32_t n = lc_visit(c, 0, k), i;
 
     DCHECK(lc_node(c, k)->whole, "a path reads an answer that is still being computed");
     lc_node(c, k)->paid = true;
     while (n > 0) {
         const LayoutCostNode at = c->walk[--n];
+        const struct LcNode v = *lc_node(c, at);
 
-        owed += lc_node(c, at)->due;
+        owed += v.due;
         lc_node(c, at)->due = 0;
-        for (e = lc_node(c, at)->edges; e != 0; e = c->edge[e - 1].next) {
-            const struct LcEdge *x = &c->edge[e - 1];
-
-            if (x->to == 0) {
-                owed += css_cascade_pass_style_owed(x->style);
-                continue;
-            }
-            if (lc_node(c, x->to)->paid || !lc_node(c, x->to)->whole) continue;
-            lc_node(c, x->to)->paid = true;
-            n = lc_visit(c, n, x->to);
-        }
-        for (i = 0; i < lc_node(c, at)->nitem; i++) {
-            const LayoutCostNode to = lc_item_node(c, c->item[lc_node(c, at)->items + i]);
-
-            if (to == 0 || lc_node(c, to)->paid || !lc_node(c, to)->whole) continue;
-            lc_node(c, to)->paid = true;
-            n = lc_visit(c, n, to);
-        }
+        if (v.kind != LC_SCAN) owed += css_cascade_pass_style_owed(v.el);
+        for (i = v.styles; i != 0; i = c->style[i - 1].next) owed += css_cascade_pass_style_owed(c->style[i - 1].el);
+        for (i = 0; i < v.reads.n; i++) n = lc_pay_visit(c, n, lc_item_cost(c, at, c->item[v.reads.at + i]));
+        for (i = 0; i < v.outside.n; i++) n = lc_pay_visit(c, n, lc_item_node(c, c->out[v.outside.at + i].item));
     }
     lc_settle(owed);
 }
 
 /* ---- the outside ------------------------------------------------------------------------------------------ */
 
-static void lc_outside_add(LayoutCosts *c, LayoutCostNode k, uint32_t item)
+/* One more of list `l` in table `v`, whose `n` of `cap` are in lists. */
+static void *lc_list_room(struct LcList *l, void *v, uint32_t *n, uint32_t *cap, size_t size)
 {
-    struct LcNode *v = lc_node(c, k);
-    uint32_t i;
+    const uint32_t room = l->room == 0 ? 2u : 1u << l->room, from = l->at;
 
-    for (i = 0; i < v->nitem; i++)
-        if (c->item[v->items + i] == item) return;
-    if (v->room == 0 || v->nitem == 1u << (v->room - 1)) {
-        const uint32_t room = v->room == 0 ? 2u : 1u << v->room, from = v->items;
+    if (l->room != 0 && l->n < 1u << (l->room - 1)) return v;
+    if (*cap - *n < room) {
         LayoutJobCommit commit;
 
-        if (c->item_cap - c->nitem < room) {
-            CHECK(c->item_cap <= UINT32_MAX / 4 && room <= UINT32_MAX / 4, "a layout job's cost nodes read more than it can name");
-            layout_job_commit_begin(&commit, NULL, NULL);
-            c->item_cap = c->item_cap * 2 + room + 64;
-            c->item = lexbor_realloc(c->item, c->item_cap * sizeof *c->item);
-            layout_job_commit_end(&commit);
-            CHECK(c->item != NULL, "a layout job's costs could not grow");
-        }
-        v->items = c->nitem;
-        v->room = (uint8_t)(v->room == 0 ? 2 : v->room + 1);
-        c->nitem += room;
-        memcpy(&c->item[v->items], &c->item[from], v->nitem * sizeof *c->item);
+        CHECK(*cap <= UINT32_MAX / 4 && room <= UINT32_MAX / 4, "a layout job's cost nodes read more than it can name");
+        layout_job_commit_begin(&commit, NULL, NULL);
+        *cap = *cap * 2 + room + 64;
+        v = lexbor_realloc(v, *cap * size);
+        layout_job_commit_end(&commit);
+        CHECK(v != NULL, "a layout job's costs could not grow");
     }
-    c->item[v->items + v->nitem++] = item;
+    l->at = *n;
+    l->room = (uint8_t)(l->room == 0 ? 2 : l->room + 1);
+    *n += room;
+    memcpy((unsigned char *)v + l->at * size, (unsigned char *)v + from * size, l->n * size);
+    return v;
 }
 
-/* What the open scope's node `k` read, `item`, is of its outside, or, where that is inside `k`'s element, what of it is. A fact of
-   a computation still under way is its reader's outside wherever it is: that computation has none to give yet. */
-static void lc_outside_take(LayoutCosts *c, LayoutCostNode k, uint32_t item)
+/* Node `k` read `item`. */
+static void lc_took(LayoutCosts *c, LayoutCostNode k, uint32_t item)
+{
+    struct LcList *l = &lc_node(c, k)->reads;
+
+    c->item = lc_list_room(l, c->item, &c->nitem, &c->item_cap, sizeof *c->item);
+    c->item[l->at + l->n++] = item;
+}
+
+static void lc_outside_add(LayoutCosts *c, LayoutCostNode k, uint32_t item, uint32_t from)
+{
+    struct LcList *l = &lc_node(c, k)->outside;
+
+    c->out = lc_list_room(l, c->out, &c->nout, &c->out_cap, sizeof *c->out);
+    c->out[l->at + l->n++] = (struct LcOutside){ item, from };
+}
+
+/* Whether this closing meets element `x` a second time. */
+static bool lc_looked(LayoutCosts *c, LayoutMarkOf x)
+{
+    if (x >= c->looked_cap) {
+        const uint32_t was = c->looked_cap;
+
+        c->looked = lc_grow(c->looked, was, &c->looked_cap, sizeof *c->looked);
+        while (x >= c->looked_cap) c->looked = lc_grow(c->looked, c->looked_cap, &c->looked_cap, sizeof *c->looked);
+        memset(c->looked + was, 0, (c->looked_cap - was) * sizeof *c->looked);
+    }
+    if (c->looked[x] == c->closes) return true;
+    c->looked[x] = c->closes;
+    return false;
+}
+
+/* What node `k` read, `item`, the one after `from` others, is of its outside, or, where that is inside `k`'s element, what of it is.
+   A fact of a computation under way is its reader's outside wherever it is, since that computation has none to give yet; and so is a
+   node that is being closed itself, which `k` and it are found to stand with together. */
+static void lc_outside_take(LayoutCosts *c, LayoutCostNode k, uint32_t item, uint32_t from)
 {
     const LayoutMarkOf about = lc_node(c, k)->about;
-    const uint32_t run = lc_node(c, k)->run;
+    const uint32_t epoch = lc_node(c, k)->epoch;
     uint32_t n = lc_visit(c, 0, item);
 
     while (n > 0) {
         const uint32_t it = c->walk[--n], kind = LC_ITEM_KIND(it), name = LC_ITEM_NAME(it);
-        LayoutCostNode m = name;
+        const LayoutCostNode m = lc_item_node(c, it);
+        const bool fact = kind == LC_ITEM_FACT || kind == LC_ITEM_NONE;
+        struct LcList l;
 
         if (kind == LC_ITEM_LOOK) {
-            if (!layout_mark_holds(about, name) && !layout_mark_holds(name, about)) lc_outside_add(c, k, it);
+            if (!lc_looked(c, name) && !layout_mark_holds(about, name) && !layout_mark_holds(name, about))
+                lc_outside_add(c, k, it, from);
             continue;
         }
-        if (kind == LC_ITEM_FACT) {
-            struct LcFact *f = lc_fact(c, name);
-
-            if (f->in == run) continue;
-            f->in = run;
-            if (f->writer == k) continue;
-            m = f->writer;
+        if (m == k) continue;
+        if (fact) {
+            if (lc_fact(c, name)->in == c->closes) continue;
+            lc_fact(c, name)->in = c->closes;
+        } else {
+            if (lc_node(c, m)->in == c->closes) continue;
         }
-        if (m == 0 || !lc_node(c, m)->whole || !layout_mark_holds(about, lc_node(c, m)->about)) {
-            if (kind == LC_ITEM_NODE) {
-                if (lc_node(c, m)->in == run) continue;
-                lc_node(c, m)->in = run;
-            }
-            lc_outside_add(c, k, it);
+        if (m == 0 || !lc_node(c, m)->whole || lc_node(c, m)->closing || !layout_mark_holds(about, lc_node(c, m)->about)) {
+            if (!fact) lc_node(c, m)->in = c->closes;
+            lc_outside_add(c, k, it, from);
             continue;
         }
-        if (lc_node(c, m)->in == run) continue;
-        lc_node(c, m)->in = run;
-        for (uint32_t i = lc_node(c, m)->nitem; i > 0; i--) n = lc_visit(c, n, c->item[lc_node(c, m)->items + i - 1]);
+        if (fact ? !layout_cost_fact_is(name) || lc_fact(c, name)->changed > epoch : lc_node(c, m)->changed > epoch)
+            lc_node(c, k)->moved = true;
+        if (lc_node(c, m)->in == c->closes) continue;
+        lc_node(c, m)->in = c->closes;
+        l = lc_node(c, m)->outside;
+        for (uint32_t i = l.n; i > 0; i--) n = lc_visit(c, n, c->out[l.at + i - 1].item);
     }
+}
+
+/* Makes the outside of `k`, and first that of each node inside its element that it read, which its own is made of. */
+static void lc_close(LayoutCosts *c, LayoutCostNode k)
+{
+    const uint32_t base = c->nclosing;
+
+    if (lc_node(c, k)->closed) return;
+    c->closing = lc_grow(c->closing, c->nclosing, &c->closing_cap, sizeof *c->closing);
+    c->closing[c->nclosing++] = k;
+    while (c->nclosing > base) {
+        const LayoutCostNode at = c->closing[c->nclosing - 1];
+        const struct LcList l = lc_node(c, at)->reads;
+
+        if (lc_node(c, at)->closed) {
+            c->nclosing--;
+            continue;
+        }
+        if (!lc_node(c, at)->closing) {
+            lc_node(c, at)->closing = true;
+            for (uint32_t i = 0; i < l.n; i++) {
+                const LayoutCostNode m = lc_item_node(c, c->item[l.at + i]);
+
+                if (m == 0 || !lc_node(c, m)->whole || lc_node(c, m)->closed || lc_node(c, m)->closing ||
+                    !layout_mark_holds(lc_node(c, at)->about, lc_node(c, m)->about))
+                    continue;
+                c->closing = lc_grow(c->closing, c->nclosing, &c->closing_cap, sizeof *c->closing);
+                c->closing[c->nclosing++] = m;
+            }
+            continue;
+        }
+        CHECK(c->closes < UINT32_MAX, "a layout job closed more nodes than it can number");
+        c->closes++;
+        for (uint32_t i = 0; i < l.n; i++) lc_outside_take(c, at, c->item[l.at + i], i);
+        lc_node(c, at)->closed = true;
+        lc_node(c, at)->closing = false;
+        c->nclosing--;
+    }
+}
+
+/* How much of the outside of `k`, which is closed, its first `upto` reads give. */
+static uint32_t lc_outside_upto(const LayoutCosts *c, const struct LcNode *v, uint32_t upto)
+{
+    uint32_t lo = 0, hi = v->outside.n;
+
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2;
+
+        if (c->out[v->outside.at + mid].from < upto) lo = mid + 1;
+        else                                         hi = mid;
+    }
+    return lo;
 }
 
 /* The node of the open scope that states what it reads: 0 in none, in one whose answer was whole before, and in work of no
@@ -453,47 +538,38 @@ static LayoutCostNode lc_reader(const LayoutCosts *c)
     return s == NULL || s->again || lc_muted(c) ? 0 : s->k;
 }
 
-/* `k` is read: node `by` is computed from it, or, in no scope, the path pays. */
-static void lc_read(LayoutCosts *c, LayoutCostNode by, LayoutCostNode k, bool aside)
-{
-    struct LcNode *v = lc_node(c, k);
-
-    if (c->nscope == 0) {
-        if (v->whole && !v->paid && lc_reaches_path(c)) lc_pay(c, k);
-        return;
-    }
-    /* What a computation reads back of what it wrote beside its answer is its own. */
-    if (by == 0 || by == k || v->last == lc_node(c, by)->run) return;
-    v->last = lc_node(c, by)->run;
-    lc_edge(c, by, k, NULL, aside);
-}
-
 static void lc_answer_read(LayoutCostNode k, bool aside)
 {
     LayoutCosts *c = lc_held();
     const LayoutCostNode by = lc_reader(c);
-    const struct LcNode *v;
+    struct LcNode *v;
 
     if (k == 0) return;
     v = lc_node(c, k);
     DCHECK(v->whole && (v->epoch == layout_marks_now() || lc_muted(c)),
            "an answer was read that is not whole, or was not found to stand after the last write (layout_cost_stands)");
-    if (by != 0 && by != k && v->in != lc_node(c, by)->run) lc_outside_take(c, by, LC_ITEM(LC_ITEM_NODE, k));
-    lc_read(c, by, k, aside);
+    if (c->nscope == 0) {
+        if (!v->paid && lc_reaches_path(c)) lc_pay(c, k);
+        return;
+    }
+    /* What a computation reads back of what it wrote beside its answer is its own. */
+    if (by == 0 || by == k || v->last == lc_node(c, by)->run) return;
+    v->last = lc_node(c, by)->run;
+    lc_took(c, by, LC_ITEM(aside ? LC_ITEM_ASIDE : LC_ITEM_NODE, k));
 }
 
 void layout_cost_read(LayoutCostNode k) { lc_answer_read(k, false); }
 void layout_cost_read_aside(LayoutCostNode k) { lc_answer_read(k, true); }
 
-void layout_cost_look(const lxb_dom_element_t *el)
+void layout_cost_look(const lxb_dom_element_t *el, LayoutCostLook *seen)
 {
     LayoutCosts *c = lc_held();
     const LayoutCostNode by = lc_reader(c);
 
-    if (by == 0 || (c->look_el == el && c->look_run == lc_node(c, by)->run)) return;
-    c->look_el = el;
-    c->look_run = lc_node(c, by)->run;
-    lc_outside_take(c, by, LC_ITEM(LC_ITEM_LOOK, layout_mark_of(el)));
+    if (by == 0 || seen->run == lc_node(c, by)->run) return;
+    seen->run = lc_node(c, by)->run;
+    if (seen->mark == 0) seen->mark = layout_mark_of(el);
+    if (seen->mark != lc_node(c, by)->about) lc_took(c, by, LC_ITEM(LC_ITEM_LOOK, seen->mark));
 }
 
 /* ---- facts ------------------------------------------------------------------------------------------------ */
@@ -502,7 +578,7 @@ LayoutCostFact layout_cost_fact(void)
 {
     LayoutCosts *c = lc_held();
 
-    CHECK(c->nfact < UINT32_MAX >> 2, "a layout job's facts ran out of names");
+    CHECK(c->nfact < UINT32_MAX >> 3, "a layout job's facts ran out of names");
     c->fact = lc_grow(c->fact, c->nfact, &c->fact_cap, sizeof *c->fact);
     c->fact[c->nfact++] = (struct LcFact){ 0 };
     return c->nfact;
@@ -516,7 +592,7 @@ void layout_cost_fact_wrote(LayoutCostFact f, bool same)
 
     if (!same) x->changed = layout_marks_now();
     x->writer = by;
-    x->upto = by != 0 ? lc_node(c, by)->nitem : 0;
+    x->upto = by != 0 ? lc_node(c, by)->reads.n : 0;
     x->epoch = 0;
     x->run = by != 0 ? lc_node(c, by)->run : layout_marks_now();
 }
@@ -531,40 +607,36 @@ bool layout_cost_fact_is(LayoutCostFact f)
 
 LayoutCostNode layout_cost_fact_writer(LayoutCostFact f) { return lc_fact(lc_held(), f)->writer; }
 
-void layout_cost_look_fact(LayoutCostFact f)
+static void lc_fact_read(LayoutCostFact f, unsigned kind)
 {
     LayoutCosts *c = lc_held();
-    const LayoutCostNode by = lc_reader(c);
-
-    if (by != 0 && lc_fact(c, f)->in != lc_node(c, by)->run) lc_outside_take(c, by, LC_ITEM(LC_ITEM_FACT, f));
-}
-
-void layout_cost_read_fact(LayoutCostFact f)
-{
-    LayoutCosts *c = lc_held();
-
     const LayoutCostNode by = lc_reader(c), of = lc_fact(c, f)->writer;
 
-    layout_cost_look_fact(f);
-    /* Two questions of one kind about one element that differ in what else they answer write the same facts, each those it reads:
-       which was asked first is no cost of the other. */
-    if (of == 0 || (by != 0 && lc_node(c, by)->kind >= LC_QUESTION && lc_node(c, by)->kind == lc_node(c, of)->kind &&
-                    lc_node(c, by)->el == lc_node(c, of)->el))
-        return;
-    lc_read(c, by, of, false);
+    if (c->nscope == 0 && kind == LC_ITEM_FACT && of != 0 && lc_node(c, of)->whole && !lc_node(c, of)->paid && lc_reaches_path(c))
+        lc_pay(c, of);
+    if (by == 0 || by == of || lc_fact(c, f)->last == lc_node(c, by)->run) return;
+    lc_fact(c, f)->last = lc_node(c, by)->run;
+    lc_took(c, by, LC_ITEM(kind, f));
 }
+
+void layout_cost_look_fact(LayoutCostFact f) { lc_fact_read(f, LC_ITEM_NONE); }
+void layout_cost_read_fact(LayoutCostFact f) { lc_fact_read(f, LC_ITEM_FACT); }
 
 bool layout_cost_is_open(LayoutCostNode k) { return !lc_node(lc_held(), k)->whole; }
 
 /* ---- what stands ------------------------------------------------------------------------------------------ */
 
-/* `end` below the whole of its outside tells what the node had done by then alone, and nothing that is computed from its answer
-   rests on it. */
+/* `end` is how much of what the node read is to stand: below all of it, that tells what the node had done by then alone, and nothing
+   that is computed from its answer rests on it. */
 static void lc_check_push(LayoutCosts *c, LayoutCostNode k, uint32_t end)
 {
+    const bool whole = end == lc_node(c, k)->reads.n;
+
+    lc_close(c, k);
+    end = lc_outside_upto(c, lc_node(c, k), end);
     c->check = lc_grow(c->check, c->ncheck, &c->check_cap, sizeof *c->check);
     c->check[c->ncheck] = (struct LcCheck){ .k = k, .end = end, .low = c->ncheck, .held = c->nheld, .was = lc_node(c, k)->check };
-    lc_node(c, k)->check = end == lc_node(c, k)->nitem ? LC_CHECK(0, c->ncheck) : 0;
+    lc_node(c, k)->check = whole ? LC_CHECK(0, c->ncheck) : 0;
     c->ncheck++;
 }
 
@@ -590,9 +662,9 @@ static bool lc_check_step(LayoutCosts *c, uint32_t base, uint32_t now)
     const struct LcNode *const v = lc_node(c, c->check[top].k);
 
     if (c->check[top].stale || v->epoch == now) return true;
-    if (c->check[top].at == 0 && layout_mark_written(v->about) > v->epoch) c->check[top].stale = true;
+    if (c->check[top].at == 0 && (v->moved || layout_mark_written(v->about) > v->epoch)) c->check[top].stale = true;
     for (; !c->check[top].stale && c->check[top].at < c->check[top].end; c->check[top].at++) {
-        const uint32_t item = c->item[v->items + c->check[top].at], name = LC_ITEM_NAME(item);
+        const uint32_t item = c->out[v->outside.at + c->check[top].at].item, name = LC_ITEM_NAME(item);
         const LayoutCostNode m = lc_item_node(c, item);
 
         switch (LC_ITEM_KIND(item)) {
@@ -600,10 +672,11 @@ static bool lc_check_step(LayoutCosts *c, uint32_t base, uint32_t now)
             c->check[top].stale = layout_mark_written(name) > v->epoch;
             continue;
         case LC_ITEM_FACT:
+        case LC_ITEM_NONE:
             c->check[top].stale = !layout_cost_fact_is(name);
             /* One its writer has written since it was begun again says what it does now. */
             if (!c->check[top].stale && m != 0 && lc_node(c, m)->whole && !lc_check_has(c, m, base, now)) {
-                lc_check_push(c, m, lc_node(c, m)->nitem);
+                lc_check_push(c, m, lc_node(c, m)->reads.n);
                 return false;
             }
             c->check[top].stale = c->check[top].stale || lc_fact(c, name)->changed > v->epoch;
@@ -611,7 +684,7 @@ static bool lc_check_step(LayoutCosts *c, uint32_t base, uint32_t now)
         default:
             c->check[top].stale = !lc_node(c, m)->whole;
             if (!c->check[top].stale && !lc_check_has(c, m, base, now)) {
-                lc_check_push(c, m, lc_node(c, m)->nitem);
+                lc_check_push(c, m, lc_node(c, m)->reads.n);
                 return false;
             }
             c->check[top].stale = c->check[top].stale || lc_node(c, m)->changed > v->epoch;
@@ -626,8 +699,8 @@ static bool lc_stood(LayoutCosts *c, LayoutCostNode k, uint32_t now)
 {
     struct LcNode *v = lc_node(c, k);
 
-    for (uint32_t i = 0; i < v->nitem && v->paid; i++) {
-        const LayoutCostNode to = lc_item_node(c, c->item[v->items + i]);
+    for (uint32_t i = 0; i < v->outside.n && v->paid; i++) {
+        const LayoutCostNode to = lc_item_node(c, c->out[v->outside.at + i].item);
 
         if (to != 0 && lc_node(c, to)->whole && !lc_node(c, to)->paid) v->paid = false;
     }
@@ -674,7 +747,7 @@ static LayoutCostStanding lc_stands(LayoutCostNode k, uint32_t end, bool ask)
         LayoutCostNode m;
 
         if (!lc_check_step(c, base, now)) continue;
-        if (!c->check[top].stale && top == base && end != lc_node(c, k)->nitem) {
+        if (!c->check[top].stale && top == base && end != lc_node(c, k)->reads.n) {
             lc_checks_end(c, base, held);
             return LAYOUT_COST_STANDS;
         }
@@ -706,7 +779,7 @@ static LayoutCostStanding lc_stands(LayoutCostNode k, uint32_t end, bool ask)
     return LAYOUT_COST_STANDS;
 }
 
-LayoutCostStanding layout_cost_stands(LayoutCostNode k, bool ask) { return lc_stands(k, lc_node(lc_held(), k)->nitem, ask); }
+LayoutCostStanding layout_cost_stands(LayoutCostNode k, bool ask) { return lc_stands(k, lc_node(lc_held(), k)->reads.n, ask); }
 
 LayoutCostStanding layout_cost_fact_stands(LayoutCostFact f, bool ask)
 {
@@ -729,6 +802,20 @@ void layout_cost_tells_of_bars(void)
     if (k != 0) lc_node(c, k)->bars = true;
 }
 
+static void lc_style(LayoutCosts *c, LayoutCostNode k, lxb_dom_element_t *el)
+{
+    uint32_t e = c->style_free;
+
+    if (e != 0) {
+        c->style_free = c->style[e - 1].next;
+    } else {
+        c->style = lc_grow(c->style, c->nstyle, &c->style_cap, sizeof *c->style);
+        e = ++c->nstyle;
+    }
+    c->style[e - 1] = (struct LcStyle){ el, lc_node(c, k)->styles };
+    lc_node(c, k)->styles = e;
+}
+
 void layout_cost_from_style(lxb_dom_element_t *el)
 {
     LayoutCosts *c = lc_held();
@@ -740,7 +827,7 @@ void layout_cost_from_style(lxb_dom_element_t *el)
     if (s->again || lc_muted(c) || (c->style_el == el && c->style_run == lc_node(c, s->k)->run)) return;
     c->style_el = el;
     c->style_run = lc_node(c, s->k)->run;
-    lc_edge(c, s->k, 0, el, false);
+    if (el != lc_node(c, s->k)->el || lc_node(c, s->k)->kind == LC_SCAN) lc_style(c, s->k, el);
 }
 
 void layout_cost_read_style(lxb_dom_element_t *el)
@@ -776,7 +863,7 @@ bool layout_cost_take(uint64_t units)
 bool layout_cost_under(LayoutCosts *c, LayoutCostNode k, uint64_t *sum, bool *bars)
 {
     STATIC_INSTRUMENT static uint32_t g_walk;
-    uint32_t n = 0, e;
+    uint32_t n = 0;
 
     g_walk++;
     *sum = 0;
@@ -785,15 +872,17 @@ bool layout_cost_under(LayoutCosts *c, LayoutCostNode k, uint64_t *sum, bool *ba
     c->walk[n++] = k;
     lc_node(c, k)->seen = g_walk;
     while (n > 0) {
-        struct LcNode *v = lc_node(c, c->walk[--n]);
+        const LayoutCostNode at = c->walk[--n];
+        const struct LcNode *v = lc_node(c, at);
 
         if (!v->whole) return false;
         *sum += v->own;
         *bars = *bars || v->bars;
-        for (e = v->edges; e != 0; e = c->edge[e - 1].next) {
-            const LayoutCostNode to = c->edge[e - 1].to;
+        for (uint32_t i = 0; i < v->reads.n; i++) {
+            const uint32_t item = c->item[v->reads.at + i];
+            const LayoutCostNode to = LC_ITEM_KIND(item) == LC_ITEM_ASIDE ? 0 : lc_item_cost(c, at, item);
 
-            if (to == 0 || c->edge[e - 1].aside || lc_node(c, to)->seen == g_walk) continue;
+            if (to == 0 || lc_node(c, to)->seen == g_walk) continue;
             lc_node(c, to)->seen = g_walk;
             c->walk = lc_grow(c->walk, n, &c->walk_cap, sizeof *c->walk);
             c->walk[n++] = to;

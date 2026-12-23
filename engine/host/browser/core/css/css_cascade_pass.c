@@ -37,6 +37,7 @@ typedef struct CpElement {
     PseudoElement            *pseudo;     /* this element's pseudo-elements asked about, a list */
     uint32_t                  pseudo_styled;   /* the closed match's css_match_result_pseudo_styled, kept by a shed */
     bool                      match_made, cascaded_made;   /* held closed or held once, whatever a shed released */
+    LayoutCostLook            look;
     bool                      priced, paid;   /* `units` stand; the path has paid for them and what is above and under them */
     bool                      matched;        /* …and are of the match since the last restyle */
     uint32_t                  units;
@@ -797,8 +798,8 @@ struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)
 
     if (r == NULL) return NULL;
     cp_valid(r);
-    layout_cost_look(el);
     slot = cp_slot(r, el);
+    layout_cost_look(el, &slot->look);
     if (slot->match_made && !slot->paid) layout_cost_read_style(el);
     if (slot->style == NULL) {
         LayoutJobCommit commit;
