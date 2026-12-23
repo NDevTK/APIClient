@@ -2607,7 +2607,7 @@ void flow_recipe_act_entail(Flow *f, const char *key, int arm)
     a->entail_arm[a->entail_n++] = (unsigned char)arm;
 }
 
-/* Releases `f`'s recipe acts. */
+/* Releases `f`'s recipe acts, and the person's as gestures. */
 static void recipe_acts_release(Flow *f)
 {
     for (int i = 0; i < f->recipe_acts_n; i++) {
@@ -2621,6 +2621,7 @@ static void recipe_acts_release(Flow *f)
     free(f->recipe_acts);
     f->recipe_acts = NULL;
     f->recipe_acts_n = 0;
+    person_gestures_release(&f->gestures);
 }
 void flow_attacker_act_push(Flow *f, char *act, int at) {
     user_act_append(f, act, at, 1);
@@ -2716,6 +2717,7 @@ void flow_user_acts_copy(Flow *dst, const Flow *src)
         dst->recipe_acts[i].replies = a->replies;
         for (int e = 0; e < a->entail_n; e++) flow_recipe_act_entail(dst, a->entail_key[e], a->entail_arm[e]);
     }
+    person_gestures_copy(&dst->gestures, &src->gestures);
 }
 
 /* Move `f` to class `to` in its own family: off its old class's treap and onto the new one's. */

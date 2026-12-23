@@ -2,6 +2,7 @@
 #include "test_forced_host.h"
 #include "solver/engine.h"
 #include "fixture/personrelay.h"
+#include "core/frame/location_source.h"
 
 /* Whether the person's act was relayed to the exploring session of the `personrelay` document. */
 static int g_pr_relayed;
@@ -44,8 +45,17 @@ static void probes_personrelay(const char *js, Probe *tab, int *n) {
              "person's click was never performed by the forking session");
     fold_row(&tt, &why, param_value_is(js, "/api/pr-clicked", "x", "7"),
              "no /api/pr-clicked record carries x=7, the relayed click's clientX");
+    static const char step[] = "\"acts\":[{\"kind\":\"click\",\"target\":\"#prButton\",\"type\":\"click\",\"by\":\"person\"}]";
+    char hs[1024] = "";
+    int has = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    const char *pwhy = NULL; int pt = 1;
+    fold_row(&pt, &pwhy, has && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "the markup write behind the person's click did not fire a PoC");
+    fold_row(&pt, &pwhy, s_field(js, "innerHTML", hs, step),
+             "the proof does not state the person's click as its one act, so its steps do not perform it");
     const Probe rows[] = {
         { "pr-person-click", tt, "/api/pr-clicked", SESS_EXPLORE, why },
+        { "pr-proof-act", pt, "'prOut'", SESS_EXPLORE, pwhy },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

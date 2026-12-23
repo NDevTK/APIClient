@@ -4,8 +4,8 @@
 
 struct Flow;
 
-/* The acts `f` performed, as the envelope's `acts` array in performance order (its drives' acts and its
-   modelled user acts), malloc'd, or NULL when `f` has neither. `*no_act` is set where a called member of the
+/* The acts `f` performed, as the envelope's `acts` array in performance order (its drives' acts, its modelled user acts and
+   the person's gestures it did again), malloc'd, or NULL when `f` has none. `*no_act` is set where a called member of the
    chain has no act a page user can perform: a browser never makes that call. Members a resumed drive has not
    built a call for yet are not part of the path. A message act states the origin and data `f` delivers for it,
    or else what their domains compose (message_compose_origin, message_compose): then `*unsolved` is raised, the

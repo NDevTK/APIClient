@@ -1278,7 +1278,7 @@ pub const COPY_FORMS: [(CopyForm, &str); 5] = [
 
 /// The address of an attack (solver/attack.h) whose one step is to open it, under no name and from no page of the
 /// attacker's.
-pub fn opened_address(attack: &str) -> Option<String> {
+fn opened_address(attack: &str) -> Option<String> {
     let steps: serde_json::Value = serde_json::from_str(attack).ok()?;
     let [step] = steps.as_array()?.as_slice() else {
         return None;
@@ -1287,6 +1287,11 @@ pub fn opened_address(attack: &str) -> Option<String> {
     (step.get("step")?.as_str()? == "open" && bare)
         .then(|| step.get("address")?.as_str().map(str::to_owned))
         .flatten()
+}
+
+/// The address whose opening is all of the proof `f`: no act follows it.
+pub fn proof_address(f: &FindingRow) -> Option<String> {
+    f.acts.is_none().then(|| opened_address(&f.attack))?
 }
 
 /// The marker a proof's witness posts (solver/solve.h's SOLVE_WITNESS_MARKER_DIGITS), as `poc` states it.
@@ -1468,7 +1473,7 @@ pub fn copy(row: &Row, form: CopyForm, speakers: &[Speaker]) -> Option<String> {
         Row::Api(a) => RequestText::new(a),
         Row::Observed(o) => RequestText::observed(&o.key.method, o.requests.first()?),
         // The address the attacker's one act opens; a proof with other acts is no address.
-        Row::Finding(f) if form == CopyForm::Address => return opened_address(&f.attack),
+        Row::Finding(f) if form == CopyForm::Address => return proof_address(f),
         _ => return None,
     };
     match form {

@@ -573,7 +573,7 @@ impl RecordList {
                         .collect()
                 })
                 .unwrap_or_default(),
-            open: matches!(row, Some(Row::Finding(f)) if record_detail::opened_address(&f.attack).is_some()
+            open: matches!(row, Some(Row::Finding(f)) if record_detail::proof_address(f).is_some()
                 && record_detail::proof_marker(&f.poc).is_some()),
             said: self.said.clone(),
         })
@@ -629,7 +629,7 @@ impl RecordList {
         match feed.get(key)? {
             Row::Finding(f) => {
                 let marker = record_detail::proof_marker(&f.poc)?.to_owned();
-                let address = record_detail::opened_address(&f.attack)?;
+                let address = record_detail::proof_address(f)?;
                 self.proof = Some((key.clone(), ProofRun::Opening));
                 Some((address, marker))
             }
