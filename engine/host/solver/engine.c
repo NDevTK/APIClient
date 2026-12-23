@@ -7761,9 +7761,6 @@ static void engine_arm_reask(Flow *f) {
 }
 
 static EngineSwitchCensus g_switch_census;
-/* What a fork costs, in engine work, on the open slice and the share of the member that makes it (docs/scheduler-
-   policy.md states how it was read). On no path's clock: a path that replays the decision makes no world. */
-#define FORK_WORK 64
 /* The turn of the member holding the thread, from its dispatch: it lasts until its share was charged a quantum of new
    work, forks and searches included, or the member asks again a question it forked at in this turn from the same call
    path, which is a loop's next iteration and reaches nothing the last one did not. The order ranks a fork's arms
@@ -7771,7 +7768,7 @@ static EngineSwitchCensus g_switch_census;
    install to come back (docs/scheduler-policy.md). `g_turn_asked` is a table by call path whose entries stand while
    `turn` is the current one; the forks a quantum pays for fill less than half of it. */
 #define TURN_ASKED_N 2048
-_Static_assert(ENGINE_QUANTUM_WORK / FORK_WORK < TURN_ASKED_N / 2, "a turn's forks fill less than half its table");
+_Static_assert(ENGINE_QUANTUM_WORK / FLOW_FORK_WORK < TURN_ASKED_N / 2, "a turn's forks fill less than half its table");
 static struct { uint64_t path; int64_t turn; } g_turn_asked[TURN_ASKED_N];
 static int64_t g_turn, g_turn_work0;
 static bool g_turn_repeats;
@@ -8227,8 +8224,8 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     sib->parked = parked;
     flow_assembly_end(sib, parent);   /* the sibling is fully assembled: it may be paged like any other member */
     if (parent == flow_running()) {
-        flow_share_spent(FORK_WORK);
-        g_slice_walk += FORK_WORK;
+        flow_share_spent(FLOW_FORK_WORK);
+        g_slice_walk += FLOW_FORK_WORK;
     }
     DCHECK(g_genfork_n == 0,
            "a fork finished with generator-state swaps still stashed — the sibling's cloned gen_data was never "
