@@ -909,9 +909,9 @@ static bool cssd_has_math_function(const char *value)
    whose grammar says which position is which, and that grammar lives in the component that owns the shorthand;
    a value that is nonetheless one lone math function is still decided here, because a `{1,4}` repetition or an
    omitted optional makes the one-component spelling legal (`border-image-width: calc(1px)`). */
-/* The longhands lexbor's registry types whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
+/* The longhands whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
    Color: the color property", css-backgrounds-3 §2.2 "Base Color: the background-color property" and §3.1
-   "Line Colors: the border-color properties", css-text-decor-4 §2.3 "Text Decoration Color: the
+   "Line Colors: the border-color properties" with css-logical-1 §4.5.3's of the flow-relative sides, css-text-decor-4 §2.3 "Text Decoration Color: the
    text-decoration-color property", SVG 2 §14.2.4.2 "Properties"' stop-color, and css-ui-4 §3.4 "Outline
    Colors: the outline-color property".
    Named residual: this is a hand list, so a `<color>`-valued longhand not on it (column-rule-color,
@@ -923,6 +923,7 @@ bool css_property_value_is_color(const char *name)
     static const char *const COLOR_LONGHANDS[] = {
         "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
         "border-left-color", "text-decoration-color", "stop-color", "outline-color", "-webkit-text-fill-color",
+        "border-block-start-color", "border-block-end-color", "border-inline-start-color", "border-inline-end-color",
     };
     size_t i;
 
@@ -4575,6 +4576,15 @@ static void cssd_ua_table_check(void)
 static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNREGISTERED[] = {
     { "border-top-width", "medium" }, { "border-right-width", "medium" },
     { "border-bottom-width", "medium" }, { "border-left-width", "medium" },
+    /* css-logical-1 §4.5's and §4.6's, "Initial: Same as" the physical ones'. */
+    { "border-block-start-width", "medium" }, { "border-block-end-width", "medium" },
+    { "border-inline-start-width", "medium" }, { "border-inline-end-width", "medium" },
+    { "border-block-start-style", "none" }, { "border-block-end-style", "none" },
+    { "border-inline-start-style", "none" }, { "border-inline-end-style", "none" },
+    { "border-block-start-color", "currentcolor" }, { "border-block-end-color", "currentcolor" },
+    { "border-inline-start-color", "currentcolor" }, { "border-inline-end-color", "currentcolor" },
+    { "border-start-start-radius", "0px" }, { "border-start-end-radius", "0px" },
+    { "border-end-start-radius", "0px" }, { "border-end-end-radius", "0px" },
     /* css-fonts-4 §2.7 "Shorthand font property: the font property" resets these to their `Initial:` lines before
        a `font` declaration sets anything; lexbor's registry carries none of the five.
          css-fonts-4 §2.6  Relative sizing: the font-size-adjust property                    -> none
@@ -5497,7 +5507,22 @@ static CssomChangeEffect cssd_sheet_attribute_change(const CssdSheetParse *p, co
    cssd_inline_change_effect reads of the write it is inside of. */
 STATIC_ACTIVATION static const CssDecls *g_declarations_put;
 
-/* What the declarations of a `style` attribute that are in one of its two values and not in the other reach on `el`. */
+/* The declaration of `d` before its `at`th in the same css-logical-1 §4 property group, NULL for none and for a property in no
+   group: "the declarations of both properties" that set one side are cascaded "together as one". */
+static const char *cssd_before_in_group(const CssDecls *d, unsigned at)
+{
+    bool physical;
+    const CssLogicalGroup group = css_logical_group_of(d->v[at].name, &physical);
+
+    while (group != CSS_LOGICAL_GROUP_NONE && at-- > 0)
+        if (css_logical_group_of(d->v[at].name, &physical) == group) return d->v[at].name;
+    return NULL;
+}
+
+static bool cssd_same_name(const char *a, const char *b) { return a == b || (a != NULL && b != NULL && strcmp(a, b) == 0); }
+
+/* What the declarations of a `style` attribute that are in one of its two values and not in the other, or that follow another of
+   their group in it, reach on `el`. */
 static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const RuleAttributeChange *a)
 {
     CssomChangeEffect effect = CSSOM_CHANGE_NONE;
@@ -5522,7 +5547,9 @@ static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const 
             CssomChangeEffect here = CSSOM_CHANGE_ANY;
 
             /* A value the block holds and has no bytes for is a source's. */
-            if (x->exact != NULL && y != NULL && y->exact != NULL && y->important == x->important && strcmp(y->exact, x->exact) == 0)
+            if (x->exact != NULL && y != NULL && y->exact != NULL && y->important == x->important &&
+                strcmp(y->exact, x->exact) == 0 && cssd_same_name(cssd_before_in_group(of[side], i),
+                                                                  cssd_before_in_group(of[!side], (unsigned)k)))
                 continue;
             if (x->exact != NULL && (y == NULL || y->exact != NULL))
                 here = css_property_effect_reach(x->name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;

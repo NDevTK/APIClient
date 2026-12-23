@@ -5098,6 +5098,31 @@ static JSValue css_resolved_font(JSContext *ctx, lxb_dom_element_t *el)
     return v;
 }
 
+/* A border shorthand's value over the `n` resolved values `v` of its longhands `lh`, which it can state: the width, the style and
+   the colour of one side, initial or not, as Chrome 159.0.8154.112 resolves it (`0px none rgb(0, 0, 0)`). NULL for a shorthand
+   that does not set all three. */
+static char *cv_border_resolved(const char *name, const char *const *lh, const char *const *v, unsigned n)
+{
+    static const char *const PART[3] = { "-width", "-style", "-color" };
+    const char *found[3] = { NULL, NULL, NULL };
+    size_t len;
+    char *out;
+
+    if (strncmp(name, "border", 6) != 0) return NULL;
+    for (unsigned i = 0; i < n; i++)
+        for (int k = 0; k < 3; k++) {
+            const size_t at = strlen(lh[i]);
+
+            if (found[k] == NULL && at > 6 && strcmp(lh[i] + at - 6, PART[k]) == 0) found[k] = v[i];
+        }
+    if (found[0] == NULL || found[1] == NULL || found[2] == NULL) return NULL;
+    len = strlen(found[0]) + strlen(found[1]) + strlen(found[2]) + 3;
+    out = malloc(len);
+    CHECK(out != NULL, "cssom: OOM serializing a resolved border");
+    snprintf(out, len, "%s %s %s", found[0], found[1], found[2]);
+    return out;
+}
+
 static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, const char *name,
                                       const char *const *lh, unsigned n)
 {
@@ -5139,6 +5164,14 @@ static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, con
        (core/css/css_transition_shorthand.h). */
     if (all && strcmp(name, "transition") == 0) value = css_transition_shorthand_resolved((const char *const *)values);
     else if (all) value = css_shorthand_serialize_value(name, (const char *const *)values);
+    if (value != NULL) {
+        char *border = cv_border_resolved(name, lh, (const char *const *)values, n);
+
+        if (border != NULL) {
+            free(value);
+            value = border;
+        }
+    }
     for (i = 0; i < converted; i++) JS_FreeCString(ctx, values[i]);
     for (i = 0; i < held; i++) JS_FreeValue(ctx, parts[i]);
     out = value ? JS_NewString(ctx, value) : JS_NewStringLen(ctx, "", 0);
