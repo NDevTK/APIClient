@@ -2316,7 +2316,12 @@ Flow *flow_best(void);
  * NULL means nothing can run: the frontier is empty or every member waits on the host (the stall, decided by
  * asking each member). `why` names the asker, because the dispatch loop (per step) and the host's Level-1 poll
  * (engine_runnable) pass identical arguments at different cadences, and FLOW_SCANS counts them apart. */
-Flow *flow_next_to_run(const Flow *incumbent, FlowScan why);
+Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why);
+/* Whether `held`, whose turn lasts, gives the thread to `rival` of its share: a member worth a finding more, as one
+   whose family has just emitted is. The optimism of a site no path has run is at most 1 (flow.c's site_optimism), so
+   standing at a new site ends no other's turn. */
+#define FLOW_TURN_MARGIN 1.0
+bool  flow_turn_yields(const Flow *held, const Flow *rival);
 
 /* The best flow that could use the thread other than `cur`: what the preempt hook compares the running flow
  * against, hence it excludes rather than seeds. The same scan, so the hook and the pick never disagree. */
@@ -2739,6 +2744,8 @@ int64_t flow_frameless_work_lifetime(void);
    path does not retire: what a search for code to drive read in one activation (engine.c's engine_orphan_take), and a
    fork. The shares are of the thread, which both hold. */
 void flow_share_spent(int64_t units);
+/* What the shares were charged together but for replays, over the process. */
+int64_t flow_share_new_work(void);
 int64_t flow_charged_work_lifetime(void);
 /* Charge the running flow's site, mid-step, for the `us` units its step ran from there before the member moves to
    another site (a fork stands it at the decision). flow_age_running charges the step's remainder to the site the
