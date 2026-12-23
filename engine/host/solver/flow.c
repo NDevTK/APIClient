@@ -2774,7 +2774,7 @@ static int flow_sale_exempt(const Flow *f) { return f->cold || (f->resume_armed 
 /* Whether `f`'s path holds a mark (`raised` by its own arms or not), as a request states it. `at` is where its parked
    path first held it (`forced_at` and its fellows of the parked counters): from there on a rebuilt path holds it,
    below its parked coordinate too, where a request no reply or refusal of its recipe answers is asked again
-   (engine.c's reply_trail_recorded, decline_log_answer). A release build whose replay lost the mark states it. */
+   (engine.c's reply_trail_recorded, refusal_answer). A release build whose replay lost the mark states it. */
 static int flow_mark_held(const Flow *f, int64_t at, int raised) {
     const int64_t held = at - 1 < f->resume_pc.path_work ? at - 1 : f->resume_pc.path_work;
     int64_t now;
@@ -4593,10 +4593,9 @@ void flow_rebuild_begin(Flow *f) {
     f->n_agents = 1;
     f->agents[0].work = 0;
     f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0; f->resume_moot = 0;
-    /* How far a replay of the recipe's logs has come: the operations it performs again, the joins it takes again and
-       the person's acts it performs, each where its path did. */
+    /* How far a replay of the recipe's logs has come: the operations it performs again and the person's acts it
+       performs, each where its path did. */
     f->op_done = 0;
-    f->join_done = 0;
     f->person.yielded = 0;
     f->person.done = 0;
     /* And it stands where a from-baseline member stands, at its family's keyless site, so its stand series is
@@ -4947,7 +4946,8 @@ void flow_release(JSContext *ctx, Flow *f) {
            the park fires this, naming the flows it threw away. */
         DCHECK(f->paged || f->retired || f->held || f->park_left ||
                    (!flow_holds_parks(f) && !flow_holds_frame(f) && flow_jobs_held(f) == 0 &&
-                            pending_count(f->pending) == 0 && flow_deliver_pending(f) == 0 && f->join_q_n == 0),
+                            pending_count(f->pending) == 0 && flow_deliver_pending(f) == 0 &&
+                            f->joins_taken == journal_n(&f->journal, JOURNAL_JOIN)),
                "a flow was released holding work (a parked continuation, a suspended frame, queued reactions, replies "
                "owed to it, a routed message or a joined document) without being written to the cold tier — nothing replays it, so the "
                "frontier just dropped those work items");
@@ -4968,18 +4968,8 @@ void flow_release(JSContext *ctx, Flow *f) {
     free(f->op_sent); f->op_sent = NULL;
     for (int i = 0; i < f->op_back_n; i++) free(f->op_back[i]);
     free(f->op_back); f->op_back = NULL; f->op_back_n = 0;
-    /* The joins it was owed and the ones its path took: handles into the world registry, which owns the names. */
-    free(f->join_q); f->join_q = NULL; f->join_q_n = 0;
-    free(f->join_qdue); f->join_qdue = NULL;
-    free(f->join_log); f->join_log = NULL;
-    free(f->join_at); f->join_at = NULL;
-    f->join_log_n = f->join_done = 0;
     act_replay_path_release(&f->person);
-    /* And the refusals its path took, which are its recipe's. */
-    for (int i = 0; i < f->decl_log_n; i++) { free(f->decl_req[i]); free(f->decl_why[i]); }
-    free(f->decl_slot); free(f->decl_req); free(f->decl_why);
-    f->decl_slot = NULL; f->decl_req = f->decl_why = NULL; f->decl_log_n = 0;
-    f->decl_foreign = false;
+    journal_release(&f->journal);
     /* And the routed deliveries, one release for the array and every [record, senderOrigin, due, sent] entry; that they
        are gone is asserted above and by the caller. */
     JS_FreeValue(ctx, f->deliver_q); f->deliver_q = JS_UNDEFINED;
