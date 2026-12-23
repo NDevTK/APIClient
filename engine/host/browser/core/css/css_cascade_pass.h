@@ -42,10 +42,8 @@ struct CssCascadedStyle;
 struct CssComputedStyle;
 struct CpDocument;
 typedef struct {
-    struct CssAuthorSheets **author;      /* one per root resolved under, owned */
+    struct CssAuthorSheets **author;      /* one per root resolved under, open or sealed, owned */
     size_t                   author_n, author_cap;
-    const lxb_dom_node_t   **paid;        /* the roots whose sheet set was sealed in this record, owned */
-    size_t                   paid_n, paid_cap;
     struct CpElement        *elem;        /* one slot per element asked about, owned */
     size_t                   elem_cap, elem_used;
     struct CpDocument       *doc;         /* one slot per document whose colour scheme was asked, owned */
@@ -62,9 +60,9 @@ typedef struct {
 void css_cascade_record_release(CssCascadeRecord *r);
 
 /* Releases the record's completed answers, which RAM pressure sheds (core/layout/layout_job.h's layout_job_shed):
-   every sealed sheet set no parked match borrows, every closed match result, cascaded style and computed style.
-   A parked build stays, so a resting build goes on where it stopped. What was completed stays paid: the asks
-   below answer a paid one as the hit after re-deriving it in a residency span (core/timing/thread_work.h). */
+   every closed match result, cascaded style and computed style. The sheet sets stay, which name bodies every flow
+   shares, and so does a parked build, so a resting build goes on where it stopped. What was completed stays made: the
+   asks below answer such a one as the hit after re-deriving it in a residency span (core/timing/thread_work.h). */
 void css_cascade_record_shed(CssCascadeRecord *r);
 /* Lets every element's answers go for good, paid or not, and keeps the sheet sets and the pseudo-elements' records, whose
    addresses layout's answers name: the inputs of every match moved and the sheets did not. The next ask stamps the
@@ -76,13 +74,18 @@ void css_cascade_pass_element_shed(lxb_dom_element_t *el);
 /* The held record's `@scope` frames, which a scoped style rule is matched with. BORROWED until the record's release or shed. */
 struct CssScopeFrames *css_cascade_pass_scopes(void);
 
-/* Whether the held record sealed `root`'s sheet set, closed `el`'s match result or held `el`'s cascaded style
-   (the job's path paid for it), whatever a shed has released since. */
-bool css_cascade_pass_author_paid(const lxb_dom_node_t *root);
-/* The `i`th root whose sheet set was sealed in the held record, or NULL past the last. */
-const lxb_dom_node_t *css_cascade_pass_author_paid_at(size_t i);
-bool css_cascade_pass_match_paid(const lxb_dom_element_t *el);
-bool css_cascade_pass_cascaded_paid(const lxb_dom_element_t *el);
+/* Whether the held record closed `el`'s match result, or held `el`'s cascaded style, whatever a shed has released
+   since. */
+bool css_cascade_pass_match_made(const lxb_dom_element_t *el);
+bool css_cascade_pass_cascaded_made(const lxb_dom_element_t *el);
+
+/* What `el`'s style costs (core/layout/layout_cost.h): the units charged while its author match was built, its ancestors'
+   styles, whose values it inherits, and the sheets of the trees that style it. `cost` adds units to its own; `priced` is
+   whether its match was closed once, after which its units stand, a restyle of an ink state leaving which rules are tested
+   as it was. `owed` answers what of it the running path has not paid for, and holds it as paid; a restyle lets that go. */
+void css_cascade_pass_style_cost(lxb_dom_element_t *el, uint64_t units);
+bool css_cascade_pass_style_priced(const lxb_dom_element_t *el);
+uint64_t css_cascade_pass_style_owed(lxb_dom_element_t *el);
 
 /* Whether the current job holds a record. Read by the write chokepoints of every cascade input, which
    assert it is not, and by the asks below, which require it. */
@@ -111,13 +114,11 @@ void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *f
 void css_cascade_element_ink_state_written_at(const lxb_dom_node_t *n, const char *file, int line);
 #define css_cascade_element_ink_state_written(n) css_cascade_element_ink_state_written_at((n), __FILE__, __LINE__)
 
-/* The author origin's sheet set for `root` (core/css/css_author_sheets.h). `ask` answers the held sealed set,
-   borrowed, or false; on false `*out` is the open set a resting build parked, now the caller's again, or
-   NULL, and the caller builds on and hands the set to `hold` when it is sealed or to `park` when its drive
-   rests first. */
-bool css_cascade_pass_author_ask(const lxb_dom_node_t *root, struct CssAuthorSheets **out);
-void css_cascade_pass_author_hold(struct CssAuthorSheets *sheets);
-void css_cascade_pass_author_park(struct CssAuthorSheets *sheets);
+/* The author origin's sheet set for `root` (core/css/css_author_sheets.h), borrowed, opened at its first ask: the caller
+   builds on one that is not sealed. */
+struct CssAuthorSheets *css_cascade_pass_author(lxb_dom_node_t *root);
+/* The `i`th set of the record, or NULL past the last. */
+struct CssAuthorSheets *css_cascade_pass_author_at(size_t i);
 
 /* The author origin's match result for `el` under `sheets`, the set its root resolves under. `ask` answers
    the held closed result, borrowed, or false; on false `*out` is the open result a resting build parked, now
@@ -126,6 +127,8 @@ void css_cascade_pass_author_park(struct CssAuthorSheets *sheets);
 bool css_cascade_pass_match_ask(lxb_dom_element_t *el, const struct CssAuthorSheets *sheets,
                                 struct CssMatchResult **out);
 void css_cascade_pass_match_hold(struct CssMatchResult *m);
+/* States that `sheets`, one of the held record's, is among those `el`'s match asked. */
+void css_cascade_pass_style_sheets(lxb_dom_element_t *el, const struct CssAuthorSheets *sheets);
 void css_cascade_pass_match_park(struct CssMatchResult *m);
 
 /* `el`'s cascaded style, borrowed, or NULL when the record holds none yet; on NULL the caller collects one,
@@ -177,7 +180,8 @@ bool css_cascade_pass_subtree_boxes_held(lxb_dom_element_t *el, bool *out);
 void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has);
 
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
-   borrowed until the record is released; NULL when no record is held. */
+   borrowed until the record is released; NULL when no record is held. Asking for it is reading `el`'s style
+   (core/layout/layout_cost.h's layout_cost_read_style), once its match is closed. */
 struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el);
 
 /* The census, in solver/result.c's vocabulary. Every field is a lifetime counter of this agent and says so

@@ -44,9 +44,15 @@ typedef struct {
 
 typedef lxb_dom_node_t *FpNode;
 
+/* `at` is the last member whose style was asked, under the styles of the record's restyle `restyles`. */
+typedef struct {
+    BoxTreeChild at;
+    uint32_t     restyles;
+} FpStyleAsk;
+
 #define FP_FACTS(X)                                                                                              \
     X(top, CssPx) X(origin, FpOrigin) X(bfc_entry, FlowBfcEntry) X(bfc_top, CssPx)                               \
-    X(children_style, BoxTreeChild) X(inline_context, bool) X(inline_scan, BlockFlowInlineScan)                  \
+    X(children_style, FpStyleAsk) X(inline_context, bool) X(inline_scan, BlockFlowInlineScan)                  \
     X(anon, FpAnon) X(run_first, FlowRunStart) X(run_after, FlowRunStart) X(run_top_first, CssPx)                \
     X(run_top_after, CssPx) X(table_box, CssPx) X(anon_table, CssPx) X(floats, FpFloats)                         \
     X(float_scan, FpNode) X(float_box, FlowFloatBox) X(float_avoid, FlowFloatAvoid)
@@ -256,6 +262,8 @@ void flow_placement_record_release(FlowPlacementRecord *r)
     r->cap = 0;
     r->used = 0;
 }
+
+void flow_placement_record_restyled(FlowPlacementRecord *r) { r->restyles++; }
 
 size_t flow_placement_record_bytes(const FlowPlacementRecord *r)
 {
@@ -768,26 +776,27 @@ bool flow_placement_inline_context_peek(const lxb_dom_element_t *el, bool *out)
 
 void flow_placement_children_style_hold(const lxb_dom_element_t *box, BoxTreeChild asked)
 {
-    BoxTreeChild *was;
+    const FlowPlacementRecord *r = layout_job_placement();
+    FpStyleAsk *was;
     bool had;
 
     DCHECK(box != NULL, "a children style ask's place was held for no box");
     was = fp_children_style_for_write(box, &had);
     CHECK(was != NULL, "a children style ask ran under a resting drive with no placement record to hold its place; "
                      "a resting drive's job holds one");
-    DCHECK(!had || box_tree_child_exists(*was),
+    DCHECK(!had || was->restyles != r->restyles || box_tree_child_exists(was->at),
            "a children style ask held a place after it had asked every child of its box in this job");
-    *was = asked;
+    *was = (FpStyleAsk){ asked, r->restyles };
 }
 
 bool flow_placement_children_style_peek(const lxb_dom_element_t *box, BoxTreeChild *out)
 {
-    const BoxTreeChild *v;
+    const FpStyleAsk *v;
 
     DCHECK(box != NULL && out != NULL, "a children style ask's place was asked for no box or nowhere to put it");
     v = fp_children_style(fp_entry_peek(box));
-    if (v == NULL) return false;
-    *out = *v;
+    if (v == NULL || v->restyles != layout_job_placement()->restyles) return false;
+    *out = v->at;
     return true;
 }
 

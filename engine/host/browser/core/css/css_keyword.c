@@ -124,7 +124,7 @@ static bool kw_display_box(CssKeyword k)
 static bool kw_display_legacy(CssKeyword k)
 {
     return k == CSS_KEYWORD_INLINE_BLOCK || k == CSS_KEYWORD_INLINE_TABLE || k == CSS_KEYWORD_INLINE_FLEX ||
-           k == CSS_KEYWORD_INLINE_GRID;
+           k == CSS_KEYWORD_INLINE_GRID || k == CSS_KEYWORD_WEBKIT_BOX || k == CSS_KEYWORD_WEBKIT_INLINE_BOX;
 }
 
 /* Each set is the keyword arm of the `Computed value:` line of the properties core/css/css_property_id.h
@@ -183,6 +183,16 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        `normal | <length-percentage>`. */
     case CSS_KEYWORDS_TEXT_SPACING:
         return k == CSS_KEYWORD_NORMAL;
+    /* css-text-decor-4 §2.4 "Text Decoration Line Thickness: the text-decoration-thickness property": `auto | from-font |
+       <length-percentage>`. */
+    case CSS_KEYWORDS_TEXT_DECORATION_THICKNESS:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_FROM_FONT;
+    /* css-text-decor-4 §2.8 "Text Underline Offset: the text-underline-offset property": `auto | <length-percentage>`. */
+    case CSS_KEYWORDS_TEXT_UNDERLINE_OFFSET:
+        return k == CSS_KEYWORD_AUTO;
+    /* css-text-decor-4 §2.10.4's `text-decoration-skip-ink`: `auto | none | all`. */
+    case CSS_KEYWORDS_TEXT_DECORATION_SKIP_INK:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_ALL;
     /* css-text-4 §6.1 "Breaking Rules for Letters: the word-break property": `normal | break-all | keep-all | manual |
        auto-phrase | break-word`, of which Chrome 159.0.8154.112 refuses `manual`. */
     case CSS_KEYWORDS_WORD_BREAK:
@@ -198,6 +208,17 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     /* css-text-4 §6.4 "Overflow Wrapping: the overflow-wrap (word-wrap) property": `normal | break-word | anywhere`. */
     case CSS_KEYWORDS_OVERFLOW_WRAP:
         return k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_BREAK_WORD || k == CSS_KEYWORD_ANYWHERE;
+    /* The properties of Chrome's first flexible box, `display: -webkit-box` (its css_properties.json5). */
+    case CSS_KEYWORDS_WEBKIT_BOX_ORIENT:
+        return k == CSS_KEYWORD_HORIZONTAL || k == CSS_KEYWORD_VERTICAL || k == CSS_KEYWORD_INLINE_AXIS ||
+               k == CSS_KEYWORD_BLOCK_AXIS;
+    case CSS_KEYWORDS_WEBKIT_BOX_DIRECTION:
+        return k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_REVERSE;
+    case CSS_KEYWORDS_WEBKIT_BOX_ALIGN:
+        return k == CSS_KEYWORD_STRETCH || k == CSS_KEYWORD_START || k == CSS_KEYWORD_END || k == CSS_KEYWORD_CENTER ||
+               k == CSS_KEYWORD_BASELINE;
+    case CSS_KEYWORDS_WEBKIT_BOX_PACK:
+        return k == CSS_KEYWORD_START || k == CSS_KEYWORD_END || k == CSS_KEYWORD_CENTER || k == CSS_KEYWORD_JUSTIFY;
     /* css-text-4 §2.1 "Case Transforms: the text-transform property". Chrome 159.0.8154.112 refuses its
        `full-width` and `full-size-kana`. */
     case CSS_KEYWORDS_TEXT_TRANSFORM:

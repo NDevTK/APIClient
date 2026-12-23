@@ -169,13 +169,6 @@ const CssMatchScope *css_match_result_scopes(const CssMatchResult *m, uint32_t *
     return m->scopes;
 }
 
-bool css_match_result_borrows(const CssMatchResult *m, const CssAuthorSheets *sheets)
-{
-    for (uint32_t i = 0; i < m->nscopes; i++)
-        if (m->scopes[i].sheets == sheets) return true;
-    return false;
-}
-
 uint32_t css_match_result_span(const CssMatchResult *m)
 {
     DCHECK(m != NULL && m->finished, "a match result's span was read before the result was closed");
