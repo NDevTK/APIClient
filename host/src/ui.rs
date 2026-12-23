@@ -13,7 +13,7 @@ use std::time::Instant;
 use apiclient_compositor::{Frame, Layer, compose, split};
 use apiclient_engine::protocol::PointerKind;
 use apiclient_sandbox::pump::Waker;
-use apiclient_window::{Button, Cursor, Display, Input, Key, Modifiers, Rect, Shell};
+use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Rect, Shell};
 
 use crate::chrome::ChromeInput;
 use crate::chrome_document::ChromeState;
@@ -22,7 +22,7 @@ use crate::context_menu::{Item, Menu};
 use crate::menu_surface::{self, Outcome};
 use crate::panel_document::{self, Panel, Room};
 use crate::pointer::{Area, Pointer, PointerInput, Routed};
-use crate::{bitmap_font, chrome_document, environment};
+use crate::{bitmap_font, chrome_document, environment, page_cursor};
 
 /// The height of the chrome's band across the window's top, in logical pixels; the page's area is below it.
 const CHROME_HEIGHT: u32 = chrome_document::HEIGHT;
@@ -178,12 +178,13 @@ fn panel_width(window: f64, wanted: f64) -> f64 {
 /// How near the panel's left edge the pointer takes hold of it, in CSS pixels to either side.
 const EDGE: f64 = 4.0;
 
-/// The person's world's frames, the toolbar's, each with the menu it holds the words of, and what the window says until
-/// the first of those.
+/// The person's world's frames, the toolbar's, each with the menu it holds the words of, what the window says until the
+/// first of those, and what the pointer looks like over an area.
 pub type Pictures = (
     Receiver<Option<Page>>,
     Receiver<(Frame, Option<Menu>)>,
     Receiver<&'static str>,
+    Receiver<(Area, Cursor)>,
 );
 
 /// The person's world's picture, and the word its canvas's colour is, which Chrome too shows beside the picture while a
@@ -200,6 +201,11 @@ pub struct Ui {
     /// What the zone does before the toolbar's first frame, and the last it said.
     starting: Receiver<&'static str>,
     said: &'static str,
+    /// What the pointer looks like over each area, as its documents said last.
+    cursors: Receiver<(Area, Cursor)>,
+    page_cursor: Cursor,
+    chrome_cursor: Cursor,
+    panel_cursor: Cursor,
     /// Where the person's environment goes once the window has opened: the zone, which states it to every
     /// instance before the first starts.
     environment: Option<Sender<Environments>>,
@@ -241,7 +247,7 @@ pub struct Ui {
 
 impl Ui {
     pub fn new(
-        (pages, chromes, starting): Pictures,
+        (pages, chromes, starting, cursors): Pictures,
         environment: Sender<Environments>,
         acts: ActLink,
         chrome_acts: Sender<ChromeInput<ChromeState>>,
@@ -252,6 +258,10 @@ impl Ui {
             pages,
             chromes,
             starting,
+            cursors,
+            page_cursor: Cursor::Named(CursorIcon::Default),
+            chrome_cursor: Cursor::Named(CursorIcon::Default),
+            panel_cursor: Cursor::Named(CursorIcon::Default),
             said: "",
             environment: Some(environment),
             acts,
@@ -748,6 +758,16 @@ impl Shell for Ui {
             self.menu_drawn(menu);
             any = true;
         }
+        while let Ok((area, cursor)) = self.cursors.try_recv() {
+            match area {
+                Area::Page => self.page_cursor = cursor,
+                Area::Chrome => self.chrome_cursor = cursor,
+                Area::Panel => self.panel_cursor = cursor,
+                Area::Edge => {
+                    unreachable!("the panel's edge is the window's, which says its own cursor")
+                }
+            }
+        }
         while let Ok(f) = self.panel_link.frames.try_recv() {
             self.panel = Some(f);
             any = true;
@@ -772,13 +792,28 @@ impl Shell for Ui {
     }
 
     fn cursor(&self) -> Cursor {
-        let over = |p| self.edge_point(p).is_some();
-        if self.dragged.is_some()
-            || self.confirming.is_none() && self.pointer.at().is_some_and(over)
-        {
-            Cursor::ColumnResize
-        } else {
-            Cursor::Default
+        let arrow = Cursor::Named(CursorIcon::Default);
+        if self.dragged.is_some() {
+            return Cursor::Named(CursorIcon::ColResize);
+        }
+        let (Some(at), Some(inner)) = (self.pointer.at(), &self.inner) else {
+            return arrow;
+        };
+        // The window's own surfaces are drawn over the areas.
+        if self.confirming.is_some() || self.menu.is_some() {
+            return arrow;
+        }
+        match self.pointer.area(|p| self.area_at(p)) {
+            Some(Area::Edge) => Cursor::Named(CursorIcon::ColResize),
+            Some(Area::Page) => {
+                let band = f64::from(CHROME_HEIGHT) * self.scale;
+                let (width, height) = (self.page_width(inner), inner.height);
+                let area = (width * self.scale, height * self.scale - band);
+                page_cursor::within(&self.page_cursor, (at.0, at.1 - band), area, self.scale)
+            }
+            Some(Area::Chrome) => self.chrome_cursor.clone(),
+            Some(Area::Panel) => self.panel_cursor.clone(),
+            None => arrow,
         }
     }
 
