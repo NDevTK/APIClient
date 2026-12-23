@@ -639,9 +639,9 @@ static void marked_delivery_visit(void *ud, const char *p, size_t n) {
     memcpy(m, p, n); m[n] = 0;
     /* A precondition or principal member is no source the delivery sets (sight_source_visit's rule). */
     if (!d->ok || !concolic_source_delivery(m, &kind, &prefix)) { free(m); return; }
-    if (d->own && !strcmp(d->own, m)) { free(m); return; }
+    if (d->own && (!strcmp(d->own, m) || concolic_same_component(d->own, m))) { free(m); return; }
     for (int i = 0; i < d->n; i++)
-        if (!strcmp(d->g[i].src, m)) { free(m); return; }
+        if (!strcmp(d->g[i].src, m) || concolic_same_component(d->g[i].src, m)) { free(m); return; }
     if (strcmp(kind, "address")) { d->ok = 0; free(m); return; }
     if (!d->own) { d->own = m; return; }
     if (!(val = concolic_gate_beside(d->own, m, WITNESS_VERIFY_MARKER))) { d->ok = 0; free(m); return; }
@@ -703,7 +703,7 @@ static void trigger_own_visit(void *ud, const char *src, const char *equals, int
     char prefix = 0;
 
     (void)composable;   /* of a gate beside another source; this is the substitution's own */
-    if (!t->d.own || strcmp(t->d.own, src)) return;
+    if (!t->d.own || t->pin || (strcmp(t->d.own, src) && !concolic_same_component(t->d.own, src))) return;
     concolic_source_delivery(src, &kind, &prefix);
     t->pin = reclaim_strdup(prefix && equals[0] == prefix ? equals + 1 : equals);
     CHECK(t->pin, "endpoint: OOM reading a verification's pinned source");
@@ -712,11 +712,13 @@ static void trigger_gate_visit(void *ud, const char *src, const char *equals, in
     TriggerDelivery *t = ud;
 
     for (int i = 0; i < t->d.n; i++) {
-        if (strcmp(t->d.g[i].src, src)) continue;
+        if (strcmp(t->d.g[i].src, src) && !concolic_same_component(t->d.g[i].src, src)) continue;
         t->d.ok &= composable;
+        free((char *)t->d.g[i].src);
         free((char *)t->d.g[i].val);
+        t->d.g[i].src = reclaim_strdup(src);   /* the read the value is one of, a getter's holding its delimiter */
         t->d.g[i].val = reclaim_strdup(equals);
-        CHECK(t->d.g[i].val, "endpoint: OOM reading a verification's pinned source");
+        CHECK(t->d.g[i].src && t->d.g[i].val, "endpoint: OOM reading a verification's pinned source");
     }
 }
 
