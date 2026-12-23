@@ -33,6 +33,13 @@ typedef struct PseudoElement {
     int                                  cell_kind;     /* that member's kind (core/layout/box_tree.h's BoxTreeMember) */
     lxb_dom_node_t                      *cell_seen;     /* borrowed; the member last found in the cell's run, NULL before one, */
     int                                  cell_seen_kind;   /* and its kind, where the next search back for the run ends */
+    /* A restyled subject's, else NULL: borrowed, the element or pseudo-element whose rules, parent and place in the tree it has,
+       with no running animation but the declarations `declared` at the animation origin. pseudo_element_from answers what
+       `restyled` is; a reader of the tag, the namespace or the tree asks pseudo_element_restyled_of. */
+    lxb_dom_element_t                   *restyled;
+    uint32_t                             ordinal;       /* which of `restyled`'s such records this is */
+    char                               **declared;      /* owned: name, value, name, value ... of `restyled`'s record */
+    size_t                               declared_n;    /* the strings in it */
     struct PseudoElement                *next;          /* the record's next pseudo-element of `originating` */
     lxb_char_t                          *text;          /* owned; core/layout/generated_content.h's, once built */
     size_t                               text_len;
@@ -49,13 +56,34 @@ PseudoElement *pseudo_element_create_instance(lxb_dom_element_t *corresponding, 
 PseudoElement *pseudo_element_create_anonymous_cell(lxb_dom_element_t *container, lxb_dom_node_t *first, int kind);
 /* A record for the anonymous box under `parent` that declares nothing. The caller owns it. */
 PseudoElement *pseudo_element_create_anonymous_box(lxb_dom_element_t *parent);
+/* A record for `subject`'s style with no animation, declaring nothing until pseudo_element_redeclare gives it the `n` / 2
+   declarations of `declared` (name, value ...), which are copied, for the ones it has. The caller owns it. */
+PseudoElement *pseudo_element_create_restyled(lxb_dom_element_t *subject, uint32_t ordinal);
+void pseudo_element_redeclare(PseudoElement *pe, const char *const *declared, size_t n);
 void pseudo_element_destroy(PseudoElement *pe);
+
+/* The record of a restyled subject `el` is, or NULL. */
+static inline PseudoElement *pseudo_element_restyled_from(const lxb_dom_element_t *el)
+{
+    PseudoElement *pe = el->node.local_name == LXB_TAG__UNDEF ? (PseudoElement *)el : NULL;
+
+    return pe != NULL && pe->restyled != NULL ? pe : NULL;
+}
+
+/* The subject whose tag, attributes and place in the tree `el` has: what a restyled subject restyles, else `el`. */
+static inline lxb_dom_element_t *pseudo_element_restyled_of(const lxb_dom_element_t *el)
+{
+    const PseudoElement *pe = pseudo_element_restyled_from(el);
+
+    return pe != NULL ? pe->restyled : (lxb_dom_element_t *)el;
+}
 
 /* The pseudo-element, instance or anonymous box `el` stands for, or NULL for an element of a document. */
 static inline PseudoElement *pseudo_element_from(const lxb_dom_element_t *el)
 {
     PseudoElement *pe;
 
+    el = pseudo_element_restyled_of(el);
     if (el->node.local_name != LXB_TAG__UNDEF) return NULL;
     pe = (PseudoElement *)el;
     DCHECK(pe->originating != NULL &&

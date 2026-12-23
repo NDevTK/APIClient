@@ -90,11 +90,15 @@ typedef struct {
     int site_kind;                  /* the kind of that code site (FLOW_SITE_*, 0 keyless); no term reads it */
 } FlowWeightOperands;
 
-/* A member's date, as the order's last word reads it: its path's work at the last fork that made it or that it made
-   above, and the count of births below, which makes it one member's. So of two members the order ranks level the one a
-   shorter path reaches goes first, whichever share ran its parent sooner, and the two arms of a fork are dated alike:
-   a loop over an unknown length forks at every pass, and the arm that goes round again would otherwise keep the date
-   it entered the loop at and run every pass before a shorter path's first step. */
+/* What a fork costs, in engine work (docs/scheduler-policy.md states how it was read). It is on no path's clock: a path
+   that replays the decision makes no world. */
+#define FLOW_FORK_WORK 64
+/* A member's date, as the order's last word reads it: its path's length at the last fork that made it or that it made
+   above, and the count of births below, which makes it one member's. The length is the path's work and FLOW_FORK_WORK a
+   decision, since a loop inside the engine runs in a unit or two a pass and makes several worlds in each. So of two
+   members the order ranks level the one a shorter path reaches goes first, whichever share ran its parent sooner, and
+   the two arms of a fork are dated alike: a loop over an unknown length forks at every pass, and the arm that goes round
+   again would otherwise keep the date it entered the loop at and run every pass before a shorter path's first step. */
 __extension__ typedef unsigned __int128 FlowBirth __attribute__((aligned(8)));
 
 /* A node of one of the order's leftist max-heaps (flow.c's flow_ix_* banner), embedded in the record it orders so
@@ -337,8 +341,9 @@ typedef struct PersonPath { struct ActTakes *takes; int n, list, done, yielded; 
 /* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
    there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
    the path's sink writes before the write its route was frozen at. The candidate reads every write of its search's
-   call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate. */
-typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search; } FlowCandWrite;
+   call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate, and
+   `taken` which of the paths the search has replayed is this one's (Cand's `taken`), 0 for a resumed one. */
+typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search, taken; } FlowCandWrite;
 
 typedef struct Flow {
     /* This flow's slot in the frontier's array, so locating a member is a load rather than a walk. It names a
@@ -2540,7 +2545,8 @@ void  flow_set_orphan_seen(Flow *f, int64_t seen);
 #define FLOW_ROW_WAITING 16
 int64_t flow_drives_waiting(void);
 void flow_dispatch_due_set(Flow *f, int due);
-/* Ranks the drive row `f` by them (Flow's `row`). Answers whether that lowered it. */
+/* Ranks the drive row `f` by them (Flow's `row`), but for a replay's, which keeps the rank of the drive it is to be.
+   Answers whether that lowered it. */
 bool flow_row_rank(Flow *f);
 /* …and a drive count a cold restore installed (cold.c's park_member_keep), re-keyed the same way. */
 void  flow_orphan_seen_restored(Flow *f);
@@ -2691,11 +2697,12 @@ typedef struct { int forced, forced_by, pinned, peer_driven, peer_pinned, assume
     FlowPathMarks;
 /* The producer that first set a flow's `path_forced`, and for a branch its subject's root class (decide.c's
    decide_note_forced_arm): an attacker source alone, a root with a held precondition, an environment unknown, absent
-   application state, a root naming a served value or a minted hole, or no root. */
+   application state, a root naming a served value or a minted hole, or no root. FLOW_FORCED_PARKED is a rebuilt path's
+   whose recipe states the mark (flow.c's flow_mark_held) and which has not raised it again. */
 typedef enum {
     FLOW_FORCED_NONE, FLOW_FORCED_BRANCH_ATTACKER, FLOW_FORCED_BRANCH_HELD, FLOW_FORCED_BRANCH_ENV,
     FLOW_FORCED_BRANCH_ABSENT, FLOW_FORCED_BRANCH_SERVED, FLOW_FORCED_BRANCH_ROOTLESS, FLOW_FORCED_UNSENT_REPLY,
-    FLOW_FORCED_DECLINE, FLOW_FORCED_DELIVERY, FLOW_FORCED_PEER,
+    FLOW_FORCED_DECLINE, FLOW_FORCED_DELIVERY, FLOW_FORCED_PEER, FLOW_FORCED_PARKED,
     FLOW_FORCED_BY_N
 } FlowForcedBy;
 /* The running flow just took an arm its concrete example contradicts: `path_forced`'s one writer. Idempotent and

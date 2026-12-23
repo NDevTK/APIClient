@@ -251,11 +251,13 @@ static uint32_t dec_subject_sig(JSValueConst subject) {
     return g_order_ask ? DEC_ORDER_SIG : concolic_root_sig(subject);
 }
 
-/* Whether a replay of the candidate `f` passes the slot (`asked`, `roots`) over, owing it in place: an arrival, or an
-   order the recorded world decided. The delivered bytes may send a request the recorded path never got to send, or have
-   it answered where the recorded one was refused, so the candidate's arrivals are others in number and order. */
+/* Whether a replay of `f` passes the slot (`asked`, `roots`) over, owing it in place: an arrival, or an order the recorded
+   world decided where a candidate stands or another order is asked. The delivered bytes may send a request the recorded
+   path never got to send, or have it answered where the recorded one was refused, so a candidate's arrivals are others
+   in number and order; and a record may come to a flow before it re-asks the order it was forked at, which puts that
+   arrival's order first and leaves the other's answer standing. */
 static int dec_slot_owed(const Flow *f, uint32_t asked, uint32_t roots) {
-    return dec_key_is_arrival(asked) || (roots == DEC_ORDER_SIG && f && f->cand_payload);
+    return dec_key_is_arrival(asked) || (roots == DEC_ORDER_SIG && (g_order_ask || (f && f->cand_payload)));
 }
 
 /* The history name's hash (decide_history_name) of an empty history, and the hash after one more slot: FNV-1a over
@@ -478,6 +480,7 @@ static void dec_leave_path(void) {
     flow_priced_truncate(g_c);   /* the slots above the cursor are no longer this flow's */
     flow_born_cut(g_c);
     dec_cut_at_cursor();
+    solve_candidate_left(flow_running());
 }
 
 /* End the chain at the cursor: freeze the surviving prefix as dec_leave_path's comment says, and release this
@@ -1765,6 +1768,28 @@ static int dec_owed_take(uint32_t asked, int want) {
     return -1;
 }
 
+/* Passes the cursor to the record's end, owing in place every slot it holds, where a replay passes each of them over; else
+   nothing, for the record holds a question the running flow has left. */
+static void dec_owe_rest(void) {
+    uint32_t k, r;
+
+    for (int at = g_c; at < dec_total(); at++) {
+        (void)dec_at(at, &k, &r);
+        if (!dec_slot_owed(flow_running(), k, r)) return;
+    }
+    for (; g_c < dec_total(); g_c++) dec_owe_arrival(g_c);
+}
+
+int decide_order_owed(void) {
+    uint32_t k, r;
+
+    for (int j = 0; j < g_owed_n; j++) {
+        (void)dec_at(g_owed[j], &k, &r);
+        if (r == DEC_ORDER_SIG && !dec_key_is_arrival(k)) return 1;
+    }
+    return 0;
+}
+
 /* A root signature as its Bloom set of base names: a whole signature's one hash is its one bit. */
 static uint32_t dec_sig_bloom(uint32_t sig) {
     return (sig & CONCOLIC_ROOT_SIG_WHOLE) ? 1u << ((sig & ~CONCOLIC_ROOT_SIG_WHOLE) % 31u) : sig;
@@ -2232,6 +2257,8 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
         /* A candidate's order its record decided takes that arm, and one of its own arrivals' its example's, with no
            slot: the order is no part of the path that reaches the sink. */
         if ((arm = dec_order_replay(asked)) < 0) arm = real_arm < 0 ? 1 : real_arm;
+    } else if (g_order_ask && (arm = dec_owed_take(asked, -1)) >= 0) {
+        /* The order was passed over where another's ask came first, and is answered now by the slot it left. */
     } else if (g_c < dec_total() && real_arm != REAL_ARM_UNOBSERVED && dec_reply_unrecorded(subject, asked)) {
         arm = real_arm;   /* and one of a reply only its world has, with no slot for the same reason */
     } else if (g_c < dec_total() && (arm = dec_replay(asked, dec_subject_sig(subject))) >= 0) {   /* REPLAY */
@@ -2262,6 +2289,7 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
            A candidate's delivery may not be what makes it ask another question here: an observation that
            falsifies its path's premise (an arrival or completion its record does not hold) leaves the path at
            that site first (decide_completion, decide_arrival), after which no slot stands at the cursor. */
+        if (g_order_ask) dec_owe_rest();
         if (g_c < dec_total()) {
             DCHECKF(!flow_running() || flow_running()->cand_payload == NULL,
                     "a candidate's delivery made the page ask `%s` at slot %d of its recorded path of %d, where the "
@@ -2659,6 +2687,9 @@ int solver_decide_restartable_at(JSContext *ctx, JSValueConst cond, int nonforki
 /* decide.h's solver_outcome_key: the one speller of an outcome question's key, used by the walk and by the settle,
  * which must file facts under the names the walk looks up. */
 char *solver_outcome_key(JSValueConst over, const char *op, int c) {
+    return solver_outcome_key_of(concolic_ident_c(over), op, c);
+}
+char *solver_outcome_key_of(const char *ident, const char *op, int c) {
     /* Sized from the bound on `c`: solver_outcome asserts `n <= SOLVER_FORKED_BIT` (0x100) and outcome_next
        answers below n, so the widest value is `255`. A truncated completion would file two completions under one
        key; the DCHECKF fails if the bound and this size stop agreeing. */
@@ -2670,7 +2701,7 @@ char *solver_outcome_key(JSValueConst over, const char *op, int c) {
             "the outcome seam could not spell the completion its question is about (%d) — `which` is sized "
             "from SOLVER_FORKED_BIT, which bounds every completion a machine may declare, so a completion that "
             "does not fit means that bound and this buffer have stopped agreeing", c);
-    f[0] = concolic_ident_c(over); f[1] = op; f[2] = which;
+    f[0] = ident; f[1] = op; f[2] = which;
     return concolic_ident_compose("outcome", f, 3);
 }
 

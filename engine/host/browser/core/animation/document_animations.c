@@ -186,7 +186,7 @@ bool document_animations_move_style(JSContext *docctx)
     for (i = 0; i < n && !moves; i++) {
         JSValue a = JS_GetPropertyUint32(docctx, as, i);
 
-        moves = css_transitions_is(docctx, a) && animation_needs_frame(docctx, a);
+        moves = animation_moves_style(docctx, a);
         JS_FreeValue(docctx, a);
     }
     JS_FreeValue(docctx, as);

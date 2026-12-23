@@ -2625,10 +2625,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
 #include "fixture/percentheight.h"
+#include "fixture/keyframes.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
+#include "fixture/resolvedmargin.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -2935,6 +2937,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/fpakey.h"
 #include "fixture/uspreckey.h"
 #include "fixture/msglang.h"
+#include "fixture/msglist.h"
 #include "fixture/fpaselect.h"
 #include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
@@ -3543,10 +3546,12 @@ TF_DOCS[] = {
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
     { "percentheight", HTML_PERCENTHEIGHT },
+    { "keyframes", HTML_KEYFRAMES },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
+    { "resolvedmargin", HTML_RESOLVEDMARGIN },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
@@ -3879,6 +3884,7 @@ TF_DOCS[] = {
     { "fpakey", HTML_FPAKEY },
     { "uspreckey", HTML_USPRECKEY },
     { "msglang", HTML_MSGLANG },
+    { "msglist", HTML_MSGLIST },
     { "fpaselect", HTML_FPASELECT },
     { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },
