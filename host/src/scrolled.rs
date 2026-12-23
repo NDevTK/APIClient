@@ -191,6 +191,16 @@ impl Scrolled {
         }
     }
 
+    /// Lets go of the page past the edges, for the memory it holds, and reads none of this content again: whether it held any.
+    pub fn let_go(&mut self) -> bool {
+        if self.ahead.take().is_none() {
+            return false;
+        }
+        self.refused = self.mark.map(|m| m.content);
+        self.slide();
+        true
+    }
+
     /// What the page past the edges is, asked for with `margin` device pixels at `asked`; None where it cannot be scrolled.
     pub fn reads(&mut self, ahead: Option<Ahead>, margin: i32, asked: Instant, took: Duration) {
         self.read = Some((asked + took, took));
@@ -397,6 +407,19 @@ mod tests {
         s.stands(InstanceId(1), DOC, mark(1, 0, 0), now);
         s.reads(Some(ahead(1, 0)), 8, now, Duration::ZERO);
         s
+    }
+
+    #[test]
+    fn what_is_let_go_shows_the_frame_and_is_read_again_of_other_content_alone() {
+        let now = Instant::now();
+        let mut s = seated(now);
+        s.turn((0.0, 0.0), 3.0, false);
+        assert!(s.let_go());
+        assert_eq!(rows(&s), None);
+        assert!(!s.let_go());
+        assert_eq!(s.due(InstanceId(1)), None);
+        s.stands(InstanceId(1), DOC, mark(2, 0, 0), now);
+        assert!(s.due(InstanceId(1)).is_some());
     }
 
     #[test]

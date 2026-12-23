@@ -3249,14 +3249,23 @@ impl Session {
 
     /// The instances that wait inside their step for memory the platform refused them are given it: the rule is that a page the
     /// person sees is refused only when nothing else of ours holds any. Its wait stands while a solver gives its room back, and
-    /// what else asks, or asks as the session ends, is given what there is.
-    fn make_room(&mut self, stepping: impl Fn(usize) -> bool) {
+    /// what else asks, or asks as the session ends, is given what there is. What `ahead` asks, the instance drawing the page past
+    /// the window's edges, is a convenience: it takes from nobody and leaves PAGE_RESERVE. Such a picture is the first to go.
+    fn make_room(&mut self, ahead: Option<usize>, stepping: impl Fn(usize) -> bool) {
         for i in 0..self.instances.len() {
             let Some(bytes) = self.instances[i].process.room_wanted() else {
                 continue;
             };
-            let seen = self.instances[i].observed && !self.instances[i].left && !self.stopping();
-            let mut fits = self.instances[i].process.room_fits(bytes);
+            let drawn_ahead = ahead == Some(i);
+            let kept = if drawn_ahead { PAGE_RESERVE } else { 0 };
+            let seen = self.instances[i].observed
+                && !self.instances[i].left
+                && !drawn_ahead
+                && !self.stopping();
+            let mut fits = self.instances[i].process.room_fits(bytes + kept);
+            if seen && !fits && self.view.as_mut().is_some_and(|v| v.scrolled.let_go()) {
+                fits = self.instances[i].process.room_fits(bytes);
+            }
             let mut waits = false;
             while seen && !fits && !waits {
                 match self.solver_yields(&stepping) {
@@ -3272,7 +3281,7 @@ impl Session {
                 "[host] @ROOM {}",
                 serde_json::json!({"instance": self.instances[i].id.0, "wanted": bytes, "given": fits})
             );
-            self.instances[i].process.give_room();
+            self.instances[i].process.give_room(kept);
         }
         // What is asked of the person's page in place, where it cannot wait (process.rs's give_room), finds this much free.
         let root = self.view.as_ref().and_then(|v| v.root);
@@ -3280,7 +3289,8 @@ impl Session {
         let short = page.is_some_and(|x| {
             !x.state.ended() && x.process.peer_id().is_some() && !x.process.room_fits(PAGE_RESERVE)
         });
-        if short && !self.stopping() {
+        let let_go = short && self.view.as_mut().is_some_and(|v| v.scrolled.let_go());
+        if short && !let_go && !self.stopping() {
             let _ = self.solver_yields(&stepping);
         }
     }
@@ -3564,7 +3574,8 @@ impl Session {
             // nothing else would hand it on.
             self.settle()?;
             let stepping = |i: usize| out.values().any(|&k| k == i) || pick_of.contains_key(&i);
-            self.make_room(stepping);
+            let ahead = reading.as_ref().and_then(|r| out.get(&r.peer).copied());
+            self.make_room(ahead, stepping);
             if !self.stopping() && matches!(self.quit, Quit::Idle) {
                 self.end_left(stepping);
                 self.end_behind(stepping);
@@ -6242,7 +6253,8 @@ impl Session {
     ) -> Option<Instant> {
         let v = self.view.as_ref()?;
         let at = v.root?;
-        let height = v.last.as_ref().filter(|l| l.at == at)?.picture.height;
+        let shown = &v.last.as_ref().filter(|l| l.at == at)?.picture;
+        let (width, height) = (shown.width, shown.height);
         let i = self.index_of(at);
         let x = &self.instances[i];
         if x.state.ended() || x.writing || x.left || out.values().any(|&k| k == i) {
@@ -6254,6 +6266,22 @@ impl Session {
             return Some(due);
         }
         let margin = height.saturating_mul(AHEAD_WINDOWS).min(i32::MAX as u32);
+        // Three layers of it: what stays, what scrolls and what sticks, beside the room a frame may need.
+        let picture = u64::from(width) * (u64::from(height) + 2 * u64::from(margin)) * 4;
+        if !self.instances[i]
+            .process
+            .room_fits(3 * picture + PAGE_RESERVE)
+        {
+            let reading = Reading {
+                peer: 0,
+                margin: margin as i32,
+                asked,
+            };
+            if let Err(f) = self.take_ahead(i, &reading, Err("no room".to_owned())) {
+                self.fail_instance(i, f);
+            }
+            return None;
+        }
         let sent = self.named(i, |s| {
             let p = &mut s.instances[i].process;
             p.send_ahead(margin)?;
