@@ -1,7 +1,7 @@
 /* A relatively positioned inline box (CSS 2.2 §9.4.3 "Relative positioning"): the client rectangles, the text's and the offsets
  * of seven such boxes and of what is inside them, a normalized `sup` and `sub`, a nested pair, one broken by a block, the
- * containing block of an absolutely positioned box, percentages and an image among them, and the painted pixels of five, in
- * Chrome 159.0.8154.112.
+ * containing block of an absolutely positioned box, percentages and an image among them; one as a script moves
+ * it, with the scrolling area around it; and the painted pixels of five, in Chrome 159.0.8154.112.
  * One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines
  * before including it. */
 #ifndef ENGINE_HOST_FIXTURE_INLINESHIFT_H
@@ -25,9 +25,12 @@ static const char HTML_INLINESHIFT[] =
     "{n=i;var d=document.createElement('div');d.className='c';d.style.top=60*i+'px';d.innerHTML=s;document.body.appendChild"
     "(d);fetch('/api/ish/r'+i+'?v='+encodeURIComponent([].map.call(d.querySelectorAll('*'),function(e){var g=document.creat"
     "eRange();g.selectNodeContents(e);return R(e)+'/'+(e.firstChild?R(g):'')+'/'+e.offsetLeft+','+e.offsetTop}).join(' ')+'"
-    " '+d.scrollWidth+','+d.scrollHeight))});requestAnimationFrame(function(){setTimeout(function(){[2,3,4,5,6].forEach(fun"
-    "ction(i){var o='';for(var y=1;y<59;y+=3){for(var x=2;x<60;x+=4)o+={ff0000:'r',ffffff:'.'}[paintedFramePixel(x,60*i+y)]"
-    "||'?';o+='/'}fetch('/api/ish/p'+i+'?v='+encodeURIComponent(o))})},0)});"
+    " '+d.scrollWidth+','+d.scrollHeight))});n=0;var d=document.querySelector('.c'),s=d.querySelector('span'),g='';['60px',"
+    "'-9px','','100%'].forEach(function(v){s.style.top=v;g+=R(s)+' '+R(s.querySelector('i'))+' '+d.scrollWidth+','+d.scroll"
+    "Height+';';s.style.left=v&&'290px';g+=R(s)+' '+d.scrollWidth+','+d.scrollHeight+' | '});fetch('/api/ish/w?v='+encodeUR"
+    "IComponent(g));s.style.cssText='position:relative;left:12px;top:3px;background:#ff0';requestAnimationFrame(function(){"
+    "setTimeout(function(){[2,3,4,5,6].forEach(function(i){var o='';for(var y=1;y<59;y+=3){for(var x=2;x<60;x+=4)o+={ff0000"
+    ":'r',ffffff:'.'}[paintedFramePixel(x,60*i+y)]||'?';o+='/'}fetch('/api/ish/p'+i+'?v='+encodeURIComponent(o))})},0)});"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

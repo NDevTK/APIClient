@@ -4237,7 +4237,7 @@ static void flow_rest_unlink(Flow *f) {
     g_rest_n--;
 }
 
-/* The record index of the host-owed stubs: by a record's object, the stubs whose register holds it or whose
+/* The record index of the host-owed written stubs: by a record's object, the stubs whose register holds it or whose
    bytes name it, so a wake reads the stubs its records name rather than the written list. Chains keyed on the
    object's address, which stays the record's while it is filed, since the register and the write each hold a
    reference on it. Plain calloc: a refusal through the reclaim edge would sell a flow inside the index's update. */
@@ -4275,21 +4275,21 @@ static void hold_link(FlowHold *h) {
     g_holds_n++;
 }
 
-/* Files `f`, a stub keeping its host-owed mark, under each record its register holds and a written one's bytes name. */
+/* Files `f`, a written stub keeping its host-owed mark, under each record its register holds and its bytes name. */
 static void flow_holds_index(Flow *f) {
-    const void *const *named = NULL;
-    uint32_t nn = f->sold ? JS_FlowGraphNamedObjects(f->sold->g, &named) : 0;
+    const void *const *named;
+    uint32_t nn = JS_FlowGraphNamedObjects(f->sold->g, &named);
     int nr = pending_count(f->pending), k = 0;
 
     DCHECK(f->cold && f->owed && f->holds == NULL && f->holds_n == 0,
-           "a member was filed in the record index that is not a host-owed stub, or was filed twice");
+           "a member was filed in the record index that is not a host-owed written stub, or was filed twice");
     if (nr + (int64_t)nn == 0) return;
     f->holds = malloc(sizeof *f->holds * ((size_t)nr + nn));
     CHECK(f->holds != NULL, "flow: OOM filing a written stub in the record index");
     for (int i = 0; i < nr; i++, k++) {
         JSValue e = pending_entry(f->pending, i);
 
-        DCHECK(JS_IsObject(e), "a stub's register holds an entry that is no record");
+        DCHECK(JS_IsObject(e), "a written stub's register holds an entry that is no record");
         f->holds[k].rec = JS_VALUE_GET_PTR(e);
         JS_FreeValue(pending_ctx(), e);
         f->holds[k].f = f;
@@ -4303,22 +4303,17 @@ static void flow_holds_index(Flow *f) {
     f->holds_n = k;
 }
 
-/* Takes `f` out of the index under its filings from the `keep`-th on; its register's come first. */
-static void flow_holds_unlink(Flow *f, int keep) {
-    for (int i = keep; i < f->holds_n; i++) {
+static void flow_holds_drop(Flow *f) {
+    for (int i = 0; i < f->holds_n; i++) {
         FlowHold *h = &f->holds[i];
 
         *h->pprev = h->next;
         if (h->next) h->next->pprev = h->pprev;
         g_holds_n--;
     }
-    f->holds_n = keep;
-}
-
-static void flow_holds_drop(Flow *f) {
-    flow_holds_unlink(f, 0);
     free(f->holds);
     f->holds = NULL;
+    f->holds_n = 0;
 }
 
 void flow_delta_attach(Flow *f, void *d) {
@@ -4351,8 +4346,7 @@ static void flow_sold_drop(JSContext *ctx, Flow *f) {
     f->sold->dom_made = NULL;
     f->sold->dom_made_n = 0;
     flow_sx_leave(f);
-    /* Out from under the records its bytes named; what it rests on stays filed, with no allocation in a shed. */
-    if (f->holds) flow_holds_unlink(f, pending_count(f->pending));
+    if (f->holds) flow_holds_drop(f);
     flow_rest_unlink(f);
     flow_sold_free(ctx, f->sold); f->sold = NULL;
     cow_delta_release(ctx, (CowDelta *)f->delta); f->delta = NULL;
@@ -4396,6 +4390,12 @@ void flow_sold_shed(JSContext *ctx, Flow *f) {
     flow_sold_drop(ctx, f);
     /* Its rebuild replays it, so a drive waits for its body as an unwritten stub's does. */
     if (f->orphan) flow_drive_waits_again(f);
+    /* Its rebuild re-asks what a wake would answer, as an unwritten sale's stub does (flow_sale_end). */
+    if (f->owed) {
+        f->owed = 0;
+        flow_ix_insert(f);
+        frontier_rank_changed();
+    }
     g_snaps_shed++;
 }
 
@@ -4653,16 +4653,7 @@ static struct { double w, x, ikey; int64_t turn; FlowBirth seq; } g_sale_key;
 static void flow_sale_key_read(const Flow *f, __typeof__(g_sale_key) *k);
 #endif
 
-/* Whether the event that ends `f`'s rest can reach the stub it becomes: an answer reaches the record its register keeps
-   (pending_stand_ins, pending_stand_ins_take), a refusal is final, and every other event (a message, an operation, a
-   join, the person's act, a moment) reaches each member. A rendezvous is given back at the sale instead, so its rebuild
-   asks again, unless a park is writing the member, which nothing runs after. A sale its block does not fund files
-   nothing, so its stub asks again too. */
-static bool flow_rest_stands(const Flow *f) {
-    return engine_parking() || pending_count_kind(f->pending, FLOW_PENDING_HOSTREQ) == 0;
-}
-
-void flow_sale_begin(Flow *f, bool funded) {
+void flow_sale_begin(Flow *f) {
     DCHECK(f != NULL && f != g_running && !f->cold && !f->held && !f->assembling && !f->bulk_released,
            "a sale began on the running flow, a held snapshot, a sibling being assembled or a member already sold");
     DCHECK(g_sale_of == NULL, "a sale began inside another — the refusal edge is latched while a sale runs");
@@ -4674,7 +4665,7 @@ void flow_sale_begin(Flow *f, bool funded) {
     flow_sale_key_read(f, &g_sale_key);
 #endif
     if (f->ix_in) flow_ix_remove(f);
-    else { flow_owed_unlink(f); f->owed = (f->sold || funded) && flow_rest_stands(f); }
+    else { flow_owed_unlink(f); if (!f->sold) f->owed = 0; }
     /* A written stub keeps its mark, so the wake of a record its stand-ins hold is the event that makes its pick
        due (flow_wake_owed_holding). */
     if (f->sold) flow_rest_link(f);
@@ -4721,10 +4712,11 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
 #endif
     g_sale_of = NULL;
     /* A stub keeps its rank: its key stood still across the sale (asserted above), so it is indexed as it stood,
-       in a stub class, and a sale moves no pick; one keeping its host-owed mark is filed under the records whose wake makes
-       its pick due. */
+       in a stub class, and a sale moves no pick; a written one keeping its host-owed mark is filed under the records
+       whose wake makes its pick due. An unwritten one owes nothing a wake answers: its rebuild re-asks. */
+    DCHECK(f->sold || !f->owed, "an unwritten stub kept a host-owed mark — its sale clears it");
     if (!f->owed) flow_ix_insert(f);
-    else if (!engine_parking()) flow_holds_index(f);   /* nothing is answered after a park */
+    else flow_holds_index(f);
     /* And its bytes are here, so the pager's disk-tier picks read it, host-owed or not. */
     if (f->sold) {
         flow_sx_insert(f, SX_BYTES);
@@ -4756,7 +4748,7 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     f->bulk_reads = flow_park_reads(f);
 #endif
     /* Out of every query first. A member being sold left them at flow_sale_begin. */
-    DCHECK(!f->cold || (f == g_sale_of && !f->ix_in),
+    DCHECK(!f->cold || (f == g_sale_of && !f->ix_in && (f->sold || !flow_host_owed(f))),
            "a stub's bulk was released outside its sale, or while a query still holds it");
     if (f->cold)        { }
     else if (f->ix_in)  flow_ix_remove(f);
@@ -4846,7 +4838,6 @@ void flow_release(JSContext *ctx, Flow *f) {
     DCHECK(f != g_sale_of, "a member was released inside its own sale");
     /* A stub's register holds its stand-ins, or a restoring stub's its own; the drop of a pair's last naming
        withdraws the request. */
-    if (f->holds) flow_holds_drop(f);
     if (f->cold) pending_free(ctx, &f->pending);
     /* A restoring stub never installed: the records it kept. */
     if (f->restore) cold_restore_release(ctx, f);
@@ -8347,6 +8338,7 @@ static inline int64_t flow_silence_us_to_sink(const Flow *f, double floor) {
    engine.c's yield decision asks the same question of the incumbent; a second spelling there would drift the day a
    second site learns to mark. */
 int flow_host_owed(const Flow *f) { return f->owed; }
+int flow_stood_owed(const Flow *f) { return f->owed || f->park_owed; }
 
 /* The members out of the order's index because they are host-owed (`g_owed_head`), linked so a wake reads the marked
    members and not the frontier. A member is on this list exactly when flow_host_owed says so. */
@@ -8368,7 +8360,7 @@ static void flow_owed_unlink(Flow *f) {
 
 int flow_host_owed_count(void) {
     int n = 0;
-    for (int i = 0; i < g_flows_n; i++) if (flow_host_owed(FLOW_AT(i))) n++;
+    for (int i = 0; i < g_flows_n; i++) if (flow_stood_owed(FLOW_AT(i))) n++;
     return n;
 }
 
@@ -8401,10 +8393,10 @@ void flow_set_host_owed(Flow *f) {
 void flow_clear_host_owed(Flow *f) {
     DCHECK(f != NULL, "a host event cleared the mark of no flow at all");
     /* A clear reaches marked and unmarked members alike (the host answers whoever it reaches), and only a marked one
-       comes back into the order's index. A stub is on neither list: its clear makes it pickable, in its
+       comes back into the order's index. A written stub is on neither list: its clear makes it pickable, in its
        stub class. A restoring stub rests on the host-owed list as a resident member does. */
     int was_owed = flow_host_owed(f) && (!f->cold || f->restore != NULL);
-    int stub_owed = flow_host_owed(f) && f->cold && f->restore == NULL && f != g_sale_of;
+    int stub_owed = flow_host_owed(f) && f->cold && f->sold != NULL && f != g_sale_of;
     if (was_owed) flow_owed_unlink(f);
     if (stub_owed && f->holds) flow_holds_drop(f);
     f->owed = 0;
@@ -8452,15 +8444,6 @@ static int flow_sold_names(const Flow *f, const PendRecs *recs) {
     return 0;
 }
 
-#if APICLIENT_DEV
-/* Whether `m` is a stub at rest whose register holds, or whose bytes name, one of `recs`. */
-static bool flow_stub_rests_on(const Flow *m, const PendRecs *recs)
-{
-    return m->owed && m->cold && m->restore == NULL &&
-           (flow_register_holds(m, recs) || (m->sold && flow_sold_names(m, recs)));
-}
-#endif
-
 void flow_wake_owed_holding(const PendRecs *recs) {
     Flow *m = g_owed_head, *next;
     int woke = 0;
@@ -8474,7 +8457,7 @@ void flow_wake_owed_holding(const PendRecs *recs) {
         flow_ix_insert(m);
         woke++;
     }
-    /* And the stubs that kept their mark: a stub's register is its stand-ins (pending_stand_ins), keyed
+    /* And the written stubs that kept their mark: a stub's register is its stand-ins (pending_stand_ins), keyed
        under their pairs, so a fill or a refusal writes them as it writes every resident record; a record named
        outside the stub is its bytes' own (flow_sold_names), which the write answers in place. Both are filed in
        the record index at the sale's end, so the stubs are read off it by the records written. A woken stub
@@ -8483,13 +8466,14 @@ void flow_wake_owed_holding(const PendRecs *recs) {
     DCHECK(g_sale_of == NULL, "a wake ran inside a sale — the sold member is filed in the record index only as its "
                               "sale ends, so its wake would be lost");
 #if APICLIENT_DEV
-    /* The index's answer against a walk of every member, at a sampled cadence (flow_pick's): the stubs the
+    /* The index's answer against a walk of the written list, at a sampled cadence (flow_pick's): the stubs the
        walk would wake, counted before the index wakes any. */
     static int64_t wakes;
     long want = -1;
     if (g_cold_n <= 256 || (++wakes & 15) == 0) {
         want = 0;
-        for (int i = 0; i < g_flows_n; i++) want += flow_stub_rests_on(FLOW_AT(i), recs);
+        for (m = g_rest_head; m; m = m->rest_next)
+            want += m->owed && (flow_register_holds(m, recs) || flow_sold_names(m, recs));
     }
 #endif
     {
@@ -8513,8 +8497,9 @@ void flow_wake_owed_holding(const PendRecs *recs) {
         }
         for (int i = 0; i < nh; i++) {
             m = *(Flow **)paged_at(&hit, (size_t)i);
-            DCHECK(m->cold && m->restore == NULL && !m->ix_in,
-                   "the record index woke a member that is no stub at rest, or one already in the order's index");
+            DCHECK(m->cold && m->sold != NULL && !m->ix_in && (m->rest_prev != NULL || g_rest_head == m),
+                   "the record index woke a member that is not a written stub on the written list, or one already "
+                   "in the order's index");
             flow_holds_drop(m);
             flow_ix_insert(m);
             woke++;
@@ -8523,9 +8508,10 @@ void flow_wake_owed_holding(const PendRecs *recs) {
 #if APICLIENT_DEV
         if (want >= 0) {
             long left = 0;
-            for (int i = 0; i < g_flows_n; i++) left += flow_stub_rests_on(FLOW_AT(i), recs);
+            for (m = g_rest_head; m; m = m->rest_next)
+                left += m->owed && (flow_register_holds(m, recs) || flow_sold_names(m, recs));
             DCHECKF(nh == want && left == 0,
-                    "the record index woke %d stub(s) where a walk of every member wakes %ld, and %ld "
+                    "the record index woke %d written stub(s) where a walk of the written list wakes %ld, and %ld "
                     "it names stay host-owed — a stub's register or bytes changed after it was filed, or a "
                     "transition filed or dropped it against its mark", nh, want, left);
         }
@@ -9018,10 +9004,11 @@ static void flow_ix_check(void) {
             continue;
         }
         if (m->cold) {
-            DCHECK(m->ix_in == flow_in_order(m) &&
+            DCHECK(m->ix_in == flow_in_order(m) && (m->sold || m->restore || !flow_host_owed(m)) &&
                        m->bulk_released && (m->sold != NULL) == (m->rest_prev != NULL || g_rest_head == m),
-                   "a stub stands in the order's index other than exactly while it is not host-owed, holds its bulk, "
-                   "or stands on the written list exactly when it is not written");
+                   "a stub stands in the order's index other than exactly while it is not host-owed, is marked "
+                   "host-owed without being written or restoring, holds its bulk, or stands on the written list "
+                   "exactly when it is not written");
             if (m->restore && flow_host_owed(m)) owed++;   /* on the host-owed list, as a resident member is */
             if (!m->ix_in) continue;
         } else if (flow_host_owed(m)) {

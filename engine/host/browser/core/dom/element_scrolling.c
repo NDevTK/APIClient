@@ -259,7 +259,7 @@ static void es_determine_position(const ElementScrollingIntoView *w, const EsBox
            "if its nearest scroll container is a scroll snap container'. BUILD css-scroll-snap-1's snap "
            "positions and apply them to the position below");
     if (w->character == NULL || !element_view_caret_rect_px(w->character, w->offset, r))
-        element_view_bounding_box_served_px(w->target, r, "core/dom/element_scrolling.c's es_target_rects_ask");
+        element_view_bounding_box_served_px(NULL, w->target, r, "core/dom/element_scrolling.c's es_target_rects_ask");
     elo[ES_X] = r[0];  ehi[ES_X] = css_px_add(r[0], r[2]);
     elo[ES_Y] = r[1];  ehi[ES_Y] = css_px_add(r[1], r[3]);
     /* THE BLOCK POSITION DRIVES THE BLOCK AXIS AND THE INLINE POSITION THE INLINE ONE, and in a `horizontal-tb`

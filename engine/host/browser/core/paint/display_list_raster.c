@@ -18,6 +18,7 @@
 #include "core/paint/display_list.h"
 #include "core/paint/display_list_raster.h"
 #include "core/graphics/filter_surface.h"
+#include "core/graphics/raster_warp.h"
 
 void display_list_raster_region_size(const DisplayPx region[4], double device_px_per_css_px,
                                      int *width, int *height)
@@ -778,6 +779,51 @@ static bool dlr_border_ring(const DisplayMark *m, double s, RasterSurface *surfa
     return true;
 }
 
+/* Whether sides `i` and `j` are both solid lines of one colour, which one fill draws with no seam where they meet. */
+static bool dlr_solid_with(const DisplayMark *m, int i, int j)
+{
+    const DisplayBorderSide *a = &m->side[i], *b = &m->side[j];
+
+    return a->width.px != 0.0 && b->width.px != 0.0 && a->style == DISPLAY_BORDER_STYLE_SOLID &&
+           b->style == DISPLAY_BORDER_STYLE_SOLID && css_color_same(&a->color, &b->color);
+}
+
+/* Whether solid side `i` was in the fill of a side before it. */
+static bool dlr_solid_drawn(const DisplayMark *m, int i)
+{
+    for (int j = 0; j < i; j++)
+        if (dlr_solid_with(m, j, i)) return true;
+    return false;
+}
+
+/* The band from `from` to `to` of side `i` of a border whose corners are curved, onto `p`. */
+static void dlr_rounded_band(RasterPath *p, const DisplayMark *m, const DlrRRect *outer, const double w[4],
+                             const double centre[2], const double q[4][4][2], int i, double from, double to)
+{
+    double tri[3][3][2];
+    int ntri = 0;
+
+    /* Side i runs from corner i (its wedge's vertices 0 and 3) to corner i + 1 (vertices 1 and 2). */
+    tri[ntri][0][0] = q[i][3][0]; tri[ntri][0][1] = q[i][3][1];
+    tri[ntri][1][0] = q[i][2][0]; tri[ntri][1][1] = q[i][2][1];
+    tri[ntri][2][0] = centre[0];  tri[ntri][2][1] = centre[1];
+    ntri++;
+    for (int j = -1; j <= 1; j += 2) {
+        int n = (i + j + 4) % 4;
+        const double *a = q[n][3], *b = q[n][2];
+        double mid[2] = { (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 };
+        const double *near = j < 0 ? b : a;
+
+        if (m->side[n].width.px != 0.0) continue;
+        tri[ntri][0][0] = j < 0 ? mid[0] : near[0];  tri[ntri][0][1] = j < 0 ? mid[1] : near[1];
+        tri[ntri][1][0] = j < 0 ? near[0] : mid[0];  tri[ntri][1][1] = j < 0 ? near[1] : mid[1];
+        tri[ntri][2][0] = centre[0];                 tri[ntri][2][1] = centre[1];
+        ntri++;
+    }
+    dlr_band_clipped(p, outer, w, from, to, q[i], 4);
+    for (int k = 0; k < ntri; k++) dlr_band_clipped(p, outer, w, from, to, (const double (*)[2])tri[k], 3);
+}
+
 /* A border whose corners are curved (css-backgrounds-3 §4.2 "Corner Shaping"): "All border styles ... follow
    the curve of the border". Each band is the area between two rounded edges, and each side paints the band
    inside its region: its mitred wedge `q[i]` plus the triangle from its inner edge to the padding box's centre, which
@@ -799,39 +845,20 @@ static void dlr_border_rounded(const DisplayMark *m, double s, const DlrBorderEd
     centre[1] = (e->yi0 + e->yi1) * 0.5;
     for (i = 0; i < 4; i++) {
         const DisplayBorderSide *side = &m->side[i];
-        double tri[4][3][2];
-        int ntri = 0;
 
-        if (side->width.px == 0.0) continue;
+        if (side->width.px == 0.0 || (side->style == DISPLAY_BORDER_STYLE_SOLID && dlr_solid_drawn(m, i))) continue;
         nb = dlr_side_bands(side, i, s, bands, tone);
         if (nb == 0) {
             dlr_border_side(side, i, s, q[i], surface, count);
             continue;
         }
-        /* Side i runs from corner i (its wedge's vertices 0 and 3) to corner i + 1 (vertices 1 and 2). */
-        tri[ntri][0][0] = q[i][3][0]; tri[ntri][0][1] = q[i][3][1];
-        tri[ntri][1][0] = q[i][2][0]; tri[ntri][1][1] = q[i][2][1];
-        tri[ntri][2][0] = centre[0];  tri[ntri][2][1] = centre[1];
-        ntri++;
-        for (j = -1; j <= 1; j += 2) {
-            int n = (i + j + 4) % 4;
-            const double *a = q[n][3], *b = q[n][2];
-            double mid[2] = { (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 };
-            const double *near = j < 0 ? b : a;
-
-            if (m->side[n].width.px != 0.0) continue;
-            tri[ntri][0][0] = j < 0 ? mid[0] : near[0];  tri[ntri][0][1] = j < 0 ? mid[1] : near[1];
-            tri[ntri][1][0] = j < 0 ? near[0] : mid[0];  tri[ntri][1][1] = j < 0 ? near[1] : mid[1];
-            tri[ntri][2][0] = centre[0];                 tri[ntri][2][1] = centre[1];
-            ntri++;
-        }
-        /* Bands of one colour share one fill (a `double` side's two lines); a groove's or ridge's two tones are
-           two fills, one per line as Blink draws them. */
+        /* Bands of one colour share one fill (a `double` side's two lines, and solid sides); a groove's or ridge's two tones
+           are two fills, one per line as Blink draws them. */
         raster_path_init(&p);
         for (int k = 0; k < nb; k++) {
-            dlr_band_clipped(&p, &outer, w, bands[k][0], bands[k][1], q[i], 4);
-            for (int t = 0; t < ntri; t++)
-                dlr_band_clipped(&p, &outer, w, bands[k][0], bands[k][1], (const double (*)[2])tri[t], 3);
+            dlr_rounded_band(&p, m, &outer, w, centre, q, i, bands[k][0], bands[k][1]);
+            for (j = i + 1; j < 4; j++)
+                if (dlr_solid_with(m, i, j)) dlr_rounded_band(&p, m, &outer, w, centre, q, j, bands[k][0], bands[k][1]);
             if (k + 1 < nb && css_color_same(&tone[k], &tone[k + 1])) continue;
             dlr_fill(&p, &tone[k], surface, count);
             raster_path_free(&p);
@@ -924,7 +951,20 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
         dlr_border_rounded(m, s, &b, (const double (*)[4][2])q, surface, count);
         return;
     }
-    for (i = 0; i < 4; i++) dlr_border_side(&m->side[i], i, s, q[i], surface, count);
+    for (i = 0; i < 4; i++) {
+        RasterPath p;
+
+        if (!dlr_solid_with(m, i, i)) {
+            dlr_border_side(&m->side[i], i, s, q[i], surface, count);
+            continue;
+        }
+        if (dlr_solid_drawn(m, i)) continue;
+        raster_path_init(&p);
+        for (int j = i; j < 4; j++)
+            if (dlr_solid_with(m, i, j)) dlr_quad(&p, (const double (*)[2])q[j]);
+        dlr_fill(&p, &m->side[i].color, surface, count);
+        raster_path_free(&p);
+    }
 }
 
 /* ONE PLACED CHARACTER — a code point to a glyph to an outline to the same `dlr_fill` every other kind goes
@@ -1942,18 +1982,13 @@ static void dlr_crop(RasterSurface *g, const RasterSurface *under)
    Named residual. Not covered: a same-origin iframe's group, which Chrome composites one step darker than a div's at the same
    opacity, and the mask of a group the zone blends (`layered`), whose pictures are cut apart at a frame of another process.
    Next diff builds: a layer kind that holds a mask. Absence shows as: a masked box around a cross-origin iframe painted whole. */
-static void dlr_group_put(const DisplayList *dl, double s, RasterSurface *under, RasterSurface *group, const DisplayMark *m,
-                          bool layered)
+static void dlr_group_put(RasterSurface *under, RasterSurface *group, const DisplayMark *m, bool layered)
 {
     static const RasterAlphaOp OP[] = { [DISPLAY_GROUP_MASK] = RASTER_ALPHA_INTERSECT, [DISPLAY_GROUP_MASK_ADD] = RASTER_ALPHA_ADD,
                                         [DISPLAY_GROUP_MASK_SUBTRACT] = RASTER_ALPHA_SUBTRACT,
                                         [DISPLAY_GROUP_MASK_INTERSECT] = RASTER_ALPHA_INTERSECT,
                                         [DISPLAY_GROUP_MASK_EXCLUDE] = RASTER_ALPHA_EXCLUDE };
 
-    if (m->effect_n > 0) {
-        filter_surface_apply(group, dl->effect + m->effect, m->effect_n, s, false);
-        dlr_crop(group, under);
-    }
     if (m->group_luminance) raster_surface_luminance_to_alpha(group);
     if (m->group_op == DISPLAY_GROUP_OVER && m->blend != COMPOSITE_SOURCE_OVER)
         filter_surface_blend(under, group, (CompositeOperator)m->blend, m->opacity);
@@ -1984,6 +2019,132 @@ static void dlr_group_surface(const DisplayList *dl, const DisplayMark *m, doubl
         return;
     }
     raster_surface_init_at(out, (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
+}
+
+/* One open group: its image, the scale its marks are drawn at, and, where its mark has a matrix, the map from the pixels of
+   that image to those of the surface it is painted onto and how many points a side each of those is sampled at. */
+typedef struct {
+    const DisplayMark *mark;
+    RasterSurface      image;
+    double             s;
+    double             map[9];
+    int                grid;
+} DlrGroup;
+
+/* Whether `m` is a scale by one positive factor alone. */
+static bool dlr_scales_evenly(const double m[9])
+{
+    return m[0] > 0.0 && m[0] == m[4] && m[1] == 0.0 && m[2] == 0.0 && m[3] == 0.0 && m[5] == 0.0 && m[6] == 0.0 && m[7] == 0.0;
+}
+
+/* How many pixels of the surface around it a pixel of `r`, a rectangle on the plane `m` maps, is at the most and the least: the
+   ratios of its sides' lengths. */
+static void dlr_map_scales(const double m[9], const double r[4], double *most, double *least)
+{
+    double p[4][2], len[4];
+
+    if (m[6] == 0.0 && m[7] == 0.0) {
+        const double x = hypot(m[0], m[3]) / m[8], y = hypot(m[1], m[4]) / m[8];
+
+        *most = fmax(x, y);
+        *least = fmin(x, y);
+        return;
+    }
+    for (int k = 0; k < 4; k++) {
+        const double x = r[k == 1 || k == 2 ? 2 : 0], y = r[k >= 2 ? 3 : 1], w = m[6] * x + m[7] * y + m[8];
+
+        p[k][0] = (m[0] * x + m[1] * y + m[2]) / w;
+        p[k][1] = (m[3] * x + m[4] * y + m[5]) / w;
+    }
+    for (int k = 0; k < 4; k++)
+        len[k] = hypot(p[(k + 1) % 4][0] - p[k][0], p[(k + 1) % 4][1] - p[k][1]) / (k % 2 ? r[3] - r[1] : r[2] - r[0]);
+    *most = fmax(fmax(len[0], len[2]), fmax(len[1], len[3]));
+    *least = fmin(fmin(len[0], len[2]), fmin(len[1], len[3]));
+}
+
+/* The most points a side a pixel of a transformed image is sampled at. A picture shrunk further on one axis than the other by
+   more than half this is drawn from fewer points than it has pixels there. */
+#define DLR_MAP_GRID_MAX 16
+
+/* Opens group mark `m`, painted onto `target` at `s` pixels to the CSS pixel. A transformed group's image is drawn at the scale
+   its map takes it to: under a map that takes whole pixels to whole pixels, a positive scale or a quarter turn with it, at
+   that very scale, so its text and edges are drawn as untransformed ones are, and under any other at the whole multiple of `s`
+   from twice it, which has the plane's whole pixels whole in the image. */
+static void dlr_group_open(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *target, DlrGroup *g)
+{
+    const double *map = m->matrix != 0 ? dl->matrix[m->matrix - 1].m : NULL;
+    const double own[4] = { m->rect[0].px, m->rect[1].px, m->rect[0].px + m->rect[2].px, m->rect[1].px + m->rect[3].px };
+    double back[9], shown[4], most, least, area;
+    RasterSurface bounds;
+    bool grid;
+
+    memset(g, 0, sizeof *g);
+    g->mark = m;
+    g->s = s;
+    if (map == NULL) {
+        dlr_group_surface(dl, m, s, target, &g->image);
+        return;
+    }
+    raster_surface_init_at(&g->image, 0, 0, 0, 0);
+    if (!(own[2] > own[0] && own[3] > own[1]) || target->width == 0 || target->height == 0) return;
+    if (!raster_warp_invert(map, back) || !raster_warp_bounds(map, own, shown)) return;
+    dlr_map_scales(map, own, &most, &least);
+    if (!(most > 0.0) || !isfinite(most)) return;
+    grid = map[2] == 0.0 && map[5] == 0.0 && map[6] == 0.0 && map[7] == 0.0 && map[8] == 1.0 &&
+           ((map[1] == 0.0 && map[3] == 0.0 && fabs(map[0]) == fabs(map[4])) ||
+            (map[0] == 0.0 && map[4] == 0.0 && fabs(map[1]) == fabs(map[3])));
+    g->s = s * (grid ? most : ceil(2.0 * most - 1e-6));
+    /* A plane seen at a slant is drawn no finer than fills the target twice over. */
+    area = (own[2] - own[0]) * (own[3] - own[1]) * g->s * g->s;
+    if (map[6] != 0.0 || map[7] != 0.0)
+        g->s *= fmin(1.0, sqrt(4.0 * target->width * target->height / area));
+    g->grid = grid ? 1 : (int)fmin(ceil(2.0 * most / fmax(least, 1e-9)), DLR_MAP_GRID_MAX);
+    for (int k = 0; k < 9; k++) g->map[k] = map[k] * (k < 6 ? s : 1.0) / (k % 3 < 2 ? g->s : 1.0);
+    /* Of an affine group, only what the target shows is drawn. */
+    bounds = *target;
+    if (map[6] == 0.0 && map[7] == 0.0) {
+        const double seen[4] = { target->x / s, target->y / s, (target->x + target->width) / s, (target->y + target->height) / s };
+        double b[4];
+
+        if (!raster_warp_bounds(back, seen, b)) return;
+        for (int k = 0; k < 2; k++) {
+            b[k] = fmax(b[k], own[k]) * g->s - DLR_GROUP_MARGIN_PX;
+            b[k + 2] = fmin(b[k + 2], own[k + 2]) * g->s + DLR_GROUP_MARGIN_PX;
+        }
+        if (!(b[2] > b[0] && b[3] > b[1])) return;
+        bounds.x = (int)floor(b[0]);
+        bounds.y = (int)floor(b[1]);
+        bounds.width = (int)ceil(b[2]) - bounds.x;
+        bounds.height = (int)ceil(b[3]) - bounds.y;
+    } else {
+        bounds.x = (int)floor(own[0] * g->s - DLR_GROUP_MARGIN_PX);
+        bounds.y = (int)floor(own[1] * g->s - DLR_GROUP_MARGIN_PX);
+        bounds.width = (int)ceil(own[2] * g->s + DLR_GROUP_MARGIN_PX) - bounds.x;
+        bounds.height = (int)ceil(own[3] * g->s + DLR_GROUP_MARGIN_PX) - bounds.y;
+    }
+    dlr_group_surface(dl, m, g->s, &bounds, &g->image);
+}
+
+/* `image`, on the plane `map` takes to the pixels of `under`, as `under` shows it. */
+static void dlr_map_image(RasterSurface *image, const double map[9], int grid, const RasterSurface *under)
+{
+    const double r[4] = { image->x, image->y, (double)image->x + image->width, (double)image->y + image->height };
+    double b[4], back[9], x0, y0, x1, y1;
+    RasterSurface out;
+
+    raster_surface_init_at(&out, under->x, under->y, 0, 0);
+    if (image->width > 0 && image->height > 0 && raster_warp_invert(map, back) && raster_warp_bounds(map, r, b)) {
+        x0 = fmax(floor(b[0]), under->x);
+        y0 = fmax(floor(b[1]), under->y);
+        x1 = fmin(ceil(b[2]), (double)under->x + under->width);
+        y1 = fmin(ceil(b[3]), (double)under->y + under->height);
+        if (x1 > x0 && y1 > y0) {
+            raster_surface_init_at(&out, (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
+            raster_warp(image, back, grid, &out);
+        }
+    }
+    raster_surface_free(image);
+    *image = out;
 }
 
 /* Copies the pixels of `from` that `to` covers onto `to`; `to` lies within `from`. */
@@ -2142,6 +2303,50 @@ static void dlr_backdrop(const DisplayList *dl, const DisplayMark *m, double s, 
     raster_surface_free(&image);
 }
 
+/* Closes `g`: its image through its effects and its map, and what its mark's clip leaves of it, onto `under`, drawn at `s`. */
+static void dlr_group_close(const DisplayList *dl, double s, RasterSurface *under, DlrGroup *g, bool layered)
+{
+    const DisplayMark *m = g->mark;
+    RasterSurface clip;
+    int w[4];
+
+    if (m->effect_n > 0) {
+        filter_surface_apply(&g->image, dl->effect + m->effect, m->effect_n, g->s, false);
+        if (m->matrix == 0) dlr_crop(&g->image, under);
+    }
+    if (m->matrix != 0) dlr_map_image(&g->image, g->map, g->grid, under);
+    if (!m->clip.on) {
+        dlr_group_put(under, &g->image, m, layered);
+        raster_surface_free(&g->image);
+        return;
+    }
+    dlr_clip_window(m, s, under, w);
+    if (w[2] > 0 && w[3] > 0) {
+        raster_surface_init_at(&clip, w[0], w[1], w[2], w[3]);
+        dlr_copy_rows(under, &clip, false);
+        dlr_crop(&g->image, &clip);
+        dlr_group_put(&clip, &g->image, m, layered);
+        dlr_clip_put(dl, m, s, under, &clip);
+        raster_surface_free(&clip);
+    }
+    raster_surface_free(&g->image);
+}
+
+/* A backdrop inside transformed group `g`: what `under` shows where the mark's rectangle is, laid back on the group's plane. */
+static void dlr_backdrop_mapped(const DisplayList *dl, const DisplayMark *m, const RasterSurface *under, DlrGroup *g)
+{
+    const double x0 = fmax(floor(m->rect[0].px * g->s), g->image.x), y0 = fmax(floor(m->rect[1].px * g->s), g->image.y);
+    const double x1 = fmin(ceil((m->rect[0].px + m->rect[2].px) * g->s), (double)g->image.x + g->image.width);
+    const double y1 = fmin(ceil((m->rect[1].px + m->rect[3].px) * g->s), (double)g->image.y + g->image.height);
+    RasterSurface laid;
+
+    if (!(x1 > x0 && y1 > y0)) return;
+    raster_surface_init_at(&laid, (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
+    raster_warp(under, g->map, 1, &laid);
+    dlr_backdrop(dl, m, g->s, &laid, &g->image);
+    raster_surface_free(&laid);
+}
+
 /* Narrows the clip window `w` to the pixels mark `m` may ink, with a group's margin around its visual rect. False where
    the clip cuts nothing off the mark, which then draws unclipped. */
 static bool dlr_clip_ink(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *dst, int w[4])
@@ -2212,8 +2417,22 @@ static void dlr_cut(DisplayLayers *layers, RasterSurface *seg)
     raster_surface_init_at(seg, l.picture.x, l.picture.y, l.picture.width, l.picture.height);
 }
 
+/* Whether every one of the `depth` groups `open` names is one a layer can stand for. */
+static bool dlr_layers_reach(const DisplayList *dl, const size_t *open, size_t depth)
+{
+    for (size_t k = 0; k < depth; k++) {
+        const DisplayMark *m = &dl->v[open[k]];
+
+        if (m->matrix != 0 && !dlr_scales_evenly(dl->matrix[m->matrix - 1].m)) return false;
+    }
+    return true;
+}
+
 /* Which GROUP_BEGIN marks of `dl` hold a foreign surface, at any depth (owned, `dl->n` flags). A group holding a
-   promoted group holds that group's foreign surface, so no promoted group lies inside an offscreen one. */
+   promoted group holds that group's foreign surface, so no promoted group lies inside an offscreen one.
+   Named residual. Not covered: a foreign surface under a transform other than an even scale, which no promoted group has a
+   layer for, and the clip of a transformed promoted group. Next diff builds: a matrix and a clip on DISPLAY_LAYER_GROUP_BEGIN,
+   which the zone composes. Absence shows as: a rotated frame of another site painting nothing. */
 static uint8_t *dlr_promoted_groups(const DisplayList *dl, const DisplaySurfaceSource *src)
 {
     uint8_t *promoted = calloc(dl->n ? dl->n : 1, 1);
@@ -2226,7 +2445,7 @@ static uint8_t *dlr_promoted_groups(const DisplayList *dl, const DisplaySurfaceS
         if (m->kind == DISPLAY_MARK_GROUP_BEGIN) open[depth++] = i;
         else if (m->kind == DISPLAY_MARK_GROUP_END && depth > 0) depth--;
         else if (m->kind == DISPLAY_MARK_SURFACE && src != NULL && dlr_surface_foreign(src, m))
-            for (size_t k = 0; k < depth; k++) promoted[open[k]] = 1;
+            for (size_t k = 0; k < depth && dlr_layers_reach(dl, open, depth); k++) promoted[open[k]] = 1;
     }
     free(open);
     return promoted;
@@ -2331,9 +2550,10 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
        bounds within the surface it composites into. A mark draws into the innermost open group, else into
        `base`; the array moves as it grows, so no pointer into it is kept across marks. */
     RasterSurface *const base = surface;
-    RasterSurface *group = NULL;
-    const DisplayMark **group_mark = NULL;
-    size_t i, depth = 0, cap = 0, layer_depth = 0;
+    DlrGroup *group = NULL;
+    double *layer_s = NULL;   /* the scale outside each open layer group, outermost first */
+    double base_s = device_px_per_css_px;
+    size_t i, depth = 0, cap = 0, layer_depth = 0, layer_cap = 0;
     const int at[2] = { surface->x, surface->y };
     uint8_t *promoted = layers != NULL ? dlr_promoted_groups(dl, surfaces) : NULL;
 
@@ -2357,15 +2577,15 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
 
     for (i = 0; i < dl->n; i++) {
         const DisplayMark *m = &dl->v[i];
-        double s = device_px_per_css_px;
-        RasterSurface *dst = depth > 0 ? &group[depth - 1] : base, *under = dst, clip;
+        double s = depth > 0 ? group[depth - 1].s : base_s;
+        RasterSurface *dst = depth > 0 ? &group[depth - 1].image : base, *under = dst, clip;
         bool clipped = false;
 
         /* An open group's marks are drawn into its own image, which stands where its first mark found the window. */
         if (depth == 0) dlr_stand(base, at, moved, m->held);
         /* A clipped mark draws onto a copy of the pixels inside its clip, which go back once it is drawn: the
            fills compose with exactly the pixels they would meet unclipped, and nothing lands outside. */
-        if (m->clip.on) {
+        if (m->clip.on && m->kind != DISPLAY_MARK_GROUP_BEGIN) {
             int w[4];
 
             dlr_clip_window(m, s, dst, w);
@@ -2392,6 +2612,13 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
                 l.kind = DISPLAY_LAYER_GROUP_BEGIN;
                 l.opacity = m->opacity;
                 dlr_layer_push(layers, &l);
+                if (layer_depth == layer_cap) {
+                    layer_cap = layer_cap ? layer_cap * 2 : 4;
+                    layer_s = realloc(layer_s, layer_cap * sizeof *layer_s);
+                    CHECK(layer_s != NULL, "out of memory growing the open layer groups");
+                }
+                layer_s[layer_depth] = base_s;
+                if (m->matrix != 0) base_s *= dl->matrix[m->matrix - 1].m[0];
                 layer_depth++;
                 count->marks++;
                 break;
@@ -2399,16 +2626,21 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
             if (depth == cap) {
                 cap = cap ? cap * 2 : 4;
                 group = realloc(group, cap * sizeof *group);
-                group_mark = realloc(group_mark, cap * sizeof *group_mark);
-                CHECK(group != NULL && group_mark != NULL, "out of memory growing the open paint groups");
+                CHECK(group != NULL, "out of memory growing the open paint groups");
             }
-            dlr_group_surface(dl, m, s, dst, &group[depth]);
-            group_mark[depth] = m;
-            depth++;
+            {
+                DlrGroup opened;
+
+                dlr_group_open(dl, m, s, depth > 0 ? &group[depth - 1].image : base, &opened);
+                group[depth++] = opened;
+            }
             count->marks++;
             break;
         case DISPLAY_MARK_BACKDROP:
-            dlr_backdrop(dl, m, s, depth > 1 ? &group[depth - 2] : base, dst);
+            under = depth > 1 ? &group[depth - 2].image : base;
+            if (depth > 0 && group[depth - 1].mark->matrix != 0) dlr_backdrop_mapped(dl, m, under, &group[depth - 1]);
+            else dlr_backdrop(dl, m, s, under, dst);
+            under = depth > 0 ? &group[depth - 1].image : base;
             count->marks++;
             break;
         case DISPLAY_MARK_GROUP_END:
@@ -2421,15 +2653,15 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
                 l.kind = DISPLAY_LAYER_GROUP_END;
                 dlr_layer_push(layers, &l);
                 layer_depth--;
+                base_s = layer_s[layer_depth];
                 count->marks++;
                 break;
             }
             DCHECKF(depth > 0, "display mark %zu closes a paint group none opened", i);
             if (depth == 0) { count->marks++; break; }
             depth--;
-            under = depth > 0 ? &group[depth - 1] : base;
-            dlr_group_put(dl, s, under, &group[depth], group_mark[depth], depth == 0 && layer_depth > 0);
-            raster_surface_free(&group[depth]);
+            dlr_group_close(dl, depth > 0 ? group[depth - 1].s : base_s, depth > 0 ? &group[depth - 1].image : base, &group[depth],
+                            depth == 0 && layer_depth > 0);
             count->marks++;
             break;
         /* THE RECTANGLE KIND, WHOSE RECTANGLE IS ITS AREA. */
@@ -2460,7 +2692,8 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
            PROCESSED, so a U+0020 is a mark here that contributes to neither `spans` nor `pixels`, and those
            two beside it are what say how much of the text was drawn. */
         case DISPLAY_MARK_GLYPH:
-            dlr_glyph(m, s, dst, depth == 0 || clipped ? NULL : depth == 1 ? base : &group[depth - 2], count);
+            dlr_glyph(m, s, dst, depth == 0 || clipped || group[depth - 1].mark->matrix != 0 ? NULL
+                                 : depth == 1 ? base : &group[depth - 2].image, count);
             count->marks++;
             break;
         /* THE ONE ARM THAT NEEDS THE LIST AND NOT JUST THE MARK, which is `DisplayImage`'s ownership answer
@@ -2490,8 +2723,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
                its embedding, spliced into the embedder's. Absence shows as: the nested frame's area painting
                nothing. */
             if (surfaces != NULL && dlr_surface_foreign(surfaces, m)) {
-                if (layers != NULL) {
-                    DCHECKF(depth == 0, "foreign surface mark %zu lies in an offscreen group", i);
+                if (layers != NULL && depth == 0) {
                     dlr_stand(base, at, moved, true);
                     dlr_cut(layers, base);
                     dlr_stand(base, at, moved, m->held);
@@ -2532,10 +2764,10 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
     dlr_stand(base, at, moved, true);
     DCHECKF(depth == 0 && layer_depth == 0, "a display list left %zu paint group(s) and %zu layer group(s) open",
             depth, layer_depth);
-    while (depth > 0) raster_surface_free(&group[--depth]);
+    while (depth > 0) raster_surface_free(&group[--depth].image);
     free(promoted);
     free(group);
-    free(group_mark);
+    free(layer_s);
     DCHECKF(count->marks == dl->n,
             "a display list of %zu mark(s) was rasterized and %zu of them were counted. `marks` is this "
             "rasterizer's count of marks it HAD AN ARM FOR AND PROCESSED, and core/paint/display_list.h "
