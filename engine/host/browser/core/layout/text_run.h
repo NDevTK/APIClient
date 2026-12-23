@@ -608,6 +608,11 @@ bool text_run_measure_item_is_atomic(const TextRunMeasure *m, size_t i);
 bool text_run_measure_item_is_float(const TextRunMeasure *m, size_t i);
 bool text_run_measure_item_is_placeholder(const TextRunMeasure *m, size_t i);
 
+/* What item `i` takes of its line's width: nothing, something wherever on the line it is, or what the line decides: a space, which
+   its end trims, a tab, and what has a negative size or is a box's edge. */
+typedef enum { TEXT_RUN_ROOM_NONE, TEXT_RUN_ROOM_SOME, TEXT_RUN_ROOM_BY_LINE } TextRunRoom;
+TextRunRoom text_run_measure_item_room(const TextRunMeasure *m, size_t i);
+
 /* Item `i`'s code point, for the character kind only: what css-values-4 §6.1.1 "Font-relative Lengths…"
    measured an advance for, for a painter (CSS 2.1 §E.2 "Painting order"'s step 7.2.1, "the text", at
    `text_run_measure_line_offset`'s positions) that must not redo Phase I from the DOM.
