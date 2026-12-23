@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use apiclient_sandbox::frame::FrameBuffer;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
-use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
+use apiclient_sandbox::{CodeFile, END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
 
 use super::abi::{InitFacts, RequestIdentity};
 use super::ahead::{Ahead, FrameMark};
@@ -120,14 +120,14 @@ impl ConsoleTap {
 
 impl EngineProcess {
     /// Starts an engine process of this binary in `pump`, in `role`'s sandbox (the engine's or the chrome's),
-    /// and sends it `compiled` (module_cache::compiled's answer). It returns at once; the first call takes the
+    /// and gives it `compiled` (module_cache::compiled's answer). It returns at once; the first call takes the
     /// process's `Ready` before its own answer, so several processes load their modules together. `limits`
     /// bound the instance (Limits).
     pub fn spawn(
         pump: &Pump,
         role: Role,
         priority: Priority,
-        compiled: &[u8],
+        compiled: &CodeFile,
         limits: Limits,
     ) -> Result<EngineProcess, Refused> {
         let me = std::env::current_exe().unwrap_or_else(|e| {
@@ -139,7 +139,7 @@ impl EngineProcess {
             priority,
             &me,
             &[OsStr::new("apiclient-engine"), OsStr::new(switch_of(role))],
-            compiled,
+            Some(compiled),
             limits,
         )
     }
@@ -167,10 +167,11 @@ impl EngineProcess {
             args: &[program.as_os_str(), OsStr::new(switch_of(role))],
             env: &[],
             read: &[],
+            code: None,
             channel: child_end,
             priority,
         });
-        EngineProcess::serve(pump, role, child, chan, &[], limits)
+        EngineProcess::serve(pump, role, child, chan, None, limits)
     }
 
     /// Test only: an engine process of `program`, a stand-in that speaks (or breaks) the protocol.
@@ -178,7 +179,7 @@ impl EngineProcess {
         pump: &Pump,
         program: &Path,
         args: &[&OsStr],
-        compiled: &[u8],
+        compiled: Option<&CodeFile>,
     ) -> Result<EngineProcess, Refused> {
         EngineProcess::start(
             pump,
@@ -206,6 +207,7 @@ impl EngineProcess {
             args,
             env: &[],
             read: &[],
+            code: None,
             channel: child_end,
             priority: Priority::UserBlocking,
         };
@@ -215,7 +217,7 @@ impl EngineProcess {
             Role::Engine,
             child,
             chan,
-            &[],
+            None,
             Limits::default(),
         ))
     }
@@ -226,7 +228,7 @@ impl EngineProcess {
         priority: Priority,
         program: &Path,
         args: &[&OsStr],
-        compiled: &[u8],
+        compiled: Option<&CodeFile>,
         limits: Limits,
     ) -> Result<EngineProcess, Refused> {
         let (chan, child_end) = apiclient_sandbox::channel();
@@ -236,6 +238,7 @@ impl EngineProcess {
             args,
             env: &[],
             read: &[],
+            code: compiled,
             channel: child_end,
             priority,
         })?;
@@ -250,7 +253,7 @@ impl EngineProcess {
         role: Role,
         child: Sandboxed,
         chan: apiclient_sandbox::Channel,
-        compiled: &[u8],
+        compiled: Option<&CodeFile>,
         limits: Limits,
     ) -> EngineProcess {
         let ceiling = limits.ram_ceiling.unwrap_or(u64::MAX);
@@ -262,7 +265,7 @@ impl EngineProcess {
         };
         let spill = SpillStore::new(limits.tier, standing);
         let module = Call::Module {
-            compiled: compiled.to_vec(),
+            compiled: compiled.map(CodeFile::sent).unwrap_or_default(),
             room: room_share(&spill, &peer),
             ceiling,
         };
@@ -656,21 +659,28 @@ impl EngineProcess {
         self.room_left() >= HOST_HEADROOM_BYTES.saturating_add(bytes)
     }
 
-    /// All the platform would still commit to this process: the part of it a step is granted leaves the others theirs, and an
-    /// instance that was refused has only this.
+    /// All the platform would still commit to this process.
     fn room_left(&self) -> u64 {
         let peer = self.peer.as_ref().expect("a live process has its peer");
         apiclient_sandbox::platform::commit_room().min(peer.commit_room())
     }
 
-    /// Answers `room_wanted` with the room there is.
+    /// Answers `room_wanted` with the room there is: all of it for one that serves the person, which has nothing to give back, and
+    /// its part for another.
     pub fn give_room(&mut self) {
         let wanted = self.wanted.take();
         debug_assert!(
             wanted.is_some(),
             "room was given to an instance that waits for none"
         );
-        self.send(Call::RoomGrant(self.room_left()));
+        let room = match self.spill.standing() {
+            Standing::Served => self.room_left(),
+            Standing::Working | Standing::Resting => room_share(
+                &self.spill,
+                self.peer.as_ref().expect("a live process has its peer"),
+            ),
+        };
+        self.send(Call::RoomGrant(room));
     }
 
     fn leave_owed(&mut self, call: Call) {

@@ -49,14 +49,6 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint);
    A refusal the stated ceiling explains is no reading. Allocates nothing, since it runs at the floor. */
 void ram_limit_refused(uint64_t request);
 
-/* Asks the host for room for `request` bytes more, where the platform refused them and this instance has nothing to give back:
-   the host takes it from others of its own first, and this thread waits for its answer, which the next ram_limit_read reads.
-   Nothing where the host states no such service. Allocates nothing. */
-void ram_limit_want(uint64_t request);
-/* The service of a native host, called with the bytes and answering once it made what room it can; at most once, before the
-   first session. */
-void ram_limit_want_host(void (*ask)(uint64_t bytes));
-
 /* The sizes a refusal is read against, now, arming nothing: the address space mapped, the part of it resident,
    the private writable part not yet touched (charged to a memory cgroup only when first written), the least
    cgroup headroom on this process's path (UINT64_MAX with no cgroup limit) and the soft RLIMIT_AS (0 for none).

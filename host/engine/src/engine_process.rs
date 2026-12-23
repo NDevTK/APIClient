@@ -1,6 +1,6 @@
 //! The engine process: one sandboxed process per origin-keyed agent cluster, started by the zone
 //! (`process::EngineProcess::spawn`) as this host binary with `--type=engine`, in host/sandbox's engine role
-//! (its channel and nothing else: no file, no network, no capability). The chrome process is the same program
+//! (its channel, its code open to read, and nothing else: no path, no network, no capability). The chrome process is the same program
 //! started with `--type=chrome` in the chrome role, whose instance holds only the host's chrome document. It receives the compiled module, makes
 //! its instance, seals itself, and answers the zone's calls (protocol.rs) until the zone tears it down or
 //! closes the channel. Its records and the instance's output reach the zone as `Output` events: the process
@@ -13,7 +13,7 @@ use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::{Channel, Locked, Role, lockdown};
 
 use super::abi::{InitFacts, RequestIdentity};
-use super::instance::{ENGINE_THREAD_STACK_BYTES, EngineInstance, Host, Storage};
+use super::instance::{Compiled, ENGINE_THREAD_STACK_BYTES, EngineInstance, Host, Storage};
 use super::protocol::{
     Call, Event, IDENTITY, LEN_BYTES, Picture, SPILL_BYTES_HEAD, spill_bytes_head, spill_write_head,
 };
@@ -541,7 +541,7 @@ fn next_call(calls: &mut Calls) -> Option<Call> {
     )
 }
 
-fn serve(locked: Locked) {
+fn serve(mut locked: Locked) {
     let Some(Call::Module {
         compiled,
         room,
@@ -550,8 +550,17 @@ fn serve(locked: Locked) {
     else {
         panic!("the zone's first message to an engine process is not its module");
     };
-    let mut inst = EngineInstance::new(&locked, &compiled, Host::new(output, STORAGE, ceiling));
-    drop(compiled);
+    let compiled = match locked.code() {
+        Some(file) => {
+            assert!(
+                compiled.is_empty(),
+                "the zone sent the module it also handed over open"
+            );
+            Compiled::Open(file)
+        }
+        None => Compiled::Sent(compiled),
+    };
+    let mut inst = EngineInstance::new(&locked, compiled, Host::new(output, STORAGE, ceiling));
     // main.c's qjs_set_platform_room, stated once before Init: RAM pressure's limit is then the heap size the
     // zone's grant allows (ram_limit.c's platform room).
     inst.grant_room(room, ceiling);

@@ -28,7 +28,8 @@ pub const INIT_FACTS: usize = 20;
 /// A message from the zone to the engine process.
 #[derive(Debug, PartialEq)]
 pub enum Call {
-    /// The compiled module (wasmtime's serialization, made by the zone) and the instance's first grant of the
+    /// The compiled module (wasmtime's serialization, made by the zone), empty where the process holds it open
+    /// (apiclient_sandbox::CodeFile), and the instance's first grant of the
     /// platform's room and its ceiling (as `Step`'s); answered by `Ready`.
     Module {
         compiled: Vec<u8>,

@@ -19868,17 +19868,6 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     /* An allocator's refusal (an ask at rest wants 0) is the platform's reading of its ceiling, which RAM pressure
        then sells below at rest (solver/ram_limit.h's ram_limit_refused). */
     if (wanted > 0) ram_limit_refused(wanted);
-    /* The person's world has one timeline and nothing to sell, and its host takes the room from the worlds that have. */
-    if (wanted > 0 && !g_sess_forking) {
-        const uint64_t was = g_ram_ceiling ? g_ram_ceiling : UINT64_MAX;
-
-        ram_limit_want(wanted);
-        engine_ram_limit_read();
-        if ((g_ram_ceiling ? g_ram_ceiling : UINT64_MAX) > was) {
-            g_reclaim_raised++;
-            return 1;
-        }
-    }
     /* Not the floor, answered negative (quickjs.h's JSMemoryReclaimFunc): a request past the instance's whole limit,
        which no sale could fund, and an ask between steps, whose caller sells at rest and composes again. */
     if (g_ram_limit != 0 && (uint64_t)wanted > g_ram_limit) {

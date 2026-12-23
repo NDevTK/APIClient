@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,7 @@ use apiclient_engine::protocol::{
 };
 use apiclient_engine::spill_store::Standing;
 use apiclient_net::{Header, NetProcess};
+use apiclient_sandbox::CodeFile;
 use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_view::identity::Identity;
 use apiclient_window::clipboard::{self, Selection};
@@ -152,7 +154,7 @@ const SANDBOX_PROPAGATES_TO_AUXILIARY: u16 = 1 << 10;
 /// development vehicle starts unsandboxed.
 #[derive(Clone)]
 pub enum EngineBinary {
-    Wasm(Vec<u8>),
+    Wasm(Arc<CodeFile>),
     #[cfg(target_os = "linux")]
     Native(PathBuf),
 }
