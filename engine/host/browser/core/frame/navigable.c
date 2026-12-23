@@ -1297,7 +1297,7 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     /* The incoming Document's name, minted from the document it supersedes: the one the fetch stated, or a new
        one for a destination that fetched nothing. */
     const uint32_t incoming = JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_INCOMING_DOCUMENT))
-                                  ? world_mint_doc(window_proxy_doc(proxy))
+                                  ? world_mint_doc(window_proxy_doc(proxy), /*next*/ true)
                                   : nav_load_incoming(ctx, s);
 
     NavigableNesting nest;
@@ -1415,7 +1415,7 @@ static int nav_load_fetch_unaddressed(JSContext *ctx, NavLoadState *s, JSValueCo
     DCHECK(JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE)),
            "a document load to an unknown address carries a document resource — navigable_navigate_unknown "
            "states none");
-    incoming = world_mint_doc(window_proxy_doc(proxy));
+    incoming = world_mint_doc(window_proxy_doc(proxy), /*next*/ true);
     op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), shape, NULL);
     deliver = nav_load_response_closure(ctx, s, incoming, NULL);
     engine_host_request_unaddressed_async(ctx, op, address, deliver);
@@ -1608,7 +1608,7 @@ static void nav_load_script_result(JSContext *ctx, NavLoadState *s, JSValueConst
     mime_type_init(&computed);
     document_load_computed_type(&computed, &headers, (const uint8_t *)body, body_len);
     policy = serialized_policy_container_of(document_policy(ctx));
-    doc = world_mint_doc(window_proxy_doc(proxy));
+    doc = world_mint_doc(window_proxy_doc(proxy), /*next*/ true);
     world_doc_adopt(doc);
     cctx = nav_create(ctx, doc, document_url(ctx), window_proxy_top_level_url(proxy), window_proxy_origin(proxy),
                       window_proxy_top_level_origin(proxy), window_proxy_opener_policy(proxy), "replace",
@@ -1843,7 +1843,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     /* What CSP, Mixed Content and Port blocking say of this request was asked when the navigation began
        (navigation_request.h), and is asked of each redirect's target below. */
     if (fetches && !nav_load_responded(s)) {
-        const uint32_t incoming = world_mint_doc(window_proxy_doc(proxy));
+        const uint32_t incoming = world_mint_doc(window_proxy_doc(proxy), /*next*/ true);
         char *op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), addr, NULL);
         JSValue deliver = nav_load_response_closure(ctx, s, incoming, NULL);
 
@@ -2194,7 +2194,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             doc = nav_load_incoming(ctx, s);   /* the name the fetch stated */
             world_doc_adopt(doc);
         } else if (window_proxy_materialized(proxy)) {
-            doc = world_mint_doc(window_proxy_doc(proxy));
+            doc = world_mint_doc(window_proxy_doc(proxy), /*next*/ true);
             world_doc_adopt(doc);
         } else {
             doc = window_proxy_doc(proxy);   /* §7.4 minted and adopted it when it created the navigable */
@@ -3945,7 +3945,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
     }
     /* Named from the creating document, not the instance root, since one agent holds many documents that create
        children. */
-    child = world_mint_doc(document_doc(ctx));
+    child = world_mint_doc(document_doc(ctx), /*next*/ false);
     /* A child navigable's `parent` is this Window and it has no opener. An auxiliary one is its own top, linked
        back only by `opener`. */
     /* A noopener traversable is created "given null" (§7.3.1.7 step 8.3.7), so it is in a new browsing context
