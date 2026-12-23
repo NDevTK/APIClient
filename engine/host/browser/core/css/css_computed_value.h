@@ -81,6 +81,7 @@
 #include "core/css/css_keyword.h"
 #include "core/css/css_gradient.h"
 #include "core/css/css_length.h"
+#include "core/graphics/filter_effect.h"
 #include "core/css/css_transform_function.h"
 #include "core/css/css_transform_origin.h"
 #include "core/css/font_metrics.h"
@@ -135,6 +136,9 @@ double css_computed_opacity(lxb_dom_element_t *el);
 
 /* Whether the computed `filter` or `backdrop-filter` (`name`) of `el` is `none` (filter-effects-1 §5). */
 bool css_computed_filter_is_none(lxb_dom_element_t *el, const char *name);
+/* The effects of `el`'s computed `name`, `filter` or `backdrop-filter`, in CSS pixels: `*n` of them, lexbor_free'd by the caller,
+   and NULL for `none`. */
+FilterEffect *css_computed_filter_effects(lxb_dom_element_t *el, const char *name, uint32_t *n);
 
 /* Whether css-masking-1 §5.1 "Clipping Shape: the clip-path property"'s computed value of `el` is `none`. */
 bool css_computed_clip_path_is_none(lxb_dom_element_t *el);

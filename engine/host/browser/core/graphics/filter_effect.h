@@ -29,10 +29,10 @@ bool filter_effect_color(const char *name, double amount, FilterEffect *out);
 /* `n` pixels through a MATRIX, in place. */
 void filter_effect_matrix_row(const FilterEffect *e, uint8_t *px, size_t n);
 
-/* The convolution a blur of standard deviation `sigma` is, as Chrome 159 paints it: a Gaussian below 2 pixels, and from
-   there on the three box blurs filter-effects-1 §9.14 "Filter primitive feGaussianBlur" approximates one with. Answers
-   the `*radius` + 1 weights of one half, which the caller frees with lexbor_free. */
-float *filter_effect_blur_kernel(double sigma, int *radius);
+/* The convolution a blur of standard deviation `sigma` is, as Chrome 159 paints it: the three box blurs filter-effects-1 §9.14
+   "Filter primitive feGaussianBlur" approximates a Gaussian with, but for a `canvas`'s below 2 pixels, a Gaussian. Answers the
+   `*radius` + 1 weights of one half, which the caller frees with lexbor_free. */
+float *filter_effect_blur_kernel(double sigma, bool canvas, int *radius);
 /* Row or column `line` of the `width` by `height` pixels of `channels` bytes at `src`, convolved with a kernel's half and
    written to `dst`; a pixel outside is 0. */
 void filter_effect_blur_line(uint8_t *dst, const uint8_t *src, int width, int height, int channels, const float *kernel,

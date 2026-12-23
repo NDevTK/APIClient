@@ -108,13 +108,13 @@ static void box(const double *in, int n, int w, double *out)
     }
 }
 
-float *filter_effect_blur_kernel(double sigma, int *radius)
+float *filter_effect_blur_kernel(double sigma, bool canvas, int *radius)
 {
     double *a, *b, sum = 0;
     float *k;
     int w, r, i;
 
-    if (sigma < 2) {
+    if (canvas && sigma < 2) {
         r = (int)ceil(3 * sigma);
         k = lexbor_calloc((size_t)r + 1, sizeof *k);
         CHECK(k != NULL, "a blur's kernel could not be allocated");
@@ -125,7 +125,7 @@ float *filter_effect_blur_kernel(double sigma, int *radius)
     }
     /* §9.14: "if d is odd, use three box-blurs of size "d"", and if it is even two of size d, a half pixel to either side,
        and one of d + 1. */
-    w = (int)fmin(floor(sigma * 3 * sqrt(2 * M_PI) / 4 + 0.5), 2 * FILTER_BLUR_RADIUS_MAX / 3);
+    w = (int)fmax(fmin(floor(sigma * 3 * sqrt(2 * M_PI) / 4 + 0.5), 2 * FILTER_BLUR_RADIUS_MAX / 3), 1);
     r = w % 2 ? 3 * (w - 1) / 2 : 3 * w / 2 - 1;
     a = lexbor_calloc(2 * (size_t)r + 1, sizeof *a);
     b = lexbor_calloc(2 * (size_t)r + 1, sizeof *b);

@@ -83,6 +83,8 @@
 #include "core/layout/used_value.h"   /* used_value_border_widths_px — CSS 2.1 §8.5's four USED widths, which
                                          the cascade does not hold for a table box under either border model */
 #include "core/paint/box_paint.h"
+#include "core/graphics/composite_operator.h"
+#include "core/graphics/filter_effect.h"
 #include "core/paint/clip_chain.h"
 #include "core/paint/clip_path.h"
 #include "core/paint/display_list.h"
@@ -1093,7 +1095,7 @@ static bool bp_background_color(BpState *st, lxb_dom_element_t *el)
 {
     CssPx rect[4];
 
-    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    element_view_border_box_served_px(el, rect, BP_ASKER);
     /* css-backgrounds-3 §6.1.3: "the outer box-shadows of an element are drawn immediately below the background of that
        element, and the inner shadows of an element are drawn immediately above the background". */
     if (!bp_shadows(st, el, rect, false) || !bp_background_color_at(st, el, rect, true)) return false;
@@ -1291,7 +1293,7 @@ static bool bp_border(BpState *st, lxb_dom_element_t *el)
 {
     CssPx rect[4];
 
-    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    element_view_border_box_served_px(el, rect, BP_ASKER);
     return bp_border_at(st, el, rect);
 }
 
@@ -2158,7 +2160,8 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user);
    its content box where it is laid. */
 static ClipChain bp_clip_chain(PaintStep step)
 {
-    if (step == PAINT_STEP_GROUP_BEGIN || step == PAINT_STEP_GROUP_END) return CLIP_CHAIN_CSS;
+    /* A group's end lays its clipping path and mask, which a descendant's box is under wherever it is. */
+    if (step == PAINT_STEP_GROUP_END) return CLIP_CHAIN_CSS;
     return step == PAINT_STEP_LINE_BOXES ? CLIP_CHAIN_CONTENTS : CLIP_CHAIN_BOX;
 }
 
@@ -3363,6 +3366,53 @@ static bool bp_table_borders(BpState *st, lxb_dom_element_t *el)
     return ok;
 }
 
+/* filter-effects-1 §5 "Graphic filters: the filter property": "first any filter effect is applied, then any clipping, masking and opacity". So a filtered context is two
+   groups, the inner one's image filtered. The backdrop's image (filter-effects-2 §2.1 "Filtering and Clipping") is under the content in
+   the outer one, cut to the border box's curve. */
+static bool bp_group_begin(BpState *st, lxb_dom_element_t *el)
+{
+    CssKeyword mode = css_computed_keyword(el, "mix-blend-mode");
+    FilterEffect *effects;
+    DisplayMark m;
+    CssPx rect[4];
+    uint32_t n = 0;
+
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_GROUP_BEGIN;
+    m.opacity = css_computed_opacity(el);
+    if (mode != CSS_KEYWORD_NORMAL) {
+        const char *blend = css_keyword_name(mode);
+        CompositeOperator op = strcmp(blend, "plus-lighter") == 0 ? COMPOSITE_LIGHTER : composite_operator_of(blend, strlen(blend));
+
+        DCHECKF(op != COMPOSITE_OPERATOR_COUNT, "`mix-blend-mode: %s` is no compositing operator", blend);
+        m.blend = op != COMPOSITE_OPERATOR_COUNT ? (uint8_t)op : COMPOSITE_SOURCE_OVER;
+    }
+    display_list_append(st->out, &m);
+    if (!css_computed_filter_is_none(el, "backdrop-filter") && css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) {
+        effects = css_computed_filter_effects(el, "backdrop-filter", &n);
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_BACKDROP;
+        element_view_bounding_box_served_px(el, rect, BP_ASKER);
+        for (int k = 0; k < 4; k++) m.rect[k] = display_px(rect[k]);
+        bp_radii(el, rect, &m);
+        m.effect = display_list_add_effects(st->out, effects, n);
+        m.effect_n = n;
+        lexbor_free(effects);
+        if (rect[2].px > 0.0 && rect[3].px > 0.0) display_list_append(st->out, &m);
+    }
+    if (!css_computed_filter_is_none(el, "filter")) {
+        effects = css_computed_filter_effects(el, "filter", &n);
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_GROUP_BEGIN;
+        m.opacity = 1.0;
+        m.effect = display_list_add_effects(st->out, effects, n);
+        m.effect_n = n;
+        lexbor_free(effects);
+        display_list_append(st->out, &m);
+    }
+    return true;
+}
+
 /* Whether `step` lays its element's own box and nothing a descendant could answer for. */
 static bool bp_step_is_own_box(PaintStep step)
 {
@@ -3478,13 +3528,12 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
         DisplayMark mark;
 
         memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
-        mark.kind = step == PAINT_STEP_GROUP_BEGIN ? DISPLAY_MARK_GROUP_BEGIN : DISPLAY_MARK_GROUP_END;
-        if (step == PAINT_STEP_GROUP_BEGIN) mark.opacity = css_computed_opacity(el);
-        else {
-            bp_clip_path(st, el);
-            /* A hidden box paints no mask, and one that is not painted masks nothing (Chrome 159.0.8154.112). */
-            if (css_computed_has_mask(el) && css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) bp_mask(st, el);
-        }
+        if (step == PAINT_STEP_GROUP_BEGIN) return bp_offer_done(st, step, before, bp_group_begin(st, el));
+        mark.kind = DISPLAY_MARK_GROUP_END;
+        if (!css_computed_filter_is_none(el, "filter")) display_list_append(st->out, &mark);
+        bp_clip_path(st, el);
+        /* A hidden box paints no mask, and one that is not painted masks nothing (Chrome 159.0.8154.112). */
+        if (css_computed_has_mask(el) && css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) bp_mask(st, el);
         display_list_append(st->out, &mark);
         return bp_offer_done(st, step, before, true);
     }
