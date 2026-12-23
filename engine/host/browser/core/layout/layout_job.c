@@ -173,6 +173,9 @@ struct LayoutJob {
     size_t              live_at_enter;
     bool                checking;    /* lj_checking */
     LjInputs            inputs;      /* what its answers read, as its last activation ended; meaningful where `left` */
+    uint64_t            scroll_read; /* one more than its path's viewport scrolls when an answer first read where a
+                                        viewport stands, 0 while none has: a step scrolls inside the activation that
+                                        measured the scroll, so the activation's end is no stamp for it */
     bool                left;        /* an activation ended since it was made or restarted */
     uint64_t            takes;       /* how many steps took it from its flow */
     const Flow         *flow;        /* the flow whose step entered it, NULL before its first activation */
@@ -505,9 +508,13 @@ static LjInputs lj_inputs_now(void)
     return in;
 }
 
-static bool lj_inputs_same(LjInputs a, LjInputs b)
+/* Whether what `job`'s answers read is as it was when its last activation ended. */
+static bool lj_inputs_stand(const LayoutJob *job)
 {
-    return a.cascade == b.cascade && a.layout == b.layout && a.task == b.task && a.decisions == b.decisions;
+    const LjInputs a = job->inputs, b = lj_inputs_now();
+
+    return a.cascade == b.cascade && a.layout == b.layout && a.task == b.task && a.decisions == b.decisions &&
+           (job->scroll_read == 0 || job->scroll_read == flow_running_viewport_scrolls() + 1);
 }
 
 /* Whether the running flow may hold a layout between two steps now. */
@@ -520,7 +527,7 @@ bool layout_job_kept(void)
 {
     LayoutJob *const *slot = flow_running_layout();
 
-    return slot != NULL && *slot != NULL && lj_may_keep() && lj_inputs_same((*slot)->inputs, lj_inputs_now());
+    return slot != NULL && *slot != NULL && lj_may_keep() && lj_inputs_stand(*slot);
 }
 
 LayoutJob *layout_job_take(void)
@@ -553,7 +560,7 @@ void layout_job_release(LayoutJob *job)
     DCHECK(job != NULL, "no layout job was released");
     /* A question left suspended is another step's, and one after a fork or a decline is no answer to keep. */
     if (slot == NULL || job->flow != flow_running() || !job->left || job->n != 0 || layout_job_declined(job) ||
-        job->cascade.after_change || !lj_may_keep() || !lj_inputs_same(job->inputs, lj_inputs_now())) {
+        job->cascade.after_change || !lj_may_keep() || !lj_inputs_stand(job)) {
         layout_job_discard(job);
         return;
     }
@@ -576,6 +583,16 @@ void layout_input_written(void)
     flow_running_layout_written();
 }
 
+void layout_viewport_scrolled(void)
+{
+    flow_running_viewport_scrolled();
+}
+
+void layout_job_read_viewport_scroll(void)
+{
+    if (g_entered != NULL && g_entered->scroll_read == 0) g_entered->scroll_read = flow_running_viewport_scrolls() + 1;
+}
+
 void layout_job_enter(LayoutJob *job)
 {
     DCHECK(job != NULL, "no layout job was entered");
@@ -585,7 +602,7 @@ void layout_job_enter(LayoutJob *job)
     DCHECK(job->flow == NULL || job->flow == flow_running(),
            "a layout job was entered by a flow other than the one whose step entered it before — a job lives in "
            "one member's step state and a fork gives the arm its own, so the shed's order reads the wrong rank");
-    DCHECKF(!job->left || lj_inputs_same(job->inputs, lj_inputs_now()),
+    DCHECKF(!job->left || lj_inputs_stand(job),
             "a layout job was entered again after an input of its answers was written: cascade inputs %llu, layout "
             "inputs %llu and %d decisions at its last activation's end, now %llu, %llu and %d. A step rests writing "
             "nothing it read, or releases the job before it writes or asks",
@@ -625,6 +642,9 @@ void layout_job_rested(LayoutJob *job)
     DCHECK(!job->decline.undetermined,
            "a layout job rests holding a borrowed decline — its value and strings are valid only until the next "
            "match, so the owning machine calls layout_job_fork before it yields");
+    /* A walk that scrolls one box after another goes on over a layout whose viewport has moved: it measures the next
+       from what it left empty. */
+    if (job->scroll_read != 0 && job->scroll_read != flow_running_viewport_scrolls() + 1) lj_restart(job);
     job->rests++;
     METRIC_ADD(job_rests, 1);
     JS_FlowStepRest();

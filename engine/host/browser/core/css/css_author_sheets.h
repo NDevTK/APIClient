@@ -69,9 +69,10 @@ bool css_author_sheets_container_queries(const CssAuthorSheets *s);
    `name` in document order, copied into `*out` (freed by css_property_registration_free), or false with `*out`
    untouched. */
 bool css_author_sheets_registration(const CssAuthorSheets *s, const char *name, CssPropertyRegistration *out);
-/* CSS Animations 1 §3's half: does an applying `@keyframes` rule of the set's sheets have `<keyframes-name>`
-   `name` (case-sensitively, as CSS Animations Level 2 §3.2 matches it)? */
-bool css_author_sheets_keyframes(const CssAuthorSheets *s, const char *name);
+/* CSS Animations 1 §3's half: the applying `@keyframes` rule of the set's sheets with the `<keyframes-name>` `name`
+   (case-sensitively, as CSS Animations Level 2 §3.2 matches it), "the last one encountered in ... document order" of
+   the winning cascade layer; borrowed for the set's life, NULL for none. */
+const CssRuleKeyframes *css_author_sheets_keyframes(const CssAuthorSheets *s, const char *name);
 /* css-fonts-4 §4.1's half: the applying `@font-face` rules of the set's sheets in document order, `*n` of
    them, borrowed for the set's life. */
 const CssRuleFontFace *css_author_sheets_font_faces(const CssAuthorSheets *s, uint32_t *n);

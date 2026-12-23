@@ -36,4 +36,12 @@ lxb_dom_node_t *flat_tree_prev_sibling(const lxb_dom_node_t *n);
    ("Preorder depth-first traversal of the rendering tree") is this walk. */
 lxb_dom_node_t *flat_tree_next_in(const lxb_dom_node_t *n, const lxb_dom_node_t *root, bool skip_subtree);
 
+/* The pre-order over every node of `root`'s shadow-including tree but its shadow roots, for a walk that must reach the
+   nodes in no flat tree too: a node's flat-tree children, then its children in no flat tree (a host's unassigned light
+   children, the children of a slot that has assigned nodes). Each node has one place in it, after its
+   flat_tree_covering_parent. NULL once the walk leaves `root`. */
+lxb_dom_node_t *flat_tree_covering_next(const lxb_dom_node_t *n, const lxb_dom_node_t *root);
+/* `n`'s flat-tree parent, or its DOM parent where it is in no flat tree. */
+lxb_dom_node_t *flat_tree_covering_parent(const lxb_dom_node_t *n);
+
 #endif

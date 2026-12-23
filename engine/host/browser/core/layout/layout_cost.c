@@ -11,6 +11,7 @@
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
 #include "core/timing/thread_work.h"
+#include "solver/engine.h"   /* engine_in_step */
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -26,7 +27,8 @@ struct LcNode {
     uint32_t                 seen;     /* layout_cost_under's walk that met it last */
 };
 
-/* An answer the node is computed from: a node, or, where `to` is 0, an element's style. */
+/* An answer the node is computed from, or one whose computation wrote what it read (layout_cost_scope), so
+   a cycle is no error: a node, or, where `to` is 0, an element's style. */
 struct LcEdge {
     LayoutCostNode     to;
     uint32_t           next;   /* as `edges` */
@@ -40,9 +42,10 @@ struct LcScope {
     bool               again;
 };
 
-STATIC_INSTRUMENT static int64_t g_ahead;
+STATIC_INSTRUMENT static int64_t g_computed, g_paid;
 
-int64_t layout_cost_ahead(void) { return g_ahead; }
+int64_t layout_cost_computed(void) { return g_computed; }
+int64_t layout_cost_paid(void) { return g_paid; }
 
 void layout_costs_release(LayoutCosts *c)
 {
@@ -108,10 +111,15 @@ static bool lc_muted(const LayoutCosts *c)
     return thread_work_residency_open() || APICLIENT_UNPRICED_DEPTH() != c->unpriced;
 }
 
-/* Whether an answer read now reaches the path. A dev build's check pays for none. */
+/* Whether what is computed now serves a flow and an answer read now reaches its path. A dev build's check does neither. */
+static bool lc_for_a_path(const LayoutCosts *c)
+{
+    return c->unpriced == 0 && !thread_work_analysis_open() && engine_in_step();
+}
+
 static bool lc_reaches_path(const LayoutCosts *c)
 {
-    return c->nscope == 0 && c->unpriced == 0 && !lc_muted(c);
+    return c->nscope == 0 && !lc_muted(c) && lc_for_a_path(c);
 }
 
 static void lc_push(LayoutCosts *c, struct LcScope s)
@@ -149,6 +157,13 @@ void layout_cost_close(LayoutCostNode k, bool whole)
 
 void layout_cost_close_style(lxb_dom_element_t *el) { lc_pop(lc_held(), 0, el); }
 
+LayoutCostNode layout_cost_scope(void)
+{
+    const LayoutCosts *c = lc_held();
+
+    return c->nscope != 0 ? c->scope[c->nscope - 1].k : 0;
+}
+
 uint32_t layout_cost_scopes(void) { return lc_held()->nscope; }
 
 void layout_cost_unwind(uint32_t n)
@@ -161,11 +176,12 @@ void layout_cost_unwind(uint32_t n)
 
 static void lc_settle(uint64_t owed)
 {
-    g_ahead -= (int64_t)owed;
+    g_paid += (int64_t)owed;
     thread_work_pay(owed);
 }
 
-/* The path pays for `k` and all under it that it has not. */
+/* The path pays for `k` and all under it that it has not. What a computation still under way wrote beside its answer (a box's
+   place on a stack, which the box's own answers read) is that computation's, paid with it once it is whole. */
 static void lc_pay(LayoutCosts *c, LayoutCostNode k)
 {
     uint64_t owed = 0;
@@ -173,12 +189,11 @@ static void lc_pay(LayoutCosts *c, LayoutCostNode k)
 
     c->walk = lc_grow(c->walk, n, &c->walk_cap, sizeof *c->walk);
     c->walk[n++] = k;
+    DCHECK(lc_node(c, k)->whole, "a path reads an answer that is still being computed");
     lc_node(c, k)->paid = true;
     while (n > 0) {
         struct LcNode *v = lc_node(c, c->walk[--n]);
 
-        DCHECK(v->whole, "a path pays for an answer computed from one that is still being computed: its scope was closed as "
-                         "whole with a question of its own open");
         owed += v->own;
         for (e = v->edges; e != 0; e = c->edge[e - 1].next) {
             const struct LcEdge *x = &c->edge[e - 1];
@@ -187,7 +202,7 @@ static void lc_pay(LayoutCosts *c, LayoutCostNode k)
                 owed += css_cascade_pass_style_owed(x->style);
                 continue;
             }
-            if (lc_node(c, x->to)->paid) continue;
+            if (lc_node(c, x->to)->paid || !lc_node(c, x->to)->whole) continue;
             lc_node(c, x->to)->paid = true;
             c->walk = lc_grow(c->walk, n, &c->walk_cap, sizeof *c->walk);
             c->walk[n++] = x->to;
@@ -199,16 +214,18 @@ static void lc_pay(LayoutCosts *c, LayoutCostNode k)
 void layout_cost_read(LayoutCostNode k)
 {
     LayoutCosts *c = lc_held();
-    struct LcNode *v = lc_node(c, k);
     const struct LcScope *s;
+    struct LcNode *v;
 
+    if (k == 0) return;
+    v = lc_node(c, k);
     if (c->nscope == 0) {
-        if (!v->paid && lc_reaches_path(c)) lc_pay(c, k);
+        if (v->whole && !v->paid && lc_reaches_path(c)) lc_pay(c, k);
         return;
     }
     s = &c->scope[c->nscope - 1];
-    if (s->k == 0 || s->again || v->last == s->k || lc_muted(c)) return;
-    DCHECK(s->k != k, "a layout answer was read while it is computed, so it is computed from itself");
+    /* What a computation reads back of what it wrote beside its answer is its own. */
+    if (s->k == 0 || s->k == k || s->again || v->last == s->k || lc_muted(c)) return;
     v->last = s->k;
     lc_edge(c, s->k, k, NULL);
 }
@@ -249,7 +266,7 @@ bool layout_cost_take(uint64_t units)
     s = &c->scope[c->nscope - 1];
     if (!s->again && s->k != 0) lc_node(c, s->k)->own += units;
     else if (!s->again && s->style != NULL) css_cascade_pass_style_cost(s->style, units);
-    if (c->unpriced == 0) g_ahead += (int64_t)units;
+    if (lc_for_a_path(c)) g_computed += (int64_t)units;
     return true;
 }
 

@@ -11,6 +11,7 @@
 #include "core/animation/animation_event.h"
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
+#include "core/animation/css_keyframe_effect.h"
 #include "core/animation/document_animations.h"
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_author_sheets.h"
@@ -20,7 +21,9 @@
 #include "core/css/css_time_value.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
+#include "core/dom/shadow_root.h"
 #include "core/idl_args.h"
+#include "core/layout/layout_job.h"   /* layout_input_written */
 #include "core/realm.h"
 
 static JSRuntime *g_rt;
@@ -85,10 +88,14 @@ static char *ca_name_of(const char *item)
     return out;
 }
 
-/* The associated effect's timing (Web Animations §4.6) for the `i`th animation: CSS Animations Level 2 §4's
-   correspondence of each longhand to its Web Animations concept. */
-static JSValue ca_effect(JSContext *ctx, JSValueConst target, const CaList *lists, int i)
+/* The associated effect for the `i`th animation, of the keyframes `rule` gives `el`: its timing (Web Animations §4.6) is CSS
+   Animations Level 2 §4's correspondence of each longhand to its Web Animations concept, and its `frames` and `composite`
+   are core/animation/keyframe_list.h's text and §4.4's operation. */
+static JSValue ca_effect(JSContext *ctx, lxb_dom_element_t *el, JSValueConst target, const CssRuleKeyframes *rule,
+                         const CaList *lists, int i)
 {
+    char *frames = css_keyframe_effect_frames(el, rule, ca_item(&lists[1], i));
+    JSAtom text = JS_NewAtom(ctx, frames);
     JSValue fx = JS_NewObjectProto(ctx, JS_NULL);
     double duration = 0, delay = 0, iterations = 1;
     const char *count = ca_item(&lists[3], i);
@@ -112,7 +119,29 @@ static JSValue ca_effect(JSContext *ctx, JSValueConst target, const CaList *list
     JS_SetPropertyStr(ctx, fx, "easing", JS_NewString(ctx, "linear"));
     /* Web Animations §4.6.7's effect target: the element the keyframes apply to, here the owning element. */
     JS_SetPropertyStr(ctx, fx, "target", JS_DupValue(ctx, target));
+    /* The runtime's one string of that text, which every element of one animation holds. */
+    CHECK(text != JS_ATOM_NULL, "a CSS animation's keyframes could not be held");
+    JS_SetPropertyStr(ctx, fx, "frames", JS_AtomToString(ctx, text));
+    JS_SetPropertyStr(ctx, fx, "composite", JS_NewString(ctx, ca_item(&lists[7], i)));
+    JS_FreeAtom(ctx, text);
+    free(frames);
     return fx;
+}
+
+/* Whether the effects `a` and `b` ca_effect made say the same. */
+static bool ca_effect_same(JSContext *ctx, JSValueConst a, JSValueConst b)
+{
+    static const char *const FIELD[] = { "duration", "delay", "iterations", "direction", "fill", "frames", "composite" };
+    bool same = true;
+
+    for (size_t i = 0; i < sizeof FIELD / sizeof FIELD[0] && same; i++) {
+        JSValue x = JS_GetPropertyStr(ctx, a, FIELD[i]), y = JS_GetPropertyStr(ctx, b, FIELD[i]);
+
+        same = JS_IsStrictEqual(ctx, x, y);
+        JS_FreeValue(ctx, x);
+        JS_FreeValue(ctx, y);
+    }
+    return same;
 }
 
 /* ---- Level 2 §5.1 event dispatch ------------------------------------------------------------------------- */
@@ -127,17 +156,15 @@ static int ca_int_slot(JSContext *ctx, JSValueConst slots, const char *k, int df
     return n;
 }
 
-/* Queue one AnimationEvent of `type` for `animation` at `owner`, `elapsed_ms` after the animation's start (the
-   table's elapsed time, which places the event on the timeline for §4.4 step 5's sort). */
-static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner, const char *type, double elapsed_ms)
+void css_animations_queue_event(JSContext *ctx, JSValueConst animation, JSValueConst owner, JSValue ev, double elapsed_ms)
 {
-    JSValue slots = animation_slots(ctx, animation), name = JS_GetPropertyStr(ctx, slots, "cssName");
-    JSValue tl = JS_GetPropertyStr(ctx, slots, "timeline"), start = JS_GetPropertyStr(ctx, slots, "start");
-    JSValue rate = JS_GetPropertyStr(ctx, slots, "rate"), ev, record, when = JS_NULL;
+    JSValue slots = animation_slots(ctx, animation), tl = JS_GetPropertyStr(ctx, slots, "timeline");
+    JSValue start = JS_GetPropertyStr(ctx, slots, "start"), rate = JS_GetPropertyStr(ctx, slots, "rate");
+    JSValue record, when = JS_NULL;
     double r = 0, s0 = 0;
 
-    DCHECK(animation_timeline_is(ctx, tl), "a CSS animation event was queued for an animation with no timeline — "
-                                           "its document for timing holds the pending animation event queue");
+    DCHECK(animation_timeline_is(ctx, tl), "an animation event was queued for an animation with no timeline — its "
+                                           "document for timing holds the pending animation event queue");
     if (JS_IsNumber(start) && JS_IsNumber(rate)) {
         JS_ToFloat64(ctx, &s0, start);
         JS_ToFloat64(ctx, &r, rate);
@@ -148,8 +175,6 @@ static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner,
             when = animation_timeline_to_origin_relative(ctx, tl, t);
         }
     }
-    /* "it must be divided by 1,000 to produce a value in seconds before being assigned to the elapsedTime". */
-    ev = animation_event_new(ctx, type, animation, name, elapsed_ms / 1000.0);
     record = animation_timeline_document_record(ctx, tl);
     document_animations_append_event(ctx, record, ev, owner, when, animation);
     JS_FreeValue(ctx, record);
@@ -157,6 +182,17 @@ static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner,
     JS_FreeValue(ctx, rate);
     JS_FreeValue(ctx, start);
     JS_FreeValue(ctx, tl);
+    JS_FreeValue(ctx, slots);
+}
+
+/* Queue one AnimationEvent of `type` for `animation` at `owner`, `elapsed_ms` after the animation's start. */
+static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner, const char *type, double elapsed_ms)
+{
+    JSValue slots = animation_slots(ctx, animation), name = JS_GetPropertyStr(ctx, slots, "cssName");
+
+    /* "it must be divided by 1,000 to produce a value in seconds before being assigned to the elapsedTime". */
+    css_animations_queue_event(ctx, animation, owner, animation_event_new(ctx, type, animation, name, elapsed_ms / 1000.0),
+                               elapsed_ms);
     JS_FreeValue(ctx, name);
     JS_FreeValue(ctx, slots);
 }
@@ -356,8 +392,19 @@ static bool ca_names_any(const CaList *names)
 
 static const char *const LONGHAND_ORDER[] = {
     "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
-    "animation-direction", "animation-fill-mode", "animation-play-state",
+    "animation-direction", "animation-fill-mode", "animation-play-state", "animation-composition",
 };
+
+/* The `@keyframes` rule named `name` (CSS Animations 1 §3) that applies to `el`'s animations, borrowed, or NULL: one of the
+   shadow tree it hosts, or of its own tree. An outer tree's is none, which css-shadow-1 §4.2 "Name-Defining Constructs and Inheritance"
+   would find and Chrome 159 does not. */
+static const CssRuleKeyframes *ca_keyframes(JSContext *ctx, lxb_dom_element_t *el, const char *name)
+{
+    lxb_dom_node_t *hosted = shadow_root_of_element(ctx, el);
+    const CssRuleKeyframes *rule = hosted != NULL ? css_author_sheets_keyframes(cssom_author_sheets(hosted), name) : NULL;
+
+    return rule != NULL ? rule : css_author_sheets_keyframes(cssom_author_sheets(node_root(lxb_dom_interface_node(el))), name);
+}
 
 /* `rendered`: whether `el` is displayed, and inside nothing displayed as `none`. */
 static void ca_update(lxb_dom_element_t *el, bool rendered)
@@ -365,8 +412,7 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
     JSContext *ctx = ca_realm(el);
     lxb_dom_node_t *node = lxb_dom_interface_node(el);
     JSValue wrap, existing, fresh, out, proto, tl;
-    CaList names = { NULL, 0 }, lists[7];
-    struct CssAuthorSheets *sheets;
+    CaList names = { NULL, 0 }, lists[8];
     int i, j, nl = (int)(sizeof LONGHAND_ORDER / sizeof LONGHAND_ORDER[0]);
     uint32_t k, m;
 
@@ -384,7 +430,6 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         lists[j].n = 0;
         if (names.n) ca_longhand(el, LONGHAND_ORDER[j], &lists[j]);
     }
-    sheets = cssom_author_sheets(lxb_dom_interface_node(node->owner_document));
     proto = JS_GetClassProto(ctx, g_class);
     tl = animation_timeline_default(ctx);
     /* Both lists are the engine's own, so their holes and appends never reach the page's %Array.prototype%. */
@@ -393,9 +438,10 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
        finding the last matching animation in the list of existing animations". */
     for (i = names.n - 1; i >= 0; i--) {
         char *name = ca_name_of(names.v[i]);
-        JSValue anim = JS_UNDEFINED, slots, fx;
+        JSValue anim = JS_UNDEFINED, slots, fx, held;
+        const CssRuleKeyframes *rule = strcmp(names.v[i], "none") != 0 ? ca_keyframes(ctx, el, name) : NULL;
 
-        if (strcmp(names.v[i], "none") == 0 || !css_author_sheets_keyframes(sheets, name)) { free(name); continue; }
+        if (rule == NULL) { free(name); continue; }
         for (k = ca_len(ctx, existing); k-- > 0;) {
             JSValue a = JS_GetPropertyUint32(ctx, existing, k);
 
@@ -407,15 +453,21 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
             }
             JS_FreeValue(ctx, a);
         }
-        fx = ca_effect(ctx, wrap, lists, i);
+        fx = ca_effect(ctx, el, wrap, rule, lists, i);
         if (JS_IsUndefined(anim)) {
             anim = animation_create(ctx, proto, tl, fx, false);
             slots = animation_slots(ctx, anim);
             JS_SetPropertyStr(ctx, slots, "owner", JS_DupValue(ctx, wrap));
             JS_SetPropertyStr(ctx, slots, "cssName", JS_NewString(ctx, name));
+            layout_input_written();
         } else {
             slots = animation_slots(ctx, anim);
-            JS_SetPropertyStr(ctx, slots, "effect", JS_DupValue(ctx, fx));
+            held = JS_GetPropertyStr(ctx, slots, "effect");
+            if (!JS_IsObject(held) || !ca_effect_same(ctx, held, fx)) {
+                JS_SetPropertyStr(ctx, slots, "effect", JS_DupValue(ctx, fx));
+                layout_input_written();
+            }
+            JS_FreeValue(ctx, held);
         }
         JS_SetPropertyStr(ctx, slots, "cssIndex", JS_NewInt32(ctx, i));
         JS_FreeValue(ctx, fx);
@@ -436,6 +488,7 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         JS_SetPropertyStr(ctx, slots, "owner", JS_NULL);
         JS_FreeValue(ctx, slots);
         JS_FreeValue(ctx, a);
+        layout_input_written();
     }
     /* The new list without the names that generated nothing, in `animation-name` order; then Level 2 §4.5's
        play state, applied where it is newly running or newly paused. */
@@ -487,11 +540,17 @@ static JSValue ca_slot(JSContext *ctx, JSValueConst animation, const char *k)
     return v;
 }
 
+/* `n`'s parent in the shadow-including tree, a shadow root's being its host. */
+static lxb_dom_node_t *ca_including_parent(lxb_dom_node_t *n)
+{
+    return shadow_root_is(n) ? lxb_dom_interface_node(shadow_root_host(n)) : n->parent;
+}
+
 static int ca_depth(lxb_dom_node_t *n)
 {
     int d = 0;
 
-    for (; n->parent; n = n->parent) d++;
+    while ((n = ca_including_parent(n)) != NULL) d++;
     return d;
 }
 
@@ -501,9 +560,15 @@ int css_animations_tree_order(lxb_dom_node_t *a, lxb_dom_node_t *b)
     lxb_dom_node_t *x;
 
     if (a == b) return 0;
-    for (; da > db; da--) { a = a->parent; if (a == b) return 1; }    /* `b` is an ancestor of `a` */
-    for (; db > da; db--) { b = b->parent; if (b == a) return -1; }   /* `a` is an ancestor of `b` */
-    while (a->parent != b->parent) { a = a->parent; b = b->parent; }
+    for (; da > db; da--) { a = ca_including_parent(a); if (a == b) return 1; }    /* `b` is an ancestor of `a` */
+    for (; db > da; db--) { b = ca_including_parent(b); if (b == a) return -1; }   /* `a` is an ancestor of `b` */
+    while (ca_including_parent(a) != ca_including_parent(b)) {
+        a = ca_including_parent(a);
+        b = ca_including_parent(b);
+    }
+    /* DOM §4.8's shadow-including preorder has a host's shadow root before its children. */
+    if (shadow_root_is(a)) return -1;
+    if (shadow_root_is(b)) return 1;
     for (x = a; x; x = x->next)
         if (x == b) return -1;
     return 1;

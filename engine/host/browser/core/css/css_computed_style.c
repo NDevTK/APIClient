@@ -37,6 +37,8 @@ struct CssComputedStyle {
     uint64_t           deriving[CCS_WORDS];
     CssComputedValue  *value;   /* `n` values in id order, room for `cap`, owned */
     unsigned           n, cap;
+    FontId             first_font;       /* css-fonts-4 §5.2's first available font, where `first_font_held` */
+    bool               first_font_held;
 };
 
 STATIC_INSTRUMENT static long long g_asks;
@@ -135,6 +137,22 @@ bool css_computed_style_custom(lxb_dom_element_t *el, const char *name, const ch
     if (c == NULL) return false;
     *text = c->valid ? c->text + c->value_at : NULL;
     return true;
+}
+
+bool css_computed_style_first_font(lxb_dom_element_t *el, FontId *out)
+{
+    const CssComputedStyle *s = css_cascade_pass_style(el);
+
+    if (s->first_font_held) *out = s->first_font;
+    return s->first_font_held;
+}
+
+void css_computed_style_first_font_answer(lxb_dom_element_t *el, FontId font)
+{
+    CssComputedStyle *s = css_cascade_pass_style(el);
+
+    s->first_font = font;
+    s->first_font_held = true;
 }
 
 static void ccs_custom_hold(CssComputedStyle *s, CcsCustom *c)

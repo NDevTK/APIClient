@@ -12,6 +12,7 @@
 #include <lexbor/html/html.h>
 
 #include "check.h"
+#include "core/html/global_attributes.h"
 #include "core/html/html_form.h"   /* html_form_input_state, for a control's box */
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_color.h"
@@ -76,6 +77,7 @@
 #include "core/layout/flow_position.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/layout_theme.h"
+#include "core/layout/block_flow.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -122,6 +124,7 @@ static bool css_cv_kw_is(const char *v, const char *kw)
    computed-value rules, and CSSOM VIEW §6 asks the same question of the same node. */
 static bool css_is_root_element(const lxb_dom_node_t *n)
 {
+    n = lxb_dom_interface_node(pseudo_element_restyled_of(lxb_dom_interface_element((lxb_dom_node_t *)n)));
     return n->parent != NULL && n->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT;
 }
 
@@ -444,7 +447,7 @@ static bool display_is_flex_or_grid_container(CssDisplay d)
 static bool cv_local_name_is(lxb_dom_element_t *el, const char *name)
 {
     size_t len = 0, k = strlen(name);
-    const lxb_char_t *tag = lxb_dom_element_local_name(el, &len);
+    const lxb_char_t *tag = lxb_dom_element_local_name(pseudo_element_restyled_of(el), &len);
 
     DCHECK(tag != NULL, "an element in the tree has no local name — every element a parser or a `createElement` "
                         "produces is interned with one, so this is a node built by neither");
@@ -531,7 +534,7 @@ static bool display_contents_computes_to_none(lxb_dom_element_t *el)
        SHOW: a document whose `<use>` references a `<symbol style="display:contents">` renders nothing where a
        user agent renders the symbol's children hoisted into the instance. */
     static const char *const SVG_NORMAL[] = { "a", "g", "switch", "textPath", "tspan", "use" };
-    const lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    const lxb_dom_node_t *n = lxb_dom_interface_node(pseudo_element_restyled_of(el));
     unsigned i;
 
     switch (n->ns) {
@@ -706,7 +709,7 @@ static CssDisplay cv_display_of(lxb_dom_element_t *el)
    no such control, since their content under `appearance: none` is what the author generates in it. */
 static bool cv_control_owns_its_box(lxb_dom_element_t *el)
 {
-    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    lxb_dom_node_t *n = lxb_dom_interface_node(pseudo_element_restyled_of(el));
     HtmlInputState st;
 
     if (n->ns != LXB_NS_HTML) return false;
@@ -907,8 +910,12 @@ static lxb_dom_node_t *css_cv_root_element(lxb_dom_element_t *el)
 {
     const lxb_dom_node_t *n = lxb_dom_interface_node(el);
 
+    lxb_dom_node_t *root;
+
     if (n->owner_document == NULL) return NULL;
-    return document_document_element_of(lxb_dom_interface_node(n->owner_document));
+    root = document_document_element_of(lxb_dom_interface_node(n->owner_document));
+    /* The root under other animation declarations is the root of its own lengths. */
+    return root == lxb_dom_interface_node(pseudo_element_restyled_of(el)) ? lxb_dom_interface_node(el) : root;
 }
 
 /* WHICH OF A GLYPH'S TWO ADVANCES IS ITS ADVANCE MEASURE ON THIS ELEMENT — the one question css-values-4
@@ -1057,14 +1064,16 @@ double css_computed_font_weight(lxb_dom_element_t *el)
 
 void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
 {
-    char *family;
+    char *family, *style;
     const char *lang;
     size_t lang_len;
 
     DCHECK(el != NULL, "css-fonts-4 §5.2's family walk was asked for no element");
     family = css_computed_value(el, "font-family");
     lang = element_style_locale(el, &lang_len);
-    font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), out);
+    style = css_computed_value(el, "font-style");
+    font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), css_font_style_slope(style), out);
+    free(style);
     free(family);
     css_font_selector_add_loaded_faces(el, out);
 }
@@ -1074,9 +1083,12 @@ FontId css_first_available_font(lxb_dom_element_t *el)
     FontFallbackList l;
     FontId first;
 
+    css_computed_style_require_record();
+    if (css_computed_style_first_font(el, &first)) return first;
     css_font_fallback_list(el, &l);
     first = font_matching_first_available(&l);
     font_fallback_list_free(&l);
+    css_computed_style_first_font_answer(el, first);
     return first;
 }
 
@@ -1084,8 +1096,8 @@ void css_initial_font_fallback_list(FontFallbackList *out)
 {
     char *family = cssom_initial_value("font-family");
 
-    /* css-fonts-4 §2.2's `Initial: normal`, "Same as 400". */
-    font_matching_resolve(family, NULL, 0, 400.0, out);
+    /* css-fonts-4 §2.2's `Initial: normal`, "Same as 400", and §2.4's upright one. */
+    font_matching_resolve(family, NULL, 0, 400.0, 0.0, out);
     free(family);
 }
 
@@ -1743,7 +1755,7 @@ static char *computed_text_align(lxb_dom_element_t *el, const char *name, char *
 
     /* A table lets none of the -webkit- values, which place blocks, into it, and a `th` is centred where its parent has
        the initial value (Chrome 159.0.8154.112, fixture/tablehints.h). */
-    if (strncmp(spec, "-webkit-", 8) == 0 && lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_TABLE)) {
+    if (strncmp(spec, "-webkit-", 8) == 0 && lxb_html_tree_node_is(lxb_dom_interface_node(pseudo_element_restyled_of(el)), LXB_TAG_TABLE)) {
         free(spec);
         return css_cv_strdup("start");
     }
@@ -2094,7 +2106,7 @@ static bool overflow_scrollable(CssKeyword k)
 static CssKeyword cv_keyword(lxb_dom_element_t *el, CssPropertyId id)
 {
     CssKeyword k = cv_keyword_specified(el, id);
-    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    lxb_dom_node_t *n = lxb_dom_interface_node(pseudo_element_restyled_of(el));
     bool overflow = id == CSS_PROPERTY_OVERFLOW_X || id == CSS_PROPERTY_OVERFLOW_Y;
 
     if (overflow && k == CSS_KEYWORD_VISIBLE &&
@@ -2104,12 +2116,15 @@ static CssKeyword cv_keyword(lxb_dom_element_t *el, CssPropertyId id)
     if (overflow && k == CSS_KEYWORD_VISIBLE && n->ns == LXB_NS_HTML && lxb_html_tree_node_is(n, LXB_TAG_TEXTAREA))
         return CSS_KEYWORD_AUTO;
     /* Chrome 155's `resize: auto` is `both` where its textAreasAreResizable setting is on, its desktop default
-       (Resize::ApplyValue). css-ui-4 §4.1 names no `auto`.
-       Named residual. Not covered: css-ui-4 §4.1's resizing mechanism, the control a person drags to resize the
-       box; this engine has no drag act. Next diff builds: a pointer drag act in core/input whose target is the
-       resizer area, writing the box's `width`/`height` as Chrome's ResizeObserver-visible inline style. Its
-       absence shows, once a drag act exists, as a drag on a `resize: both` box's corner leaving its size. */
+       (Resize::ApplyValue). css-ui-4 §4.1 names no `auto`. */
     if (id == CSS_PROPERTY_RESIZE && k == CSS_KEYWORD_AUTO) return CSS_KEYWORD_BOTH;
+    /* Chrome 159.0.8154.112 keeps the spaces typed into a `contenteditable=plaintext-only` host whatever its sheet says.
+       Named residual. Not covered: a descendant that declares a collapsing value of its own, which Chrome keeps too. Next
+       diff builds: `-webkit-user-modify` as an inherited property. Absence shows as: two spaces typed into
+       `<div contenteditable=plaintext-only><p style="white-space:normal">` drawn as one. */
+    if (id == CSS_PROPERTY_WHITE_SPACE_COLLAPSE && (k == CSS_KEYWORD_COLLAPSE || k == CSS_KEYWORD_PRESERVE_BREAKS) &&
+        html_editing_host_is_plain(el))
+        return CSS_KEYWORD_PRESERVE;
     if (id == CSS_PROPERTY_WEBKIT_BOX_ORIENT && k == CSS_KEYWORD_INLINE_AXIS) return CSS_KEYWORD_HORIZONTAL;
     if (id == CSS_PROPERTY_WEBKIT_BOX_ORIENT && k == CSS_KEYWORD_BLOCK_AXIS) return CSS_KEYWORD_VERTICAL;
     return k;
@@ -4209,6 +4224,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_ANIMATION_PLAY_STATE:
     case CSS_PROPERTY_ANIMATION_DELAY:
     case CSS_PROPERTY_ANIMATION_FILL_MODE:
+    case CSS_PROPERTY_ANIMATION_COMPOSITION:
     {
         CssComputedFont slot;
         CssFontMetrics font = css_computed_font_metrics(&slot, el, name);
@@ -4241,12 +4257,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_COUNTER_SET:
         return computed_counter_list(el, id, spec);
     /* `float` (CSS2 §9.5.1) states "Computed value: as specified", and a keyword has no absolutization to do —
-       so the specified value IS the answer here rather than a stand-in for one. css-text-3's `white-space`
-       carries the same line ("Computed value: specified keyword") and is asked for by CSS 2.1 §9.2.2.1's
-       question about which inter-element white space is collapsed away — the one the block-flow walk asks of a
-       text child. css-text-4
-       redefines it as a shorthand of `white-space-collapse`/`text-wrap-mode`, neither of which lexbor's property
-       registry carries, so §16.6's longhand is the one this engine can answer.
+       so the specified value IS the answer here rather than a stand-in for one.
        css-flexbox-1 §7.2.1 "The flex-grow property" and §7.2.2 "The flex-shrink property" say `Computed value:
        specified number` and `Computed value: specified value` over a `Value:` line of `<number [0,∞]>`, which is the
        as-specified rule under two spellings — a `<number>` has no unit, no percentage and no environment fact,
@@ -4265,7 +4276,6 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        the box FORMS a context and an `<integer>` decides both that and WHERE it sits, so a caller that could
        not tell them apart could place neither. */
     case CSS_PROPERTY_FLOAT:
-    case CSS_PROPERTY_WHITE_SPACE:
         return spec;
     case CSS_PROPERTY_Z_INDEX:
         return css_cv_number(el, name, spec, true, -INFINITY);
@@ -4518,6 +4528,12 @@ static JSValue css_resolved_length(JSContext *ctx, CssLength len, const char *af
     return viewport_env_derived(len.px, op, idl_member_types("CSSStyleDeclaration", "getPropertyValue"), out);
 }
 
+char *css_computed_text(lxb_dom_element_t *el, const char *name)
+{
+    if (name[0] == '-' && name[1] == '-') return css_custom_property_computed(el, name);
+    return css_computed_models(name) ? css_computed_serialize(el, css_property_id_of(name)) : css_cv_specified(el, name);
+}
+
 /* The computed value, for a property whose resolved value CSSOM §9 "Resolved Values" says is the computed value.
    A length is serialized from the CssLength its own entry answers rather than from text, which carries its
    environment facts across: `borderTopWidth` is a function of the device pixel ratio. */
@@ -4538,9 +4554,7 @@ static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, cons
 
         if (!t.is_number) return css_resolved_px(ctx, t.px);
     }
-    v = name[0] == '-' && name[1] == '-' ? css_custom_property_computed(el, name)
-        : css_computed_models(name)      ? css_computed_serialize(el, css_property_id_of(name))
-                                         : css_cv_specified(el, name);
+    v = css_computed_text(el, name);
     /* A property no cascade layer answers at all — a custom property nobody set — is the EMPTY STRING, which
        is §6.6.1's own answer for one that is not set rather than a default standing in for a value.
        A SUPPORTED PROPERTY MAY NOT REACH THAT ARM, asserted here rather than left true by agreement between
@@ -5211,10 +5225,23 @@ static const char *css_resolved_physical(lxb_dom_element_t *el, const char *name
     return partner != NULL ? partner : name;
 }
 
+/* A margin that is not `auto` resolves to itself, its percentage of the containing block's width: Chrome 159.0.8154.112 answers
+   the declared `margin-right: 0px` of a 40px box in a 300px one, where CSS 2.1 §10.3.3 "Block-level, non-replaced elements in
+   normal flow" makes the used value of an over-constrained box's end margin 260px. False for `auto`. */
+static bool css_resolved_margin(lxb_dom_element_t *el, const char *name, CssPx *out)
+{
+    const CssLength m = css_computed_length(el, name);
+
+    if (m.kind == CSS_LENGTH_KEYWORD) return false;
+    *out = m.kind == CSS_LENGTH_ABSOLUTE ? m.px : css_length_resolve_pct(m, used_value_containing_block_width(el));
+    return true;
+}
+
 /* §9's resolved value of a longhand, inside the caller's hold. */
 static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el, const char *name)
 {
     JSValue out;
+    CssPx margin;
 
     name = css_resolved_physical(el, name);
     switch (css_resolved_kind(name)) {
@@ -5237,6 +5264,9 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
             if (css_resolved_origin(ctx, el, name, &out)) return out;
             break;
         }
+        if (strcmp(name, "height") == 0)
+            return css_resolved_px(ctx, css_px_add(used_value_px(el, name), block_flow_table_captions_height(el)));
+        if (strncmp(name, "margin-", 7) == 0 && css_resolved_margin(el, name, &margin)) return css_resolved_px(ctx, margin);
         return css_resolved_px(ctx, used_value_px(el, name));
     case CSS_RESOLVED_USED_IF_POSITIONED:
         /* "If the property applies to a positioned element and the resolved value of the display property is
@@ -5436,7 +5466,8 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;
         if (strcmp(name, "transform-origin") == 0) return css_transform_origin_used_ask(el);
         if (strcmp(name, "perspective-origin") == 0) return css_perspective_origin_used_ask(el);
-        return used_value_px_ask(el, name, &px);
+        return used_value_px_ask(el, name, &px) &&
+               (strcmp(name, "height") != 0 || block_flow_table_captions_height_ask(el, &px));
     case CSS_RESOLVED_USED_IF_POSITIONED:
         if (!resolved_display_generates_a_box_ask(el)) return false;
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;

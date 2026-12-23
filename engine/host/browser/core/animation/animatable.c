@@ -13,6 +13,7 @@
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
+#include "core/dom/shadow_root.h"
 #include "core/idl_args.h"
 
 static int g_id_element = -1, g_id_root = -1;
@@ -111,8 +112,7 @@ static int js_get_animations_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
 
     STEP_ARM(GA_WALK);
     if (root_form) {
-        if (target == NULL ||
-            (target->type != LXB_DOM_NODE_TYPE_DOCUMENT && target->type != LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT)) {
+        if (target == NULL || (target->type != LXB_DOM_NODE_TYPE_DOCUMENT && !shadow_root_is(target))) {
             JS_ThrowTypeError(ctx, "'getAnimations' called on an object that is not a Document or ShadowRoot");
             return JS_STEP_ABRUPT;
         }

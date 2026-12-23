@@ -6,7 +6,6 @@
 #include "core/timing/event_loop.h"
 #include "core/layout/layout_cost.h"
 #include "core/timing/thread_work.h"
-#include "solver/engine.h"   /* engine_slice_spend */
 #include "solver/quantum.h"
 #include "solver/rest_unit.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
@@ -118,6 +117,8 @@ static uint64_t thread_work_retired_life(void)
            l.compile_paid + l.host + l.births;
 }
 
+bool thread_work_analysis_open(void) { return g_analysis_depth > 0; }
+
 void thread_work_analysis_begin(ThreadWorkAnalysis *a)
 {
     DCHECK(a != NULL, "an analysis span was begun with no record to hold it");
@@ -175,13 +176,12 @@ void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
     uint64_t units;
 
     units = thread_work_price(kind, bytes);
-    /* Work of an answer a layout job holds is that answer's, and a path pays for it when it reads one. It is the thread's all
-       the same: the slice spends it and the host is offered its turn. */
+    /* Work of an answer a layout job holds is that answer's, and a path pays for it when it reads one. The flow is served all
+       the same, and the host is offered its turn. */
     if (layout_cost_take(units)) {
         if (APICLIENT_UNPRICED_OPEN()) return;
         g_charged_input[kind] += bytes;
         rest_unit_charged();
-        engine_slice_spend((int64_t)units);
         quantum_step_turn_point(QUANTUM_TURN_HOST_WORK, units);
         return;
     }
@@ -213,7 +213,6 @@ void thread_work_pay(uint64_t units)
     g_charged_input[THREAD_WORK_LAYOUT] += units;
     g_charged_units[THREAD_WORK_LAYOUT] += units;
     JS_FlowRetireWork(units);
-    engine_slice_spend(-(int64_t)units);
 }
 
 void thread_work_note_discarded(uint64_t units) { g_discarded += units; }

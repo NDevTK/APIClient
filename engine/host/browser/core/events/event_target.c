@@ -1113,7 +1113,7 @@ static const IdlStepDecl AEL_DECL = { ael_step, sizeof(AelState), ael_visit, NUL
     X("onabort", "abort", EH_GLOBAL | EH_SIGNAL | EH_XHR | EH_IDB_TRANSACTION | EH_FILE_READER | EH_IDB_DATABASE) \
     X("onauxclick", "auxclick", EH_GLOBAL)                                                                       \
     X("onbeforeinput", "beforeinput", EH_GLOBAL)                                                                 \
-    X("onbeforematch", "beforematch", EH_GLOBAL)                                                                 \
+    X("onbeforematch", "beforematch", EH_GLOBAL | EH_NO_CONTENT_ATTRIBUTE)                                       \
     X("onbeforetoggle", "beforetoggle", EH_GLOBAL)                                                               \
     /* EH_WINDOW_REFLECTING marks the six names of HTML §8.1.8.2's Window-reflecting body element event          \
        handler set. It installs nothing; the target of a handler set on a body or frameset is decided by         \
@@ -1224,13 +1224,13 @@ static const IdlStepDecl AEL_DECL = { ael_step, sizeof(AelState), ael_visit, NUL
     X("onanimationiteration", "animationiteration", EH_GLOBAL)                                                   \
     X("onanimationend", "animationend", EH_GLOBAL)                                                               \
     X("onanimationcancel", "animationcancel", EH_GLOBAL)                                                         \
-    X("ontransitionrun", "transitionrun", EH_GLOBAL)                                                             \
-    X("ontransitionstart", "transitionstart", EH_GLOBAL)                                                         \
-    X("ontransitionend", "transitionend", EH_GLOBAL)                                                             \
-    X("ontransitioncancel", "transitioncancel", EH_GLOBAL)                                                       \
+    X("ontransitionrun", "transitionrun", EH_GLOBAL | EH_NO_CONTENT_ATTRIBUTE)                                   \
+    X("ontransitionstart", "transitionstart", EH_GLOBAL | EH_NO_CONTENT_ATTRIBUTE)                               \
+    X("ontransitionend", "transitionend", EH_GLOBAL | EH_NO_CONTENT_ATTRIBUTE)                                   \
+    X("ontransitioncancel", "transitioncancel", EH_GLOBAL | EH_NO_CONTENT_ATTRIBUTE)                             \
     X("onselectstart", "selectstart", EH_GLOBAL)                                                                 \
     X("onselectionchange", "selectionchange", EH_GLOBAL)                                                         \
-    X("onbeforexrselect", "beforexrselect", EH_GLOBAL)                                                           \
+    X("onbeforexrselect", "beforexrselect", EH_GLOBAL | EH_NO_CONTENT_ATTRIBUTE)                                 \
     X("onfencedtreeclick", "fencedtreeclick", EH_GLOBAL)                                                         \
     /* WindowEventHandlers (HTML §8.1.8.2.1), included by Window, HTMLBodyElement and HTMLFrameSetElement.       \
        On a body or a frameset the handler's target is the Window (§8.1.8.1). */                                 \
@@ -2241,6 +2241,7 @@ bool event_target_handler_attribute_on_element(int index, bool body_or_frameset)
     /* HTML §8.1.8.2: every HTML element supports the GlobalEventHandlers names, and a body or frameset the
        WindowEventHandlers names too. With `body_or_frameset` true this is the set of names that are content
        attributes of some element. */
+    if (EH_MASK[index] & EH_NO_CONTENT_ATTRIBUTE) return false;
     return (EH_MASK[index] & EH_GLOBAL) != 0 || (body_or_frameset && (EH_MASK[index] & EH_WINDOW) != 0);
 }
 

@@ -17,6 +17,7 @@
 
 #include "core/css/css_computed_value.h"
 #include "core/css/css_property_id.h"
+#include "core/fonts/font_data.h"
 #include "core/layout/layout_job.h"
 
 /* One computed value; the arm is css_property_shape(id)'s. */
@@ -85,6 +86,11 @@ bool css_computed_style_custom(lxb_dom_element_t *el, const char *name, const ch
 /* Holds `text`, NULL for the guaranteed-invalid value, for `from` and its ancestors up to `to`, one copy for all of them; one
    that holds `name` already keeps its own, which is the same. */
 void css_computed_style_custom_answer(lxb_dom_element_t *from, lxb_dom_element_t *to, const char *name, const char *text);
+
+/* Inside a hold: the element's first available font (css-fonts-4 §5.2), a function of its computed values, its language and the
+   document's loaded faces, where `el`'s record holds it; and the answer it then holds. */
+bool css_computed_style_first_font(lxb_dom_element_t *el, FontId *out);
+void css_computed_style_first_font_answer(lxb_dom_element_t *el, FontId font);
 
 /* Lifetime counters of this agent: asks, those a record answered, and those derived. They close. */
 void css_computed_style_census(long long *asks, long long *served, long long *derived);

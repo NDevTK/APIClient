@@ -15,26 +15,28 @@
 #include "core/css/css_shorthand.h"
 #include "core/css/css_time_value.h"
 
-enum { AN_DURATION, AN_TIMING, AN_DELAY, AN_COUNT, AN_DIRECTION, AN_FILL, AN_PLAY, AN_NAME };
+enum { AN_DURATION, AN_TIMING, AN_DELAY, AN_COUNT, AN_DIRECTION, AN_FILL, AN_PLAY, AN_NAME, AN_COMPOSITION };
 
-const char *const CSS_ANIMATION_SHORTHAND_LONGHANDS[CSS_ANIMATION_SHORTHAND_N] = {
+const char *const CSS_ANIMATION_SHORTHAND_LONGHANDS[CSS_ANIMATION_LONGHAND_N] = {
     "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
-    "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name",
+    "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name", "animation-composition",
 };
 
 /* Each longhand's `Initial:` line (§4.1-§4.8). */
-static const char *const AN_INITIAL[CSS_ANIMATION_SHORTHAND_N] = {
-    "0s", "ease", "0s", "1", "normal", "none", "running", "none",
+static const char *const AN_INITIAL[CSS_ANIMATION_LONGHAND_N] = {
+    "0s", "ease", "0s", "1", "normal", "none", "running", "none", "replace",
 };
 
 static const char *const KW_DIRECTION[] = { "normal", "reverse", "alternate", "alternate-reverse", NULL };
 static const char *const KW_FILL[] = { "none", "forwards", "backwards", "both", NULL };
 static const char *const KW_PLAY[] = { "running", "paused", NULL };
+static const char *const KW_COMPOSITION[] = { "replace", "add", "accumulate", NULL };
+
 static int an_index(const char *longhand)
 {
     int i;
 
-    for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
+    for (i = 0; i < CSS_ANIMATION_LONGHAND_N; i++)
         if (strcmp(CSS_ANIMATION_SHORTHAND_LONGHANDS[i], longhand) == 0) return i;
     return -1;
 }
@@ -114,7 +116,9 @@ static char *an_item(int idx, const char *w, size_t n)
     case AN_DIRECTION:
     case AN_FILL:
     case AN_PLAY:
-        if (span_keyword(w, n, idx == AN_DIRECTION ? KW_DIRECTION : idx == AN_FILL ? KW_FILL : KW_PLAY) < 0)
+    case AN_COMPOSITION:
+        if (span_keyword(w, n, idx == AN_DIRECTION ? KW_DIRECTION : idx == AN_FILL ? KW_FILL
+                             : idx == AN_PLAY ? KW_PLAY : KW_COMPOSITION) < 0)
             return NULL;
         s = an_strndup(w, n);
         for (i = 0; i < n; i++) s[i] = (char)tolower((unsigned char)s[i]);
@@ -123,7 +127,7 @@ static char *an_item(int idx, const char *w, size_t n)
         if (span_is(w, n, "none")) return an_strndup("none", 4);
         return span_name(w, n) ? an_strndup(w, n) : NULL;
     default:
-        DFAIL("a CSS Animations item was asked of a longhand outside the eight");
+        DFAIL("a CSS Animations item was asked of a longhand that is none of theirs");
         return NULL;
     }
 }
@@ -189,7 +193,7 @@ char *css_animation_shorthand_component(const char *value, const char *longhand)
     char *slot[CSS_ANIMATION_SHORTHAND_N] = { NULL };
 
     DCHECK(value != NULL, "an `animation` declaration was expanded with no value");
-    if (idx < 0) return NULL;
+    if (idx < 0 || idx >= CSS_ANIMATION_SHORTHAND_N) return NULL;
     /* CSS Cascade's CSS-wide keyword sets every longhand to itself, ahead of §4.9's own grammar. */
     if (css_wide_keyword(value)) return an_strndup(value, strlen(value));
     len = strlen(value);
@@ -257,7 +261,7 @@ char *css_animation_shorthand_longhand_value(const char *longhand, const char *v
     const char *g;
     AnBuf b = { NULL, 0, 0 };
 
-    DCHECK(idx >= 0, "a CSS Animations longhand value was asked for a name that is not one of the eight");
+    DCHECK(idx >= 0, "a CSS Animations longhand value was asked for a name that is none of them");
     if (css_wide_keyword(value)) return an_strndup(value, strlen(value));
     len = strlen(value);
     buf_add(&b, "");
@@ -291,7 +295,7 @@ char *css_animation_shorthand_computed(const CssMathResolver *res, const char *l
     int n, i;
     AnBuf b = { NULL, 0, 0 };
 
-    DCHECK(idx >= 0, "a CSS Animations computed value was asked for a name that is not one of the eight");
+    DCHECK(idx >= 0, "a CSS Animations computed value was asked for a name that is none of them");
     DCHECK(specified != NULL, "a CSS Animations longhand reached its computed value with no specified value");
     if (idx != AN_DURATION && idx != AN_DELAY && idx != AN_TIMING) return specified;
     n = css_comma_list_items(specified, &items);

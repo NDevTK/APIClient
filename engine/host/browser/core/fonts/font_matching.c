@@ -76,20 +76,25 @@ static int fm_fc_weight(double css)
     return (int)R[sizeof R / sizeof R[0] - 1].fc;
 }
 
-/* The face of `family`'s family (any of its faces names it) at `weight`: the nearest on fontconfig's scale, the
-   heavier of two equidistant faces (font_matching.h). The rule is measured over families of a 400 and a 700
-   face, which every installed family is (asserted). */
-static InstalledFont fm_family_face(InstalledFont family, double weight)
+/* The face of `family`'s family (any of its faces names it) at `weight` and `slope`: of those slanted as asked, or of all
+   where the family has none, the nearest on fontconfig's scale, the heavier of two equidistant faces (font_matching.h). The
+   rule is measured over families of a 400 and a 700 face, which every installed family is (asserted). */
+static InstalledFont fm_family_face(InstalledFont family, double weight, double slope)
 {
+    bool slanted = false;
     const char *name = installed_font_family(family);
     InstalledFont best = INSTALLED_FONT_COUNT;
     int want = fm_fc_weight(weight), best_d = INT_MAX, f;
 
+    for (f = 0; slope > 0.0 && !slanted && f < INSTALLED_FONT_COUNT; f++)
+        slanted = installed_font_italic((InstalledFont)f) && strcmp(installed_font_family((InstalledFont)f), name) == 0;
     for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
         unsigned w = installed_font_weight((InstalledFont)f);
         int d;
 
-        if (strcmp(installed_font_family((InstalledFont)f), name) != 0) continue;
+        if (strcmp(installed_font_family((InstalledFont)f), name) != 0 ||
+            installed_font_italic((InstalledFont)f) != slanted)
+            continue;
         DCHECKF(w == 400 || w == 700, "installed font %s has weight %u, outside the 400 and 700 faces Chrome "
                 "155's weight selection was measured over; measure the new face's family before installing it",
                 installed_font_full_name((InstalledFont)f), w);
@@ -154,22 +159,32 @@ static bool fm_fold_ascii(const char *name, char *out, size_t cap)
     return true;
 }
 
+/* Whether `folded`, a name fm_fold_ascii folded, is the name `installed`, whose full case folding is its ASCII one: every installed
+   name is ASCII. */
+static bool fm_is_name(const char *installed, const char *folded)
+{
+    size_t i;
+
+    for (i = 0; installed[i] != '\0'; i++) {
+        const char c = installed[i];
+
+        DCHECKF((unsigned char)c < 0x80, "the installed name `%s` is not ASCII, which §5.1's match here assumes", installed);
+        if ((c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c) != folded[i]) return false;
+    }
+    return folded[i] == '\0';
+}
+
 /* One family name of the list against the installed set by §5.1, its own family names first and then the
    aliases. False when it names no installed face, which §5.2 answers by moving to the next family. */
 static bool fm_match_name(const char *name, InstalledFont *out)
 {
-    char folded[64], installed[64];
+    char folded[64];
     size_t i;
     int f;
 
     if (!fm_fold_ascii(name, folded, sizeof folded)) return false;
-    for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
-        bool ascii = fm_fold_ascii(installed_font_family((InstalledFont)f), installed, sizeof installed);
-
-        DCHECKF(ascii, "installed font %s has a family name that is not ASCII, which §5.1's match here assumes",
-                installed_font_family((InstalledFont)f));
-        if (strcmp(folded, installed) == 0) { *out = (InstalledFont)f; return true; }
-    }
+    for (f = 0; f < INSTALLED_FONT_COUNT; f++)
+        if (fm_is_name(installed_font_family((InstalledFont)f), folded)) { *out = (InstalledFont)f; return true; }
     for (i = 0; i < sizeof(FONT_ALIAS) / sizeof(FONT_ALIAS[0]); i++)
         if (strcmp(folded, FONT_ALIAS[i].name) == 0) { *out = FONT_ALIAS[i].face; return true; }
     return false;
@@ -199,7 +214,7 @@ static void fm_language(FontFallbackList *l, const char *lang, size_t lang_len)
 }
 
 bool font_matching_installed_family(const char *generic, const char *name, const char *lang, size_t lang_len,
-                                    double weight, InstalledFont *out)
+                                    double weight, double slope, InstalledFont *out)
 {
     FontFallbackList l;
     InstalledFont family;
@@ -210,28 +225,23 @@ bool font_matching_installed_family(const char *generic, const char *name, const
             weight);
     fm_language(&l, lang, lang_len);
     if (!(generic != NULL ? fm_match_generic(generic, &l, &family) : fm_match_name(name, &family))) return false;
-    *out = fm_family_face(family, weight);
+    *out = fm_family_face(family, weight, slope);
     return true;
 }
 
 bool font_matching_installed_face_named(const char *name, InstalledFont *out)
 {
-    char folded[64], installed[64];
+    char folded[64];
     int f;
 
     DCHECK(name != NULL && out != NULL, "css-fonts-4 §4.3.3.1's local face was asked for no name");
     if (!fm_fold_ascii(name, folded, sizeof folded)) return false;
-    for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
-        bool ascii = fm_fold_ascii(installed_font_full_name((InstalledFont)f), installed, sizeof installed);
-
-        DCHECKF(ascii, "installed font %s has a full name that is not ASCII",
-                installed_font_full_name((InstalledFont)f));
-        if (strcmp(folded, installed) == 0) { *out = (InstalledFont)f; return true; }
-    }
+    for (f = 0; f < INSTALLED_FONT_COUNT; f++)
+        if (fm_is_name(installed_font_full_name((InstalledFont)f), folded)) { *out = (InstalledFont)f; return true; }
     return false;
 }
 
-void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, double weight,
+void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, double weight, double slope,
                            FontFallbackList *out)
 {
     CssFontFamilyList list = { 0 };
@@ -245,7 +255,8 @@ void font_matching_resolve(const char *computed_family, const char *lang, size_t
     out->web = NULL;
     out->nweb = 0;
     out->weight = weight;
-    out->no_synthetic_bold = false;
+    out->slope = slope;
+    out->allowed = (FontSynthesis){ true, true };
     out->standard = INSTALLED_FONT_COUNT;
     fm_language(out, lang, lang_len);
     parsed = css_font_family_list(computed_family, &list);
@@ -259,8 +270,8 @@ void font_matching_resolve(const char *computed_family, const char *lang, size_t
         unsigned k;
 
         if (!found) continue;
-        if (i == 0) out->standard = fm_family_face(face, 400.0);
-        face = fm_family_face(face, weight);
+        if (i == 0) out->standard = fm_family_face(face, 400.0, 0.0);
+        face = fm_family_face(face, weight, slope);
         for (k = 0; k < out->n && out->face[k] != face; k++) {}
         if (k == out->n) out->face[out->n++] = face;
     }
@@ -268,7 +279,7 @@ void font_matching_resolve(const char *computed_family, const char *lang, size_t
     /* §5.2's "user agent's default font if none are available": a list that matched nothing renders with the
        default font, its characters included, before the installed font fallback is asked. */
     out->named = out->n != 0;
-    if (!out->named) out->face[out->n++] = fm_family_face(FONT_MATCHING_DEFAULT, weight);
+    if (!out->named) out->face[out->n++] = fm_family_face(FONT_MATCHING_DEFAULT, weight, slope);
 }
 
 void font_fallback_list_free(FontFallbackList *l)
@@ -282,7 +293,7 @@ void font_fallback_list_free(FontFallbackList *l)
     l->n = 0;
 }
 
-void font_matching_add_web_face(FontFallbackList *l, FontId id, unsigned before, bool synthetic_bold,
+void font_matching_add_web_face(FontFallbackList *l, FontId id, unsigned before, FontSynthesis synthesis,
                                 CssUnicodeRangeSet *range)
 {
     FontFallbackWebFace *grown = lexbor_realloc(l->web, (l->nweb + 1) * sizeof *grown), *f;
@@ -292,7 +303,7 @@ void font_matching_add_web_face(FontFallbackList *l, FontId id, unsigned before,
            "a web face was added ahead of one already in the list; the families are walked in the list's order");
     l->web = grown;
     f = &grown[l->nweb++];
-    *f = (FontFallbackWebFace){ .id = id, .before = before, .synthetic_bold = synthetic_bold, .all = range == NULL };
+    *f = (FontFallbackWebFace){ .id = id, .before = before, .synthesis = synthesis, .all = range == NULL };
     if (range != NULL) {
         f->range = *range;
         *range = (CssUnicodeRangeSet){ 0 };
@@ -326,21 +337,25 @@ FontId font_matching_first_available(const FontFallbackList *l)
     return w != NULL ? w->id : l->face[0];
 }
 
-/* `face` answered by the family walk: synthetic bold where its weight is more than 200 below the element's. */
-static InstalledFont fm_family_answer(const FontFallbackList *l, InstalledFont face, bool *synthetic_bold)
+/* `face` answered by the family walk: synthetic bold where its weight is more than 200 below the element's, a synthetic
+   slant where it is upright and the element's `italic`. */
+static InstalledFont fm_family_answer(const FontFallbackList *l, InstalledFont face, FontSynthesis *synthesis)
 {
-    if (synthetic_bold != NULL) *synthetic_bold = l->weight > 200.0 + (double)installed_font_weight(face);
+    if (synthesis != NULL)
+        *synthesis = (FontSynthesis){ l->weight > 200.0 + (double)installed_font_weight(face),
+                                      l->slope == FONT_ITALIC_SLOPE && !installed_font_italic(face) };
     return face;
 }
 
-/* `face` answered by a fallback step: synthetic bold from the bold threshold. */
-static InstalledFont fm_fallback_answer(const FontFallbackList *l, InstalledFont face, bool *synthetic_bold)
+/* `face`, an upright regular one, answered by a fallback step: synthetic bold from the bold threshold. */
+static InstalledFont fm_fallback_answer(const FontFallbackList *l, InstalledFont face, FontSynthesis *synthesis)
 {
-    if (synthetic_bold != NULL) *synthetic_bold = l->weight >= FONT_MATCHING_BOLD_THRESHOLD;
+    if (synthesis != NULL)
+        *synthesis = (FontSynthesis){ l->weight >= FONT_MATCHING_BOLD_THRESHOLD, l->slope == FONT_ITALIC_SLOPE };
     return face;
 }
 
-static FontId fm_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold)
+static FontId fm_font_for_character(const FontFallbackList *l, uint32_t cp, FontSynthesis *synthesis)
 {
     unsigned i;
     size_t w = 0;
@@ -350,36 +365,39 @@ static FontId fm_font_for_character(const FontFallbackList *l, uint32_t cp, bool
     for (i = 0; i <= l->n; i++) {
         for (; w < l->nweb && (l->web[w].before <= i || !l->named); w++)
             if (fm_web_has(&l->web[w], cp) && open_type_metrics_covers(font_data_metrics(l->web[w].id), cp)) {
-                if (synthetic_bold != NULL) *synthetic_bold = l->web[w].synthetic_bold;
+                if (synthesis != NULL) *synthesis = l->web[w].synthesis;
                 return l->web[w].id;
             }
         if (i < l->n && open_type_metrics_covers(installed_font_metrics(l->face[i]), cp))
-            return fm_family_answer(l, l->face[i], synthetic_bold);
+            return fm_family_answer(l, l->face[i], synthesis);
     }
-    /* Blink's FallbackOnStandardFontStyle: the first family at the normal weight, for a bold one. */
-    if (l->weight >= FONT_MATCHING_BOLD_THRESHOLD && l->standard != INSTALLED_FONT_COUNT &&
+    /* Blink's FallbackOnStandardFontStyle: the first family's upright regular face, for a bold or an italic one. */
+    if ((l->weight >= FONT_MATCHING_BOLD_THRESHOLD || l->slope == FONT_ITALIC_SLOPE) && l->standard != INSTALLED_FONT_COUNT &&
         open_type_metrics_covers(installed_font_metrics(l->standard), cp))
-        return fm_fallback_answer(l, l->standard, synthetic_bold);
+        return fm_fallback_answer(l, l->standard, synthesis);
     /* §5.2: "If there are no more font families to be evaluated and no matching face has been found, then the
        user agent performs an installed font fallback procedure to find the best match for the character". The
        Noto Sans CJK face goes first for a CJK language and last otherwise (font_matching.h). */
     if (l->cjk_language && open_type_metrics_covers(installed_font_metrics(l->cjk), cp))
-        return fm_fallback_answer(l, l->cjk, synthetic_bold);
+        return fm_fallback_answer(l, l->cjk, synthesis);
     for (i = 0; i < sizeof(FONT_FALLBACK_ORDER) / sizeof(FONT_FALLBACK_ORDER[0]); i++)
         if (open_type_metrics_covers(installed_font_metrics(FONT_FALLBACK_ORDER[i]), cp))
-            return fm_fallback_answer(l, FONT_FALLBACK_ORDER[i], synthetic_bold);
+            return fm_fallback_answer(l, FONT_FALLBACK_ORDER[i], synthesis);
     if (open_type_metrics_covers(installed_font_metrics(l->cjk), cp))
-        return fm_fallback_answer(l, l->cjk, synthetic_bold);
+        return fm_fallback_answer(l, l->cjk, synthesis);
     /* No face has it: the primary font draws its .notdef. */
-    if (fm_first_web(l) == NULL) return fm_family_answer(l, l->face[0], synthetic_bold);
-    if (synthetic_bold != NULL) *synthetic_bold = fm_first_web(l)->synthetic_bold;
+    if (fm_first_web(l) == NULL) return fm_family_answer(l, l->face[0], synthesis);
+    if (synthesis != NULL) *synthesis = fm_first_web(l)->synthesis;
     return fm_first_web(l)->id;
 }
 
-FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold)
+FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, FontSynthesis *synthesis)
 {
-    FontId f = fm_font_for_character(l, cp, synthetic_bold);
+    FontId f = fm_font_for_character(l, cp, synthesis);
 
-    if (synthetic_bold != NULL && l->no_synthetic_bold) *synthetic_bold = false;
+    if (synthesis != NULL) {
+        synthesis->bold &= l->allowed.bold;
+        synthesis->italic &= l->allowed.italic;
+    }
     return f;
 }

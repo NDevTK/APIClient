@@ -13,7 +13,10 @@
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_interpolation.h"
+#include "core/animation/css_transition_events.h"
 #include "core/animation/css_transitions.h"
+#include "core/animation/effect_stack.h"
+#include "core/animation/keyframe_list.h"
 #include "core/css/css_cascade_pass.h"
 #include "core/layout/layout_job.h"
 #include "core/css/css_computed_value.h"
@@ -123,6 +126,7 @@ static void ct_cancel(JSContext *ctx, JSValueConst running, const char *prop)
     JSValue a = ct_get(ctx, running, prop), slots;
 
     DCHECK(css_transitions_is(ctx, a), "an element's running set holds something that is not a CSSTransition");
+    css_transitions_cancel_event(ctx, a);
     slots = animation_slots(ctx, a);
     JS_SetPropertyStr(ctx, slots, "formerOwner", JS_GetPropertyStr(ctx, slots, "owner"));
     JS_SetPropertyStr(ctx, slots, "owner", JS_NULL);
@@ -428,7 +432,9 @@ static JSValue ct_start(JSContext *ctx, JSValueConst wrap, const CtLists *l, int
 {
     JSValue fx = JS_NewObjectProto(ctx, JS_NULL), proto = JS_GetClassProto(ctx, g_class);
     JSValue tl = animation_timeline_default(ctx), a, slots;
+    KeyframeList frames = { .computed = true };
     double duration, delay;
+    char *text;
 
     CHECK(!JS_IsException(fx), "a CSS transition's effect timing could not be allocated");
     (void)ct_combined(l, i, &duration, &delay);
@@ -444,12 +450,18 @@ static JSValue ct_start(JSContext *ctx, JSValueConst wrap, const CtLists *l, int
     JS_SetPropertyStr(ctx, fx, "direction", JS_NewString(ctx, "normal"));
     JS_SetPropertyStr(ctx, fx, "fill", JS_NewString(ctx, "backwards"));
     JS_SetPropertyStr(ctx, fx, "target", JS_DupValue(ctx, wrap));
+    keyframe_declare(keyframe_list_add(&frames, 0, "linear", KEYFRAME_COMPOSITE_AUTO), prop, start);
+    keyframe_declare(keyframe_list_add(&frames, 1, "linear", KEYFRAME_COMPOSITE_AUTO), prop, end);
+    text = keyframe_list_text(&frames);
+    keyframe_list_free(&frames);
+    JS_SetPropertyStr(ctx, fx, "frames", JS_NewString(ctx, text));
+    JS_SetPropertyStr(ctx, fx, "composite", JS_NewString(ctx, "replace"));
+    free(text);
     /* CSS Transitions Level 2 §4.1: "not added to the global animation list when they are created". */
     a = animation_create(ctx, proto, tl, fx, false);
     slots = animation_slots(ctx, a);
     JS_SetPropertyStr(ctx, slots, "owner", JS_DupValue(ctx, wrap));
     JS_SetPropertyStr(ctx, slots, "cssTransitionProperty", JS_NewString(ctx, prop));
-    JS_SetPropertyStr(ctx, slots, "cssTransitionStart", JS_NewString(ctx, start));
     JS_SetPropertyStr(ctx, slots, "cssTransitionEnd", JS_NewString(ctx, end));
     JS_SetPropertyStr(ctx, slots, "cssTransitionReversingStart", JS_NewString(ctx, reversing));
     JS_SetPropertyStr(ctx, slots, "cssTransitionShortening", JS_NewFloat64(ctx, factor));
@@ -505,49 +517,6 @@ static double ct_slot_number(JSContext *ctx, JSValueConst animation, const char 
     return d;
 }
 
-/* The `color` `currentcolor` stands for in `prop` on `el`: the element's used colour, or for `color` itself its
-   parent's (CSS Color 4 §6.4 "The currentcolor keyword"). False for the initial value. */
-static bool ct_current_color(lxb_dom_element_t *el, const char *prop, CssColor *out)
-{
-    lxb_dom_element_t *from = strcmp(prop, "color") == 0 ? css_parent_element(el) : el;
-
-    return from != NULL && css_used_color(from, "color", out);
-}
-
-/* Whether `prop`'s pair `start`, `end` interpolates through the colour `currentcolor` stands for on its element
-   itself, which `color` (whose currentcolor is its parent's) never does. */
-static bool ct_reads_own_color(const char *prop, const char *start, const char *end)
-{
-    return strcmp(prop, "color") != 0 && (strcasecmp(start, "currentcolor") == 0 || strcasecmp(end, "currentcolor") == 0);
-}
-
-/* Level 1 §3's "current value of the property in the running transition" `run` on `el`: its start and end values
-   interpolated at its effect's transformed progress (Web Animations §4.7.7), and that progress in `*progress`.
-   `in_cascade` is §4's ask from inside `el`'s own cascade, which cannot read `el`'s used colour back: the pair
-   must not interpolate through it (ct_reads_own_color). OWNED. */
-static char *ct_current(JSContext *ctx, lxb_dom_element_t *el, JSValueConst run, const char *prop, double *progress,
-                        bool in_cascade)
-{
-    JSValue s = ct_slot(ctx, run, "cssTransitionStart"), e = ct_slot(ctx, run, "cssTransitionEnd");
-    const char *start = JS_ToCString(ctx, s), *end = JS_ToCString(ctx, e);
-    CssColor current;
-    bool resolved = animation_transformed_progress(ctx, run, progress), has;
-    char *v;
-
-    DCHECK(resolved, "a running CSS transition has no transformed progress: a transition's effect fills backwards "
-                     "and leaves the running set when it finishes, so its active time is resolved while it runs");
-    CHECK(start != NULL && end != NULL, "CSS Transitions: OOM reading a transition's values");
-    DCHECKF(!in_cascade || !ct_reads_own_color(prop, start, end), "`%s` transitions between `%s` and `%s` on an "
-            "element whose cascade is being collected", prop, start, end);
-    has = (!in_cascade || strcmp(prop, "color") == 0) && ct_current_color(el, prop, &current);
-    v = css_interpolation_at(prop, start, end, *progress, has ? &current : NULL);
-    JS_FreeCString(ctx, start);
-    JS_FreeCString(ctx, end);
-    JS_FreeValue(ctx, s);
-    JS_FreeValue(ctx, e);
-    return v;
-}
-
 /* Level 1 §3's arms for a running transition `run` of `prop` whose end value is not `after`, with matching item
    `idx`: cancel it, and start a reversed (§3.1) or a new transition from its current value where that value and
    `after` are transitionable and differ. */
@@ -558,13 +527,15 @@ static void ct_interrupt(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lx
     JSValue re = ct_slot(ctx, run, "cssTransitionEnd"), g = ct_get(ctx, rec, "generation");
     const char *reversing = JS_ToCString(ctx, rs), *end = JS_ToCString(ctx, re);
     double progress, old_factor = ct_slot_number(ctx, run, "cssTransitionShortening"), duration, delay, factor;
-    char *current = ct_current(ctx, el, run, prop, &progress, false);
+    char *current = effect_stack_animation_value(ctx, el, run, prop, &progress);
     int32_t gen = 0;
 
     CHECK(reversing != NULL && end != NULL, "CSS Transitions: OOM reading a transition's values");
+    DCHECK(current != NULL, "a running CSS transition is not in effect: its effect fills backwards and it leaves the running set "
+                            "when it finishes");
     JS_ToInt32(ctx, &gen, g);
     ct_cancel(ctx, running, prop);
-    if (strcmp(current, after) != 0 && css_interpolation_merges(prop, current, after) &&
+    if (strcmp(current, after) != 0 && css_interpolation_merges(ctx, prop, current, after) &&
         ct_combined(l, idx, &duration, &delay) > 0) {
         if (strcmp(reversing, after) == 0) {
             factor = fmin(fabs(progress * old_factor + 1 - old_factor), 1);
@@ -609,7 +580,7 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb
         run = JS_UNDEFINED;
     }
     if (!JS_IsObject(run)) {
-        if (b != NULL && strcmp(b, after) != 0 && css_interpolation_merges(prop, b, after) &&
+        if (b != NULL && strcmp(b, after) != 0 && css_interpolation_merges(ctx, prop, b, after) &&
             (c == NULL || strcmp(c, after) != 0) &&
             idx >= 0) {
             JSValue g = ct_get(ctx, rec, "generation");
@@ -659,80 +630,33 @@ static void ct_set_add_keys(JSContext *ctx, CtSet *into, JSValueConst set)
     JS_FreeValue(ctx, keys);
 }
 
-void css_transitions_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq)
+JSValue css_transitions_running(JSContext *ctx, lxb_dom_element_t *el)
 {
     JSValueConst wrap = node_wrap_peek(lxb_dom_interface_node(el));
-    JSContext *ctx;
-    JSValue rec, running, keys, len;
+    JSValue out = JS_NewArrayInternal(ctx), rec, running, keys, len;
     uint32_t n = 0, i;
 
-    DCHECK(css_cascade_pass_transitions_apply(), "CSS transitions' current values were collected into an "
-                                                 "after-change cascade, which Level 1 §3 excludes them from");
     /* Only an element the style change event updated holds a record, and it wrapped the element to hold it. */
-    if (!JS_IsObject(wrap)) return;
-    ctx = ct_realm(el);
+    if (!JS_IsObject(wrap)) return out;
     rec = ct_record(ctx, wrap, false);
-    if (!JS_IsObject(rec)) {
-        JS_FreeValue(ctx, rec);
-        return;
-    }
+    if (!JS_IsObject(rec)) return out;
     running = ct_get(ctx, rec, "running");
     keys = ct_keys(ctx, running);
     len = JS_GetPropertyStr(ctx, keys, "length");
     JS_ToUint32(ctx, &n, len);
-    JS_FreeValue(ctx, len);
     for (i = 0; i < n; i++) {
-        JSValue k = JS_GetPropertyUint32(ctx, keys, i), run, sv, ev;
-        const char *p = JS_ToCString(ctx, k), *start, *end;
-        double progress;
-        bool own;
-        char *v;
+        JSValue k = JS_GetPropertyUint32(ctx, keys, i);
+        JSAtom prop = JS_ValueToAtom(ctx, k);
 
-        CHECK(p != NULL, "CSS Transitions: OOM reading a running transition's property");
-        run = JS_GetPropertyStr(ctx, running, p);
-        sv = ct_slot(ctx, run, "cssTransitionStart");
-        ev = ct_slot(ctx, run, "cssTransitionEnd");
-        start = JS_ToCString(ctx, sv);
-        end = JS_ToCString(ctx, ev);
-        CHECK(start != NULL && end != NULL, "CSS Transitions: OOM reading a transition's values");
-        own = ct_reads_own_color(p, start, end);
-        JS_FreeCString(ctx, start);
-        JS_FreeCString(ctx, end);
-        JS_FreeValue(ctx, sv);
-        JS_FreeValue(ctx, ev);
-        /* §4: "when or after the transition has started and before the end time": a transition past its end, or
-           canceled by script, has no active time until the next style change event takes it out of the set. */
-        if (!animation_transformed_progress(ctx, run, &progress)) {
-            JS_FreeValue(ctx, run);
-            JS_FreeCString(ctx, p);
-            JS_FreeValue(ctx, k);
-            continue;
-        }
-        if (own) {
-            DFAILF("`%s` transitions through `currentcolor`, whose colour is this element's own used `color`, "
-                   "which its cascade being collected cannot read: build the current value as a colour that "
-                   "computes after `color` (a color-mix() over currentcolor resolved at used-value time)", p);
-            JS_FreeValue(ctx, run);
-            JS_FreeCString(ctx, p);
-            JS_FreeValue(ctx, k);
-            continue;
-        }
-        /* §4: "Implementations must add this value to the cascade if and only if that property is not currently
-           undergoing a CSS Animation on the same element." */
-        if (css_animations_any(el))
-            DFAILF("`%s` is transitioning on an element with CSS animations, and whether one of them animates it "
-                   "is unanswered: build css-animations-1 §4's keyframe declarations per property, so Level 1 §4 "
-                   "adds the transition's value only where none does", p);
-        v = ct_current(ctx, el, run, p, &progress, true);
-        css_cascaded_style_add(s, p, CSS_ORIGIN_TRANSITION, false, false, NULL, 0, seq, i, v);
-        free(v);
-        JS_FreeValue(ctx, run);
-        JS_FreeCString(ctx, p);
+        JS_DefinePropertyValueUint32(ctx, out, i, JS_GetProperty(ctx, running, prop), JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, prop);
         JS_FreeValue(ctx, k);
     }
+    JS_FreeValue(ctx, len);
     JS_FreeValue(ctx, keys);
     JS_FreeValue(ctx, running);
     JS_FreeValue(ctx, rec);
+    return out;
 }
 
 /* Level 2 §3: an element not rendered runs no transition and has no before-change style for the next event. */
@@ -781,7 +705,7 @@ void css_transitions_update(lxb_dom_element_t *el)
     CtSet asked = { { 0 } };
 
     DCHECK(g_rt != NULL, "an element's CSS transitions were updated before CSSTransition was declared");
-    DCHECK(!css_cascade_pass_transitions_apply(), "an element's CSS transitions were updated from a cascade that "
+    DCHECK(!css_cascade_pass_animations_apply(), "an element's CSS transitions were updated from a cascade that "
                                                   "applies them; Level 1 §3's after-change style excludes them");
     if (ct_not_rendered(el)) {
         css_transitions_update_unrendered(el);
@@ -821,7 +745,8 @@ void css_transitions_update(lxb_dom_element_t *el)
             char *before, *after;
             int idx;
 
-            if (!ct_set_has(&asked, k)) continue;
+            /* Chrome 159 starts, interrupts and completes no transition of a property a CSS animation has. */
+            if (!ct_set_has(&asked, k) || effect_stack_animates(ctx, el, p)) continue;
             idx = ct_matching(&l, p);
             if (!JS_IsObject(rec)) {
                 if (idx < 0) continue;
@@ -871,15 +796,6 @@ static JSValue ct_order_owner(JSContext *ctx, JSValueConst animation)
     o = ct_slot(ctx, animation, "formerOwner");
     if (!JS_IsObject(o)) { JS_FreeValue(ctx, o); return JS_NULL; }
     return o;
-}
-
-bool css_transitions_are_slots(JSContext *ctx, JSValueConst slots)
-{
-    JSValue p = JS_GetPropertyStr(ctx, slots, "cssTransitionProperty");
-    const bool are = JS_IsString(p);
-
-    JS_FreeValue(ctx, p);
-    return are;
 }
 
 bool css_transitions_is(JSContext *ctx, JSValueConst v)

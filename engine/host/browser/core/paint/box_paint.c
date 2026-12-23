@@ -49,6 +49,7 @@
 #include "core/image/bitmap_image.h"      /* an image's decoded frame, and the decode a paint steps */
 #include "core/image/image_resource.h"
 #include "core/svg/svg_image.h"
+#include "core/layout/box_resizer.h"
 #include "core/layout/box_baseline.h"
 #include "core/dom/pseudo_element.h"
 #include "core/graphics/raster_path.h"
@@ -1222,6 +1223,28 @@ static bool bp_outline_drawn(lxb_dom_element_t *el)
     return width.px.px != 0.0;
 }
 
+static bool bp_resizer_drawn(lxb_dom_element_t *el)
+{
+    const BoxResizerAxes axes = box_resizer_axes(el);
+
+    return axes.horizontal || axes.vertical;
+}
+
+/* The corner `el` is resized by, over its contents.
+   Named residual. Not covered: its positioned descendants, which CSS 2.1 §E.2 paints after this step and Chrome under the
+   corner. Next diff builds: the corner at the end of the painting layer. Absence shows as: a corner hidden by a positioned
+   child. */
+static void bp_resizer(BpState *st, lxb_dom_element_t *el)
+{
+    CssPx rect[4];
+    double left, top;
+
+    if (!bp_resizer_drawn(el)) return;
+    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    box_resizer_corner(el, rect, &left, &top);
+    native_theme_paint_resizer(st->out, left, top, box_resizer_on_left(el));
+}
+
 /* css-ui-4 §3 "Outline properties"' outline of `el` as Chrome 155 draws it, one BORDER mark (measured,
    css23-chrome/ord-chrome155.png and ord2-chrome155.png, lane scratchpad). A styled outline is the ring outside
    the border box at the used `outline-offset`, `outline-width` thick, its outer radii the border radii grown by
@@ -1850,7 +1873,7 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
     mark.kind = DISPLAY_MARK_GLYPH;
     mark.glyph.glyph = g->glyph;
     mark.glyph.face = g->face;
-    mark.glyph.synthetic_bold = g->synthetic_bold;
+    mark.glyph.synthesis = g->synthesis;
     mark.glyph.origin_x = display_px_sum(origin_x, g->origin_x);
     mark.glyph.origin_y = display_px_sum(origin_y, g->baseline_y);
     mark.glyph.em = display_px(g->font_size);
@@ -3532,6 +3555,7 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
         return bp_offer_done(st, step, before, true);
     }
     case PAINT_STEP_OUTLINES:
+        bp_resizer(st, el);
         return bp_offer_done(st, step, before, bp_outline(st, el));
     }
     /* THE COMPILER IS THE REAL GUARD AND THIS IS ITS BACKSTOP. The switch above carries no `default:` label, so
@@ -3776,7 +3800,7 @@ bool box_paint_ready(BoxPaintWalk *w)
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     /* The offer's own reads: an outline that is not drawn reads no rectangle (bp_outline declines it first). */
     ready = layout_job_drive_begin_resting(&d) &&
-            ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el)) ||
+            ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el) && !bp_resizer_drawn(w->el)) ||
              element_view_client_rects_ask(w->el, &d)) &&
             clip_chain_ask(w->el, bp_clip_chain(w->step), &d) &&
             bp_table_step_ask(w->step, w->el, &d) &&

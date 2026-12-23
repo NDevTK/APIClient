@@ -53,6 +53,9 @@ void layout_cost_close(LayoutCostNode k, bool whole);
    (NULL), which the path settles apart (core/css/css_author_sheets.h). */
 void layout_cost_open_style(lxb_dom_element_t *el, bool again);
 void layout_cost_close_style(lxb_dom_element_t *el);
+/* The node whose answer is being computed, 0 for none: what a record that a computation writes beside its answer is
+   read under (layout_cost_read, which 0 leaves nothing to do). */
+LayoutCostNode layout_cost_scope(void);
 /* The scopes open now, and closing every one past `n`: a body's run that a miss unwound. */
 uint32_t layout_cost_scopes(void);
 void layout_cost_unwind(uint32_t n);
@@ -70,9 +73,11 @@ void layout_cost_read_sheets(struct CssAuthorSheets *sheets);
 /* thread_work_charge's question: takes `units` for the open scope, and answers whether it did. */
 bool layout_cost_take(uint64_t units);
 
-/* The units computed in scopes less the units paid, over this thread's lifetime. Added to the work a flow retired it is the
-   work the thread did, which a rest is measured by. */
-int64_t layout_cost_ahead(void);
+/* The units flows' steps computed in scopes, and the units paths paid, over this thread's lifetime: what the two accounts of
+   solver/engine.h's engine_service_work differ by. What is computed outside a step, or in an analysis span, no flow is served
+   for, and nothing read there is paid. */
+int64_t layout_cost_computed(void);
+int64_t layout_cost_paid(void);
 
 /* The units under `k` in `c`, each node once, whatever was paid, without the styles'. For a dev build's comparison of two
    jobs. */

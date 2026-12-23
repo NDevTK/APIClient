@@ -420,11 +420,10 @@ JSValue extract_error_information(JSContext *ctx, JSValueConst exception, const 
        Named residual. Not covered: a Symbol, and an object that is no error, whose string Chrome takes from the
        page's own toString. Next diff builds: that ToString as a step request of the extracting stage. Absence shows as: an
        `error` event whose message for a thrown plain object is not "Uncaught [object Object]". */
-    if (!what) what = "exception";
-    said = lexbor_malloc(sizeof "Uncaught " + strlen(what));
+    said = lexbor_malloc(sizeof "Uncaught exception" + (what ? strlen(what) : 0));
     CHECK(said != NULL, "§8.1.4.6's message could not be allocated");
     strcpy(said, "Uncaught ");
-    strcat(said, what);
+    strcat(said, what ? what : "exception");
     message = JS_NewString(ctx, said);
     lexbor_free(said);
     path = report_exception_position(ctx, exception, &line, &col);

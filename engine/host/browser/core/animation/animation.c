@@ -15,13 +15,14 @@
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_transitions.h"
-#include "core/layout/layout_job.h"   /* a transition's time is an input of the kept layout */
+#include "core/layout/layout_job.h"   /* an effect's time is an input of the kept layout */
 #include "core/animation/document_animations.h"
 #include "core/animation/transition_event.h"
 #include "core/css/css_easing_function.h"
 #include "core/events/event_target.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "core/rendering/rendering.h"   /* rendering_frames_shown */
 #include "core/timing/task_source.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
@@ -70,6 +71,17 @@ JSValue animation_slots(JSContext *ctx, JSValueConst animation)
 }
 
 static JSValue sget(JSContext *ctx, JSValueConst slots, const char *k) { return JS_GetPropertyStr(ctx, slots, k); }
+/* Whether the effect of the animation of `slots` has keyframes, whose values its time decides. */
+static bool an_has_frames(JSContext *ctx, JSValueConst slots)
+{
+    JSValue effect = sget(ctx, slots, "effect"), frames = JS_IsObject(effect) ? sget(ctx, effect, "frames") : JS_UNDEFINED;
+    const bool has = JS_IsString(frames);
+
+    JS_FreeValue(ctx, frames);
+    JS_FreeValue(ctx, effect);
+    return has;
+}
+
 /* The slots Web Animations §4.4's current time is computed from. */
 static const char *const AN_TIME_SLOT[] = { "hold", "start", "rate", "timeline", "task" };
 
@@ -78,8 +90,8 @@ static void sset(JSContext *ctx, JSValueConst slots, const char *k, JSValue v)
     CHECK(JS_SetPropertyStr(ctx, slots, k, v) >= 0, "an Animation's internal slot could not be written");
     for (size_t i = 0; i < sizeof AN_TIME_SLOT / sizeof AN_TIME_SLOT[0]; i++) {
         if (strcmp(k, AN_TIME_SLOT[i]) != 0) continue;
-        /* A transition's time is its property's current value (CSS Transitions Level 1 §4); no other effect's is one. */
-        if (css_transitions_are_slots(ctx, slots)) layout_input_written();
+        /* An effect's time is its properties' values, which layout read. */
+        if (an_has_frames(ctx, slots)) layout_input_written();
         break;
     }
 }
@@ -955,18 +967,29 @@ void animation_frame_service(JSContext *ctx, JSValueConst animation)
     JS_FreeValue(ctx, slots);
 }
 
-/* Named residual: a running animation whose end is infinite owes no frame, so CSS Animations' `animationiteration`
-   for it fires only at frames something else asks for. The next diff makes an animation with an owning element
-   whose iteration boundary lies ahead owe the frame that reaches it. Its absence shows as an infinite CSS
-   animation's iteration events stopping on a document with no other rendering work. */
+/* An animation without end owes its frames where a person sees them.
+   Named residual: elsewhere it owes none, so CSS Animations' `animationiteration` for it fires only at frames something
+   else asks for. The next diff makes an animation with an owning element whose iteration boundary lies ahead owe the frame
+   that reaches it. Its absence shows as an infinite CSS animation's iteration events stopping on a document no window shows
+   that has no other rendering work. */
 bool animation_needs_frame(JSContext *ctx, JSValueConst animation)
 {
     JSValue slots = animation_slots(ctx, animation);
     bool needs = an_task(ctx, slots) != AN_TASK_NONE ||
-                 (an_play_state(ctx, slots) == AN_RUNNING && !an_effect_end_infinite(ctx, slots));
+                 (an_play_state(ctx, slots) == AN_RUNNING &&
+                  (!an_effect_end_infinite(ctx, slots) || (an_has_frames(ctx, slots) && rendering_frames_shown())));
 
     JS_FreeValue(ctx, slots);
     return needs;
+}
+
+bool animation_moves_style(JSContext *ctx, JSValueConst animation)
+{
+    JSValue slots = animation_slots(ctx, animation);
+    const bool moves = an_has_frames(ctx, slots);
+
+    JS_FreeValue(ctx, slots);
+    return moves && animation_needs_frame(ctx, animation);
 }
 
 /* A frame's update runs the page's code for this animation through its playback events (§4.4.18, dispatched at the

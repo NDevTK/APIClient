@@ -407,6 +407,15 @@ static CssPx fx_member_outer_hypothetical_cross(lxb_dom_element_t *container, co
     return fx_outer_hypothetical_cross(container, item, vertical);
 }
 
+/* The lines context the cross sizes are measured in: `container`'s where the cross axis is the block one, whose percentages
+   wait for these sizes. On an inline cross axis step 7 lays the items out "with the used main size", so outside it. */
+static bool fx_context_enter(lxb_dom_element_t *container, FlexLinesContext *c)
+{
+    if (flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS)) return flex_lines_context_enter(container, true, c);
+    *c = (FlexLinesContext){ .container = container };
+    return true;
+}
+
 /* §9.4's step 8 for every line of `container` on its cross axis (`vertical` for a block one), in the
    `Otherwise` arm: "for each flex line: … The used cross size of the flex line is the largest of the numbers
    found in the previous two steps and zero." Writes one size per line to a calloc'd `*sizes` the caller frees
@@ -536,17 +545,28 @@ static bool fx_content_based_operands_ask(lxb_dom_element_t *container)
 
 bool flex_cross_size_lines_ask(lxb_dom_element_t *container)
 {
+    FlexLinesContext context;
+    bool ready;
+
     DCHECK(container != NULL, "a flex container's line operands were asked with no container");
-    return fx_content_based_operands_ask(container);
+    if (!fx_context_enter(container, &context)) return false;
+    ready = fx_content_based_operands_ask(container);
+    flex_lines_context_leave(&context);
+    return ready;
 }
 
 bool flex_cross_size_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
+    FlexLinesContext context;
+    bool ready;
+
     DCHECKF(q.kind == LAYOUT_Q_FLEX_CROSS && q.element != NULL && q.code == 1,
             "a flex cross size body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    if (!fx_content_based_operands_ask(q.element)) return false;
-    a->flex_cross = fx_content_based(q.element);
-    return true;
+    if (!fx_context_enter(q.element, &context)) return false;
+    ready = fx_content_based_operands_ask(q.element);
+    if (ready) a->flex_cross = fx_content_based(q.element);
+    flex_lines_context_leave(&context);
+    return ready;
 }
 
 bool flex_cross_size_content_based_ask(lxb_dom_element_t *container, CssPx *out)
@@ -599,12 +619,14 @@ static void fx_stretch_lines(lxb_dom_element_t *container, bool vertical, CssPx 
 /* §9.4's steps 8 and 9 for the line holding `item` in a multi-line container. */
 static CssPx fx_multi_line_cross_size_of(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical)
 {
+    FlexLinesContext context;
     FlexLineMember *m;
     CssPx *sizes, out;
     size_t n, lines, i, line = 0;
     bool found = false;
     char nbuf[160];
 
+    LAYOUT_READ(fx_context_enter(container, &context));
     n = flex_line_members(container, &m);
     for (i = 0; i < n; i++)
         if (m[i].first == lxb_dom_interface_node(item)) { line = m[i].line; found = true; break; }
@@ -612,6 +634,7 @@ static CssPx fx_multi_line_cross_size_of(lxb_dom_element_t *container, lxb_dom_e
                    "container, so the two readings of one child list disagree",
             box_subject(item, nbuf, sizeof nbuf));
     lines = fx_line_cross_sizes(container, m, n, vertical, &sizes);
+    flex_lines_context_leave(&context);
     layout_job_scratch_free(m);
     DCHECK(line < lines, "an item's §9.3 line is past the lines §9.4's step 8 measured over the same walk");
     fx_stretch_lines(container, vertical, sizes, lines);
@@ -622,6 +645,7 @@ static CssPx fx_multi_line_cross_size_of(lxb_dom_element_t *container, lxb_dom_e
 
 size_t flex_cross_size_lines(lxb_dom_element_t *container, CssPx **sizes)
 {
+    FlexLinesContext context;
     FlexLineMember *m = NULL;
     bool vertical;
     size_t n, lines;
@@ -631,8 +655,10 @@ size_t flex_cross_size_lines(lxb_dom_element_t *container, CssPx **sizes)
            "a flex container's line cross sizes were asked with nowhere to put them or of a single-line "
            "container, whose one line is its inner cross size");
     vertical = flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS);
+    LAYOUT_READ(fx_context_enter(container, &context));
     n = flex_line_members(container, &m);
     lines = fx_line_cross_sizes(container, m, n, vertical, sizes);
+    flex_lines_context_leave(&context);
     layout_job_scratch_free(m);
     fx_stretch_lines(container, vertical, *sizes, lines);
     return lines;

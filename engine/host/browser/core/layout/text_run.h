@@ -78,6 +78,7 @@
 #include "core/fonts/font_matching.h"
 #include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/run_segmenter.h"
+#include "core/layout/justification_opportunity.h"
 #include "core/layout/line_break.h"
 #include "core/layout/line_break_tailoring.h"
 #include "core/layout/shaped_string.h"
@@ -153,10 +154,10 @@ typedef struct {
        U+000A, or an atomic inline's U+FFFC (class CB). An edge has none and its slot is never read. */
     uint32_t cp;
     /* The installed face css-fonts-4 §5.2 renders a character with, chosen once at collection so the advance
-       summed and the glyph painted are one face's, and whether Chrome draws it with synthetic bold
+       summed and the glyph painted are one face's, and how Chrome draws it with that face
        (core/fonts/font_matching.h). Only a character has one. */
     FontId face;
-    bool synthetic_bold;
+    FontSynthesis synthesis;
     /* A character's shaped advance at its element's `font-size`: its cluster's whole advance when it begins one,
        zero inside one. Written by the shape phase; a tab's is unused, since §4.2's tab stop is positioned where
        it lands. */
@@ -252,6 +253,7 @@ typedef struct {
     /* Whether the last character added was in a collapsible white-space run, so the next does not open a second
        surviving space (§4.1.1 step 4). It survives between nodes, so a run split across nodes collapses once. */
     bool in_white_space_run;
+    bool has_tab;   /* a preserved tab was collected */
     /* The last code point of the context's last text, or TEXT_TRANSFORM_NO_CHARACTER: whether `capitalize` finds the
        next text in the middle of a word.
        Named residual. Not covered: Blink's PreviousCharacter reads it from the text inside a float or an atomic
@@ -418,11 +420,15 @@ void text_run_measure_release(TextRunMeasure *m);
    their inline size after css-text-3 §4.1.2 "Phase II: Trimming and Positioning" trims its ends. The range is
    over items because CSS 2.2 §10.8's step 3 is over the boxes on the line, and a box is on a line exactly when
    one of its items is. A `hyphenated` line ends after its last item's U+00AD and shows its hyphen, which `size`
-   holds. */
+   holds; a `forced` one ends at a forced break, and an `emergency` one at a break only `overflow-wrap` allows. A line
+   css-text-4 §7.1 justifies is expanded by `room` beyond `size` over so many `opportunities`; none has any until
+   `text_run_justify_step` counted them. */
 typedef struct {
     size_t from, to;
     CssPx size;
-    bool hyphenated;
+    bool hyphenated, forced, emergency;
+    size_t opportunities;
+    CssPx room;
 } TextRunLine;
 
 /* `line.size` without the line's indent: zero where the line holds nothing that takes room. */
@@ -465,6 +471,49 @@ bool text_run_fill_done(const TextRunFill *f);
 void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m);
 size_t text_run_fill_end(TextRunFill *f, const TextRunMeasure *m, TextRunLine **lines);
 void text_run_fill_release(TextRunFill *f);
+
+/* The positions a line may end at among the items [from, to) of an answered run, which start a line and end one, for a reader
+   that chooses between them (core/layout/line_break_strategy.h). A `step` sums one item or answers whether the position it
+   takes is one: its item boundary, where the ink of a line from `from` would end there (its hyphen included, no indent) and
+   where the next line's would begin. The last one is `to`. */
+typedef struct {
+    TextRunLineSum line;
+    size_t walk, to;
+    bool complete;
+    bool uneven;       /* an item of negative size, whose positions do not ascend, or a `break-spaces` space, was summed */
+} TextRunBreakWalk;
+typedef struct {
+    size_t at;
+    double end, next;
+    bool hyphenated;
+} TextRunBreak;
+void text_run_breaks_begin(TextRunBreakWalk *w, const TextRunMeasure *m, size_t from, size_t to);
+bool text_run_breaks_step(TextRunBreakWalk *w, const TextRunMeasure *m, TextRunBreak *out);
+
+/* The line of items [line->from, line->to) measured: `begin` opens it, and `step` sums one item, true once `line`'s size and
+   hyphen are written. */
+void text_run_line_begin(TextRunLineSum *s, const TextRunMeasure *m, const TextRunLine *line);
+bool text_run_line_step(TextRunLineSum *s, const TextRunMeasure *m, TextRunLine *line);
+
+/* The places css-text-4 §7.5 "Justification Method: the text-justify property" lets line `line` be expanded at, one item per
+   step, true once every one is counted: the line then holds them, and the `room` its line box has over its size, unless it
+   has no place or no room, where it stays as it is. */
+typedef struct {
+    JustificationContext context;
+    size_t i, end, count;
+    bool content;            /* an item the line keeps was reached */
+    lxb_dom_element_t *of;   /* the box `method` was read for */
+    CssKeyword method;
+} TextRunJustifyWalk;
+void text_run_justify_begin(TextRunJustifyWalk *w, const TextRunMeasure *m, const TextRunLine *line);
+bool text_run_justify_step(TextRunJustifyWalk *w, const TextRunMeasure *m, TextRunLine *line, CssPx room);
+/* A line's inline size with its expansion. */
+CssPx text_run_line_extent(TextRunLine line);
+
+/* css-text-4 §9.1's indent of the line that starts at item `from`. */
+CssPx text_run_measure_indent(const TextRunMeasure *m, size_t from);
+/* Whether the run holds a preserved tab, whose width is the line's it lands on. */
+bool text_run_measure_has_tab(const TextRunMeasure *m);
 /* Between steps: the lines emitted so far (`*lines`, borrowed until the next step or `end`), and the available
    width of the line now open, which §9.4.2 lets vary line by line ("they may vary in width if available
    horizontal space is reduced due to floats"). */
@@ -507,6 +556,7 @@ typedef struct {
     TextRunLine line;
     CssPx *left, *right;   /* per item of the line: its extent's visual left and right edges; owned */
     bool *rtl;             /* per item: laid right to left (an odd level); owned */
+    CssPx *lead;           /* per item of a justified line, how much of it is expansion before its ink, or NULL; owned */
     bool reordered;        /* some piece moved or is right to left; when false each item lies at its logical
                               offsets, `text_run_measure_line_offset`'s values themselves */
 } TextRunVisualLine;
@@ -518,6 +568,7 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
 CssPx text_run_visual_line_left(const TextRunVisualLine *v, size_t i);
 CssPx text_run_visual_line_right(const TextRunVisualLine *v, size_t i);
 bool text_run_visual_line_rtl(const TextRunVisualLine *v, size_t i);
+CssPx text_run_visual_line_lead(const TextRunVisualLine *v, size_t i);
 void text_run_visual_line_release(TextRunVisualLine *v);
 
 /* The element whose computed properties item `i` has: a character's inline box, or an edge's box. Every kind
@@ -568,6 +619,9 @@ uint32_t text_run_measure_item_cp(const TextRunMeasure *m, size_t i);
 /* The node of forced break `i`: its `br`, or the Text node whose code unit `*off` is the preserved newline, NULL in a
    supplied text. */
 const lxb_dom_node_t *text_run_measure_item_break_source(const TextRunMeasure *m, size_t i, uint32_t *off);
+/* Widens the characters `[*lo, *hi)` of a text to whole typographic character units (css-text-4 §1.3 Terminology): a
+   character that extends a grapheme cluster ([UAX29] GB9) goes with the one before it. */
+void text_run_measure_item_unit(const TextRunMeasure *m, size_t *lo, size_t *hi);
 /* Item `i`'s source, for the character kind only: false for supplied characters; true with the Text node and
    the half-open code unit range `[*off, *off + *len)` it spells there (TextRunItem's `src`). */
 bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_dom_node_t **node, uint32_t *off,
@@ -576,8 +630,8 @@ bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_d
 /* Item `i`'s face, for the character kind only: the one it was shaped in and its glyphs are drawn from
    (core/fonts/font_matching.h). */
 FontId text_run_measure_item_face(const TextRunMeasure *m, size_t i);
-/* …and whether its glyphs are drawn with synthetic bold. */
-bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i);
+/* …and what its glyphs are drawn with that the face lacks. */
+FontSynthesis text_run_measure_item_synthesis(const TextRunMeasure *m, size_t i);
 /* The size in CSS pixels its glyphs are set at: its element's `font-size`, or core/fonts/small_caps.h's for a
    synthesized small capital. */
 CssPx text_run_measure_item_font_size(const TextRunMeasure *m, size_t i);

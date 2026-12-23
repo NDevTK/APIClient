@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <lexbor/dom/dom.h>
 
@@ -334,7 +335,7 @@ void css_cascade_pass_style_sheets(lxb_dom_element_t *el, const struct CssAuthor
 
 bool css_cascade_record_is_held(void) { return layout_job_cascade() != NULL; }
 
-bool css_cascade_pass_transitions_apply(void) { return !cp_held()->after_change; }
+bool css_cascade_pass_animations_apply(void) { return !cp_held()->after_change; }
 
 void css_cascade_input_written(void) { flow_running_cascade_written(); }
 
@@ -625,6 +626,42 @@ lxb_dom_element_t *css_cascade_pass_initial_box(lxb_dom_element_t *el)
     slot->pseudo = pe;
     slot = cp_slot(r, lxb_dom_interface_element(&pe->element));
     slot->match_made = slot->cascaded_made = slot->priced = slot->paid = true;
+    layout_job_commit_end(&commit);
+    return lxb_dom_interface_element(&pe->element);
+}
+
+lxb_dom_element_t *css_cascade_pass_restyled(lxb_dom_element_t *subject, uint32_t ordinal, const char *const *declared, size_t n)
+{
+    CssCascadeRecord *r = cp_held();
+    CpElement *slot = cp_slot(r, subject);
+    LayoutJobCommit commit;
+    PseudoElement *pe;
+    bool same;
+    size_t i;
+
+    DCHECK(slot->match_made, "a subject was restyled before its rules were matched");
+    for (pe = slot->pseudo; pe != NULL; pe = pe->next) {
+        if (pe->restyled == NULL || pe->ordinal != ordinal) continue;
+        same = pe->declared_n == n;
+        for (i = 0; same && i < n; i++) same = strcmp(pe->declared[i], declared[i]) == 0;
+        if (!same) {
+            layout_job_commit_begin(&commit, NULL, NULL);
+            pseudo_element_redeclare(pe, declared, n);
+            layout_job_commit_end(&commit);
+            slot = cp_slot(r, lxb_dom_interface_element(&pe->element));
+            cp_element_shed(slot);
+            slot->cascaded_made = false;
+        }
+        return lxb_dom_interface_element(&pe->element);
+    }
+    layout_job_commit_begin(&commit, NULL, NULL);
+    pe = pseudo_element_create_restyled(subject, ordinal);
+    pseudo_element_redeclare(pe, declared, n);
+    pe->next = slot->pseudo;
+    slot->pseudo = pe;
+    /* It has `subject`'s match, whose price is `subject`'s. */
+    slot = cp_slot(r, lxb_dom_interface_element(&pe->element));
+    slot->match_made = slot->priced = slot->paid = true;
     layout_job_commit_end(&commit);
     return lxb_dom_interface_element(&pe->element);
 }

@@ -178,7 +178,7 @@ void thread_work_end(ThreadWorkSpan *s, ThreadWorkKind kind, uint64_t bytes);
    dev build's second derivation) it charges and counts nothing, and an allowance metering the same input
    (core/layout/layout_job.c's line items) neither counts nor spends, so a dev build retires the work a release
    build does. While a layout answer is computed the units are the answer's (core/layout/layout_cost.h): the kind counts
-   its input, the slice spends them and the clock does not move. */
+   its input, the flow is served them and its clock does not move. */
 void thread_work_charge(ThreadWorkKind kind, uint64_t bytes);
 /* What thread_work_charge would retire for `bytes` of `kind`, charging nothing. */
 uint64_t thread_work_price(ThreadWorkKind kind, uint64_t bytes);
@@ -210,6 +210,7 @@ typedef struct {
     uint64_t retired;   /* the thread's retired work at the outermost begin (quickjs.h's JSFlowWorkLedger) */
     int depth;
 } ThreadWorkAnalysis;
+bool thread_work_analysis_open(void);
 void thread_work_analysis_begin(ThreadWorkAnalysis *a);
 void thread_work_analysis_end(ThreadWorkAnalysis *a);
 

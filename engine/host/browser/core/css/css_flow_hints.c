@@ -73,7 +73,7 @@ void css_flow_hints_collect(const lxb_dom_element_t *el, CssHintSink sink, void 
     static const CssHintKeyword CLEAR[] = {
         { "left", "left" }, { "right", "right" }, { "all", "both" }, { "both", "both" }, { NULL, NULL }
     };
-    static const CssHintKeyword WRAP_OFF[] = { { "off", "pre" }, { NULL, NULL } };
+    static const CssHintKeyword WRAP_OFF[] = { { "off", "nowrap" }, { NULL, NULL } };
     size_t n;
 
     switch (lxb_dom_interface_node((lxb_dom_element_t *)el)->local_name) {
@@ -90,7 +90,7 @@ void css_flow_hints_collect(const lxb_dom_element_t *el, CssHintSink sink, void 
         (void)css_hint_keyword(el, "clear", "clear", CLEAR, sink, ud);
         break;
     case LXB_TAG_PRE:
-        if (css_hint_attribute(el, "wrap", &n) != NULL) css_hint_declare("white-space", "pre-wrap", sink, ud);
+        if (css_hint_attribute(el, "wrap", &n) != NULL) css_hint_declare("text-wrap-mode", "wrap", sink, ud);
         break;
     case LXB_TAG_FONT:
         css_hint_color(el, "color", COLOR, sink, ud);
@@ -108,7 +108,7 @@ void css_flow_hints_collect(const lxb_dom_element_t *el, CssHintSink sink, void 
         css_hint_dimension(el, "vspace", CSS_HINT_DIMENSION, CSS_HINT_MARGINS_BLOCK, sink, ud);
         return;
     case LXB_TAG_TEXTAREA:
-        (void)css_hint_keyword(el, "wrap", "white-space", WRAP_OFF, sink, ud);
+        (void)css_hint_keyword(el, "wrap", "text-wrap-mode", WRAP_OFF, sink, ud);
         return;
     /* `align` is another property's here, or none's. */
     case LXB_TAG_TABLE: case LXB_TAG_CAPTION: case LXB_TAG_COLGROUP: case LXB_TAG_COL: case LXB_TAG_THEAD:

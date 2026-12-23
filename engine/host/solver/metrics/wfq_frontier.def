@@ -295,6 +295,10 @@ METRIC(picks_fresh_life, "picksFreshLife", LIFETIME, "pick", AGENT, "solver/engi
    partition no total. */
 METRIC(scan_next_runs, "scanNextRuns", LIFETIME, "scan", PROCESS, "solver/flow.c", INT)
 METRIC(scan_next_weights, "scanNextWeights", LIFETIME, "weighing", PROCESS, "solver/flow.c", INT)
+/* The searches the seeding visited, and those of them that held a payload they could seed: visits far above both
+   `seedReady` and the searches opened are a walk that something moves at every event (solve.c's seeds_moved). */
+METRIC(seed_visits, "seedVisits", LIFETIME, "search", PROCESS, "solver/solve.c", INT)
+METRIC(seed_ready, "seedReady", LIFETIME, "search", PROCESS, "solver/solve.c", INT)
 METRIC(scan_rival_runs, "scanRivalRuns", LIFETIME, "scan", PROCESS, "solver/flow.c", INT)
 METRIC(scan_rival_weights, "scanRivalWeights", LIFETIME, "weighing", PROCESS, "solver/flow.c", INT)
 METRIC(scan_other_runs, "scanOtherRuns", LIFETIME, "scan", PROCESS, "solver/flow.c", INT)

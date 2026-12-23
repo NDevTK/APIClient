@@ -354,7 +354,7 @@ static double font_metrics_embolden_px(const OpenTypeMetrics *face, double em_px
 }
 
 void font_metrics_glyph_outline(FontId font, uint16_t glyph, double em_px, double origin_x, double origin_y,
-                                bool synthetic_bold, RasterPath *out)
+                                FontSynthesis synthesis, RasterPath *out)
 {
     const OpenTypeMetrics *face = font_data_metrics(font);
     bool drawn;
@@ -368,7 +368,8 @@ void font_metrics_glyph_outline(FontId font, uint16_t glyph, double em_px, doubl
             "non-negative length (css-fonts-4 §2.5) and a zero one lays no glyph", em_px);
     drawn = glyph_outline_append(font_data_harfbuzz(font), glyph, origin_x, origin_y,
                                  em_px / (double)face->units_per_em,
-                                 synthetic_bold ? font_metrics_embolden_px(face, em_px) : 0.0, out);
+                                 synthesis.bold ? font_metrics_embolden_px(face, em_px) : 0.0,
+                                 synthesis.italic ? FONT_SYNTHETIC_SLANT : 0.0, out);
     DCHECKF(drawn || !font_data_is_installed(font),
             "glyph %u of installed face %s has no outline HarfBuzz draws; every installed face carries "
             "TrueType or CFF outlines for every glyph", (unsigned)glyph, font_data_name(font));
