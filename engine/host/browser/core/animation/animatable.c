@@ -9,6 +9,7 @@
 #include "core/animation/animation.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/document_animations.h"
+#include "core/animation/keyframe_effect.h"
 #include "core/animation/style_change_event.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"
@@ -142,6 +143,7 @@ static const IdlStepDecl GA_DECL = {
 void animatable_install_element_members(JSContext *ctx, JSValueConst element_proto)
 {
     DCHECK(g_id_element >= 0, "Element.getAnimations was installed before Web Animations was declared");
+    keyframe_effect_install_element_members(ctx, element_proto);
     idl_install_method(ctx, element_proto, "getAnimations", g_id_element);
 }
 
