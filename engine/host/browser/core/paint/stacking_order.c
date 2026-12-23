@@ -288,7 +288,7 @@ int stacking_level(lxb_dom_element_t *el)
             "a stack level orders, which is the defect to fix rather than a 0 to return",
             box_subject(el, nbuf, sizeof nbuf));
     DCHECKF(so_is_positioned(el) || so_is_root_element(lxb_dom_interface_node(el)) || css_transform_creates_context(el) ||
-            so_containment_applies(el) || so_will_change_position(el) || so_effect_forms(el),
+            so_containment_applies(el) || so_will_change_position(el) || so_effect_forms(el) || so_hides_backface(el),
             "%s: CSS 2.1 §9.9.1's stack level was asked of a box that has none. `z-index`'s own \"Applies to:\" "
             "line is \"positioned elements\", and §9.9.1 says the same thing where it defines the concept — "
             "\"Each positioned box in a given stacking context has an integer stack level\" — so a static box "

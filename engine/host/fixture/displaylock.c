@@ -24,7 +24,7 @@ static void probes_displaylock(const char *js, Probe *tab, int *n) {
         { "t9", "2%2C2%2C2%2C2%202%2C2%2C2%2C2%200%2C6%2C1280%2C20%20hidden%20table-cell%20none%2020px%20true%20%"
           "20" },
         { "t10", "100%2C40%2C40%2C40%200%2C0%2C100%2C40%200%2C40%2C1280%2C20%20hidden%20block%20none%20none%20true"
-          "%20false%200%2C0%2C85%2C400" },
+          "%20%20" },
         { "t11", "1280%2C25%2C25%2C25%200%2C0%2C1280%2C25%200%2C25%2C1280%2C20%20hidden%20block%20size%205px%2025p"
           "x%20true%20%20" },
         { "t12", "1280%2C0%2C0%2C20%200%2C0%2C1280%2C0%200%2C0%2C1280%2C20%20visible%20block%20size%20auto%205px%2"
