@@ -1939,8 +1939,8 @@ typedef struct {
     int64_t br_empty_work; /* lifetime work: received by buckets still taken and holding none */
     int64_t br_retired_work; /* lifetime work received by buckets whose subtree has wholly departed */
     int64_t charged_work; /* lifetime work the scheduler has charged at all — the identity's total */
-    /* Lifetime: two shares of `charged_work`, a compile's (the script tokenizer and codegen) and the part that ran
-       with no page frame standing, and the work charged to code sites, which is all of it. */
+    /* Lifetime: two shares of what the charged steps' paths retired, a compile's (the script tokenizer and codegen) and the
+       part that ran with no page frame standing, and the work charged to code sites, which is all of `charged_work`. */
     int64_t compile_work, frameless_work, site_work;
     /* Gauge: how deep in the fork tree the deepest live member sits (0 at a root). It ranks nothing; it says
        whether the fork tree is a star (a root walk is O(1) amortised) or a chain (quadratic). Real bundles read

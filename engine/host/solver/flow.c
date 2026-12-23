@@ -458,10 +458,11 @@ static long g_acct_live;
    folding every bucket, before a second registry comes up. Microseconds received, never reset, unlike the members'
    turns. */
 static int64_t g_charged_work = 0;
-/* The work charged to code sites (flow_code_charge), which is all of that total, and two shares of it: a
-   compile's and the part that ran with no page frame standing: lifetime. */
+/* The work charged to code sites (flow_code_charge), which is all of that total; and two shares of what the charged steps'
+   paths retired (solver/engine.h's two accounts), a compile's and the part that ran with no page frame standing: lifetime. */
 static int64_t g_compile_work = 0;
 static int64_t g_frameless_work = 0;
+static int64_t g_charged_retired = 0;
 static int64_t g_site_work = 0;
 /* And the share of the code sites' work charged at compile sites (FLOW_SITE_COMPILE), which holds every row
    compile's (engine.c's engine_stand_entry asserts it). */
@@ -3803,6 +3804,7 @@ int flow_age_running(int64_t us, int64_t retired, int64_t compile, int64_t compo
     g_charged_work += us;
     g_compile_work += compile;
     g_frameless_work += frameless;
+    g_charged_retired += retired;
     /* And the site the member stands at: Level 2's UCB count is the service its code site has received, in pulls of
        one quantum (Level 1's unit, a real number). Any charge reprices the site, which re-ranks every member
        standing there at once, so the site is re-filed and the order told. Service is all the step's work less what
@@ -10262,12 +10264,13 @@ void flow_wfq_census(WfqCensus *out) {
     DCHECK(out->br_held_work + out->br_empty_work == out->br_work_sum,
            "the work of live and empty branch buckets does not sum to the time attributed to buckets — "
            "branch_take raises the two in the two arms of one condition");
-    DCHECKF(out->site_work - (g_running ? g_running->site_banked : 0) == out->charged_work &&
-                out->compile_work + out->frameless_work <= out->charged_work,
-            "the work charged to code sites (%lld, less what the open step banked) is not the work charged (%lld), or "
-            "its compile (%lld) and frameless (%lld) shares exceed it — a charge left a share on the family alone, "
-            "or bypassed flow_age_running", (long long)out->site_work, (long long)out->charged_work,
-            (long long)out->compile_work, (long long)out->frameless_work);
+    DCHECKF(out->site_work - (g_running ? g_running->site_banked : 0) == out->charged_work,
+            "the work charged to code sites (%lld, less what the open step banked) is not the work charged (%lld) — a "
+            "charge left a share on the family alone, or bypassed flow_age_running", (long long)out->site_work,
+            (long long)out->charged_work);
+    DCHECKF(out->compile_work + out->frameless_work <= g_charged_retired,
+            "the compile (%lld) and frameless (%lld) shares of the charged steps exceed what their paths retired (%lld)",
+            (long long)out->compile_work, (long long)out->frameless_work, (long long)g_charged_retired);
     DCHECK(out->br_work_sum + out->br_retired_work == out->charged_work,
            "the work attributed to branch buckets plus the retired term does not equal the time charged — "
            "every unit lands on one bucket, and a freed bucket's total is folded into the retired term");
