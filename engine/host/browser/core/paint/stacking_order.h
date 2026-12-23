@@ -118,8 +118,8 @@
 
 #include "quickjs.h"
 
-/* §9.9.1's SEVEN LAYERS, numbered as §9.9.1 numbers them, so the enum's ORDER is the paint order and a
-   comparison of two layers is a subtraction. Layer 1 is the context's OWN background and border and is
+/* §9.9.1's seven layers in its order, with Chrome's one for a static box whose back face is hidden before the sixth, so the
+   enum's order is the paint order and a comparison of two layers is a subtraction. Layer 1 is the context's OWN background and border and is
    therefore never a layer any DESCENDANT is in — `stacking_layer_of` never returns it, and it is in the enum
    because the enum is §9.9.1's list and a list missing a member is not that list. `stacking_order_compare` is
    where it does its work: an element that IS the stacking context another element lives in paints its layer 1
@@ -130,8 +130,9 @@ typedef enum {
     STACKING_LAYER_BLOCK = 3,       /* the in-flow, non-inline-level, non-positioned descendants */
     STACKING_LAYER_FLOAT = 4,       /* the non-positioned floats */
     STACKING_LAYER_INLINE = 5,      /* the in-flow, inline-level, non-positioned descendants */
-    STACKING_LAYER_LEVEL_ZERO = 6,  /* child stacking contexts at level 0 AND positioned descendants at level 0 */
-    STACKING_LAYER_POSITIVE = 7     /* child stacking contexts with positive stack levels (least positive first) */
+    STACKING_LAYER_SELF_PAINTING,   /* Blink's normal-flow layers of the boxes above: static ones of `backface-visibility: hidden` */
+    STACKING_LAYER_LEVEL_ZERO,      /* child stacking contexts at level 0 AND positioned descendants at level 0 */
+    STACKING_LAYER_POSITIVE         /* child stacking contexts with positive stack levels (least positive first) */
 } StackingLayer;
 
 /* DOES `el` GENERATE A BOX AT ALL — css-display-3 §2.5 "Box Generation: the none and contents keywords",
