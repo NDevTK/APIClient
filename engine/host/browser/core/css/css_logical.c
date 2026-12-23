@@ -182,6 +182,25 @@ static const struct { const char *name; CssLogicalGroup group; LgRole role; } LG
     { "overflow-y",            CSS_LOGICAL_GROUP_OVERFLOW, LG_VERTICAL   },
     { "overflow-inline",       CSS_LOGICAL_GROUP_OVERFLOW, LG_INLINE_DIM },
     { "overflow-block",        CSS_LOGICAL_GROUP_OVERFLOW, LG_BLOCK_DIM  },
+
+    /* css-scroll-snap-1 §"Flow-relative Longhands for scroll-margin" — `Logical property group: scroll-margin`. */
+    { "scroll-margin-top",             CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_TOP          },
+    { "scroll-margin-right",           CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_RIGHT        },
+    { "scroll-margin-bottom",          CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_BOTTOM       },
+    { "scroll-margin-left",            CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_LEFT         },
+    { "scroll-margin-block-start",     CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_BLOCK_START  },
+    { "scroll-margin-block-end",       CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_BLOCK_END    },
+    { "scroll-margin-inline-start",    CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_INLINE_START },
+    { "scroll-margin-inline-end",      CSS_LOGICAL_GROUP_SCROLL_MARGIN, LG_INLINE_END   },
+    /* css-scroll-snap-1 §"Flow-relative Longhands for scroll-padding" — `Logical property group: scroll-padding`. */
+    { "scroll-padding-top",            CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_TOP          },
+    { "scroll-padding-right",          CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_RIGHT        },
+    { "scroll-padding-bottom",         CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_BOTTOM       },
+    { "scroll-padding-left",           CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_LEFT         },
+    { "scroll-padding-block-start",    CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_BLOCK_START  },
+    { "scroll-padding-block-end",      CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_BLOCK_END    },
+    { "scroll-padding-inline-start",   CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_INLINE_START },
+    { "scroll-padding-inline-end",     CSS_LOGICAL_GROUP_SCROLL_PADDING, LG_INLINE_END   },
 };
 #define LG_N(a) ((unsigned)(sizeof(a) / sizeof((a)[0])))
 
@@ -225,7 +244,7 @@ static LgDirection logical_direction(lxb_dom_element_t *el)
    power-of-two open-addressed table at most half full whose slot holds a row plus one (zero is empty); and by
    (group, role), the row plus one. */
 #define LG_INDEX_CAP 256u
-#define LG_GROUP_N   ((unsigned)CSS_LOGICAL_GROUP_OVERFLOW + 1u)
+#define LG_GROUP_N   ((unsigned)CSS_LOGICAL_GROUP_SCROLL_PADDING + 1u)
 #define LG_ROLE_N    ((unsigned)LG_INLINE_DIM + 1u)
 _Static_assert(LG_N(LG_PROP) * 2 <= LG_INDEX_CAP, "css-logical-1 §4's name index must stay at most half full");
 static uint8_t g_lg_by_name[LG_INDEX_CAP];
@@ -433,7 +452,7 @@ void css_logical_init(void)
     /* EVERY GROUP IS COMPLETE ON BOTH SIDES. A group missing one role is a partner lookup that answers NULL
        for a property the table claims is in a group, which the cascade would read as "this property has no
        pair" and resolve as a single property's — the silent half of the defect this component exists to end. */
-    for (g = CSS_LOGICAL_GROUP_MARGIN; g <= CSS_LOGICAL_GROUP_OVERFLOW; g++) {
+    for (g = CSS_LOGICAL_GROUP_MARGIN; g < (int)LG_GROUP_N; g++) {
         unsigned sides = 0, dims = 0;
 
         for (i = 0; i < LG_N(LG_PROP); i++) {
