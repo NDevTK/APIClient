@@ -47,6 +47,8 @@
                                         an `img` */
 #include "core/html/image_input_type.h"   /* image_input_bitmap — an Image Button's image */
 #include "core/image/bitmap_image.h"      /* an image's decoded frame, and the decode a paint steps */
+#include "core/image/image_resource.h"
+#include "core/svg/svg_image.h"
 #include "core/layout/box_baseline.h"
 #include "core/dom/pseudo_element.h"
 #include "core/graphics/raster_path.h"
@@ -617,23 +619,18 @@ static uint32_t bp_pend(BpState *st, lxb_dom_element_t *el, uint32_t w, uint32_t
     return p->bitmap;
 }
 
-/* The bitmap of the style image at `url`, `w` by `h`, whose record is `img`: the one this walk already laid, else its decoded
-   frame or a slot the decode fills. False where the decoder produced no frame. */
-static bool bp_style_bitmap(BpState *st, lxb_dom_element_t *el, const char *url, JSValueConst img, uint32_t w, uint32_t h,
-                            uint32_t *out)
+/* The bitmap this walk laid under `name`, a style image's url or an SVG image's drawing. */
+static bool bp_style_held(const BpState *st, const char *name, uint32_t *out)
 {
-    const uint8_t *rgba = NULL;
-    uint32_t fw = 0, fh = 0;
-    char *name;
-
     for (size_t i = 0; i < st->nstyle; i++)
-        if (!strcmp(st->style[i].url, url)) { *out = st->style[i].bitmap; return true; }
-    if (bitmap_image_frame(st->ctx, img, &rgba, &fw, &fh)) {
-        if (rgba == NULL) return false;
-        *out = display_list_add_bitmap(st->out, rgba, fw, fh, (size_t)fw * fh * 4);
-    } else {
-        *out = bp_pend(st, el, w, h, false, url);
-    }
+        if (!strcmp(st->style[i].url, name)) { *out = st->style[i].bitmap; return true; }
+    return false;
+}
+
+static void bp_style_hold(BpState *st, const char *name, uint32_t bitmap)
+{
+    char *held = reclaim_strdup(name);
+
     if (st->nstyle == st->style_cap) {
         size_t cap = st->style_cap ? st->style_cap * 2 : 4;
         BpStyleImage *v = lexbor_realloc(st->style, cap * sizeof *v);
@@ -642,10 +639,51 @@ static bool bp_style_bitmap(BpState *st, lxb_dom_element_t *el, const char *url,
         st->style = v;
         st->style_cap = cap;
     }
-    name = reclaim_strdup(url);
-    CHECK(name != NULL, "paint: OOM recording a style image a walk laid");
-    st->style[st->nstyle++] = (BpStyleImage){ name, *out };
+    CHECK(held != NULL, "paint: OOM recording a style image a walk laid");
+    st->style[st->nstyle++] = (BpStyleImage){ held, bitmap };
+}
+
+/* The bitmap of the style image at `url`, `w` by `h`, whose record is `img`: the one this walk already laid, else its decoded
+   frame or a slot the decode fills. False where the decoder produced no frame. */
+static bool bp_style_bitmap(BpState *st, lxb_dom_element_t *el, const char *url, JSValueConst img, uint32_t w, uint32_t h,
+                            uint32_t *out)
+{
+    const uint8_t *rgba = NULL;
+    uint32_t fw = 0, fh = 0;
+
+    if (bp_style_held(st, url, out)) return true;
+    if (bitmap_image_frame(st->ctx, img, &rgba, &fw, &fh)) {
+        if (rgba == NULL) return false;
+        *out = display_list_add_bitmap(st->out, rgba, fw, fh, (size_t)fw * fh * 4);
+    } else {
+        *out = bp_pend(st, el, w, h, false, url);
+    }
+    bp_style_hold(st, url, *out);
     return true;
+}
+
+/* A bitmap of the SVG image `img` at `url` drawn at `w` by `h` CSS pixels at the device's resolution, one for each size a walk
+   draws it at. False where it is empty. */
+static bool bp_svg_tile(BpState *st, const char *url, JSValueConst img, double w, double h, uint32_t *out)
+{
+    const double dpr = viewport_device_pixel_ratio(st->ctx);
+    const int pw = (int)fmax(1.0, round(w * dpr)), ph = (int)fmax(1.0, round(h * dpr));
+    size_t n = strlen(url) + 32;
+    char *name = lexbor_malloc(n);
+    uint8_t *rgba;
+    bool held;
+
+    CHECK(name != NULL, "paint: OOM naming an SVG image's drawing");
+    snprintf(name, n, "%dx%d %s", pw, ph, url);
+    held = bp_style_held(st, name, out);
+    if (!held && (rgba = svg_image_raster(st->ctx, img, w, h, pw, ph)) != NULL) {
+        *out = display_list_add_bitmap(st->out, rgba, (uint32_t)pw, (uint32_t)ph, (size_t)pw * (size_t)ph * 4);
+        bp_style_hold(st, name, *out);
+        free(rgba);
+        held = true;
+    }
+    free(name);
+    return held;
 }
 
 /* The one or two components of a computed `background-size` or `background-position` item into `w`, `*n` of them, split at
@@ -669,26 +707,19 @@ static char *bp_components(const char *text, const char *w[2], int *n)
     return copy;
 }
 
-/* css-backgrounds-3 §2.9 "Sizing Images: the background-size property": the concrete size of an image of natural size
-   `nat` (NULL for one with none, a gradient) in a positioning area of extents `area`, from `size`'s computed text. */
-static void bp_layer_size(lxb_dom_element_t *src, const char *size, const double area[2], const double *nat, double out[2])
+/* css-backgrounds-3 §2.9 "Sizing Images: the background-size property": the concrete size of an image of natural dimensions
+   `nat` in a positioning area of extents `area`, from `size`'s computed text. */
+static void bp_layer_size(lxb_dom_element_t *src, const char *size, const double area[2], const ImageNaturalSize *nat,
+                          double out[2])
 {
     bool set[2] = { false, false };
+    double spec[2] = { 0.0, 0.0 };
     const char *w[2];
     char *held;
     int n, k;
 
-    out[0] = nat != NULL ? nat[0] : area[0];
-    out[1] = nat != NULL ? nat[1] : area[1];
     if (!strcmp(size, "cover") || !strcmp(size, "contain")) {
-        double fx, fy, f;
-
-        if (nat == NULL) return;
-        fx = area[0] / nat[0];
-        fy = area[1] / nat[1];
-        f = size[2] == 'v' ? fmax(fx, fy) : fmin(fx, fy);
-        out[0] = nat[0] * f;
-        out[1] = nat[1] * f;
+        image_constrain_size(nat, area, !strcmp(size, "cover"), out);
         return;
     }
     held = bp_components(size, w, &n);
@@ -696,12 +727,58 @@ static void bp_layer_size(lxb_dom_element_t *src, const char *size, const double
         CssLength len;
 
         if (!strcmp(w[k], "auto") || !css_computed_length_text_on(src, w[k], &len)) continue;
-        out[k] = fmax(0.0, bp_length_percentage_px(len, area[k]));
+        spec[k] = fmax(0.0, bp_length_percentage_px(len, area[k]));
         set[k] = true;
     }
     free(held);
-    /* "An auto value for one dimension is resolved by using the image's natural aspect ratio". */
-    if (nat != NULL && set[0] != set[1]) out[set[0] ? 1 : 0] = out[set[0] ? 0 : 1] * nat[set[0] ? 1 : 0] / nat[set[0] ? 0 : 1];
+    /* css-images-3 §4.4: the default object size of a background image is the positioning area. */
+    image_concrete_size(nat, set, spec, area, out);
+}
+
+/* How many of a layer's tiles of extent `size`, `step` apart (0 for one tile), touch [from, from + extent) of an axis, where
+   one lies at `at`, which is moved to the first of them. */
+static double bp_visible_tiles(double from, double extent, double *at, double size, double step)
+{
+    double first, last;
+
+    if (!(step > 0.0)) return 1.0;
+    first = floor((from - *at - size) / step + 1e-6) + 1.0;
+    last = ceil((from + extent - *at) / step - 1e-6) - 1.0;
+    *at += first * step;
+    return last - first + 1.0;
+}
+
+/* The layer `mark` (its clip area) of the SVG image `img` at `url`, whose first tile is `tile`, `step` apart: a lone tile is the
+   document's own marks, and more of them repeat one drawing of it at the device's resolution. */
+static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValueConst img, const double tile[4],
+                         const double step[2])
+{
+    double at[2] = { tile[0], tile[1] };
+    DisplayTile t;
+    int k;
+
+    if (bp_visible_tiles(mark->rect[0].px, mark->rect[2].px, &at[0], tile[2], step[0]) <= 1.0 &&
+        bp_visible_tiles(mark->rect[1].px, mark->rect[3].px, &at[1], tile[3], step[1]) <= 1.0) {
+        const CssPx box[4] = { css_px(at[0]), css_px(at[1]), css_px(tile[2]), css_px(tile[3]) };
+        const DisplayClip prior = display_list_clip(st->out);
+        ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
+        DisplayRRect edge;
+
+        memcpy(edge.rect, mark->rect, sizeof edge.rect);
+        memcpy(edge.radii, mark->radii, sizeof edge.radii);
+        display_list_narrow_clip(st->out, &edge);
+        svg_paint_image(svg_image_root(st->ctx, img), &natural, box, st->out);
+        display_list_restore_clip(st->out, prior);
+        return;
+    }
+    if (!bp_svg_tile(st, url, img, tile[2], tile[3], &mark->image.bitmap)) return;
+    for (k = 0; k < 4; k++) t.tile[k] = display_px(css_px(tile[k]));
+    for (k = 0; k < 2; k++) t.step[k] = display_px(css_px(step[k]));
+    mark->kind = DISPLAY_MARK_IMAGE;
+    mark->image.orientation = IMAGE_ORIENTATION_TOP_LEFT;
+    mark->image.filter = DISPLAY_IMAGE_FILTER_LINEAR;
+    mark->tile = display_list_add_tile(st->out, &t);
+    display_list_append(st->out, mark);
 }
 
 /* §2.5 "Affixing Images: the background-attachment property": the positioning area `area` of a `fixed` layer is the
@@ -755,12 +832,13 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
     char *computed = bp_layer_value(src, p->image, i), *item, *url = NULL, *origin, *clip, *size, *repeat,
          *position, *attach, *placed, axes[2][16];
     const char *pos[2];
-    double area[4], tile[4], step[2], ins[4] = { 0, 0, 0, 0 }, nat[2] = { 0, 0 };
+    double area[4], tile[4], step[2], ins[4] = { 0, 0, 0, 0 };
+    ImageNaturalSize nat = { false, false, false, 0.0, 0.0, 0.0 };
     CssImageKind kind;
     double dppx = 1.0;
     ImageOrientation orientation = IMAGE_ORIENTATION_TOP_LEFT;
     JSValue img = JS_UNDEFINED;
-    uint32_t nw = 0, nh = 0, dw = 0, dh = 0;
+    uint32_t nw = 0, nh = 0;
     CssGradient g;
     DisplayMark mark;
     int area_kind = 0, clip_kind = 0, k;
@@ -784,12 +862,13 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
         return;
     }
     if (kind == CSS_IMAGE_URL) {
+        bool respect = !css_computed_keyword_is(src, "image-orientation", CSS_KEYWORD_NONE);
+
         bitmap_image_size(st->ctx, img, &nw, &nh);
-        orientation = bitmap_image_drawn_orientation(st->ctx, img,
-                                                     !css_computed_keyword_is(src, "image-orientation", CSS_KEYWORD_NONE));
-        image_orientation_drawn_size(orientation, nw, nh, &dw, &dh);
-        nat[0] = dw / dppx;
-        nat[1] = dh / dppx;
+        orientation = bitmap_image_drawn_orientation(st->ctx, img, respect);
+        nat = image_resource_natural_size(st->ctx, img, respect);
+        nat.width /= dppx;
+        nat.height /= dppx;
     }
     origin = bp_layer_value(src, p->origin, i);
     clip = bp_layer_value(src, p->clip, i);
@@ -815,14 +894,14 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
     area[2] = fmax(0.0, rect[2].px - ins[1] - ins[3]);
     area[3] = fmax(0.0, rect[3].px - ins[0] - ins[2]);
     paints = bp_layer_attach(box, attach, area);
-    bp_layer_size(src, size, area + 2, kind == CSS_IMAGE_URL ? nat : NULL, tile + 2);
+    bp_layer_size(src, size, area + 2, &nat, tile + 2);
     placed = bp_components(position, pos, &k);
     DCHECKF(k == 2, "a computed background-position item `%s` is not two offsets", position);
     bp_repeat_axes(repeat, axes);
     /* §2.9: "If background-repeat is round for one dimension only and if background-size is auto for the other
        dimension, then there is a third step: that other dimension is scaled so that the original aspect ratio is
        restored." */
-    if (kind == CSS_IMAGE_URL && !strcmp(axes[0], "round") != !strcmp(axes[1], "round") && strcmp(size, "cover") &&
+    if (nat.has_ratio && !strcmp(axes[0], "round") != !strcmp(axes[1], "round") && strcmp(size, "cover") &&
         strcmp(size, "contain")) {
         int r = !strcmp(axes[0], "round") ? 0 : 1, words;
         const char *w[2];
@@ -833,7 +912,7 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
             double n = round(area[2 + r] / tile[2 + r]);
 
             tile[2 + r] = area[2 + r] / (n < 1.0 ? 1.0 : n);
-            tile[3 - r] = tile[2 + r] * nat[1 - r] / nat[r];
+            tile[3 - r] = r == 0 ? tile[2] / nat.ratio : tile[3] * nat.ratio;
         }
         free(held);
     }
@@ -853,7 +932,9 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
         bp_radii(box, rect, &mark);
         bp_clip_to_area(box, rect, clip_kind, &mark);
     }
-    if (paints && kind == CSS_IMAGE_URL) {
+    if (paints && kind == CSS_IMAGE_URL && svg_image_is(st->ctx, img)) {
+        bp_layer_svg(st, &mark, url, img, tile, step);
+    } else if (paints && kind == CSS_IMAGE_URL) {
         DisplayTile t;
 
         for (k = 0; k < 4; k++) t.tile[k] = display_px(css_px(tile[k]));
@@ -1333,34 +1414,42 @@ static void bp_in_flow_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
  * `overflow-clip-margin: content-box` is the clip here). Next diff builds: `overflow-clip-margin` and the UA
  * rule, with this clip read from them. How its absence would show: an object under `overflow: visible` cut at
  * its content box. */
-static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, uint32_t w, uint32_t h,
-                          ImageOrientation orientation)
+static void bp_object_box(lxb_dom_element_t *el, const double own[2], CssPx obj[4], DisplayRRect *edge)
 {
     static const char *const PAD[4] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
-    bool swap = orientation >= IMAGE_ORIENTATION_LEFT_TOP;
-    const DisplayClip prior = display_list_clip(st->out);
-    DisplayRRect edge;
-    DisplayMark m;
-    CssPx box[4], obj[4], border[4], in[4], radii[4][2];
+    CssPx box[4], border[4], in[4], radii[4][2];
 
-    memset(&m, 0, sizeof m);
-    m.kind = DISPLAY_MARK_IMAGE;
-    m.whole_px = 1;
     bp_content_box_origin(el, &box[0], &box[1]);
     box[2] = used_value_content_px(el, false);
     box[3] = used_value_content_px(el, true);
-    object_fit_rect(el, box, css_px(swap ? h : w), css_px(swap ? w : h), obj);
+    object_fit_rect(el, box, css_px(own[0]), css_px(own[1]), obj);
     /* css-backgrounds-3 §4.3 "Corner Clipping": replaced content is "always trimmed to the content edge curve". */
     element_view_bounding_box_served_px(el, border, BP_ASKER);
     used_value_border_widths_px(el, in);
     for (int k = 0; k < 4; k++) in[k] = css_px_add(in[k], used_value_px(el, PAD[k]));
     used_value_inner_radii_px(el, border[2], border[3], in, radii);
     for (int k = 0; k < 4; k++) {
-        m.rect[k] = display_px(obj[k]);
-        edge.rect[k] = display_px(box[k]);
-        edge.radii[k][0] = display_px(radii[k][0]);
-        edge.radii[k][1] = display_px(radii[k][1]);
+        edge->rect[k] = display_px(box[k]);
+        edge->radii[k][0] = display_px(radii[k][0]);
+        edge->radii[k][1] = display_px(radii[k][1]);
     }
+}
+
+static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, uint32_t w, uint32_t h,
+                          ImageOrientation orientation)
+{
+    const bool swap = orientation >= IMAGE_ORIENTATION_LEFT_TOP;
+    const double own[2] = { swap ? h : w, swap ? w : h };
+    const DisplayClip prior = display_list_clip(st->out);
+    DisplayRRect edge;
+    DisplayMark m;
+    CssPx obj[4];
+
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_IMAGE;
+    m.whole_px = 1;
+    bp_object_box(el, own, obj, &edge);
+    for (int k = 0; k < 4; k++) m.rect[k] = display_px(obj[k]);
     /* THE PIXELS ENTER THE LIST BEFORE THE MARK THAT NAMES THEM, which is the order core/paint/display_list.h
        forces and the only one that works: `display_list_add_bitmap` ANSWERS the index, so a mark built first
        would carry a promise about a bitmap that had not arrived, and `display_list_append` asserts against
@@ -1396,6 +1485,27 @@ static ImageOrientation bp_image_orientation(JSContext *ctx, lxb_dom_element_t *
                                                                              CSS_KEYWORD_NONE));
 }
 
+/* SVG image `img` as the marks of its document in `el`'s object rectangle. False where it lays none. */
+static bool bp_svg_image(BpState *st, lxb_dom_element_t *el, JSValueConst img)
+{
+    const ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
+    const DisplayClip prior = display_list_clip(st->out);
+    const bool none[2] = { false, false };
+    const double content[2] = { used_value_content_px(el, false).px, used_value_content_px(el, true).px };
+    DisplayRRect edge;
+    double own[2];
+    CssPx obj[4];
+    size_t marks;
+
+    image_concrete_size(&natural, none, content, content, own);
+    bp_object_box(el, own, obj, &edge);
+    if (!(obj[2].px > 0) || !(obj[3].px > 0)) return false;
+    display_list_narrow_clip(st->out, &edge);
+    marks = svg_paint_image(svg_image_root(st->ctx, img), &natural, obj, st->out);
+    display_list_restore_clip(st->out, prior);
+    return marks > 0;
+}
+
 /* An image's ink: its decoded frame, or, before its first decode in this flow, a slot of its natural size that
    box_paint_ready fills once the decode has run at the rest unit. A decode that produced no frame lays no mark. */
 static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
@@ -1408,7 +1518,9 @@ static void bp_composite_image(BpState *st, lxb_dom_element_t *el)
         bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
         return;
     }
-    if (bitmap_image_frame(st->ctx, img, &rgba, &w, &h)) {
+    if (svg_image_is(st->ctx, img)) {
+        if (!bp_svg_image(st, el, img)) bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
+    } else if (bitmap_image_frame(st->ctx, img, &rgba, &w, &h)) {
         if (rgba != NULL) bp_composite_content_box(st, el, rgba, w, h, bp_image_orientation(st->ctx, el, img));
         else bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
     } else {
@@ -1506,6 +1618,11 @@ static void bp_marker_image(BpState *st, lxb_dom_element_t *marker, const ListMa
 
     if (!JS_IsObject(img)) {
         bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
+    } else if (svg_image_is(st->ctx, img)) {
+        const CssPx box[4] = { left, css_px_sub(baseline, image->height), image->width, image->height };
+        ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
+
+        svg_paint_image(svg_image_root(st->ctx, img), &natural, box, st->out);
     } else {
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;

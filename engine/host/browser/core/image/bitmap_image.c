@@ -5,6 +5,8 @@
 
 #include "check.h"
 #include "core/idl_slots.h"
+#include "core/layout/layout_job.h"
+#include "core/svg/svg_image.h"
 
 static double bi_num(JSContext *ctx, JSValueConst img, const char *name)
 {
@@ -85,6 +87,18 @@ bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img, ImageDecoder **c
     px = JS_GetPropertyStr(ctx, img, "pixels");
     if (!JS_IsUndefined(px)) {
         JS_FreeValue(ctx, px);
+        return true;
+    }
+    if (svg_image_is(ctx, img)) {
+        LayoutJob *job = layout_job_new();   /* the paint reads the document's computed values */
+
+        bitmap_image_size(ctx, img, &w, &h);
+        layout_job_enter(job);
+        rgba = svg_image_raster(ctx, img, w, h, (int)w, (int)h);
+        layout_job_leave(job);
+        layout_job_free(job);
+        px = rgba != NULL ? JS_NewArrayBuffer(ctx, rgba, (size_t)w * h * 4, bi_free_pixels, NULL, false) : JS_NULL;
+        CHECK(!JS_IsException(px) && JS_SetPropertyStr(ctx, img, "pixels", px) >= 0, "bitmap image: OOM holding an SVG image");
         return true;
     }
     buf = JS_GetPropertyStr(ctx, img, "bytes");

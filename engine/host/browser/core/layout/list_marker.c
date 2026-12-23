@@ -15,7 +15,7 @@
 #include "core/css/style_image.h"
 #include "core/dom/document.h"
 #include "core/dom/pseudo_element.h"
-#include "core/image/bitmap_image.h"
+#include "core/image/image_resource.h"
 #include "core/image/image_orientation.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/counters_attachment_context.h"
@@ -194,12 +194,11 @@ static lxb_dom_element_t *lm_item(lxb_dom_element_t *marker)
     return pe->originating;
 }
 
+/* Blink's ListMarker sizes an image that states no size in a square of half the font's ascent. */
 bool list_marker_image(lxb_dom_element_t *marker, ListMarkerImage *out)
 {
     lxb_dom_element_t *item = lm_item(marker);
     JSContext *ctx = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(item)->owner_document));
-    ImageOrientation o;
-    uint32_t w = 0, h = 0, dw = 0, dh = 0;
     double dppx = 1.0;
     JSValue img;
 
@@ -210,11 +209,17 @@ bool list_marker_image(lxb_dom_element_t *marker, ListMarkerImage *out)
     if (out->url == NULL) return false;
     img = style_image_bitmap(ctx, out->url);
     if (JS_IsObject(img)) {
-        bitmap_image_size(ctx, img, &w, &h);
-        o = bitmap_image_drawn_orientation(ctx, img, !css_computed_keyword_is(marker, "image-orientation", CSS_KEYWORD_NONE));
-        image_orientation_drawn_size(o, w, h, &dw, &dh);
-        out->width = css_px(dw / dppx);
-        out->height = css_px(dh / dppx);
+        const double line = css_font_ascent_px(marker).px / 2.0, dflt[2] = { line, line };
+        const bool none[2] = { false, false };
+        ImageNaturalSize n =
+            image_resource_natural_size(ctx, img, !css_computed_keyword_is(marker, "image-orientation", CSS_KEYWORD_NONE));
+        double size[2];
+
+        n.width /= dppx;
+        n.height /= dppx;
+        image_concrete_size(&n, none, dflt, dflt, size);
+        out->width = css_px(size[0]);
+        out->height = css_px(size[1]);
     }
     JS_FreeValue(ctx, img);
     return true;

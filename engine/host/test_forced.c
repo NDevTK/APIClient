@@ -2607,6 +2607,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/hiddenpaint.h"
 #include "fixture/namealias.h"
 #include "fixture/maskimage.h"
+#include "fixture/svgimage.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -3484,6 +3485,7 @@ TF_DOCS[] = {
     { "hiddenpaint", HTML_HIDDENPAINT },
     { "namealias", HTML_NAMEALIAS },
     { "maskimage", HTML_MASKIMAGE },
+    { "svgimage", HTML_SVGIMAGE },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
