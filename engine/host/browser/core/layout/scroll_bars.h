@@ -1,6 +1,6 @@
-/* The scroll bars a scroll container has, and the room they take from it: css-overflow-3 §5.1 "Scrollbar Contributions to Sizing",
- * as Chrome 159.0.8154.112 shows them on desktop Linux, classic bars "between the padding area and the border area", the vertical
- * one on the left where the container's `direction` is `rtl`.
+/* The scroll bars a scroll container has, and the room they take from it: css-overflow-3 §5.1 "Scrollbar Contributions to
+ * Sizing", as Chrome 159.0.8154.112 shows them on desktop Linux, classic bars "between the padding area and the border
+ * area", the vertical one on the left where the container's `direction` is `rtl`.
  *
  * Whether an `overflow: auto` container has one is found by laying its content out: "UAs must start with the assumption that no
  * scrollbars are needed, and recalculate sizes if it turns out they are". The bar the content went past the edge for narrows it,
@@ -19,9 +19,9 @@
 #include "core/css/css_length.h"
 #include "core/layout/layout_question.h"
 
-/* Whether `el` has the bar down its `side`, or the one along its bottom; none for a box that is no scroll container. And the same of
-   the window over `doc`, which the overflow of the root element or of `body` gives it (core/layout/scroll_container.h). False ("not
-   yet") while a layout it depends on is deferred. */
+/* Whether `el` has the bar down its `side`, or the one along its bottom; none for a box that is no scroll container. And the
+   same of the window over `doc`, which the overflow of the root element or of `body` gives it
+   (core/layout/scroll_container.h). False ("not yet") while a layout it depends on is deferred. */
 bool scroll_bar_ask(lxb_dom_element_t *el, bool side, bool *out);
 bool scroll_bar_window_ask(lxb_dom_node_t *doc, bool side, bool *out);
 /* The room they take on one axis, and what of it is before the content: the vertical bar's under `rtl`. */
@@ -43,9 +43,9 @@ CssPx scroll_bars_forced_px(lxb_dom_element_t *el, bool vertical);
    gives. */
 CssPx scroll_bars_window_forced_px(lxb_dom_node_t *doc, bool vertical);
 
-/* An `auto` container's own content height is measured in a trial with no bar down its side: a box as high as its content needs none,
-   and one held to less is that high whatever the measurement. `begin` enters it with `room` what the one along the bottom
-   adds to it, and `end` leaves it, in the frame that began it. False is "not yet", with
+/* An `auto` container's own content height is measured in a trial with no bar down its side: a box as high as its content
+   needs none, and one held to less is that high whatever the measurement. `begin` enters it with `room` what the one along
+   the bottom adds to it, and `end` leaves it, in the frame that began it. False is "not yet", with
    none entered. */
 typedef struct { CssPx room; uint32_t outer; bool entered; } ScrollBarsMeasure;
 bool scroll_bars_measure_begin(ScrollBarsMeasure *m, lxb_dom_element_t *el);

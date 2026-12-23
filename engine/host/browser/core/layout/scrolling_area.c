@@ -957,7 +957,8 @@ bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
             lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(q.element)->owner_document);
             CssPx extent;
 
-            if (!scrolling_area_viewport_ending_edge_ask(doc) || !scroll_bars_window_extent_ask(doc, vertical, &extent)) return false;
+            if (!scrolling_area_viewport_ending_edge_ask(doc) || !scroll_bars_window_extent_ask(doc, vertical, &extent))
+                return false;
             sa_walk_viewport(&c.area, doc, extent, vertical);
         } else if (edge) {
             c.area.vertical = vertical;
@@ -978,12 +979,16 @@ bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
         thread_work_charge(THREAD_WORK_BOX_READ, 1);
         layout_job_walk_stage(q.kind, q.element, &c);
     }
-    /* Nor does what is in a box with no extent across the axis (Chrome 159.0.8154.112). */
+    /* Nor does in-flow content with no extent across the axis (Chrome 159.0.8154.112), which is as wide as its container and,
+       in a block container, as high as it is laid out. */
     if (c.area.pads && (vertical || !used_value_height_behaves_as_auto(c.area.root))) {
-        CssPx across;
+        CssPx across, laid = css_px(0.0);
 
         if (!used_value_padding_edge_ask(c.area.root, !vertical, &across)) return false;
-        if (across.px <= 0.0) c.area.pads = false;
+        if (across.px <= 0.0 && !vertical && sa_is_block_container(c.area.root) &&
+            !block_flow_laid_out_height_ask(c.area.root, &laid))
+            return false;
+        if (across.px <= 0.0 && laid.px <= 0.0) c.area.pads = false;
     }
     a->px = sa_walk_extent(&c.area);
     return true;

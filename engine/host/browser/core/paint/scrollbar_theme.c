@@ -13,7 +13,10 @@ enum { ST_THICKNESS = 15, ST_BUTTON = 18, ST_THUMB_THICKNESS = 9, ST_THUMB_MINIM
 static float st_proportion(bool thin) { return thin ? 2.0f / 3.0f : 1.0f; }
 
 /* base::ClampRound of a theme's length. */
-static int st_scaled(int length, double ratio, bool thin) { return (int)lroundf((float)length * st_proportion(thin) * (float)ratio); }
+static int st_scaled(int length, double ratio, bool thin)
+{
+    return (int)lroundf((float)length * st_proportion(thin) * (float)ratio);
+}
 
 int scrollbar_theme_thickness(double ratio, bool thin) { return st_scaled(ST_THICKNESS, ratio, thin); }
 
@@ -21,7 +24,8 @@ int scrollbar_thumb_offset(const ScrollbarThumb *t, double scroll)
 {
     float pos;
 
-    DCHECKF(t->ratio > 0.0 && t->range > 0.0 && t->travel >= 0.0 && isfinite(t->start), "a thumb of (%g, %g, %g, %g) moves nowhere",
+    DCHECKF(t->ratio > 0.0 && t->range > 0.0 && t->travel >= 0.0 && isfinite(t->start),
+            "a thumb of (%g, %g, %g, %g) moves nowhere",
             t->ratio, t->start, t->range, t->travel);
     /* ScrollbarTheme::ThumbPosition. */
     pos = (float)(fmin(fmax(scroll * t->ratio - t->start, 0.0), t->range) * t->travel / t->range);
@@ -84,7 +88,7 @@ void scrollbar_theme_arrow(int across, int along, bool forward, ScrollbarArrow *
     }
 }
 
-/* kColorWebNativeControlScrollbarTrack, its button and corner twins, and the thumb's and the arrows' colour, which has a contrast of
-   1.8 with it. */
+/* kColorWebNativeControlScrollbarTrack, its button and corner twins, and the thumb's and the arrows' colour, which has a
+   contrast of 1.8 with it. */
 uint32_t scrollbar_theme_track_color(bool dark) { return dark ? 0x2c2c2c : 0xfcfcfc; }
 uint32_t scrollbar_theme_thumb_color(bool dark) { return dark ? 0x9f9f9f : 0x8b8b8b; }

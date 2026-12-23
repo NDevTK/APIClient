@@ -10,8 +10,8 @@
 #include "core/css/css_length.h"
 #include "core/paint/scrollbar_theme.h"
 
-/* One bar: its rectangle (x, y, width, height) in whole device pixels from the set's `at`; its parts, along it; and what moves its thumb. `visible` is what the box shows, in CSS pixels. Without `shown` there is
-   none. */
+/* One bar: its rectangle (x, y, width, height) in whole device pixels from the set's `at`; its parts, along it; and what
+   moves its thumb. `visible` is what the box shows, in CSS pixels. Without `shown` there is none. */
 typedef struct {
     bool           shown;
     int            frame[4];
@@ -20,9 +20,9 @@ typedef struct {
     double         visible;
 } Scrollbar;
 
-/* `ratio` is the device pixels of a CSS one, and `at` where the border box begins in those of the coordinates it was given in. `bar`
-   holds the one along the bottom, then the one down the side; `corner` is what is between two of them, or beside one of a box
-   that is resized by it, with no width where there is none. */
+/* `ratio` is the device pixels of a CSS one, and `at` where the border box begins in those of the coordinates it was given
+   in. `bar` holds the one along the bottom, then the one down the side; `corner` is what is between two of them, or beside
+   one of a box that is resized by it, with no width where there is none. */
 typedef struct {
     double    ratio, at[2];
     Scrollbar bar[2];
@@ -30,8 +30,9 @@ typedef struct {
 } ScrollbarSet;
 
 /* The bars of scroll container `el`, whose border box is `box` in CSS pixels, or with NULL those of the window over `doc`, whose
-   coordinates are the client's. The box is put on whole device pixels as its background is, or `on_plane`, where the coordinates are
-   a transformed box's own, has whole ones of its own wherever it begins. False ("not yet") while a layout they read is deferred. */
+   coordinates are the client's. The box is put on whole device pixels as its background is, or `on_plane`, where the
+   coordinates are a transformed box's own, has whole ones of its own wherever it begins. False ("not yet") while a layout
+   they read is deferred. */
 bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const CssPx box[4], bool on_plane, ScrollbarSet *out);
 
 #endif

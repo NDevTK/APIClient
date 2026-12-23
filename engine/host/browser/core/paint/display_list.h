@@ -471,8 +471,8 @@ typedef struct {
 
 /* A place ink stands in, Blink's TransformPaintPropertyNode: what it moves with, or the plane a transform lays it on. A place's
    number is its index + 1, 0 for the window, which nothing moves.
-     - A scroll translation, where `matrix`, `sticky` and `thumb` are 0. Its ink's coordinates are `parent`'s as the list was painted, and
-       at another scroll position of `scroller` it stands elsewhere by the difference, and by what `parent` moves.
+     - A scroll translation, where `matrix`, `sticky` and `thumb` are 0. Its ink's coordinates are `parent`'s as the list was
+       painted, and at another scroll position of `scroller` it stands elsewhere by the difference, and by what `parent` moves.
      - A sticky translation, where `sticky` names the box's rule: the same, by the difference its shift takes.
      - A thumb, where `thumb` names what moves it: the same, by the difference in how far it is along its track.
      - A plane, where `matrix` names the map from its own coordinates to `parent`'s. Its ink is drawn into the image of the

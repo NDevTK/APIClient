@@ -28,8 +28,9 @@ static double dlp_scale(const DisplayList *dl, const DisplayPlace *p, double out
     return p->matrix == 0 ? outer : outer * display_matrix_even_scale(dl->matrix[p->matrix - 1].m);
 }
 
-/* How far its own scroll container, or its own rule where it is sticky or a thumb, has moved place `i` (an index) on axis `k`, in CSS pixels.
-   `stuck` holds how far each sticky place before it, by number, is shifted inside its scroll container, and takes `i`'s. */
+/* How far its own scroll container, or its own rule where it is sticky or a thumb, has moved place `i` (an index) on axis
+   `k`, in CSS pixels. `stuck` holds how far each sticky place before it, by number, is shifted inside its scroll container,
+   and takes `i`'s. */
 static double dlp_moved(const DisplayList *dl, size_t i, const double (*scroll)[2], double (*stuck)[2], int k)
 {
     const DisplayPlace *p = &dl->place[i];
@@ -40,7 +41,8 @@ static double dlp_moved(const DisplayList *dl, size_t i, const double (*scroll)[
     if (p->thumb != 0) {
         const DisplayThumb *t = &dl->thumb[p->thumb - 1];
 
-        return t->vertical == (uint32_t)k ? -(scrollbar_thumb_offset(&t->rule, scroll[t->scroller][k]) / t->rule.ratio) - p->at[k] : 0.0;
+        return t->vertical == (uint32_t)k ? -(scrollbar_thumb_offset(&t->rule, scroll[t->scroller][k]) / t->rule.ratio) - p->at[k]
+                                        : 0.0;
     }
     if (p->sticky == 0) return scroll[p->scroller][k] - p->at[k];
     s = &dl->sticky[p->sticky - 1];

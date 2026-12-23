@@ -1169,7 +1169,8 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
                       : "a write of what it reads did not call layout_input_written");
     /* An answer that tells of scroll bars is computed from the answers of the trials that found them, several of them of one
        question; which it reads is a matter of what the path asked first. */
-    DCHECKF(costs || sizing_reads_tell_of_bars(s->reads), "%s, served, costs what it does not where nothing else was asked before: a charge its computation makes "
+    DCHECKF(costs || sizing_reads_tell_of_bars(s->reads), "%s, served, costs what it does not where nothing else was asked before: a "
+            "charge its computation makes "
             "depends on what the job held already, or is made in no account of its own (core/layout/layout_cost.h)",
             layout_question_ask(q, abuf, sizeof abuf));
 #else

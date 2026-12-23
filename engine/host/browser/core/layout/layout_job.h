@@ -125,22 +125,17 @@ typedef struct {
     CssPx px;
 } LayoutMaybePx;
 
-/* What a stacked question answers, one member per kind: `bf` for LAYOUT_Q_BF_BOX and LAYOUT_Q_BF_WALK, `grid`
-   for LAYOUT_Q_GRID_AXIS (core/layout/grid_track.c's sized axis, held in the job's answer storage),
-   `flex_cross` for LAYOUT_Q_FLEX_CROSS (a content-box extent), `flex_lines` for LAYOUT_Q_FLEX_LINES
-   (core/layout/flex_line.c's members and used main sizes, in the answer storage), and `flex_place` for
-   LAYOUT_Q_FLEX_PLACE (core/layout/flex_position.c's placement of every element item, in the answer storage).
-   `intrinsic` for LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes), `content` for
-   LAYOUT_Q_CONTENT_BOX (core/layout/used_value.h's content extent), `origin` for LAYOUT_Q_ORIGIN
-   (core/layout/flow_position.h's border-box origin), `flex_main_block` for LAYOUT_Q_FLEX_MAIN_BLOCK (a
-   `column` container's automatic block size, core/layout/flex_intrinsic_size.h), `px` for
-   LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length) and LAYOUT_Q_SCROLLING_AREA, and `table_widths` and `table_heights` for
-   LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS (core/layout/table_width.h's and table_height.h's answers,
-   in the answer storage), `float_box` for LAYOUT_Q_FLOAT_PLACE (core/layout/float_placement.h's margin box),
-   `maybe` for LAYOUT_Q_BASELINE (core/layout/box_baseline.h's) and LAYOUT_Q_CB_EXTENT, `sized` for
-   LAYOUT_Q_UV_SIZED (both core/layout/used_value.h's), `scroll_bar` for LAYOUT_Q_SCROLL_BARS
-   (core/layout/scroll_bars.h's), and `percentage_height` for LAYOUT_Q_PERCENTAGE_HEIGHT
-   (core/layout/percentage_height.h's). */
+/* What a stacked question answers, one member per kind; a pointer is into the job's answer storage.
+   `px` answers LAYOUT_Q_USED_VALUE_PX and LAYOUT_Q_SCROLLING_AREA (core/layout/used_value.h's used length), `sized`
+   LAYOUT_Q_UV_SIZED and `content` LAYOUT_Q_CONTENT_BOX (its content extent), and `maybe` LAYOUT_Q_BASELINE
+   (core/layout/box_baseline.h) and LAYOUT_Q_CB_EXTENT; `scroll_bar` LAYOUT_Q_SCROLL_BARS (core/layout/scroll_bars.h);
+   `intrinsic` LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes); `origin` LAYOUT_Q_ORIGIN
+   (core/layout/flow_position.h's border-box origin); `bf` LAYOUT_Q_BF_BOX and LAYOUT_Q_BF_WALK; `grid`
+   LAYOUT_Q_GRID_AXIS (core/layout/grid_track.c's sized axis); `flex_cross`, `flex_lines`, `flex_place` and
+   `flex_main_block` the LAYOUT_Q_FLEX_ kinds of their names (core/layout/flex_line.c, flex_position.c and
+   flex_intrinsic_size.h); `table_widths` and `table_heights` LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS
+   (core/layout/table_width.h, table_height.h); `float_box` LAYOUT_Q_FLOAT_PLACE's margin box
+   (core/layout/float_placement.h); `percentage_height` LAYOUT_Q_PERCENTAGE_HEIGHT (core/layout/percentage_height.h). */
 struct GridAxisAnswer;
 struct TableUsedWidths;
 struct TableUsedHeights;
@@ -366,7 +361,8 @@ bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out);
 /* What the job has answered LAYOUT_Q_SCROLL_BARS question `q` in the current sizing context, for the context's own answers, which
    no computation has asked; false where it has not. It outlives a shed of the answers, since which of them hold turns on it.
    Two containers' answers may hold on each other's, one's found while the other was tried: they do where each has the bars the
-   other was found with. `rest_on` gives its reads and its cost, beside the answer's own, to who reads an answer that holds on it. */
+   other was found with. `rest_on` gives its reads and its cost, beside the answer's own, to who reads an answer that holds
+   on it. */
 bool layout_job_found_bar(LayoutQuestion q, bool *out);
 void layout_job_rest_on_bar(LayoutQuestion q);
 
