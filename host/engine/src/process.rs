@@ -455,14 +455,26 @@ impl EngineProcess {
             .send(call.encode());
     }
 
-    /// One call: the answer still owed (the module's `Ready`) first, then the call's frame out and its answer.
+    /// The module's `Ready` taken, the one answer owed with no call out. Any other is the zone's driver's to take from its
+    /// pump (`step_event`, `ahead_event`), which would wait for it without end were it taken here.
+    fn settled(&mut self) -> Result<(), EngineFailure> {
+        debug_assert!(
+            matches!(self.owed, None | Some(AnswerType::Ready)),
+            "the engine process was called while it owes the {:?} answer a driver waits for",
+            self.owed
+        );
+        if self.owed.is_some() {
+            self.answer()?;
+        }
+        Ok(())
+    }
+
+    /// One call: its frame out and its answer.
     fn call(&mut self, call: Call) -> Result<Event, EngineFailure> {
         if let Some(f) = &self.broken {
             return Err(f.clone());
         }
-        if self.owed.is_some() {
-            self.answer()?;
-        }
+        self.settled()?;
         self.owed = Some(
             call.answer_type()
                 .expect("the zone calls the process with calls that have answers"),
@@ -595,9 +607,7 @@ impl EngineProcess {
         if let Some(f) = &self.broken {
             return Err(f.clone());
         }
-        if self.owed.is_some() {
-            self.answer()?;
-        }
+        self.settled()?;
         let room = room_share(
             &self.spill,
             self.peer.as_ref().expect("a live process has its peer"),
@@ -614,9 +624,7 @@ impl EngineProcess {
         if let Some(f) = &self.broken {
             return Err(f.clone());
         }
-        if self.owed.is_some() {
-            self.answer()?;
-        }
+        self.settled()?;
         self.leave_owed(Call::PaintAhead(u64::from(margin)));
         Ok(())
     }
