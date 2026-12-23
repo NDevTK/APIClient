@@ -268,7 +268,10 @@ enum Delivery {
     HistoryEntry(String),
     /// The person asked to close the browser (qjs_person_quit), written before the instance's next step.
     PersonQuit,
-    PersonLeave,
+    /// The person navigated away from the instance's page, or `closed` it (qjs_person_leave): the last of their acts on it.
+    PersonLeave {
+        closed: bool,
+    },
     /// The display's next reading the person's window stated with a resize (qjs_person_display), which the
     /// solving instance re-executing the person's world adopts before that world's resize act is relayed.
     PersonDisplay(String),
@@ -2486,9 +2489,6 @@ impl Session {
         *until = Some(Instant::now() + UNLOAD_TIMEOUT);
         match asked.front() {
             Some(&at) => {
-                let i = self.index_of(at);
-                self.instances[i].quits_owed += 1;
-                self.handed_person(i, "quit", None, serde_json::json!({}));
                 self.deliver(at, Delivery::PersonQuit);
             }
             None => {
@@ -2942,7 +2942,7 @@ impl Session {
             return false;
         }
         self.instances[i].left = true;
-        self.deliver(old, Delivery::PersonLeave);
+        self.deliver(old, Delivery::PersonLeave { closed: false });
         true
     }
 
@@ -3203,18 +3203,14 @@ impl Session {
                 v.owed.clear();
                 v.check = None;
             }
-            // The close supersedes a navigation whose check was not written yet.
+            // The close supersedes a check of the page's unloading that was not written yet, a navigation's or the quit's.
             self.instances[i]
                 .inbox
-                .retain(|d| !matches!(d, Delivery::PersonNavigate));
+                .retain(|d| !matches!(d, Delivery::PersonNavigate | Delivery::PersonQuit));
             self.instances[i].left = true;
             self.instances[i].close = Close::Running;
             self.instances[i].close_until = Some(Instant::now() + UNLOAD_TIMEOUT);
-            if let Err(f) = self.named(i, |s| s.instances[i].process.qjs_person_leave(true)) {
-                self.fail_instance(i, f);
-                continue;
-            }
-            self.handed_person(i, "leave", None, serde_json::json!({"closed": true}));
+            self.deliver(at, Delivery::PersonLeave { closed: true });
         }
     }
 
@@ -5718,10 +5714,14 @@ impl Session {
                     self.handed_person(i, "command", None, serde_json::json!({"command": command}));
                 }
                 Delivery::HistoryEntry(record) => me.process.qjs_seat_history_entry(&record)?,
-                Delivery::PersonQuit => me.process.qjs_person_quit()?,
-                Delivery::PersonLeave => {
-                    me.process.qjs_person_leave(false)?;
-                    self.handed_person(i, "leave", None, serde_json::json!({"closed": false}));
+                Delivery::PersonQuit => {
+                    me.process.qjs_person_quit()?;
+                    me.quits_owed += 1;
+                    self.handed_person(i, "quit", None, serde_json::json!({}));
+                }
+                Delivery::PersonLeave { closed } => {
+                    me.process.qjs_person_leave(closed)?;
+                    self.handed_person(i, "leave", None, serde_json::json!({"closed": closed}));
                 }
                 Delivery::PersonDisplay(lines) => {
                     me.process.qjs_person_display(lines.as_bytes())?

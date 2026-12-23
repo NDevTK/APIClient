@@ -1412,6 +1412,21 @@ void grid_track_sizes(lxb_dom_element_t *container, bool vertical, const CssPx *
     LAYOUT_READ(grid_track_sizes_ask(container, vertical, sizes, n));
 }
 
+bool grid_container_tracks_ask(lxb_dom_element_t *container, bool vertical, CssPx *lo, CssPx *hi)
+{
+    const struct GridAxisAnswer *a;
+
+    if (!gt_axis_ask(container, vertical, GRID_SIZING_AVAILABLE, false, &a)) return false;
+    *lo = *hi = css_px(0.0);
+    for (size_t k = 0; k < a->ntracks; k++) {
+        const CssPx end = css_px_add(a->offset[k], a->base[k]);
+
+        *lo = k == 0 ? a->offset[k] : css_px_min(*lo, a->offset[k]);
+        *hi = k == 0 ? end : css_px_max(*hi, end);
+    }
+    return true;
+}
+
 bool grid_container_max_content_block_size_ask(lxb_dom_element_t *container, bool as_if_empty, CssPx *out)
 {
     const struct GridAxisAnswer *a;

@@ -25,6 +25,7 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/used_value.h"
 #include "solver/rest_unit.h"
 
@@ -72,7 +73,7 @@ typedef ElementScrollingBox EsBox;
 static void es_box_open_element(lxb_dom_element_t *el, JSContext *dctx, EsBox *b)
 {
     FlowPoint o = flow_padding_box_origin(el);
-    double dx, dy;
+    CssPx d[2];
     int a;
 
     DCHECK(scroll_container_is(el),
@@ -85,12 +86,12 @@ static void es_box_open_element(lxb_dom_element_t *el, JSContext *dctx, EsBox *b
        scrollable overflow area can be viewed) COINCIDES WITH ITS PADDING BOX, and is called the scrollport."
        That is the rectangle §6.1 aligns against, and CSSOM VIEW §2's own scrolling-area table is stated over
        the same two padding edges — one rectangle, one derivation (core/layout/flow_position.h). */
-    if (element_scroll_position_displacement(el, &dx, &dy)) {
-        dx += viewport_window_scroll(dctx, false);
-        dy += viewport_window_scroll(dctx, true);
+    if (element_scroll_position_displacement(el, d)) {
+        d[ES_X] = css_px_add(d[ES_X], css_px(viewport_window_scroll(dctx, false)));
+        d[ES_Y] = css_px_add(d[ES_Y], css_px(viewport_window_scroll(dctx, true)));
     }
-    b->lo[ES_X] = css_px_sub(o.x, css_px(dx));
-    b->lo[ES_Y] = css_px_sub(o.y, css_px(dy));
+    b->lo[ES_X] = css_px_sub(o.x, d[ES_X]);
+    b->lo[ES_Y] = css_px_sub(o.y, d[ES_Y]);
     for (a = ES_X; a <= ES_Y; a++) {
         bool vertical = (a == ES_Y);
 
@@ -131,7 +132,12 @@ static void es_box_open_viewport(lxb_dom_node_t *doc, JSContext *dctx, EsBox *b)
  * same function. */
 static double es_clamp(const EsBox *b, int axis, double v)
 {
-    return element_scrolling_clamp_position(v, b->area[axis].px, b->extent[axis].px, b->ending_at_hi[axis]);
+    /* §4's and §6.1's positions are doubles; Chrome 159.0.8154.112 scrolls by whole device pixels, between edges that are at
+       whole ones, so what is scrolled is drawn as it was, elsewhere. */
+    const double ratio = viewport_device_pixel_ratio(b->dctx), area = floor(b->area[axis].px * ratio + 0.5);
+
+    return element_scrolling_clamp_position(floor(v * ratio + 0.5), area, fmin(area, floor(b->extent[axis].px * ratio + 0.5)),
+                                            b->ending_at_hi[axis]) / ratio;
 }
 
 double element_scrolling_clamp_position(double v, double area_extent, double box_extent,
@@ -364,7 +370,7 @@ bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_e
 {
     JSContext *dctx;
     FlowPoint o;
-    CssPx px;
+    CssPx px, shift[2];
     int a;
 
     DCHECK(el != NULL, "§6.1's scrolling box of an element was opened with no element");
@@ -374,7 +380,7 @@ bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_e
            "ACTIVE document — §6's own steps 3 to 6 return before step 10 for exactly that document, so the "
            "caller's order has come apart");
     /* The box's layout, asked first, so the open below reads answered values. */
-    if (!flow_padding_box_origin_ask(el, &o)) return false;
+    if (!flow_padding_box_origin_ask(el, &o) || !sticky_position_shift_ask(el, shift)) return false;
     for (a = ES_X; a <= ES_Y; a++)
         if (!used_value_padding_edge_ask(el, a == ES_Y, &px)) return false;
     es_box_open_element(el, dctx, &m->box);
@@ -439,7 +445,7 @@ static bool es_box_layout_ask(lxb_dom_element_t *el)
 {
     LayoutJobDrive d;
     FlowPoint o;
-    CssPx px;
+    CssPx px, shift[2];
     bool ready = false;
 
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
@@ -447,7 +453,7 @@ static bool es_box_layout_ask(lxb_dom_element_t *el)
     /* Each pass computes the questions the last one suspended, up to the drive's allowances, then asks again. */
     while (!ready && block_flow_drive_deferred(&d)) {
         ready = flow_padding_box_origin_ask(el, &o) && used_value_padding_edge_ask(el, false, &px) &&
-                used_value_padding_edge_ask(el, true, &px);
+                used_value_padding_edge_ask(el, true, &px) && sticky_position_shift_ask(el, shift);
         DCHECK(ready || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
                "a scrolling box's own layout answered \"not yet\" with no question suspended and no allowance "
                "spent, so its next activation would ask the same thing for ever");

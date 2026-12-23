@@ -13,14 +13,10 @@
 #include "core/graphics/rasterizer.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-/* A COVERAGE WITHIN THIS OF 0 OR 1 IS SNAPPED TO IT, AND THE NUMBER IS DERIVED RATHER THAN PICKED. The
-   accumulation of a shape's interior reaches 1 up to the rounding of a few hundred additions, so without a
-   snap the interior of every filled shape would be a run of distinct values a hair under 1 — one span per
-   pixel, and a span count that measured floating-point noise rather than the shape. 1e-9 of coverage cannot
-   move any quantization of 2^29 levels or fewer, which covers the 8-bit surface this engine composites into
-   and a 16-bit one besides. A consumer that wants finer coverage than that is the one that has to revisit
-   it, and there is none. */
-#define RASTER_COVERAGE_SNAP 1e-9
+/* The steps of a coverage. The accumulation reaches a shape's coverage up to the rounding of a few hundred additions, which
+   differs with where the shape stands: on a step, its interior is one span at 1, and the shape a whole number of pixels away has
+   the same coverages, so its pixels round alike. The step is below what an 8-bit or a 16-bit surface can show. */
+#define RASTER_COVERAGE_STEPS 1048576.0
 
 /* THE RESIDUAL A ROW'S ACCUMULATION IS HELD TO, relative to the row's own total absolute mass. It is loose by
    three or four orders of magnitude against the worst-case rounding of a million additions and still tight
@@ -60,12 +56,14 @@
  *
  * `raster_mean_below` is L. It is written in terms of the distance from the column edge rather than in
  * absolute coordinates so that a path far from the origin does not lose the difference to cancellation. */
+#define RASTER_STEEP_PX 1e-6   /* an edge that moves less over a row is read as a vertical one: the quotient below would divide
+                                  the last bits of its operands by it, and answers 0 for 1 at a width of one of them */
 static double raster_mean_below(int k, double x0, double x1)
 {
     double u = (double)k + 1.0, s0, s1, f0, f1;
 
-    if (x1 <= x0) {
-        double c = u - x0;
+    if (x1 - x0 < RASTER_STEEP_PX) {
+        double c = u - (x0 + x1) / 2.0;
 
         return c <= 0.0 ? 0.0 : (c >= 1.0 ? 1.0 : c);
     }
@@ -95,8 +93,7 @@ static double raster_fold(double count, RasterFillRule rule)
         c = fmod(fabs(count), 2.0);
         if (c > 1.0) c = 2.0 - c;
     }
-    if (c < RASTER_COVERAGE_SNAP) c = 0.0;
-    else if (c > 1.0 - RASTER_COVERAGE_SNAP) c = 1.0;
+    c = rint(c * RASTER_COVERAGE_STEPS) / RASTER_COVERAGE_STEPS;
     /* ASSERTED WHERE IT IS COMPUTED AND NOT WHERE IT IS USED. Every operand above is this file's own — the
        accumulation is this file's arithmetic over a closed chain the flattener guarantees — so a value out of
        range is this component's logic having gone wrong and never a number a caller passed. */

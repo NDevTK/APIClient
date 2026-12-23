@@ -307,6 +307,13 @@ typedef struct {
     double corner[2];
 } ElementViewFrame;
 
+/* The frame of `root`, one css_transform_paints_apart answers for, into `out`, and where client point (x, y) is on its plane into
+   `at`, for a caller that tests the point against rectangles read in the frame. False where the plane has no such point: it is
+   seen edge on, or the point is past its horizon. The caller has asked element_view_layout_point_ask(root). */
+bool element_view_frame_point(lxb_dom_element_t *root, double x, double y, ElementViewFrame *out, double at[2]);
+/* element_view_client_rects_px in `frame`, NULL for the client coordinates. */
+size_t element_view_client_rects_in_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx (**out)[4]);
+
 /* The frame of `el` into `out`, and into `m`, row by row, the 3x3 matrix from a point of it to one of `outer`, the frame `el`
    is painted in, with the facts it was read from in `*env`. The matrix of a scale by one factor, a mirroring or a quarter
    turn has no translation, which is the frame's own offset: it then takes whole pixels to whole pixels. The corner under any
@@ -325,9 +332,9 @@ void element_view_border_box_served_px(const ElementViewFrame *frame, lxb_dom_el
 
 /* The client point (x, y) in the space `el` is laid out in, the initial containing block's with no scroll position and
    no transform: the inverse of what maps `el`'s client rectangles. It is the point itself where a transform on the way
-   has no inverse. `ask` asks the layout it reads, as element_view_client_rects_ask does. */
+   has no inverse, and the answer is false. `ask` asks the layout it reads, as element_view_client_rects_ask does. */
 bool element_view_layout_point_ask(lxb_dom_element_t *el);
-void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2]);
+bool element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2]);
 
 /* The rectangle `el`'s content clip clips to (CSSOM View's content clip, css-overflow-3 §3.1), in client
    coordinates as the entry above answers, x, y, width and height into `out`: the padding box, which
