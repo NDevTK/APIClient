@@ -88,7 +88,7 @@ host.stderr.on('data', (d) => { err += d; });
 // Each act follows what the one before led to. A step that leads nowhere is waited for 60 s, and the acts end there.
 let gone = null;
 const ended = new Promise((r) => host.on('close', (c, sig) => r(gone = sig || String(c))));
-const shown = () => [...err.matchAll(/^\[host\] @SHOWN (.*)$/gm)].map((m) => JSON.parse(m[1]).url
+const shown = () => [...err.matchAll(/^\[host\] @SHOWN (.*)\n/gm)].map((m) => JSON.parse(m[1]).url
   .replace(own, 'near').replace(far, 'far'));
 const until = async (met) => {
   for (const end = Date.now() + 60000; !met() && gone === null && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
