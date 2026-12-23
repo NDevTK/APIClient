@@ -5377,10 +5377,9 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         return out;
     }
     case CSS_RESOLVED_BORDER_SPACING: {
-        /* §9 makes this property's resolved value its COMPUTED value, and CSS 2.1 §17.6.1 "The separated
-           borders model" makes that "two absolute lengths" — so §6.7.2 serializes both, in §17.6.1's own order
-           (horizontal first), which is the order the `Value:` line is read in and the order every user agent
-           reports. The computed value is asked for AS ONE rather than re-derived from the cascade here, for
+        /* §9 makes this property's resolved value its computed value, CSS 2.1 §17.6.1 "The separated borders model"'s
+           "two absolute lengths", the horizontal first, and one where the two are the same (Chrome 159.0.8154.112).
+           The computed value is asked for AS ONE rather than re-derived from the cascade here, for
            the same reason the transform arm above does: §17.6.1's derivation absolutizes, and a resolved value
            built from the SPECIFIED value would report a `1em` spacing as `1em`. */
         CssBorderSpacing bs = css_computed_border_spacing(el);
@@ -5392,7 +5391,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         both = lexbor_malloc(n);
         CHECK(both != NULL, "cssom: OOM serializing a `border-spacing` — a dropped half would report one "
                             "spacing where CSS 2.1 §17.6.1 defines two");
-        snprintf(both, n, "%s %s", h, v);
+        snprintf(both, n, strcmp(h, v) ? "%s %s" : "%s", h, v);
         free(h);
         free(v);
         /* THE STRING IS A FUNCTION OF BOTH LENGTHS' FACTS AND THE SEAM TAKES ONE SET, which is why this is a
