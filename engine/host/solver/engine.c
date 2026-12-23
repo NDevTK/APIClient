@@ -20309,7 +20309,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        live one set here would stamp everything created before the first step (the host reads qjs_bundle_id, pulls
        the pending list, provides replies it already had) as belonging to a flow that has not run. This call and
        cold_resume above create at baseline. */
-    g_slice_flow_gen = JS_FLOW_GEN_COMPILE + 1;
+    g_slice_flow_gen = COW_GEN_RESTORED + 1;
     /* And no flow is running yet, so the first slice opens with captures routed nowhere. Stated rather than left
        to zero-initialisation, because a second session in one process would otherwise start on the delta the
        previous session's last slice left, a pointer into a released frontier. */
