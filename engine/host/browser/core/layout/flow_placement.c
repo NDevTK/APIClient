@@ -13,6 +13,7 @@
 #include "core/css/css_length.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/flow_position.h"   /* FlowPoint — the second fact a pass holds about a box */
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
 #include "core/timing/thread_work.h"   /* a closed stack's boxes are appended again only in a residency span */
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
@@ -64,7 +65,9 @@ typedef enum {
     FP_KINDS
 } FpKind;
 
-#define FP_SIZE(type) ((sizeof(type) + FP_FACT_ALIGN - 1) / FP_FACT_ALIGN * FP_FACT_ALIGN)
+/* A fact is followed by the node of the answer whose computation wrote it (core/layout/layout_cost.h), which a reader's
+   answer is computed from. */
+#define FP_SIZE(type) ((sizeof(type) + sizeof(LayoutCostNode) + FP_FACT_ALIGN - 1) / FP_FACT_ALIGN * FP_FACT_ALIGN)
 #define FP_FACT_ALIGN ((size_t)8)
 
 static const uint16_t fp_size[FP_KINDS] = {
@@ -180,6 +183,11 @@ static size_t fp_offset(const FpEntry *e, FpKind k)
 
 static bool fp_has(const FpEntry *e, FpKind k) { return e != NULL && (e->has >> k & 1) != 0; }
 
+static LayoutCostNode *fp_cost(void *fact, FpKind k)
+{
+    return (LayoutCostNode *)((unsigned char *)fact + fp_size[k] - sizeof(LayoutCostNode));
+}
+
 static const void *fp_fact(const FpEntry *e, FpKind k)
 {
     return fp_has(e, k) ? (const unsigned char *)e->v + fp_offset(e, k) : NULL;
@@ -214,6 +222,7 @@ static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
     memset((unsigned char *)e->v + at, 0, fp_size[k]);
     e->has |= UINT32_C(1) << k;
     e->bytes = (uint32_t)(was + fp_size[k]);
+    *fp_cost((unsigned char *)e->v + at, k) = layout_cost_scope();
     return (unsigned char *)e->v + at;
 }
 
@@ -238,11 +247,15 @@ static const FpEntry *fp_entry_peek(const lxb_dom_element_t *el)
     return r->tab[i].el == NULL ? NULL : r->tab[i].e;
 }
 
-/* The same for a position or an extent, which a context can decide (layout_job_context_taint). */
-static const FpEntry *fp_fact_peek(const lxb_dom_element_t *el)
+/* Fact `k` of `el`, a position or an extent, or NULL: one a context can decide (layout_job_context_taint). */
+static const void *fp_fact_read(const lxb_dom_element_t *el, FpKind k)
 {
+    const FpEntry *e = fp_entry_peek(el);
+
     layout_job_context_taint();
-    return fp_entry_peek(el);
+    if (!fp_has(e, k)) return NULL;
+    layout_cost_read(*fp_cost((unsigned char *)e->v + fp_offset(e, k), k));
+    return fp_fact(e, k);
 }
 
 void flow_placement_record_release(FlowPlacementRecord *r)
@@ -316,7 +329,7 @@ bool flow_placement_peek(const lxb_dom_element_t *el, CssPx *out)
 
     DCHECK(el != NULL, "CSS 2.1 §9.4.1's placement record was asked about no box");
     DCHECK(out != NULL, "CSS 2.1 §9.4.1's placement record was asked with nowhere to put the answer");
-    v = fp_top(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_top);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -329,7 +342,7 @@ bool flow_placement_origin_peek(const lxb_dom_element_t *el, FlowPoint *out, con
     DCHECK(el != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was asked about no box");
     DCHECK(out != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was asked with nowhere "
                         "to put the answer");
-    v = fp_origin(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_origin);
     if (v == NULL) return false;
     *out = v->at;
     if (cb_out != NULL) *cb_out = v->cb;
@@ -378,7 +391,7 @@ bool flow_placement_anon_peek(const lxb_dom_element_t *el, const BlockFlowAnonBo
 
     DCHECK(el != NULL && v != NULL && n != NULL,
            "CSS 2.2 §9.2.1.1's anonymous-box record was asked about no box or with nowhere to answer");
-    a = fp_anon(fp_fact_peek(el));
+    a = fp_fact_read(el, FP_anon);
     if (a == NULL || !a->closed) return false;
     *v = a->v;
     *n = a->n;
@@ -477,12 +490,10 @@ void flow_placement_run_record(const lxb_dom_element_t *container, const lxb_dom
 bool flow_placement_run_peek(const lxb_dom_element_t *container, const lxb_dom_element_t *after,
                              FlowRunStart *out)
 {
-    const FpEntry *e;
     const FlowRunStart *v;
 
     DCHECK(container != NULL && out != NULL, "a run start was asked for no container or with nowhere to put it");
-    e = fp_fact_peek(after != NULL ? after : container);
-    v = after != NULL ? fp_run_after(e) : fp_run_first(e);
+    v = after != NULL ? fp_fact_read(after, FP_run_after) : fp_fact_read(container, FP_run_first);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -503,12 +514,10 @@ void flow_placement_run_top_record(const lxb_dom_element_t *container, const lxb
 
 bool flow_placement_run_top_peek(const lxb_dom_element_t *container, const lxb_dom_element_t *after, CssPx *out)
 {
-    const FpEntry *e;
     const CssPx *v;
 
     DCHECK(container != NULL && out != NULL, "a run's line box top was asked for no container or nowhere");
-    e = fp_fact_peek(after != NULL ? after : container);
-    v = after != NULL ? fp_run_top_after(e) : fp_run_top_first(e);
+    v = after != NULL ? fp_fact_read(after, FP_run_top_after) : fp_fact_read(container, FP_run_top_first);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -614,7 +623,7 @@ bool flow_placement_float_box_peek(const lxb_dom_element_t *f, FlowFloatBox *out
     const FlowFloatBox *v;
 
     DCHECK(f != NULL && out != NULL, "a float's placement was asked for no float or with nowhere to put it");
-    v = fp_float_box(fp_fact_peek(f));
+    v = fp_fact_read(f, FP_float_box);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -640,7 +649,7 @@ bool flow_placement_bfc_entry_peek(const lxb_dom_element_t *el, FlowBfcEntry *ou
     const FlowBfcEntry *v;
 
     DCHECK(el != NULL && out != NULL, "a box's place in its formatting context was asked for no box or nowhere");
-    v = fp_bfc_entry(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_bfc_entry);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -665,7 +674,7 @@ bool flow_placement_bfc_frame_peek(const lxb_dom_element_t *el, CssPx *top)
     const CssPx *v;
 
     DCHECK(el != NULL && top != NULL, "a box's content edge in its formatting context was asked for no box or nowhere");
-    v = fp_bfc_top(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_bfc_top);
     if (v == NULL) return false;
     *top = *v;
     return true;
@@ -690,7 +699,7 @@ bool flow_placement_float_avoid_peek(const lxb_dom_element_t *el, FlowFloatAvoid
     const FlowFloatAvoid *v;
 
     DCHECK(el != NULL && out != NULL, "a box's placement beside floats was asked for no box or nowhere");
-    v = fp_float_avoid(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_float_avoid);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -805,7 +814,7 @@ bool flow_placement_table_box_peek(const lxb_dom_element_t *table, CssPx *out)
     const CssPx *v;
 
     DCHECK(table != NULL && out != NULL, "a table box position was asked for no table or with nowhere to put it");
-    v = fp_table_box(fp_fact_peek(table));
+    v = fp_fact_read(table, FP_table_box);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -816,7 +825,7 @@ bool flow_placement_anon_table_peek(TableRef table, CssPx *out)
     const CssPx *v;
 
     DCHECK(out != NULL, "an anonymous table's position was asked with nowhere to put it");
-    v = fp_anon_table(fp_fact_peek(fp_anon_table_key(table)));
+    v = fp_fact_read(fp_anon_table_key(table), FP_anon_table);
     if (v == NULL) return false;
     *out = *v;
     return true;

@@ -17,9 +17,10 @@
 #include "core/css/style_sheet_list.h"
 #include "core/dom/document.h"
 #include "core/dom/shadow_root.h"
-#include "core/layout/layout_job.h"   /* the allowance a path pays a kept body from */
+#include "core/layout/layout_cost.h"
 #include "core/timing/thread_work.h"
 #include "solver/flow.h"
+#include "solver/metrics.h"   /* `_cssParseUnitsReplayed` */
 #include "solver/static_guard.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -48,14 +49,14 @@ typedef struct {
     uint32_t            emits;    /* the rules the build took from an allowance, or would have */
 } CasBody;
 
-/* The set a layout job holds: a body, or the build of one, or a body its path has still to pay for. */
+/* The set a layout job holds: a body, or the build of one. */
 struct CssAuthorSheets {
     lxb_dom_node_t     *root;
     CasBody            *b;        /* one name; built by this set while `building` */
     uint32_t            at;       /* the sheet list position the build reads next */
     CssRuleCascadeWalk *walk;     /* owned: the walk over the sheet at `at`, NULL between sheets */
-    uint32_t            owed;     /* the rules of a body another build made that this path has yet to take */
     bool                begun, building, sealed;
+    bool                settled, parses_settled;   /* the path has paid for the emission, and for the parses */
 };
 
 /* The bodies last asked, the latest first, each under the root and the state of its sheets it was asked for. An ask in that
@@ -64,8 +65,7 @@ struct CssAuthorSheets {
    states the flows in turn stand in.
    A registry whose members are the same in every world: a body is written by its build alone, and an ask compares the root
    and the state's name (which two flows share only while they read the same sheets) or the sheets' content, and every media
-   answer. What a hit costs the path is what the build would have (css_author_sheets_run), so no flow sees which other one
-   built it. */
+   answer. A path pays for one what its build cost, whoever built it (css_author_sheets_owed). */
 typedef struct {
     const lxb_dom_node_t *root;    /* borrowed, compared alone */
     uint64_t              state;   /* flow_running_sheets' name */
@@ -156,6 +156,9 @@ static void cas_push(CasBody *s, uint32_t si, CssRuleCascadeSheet view, const lx
         s->cap = cap;
     }
     s->v[s->n].si = si;
+    s->v[s->n].parse_units = 0;
+    s->v[s->n].parse_price = 0;
+    s->v[s->n].parse_paid = false;
     s->v[s->n].view = view;
     s->v[s->n].implicit_scope_root = implicit;
     s->v[s->n].location = location;
@@ -414,7 +417,9 @@ static bool cas_build(JSContext *ctx, CssAuthorSheets *s, JSValueConst sheets, b
     thread_work_begin(&tw);
     done = cas_build_run(ctx, s, sheets, rests);
     thread_work_end(&tw, THREAD_WORK_SHEET_EMIT, s->b->emits - before);
+    layout_cost_open_style(NULL, false);
     thread_work_charge(THREAD_WORK_SHEET_EMIT, s->b->emits - before);
+    layout_cost_close_style(NULL);
     return done;
 }
 
@@ -463,14 +468,13 @@ bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
     JSContext *ctx = cas_realm(s);
     JSValue sheets = style_sheet_list_of(ctx, s->root);
     uint32_t ns = cas_length(ctx, sheets);
-    uint64_t state = 0, writes = 0, paid_writes, paid_answers;
+    uint64_t state = 0, writes = 0;
     CssSheetContent key = CSS_SHEET_CONTENT_NONE;
     bool named = flow_running_sheets(&state, &writes) && ns > 0, done = true;
 
     DCHECK(!s->sealed, "the author origin's sheet set was built on after it was sealed");
     if (!s->begun) {
         CasBody *kept;
-        bool paid = named && style_sheet_list_paid(ctx, s->root, &paid_writes, &paid_answers) && paid_writes == writes;
 
         s->begun = true;
         /* Which bodies are kept is other flows' history, so looking among them is no work of this path's. */
@@ -488,43 +492,72 @@ bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
             kept->refs++;
             s->b = kept;
         }
-        /* A body the path has paid for and this agent no longer holds is made again with no rest, as a shed's is. */
-        if (paid && s->building) {
-            thread_work_residency_begin();
-            if (!cas_build(ctx, s, sheets, false)) DFAIL("an author origin made again with no resting drive rested");
-            thread_work_residency_end();
-            s->building = false;
-        }
-        if (!s->building) s->owed = paid && paid_answers == media_query_memo_digest(s->b->media) ? 0 : s->b->emits;
     }
     if (s->building) {
-        /* The JS objects a build makes (a media query's asked value) are the shared body's: a path that finds it pays
-           the build's work and makes none of them, so their births are on no path's clock and take no ordinal. */
+        /* The JS objects a build makes (a media query's asked value) are the shared body's, as its work is, so their births
+           are on no path's clock and take no ordinal. */
         JS_FlowAnalysisBegin();
         done = cas_build(ctx, s, sheets, rests);
         JS_FlowAnalysisEnd();
         s->building = !done;
     }
-    /* A path that did not build the body pays what its own build would have cost, and rests where that would have. */
-    if (done && s->owed > 0) {
-        uint32_t taken = 0;
-
-        while (taken < s->owed && (!rests || layout_job_emit_take())) taken++;
-        s->owed -= taken;
-        thread_work_charge(THREAD_WORK_SHEET_EMIT, taken);
-        done = s->owed == 0;
-    }
-    if (done && named) {
-        uint64_t answers = media_query_memo_digest(s->b->media);
-
-        if (!style_sheet_list_paid(ctx, s->root, &paid_writes, &paid_answers) || paid_writes != writes ||
-            paid_answers != answers)
-            style_sheet_list_pay(ctx, s->root, writes, answers);
-        cas_keep(s->root, state, s->b);
-    }
+    if (done && named) cas_keep(s->root, state, s->b);
     JS_FreeValue(ctx, sheets);
     s->sealed = done;
     return done;
+}
+
+/* What the emission of `s` costs the running path that it has not paid: nothing where it paid for these sheets under the
+   same media answers in another job. */
+static uint64_t cas_emission_owed(CssAuthorSheets *s)
+{
+    JSContext *ctx = cas_realm(s);
+    const uint64_t answers = media_query_memo_digest(s->b->media);
+    uint64_t state, writes, paid_writes, paid_answers;
+
+    if (s->b->nsheets > 0 && flow_running_sheets(&state, &writes)) {
+        if (style_sheet_list_paid(ctx, s->root, &paid_writes, &paid_answers) && paid_writes == writes &&
+            paid_answers == answers)
+            return 0;
+        style_sheet_list_pay(ctx, s->root, writes, answers);
+    }
+    return thread_work_price(THREAD_WORK_SHEET_EMIT, s->b->emits);
+}
+
+void css_author_sheets_parse_cost(const CssAuthorSheets *s, uint32_t i, uint32_t units, uint64_t price)
+{
+    CssAuthorSheet *v = &s->b->v[i];
+
+    DCHECK(s->sealed && i < s->b->n && units > 0, "a parse was priced of no sheet of a sealed set, or with no unit run");
+    DCHECKF(v->parse_units == 0 || (v->parse_units == units && v->parse_price == price),
+            "a sheet's text parsed in %u units for %llu, and before in %u for %llu: a path would pay by who parsed it", units,
+            (unsigned long long)price, v->parse_units, (unsigned long long)v->parse_price);
+    v->parse_units = units;
+    v->parse_price = price;
+}
+
+uint64_t css_author_sheets_owed(CssAuthorSheets *s, bool parsed)
+{
+    uint64_t owed = 0;
+
+    DCHECK(s->sealed, "a path pays for an author origin whose sheet set is still open");
+    if (!s->settled) owed = cas_emission_owed(s);
+    s->settled = true;
+    if (!parsed || s->parses_settled) return owed;
+    s->parses_settled = true;
+    for (uint32_t i = 0; i < s->b->n; i++) {
+        CssAuthorSheet *v = &s->b->v[i];
+        const uint64_t name = css_sheet_content_short(&v->digest);
+
+        if (v->len == 0) continue;
+        DCHECK(v->parse_units > 0, "a path pays for a style matched under a sheet whose text was not parsed");
+        if (flow_running_paid(FLOW_PAID_SHEET_UNITS, name, v->len) != 0) continue;
+        flow_running_pay(FLOW_PAID_SHEET_UNITS, name, v->len, v->parse_units);
+        owed += v->parse_price;
+        if (v->parse_paid) METRIC_ADD(css_parse_units_replayed, v->parse_units);
+        v->parse_paid = true;
+    }
+    return owed;
 }
 
 bool css_author_sheets_sealed(const CssAuthorSheets *s)

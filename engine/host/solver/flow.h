@@ -2804,7 +2804,7 @@ int   flow_path_victim_act(const Flow *f);
    A step a rebuilt member begins below its recorded coordinate (`resume_pc.path_work`) is re-execution: it moves
    the path's counters and charges no account or site, counted apart (flow_prefix_work_lifetime). Answers whether
    the step was charged. */
-int   flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t frameless);
+int   flow_age_running(int64_t us, int64_t retired, int64_t compile, int64_t composed, int64_t frameless);
 /* Lifetime: the work of re-execution steps below a rebuilt member's recorded coordinate, charged to nothing, and
    its share run standing at compile sites. */
 int64_t flow_prefix_work_lifetime(void);
