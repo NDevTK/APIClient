@@ -115,16 +115,25 @@ uint32_t document_paint_canvas_color(const DocumentPaintFrame *f);
    index, whatever part of them the rendered region shows. */
 const DisplayList *document_paint_list(const DocumentPaintFrame *f);
 
-/* Rasterize `f` into `out`, writing what the paint and the raster did to `count`. False where the frame holds no
+/* Whether `f` is what its document looks like with its window scrolled where it is now and nothing else changed; `moved` is
+   then how far that is from where `f` was painted, in CSS pixels, a whole number of device pixels each way. */
+bool document_paint_moves_ask(const DocumentPaintFrame *f, JSContext *docctx, double moved[2]);
+
+/* A frame's serial (document_paint_serial) for one that is another drawn elsewhere. */
+uint64_t document_paint_serial_next(void);
+
+/* Rasterize `f` into `out`, its window scrolled `moved` CSS pixels on from where it was painted, writing what the paint and the raster did to `count`. False where the frame holds no
    rendered region, and then `out` is a zero-area surface and every field of `count` is zero. `out` is
    initialised on every arm and is the caller's to free on every arm; it may not already hold pixels. */
-bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, DocumentPaintCount *count);
+bool document_paint_raster(const DocumentPaintFrame *f, const double moved[2], RasterSurface *out,
+                           DocumentPaintCount *count);
 /* `document_paint_raster` as the zone composes it: `out` (empty on entry, the caller's to free with
    display_layers_free) holds the frame's pictures over its device region cut around each child a peer instance
    paints (core/paint/display_list_raster.h's layers). False, with `out` empty, where there is no region.
    Named residual. Not covered: both run to completion when the host reads a frame, and charge no flow, however large a
    blur, an image or the region is. Next diff builds: a raster job that rests at the work quantum and charges its pixels.
    Absence shows as: one read holding the thread for longer than a quantum on a page with a wide blurred shadow. */
-bool document_paint_raster_layers(const DocumentPaintFrame *f, DisplayLayers *out, DocumentPaintCount *count);
+bool document_paint_raster_layers(const DocumentPaintFrame *f, const double moved[2], DisplayLayers *out,
+                                  DocumentPaintCount *count);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_DOCUMENT_PAINT_H */

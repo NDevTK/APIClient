@@ -482,9 +482,15 @@ int decide_fork_arrival(const char *why, uint64_t what, void **sib_blob);
 /* The arm the running flow's recorded path holds for that arrival among the unlanded arrivals owed behind its cursor
    or standing at it, or -1 when it holds none there. A read: the slot is consumed by decide_fork_arrival or decide_arrival_taken. */
 int decide_arrival_recorded(const char *why, uint64_t what);
+/* The slot that arm stands at, in the path's order, or -1. */
+int decide_arrival_slot(const char *why, uint64_t what);
+/* Whether the running flow's record holds a slot its cursor has not passed. */
+int decide_path_ahead(void);
 /* Whether the running flow's recorded path still holds a slot for that arrival, owed behind its cursor or anywhere
    from the cursor to its end, whichever arm. A read. */
 int decide_arrival_held(const char *why, uint64_t what);
+/* The slot of the first such, in the path's order, or -1. */
+int decide_arrival_held_at(const char *why, uint64_t what);
 /* The running flow is that fork's sibling here (a drive building the call its seed minted it for): consumes the
    recorded arm 1, or past its record writes arm 1 as its own slot. */
 void decide_arrival_taken(const char *why, uint64_t what);

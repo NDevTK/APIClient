@@ -410,6 +410,9 @@ typedef enum {
 } UsedValueAbsCb;
 
 UsedValueAbsCb used_value_abs_containing_block(lxb_dom_element_t *el, lxb_dom_element_t **element);
+/* Whether `el` is a fixed box whose containing block is the viewport: css-position-3 §2.1's search over its ancestors finds
+   none that establishes a fixed positioning containing block. */
+bool used_value_fixed_to_viewport(lxb_dom_element_t *el);
 
 /* css-position-3 §2.1 "Containing Blocks of Positioned Boxes"' rectangle for an absolutely positioned box whose
    containing block an INLINE box `anc` establishes, in core/layout/line_box.h's fragment frame: offsets from

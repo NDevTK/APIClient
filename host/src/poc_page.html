@@ -55,7 +55,8 @@ if (poc.host) {
     document.getElementById("place").remove();
   }
 }
-const WHO = { attacker: "This page", person: "You, in the page it opened:", server: "Your server" };
+const WHO = { attacker: "This page", person: "You, in the page it opened:", server: "Your server",
+              already: "Before it all:" };
 const buttons = [];
 for (const step of poc.steps) {
   const li = document.createElement("li"), who = document.createElement("b");
@@ -66,7 +67,7 @@ for (const step of poc.steps) {
     const headers = Object.entries(step.headers).map(([k, v]) => k + ": " + v + "\n").join("");
     answer.textContent = step.method + " " + step.url + "\n\nHTTP/1.1 " + step.status + "\n" + headers + "\n" + step.body;
     li.append(answer);
-  } else {
+  } else if (step.by !== "already") {
     const b = document.createElement("button"), at = buttons.push(b) - 1;
     b.textContent = "open" in step ? "Open it" : "post" in step ? "Post it" : "Done";
     b.disabled = at > 0;

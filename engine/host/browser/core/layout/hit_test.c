@@ -18,6 +18,7 @@
 #include "core/paint/clip_chain.h"
 #include "core/paint/clip_path.h"
 #include "core/paint/stacking_order.h"
+#include "core/timing/thread_work.h"
 
 void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y)
 {
@@ -155,12 +156,14 @@ static bool ht_generated_asks(const lxb_dom_node_t *n)
            generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER);
 }
 
-bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
+/* The walk on from its next node, counting in `*boxes` those it read. */
+static bool hit_test_walk(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d, uint64_t *boxes)
 {
     while (h->at) {
         const lxb_dom_node_t *n = h->at;
         lxb_dom_element_t *el;
 
+        if (layout_job_allowance_spent()) return false;
         if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) {
             h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
             continue;
@@ -188,10 +191,26 @@ bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
                 if (in && h->every) hit_test_keep(ctx, h, el);
                 else if (in && (h->front == NULL || stacking_order_compare(h->front, el) < 0)) h->front = el;
             }
+            /* Over a layout that stands, no question the box was asked is computed, so none counts it. Charged once its
+               answers are whole: how often it was asked for them is the job's and not the path's. */
+            thread_work_charge(THREAD_WORK_BOX_READ, 1);
+            ++*boxes;
         }
         h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
     }
     return true;
+}
+
+bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
+{
+    ThreadWorkSpan tw;
+    uint64_t boxes = 0;
+    bool done;
+
+    thread_work_begin(&tw);
+    done = hit_test_walk(ctx, h, d, &boxes);
+    thread_work_end(&tw, THREAD_WORK_BOX_READ, boxes);
+    return done;
 }
 
 /* The element a target box answers for. A generated box's target is its originating element, which is the event target a browser dispatches

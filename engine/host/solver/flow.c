@@ -1865,15 +1865,6 @@ void flow_running_layout_written(void)
     flow_running_layout_drop();
 }
 
-void flow_running_viewport_scrolled(void)
-{
-    FlowPathCounters *pc = flow_written_counters();
-
-    if (pc != NULL) pc->viewport_scrolls++;
-}
-
-uint64_t flow_running_viewport_scrolls(void) { return g_running != NULL ? g_running->pc.viewport_scrolls : 0; }
-
 const Flow *flow_running_cascade_writes(uint64_t *gen)
 {
     DCHECK(gen != NULL, "the running flow's cascade input generation was asked with nowhere to put it");
@@ -2705,6 +2696,8 @@ static void flow_code_charge(FlowCodeSite *c, int64_t us) {
 int flow_in_prefix(const Flow *f) {
     return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
 }
+
+bool flow_replays(const Flow *f) { return f->resume_armed && (!f->resume_met || flow_in_prefix(f)); }
 
 /* Whether the pager's tail may not sell `f`: a stub is sold already, and a rebuilt member that has run nothing new
    holds only what its recipe rebuilds. Selling that one restarts its replay at the baseline, and the replay rests
