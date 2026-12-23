@@ -66,5 +66,7 @@ bool scroll_container_propagates_overflow_to_viewport(lxb_dom_element_t *el);
  * the viewport: the chain reached the initial containing block, or a `position: fixed` box whose containing
  * block is the viewport, with no such ancestor. */
 lxb_dom_element_t *scroll_container_nearest_for_axis(lxb_dom_element_t *el, bool vertical);
+/* Whether `el` is that container for the boxes in it: a scroll container one of whose scrollable axes is this one. */
+bool scroll_container_scrolls_axis(lxb_dom_element_t *el, bool vertical);
 
 #endif

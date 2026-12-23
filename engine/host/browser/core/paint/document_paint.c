@@ -340,6 +340,12 @@ static uint32_t dp_places(const void *r)
     DCHECK(f->dl.place_cap == f->dl.place_n, "a published frame's places hold spare capacity — document_paint_finish seals them");
     return (uint32_t)f->dl.place_n;
 }
+static uint32_t dp_sticky(const void *r)
+{
+    const DocumentPaintFrame *f = r;
+    DCHECK(f->dl.sticky_cap == f->dl.sticky_n, "a published frame's sticky rules hold spare capacity — document_paint_finish seals them");
+    return (uint32_t)f->dl.sticky_n;
+}
 static uint32_t dp_clips(const void *r)
 {
     const DocumentPaintFrame *f = r;
@@ -352,9 +358,9 @@ static uint32_t dp_scrollers(const void *r)
 
     return f->scroller != NULL ? f->dl.scroller_n : 0;
 }
-/* A display list's arrays are the ten the fields below name; one more owes a field and a shrink in display_list_seal, or a
+/* A display list's arrays are the eleven the fields below name; one more owes a field and a shrink in display_list_seal, or a
    copied frame keeps the original's. */
-_Static_assert(offsetof(DisplayList, on_plane) == 10 * 3 * sizeof(size_t) + sizeof(size_t),
+_Static_assert(offsetof(DisplayList, on_plane) == 11 * 3 * sizeof(size_t) + sizeof(size_t),
                "DisplayList's arrays changed and DP_FRAME_FIELDS did not");
 static uint32_t dp_title_bytes(const void *r)
 {
@@ -379,6 +385,8 @@ static const JSRecordField DP_FRAME_FIELDS[] = {
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, matrix), JS_REC_POD_ARRAY, sizeof(DisplayMatrix), dp_matrices,
       NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, place), JS_REC_POD_ARRAY, sizeof(DisplayPlace), dp_places,
+      NULL },
+    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, sticky), JS_REC_POD_ARRAY, sizeof(DisplaySticky), dp_sticky,
       NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, clip), JS_REC_POD_ARRAY, sizeof(DisplayClip), dp_clips,
       NULL },
