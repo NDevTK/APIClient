@@ -79,6 +79,7 @@
 #include "core/idl_lang_types.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/grid_subgrid.h"
 #include "core/layout/grid_track_listing.h"
 #include "core/layout/layout_theme.h"
 #include "core/layout/block_flow.h"
@@ -5305,6 +5306,20 @@ static char *cv_border_resolved(const char *name, const char *const *lh, const c
     return out;
 }
 
+/* Whether `name` is `grid-template-rows` or `-columns` with a track list, or a `subgrid` that is one. */
+static bool cv_grid_has_track_list(lxb_dom_element_t *el, const char *name)
+{
+    const bool rows = strcmp(name, "grid-template-rows") == 0;
+    CssGridTrackList list;
+    bool any;
+
+    if (!rows && strcmp(name, "grid-template-columns") != 0) return false;
+    if (css_computed_grid_is_subgrid(el, rows)) return grid_subgrid_parent(el, rows) != NULL;
+    any = css_computed_grid_track_list(el, name, &list);
+    css_grid_track_list_free(&list);
+    return any;
+}
+
 static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, const char *name,
                                       const char *const *lh, unsigned n)
 {
@@ -5328,7 +5343,10 @@ static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, con
         DCHECK(!css_shorthand_is_shorthand(lh[i]),
                "a shorthand's longhand list names another shorthand; §6.6.1's step maps a shorthand to longhands");
         fixed = css_shorthand_unsupported_value(lh[i]);
-        parts[i] = fixed != NULL ? JS_NewString(ctx, fixed) : css_resolved_longhand_held(ctx, over, el, lh[i]);
+        /* `grid-template` has a track list as it is computed, and the tracks laid out for `none` alone (Chrome 159.0.8154.112). */
+        if (fixed != NULL) parts[i] = JS_NewString(ctx, fixed);
+        else if (strcmp(name, "grid-template") == 0 && cv_grid_has_track_list(el, lh[i])) parts[i] = css_resolved_computed(ctx, over, el, lh[i]);
+        else parts[i] = css_resolved_longhand_held(ctx, over, el, lh[i]);
         if (JS_IsException(parts[i])) { all = false; break; }
         held = i + 1;
         DCHECKF(JS_IsString(parts[i]), "`%s`, a longhand of `%s`, resolved past cv_crossing to a value that is no text", lh[i],

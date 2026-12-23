@@ -89,7 +89,9 @@ void grid_track_listing(lxb_dom_element_t *container, bool vertical, CssGridTrac
     if (grid_subgrid_parent(container, vertical) != NULL) {
         gtl_subgrid(container, vertical, out->n, &text, &form);
         out->n = 0;
-    } else if (out->n == 0) {
+    } else if (out->n == 0 || css_computed_grid_is_subgrid(container, vertical)) {
+        /* `subgrid` on a grid that cannot be one is `none`, whose implicit tracks Chrome 159.0.8154.112 lists for `none` alone. */
+        out->n = 0;
         gtl_word(&text, &form, "none", false);
     } else {
         out->sizes = lexbor_malloc(out->n * sizeof *out->sizes);

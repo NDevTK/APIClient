@@ -164,7 +164,7 @@ static void gp_clamp(long tracks, long *a, long *b)
 static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *track, size_t *span)
 {
     CssGridLine s, e;
-    long a = 0, b = 1, automatic = 1;   /* the grid span of an item whose placement names none */
+    long a = 0, b = 1;
     bool definite = true;
     char buf[160];
 
@@ -176,7 +176,6 @@ static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *tra
     /* §8.3's longhands, which the cascade has already set from §8.4's shorthands (core/css/css_grid_placement.h). */
     s = css_computed_grid_line(el, ax->rows ? CSS_PROPERTY_GRID_ROW_START : CSS_PROPERTY_GRID_COLUMN_START);
     e = css_computed_grid_line(el, ax->rows ? CSS_PROPERTY_GRID_ROW_END : CSS_PROPERTY_GRID_COLUMN_END);
-    if (grid_subgrid_parent(el, ax->rows) != NULL) automatic = (long)grid_subgrid_automatic_span(el, ax->rows);
     if (s.kind == CSS_GRID_LINE_SPAN && e.kind == CSS_GRID_LINE_SPAN) e.kind = CSS_GRID_LINE_AUTO;
     if (s.kind == CSS_GRID_LINE_LINE && e.kind == CSS_GRID_LINE_LINE) {
         a = gp_line_at(ax, &s, false);
@@ -185,15 +184,15 @@ static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *tra
         if (b == a) b = a + 1;
     } else if (s.kind == CSS_GRID_LINE_LINE) {
         a = gp_line_at(ax, &s, false);
-        b = e.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &e, a, true) : a + automatic;
+        b = e.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &e, a, true) : a + 1;
     } else if (e.kind == CSS_GRID_LINE_LINE) {
         b = gp_line_at(ax, &e, true);
-        a = s.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &s, b, false) : b - automatic;
+        a = s.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &s, b, false) : b - 1;
     } else {
         const CssGridLine *sp = s.kind == CSS_GRID_LINE_SPAN ? &s : &e;
 
         definite = false;
-        b = sp->kind != CSS_GRID_LINE_SPAN ? automatic : sp->name == NULL ? gp_count(sp) : 1;
+        b = sp->kind != CSS_GRID_LINE_SPAN ? 1 : sp->name == NULL ? gp_count(sp) : 1;
     }
     if (ax->tracks->subgrid) gp_clamp((long)ax->explicit_tracks, &a, &b);
     if (definite && a < 0)

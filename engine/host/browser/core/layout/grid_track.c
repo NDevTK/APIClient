@@ -498,11 +498,13 @@ static CssPx gt_subgrid_gap(lxb_dom_element_t *subgrid, bool vertical, bool laid
     return css_px_max(css_length_resolve_pct(gap, laid_out ? used_value_content_px(subgrid, vertical) : css_px(0.0)), css_px(0.0));
 }
 
-/* What a subgrid's edge takes of the one track beside it, beside what its items do. */
-static void gt_contrib_push(GridAxisSizing *g, GridContribution c);
-static void gt_edge_contrib(GridAxisSizing *g, size_t track, CssPx px)
+/* What a subgrid's edge takes of the track beside it, where an item may not account for it: the least base size of a track with an
+   intrinsic min, before any item's contribution (Blink's AccommodateSubgridExtraMargins). */
+static void gt_edge_accommodate(GridTrack *t, CssPx px)
 {
-    if (!gt_fixed(&g->tracks[track]) && px.px > 0.0) gt_contrib_push(g, (GridContribution){ track, 1, px, px, px });
+    if (!gt_min_intrinsic(t)) return;
+    t->base = css_px_max(t->base, px);
+    if (!t->growth_inf) t->growth = css_px_max(t->growth, t->base);
 }
 
 /* css-grid-2 §9: the subgrid `el`, on tracks `at` to `at + span`, "acts as if it was completely empty for track sizing purposes",
@@ -523,10 +525,10 @@ static bool gt_subgrid_enter(GridAxisSizing *g, lxb_dom_element_t *el, size_t at
     grid_placement_run(el, g->constraint != GRID_SIZING_AVAILABLE, false, &f->placement);
     if (g->vertical) f->outer_ctx = sizing_context_enter(el);
     if (span == 1) {
-        gt_edge_contrib(g, at, css_px_add(f->edge[0], f->edge[1]));
+        gt_edge_accommodate(&g->tracks[at], css_px_add(f->edge[0], f->edge[1]));
     } else {
-        gt_edge_contrib(g, at, f->edge[0]);
-        gt_edge_contrib(g, at + span - 1, f->edge[1]);
+        gt_edge_accommodate(&g->tracks[at], f->edge[0]);
+        gt_edge_accommodate(&g->tracks[at + span - 1], f->edge[1]);
     }
     return true;
 }

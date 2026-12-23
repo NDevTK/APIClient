@@ -43,17 +43,6 @@ static void gs_own(lxb_dom_element_t *container, bool vertical, CssGridTrackList
     (void)any;
 }
 
-size_t grid_subgrid_automatic_span(lxb_dom_element_t *container, bool vertical)
-{
-    CssGridTrackList own;
-    size_t lines;
-
-    gs_own(container, vertical, &own);
-    lines = own.n - own.auto_n;
-    css_grid_track_list_free(&own);
-    return lines > 2 ? lines - 1 : 1;
-}
-
 static char *gs_dup(const char *s)
 {
     char *out = lexbor_malloc(strlen(s) + 1);
