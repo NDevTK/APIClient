@@ -4,6 +4,7 @@
 //! process (module_cache.rs) and the disk tier it keeps for it (spill_store.rs).
 
 pub mod abi;
+pub mod ahead;
 pub mod engine_process;
 pub mod imports;
 pub mod instance;

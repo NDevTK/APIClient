@@ -206,6 +206,8 @@ lxb_dom_element_t *const *box_paint_scrollers(const BoxPaintWalk *w, size_t *n);
    as Blink's raster decodes what its paint recorded. False ("not yet") when the activation must rest; true when the
    sequence is complete and every image decoded. Asked before each `step`, with no drive open; asserted as `step` is. */
 bool box_paint_ready(BoxPaintWalk *w);
+/* Whether no offer is left. */
+bool box_paint_ended(BoxPaintWalk *w);
 
 /* The line style of `el`'s border on `side`, in CSS's four-side order from the top. */
 DisplayBorderStyle box_paint_border_style(lxb_dom_element_t *el, int side);

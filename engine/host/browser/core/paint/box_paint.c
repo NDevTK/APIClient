@@ -3919,6 +3919,8 @@ static bool bp_decode_pending(BoxPaintWalk *w)
     return false;
 }
 
+bool box_paint_ended(BoxPaintWalk *w) { return !bp_hold_next(w); }
+
 bool box_paint_ready(BoxPaintWalk *w)
 {
     LayoutJobDrive d;

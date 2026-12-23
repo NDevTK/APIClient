@@ -34,6 +34,7 @@ typedef struct {
     const DocumentPaintFrame *frame;
     const double            (*scroll)[2];
     uint64_t                  serial;
+    uint32_t                  wheels;   /* how many of the person's wheels it is after (core/input/wheel_progress.h) */
 } PaintedFrame;
 bool painted_frame_shown(JSContext *docctx, PaintedFrame *out);
 

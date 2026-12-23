@@ -65,6 +65,26 @@ DisplayStand *display_list_stands(const DisplayList *dl, double s, const double 
    its box was as it was painted, so a list with one has to be at the scroll positions it was painted at. */
 bool display_list_lays_beside(const DisplayList *dl, const double (*scroll)[2]);
 
+/* How a place moves with the window's vertical scroll alone, by which whoever shows the picture scrolls it before it is painted
+   again, as Chromium's compositor does its layers. A box stuck with `rule` is off by sticky_axis_shift's answers for the scroll
+   position it was drawn at and the one it is shown at, on top of what the page moves. */
+typedef enum {
+    DISPLAY_MOVER_STILL = 0,   /* fixed to the window */
+    DISPLAY_MOVER_SCROLLS,     /* with the page */
+    DISPLAY_MOVER_STICKS,      /* with the page, but for its rule */
+    DISPLAY_MOVER_REPAINTS     /* its ink is another at another scroll position */
+} DisplayMoverKind;
+typedef struct {
+    DisplayMoverKind kind;
+    uint32_t         stuck;      /* of STICKS, the sticky box's place */
+    uint32_t         scroller;   /* the innermost scroll container of the list it is in, 0 for none */
+    bool             flat;       /* on no plane */
+    StickyAxis       rule;       /* of STICKS */
+} DisplayMover;
+/* Of each place, by number, 0 the window. The caller's to free. */
+DisplayMover *display_list_movers(const DisplayList *dl);
+bool display_mover_moves_with(const DisplayMover *a, const DisplayMover *b);
+
 /* What a group's image has to hold: the union of its marks' visual rects (display_mark_visual_rect) where they stand,
    x0, y0, x1, y1 in CSS pixels of the coordinates of its plane, or of its own place where it has none, and the reach of its
    effects; `any` is false where nothing inks, and `unbounded` is set by the canvas, whose area is infinite, and by a plane that

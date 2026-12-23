@@ -147,6 +147,43 @@ DisplayStand *display_list_stands(const DisplayList *dl, double s, const double 
     return stand;
 }
 
+DisplayMover *display_list_movers(const DisplayList *dl)
+{
+    DisplayMover *v = calloc(dl->place_n + 1, sizeof *v);
+
+    CHECK(v != NULL, "out of memory placing a display list");
+    v[0].flat = true;
+    for (size_t i = 0; i < dl->place_n; i++) {
+        const DisplayPlace *p = &dl->place[i];
+        DisplayMover *m = &v[i + 1];
+
+        *m = v[p->parent];
+        if (p->matrix != 0) {
+            m->flat = false;
+        } else if (p->sticky != 0) {
+            const DisplaySticky *s = &dl->sticky[p->sticky - 1];
+            const StickyAxis *a = &s->axis[1];
+
+            if (s->scroller[1] == 0 && (a->start > -HUGE_VAL || a->end < HUGE_VAL)) {
+                m->kind = m->kind == DISPLAY_MOVER_SCROLLS && m->flat ? DISPLAY_MOVER_STICKS : DISPLAY_MOVER_REPAINTS;
+                m->stuck = (uint32_t)i + 1;
+                m->rule = *a;
+            }
+        } else if (p->scroller != 0) {
+            m->scroller = p->scroller;
+        } else {
+            m->kind = m->kind == DISPLAY_MOVER_STILL && m->flat ? DISPLAY_MOVER_SCROLLS : DISPLAY_MOVER_REPAINTS;
+        }
+        if (p->bound && m->kind != DISPLAY_MOVER_STILL) m->kind = DISPLAY_MOVER_REPAINTS;
+    }
+    return v;
+}
+
+bool display_mover_moves_with(const DisplayMover *a, const DisplayMover *b)
+{
+    return a->kind == b->kind && (a->kind != DISPLAY_MOVER_STICKS || a->stuck == b->stuck);
+}
+
 /* Unites `r` into `g`. */
 static void dlp_unite(DisplayGroupBounds *g, const double r[4])
 {
