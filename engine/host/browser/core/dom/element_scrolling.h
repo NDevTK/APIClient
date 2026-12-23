@@ -85,14 +85,12 @@ typedef struct {
 } ElementScrollingBox;
 
 /* A scrolling box being measured: every field but its scrolling area is read at the open, and the area is
-   walked one rest unit of descendants per `next`, axis by axis, so a step machine rests inside a large
-   subtree. The caller enters its layout job around each `next`. The cursor holds DOM nodes of the running
-   flow, which a fork shares by address, and lengths. */
+   asked one axis after the other, one rest unit per `next`, so a step machine rests inside a large subtree. The
+   caller enters its layout job around each `next`. */
 typedef struct {
     ElementScrollingBox box;
     lxb_dom_node_t     *doc;    /* the box's document: the viewport's, or the element's node document */
-    ScrollingAreaWalk   area;
-    int                 axis;   /* the axis whose area is being walked; 2 once both are measured */
+    int                 axis;   /* the axis whose area is asked next; 2 once both are measured */
 } ElementScrollingMeasure;
 
 /* Open `el`'s associated scrolling box, which css-overflow-3 §3.1's scroll-container question has answered
@@ -107,7 +105,7 @@ bool element_scrolling_measure_viewport_ask(ElementScrollingMeasure *m, JSContex
    NULL for the viewport of `doc`, an active document. False when the box's own layout or styles rested, and the open
    is repeated by the next activation. The caller has entered its job and opened no drive. */
 bool element_scrolling_measure_open(ElementScrollingMeasure *m, lxb_dom_element_t *el, lxb_dom_node_t *doc);
-/* One rest unit of the walk; false once both axes are measured. */
+/* One rest unit of the area; false once both axes are measured. */
 bool element_scrolling_measure_next(ElementScrollingMeasure *m);
 /* §6's "the element has no overflow", negated: the scrolling area exceeds the padding box on either axis. The
    area's beginning edges are the padding box's, so the two differ exactly when a descendant reaches past the

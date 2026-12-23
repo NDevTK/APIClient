@@ -23,6 +23,19 @@ void painted_frame_free(JSRuntime *rt);
 
 /* Step 22 painted `f` for the document of `docctx`'s realm: the record now holds it, and owns it. */
 void painted_frame_publish(JSContext *docctx, DocumentPaintFrame *f);
+/* Step 22 found the document as its last frame has it but for where its window is scrolled to: that frame stands, `moved`
+   from where it was painted (document_paint_moves_ask), under a new serial. */
+void painted_frame_move(JSContext *docctx, const double moved[2]);
+
+/* What the document looks like: the last frame published (borrowed until the next), how far its window has scrolled since
+   that was painted, and the serial of the two together. False where no rendering opportunity of this world has painted
+   it. */
+typedef struct {
+    const DocumentPaintFrame *frame;
+    double                    moved[2];
+    uint64_t                  serial;
+} PaintedFrame;
+bool painted_frame_shown(JSContext *docctx, PaintedFrame *out);
 
 /* The frame step 22 last published for `docctx`'s document in the running world, borrowed until the next
    publish, or NULL when no rendering opportunity of this world has painted it. */

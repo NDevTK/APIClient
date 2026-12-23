@@ -1472,20 +1472,20 @@ static void ev_table_wrapper_px(lxb_dom_element_t *el, CssPx out[4])
 /* One rectangle of `el`'s from the initial containing block's space to client coordinates: §6's step 3's first
    constraint, css-transforms-1 §2's current transformation matrix, maps it ("starting from the viewport
    coordinate system", so before the conversion: a rotation does not commute with it), then CSSOM View §4's
-   scroll position is subtracted. Applied to an element nothing transforms, the matrix is the identity. The
+   scroll position is subtracted, but for a box the viewport holds in place. Applied to an element nothing transforms, the matrix is the identity. The
    scroll containers the box is inside displace it first (core/dom/element_scroll_position.h), which is exact
    when no transform stands between a scroll container and the box. */
 static void ev_client_rect_px(const EvTarget *t, lxb_dom_element_t *el, const CssPx in[4], CssPx out[4])
 {
     CssPx x = in[0], y = in[1], w = in[2], h = in[3];
     double dx, dy;
+    bool scrolls = element_scroll_position_displacement(el, &dx, &dy);
 
-    element_scroll_position_displacement(el, &dx, &dy);
     x = css_px_sub(x, css_px(dx));
     y = css_px_sub(y, css_px(dy));
     ev_map_through_transforms(el, &x, &y, &w, &h);
-    out[0] = css_px_sub(x, css_px(viewport_window_scroll(t->dctx, false)));
-    out[1] = css_px_sub(y, css_px(viewport_window_scroll(t->dctx, true)));
+    out[0] = css_px_sub(x, css_px(scrolls ? viewport_window_scroll(t->dctx, false) : 0.0));
+    out[1] = css_px_sub(y, css_px(scrolls ? viewport_window_scroll(t->dctx, true) : 0.0));
     out[2] = w;
     out[3] = h;
 }
@@ -1499,13 +1499,14 @@ void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx
     double dx, dy;
 
     ev_target_of_element(el, &t);
-    x = css_px_add(x, css_px(viewport_window_scroll(t.dctx, false)));
-    y = css_px_add(y, css_px(viewport_window_scroll(t.dctx, true)));
+    if (element_scroll_position_displacement(el, &dx, &dy)) {
+        x = css_px_add(x, css_px(viewport_window_scroll(t.dctx, false)));
+        y = css_px_add(y, css_px(viewport_window_scroll(t.dctx, true)));
+    }
     if (!css_transform_matrix_unmap(css_transform_matrix_current(el), x, y, &out[0], &out[1])) {
         out[0] = x;
         out[1] = y;
     }
-    element_scroll_position_displacement(el, &dx, &dy);
     out[0] = css_px_add(out[0], css_px(dx));
     out[1] = css_px_add(out[1], css_px(dy));
 }
@@ -2114,9 +2115,9 @@ static JSValue ev_get_member(JSContext *ctx, const EvTarget *t, ElementViewMembe
    ancestors under a resting drive, so a page-sized sheet rests between rules and a selector the cascade cannot
    decide forks the flow (layout_job_fork); the member then runs on the same job, whose cascade record holds
    those matches for every element and property it asks.
-   `scrollWidth`/`scrollHeight` walk §2's scrolling area (the element's for step 7, the viewport's for steps 4
-   and 5) over the descendants in a stage of their own, one rest unit per activation under a resting drive, so
-   a deep or wide subtree rests inside the walk.
+   `scrollWidth`/`scrollHeight` ask for §2's scrolling area (the element's for step 7, the viewport's for steps 4
+   and 5) in a stage of their own, one rest unit per activation under a resting drive, so a deep or wide subtree
+   rests inside its walk.
    Named residual. Not covered: `scrollTop`/`scrollLeft`'s own layout (a scroll position) runs to completion
    after the box tests, so a descendant's style it reads is matched with no resting drive, cannot keep a fork
    and does not rest. Next diff: `scrollTop`/`scrollLeft` in a stage of their own. Absence shows as:
@@ -2127,15 +2128,15 @@ static JSValue ev_get_member(JSContext *ctx, const EvTarget *t, ElementViewMembe
                        "scrollWidth / scrollHeight / clientTop / clientLeft (the box tests under a resting " \
                        "drive, then the member on the same job)") \
     X(EV_VIEW_AREA, "CSSOM VIEW §6 scrollWidth / scrollHeight steps 4, 5 and 7: CSSOM VIEW §2's scrolling " \
-                    "area walked under a resting drive")
+                    "area asked under a resting drive")
 enum { IDL_STEP_STAGE_BASE(EV_VIEW_STAGES) EV_VIEW_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const EV_VIEW_STEPS[] = { EV_VIEW_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
     StyleChangeWalk   *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
     LayoutJob         *job;    /* owned, declared through layout_job_step_ops; NULL before the first activation */
-    ScrollingAreaWalk  area;   /* EV_VIEW_AREA's cursor; its nodes are the running flow's, shared by address */
-    double             vp;     /* steps 4 and 5's viewport extent, the max's other operand when area.viewport */
+    bool               viewport;   /* whether EV_VIEW_AREA asks for the viewport's area or the element's */
+    double             vp;     /* steps 4 and 5's viewport extent, the max's other operand where `viewport` */
 } EvViewState;
 
 static void ev_view_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -2187,16 +2188,12 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         case EV_EXTENT_VIEWPORT:
             DCHECK(document_root_node(t.dctx) != NULL &&
                    lxb_dom_interface_node(document_root_node(t.dctx)->owner_document) == t.doc,
-                   "steps 4 and 5 walk the viewport of the realm whose active document is the element's node "
+                   "steps 4 and 5 ask for the viewport of the realm whose active document is the element's node "
                    "document, so that realm's document element must belong to that document");
-            scrolling_area_walk_viewport(&s->area, t.doc,
-                                         m == EV_SCROLL_HEIGHT ? viewport_icb_height(t.dctx)
-                                                               : viewport_icb_width(t.dctx),
-                                         m == EV_SCROLL_HEIGHT);
-            area = true;
+            s->viewport = area = true;
             break;
         case EV_EXTENT_ELEMENT:
-            scrolling_area_walk_element(&s->area, lxb_dom_interface_element(t.node), m == EV_SCROLL_HEIGHT);
+            s->viewport = false;
             area = true;
             break;
         }
@@ -2218,30 +2215,27 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
     {
-        bool done;
+        const bool vertical = (ElementViewMember)idl_step_magic(hdr) == EV_SCROLL_HEIGHT;
+        CssPx extent = css_px(0.0);
+        bool done = false;
 
-        /* The walk's drive, as core/dom/element_scrolling.c's into-view walk steps it: a node whose origin
-           answers "not yet" leaves its questions suspended, and each activation computes them first, up to the
-           drive's work, then retries the node. */
         rest_unit_begin(REST_UNIT_LAYOUT_WORK);
         layout_job_enter(s->job);
         (void)layout_job_drive_begin_resting(&d);
-        while (!scrolling_area_walk_done(&s->area) && block_flow_drive_deferred(&d)) {
-            (void)scrolling_area_walk_step(&s->area);
-            if (layout_job_drive_spent(&d)) break;
-        }
+        while (!done && block_flow_drive_deferred(&d))
+            done = s->viewport ? scrolling_area_viewport_ask(lxb_dom_interface_node(el->node.owner_document), vertical, &extent)
+                               : scrolling_area_element_ask(el, vertical, &extent);
         layout_job_drive_end(&d);
         rest_unit_end();
-        done = scrolling_area_walk_done(&s->area);
-        if (done && !s->area.viewport) *presult = ev_length_long(ctx, scrolling_area_walk_extent(&s->area));
+        if (done && !s->viewport) *presult = ev_length_long(ctx, extent);
         else if (done) {
             /* Step 4's max(viewport scrolling area height, viewport height) is a real length, as the element
                arm's area is, and crosses its `long` by the same nearest-integer conversion
                (element_view_length_long); the viewport height is non-negative, so the tie-break is unreachable. */
-            double h = fmax(scrolling_area_walk_extent(&s->area).px, s->vp);
+            double h = fmax(extent.px, s->vp);
 
             ev_target(hdr->this_val, &t);
-            *presult = ev_env_long(ctx, &t, s->area.vertical ? "scrollHeight" : "scrollWidth", floor(h + 0.5));
+            *presult = ev_env_long(ctx, &t, vertical ? "scrollHeight" : "scrollWidth", floor(h + 0.5));
         }
         layout_job_leave(s->job);
         if (layout_job_declined(s->job)) {

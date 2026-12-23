@@ -252,6 +252,15 @@ static JSValue js_doc_metadata(JSContext *ctx, JSValueConst this_val, int magic)
                 JS_FreeCString(ctx, t);
             }
             if (n == 0) { JS_FreeValue(ctx, str); return rest; }
+            /* RFC 6265bis-22 §5.8.3 step 6 puts "; " between the cookies a world delivers and those the jar holds.
+               The unknown remainder spells its own, since it may be no cookie. */
+            if (JS_IsString(rest)) {
+                const char *held = JS_ToCStringLen(ctx, &n, rest);
+
+                CHECK(held != NULL, "document.cookie: a delivered cookie could not be read back");
+                JS_FreeCString(ctx, held);
+                if (n) rest = concolic_string_concat(ctx, rest, JS_NewString(ctx, "; "));
+            }
             return concolic_string_concat(ctx, rest, str);
         }
     }
@@ -355,7 +364,7 @@ void document_metadata_init(JSContext *ctx)
        script writes the jar, so a finding rooted there is labelled with that precondition. The source is the
        cookies the observed jar lacks and its example is the empty string, so an arm against the example takes
        such a cookie as present (an assumption). */
-    concolic_declare_source_precondition(DM_COMPONENT, "document.cookie", SRC_PRE_APPLICATION_STATE);
+    concolic_declare_source_state(DM_COMPONENT, "document.cookie", SRC_PRE_APPLICATION_STATE, ";");
     concolic_source_precondition_absent(DM_COMPONENT, "document.cookie");
     concolic_declare_source(DM_COMPONENT, DM_REFERRER_SRC, " \"#<>?^`{}|", 0, SRC_DELIVER_REFERRING_ADDRESS);
     /* §3.1.1's `attribute USVString cookie` — the only read-write member here, and its type is what performs

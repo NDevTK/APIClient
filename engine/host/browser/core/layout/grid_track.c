@@ -423,13 +423,9 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
     }
     g->gap = gt_used_gap(g, constraint == GRID_SIZING_AVAILABLE);
     gt_tracks_init(g);
-    if (vertical) g->outer_ctx = layout_job_grid_rows_enter(container);
+    if (vertical) g->outer_ctx = sizing_context_enter(container);
 }
 
-/* One item's contributions on the axis. Columns: §11.5's minimum contribution (under a min-/max-content
-   constraint "limited min-content contribution", which for tracks with no fixed max is the min-content
-   contribution) and the min-content and max-content contributions. Rows: the one outer size for all three.
-   False is "not yet". */
 /* §6.6's track conditions over the item's spanned tracks `[start, start + span)`: "it spans at least one track
    in that axis whose min track sizing function is auto" (a bare `<flex>` track's min is `auto`), and "if it
    spans more than one track in that axis, none of those tracks are flexible". */
@@ -463,19 +459,8 @@ static bool gt_area_fixed_max(const GridAxisSizing *g, size_t start, size_t span
     return true;
 }
 
-/* Whether every track in `[start, start + span)` has a fixed limit (`gt_max_limit`), which is when §11.5's
-   limited contributions are limited: "the upper limit ... is the sum of the fixed max track sizing functions of
-   any tracks it spans, and is applied if it only spans such tracks". */
-static bool gt_span_limited(const GridAxisSizing *g, size_t start, size_t span)
-{
-    CssPx unused;
-    size_t t;
-
-    for (t = start; t < start + span; t++)
-        if (!gt_max_limit(&g->tracks[t], &unused)) return false;
-    return true;
-}
-
+/* One item's contributions on the axis. Columns: §11.5's minimum contribution and the min-content and max-content ones.
+   Rows: the one outer size for all three. False is "not yet". */
 static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named, GridContribution *out)
 {
     IntrinsicInlineSizes c;
@@ -483,7 +468,7 @@ static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named,
     CssPx area_max;
     char buf[160], cbuf[160];
 
-    DCHECKF(!g->vertical || layout_job_grid_rows_sizing(g->container),
+    DCHECKF(!g->vertical || sizing_context_has(g->container),
             "%s's row contribution was asked outside %s's grid row context, so a percentage cyclic through its "
             "grid area would resolve against the rows being sized",
             box_subject_node(named, buf, sizeof buf), box_subject(g->container, cbuf, sizeof cbuf));
@@ -498,11 +483,9 @@ static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named,
         if (!grid_anonymous_item_inline_sizes_ask(g->container, named, &c)) return false;
         out->min_content = out->minimum = c.min_content;
         out->max_content = c.max_content;
-        if (g->constraint == GRID_SIZING_AVAILABLE || gt_span_limited(g, out->start, out->span)) {
-            if (!gt_auto_minimum_applies(g, out->start, out->span)) out->minimum = css_px(0.0);
-            else if (gt_area_fixed_max(g, out->start, out->span, &area_max))
-                out->minimum = css_px_min(out->minimum, area_max);
-        }
+        if (!gt_auto_minimum_applies(g, out->start, out->span)) out->minimum = css_px(0.0);
+        else if (gt_area_fixed_max(g, out->start, out->span, &area_max))
+            out->minimum = css_px_min(out->minimum, area_max);
         return true;
     }
     if (g->vertical) {
@@ -512,11 +495,8 @@ static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named,
     }
     if (!intrinsic_inline_sizes_ask(item)) return false;
     c = intrinsic_inline_contributions(item);
-    out->minimum = g->constraint == GRID_SIZING_AVAILABLE || gt_span_limited(g, out->start, out->span)
-                       ? gt_minimum_contribution(item, c, gt_auto_minimum_applies(g, out->start, out->span),
-                                                 gt_area_fixed_max(g, out->start, out->span, &area_max)
-                                                     ? &area_max : NULL)
-                       : c.min_content;
+    out->minimum = gt_minimum_contribution(item, c, gt_auto_minimum_applies(g, out->start, out->span),
+                                           gt_area_fixed_max(g, out->start, out->span, &area_max) ? &area_max : NULL);
     out->min_content = c.min_content;
     out->max_content = c.max_content;
     return true;
@@ -595,9 +575,8 @@ static bool gt_crosses_flex(const GridAxisSizing *g, const GridContribution *c)
     return false;
 }
 
-/* Which of a track's two sizes a distribution grows, and which contribution it accommodates: the minimum
-   contribution (under a min-/max-content constraint, the limited min-content contribution), the min-content,
-   the limited max-content or the max-content contribution. */
+/* Which of a track's two sizes a distribution grows, and which contribution it accommodates: the minimum, the
+   min-content, the limited max-content or the max-content contribution. */
 typedef enum { GT_BASE = 0, GT_GROWTH } GtSize;
 typedef enum { GT_MINIMUM = 0, GT_MIN_CONTENT, GT_LIMITED_MAX_CONTENT, GT_MAX_CONTENT } GtKind;
 /* Which tracks one sub-step of §11.5's spanning steps affects, by its own words: "an intrinsic min track sizing
@@ -653,9 +632,10 @@ static CssPx gt_contribution(const GridAxisSizing *g, const GridContribution *c,
 {
     switch (k) {
     case GT_MINIMUM:
-        /* "If the grid container is being sized under a min- or max-content constraint, use the items' limited
-           min-content contributions in place of their minimum contributions here." */
-        return g->constraint == GRID_SIZING_AVAILABLE ? c->minimum : gt_limited(g, c, c->min_content);
+        /* §11.5 has a container sized under a min- or max-content constraint "use the items' limited min-content
+           contributions in place of their minimum contributions here". Chrome 159.0.8154.112 uses the minimum ones
+           there too: a `min-width: 1px` item leaves an `auto` or `1fr` column of a `width: min-content` grid 1px. */
+        return c->minimum;
     case GT_MIN_CONTENT: return c->min_content;
     case GT_LIMITED_MAX_CONTENT: return gt_limited(g, c, c->max_content);
     case GT_MAX_CONTENT: return c->max_content;
@@ -1101,7 +1081,7 @@ bool grid_axis_sizing_done(const GridAxisSizing *g)
 void grid_axis_sizing_end(GridAxisSizing *g)
 {
     DCHECK(g != NULL, "css-grid-1 §11.3's tracks were released with no state");
-    if (g->vertical) layout_job_grid_rows_leave(g->container, g->outer_ctx);
+    if (g->vertical) sizing_context_leave(g->container, g->outer_ctx);
     layout_job_scratch_free(g->tracks);
     g->tracks = NULL;
     g->ntracks = g->capacity = 0;
@@ -1381,7 +1361,7 @@ CssPx grid_item_area_block_size(lxb_dom_element_t *container, lxb_dom_node_t *it
     char buf[160], cbuf[160];
 
     DCHECK(item != NULL, "a grid area's block size was asked for no item");
-    DCHECKF(!layout_job_grid_rows_sizing(container),
+    DCHECKF(!sizing_context_has(container),
             "%s's grid area block size was asked while %s's rows are being sized, which is the size those rows "
             "compute; css-sizing-3 §5.2.1 makes a percentage cyclic through it behave as auto there, which "
             "used_value.c's grid area arms answer before asking",
@@ -1406,7 +1386,7 @@ bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_node_t *it
     const struct GridAxisAnswer *c, *r;
 
     DCHECK(item != NULL && w != NULL && h != NULL, "a grid area's extents were asked for with nowhere to put them");
-    DCHECK(!layout_job_grid_rows_sizing(container),
+    DCHECK(!sizing_context_has(container),
            "a grid area's block extent was asked while its container's rows are being sized, which is the size "
            "those rows compute");
     if (!gt_axis_ask(container, false, GRID_SIZING_AVAILABLE, false, &c)) return false;

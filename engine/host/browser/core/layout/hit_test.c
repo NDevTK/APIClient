@@ -18,6 +18,7 @@
 #include "core/paint/clip_chain.h"
 #include "core/paint/clip_path.h"
 #include "core/paint/stacking_order.h"
+#include "core/timing/thread_work.h"
 
 void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y)
 {
@@ -29,6 +30,35 @@ void hit_test_begin_every(HitTest *h, const lxb_dom_node_t *root, double x, doub
 {
     hit_test_begin(h, root, x, y);
     h->every = true;
+}
+
+void hit_test_begin_anywhere(HitTest *h, const lxb_dom_node_t *root)
+{
+    hit_test_begin(h, root, 0, 0);
+    h->anywhere = true;
+}
+
+/* Whether some rectangle of `el` has an area inside the clips over it (both asked in this activation). */
+static bool hit_test_has_area(lxb_dom_element_t *el)
+{
+    CssPx (*r)[4] = NULL;
+    size_t n = element_view_client_rects_px(el, &r);
+    ClipRegion region;
+    ClipRRect clip = { 0 };
+    bool clipped = clip_chain_region(el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask"), in = false;
+
+    if (clipped) {
+        memcpy(clip.rect, region.rect, sizeof clip.rect);
+        clip_region_free(&region);
+    }
+    for (size_t i = 0; i < n && !in; i++) {
+        ClipRRect box = { 0 };
+
+        memcpy(box.rect, r[i], sizeof box.rect);
+        in = clip_rrect_has_area(&box, clipped ? &clip : NULL);
+    }
+    free(r);
+    return in;
 }
 
 /* Keeps `el` at its place in the painting order. The walk is in tree order, so most targets go last. */
@@ -126,12 +156,14 @@ static bool ht_generated_asks(const lxb_dom_node_t *n)
            generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER);
 }
 
-bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
+/* The walk on from its next node, counting in `*boxes` those it read. */
+static bool hit_test_walk(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d, uint64_t *boxes)
 {
     while (h->at) {
         const lxb_dom_node_t *n = h->at;
         lxb_dom_element_t *el;
 
+        if (layout_job_allowance_spent()) return false;
         if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) {
             h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
             continue;
@@ -144,7 +176,14 @@ bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
         el = lxb_dom_interface_element((lxb_dom_node_t *)n);
         if (element_view_has_box(n)) {
             if (!element_view_client_rects_ask(el, d) || !clip_chain_ask(el, CLIP_CHAIN_BOX, d)) return false;
-            if (hit_test_contains(h, el) && hit_test_unclipped(h, el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
+            if (h->anywhere) {
+                if (hit_test_has_area(el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
+                    css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) {
+                    h->front = el;
+                    h->at = NULL;
+                    break;
+                }
+            } else if (hit_test_contains(h, el) && hit_test_unclipped(h, el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
                 css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) {
                 bool in = false;
 
@@ -152,10 +191,26 @@ bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
                 if (in && h->every) hit_test_keep(ctx, h, el);
                 else if (in && (h->front == NULL || stacking_order_compare(h->front, el) < 0)) h->front = el;
             }
+            /* Over a layout that stands, no question the box was asked is computed, so none counts it. Charged once its
+               answers are whole: how often it was asked for them is the job's and not the path's. */
+            thread_work_charge(THREAD_WORK_BOX_READ, 1);
+            ++*boxes;
         }
         h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
     }
     return true;
+}
+
+bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
+{
+    ThreadWorkSpan tw;
+    uint64_t boxes = 0;
+    bool done;
+
+    thread_work_begin(&tw);
+    done = hit_test_walk(ctx, h, d, &boxes);
+    thread_work_end(&tw, THREAD_WORK_BOX_READ, boxes);
+    return done;
 }
 
 /* The element a target box answers for. A generated box's target is its originating element, which is the event target a browser dispatches

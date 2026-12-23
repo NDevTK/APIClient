@@ -15,6 +15,8 @@
    in each realm. */
 void hyperlink_declare(JSContext *ctx);
 void hyperlink_install(JSContext *ctx, JSValueConst proto);
+/* HTMLAnchorElement's own `text` (HTML §4.5.1 The a element), which HTMLAreaElement has not. */
+void hyperlink_install_text(JSContext *ctx, JSValueConst anchor_proto);
 /* Agent teardown, from html_element.c. */
 void hyperlink_free(void);
 /* Whether `el` has §4.6.2's activation behavior (an `a` or `area` with an `href`), and the behavior, under the

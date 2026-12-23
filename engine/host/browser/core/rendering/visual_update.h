@@ -42,9 +42,15 @@ void visual_update_element_changed(lxb_dom_element_t *el);
 void visual_update_document_ink_changed(lxb_dom_document_t *doc);
 void visual_update_element_ink_changed(lxb_dom_element_t *el);
 
-/* Has this document changed since update the rendering last updated it? `docctx` is its own realm. */
+/* The window's scroll position over `doc` was written: what it renders is what its last frame draws, elsewhere. */
+void visual_update_document_scrolled(lxb_dom_document_t *doc);
+
+/* Has this document changed since update the rendering last updated it, its window's scroll position included? `docctx` is its
+   own realm. */
 bool visual_update_pending(JSContext *docctx);
-/* A frame of this document found no visual update pending: how many have, on the running flow's path. */
+/* Has more than its window's scroll position changed? */
+bool visual_update_repaints(JSContext *docctx);
+/* A frame of this document found nothing to paint: how many have, on the running flow's path. */
 uint32_t visual_update_frame_unraised(JSContext *docctx);
 /* Update the rendering step 22 has updated this document: the pending update is taken. */
 void visual_update_taken(JSContext *docctx);

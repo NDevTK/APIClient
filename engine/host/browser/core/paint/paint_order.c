@@ -136,6 +136,12 @@ PaintInlineKind paint_order_inline_kind(lxb_dom_element_t *el)
     return css_computed_display_is(el, CSS_KEYWORD_INLINE) ? PAINT_INLINE_NON_ATOMIC : PAINT_INLINE_ATOMIC;
 }
 
+bool paint_order_is_inline_context(lxb_dom_element_t *el)
+{
+    return !po_is_root_element(lxb_dom_interface_node(el)) && po_layer_is_positioned(stacking_layer_of(el)) &&
+           css_computed_display_is(el, CSS_KEYWORD_INLINE) && !replaced_element_of(el).replaced;
+}
+
 /* ---- the member lists CSS 2.1 §E.2's steps are stated over ---------------------------------------------------- */
 
 typedef struct {
@@ -342,7 +348,7 @@ static bool po_takes_step_2(lxb_dom_element_t *ce)
             "the cells it spans (CSS 2.1 §17.5.1), which is not built. Build the four intermediate layers' "
             "geometry (box_paint.h's residual), then this box's offer of it at its own layer",
             box_subject(ce, nbuf, sizeof nbuf));
-    return !po_is_inline_level(ce);
+    return !po_is_inline_level(ce) && !paint_order_is_inline_context(ce);
 }
 
 /* CSS 2.1 §E.2's step 7, for ONE of the boxes step 7 names: "If the element is a block-level replaced element, then:
@@ -789,9 +795,9 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
                in-flow, non-positioned, block-level descendants in tree order:" their content. An inline-block's
                pseudo-context takes step 7: it is a block container with line boxes of its own, not an inline
                element. */
-            if (paint_order_inline_kind(ce) == PAINT_INLINE_NON_ATOMIC) {
-                po_list_free(&f->blocks);
-                f->phase = PO_CTX_OUTLINES;
+            if (!f->self && paint_order_is_inline_context(ce)) {
+                /* The blocks it is broken around are its descendants, whose content follows. */
+                f->self = true;
                 *step = PAINT_STEP_INLINE_LINE_BOXES;
                 *el = ce;
                 return true;

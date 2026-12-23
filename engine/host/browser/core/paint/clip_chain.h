@@ -45,6 +45,7 @@ typedef struct {
     CssPx rect[4];
     ClipRRect *rounded;
     size_t rounded_n;
+    bool       parts;     /* it is cut by a box that a scroll of the window moves and `el` is not moved by, or the reverse */
 } ClipRegion;
 
 /* After clip_chain_ask answered true in this activation: the intersection of the chain's clipping regions into `out`,
@@ -57,5 +58,7 @@ void clip_region_free(ClipRegion *region);
    ones, so two abutting boxes do not both contain a point on their shared edge; a corner holds its curve. Decided on
    the lengths' examples. */
 bool clip_rrect_contains(const ClipRRect *r, double x, double y);
+/* Whether `r`'s rectangle, within `clip`'s where one is given, has an area; the corners' curves take none away. */
+bool clip_rrect_has_area(const ClipRRect *r, const ClipRRect *clip);
 
 #endif

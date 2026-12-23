@@ -1,7 +1,7 @@
 //! What the solver panel calls the engine's terms: the one table a person's words come from, so a word means one thing on
 //! every tab. The engine's own spelling of a value stands wherever this table does not know it.
 
-use apiclient_view::surface::{Assumed, Assumption, InputClass, Over, Provenance};
+use apiclient_view::surface::{Assumed, Assumption, InputClass, Over, ParkedSearch, Provenance};
 
 /// How the solver came to know a record.
 pub fn provenance(p: Provenance) -> &'static str {
@@ -33,12 +33,95 @@ fn over(o: &[Over]) -> String {
         .join(" and ")
 }
 
+/// What stopped a search's payloads, for the engine's word (solver/solve.c's search_why); a word this build does not
+/// know is shown as it stands.
+pub fn stopped(why: &str) -> &str {
+    match why {
+        "origin-not-ownable" => "the page only takes messages from a site the attacker cannot own",
+        "not-clickable" => "the element takes no room on the page, so nobody can click it",
+        "scheme-decided" => {
+            "the page writes the start of the address, so it cannot become a script"
+        }
+        "scheme-not-javascript" => {
+            "the page begins the address with another scheme than javascript:"
+        }
+        "script-no-escape" | "no-escape" => {
+            "nothing the input can hold leaves the text it is put in"
+        }
+        "policy" => "the page's own policy refused every payload",
+        "page-check" => "a check of the page turned every payload away",
+        "not-reached" => "no run carried the input as far as the sink",
+        "changed-on-the-way" => "the page changed every payload before the sink",
+        "did-not-run" => "payloads arrived whole and none of them ran",
+        "state-not-stated" => "it ran only with something set in the browser that no step sets",
+        "input-not-stated" => "it ran only with another input set in a way no step sets",
+        "address-not-openable" => "it ran in a page nobody can open by its address",
+        word => word,
+    }
+}
+
+/// What stopped search `s` over `sink`, where it says: `stopped`'s words, with the characters the browser encodes named.
+pub fn stopped_search(s: &ParkedSearch, sink: &str) -> Option<String> {
+    let why = s.why.as_deref()?;
+    if why != "source-encodes" {
+        return Some(stopped(why).to_owned());
+    }
+    // Markup is left through its brackets; another sink's exits differ, so each encoded character is named.
+    let markup = sink == "innerHTML";
+    let encoded: Vec<char> = s
+        .delivery
+        .source_encodes
+        .iter()
+        .flat_map(|e| e.chars())
+        .collect();
+    let named: Vec<String> = encoded
+        .iter()
+        .filter(|c| {
+            if markup {
+                "<>".contains(**c)
+            } else {
+                **c != ' '
+            }
+        })
+        .map(char::to_string)
+        .collect();
+    let list = match named.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => "what a payload needs".to_owned(),
+    };
+    Some(format!(
+        "the browser encodes {list} in this source, and the page does not decode it"
+    ))
+}
+
+/// Who, but the site itself, can put a state step's value there (solver/attack.h's `by`).
+pub fn state_setters(by: &[&str]) -> String {
+    let who: Vec<&str> = by
+        .iter()
+        .map(|w| match *w {
+            "sibling-subdomain" => "a page of another subdomain of the site can set it",
+            "plain-http" => "whoever answers the site's plain HTTP can set it",
+            word => word,
+        })
+        .collect();
+    if who.is_empty() {
+        "nobody we know of but the site itself can set it".to_owned()
+    } else {
+        who.join(", or ")
+    }
+}
+
 /// A state a path assumed that this visit did not have, in a record of `origin`.
 pub fn assumption(a: &Assumption, origin: &str) -> String {
     let what = source(&a.name, origin);
     match a.kind.as_str() {
         "absent-arm" => format!("a check on {what} goes the other way than on this visit"),
         "environment-arm" => format!("a check on the browser, {what}, goes the other way"),
+        "held-arm" => format!("{what}, which on this visit was not so"),
+        "unread-arm" => format!("{what}, which this visit does not tell"),
+        "request-failed" => format!("the request {what}, which was not sent, fails"),
+        "request-answered" => format!("the request {what}, which was not sent, is answered"),
         kind => format!("{kind} {what}"),
     }
 }
@@ -68,6 +151,20 @@ pub fn assumed(x: &Assumed, origin: &str) -> String {
             completion,
             over: o,
         } => format!("{decision} ends in way {completion}: {}", over(o)),
+    }
+}
+
+/// Why steps have no proof, as the end of a sentence that says nothing has fired: the engine's word for why the verifying
+/// run's acts are not a PoC's, `candidate` for a sighting no run verified, or `entry-point`. A word this does not name is
+/// said as the engine wrote it.
+pub fn no_proof(why: &str) -> String {
+    match why {
+        "candidate" => "a run reached this by these steps, and none has repeated them".to_owned(),
+        "entry-point" => {
+            "these steps reach the code that listens, and no run has shown that it does harm"
+                .to_owned()
+        }
+        w => format!("the solver refused the proof ({w})"),
     }
 }
 

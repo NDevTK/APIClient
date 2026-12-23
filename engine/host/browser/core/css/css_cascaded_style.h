@@ -54,6 +54,9 @@ void css_cascaded_style_resolve(CssCascadedStyle *s);
    declaration. The first grouped ask runs phase two; a grouped ask during phase two crashes, its answer not
    yet whole. */
 const char *css_cascaded_style_value(CssCascadedStyle *s, const char *name);
+/* The cascaded value of `name` where its winners that hold substitution functions became the roll-back keywords `replaced`
+   (css_cascade_value), one for each in the order they win. Owned by the caller; NULL as above. */
+char *css_cascaded_style_rolled_back(CssCascadedStyle *s, const char *name, const CssRollback *replaced, unsigned n);
 /* The next property with a cascaded value from the cursor `*at` on, which begins at 0: true and its name, borrowed as a value
    is, or false past the last. In no order a reader may use; both members of a logical group's pair are met. */
 bool css_cascaded_style_next(CssCascadedStyle *s, uint32_t *at, const char **name);

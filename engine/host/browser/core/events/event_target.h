@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <lexbor/dom/interfaces/element.h>
+
 #include "quickjs.h"
 #include "quickjs-step.h"   /* JSStepHdr: the dispatch machine an activation behaviour asks its questions on */
 /* FOR `IDL_SITE`, WHICH THE INSTALL-SITE MACRO BELOW EXPANDS AT ITS CALLER. A macro body is expanded where it
@@ -371,6 +373,8 @@ int         event_target_handler_attribute_mask(int i);
    length) out of lexbor's own storage — a caller with one would otherwise have to copy it into a buffer whose
    size is a second, silent statement of how long the longest handler name is. */
 int event_target_handler_attribute_index(const char *name, size_t name_len);
+/* That row's name. */
+const char *event_target_handler_attribute_name(int index);
 /* …AND WHETHER THAT NAME IS A CONTENT ATTRIBUTE ON AN ELEMENT, which is step 1's "localName is not the name of
    an event handler content attribute ON ELEMENT" and is NOT the same question as being one of the names.
    §8.1.8.2's FIRST table is "the event handlers … that must be supported by all HTML elements, as both event
@@ -399,10 +403,11 @@ void event_target_deactivate_handler(JSContext *ctx, JSValueConst target, int in
    caller's, because both are facts about the element and the script that wrote the attribute rather than about
    the handler map. `target` is the DETERMINED target. `body` is BORROWED and is not NUL-terminated — an
    attribute value is a (pointer, length) out of the DOM, and a handler body may legitimately contain U+0000.
+   `unknown` is the attribute's concolic value (borrowed), JS_UNDEFINED where its bytes are its value.
    NOTHING COMPILES IT YET: §8.1.8.1's "get the current value of the event handler" step 3 is what turns this
    value into a function, and reading one before that exists CRASHES by name rather than answering. */
 void event_target_set_uncompiled_handler(JSContext *ctx, JSValueConst target, int index,
-                                         const char *body, size_t body_n);
+                                         const char *body, size_t body_n, JSValueConst unknown);
 
 /* A handler attribute whose SETTER has a side effect. HTML has one: §9.4.2's `onmessage` on a MessagePort also
    starts the port, which is why assigning it is enough and addEventListener alone is not. The hook runs AFTER
@@ -465,6 +470,8 @@ typedef struct EventHandlerTerms {
     JSValue      (*node_document)(JSContext *ctx, JSValueConst target);
     JSValue      (*form_owner)(JSContext *ctx, JSValueConst target);
     bool         (*scripts_refused)(JSContext *ctx, JSValueConst target);   /* get the current value step 3.2 */
+    /* An element target's node, NULL for a Window: what names the attribute a handler is written in. */
+    const lxb_dom_element_t *(*element_of)(JSContext *ctx, JSValueConst target);
 } EventHandlerTerms;
 /* ONE CLAIMANT, AND NULL GIVES IT BACK — see event_target_set_tree for why the two are one call. */
 void event_target_set_handler_terms(const EventHandlerTerms *terms);
@@ -528,6 +535,10 @@ bool event_target_listeners_each(JSContext *ctx, JSValueConst target,
 bool event_target_handler_uncompiled(JSContext *ctx, JSValueConst cb);
 JSValue *event_target_handler_compile_flow(JSContext *ctx, JSValueConst target, const char *type);
 char *event_target_handler_text(JSContext *ctx, JSValueConst fn);
+/* The name of an inline handler whose text an attacker's bytes are part of, in the world that holds them as an unknown and
+   in a candidate's that delivers them, 0 for any other function: its source is another text in each world, so the
+   locator of its body names a different function (JS_OrphanHash), and an act recorded in one names it in the other. */
+uint64_t event_target_handler_attacker_name(JSContext *ctx, JSValueConst fn);
 
 /* DOM §2.7 Interface EventTarget's "ERASE ALL EVENT LISTENERS AND HANDLERS, given an EventTarget eventTarget" —
    both maps, in one call, because §8.1.8.1's handler lives in both of them. HTML §8.4.1 "Opening the input
