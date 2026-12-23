@@ -155,6 +155,12 @@ bool css_cascade_pass_pseudo_styled(const lxb_dom_element_t *originating, lxb_cs
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el);
 void css_cascade_pass_containers_hold(lxb_dom_element_t *el);
 
+/* Whether boxes are generated anywhere in `el`'s subtree, as core/dom/element_view.h's element_view_subtree_has_boxes
+   derived it from the computed `display` of `el` and every ancestor, a drop-down list box and replaced content above it.
+   `held` answers false where the record holds none yet. */
+bool css_cascade_pass_subtree_boxes_held(lxb_dom_element_t *el, bool *out);
+void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has);
+
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. */
 struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el);

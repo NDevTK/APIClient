@@ -338,7 +338,7 @@ static void ur_paint_destroy(JSContext *ctx, void *p)
     (void)ctx;
     /* NULL while the root's style ask rests: document_paint_begin has not run yet. */
     if (u->frame != NULL) document_paint_frame_free(u->frame);
-    layout_job_free(u->job);
+    layout_job_release(u->job);
     free(u);
 }
 
@@ -634,6 +634,23 @@ static void ur_assert_ink_raised(JSContext *docctx, const DocumentPaintFrame *f)
 #else
 #define DCHECK_INK_RAISED(docctx, f) ((void)0)
 #endif
+
+/* Whether doc still looks as its last frame does, so step 22 leaves that one standing: no write since raised a visual
+   update. A dev build paints the first, second, fourth and so on of a path's such frames all the same, for
+   ur_assert_ink_raised to compare. */
+static bool ur_shows_last(JSContext *docctx)
+{
+    if (visual_update_pending(docctx) || painted_frame_last(docctx) == NULL) return false;
+#if APICLIENT_DEV
+    {
+        uint32_t n = visual_update_frame_unraised(docctx);
+
+        if ((n & (n - 1)) == 0) return false;
+    }
+#endif
+    METRIC_ADD(frames_standing, 1);
+    return true;
+}
 
 /* Step 22's close and step 23: doc reflects its current state, so its pending visual update is taken. */
 static void step_22_close_and_23(JSContext *docctx)
@@ -1068,8 +1085,8 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             if (!s->asnapped) {
                 JSValue now = hr_time_relative(docctx, s->frame_ts);
 
-                /* A running animation moves what the document shows with the clock. */
-                if (document_animations_pending(docctx)) visual_update_document_changed(document_associated(docctx));
+                /* A running transition moves what the document shows with the clock. */
+                if (document_animations_move_style(docctx)) visual_update_document_changed(document_associated(docctx));
                 s->nanev = document_animations_update(docctx, now);
                 JS_FreeValue(docctx, now);
                 s->av = 0;
@@ -1358,13 +1375,13 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             docctx = doc_realm(ctx, s);
             if (s->cphase == 0) {
                 /* The condition's box test is asked on a layout job this machine owns for the activation. */
-                LayoutJob *job = layout_job_new();
+                LayoutJob *job = layout_job_take();
                 bool focusable;
 
                 layout_job_enter(job);
                 focusable = focus_focused_area_is_focusable(docctx);
                 layout_job_leave(job);
-                layout_job_free(job);
+                layout_job_release(job);
                 if (focusable) { s->i++; continue; }
                 /* THE STEP'S SECOND HALF: "and set doc's relevant global object's NAVIGATION API's `focus
                    changed during ongoing navigation` to false" (HTML §7.2.6.8's flag). It is INSIDE the branch,
@@ -1441,10 +1458,11 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             steps_20_and_21(docctx);
             u = lexbor_calloc(1, sizeof *u);
             CHECK(u != NULL, "update the rendering step 22 could not allocate its paint");
-            u->job = layout_job_new();
+            u->job = layout_job_take();
             s->paint = u;
         }
         g_updated = 1;
+        if (g_shows && u->frame == NULL && !u->painted) u->painted = ur_shows_last(docctx);
         if (g_shows && !u->painted) {
             if (u->frame == NULL) {
                 int rc = ur_paint_root_style_ask(ctx, s, docctx, u);
@@ -1482,7 +1500,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             if (rc) return rc;
         }
         s->paint = NULL;
-        layout_job_free(u->job);
+        layout_job_release(u->job);
         step_22_close_and_23(docctx);
         free(u);
     }

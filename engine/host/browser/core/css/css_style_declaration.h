@@ -27,6 +27,8 @@ void cssom_init(JSContext *ctx);
    and none of those survives into a cascaded value. The one exception is the one §7.3.4 states — a `revert` in
    the user-agent origin "is equivalent to unset" — which is answered as that keyword for §7 to resolve. */
 char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
+/* The same, borrowed from the element's cascaded style until its record lets it go. */
+const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name);
 /* The location of the style sheet the declaration that value came from is in, or NULL for an embedded sheet, a style
    attribute and another origin. BORROWED for the current job. */
 const char *cssom_cascaded_sheet(lxb_dom_element_t *el, const char *name);
@@ -48,6 +50,8 @@ bool css_property_value_is_color(const char *name);
    first. With no resting drive innermost and no body running it answers true and the read builds the match in
    place. */
 bool cssom_style_ask(lxb_dom_element_t *el);
+/* Whether an author match result is being built, which no other may be inside. */
+bool cssom_match_is_building(void);
 
 /* Inside a layout body's run, asks `el`'s style and ends the run at a "not yet" (core/layout/layout_job.h's miss), so
    what follows derives from it, and from its ancestors, reading nothing unanswered; elsewhere it does nothing. Called

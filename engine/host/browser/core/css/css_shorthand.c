@@ -2276,6 +2276,7 @@ void css_shorthand_init(void)
 #endif
 
     if (g_rows_n != 0) return;   /* process data over immutable rows; a later instance finds it built */
+    css_keyword_init();
     css_sh_rows_build();
 #if APICLIENT_DEV
     for (i = 0; i < g_rows_n; i++) {
@@ -3014,6 +3015,7 @@ bool css_shorthand_complete_for(const char *longhand)
         "text-align", "text-align-last",
         /* css-text-4 states no shorthand over these three. */
         "text-transform", "letter-spacing", "word-spacing",
+        "word-break", "line-break", "hyphens", "overflow-wrap",
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",
         "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",
         "font-size-adjust", "font-variation-settings",

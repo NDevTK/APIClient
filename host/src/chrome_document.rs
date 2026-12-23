@@ -85,7 +85,7 @@ impl Shown for ChromeState {
     fn seen(&self) {}
 }
 
-const STYLE: &str = "html, body { margin: 0; padding: 0; background: #dee1e6; font-family: sans-serif; \
+const STYLE: &str = "html, body { margin: 0; padding: 0; background: #dee1e6; font-family: sans-serif; cursor: default; \
 font-size: 13px; color: #202124; }\
 #strip { height: 34px; display: flex; align-items: flex-end; padding-left: 8px; }\
 #tab { width: 240px; height: 28px; background: #ffffff; border-radius: 8px 8px 0 0; display: flex; \
@@ -101,7 +101,7 @@ border-bottom: 1px solid #dadce0; }\
 .button { width: 32px; height: 32px; line-height: 32px; text-align: center; font-size: 18px; color: #3c4043; }\
 .button.off { color: #bdc1c6; }\
 #omnibox { flex-grow: 1; height: 30px; line-height: 30px; margin-left: 6px; padding: 0 14px; \
-background: #f1f3f4; border-radius: 15px; white-space: nowrap; overflow: hidden; }\
+background: #f1f3f4; cursor: text; border-radius: 15px; white-space: nowrap; overflow: hidden; }\
 #omnibox.editing { background: #ffffff; border: 2px solid #1a73e8; line-height: 26px; }\
 #omnibox.all #address { background: #b3d4fc; }\
 #caret { display: inline-block; width: 1px; height: 16px; vertical-align: top; background: #1a73e8; }\

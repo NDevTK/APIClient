@@ -455,7 +455,7 @@ static int js_hev_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     if (s->job == NULL) {
         rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
         if (rc) return rc;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);

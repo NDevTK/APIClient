@@ -99,11 +99,11 @@ JSValue svg_image_new(JSContext *ctx, JSValueConst document, bool cors_same_orig
 
     if (root == NULL) return JS_UNDEFINED;
     /* A length in `em` reads the root's font size. */
-    job = layout_job_new();
+    job = layout_job_take();
     layout_job_enter(job);
     n = si_natural(root);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     image_concrete_size(&n, none, SI_DEFAULT, SI_DEFAULT, size);
     img = idl_slots_new(ctx);
     CHECK(!JS_IsException(img), "svg image: OOM making its record");

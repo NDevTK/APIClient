@@ -13,6 +13,7 @@
 #include "core/animation/css_animations.h"   /* css_computed_list */
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_cursor.h"
 #include "core/css/css_image.h"
 #include "core/css/css_image_set.h"
 #include "core/css/css_style_declaration.h"
@@ -273,6 +274,20 @@ static void si_load_layers(JSContext *ctx, lxb_dom_element_t *el)
     }
 }
 
+static void si_load_cursors(JSContext *ctx, lxb_dom_element_t *el)
+{
+    char *v = css_computed_value(el, "cursor");
+    const char *at = v;
+    CssCursorImage image;
+
+    CHECK(v != NULL, "css-images: OOM reading `cursor`");
+    while (css_cursor_next_image(&at, &image)) {
+        si_load_item(ctx, el, "cursor", image.item, false);
+        free(image.item);
+    }
+    free(v);
+}
+
 StyleImageState style_image_state(JSContext *ctx, const char *url)
 {
     JSValue v = si_get(ctx, url);
@@ -299,6 +314,7 @@ bool style_image_load_pending(lxb_dom_element_t *el)
     marker = css_computed_value(el, "list-style-image");
     si_load_item(ctx, el, "list-style-image", marker, false);
     free(marker);
+    si_load_cursors(ctx, el);
     for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++) {
         lxb_dom_element_t *pe;
         char *content;

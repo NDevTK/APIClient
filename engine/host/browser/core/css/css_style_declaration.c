@@ -2064,6 +2064,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
    second build. The bracket asserting the two do not nest is at the call, in `cssom_cascaded_value`, where the
    ordering that keeps them apart is written. */
 STATIC_ACTIVATION static bool g_collecting_sheets = false;
+bool cssom_match_is_building(void) { return g_collecting_sheets; }
 
 /* The UA origin's pseudo-element rules: HTML §15.3.4 Phrasing content's `q::before { content: open-quote; }` and
    `q::after { content: close-quote; }`, which Chrome 155.0.8059.84's html.css also declares, and html.css's
@@ -3957,6 +3958,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     cssd_form_set(f, "text-align", "start", false);
     if (textarea) {
         cssd_form_set(f, "white-space", "pre-wrap", false);
+        cssd_form_set(f, "overflow-wrap", "break-word", false);
         cssd_form_set(f, "font-family", "monospace", false);
         cssd_form_border(f, "1px", "solid", FIELD_BORDER);
         cssd_form_set(f, "background-color", "Field", false);
@@ -4394,12 +4396,52 @@ static const char *cssd_ua_svg_transform_origin(lxb_dom_element_t *el, const lxb
     return plen == 13 && memcmp(ptag, "foreignObject", 13) == 0 ? NULL : "0 0";
 }
 
+/* The `cursor` of Chrome 159.0.8154.112's own sheet, by getComputedStyle: a link's, and the controls'; NULL for no rule. */
+static const char *cssd_ua_cursor(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
+{
+    lxb_dom_node_t *node = lxb_dom_interface_node(el);
+    bool text = false, kind;
+
+    if (node->ns != LXB_NS_HTML) return NULL;
+    if (cssd_ua_any_link(el, tag, taglen)) return "pointer";
+    switch (node->local_name) {
+    case LXB_TAG_TEXTAREA:
+        text = true;
+        break;
+    case LXB_TAG_BUTTON:
+    case LXB_TAG_SELECT:
+    case LXB_TAG_LABEL:
+        return "default";
+    case LXB_TAG_INPUT:
+        switch (html_form_input_state(node)) {
+        case INPUT_STATE_IMAGE:
+            return "pointer";
+        case INPUT_STATE_TEXT:
+        case INPUT_STATE_SEARCH:
+        case INPUT_STATE_TEL:
+        case INPUT_STATE_URL:
+        case INPUT_STATE_EMAIL:
+        case INPUT_STATE_PASSWORD:
+        case INPUT_STATE_NUMBER:
+            text = true;
+            break;
+        default:
+            break;
+        }
+        break;
+    default:
+        return NULL;
+    }
+    return text && !html_element_actually_disabled(document_active_realm_of(lxb_dom_interface_node(node->owner_document)),
+                                                   node, &kind) ? "text" : "default";
+}
+
 static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq)
 {
     size_t n = 0;
     const lxb_char_t *tag = lxb_dom_element_local_name(el, &n);
     const lxb_dom_node_t *document = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
-    const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi;
+    const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi, *cursor;
     bool display_important = false, table_display = false;
     CssdUaForm form;
     uint32_t k = 0;
@@ -4482,6 +4524,8 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     "underline");
     }
+    cursor = cssd_ua_cursor(el, tag, n);
+    if (cursor != NULL) css_cascaded_style_add_held(s, "cursor", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, cursor);
     svg_origin = cssd_ua_svg_transform_origin(el, tag, n);
     if (svg_origin != NULL)
         css_cascaded_style_add_held(s, "transform-origin", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
@@ -5289,10 +5333,8 @@ static CssCascadedStyle *cssd_cascaded_style_of(lxb_dom_element_t *el)
    value — the declaration that won — which is not yet the computed value and is not yet CSSOM §9's resolved
    value; css_computed_value.c owns both of those steps. NULL is "no declaration won", which css-cascade-5 §7.1
    and §7.2 are written for; §7.3's cascade-dependent keywords are discharged inside the sort. */
-char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
+const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name)
 {
-    const char *v;
-
     DCHECK(g_ready, "the cascade was resolved before cssom_init built the CSS parser it parses every layer "
                     "with — the component is initialised with the DOM, so a caller reaching it first is a "
                     "component ordered ahead of the browser's own setup");
@@ -5306,7 +5348,13 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
             "the cascade was asked for `%s`, a name outside CSSOM §2's supported set; a block of properties drops "
             "a declaration of such a name (cssd_decls_collect_declaration), so the read can only answer NULL. "
             "Build the property, or read the supported name it stands for", name);
-    v = css_cascaded_style_value(cssd_cascaded_style_of(el), name);
+    return css_cascaded_style_value(cssd_cascaded_style_of(el), name);
+}
+
+char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
+{
+    const char *v = cssom_cascaded_borrowed(el, name);
+
     return v != NULL ? cssd_strdup(v) : NULL;
 }
 
@@ -6569,7 +6617,7 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     if (s->job == NULL) {
         rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
         if (rc) return rc;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
@@ -7604,22 +7652,13 @@ static JSValue js_cssd_set_css_text(JSContext *ctx, JSValueConst this_val, JSVal
     return JS_UNDEFINED;
 }
 
-/* CSSOM §7.2's DECLARATIONS OF A COMPUTED BLOCK, which are not stored anywhere and are not the owner element's
-   inline ones: "a list of CSS declarations ... with the following properties: ... declarations: the resolved
-   value of every LONGHAND property that is a supported CSS property, in LEXICOGRAPHICAL ORDER, plus every
-   custom property whose computed value is not the guaranteed-invalid value."
- *
- * THE SUPPORTED SET IS THE ONE THIS ENGINE CAN ANSWER FOR, and that is a real answer rather than a smaller
- * one: `item(i)` names a property, `getPropertyValue` of that name must return its resolved value, and a name
- * whose resolved value this build does not derive would crash the very read the enumeration invites. So the
- * set is `css_computed_models`' — core/css/css_computed_value.h's own list, which is where the `Computed
- * value:` lines live — minus anything css_shorthand.c records as a shorthand, since CSSOM §7.2 says LONGHAND.
- * THE NAMESPACE IS THE UNION OF TWO PLACES and both are asked, because neither alone is the engine's property
- * list: lexbor's registry, and the longhands css_shorthand.c owns the grammar of (the four `border-*-width`
- * and four `border-*-style`, which the registry does not carry at all).
- * NO CUSTOM PROPERTY IS ENUMERATED, and that is a positive statement rather than a gap: a custom property's
- * computed value comes from CSS Cascade §7's defaulting over a registration, and this engine registers none,
- * so every one of them holds the guaranteed-invalid value that CSSOM §7.2's own clause excludes. */
+/* A computed block's declarations are derived per read and stored nowhere: CSSOM §7.2's "resolved value of every longhand
+   property that is a supported CSS property, in lexicographical order". The supported set is css_computed_models', the
+   properties this engine derives a value for, from lexbor's registry and the longhands css_shorthand.c holds the grammar of.
+   Named residual. Not covered: "every custom property whose computed value is not the guaranteed-invalid value", which
+   Chrome 159 lists too. Next diff builds: this list as a job's ask of the element, over the names its registrations and
+   the cascaded styles of it and its ancestors hold. Absence shows as: a copy of an element's style by index without its
+   custom properties. */
 static void cssd_computed_name(CssDecls *d, const char *name)
 {
     if (!css_computed_models(name) || css_shorthand_is_shorthand(name)) return;

@@ -30,7 +30,7 @@ void scroll_manager_begin(ScrollManagerRun *r, lxb_dom_element_t *from, ScrollGr
     DCHECK(r->job == NULL && from != NULL && isfinite(dx) && isfinite(dy),
            "a scroll began inside another, from no element, or by a distance that is no number");
     memset(r, 0, sizeof *r);
-    r->job = layout_job_new();
+    r->job = layout_job_take();
     r->doc = lxb_dom_interface_node(lxb_dom_interface_node(from)->owner_document);
     r->at = from;
     r->granularity = (uint8_t)granularity;
@@ -127,7 +127,7 @@ int scroll_manager_run(JSContext *ctx, JSStepHdr *hdr, ScrollManagerRun *r)
         layout_job_rested(r->job);
         return JS_STEP_YIELD;
     }
-    layout_job_free(r->job);
+    layout_job_release(r->job);
     r->job = NULL;
     return 0;
 }

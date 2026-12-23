@@ -49,7 +49,7 @@ int selection_reveal_run(JSContext *ctx, JSStepHdr *hdr, SelectionReveal *r)
     int rc;
 
     if (r->job == NULL) {
-        r->job = layout_job_new();
+        r->job = layout_job_take();
         r->walks = false;
     }
     if ((rc = layout_job_fork(ctx, hdr, r->job))) return rc;
@@ -73,7 +73,7 @@ int selection_reveal_run(JSContext *ctx, JSStepHdr *hdr, SelectionReveal *r)
         layout_job_rested(r->job);
         return JS_STEP_YIELD;
     }
-    layout_job_free(r->job);
+    layout_job_release(r->job);
     r->job = NULL;
     return 0;
 }

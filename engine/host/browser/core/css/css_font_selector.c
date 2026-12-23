@@ -861,6 +861,7 @@ void css_font_selector_add_loaded_faces(lxb_dom_element_t *style, FontFallbackLi
 {
     CssFontSelectorWalk *w = sel_open_element(style, out);
 
+    out->no_synthetic_bold = css_computed_keyword_is(style, "font-synthesis-weight", CSS_KEYWORD_NONE);
     if (w != NULL) css_font_selector_walk_free(w);
 }
 
@@ -871,7 +872,7 @@ void css_font_selector_context_faces(JSContext *ctx, const char *family, const c
     const SelFont font = { .family = family, .weight = weight, .style = style, .width = width, .settings = "normal",
                            .size = size, .optical = true };
     lxb_dom_node_t *doc = node_of(document_object(ctx));
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
     CssFontSelectorWalk *w;
     size_t i;
 
@@ -883,7 +884,7 @@ void css_font_selector_context_faces(JSContext *ctx, const char *family, const c
         css_font_selector_walk_free(w);
     }
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
 }
 
 void css_font_selector_walk_free(CssFontSelectorWalk *w)

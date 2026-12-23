@@ -48,7 +48,8 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style);
 void css_font_selector_walk_free(CssFontSelectorWalk *w);
 
 /* Adds to `out`, the installed faces of `style`'s computed `font-family`, the loaded faces of its `@font-face` families, each
-   at its family's place. Starts no load. As css_font_selector_walk_open otherwise. */
+   at its family's place, and says whether `style`'s `font-synthesis-weight` lets one be emboldened. Starts no load. As
+   css_font_selector_walk_open otherwise. */
 void css_font_selector_add_loaded_faces(lxb_dom_element_t *style, FontFallbackList *out);
 
 /* Both for a canvas's text, whose font is no element's (HTML §4.12.5.1.8 "Text styles"' font style source object): starts

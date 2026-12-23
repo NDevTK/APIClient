@@ -819,11 +819,19 @@ double css_px_form_eval(CssPx a)
     return v;
 }
 
+/* Whether adding `b` to `a` leaves `a`'s form as it is: a determined zero, so the sum is `a`'s own interned form. */
+static bool css_px_adds_nothing(CssPx a, CssPx b)
+{
+    return a.env != CSS_ENV_NONE && b.env == CSS_ENV_NONE && b.px == 0.0;
+}
+
 CssPx css_px_add(CssPx a, CssPx b)
 {
     CssPx out = css_px_combine(a, b, a.px + b.px);
 
-    if (css_px_is_known(a) && css_px_is_known(b)) css_px_form_lin(&out, a, 1.0, b, 1.0);
+    if (css_px_adds_nothing(a, b)) out.form = a.form;
+    else if (css_px_adds_nothing(b, a)) out.form = b.form;
+    else if (css_px_is_known(a) && css_px_is_known(b)) css_px_form_lin(&out, a, 1.0, b, 1.0);
     return out;
 }
 
@@ -870,7 +878,8 @@ CssPx css_px_sub(CssPx a, CssPx b)
 {
     CssPx out = css_px_combine(a, b, a.px - b.px);
 
-    if (css_px_is_known(a) && css_px_is_known(b)) css_px_form_lin(&out, a, 1.0, b, -1.0);
+    if (css_px_adds_nothing(a, b)) out.form = a.form;
+    else if (css_px_is_known(a) && css_px_is_known(b)) css_px_form_lin(&out, a, 1.0, b, -1.0);
     return out;
 }
 
@@ -880,6 +889,7 @@ CssPx css_px_scale(CssPx a, double k)
     CssPx out = a;
 
     out.px = a.px * k;
+    if (k == 1.0) return out;
     if (a.env != CSS_ENV_NONE && a.form->known) css_px_form_lin(&out, a, k, css_px(0.0), 0.0);
     return out;
 }
@@ -949,8 +959,14 @@ static void css_px_poly_range(JSContext *realm, double c, const CssPxMonomial *m
 /* The bounds of `a - b` over every world, both operands known. */
 static void css_px_diff_range(CssPx a, CssPx b, double *lo, double *hi)
 {
-    CssPx d = css_px_sub(a, b);
+    CssPx d;
 
+    /* Forms are interned, so one form is one pointer and the difference is zero in every world. */
+    if (a.env != CSS_ENV_NONE && a.form == b.form) {
+        *lo = *hi = 0.0;
+        return;
+    }
+    d = css_px_sub(a, b);
     *lo = *hi = css_px_form_c(d);
     if (d.env == CSS_ENV_NONE) return;
     DCHECK(d.form->known, "the difference of two known lengths has an opaque form");
@@ -1017,7 +1033,9 @@ static CssPx css_px_extreme(CssPx a, CssPx b, bool want_hi)
             "an extreme over %g and %g was decided for every world by the facts' ranges (a - b in [%g, %g]) "
             "and the examples disagree with that decision — one operand's form is not the function its "
             "example was computed by", a.px, b.px, lo, hi);
-    css_px_form_lin(&out, *win, 1.0, css_px(0.0), 0.0);
+    /* The winner's own form, over the facts of both. */
+    if (win->env != CSS_ENV_NONE) out.form = win->form;
+    else css_px_form_lin(&out, *win, 1.0, css_px(0.0), 0.0);
     return out;
 }
 
@@ -1519,7 +1537,10 @@ bool css_length_parse(JSContext *realm, const CssFontMetrics *font, const char *
         *result = out;
         return true;
     }
-    while (*end != '\0' && isspace((unsigned char)*end)) end++;
+    if (isspace((unsigned char)*end)) {   /* white space ends a number, so no unit follows it */
+        while (*end != '\0' && isspace((unsigned char)*end)) end++;
+        if (*end != '\0') return false;
+    }
     if (*end == '\0') {
         /* css-values-4 §6 "Distance Units: the <length> type": "For zero lengths the unit identifier is
            optional". A unitless non-zero is not a `<length>`; a property whose grammar has a `<number>` arm
@@ -1571,7 +1592,10 @@ static bool css_len_is(const char *value, lxb_css_math_production_t want)
     /* The `(` is CSS Syntax's own one-character difference between a FUNCTION and an IDENT, and it is tested
        here so that `auto`, `none` and every other keyword answer without standing a tokenizer up. */
     if (end == p) return strchr(p, '(') != NULL && css_math_matches(p, strlen(p), want);
-    while (*end != '\0' && isspace((unsigned char)*end)) end++;
+    if (isspace((unsigned char)*end)) {
+        while (*end != '\0' && isspace((unsigned char)*end)) end++;
+        if (*end != '\0') return false;
+    }
     if (*end == '\0') return true;    /* §6's unitless zero; the parse above asserts on a unitless non-zero */
     if (*end == '%')
         /* §5.5's `<percentage>` is a SIBLING production of §6's `<length>` and never a `<length>`; it is one

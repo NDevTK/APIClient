@@ -24,8 +24,13 @@ typedef struct {
     CssKeyword     outer;      /* CSS_DISPLAY_PAIR: a `<display-outside>`; CSS_KEYWORD_INVALID otherwise */
     CssKeyword     inner;      /* CSS_DISPLAY_PAIR: a `<display-inside>`; CSS_KEYWORD_INVALID otherwise */
     bool           list_item;  /* CSS_DISPLAY_PAIR only: §2.3's flag */
-    CssKeyword     keyword;    /* CSS_DISPLAY_INTERNAL and CSS_DISPLAY_BOX; CSS_KEYWORD_INVALID otherwise */
+    CssKeyword     keyword;    /* the one keyword that spells the value: a `<display-internal>`, a `<display-box>`, or a
+                                  pair's in §2's "Short display" column, CSS_KEYWORD_INVALID where that has two */
 } CssDisplay;
+
+/* The pair of `outer` and `inner`, a list item where `list_item`: the one constructor of a pair, which names its
+   `keyword`. */
+CssDisplay css_display_pair(CssKeyword outer, CssKeyword inner, bool list_item);
 
 /* `text` against §2's `Value:` line, with §2.1's, §2.2's and §2.3's defaults applied and §2.6's precomposed
    keywords expanded. FALSE for a value outside the grammar, with `*out` unwritten: lexbor validates a

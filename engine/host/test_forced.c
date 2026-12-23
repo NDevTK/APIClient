@@ -2398,6 +2398,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clientextent.h"
 #include "fixture/paintrest.h"
 #include "fixture/observerrest.h"
+#include "fixture/keptlayout.h"
+#include "fixture/framestands.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2614,6 +2616,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clippath.h"
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
+#include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
@@ -2752,6 +2755,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintroot.h"
 #include "fixture/canvascolor.h"
 #include "fixture/gridnames.h"
+#include "fixture/typedstyle.h"
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
 #include "fixture/ttsink.h"
@@ -2773,6 +2777,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flowhints.h"
 #include "fixture/embeddedhints.h"
 #include "fixture/quirkhints.h"
+#include "fixture/linebreaks.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3275,6 +3280,10 @@ TF_DOCS[] = {
     { "clientextent", HTML_CLIENTEXTENT },
     { "paintrest", HTML_PAINTREST },
     { "observerrest", HTML_OBSERVERREST },
+    { "framestands", HTML_FRAMESTANDS },
+    { "keptread", HTML_KEPTREAD },
+    { "keptwrite", HTML_KEPTWRITE },
+    { "keptstep", HTML_KEPTSTEP },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
@@ -3500,6 +3509,7 @@ TF_DOCS[] = {
     { "clippath", HTML_CLIPPATH },
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
+    { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
@@ -3642,6 +3652,7 @@ TF_DOCS[] = {
     { "paintroot", HTML_PAINTROOT },
     { "canvascolor", HTML_CANVASCOLOR },
     { "gridnames", HTML_GRIDNAMES },
+    { "typedstyle", HTML_TYPEDSTYLE },
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
     { "ttsink", HTML_TTSINK },
@@ -3667,6 +3678,7 @@ TF_DOCS[] = {
     { "flowhints", HTML_FLOWHINTS },
     { "embeddedhints", HTML_EMBEDDEDHINTS },
     { "quirkhints", HTML_QUIRKHINTS },
+    { "linebreaks", HTML_LINEBREAKS },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3952,9 +3964,14 @@ TF_DOCS[] = {
    builds the property's effect. */
 static const char *const TF_UNAPPLIED[][2] = {
     { "csstransition", "transition-behavior" },
-    { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
-    { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-style" }, { "varfont", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
+    { "multicol", "column-fill" },
+    { "multicol", "column-span" },
+    { "multicol", "column-wrap" },
+    { "fontvariant", "font-variant-alternates" },
+    { "fontvariant", "font-variant-emoji" },
+    { "fontvariant", "font-synthesis-style" },
+    { "varfont", "font-synthesis-style" }, { "customprop", "font-synthesis-style" },
+    { "cssshadow", "text-shadow" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
@@ -15568,7 +15585,7 @@ static size_t tf_pt_glyphs(const DisplayList *dl)
    for the reads, so the cascade record is the job's. No DOM write may happen between the two. */
 static LayoutJob *tf_job_enter(void)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
 
     layout_job_enter(job);
     return job;
@@ -15577,7 +15594,7 @@ static LayoutJob *tf_job_enter(void)
 static void tf_job_leave(LayoutJob *job)
 {
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
 }
 
 /* CSS 2.1 §E.2's ink for one stacking context, as update the rendering step 22 lays it (core/paint/box_paint.h's
@@ -15910,7 +15927,7 @@ TF_UNIT void box_paint_text_selftest(JSContext *ctx, lxb_html_document_t *dom)
    `qjs_paint` perform them, over `dom` in `ctx`: the paint on a layout job entered for it. */
 static bool tf_document_paint(JSContext *ctx, lxb_html_document_t *dom, RasterSurface *out, DocumentPaintCount *count)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
     DocumentPaintFrame *frame;
     bool drew;
 
@@ -15924,7 +15941,7 @@ static bool tf_document_paint(JSContext *ctx, lxb_html_document_t *dom, RasterSu
     }
     document_paint_finish(frame);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     drew = document_paint_raster(frame, out, count);
     document_paint_frame_free(frame);
     return drew;
@@ -16382,7 +16399,7 @@ TF_UNIT void box_paint_svg_selftest(JSContext *ctx, lxb_html_document_t *dom)
 
 TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *dom)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
     DocumentPaintFrame *frame;
     JSValue obj, back[1];
     JSFlowGraph *g1, *g2;
@@ -16410,7 +16427,7 @@ TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *d
     }
     document_paint_finish(frame);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     JS_FreeValue(ctx, tf_graph_program(ctx,
         "(function () { var c = graphCanvas; c.remove(); delete globalThis.graphCanvas; " TF_HOME("c")
         " return 0; })()"));

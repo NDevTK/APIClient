@@ -233,7 +233,7 @@ static void sel_changed(JSContext *ctx, const Selection *s)
 {
     lxb_dom_node_t *doc = sel_doc(s);
 
-    visual_update_document_changed(lxb_dom_interface_document(doc));
+    visual_update_document_ink_changed(lxb_dom_interface_document(doc));
     selection_change_leave_control(ctx, doc);
     selection_change_schedule(ctx, doc);
 }
@@ -326,7 +326,7 @@ void selection_enter_control(JSContext *ctx, lxb_dom_node_t *control)
     s = sel_of_for_write(sel);
     cow_record_set(ctx, sel, s, &SEL_REC, &s->range,
                    range_new_bp(ctx, parent, node_index(control), parent, node_index(control)));
-    visual_update_document_changed(lxb_dom_interface_document(sel_doc(s)));
+    visual_update_document_ink_changed(lxb_dom_interface_document(sel_doc(s)));
     JS_FreeValue(ctx, parent);
     JS_FreeValue(ctx, sel);
 }

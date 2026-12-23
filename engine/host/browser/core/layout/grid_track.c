@@ -1200,7 +1200,7 @@ bool grid_axis_answer_same(const struct GridAxisAnswer *a, const struct GridAxis
     for (i = 0; i < a->ntracks; i++)
         if (!layout_example_same(a->base[i], b->base[i]) || !layout_example_same(a->offset[i], b->offset[i])) return false;
     for (i = 0; i < a->nitems; i++)
-        if (a->items[i] != b->items[i] || a->start[i] != b->start[i] || a->span[i] != b->span[i]) return false;
+        if (!layout_node_same(a->items[i], b->items[i]) || a->start[i] != b->start[i] || a->span[i] != b->span[i]) return false;
     return true;
 }
 

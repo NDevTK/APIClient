@@ -1051,7 +1051,7 @@ static int re_plan_run(JSContext *ctx, JSStepHdr *hdr, RichEditorRun *r)
     bool ready;
     int rc;
 
-    if (r->job == NULL) r->job = layout_job_new();
+    if (r->job == NULL) r->job = layout_job_take();
     if ((rc = layout_job_fork(ctx, hdr, r->job))) return rc;
     re_set(ctx, &r->plan, dom_edit_list(ctx));
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
@@ -1068,7 +1068,7 @@ static int re_plan_run(JSContext *ctx, JSStepHdr *hdr, RichEditorRun *r)
         layout_job_rested(r->job);
         return JS_STEP_YIELD;
     }
-    layout_job_free(r->job);
+    layout_job_release(r->job);
     r->job = NULL;
     return 0;
 }
