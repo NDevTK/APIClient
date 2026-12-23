@@ -73,7 +73,6 @@ use apiclient_engine::spill_store::DiskTier;
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
-use sha2::{Digest, Sha256};
 
 use url::Url;
 
@@ -286,16 +285,6 @@ fn seat(
     })
 }
 
-/// SHA-256 of the engine file at `path`, lower-case hex: the module, or the native program, the instance runs.
-fn file_digest(path: &str) -> String {
-    let bytes = std::fs::read(path)
-        .unwrap_or_else(|e| panic!("the engine file {path} could not be read: {e}"));
-    Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 /// `--engine-native`: the development vehicle (EngineProcess::spawn_native_for_dev), a command-line option as
 /// Chromium's `--no-sandbox` is, in either build regime so the vehicle stage compares both. Its record precedes
 /// everything the run writes, so no reading of the run is taken for the shipped engine's.
@@ -314,7 +303,14 @@ fn native_engine(program: &str) -> (EngineBinary, String) {
     }
     #[cfg(target_os = "linux")]
     {
-        let digest = file_digest(program);
+        use sha2::Digest;
+
+        let bytes = std::fs::read(program)
+            .unwrap_or_else(|e| panic!("the engine program {program} could not be read: {e}"));
+        let digest: String = sha2::Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         apiclient_check::emit(&format!(
             "@DEVENGINE {{\"program\":{},\"digest\":\"{digest}\",\"sandboxed\":false}}\n",
             serde_json::Value::String(program.to_owned())
