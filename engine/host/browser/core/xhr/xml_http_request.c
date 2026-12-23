@@ -2655,20 +2655,24 @@ error_steps:
    engine_host_terminate takes the request and any reply off the register; the zone keeps the request. An
    asynchronous send's controller is on the object, and its flow's release lets go of it (flow_hand_sends in
    solver/engine.c). `take_result` is unread, since the completion is undefined on every path. */
-static JSValue js_xhr_run_fini(JSContext *ctx, void *st, bool take_result)
+static void js_xhr_run_dropped(JSContext *ctx, void *st)
 {
     JSXhrRunState *s = st;
 
-    (void)take_result;
     if (s->req) {
         engine_host_terminate(ctx, s->req);
         s->req = 0;
     }
+}
+static JSValue js_xhr_run_fini(JSContext *ctx, void *st, bool take_result)
+{
+    (void)take_result;
+    js_xhr_run_dropped(ctx, st);
     return JS_UNDEFINED;
 }
 
 static const JSTrampStepDef js_xhr_run_def = {
-    sizeof(JSXhrRunState), js_xhr_run_step, js_xhr_run_fini, 0, .visit = js_xhr_run_visit,
+    sizeof(JSXhrRunState), js_xhr_run_step, js_xhr_run_fini, 0, .visit = js_xhr_run_visit, .dropped = js_xhr_run_dropped,
     .algorithm = "XHR §3.5.6 send()'s fetch, processResponse, handle response end-of-body and the request "
                  "error steps",
     .steps = js_xhr_run_steps,
@@ -2973,7 +2977,7 @@ static void js_xhr_send_release(JSContext *ctx, void *st)
 
 static const IdlStepDecl XHR_SEND_DECL = {
     js_xhr_send_step, sizeof(JSXhrSendState), js_xhr_send_visit, js_xhr_send_release,
-    "XHR §3.5.6 send(body)", SEND_STEPS
+    "XHR §3.5.6 send(body)", SEND_STEPS, .dropped = js_xhr_send_release
 };
 
 #define ABORT_STAGES(X) \
