@@ -151,7 +151,7 @@ static void bp_plane_stand(BpState *st)
 {
     const ElementViewFrame *f = bp_frame(st);
 
-    display_list_set_plane(st->out, f != NULL ? (const double[2]){ f->x.px, f->y.px } : NULL, viewport_device_pixel_ratio(st->ctx));
+    display_list_set_plane(st->out, f != NULL ? f->corner : NULL, viewport_device_pixel_ratio(st->ctx));
 }
 
 /* Enters the plane of `el`, whose box is laid on one of its own, and answers the name of its map to the plane it is painted on. */

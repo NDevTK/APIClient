@@ -603,7 +603,7 @@ typedef struct {
     size_t         rrect_cap;
     /* The clip display_list_append lays on each mark that lays ink of a box. */
     DisplayClip    clip;
-    /* Whether later marks are on a transformed box's plane, where its layout's origin is, and the device pixels of a CSS one
+    /* Whether later marks are on a transformed box's plane, where its corner is, and the device pixels of a CSS one
        (display_list_set_plane). */
     uint8_t        on_plane;
     double         plane_at[2], plane_ratio;
@@ -692,9 +692,9 @@ const DisplayPath *display_list_path(const DisplayList *dl, uint32_t index);
 /* Takes a copy of the `n` effects `e`, in CSS pixels, and answers the index a mark names the first by. */
 uint32_t display_list_add_effects(DisplayList *dl, const FilterEffect *e, uint32_t n);
 
-/* Sets that every later append is on the plane of a transformed box whose layout has its origin at `at`, or on none where `at` is
-   NULL, on a display of `ratio` device pixels to the CSS pixel. A box's edges are moved to whole pixels in its own layout,
-   before the plane's map, which may leave them between two of the display's (Blink's PhysicalRect::ToPixelSnappedRect). */
+/* Sets that every later append is on the plane of a transformed box whose corner is at `at` on it, or on none where `at` is NULL, on
+   a display of `ratio` device pixels to the CSS pixel. A box's edges are moved to whole pixels from that corner, before the
+   plane's map, which may leave them between two of the display's (Blink's PhysicalRect::ToPixelSnappedRect). */
 void display_list_set_plane(DisplayList *dl, const double at[2], double ratio);
 /* Lays the map a transformed group names, whose entries are finite, and answers that name. */
 uint32_t display_list_add_matrix(DisplayList *dl, const DisplayMatrix *matrix);

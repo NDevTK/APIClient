@@ -2068,7 +2068,8 @@ static void dlr_map_scales(const double m[9], const double r[4], double *most, d
 
 /* Opens group mark `m`, painted onto `target` at `s` pixels to the CSS pixel. A transformed group's image is drawn at the scale
    its map takes it to: under a map that takes whole pixels to whole pixels, a positive scale or a quarter turn with it, at
-   that very scale, so its text and edges are drawn as untransformed ones are, and under any other at twice it. */
+   that very scale, so its text and edges are drawn as untransformed ones are, and under any other at the whole multiple of `s`
+   from twice it, which has the plane's whole pixels whole in the image. */
 static void dlr_group_open(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *target, DlrGroup *g)
 {
     const double *map = m->matrix != 0 ? dl->matrix[m->matrix - 1].m : NULL;
@@ -2092,7 +2093,7 @@ static void dlr_group_open(const DisplayList *dl, const DisplayMark *m, double s
     grid = map[2] == 0.0 && map[5] == 0.0 && map[6] == 0.0 && map[7] == 0.0 && map[8] == 1.0 &&
            ((map[1] == 0.0 && map[3] == 0.0 && fabs(map[0]) == fabs(map[4])) ||
             (map[0] == 0.0 && map[4] == 0.0 && fabs(map[1]) == fabs(map[3])));
-    g->s = s * most * (grid ? 1.0 : 2.0);
+    g->s = s * (grid ? most : ceil(2.0 * most - 1e-6));
     /* A plane seen at a slant is drawn no finer than fills the target twice over. */
     area = (own[2] - own[0]) * (own[3] - own[1]) * g->s * g->s;
     if (map[6] != 0.0 || map[7] != 0.0)

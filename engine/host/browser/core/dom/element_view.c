@@ -1904,15 +1904,22 @@ void element_view_bounding_box_of(const CssPx (*r)[4], size_t n, CssPx out[4])
 void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *el, ElementViewFrame *out, double m[9],
                               CssEnvSet *env, const char *asker)
 {
+    lxb_dom_element_t *stop = outer != NULL ? outer->root : NULL, *parent = css_parent_element(el);
+    JSContext *dctx = document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
+    const double ratio = viewport_device_pixel_ratio(dctx);
     LayoutJobServed s;
-    CssTransformMatrix t;
+    CssTransformMatrix t, at;
+    FlowPoint corner;
     CssPx x, y, e, f;
     double dx, dy, det;
     bool scrolls;
 
     layout_job_served_begin(&s, asker);
-    t = css_transform_matrix_within(el, outer != NULL ? outer->root : NULL);
+    t = css_transform_matrix_within(el, stop);
+    at = parent == stop ? css_transform_matrix_identity() : css_transform_matrix_within(parent, stop);
+    corner = flow_border_box_origin(el);
     layout_job_served_end(&s);
+    css_transform_matrix_map(at, corner.x, corner.y, &e, &f);
     scrolls = element_scroll_position_displacement(el, &dx, &dy);
     if (outer != NULL) {
         double rx, ry;
@@ -1921,14 +1928,19 @@ void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *
         x = css_px_sub(outer->x, css_px(dx - rx));
         y = css_px_sub(outer->y, css_px(dy - ry));
     } else {
-        JSContext *dctx = document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
-
         x = css_px(-dx - (scrolls ? viewport_window_scroll(dctx, false) : 0.0));
         y = css_px(-dy - (scrolls ? viewport_window_scroll(dctx, true) : 0.0));
     }
+    /* The box's corner at a whole device pixel of the outer plane, as Chrome places a transformed box. */
+    dx = e.px + x.px - (outer != NULL ? outer->corner[0] : 0.0);
+    dy = f.px + y.px - (outer != NULL ? outer->corner[1] : 0.0);
+    x = css_px_add(x, css_px(floor(dx * ratio + 0.5) / ratio - dx));
+    y = css_px_add(y, css_px(floor(dy * ratio + 0.5) / ratio - dy));
     *env = t.a.env | t.b.env | t.c.env | t.d.env | t.e.env | t.f.env | t.p.env | t.q.env | t.s.env | x.env | y.env;
     out->root = el;
     out->x = out->y = css_px(0.0);
+    out->corner[0] = corner.x.px;
+    out->corner[1] = corner.y.px;
     m[0] = t.a.px + x.px * t.p.px;
     m[1] = t.c.px + x.px * t.q.px;
     m[2] = t.e.px + x.px * t.s.px;
@@ -1948,9 +1960,13 @@ void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *
     out->x = css_px_sub(css_px_scale(e, m[4] / det), css_px_scale(f, m[1] / det));
     out->y = css_px_sub(css_px_scale(f, m[0] / det), css_px_scale(e, m[3] / det));
     m[2] = m[5] = 0.0;
+    out->corner[0] += out->x.px;
+    out->corner[1] += out->y.px;
     if ((m[1] == 0.0 && m[3] == 0.0 && fabs(m[0]) == fabs(m[4])) || (m[0] == 0.0 && m[4] == 0.0 && fabs(m[1]) == fabs(m[3]))) return;
-    dx = out->x.px - floor(out->x.px + 0.5);
-    dy = out->y.px - floor(out->y.px + 0.5);
+    dx = out->corner[0] - floor(out->corner[0] * ratio + 0.5) / ratio;
+    dy = out->corner[1] - floor(out->corner[1] * ratio + 0.5) / ratio;
+    out->corner[0] -= dx;
+    out->corner[1] -= dy;
     out->x = css_px_sub(out->x, css_px(dx));
     out->y = css_px_sub(out->y, css_px(dy));
     m[2] = m[0] * dx + m[1] * dy;

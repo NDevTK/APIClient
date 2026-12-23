@@ -299,18 +299,19 @@ void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4]);
    asked by its step machine before it reads.
    Absence shows as: a REST_UNIT_LAYOUT_WORK unit over the quantum inside it. */
 /* The plane an element's transform lays it and its content on, for the painter: the element, and what is added to a place in
-   the layout it is the root of, its own scroll position taken off. NULL in place of one is the client coordinates. The
-   element is one css_transform_paints_apart answers for. */
+   the layout it is the root of, its own scroll position taken off, and where its border box's corner then is. NULL in place of
+   one is the client coordinates. The element is one css_transform_paints_apart answers for. */
 typedef struct {
     lxb_dom_element_t *root;
     CssPx x, y;
+    double corner[2];
 } ElementViewFrame;
 
 /* The frame of `el` into `out`, and into `m`, row by row, the 3x3 matrix from a point of it to one of `outer`, the frame `el`
    is painted in, with the facts it was read from in `*env`. The matrix of a scale by one factor, a mirroring or a quarter
-   turn has no translation, which is the frame's own offset: it then takes whole pixels to whole pixels. The offset of any other
-   affine map is whole, and its matrix has the rest. `asker`
-   asked `el`'s client rectangles first in this job. */
+   turn has no translation, which is the frame's own offset: it then takes whole pixels to whole pixels. The corner under any
+   other affine map is at a whole device pixel, and its matrix has the rest. `asker` asked `el`'s client rectangles first in this
+   job. */
 void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *el, ElementViewFrame *out, double m[9],
                               CssEnvSet *env, const char *asker);
 
