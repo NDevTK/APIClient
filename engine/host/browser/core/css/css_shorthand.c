@@ -664,20 +664,12 @@ static char *border_four_side_component(const char *value, int side, CssBorderPa
     return kw ? css_sh_strdup(kw) : css_sh_dupn(w[comp], wl[comp]);
 }
 
-/* css-flexbox-1 §7.1 "The flex Shorthand"'s THREE LONGHANDS in its `Value:` line's own order, and beside each
-   the value §7.1 gives it WHEN THE SHORTHAND OMITS IT. THAT SECOND LIST IS NOT THE `Initial:` LINES and is the
-   whole reason `flex` is a kind of its own rather than a CSS_SH_ALL_OF row — §7.1's own note says so outright:
-   "The initial values of the flex longhands are equivalent to flex: 0 1 auto. This differs from their defaults
-   when omitted in the flex shorthand (effectively 1 1 0px) so that the flex shorthand can better accommodate
-   the most common cases." The three sentences it is read off are §7.1's component definitions: "When omitted,
-   it is set to 1" for the `<'flex-grow'>` component, the same sentence for `<'flex-shrink'>`, and "When
-   omitted from the flex shorthand, its specified value is 0" for `<'flex-basis'>`.
-   SO THE ROW CARRIES NO `initial` LIST. That field is documented as each longhand's own `Initial:` line and is
-   read by CSS_SH_ALL_OF's serialization to decide which terms can be dropped; filling it with THESE three
-   would be one field answering two questions, and the omission rule would then drop a `flex-grow: 0` — the
-   longhand's initial — and re-read it as the 1 §7.1 substitutes. */
+/* css-flexbox-1 §7.1 "The flex Shorthand"'s longhands in its grammar's order, and the value each has where the shorthand
+   omits it, which is not its initial one. §7.1's omitted basis is 0; Chrome 159.0.8154.112's is `0%`, which under an
+   indefinite height behaves as `content`: `flex: 1` in a column of automatic height is as tall as its content, and
+   `flex: 1 1 0` there is 0px and no taller than its minimum. */
 static const char *const LH_FLEX[] = { "flex-grow", "flex-shrink", "flex-basis" };
-static const char *const FLEX_OMITTED[] = { "1", "1", "0" };
+static const char *const FLEX_OMITTED[] = { "1", "1", "0%" };
 
 /* §7.2.3 "The flex-basis property"' `Value:` line, `content | <'width'>`, with §7.2.3's own keyword first and
    `<'width'>` spelled out after it. `<'width'>` is css-sizing-3 §3.1.1 "Preferred Size Properties: the width
@@ -717,7 +709,7 @@ static bool flex_is_factor(const char *w, size_t n)
 {
     double v;
 
-    return css_shorthand_number(w, n, &v) && v >= 0.0;
+    return (css_shorthand_number(w, n, &v) && v >= 0.0) || css_math_matches(w, n, LXB_CSS_MATH_PRODUCTION_NUMBER);
 }
 
 /* Take this component value as the `<'flex-basis'>`, canonicalizing a keyword to its lower-case spelling.
@@ -741,7 +733,7 @@ static bool flex_take_basis(CssShSpan *o, const char *w, size_t n, bool zero_ok)
     if (kw != NULL) { flex_span(o, kw, strlen(kw)); return true; }
     if (css_shorthand_number(w, n, &v)) {
         if (!zero_ok || v != 0.0) return false;
-        flex_span(o, w, n);
+        flex_span(o, "0px", 3);
         return true;
     }
     /* css-sizing-3 §3.2's `<length-percentage [0,∞]>`: "Negative values are invalid." The test is the LITERAL
@@ -2042,57 +2034,15 @@ static char *css_sh_all_of_value(const char *const *v, const char *const *initia
     return css_sh_join(parts, n);
 }
 
-/* css-flexbox-1 §7.1's `Value:` line RUN BACKWARDS under CSSOM §6.7.2's two rules — the canonical order is the
-   grammar's, which is this row's own longhand order, and a component is omitted when it "can be omitted or
-   replaced with a shorter representation without changing the meaning of the value".
-   WHAT DECIDES THAT HERE IS §7.1's OMITTED DEFAULTS AND NOT THE LONGHANDS' `Initial:` LINES, which is the same
-   sentence that makes this a kind of its own: writing `flex: 0 1 auto` as the empty string would MEAN
-   `1 1 0`, and dropping a `flex-shrink: 1` is meaning-preserving precisely because 1 is what §7.1 substitutes
-   for an absent shrink.
-   THE GRAMMAR CONSTRAINS THE OMISSIONS AS WELL AS THE VALUES, in two ways a per-term test alone would miss.
-   The factors are an ORDERED PAIR — `<'flex-grow'> <'flex-shrink'>?` — so a shrink that is written needs the
-   grow written before it; and the whole value must be SOMETHING, so an all-default triple keeps its grow (a
-   `flex` of `1 1 0` is written `1`, never the empty string, which matches no production).
-   AND §7.1's UNITLESS-ZERO RULE IS THE THIRD CONSTRAINT, on the basis rather than on the factors. A basis that
-   is a literal `<number>` re-reads as a flex factor unless two factors precede it, so a NON-ZERO one is a
-   triple no `flex` declaration could have produced at all — §6.7.2's "cannot exactly represent the values of
-   all the properties in list", reported by NULL, the way `border`'s disagreeing sides are — and a zero one
-   forces both factors to be written even where each holds its own default. `0` itself never reaches either
-   case, because it IS the basis's omitted default and is dropped one line up. */
+/* `flex`'s value: all three components, as Chrome 159.0.8154.112 writes `flex: 1` (`1 1 0%`), where CSSOM §6.7.2 "Serializing
+   CSS Values" would omit those the grammar supplies. NULL for a basis no `flex` declaration carries, §6.7.2's "cannot exactly
+   represent the values of all the properties in list". */
 static char *css_sh_flex_value(const char *const *v)
 {
-    const char *parts[3];
-    unsigned n = 0;
-    bool show_basis = strcmp(v[2], FLEX_OMITTED[2]) != 0;
-    bool show_shrink = strcmp(v[1], FLEX_OMITTED[1]) != 0;
-    bool show_grow;
+    CssShSpan probe;
 
-    if (show_basis) {
-        size_t bn = strlen(v[2]);
-        CssShSpan probe;
-        double num;
-        /* §7.1's unitless-zero rule decides the ARRANGEMENT before it decides the value: a `<number>` basis is
-           only ever grammatical after two flex factors, so writing one commits both. */
-        bool numeric = css_shorthand_number(v[2], bn, &num);
-
-        if (numeric) show_shrink = true;
-        /* AND THE GRAMMAR IS ASKED RATHER THAN RESTATED, which is what stops the two directions parting: the
-           question "would a `flex` declaration carrying these bytes read them back as this basis" is the
-           EXPANSION'S OWN predicate, run in the arrangement the line below is about to write. A `flex-basis`
-           the longhand carries and no `flex` value could produce — a negative length, a non-zero bare number,
-           a keyword outside §7.2.3's set — is CSSOM §6.7.2's "cannot exactly represent the values of all the
-           properties in list", reported by NULL exactly as `border`'s disagreeing sides are. */
-        if (!flex_take_basis(&probe, v[2], bn, numeric)) return NULL;
-    }
-    show_grow = show_shrink || !show_basis || strcmp(v[0], FLEX_OMITTED[0]) != 0;
-    if (show_grow) parts[n++] = v[0];
-    if (show_shrink) parts[n++] = v[1];
-    if (show_basis) parts[n++] = v[2];
-    DCHECK(n >= 1,
-           "css-flexbox-1 §7.1's serialization omitted every component, and the empty string matches no "
-           "production of its `Value:` line. The grow term is what stands when the other two are at their "
-           "omitted defaults, so reaching this means that rule was dropped rather than that a value was");
-    return css_sh_join(parts, n);
+    if (!flex_take_basis(&probe, v[2], strlen(v[2]), true)) return NULL;
+    return css_sh_join((const char **)v, 3);
 }
 
 /* §3.4's `border`, which "cannot set different values on the four borders": a list whose four widths, four
@@ -2370,7 +2320,7 @@ void css_shorthand_init(void)
             /* §7.1's `none` arm, whose three values are its own sentence rather than the omitted defaults. */
             { "none",       { "0", "0", "auto" } },
             /* §7.1.1's `flex: <number>`, and the omitted-default pair that is not the longhands' initials. */
-            { "2",          { "2", "1", "0" } },
+            { "2",          { "2", "1", "0%" } },
             /* §7.1's `Initial:` line, which IS each longhand's own initial — the one triple where the two
                lists agree, and the reason a reader can mistake them for one list. */
             { "0 1 auto",   { "0", "1", "auto" } },
@@ -2380,11 +2330,11 @@ void css_shorthand_init(void)
             { "10px 2 3",   { "2", "3", "10px" } },
             /* The unitless zero AS A BASIS, which is only ever the third component of three — and a zero
                written any other way, which the serialization has to keep both factors in front of. */
-            { "1 1 0",      { "1", "1", "0" } },
-            { "1 1 0.0",    { "1", "1", "0.0" } },
+            { "1 1 0",      { "1", "1", "0px" } },
+            { "1 1 0.0",    { "1", "1", "0px" } },
             /* And as a FACTOR everywhere else — including where a basis would have been grammatical. */
             { "0 auto",     { "0", "1", "auto" } },
-            { "1 0",        { "1", "0", "0" } },
+            { "1 0",        { "1", "0", "0%" } },
             /* A zero WITH A UNIT is the spelling §7.1 tells authors to write, and it is a basis anywhere. */
             { "0px",        { "1", "1", "0px" } },
             /* A keyword `<'flex-basis'>` is answered in its canonical spelling, as every keyword here is,
