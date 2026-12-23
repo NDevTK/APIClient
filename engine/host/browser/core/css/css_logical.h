@@ -80,6 +80,8 @@ typedef enum {
     CSS_LOGICAL_GROUP_MIN_SIZE,
     CSS_LOGICAL_GROUP_MAX_SIZE,
     CSS_LOGICAL_GROUP_OVERFLOW,
+    CSS_LOGICAL_GROUP_SCROLL_MARGIN,    /* css-scroll-snap-1 §5.1 */
+    CSS_LOGICAL_GROUP_SCROLL_PADDING,   /* css-scroll-snap-1 §4.2 */
 } CssLogicalGroup;
 
 /* The css-logical-1 §4 group `longhand` belongs to, and its MAPPING LOGIC — "The type of directional or axis

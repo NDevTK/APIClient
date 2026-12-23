@@ -70,6 +70,30 @@ ScrollLogicalPosition element_scrolling_logical_position(const char *keyword)
  * that is unknown external input cannot be a `double`; core/dom/element_view.c's setter crashes naming it. */
 typedef ElementScrollingBox EsBox;
 
+/* css-scroll-snap-1 §4.2 "Scroll Snapport: the scroll-padding property"'s optimal viewing region of a box whose edges are
+   read: each edge moved in by `el`'s offset, `auto` being 0 and a percentage of the box's extent on that axis. Offsets that
+   pass each other leave an empty region at the first one, as Chrome 159.0.8154.112 measures. */
+static void es_viewing_region(lxb_dom_element_t *el, EsBox *b)
+{
+    static const char *const SIDES[2][2] = {
+        [ES_X] = { "scroll-padding-left", "scroll-padding-right" },
+        [ES_Y] = { "scroll-padding-top", "scroll-padding-bottom" },
+    };
+
+    for (int a = ES_X; a <= ES_Y; a++) {
+        CssPx in[2];
+
+        for (int s = 0; s < 2; s++) {
+            CssLength len = el != NULL ? css_computed_length(el, SIDES[a][s]) : (CssLength){ .kind = CSS_LENGTH_KEYWORD };
+
+            in[s] = len.kind == CSS_LENGTH_KEYWORD ? css_px(0.0)
+                                                   : css_px_max(css_length_resolve_pct(len, b->extent[a]), css_px(0.0));
+        }
+        b->view_lo[a] = css_px_add(b->lo[a], in[0]);
+        b->view_hi[a] = css_px_max(b->view_lo[a], css_px_sub(b->hi[a], in[1]));
+    }
+}
+
 /* Every field of an element's box but its scrolling area, which element_scrolling_measure_next walks. */
 static void es_box_open_element(lxb_dom_element_t *el, JSContext *dctx, EsBox *b)
 {
@@ -101,9 +125,11 @@ static void es_box_open_element(lxb_dom_element_t *el, JSContext *dctx, EsBox *b
         b->ending_at_hi[a] = scrolling_area_ending_edge_at_higher_coordinate(el, vertical);
         b->cur[a] = element_view_scroll_position(el, vertical);
     }
+    es_viewing_region(el, b);
 }
 
-/* The viewport's EsBox. Its overflow directions are core/layout/scrolling_area.h's, which answers both columns
+/* The viewport's EsBox. §4.2: "UAs must apply the scroll-padding values set on the root element to the document viewport."
+   Its overflow directions are core/layout/scrolling_area.h's, which answers both columns
    of CSSOM VIEW §2's table, so the fact has one derivation for both of its readers. */
 static void es_box_open_viewport(lxb_dom_node_t *doc, JSContext *dctx, EsBox *b)
 {
@@ -126,6 +152,11 @@ static void es_box_open_viewport(lxb_dom_node_t *doc, JSContext *dctx, EsBox *b)
         b->hi[a] = css_px_add(b->lo[a], b->extent[a]);
         b->ending_at_hi[a] = scrolling_area_viewport_ending_edge_at_higher_coordinate(doc, vertical);
         b->cur[a] = viewport_window_scroll(dctx, vertical);
+    }
+    {
+        lxb_dom_node_t *root = document_root_node(dctx);
+
+        es_viewing_region(root != NULL ? lxb_dom_interface_element(root) : NULL, b);
     }
 }
 
@@ -215,16 +246,14 @@ static double es_align_delta(const EsBox *b, const CssPx elo[2], const CssPx ehi
 {
     bool begin_lo = b->ending_at_hi[axis];
     /* Edge A is the BEGINNING edge's physical side and edge B the ENDING edge's, for both rectangles. */
-    CssPx eA = begin_lo ? elo[axis] : ehi[axis], bA = begin_lo ? b->lo[axis] : b->hi[axis];
-    CssPx eB = begin_lo ? ehi[axis] : elo[axis], bB = begin_lo ? b->hi[axis] : b->lo[axis];
-    double esize = ehi[axis].px - elo[axis].px;
-    double bsize = b->hi[axis].px - b->lo[axis].px;
+    CssPx blo = b->view_lo[axis], bhi = b->view_hi[axis];
+    CssPx eA = begin_lo ? elo[axis] : ehi[axis], bA = begin_lo ? blo : bhi;
+    CssPx eB = begin_lo ? ehi[axis] : elo[axis], bB = begin_lo ? bhi : blo;
+    double esize = ehi[axis].px - elo[axis].px;   /* below 0 where a negative scroll-margin passes the box's size */
+    double bsize = bhi.px - blo.px;
     bool a_out, b_out;
 
-    DCHECK(esize >= 0.0 && bsize >= 0.0,
-           "§6.1's element height/width or scrolling box height/width came out negative — both are distances "
-           "between a rectangle's two parallel edges, and each rectangle was built lo-then-hi from an origin "
-           "plus a non-negative extent");
+    DCHECK(bsize >= 0.0, "a scrolling box's optimal viewing region ends before it begins");
     switch (pos) {
     case SCROLL_LOGICAL_START:  return css_px_sub(eA, bA).px;
     case SCROLL_LOGICAL_END:    return css_px_sub(eB, bB).px;
@@ -232,13 +261,13 @@ static double es_align_delta(const EsBox *b, const CssPx elo[2], const CssPx ehi
         /* "align the CENTRE of target bounding border box with the centre of scrolling box in scrolling box's
            block flow direction" — a midpoint is direction-free, so this arm needs no `begin_lo`. */
         return css_px_sub(css_px_scale(css_px_add(elo[axis], ehi[axis]), 0.5),
-                          css_px_scale(css_px_add(b->lo[axis], b->hi[axis]), 0.5)).px;
+                          css_px_scale(css_px_add(blo, bhi), 0.5)).px;
     case SCROLL_LOGICAL_NEAREST: break;
     }
     /* "OUTSIDE" is beyond the box's edge in that edge's own outward direction: past the beginning edge on the
        beginning side, past the ending edge on the ending side. */
-    a_out = begin_lo ? (elo[axis].px < b->lo[axis].px) : (ehi[axis].px > b->hi[axis].px);
-    b_out = begin_lo ? (ehi[axis].px > b->hi[axis].px) : (elo[axis].px < b->lo[axis].px);
+    a_out = begin_lo ? (elo[axis].px < blo.px) : (ehi[axis].px > bhi.px);
+    b_out = begin_lo ? (ehi[axis].px > bhi.px) : (elo[axis].px < blo.px);
     if (a_out && b_out) return 0.0;                                   /* "Do nothing." */
     if ((a_out && esize < bsize) || (b_out && esize > bsize)) return css_px_sub(eA, bA).px;
     if ((a_out && esize > bsize) || (b_out && esize < bsize)) return css_px_sub(eB, bB).px;
@@ -258,6 +287,7 @@ static double es_align_delta(const EsBox *b, const CssPx elo[2], const CssPx ehi
 static void es_determine_position(const ElementScrollingIntoView *w, const EsBox *b, double out[2])
 {
     CssPx r[4], elo[2], ehi[2];
+    bool caret;
 
     DCHECK(!css_computed_models("scroll-snap-type"),
            "css-scroll-snap-1 §4.1 \"Scroll Snapping Rules: the scroll-snap-type property\" is in this cascade "
@@ -266,10 +296,19 @@ static void es_determine_position(const ElementScrollingIntoView *w, const EsBox
            "user agent must scroll snap the resulting position to one of that element's scroll snap positions "
            "if its nearest scroll container is a scroll snap container'. BUILD css-scroll-snap-1's snap "
            "positions and apply them to the position below");
-    if (w->character == NULL || !element_view_caret_rect_px(w->character, w->offset, r))
+    caret = w->character != NULL && element_view_caret_rect_px(w->character, w->offset, r);
+    if (!caret)
         element_view_bounding_box_served_px(NULL, w->target, r, "core/dom/element_scrolling.c's es_target_rects_ask");
     elo[ES_X] = r[0];  ehi[ES_X] = css_px_add(r[0], r[2]);
     elo[ES_Y] = r[1];  ehi[ES_Y] = css_px_add(r[1], r[3]);
+    /* css-scroll-snap-1 §5.1 "Scroll Snapping Area: the scroll-margin property": "the UA should use the element's scroll snap
+       area, rather than just its border box". A caret is no element and has none. */
+    if (!caret) {
+        elo[ES_X] = css_px_sub(elo[ES_X], css_computed_length(w->target, "scroll-margin-left").px);
+        ehi[ES_X] = css_px_add(ehi[ES_X], css_computed_length(w->target, "scroll-margin-right").px);
+        elo[ES_Y] = css_px_sub(elo[ES_Y], css_computed_length(w->target, "scroll-margin-top").px);
+        ehi[ES_Y] = css_px_add(ehi[ES_Y], css_computed_length(w->target, "scroll-margin-bottom").px);
+    }
     /* THE BLOCK POSITION DRIVES THE BLOCK AXIS AND THE INLINE POSITION THE INLINE ONE, and in a `horizontal-tb`
        writing mode the block axis IS the vertical one — which is the very fact
        `scrolling_area_ending_edge_at_higher_coordinate` asserts for every box it answers, so the mapping is
