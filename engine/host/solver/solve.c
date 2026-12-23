@@ -4750,6 +4750,9 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
         cand_delivery_fix(f, e);
         flow_observed_class_moved(f);
+        /* It stands at the read its runway leads to, so none is left: ranked by the slots it holds, it would wait
+           behind an older route's candidate that is still to run the page up to there. */
+        if (e->reinject_len > 0) flow_observe_replay(f, e->reinject_len, e->reinject_len);
         e->cut_seeded++;
         flow_priced_take_route(f, e->route_priced);
         DCHECK_BORN_AS_FORK(e, f);
