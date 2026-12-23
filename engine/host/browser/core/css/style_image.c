@@ -23,7 +23,9 @@
 #include "core/frame/policy_container.h"
 #include "core/frame/viewport.h"
 #include "core/image/image_resource.h"
+#include "core/layout/custom_scrollbar.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/scroll_container.h"
 #include "core/realm.h"
 #include "core/rendering/visual_update.h"
 #include "quickjs-step.h"
@@ -302,12 +304,16 @@ bool style_image_load_pending(lxb_dom_element_t *el)
 {
     static const lxb_css_selector_pseudo_element_id_t PSEUDO[] = { LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE,
                                                                    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER };
-    JSContext *ctx = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
+    lxb_dom_node_t *n = lxb_dom_interface_node(el), *doc = lxb_dom_interface_node(n->owner_document);
+    JSContext *ctx = document_realm_of(doc);
+    lxb_dom_element_t *part[CUSTOM_SCROLLBAR_STYLES];
+    int parts = 0;
     char *marker;
 
     DCHECK(ctx != NULL, "an element whose style names images has no document realm");
-    for (lxb_dom_element_t *e = el; e != NULL; e = css_parent_element(e))
-        if (css_computed_display_is(e, CSS_KEYWORD_NONE)) return true;
+    if (css_computed_display_is(el, CSS_KEYWORD_NONE)) return true;
+    if ((n == document_document_element_of(doc) || n == document_body_of(doc) || scroll_container_is(el)) &&
+        !custom_scrollbar_styles_ask(el, part, &parts)) return false;
     for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++)
         if (!generated_content_box_ask(el, PSEUDO[i])) return false;
     si_load_layers(ctx, el);
@@ -315,6 +321,7 @@ bool style_image_load_pending(lxb_dom_element_t *el)
     si_load_item(ctx, el, "list-style-image", marker, false);
     free(marker);
     si_load_cursors(ctx, el);
+    for (int i = 0; i < parts; i++) si_load_layers(ctx, part[i]);
     for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++) {
         lxb_dom_element_t *pe;
         char *content;

@@ -101,8 +101,11 @@ static void probes_webkitscrollbar(const char *js, Probe *tab, int *n) {
           "0)%2Crgb(255%2C%200%2C%200)%2Cinline%7Cauto%2Crgb(0%2C%200%2C%200)%2Crgba(0%2C%200%2C%200%2C%200"
           ")%2Cinline" },
         { "s", "true%2Ctrue%2Ctrue%2Ctrue%2Ctrue%2Ctrue%2Ctrue%2Cfalse%2Cfalse" },
+        { "button", "1" },
+        { "thumb", "1" },
+        { "corner", "1" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
+    static char name[COUNTOF(R)][64], addr[COUNTOF(R)][64], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {
