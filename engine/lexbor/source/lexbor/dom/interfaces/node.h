@@ -103,6 +103,7 @@ struct lxb_dom_node {
     uint32_t               generation; /* the embedder's generation at creation (lxb_dom_capture_stamp) */
     uint32_t               timeline;   /* the embedder's timeline at creation (lxb_dom_capture_stamp) */
     bool                   claimed;    /* a live creation entry of a flow's delta owns it (solver/dom_cow.c) */
+    bool                   hosted;     /* a shadow root was attached to it, on some flow (core/dom/shadow_root.c) */
 
 #ifdef LXB_DOM_NODE_USER_VARIABLES
     LXB_DOM_NODE_USER_VARIABLES
