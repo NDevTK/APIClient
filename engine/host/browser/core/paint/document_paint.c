@@ -193,7 +193,8 @@ static void dp_window_bars(DocumentPaintFrame *f)
     ScrollbarSet bars;
 
     LAYOUT_READ(paint_layer_scrollbars_ask(NULL, doc, window, false, &bars));
-    scrollable_area_paint(&f->dl, &bars, (DisplayState){ 0, 0 }, 0, scroll, css_element_color_scheme(f->root) == CSS_COLOR_SCHEME_DARK);
+    scrollable_area_paint(&f->dl, &bars, (DisplayState){ 0, 0 }, 0, scroll,
+                          css_element_color_scheme(f->root) == CSS_COLOR_SCHEME_DARK);
 }
 
 void document_paint_finish(DocumentPaintFrame *f)

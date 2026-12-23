@@ -1,21 +1,15 @@
 /* The sizing contexts of a layout job, and what an answer read of them.
  *
- * Which scroll bars a container of `overflow: auto` has is the other fact of this kind (core/layout/scroll_bars.h): it is found out
- * by laying the content out with no bar and then with one, so a context also holds the bars a container is tried with. An answer
- * made of them is held with those, and is the answer wherever the container has the same, found or tried.
+ * A sizing context is what is being found out around a question: the containers whose grid rows or flex lines are being
+ * sized (css-grid-1 §11 "Grid Layout Algorithm", css-flexbox-1 §9.8 "Definite and Indefinite Sizes"), and the scroll
+ * bars containers of `overflow: auto` are tried with (core/layout/scroll_bars.h). An answer is held with the questions
+ * its computation asked of its context and what they answered, and is the same in every context that answers those
+ * alike, as Blink's layout cache keys a box by the constraint space it was laid out in and not by who asked.
  *
- * A sizing context is the set of containers whose grid rows or flex lines are being sized. A grid area's block size is what
- * its rows' sizing computes (css-grid-1 §11 "Grid Layout Algorithm"), and a multi-line flex item's stretched cross size is its
- * line's only once the lines are built (css-flexbox-1 §9.8 "Definite and Indefinite Sizes"), so an answer that asks whether a
- * container is being sized differs between the two. An answer is held with the questions its computation asked and what they
- * answered: which containers it found being sized, and which not. It is the same in every context that answers those alike,
- * whatever else that context sizes, and is held once for all of them, as Blink's layout cache keys a box by the constraint
- * space it was laid out in and not by who asked. An answer that asked nothing is the same everywhere.
- *
- * A computation is a frame: a stacked question's body, or a pass whose record outlives its activations (a line box fill, an
- * intrinsic measurement). A question asked in it, and an answer or a recorded fact read in it, is the innermost frame's, and
- * a pass's are its body's too. What a computation finds being sized because it entered that context itself is no question about the one it
- * was asked in. */
+ * A computation is a frame: a stacked question's body, or a pass whose record outlives its activations (a line box fill,
+ * an intrinsic measurement). A question asked in it, and an answer or a recorded fact read in it, is the innermost
+ * frame's, and a pass's are its body's too. What a computation finds being sized because it entered that context itself
+ * is no question about the one it was asked in. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_SIZING_CONTEXT_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_SIZING_CONTEXT_H
 
@@ -30,14 +24,17 @@ typedef uint32_t SizingContext;
 /* A set of (question, answer), interned in its job; 0 is none. */
 typedef uint32_t SizingReads;
 
-/* What is asked of a context about `of`, an element or, of the window's bars, a document's node: whether it is being sized; whether
-   it is tried with some bars; and whether it has the one along its bottom, SIZING_BAR_X, and the one down its side, as the trial
-   it was read in has it, or, SIZING_FOUND_X and SIZING_FOUND_Y, as core/layout/scroll_bars.h found it where it was not tried. An
-   answer read off a trial holds elsewhere where the container is found to have the same; what finding one took is read with it, so
-   an answer read off a found one asks a context for no more than not to try the container otherwise. The innermost trial of a
-   container is the one that counts, SIZING_TRIAL and which bars it is made with: bit 0 the bottom one, bit 1 the side's, and bit 2
-   where it is to measure the content's height. A context holds those and SIZING_SIZED. */
-typedef enum { SIZING_SIZED = 0, SIZING_TRIED, SIZING_BAR_X, SIZING_BAR_Y, SIZING_FOUND_X, SIZING_FOUND_Y, SIZING_TRIAL = 8 } SizingKind;
+/* What is asked of a context about `of`, an element or, of the window's bars, a document's node: whether it is being sized;
+   whether it is tried with some bars; and whether it has the one along its bottom, SIZING_BAR_X, and the one down its side,
+   as the trial it was read in has it, or, SIZING_FOUND_X and SIZING_FOUND_Y, as core/layout/scroll_bars.h found it where it
+   was not tried. An answer read off a trial holds elsewhere where the container is found to have the same; what finding one
+   took is read with it, so an answer read off a found one asks a context for no more than not to try the container
+   otherwise. The innermost trial of a container is the one that counts, SIZING_TRIAL and which bars it is made with: bit 0
+   the bottom one, bit 1 the side's, and bit 2 where it is to measure the content's height. A context holds those and
+   SIZING_SIZED. */
+typedef enum {
+    SIZING_SIZED = 0, SIZING_TRIED, SIZING_BAR_X, SIZING_BAR_Y, SIZING_FOUND_X, SIZING_FOUND_Y, SIZING_TRIAL = 8
+} SizingKind;
 
 /* An open computation. `base` is the context it began in; `reads` what it asked of that one, kept at `held` between its
    activations, and `own` the containers it entered itself and asked about. `body` is whether what is read in it stays in it. */
@@ -79,8 +76,8 @@ void sizing_context_enter_as(const SizingContexts *from, SizingContext at);
 /* Whether `container` is being sized in the current context: a question the computation asks. */
 bool sizing_context_has(const lxb_dom_element_t *container);
 
-/* Adds that `of` is tried with bars `x` and `y`, `measured` to tell its content's height, the context around it, which `sizing_context_try_end` goes back to; nothing where
-   it is tried with those already. */
+/* Adds that `of` is tried with bars `x` and `y`, `measured` to tell its content's height, the context around it, which
+   `sizing_context_try_end` goes back to; nothing where it is tried with those already. */
 SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y, bool measured);
 void sizing_context_try_end(SizingContext outer);
 /* Whether `of` is tried in the current context, a question the computation asks, and with which bars where it is, which is not

@@ -39,6 +39,13 @@ static void sb_axis(CssKeyword overflow, bool visible_asks, bool *has, bool *ask
     *asks = overflow == CSS_KEYWORD_AUTO || (visible_asks && overflow == CSS_KEYWORD_VISIBLE);
 }
 
+/* The document element of `el`'s document, whose own `scrollbar-width` is the window's bars', whichever element its overflow is
+   from. */
+static lxb_dom_element_t *sb_root_of(lxb_dom_element_t *el)
+{
+    return lxb_dom_interface_element(document_document_element_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document)));
+}
+
 /* `from`'s overflow, on a box of its own or, with `window`, on the window: css-overflow-3 §3.1.4 "Overflow Viewport Propagation":
    "If visible is applied to the viewport, it must be interpreted as auto. If clip is applied to the viewport, it must be
    interpreted as hidden." */
@@ -48,19 +55,20 @@ static SbStyle sb_style(lxb_dom_element_t *from, bool window)
 
     memset(&s, 0, sizeof s);
     /* css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property". */
-    if (css_computed_keyword_is(from, "scrollbar-width", CSS_KEYWORD_NONE)) return s;
+    if (css_computed_keyword_is(window ? sb_root_of(from) : from, "scrollbar-width", CSS_KEYWORD_NONE)) return s;
     sb_axis(css_computed_keyword(from, "overflow-x"), window, &s.has.x, &s.asks.x);
     sb_axis(css_computed_keyword(from, "overflow-y"), window, &s.has.y, &s.asks.y);
     return s;
 }
 
-/* The element whose overflow and scrollbar properties the window over `doc` takes, NULL for none. */
+/* The element whose overflow the window over `doc` takes, NULL for none. */
 static lxb_dom_element_t *sb_window_from(lxb_dom_node_t *doc)
 {
     lxb_dom_node_t *root = document_document_element_of(doc), *body = document_body_of(doc);
 
     if (root == NULL || !element_view_has_box(root)) return NULL;
-    return lxb_dom_interface_element(body != NULL && scroll_container_propagates_overflow_to_viewport(lxb_dom_interface_element(body))
+    return lxb_dom_interface_element(body != NULL &&
+                                             scroll_container_propagates_overflow_to_viewport(lxb_dom_interface_element(body))
                                          ? body : root);
 }
 
@@ -82,16 +90,17 @@ static bool sb_question_ask(lxb_dom_element_t *el, unsigned code, bool *out)
 
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "Finding a container's scroll bar asked for the same bar outside the trial that finds it. The read that asked is of the "
-        "content laid out for something other than the container's own box: make it in the trial scroll_bars_measure_begin enters.");
+        "content laid out for something other than the container's own box: make it in the trial "
+        "scroll_bars_measure_begin enters.");
     if (!layout_job_ask(q, &a)) return false;
     *out = a.scroll_bar;
     return true;
 }
 
-/* Whether the content goes past the edge on one axis where the container has bars `x` and `y`, by whole device pixels as Chrome tells.
-   Named residual. Not covered: a box narrower than its own side bar, whose padding box is below zero wide, where Chrome
-   159.0.8154.112 gives the bottom bar too. Next diff builds: the padding box's extent before its floor. Absence shows as: a
-   14px wide `overflow: auto` box over tall content with a `clientHeight` 15px greater than Chrome's. */
+/* Whether the content goes past the edge on one axis where the container has bars `x` and `y`, by whole device pixels as
+   Chrome tells. Named residual. Not covered: a box narrower than its own side bar, whose padding box is below zero wide,
+   where Chrome 159.0.8154.112 gives the bottom bar too. Next diff builds: the padding box's extent before its floor. Absence
+   shows as: a 14px wide `overflow: auto` box over tall content with a `clientHeight` 15px greater than Chrome's. */
 static bool sb_exceeds_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool x, bool y, bool measured, bool vertical, bool *out)
 {
     const double ratio = sb_ratio(lxb_dom_interface_node(el));
@@ -99,7 +108,8 @@ static bool sb_exceeds_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool x, b
     CssPx area, room;
     bool ready;
 
-    ready = !(doc != NULL ? !scrolling_area_viewport_ask(doc, vertical, &area) || !scroll_bars_window_extent_ask(doc, vertical, &room)
+    ready = !(doc != NULL ? !scrolling_area_viewport_ask(doc, vertical, &area) ||
+                               !scroll_bars_window_extent_ask(doc, vertical, &room)
                     : !scrolling_area_element_ask(el, vertical, &area) || !used_value_padding_edge_ask(el, vertical, &room));
     sizing_context_try_end(outer);
     if (ready) *out = floor(area.px * ratio + 0.5) > floor(room.px * ratio + 0.5);
@@ -141,7 +151,10 @@ static LayoutQuestion sb_question(const lxb_dom_node_t *of, bool side)
     return layout_question(LAYOUT_Q_SCROLL_BARS, lxb_dom_interface_element(root), sb_code(window, side));
 }
 
-bool scroll_bars_found(const lxb_dom_node_t *of, bool side, bool *has) { return layout_job_found_bar(sb_question(of, side), has); }
+bool scroll_bars_found(const lxb_dom_node_t *of, bool side, bool *has)
+{
+    return layout_job_found_bar(sb_question(of, side), has);
+}
 void scroll_bars_rest_on(const lxb_dom_node_t *of, bool side) { layout_job_rest_on_bar(sb_question(of, side)); }
 
 /* ---- what is asked of them ---------------------------------------------------------------------------------- */
@@ -197,8 +210,9 @@ static CssPx sb_thickness(lxb_dom_element_t *from)
 
 bool scroll_bars_are_thin(lxb_dom_element_t *el, lxb_dom_node_t *doc)
 {
-    lxb_dom_element_t *from = el != NULL ? el : sb_window_from(doc);
+    lxb_dom_element_t *from = el;
 
+    if (el == NULL && (from = sb_window_from(doc)) != NULL) from = sb_root_of(from);
     return from != NULL && css_computed_keyword_is(from, "scrollbar-width", CSS_KEYWORD_THIN);
 }
 
@@ -210,7 +224,10 @@ CssPx scroll_bars_px(lxb_dom_element_t *el, bool vertical)
     return has ? sb_thickness(el) : css_px(0.0);
 }
 
-static bool sb_leads(lxb_dom_element_t *el) { return sb_is_container(el) && css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL); }
+static bool sb_leads(lxb_dom_element_t *el)
+{
+    return sb_is_container(el) && css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
+}
 
 CssPx scroll_bars_leading_px(lxb_dom_element_t *el, bool vertical)
 {
@@ -250,7 +267,7 @@ bool scroll_bars_window_extent_ask(lxb_dom_node_t *doc, bool vertical, CssPx *ou
 
     if (!scroll_bar_window_ask(doc, !vertical, &has)) return false;
     *out = vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
-    if (has) *out = css_px_max(css_px_sub(*out, sb_thickness(sb_window_from(doc))), css_px(0.0));
+    if (has) *out = css_px_max(css_px_sub(*out, sb_thickness(sb_root_of(sb_window_from(doc)))), css_px(0.0));
     return true;
 }
 
@@ -272,8 +289,8 @@ bool scroll_bars_measure_begin(ScrollBarsMeasure *m, lxb_dom_element_t *el)
     if (!sb_is_container(el)) return true;
     style = sb_style(el, false);
     x = style.has.x;
-    /* What its content reads of its height while that is being measured, as a box held to its bottom does, is the height with the bars
-       it is measured with. */
+    /* What its content reads of its height while that is being measured, as a box held to its bottom does, is the height
+       with the bars it is measured with. */
     if ((style.asks.x || style.asks.y) && sizing_context_measures(lxb_dom_interface_node(el), &x, &y)) {
         sizing_context_bar_read(lxb_dom_interface_node(el), false, x);
         if (x) m->room = sb_thickness(el);

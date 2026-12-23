@@ -1,9 +1,9 @@
 /* The person-scroll document: scroll containers, one right to left with thin bars, one twice its size, and a page longer than the
  * window. The person's mouse, handed to the page's world after its load, drags their thumbs, presses their arrows and tracks, and
  * puts a thumb under the pointer with the middle button and with Shift. Each press reports the events since the last one, where
- * everything is scrolled to, the focused element and the selection, all as Chrome 159.0.8154.112 answers the same acts given it by
- * its DevTools: a drag's moves are no events, a press on a bar neither focuses, selects nor clicks, and the window's own bars scroll
- * though `pointerdown` was canceled.
+ * everything is scrolled to, the focused element and the selection, all as Chrome 159.0.8154.112 answers the same acts given
+ * it by its DevTools: a drag's moves are no events, a press on a bar neither focuses, selects nor clicks, and the window's
+ * own bars scroll though `pointerdown` was canceled.
  * One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines
  * before including it. */
 #ifndef ENGINE_HOST_FIXTURE_PERSONSCROLL_H

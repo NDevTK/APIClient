@@ -100,7 +100,8 @@ static bool sc_in(const SizingContexts *c, SizingContext at, uint64_t key)
 static int sc_trial(const SizingContexts *c, SizingContext at, SizingContext base, const void *of)
 {
     for (; at != base && at != 0; at = c->ctx[at - 1].parent)
-        if (sc_kind(c->ctx[at - 1].key) >= SIZING_TRIAL && sc_of(c->ctx[at - 1].key) == of) return (int)(sc_kind(c->ctx[at - 1].key) - SIZING_TRIAL);
+        if (sc_kind(c->ctx[at - 1].key) >= SIZING_TRIAL && sc_of(c->ctx[at - 1].key) == of)
+            return (int)(sc_kind(c->ctx[at - 1].key) - SIZING_TRIAL);
     return -1;
 }
 
@@ -120,7 +121,8 @@ static SizingContext sc_enter(uint64_t key)
     uint32_t i;
 
     DCHECK(sc_of(key) != NULL, "a sizing context was entered for no container");
-    if (sc_kind(key) >= SIZING_TRIAL ? sc_trial(c, outer, 0, sc_of(key)) == (int)(sc_kind(key) - SIZING_TRIAL) : sc_in(c, outer, key))
+    if (sc_kind(key) >= SIZING_TRIAL ? sc_trial(c, outer, 0, sc_of(key)) == (int)(sc_kind(key) - SIZING_TRIAL)
+                                     : sc_in(c, outer, key))
         return outer;
     if (c->nctx * 2 >= c->ctx_tab_cap) {
         c->ctx_tab = sc_table(c->ctx_tab, &c->ctx_tab_cap);
@@ -149,7 +151,8 @@ void sizing_context_try_end(SizingContext outer)
 
     DCHECKF(c->current == outer || (c->current != 0 && sc_kind(c->ctx[c->current - 1].key) >= SIZING_TRIAL &&
                                     c->ctx[c->current - 1].parent == outer),
-            "a trial of a container's bars ended in sizing context %u, which is not the one it entered from %u", (unsigned)c->current,
+            "a trial of a container's bars ended in sizing context %u, which is not the one it entered from %u",
+            (unsigned)c->current,
             (unsigned)outer);
     c->current = outer;
 }

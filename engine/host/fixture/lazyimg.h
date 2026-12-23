@@ -1,6 +1,6 @@
 /* The lazy image document (`lazyimg`): HTML §2.5.7 "Lazy loading attributes" for `<img loading=lazy>` on a
- * 1280x720 viewport with both scroll bars, whose lazy load intersection observer dilates it by Chrome 155's 1250px top and bottom and
- * 625px left and right. Ten-pixel images at absolute positions: `in` in view, `near` at top 1945 and `far` at
+ * 1280x720 viewport with both scroll bars, whose lazy load intersection observer dilates it by Chrome 155's 1250px top and
+ * bottom and 625px left and right. Ten-pixel images at absolute positions: `in` in view, `near` at top 1945 and `far` at
  * 1960 (the dilated bottom is 1955), `xin` at left 1875 and `xout` at 1895 (the dilated right is 1890), `below`
  * at top 5000, `eager` at 5000 whose `loading` a task sets to eager, `plain` at 5000 with no attribute, and `none`
  * with `display: none`. In Chrome for Testing 159.0.8154.112 a load requests in, near, xin, eager and plain and no

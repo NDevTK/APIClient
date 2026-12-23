@@ -3780,7 +3780,7 @@ static CssPx uv_block_auto_width(lxb_dom_element_t *el, CssLength size_len, UvBo
  * 'available width' in CSS2.1§10.3.5 and computed by the rules in CSS2.1§10.3.3" — which is why the subtraction
  * below is the same six-term one `uv_block_auto_width` performs and not a second spelling of it.
  *
- * THE SCROLL BAR TERM is `uv_added_bars`: subtracted with the others and added back, since the width in this file holds it.
+ * The scroll bar term is `uv_added_bars`: subtracted with the others and added back, since the width in this file holds it.
  *
  * WHY THE FORMULA IS WRITTEN IN CSS 2.2's ORDER AND NOT css-sizing-3 §2.1's `clamp`. css-sizing-3 §2.1
  * "Auto Box Sizes" states the same

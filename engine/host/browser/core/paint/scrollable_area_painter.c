@@ -23,7 +23,8 @@ static void sp_fill(DisplayList *out, const ScrollbarSet *set, int x, int y, int
 }
 
 /* A rectangle of a bar, given along it and across it. */
-static void sp_part(DisplayList *out, const ScrollbarSet *set, const Scrollbar *b, bool vertical, int along, int across, int length, int breadth,
+static void sp_part(DisplayList *out, const ScrollbarSet *set, const Scrollbar *b, bool vertical, int along, int across,
+                    int length, int breadth,
                     double radius, uint32_t rgb)
 {
     sp_fill(out, set, b->frame[0] + (vertical ? across : along), b->frame[1] + (vertical ? along : across),
@@ -36,7 +37,8 @@ static void sp_arrow(DisplayList *out, const ScrollbarSet *set, const Scrollbar 
 
     scrollbar_theme_arrow(b->parts.thickness, b->parts.button, forward, &a);
     for (int k = 0; k < a.rows; k++)
-        sp_part(out, set, b, vertical, forward ? b->parts.length - 1 - a.first - k : a.first + k, a.at[k][0], 1, a.at[k][1], 0.0, rgb);
+        sp_part(out, set, b, vertical, forward ? b->parts.length - 1 - a.first - k : a.first + k, a.at[k][0], 1,
+                a.at[k][1], 0.0, rgb);
 }
 
 static void sp_bar(DisplayList *out, const ScrollbarSet *set, bool vertical, DisplayState s, uint32_t scroller,

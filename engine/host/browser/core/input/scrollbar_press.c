@@ -49,7 +49,8 @@ static bool sp_in(const int frame[4], double x, double y)
 static bool sp_set_ask(SpHit *h, double x, double y, double at[2])
 {
     JSContext *dctx = document_active_realm_of(h->doc);
-    CssPx box[4] = { css_px(0.0), css_px(0.0), viewport_icb_width(dctx), viewport_icb_height(dctx) }, point[2] = { css_px(x), css_px(y) };
+    CssPx box[4] = { css_px(0.0), css_px(0.0), viewport_icb_width(dctx), viewport_icb_height(dctx) },
+          point[2] = { css_px(x), css_px(y) };
     FlowPoint o;
 
     if (h->el != NULL) {
@@ -99,7 +100,8 @@ bool scrollbar_press_at_ask(lxb_dom_element_t *hit, double x, double y, bool *on
 
 static double sp_scroll(const SpHit *h)
 {
-    return h->el != NULL ? element_scroll_position(h->el, h->side) : viewport_window_scroll(document_active_realm_of(h->doc), h->side);
+    return h->el != NULL ? element_scroll_position(h->el, h->side)
+                         : viewport_window_scroll(document_active_realm_of(h->doc), h->side);
 }
 
 static void sp_begin(ScrollbarPressRun *r, const SpHit *h, ScrollGranularity by, double d)
@@ -108,12 +110,13 @@ static void sp_begin(ScrollbarPressRun *r, const SpHit *h, ScrollGranularity by,
     r->scrolls = true;
 }
 
-/* Takes the bar, by its thumb where `thumb`: what a move needs is where along the bar it was taken, in 1/64 device pixels, and the
-   scroll position then, in device ones. */
+/* Takes the bar, by its thumb where `thumb`: what a move needs is where along the bar it was taken, in 1/64 device pixels,
+   and the scroll position then, in device ones. */
 static void sp_take(JSContext *ctx, const SpHit *h, JSValueConst target, bool thumb, double scroll)
 {
     mouse_pointer_set(ctx, MOUSE_POINTER_SCROLLBAR, target);
-    mouse_pointer_set_fact(ctx, MOUSE_POINTER_SCROLLBAR_HELD, SP_HELD | (h->side ? SP_SIDE : 0) | (h->el == NULL ? SP_WINDOW : 0) |
+    mouse_pointer_set_fact(ctx, MOUSE_POINTER_SCROLLBAR_HELD,
+                           SP_HELD | (h->side ? SP_SIDE : 0) | (h->el == NULL ? SP_WINDOW : 0) |
                                                                   (thumb ? SP_THUMB : 0));
     mouse_pointer_set_fact(ctx, MOUSE_POINTER_SCROLLBAR_FROM, (int32_t)floor(h->along * 64.0 + 0.5));
     mouse_pointer_set_fact(ctx, MOUSE_POINTER_SCROLLBAR_AT, (int32_t)floor(scroll * h->set.ratio + 0.5));
@@ -145,7 +148,8 @@ static void sp_press(JSContext *ctx, ScrollbarPressRun *r, const SpHit *h, JSVal
     thumb = from + scrollbar_thumb_offset(&b->thumb, scroll);
     if (jumps) {
         /* ScrollbarController::GetScrollDistanceForAbsoluteJump, by whole pixels of the track. */
-        const double way = h->along - p->thumb / 2.0 - thumb, to = sp_scroll_at(&b->thumb, scroll, copysign(floor(fabs(way) + 0.5), way));
+        const double way = h->along - p->thumb / 2.0 - thumb,
+                     to = sp_scroll_at(&b->thumb, scroll, copysign(floor(fabs(way) + 0.5), way));
 
         sp_take(ctx, h, target, true, to);
         sp_begin(r, h, SCROLL_BY_PIXEL, to - scroll);
@@ -242,7 +246,8 @@ int scrollbar_press_move_run(JSContext *ctx, JSStepHdr *hdr, ScrollbarPressRun *
 {
     JSValue el = scrollbar_press_target(ctx);
     const int held = mouse_pointer_fact(ctx, MOUSE_POINTER_SCROLLBAR_HELD);
-    const int rc = JS_IsNull(el) || !(held & SP_THUMB) || !node_is_connected(node_of(el)) ? 0 : sp_run(ctx, hdr, r, el, act, held);
+    const int rc = JS_IsNull(el) || !(held & SP_THUMB) || !node_is_connected(node_of(el))
+                       ? 0 : sp_run(ctx, hdr, r, el, act, held);
 
     JS_FreeValue(ctx, el);
     return rc;

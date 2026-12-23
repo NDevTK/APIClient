@@ -1,8 +1,8 @@
-/* Classic scroll bars in Chrome 159.0.8154.112 on desktop Linux: css-overflow-3 §5.1 "Scrollbar Contributions to Sizing", the boxes, the
- * client areas, the scrolling areas and the resolved sizes of scroll containers of every kind of box, in one another and beside
- * their siblings (r, the boxes of what they hold after each); the window's bars (w); and what a point on a bar is on (h).
- * One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines
- * before including it. */
+/* Classic scroll bars in Chrome 159.0.8154.112 on desktop Linux: css-overflow-3 §5.1 "Scrollbar Contributions to Sizing",
+ * the boxes, the client areas, the scrolling areas and the resolved sizes of scroll containers of every kind of box, in one
+ * another and beside their siblings (r, the boxes of what they hold after each); the window's bars (w); and what a point on
+ * a bar is on (h). One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
+ * test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_SCROLLBARS_H
 #define ENGINE_HOST_FIXTURE_SCROLLBARS_H
 #ifndef TF_CANVAS_INK

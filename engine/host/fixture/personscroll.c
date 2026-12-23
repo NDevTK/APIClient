@@ -73,7 +73,8 @@ static void probes_personscroll(const char *js, Probe *tab, int *n) {
         snprintf(name[i], sizeof name[i], "personscroll-%s", R[i][0]);
         snprintf(addr[i], sizeof addr[i], "/api/psc/%s", R[i][0]);
         fold_row(&t, &w, g_psc_handed, "NOT REACHED: the document never loaded, so the person's acts were never handed");
-        fold_row(&t, &w, param_value_only_undriven(js, addr[i], "v", R[i][1]), "what the acts before this press did is not Chrome's");
+        fold_row(&t, &w, param_value_only_undriven(js, addr[i], "v", R[i][1]),
+                 "what the acts before this press did is not Chrome's");
         rows[i] = (Probe){ name[i], t, "/api/psc/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));

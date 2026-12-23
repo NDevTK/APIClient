@@ -1,8 +1,8 @@
 /* The scrollbar-width document: css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property", read
    through the grammar (CSS.supports, the inline specified value) and getComputedStyle, with the property not
    inherited and no `-webkit-` alias, and the client and offset sizes of an `overflow: scroll` box under
-   each keyword. The expected string is Chrome for Testing 159.0.8154.112's for this page's own bytes with fetch answered. The fork
-   paragraph runs first and branches on a storage read the page never stored: one world declares `thin`, one
+   each keyword. The expected string is Chrome for Testing 159.0.8154.112's for this page's own bytes with fetch answered.
+   The fork paragraph runs first and branches on a storage read the page never stored: one world declares `thin`, one
    `none`, and each reports W or A where its computed value is its own arm's, and BAD otherwise.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */

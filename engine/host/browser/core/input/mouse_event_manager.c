@@ -524,7 +524,8 @@ again:
             JSValue pending = kind == ENGINE_POINTER_LEAVE || (kind == ENGINE_POINTER_MOVE && s->act.buttons == 0)
                                   ? JS_NULL : mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
 
-            if ((kind == ENGINE_POINTER_RELEASE || (kind == ENGINE_POINTER_MOVE && s->act.buttons != 0)) && scrollbar_press_holding(ctx)) {
+            if ((kind == ENGINE_POINTER_RELEASE || (kind == ENGINE_POINTER_MOVE && s->act.buttons != 0)) &&
+                scrollbar_press_holding(ctx)) {
                 JS_FreeValue(ctx, pending);
                 pending = scrollbar_press_target(ctx);
             }

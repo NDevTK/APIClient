@@ -39,7 +39,8 @@ bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, cons
     if (!x && !y) return true;
     for (int k = 0; k < 2; k++)
         if (el != NULL ? !scrolling_area_element_ask(el, k == 1, &area[k]) || !used_value_padding_edge_ask(el, k == 1, &room[k])
-                       : !scrolling_area_viewport_ask(doc, k == 1, &area[k]) || !scroll_bars_window_extent_ask(doc, k == 1, &room[k]))
+                       : !scrolling_area_viewport_ask(doc, k == 1, &area[k]) ||
+                             !scroll_bars_window_extent_ask(doc, k == 1, &room[k]))
             return false;
     if (el == NULL && !scrolling_area_viewport_ending_edge_ask(doc)) return false;
     ends_low = el != NULL ? !scrolling_area_ending_edge_at_higher_coordinate(el, false)
