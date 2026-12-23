@@ -2727,6 +2727,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/operation.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
+#include "fixture/docreferrer.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3588,6 +3589,7 @@ TF_DOCS[] = {
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
+    { "docreferrer", HTML_DOCREFERRER },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -8505,6 +8507,10 @@ static int hostreq_answer_all(JSContext *ctx)
                 }
                 /* This fixture holds no response for a later provision record (`-`). */
                 JS_DefinePropertyValueStr(ctx, v, "held", JS_NewString(ctx, "-"), JS_PROP_C_W_E);
+                /* The referrer is the origin of the asker, and none under no-referrer. */
+                JS_DefinePropertyValueStr(ctx, v, "referrer",
+                                          JS_NewString(ctx, rp_end - (dest_end + 1) == 11 && !memcmp(dest_end + 1, "no-referrer", 11)
+                                                                ? "" : "https://x.test/"), JS_PROP_C_W_E);
                 /* The response's Set-Cookie fields, each beside the URL it answered: none, except the `flow-jar`
                    row's load, which sets one cookie a document can read and one HttpOnly cookie it cannot. */
                 {
@@ -19640,6 +19646,7 @@ static int abi_pay(void)
             const char *jframe_owner = abi_take(&p, "container frame element margins");
             const char *jsandbox = abi_take(&p, "creation sandboxing flags");
             const char *jabout_base_url = abi_take(&p, "about base URL");
+            const char *jreferrer = abi_take(&p, "referrer");
             /* How the zone reached this document, a provenance word qjs_join CHECKs. */
             const char *jarrival = abi_take(&p, "arrival grade");
             char **grown;
@@ -19660,7 +19667,7 @@ static int abi_pay(void)
                    "notice's child, which a peer holds a WindowProxy for, so this frontier may not drain");
             jr = qjs_join(jhtml, (unsigned)jb_n, jurl, jdoc, jheaders, jtlu, jcsp, jcsp_ro, jcsp_self, jcoep,
                           jcoep_ep, jcoep_ro, jcoep_ro_ep, jreferrer_policy, jparent, jopener, jcontainer,
-                          jancestors, jframe_owner, jsandbox, jabout_base_url, jarrival);
+                          jancestors, jframe_owner, jsandbox, jabout_base_url, jreferrer, jarrival);
             DCHECK(jr == 0, "qjs_join refused the document this zone routed here");
             free(jheaders);
             free(jcsp);
@@ -20418,7 +20425,7 @@ TF_UNIT int abi_main(int argc, char **argv)
     const char *verb, *url, *doc_id, *top_level_url, *csp_self, *coep, *coep_ep;
     const char *coep_ro, *coep_ro_ep, *referrer_policy, *parent, *opener, *container_policy, *ancestor_origins,
                 *frame_owner;
-    const char *creation_sandbox_flags, *about_base_url, *referenced_f, *arrival_f;
+    const char *creation_sandbox_flags, *about_base_url, *referrer, *referenced_f, *arrival_f;
     char *headers, *html, *csp, *csp_ro;
     size_t headers_n = 0, html_n = 0, csp_n = 0, csp_ro_n = 0;
     int r, referenced;
@@ -20575,6 +20582,7 @@ TF_UNIT int abi_main(int argc, char **argv)
           "`sandbox` attribute forbids");
     /* HTML §7.4.5's about base URL of an iframe srcdoc document, empty for any other. */
     about_base_url = abi_take(&p, "about base URL");
+    referrer = abi_take(&p, "referrer");
     /* AND THE NINETEENTH, WHICH IS NOT A DOCUMENT FACT AT ALL. The eighteen above are HTML §7.5.1's — they
        describe the Document this process builds — and this one describes the INSTANCE: whether some other
        agent created the navigable this document is the active document of, and therefore still holds a
@@ -20611,7 +20619,7 @@ TF_UNIT int abi_main(int argc, char **argv)
     r = qjs_init(html, (unsigned)html_n, url, doc_id, headers, top_level_url,
                  csp, csp_ro, csp_self, coep, coep_ep, coep_ro, coep_ro_ep, referrer_policy,
                  parent, opener, container_policy, ancestor_origins, frame_owner, creation_sandbox_flags,
-                 about_base_url);
+                 about_base_url, referrer);
     DCHECK(r == 0, "qjs_init refused the document this process was handed");
     /* The root document's load, which the entry began, a work quantum per call (the ABI's `Load`). */
     while ((r = qjs_load()) == 1) {}

@@ -167,11 +167,14 @@ static JSValue js_doc_metadata(JSContext *ctx, JSValueConst this_val, int magic)
     DCHECK(magic >= 0 && magic < DM_N, "a Document metadata getter was installed with a magic that is not a "
                                        "member index — the magic IS the index into the one member X-list");
     switch (magic) {
-    /* §3.1.4: "The referrer attribute must return the document's referrer." A document this engine builds is
-       given no referrer, so the concrete answer is the empty string the section names for exactly that case —
-       and the value is still the SOURCE, because the referrer is attacker-influenced (the attacker links to the
-       page from a document they control) and a branch on it must fork. Its delivery is declared in _init. */
+    /* §3.1.4: "The referrer attribute must return the document's referrer." The attacker's page links to a document no
+       other document of the run navigated to, so its referrer is a source (declared in _init), whose example is that of
+       an address a person typed: none. The one a document of the run navigated to has the referrer of that request.
+       Named residual. Not covered: the attacker linking straight to such a document. Next diff builds: the source keyed
+       by document, so one document's pins say nothing of the next. Absence shows as: a page reached by a link whose use
+       of its referrer gives no finding. */
     case DM_REFERRER:
+        if (document_referrer(dom) != NULL) return JS_NewString(ctx, document_referrer(dom));
         return concolic_source_wrap(ctx, DM_REFERRER_SHAPE, DM_REFERRER_SRC,
                                     idl_member_types("Document", "referrer"), JS_NewStringLen(ctx, "", 0));
     /* §3.1.4's cookie GETTER, in the standard's own order: cookie-averse first, then the opaque-origin throw,
@@ -250,7 +253,8 @@ static int dm_get_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVal
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == DM_GET_READ, "a Document metadata getter resumed into a stage §3.1.4 does not have");
     if (!dm_receiver(ctx, hdr->this_val)) return JS_STEP_ABRUPT;
-    if (magic == DM_REFERRER && concolic_source_cut_due(SRCS, 1)) return JS_STEP_YIELD;
+    if (magic == DM_REFERRER && document_referrer(dm_receiver(ctx, hdr->this_val)) == NULL && concolic_source_cut_due(SRCS, 1))
+        return JS_STEP_YIELD;
     *presult = js_doc_metadata(ctx, hdr->this_val, magic);
     return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
 }
