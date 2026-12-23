@@ -44,6 +44,7 @@ typedef struct CpElement {
     uint8_t                   subtree_boxes;   /* css_cascade_pass_subtree_boxes_hold's answer plus one, 0 for none */
     uint8_t                   containing;      /* css_cascade_pass_containing_block_hold's case plus one, 0 for none, */
     lxb_dom_element_t        *containing_of;   /* and its element */
+    uint8_t                   sticky;          /* css_cascade_pass_sticky_hold's answer plus one, 0 for none */
     unsigned                  containers_asked;   /* one more than the sizing context css_cascade_pass_containers_hold
                                                      was last called in, 0 for none */
 } CpElement;
@@ -226,6 +227,7 @@ static void cp_element_restyle(CpElement *e)
     e->match_made = e->cascaded_made = e->paid = e->matched = false;
     e->subtree_boxes = 0;
     e->containing = 0;
+    e->sticky = 0;
     e->containers_asked = 0;
 }
 
@@ -266,13 +268,13 @@ void css_cascade_record_restyle(CssCascadeRecord *r, lxb_dom_element_t *el)
     r->doc_n = 0;
 }
 
-bool css_cascade_record_layout_moved(CssCascadeRecord *r)
+bool css_cascade_record_boxes_written(CssCascadeRecord *r, lxb_dom_element_t *el)
 {
     if (r->contained) return false;
-    for (size_t i = 0; i < r->elem_cap; i++) {
-        r->elem[i].subtree_boxes = 0;
-        r->elem[i].containing = 0;
-        r->elem[i].containers_asked = 0;
+    for (el = css_parent_element(el); el != NULL; el = css_parent_element(el)) {
+        CpElement *e = cp_slot_of(r, el);
+
+        if (e != NULL) e->subtree_boxes = 0;
     }
     return true;
 }
@@ -775,6 +777,7 @@ struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)
 
     if (r == NULL) return NULL;
     cp_valid(r);
+    layout_cost_look(el);
     slot = cp_slot(r, el);
     if (slot->match_made && !slot->paid) layout_cost_read_style(el);
     if (slot->style == NULL) {
@@ -817,6 +820,19 @@ void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned whic
     DCHECK(which < UINT8_MAX, "a containing block's case does not fit its record");
     slot->containing = (uint8_t)(which + 1u);
     slot->containing_of = of;
+}
+
+bool css_cascade_pass_sticky_held(lxb_dom_element_t *el, bool *out)
+{
+    const CpElement *slot = cp_slot(cp_held(), el);
+
+    *out = slot->sticky == 2;
+    return slot->sticky != 0;
+}
+
+void css_cascade_pass_sticky_hold(lxb_dom_element_t *el, bool moved)
+{
+    cp_slot(cp_held(), el)->sticky = moved ? 2 : 1;
 }
 
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el)

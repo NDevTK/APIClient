@@ -75,9 +75,9 @@ typedef struct {
     lxb_dom_element_t       *extent_wanted;   /* NULL for none */
     unsigned                 axes_wanted;     /* CONTAINER_AXIS_HORIZONTAL and _VERTICAL */
 } CssCascadeRecord;
-/* Lets go of what the record holds of layout's, whose answers are to be computed again, and keeps the styles. False where a style
-   may have read an answer of layout's. */
-bool css_cascade_record_layout_moved(CssCascadeRecord *r);
+/* `el`'s style and those below it were written, and layout reads them: lets go of what the record holds of the box tree above `el`
+   (css_cascade_record_restyle lets go of the rest). False where a style may have read an answer of layout's. */
+bool css_cascade_record_boxes_written(CssCascadeRecord *r, lxb_dom_element_t *el);
 void css_cascade_record_release(CssCascadeRecord *r);
 
 /* Releases the record's completed answers, which RAM pressure sheds (core/layout/layout_job.h's layout_job_shed):
@@ -234,6 +234,10 @@ void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has);
    none), a function of the styles of the element and its ancestors and of the tree. */
 bool css_cascade_pass_containing_block_held(lxb_dom_element_t *el, unsigned *which, lxb_dom_element_t **of);
 void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned which, lxb_dom_element_t *of);
+
+/* The same for whether `el` generates a sticky box or is moved by one (core/layout/sticky_position.c), a function of the same. */
+bool css_cascade_pass_sticky_held(lxb_dom_element_t *el, bool *out);
+void css_cascade_pass_sticky_hold(lxb_dom_element_t *el, bool moved);
 
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. Asking for it is reading `el`'s style

@@ -83,6 +83,7 @@ bool table_widths_question_ask(TableRef table, bool assigned, const TableUsedWid
 
 /* The body of LAYOUT_Q_TABLE_WIDTHS (core/layout/layout_job.h's LayoutBody): §17.5.2 over the table's grid. */
 bool table_widths_question_run(LayoutQuestion q, LayoutAnswer *a);
+uint64_t table_widths_digest(uint64_t h, const TableUsedWidths *a);
 
 /* css-sizing-3 §5.1 "Intrinsic Sizes"' pair for a table box over `table` and its own `grid`: a producer of
    `IntrinsicInlineSizes` beside core/layout/intrinsic_size.h and core/layout/flex_intrinsic_size.h. `table`

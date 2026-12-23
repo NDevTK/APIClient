@@ -54,6 +54,7 @@ mod registry;
 mod request_text;
 mod requests;
 mod result_delta;
+mod scrolled;
 mod send_form;
 mod session;
 mod shipped_engine;

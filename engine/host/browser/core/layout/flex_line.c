@@ -958,6 +958,18 @@ bool flex_lines_answer_same(const struct FlexLinesAnswer *a, const struct FlexLi
     return true;
 }
 
+uint64_t flex_lines_answer_digest(uint64_t h, const struct FlexLinesAnswer *a)
+{
+    size_t i;
+
+    h = layout_digest_u64(layout_digest_u64(h, a->n), a->lines);
+    for (i = 0; i < a->n; i++) {
+        h = layout_digest_u64(layout_digest_u64(h, (uintptr_t)a->members[i].first), (uintptr_t)a->members[i].end);
+        h = layout_digest_px(layout_digest_u64(layout_digest_u64(h, a->members[i].anonymous), a->members[i].line), a->target[i]);
+    }
+    return h;
+}
+
 /* §9.3's steps 5 and 6 over measured operands, copied into the job's storage; `inner_main` is §9.2's step 2. */
 static const struct FlexLinesAnswer *fl_answer_of(lxb_dom_element_t *container, CssPx inner_main)
 {

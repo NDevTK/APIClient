@@ -48,9 +48,8 @@
    `outside` it "is placed outside the principal block box" and `lb_child` lays nothing for it; an `inside`
    marker aborts at core/layout/block_flow.c's classification. */
 
-/* A context's fill and its per-line facts are held by the current layout job (`LineBoxRecord`), whose lifetime
-   sees no DOM write (core/layout/layout_job.h), so each context is laid out once per job. With no job holding a
-   record, every answer is derived per read. */
+/* A context's fill and its per-line facts are held by the current layout job (`LineBoxRecord`), so each context is laid out
+   once per job, and again where a write moved what its lines were filled from (core/layout/layout_cost.h). */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -103,7 +102,7 @@ typedef struct {
 } LineBoxRecord;
 void line_box_record_release(LineBoxRecord *r);
 /* Releases every complete fill (its lines laid, each walk over them untaken or taken whole) and keeps its key as
-   paid, with how far its walks went; a fill a walk stands inside stays. An ask of a paid key re-derives the fill in
+   paid, with its parts' nodes; a fill a walk stands inside stays. An ask of a part a node says was whole re-derives it in
    a residency span and is served, as the job's no-pressure twin was. The record must rest: no fill steps. */
 void line_box_record_shed(LineBoxRecord *r);
 

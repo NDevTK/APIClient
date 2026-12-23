@@ -43,6 +43,7 @@
 #include "browser/core/frame/ancestor_throttle.h"   /* whether a response may be shown in its frame */
 #include "browser/core/frame/navigable.h"
 #include "browser/core/editing/editing_behavior.h"   /* the names qjs_person_command takes */
+#include "browser/core/input/person_scroll.h"
 #include "browser/core/input/mouse_event_manager.h"   /* the intent qjs_person_hit_intent reads off the hit */
 #include "browser/core/dom/creation_name.h"   /* the element an act names */
 #include "browser/core/dom/node.h"
@@ -2086,23 +2087,169 @@ QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc)
     return paint_document(paint_realm(doc));
 }
 
-/* What `qjs_paint_document(doc)` would read ("" for `qjs_paint`'s document), as `<serial> <loaded>`: the frame's
-   serial (core/paint/painted_frame.h), 0 where the world holds none, and whether the document is completely loaded. It rasterizes
-   nothing, so the zone asks it after each step and the picture only for a serial it has not taken. Valid until the
-   next ask. */
+/* What `qjs_paint_document(doc)` would read ("" for `qjs_paint`'s document), as `<serial> <loaded> <content> <at> <to>
+   <wheels> <blocked>`: the frame's serial (core/paint/painted_frame.h), 0 where the world holds none, and whether the document is
+   completely loaded; then what a scroll of the frame ahead of the page goes by: document_paint_content, the device pixels the
+   window is scrolled down by in it and by now, where the person's own act took it since, how many of their wheels that is
+   after and whether the page may refuse one. It
+   rasterizes nothing, so the zone asks it after each step and the picture only for a serial it has not taken. Valid until
+   the next ask. */
 QJS_EXPORT const char *qjs_paint_serial(const char *doc)
 {
-    static char line[32];
+    static char line[128];
     JSContext *docctx;
     PaintedFrame shown;
+    bool framed;
 
     DCHECK(g_ctx != NULL && doc != NULL, "a frame's serial was asked of an uninitialised instance, or of no name");
     docctx = *doc ? paint_realm(doc) : paint_page_realm();
-    snprintf(line, sizeof line, "%llu %d",
-             docctx != NULL && painted_frame_shown(docctx, &shown) ? (unsigned long long)shown.serial : 0ull,
-             docctx != NULL && document_completely_loaded(docctx));
+    framed = docctx != NULL && painted_frame_shown(docctx, &shown);
+    snprintf(line, sizeof line, "%llu %d %llu %d %d %u %d", framed ? (unsigned long long)shown.serial : 0ull,
+             docctx != NULL && document_completely_loaded(docctx),
+             framed ? (unsigned long long)document_paint_content(shown.frame, shown.scroll) : 0ull,
+             framed ? document_paint_window_device_at(shown.frame, shown.scroll) : 0,
+             framed ? (int)lround(shown.window_at * document_paint_ratio(shown.frame)) : 0, framed ? shown.wheels : 0u,
+             framed && person_scroll_blocked(docctx));
     return line;
 }
+
+/* The fields of a surface layer's line and its end. */
+static void paint_surface_fields(JsonBuf *b, const DisplayLayer *l)
+{
+    const char *name = world_doc_name(l->doc);
+    char line[512];
+    int n;
+
+    DCHECKF(name != NULL && name[0] != '\0' && strpbrk(name, " \t\n") == NULL,
+            "child document %u has no name a layer line can carry", l->doc);
+    json_buf_raw_n(b, " ", 1);
+    json_buf_raw(b, name);
+    n = snprintf(line, sizeof line, " %d %d %.17g %.17g %.17g %.17g", l->ox, l->oy, l->clip[0], l->clip[1], l->clip[2],
+                 l->clip[3]);
+    CHECK(n > 0 && (size_t)n < sizeof line, "a surface layer's line overflowed its buffer");
+    json_buf_raw_n(b, line, (size_t)n);
+    for (int c = 0; c < 8; c++) {
+        n = snprintf(line, sizeof line, " %.17g", l->radii[c / 2][c % 2]);
+        json_buf_raw_n(b, line, (size_t)n);
+    }
+    json_buf_raw_n(b, "\n", 1);
+}
+
+/* The page's document as the zone scrolls it before the page is painted again (document_paint_raster_ahead), with `margin`
+   device pixels of it past the window's edges: `qjs_paint_ahead_bytes` bytes, a header of lines ended by an empty one and then
+   each picture's RGBA8 run in order. The lines are `ahead <content> <at> <end>` (qjs_paint_serial's two and how far down the
+   person's input scrolls it), `held <mover> <x0> <y0> <x1> <y1>`, `picture <mover> <x> <y> <width> <height>` and `surface <mover>`
+   with qjs_paint_layers' fields, each followed by a `clip <mover> <x0> <y0> <x1> <y1>` for every clip over it that moves apart
+   from it; a mover is `still`, `scroll`, `stick:<start>:<end>:<back>:<on>`, its rule in device pixels
+   (core/layout/sticky_position.h), or `thumb:<start>:<range>:<travel>` (core/paint/scrollbar_theme.h). Of a page that cannot be scrolled so, the one line `not <why>`. Valid until the next ask
+   or qjs_teardown. */
+static char  *g_ahead;
+static size_t g_ahead_n;
+
+/* The mover's word, with the space before it. */
+static void paint_ahead_mover(JsonBuf *b, const DisplayMover *m, double dpr)
+{
+    char word[160];
+    int n = 0;
+
+    switch (m->kind) {
+    case DISPLAY_MOVER_STILL: n = snprintf(word, sizeof word, " still"); break;
+    case DISPLAY_MOVER_SCROLLS: n = snprintf(word, sizeof word, " scroll"); break;
+    case DISPLAY_MOVER_STICKS:
+        n = snprintf(word, sizeof word, " stick:%.17g:%.17g:%.17g:%.17g", m->rule.start * dpr, m->rule.end * dpr,
+                     m->rule.back * dpr, m->rule.on * dpr);
+        break;
+    case DISPLAY_MOVER_THUMB:
+        n = snprintf(word, sizeof word, " thumb:%.17g:%.17g:%.17g", m->thumb.start, m->thumb.range, m->thumb.travel);
+        break;
+    case DISPLAY_MOVER_REPAINTS: DFAIL("a layer whose ink is another at another scroll position was handed to be scrolled"); return;
+    }
+    CHECK(n > 0 && (size_t)n < sizeof word, "a mover's word overflowed its buffer");
+    json_buf_raw_n(b, word, (size_t)n);
+}
+
+/* The line of a rectangle that moves. */
+static void paint_ahead_rect(JsonBuf *b, const char *word, const DisplayMover *m, double dpr, const double r[4])
+{
+    char line[128];
+    int n;
+
+    json_buf_raw(b, word);
+    paint_ahead_mover(b, m, dpr);
+    n = snprintf(line, sizeof line, " %.17g %.17g %.17g %.17g\n", r[0], r[1], r[2], r[3]);
+    CHECK(n > 0 && (size_t)n < sizeof line, "a rectangle's line overflowed its buffer");
+    json_buf_raw(b, line);
+}
+
+QJS_EXPORT const uint8_t *qjs_paint_ahead(unsigned margin)
+{
+    JSContext *docctx = paint_page_realm();
+    PaintedFrame shown;
+    DisplayAhead ahead = { 0 };
+    DocumentPaintScroll window;
+    JsonBuf b = { 0 };
+    char line[256], *text;
+    size_t head, at;
+    double dpr;
+
+    free(g_ahead);
+    g_ahead = NULL;
+    g_ahead_n = 0;
+    CHECK(margin <= INT_MAX, "the zone asked for more of a page past its window than a device coordinate counts");
+    if (docctx == NULL || !painted_frame_shown(docctx, &shown)) ahead.why = "no frame";
+    else (void)document_paint_raster_ahead(shown.frame, shown.scroll, (int)margin, &ahead, &window);
+    if (ahead.why != NULL) {
+        g_ahead_n = (size_t)snprintf(line, sizeof line, "not %s\n\n", ahead.why);
+        g_ahead = strdup(line);
+        CHECK(g_ahead != NULL, "out of memory for a picture ahead of the window");
+        return (const uint8_t *)g_ahead;
+    }
+    dpr = document_paint_ratio(shown.frame);
+    snprintf(line, sizeof line, "ahead %llu %d %d\n", (unsigned long long)document_paint_content(shown.frame, shown.scroll),
+             window.at, window.end);
+    json_buf_raw(&b, line);
+    for (size_t i = 0; i < ahead.held_n; i++) paint_ahead_rect(&b, "held", &ahead.held[i].mover, dpr, ahead.held[i].rect);
+    for (size_t i = 0; i < ahead.layers.n; i++) {
+        const DisplayLayer *l = &ahead.layers.v[i];
+
+        if (l->kind == DISPLAY_LAYER_PICTURE) {
+            json_buf_raw_n(&b, "picture", 7);
+            paint_ahead_mover(&b, &l->mover, dpr);
+            snprintf(line, sizeof line, " %d %d %d %d\n", l->picture.x, l->picture.y, l->picture.width, l->picture.height);
+            json_buf_raw(&b, line);
+        } else {
+            DCHECK(l->kind == DISPLAY_LAYER_SURFACE, "a picture ahead of the window holds a layer group");
+            json_buf_raw_n(&b, "surface", 7);
+            paint_ahead_mover(&b, &l->mover, dpr);
+            paint_surface_fields(&b, l);
+        }
+        for (size_t c = 0; c < l->apart_n; c++) paint_ahead_rect(&b, "clip", &l->apart[c].mover, dpr, l->apart[c].rect);
+    }
+    json_buf_raw_n(&b, "\n", 1);
+    text = json_buf_take(&b);
+    CHECK(text != NULL, "out of memory describing a picture ahead of the window");
+    head = strlen(text);
+    for (size_t i = 0; i < ahead.layers.n; i++)
+        if (ahead.layers.v[i].kind == DISPLAY_LAYER_PICTURE) g_ahead_n += raster_surface_bytes(&ahead.layers.v[i].picture);
+    g_ahead_n += head;
+    CHECKF(g_ahead_n <= UINT_MAX, "a picture ahead of the window is %zu bytes, which this ABI's lengths do not count", g_ahead_n);
+    g_ahead = malloc(g_ahead_n);
+    CHECK(g_ahead != NULL, "out of memory for a picture ahead of the window");
+    memcpy(g_ahead, text, head);
+    free(text);
+    at = head;
+    for (size_t i = 0; i < ahead.layers.n; i++) {
+        const DisplayLayer *l = &ahead.layers.v[i];
+
+        if (l->kind != DISPLAY_LAYER_PICTURE) continue;
+        memcpy(g_ahead + at, l->picture.px, raster_surface_bytes(&l->picture));
+        at += raster_surface_bytes(&l->picture);
+    }
+    display_ahead_free(&ahead);
+    return (const uint8_t *)g_ahead;
+}
+
+QJS_EXPORT unsigned qjs_paint_ahead_bytes(void) { return (unsigned)g_ahead_n; }
 
 /* The layers of the image `qjs_paint` last answered, one line each in paint order: `picture` (the next of the
    pictures `qjs_paint_picture` answers, every one the image's shape), `surface <document> <ox> <oy> <x0> <y0>
@@ -2133,7 +2280,6 @@ static char *paint_layers_text(const DisplayLayers *l)
     for (size_t i = 0; i < l->n; i++) {
         const DisplayLayer *y = &l->v[i];
         char line[512];
-        const char *name;
         int n = 0;
 
         switch (y->kind) {
@@ -2141,21 +2287,9 @@ static char *paint_layers_text(const DisplayLayers *l)
         case DISPLAY_LAYER_GROUP_BEGIN: n = snprintf(line, sizeof line, "group %.17g\n", y->opacity); break;
         case DISPLAY_LAYER_GROUP_END: n = snprintf(line, sizeof line, "end\n"); break;
         case DISPLAY_LAYER_SURFACE:
-            name = world_doc_name(y->doc);
-            DCHECKF(name != NULL && name[0] != '\0' && strpbrk(name, " \t\n") == NULL,
-                    "child document %u has no name a layer line can carry", y->doc);
-            json_buf_raw_n(&b, "surface ", 8);
-            json_buf_raw(&b, name);
-            n = snprintf(line, sizeof line, " %d %d %.17g %.17g %.17g %.17g", y->ox, y->oy, y->clip[0], y->clip[1],
-                         y->clip[2], y->clip[3]);
-            CHECK(n > 0 && (size_t)n < sizeof line, "a surface layer's line overflowed its buffer");
-            json_buf_raw_n(&b, line, (size_t)n);
-            for (int c = 0; c < 8; c++) {
-                n = snprintf(line, sizeof line, " %.17g", y->radii[c / 2][c % 2]);
-                json_buf_raw_n(&b, line, (size_t)n);
-            }
-            n = snprintf(line, sizeof line, "\n");
-            break;
+            json_buf_raw_n(&b, "surface", 7);
+            paint_surface_fields(&b, y);
+            continue;
         }
         CHECK(n > 0 && (size_t)n < sizeof line, "a layer's line overflowed its buffer");
         json_buf_raw_n(&b, line, (size_t)n);
@@ -2560,6 +2694,9 @@ QJS_EXPORT void qjs_teardown(void)
     /* The last image, this file's for the same reason: outside the runtime's heap, so only this line releases it,
        after the realm because the surface outlives the objects the paint read. `g_painted` goes with it, so a
        resumed session that painted nothing does not answer a length from the previous one's register. */
+    free(g_ahead);
+    g_ahead = NULL;
+    g_ahead_n = 0;
     display_layers_free(&g_layers);
     raster_surface_init(&g_paint, 0, 0);
     free(g_layers_text);

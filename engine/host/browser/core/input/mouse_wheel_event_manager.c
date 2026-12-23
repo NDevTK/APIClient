@@ -23,6 +23,7 @@
 #include "core/frame/viewport.h"
 #include "core/input/input_hit_test.h"
 #include "core/input/mouse_wheel_event_manager.h"
+#include "core/input/person_scroll.h"
 #include "core/input/scroll_manager.h"
 #include "solver/act_record.h"
 #include "solver/flow.h"
@@ -120,7 +121,7 @@ static void wheel_record(JSContext *ctx, WheelState *s)
     act_record(flow_running(), ctx, "person", "wheel", lxb_dom_interface_element(node_of(s->target)), NULL, detail);
 }
 
-static int wheel_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+static int wheel_run(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     WheelState *s = st;
     JSValue in = cb_result;
@@ -179,6 +180,16 @@ static int wheel_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
     JS_FreeValue(ctx, in);
     r = scroll_manager_run(ctx, &s->hdr, &s->scroll);
     return r ? r : JS_STEP_DONE;
+}
+
+/* A wheel re-executed from its record is none the window handed over, so it is not counted among those. */
+static int wheel_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    WheelState *s = st;
+    int r = wheel_run(ctx, st, cb_result, out_cb, out_argc);
+
+    if (r == JS_STEP_DONE && JS_IsUndefined(step_arg(&s->hdr, ARG_TARGET))) person_scroll_wheel_done(ctx);
+    return r;
 }
 
 static const JSTrampStepDef wheel_def = {

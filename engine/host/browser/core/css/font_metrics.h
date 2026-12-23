@@ -14,30 +14,14 @@
  *   An advance measure is 'hmtx', measured for every Unicode scalar value, .notdef included.
  *   CSS 2.2 §10.8.1's `A` and `D` and the line gap are the face's vertical metrics as the followed Chrome's
  *     scaler chooses them from 'hhea' and 'OS/2' (font_metrics.c's font_vertical_metrics).
- *   The x-height is §6.1.1's assumption, a named residual at font_metrics_x_height_em.
- * SO §6.1.1's MUST-ASSUME BRANCH IS STILL LIVE, FOR THE X-HEIGHT ALWAYS AND FOR THE TWO ADVANCES WHEN THE FACE
- * CANNOT SUPPLY THE GLYPH. It states, for three of its metrics, what MUST be assumed when the metric cannot be
- * obtained, and the antecedent it states is literally true here rather than approximately:
- *   `ex`  — "In the cases where it is impossible or impractical to determine the x-height, a value of 0.5em
- *            must be assumed."
- *   `ch`  — "In the cases where it is impossible or impractical to determine the measure of the '0' glyph,
- *            it must be assumed to be 0.5em WIDE BY 1em TALL."
- *   `ic`  — "In the cases where it is impossible or impractical to determine the ideographic advance measure,
- *            it must be assumed to be 1em."
- * The first is this engine's answer (the residual above); `ch` and `ic` are measured whenever the face has the
- * glyph and take the assumed value only when it does not. `font_metrics_typical_advance_measure_em` below is where that
- * antecedent is decided, per glyph and per direction, by asking the face rather than by assuming once.
+ *   The x-height is 'OS/2'.sxHeight, or the 'x' itself.
+ * §6.1.1 states what must be assumed for an advance where the face cannot supply the glyph, 0.5em for `ch` ("it must be assumed
+ * to be 0.5em wide by 1em tall") and 1em for `ic`, which `font_metrics_typical_advance_measure_em` below decides per glyph and
+ * per direction by asking the face.
  *
- * WHICH IS ALSO WHY THE X-HEIGHT CARRIES NO ENVIRONMENT FACT, and that is a decision with a test rather than
- * an omission. core/frame/viewport.h's test is whether the model PICKED one point out of a range the
- * environment leaves free. A real user agent's x-height IS such a point — it is the reader's installed fonts,
- * and a script that measures `1ex` against `fontSize` is reading exactly that — but the number below is not
- * picked at all: §6.1.1 fixes it, so its domain is a single point and a concolic there would model an
- * ignorance this engine does not have. Every length built out of it still carries CSS_ENV_DEFAULT_FONT_SIZE
- * through the `em` it scales, because that number IS picked (core/css/font_size_functions.h).
- * THE ADVANCE MEASURE IS THE OTHER SIDE OF THAT TEST AND IT IS OPEN, WHICH IS THE NEXT DECISION THIS FILE
- * OWES. It is no longer a spec constant — it is a measurement of a face THIS ENGINE PICKED, so `1ch` against
- * `fontSize` is a two-member ratio a fingerprinting probe reads exactly as it reads `1cap`, and by
+ * WHETHER THE ADVANCE MEASURES AND THE X-HEIGHT CARRY AN ENVIRONMENT FACT IS OPEN, WHICH IS THE NEXT DECISION THIS FILE
+ * OWES. core/frame/viewport.h's test is whether the model picked one point out of a range the environment
+ * leaves free. Each is a measurement of a face THIS ENGINE PICKED, so `1ch` against `fontSize` is a two-member ratio a fingerprinting probe reads exactly as it reads `1cap`, and by
  * viewport.h's test it needs a fact. What is NOT yet decided is how many facts a face is: `A` and `D` are two
  * rows below because a page can subtract them, and by that argument every glyph's advance would be a row of
  * its own — which cannot be right, since all of them are read out of ONE table of ONE face and the arm to
@@ -90,8 +74,8 @@
  * free — the point it picked is now the FACE rather than the ratio — and a page reads the result: `width:
  * 1cap` against `getComputedStyle(el).fontSize` is a two-member ratio a fingerprinting probe asks directly,
  * and once CSS 2 §9.4.2's line boxes exist every text box's height asks it again. So `A` and `D` carry
- * their face's CSS_ENV_FONT_ASCENT_* and CSS_ENV_FONT_DESCENT_* facts and return a `CssPx`, where §6.1.1's
- * assumed x-height above returns a bare `double` and carries nothing.
+ * their face's CSS_ENV_FONT_ASCENT_* and CSS_ENV_FONT_DESCENT_* facts and return a `CssPx`, where the
+ * x-height above returns a bare `double` and carries nothing yet.
  * THAT ASYMMETRY IS THE CONTRACT AND NOT AN INCONSISTENCY: a value the SPEC fixes has a domain of one point
  * and a concolic over it would model an ignorance this engine does not have, while a value that depends on
  * which face is installed has a real range behind it and a bare number there deletes the arm another reader's
@@ -111,7 +95,7 @@
  * and is positive. One negation at the read keeps every assert below a statement about the face rather than
  * about a convention.
  * §10.8 recommends a `normal` "between 1.0 to 1.2"; a face's own metrics decide it here as in Chrome (Noto Sans
- * CJK's is 1.448), so it is not asserted. §6.1.1's assumed x-height bounds `A` from below.
+ * CJK's is 1.448), so it is not asserted. An installed face's x-height bounds `A` from below.
  * THE LINE GAP IS THE THIRD METRIC. §10.8.1's note names no third term, but §10.8 leaves `normal` to the user
  * agent, and the value real Chrome picks adds the face's line gap to `A` and `D` (font_metrics.c). */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_FONT_METRICS_H
@@ -132,11 +116,14 @@ typedef enum { FONT_METRICS_FACE_ASCENT, FONT_METRICS_FACE_DESCENT, FONT_METRICS
    core/frame/viewport.c answers a font fact's value here. */
 bool font_metrics_fact_face(CssEnvFact fact, FontId *face, FontMetricsFaceFact *which);
 
-/* §6.1.1's ASSUMED X-HEIGHT, as a MULTIPLE OF THE EM — the form the section states it in, and the form that
-   makes it independent of any element's computed `font-size`. The caller multiplies. It is a HEIGHT of the
-   face and not an advance measure, so it has no direction to select and does not go through the entry below:
-   §6.1.1's `ex` is "the used x-height of the first available font", one number in every writing mode. */
-double font_metrics_x_height_em(void);
+/* `font`'s x-height as a fraction of the em, as Chrome's scaler takes it (Skia's SkScalerContext_FreeType::generateFontMetrics
+   and Blink's SimpleFontData::PlatformInit): 'OS/2'.sxHeight where the face states one, else the height of its 'x', else 0.56 of
+   its ascent. */
+double font_metrics_x_height_em(FontId font);
+/* §6.1.1's own for a face that cannot be measured, "a value of 0.5em must be assumed", which is what a canvas's lengths take.
+   Named residual. Not covered: those lengths by the context's own font. Next diff builds: the font at hand in
+   core/canvas/canvas_text.c's bases. Absence shows as: a `letterSpacing` of `10ex` that is ten times half the size. */
+double font_metrics_assumed_x_height_em(void);
 
 /* WHICH OF A GLYPH'S OWN TWO ADVANCES THE CALLER RESOLVED THE ADVANCE MEASURE TO — OpenType's 'hmtx'
    advanceWidth or its 'vmtx' advanceHeight, which are the two numbers a face carries for one glyph.

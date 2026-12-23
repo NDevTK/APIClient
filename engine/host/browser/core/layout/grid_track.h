@@ -177,5 +177,6 @@ CssPx grid_item_content_size_suggestion_inline(lxb_dom_element_t *container, lxb
 struct GridAxisAnswer;
 /* Whether two answers of LAYOUT_Q_GRID_AXIS are one (core/layout/layout_question.h's layout_answer_same). */
 bool grid_axis_answer_same(const struct GridAxisAnswer *a, const struct GridAxisAnswer *b);
+uint64_t grid_axis_answer_digest(uint64_t h, const struct GridAxisAnswer *a);
 
 #endif

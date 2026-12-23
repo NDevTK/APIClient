@@ -909,9 +909,9 @@ static bool cssd_has_math_function(const char *value)
    whose grammar says which position is which, and that grammar lives in the component that owns the shorthand;
    a value that is nonetheless one lone math function is still decided here, because a `{1,4}` repetition or an
    omitted optional makes the one-component spelling legal (`border-image-width: calc(1px)`). */
-/* The longhands lexbor's registry types whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
+/* The longhands whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
    Color: the color property", css-backgrounds-3 §2.2 "Base Color: the background-color property" and §3.1
-   "Line Colors: the border-color properties", css-text-decor-4 §2.3 "Text Decoration Color: the
+   "Line Colors: the border-color properties" with css-logical-1 §4.5.3's of the flow-relative sides, css-text-decor-4 §2.3 "Text Decoration Color: the
    text-decoration-color property", SVG 2 §14.2.4.2 "Properties"' stop-color, and css-ui-4 §3.4 "Outline
    Colors: the outline-color property".
    Named residual: this is a hand list, so a `<color>`-valued longhand not on it (column-rule-color,
@@ -923,6 +923,7 @@ bool css_property_value_is_color(const char *name)
     static const char *const COLOR_LONGHANDS[] = {
         "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
         "border-left-color", "text-decoration-color", "stop-color", "outline-color", "-webkit-text-fill-color",
+        "border-block-start-color", "border-block-end-color", "border-inline-start-color", "border-inline-end-color",
     };
     size_t i;
 
@@ -2137,7 +2138,7 @@ typedef struct {
     SelectorUndet undet;                    /* the first test that was not determined */
 } CssdRuleMatch;
 
-/* Matches one selector of a rule for `id` in the scope `on` and adds its answer to `a`. With `keeps` false a test
+/* Matches one selector of a rule for `id`, which is in `state` where it is a scroll bar's part, in the scope `on` and adds its answer to `a`. With `keeps` false a test
    that is not determined ends in selector_match_node's own abort.
    Named residual. Not covered: a scoped style rule for a shadow host, a slotted element or a part, which is not matched. Next diff:
    core/css/css_scope.h's match over a SelectorTree. Absence shows as `@scope { :host { } }` of a shadow tree styling
@@ -4467,6 +4468,19 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
                                     k++, UA_DEFAULT[i].value);
     }
     k = cssd_ua_rules_collect(el, s, seq, k);
+    /* Blink's svg.css: `text, foreignObject { display: block }` and `text { white-space: nowrap }`. */
+    if (lxb_dom_interface_node(el)->ns == LXB_NS_SVG) {
+        const bool text = n == 4 && memcmp(tag, "text", 4) == 0;
+
+        if (text || (n == 13 && memcmp(tag, "foreignObject", 13) == 0)) {
+            css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "block");
+            table_display = true;
+        }
+        if (text) {
+            css_cascaded_style_add_held(s, "white-space-collapse", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "collapse");
+            css_cascaded_style_add_held(s, "text-wrap-mode", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "nowrap");
+        }
+    }
     /* The values below are the static tables' too. */
     /* The initial `inline` is declared only where no UA rule declares `display`: the table, the conditional
        rules, or the form-control rules (meter and progress, which have no table row). */
@@ -4524,17 +4538,6 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     }
     cursor = cssd_ua_cursor(el, tag, n);
     if (cursor != NULL) css_cascaded_style_add_held(s, "cursor", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, cursor);
-    /* Blink's svg.css: `text, foreignObject { display: block }` and `text { white-space: nowrap }`. */
-    if (lxb_dom_interface_node(el)->ns == LXB_NS_SVG) {
-        const bool text = n == 4 && memcmp(tag, "text", 4) == 0;
-
-        if (text || (n == 13 && memcmp(tag, "foreignObject", 13) == 0))
-            css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "block");
-        if (text) {
-            css_cascaded_style_add_held(s, "white-space-collapse", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "collapse");
-            css_cascaded_style_add_held(s, "text-wrap-mode", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "nowrap");
-        }
-    }
     svg_origin = cssd_ua_svg_transform_origin(el, tag, n);
     if (svg_origin != NULL)
         css_cascaded_style_add_held(s, "transform-origin", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
@@ -5521,7 +5524,22 @@ static CssomChangeEffect cssd_sheet_attribute_change(const CssdSheetParse *p, co
    cssd_inline_change_effect reads of the write it is inside of. */
 STATIC_ACTIVATION static const CssDecls *g_declarations_put;
 
-/* What the declarations of a `style` attribute that are in one of its two values and not in the other reach on `el`. */
+/* The declaration of `d` before its `at`th in the same css-logical-1 §4 property group, NULL for none and for a property in no
+   group: "the declarations of both properties" that set one side are cascaded "together as one". */
+static const char *cssd_before_in_group(const CssDecls *d, unsigned at)
+{
+    bool physical;
+    const CssLogicalGroup group = css_logical_group_of(d->v[at].name, &physical);
+
+    while (group != CSS_LOGICAL_GROUP_NONE && at-- > 0)
+        if (css_logical_group_of(d->v[at].name, &physical) == group) return d->v[at].name;
+    return NULL;
+}
+
+static bool cssd_same_name(const char *a, const char *b) { return a == b || (a != NULL && b != NULL && strcmp(a, b) == 0); }
+
+/* What the declarations of a `style` attribute that are in one of its two values and not in the other, or that follow another of
+   their group in it, reach on `el`. */
 static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const RuleAttributeChange *a)
 {
     CssomChangeEffect effect = CSSOM_CHANGE_NONE;
@@ -5546,7 +5564,9 @@ static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const 
             CssomChangeEffect here = CSSOM_CHANGE_ANY;
 
             /* A value the block holds and has no bytes for is a source's. */
-            if (x->exact != NULL && y != NULL && y->exact != NULL && y->important == x->important && strcmp(y->exact, x->exact) == 0)
+            if (x->exact != NULL && y != NULL && y->exact != NULL && y->important == x->important &&
+                strcmp(y->exact, x->exact) == 0 && cssd_same_name(cssd_before_in_group(of[side], i),
+                                                                  cssd_before_in_group(of[!side], (unsigned)k)))
                 continue;
             if (x->exact != NULL && (y == NULL || y->exact != NULL))
                 here = css_property_effect_reach(x->name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;

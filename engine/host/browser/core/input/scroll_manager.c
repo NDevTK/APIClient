@@ -18,6 +18,7 @@
 #include "core/dom/perform_scroll.h"
 #include "core/frame/session_history.h"
 #include "core/frame/window_proxy.h"
+#include "core/input/person_scroll.h"
 #include "core/input/scroll_manager.h"
 #include "core/layout/scroll_container.h"
 
@@ -81,6 +82,7 @@ static bool scroll_box(ScrollManagerRun *r)
     else {
         session_history_drop_kept_scroll(b->dctx);
         perform_scroll(b->dctx, b, x, y, lxb_dom_interface_element(document_root_node(b->dctx)), "auto");
+        person_scroll_moved(b->dctx);
     }
     return true;
 }

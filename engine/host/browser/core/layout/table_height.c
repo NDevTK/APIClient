@@ -23,6 +23,7 @@
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_width.h"
 #include "core/layout/table_grid.h"
+#include "core/layout/sizing_context.h"
 #include "core/layout/table_height.h"
 #include "core/layout/table_height_distribution.h"
 #include "core/layout/table_width.h"
@@ -627,17 +628,21 @@ bool table_heights_question_run(LayoutQuestion q, LayoutAnswer *a)
     TableGrid grid;
     TableUsedHeights h;
     TableUsedHeights *stored;
+    SizingContext outer;
+    bool ready;
 
     DCHECKF(q.kind == LAYOUT_Q_TABLE_HEIGHTS && q.element != NULL && (q.code == 1 || q.code == 2),
             "a table's row heights body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     table = table_ref_of_key(q.element);
     table_grid_build(table, &grid);
-    if (!th_operands_ask(table, &grid)) {
-        table_grid_release(&grid);
-        return false;
-    }
-    th_heights(table, &grid, q.code == 1, &h);
+    /* css-tables-3 §3.10.5 "Distribution algorithm" lays the cells' content out again once the rows are sized; while they are,
+       a percentage of a cell's height behaves as `auto`. */
+    outer = sizing_context_enter(q.element);
+    ready = th_operands_ask(table, &grid);
+    if (ready) th_heights(table, &grid, q.code == 1, &h);
+    sizing_context_leave(q.element, outer);
     table_grid_release(&grid);
+    if (!ready) return false;
     /* The answer and its rows live in the job's storage, which no memoized answer outlives. */
     stored = layout_job_answer_storage(sizeof *stored + 2 * h.nrows * sizeof *h.rows);
     *stored = h;
@@ -647,6 +652,15 @@ bool table_heights_question_run(LayoutQuestion q, LayoutAnswer *a)
     table_heights_release(&h);
     a->table_heights = stored;
     return true;
+}
+
+uint64_t table_heights_digest(uint64_t h, const TableUsedHeights *a)
+{
+    size_t i;
+
+    h = layout_digest_px(layout_digest_px(layout_digest_u64(h, a->nrows), a->content), a->spacing);
+    for (i = 0; i < a->nrows; i++) h = layout_digest_px(layout_digest_px(h, a->rows[i]), a->baselines[i]);
+    return h;
 }
 
 /* A read of LAYOUT_Q_TABLE_HEIGHTS into the caller's `out`. */

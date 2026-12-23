@@ -326,6 +326,18 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     GpOccupancy o = { NULL, 0, 0 };
 
     DCHECK(out != NULL, "a grid was placed with nowhere to put it");
+    /* The items first, whose styles may have to be asked for the current sizing context, while nothing is held. An empty run's
+       sequence is not read, as its styles were not asked (grid_track_question_run). */
+    c = as_if_empty ? NULL : flex_container_first_child(container);
+    while ((item = grid_item_next(container, &c)) != NULL) {
+        if (n == cap) {
+            lxb_dom_node_t **grown = layout_job_scratch_realloc(items, (cap = cap ? 2 * cap : 8) * sizeof *grown);
+
+            CHECK(grown != NULL, "css-grid-1 §8.5: out of memory listing grid items");
+            items = grown;
+        }
+        items[n++] = item;
+    }
     flow = css_computed_grid_auto_flow(container);
     (void)css_computed_grid_template_areas(container, &areas);
     layout_job_hold_begin(&held_areas, gp_areas_release, &areas);
@@ -343,17 +355,6 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     col_axis.rows = false;
     row_axis.explicit_tracks = explicit_rows;
     col_axis.explicit_tracks = explicit_columns;
-    /* An empty run's sequence is not read, as its styles were not asked (grid_track_question_run). */
-    c = as_if_empty ? NULL : flex_container_first_child(container);
-    while ((item = grid_item_next(container, &c)) != NULL) {
-        if (n == cap) {
-            lxb_dom_node_t **grown = layout_job_scratch_realloc(items, (cap = cap ? 2 * cap : 8) * sizeof *grown);
-
-            CHECK(grown != NULL, "css-grid-1 §8.5: out of memory listing grid items");
-            items = grown;
-        }
-        items[n++] = item;
-    }
     out->cells = layout_job_scratch_calloc(n ? n : 1, sizeof *out->cells);
     it = layout_job_scratch_calloc(n ? n : 1, sizeof *it);
     seq = layout_job_scratch_calloc(n ? n : 1, sizeof *seq);

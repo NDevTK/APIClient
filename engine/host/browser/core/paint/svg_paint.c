@@ -334,12 +334,53 @@ static void svg_shape(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
 
 static void svg_path_empty(RasterPath *p) { *p = (RasterPath){ .v = p->v, .cap = p->cap }; }
 
+/* Opens a group of `opacity`, below 1, and with 1 closes the innermost. */
+static void svg_group(SvgWalk *w, double opacity)
+{
+    DisplayMark g;
+
+    memset(&g, 0, sizeof g);
+    g.kind = opacity < 1 ? DISPLAY_MARK_GROUP_BEGIN : DISPLAY_MARK_GROUP_END;
+    if (opacity < 1) g.opacity = opacity;
+    display_list_append(w->out, &g);
+    w->marks++;
+}
+
+/* Closes the opacity groups of the elements of `t` that are around box `from` and not around box `to`, and opens those that are
+   around `to` alone. A child's box comes after its parent's. The `text`'s own group is svg_enter's. */
+static void svg_text_groups(SvgWalk *w, const SvgTextLayout *t, size_t from, size_t to)
+{
+    size_t *open = NULL, n = 0, cap = 0;
+
+    while (from != to) {
+        if (from > to) {
+            if (css_computed_opacity(t->box[from].style) < 1) svg_group(w, 1);
+            from = t->box[from].parent;
+            continue;
+        }
+        if (n == cap) {
+            cap = cap ? cap * 2 : 8;
+            open = lexbor_realloc(open, cap * sizeof *open);
+            CHECK(open != NULL, "paint: OOM opening an SVG text's groups");
+        }
+        open[n++] = to;
+        to = t->box[to].parent;
+    }
+    while (n > 0) {
+        const double opacity = css_computed_opacity(t->box[open[--n]].style);
+
+        if (opacity < 1) svg_group(w, opacity);
+    }
+    free(open);
+}
+
 /* A `text`: §11.9 "Text rendering order"'s glyphs in the order of its characters, each element's painted as a shape of its own
    paint with the whole text's bounding box. */
 static void svg_text(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
 {
     SvgTextLayout t;
     RasterPath p, one;
+    size_t in = 0;
 
     svg_text_layout(f->el, f->style, f->vw, f->vh,
                     sqrt((m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d) / 2) *
@@ -348,11 +389,12 @@ static void svg_text(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
     raster_path_init(&p);
     raster_path_init(&one);
     for (size_t i = 0, j; i < t.n; i = j) {
-        const bool shown = css_computed_keyword_is(t.v[i].style, "visibility", CSS_KEYWORD_VISIBLE);
+        const SvgTextBox *box = &t.box[t.v[i].box];
+        const bool shown = css_computed_keyword_is(box->style, "visibility", CSS_KEYWORD_VISIBLE);
         SvgFrame of = *f;
 
         svg_path_empty(&p);
-        for (j = i; j < t.n && t.v[j].style == t.v[i].style; j++) {
+        for (j = i; j < t.n && t.v[j].box == t.v[i].box; j++) {
             const SvgTextGlyph *g = &t.v[j];
             const double a = g->turn * (M_PI / 180), c = cos(a), s = sin(a);
             const double turn[6] = { c, s, -s, c, g->at_x, g->at_y };
@@ -366,10 +408,13 @@ static void svg_text(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
             font_metrics_glyph_outline(g->face, g->glyph, g->em, g->x - g->at_x, g->y - g->at_y, g->synthesis, &one);
             raster_path_append_mapped(&p, one.v, one.n, turn);
         }
-        of.el = t.v[i].el;
-        of.style = t.v[i].style;
+        svg_text_groups(w, &t, in, t.v[i].box);
+        in = t.v[i].box;
+        of.el = box->el;
+        of.style = box->style;
         if (p.n != 0) svg_ink(w, &of, m, &p, t.boxed ? t.bbox : NULL, RASTER_FILL_NONZERO);
     }
+    svg_text_groups(w, &t, in, 0);
     raster_path_free(&one);
     raster_path_free(&p);
     svg_text_layout_free(&t);

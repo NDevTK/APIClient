@@ -12,6 +12,8 @@
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_LAYOUT_QUESTION_H
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <string.h>
 
 #include <lexbor/dom/dom.h>
 
@@ -88,6 +90,31 @@ bool layout_example_same(CssPx a, CssPx b);
 bool layout_node_same(const lxb_dom_node_t *a, const lxb_dom_node_t *b);
 /* Two answers of one question of `kind`, compared so. */
 bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const LayoutAnswer *b);
+
+/* A digest of `a`'s every bit, facts and forms with the numbers: two answers with one digest are one answer to what reads them
+   (core/layout/layout_cost.h). */
+uint64_t layout_answer_digest(LayoutQuestionKind kind, const LayoutAnswer *a);
+/* `v` taken into digest `h`; a length; and a name. */
+static inline uint64_t layout_digest_u64(uint64_t h, uint64_t v)
+{
+    h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+    return (h ^ h >> 32) * 0xD6E8FEB86659FD93ull ^ h >> 29;
+}
+static inline uint64_t layout_digest_px(uint64_t h, CssPx v)
+{
+    uint64_t bits;
+
+    memcpy(&bits, &v.px, sizeof bits);
+    h = layout_digest_u64(h, bits);
+    if (v.env == CSS_ENV_NONE) return h;
+    h = layout_digest_u64(layout_digest_u64(h, (uint64_t)v.env), (uint64_t)(v.env >> 64));
+    return layout_digest_u64(layout_digest_u64(h, (uintptr_t)v.realm), (uintptr_t)v.form);
+}
+/* The same length, bit for bit. */
+static inline bool layout_px_same(CssPx a, CssPx b)
+{
+    return memcmp(&a.px, &b.px, sizeof a.px) == 0 && a.env == b.env && a.realm == b.realm && a.form == b.form;
+}
 
 /* Buffer sizes for one rendered question and for a rendered chain. A chain that does not fit says so; this
    is a buffer on the aborting frame and not a limit on the chain. */

@@ -1323,6 +1323,17 @@ bool grid_axis_answer_same(const struct GridAxisAnswer *a, const struct GridAxis
     return true;
 }
 
+uint64_t grid_axis_answer_digest(uint64_t h, const struct GridAxisAnswer *a)
+{
+    size_t i;
+
+    h = layout_digest_px(layout_digest_u64(layout_digest_u64(h, a->ntracks), a->nitems), a->sum);
+    for (i = 0; i < a->ntracks; i++) h = layout_digest_px(layout_digest_px(h, a->base[i]), a->offset[i]);
+    for (i = 0; i < a->nitems; i++)
+        h = layout_digest_u64(layout_digest_u64(layout_digest_u64(h, (uintptr_t)a->items[i]), a->start[i]), a->span[i]);
+    return h;
+}
+
 /* The question's parameter: the axis, the constraint and whether the grid is sized as if empty, never zero. */
 static unsigned gt_code(bool vertical, GridSizingConstraint constraint, bool as_if_empty)
 {

@@ -173,6 +173,8 @@ pub enum Call {
     PaintDocument(Vec<u8>),
     /// qjs_paint_serial: which frame `PaintDocument` would read, empty for `Paint`'s document, as text.
     PaintSerial(Vec<u8>),
+    /// qjs_paint_ahead: the page's document with this many device pixels past the window's edges, main.c's bytes.
+    PaintAhead(u64),
     /// qjs_request_paint_every_world: from the next step on, the engine yields at each world's closing edge
     /// with that world standing.
     RequestPaintEveryWorld,
@@ -363,6 +365,7 @@ impl Call {
             | Call::PersonHitIntent
             | Call::PacedWait
             | Call::PaintSerial(_)
+            | Call::PaintAhead(_)
             | Call::ParkBlob(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
             | Call::SetArrival(_)
@@ -662,6 +665,7 @@ const PARK_ROOM: u8 = 70;
 const PERSON_COMMAND: u8 = 71;
 const SEAT_HISTORY_ENTRY: u8 = 72;
 const SET_SEEN: u8 = 73;
+const PAINT_AHEAD: u8 = 74;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -892,6 +896,11 @@ impl Call {
             Call::Paint => bare(PAINT),
             Call::PaintDocument(b) => one(PAINT_DOCUMENT, b),
             Call::PaintSerial(b) => one(PAINT_SERIAL, b),
+            Call::PaintAhead(margin) => {
+                let mut w = Writer::new(PAINT_AHEAD);
+                w.u64(*margin);
+                w.frame()
+            }
             Call::RequestPaintEveryWorld => bare(REQUEST_PAINT_EVERY_WORLD),
             Call::SetObservedWorld => bare(SET_OBSERVED_WORLD),
             Call::SetPresented => bare(SET_PRESENTED),
@@ -1198,6 +1207,7 @@ impl Call {
             PAINT => Call::Paint,
             PAINT_DOCUMENT => Call::PaintDocument(r.bytes()?),
             PAINT_SERIAL => Call::PaintSerial(r.bytes()?),
+            PAINT_AHEAD => Call::PaintAhead(r.u64()?),
             REQUEST_PAINT_EVERY_WORLD => Call::RequestPaintEveryWorld,
             SET_OBSERVED_WORLD => Call::SetObservedWorld,
             SET_PRESENTED => Call::SetPresented,
@@ -1695,6 +1705,7 @@ mod tests {
             Call::NoveltyLearn(b"novelty/2\nendpoint 3f3cd10f7581604d87d28e192080bc3b\n".to_vec()),
             Call::RequestPark,
             Call::ParkRoom(1 << 40),
+            Call::PaintAhead(900),
             Call::SpillWritten(9),
             Call::SpillBytes(None),
             Call::SpillBytes(Some(b"blob".to_vec())),
