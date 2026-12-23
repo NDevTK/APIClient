@@ -13896,15 +13896,16 @@ static int preempt_hook(int kind) {
            generation, clause one, rather than as a separate clause that would silence this while the hook ranked
            against a set the pick never used. What this catches with no published change: a tie handed on by the
            pick's registry order, a rival recomputed against a stale cache, a weight term moving with something not
-           listed; each is a COW delta swap bought with nothing.
+           listed; each is a COW delta swap bought with nothing. The turn is an input too: a rival within its margin
+           (flow_turn_margin) takes the thread once it is over.
            The reward clause reads flow_reward, the family's account flow_weight uses, not `cur->val`, one member's
            ledger, which a sibling's emission does not move. */
         DCHECK(flow_frontier_gen() != g_ranked_gen ||
                flow_family_notch(cur) != g_ranked_silence ||
                flow_optimism_den(cur) != g_ranked_opt_den || flow_reward(cur) != g_ranked_val ||
-               flow_distance(cur) != g_ranked_dist,
+               flow_distance(cur) != g_ranked_dist || !engine_turn_lasts(),
                "the value yield fired on a flow whose rank nothing changed since it was switched in — generation, "
-               "silence notch, optimism denominator, reward and distance are unchanged, so the pick and the hook are "
+               "silence notch, optimism denominator, reward and distance are unchanged and its turn lasts, so the pick and the hook are "
                "answering one state two ways");
         return 1;
     }
