@@ -1,12 +1,15 @@
 /* css-grid-1 §7.2.6's track listing. See grid_track_listing.h. */
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_computed_value.h"
 #include "core/css/css_serialize.h"
 #include "core/json_buf.h"
 #include "core/layout/grid_explicit_tracks.h"
+#include "core/layout/grid_subgrid.h"
 #include "core/layout/grid_track.h"
 #include "core/layout/grid_track_listing.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -45,6 +48,34 @@ static void gtl_line(JsonBuf *text, JsonBuf *form, const CssGridTrackList *list,
     if (open) gtl_word(text, form, "]", false);
 }
 
+/* css-grid-2 §7.2.6 "Resolved Value of a Subgridded Track Listing": `subgrid`, and "a list representing each of its lines as a
+   line name set of all the line's names explicitly defined on the subgrid (not including those adopted from the parent grid),
+   without using the repeat() notation". */
+static void gtl_subgrid(lxb_dom_element_t *container, bool vertical, size_t tracks, JsonBuf *text, JsonBuf *form)
+{
+    CssGridTrackList own;
+
+    (void)css_computed_grid_track_list(container, vertical ? "grid-template-rows" : "grid-template-columns", &own);
+    gtl_word(text, form, "subgrid", false);
+    for (size_t line = 0; line <= tracks; line++) {
+        const size_t set = css_grid_subgrid_line(&own, tracks + 1, line);
+        bool open = false;
+
+        gtl_word(text, form, "[", true);
+        for (size_t i = 0; set != SIZE_MAX && i < own.nnames; i++) {
+            char *ident;
+
+            if (own.names[i].line != set) continue;
+            ident = css_serialize_identifier(own.names[i].name, strlen(own.names[i].name));
+            gtl_word(text, form, ident, open);
+            open = true;
+            free(ident);
+        }
+        gtl_word(text, form, "]", false);
+    }
+    css_grid_track_list_free(&own);
+}
+
 void grid_track_listing(lxb_dom_element_t *container, bool vertical, CssGridTrackListing *out)
 {
     GridExplicitTracks ex;
@@ -55,7 +86,10 @@ void grid_track_listing(lxb_dom_element_t *container, bool vertical, CssGridTrac
     DCHECK(container != NULL && out != NULL, "a track listing was asked for with no container or nowhere to put it");
     memset(out, 0, sizeof *out);
     grid_track_sizes(container, vertical, &sizes, &out->n);
-    if (out->n == 0) {
+    if (grid_subgrid_parent(container, vertical) != NULL) {
+        gtl_subgrid(container, vertical, out->n, &text, &form);
+        out->n = 0;
+    } else if (out->n == 0) {
         gtl_word(&text, &form, "none", false);
     } else {
         out->sizes = lexbor_malloc(out->n * sizeof *out->sizes);
