@@ -11,6 +11,7 @@
 #include "check.h"
 #include "core/dom/document.h"
 #include "core/frame/location.h"
+#include "core/frame/window_proxy.h"
 #include "core/json_buf.h"
 #include "core/loader/cookie_jar.h"
 #include "core/url/url.h"
@@ -169,9 +170,36 @@ static void attack_input_check(void *ud, const char *kind, const char *name)
     CHECK(*what, "attack: OOM naming an input no step sets");
 }
 
+/* attack_set_navigated's statement, or NULL. Owned, written once before a flow runs. */
+static char *g_navigated;
+
+void attack_set_navigated(const char *differs)
+{
+    DCHECK(g_navigated == NULL && differs[0] == '[' && differs[1] == '{',
+           "the navigation the root document answered was stated twice, or with nothing in which it differs");
+    g_navigated = strdup(differs);
+    CHECK(g_navigated != NULL, "attack: OOM keeping how the root document was navigated to");
+}
+
+void attack_free(void)
+{
+    free(g_navigated);
+    g_navigated = NULL;
+}
+
+/* The address the attacker opens to reach `ctx`'s document: the one the traversable was opened at, not that of a document
+   the run navigated it to, which the recorded acts reach. Borrowed. */
+static const char *attack_opened_address(JSContext *ctx)
+{
+    JSContext *window = attacker_window_opened(ctx);
+    const char *opened = window_proxy_opened_address(document_window_proxy(window));
+
+    return opened ? opened : document_creation_url(window);
+}
+
 const char *attack_unstated(JSContext *ctx, const Flow *f, const char *root, char **what)
 {
-    const char *answered = document_creation_url(attacker_window_opened(ctx)), *colon = strchr(answered, ':');
+    const char *answered = attack_opened_address(ctx), *colon = strchr(answered, ':');
     char *scheme;
     bool opens;
 
@@ -195,9 +223,7 @@ const char *attack_unstated(JSContext *ctx, const Flow *f, const char *root, cha
 char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
 {
     JsonBuf b = { 0 };
-    /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
-       answered, and a page that rewrote its URL before the fire rewrote it after that open. */
-    const char *answered = document_creation_url(attacker_window_opened(ctx));
+    const char *answered = attack_opened_address(ctx);
     AttackOpen o = { .address = reclaim_strdup(answered), .answered = answered };
     char *out;
 
@@ -212,13 +238,14 @@ char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
     json_buf_raw(&b, "{");
     json_buf_key(&b, "step"); json_buf_str(&b, "open");
     json_buf_raw(&b, ","); json_buf_key(&b, "address"); json_buf_str(&b, o.address);
-    if (attack_moves_path(answered, o.address, f->cand_payload)) {
+    if (g_navigated || attack_moves_path(answered, o.address, f->cand_payload)) {
         json_buf_raw(&b, ","); json_buf_key(&b, "serverClaim"); json_buf_str(&b, "same-document");
         if (claimed) {
             *claimed = reclaim_strdup(o.address);
             CHECK(*claimed != NULL, "attack: OOM keeping the address a PoC claims the server answers");
         }
     }
+    if (g_navigated) { json_buf_raw(&b, ","); json_buf_key(&b, "answeredTo"); json_buf_raw(&b, g_navigated); }
     if (o.name) { json_buf_raw(&b, ","); json_buf_key(&b, "name"); json_buf_str(&b, o.name); }
     if (o.referrer) { json_buf_raw(&b, ","); json_buf_key(&b, "referrer"); json_buf_str(&b, o.referrer); }
     json_buf_raw(&b, "}");

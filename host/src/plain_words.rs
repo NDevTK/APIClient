@@ -112,6 +112,24 @@ pub fn state_setters(by: &[&str]) -> String {
     }
 }
 
+/// One row of an open step's `answeredTo` (solver/attack.h's attack_set_navigated): a header field the page was asked for
+/// with and the proof's open sends otherwise.
+pub fn answered_to(d: &serde_json::Value) -> String {
+    let said = |key: &str| d.get(key).and_then(serde_json::Value::as_str);
+    let name = said("name").unwrap_or_default();
+    let with = |key: &str| said(key).map_or(format!("no {name}"), |v| format!("{name}: {v}"));
+    let varies = if d["varies"] == true {
+        "; the server says its answer may change with it"
+    } else {
+        ""
+    };
+    format!(
+        "the page came for a request with {}, and the proof opens it with {}{varies}",
+        with("sent"),
+        with("opened")
+    )
+}
+
 /// A state a path assumed that this visit did not have, in a record of `origin`.
 pub fn assumption(a: &Assumption, origin: &str) -> String {
     let what = source(&a.name, origin);

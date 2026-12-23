@@ -229,6 +229,8 @@ pub enum Call {
     PersonCommand(Vec<u8>),
     /// qjs_watch_proof: the marker of the proof the person opened in the instance; after Init, before Begin.
     WatchProof(Vec<u8>),
+    /// qjs_set_navigated: how the navigation the root document answered differs from the attack's open; after Init, before Begin.
+    SetNavigated(Vec<u8>),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
     PersonKey(PersonKey),
     /// qjs_person_leave: the person navigated the presented traversable to another instance's document, or
@@ -390,6 +392,7 @@ impl Call {
             | Call::PersonFragment(_)
             | Call::PersonCommand(_)
             | Call::WatchProof(_)
+            | Call::SetNavigated(_)
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
             | Call::PersonNavigate
@@ -654,6 +657,7 @@ const WATCH_PROOF: u8 = 68;
 const PERSON_MOVE_WAITING: u8 = 69;
 const PARK_ROOM: u8 = 70;
 const PERSON_COMMAND: u8 = 71;
+const SET_NAVIGATED: u8 = 72;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -953,6 +957,7 @@ impl Call {
             Call::PersonFragment(b) => one(PERSON_FRAGMENT, b),
             Call::PersonCommand(b) => one(PERSON_COMMAND, b),
             Call::WatchProof(b) => one(WATCH_PROOF, b),
+            Call::SetNavigated(b) => one(SET_NAVIGATED, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
             Call::ParkBlob(i) => {
                 let mut w = Writer::new(PARK_BLOB);
@@ -1300,6 +1305,7 @@ impl Call {
             PERSON_FRAGMENT => Call::PersonFragment(r.bytes()?),
             PERSON_COMMAND => Call::PersonCommand(r.bytes()?),
             WATCH_PROOF => Call::WatchProof(r.bytes()?),
+            SET_NAVIGATED => Call::SetNavigated(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
             PARK_BLOB => Call::ParkBlob(
                 u32::try_from(r.u64()?)
@@ -1793,6 +1799,7 @@ mod tests {
             Call::PersonFragment(b"https://a.test/x#y".to_vec()),
             Call::PersonCommand(b"Copy".to_vec()),
             Call::WatchProof(b"123456789012345".to_vec()),
+            Call::SetNavigated(b"[{}]".to_vec()),
             Call::PaceClock,
             Call::PacedWait,
             Call::PacedReached(16.5),

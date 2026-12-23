@@ -1107,6 +1107,16 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
             "only if",
             "the server sends this page at the address the proof opens",
         );
+        let steps: serde_json::Value = serde_json::from_str(&f.attack).unwrap_or_default();
+        for d in steps
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["answeredTo"].as_array())
+            .flatten()
+        {
+            l.field("", &plain_words::answered_to(d));
+        }
     }
     l.toned("payload", &f.poc, Tone::Plain);
     l.heading("Steps");

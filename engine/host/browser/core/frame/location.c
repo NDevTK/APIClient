@@ -263,25 +263,13 @@ static char *loc_getter_bytes(const UrlRecord *rec, LocComponent c)
     return part && *part ? loc_concat(delim, part) : loc_concat("", "");
 }
 
-/* Whether the attacker's own navigation produces this Location's address, so that its path, query and fragment
-   are attacker sources: a top-level traversable that no page opened, at an HTTP(S) URL. Any other document's
-   address is the page's (a frame's or a popup's) or the standard's (about:blank, about:srcdoc). One the page's own
-   navigation loaded in the top-level traversable counts, since the attacker can open that address too. */
-static bool loc_attacker_addressed(JSContext *ctx, const char *scheme)
-{
-    JSValueConst proxy;
-
-    if (loc_document_is_null(ctx)) return false;
-    proxy = document_window_proxy(ctx);
-    return window_proxy_is_top_level(proxy) && !window_proxy_opened_by_page(proxy) && url_scheme_is_http_s(scheme);
-}
-
-/* Whether component `c` is the attacker's: the address is (loc_attacker_addressed), and the component still holds what
-   that navigation brought (document_url_nav). One the page has written since is the page's, and a traversal back to
-   the navigation's entry makes it the attacker's again. */
+/* Whether component `c` is the attacker's, and so a source: that of the HTTP(S) address an attack opens
+   (document_url_nav). Any other document's address is the page's (a frame's, a popup's, one it navigated to) or the
+   standard's (about:blank, about:srcdoc). One the page has written since is the page's, and a traversal back to the
+   opened entry makes it the attacker's again. */
 static bool loc_attacker_component(JSContext *ctx, const char *scheme, LocComponent c)
 {
-    return loc_attacker_addressed(ctx, scheme) && (document_url_nav(ctx) & LOC_PART[c].nav);
+    return !loc_document_is_null(ctx) && url_scheme_is_http_s(scheme) && (document_url_nav(ctx) & LOC_PART[c].nav);
 }
 
 /* The scheme of the document's address, read from its serialization. A parse would charge work, and a getter

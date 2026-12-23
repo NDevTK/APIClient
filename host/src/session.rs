@@ -73,8 +73,8 @@ use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Grant, Outcome, Paused, Preview, Response, SentBy,
-    UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
-    site_of_url,
+    UNASKED_REDIRECT, ZoneFetch, differs_text, header_block, isomorphic, origin_of_url,
+    site_of_origin, site_of_url,
 };
 use crate::gap_list::GapList;
 use crate::level1::{self, Level1, Pick};
@@ -435,6 +435,8 @@ enum Then {
         address: String,
         record: DocRecord,
         claim: Option<(String, Identity)>,
+        /// How the person's navigation this load re-executes differs from an attack's open (fetch.rs's differs_text).
+        navigated: Option<String>,
     },
     /// Shows the reply of the person's send of this number in the solver panel's form.
     PersonSend(u64),
@@ -2053,6 +2055,9 @@ pub fn seat_document(
     if let Some(marker) = begin.proof {
         inst.qjs_watch_proof(marker)?;
     }
+    if let Some(differs) = begin.navigated {
+        inst.qjs_set_navigated(differs)?;
+    }
     inst.qjs_begin(begin.recipes, begin.writer)
 }
 
@@ -2065,6 +2070,8 @@ pub struct Begin<'a> {
     pub writer: &'a [u8],
     /// The marker of the proof the person opened in the document.
     pub proof: Option<&'a str>,
+    /// How the navigation the document answered differs from an attack's open (pay.rs's Navigated).
+    pub navigated: Option<&'a str>,
 }
 
 impl<'a> Begin<'a> {
@@ -2076,6 +2083,7 @@ impl<'a> Begin<'a> {
             blobs: &[],
             writer: b"",
             proof: None,
+            navigated: None,
         }
     }
 
@@ -2088,6 +2096,7 @@ impl<'a> Begin<'a> {
                 blobs: &r.blobs,
                 writer: r.writer.as_bytes(),
                 proof: None,
+                navigated: None,
             },
             None => Begin::fresh(digest),
         }
@@ -4604,7 +4613,8 @@ impl Session {
                         address,
                         record,
                         claim,
-                    } => self.seat_route(&name, &address, record, claim, outcome)?,
+                        navigated,
+                    } => self.seat_route(&name, &address, record, claim, navigated, outcome)?,
                 }
             }
         }
@@ -4824,6 +4834,7 @@ impl Session {
             header_block,
             body: crate::error_page::document(address, why),
             record: record.clone(),
+            navigated: None,
         };
         self.seat_root(&doc, record, Role::Person, false)
     }
@@ -5182,7 +5193,9 @@ impl Session {
             // Named residual. Not covered: the referrer of an entry the person goes back to or reloads, which its
             // document state keeps (HTML §7.4.1.2) and the entries of navigation_controller.rs do not. Next diff keeps
             // it there and sends the request with it. Absence shows as: document.referrer empty after Back.
-            b"-",
+            doc.navigated
+                .as_ref()
+                .map_or(&b"-"[..], |n| n.referrer.as_bytes()),
         );
         // An opaque origin's document reads no cookie: HTML §3.1.4 Resource metadata management's cookie getter
         // throws a "SecurityError" DOMException for it.
@@ -5207,6 +5220,7 @@ impl Session {
             Some(cookies.as_bytes()),
             &Begin {
                 proof: proof.as_deref(),
+                navigated: doc.navigated.as_ref().map(|n| n.differs.as_str()),
                 ..Begin::of(digest.as_bytes(), residue)
             },
         )?;
@@ -6426,16 +6440,34 @@ impl Session {
             .remove(&n)
             .expect("a picked route is one still waiting");
         let name = self.route_name(&r.address);
-        let mut request = pay::seed_request(&r.address, CacheMode::Default);
+        // The person's own load of the page is re-executed as it was made, so its record answers it and nothing is sent. A
+        // claimed address is what an attack opens, so it is asked for as a person typing it would.
+        let person = r
+            .claim
+            .is_none()
+            .then(|| self.zone.person_navigation(&r.address).cloned())
+            .flatten();
+        let navigated = person
+            .as_ref()
+            .and_then(|p| p.differs.clone())
+            .filter(|d| !d.is_empty())
+            .map(|d| differs_text(&d));
+        let mut request = person.map_or_else(
+            || pay::seed_request(&r.address, CacheMode::Default),
+            |p| p.request,
+        );
         request.provenance = r.provenance;
         request.driven = r.driven;
         request.pinned = r.pinned;
+        request.actor = Actor::Tool;
         request.asker = Role::Solving.into();
+        request.asks_redirects = false;
+        request.not_before = Instant::now();
         let id = self.zone.begin(&mut self.net, request, None);
         eprintln!(
             "[host] @ROUTESEED {}",
             serde_json::json!({"from": r.from.0, "issuer": r.issuer, "address": r.address,
-                               "document": name, "fetch": id.number()})
+                               "document": name, "fetch": id.number(), "navigated": navigated})
         );
         self.waiting.insert(
             id,
@@ -6445,6 +6477,7 @@ impl Session {
                 address: r.address,
                 record: r.record,
                 claim: r.claim,
+                navigated,
             },
         );
     }
@@ -6467,13 +6500,19 @@ impl Session {
         address: &str,
         record: DocRecord,
         claim: Option<(String, Identity)>,
+        navigated: Option<String>,
         outcome: Outcome,
     ) -> Result<(), EngineFailure> {
         if let (Some(c), Outcome::Declined(_)) = (claim, &outcome) {
             self.claims.insert(c, true);
         }
+        let referrer = match &outcome {
+            Outcome::Response(r) => r.referrer.clone(),
+            _ => String::new(),
+        };
         match pay::loaded_document(address, name, record, outcome) {
-            Ok(doc) => {
+            Ok(mut doc) => {
+                doc.navigated = navigated.map(|differs| pay::Navigated { referrer, differs });
                 let r = doc.record.clone();
                 if r.url != address {
                     self.route_landed.insert(address.to_owned(), r.url.clone());
