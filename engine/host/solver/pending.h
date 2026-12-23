@@ -817,7 +817,9 @@ void pending_restamp_answered(JSValueConst reg, uint64_t (*next)(void));
    reads is one the host still owes. In a world paced to real time (engine_clock_paced) an answer the host owes has no
    place yet: these pass it over, and it lands at the clock's own reading once given. */
 int  pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void));
-/* Whether the entry of ordinal `slot` (PEND_SLOT) stands in `reg` with its answer not landed. */
+/* Whether the entry of ordinal `slot` (PEND_SLOT) stands in `reg`: its answer, landed or not, is not delivered yet. */
+bool pending_slot_stands(JSValueConst reg, int64_t slot);
+/* Whether it stands there with its answer not landed. */
 bool pending_slot_unlanded(JSValueConst reg, int64_t slot);
 /* A task is about to be queued at reply clock `now` of this register's flow: each answer whose due point the clock
    passed inside the running task, and which has not landed, arrived before it, so it takes its arrival stamp from

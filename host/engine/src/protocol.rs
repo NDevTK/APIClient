@@ -208,8 +208,8 @@ pub enum Call {
         doc: Vec<u8>,
         act: PersonPointer,
     },
-    /// qjs_person_move_waiting: whether a move handed waits for its document's next task; after Begin.
-    PersonMoveWaiting,
+    /// qjs_person_gathered_waiting: whether a move or a wheel handed waits for its turn; after Begin.
+    PersonGatheredWaiting,
     /// qjs_pace_clock: the instance's timers and frames keep real time; after SetObservedWorld, before Begin.
     PaceClock,
     /// qjs_paced_wait: the moment a stalled step waits for real time to reach, as text.
@@ -346,7 +346,7 @@ impl Call {
             | Call::Step { .. }
             | Call::HostDecline { .. }
             | Call::HostAnswerRemote { .. }
-            | Call::PersonMoveWaiting
+            | Call::PersonGatheredWaiting
             | Call::Join { .. } => AnswerType::I32,
             Call::Paint | Call::PaintDocument(_) => AnswerType::Picture,
             Call::Pending
@@ -659,7 +659,7 @@ const PERSON_WHEEL: u8 = 65;
 const PAINT_SERIAL: u8 = 66;
 const PERSON_FRAGMENT: u8 = 67;
 const WATCH_PROOF: u8 = 68;
-const PERSON_MOVE_WAITING: u8 = 69;
+const PERSON_GATHERED_WAITING: u8 = 69;
 const PARK_ROOM: u8 = 70;
 const PERSON_COMMAND: u8 = 71;
 const SEAT_HISTORY_ENTRY: u8 = 72;
@@ -933,7 +933,7 @@ impl Call {
                 }
                 w.frame()
             }
-            Call::PersonMoveWaiting => bare(PERSON_MOVE_WAITING),
+            Call::PersonGatheredWaiting => bare(PERSON_GATHERED_WAITING),
             Call::PersonWheel { doc, wheel } => {
                 let mut w = Writer::new(PERSON_WHEEL);
                 w.bytes(doc);
@@ -1257,7 +1257,7 @@ impl Call {
                     },
                 }
             }
-            PERSON_MOVE_WAITING => Call::PersonMoveWaiting,
+            PERSON_GATHERED_WAITING => Call::PersonGatheredWaiting,
             PERSON_WHEEL => {
                 let doc = r.bytes()?;
                 let mut pair = || -> Result<(f64, f64), Malformed> {
@@ -1797,7 +1797,7 @@ mod tests {
                     act: 7,
                 },
             },
-            Call::PersonMoveWaiting,
+            Call::PersonGatheredWaiting,
             Call::PaintSerial(Vec::new()),
             Call::PersonWheel {
                 doc: b"d1".to_vec(),

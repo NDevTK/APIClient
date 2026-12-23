@@ -2685,6 +2685,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/personrelay.h"
 #include "fixture/reopen.h"
 #include "fixture/personslow.h"
+#include "fixture/actorder.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
@@ -3665,6 +3666,8 @@ TF_DOCS[] = {
     { "reopen", HTML_REOPEN },
     { "personslow", HTML_PERSONSLOW },
     { "personslowrelay", HTML_PERSONSLOWRELAY },
+    { "actorder", HTML_ACTORDER },
+    { "actorderrelay", HTML_ACTORDERRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },

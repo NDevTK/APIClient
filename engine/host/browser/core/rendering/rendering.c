@@ -52,18 +52,6 @@
 #include "solver/dom_cow.h"   /* the site-set census this half is asked from — see dom_cow_rendering_asked */
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
-/* How long rendering waits, since its last task ended, before its next goes ahead of every other ready task but the
-   user interaction's; until then the other sources go first. HTML §8.1.7.3 Processing model step 2.1 leaves the choice
-   to the user agent, and this is Blink's kDefaultRenderingStarvationThreshold
-   (platform/scheduler/main_thread/main_thread_scheduler_impl.h). It is counted in work on the flow's reply clock
-   (event_loop_since_rendering), never in time. Chrome 158.0.8127.88, sixteen ready tasks of 30 ms each behind frames of
-   60 ms, for window messages, port messages and timers alike: exactly one frame after every fourth task.
-   Named residual. Not covered: below the threshold Chrome's rendering task keeps its place by arrival, so a chain of
-   messages that posts its next one at a time gets a frame between any two; here it gets one per threshold. Next diff
-   builds: the rendering task queued where its frame falls due, with that arrival. Absence shows as: a
-   requestAnimationFrame callback called every sixth frame beside a MessageChannel loop. */
-#define RENDERING_STARVED_MS 100.0
-
 /* §8.1.7.1's LAST RENDER OPPORTUNITY TIME LIVES WITH THE CLOCK IT IS A MOMENT ON — core/timing/event_loop.c.
    It belongs to the event LOOP, which is the agent's, and this file used to say exactly that while holding it
    in a `static double` "rather than in the heap: it is not a document's state and no flow owns it, exactly as
@@ -1869,17 +1857,19 @@ int rendering_run_opportunity(JSContext *ctx)
     return 1;
 }
 
-bool rendering_starved(JSContext *ctx)
+bool rendering_goes_ahead(JSContext *ctx, bool at_once)
 {
     double ms = event_loop_render_opportunities(ctx) == 0 ? RENDERING_FRAME_MS : RENDERING_STARVED_MS;
 
-    return (double)event_loop_since_rendering(ctx) >= ms * EVENT_LOOP_WORK_PER_MS && rendering_any_opportunity(ctx, NULL);
+    if (event_loop_frame_queued(ctx)) return false;
+    if (!at_once && (double)event_loop_since_rendering(ctx) < ms * EVENT_LOOP_WORK_PER_MS) return false;
+    return rendering_any_opportunity(ctx, NULL);
 }
 
-void rendering_queue_starved(JSContext *ctx)
+void rendering_queue_ahead(JSContext *ctx)
 {
     dom_cow_rendering_asked();
-    DCHECK(rendering_starved(ctx), "a rendering task was put ahead of the ready tasks while rendering was not starved");
+    DCHECK(rendering_goes_ahead(ctx, true), "a rendering task was put ahead of the ready tasks while one is queued or none is due");
     engine_task_arrival(FLOW_WORK_SEQ_AHEAD);
     rendering_queue(ctx);
     engine_task_arrival(0);
@@ -1917,7 +1907,7 @@ void rendering_init(JSContext *ctx)
     /* THE DRIVER MUST ASK, so it is told where to — registered exactly as the timer step is, and for the same
        reason: the scheduler may not depend on the browser half by name. A host that drives its own pump asks
        rendering_run_opportunity directly. */
-    engine_set_rendering_hooks(rendering_run_opportunity, rendering_starved, rendering_queue_starved);
+    engine_set_rendering_hooks(rendering_run_opportunity, rendering_goes_ahead, rendering_queue_ahead);
     event_loop_deadline_source_set(EVENT_LOOP_DEADLINE_RENDERING, &rendering_deadline_ops);
     agent_state_flag("rendering", &g_ready, "the declaration latch");
     agent_state_flag("rendering", &g_shows, "whether this agent's frames are read");
