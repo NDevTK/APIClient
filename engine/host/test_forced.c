@@ -2656,6 +2656,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/varspace.h"
+#include "fixture/flowborder.h"
 #include "fixture/overscroll.h"
 #include "fixture/objectposition.h"
 #include "fixture/scrollmargin.h"
@@ -3621,6 +3622,7 @@ TF_DOCS[] = {
     { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "varspace", HTML_VARSPACE },
+    { "flowborder", HTML_FLOWBORDER },
     { "overscroll", HTML_OVERSCROLL },
     { "objectposition", HTML_OBJECTPOSITION },
     { "scrollmargin", HTML_SCROLLMARGIN },

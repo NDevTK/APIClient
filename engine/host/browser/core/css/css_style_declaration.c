@@ -4575,6 +4575,15 @@ static void cssd_ua_table_check(void)
 static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNREGISTERED[] = {
     { "border-top-width", "medium" }, { "border-right-width", "medium" },
     { "border-bottom-width", "medium" }, { "border-left-width", "medium" },
+    /* css-logical-1 §4.5's and §4.6's, "Initial: Same as" the physical ones'. */
+    { "border-block-start-width", "medium" }, { "border-block-end-width", "medium" },
+    { "border-inline-start-width", "medium" }, { "border-inline-end-width", "medium" },
+    { "border-block-start-style", "none" }, { "border-block-end-style", "none" },
+    { "border-inline-start-style", "none" }, { "border-inline-end-style", "none" },
+    { "border-block-start-color", "currentcolor" }, { "border-block-end-color", "currentcolor" },
+    { "border-inline-start-color", "currentcolor" }, { "border-inline-end-color", "currentcolor" },
+    { "border-start-start-radius", "0px" }, { "border-start-end-radius", "0px" },
+    { "border-end-start-radius", "0px" }, { "border-end-end-radius", "0px" },
     /* css-fonts-4 §2.7 "Shorthand font property: the font property" resets these to their `Initial:` lines before
        a `font` declaration sets anything; lexbor's registry carries none of the five.
          css-fonts-4 §2.6  Relative sizing: the font-size-adjust property                    -> none
