@@ -266,6 +266,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "word-spacing", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, "css_word_spacing_px", true },
     { "writing-mode", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "z-index", CSS_CONSUMER_PAINT, CSS_REACH_LAYOUT, NULL, true },
+    { "zoom", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, "css_effective_zoom", true },
 };
 
 static int consumer_cmp(const void *key, const void *row)

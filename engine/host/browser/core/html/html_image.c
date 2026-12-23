@@ -1775,7 +1775,7 @@ static int js_img_dimension_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
         return JS_STEP_YIELD;
     }
     if (done) {   /* step 1 */
-        *presult = element_view_length_long(ctx, px);
+        *presult = element_view_unscaled_long(ctx, el, px);
         return JS_STEP_DONE;
     }
     state = img_state(ctx, hdr->this_val);
