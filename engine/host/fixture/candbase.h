@@ -1,4 +1,4 @@
-/* The emitting-frontier application-state document: absent application state is read, about a million units of
+/* The emitting-frontier application-state document: absent application state is read, about four million units of
    work run before it is written to markup, and the page then requests a new address on every task for as long as
    it runs, so the family exploring it emits without end. The search takes no source cut, so its candidate is rebuilt
    from the baseline on the frozen path and needs many quanta of service before it reaches the sink again; it gets
@@ -18,7 +18,7 @@ static const char HTML_CANDBASE[] =
     "<script>"
     "var cbaseH = state.cbhtml;"
     "var cbaseAcc = 0;"
-    "for (var cbaseI = 0; cbaseI < 100000; cbaseI++) cbaseAcc = (cbaseAcc + cbaseI) % 1000003;"
+    "for (var cbaseI = 0; cbaseI < 400000; cbaseI++) cbaseAcc = (cbaseAcc + cbaseI) % 1000003;"
     "document.getElementById('cbaseOut').innerHTML = cbaseH;"
     "var cbaseN = 0;"
     "function cbaseTick() { cbaseN++; fetch('/api/cbase' + cbaseN); setTimeout(cbaseTick, 0); }"
