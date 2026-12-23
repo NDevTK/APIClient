@@ -74,6 +74,7 @@
 #include "core/layout/control_text.h"
 #include "core/layout/counters_attachment_context.h"
 #include "core/layout/layout_cost.h"
+#include "core/layout/hit_test.h"
 #include "core/layout/layout_marks.h"
 #include "core/layout/sizing_context.h"
 #include "core/dom/element_table.h"
@@ -219,6 +220,8 @@ KeptPaint *layout_job_kept_paint(LayoutJob *job);
 StyleWriteLog *layout_job_style_writes(LayoutJob *job);
 /* The same of the job whose activation holds the thread. */
 KeptPaint *layout_job_entered_paint(void);
+/* The last hit test of the job whose activation holds the thread. */
+KeptHit *layout_job_entered_hit(void);
 /* Whether the running flow keeps a layout the next step would take. */
 bool layout_job_kept(void);
 /* Frees `job` whatever it holds: a flow's kept one at a write or the flow's teardown (solver/flow.c). */

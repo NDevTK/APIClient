@@ -177,6 +177,7 @@ struct LayoutJob {
     LineBoxRecord       line_boxes;  /* core/layout/line_box.h's fills, for this job */
     IntrinsicSizeRecord intrinsic;   /* core/layout/intrinsic_size.h's measurements, for this job */
     KeptPaint           paint;       /* the last whole paint read off these answers */
+    KeptHit             hit;         /* the last hit test's */
     StyleWriteLog       style_writes;
     SelectorUndet       decline;     /* a resting match's decline, borrowed, until layout_job_fork keeps it */
     SelectorPred        kept;        /* the decline's predicate, owned until its fork is answered */
@@ -683,6 +684,7 @@ bool layout_job_kept_names(const lxb_dom_element_t *el)
 KeptPaint *layout_job_kept_paint(LayoutJob *job) { return &job->paint; }
 StyleWriteLog *layout_job_style_writes(LayoutJob *job) { return &job->style_writes; }
 KeptPaint *layout_job_entered_paint(void) { return &lj_current()->paint; }
+KeptHit *layout_job_entered_hit(void) { return &lj_current()->hit; }
 
 void layout_input_written(void)
 {

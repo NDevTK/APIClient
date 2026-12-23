@@ -1879,6 +1879,15 @@ void flow_running_ink_written(lxb_dom_element_t *el)
 
 uint64_t flow_running_ink_writes(void) { return g_running != NULL ? g_running->pc.ink_writes : 0; }
 
+void flow_running_scroll_written(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc != NULL) pc->scroll_writes++;
+}
+
+uint64_t flow_running_scroll_writes(void) { return g_running != NULL ? g_running->pc.scroll_writes : 0; }
+
 static void flow_layout_drop(Flow *f)
 {
     LayoutJob *job = f->layout;
