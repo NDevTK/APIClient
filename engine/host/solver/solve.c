@@ -1733,6 +1733,11 @@ static int search_solved(const Cand *e) {
 /* Declared here because the detection's half, above the definitions, asks whether a search still seeds and whether its
    identity is solved. */
 static int search_seeds(const Cand *e);
+static int search_pending(const Cand *e);
+/* The flows of `e` that have not ended: every one born, seeded, resumed or forked, less every exit. */
+static long cand_live(const Cand *e) {
+    return (long)e->tried + e->forked - e->ends - e->contradicted - e->measured - e->retired;
+}
 static int solved(int cls, const char *src);
 
 /* One principal's pins, called back by concolic_principal_pins; appended to `user` unless an equal row is
@@ -2832,9 +2837,34 @@ static void cosource_learn(void *ud, const char *src) {
     e->nco++;
 }
 
+/* Whether a detection of `src` at `at` is another sighting of a search that stands for it: one event of a sequence (a
+   listener's next message) hands its listener an unknown of its own, and the search is of the listener, the sink and the
+   write, whichever event reached them first. It is one while that search has a run to come or has fired; once it is over
+   with nothing fired, a later event's path is another way to the write, and opens the next search. */
+static int sighting_of_search(const char *src, int sink, SolveWriteSite at) {
+    const char *id = concolic_source_identity(src);
+
+    for (int i = 0; i < g_sinks_n; i++)
+        if (g_sinks[i].cls == sink && strcmp(g_sinks[i].source, src) &&
+            !strcmp(concolic_source_identity(g_sinks[i].source), id))
+            return 1;
+    for (int i = 0; i < g_pending_n; i++) {
+        const Cand *e = &g_pending[i];
+
+        if (e->sink != sink || !e->opened || e->at.frames != at.frames || e->at.path != at.path || !strcmp(e->src, src) ||
+            strcmp(concolic_source_identity(e->src), id))
+            continue;
+        if (search_pending(e) || e->compose_tag || cand_live(e) > 0) return 1;
+    }
+    return 0;
+}
+
 /* `d` is the value that reached the sink; `root` the member this search is delivered through. */
 static void detect_open(const char *src, const char *root, const DetectIds *d) {
-    Cand *e = d->pinned ? park_on_sender(src, root, d->cls, d->at) : add_pending(src, root, d->cls, d->at, d->shape);
+    Cand *e;
+
+    if (!d->pinned && !search_any(src, d->cls) && sighting_of_search(src, d->cls, d->at)) return;
+    e = d->pinned ? park_on_sender(src, root, d->cls, d->at) : add_pending(src, root, d->cls, d->at, d->shape);
 
     DCHECK(e != NULL || solved(d->cls, src), "a detection opened no search for the identity that reached the sink");
     if (e) concolic_root_cobases(d->root, root, cosource_learn, e);
@@ -5819,8 +5849,7 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
            running or waiting; `candContradicted` beside `reached:0` names the page's own check, not the
            schedule, as what turned the candidates away. */
         {
-            long live = (long)r.tried + r.forked - r.ends -
-                        r.contradicted - r.measured - r.retired;
+            long live = cand_live(&r);
 
             DCHECKF(live == live_flows,
                     "a search's flow population does not close: %d seeded or resumed and %ld forked, against %d "
