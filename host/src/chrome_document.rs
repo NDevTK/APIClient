@@ -11,6 +11,7 @@
 use crate::chrome::Shown;
 use crate::context_menu::{MOST_ROWS, Menu};
 use crate::menu_surface;
+use crate::panel_document::Solver;
 use crate::text_edit::TextEdit;
 
 /// The chrome's height in CSS pixels: the strip's 34, the bar's 40 and its 1px bottom border.
@@ -39,12 +40,13 @@ pub struct ChromeState {
     pub can_forward: bool,
     /// The omnibox's edit; None while not editing.
     pub editing: Option<TextEdit>,
-    /// Whether the solver panel is open, and the record store's count of records and of findings and the DFAIL
-    /// constructs runs crossed, which its toggle shows as they land.
+    /// Whether the solver panel is open, and what its toggle says as it changes: where the solving stands, how many
+    /// requests and ways in were found, the page's own among them, and how many findings were proven. What the engine
+    /// has not built is the panel's to say.
     pub panel_open: bool,
-    pub records: usize,
+    pub solver: Solver,
+    pub found: usize,
     pub findings: usize,
-    pub gaps: usize,
     /// The context menu open over the page.
     pub menu: Option<Menu>,
 }
@@ -109,8 +111,6 @@ white-space: nowrap; color: #3c4043; background: #f1f3f4; }\
 #panel.open { background: #d3e3fd; color: #041e49; }\
 #panel-findings { margin-left: 6px; color: #d93025; }\
 #panel-findings.off { display: none; }\
-#panel-gaps { margin-left: 6px; color: #d93025; }\
-#panel-gaps.off { display: none; }\
 .item { height: 28px; line-height: 28px; padding: 0 16px; display: flex; white-space: nowrap; }\
 .item.off { color: #9aa0a6; }\
 .item.none { display: none; }\
@@ -146,8 +146,8 @@ pub fn document() -> String {
          <div id=\"forward\" class=\"button\" data-intent=\"forward\">&#x2192;</div>\
          <div id=\"reload\" class=\"button\" data-intent=\"reload\">&#x21BB;</div>\
          <div id=\"omnibox\" data-intent=\"address\"><span id=\"address\"></span><span id=\"caret\"></span>\
-         <span id=\"address-after\"></span></div><div id=\"panel\" data-intent=\"panel\"><span id=\"panel-records\">\
-         </span><span id=\"panel-findings\" class=\"off\"></span><span id=\"panel-gaps\" class=\"off\"></span></div></div>\
+         <span id=\"address-after\"></span></div><div id=\"panel\" data-intent=\"panel\"><span id=\"panel-found\">\
+         </span><span id=\"panel-findings\" class=\"off\"></span></div></div>\
          <div id=\"menu\" class=\"none\">{items}</div></body></html>"
     )
 }
@@ -170,6 +170,20 @@ fn count(n: usize, thing: &str) -> String {
         format!("1 {thing}")
     } else {
         format!("{n} {thing}s")
+    }
+}
+
+/// Where the solving stands and how much it found, in the toggle's words.
+fn found(solver: Solver, n: usize) -> String {
+    let (now, none) = match solver {
+        Solver::Waiting => ("Waiting", "nothing yet"),
+        Solver::Running => ("Working", "nothing yet"),
+        Solver::Done => ("Done", "nothing found"),
+        Solver::Stopped => ("Stopped", "nothing found"),
+    };
+    match n {
+        0 => format!("{now} \u{B7} {none}"),
+        n => format!("{now} \u{B7} {n} found"),
     }
 }
 
@@ -203,19 +217,13 @@ pub fn records(state: &ChromeState) -> String {
         ("caret", "class", caret),
         ("address-after", "#text", &after),
         ("panel", "class", if state.panel_open { "open" } else { "" }),
-        ("panel-records", "#text", &count(state.records, "record")),
+        ("panel-found", "#text", &found(state.solver, state.found)),
         (
             "panel-findings",
             "class",
             if state.findings == 0 { "off" } else { "" },
         ),
         ("panel-findings", "#text", &count(state.findings, "finding")),
-        (
-            "panel-gaps",
-            "class",
-            if state.gaps == 0 { "off" } else { "" },
-        ),
-        ("panel-gaps", "#text", &count(state.gaps, "engine gap")),
         (
             "menu",
             "class",
@@ -261,9 +269,9 @@ mod tests {
             can_forward: false,
             editing: None,
             panel_open: false,
-            records: 0,
+            solver: Solver::Running,
+            found: 0,
             findings: 0,
-            gaps: 0,
             menu: None,
         }
     }
@@ -295,8 +303,8 @@ mod tests {
              back\tclass\tbutton off\n\
              forward\tclass\tbutton off\nomnibox\tclass\t\naddress\t#text\thttps://example.com/\n\
              caret\tclass\toff\naddress-after\t#text\t\npanel\tclass\t\n\
-             panel-records\t#text\t0 records\npanel-findings\tclass\toff\n\
-             panel-findings\t#text\t0 findings\npanel-gaps\tclass\toff\npanel-gaps\t#text\t0 engine gaps\n"
+             panel-found\t#text\tWorking \u{B7} nothing yet\npanel-findings\tclass\toff\n\
+             panel-findings\t#text\t0 findings\n"
         );
     }
 

@@ -69,7 +69,11 @@ pub fn moved(seen: &PanelState, slots: usize, by: isize) -> Option<Paged> {
         Some(d) => (d.first, d.total, panel_document::lines(slots)),
         None => (seen.first, seen.total, slots),
     };
-    let last = total.saturating_sub(n).max(first);
+    let last = match (&seen.detail, seen.last) {
+        (None, Some(last)) => last,
+        _ => total.saturating_sub(n),
+    };
+    let last = last.max(first);
     let to = first.saturating_add_signed(by).min(last);
     (to != first).then_some(match seen.detail {
         Some(_) => Paged::Detail(to),
@@ -426,8 +430,8 @@ impl RecordList {
             .sum()
     }
 
-    /// The rows in `slots` slots from the first in view.
-    fn rows(&self, slots: usize) -> Vec<RowView> {
+    /// The rows in `slots` slots from the one at `first`.
+    fn rows(&self, first: usize, slots: usize) -> Vec<RowView> {
         let mut rows = Vec::new();
         // The list's position of the section's heading.
         let mut at = 0;
@@ -437,14 +441,14 @@ impl RecordList {
             let said = |p: &Place| &self.records[&p.3].said;
             let one = said(places.peek().expect("a section lists its rows"));
             let common = t.common(one);
-            if at >= self.first && rows.len() < slots {
+            if at >= first && rows.len() < slots {
                 rows.push(heading(s, t.passed, &common, folded));
             }
             // A step past a row that is not shown reads no record of it.
             let above = if folded {
                 t.passed
             } else {
-                self.first.saturating_sub(at + 1).min(t.passed)
+                first.saturating_sub(at + 1).min(t.passed)
             };
             if above > 0 {
                 places.nth(above - 1);
@@ -562,7 +566,11 @@ impl RecordList {
 
     /// The panel's state with `slots` row slots, a selected row's detail read from `feed`.
     pub fn view(&self, room: Room, feed: &Feed, speakers: &[Speaker]) -> PanelState {
-        let rows = self.rows(room.slots);
+        let mut rows = self.rows(self.first, room.slots);
+        rows.truncate(room.holds(rows.iter()));
+        let total = self.total();
+        let tail = self.rows(total.saturating_sub(room.slots), room.slots);
+        let last = total - room.holds(tail.iter().rev()).min(total);
         let selected = self.selected.as_ref().and_then(|key| {
             rows.iter()
                 .position(|v| matches!(&v.key, RowRef::Row(k) if k == key))
@@ -571,7 +579,8 @@ impl RecordList {
             sort: (self.tab == Tab::Api).then_some(self.sort),
             selected,
             first: self.first,
-            total: self.total(),
+            total,
+            last: Some(last),
             detail: self.detail(feed, room, speakers),
             ..PanelState::of(self.tab, rows)
         }
@@ -1499,8 +1508,11 @@ mod tests {
             assert_eq!(whole.len(), l.total());
             for first in 0..whole.len() {
                 l.first = first;
-                let shown = l.view(room(7), &feed, &[]).rows;
-                assert_eq!(shown, whole[first..whole.len().min(first + 7)], "{first}");
+                let seen = l.view(room(7), &feed, &[]);
+                let to = first + seen.rows.len();
+                assert_eq!(seen.rows, whole[first..to], "{first}");
+                // The view the pager stops at, and none before it, ends with the last row.
+                assert_eq!(to == whole.len(), Some(first) >= seen.last, "{first}");
             }
             if !folded {
                 l.folded[0].insert(all_of(Section::Proven));
