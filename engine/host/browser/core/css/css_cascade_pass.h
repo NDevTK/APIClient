@@ -126,8 +126,7 @@ void css_cascade_input_written(void);
 /* The same of a write of the child list, the data or an attribute of `n`, before it is made. A tree no document shows, one being
    built or a picture's own document, has no style and no box in any record: its write is counted and moves none. */
 void css_cascade_tree_written(const lxb_dom_node_t *n);
-/* Whether `n` is in a tree a document shows, whose records hold its styles and boxes. What a fragment parse builds is of that
-   document and under another until it is inserted. */
+/* Whether `n` is in a tree a document shows, whose records hold its styles and boxes. */
 bool css_cascade_tree_is_shown(const lxb_dom_node_t *n);
 /* The same of a style sheet, one of its rules or media, or a tree's list of sheets: it also gives the running flow another
    state of its sheets (flow_running_sheets), under which core/css/css_author_sheets.h keeps their emission. */

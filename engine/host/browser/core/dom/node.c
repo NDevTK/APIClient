@@ -4272,9 +4272,6 @@ static NodeWrap *node_wrap_record(lxb_dom_node_t *n, JSContext *rctx)
 
     if (n->user) return node_wrap_rec(n);
     DCHECK(rctx != NULL, "a node's record was made with no realm to report its references");
-    DCHECK(n->type != LXB_DOM_NODE_TYPE_DOCUMENT || lxb_dom_interface_node(n->owner_document) == n,
-           "the document of a fragment parse was given a record, and the parser frees it without one. Nothing asks a style or a "
-           "wrapper of a tree that is still being parsed: css_cascade_tree_is_shown says which one is shown");
     rw = rwrap_of(rctx, true);
     if (rw->n == rw->cap) {
         int cap = rw->cap ? rw->cap * 2 : 16;

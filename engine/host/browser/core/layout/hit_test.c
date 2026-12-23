@@ -7,7 +7,9 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/css/css_transform.h"
 #include "core/css/css_transform_matrix.h"
+#include "core/display_lock/display_lock.h"
 #include "core/dom/element_view.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/pseudo_element.h"
@@ -66,6 +68,59 @@ static bool hit_test_has_area(lxb_dom_element_t *el)
     return in;
 }
 
+/* The plane `el` is on: the nearest of it and its ancestors that is laid on one or has planes in a 3D rendering context with its
+   own; NULL for the client's. */
+static lxb_dom_element_t *ht_plane(lxb_dom_element_t *el)
+{
+    while (el != NULL && !css_transform_lays_plane(el) && !css_transform_style_used_preserve_3d(el)) el = css_parent_element(el);
+    return el;
+}
+
+/* css-transforms-2 §4.1.5 "Backface Visibility": whether `el` is seen, which a plane around it seen from behind hides, but for
+   one it only shares a 3D rendering context with. */
+static bool ht_faces(lxb_dom_element_t *el)
+{
+    for (lxb_dom_element_t *p = ht_plane(el); p != NULL; p = ht_plane(css_parent_element(css_transform_context_root(p)))) {
+        PlaneMap map;
+
+        if (css_transform_hides_backface(p)) {
+            map = css_transform_context_map(p);
+            if (plane_map_faces_away(&map)) return false;
+        }
+    }
+    return true;
+}
+
+/* How near the viewer the point of `plane` at the hit test's is, in its 3D rendering context. */
+static double ht_depth(const HitTest *h, lxb_dom_element_t *plane)
+{
+    const PlaneMap m = css_transform_context_map(plane);
+    CssPx at[2];
+
+    (void)element_view_layout_point_px(plane, css_px(h->x), css_px(h->y), at);
+    return (m.z[0] * at[0].px + m.z[1] * at[1].px + m.z[3]) / (m.m[6] * at[0].px + m.m[7] * at[1].px + m.m[8]);
+}
+
+/* As stacking_order_compare, but of two boxes on different planes of one 3D rendering context (css-transforms-2 §4.1.2), the innermost
+   they share, by their depths at the point. */
+static int ht_compare(const HitTest *h, lxb_dom_element_t *a, lxb_dom_element_t *b)
+{
+    for (lxb_dom_element_t *p = ht_plane(a); p != NULL;) {
+        lxb_dom_element_t *root = css_transform_context_root(p), *q;
+
+        for (q = css_transform_style_used_preserve_3d(root) ? ht_plane(b) : NULL; q != NULL && css_transform_context_root(q) != root;)
+            q = ht_plane(css_parent_element(css_transform_context_root(q)));
+        if (q != NULL && q != p) {
+            const double d = ht_depth(h, p) - ht_depth(h, q);
+
+            if (fabs(d) > PLANE_DEPTH_EPSILON) return d < 0.0 ? -1 : 1;
+        }
+        if (q != NULL) break;
+        p = ht_plane(css_parent_element(root));
+    }
+    return stacking_order_compare(a, b);
+}
+
 /* Keeps `el` at its place in the painting order. The walk is in tree order, so most targets go last. */
 static void hit_test_keep(JSContext *ctx, HitTest *h, lxb_dom_element_t *el)
 {
@@ -79,11 +134,11 @@ static void hit_test_keep(JSContext *ctx, HitTest *h, lxb_dom_element_t *el)
         h->hits = p;
         h->cap = cap;
     }
-    if (hi > 0 && stacking_order_compare(h->hits[hi - 1], el) < 0) lo = hi;
+    if (hi > 0 && ht_compare(h, h->hits[hi - 1], el) < 0) lo = hi;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
 
-        if (stacking_order_compare(h->hits[mid], el) < 0) lo = mid + 1;
+        if (ht_compare(h, h->hits[mid], el) < 0) lo = mid + 1;
         else hi = mid;
     }
     memmove(h->hits + lo + 1, h->hits + lo, (h->nhits - lo) * sizeof *h->hits);
@@ -107,10 +162,10 @@ static bool ht_place(HitTest *h, lxb_dom_element_t *c, HitPlace *out)
     lxb_dom_element_t *root = c, *up = css_parent_element(c);
 
     /* A walk in tree order asks of siblings, whose parent's plane is one. */
-    if (!css_transform_paints_apart(c)) {
+    if (!css_transform_lays_plane(c)) {
         if (up != h->plane_of) {
             h->plane_of = up;
-            for (h->plane = up; h->plane != NULL && !css_transform_paints_apart(h->plane);) h->plane = css_parent_element(h->plane);
+            for (h->plane = up; h->plane != NULL && !css_transform_lays_plane(h->plane);) h->plane = css_parent_element(h->plane);
         }
         root = h->plane;
     }
@@ -244,20 +299,20 @@ static bool hit_test_walk(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d, 
                     h->at = NULL;
                     break;
                 }
-            } else if (hit_test_contains(h, el) && hit_test_unclipped(h, el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
+            } else if (hit_test_contains(h, el) && hit_test_unclipped(h, el) && ht_faces(el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
                 css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) {
                 bool in = false;
 
                 if (!hit_test_clip_path_ask(h, el, d, &in)) return false;
                 if (in && h->every) hit_test_keep(ctx, h, el);
-                else if (in && (h->front == NULL || stacking_order_compare(h->front, el) < 0)) h->front = el;
+                else if (in && (h->front == NULL || ht_compare(h, h->front, el) < 0)) h->front = el;
             }
             /* Over a layout that stands, no question the box was asked is computed, so none counts it. Charged once its
                answers are whole: how often it was asked for them is the job's and not the path's. */
             thread_work_charge(THREAD_WORK_BOX_READ, 1);
             ++*boxes;
         }
-        h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
+        h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, !display_lock_skips(el));
     }
     return true;
 }

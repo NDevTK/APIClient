@@ -146,7 +146,10 @@ static bool fs_unmoved(JSContext *ctx)
     return same;
 }
 
-/* The ancestor revealing algorithm's details half: each details whose contents, past its summary, hold the target is opened. */
+/* The ancestor revealing algorithm's details half: each details whose contents, past its summary, hold the target is opened.
+   Named residual. Not covered: an ancestor whose `hidden` attribute is `until-found` (core/display_lock/display_lock.h). Next diff
+   builds: a stage here that fires `beforematch` at each and removes the attribute, and the attribute's own IDL type, whose getter
+   answers "until-found". Absence shows as: a link to a fragment in such an element scrolling nowhere. */
 static void fs_reveal(lxb_dom_node_t *target)
 {
     for (lxb_dom_node_t *n = target; n->parent != NULL; n = n->parent) {

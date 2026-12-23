@@ -13,9 +13,7 @@ use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::{Channel, Locked, Role, lockdown};
 
 use super::abi::{InitFacts, RequestIdentity};
-use super::instance::{
-    Compiled, ENGINE_THREAD_STACK_BYTES, EngineInstance, Fonts, Host, Storage,
-};
+use super::instance::{Compiled, ENGINE_THREAD_STACK_BYTES, EngineInstance, Fonts, Host, Storage};
 use super::protocol::{
     Call, Event, IDENTITY, LEN_BYTES, Picture, SPILL_BYTES_HEAD, spill_bytes_head, spill_write_head,
 };

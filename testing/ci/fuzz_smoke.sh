@@ -12,27 +12,12 @@ export APICLIENT_REVISION
 . ../../../testing/ci/report.sh
 report_open "$out" "net_stack fuzz smoke"
 step "cargo-fuzz" cargo install cargo-fuzz --version 0.13.2 --locked
-step "build" cargo fuzz build -s none
-
-# One target's run, its output in $logs/<target>.log and its exit status in $logs/<target>.status.
-fuzz_one() {
-  local t="$1" scratch dict=()
+for target in fuzz_targets/*.rs; do
+  t="$(basename "$target" .rs)"
   scratch="$(mktemp -d)"
+  dict=()
   if [ -f "dict/$t.dict" ]; then dict=(-dict="dict/$t.dict"); fi
-  cargo fuzz run -s none "$t" "$scratch" "corpus/$t" -- -max_total_time="$seconds" "${dict[@]}" > "$logs/$t.log" 2>&1
-  echo $? > "$logs/$t.status"
+  step "$t" cargo fuzz run -s none "$t" "$scratch" "corpus/$t" -- -max_total_time="$seconds" "${dict[@]}"
   rm -rf "$scratch"
-}
-finished() {
-  cat "$logs/$1.log"
-  return "$(cat "$logs/$1.status")"
-}
-logs="$(mktemp -d)"
-export -f fuzz_one
-export logs seconds
-mapfile -t targets < <(for f in fuzz_targets/*.rs; do basename "$f" .rs; done)
-# One target to a core.
-printf '%s\n' "${targets[@]}" | xargs -P "$(nproc)" -I{} bash -c 'fuzz_one "$1"' - {}
-for t in "${targets[@]}"; do step "$t" finished "$t"; done
-rm -rf "$logs"
+done
 report_close

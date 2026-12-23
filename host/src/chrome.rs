@@ -15,11 +15,8 @@ use apiclient_engine::protocol::{Grade, Picture, PointerKind};
 use apiclient_sandbox::pump::{Pump, Waker};
 use apiclient_sandbox::{Priority, Role};
 use apiclient_window::Cursor;
-use apiclient_window::clipboard::Selection;
 
 use crate::bad_message::{self, World, received_bad_message};
-use crate::clipboard_access::{self, Access};
-use crate::notice::{Effect, judge_person};
 use crate::page_cursor;
 use apiclient_window::Modifiers;
 
@@ -242,26 +239,18 @@ impl<S: Shown, F: FnMut(Picture, &S)> Chrome<S, F> {
             .expect("a pointer act is handed to a seated instance");
         self.acts += 1;
         p.qjs_person_pointer(DOCUMENT, act.person(self.acts))?;
-        let stated = rest(p)?;
-        // The instance's own word that the person selected the text; its document's texts are the zone's, which the panel fills
-        // from what the solver read of pages.
-        let mut access = match act.kind {
-            PointerKind::Press | PointerKind::Release => {
-                clipboard_access::of_button(act.kind == PointerKind::Release, act.button.into())
-            }
-            _ => Access::default(),
-        };
-        for (on, text) in stated.writes {
-            clipboard_access::write(&mut access, on, &text, "chrome".into());
-        }
-        if let Some(record) = &stated.cursor {
+        let notices = rest(p)?;
+        if let Some(record) = cursor_of(&notices) {
             // The window's own surfaces draw no cursor of their own, so an image is refused at any size.
             let (_, cursor) = page_cursor::parse(record, 0.0)
                 .ok_or_else(|| EngineFailure(format!("the chrome's cursor is none: {record:?}")))?;
             self.cursor = Some(cursor);
         }
         // An act the document could not observe states none: a move within an element, a press with no root.
-        if !stated.acted {
+        if !notices
+            .split(|&b| b == b'\n')
+            .any(|l| l.starts_with(b"person.act\t"))
+        {
             return Ok(None);
         }
         let shown = self
@@ -358,39 +347,8 @@ fn prepare(p: &mut EngineProcess, e: &ChromeEngine) -> Result<(), EngineFailure>
     rest(p).map(drop)
 }
 
-/// What the surface's document stated of the person's act as it came to rest.
-#[derive(Debug, Default, PartialEq)]
-struct Stated {
-    acted: bool,
-    /// The record of the last cursor.
-    cursor: Option<String>,
-    writes: Vec<(Selection, String)>,
-}
-
-/// `notices` read as a page's are, by notice.rs's one judge of a person's act: the act, the cursor, a text it copied or selected,
-/// and a right click, over which the window opens no menu of these surfaces. No solving instance re-executes them, so the acts
-/// go to none. Anything else is no statement such a document makes.
-fn stated(notices: &[u8]) -> Result<Stated, EngineFailure> {
-    let mut s = Stated::default();
-    let text = String::from_utf8_lossy(notices);
-    for line in text.lines().filter(|l| !l.is_empty()) {
-        match judge_person(line)? {
-            Some(Effect::PersonAct(_)) => s.acted = true,
-            Some(Effect::Cursor(record)) => s.cursor = Some(record),
-            Some(Effect::ClipboardWrite(on, text)) => s.writes.push((on, text)),
-            Some(Effect::ContextMenu(_)) => {}
-            _ => {
-                return Err(EngineFailure(format!(
-                    "the chrome document stated a notice that is none of a person's act: {line:?}"
-                )));
-            }
-        }
-    }
-    Ok(s)
-}
-
 /// `p` stepped until it rests on the zone's next act, having asked the zone for nothing.
-fn rest(p: &mut EngineProcess) -> Result<Stated, EngineFailure> {
+fn rest(p: &mut EngineProcess) -> Result<Vec<u8>, EngineFailure> {
     loop {
         match p.qjs_step()? {
             ENGINE_STEP_YIELD => continue,
@@ -411,7 +369,30 @@ fn rest(p: &mut EngineProcess) -> Result<Stated, EngineFailure> {
             String::from_utf8_lossy(&requests)
         ),
     )?;
-    stated(&p.qjs_host_notices()?)
+    // The chrome states the person's acts as every presented world does; no solving instance re-executes the
+    // chrome, so they go to none.
+    let notices = p.qjs_host_notices()?;
+    refuse_unless(
+        notices
+            .split(|&b| b == b'\n')
+            .all(|l| l.is_empty() || l.starts_with(b"person.act\t") || l.starts_with(CURSOR)),
+        format!(
+            "the chrome document stated a notice other than the person's act and the cursor: [{}]",
+            String::from_utf8_lossy(&notices)
+        ),
+    )?;
+    Ok(notices)
+}
+
+/// The notice that states what the pointer looks like over a document.
+const CURSOR: &[u8] = b"cursor\t";
+
+/// The record of the last cursor `notices` state.
+fn cursor_of(notices: &[u8]) -> Option<&str> {
+    let line = notices
+        .split(|&b| b == b'\n')
+        .rfind(|l| l.starts_with(CURSOR))?;
+    std::str::from_utf8(&line[CURSOR.len()..]).ok()
 }
 
 /// The whole picture of `p`'s one world.
@@ -429,26 +410,7 @@ fn picture(p: &mut EngineProcess) -> Result<Picture, EngineFailure> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    /// A double click selects a word and a right click asks for a menu; a request of a page's is none of a surface's.
-    #[test]
-    fn a_surface_states_a_persons_act_and_nothing_else() {
-        let act = r#"person.act	press		parse#9	{"button":0,"act":7}	-	complete"#;
-        let s = stated(format!("{act}\nselection.write\t{{\"text\":\"a\"}}\n").as_bytes());
-        assert_eq!(
-            s,
-            Ok(Stated {
-                acted: true,
-                cursor: None,
-                writes: vec![(Selection::Primary, "a".to_owned())]
-            })
-        );
-        assert_eq!(stated(b""), Ok(Stated::default()));
-        for other in ["field.value\t{}", "world.gone\ta", "no.such\tverb"] {
-            assert!(stated(other.as_bytes()).is_err(), "{other}");
-        }
-    }
+    use super::changed;
 
     #[test]
     fn only_changed_records_are_applied() {

@@ -20,7 +20,7 @@ const SOURCES = {
   LAYOUT: ['layout/', 'svg/', 'dom/element_view.c'],
   PAINT: ['paint/'],
   HIT_TEST: ['layout/hit_test.c'],
-  INPUT: ['input/', 'editing/', 'rendering/', 'dom/element_scrolling.c'],
+  INPUT: ['input/', 'editing/', 'rendering/'],
   FONT: ['fonts/', 'css/css_font_selector.c'],
   ANIMATION: ['animation/css_animations.c', 'animation/css_transitions.c'],
   STYLE: ['css/css_container.c', 'css/container_selector.c'],

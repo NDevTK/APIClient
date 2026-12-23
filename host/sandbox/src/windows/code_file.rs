@@ -6,7 +6,6 @@ use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
@@ -37,13 +36,7 @@ impl CodeFile {
 
     /// A temporary file, read back once no process can write it, that goes with its last handle.
     pub(crate) fn of(bytes: &[u8]) -> std::io::Result<CodeFile> {
-        static MADE: AtomicU64 = AtomicU64::new(0);
-        let name = format!(
-            "apiclient-code-{}-{}",
-            std::process::id(),
-            MADE.fetch_add(1, Ordering::Relaxed)
-        );
-        let path = std::env::temp_dir().join(name);
+        let path = std::env::temp_dir().join(format!("apiclient-code-{}", std::process::id()));
         std::fs::write(&path, bytes)?;
         let code = CodeFile(
             OpenOptions::new()

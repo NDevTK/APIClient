@@ -1020,80 +1020,9 @@ pub fn clipboard_read(op: &str) -> Result<Option<Selection>, EngineFailure> {
     })
 }
 
-/// What a notice line of a person's act or of what it left over a document asks, whichever document the act was on, a page's or
-/// one of the window's own surfaces' (chrome.rs); None for any other notice.
-pub fn judge_person(line: &str) -> Result<Option<Effect>, EngineFailure> {
-    let f: Vec<&str> = line.split('\t').collect();
-    let verb = f[0];
-    if verb == "clipboard.write" || verb == "selection.write" {
-        let on = match verb {
-            "clipboard.write" => Selection::Clipboard,
-            _ => Selection::Primary,
-        };
-        // The text is the person's, so a refusal does not state it.
-        let record = f.get(1).filter(|_| f.len() == 2);
-        let text = record
-            .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
-            .and_then(|v| Some(v.get("text")?.as_str()?.to_owned()));
-        return text
-            .map(|t| Some(Effect::ClipboardWrite(on, t)))
-            .ok_or_else(|| EngineFailure(format!("a {verb} notice is not one record of a text")));
-    }
-    // A text control of a script-less document changed under the person's keys, which only the window's own surfaces
-    // are told apart by (chrome.rs); a page's changes nothing of the zone's.
-    if verb == "field.value" {
-        return Ok(Some(Effect::None));
-    }
-    if verb == "cursor" {
-        let record = f.get(1).filter(|_| f.len() == 2);
-        return record
-            .map(|r| Some(Effect::Cursor((*r).to_owned())))
-            .ok_or_else(|| EngineFailure(format!("a cursor notice is not one record: {line:?}")));
-    }
-    if verb == "contextmenu" {
-        let place = f.get(1).filter(|_| f.len() == 2);
-        return place
-            .and_then(|r| Place::parse(r))
-            .map(|p| Some(Effect::ContextMenu(p)))
-            .ok_or_else(|| {
-                EngineFailure(format!("a contextmenu notice is not one place: {line:?}"))
-            });
-    }
-    if verb == "person.act" {
-        // `person.act <kind> <document> <target> <detail> <after> <readiness>`: the instance re-executing the
-        // person's world is the one reader of its grammar, and its refusal fails this instance.
-        // The seed document's creation path is empty; every other field holds a word.
-        if f.len() != 7 || f.iter().enumerate().any(|(k, x)| x.is_empty() && k != 2) {
-            return Err(EngineFailure(format!(
-                "a person.act notice is not six fields, only its document empty: {line:?}"
-            )));
-        }
-        let act = match is_pointer(f[1]) {
-            false => 0,
-            true => act_number(f[4]).ok_or_else(|| {
-                EngineFailure(format!(
-                    "a person.act notice of the pointer states no number of its act: {line:?}"
-                ))
-            })?,
-        };
-        return Ok(Some(Effect::PersonAct(PersonActNotice {
-            act,
-            kind: f[1].to_owned(),
-            doc: f[2].to_owned(),
-            target: f[3].to_owned(),
-            after: f[5].to_owned(),
-            readiness: f[6].to_owned(),
-        })));
-    }
-    Ok(None)
-}
-
 /// One notice line of instance `at`, judged, and what it asks of the session; an Err is a notice outside the
 /// engine's grammar.
 pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, EngineFailure> {
-    if let Some(e) = judge_person(line)? {
-        return Ok(e);
-    }
     let f: Vec<&str> = line.split('\t').collect();
     let verb = f[0];
     if verb == "navigable.create" {
@@ -1428,6 +1357,40 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             Effect::UnloadChecked { canceled }
         });
     }
+    if verb == "clipboard.write" || verb == "selection.write" {
+        let on = match verb {
+            "clipboard.write" => Selection::Clipboard,
+            _ => Selection::Primary,
+        };
+        // The text is the person's, so a refusal does not state it.
+        let record = f.get(1).filter(|_| f.len() == 2);
+        let text = record
+            .and_then(|r| serde_json::from_str::<serde_json::Value>(r).ok())
+            .and_then(|v| Some(v.get("text")?.as_str()?.to_owned()));
+        return text
+            .map(|t| Effect::ClipboardWrite(on, t))
+            .ok_or_else(|| EngineFailure(format!("a {verb} notice is not one record of a text")));
+    }
+    // A text control of a script-less document changed under the person's keys, which only the window's own surfaces
+    // are told apart by (chrome.rs); a page's changes nothing of the zone's.
+    if verb == "field.value" {
+        return Ok(Effect::None);
+    }
+    if verb == "cursor" {
+        let record = f.get(1).filter(|_| f.len() == 2);
+        return record
+            .map(|r| Effect::Cursor((*r).to_owned()))
+            .ok_or_else(|| EngineFailure(format!("a cursor notice is not one record: {line:?}")));
+    }
+    if verb == "contextmenu" {
+        let place = f.get(1).filter(|_| f.len() == 2);
+        return place
+            .and_then(|r| Place::parse(r))
+            .map(Effect::ContextMenu)
+            .ok_or_else(|| {
+                EngineFailure(format!("a contextmenu notice is not one place: {line:?}"))
+            });
+    }
     if verb == "unload.done" {
         if f.len() != 1 {
             return Err(EngineFailure(format!(
@@ -1435,6 +1398,32 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             )));
         }
         return Ok(Effect::UnloadDone);
+    }
+    if verb == "person.act" {
+        // `person.act <kind> <document> <target> <detail> <after> <readiness>`: the instance re-executing the
+        // person's world is the one reader of its grammar, and its refusal fails this instance.
+        // The seed document's creation path is empty; every other field holds a word.
+        if f.len() != 7 || f.iter().enumerate().any(|(k, x)| x.is_empty() && k != 2) {
+            return Err(EngineFailure(format!(
+                "a person.act notice is not six fields, only its document empty: {line:?}"
+            )));
+        }
+        let act = match is_pointer(f[1]) {
+            false => 0,
+            true => act_number(f[4]).ok_or_else(|| {
+                EngineFailure(format!(
+                    "a person.act notice of the pointer states no number of its act: {line:?}"
+                ))
+            })?,
+        };
+        return Ok(Effect::PersonAct(PersonActNotice {
+            act,
+            kind: f[1].to_owned(),
+            doc: f[2].to_owned(),
+            target: f[3].to_owned(),
+            after: f[5].to_owned(),
+            readiness: f[6].to_owned(),
+        }));
     }
     if verb == "world.gone" {
         if f.len() != 2 || f[1].is_empty() {

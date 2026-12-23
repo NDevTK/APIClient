@@ -7,7 +7,7 @@
 use apiclient_engine::protocol::{
     PERSON_KEY_ALT, PERSON_KEY_CONTROL, PERSON_KEY_META, PERSON_KEY_SHIFT,
 };
-use apiclient_window::clipboard::{self, Selection};
+use apiclient_window::clipboard::Selection;
 
 /// What one act may still do, each once: read a selection for its paste, and put a text on the clipboard for its copy or
 /// cut and on PRIMARY for what it selected.
@@ -30,38 +30,10 @@ impl Access {
     }
 }
 
-/// What a press or a release of mouse button `button` is for: the middle one's release pastes PRIMARY, the primary one's ends
-/// what a drag or a click selected, and the secondary one opens the menu.
-pub fn of_button(released: bool, button: u64) -> Access {
-    Access {
-        read: (released && button == 1).then_some(Selection::Primary),
-        write_primary: released && button == 0,
-        menu: button == 2,
-        ..Access::default()
-    }
-}
-
-/// `text` put on `on` where the act of the person's that `access` is of writes it, once, else refused. The record of either names
-/// `whose` world wrote it and never the text.
-pub fn write(access: &mut Access, on: Selection, text: &str, whose: serde_json::Value) {
-    let done = if access.take_write(on) {
-        clipboard::write_text(on, text)
-    } else {
-        Err("no act of the person's writes it".to_owned())
-    };
-    let (verb, why) = match done {
-        Ok(()) => ("@CLIPBOARDWRITTEN", None),
-        Err(why) => ("@CLIPBOARDREFUSED", Some(why)),
-    };
-    eprintln!(
-        "[host] {verb} {}",
-        serde_json::json!({"by": whose, "of": "write", "on": format!("{on:?}"), "bytes": text.len(), "why": why})
-    );
-}
-
 /// What the act whose record attest_person_act composed is for: a press of a key that copies, cuts, pastes or selects in
 /// Chrome 159 on Linux, which the engine's editing_behavior.c performs, the command of that name chosen in the window's
-/// menu, or a mouse button (of_button). Nothing for every other act.
+/// menu, or a mouse button: the middle one's release pastes PRIMARY, the primary one's ends what a drag or a click
+/// selected, and the secondary one opens the menu. Nothing for every other act.
 pub fn of_act(record: &str) -> Access {
     let mut fields = record.split('\t');
     let kind = fields.next().expect("an attested act states its kind");
@@ -72,7 +44,13 @@ pub fn of_act(record: &str) -> Access {
     let d: serde_json::Value = serde_json::from_str(detail).expect("the zone composed the detail");
     if kind == "press" || kind == "release" {
         let button = d["button"].as_u64().expect("the zone states the button");
-        return of_button(kind == "release", button);
+        let released = kind == "release";
+        return Access {
+            read: (released && button == 1).then_some(Selection::Primary),
+            write_primary: released && button == 0,
+            menu: button == 2,
+            ..Access::default()
+        };
     }
     if kind == "command" {
         let c = d["command"].as_str().expect("the zone states the command");

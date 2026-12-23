@@ -89,7 +89,7 @@ impl Shown for ChromeState {
 }
 
 const STYLE: &str = "html, body { margin: 0; padding: 0; background: #dee1e6; font-family: sans-serif; cursor: default; \
-font-size: 13px; color: #202124; user-select: none; }\
+font-size: 13px; color: #202124; }\
 #strip { height: 34px; display: flex; align-items: flex-end; padding-left: 8px; }\
 #tab { width: 240px; height: 28px; background: #ffffff; border-radius: 8px 8px 0 0; display: flex; \
 align-items: center; padding: 0 10px; }\

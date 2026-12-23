@@ -22,8 +22,10 @@
 #include "core/svg/svg_geometry.h"
 #include "core/css/css_transform_origin.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/box_tree.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/used_value.h"
+#include "core/timing/thread_work.h"
 
 /* A product and a sum over core/css/css_length.h's arithmetic, exact where an operand is a concrete 0 or 1, so
    an affine matrix's zero projective row cancels exactly and carries no fact. */
@@ -459,8 +461,7 @@ static bool css_tm4_is_translation(const CssTransformMatrix3d *m)
     return css_tm_is(m->m[3][3], 1.0);
 }
 
-/* §7's flattening of an element's 4x4 into its parent's plane: rows x, y, w over columns x, y, 1. */
-static CssTransformMatrix css_tm4_flatten(const CssTransformMatrix3d *m)
+CssTransformMatrix css_transform_matrix3d_flatten(const CssTransformMatrix3d *m)
 {
     CssTransformMatrix out;
 
@@ -569,7 +570,7 @@ CssTransformMatrix css_transform_matrix_svg_local(lxb_dom_element_t *el, const d
     t = css_tm4_translation(css_px_scale(origin[0], -1.0), css_px_scale(origin[1], -1.0),
                             css_px_scale(origin[2], -1.0));
     m = css_tm4_multiply(&m, &t);
-    return css_tm4_flatten(&m);
+    return css_transform_matrix3d_flatten(&m);
 }
 
 void css_transform_origin_used(lxb_dom_element_t *el, CssPx out[3])
@@ -905,23 +906,57 @@ bool css_transform_matrix_current_ask(lxb_dom_element_t *el)
     return true;
 }
 
-bool css_transform_paints_apart(lxb_dom_element_t *el)
+bool css_transform_lays_plane(lxb_dom_element_t *el)
 {
     CssTmPlan p;
     CssPx d;
 
-    if (css_parent_element(el) == NULL) return false;
+    /* An element of an svg's content is mapped by the coordinate systems of SVG 2 §8, in the plane its svg lies in. */
+    if (css_parent_element(el) == NULL || !css_transform_is_css_box_transformable(el)) return false;
     css_tm_plan(el, &p);
-    if (p.applies && p.anchored) return true;
-    return p.applies && css_tm_perspective_parent(el, &d) != NULL;
+    if (p.applies && (p.anchored || css_tm_perspective_parent(el, &d) != NULL)) return true;
+    return css_transform_in_3d_context(el) && (p.applies || css_transform_hides_backface(el));
 }
 
-static CssTransformMatrix css_tm_chain(lxb_dom_element_t *el, lxb_dom_element_t *stop, CssTmSeen *seen)
+/* Whether a child of `on`, whose used `transform-style` is `preserve-3d`, is on a plane of its own. */
+static bool css_tm_holds_planes(lxb_dom_element_t *on)
+{
+    lxb_dom_node_t *root = lxb_dom_interface_node(on), *n;
+
+    for (n = box_tree_next_in(root, root, true); n != NULL; n = box_tree_next_in(n, root, false)) {
+        thread_work_charge(THREAD_WORK_DOM_WALK, 1);
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && css_parent_element(lxb_dom_interface_element(n)) == on &&
+            css_transform_paints_apart(lxb_dom_interface_element(n)))
+            return true;
+    }
+    return false;
+}
+
+bool css_transform_paints_apart(lxb_dom_element_t *el)
+{
+    return css_transform_lays_plane(el) ||
+           (css_parent_element(el) != NULL && css_transform_style_used_preserve_3d(el) && css_tm_holds_planes(el));
+}
+
+/* The 4x4 of the plane map `m`, which leaves a point's depth as it is. */
+static CssTransformMatrix3d css_tm4_of_plane(CssTransformMatrix m)
+{
+    CssTransformMatrix3d out = css_tm4_identity();
+
+    out.m[0][0] = m.a; out.m[0][1] = m.c; out.m[0][3] = m.e;
+    out.m[1][0] = m.b; out.m[1][1] = m.d; out.m[1][3] = m.f;
+    out.m[3][0] = m.p; out.m[3][1] = m.q; out.m[3][3] = m.s;
+    return out;
+}
+
+/* The product over the chain, whose rows for x, y and w are its flattened map. Its row for the depth, and its column by it, are
+   those of `el`'s own 3D rendering context, or of its own transform outside one. */
+static CssTransformMatrix3d css_tm_chain(lxb_dom_element_t *el, lxb_dom_element_t *stop, CssTmSeen *seen)
 {
     CssTransformMatrix out = css_transform_matrix_identity();
-    CssTransformMatrix3d acc = css_tm4_identity(), m;
+    CssTransformMatrix3d acc = css_tm4_identity(), own = acc, m;
     lxb_dom_element_t *on;
-    bool open = false;
+    bool open = false, first = true;
 
     DCHECK(el != NULL, "css-transforms-1 §2's current transformation matrix was asked for with no element");
     /* "The current transformation matrix is computed by post-multiplying all transformation matrices starting
@@ -937,24 +972,58 @@ static CssTransformMatrix css_tm_chain(lxb_dom_element_t *el, lxb_dom_element_t 
             open = true;
         }
         if (open && (css_parent_element(on) == stop || !css_tm_child_participates(css_parent_element(on)))) {
-            out = css_transform_matrix_multiply(css_tm4_flatten(&acc), out);
+            if (first) own = acc;
+            else out = css_transform_matrix_multiply(css_transform_matrix3d_flatten(&acc), out);
             acc = css_tm4_identity();
-            open = false;
+            open = first = false;
         }
     }
     if (seen != NULL) {
         css_tm_stand(seen, stop, &acc);
-        out = css_transform_matrix_multiply(css_tm4_flatten(&acc), out);
+        out = css_transform_matrix_multiply(css_transform_matrix3d_flatten(&acc), out);
     }
+    acc = css_tm4_of_plane(out);
+    return css_tm4_multiply(&acc, &own);
+}
+
+CssTransformMatrix css_transform_matrix_within(lxb_dom_element_t *el, lxb_dom_element_t *stop)
+{
+    const CssTransformMatrix3d m = css_tm_chain(el, stop, NULL);
+
+    return css_transform_matrix3d_flatten(&m);
+}
+
+lxb_dom_element_t *css_transform_context_root(lxb_dom_element_t *el)
+{
+    while (css_transform_in_3d_context(el)) el = css_parent_element(el);
+    return el;
+}
+
+PlaneMap css_transform_context_map(lxb_dom_element_t *el)
+{
+    const CssTransformMatrix3d m = css_tm_chain(el, css_parent_element(css_transform_context_root(el)), NULL);
+    static const int AT[3] = { 0, 1, 3 };
+    PlaneMap out;
+
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) out.m[r * 3 + c] = m.m[AT[r]][AT[c]].px;
+        out.by_z[r] = m.m[AT[r]][2].px;
+    }
+    for (int c = 0; c < 4; c++) out.z[c] = m.m[2][c].px;
     return out;
 }
 
-CssTransformMatrix css_transform_matrix_within(lxb_dom_element_t *el, lxb_dom_element_t *stop) { return css_tm_chain(el, stop, NULL); }
-
-CssTransformMatrix css_transform_matrix_shown(lxb_dom_element_t *el, lxb_dom_element_t *stop)
+CssTransformMatrix3d css_transform_matrix_shown3d(lxb_dom_element_t *el, lxb_dom_element_t *stop)
 {
     CssTmSeen seen;
 
     (void)element_scroll_position_displacement(el, seen.at);
     return css_tm_chain(el, stop, &seen);
+}
+
+CssTransformMatrix css_transform_matrix_shown(lxb_dom_element_t *el, lxb_dom_element_t *stop)
+{
+    const CssTransformMatrix3d m = css_transform_matrix_shown3d(el, stop);
+
+    return css_transform_matrix3d_flatten(&m);
 }
