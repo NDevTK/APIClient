@@ -12,6 +12,7 @@ static JSClassID  g_class;                          /* a published frame: its op
 static JSClassID  g_slot = JS_INVALID_CLASS_ID;      /* the per-realm record (a baseline object) */
 static JSAtom     g_atom_frame = JS_ATOM_NULL;
 static JSAtom     g_atom_scroll, g_atom_serial;      /* the scroll positions it is shown at, and its serial */
+static JSAtom     g_atom_title;                      /* what its tab shows */
 static JSAtom     g_atom_wheels;                     /* the person's wheels it is after */
 static JSRuntime *g_rt;                              /* the runtime this component was declared in */
 
@@ -67,6 +68,26 @@ void painted_frame_scroll(JSContext *docctx, const double (*scroll)[2], size_t n
     pf_show_now(docctx, rec, JS_NewArrayBufferCopy(docctx, (const uint8_t *)scroll, n * sizeof *scroll),
                 document_paint_serial_next());
     JS_FreeValue(docctx, rec);
+}
+
+void painted_frame_titled(JSContext *docctx, const char *title, size_t n)
+{
+    JSValue rec = pf_record(docctx), v = JS_NewStringLen(docctx, title, n);
+
+    CHECK(!JS_IsException(v), "a document's title could not be held beside its painted frame");
+    JS_SetProperty(docctx, rec, g_atom_title, v);
+    JS_FreeValue(docctx, rec);
+}
+
+const char *painted_frame_title(JSContext *docctx, size_t *n)
+{
+    JSValue rec = pf_record(docctx), v = JS_GetProperty(docctx, rec, g_atom_title);
+    const char *title = JS_ToCStringLen(docctx, n, v);
+
+    CHECK(title != NULL, "a painted-frame record's title could not be read");
+    JS_FreeValue(docctx, v);
+    JS_FreeValue(docctx, rec);
+    return title;
 }
 
 bool painted_frame_shown(JSContext *docctx, PaintedFrame *out)
@@ -142,8 +163,9 @@ void painted_frame_init(JSContext *ctx)
     g_atom_scroll = JS_NewAtom(ctx, "scroll");
     g_atom_serial = JS_NewAtom(ctx, "serial");
     g_atom_wheels = JS_NewAtom(ctx, "wheels");
+    g_atom_title = JS_NewAtom(ctx, "title");
     CHECK(g_atom_frame != JS_ATOM_NULL && g_atom_scroll != JS_ATOM_NULL &&
-              g_atom_serial != JS_ATOM_NULL && g_atom_wheels != JS_ATOM_NULL,
+              g_atom_serial != JS_ATOM_NULL && g_atom_wheels != JS_ATOM_NULL && g_atom_title != JS_ATOM_NULL,
           "the painted-frame keys could not be interned");
     g_slot = realm_value_declare(ctx, "HTML §8.1.7.3 step 22: a document's last painted frame");
     agent_state_ptr("painted_frame", &g_rt, "the runtime the painted-frame realm-value slot was declared in");
@@ -151,6 +173,7 @@ void painted_frame_init(JSContext *ctx)
     agent_state_atom("painted_frame", &g_atom_frame, "the per-realm record's key");
     agent_state_atom("painted_frame", &g_atom_scroll, "the per-realm record's scroll positions");
     agent_state_atom("painted_frame", &g_atom_serial, "the per-realm record's serial");
+    agent_state_atom("painted_frame", &g_atom_title, "the per-realm record's title");
     agent_state_atom("painted_frame", &g_atom_wheels, "the per-realm record's wheels");
     agent_state_realm_slot("painted_frame", &g_slot, "the per-realm slot a document's last painted frame lives in");
     realm_declare_intrinsic(painted_frame_install);
@@ -166,6 +189,7 @@ void painted_frame_install(JSContext *ctx)
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "a document's painted-frame record could not be allocated");
     JS_SetProperty(ctx, rec, g_atom_frame, JS_NULL);
+    JS_SetProperty(ctx, rec, g_atom_title, JS_NewString(ctx, ""));
     pf_show(ctx, rec, JS_NULL, 0, 0);
     realm_value_set(ctx, g_slot, rec);
 }
@@ -179,6 +203,8 @@ void painted_frame_free(JSRuntime *rt)
     JS_FreeAtomRT(rt, g_atom_scroll);
     JS_FreeAtomRT(rt, g_atom_serial);
     JS_FreeAtomRT(rt, g_atom_wheels);
+    JS_FreeAtomRT(rt, g_atom_title);
+    g_atom_title = JS_ATOM_NULL;
     g_atom_frame = g_atom_scroll = g_atom_serial = g_atom_wheels = JS_ATOM_NULL;
     g_slot = JS_INVALID_CLASS_ID;
     g_class = 0;

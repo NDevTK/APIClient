@@ -40,6 +40,13 @@ bool style_write_log_since(const StyleWriteLog *l, const lxb_dom_document_t *doc
     return true;
 }
 
+bool style_write_log_names(const StyleWriteLog *l, const lxb_dom_element_t *el)
+{
+    for (size_t i = 0; i < l->n; i++)
+        if (l->v[i].el == el) return true;
+    return false;
+}
+
 void style_write_log_resolved(StyleWriteLog *l, const lxb_dom_document_t *doc, uint64_t now)
 {
     size_t kept = 0;
