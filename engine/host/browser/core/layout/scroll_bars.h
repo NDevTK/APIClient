@@ -8,6 +8,10 @@
  * job (LAYOUT_Q_SCROLL_BARS), and a layout made in finding out is the content's own wherever the container turns out to have the
  * bars it was made with (core/layout/sizing_context.h).
  *
+ * The first to be tried are those of the container's last layout, which the flow keeps, and for the window's first one down its
+ * side: Blink's scrollable area holds them from one layout to the next, so a bar stays while the content passes the edge beside
+ * it, though it might not without (fixture/scrollbarkept.h).
+ *
  * The lengths carry no fact of the window's size for a bar that is there because the content is longer than the window. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_SCROLL_BARS_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_SCROLL_BARS_H
@@ -18,6 +22,7 @@
 
 #include "core/css/css_length.h"
 #include "core/layout/layout_question.h"
+#include "quickjs.h"
 
 /* Whether `el` has the bar down its `side`, or the one along its bottom; none for a box that is no scroll container. And the
    same of the window over `doc`, which the overflow of the root element or of `body` gives it
@@ -56,6 +61,10 @@ bool scroll_bars_are_tried(lxb_dom_element_t *el);
 
 /* The body of LAYOUT_Q_SCROLL_BARS (core/layout/layout_job.h's LayoutBody). */
 bool scroll_bars_question_run(LayoutQuestion q, LayoutAnswer *a);
+/* The bar a LAYOUT_Q_SCROLL_BARS asked of is there or not after a layout: written on the running flow, read by its next layout. */
+void scroll_bars_keep(LayoutQuestion q, bool has);
+void scroll_bars_init(JSContext *ctx);
+void scroll_bars_free(JSRuntime *rt);
 /* What the job has found of one bar of `of`, an element or a document's node, in the current context; false where it has not. And
    what finding it took to who reads an answer that holds on it (core/layout/layout_job.h). */
 bool scroll_bars_found(const lxb_dom_node_t *of, bool side, bool *has);
