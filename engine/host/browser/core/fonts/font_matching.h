@@ -34,10 +34,6 @@
  * step answers when the weight is 600 or more (font_cache_skia.cc FallbackOnStandardFontStyle,
  * font_cache_linux.cc). It thickens the outline and leaves every advance as the face's (Chrome 155 draws a
  * Noto Sans CJK run at weights 400 and 700 at one width). */
-/* NAMED RESIDUAL. Not covered: `font-synthesis-weight: none`, which turns synthetic bold off and which the
- * cascade does not parse, so every element has its initial `auto`. Next diff builds: the property in
- * core/css/css_property_id.h and its read here. Absence shows as a run under `font-synthesis-weight: none`
- * drawn thickened where Chrome draws the regular outline. */
 /* NAMED RESIDUAL. Not covered: `font-style`/`font-width` selection, since no installed family has an italic,
  * oblique or width face. Next diff builds: the italic faces and Chrome's synthetic oblique. Absence shows as
  * italic text drawn upright at its regular face's advances where Chrome's are the italic face's. */
@@ -78,6 +74,7 @@ typedef struct {
        family, which a weight of at least 600 asks before character fallback (INSTALLED_FONT_COUNT when the
        first item names no installed family). */
     double weight;
+    bool no_synthetic_bold;   /* css-fonts-4 §2.8.1's `font-synthesis-weight: none`, which the caller of the walk sets */
     InstalledFont standard;
 } FontFallbackList;
 

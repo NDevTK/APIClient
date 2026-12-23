@@ -647,7 +647,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
 {
     lxb_dom_element_t *style = m->items[r->lo].style;
     HarfBuzzShapeRequest q;
-    hb_feature_t features[FONT_FEATURES_MAX];
+    hb_feature_t *features;
     ThreadWorkSpan span;
     uint32_t *text;
     size_t n, len;
@@ -661,8 +661,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     q.font_size_px = tr_font_size(m, r).px;
     q.script = r->script;
     q.rtl = r->rtl;
-    q.features = features;
-    q.feature_count = font_features_of(style, r->caps.feature, features);
+    q.features = features = font_features_of(style, r->caps.feature, &q.feature_count);
     q.map = r->caps.map;
     q.case_locale = "";
     if (q.map != SMALL_CAPS_KEEP_CASE) {
@@ -676,6 +675,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     thread_work_end(&span, THREAD_WORK_TEXT_SHAPE, to - from);
     thread_work_charge(THREAD_WORK_TEXT_SHAPE, to - from);
     free(text);
+    lexbor_free(features);
     return n;
 }
 

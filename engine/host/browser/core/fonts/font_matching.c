@@ -245,6 +245,7 @@ void font_matching_resolve(const char *computed_family, const char *lang, size_t
     out->web = NULL;
     out->nweb = 0;
     out->weight = weight;
+    out->no_synthetic_bold = false;
     out->standard = INSTALLED_FONT_COUNT;
     fm_language(out, lang, lang_len);
     parsed = css_font_family_list(computed_family, &list);
@@ -339,7 +340,7 @@ static InstalledFont fm_fallback_answer(const FontFallbackList *l, InstalledFont
     return face;
 }
 
-FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold)
+static FontId fm_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold)
 {
     unsigned i;
     size_t w = 0;
@@ -373,4 +374,12 @@ FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, 
     if (fm_first_web(l) == NULL) return fm_family_answer(l, l->face[0], synthetic_bold);
     if (synthetic_bold != NULL) *synthetic_bold = fm_first_web(l)->synthetic_bold;
     return fm_first_web(l)->id;
+}
+
+FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold)
+{
+    FontId f = fm_font_for_character(l, cp, synthetic_bold);
+
+    if (synthetic_bold != NULL && l->no_synthetic_bold) *synthetic_bold = false;
+    return f;
 }

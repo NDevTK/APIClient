@@ -15,10 +15,8 @@
  * element's fallback list at its family's place. The end of a load restyles the document's text, as Chrome's
  * FontFaceSetDocument and CSSFontSelector::FontFaceInvalidated do. */
 /* NAMED RESIDUAL. Not covered: css-fonts-4 §3.2's block period, in which Chrome lays text out in the fallback and draws
- * none of it for up to 3 s, and `font-display`; a variable face's `font-weight` range and other axes, which are drawn at
- * the file's default; and synthetic oblique. Next diff builds: the display timeline on the flow's clock, then the axes
- * from the matched descriptors. Absence shows as: fallback text drawn while a font loads where Chrome draws a gap, and
- * every weight of a variable font drawn alike. */
+ * none of it for up to 3 s, and `font-display`; and synthetic oblique. Next diff builds: the display timeline on the
+ * flow's clock. Absence shows as: fallback text drawn while a font loads where Chrome draws a gap. */
 /* NAMED RESIDUAL, where a face is needed. Not covered: the first available font (a line box's strut, an `ex`
  * length) and a collapsible space start no load, and a shadow root's `@font-face` rules and CSS Font Loading
  * §3's manually added faces are not in the walk. Next diff builds: the first-available-font ask at the
@@ -58,7 +56,7 @@ void css_font_selector_add_loaded_faces(lxb_dom_element_t *style, FontFallbackLi
    computed `font-family` `family` at its weight, the loaded faces of its `@font-face` families. The other properties are
    computed values as well. */
 void css_font_selector_context_faces(JSContext *ctx, const char *family, const char *weight, const char *style,
-                                     const char *width, const uint32_t *cps, size_t n, FontFallbackList *out);
+                                     const char *width, double size, const uint32_t *cps, size_t n, FontFallbackList *out);
 
 /* §5.2 for one character the element's text is being laid out with: walks the families in order and starts
    the load of the first `@font-face` face whose unicode-range includes `cp`, unless an earlier installed

@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <harfbuzz/hb-ot.h>
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include <lexbor/encoding/encoding.h>   /* a text's characters */
 
@@ -18,6 +19,7 @@
 #include "core/css/css_font_face_descriptors.h"
 #include "core/css/css_font_family.h"
 #include "core/css/css_font_selector.h"
+#include "core/css/css_font_settings.h"
 #include "core/css/css_font_src.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_unicode_range.h"
@@ -60,6 +62,7 @@ typedef struct {
     bool all;                   /* the rule declares no unicode-range: the initial U+0-10FFFF */
     CssFontRange weight, width; /* css-fonts-4 §4.4's ranges the face supports */
     CssFontFaceStyle style;
+    bool auto_weight, auto_width, auto_style;   /* the descriptor is `auto`: the range is the file's */
     bool matched;               /* in §5.2's matching set for the walk's element, after its narrowing */
     bool rests;                 /* this walk has found the face loading, loaded or local */
     FontId id;                  /* …and the loaded or local one's face, else FONT_ID_NONE */
@@ -479,6 +482,9 @@ static void sel_push_face(CssFontSelectorWalk *w, const CssRuleFontFace *rule)
                "an `@font-face` rule's stored font-weight, font-width or font-style descriptor is outside "
                "css-fonts-4 §4.4's grammar, which the descriptor's own parse admitted when the block was stored");
         (void)weight; (void)width; (void)style;
+        f->auto_weight = rule->weight == NULL || strcmp(rule->weight, "auto") == 0;
+        f->auto_width = rule->width == NULL || strcmp(rule->width, "auto") == 0;
+        f->auto_style = rule->style == NULL || strcmp(rule->style, "auto") == 0;
     }
     f->all = rule->unicode_range == NULL;
     if (!f->all) {
@@ -624,6 +630,9 @@ static void sel_narrow_style(SelFace *f, size_t n, CssFontFaceStyle want)
 /* The font properties a family's faces are narrowed by, as computed values, and the content language. */
 typedef struct {
     const char *family, *weight, *style, *width;
+    const char *settings;   /* css-fonts-4 §8.2's */
+    double size;            /* `font-size` in CSS pixels, the optical size under `font-optical-sizing: auto` */
+    bool optical;
     const char *lang;     /* NULL when unknown */
     size_t lang_len;
 } SelFont;
@@ -698,7 +707,116 @@ static CssFontSelectorWalk *sel_walk_open(lxb_dom_node_t *doc, const SelFont *fo
     return w;
 }
 
-CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
+/* Blink's kBoldThreshold: a face that supports no weight as high is emboldened for a desired one that is
+   (CSSSegmentedFontFace::GetFontData). */
+#define SEL_BOLD_THRESHOLD 600.0
+
+/* css-fonts-4 §2.4's `italic` as the angle Blink asks a face for (kItalicSlopeValue). */
+#define SEL_ITALIC_SLOPE 14.0
+
+#define SEL_TAG_WGHT HB_TAG('w', 'g', 'h', 't')
+#define SEL_TAG_WDTH HB_TAG('w', 'd', 't', 'h')
+#define SEL_TAG_SLNT HB_TAG('s', 'l', 'n', 't')
+#define SEL_TAG_ITAL HB_TAG('i', 't', 'a', 'l')
+#define SEL_TAG_OPSZ HB_TAG('o', 'p', 's', 'z')
+
+/* The design positions a variable face is asked for. */
+typedef struct { hb_variation_t *v; unsigned n, cap; } SelPosition;
+
+static void sel_position_add(SelPosition *p, hb_tag_t tag, double value)
+{
+    if (p->n == p->cap) {
+        hb_variation_t *grown = lexbor_realloc(p->v, (p->cap = p->cap ? 2 * p->cap : 8) * sizeof *grown);
+
+        CHECK(grown != NULL, "out of memory placing a variable font");
+        p->v = grown;
+    }
+    p->v[p->n++] = (hb_variation_t){ tag, (float)value };
+}
+
+static double sel_clamp(double v, CssFontRange r) { return fmin(fmax(v, r.lo), r.hi); }
+
+/* The instance of `f`'s face for `font` at weight `want`, as Blink's FontCustomPlatformData::GetFontPlatformData makes it:
+   css-fonts-4 §4.4's ranges, or under an `auto` descriptor the file's, hold the desired weight, width and slant; then §8.2's
+   settings; then §8.1's optical size, which a setting of `opsz` stands for. `*bold` is turned off where the file has the
+   weight.
+   Named residual. Not covered: the `font-variation-settings` descriptor (css-fonts-4 §4.6). Next diff builds: it on the rule,
+   between the two. Absence shows as: a face whose rule sets an axis drawn at that axis's default. */
+static FontId sel_instance(const SelFont *font, const SelFace *f, double want, bool *bold)
+{
+    hb_face_t *hb = hb_font_get_face(font_data_harfbuzz(f->id));
+    hb_ot_var_axis_info_t axis;
+    CssFontRange width = { 100.0, 100.0 }, r;
+    CssFontFaceStyle style = { CSS_FONT_FACE_NORMAL, { 0.0, 0.0 } };
+    SelPosition p = { NULL, 0, 0 };
+    double slope, value;
+    bool ital, opsz = false;
+    uint32_t tag;
+    size_t at = 0;
+    FontId id;
+
+    if (hb_ot_var_get_axis_count(hb) == 0) return f->id;
+    (void)css_font_face_width(font->width, &width);
+    (void)css_font_face_style(font->style, &style);
+    slope = style.slant == CSS_FONT_FACE_ITALIC ? SEL_ITALIC_SLOPE : style.slant == CSS_FONT_FACE_OBLIQUE ? style.angle.lo : 0.0;
+    ital = style.slant == CSS_FONT_FACE_ITALIC && hb_ot_var_find_axis_info(hb, SEL_TAG_ITAL, &axis) && axis.min_value <= 1.0f &&
+           axis.max_value >= 1.0f;
+    sel_position_add(&p, SEL_TAG_ITAL, ital ? 1.0 : 0.0);
+    r = f->weight;
+    if (f->auto_weight && hb_ot_var_find_axis_info(hb, SEL_TAG_WGHT, &axis)) {
+        r = (CssFontRange){ axis.min_value, axis.max_value };
+        if (axis.max_value > 400.0f) *bold = false;
+    }
+    sel_position_add(&p, SEL_TAG_WGHT, sel_clamp(want, r));
+    r = f->width;
+    if (f->auto_width && hb_ot_var_find_axis_info(hb, SEL_TAG_WDTH, &axis))
+        r = (CssFontRange){ axis.min_value, axis.max_value };
+    sel_position_add(&p, SEL_TAG_WDTH, sel_clamp(width.lo, r));
+    /* "Positive values turn counter-clockwise" in OpenType and clockwise in CSS. */
+    r = f->style.slant == CSS_FONT_FACE_ITALIC ? (CssFontRange){ SEL_ITALIC_SLOPE, SEL_ITALIC_SLOPE } : f->style.angle;
+    if (hb_ot_var_find_axis_info(hb, SEL_TAG_SLNT, &axis) && (ital || f->auto_style))
+        value = ital ? axis.default_value : sel_clamp(-slope, (CssFontRange){ axis.min_value, axis.max_value });
+    else value = -sel_clamp(slope, r);
+    sel_position_add(&p, SEL_TAG_SLNT, value);
+    while (css_font_settings_next(font->settings, &at, &tag, &value)) {
+        opsz |= tag == SEL_TAG_OPSZ;
+        sel_position_add(&p, tag, value);
+    }
+    if (!opsz && font->optical) sel_position_add(&p, SEL_TAG_OPSZ, font->size);
+    id = font_data_instance(f->id, p.v, p.n);
+    lexbor_free(p.v);
+    return id;
+}
+
+static void sel_add_loaded_faces(CssFontSelectorWalk *w, const SelFont *font, FontFallbackList *out)
+{
+    InstalledFont seen[INSTALLED_FONT_COUNT];
+    unsigned before = 0, u;
+    size_t i, k;
+    bool bold;
+    FontId id;
+
+    for (i = 0; i < w->nfamilies; i++) {
+        const SelFamily *fam = &w->families[i];
+
+        if (!fam->web) {
+            for (u = 0; u < before && seen[u] != fam->installed; u++) {}
+            if (u == before) seen[before++] = fam->installed;
+            continue;
+        }
+        for (k = fam->first + fam->n; k-- > fam->first;) {
+            SelFace *f = &w->faces[k];
+
+            if (!f->matched || !sel_face_load(w, f, false) || f->id == FONT_ID_NONE) continue;
+            bold = f->weight.hi < SEL_BOLD_THRESHOLD && out->weight >= SEL_BOLD_THRESHOLD;
+            id = sel_instance(font, f, out->weight, &bold);
+            font_matching_add_web_face(out, id, before, bold, f->all ? NULL : &f->range);
+        }
+    }
+}
+
+/* css_font_selector_walk_open, and where `out` is given css_font_selector_add_loaded_faces. */
+static CssFontSelectorWalk *sel_open_element(lxb_dom_element_t *style, FontFallbackList *out)
 {
     CssFontSelectorWalk *w;
     lxb_dom_node_t *doc;
@@ -719,6 +837,17 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
     font = (SelFont){ .family = family, .weight = weight, .style = slant, .width = width };
     font.lang = element_style_locale(style, &font.lang_len);
     w = sel_walk_open(doc, &font, css_computed_font_weight(style));
+    if (w != NULL && out != NULL) {
+        char *settings = css_computed_value(style, "font-variation-settings");
+        char *optical = css_computed_value(style, "font-optical-sizing");
+
+        font.settings = settings;
+        font.optical = strcmp(optical, "none") != 0;
+        font.size = css_font_size_px(style).px;
+        sel_add_loaded_faces(w, &font, out);
+        free(settings);
+        free(optical);
+    }
     free(family);
     free(weight);
     free(slant);
@@ -726,48 +855,21 @@ CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style)
     return w;
 }
 
-/* Blink's kBoldThreshold: a face that supports no weight as high is emboldened for a desired one that is
-   (CSSSegmentedFontFace::GetFontData). */
-#define SEL_BOLD_THRESHOLD 600.0
-
-static void sel_add_loaded_faces(CssFontSelectorWalk *w, FontFallbackList *out)
-{
-    InstalledFont seen[INSTALLED_FONT_COUNT];
-    unsigned before = 0, u;
-    size_t i, k;
-
-    for (i = 0; i < w->nfamilies; i++) {
-        const SelFamily *fam = &w->families[i];
-
-        if (!fam->web) {
-            for (u = 0; u < before && seen[u] != fam->installed; u++) {}
-            if (u == before) seen[before++] = fam->installed;
-            continue;
-        }
-        for (k = fam->first + fam->n; k-- > fam->first;) {
-            SelFace *f = &w->faces[k];
-
-            if (!f->matched || !sel_face_load(w, f, false) || f->id == FONT_ID_NONE) continue;
-            font_matching_add_web_face(out, f->id, before,
-                                       f->weight.hi < SEL_BOLD_THRESHOLD && out->weight >= SEL_BOLD_THRESHOLD,
-                                       f->all ? NULL : &f->range);
-        }
-    }
-}
+CssFontSelectorWalk *css_font_selector_walk_open(lxb_dom_element_t *style) { return sel_open_element(style, NULL); }
 
 void css_font_selector_add_loaded_faces(lxb_dom_element_t *style, FontFallbackList *out)
 {
-    CssFontSelectorWalk *w = css_font_selector_walk_open(style);
+    CssFontSelectorWalk *w = sel_open_element(style, out);
 
-    if (w == NULL) return;
-    sel_add_loaded_faces(w, out);
-    css_font_selector_walk_free(w);
+    if (w != NULL) css_font_selector_walk_free(w);
 }
 
 void css_font_selector_context_faces(JSContext *ctx, const char *family, const char *weight, const char *style,
-                                     const char *width, const uint32_t *cps, size_t n, FontFallbackList *out)
+                                     const char *width, double size, const uint32_t *cps, size_t n, FontFallbackList *out)
 {
-    const SelFont font = { .family = family, .weight = weight, .style = style, .width = width };
+    /* A context's font has no variation settings (HTML §4.12.5.1.8 lists none) and the initial optical sizing. */
+    const SelFont font = { .family = family, .weight = weight, .style = style, .width = width, .settings = "normal",
+                           .size = size, .optical = true };
     lxb_dom_node_t *doc = node_of(document_object(ctx));
     LayoutJob *job = layout_job_new();
     CssFontSelectorWalk *w;
@@ -777,7 +879,7 @@ void css_font_selector_context_faces(JSContext *ctx, const char *family, const c
     w = sel_walk_open(doc, &font, out->weight);
     if (w != NULL) {
         for (i = 0; i < n; i++) css_font_selector_walk_character(w, cps[i]);
-        sel_add_loaded_faces(w, out);
+        sel_add_loaded_faces(w, &font, out);
         css_font_selector_walk_free(w);
     }
     layout_job_leave(job);

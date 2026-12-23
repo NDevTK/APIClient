@@ -2613,6 +2613,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/svgimagepaint.h"
 #include "fixture/clippath.h"
 #include "fixture/cssfilter.h"
+#include "fixture/varfont.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
@@ -3498,6 +3499,7 @@ TF_DOCS[] = {
     { "svgimagepaint", HTML_SVGIMAGEPAINT },
     { "clippath", HTML_CLIPPATH },
     { "cssfilter", HTML_CSSFILTER },
+    { "varfont", HTML_VARFONT },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
@@ -3952,7 +3954,7 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "csstransition", "transition-behavior" },
     { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
+    { "fontvariant", "font-synthesis-style" }, { "varfont", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
