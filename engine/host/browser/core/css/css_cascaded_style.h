@@ -54,6 +54,9 @@ void css_cascaded_style_resolve(CssCascadedStyle *s);
    declaration. The first grouped ask runs phase two; a grouped ask during phase two crashes, its answer not
    yet whole. */
 const char *css_cascaded_style_value(CssCascadedStyle *s, const char *name);
+/* The next property with a cascaded value from the cursor `*at` on, which begins at 0: true and its name, borrowed as a value
+   is, or false past the last. In no order a reader may use; both members of a logical group's pair are met. */
+bool css_cascaded_style_next(CssCascadedStyle *s, uint32_t *at, const char **name);
 /* Whether `name` has a cascaded value and the declaration it came from is of the author origin. Asked as the value is. */
 bool css_cascaded_style_from_author(CssCascadedStyle *s, const char *name);
 /* The base of the declaration `name`'s cascaded value came from (css_cascade_add), or NULL for the document's. */

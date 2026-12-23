@@ -352,7 +352,7 @@ JSValue element_view_length_long(JSContext *ctx, CssPx px);
 typedef enum {
     ELEMENT_VIEW_FRAGMENTS_ONE = 0,   /* the principal box is not split: one border box, one rectangle */
     ELEMENT_VIEW_FRAGMENTS_LINE_BOXES,/* an inline box: one fragment per line box of §9.4.2's inline context */
-    ELEMENT_VIEW_FRAGMENTS_TABLE      /* `table`/`inline-table`: §6's own table-box-plus-caption-box pair */
+    ELEMENT_VIEW_FRAGMENTS_TABLE      /* `table`/`inline-table`: one rectangle, the wrapper with its captions */
 } ElementViewFragments;
 ElementViewFragments element_view_fragment_kind(lxb_dom_element_t *el);
 

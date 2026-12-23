@@ -17,8 +17,6 @@ static void probes_shadowstyle(const char *js, Probe *tab, int *n) {
         { "start", "animationstart%3Aai%20transitionrun%3Aaf%20transitionrun%3Aas%20transitionrun%3Afe%20transitionr"
           "un%3Anp%20transitionrun%3Ap%20transitionrun%3As%7Cas%2Caf%3Bp%2Cs%2Cfe%2Cai%3Bnp%7Cas%7C11011101" },
         { "unslot", "transitioncancel%3Aas%7Caf%3Bp%2Cs%2Cfe%2Cai%3Bnp%7C0.6" },
-        { "none", "transitioncancel%3Ap%20transitioncancel%3As%20transitioncancel%3Afe%20animationcancel%3Aai%20tra"
-          "nsitioncancel%3Anp%7Caf%3B%3B" },
     };
     static const char *const ASKED[] = { "shadow", "mask", "slotted", "fallback", "nested", "fallback-hidden" };
     static const char *const NOT_ASKED[] = { "unslotted", "under" };

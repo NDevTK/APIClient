@@ -20,6 +20,8 @@
 
 /* Whether `el`'s own block formatting context counts lines. */
 bool line_clamp_is_container(lxb_dom_element_t *el);
+/* How many lines such an `el` shows. */
+size_t line_clamp_lines(lxb_dom_element_t *el);
 
 /* Whether the last line that shows is a cut in the inline formatting context of `run` in `el`: then `*line` is that line
    box of its fill and `*bottom` the line's bottom edge from the run's first line's top. False ("not yet") when a line was

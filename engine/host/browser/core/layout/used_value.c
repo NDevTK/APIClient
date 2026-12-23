@@ -2634,7 +2634,13 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
                                                                 intrinsic_border_padding(el, INTRINSIC_AXIS_HORIZONTAL),
                                                                 intrinsic_border_padding(el, INTRINSIC_AXIS_VERTICAL), true));
             }
-            else if (vertical) m = used_value_block_level_content_px(el, true);
+            else if (vertical) {
+                /* The size the item had for its rows, whose percentages its stretched height is no basis of. */
+                unsigned outer = layout_job_grid_rows_enter(grid);
+
+                m = used_value_block_level_content_px(el, true);
+                layout_job_grid_rows_leave(grid, outer);
+            }
             else m = grid_item_content_size_suggestion_inline(grid, el);
         }
         if (uv_is_border_box(el)) m = css_px_add(m, uv_surround_total(uv_surround(el, vertical)));

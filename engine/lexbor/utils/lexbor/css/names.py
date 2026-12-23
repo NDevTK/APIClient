@@ -272,9 +272,15 @@ styles = {
     # of it, so text-align is Chrome's longhand.
     "text-align": {"values": ["start", "end", "left", "right", "center", "justify", "-webkit-left", "-webkit-right", "-webkit-center", "-webkit-match-parent", "-webkit-auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_START}"},
     "text-align-last": {"values": ["auto", "start", "end", "left", "right", "center", "justify"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
-    "text-justify": {"values": ["auto", "none", "inter-word", "inter-character"], "initial": "&(lxb_css_property_text_justify_t) {.type = LXB_CSS_TEXT_JUSTIFY_AUTO}"},
+    # css-text-4 §7.5: `distribute` is a legacy value alias of `inter-character`. Chrome 159.0.8154.112 refuses `ruby`.
+    "text-justify": {"values": ["auto", "none", "inter-word", "inter-character"], "aliases": ["distribute"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "text-indent": {"values": ["_length", "_percentage", "_math", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.type = LXB_CSS_VALUE__LENGTH, .length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}}"},
-    "white-space": {"values": ["normal", "pre", "nowrap", "pre-wrap", "break-spaces", "pre-line"], "initial": "&(lxb_css_property_white_space_t) {.type = LXB_CSS_WHITE_SPACE_NORMAL}"},
+    "white-space": {"values": ["normal", "pre", "nowrap", "pre-wrap", "break-spaces", "pre-line"], "longhands": ["white-space-collapse", "text-wrap-mode"], "initial": "&(lxb_css_property_white_space_t) {.collapse = LXB_CSS_VALUE_COLLAPSE, .wrap = LXB_CSS_VALUE_WRAP}"},
+    # Chrome 159.0.8154.112 takes no `preserve-spaces` or `discard`, and no `avoid-orphans`.
+    "white-space-collapse": {"values": ["collapse", "preserve", "preserve-breaks", "break-spaces"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_COLLAPSE}"},
+    "text-wrap-mode": {"values": ["wrap", "nowrap"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_WRAP}"},
+    "text-wrap-style": {"values": ["auto", "balance", "stable", "pretty"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "text-wrap": {"values": [], "longhands": ["text-wrap-mode", "text-wrap-style"], "initial": "&(lxb_css_property_text_wrap_t) {.mode = LXB_CSS_VALUE_WRAP, .style = LXB_CSS_VALUE_AUTO}"},
     "tab-size": {"values": ["_number", "_length"], "initial": "&(lxb_css_property_tab_size_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 8, .is_float = false}}}"},
     "word-break": {"values": ["normal", "keep-all", "break-all", "break-word", "auto-phrase"], "initial": "&(lxb_css_property_word_break_t) {.type = LXB_CSS_WORD_BREAK_NORMAL}"},
     "line-break": {"values": ["auto", "loose", "normal", "strict", "anywhere"], "initial": "&(lxb_css_property_line_break_t) {.type = LXB_CSS_LINE_BREAK_AUTO}"},

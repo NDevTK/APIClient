@@ -2625,6 +2625,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
+#include "fixture/shadowhide.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -2791,6 +2792,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/textindent.h"
 #include "fixture/uasheet.h"
 #include "fixture/floatcaption.h"
+#include "fixture/captionrects.h"
+#include "fixture/textwrap.h"
+#include "fixture/textjustify.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3534,6 +3538,7 @@ TF_DOCS[] = {
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
+    { "shadowhide", HTML_SHADOWHIDE },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
@@ -3708,6 +3713,9 @@ TF_DOCS[] = {
     { "textindent", HTML_TEXTINDENT },
     { "uasheet", HTML_UASHEET },
     { "floatcaption", HTML_FLOATCAPTION },
+    { "captionrects", HTML_CAPTIONRECTS },
+    { "textwrap", HTML_TEXTWRAP },
+    { "textjustify", HTML_TEXTJUSTIFY },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },

@@ -615,6 +615,26 @@ lxb_dom_element_t *css_cascade_pass_anonymous_cell(lxb_dom_element_t *container,
     return lxb_dom_interface_element(&pe->element);
 }
 
+lxb_dom_element_t *css_cascade_pass_initial_box(lxb_dom_element_t *el)
+{
+    CssCascadeRecord *r = cp_held();
+    CpElement *slot = cp_slot(r, el);
+    LayoutJobCommit commit;
+    PseudoElement *pe;
+
+    for (pe = slot->pseudo; pe != NULL; pe = pe->next)
+        if (pe->cell_first == NULL && pseudo_element_anonymous(lxb_dom_interface_element(&pe->element)) != NULL)
+            return lxb_dom_interface_element(&pe->element);
+    layout_job_commit_begin(&commit, NULL, NULL);
+    pe = pseudo_element_create_anonymous_box(el);
+    pe->next = slot->pseudo;
+    slot->pseudo = pe;
+    slot = cp_slot(r, lxb_dom_interface_element(&pe->element));
+    slot->match_paid = slot->cascaded_paid = true;
+    layout_job_commit_end(&commit);
+    return lxb_dom_interface_element(&pe->element);
+}
+
 PseudoElement *css_cascade_pass_anonymous_cell_known(lxb_dom_element_t *container, const lxb_dom_node_t *member, int kind)
 {
     PseudoElement *pe;

@@ -485,7 +485,6 @@ void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, v
     /* What Chrome 159.0.8154.112 gives an editing host, whose typed text has to stay in it and on its lines. */
     if (html_element_is_editing_host(el)) {
         sink(ud, "overflow-wrap", "break-word");
-        if (html_editing_host_is_plain(el)) css_hint_declare("white-space", "pre-wrap", sink, ud);
     }
     tag = lxb_dom_element_local_name(el, &taglen);
     if (tag == NULL) return;

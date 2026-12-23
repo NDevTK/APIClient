@@ -16,10 +16,12 @@
 #include "core/loader/script_compile.h"
 #include "check.h"
 #include "quickjs.h"
+#include "cutils.h"
 #include "quickjs-step.h"      /* the setters fork over an unknown `timeout`, the clearers over an unknown `id` */
 #include "core/agent_state.h"
 #include "core/timing/timer.h"
 #include "core/timing/event_loop.h"
+#include "core/events/report_exception.h"
 #include "core/frame/navigable.h"
 #include "core/frame/window_proxy.h"
 #include "core/html/ensure_can_compile_strings.h"   /* §8.7 step 1.5 (CSP §4.4.1) */
@@ -548,6 +550,9 @@ enum { TT_ARG_HANDLER = 0, TT_ARG_THIS, TT_ARG_NEST, TT_ARG_ID, TT_ARG_REPEAT, T
       "HTML §8.7 Timers timer initialization steps substeps 9.8.2-9.8.8 (otherwise: assert handler is a "      \
       "string, then create a classic script given handler, settings object, base URL, and fetch options, "     \
       "and run it)")                                                                                          \
+    X(TT_REPORT,                                                                                              \
+      "HTML §8.7 Timers timer initialization steps steps 9.7 and 9.8.8, the \"report\" of what the handler "    \
+      "threw")                                                                                                \
     X(TT_TAIL,                                                                                                \
       "HTML §8.7 Timers timer initialization steps steps 9.9-9.12 (the id and uniqueHandle re-checks, then "   \
       "the repeat's re-performance of the timer initialization steps or the map removal)")
@@ -561,12 +566,13 @@ typedef struct {
     /* The call of substep 9.7 or of 9.8.6, of which a task makes only one. */
     uint8_t   cphase;
     uint8_t   rphase;   /* substep 9.11's call */
-    /* Whether the handler threw, and the exception. Kept, because a throw does not stop substeps 9.9 to 9.12: a
-       `setInterval` handler that throws goes on firing. A string that does not parse ends the same way. */
+    /* What the handler threw, or a string that does not parse, until it is reported. A throw does not stop
+       substeps 9.9 to 9.12: a `setInterval` handler that throws goes on firing. */
     uint8_t   threw;
     JSValue   exc;
     ScriptCompile sc;   /* substep 9.8.5's script */
-    /* [this, handler, arguments] for substep 9.7, or [global, script] for 9.8.6. NULL before the first step. */
+    /* [this, handler, arguments] for substep 9.7, [global, script] for 9.8.6, or the report's call. NULL before
+       the first step. */
     JSValue  *cb;
     int       ncb;
     /* [this, g_id_rearm's function, handler, timeout, previousId, arguments] for substep 9.11. Apart from `cb`,
@@ -615,7 +621,7 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                    "§8.7 Timers's step 9 task was queued with fewer arguments than timer_run_due produces — the "
                    "handler, step 1's `thisArg`, its task's timer nesting level, and the `id`, `repeat` and "
                    "`timeout` substep 9.11 hands back come first, then the handler's arguments");
-            s->ncb = 2 + (s->hdr.argc - TT_ARG_N);
+            s->ncb = 2 + max_int(s->hdr.argc - TT_ARG_N, 1);   /* the report's call has one argument */
             s->nrcb = 5 + (s->hdr.argc - TT_ARG_N);
             s->cb = js_malloc(ctx, sizeof(JSValue) * (size_t)s->ncb);
             s->rcb = js_malloc(ctx, sizeof(JSValue) * (size_t)s->nrcb);
@@ -670,7 +676,8 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                    "means something between the call and this line already took it");
         }
         JS_FreeValue(ctx, out);
-        STEP_GOTO(s->hdr.stage, TT_TAIL, &s->cphase, NULL);
+        if (s->threw) STEP_GOTO(s->hdr.stage, TT_REPORT, &s->cphase, NULL);
+        else          STEP_GOTO(s->hdr.stage, TT_TAIL, &s->cphase, NULL);
         return JS_STEP_YIELD;
 
     /* Substep 9.8: compiles the string as a classic script and runs it as a call, so it is preemptible page
@@ -758,7 +765,7 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                        "context — a compile that answers JS_EXCEPTION leaves its completion live, so a null "
                        "here means something between the compile and this line already took it");
                 JS_FreeValue(ctx, cb_result);   /* no request was made to consume it */
-                STEP_GOTO(s->hdr.stage, TT_TAIL, &s->cphase, NULL);
+                STEP_GOTO(s->hdr.stage, TT_REPORT, &s->cphase, NULL);
                 return JS_STEP_YIELD;
             }
             /* Substep 9.8.6. */
@@ -783,6 +790,28 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
                    "means something between the call and this line already took it");
         }
         JS_FreeValue(ctx, out);
+        if (s->threw) STEP_GOTO(s->hdr.stage, TT_REPORT, &s->cphase, NULL);
+        else          STEP_GOTO(s->hdr.stage, TT_TAIL, &s->cphase, NULL);
+        return JS_STEP_YIELD;
+    }
+
+    /* Reported for the global of the handler's realm (Web IDL "invoke a callback function"), a string's for this
+       one's, before the repeat is read: an `error` listener that clears the interval ends it. */
+    STEP_ARM(TT_REPORT);
+    {
+        JSValue callee = s->cphase == 0 ? report_exception_callee(JS_GetCallRealm(ctx, handler)) : JS_UNDEFINED;
+
+        DCHECK(s->threw, "a timer task reached the report of a handler that threw nothing");
+        r = step_call_run(ctx, &s->cphase, s->cb, s->ncb, callee, JS_UNDEFINED, 1, (JSValueConst *)&s->exc,
+                          cb_result, &out, out_cb, out_argc);
+        JS_FreeValue(ctx, callee);
+        if (r > 0) return r;
+        DCHECK(r == 0 && !JS_IsException(out), "HTML §8.1.4.6 report an exception completed abruptly: its listeners' "
+                                               "throws are caught by DOM's inner invoke, so a step of it threw");
+        JS_FreeValue(ctx, out);
+        JS_FreeValue(ctx, s->exc);
+        s->exc = JS_UNDEFINED;
+        s->threw = 0;
         STEP_GOTO(s->hdr.stage, TT_TAIL, &s->cphase, NULL);
         return JS_STEP_YIELD;
     }
@@ -866,23 +895,11 @@ static int js_timer_task_step(JSContext *ctx, void *stp, JSValue cb_result, JSVa
         }
         /* HTML §8.1.7.3 step 2.7. */
         event_loop_set_timer_nesting(ctx, 0);
-        /* Named residual. Not covered: the report of an exception at substep 9.7. It is thrown as the task's
-           completion and reported after the re-arm. Next diff builds: a stage before TT_TAIL that runs
-           report_exception_run (core/events/report_exception.h). Absence shows as: a `window.onerror` that
-           clears the interval whose handler threw still lets it fire once more. */
-        if (s->threw) {
-            JSValue exc = s->exc;
-
-            s->exc = JS_UNDEFINED;
-            s->threw = 0;
-            JS_Throw(ctx, exc);   /* takes the state's reference */
-            return JS_STEP_ABRUPT;
-        }
         return JS_STEP_DONE;
     }
 }
 
-/* catches_abrupt, because a throw of the handler is held until substeps 9.9 to 9.12 have run. */
+/* catches_abrupt, because a throw of the handler is reported and substeps 9.9 to 9.12 run after it. */
 static const JSTrampStepDef TT_DEF = {
     sizeof(TimerTask), js_timer_task_step, NULL, 0,
     .catches_abrupt = 1,
