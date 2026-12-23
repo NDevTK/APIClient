@@ -2641,6 +2641,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gridtight.h"
 #include "fixture/varspace.h"
 #include "fixture/varpaint.h"
+#include "fixture/inlinecontext.h"
+#include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
 #include "fixture/varrollback.h"
 #include "fixture/mathnumber.h"
@@ -2724,6 +2726,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flexanonbase.h"
 #include "fixture/flexitembase.h"
 #include "fixture/flexratio.h"
+#include "fixture/flexshorthand.h"
+#include "fixture/flexcolumn.h"
 #include "fixture/rangetext.h"
 #include "fixture/willchange.h"
 #include "fixture/csstextderived.h"
@@ -3579,6 +3583,8 @@ TF_DOCS[] = {
     { "gridtight", HTML_GRIDTIGHT },
     { "varspace", HTML_VARSPACE },
     { "varpaint", HTML_VARPAINT },
+    { "inlinecontext", HTML_INLINECONTEXT },
+    { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
     { "varrollback", HTML_VARROLLBACK },
     { "mathnumber", HTML_MATHNUMBER },
@@ -3667,6 +3673,8 @@ TF_DOCS[] = {
     { "flexanonbase", HTML_FLEXANONBASE },
     { "flexitembase", HTML_FLEXITEMBASE },
     { "flexratio", HTML_FLEXRATIO },
+    { "flexshorthand", HTML_FLEXSHORTHAND },
+    { "flexcolumn", HTML_FLEXCOLUMN },
     { "rangetext", HTML_RANGETEXT },
     { "willchange", HTML_WILLCHANGE },
     { "csstextderived", HTML_CSSTEXTDERIVED },
@@ -17417,12 +17425,11 @@ TF_UNIT void box_paint_scratch_selftest(JSContext *ctx)
            census.decline[BOX_PAINT_DECLINE_PROPAGATED_TO_CANVAS] == 0u &&
            census.decline[BOX_PAINT_DECLINE_NO_REPLACED_CONTENT] == 0u &&
            census.decline[BOX_PAINT_DECLINE_UNBUILT_REPLACED] == 0u &&
-           census.decline[BOX_PAINT_DECLINE_UNBUILT_STEP] == 0u &&
            census.decline[BOX_PAINT_DECLINE_NO_OUTLINE] == 3u,
            "CSS 2.1 §E.2 \"Painting order\"'s walk over a four-element document recorded %u transparent, %u "
            "root-background, %u no-border-area, %u no-inline-context, %u no-characters, %u "
-           "propagated-to-canvas, %u no-replaced-content, %u unbuilt-replaced, %u unbuilt-step and %u "
-           "no-outline against its ten offers, where the derivation above gives 2, 1, 3, 3, five zeros and 3. These do NOT sum to "
+           "propagated-to-canvas, %u no-replaced-content, %u unbuilt-replaced and %u "
+           "no-outline against its ten offers, where the derivation above gives 2, 1, 3, 3, four zeros and 3. These do NOT sum to "
            "the offers and are not meant to — one offer is one §E.2 STEP and a step's sub-list can decline "
            "twice, which offer 2 and offer 4 above each do",
            census.decline[BOX_PAINT_DECLINE_TRANSPARENT],
@@ -17433,7 +17440,6 @@ TF_UNIT void box_paint_scratch_selftest(JSContext *ctx)
            census.decline[BOX_PAINT_DECLINE_PROPAGATED_TO_CANVAS],
            census.decline[BOX_PAINT_DECLINE_NO_REPLACED_CONTENT],
            census.decline[BOX_PAINT_DECLINE_UNBUILT_REPLACED],
-           census.decline[BOX_PAINT_DECLINE_UNBUILT_STEP],
            census.decline[BOX_PAINT_DECLINE_NO_OUTLINE]);
     printf("@PAINT scratch-ink ok=%d offers=%u marks=%zu inked=%u silent=%u unbuilt=%u stopped=%u\n",
            ok ? 1 : 0, offers, dl.n, census.outcome[BOX_PAINT_INKED], census.outcome[BOX_PAINT_SILENT],
@@ -20477,7 +20483,7 @@ static void abi_paint(const char *dir, const char *doc_id, const char *url)
         static const char *const DECLINE_LABEL[] = {
             "transparent", "propagated-to-canvas", "root-background", "no-border-area",
             "no-inline-context", "no-characters", "no-replaced-content", "unbuilt-replaced",
-            "unbuilt-step", "hidden", "no-outline",
+            "hidden", "no-outline",
         };
         int put_n;
 

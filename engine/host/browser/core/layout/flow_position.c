@@ -486,18 +486,44 @@ static bool fp_is_on_a_line_box(lxb_dom_element_t *el)
    The frame is the establishing box's content box: its origin (this function, one level up) plus CSS 2 §8.1's
    leading border and padding, as §10.1's second case composes it below. CSSOM View §6's `getClientRects` asks
    core/layout/line_box.h for the whole list via core/dom/element_view.c. */
-bool flow_inline_box_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *count)
+static CssPx fp_relative_offset(lxb_dom_element_t *el, bool vertical);
+static bool fp_relative_offset_ask(lxb_dom_element_t *el);
+
+bool flow_inline_shift_ask(lxb_dom_element_t *el, lxb_dom_element_t *style, CssPx out[2])
+{
+    lxb_dom_element_t *n;
+
+    out[0] = out[1] = css_px(0.0);
+    for (n = el; n != style; n = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(n)))) {
+        DCHECK(n != NULL, "an inline box's translation was asked over lines another box establishes");
+        if (!fp_relative_offset_ask(n)) return false;
+        out[0] = css_px_add(out[0], fp_relative_offset(n, false));
+        out[1] = css_px_add(out[1], fp_relative_offset(n, true));
+    }
+    return true;
+}
+
+void flow_inline_shift(lxb_dom_element_t *el, lxb_dom_element_t *style, CssPx out[2])
+{
+    LAYOUT_READ(flow_inline_shift_ask(el, style, out));
+}
+
+/* `flow_inline_box_rects_ask`'s rectangles, with `el`'s own translation where `own`. */
+static bool fp_inline_box_rects_ask(lxb_dom_element_t *el, bool own, FlowRect **out, size_t *count)
 {
     lxb_dom_element_t *style = NULL;
     LineBoxFragment *frags = NULL;
     FlowRect *rects;
     FlowPoint o;
+    lxb_dom_element_t *over;
+    CssPx shift[2];
     char ebuf[160], sbuf[160];
     size_t n, i;
 
     DCHECK(el != NULL && out != NULL,
            "CSS 2 §9.4.2's fragment rectangles were asked for with no element or nowhere to report them");
     if (!line_box_inline_boxes_ask(el, &style, &frags, &n)) return false;
+    over = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el)));
     DCHECKF(n >= 1 && frags != NULL && style != NULL,
            "%s, establishing box %s, %zu fragment(s) reported%s: "
            "CSS 2 §9.4.2's fragments were reported as none for an inline-level box that generates one. That "
@@ -509,10 +535,12 @@ bool flow_inline_box_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *co
     /* §10.1's second case, as the block-level arm composes it: where the establishing box's in-flow content
        starts (its origin, where a float, an out-of-flow ancestor or a vertical mode crashes by its own section),
        which line_box.h measures from. */
-    if (!flow_content_origin_ask(style, &o)) {
+    if (!flow_content_origin_ask(style, &o) || !flow_inline_shift_ask(own ? el : over, style, shift)) {
         layout_job_scratch_free(frags);
         return false;
     }
+    o.x = css_px_add(o.x, shift[0]);
+    o.y = css_px_add(o.y, shift[1]);
     rects = layout_job_scratch_alloc(n * sizeof *rects);
     CHECK(rects != NULL, "out of memory placing CSS 2 §9.4.2's box fragments — one entry per fragment of one "
                          "inline box, so a failure here is the physical floor");
@@ -534,6 +562,7 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
     lxb_dom_element_t *style = NULL;
     LineBoxFragment *frags = NULL;
     FlowRect *rects;
+    CssPx shift[2];
     FlowPoint o;
     size_t n, i;
 
@@ -541,10 +570,13 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
            "CSSOM View §9's text rectangles were asked for with no Text node or nowhere to report them");
     if (!line_box_text_fragments_ask(text, start, end, &style, &frags, &n)) return false;
     /* §10.1's second case over the establishing box, as `flow_inline_box_rects_ask` composes it. */
-    if (!flow_content_origin_ask(style, &o)) {
+    if (!flow_content_origin_ask(style, &o) || !flow_inline_shift_ask(box_tree_parent(box_tree_child_of_node((lxb_dom_node_t *)text)),
+                                                                      style, shift)) {
         layout_job_scratch_free(frags);
         return false;
     }
+    o.x = css_px_add(o.x, shift[0]);
+    o.y = css_px_add(o.y, shift[1]);
     rects = layout_job_scratch_alloc((n ? n : 1) * sizeof *rects);
     CHECK(rects != NULL, "out of memory placing CSSOM View §9's text rectangles");
     for (i = 0; i < n; i++) {
@@ -559,6 +591,11 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
     return true;
 }
 
+bool flow_inline_box_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *count)
+{
+    return fp_inline_box_rects_ask(el, true, out, count);
+}
+
 size_t flow_inline_box_rects(lxb_dom_element_t *el, FlowRect **out)
 {
     size_t n = 0;
@@ -567,14 +604,14 @@ size_t flow_inline_box_rects(lxb_dom_element_t *el, FlowRect **out)
     return n;
 }
 
-/* The origin of a box §9.4.2 places: its first fragment's corner, which is also an atomic inline-level box's
-   only one ("single opaque box"), so callers need not know which they hold. */
+/* The origin of a box §9.4.2 places, before its own translation, which its question's body adds: its first fragment's corner,
+   which is also an atomic inline-level box's only one ("single opaque box"), so callers need not know which they hold. */
 static bool fp_line_box_origin(lxb_dom_element_t *el, FlowPoint *out)
 {
     FlowRect *rects = NULL;
     size_t n = 0;
 
-    if (!flow_inline_box_rects_ask(el, &rects, &n)) return false;
+    if (!fp_inline_box_rects_ask(el, false, &rects, &n)) return false;
     out->x = rects[0].x;
     out->y = rects[0].y;
     layout_job_scratch_free(rects);
@@ -828,10 +865,13 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, bool for
            placed as `flow_inline_box_rects_ask` places a fragment. */
         lxb_dom_element_t *est = NULL;
         UsedValueInlineCb r;
+        CssPx shift[2];
         FlowPoint o;
 
-        if (!used_value_inline_cb_ask(anc, &est, &r) || !flow_content_origin_ask(est, &o)) return false;
-        *out = vertical ? css_px_add(o.y, r.top) : css_px_add(o.x, r.left);
+        if (!used_value_inline_cb_ask(anc, &est, &r) || !flow_content_origin_ask(est, &o) ||
+            !flow_inline_shift_ask(anc, est, shift))
+            return false;
+        *out = vertical ? css_px_add(css_px_add(o.y, shift[1]), r.top) : css_px_add(css_px_add(o.x, shift[0]), r.left);
         return true;
     }
     }
@@ -1011,6 +1051,8 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
     CssPx     top, x, y;
 
     if (cb == NULL) return true;
+    /* A block an inline box is broken around is moved by that box too, whose lengths may not be held. */
+    if (box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el))) != cb) return true;
     /* A button's and a table cell's content offsets are asks (core/layout/button_layout.h, table_height.h), which this peek
        may not make. */
     if (button_layout_flow_root((lxb_dom_element_t *)cb) ||
@@ -1078,7 +1120,7 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
     lxb_dom_node_t *n;
     lxb_dom_element_t *cb;
     FlowPoint o;
-    CssPx top;
+    CssPx top, shift[2];
     /* `vbuf` holds a computed value at two sites and a node name at the third, so it is sized for the wider. */
     char nbuf[160], vbuf[160];
 
@@ -1153,10 +1195,13 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
            "come apart",
            box_subject(el, nbuf, sizeof nbuf), box_subject_node(n->parent, vbuf, sizeof vbuf));
     if (!flow_content_origin_ask(cb, &o) || !block_flow_child_top_ask(el, &top) ||
-        !used_value_offset_operands_ask(el, false))
+        !used_value_offset_operands_ask(el, false) ||
+        !flow_inline_shift_ask(box_tree_parent(box_tree_child_of_node(n)), cb, shift))
         return false;
-    p.x = css_px_add(o.x, fp_left_offset(el, used_value_containing_block_width(el)));
-    p.y = css_px_add(o.y, top);
+    /* CSS 2.2 §9.2.1.1 "Anonymous block boxes": "When such an inline box is affected by relative positioning, any resulting
+       translation also affects the block-level box contained in the inline box." */
+    p.x = css_px_add(css_px_add(o.x, shift[0]), fp_left_offset(el, used_value_containing_block_width(el)));
+    p.y = css_px_add(css_px_add(o.y, shift[1]), top);
     /* The one arm with a second route to its number, reported through `*cb_out`; the others leave it NULL. */
     *cb_out = cb;
     *out = p;

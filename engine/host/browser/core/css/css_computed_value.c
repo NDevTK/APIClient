@@ -2352,6 +2352,17 @@ static bool cv_tab_size_of(lxb_dom_element_t *el, char *spec, CssTabSize *out)
         /* §4.2: "Negative values are not allowed." */
         return out->number >= 0.0;
     }
+    if (css_math_is_lone_function(spec, strlen(spec))) {
+        CssComputedFont slot;
+        CssFontMetrics font = css_computed_font_metrics(&slot, el, "tab-size");
+
+        if (css_length_math_number(css_cv_realm(el), &font, spec, &out->number)) {
+            free(spec);
+            out->is_number = true;
+            out->number = out->number > 0.0 ? out->number : 0.0;
+            return true;
+        }
+    }
     if (!css_length_is_length(spec)) { free(spec); return false; }
     if (!computed_length(el, "tab-size", spec, &len)) return false;
     DCHECK(len.kind == CSS_LENGTH_ABSOLUTE,
