@@ -89,7 +89,7 @@ static double sb_ratio(lxb_dom_node_t *n)
 
 static bool sb_is_container(lxb_dom_element_t *el) { return scroll_container_is(el) && !replaced_element_is(el); }
 
-static CssPx sb_thickness(lxb_dom_element_t *from);
+static CssPx sb_thickness(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool side);
 
 /* ---- the question ------------------------------------------------------------------------------------------ */
 
@@ -128,11 +128,13 @@ static bool sb_exceeds_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool x, b
     return ready;
 }
 
-/* Whether the content beside both bars is past an edge of the whole box, which they are no part of. */
-static bool sb_exceeds_whole_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool *out)
+/* Whether the content where the container has bars `x` and `y` is past an edge of the whole box, which its bars and gutters are
+   no part of. Bars that are there for each other or for the gutters alone go (TryRemovingAutoScrollbars). */
+static bool sb_exceeds_whole_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const SbStyle *s, bool x, bool y, bool *out)
 {
     const double ratio = sb_ratio(lxb_dom_interface_node(el));
-    const SizingContext outer = sizing_context_try(doc != NULL ? doc : lxb_dom_interface_node(el), true, true, false);
+    const SizingContext outer = sizing_context_try(doc != NULL ? doc : lxb_dom_interface_node(el), x, y, false);
+    const int taken[2] = { s->gutters != 0 ? s->gutters : y ? 1 : 0, x ? 1 : 0 };
     CssPx area[2], room[2];
     bool ready = true;
 
@@ -142,9 +144,18 @@ static bool sb_exceeds_whole_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, boo
                         : !scrolling_area_element_ask(el, k == 1, &area[k]) || !used_value_padding_edge_ask(el, k == 1, &room[k]));
     sizing_context_try_end(outer);
     *out = false;
-    for (int k = 0; k < 2 && ready; k++)
-        if (floor(area[k].px * ratio + 0.5) > floor(css_px_add(room[k], sb_thickness(el)).px * ratio + 0.5)) *out = true;
+    for (int k = 0; k < 2 && ready; k++) {
+        if (taken[k] != 0) room[k] = css_px_add(room[k], css_px_scale(sb_thickness(doc != NULL ? NULL : el, doc, k == 0), taken[k]));
+        if (floor(area[k].px * ratio + 0.5) > floor(room[k].px * ratio + 0.5)) *out = true;
+    }
     return ready;
+}
+
+/* Whether it may be past an edge with no bars tried, which gutters alone can make it. */
+static bool sb_exceeds_bare_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const SbStyle *s, bool *out)
+{
+    *out = true;
+    return s->gutters == 0 || !s->asks.x || !s->asks.y || sb_exceeds_whole_ask(el, doc, s, false, false, out);
 }
 
 /* ---- the last layout's --------------------------------------------------------------------------------------- */
@@ -223,8 +234,11 @@ void scroll_bars_keep(LayoutQuestion q, bool has)
    for; and the bottom one where it is past the side beside whatever side bar there is. */
 static bool sb_from_none_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const SbStyle *s, bool *y)
 {
-    bool x = s->has.x;
+    bool x = s->has.x, bare;
 
+    *y = false;
+    if (!sb_exceeds_bare_ask(el, doc, s, &bare)) return false;
+    if (!bare) return true;
     if (!sb_exceeds_ask(el, doc, x, false, false, true, y)) return false;
     if (!*y && s->asks.x) {
         if (!sb_exceeds_ask(el, doc, x, false, false, false, &x)) return false;
@@ -234,8 +248,7 @@ static bool sb_from_none_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const S
 }
 
 /* The side bar by the last layout's pair, PaintLayerScrollableArea::UpdateAfterLayout: those of it that the content beside them
-   still calls for stay, `*stands` false where none does and the search begins from none. Two that are there for each other alone
-   (TryRemovingAutoScrollbars) do not. */
+   still calls for stay, `*stands` false where none does and the search begins from none. */
 static bool sb_from_last_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const SbStyle *s, SbPair last, bool *y, bool *stands)
 {
     bool x = s->has.x, wide;
@@ -247,7 +260,7 @@ static bool sb_from_last_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const S
         *stands = *y || (x && !last.y);
     }
     if (*stands && *y && x && last.y && s->asks.x) {
-        if (!sb_exceeds_whole_ask(el, doc, &wide)) return false;
+        if (!sb_exceeds_whole_ask(el, doc, s, true, true, &wide)) return false;
         *stands = wide;
     }
     return true;
@@ -260,11 +273,15 @@ bool scroll_bars_question_run(LayoutQuestion q, LayoutAnswer *a)
     lxb_dom_element_t *el = q.element;
     const SbStyle s = sb_style(window ? sb_window_from(doc) : el, window);
     const SbPair last = measured ? (SbPair){ false, false } : sb_last(doc != NULL ? doc : lxb_dom_interface_node(el));
-    bool x = s.has.x, y = s.has.y, stands;
+    bool x = s.has.x, y = s.has.y, stands = true;
 
     if (measured) return sb_exceeds_ask(el, NULL, x, y, true, false, &a->scroll_bar);
     if (!side) {
         if (s.asks.y && !sb_question_ask(el, sb_code(window, true), &y)) return false;
+        if (!y) {
+            if (!sb_exceeds_bare_ask(el, doc, &s, &stands)) return false;
+            if (!stands) return !(a->scroll_bar = false);
+        }
         if (last.x) {
             if (!sb_exceeds_ask(el, doc, true, y, false, false, &a->scroll_bar)) return false;
             if (a->scroll_bar) return true;

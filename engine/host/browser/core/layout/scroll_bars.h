@@ -30,7 +30,10 @@
 bool scroll_bar_ask(lxb_dom_element_t *el, bool side, bool *out);
 bool scroll_bar_window_ask(lxb_dom_node_t *doc, bool side, bool *out);
 /* The room they take on one axis, with the gutters `scrollbar-gutter` keeps at the sides, and what of it is before the content:
-   the vertical bar's under `rtl`, and one gutter of `both-edges`. */
+   the vertical bar's under `rtl`, and one gutter of `both-edges`.
+   Named residual. Not covered: Chrome 159.0.8154.112 leaves a gutter with no bar out of what the box scrolls by, and the end of
+   its content under it. Next diff builds: that range beside the scrolling area's. Absence shows as: a box with a `stable` gutter and
+   content wider than itself whose largest `scrollLeft` is 15 past Chrome's. */
 bool scroll_bars_room_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
 CssPx scroll_bars_px(lxb_dom_element_t *el, bool vertical);
 CssPx scroll_bars_leading_px(lxb_dom_element_t *el, bool vertical);

@@ -16,11 +16,15 @@
 #define CS_ID(name) LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR##name
 #define CS_STATE(name) LXB_SELECTORS_SCROLLBAR_##name
 
-/* ComputedStyle::HasCustomScrollbarStyle. */
-static bool cs_is(lxb_dom_element_t *el)
+/* Whether `el` has a rule for `id`: a part's own where it is the part. Its style is read first, which builds the match. */
+static bool cs_styled(lxb_dom_element_t *el, lxb_css_selector_pseudo_element_id_t id)
 {
-    return css_cascade_pass_pseudo_styled(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR);
+    (void)css_computed_display(el);
+    return css_cascade_pass_pseudo_styled(el, id);
 }
+
+/* ComputedStyle::HasCustomScrollbarStyle. */
+static bool cs_is(lxb_dom_element_t *el) { return cs_styled(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR); }
 
 lxb_dom_element_t *custom_scrollbar_source(lxb_dom_element_t *el, lxb_dom_element_t *root, lxb_dom_element_t *body)
 {
@@ -57,7 +61,7 @@ static bool cs_part_ask(lxb_dom_element_t *source, lxb_css_selector_pseudo_eleme
     lxb_dom_element_t *part = css_cascade_pass_scrollbar_part(source, id, state);
 
     if (!cssom_style_ask(part)) return false;
-    *out = css_cascade_pass_pseudo_styled(part, id) && !css_computed_display_is(part, CSS_KEYWORD_NONE) ? part : NULL;
+    *out = cs_styled(part, id) && !css_computed_display_is(part, CSS_KEYWORD_NONE) ? part : NULL;
     return true;
 }
 
