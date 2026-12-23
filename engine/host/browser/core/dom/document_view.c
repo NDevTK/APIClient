@@ -20,10 +20,8 @@
 #include "core/events/event_target.h"
 #include "core/frame/viewport.h"
 #include "core/idl_args.h"
-#include "core/layout/block_flow.h"
 #include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
-#include "core/layout/scroll_bars.h"
 #include "solver/concolic.h"
 #include "solver/rest_unit.h"
 
@@ -50,7 +48,6 @@ typedef struct {
     size_t taken;     /* the hit test's targets appended so far */
     uint32_t len;     /* the sequence's length, which a target of the last item's element does not grow */
     uint8_t started;
-    bool bounded, on_bar;   /* whether the point was told from the window's scroll bars, and is on one */
 } DvPointState;
 
 static void dv_point_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -107,20 +104,6 @@ static int dv_answer_none(JSContext *ctx, DvPointState *s, JSValue *presult)
     return JS_STEP_DONE;
 }
 
-/* A point on a scroll bar of the window is past the viewport: Chrome 159.0.8154.112 answers null there. */
-static bool dv_on_bar_ask(DvPointState *s, LayoutJobDrive *d)
-{
-    lxb_dom_node_t *doc = lxb_dom_interface_node(s->hit.root->owner_document);
-    CssPx w, h;
-
-    while (!s->bounded && block_flow_drive_deferred(d)) {
-        if (!scroll_bars_window_extent_ask(doc, false, &w) || !scroll_bars_window_extent_ask(doc, true, &h)) continue;
-        s->on_bar = s->hit.x > w.px || s->hit.y > h.px;
-        s->bounded = true;
-    }
-    return s->bounded;
-}
-
 static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                             JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -171,7 +154,7 @@ static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     if (rc) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(s->job);
-    done = layout_job_drive_begin_resting(&d) && dv_on_bar_ask(s, &d) && (s->on_bar || hit_test_ask(ctx, &s->hit, &d));
+    done = layout_job_drive_begin_resting(&d) && hit_test_ask(ctx, &s->hit, &d);
     layout_job_drive_end(&d);
     layout_job_leave(s->job);
     rest_unit_end();
@@ -183,7 +166,8 @@ static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         layout_job_rested(s->job);
         return JS_STEP_YIELD;
     }
-    if (s->on_bar) return dv_answer_none(ctx, s, presult);
+    /* A scroll bar of the window is past the viewport: Chrome 159.0.8154.112 answers null there. */
+    if (s->hit.on_bar) return dv_answer_none(ctx, s, presult);
     if (member == DV_FIRST) {
         /* Step 2's target, else step 3's root element. */
         target = hit_test_target(&s->hit);
