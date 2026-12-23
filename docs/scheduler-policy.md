@@ -56,6 +56,29 @@ Evidence (release host at 43ed782ac, eight seeds, two alternating rounds of 60 s
 
 Starting assumed flows earlier cost observed endpoints on twitch in both arms, and on slack and bbc in arm B, which started the most; notion gained in arm B. linear, vercel and airbnb were level. So the price stands, and its size stays a placeholder.
 
+## What a unit of work costs
+
+`core/timing/thread_work.h` prices each kind of engine work in the opcode unit. The rates come from the solver's thread on three saved sites (helix, linear, react.dev), sampled every 10 ms of its CPU, one release run of 150 s each at 63408ebf7 with a load of 6 to 11, on 2026-12-23. The interpreter, with the property reads, calls and concolic operations its opcodes make, came to 0.12 to 0.26 us a unit; 0.2 is the divisor.
+
+| kind | helix | linear | react.dev | units before | units now |
+|---|---|---|---|---|---|
+| compile, us a source byte or codegen input | 0.046 | 0.068 | 0.084 | 1 | 0.33 |
+| HTML parse, us a byte | 0.034 | 0.013 | 0.026 | 0.076 | 0.12 |
+| CSS parse, us a byte | 0.021 | 0.028 | 0.025 | 0.48 | 0.12 |
+| CSSOM build, us a byte | 0.086 | 0.22 | 0.25 | 0.35 | 0.92 |
+| XML parse, us a byte | | | 0.089 | 0.36 | 0.44 |
+| decode, us a byte | 0.005 | 0.010 | 0.008 | 0.04 | 0.04 |
+| layout question, us each | | 73 | 120 | 191 | 480 |
+| text shape, us a code point | | 0.51 | 0.47 | 1 | 2.4 |
+| style ask, us each | | 37 | 95 | 1 | 300 |
+| sheet emission, us a rule | 1.8 | 1.4 | 2.4 | 4.5 | 9 |
+| image decode, us an encoded byte | | | 0.035 | 0.09 | 0.18 |
+| Intl question, us a byte | | 0.29 | | 0.71 | 1.5 |
+| orphan take, us an entry | 0.26 | 0.19 | | 0.26 | 1.1 |
+| string domain, us a word | | | 0.003 | 0.026 | 0.016 |
+
+The collector took 0.035 us a unit of its work, 0.18 units where 0.23 was charged; its work per birth was 8 and 14 units on two of the sites and 293 on helix, so a birth is charged 1.9 units where 0.38 was. The style ask is the CPU of the style change event's walk over the asks charged. A fork took 23, 72 and 380 us (react.dev, linear, helix, whose worlds stand on deep async frames), 117 to 1900 units, against the 64 charged; that charge is also how the path's length counts, so it stands until the two are told apart. Not measured on a site: a sale's items, a park's bytes and visits, a box read, a header pair, a canvas pixel.
+
 ## Level 1: documents, site then document
 
 Where a window shows a page, the person's attention orders the solving instances before Level 1 does (session.rs's `stage`): one whose frontier is being written down goes first, since it gives memory back; then the page in view and the routes; and one that solves a page the person left only where nothing else is ready to step. With four steps out at once, the pages left take the steps the page in view leaves free. An older page's processes end, its frontier written to the park store, once the system's room is short (process.rs's `room_is_short`), the oldest first, and a page come back to resumes it. The order and the division of the room (DiskTier::room_parts: each process that serves the person one part, all that work one part between them) are the coordinator's judgment, with no site evidence yet. That they hold memory level is shown by testing/page_visits_native.mjs.
