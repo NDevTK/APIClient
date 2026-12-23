@@ -345,12 +345,12 @@ CssPx used_value_table_unassigned_px(lxb_dom_element_t *el, bool vertical);
 bool used_value_table_unassigned_height_ask(lxb_dom_element_t *el, CssPx *out);
 
 /* CSS 2.1 §10.3.2's and §10.6.2's default replaced size: the 300 x 150 rectangle for a replaced element with
-   no natural dimensions, capped by the device; `vertical` false is the width. It takes no realm: the cap is
+   no natural dimensions, capped by the device; `vertical` false is the width, at `el`'s effective zoom. It takes no realm: the cap is
    against the output device (core/frame/screen.h), one answer for the agent, which is what lets
    core/frame/viewport.c call it (a child navigable's viewport is this rectangle when its container has no
    author size, so a viewport-dependent value would define itself). used_value.c asserts the answer's domain
    is a single point. */
-CssPx used_value_default_replaced_size(bool vertical);
+CssPx used_value_default_replaced_size(lxb_dom_element_t *el, bool vertical);
 
 /* CSS 2.1 §10.3.2 "Inline, replaced elements"' five arms, as a content-box width in CSS pixels, over the
    natural dimensions `rep` states. `rep` is the caller's own `replaced_element_of` answer because HTML

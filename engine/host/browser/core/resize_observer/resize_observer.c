@@ -258,13 +258,13 @@ static CssPx ro_box_length(JSContext *rctx, lxb_dom_element_t *el, RoBoxOption b
         /* The two steps this arm performs set the size's attributes from "target’s border area inline length"
            and its block length — CSS 2.2 §8.1 "Box dimensions"' border edge on that axis, which
            core/layout/used_value.h owns for every consumer. */
-        return used_value_border_edge_px(el, vertical);
+        return css_unscaled_px(el, used_value_border_edge_px(el, vertical));
     case RO_BOX_CONTENT:
         /* …and this arm's from "target’s content area inline length" and its block length. §8.1's CONTENT box
            is NOT always what `used_value_px` answers — css-sizing §5 makes the used value refer to the border
            box under `box-sizing: border-box` — so used_value.h runs that conversion once, in the one place
            that owns its four terms, rather than each caller subtracting for itself. */
-        return used_value_content_px(el, vertical);
+        return css_unscaled_px(el, used_value_content_px(el, vertical));
     case RO_BOX_DEVICE_PIXEL_CONTENT:
         /* …and this arm's from the same content lengths "in integral device pixels". RESIZE OBSERVER §2.1
            says of this box that it "must contain integer values" and that "How a UA computes the device
@@ -549,8 +549,8 @@ static JSValue ro_create_and_populate_entry(JSContext *rctx, JSValueConst target
        consequence — so the two edges are asked only where a box exists, out of the same predicate step 3 used. */
     if (element_view_has_box(lxb_dom_interface_node(el)) &&
         element_view_fragment_kind(el) != ELEMENT_VIEW_FRAGMENTS_LINE_BOXES) {
-        pad_top = used_value_px(el, "padding-top");
-        pad_left = used_value_px(el, "padding-left");
+        pad_top = css_unscaled_px(el, used_value_px(el, "padding-top"));
+        pad_left = css_unscaled_px(el, used_value_px(el, "padding-left"));
     } else {
         pad_top = css_px(0.0);
         pad_left = css_px(0.0);
