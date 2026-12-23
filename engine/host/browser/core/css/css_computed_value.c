@@ -169,7 +169,8 @@ static bool cv_reads_parent(lxb_dom_element_t *e, CssPropertyId id)
 {
     const char *cascaded;
 
-    if (css_property_id_inherited(id) || id == CSS_PROPERTY_DISPLAY || id == CSS_PROPERTY_JUSTIFY_ITEMS) return true;
+    if (css_property_id_inherited(id) || id == CSS_PROPERTY_DISPLAY || id == CSS_PROPERTY_JUSTIFY_ITEMS || id == CSS_PROPERTY_ZOOM)
+        return true;
     cascaded = cssom_cascaded_borrowed(e, css_property_name(id));
     return cascaded != NULL && (css_defaulting_with(false, cascaded) == CSS_DEFAULTING_INHERITED ||
                                 css_pending_is(cascaded) || css_var_references(cascaded));
