@@ -2798,7 +2798,10 @@ void  flow_mark_pinned_value(void);
 int   flow_path_pinned(const Flow *f);
 /* Did another instance's flow's pin, held in that instance's store, reach this timeline? */
 int   flow_path_peer_pinned(const Flow *f);
-/* Is this flow this tool's own act: a drive of a function the page never called (`orphan`), a modelled user act
+/* How many drives of `orphan_chain` this flow's path has called. A rebuilt drive waits for its first call where its parked path
+   made it, and what it re-executes before that is the page's own run. */
+int   flow_drives_called(const Flow *f);
+/* Is this flow this tool's own act: a drive of a function the page never called (flow_drives_called), a modelled user act
    (`user_acts_n`: a scroll or a close request), a candidate session re-running the document with a payload this
    engine chose (`cand_src`, an @S sink candidate or a witness verification), or a timeline that took a delivery
    from such a flow (`path_peer_driven`)? All four are inherited by every fork. Read at the park and at every act, beside
