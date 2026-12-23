@@ -1864,6 +1864,15 @@ void flow_running_layout_written(void)
     flow_running_layout_drop();
 }
 
+void flow_running_viewport_scrolled(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc != NULL) pc->viewport_scrolls++;
+}
+
+uint64_t flow_running_viewport_scrolls(void) { return g_running != NULL ? g_running->pc.viewport_scrolls : 0; }
+
 const Flow *flow_running_cascade_writes(uint64_t *gen)
 {
     DCHECK(gen != NULL, "the running flow's cascade input generation was asked with nowhere to put it");
