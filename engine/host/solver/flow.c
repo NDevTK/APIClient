@@ -1084,10 +1084,16 @@ static void frontier_vt_serve(const Flow *f) {
        turn, which both call this, so the incremental maximum is exact. */
     if (v > g_vt) { g_vt = v; fam_refile_clock(); }
     /* The definition, asserted: `g_vt` is the largest coordinate on a ledger. It catches a second writer of
-       `earned` that does not serve the clock. O(members) and dev-only, as flow_is_min_weight, and paid once per
-       emission rather than per pick. */
-    DCHECK(acct_vt_leads(), "an account on its ledger stands above the frontier's clock — the clock must be the largest "
-                            "coordinate any such account holds, so a site credited an account without serving it");
+       `earned` that does not serve the clock. O(members) and dev-only, so it is asked of one emission in 1 + n/16
+       for a frontier of n members, as the order's oracle is of a pick (flow_pick). */
+#if APICLIENT_DEV
+    static int64_t serves;
+    const bool asked = serves++ % (1 + g_flows_n / 16) == 0;
+
+    DCHECK(!asked || acct_vt_leads(),
+           "an account on its ledger stands above the frontier's clock — the clock must be the largest coordinate any "
+           "such account holds, so a site credited an account without serving it");
+#endif
     /* And moving the clock is a rank change, raised at the writer: this value is a term of every unplaced account's
        weight, and the preempt hook's rival cache is correct only if every such move arrives through the frontier
        generation (engine.c: "the eligible set the hook ranks against is the same one the pick used"). Raised on
