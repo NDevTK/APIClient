@@ -232,6 +232,10 @@ void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has);
 bool css_cascade_pass_containing_block_held(lxb_dom_element_t *el, unsigned *which, lxb_dom_element_t **of);
 void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned which, lxb_dom_element_t *of);
 
+/* The same for whether `el` generates a sticky box or is moved by one (core/layout/sticky_position.c), a function of the same. */
+bool css_cascade_pass_sticky_held(lxb_dom_element_t *el, bool *out);
+void css_cascade_pass_sticky_hold(lxb_dom_element_t *el, bool moved);
+
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. Asking for it is reading `el`'s style
    (core/layout/layout_cost.h's layout_cost_read_style), once its match is closed. */
