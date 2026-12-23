@@ -9,7 +9,7 @@
 //!   cargo test --profile host-dev -p apiclient-engine --test engine_process_ends
 
 use std::ffi::OsStr;
-use std::io::Write;
+use std::io::{Read, Seek, Write};
 use std::time::{Duration, Instant};
 
 use apiclient_engine::instance::GrowingMemory;
@@ -17,7 +17,7 @@ use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_engine::protocol::{Call, Event, LEN_BYTES, MAX_FROM_ENGINE, frames_from_engine};
 use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::pump::{PeerEvent, Pump};
-use apiclient_sandbox::{END_GRACE, Exit, Priority, Role, Sandboxed, Spec, lockdown};
+use apiclient_sandbox::{CodeFile, END_GRACE, Exit, Priority, Role, Sandboxed, Spec, lockdown};
 
 const MODE: &str = "--stand-in";
 
@@ -86,6 +86,24 @@ fn stand_in(mode: &str) -> ! {
             put(&Event::Unit.encode());
             std::process::exit(0);
         }
+        "code" => {
+            let mut code = locked.code().expect("the zone's code file");
+            assert!(
+                code.write_all(b"other").is_err(),
+                "a sandboxed program wrote its code"
+            );
+            let mut held = Vec::new();
+            code.rewind().expect("the code file has a start");
+            code.read_to_end(&mut held).expect("the code file reads");
+            assert!(held == b"code", "{held:?}");
+            assert!(matches!(call(), Call::Module { compiled, .. } if compiled.is_empty()));
+            put(&Event::Ready.encode());
+            assert!(matches!(call(), Call::Step { .. }));
+            put(&Event::I32(1).encode());
+            assert_eq!(call(), Call::Teardown);
+            put(&Event::Unit.encode());
+            std::process::exit(0);
+        }
         "spill-own" => {
             assert!(matches!(call(), Call::Module { .. }));
             put(&Event::Ready.encode());
@@ -150,6 +168,10 @@ fn stand_in(mode: &str) -> ! {
 }
 
 fn spawn(pump: &Pump, mode: &str) -> EngineProcess {
+    spawn_with(pump, mode, None)
+}
+
+fn spawn_with(pump: &Pump, mode: &str, code: Option<&CodeFile>) -> EngineProcess {
     let me = std::env::current_exe().expect("this binary's path");
     EngineProcess::spawn_program_for_test(
         pump,
@@ -159,7 +181,7 @@ fn spawn(pump: &Pump, mode: &str) -> EngineProcess {
             OsStr::new(MODE),
             OsStr::new(mode),
         ],
-        b"not a module",
+        code,
     )
     .unwrap_or_else(|r| panic!("{}", r.0))
 }
@@ -178,6 +200,7 @@ fn records_and_end(pump: &Pump, mode: &str) -> (String, Exit) {
         ],
         env: &[],
         read: &[],
+        code: None,
         channel: child,
         priority: Priority::UserBlocking,
     })
@@ -281,6 +304,16 @@ fn main() {
     assert_eq!(honest.qjs_step(), Ok(7));
     assert_eq!(honest.qjs_teardown(), Ok(()));
     drop(silent);
+
+    // An engine process holds its code open and writes none of it. macOS hands no file over
+    // (macos/code_file.rs).
+    #[cfg(not(target_os = "macos"))]
+    {
+        let code = CodeFile::of(b"code").expect("a code file");
+        let mut held = spawn_with(&pump, "code", Some(&code));
+        assert_eq!(held.qjs_step(), Ok(1));
+        assert_eq!(held.qjs_teardown(), Ok(()));
+    }
 
     // A sealed engine process's DFAIL reaches the zone as its record and ends as the abort it is. The
     // control seals without routing its records: on Linux its panic's write to stderr is refused by the
