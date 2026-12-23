@@ -163,8 +163,9 @@ lxb_dom_element_t *css_parent_element(lxb_dom_element_t *el)
 }
 
 /* Whether `e`'s computed value for `id` is a function of its parent's: an inherited property's, an explicit `inherit`'s
-   (one a substitution may still produce counts), and the two whose own rule reads the parent's value, `display`
-   (css-display-3 §2.7 "Automatic Box Type Transformations") and `justify-items` (css-align-3 §7.1's `legacy`). */
+   (one a substitution may still produce counts), and the three whose own rule reads the parent's value, `display`
+   (css-display-3 §2.7 "Automatic Box Type Transformations"), `justify-items` (css-align-3 §7.1's `legacy`) and `zoom`
+   (css-viewport-1 §4's effective zoom). */
 static bool cv_reads_parent(lxb_dom_element_t *e, CssPropertyId id)
 {
     const char *cascaded;
