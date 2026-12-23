@@ -20,12 +20,12 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("free", "(i64)"),
     (
         "qjs_init",
-        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
+        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
     ),
     ("qjs_load", "i32()"),
     (
         "qjs_join",
-        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
+        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
     ),
     ("qjs_set_referenced", "(i32)"),
     ("qjs_set_arrival", "(i64)"),
