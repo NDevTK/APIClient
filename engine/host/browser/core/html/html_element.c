@@ -787,9 +787,14 @@ static bool eh_scripts_refused(JSContext *ctx, JSValueConst target)
     return scripting_disabled_for_node(n);
 }
 
+static const lxb_dom_element_t *eh_element_of(JSContext *ctx, JSValueConst target)
+{
+    return eh_is_element(ctx, target) ? lxb_dom_interface_element(node_of(target)) : NULL;
+}
+
 static const EventHandlerTerms EH_TERMS = {
     eh_is_body_or_frameset, eh_node_document_is_active, eh_node_document_global,
-    eh_is_element, eh_node_document, eh_form_owner, eh_scripts_refused,
+    eh_is_element, eh_node_document, eh_form_owner, eh_scripts_refused, eh_element_of,
 };
 
 /* §6.5 "Activation behavior of elements", click() step 1: a form control that is disabled. Both are asked,
