@@ -57,7 +57,10 @@ static void cis_orient(ImageOrientation o, double w, double h, double m[6])
 
 /* Named residual. Not covered: an `img` whose computed 'image-orientation' is `none`, drawn in its EXIF orientation all the
    same. Next diff builds: core/canvas/canvas_computed_style.h's read of the image's own style ahead of the drawing.
-   Absence shows as: a rotated photograph under that value drawn upright by drawImage and unrotated by Chrome. */
+   Absence shows as: a rotated photograph under that value drawn upright by drawImage and unrotated by Chrome.
+   Named residual. Not covered: an SVG image drawn at the scale of its destination; the frame at its natural size is resampled.
+   Next diff builds: core/svg/svg_image.h's raster at the drawn size. Absence shows as: an icon drawn enlarged that is soft
+   where Chrome's is sharp. */
 static CanvasImageUsability cis_image(JSContext *ctx, JSValueConst source, CanvasImageWork *work, CanvasImage *out)
 {
     lxb_dom_element_t *el = lxb_dom_interface_element(node_of(source));

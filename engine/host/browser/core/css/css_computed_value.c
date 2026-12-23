@@ -906,7 +906,7 @@ CssDisplay css_hypothetical_static_display(lxb_dom_element_t *el)
 
 /* ---- the BOX-MODEL LENGTHS' computed value ---------------------------------------------------------------- */
 
-/* THE REALM THE ELEMENT'S OWN DOCUMENT IS THE ACTIVE DOCUMENT OF, or NULL — which is what a relative unit
+/* The realm the element's own document is styled under (core/dom/document.h's document_style_realm_of), or NULL — which is what a relative unit
    absolutizes against, and it is the ELEMENT's and never the running flow's: an iframe's initial containing
    block is 300 CSS pixels wide and the top-level traversable's is 1280, so a `50vw` in one document is a
    different number from a `50vw` in the other and a remembered realm would answer both with whichever asked
@@ -920,7 +920,7 @@ static JSContext *css_cv_realm(lxb_dom_element_t *el)
            "a computed value was derived for an element whose node has no owner document — every node this "
            "engine mints belongs to the document that created it");
     if (n->owner_document == NULL) return NULL;
-    return document_active_realm_of(lxb_dom_interface_node(n->owner_document));
+    return document_style_realm_of(lxb_dom_interface_node(n->owner_document));
 }
 
 /* A computed value that IS an absolute length, with every other arm's field left in the one state a reader of

@@ -93,6 +93,8 @@
 
 #include "quickjs.h"
 
+#include "core/image/image_size.h"
+
 /* §4.8.4.3 "Processing model"'s IMAGE REQUEST STATE — the standard's own four values, quoted at their rows
    below. It is DECLARED HERE rather than kept private to the implementation because it is the fact HTML
    §15.4.2 "Images" decides its first-applicable-rule list on: whether an `img` is treated as a replaced
@@ -128,7 +130,7 @@ HtmlImageState html_image_current_request_state(JSContext *ctx, lxb_dom_element_
 /* css-images-3 §4.1 "Object-Sizing Terminology"'s NATURAL WIDTH AND HEIGHT of `el`'s current request, in CSS
    pixels — HTML §4.8.4.3's "to determine the DENSITY-CORRECTED natural width and height of an img element".
    False means the element has none, which §4.8.4.3 makes exactly the case of a current request that is not
-   available; `*w`/`*h` are then untouched.
+   available; `*out` is then untouched. An SVG image can lack any of the three.
    IT IS A SECOND ENTRY AND NOT TWO MORE OUT-PARAMETERS ON THE READER ABOVE, deliberately. That reader answers
    a STATE and a SETTLED bit; these are LENGTHS. Two answers of different kind taken from one call are free to
    be read into a variable named for the other, and a separate entry makes that mistake a different CALL —
@@ -136,8 +138,9 @@ HtmlImageState html_image_current_request_state(JSContext *ctx, lxb_dom_element_
    IT DOES NOT CREATE THE RECORD, for the reason spelled out above it: HTML §15.4.2's rules are read from a
    LAYOUT, core/layout/used_value.h derives every used value per read precisely so that measuring a box writes
    nothing into the running flow's COW delta, and an element with no record has no available request anyway. */
-bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double *w, double *h);
-/* The same in the orientation the caller draws the image in, its EXIF one where `respect`, with no style read. */
+bool html_image_natural_size(JSContext *ctx, lxb_dom_element_t *el, ImageNaturalSize *out);
+/* The width and height §4.8.4.3's default sizing makes of them, in the orientation the caller draws the image in, its EXIF one
+   where `respect`, with no style read. */
 bool html_image_drawn_dimensions(JSContext *ctx, lxb_dom_element_t *el, bool respect, double *w, double *h);
 
 /* §4.8.3's AGENT-WIDE DECLARATIONS — the class the per-element state hangs off, the argument declarations of

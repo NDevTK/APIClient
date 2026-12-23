@@ -518,6 +518,14 @@ JSContext *document_realm_of(const lxb_dom_node_t *n);
    is the real answer for those, and it is what makes `implementation.createHTMLDocument("").hasFocus()` false.
    `doc` must be a DOCUMENT node; anything else answers NULL. */
 JSContext *document_active_realm_of(const lxb_dom_node_t *doc);
+
+/* States that `doc`, which no navigable presents, is drawn within its realm's active document: an SVG image's document, or an
+   SVG resource document a reference draws from (core/svg/svg_document_load.h). Asked once, at its creation. */
+void document_set_drawn(const lxb_dom_node_t *doc);
+bool document_is_drawn(const lxb_dom_node_t *doc);
+/* The realm whose viewport, fonts and preferences `doc`'s style is computed under: the one that presents it, or for a document
+   drawn in another that one's. NULL where neither, as for a DOMParser document. */
+JSContext *document_style_realm_of(const lxb_dom_node_t *doc);
 /* HTML's "the document's relevant global object" — what DOM §2.9's get the parent puts above a Document in the
    event path, and JS_NULL for a document with no browsing context. BORROWED: a realm owns its global. It is a
    fact about THAT DOCUMENT and not about whoever is running, which a caller reading the realm's global instead

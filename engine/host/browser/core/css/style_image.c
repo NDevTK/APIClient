@@ -22,8 +22,7 @@
 #include "core/fetch/fetch.h"
 #include "core/frame/policy_container.h"
 #include "core/frame/viewport.h"
-#include "core/image/bitmap_image.h"
-#include "core/image/image_decoder.h"
+#include "core/image/image_resource.h"
 #include "core/layout/generated_content.h"
 #include "core/realm.h"
 #include "core/rendering/visual_update.h"
@@ -86,24 +85,15 @@ static const char *const si_deliver_steps[] = { SI_DELIVER_STAGES(JS_STEP_STAGE_
 typedef struct {
     JSStepHdr     hdr;       /* first: the driver writes the def and the operand bounds through it */
     bool          started;   /* the fields below are written */
-    JSValue       body;      /* the reply's body (owned), whose bytes the header decode borrows */
-    size_t        revealed;  /* the header decode's coordinate */
-    ImageDecoder *decoder;   /* the decode at `revealed`, a re-derivable cache (image_decoder_at) */
+    ImageResourceLoad image; /* the reply becoming image data */
 } SiDeliver;
-
-static void si_decoder_destroy(JSContext *ctx, void *p)
-{
-    (void)ctx;
-    image_decoder_free(p);
-}
 
 static void si_deliver_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
     SiDeliver *s = stp;
 
     if (!s->started) return;
-    v->val(ctx, &s->body);
-    v->cache(ctx, (void **)&s->decoder, si_decoder_destroy);
+    image_resource_load_visit(ctx, &s->image, v);
 }
 
 /* Captured: the resource's url and the load event delay its fetch raised, or null. An image is drawn whatever the reply's
@@ -112,35 +102,28 @@ static int si_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
 {
     SiDeliver *s = stp;
     JSValueConst reply = step_arg(&s->hdr, 0), delay = JS_StepClosureData(&s->hdr, 1);
-    ImageHeaderAnswer answer;
-    const unsigned char *bytes;
+    ImageResourceAnswer answer;
     const char *url;
     ImageHeader hdr;
-    size_t n = 0;
+    JSValue img;
 
     (void)cb_result; (void)out_cb; (void)out_argc;
     STEP_DISPATCH(SI_DELIVER_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(SID_REPLY);
-    s->started = true;
-    s->revealed = 0;
-    s->decoder = NULL;
-    s->body = JS_UNDEFINED;
     DCHECK(s->hdr.argc >= 1 && (JS_IsObject(reply) || JS_IsNull(reply)),
            "a style image's reply is neither the host's reply record nor null for a network error");
-    s->body = fetch_reply_body(ctx, reply);
+    image_resource_load_begin(ctx, &s->image, reply);
+    s->started = true;
     STEP_GOTO(s->hdr.stage, SID_HEADER, NULL);
     return JS_STEP_YIELD;
 
     STEP_ARM(SID_HEADER);
-    bytes = fetch_body_bytes(ctx, s->body, &n);
-    answer = image_decoder_header_step(&s->decoder, bytes, n, &s->revealed, &hdr);
-    if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
+    answer = image_resource_load_step(ctx, &s->image, reply, &img, &hdr);
+    if (answer == IMAGE_RESOURCE_RESTS) return JS_STEP_YIELD;
     url = JS_ToCString(ctx, JS_StepClosureData(&s->hdr, 0));
     CHECK(url != NULL, "css-images: OOM reading the address a style image's reply answered");
-    si_set(ctx, url, answer == IMAGE_HEADER_SIZED
-                         ? bitmap_image_new(ctx, bytes, n, &hdr, fetch_reply_type(ctx, reply) != FETCH_REPLY_OPAQUE)
-                         : JS_FALSE);
+    si_set(ctx, url, answer == IMAGE_RESOURCE_LOADED ? img : JS_FALSE);
     JS_FreeCString(ctx, url);
     /* A failed one changes the page too: a list item's marker is its `list-style-type` then (core/layout/list_marker.h). */
     visual_update_document_changed(document_associated(ctx));
