@@ -29,11 +29,12 @@ static const char HTML_CHECKACT[] =
     "caGet('caTerms').addEventListener('change', function caTermsChange() {"
     "  if (caVia) fetch('/api/ca/terms?on=' + caGet('caTerms').checked);"
     "});"
-    /* The handler property that one world replaces: each world's click runs that world's handler. */
+    /* The handler property that one world replaces: each world's click runs that world's handler. The replaced one is
+       code that world never calls, so the engine may call it there, under no event. */
     "var caArm = 'kept';"
-    "caGet('caWorld').onchange = function caWorldFirst() { fetch('/api/ca/world?h=' + caArm + '_first'); };"
+    "caGet('caWorld').onchange = function caWorldFirst() { fetch('/api/ca/world?h=' + caArm + (event ? '_first' : '_called')); };"
     "if (location.hash.length > 3) {"
-    "  caArm = 'set'; caGet('caWorld').onchange = function caWorldSecond() { fetch('/api/ca/world?h=' + caArm + '_second'); };"
+    "  caArm = 'set'; caGet('caWorld').onchange = function caWorldSecond() { fetch('/api/ca/world?h=' + caArm + (event ? '_second' : '_called')); };"
     "}"
     "</script>"
     TF_CANVAS_INK
