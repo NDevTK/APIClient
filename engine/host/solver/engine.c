@@ -10013,6 +10013,12 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, OrphanCallAt where) {
  * engine_orphan_resume). Its gate is the minting half: the line below adds a member to the frontier
  * (engine_sibling_assemble over decide_fork_arrival), and a non-forking session must gain none from inside itself,
  * which the fork seam asserts for every other door. */
+/* `f` is a drive row no more: a replay's row met the choice it is, or a flow with nothing left ran out of choices. What
+   it is now says which share it draws on. */
+static void engine_row_ends(Flow *f) {
+    f->row = 0;
+    flow_observed_class_moved(f);
+}
 static int engine_orphan_take(JSContext *ctx, Flow *f);
 static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int argc, int n);
 
@@ -10183,7 +10189,7 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     if (f->orphan_want && !JS_IsUndefined(f->orphan_claim_fn) &&
         decide_arrival_recorded(ORPHAN_SEED_WHY, orphan_member_key(f->orphan_chain[f->orphan_claim_at],
                                                                    f->orphan_chain_doc[f->orphan_claim_at])) == 1) {
-        f->row = 0;
+        engine_row_ends(f);
         return engine_orphan_resume(ctx, f, ORPHAN_CALL_AT_TAKE);
     }
     /* A row's fresh bodies first, then every one its world reaches. */
@@ -10544,7 +10550,7 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
            opened (an unwritten drive a sale's pick rebuilt), and any claimant no walk has reached yet. */
         if (recorded == 1 && claimant) {
             engine_orphan_claim_met(ctx, f, t.fn, t.argc);
-            f->row = 0;   /* the row's replay is the drive it made */
+            engine_row_ends(f);   /* the row's replay is the drive it made */
         }
         if (recorded == 0) {
             (void)decide_fork_arrival(ORPHAN_SEED_WHY, orphan_member_key(hash, doc), &dblob);
@@ -10778,7 +10784,7 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
                    "a replay's claim holds another body than the act its record's drive took");
             unit = engine_orphan_unit(engine_orphan_resume(ctx, f, ORPHAN_CALL_AT_TAKE));
             DCHECK(unit == STEP_UNIT_ORPHAN_RESUME, "a replay met its drive's recorded act and built no call");
-            f->row = 0;   /* the row's replay is the drive it made */
+            engine_row_ends(f);   /* the row's replay is the drive it made */
         }
         free(act);
         JS_FreeValue(ctx, fn);
@@ -11689,12 +11695,12 @@ static int engine_drive_row_step(JSContext *ctx, Flow *f, bool take_ended) {
     /* A replayed row whose record's take or act was not met here: the call leaves the path, as where a path has nothing
        left to run. */
     if (f->orphan_want && !JS_IsUndefined(f->orphan_claim_fn)) {
-        f->row = 0;
+        engine_row_ends(f);
         engine_orphan_seed_stand(f, engine_orphan_resume(ctx, f, ORPHAN_CALL_OFF_RECORD));
         return 0;
     }
     if (f->row & FLOW_ROW_ENDS) {   /* the flow that became it has only to finish */
-        f->row = 0;
+        engine_row_ends(f);
         g_step_unit = STEP_UNIT_DRIVE_ROW;
         return 0;
     }
@@ -11770,7 +11776,7 @@ static StepUnit engine_row_act(JSContext *ctx, Flow *f) {
              : engine_close_request_fork(doc, f) ? STEP_UNIT_CLOSE_REQUEST
              : engine_open_again(doc, f) ? STEP_UNIT_OPEN_AGAIN : STEP_UNIT_NONE;
         if (unit != STEP_UNIT_NONE) {
-            if (flow_frame(f) != NULL) f->row = 0;   /* the row's replay is the act it made */
+            if (flow_frame(f) != NULL) engine_row_ends(f);   /* the row's replay is the act it made */
             else engine_row_took(f, /*seed*/ false);
             return unit;
         }
