@@ -10,6 +10,7 @@
 #include "solver/attacker_window.h"
 #include "solver/concolic.h"
 #include "solver/flow.h"
+#include "solver/reclaim.h"
 #include "solver/world.h"
 
 /* The attacker page's document name in the world registry. A name the engine mints is `<creator>.<k>` and a
@@ -50,6 +51,51 @@ JSValue attacker_window_proxy(JSContext *ctx)
 bool attacker_window_is(JSValueConst proxy)
 {
     return attacker_window_names(world_doc_name(window_proxy_doc(proxy)));
+}
+
+/* The traversable of this agent no page opened, whose document this agent holds, or JS_UNDEFINED. Borrowed until the
+   next navigable is minted or released. */
+static JSValueConst attacker_window_first(void)
+{
+    int n = window_proxy_hosted_top_levels(NULL, 0);
+    JSValueConst *held = reclaim_malloc((size_t)(n ? n : 1) * sizeof *held), out = JS_UNDEFINED;
+
+    CHECK(held, "attacker window: OOM reading the hosted top-level traversables");
+    CHECK(window_proxy_hosted_top_levels(held, n) == n, "attacker window: the hosted top-level traversables changed "
+                                                        "between two reads of them");
+    for (int i = 0; i < n; i++)
+        if (!window_proxy_opened_by_page(held[i])) { out = held[i]; break; }
+    free(held);
+    return out;
+}
+
+JSContext *attacker_window_opened(JSContext *ctx)
+{
+    JSValueConst own = document_window_proxy(ctx), first;
+    JSValue cur = JS_DupValue(ctx, own), parent;
+    JSContext *out = ctx;
+
+    while (window_proxy_is(parent = window_proxy_parent_navigable(ctx, cur)) && !window_proxy_is_remote(parent)) {
+        JS_FreeValue(ctx, cur);
+        cur = parent;
+    }
+    JS_FreeValue(ctx, parent);
+    if (window_proxy_destroyed(cur) || window_proxy_opened_by_page(cur)) {
+        first = attacker_window_first();
+        if (window_proxy_is(first)) {
+            JS_FreeValue(ctx, cur);
+            cur = JS_DupValue(ctx, first);
+        }
+    }
+    if (JS_VALUE_GET_PTR(cur) != JS_VALUE_GET_PTR(own) && !window_proxy_destroyed(cur))
+        out = window_proxy_realm(ctx, cur);
+    JS_FreeValue(ctx, cur);
+    return out;
+}
+
+void attacker_window_routes(JSContext *ctx, bool *frame, bool *opener)
+{
+    document_message_routes(attacker_window_opened(ctx), frame, opener);
 }
 
 /* Named residual. Not covered: a victim whose Cross-Origin-Opener-Policy severs the opener while its framing

@@ -14,6 +14,7 @@
 #include "solver/act_list.h"   /* the acts a sighting's flow performed */
 #include "solver/body_text.h"  /* a body read back from its text */
 #include "solver/attack.h"     /* a verification's attack, composed as a PoC's is */
+#include "solver/attacker_window.h"
 #include "solver/witness_verify.h"   /* the queue an eligible witness is verified through */
 #include "solver/witness_set.h"      /* a witness's entries, shared with the witnesses under it */
 #include "solver/solve.h"            /* the request class an attacker-chosen host is handed to */
@@ -2927,7 +2928,7 @@ static void sight_source_visit(void *ud, const char *p, size_t n) {
     else json_buf_raw(&st->out, "null");
     if (!strcmp(kind, "cross-document-message")) {
         bool frame, opener;
-        document_message_routes(st->ctx, &frame, &opener);
+        attacker_window_routes(st->ctx, &frame, &opener);
         json_buf_raw(&st->out, ","); json_buf_key(&st->out, "messageRoutes"); json_buf_raw(&st->out, "[");
         if (frame) json_buf_str(&st->out, "frame");
         if (opener) { if (frame) json_buf_raw(&st->out, ","); json_buf_str(&st->out, "opener"); }
