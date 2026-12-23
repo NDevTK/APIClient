@@ -1751,15 +1751,30 @@ static char *decide_key(JSValueConst cond) {
    decision, so it must not consume a slot (a consumed slot would make the next branch read another's answer). */
 int decide_value_arm(JSValueConst cond)
 {
-    char *key = decide_key(cond);
+    bool negated;
+    char *key = decide_value_question(cond, &negated);
     int arm;
 
     if (!key) return -1;
-    arm = concolic_branch_decided(key);
+    arm = decide_question_arm(key, negated);
     free(key);
-    /* The key is the predicate's and the answer is this value's; for a negation they differ by the polarity,
-       the same XOR decide_branch applies to the arm it returns. -1 is not decided and has no complement. */
-    return arm < 0 ? arm : (arm ^ concolic_branch_neg(cond));
+    return arm;
+}
+
+char *decide_value_question(JSValueConst cond, bool *negated)
+{
+    DCHECK(negated != NULL, "a branch question was spelled with nowhere to put its polarity");
+    *negated = concolic_branch_neg(cond) != 0;
+    return decide_key(cond);
+}
+
+/* The key is the predicate's and the answer is the value's: they differ by the polarity, the same XOR decide_branch
+   applies to the arm it returns. -1 is not decided and has no complement. */
+int decide_question_arm(const char *question, bool negated)
+{
+    const int arm = concolic_branch_decided(question);
+
+    return arm < 0 ? arm : (arm ^ (negated ? 1 : 0));
 }
 
 /* The arrival slot `slot`, which a replay is passing over before it has landed, is owed in place: the record keeps
