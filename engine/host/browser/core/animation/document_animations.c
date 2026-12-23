@@ -12,9 +12,11 @@
 #include "core/animation/css_transition_events.h"
 #include "core/animation/css_transitions.h"
 #include "core/animation/document_animations.h"
+#include "core/dom/document.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/realm.h"
+#include "core/rendering/visual_update.h"
 #include "solver/flow.h"
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;
@@ -177,23 +179,6 @@ bool document_animations_pending(JSContext *docctx)
     return any;
 }
 
-bool document_animations_move_style(JSContext *docctx)
-{
-    JSValue record = document_animations_record(docctx), as = da_animations(docctx, record);
-    uint32_t i, n = da_len(docctx, as);
-    bool moves = false;
-
-    for (i = 0; i < n && !moves; i++) {
-        JSValue a = JS_GetPropertyUint32(docctx, as, i);
-
-        moves = animation_moves_style(docctx, a);
-        JS_FreeValue(docctx, a);
-    }
-    JS_FreeValue(docctx, as);
-    JS_FreeValue(docctx, record);
-    return moves;
-}
-
 /* A queued event runs the page's code where a listener for its type stands on its path. An event at the animation it
    is about (a playback event, §4.4.18) has that animation alone on its path, which is asked; one at an element (CSS
    Animations §4.2's) bubbles through the tree, whose listeners are not inspected. */
@@ -276,6 +261,7 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
 {
     JSValue record = document_animations_record(docctx), as, q, copy;
     uint32_t i, j, n;
+    bool moved = false;
     int task0 = 0, micro0 = 0, task1 = 0, micro1 = 0;
     const Flow *f = flow_running();
 
@@ -289,8 +275,10 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
     animation_hold_finish_notifications(record);
     for (i = 0; i < n; i++) {
         JSValue a = JS_GetPropertyUint32(docctx, as, i);
+        const bool moves = animation_moves_style(docctx, a);
 
         animation_frame_service(docctx, a);
+        if (moves && animation_sample(docctx, a)) moved = true;
         /* "Queueing animation events for any such animations": CSS Animations Level 2 §5.1's and CSS Transitions
            Level 2 §5.1's, compared across this new animation frame now that no pending task is left. */
         css_animations_frame_events(docctx, a);
@@ -298,6 +286,8 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
         JS_FreeValue(docctx, a);
     }
     animation_hold_finish_notifications(JS_UNDEFINED);
+    /* The time is an input of the document's styles only where an effect gives another value at it. */
+    if (moved) visual_update_document_changed(document_associated(docctx));
     /* Step 2: remove replaced animations. §5.5.2's test asks for each target property of an effect, and no
        effect here models its target properties. */
     for (i = 0; i < n; i++) {
