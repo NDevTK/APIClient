@@ -2651,6 +2651,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/varspace.h"
 #include "fixture/varpaint.h"
 #include "fixture/transformpaint.h"
+#include "fixture/sticky.h"
+#include "fixture/scrollextent.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
@@ -3597,6 +3599,8 @@ TF_DOCS[] = {
     { "varspace", HTML_VARSPACE },
     { "varpaint", HTML_VARPAINT },
     { "transformpaint", HTML_TRANSFORMPAINT },
+    { "sticky", HTML_STICKY },
+    { "scrollextent", HTML_SCROLLEXTENT },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
@@ -22610,11 +22614,10 @@ int main(int argc, char **argv) {
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
     /* A member read back whole stands at its coordinate from the start; one that waits there for a request the zone
        refused is never picked, and its series is not asked. */
-    if (resumed_doc) {
-        EngineFrontierCensus fc;
+    for (int i = 0; resumed_doc && flow_at(i); i++) {
+        const Flow *f = flow_at(i);
 
-        engine_frontier_census(&fc);
-        rs_rest = fc.restored_unasked;
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_stood_owed(f);
     }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&

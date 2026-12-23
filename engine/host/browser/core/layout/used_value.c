@@ -5832,6 +5832,23 @@ static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical)
            used_value_surround_ask(el, vertical);
 }
 
+bool used_value_declared_margins_ask(lxb_dom_element_t *el, bool vertical, CssPx out[2])
+{
+    const char *const name[2] = { vertical ? "margin-top" : "margin-left", vertical ? "margin-bottom" : "margin-right" };
+
+    for (int k = 0; k < 2; k++) {
+        CssLength m = css_computed_length(el, name[k]);
+
+        out[k] = css_px(0.0);
+        if (m.kind == CSS_LENGTH_KEYWORD) continue;
+        if (m.kind != CSS_LENGTH_ABSOLUTE &&
+            !(uv_grid_item_container(el) != NULL ? grid_track_columns_ask(uv_grid_item_container(el)) : uv_cb_width_ask(el)))
+            return false;
+        out[k] = m.kind == CSS_LENGTH_ABSOLUTE ? m.px : css_length_resolve_pct(m, used_value_containing_block_width(el));
+    }
+    return true;
+}
+
 bool used_value_margins_ask(lxb_dom_element_t *el, bool vertical)
 {
     LayoutAnswer a;

@@ -8342,6 +8342,7 @@ static inline int64_t flow_silence_us_to_sink(const Flow *f, double floor) {
    engine.c's yield decision asks the same question of the incumbent; a second spelling there would drift the day a
    second site learns to mark. */
 int flow_host_owed(const Flow *f) { return f->owed; }
+int flow_stood_owed(const Flow *f) { return f->owed || f->park_owed; }
 
 /* The members out of the order's index because they are host-owed (`g_owed_head`), linked so a wake reads the marked
    members and not the frontier. A member is on this list exactly when flow_host_owed says so. */
@@ -8361,20 +8362,9 @@ static void flow_owed_unlink(Flow *f) {
     f->owed_prev = f->owed_next = NULL;
 }
 
-long flow_restored_unasked(void) {
-    long n = 0;
-
-    for (int i = 0; flow_at(i); i++) {
-        const Flow *f = flow_at(i);
-
-        n += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
-    }
-    return n;
-}
-
 int flow_host_owed_count(void) {
     int n = 0;
-    for (int i = 0; i < g_flows_n; i++) if (flow_host_owed(FLOW_AT(i))) n++;
+    for (int i = 0; i < g_flows_n; i++) if (flow_stood_owed(FLOW_AT(i))) n++;
     return n;
 }
 

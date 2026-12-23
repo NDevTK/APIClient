@@ -19,9 +19,7 @@ static bool cc_out_of_flow(lxb_dom_element_t *el)
            css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED);
 }
 
-/* Whether `el` is a box css-masking-1 Appendix A's `clip` clips: absolutely positioned, with a box, and a
-   computed value other than `auto`. */
-static bool cc_clips(lxb_dom_element_t *el)
+bool clip_chain_clips(lxb_dom_element_t *el)
 {
     char *v;
     bool clips;
@@ -82,7 +80,7 @@ bool clip_chain_ask(lxb_dom_element_t *el, ClipChain which, struct LayoutJobDriv
     for (c = cc_first(el, which); c != NULL; c = clip_chain_containing_block(c))
         if (scroll_container_content_clip_is(c) && !element_view_client_rects_ask(c, d)) return false;
     for (c = el; c != NULL; c = cc_next(c)) {
-        if (!cc_clips(c)) continue;
+        if (!clip_chain_clips(c)) continue;
         /* Its own box, and the chain it stands in, which need not be `el`'s. */
         if (!element_view_client_rects_ask(c, d)) return false;
         for (lxb_dom_element_t *b = clip_chain_containing_block(c); b != NULL; b = clip_chain_containing_block(b))
@@ -130,7 +128,7 @@ bool clip_chain_clip_edge(const ElementViewFrame *frame, lxb_dom_element_t *c, C
 {
     CssPx box[4], r[4];
 
-    if (!cc_clips(c)) return false;
+    if (!clip_chain_clips(c)) return false;
     element_view_bounding_box_served_px(frame, c, box, asker);
     if (!css_computed_clip_region(c, box, r)) return false;
     cc_square(out, r);

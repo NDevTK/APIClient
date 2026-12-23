@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "check.h"
+#include "core/css/css_computed_value.h"
 #include "core/css/css_transform_matrix.h"
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/element_view.h"
@@ -11,6 +12,7 @@
 #include "core/dom/pseudo_element.h"
 #include "core/frame/viewport.h"
 #include "core/layout/scroll_container.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/used_value.h"
 #include "core/paint/paint_property_tree_builder.h"
 
@@ -19,6 +21,7 @@ typedef struct {
     lxb_dom_element_t *el;
     DisplayState       inside;      /* what is laid out inside it, once `has_inside` */
     lxb_dom_element_t *clipping;    /* the nearest of it and its flat-tree ancestors that `clip` cuts, once `has_clipping` */
+    uint32_t           stuck;       /* a sticky box's place, 0 until it has one */
     uint8_t            has_inside, has_clipping;
 } PptEntry;
 
@@ -39,6 +42,10 @@ struct PaintPropertyTreeBuilder {
     size_t              scroller_n, scroller_cap;
     PptPlane           *plane;                  /* innermost last */
     size_t              plane_n, plane_cap;
+    double            (*shift)[2];              /* each of the list's sticky boxes' own, as painted */
+    size_t              shift_cap;
+    lxb_dom_element_t **stick;                  /* the sticky boxes one box is moved by inside its containing block, outermost last */
+    size_t              stick_cap;
     /* The last state `clip` regions were laid under, whose clips the same question names again. */
     lxb_dom_element_t  *cut_by;
     uint32_t            cut_under, cut;
@@ -132,11 +139,72 @@ static DisplayState ppt_enter(PaintPropertyTreeBuilder *b, lxb_dom_element_t *c,
     return s;
 }
 
-/* Where the contents of the containing block of `el` stand and the overflow clips over them. */
+/* The place of sticky box `el` in place `in`, which its containing block's contents or a sticky box around it stand in. */
+static uint32_t ppt_stick(PaintPropertyTreeBuilder *b, lxb_dom_element_t *el, uint32_t in)
+{
+    PptEntry *e = ppt_entry(b, el);
+    DisplaySticky rule;
+    DisplayPlace place;
+
+    if (e->stuck != 0) return e->stuck;
+    memset(&rule, 0, sizeof rule);
+    memset(&place, 0, sizeof place);
+    for (int k = 0; k < 2; k++) {
+        lxb_dom_element_t *scroller = NULL;
+        double scroll = 0.0, base = 0.0;
+        uint32_t at = in;
+
+        rule.scroller[k] = DISPLAY_STICKY_UNMOVED;
+        for (; at != 0; at = b->out->place[at - 1].parent) {
+            const DisplayPlace *p = &b->out->place[at - 1];
+
+            if (p->sticky != 0) {
+                if (rule.outer[k] == 0) rule.outer[k] = at;
+                base += b->shift[p->sticky - 1][k];
+            } else if (p->matrix == 0 && (p->scroller == 0 || scroll_container_scrolls_axis(b->scroller[p->scroller - 1], k == 1))) {
+                rule.scroller[k] = p->scroller;
+                scroller = p->scroller == 0 ? NULL : b->scroller[p->scroller - 1];
+                scroll = p->at[k];
+                break;
+            }
+        }
+        sticky_position_axis(el, scroller, k == 1, &rule.axis[k]);
+        place.at[k] = -sticky_axis_shift(&rule.axis[k], scroll, base);
+    }
+    place.parent = in;
+    place.sticky = display_list_add_sticky(b->out, &rule);
+    if (place.sticky > b->shift_cap) {
+        b->shift_cap = b->shift_cap ? b->shift_cap * 2 : 8;
+        b->shift = realloc(b->shift, b->shift_cap * sizeof *b->shift);
+        CHECK(b->shift != NULL, "out of memory growing a paint's sticky boxes");
+    }
+    for (int k = 0; k < 2; k++) b->shift[place.sticky - 1][k] = -place.at[k];
+    return e->stuck = display_list_add_place(b->out, &place);
+}
+
+/* Where `el`'s own box stands, where its containing block's contents stand in `in`: in a place of its own where it is sticky, and in
+   that of the sticky boxes between the two, which are in flow and move it (an inline box, a table's row) though none of them is
+   its containing block. */
+static uint32_t ppt_stuck(PaintPropertyTreeBuilder *b, lxb_dom_element_t *el, lxb_dom_element_t *cb, uint32_t in)
+{
+    size_t n = 0;
+
+    for (lxb_dom_element_t *c = el; c != NULL && c != cb; c = css_parent_element(c)) {
+        if (sticky_position_is(c)) ppt_push(&b->stick, &b->stick_cap, n++, c);
+        if (ppt_is_root(b, c) || css_computed_keyword_is(c, "position", CSS_KEYWORD_ABSOLUTE) ||
+            css_computed_keyword_is(c, "position", CSS_KEYWORD_FIXED))
+            break;
+    }
+    while (n > 0) in = ppt_stick(b, b->stick[--n], in);
+    return in;
+}
+
+/* Where the box of `el` stands and the overflow clips over it. */
 static DisplayState ppt_around(PaintPropertyTreeBuilder *b, lxb_dom_element_t *el, const char *asker)
 {
     DisplayState s = { b->page, 0 };
     size_t n = 0;
+    bool on_root = false;
 
     for (lxb_dom_element_t *c = el;;) {
         lxb_dom_element_t *cb;
@@ -144,6 +212,8 @@ static DisplayState ppt_around(PaintPropertyTreeBuilder *b, lxb_dom_element_t *e
 
         if (ppt_is_root(b, c)) {
             s.place = b->plane[b->plane_n - 1].place;
+            if (n == 0) return s;
+            on_root = true;
             break;
         }
         cb = clip_chain_containing_block(c);
@@ -163,11 +233,15 @@ static DisplayState ppt_around(PaintPropertyTreeBuilder *b, lxb_dom_element_t *e
         lxb_dom_element_t *c = b->climb[--n];
         PptEntry *e;
 
+        /* A plane's own box stands on it, wherever the plane stands. */
+        if (!on_root) s.place = ppt_stuck(b, c, clip_chain_containing_block(c), s.place);
+        on_root = false;
         s = ppt_enter(b, c, s, asker);
         e = ppt_entry(b, c);
         e->inside = s;
         e->has_inside = 1;
     }
+    s.place = ppt_stuck(b, el, clip_chain_containing_block(el), s.place);
     return s;
 }
 
@@ -302,6 +376,8 @@ void paint_property_tree_builder_free(PaintPropertyTreeBuilder *b)
     free(b->climb);
     free(b->scroller);
     free(b->plane);
+    free(b->shift);
+    free(b->stick);
     free(b);
 }
 

@@ -61,6 +61,9 @@ void clip_region_free(ClipRegion *region);
 lxb_dom_element_t *clip_chain_containing_block(lxb_dom_element_t *el);
 /* What `c`'s overflow leaves of its contents in the coordinates of `frame` (core/dom/element_view.h), a corner square where it has no curve; false where it clips neither axis. */
 bool clip_chain_overflow_edge(const ElementViewFrame *frame, lxb_dom_element_t *c, ClipRRect *out, const char *asker);
+/* Whether `el` is a box css-masking-1 Appendix A's `clip` clips: absolutely positioned, with a box, and a computed value other
+   than `auto`. */
+bool clip_chain_clips(lxb_dom_element_t *el);
 /* What css-masking-1 Appendix A's `clip` leaves of `c` and of everything below it in the flat tree; false for none. */
 bool clip_chain_clip_edge(const ElementViewFrame *frame, lxb_dom_element_t *c, ClipRRect *out, const char *asker);
 

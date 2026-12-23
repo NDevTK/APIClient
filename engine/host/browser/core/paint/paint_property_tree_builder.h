@@ -2,6 +2,7 @@
  * and what cuts it, as numbers of the display list's records (core/paint/display_list.h's DisplayPlace and DisplayClip):
  *   - its box stands where its containing block's contents do: in the window for a box the viewport holds, on the page for
  *     one in the initial containing block, and otherwise in a place of its own for each scroll container above it;
+ *   - a sticky box, and what it moves, stands in a place of its own inside that;
  *   - on the plane of a transformed box, that box stands on the plane, and what is inside it follows from there;
  *   - it is under the clips core/paint/clip_chain.h finds over it, each standing where the box that makes it does, and none from
  *     beyond the plane it is on: those cut the plane's image.

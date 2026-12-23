@@ -37,6 +37,7 @@
 #include "core/layout/control_text.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/list_box.h"
@@ -1381,65 +1382,6 @@ static JSValue ev_client_px(JSContext *ctx, CssPx v)
                                 JS_NewFloat64(ctx, v.px));
 }
 
-/* A matrix entry that is the concrete number `k` in every world. */
-static bool ev_px_is(CssPx v, double k)
-{
-    return v.env == CSS_ENV_NONE && v.px == k;
-}
-
-/* §6's getClientRects() step 3's FIRST CONSTRAINT, PERFORMED — "Apply the transforms that apply to the element
-   and its ancestors." css-transforms-1 §2 "The Transform Rendering Model" is the algorithm that constraint
-   names without naming, and that section says so in its own words: "Transforms are also taken into account when
-   computing client rectangles exposed via the Element Interface Extensions, namely getClientRects() and
-   getBoundingClientRect(), which are specified in [CSSOM-VIEW]".
-   THE RECTANGLE ARRIVES AND LEAVES IN THE INITIAL CONTAINING BLOCK'S SPACE, which is the whole reason this is a
-   step of its own rather than four lines at each assembly arm. §2's current transformation matrix is composed
-   "starting from the viewport coordinate system", so it maps a DOCUMENT coordinate — and the conversion to a
-   CLIENT one is CSSOM VIEW §4's scroll subtraction, which must happen AFTER. The two used to be one expression
-   at each arm and the order was invisible: a translation commutes with the subtraction so either order answers
-   the same number, and a rotation does not, so the arm that is correct today would have gone silently wrong the
-   day the matrix gained a linear part.
-   A DOMRect IS AXIS-ALIGNED — Geometry Interfaces §3 gives it an `x`, a `y`, a `width` and a `height` and no
-   angle — so what §6 can report of a mapped border area is the SMALLEST RECTANGLE ENCLOSING ITS FOUR MAPPED
-   CORNERS, which is why a rotated box reports a rectangle wider than its own width in every user agent. The
-   four comparisons go through core/css/css_length.h's `css_px_min`/`css_px_max` rather than through `<` on the
-   examples, for that component's own stated reason: the loser at this viewport is the winner at another, so the
-   answer carries BOTH operands' environment facts and a C branch on the example would delete an arm. */
-static void ev_map_through_transforms(lxb_dom_element_t *el, lxb_dom_element_t *stop, CssPx *x, CssPx *y, CssPx *w, CssPx *h)
-{
-    CssTransformMatrix ctm = css_transform_matrix_within(el, stop);
-    CssPx cx[4], cy[4], min_x, min_y, max_x, max_y;
-    unsigned i;
-
-    /* An affine axis-aligned matrix that flips neither axis (the identity, a translation, a positive scale)
-       maps the origin to the enclosing rectangle's corner and scales each extent, which is that rectangle exactly
-       without `(y + h) - y`, a difference IEEE arithmetic need not return as `h`. */
-    if (ev_px_is(ctm.b, 0.0) && ev_px_is(ctm.c, 0.0) && ev_px_is(ctm.p, 0.0) && ev_px_is(ctm.q, 0.0) &&
-        ev_px_is(ctm.s, 1.0) && ctm.a.env == CSS_ENV_NONE && ctm.d.env == CSS_ENV_NONE && ctm.a.px >= 0.0 &&
-        ctm.d.px >= 0.0 && w->px >= 0.0 && h->px >= 0.0) {
-        css_transform_matrix_map(ctm, *x, *y, x, y);
-        *w = css_px_scale(*w, ctm.a.px);
-        *h = css_px_scale(*h, ctm.d.px);
-        return;
-    }
-    css_transform_matrix_map(ctm, *x, *y, &cx[0], &cy[0]);
-    css_transform_matrix_map(ctm, css_px_add(*x, *w), *y, &cx[1], &cy[1]);
-    css_transform_matrix_map(ctm, css_px_add(*x, *w), css_px_add(*y, *h), &cx[2], &cy[2]);
-    css_transform_matrix_map(ctm, *x, css_px_add(*y, *h), &cx[3], &cy[3]);
-    min_x = max_x = cx[0];
-    min_y = max_y = cy[0];
-    for (i = 1; i < 4; i++) {
-        min_x = css_px_min(min_x, cx[i]);
-        max_x = css_px_max(max_x, cx[i]);
-        min_y = css_px_min(min_y, cy[i]);
-        max_y = css_px_max(max_y, cy[i]);
-    }
-    *x = min_x;
-    *y = min_y;
-    *w = css_px_sub(max_x, min_x);
-    *h = css_px_sub(max_y, min_y);
-}
-
 /* §6's step 3 for one box fragment — "a DOMRect describing its border area": CSS 2 §8.1's border box, its two
    extents (core/layout/used_value.h) at its position (core/layout/flow_position.h), in the initial containing
    block's space. An inline box's border area is not an extent at a position (CSS 2 §10.3.1 and §10.6.1 say
@@ -1474,55 +1416,52 @@ static void ev_table_wrapper_px(lxb_dom_element_t *el, CssPx out[4])
 /* One rectangle of `el`'s from the initial containing block's space to client coordinates: §6's step 3's first
    constraint, css-transforms-1 §2's current transformation matrix, maps it ("starting from the viewport
    coordinate system", so before the conversion: a rotation does not commute with it), then CSSOM View §4's
-   scroll position is subtracted, but for a box the viewport holds in place. Applied to an element nothing transforms, the matrix is the identity. The
-   scroll containers the box is inside displace it first (core/dom/element_scroll_position.h), which is exact
-   when no transform stands between a scroll container and the box. */
+   scroll position is subtracted, but for a box the viewport holds in place. The matrix is taken where the scroll positions
+   put each box (css_transform_matrix_shown). */
 static void ev_client_rect_px(const EvTarget *t, lxb_dom_element_t *el, const CssPx in[4], CssPx out[4])
 {
-    CssPx x = in[0], y = in[1], w = in[2], h = in[3];
-    double dx, dy;
-    bool scrolls = element_scroll_position_displacement(el, &dx, &dy);
+    const bool scrolls = t->frame != NULL || element_scroll_position_window_moves(el);
 
-    if (t->frame != NULL) {
-        double rx, ry;
-
-        (void)element_scroll_position_displacement(t->frame->root, &rx, &ry);
-        dx -= rx;
-        dy -= ry;
-    }
-    x = css_px_sub(x, css_px(dx));
-    y = css_px_sub(y, css_px(dy));
-    ev_map_through_transforms(el, t->frame != NULL ? t->frame->root : NULL, &x, &y, &w, &h);
-    if (t->frame != NULL) {
-        out[0] = css_px_add(x, t->frame->x);
-        out[1] = css_px_add(y, t->frame->y);
-    } else {
-        out[0] = css_px_sub(x, css_px(scrolls ? viewport_window_scroll(t->dctx, false) : 0.0));
-        out[1] = css_px_sub(y, css_px(scrolls ? viewport_window_scroll(t->dctx, true) : 0.0));
-    }
-    out[2] = w;
-    out[3] = h;
+    memcpy(out, in, 4 * sizeof *out);
+    css_transform_matrix_map_rect(css_transform_matrix_shown(el, t->frame != NULL ? t->frame->root : NULL), out);
+    for (int a = 0; a < 2 && scrolls; a++)
+        out[a] = t->frame != NULL ? css_px_add(out[a], a == 0 ? t->frame->x : t->frame->y)
+                                  : css_px_sub(out[a], css_px(viewport_window_scroll(t->dctx, a == 1)));
 }
 
-bool element_view_layout_point_ask(lxb_dom_element_t *el) { return css_transform_matrix_current_ask(el); }
+bool element_view_layout_point_ask(lxb_dom_element_t *el)
+{
+    CssPx shift[2];
 
-/* ev_client_rect_px's three steps undone, last first. */
-void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2])
+    return css_transform_matrix_current_ask(el) && sticky_position_shift_ask(el, shift);
+}
+
+/* ev_client_rect_px's steps undone, last first. */
+bool element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2])
 {
     EvTarget t;
-    double dx, dy;
 
     ev_target_of_element(el, &t);
-    if (element_scroll_position_displacement(el, &dx, &dy)) {
+    if (element_scroll_position_window_moves(el)) {
         x = css_px_add(x, css_px(viewport_window_scroll(t.dctx, false)));
         y = css_px_add(y, css_px(viewport_window_scroll(t.dctx, true)));
     }
-    if (!css_transform_matrix_unmap(css_transform_matrix_current(el), x, y, &out[0], &out[1])) {
-        out[0] = x;
-        out[1] = y;
-    }
-    out[0] = css_px_add(out[0], css_px(dx));
-    out[1] = css_px_add(out[1], css_px(dy));
+    if (css_transform_matrix_unmap(css_transform_matrix_shown(el, NULL), x, y, &out[0], &out[1])) return true;
+    out[0] = x;
+    out[1] = y;
+    return false;
+}
+
+bool element_view_frame_point(lxb_dom_element_t *root, double x, double y, ElementViewFrame *out, double at[2])
+{
+    CssPx p[2];
+
+    memset(out, 0, sizeof *out);
+    out->root = root;
+    if (!element_view_layout_point_px(root, css_px(x), css_px(y), p)) return false;
+    at[0] = p[0].px;
+    at[1] = p[1].px;
+    return true;
 }
 
 /* §6's step 2's own question — "if the element HAS AN ASSOCIATED SVG LAYOUT BOX". The OUTERMOST `svg` element
@@ -1646,11 +1585,11 @@ static bool ev_client_rects_ask(const EvTarget *t)
     lxb_dom_element_t *el = lxb_dom_interface_element(t->node);
     ElementViewFragments kind;
     FlowPoint o;
-    CssPx w, h;
+    CssPx w, h, shift[2];
 
     if (!t->has_box || ev_has_svg_layout_box(t->node)) return true;
     /* Step 3's first constraint maps every rectangle through the transforms that apply (ev_client_rect_px). */
-    if (!css_transform_matrix_current_ask(el)) return false;
+    if (!css_transform_matrix_current_ask(el) || !sticky_position_shift_ask(el, shift)) return false;
     kind = element_view_fragment_kind(el);
     if (kind == ELEMENT_VIEW_FRAGMENTS_LINE_BOXES) {
         FlowRect *frags = NULL;
@@ -1719,13 +1658,15 @@ bool element_view_text_rects_ask(const lxb_dom_node_t *text, uint32_t start, uin
 {
     lxb_dom_node_t *p = ev_text_parent(text);
     FlowRect *r = NULL;
+    CssPx shift[2];
     size_t n = 0;
     bool done;
 
     if (!element_view_box_tests_ask(p)) return false;
     if (!element_view_subtree_has_boxes(p)) return true;
     done = flow_text_fragment_rects_ask(text, start, end, &r, &n) &&
-           css_transform_matrix_current_ask(lxb_dom_interface_element(p));
+           css_transform_matrix_current_ask(lxb_dom_interface_element(p)) &&
+           sticky_position_shift_ask(lxb_dom_interface_element(p), shift);
     layout_job_scratch_free(r);
     if (done) return true;
     DCHECK(layout_job_drive_spent(d) || layout_job_drive_pending(d),
@@ -1830,14 +1771,17 @@ bool element_view_caret_rect_px(const lxb_dom_node_t *n, uint32_t offset, CssPx 
     return true;
 }
 
-size_t element_view_client_rects_px(lxb_dom_element_t *el, CssPx (**out)[4])
+size_t element_view_client_rects_in_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx (**out)[4])
 {
     EvTarget t;
 
     DCHECK(el != NULL, "§6's getClientRects() was invoked as an internal algorithm with no element");
     ev_target_of_element(el, &t);
+    t.frame = frame;
     return ev_client_rects_px(&t, out);
 }
+
+size_t element_view_client_rects_px(lxb_dom_element_t *el, CssPx (**out)[4]) { return element_view_client_rects_in_px(NULL, el, out); }
 
 /* One axis of the enclosing box (`o` 0 for x, 1 for y): its low edge and its extent. When one rectangle
    supplies both extremes, its own extent is the answer: `(y + h) - y` need not be `h` in IEEE arithmetic, and a
@@ -1910,30 +1854,28 @@ void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *
     LayoutJobServed s;
     CssTransformMatrix t, at;
     FlowPoint corner;
-    CssPx x, y, e, f;
+    CssPx x, y, e, f, d[2], from[2] = { css_px(0.0), css_px(0.0) };
     double dx, dy, det;
     bool scrolls;
 
     layout_job_served_begin(&s, asker);
-    t = css_transform_matrix_within(el, stop);
+    t = css_transform_matrix_shown(el, stop);
     at = parent == stop ? css_transform_matrix_identity() : css_transform_matrix_within(parent, stop);
     corner = flow_border_box_origin(el);
     layout_job_served_end(&s);
     css_transform_matrix_map(at, corner.x, corner.y, &e, &f);
-    scrolls = element_scroll_position_displacement(el, &dx, &dy);
+    scrolls = element_scroll_position_displacement(el, d);
     if (outer != NULL) {
-        double rx, ry;
-
-        (void)element_scroll_position_displacement(outer->root, &rx, &ry);
-        x = css_px_sub(outer->x, css_px(dx - rx));
-        y = css_px_sub(outer->y, css_px(dy - ry));
+        (void)element_scroll_position_displacement(outer->root, from);
+        x = outer->x;
+        y = outer->y;
     } else {
-        x = css_px(-dx - (scrolls ? viewport_window_scroll(dctx, false) : 0.0));
-        y = css_px(-dy - (scrolls ? viewport_window_scroll(dctx, true) : 0.0));
+        x = css_px(scrolls ? -viewport_window_scroll(dctx, false) : 0.0);
+        y = css_px(scrolls ? -viewport_window_scroll(dctx, true) : 0.0);
     }
     /* The box's corner at a whole device pixel of the outer plane, as Chrome places a transformed box. */
-    dx = e.px + x.px - (outer != NULL ? outer->corner[0] : 0.0);
-    dy = f.px + y.px - (outer != NULL ? outer->corner[1] : 0.0);
+    dx = e.px - d[0].px + from[0].px + x.px - (outer != NULL ? outer->corner[0] : 0.0);
+    dy = f.px - d[1].px + from[1].px + y.px - (outer != NULL ? outer->corner[1] : 0.0);
     x = css_px_add(x, css_px(floor(dx * ratio + 0.5) / ratio - dx));
     y = css_px_add(y, css_px(floor(dy * ratio + 0.5) / ratio - dy));
     *env = t.a.env | t.b.env | t.c.env | t.d.env | t.e.env | t.f.env | t.p.env | t.q.env | t.s.env | x.env | y.env;
