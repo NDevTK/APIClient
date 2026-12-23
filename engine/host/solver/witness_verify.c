@@ -35,6 +35,7 @@ typedef struct {
     char *observe, *dident;
     int alias;
     char *dl; uint64_t *hash; uint32_t *doc; unsigned char *again; int nact;   /* WitnessVerifyActs, owned */
+    struct FlowAcct *acct;   /* the queuing flow's account, held until the seed (flow_route_hold) */
 } Verify;
 
 static Verify *g_vfy;
@@ -124,6 +125,7 @@ static Verify *append(const char *key, const char *src, const char *payload, con
     *v = (Verify){ .key = reclaim_strdup(key), .src = src ? reclaim_strdup(src) : NULL,
                    .payload = payload ? reclaim_strdup(payload) : NULL, .head = head ? reclaim_strdup(head) : NULL,
                    .composed = 1, .alias = -1 };
+    if (src) v->acct = flow_route_hold(flow_running());   /* not a key rebuilt from the cold tier, whose run stands */
     CHECK(v->key && (!src || v->src) && (!payload || v->payload) && (!head || v->head),
           "witness_verify: OOM queueing a verification");
     return v;
@@ -355,10 +357,14 @@ int witness_verify_seed(JSContext *ctx) {
         Flow *f;
 
         if (v->seeded) continue;
-        /* A fresh member from the baseline: it is entered like any new flow and explores like one, with the one
-           source substituted and any messages and drives of its own waiting for their listeners. No recorded path is installed, because the claim under test is that the value
-           alone reaches the request; a path would carry the assumptions being checked. */
-        f = flow_add_unseeded(ctx, JS_UNDEFINED, WORLD_NONE);
+        /* From the baseline, with the one source substituted and any messages and drives of its own waiting for their
+           listeners. No recorded path is installed, because the claim under test is that the value alone reaches the
+           request; a path would carry the assumptions being checked. Its work is the account's whose flow made the
+           sighting, as a search's candidate's is: on an account of its own it would run the document's whole load
+           ahead of a candidate standing before its sink. */
+        f = flow_add_on_route(ctx, v->acct);
+        flow_route_drop(v->acct);
+        v->acct = NULL;
         f->cand_src = reclaim_strdup(v->src);
         CHECK(f->cand_src, "witness_verify: OOM minting a verification flow");
         /* A delivery still to compose is the flow's own first work (delivery_compose_step). */
@@ -423,6 +429,7 @@ void witness_verify_free(void) {
         for (int k = 0; k < g_vfy[i].ng; k++) { free(g_vfy[i].gsrc[k]); free(g_vfy[i].gval[k]); free(g_vfy[i].ghead[k]); }
         free(g_vfy[i].gsrc); free(g_vfy[i].gval); free(g_vfy[i].ghead);
         delivery_compose_free(g_vfy[i].vc);
+        if (g_vfy[i].acct) flow_route_drop(g_vfy[i].acct);
         free(g_vfy[i].observe); free(g_vfy[i].dident);
         free(g_vfy[i].dl); free(g_vfy[i].hash); free(g_vfy[i].doc); free(g_vfy[i].again);
     }
