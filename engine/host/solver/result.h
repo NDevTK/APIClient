@@ -218,8 +218,8 @@ void result_page_error_info(JSContext *ctx, JSValueConst error_info);
 JSValue result_explored_throw(JSContext *ctx);
 /* …AND THE QUESTION THAT ANSWERS, asked with the same (message, throw site) pair every other reader of this
    surface is keyed by. 1 = the pair is this engine's exploration: a site declared it at the raise, or every
-   occurrence of it ever reported was raised on a forced path (engine_prov_of_running_path, read by
-   result_page_error at the report). 0 = some occurrence stood on a path nothing forced, which makes the pair
+   occurrence of it ever reported was raised on a path only exploration reaches (engine_path_explored, read by
+   result_page_error at the report). 0 = some occurrence stood on another path, which makes the pair
    the page's own; that is the population a regression lands in. The provenance half is a must-rest-on over
    every occurrence, never decremented by a retraction, because claiming forced wrongly hides a real page error.
    A stream host asks this when it prints STANDS and is told of a later reversal by RESULT_PAGE_ERROR_OWNED.
