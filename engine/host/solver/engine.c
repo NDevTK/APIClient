@@ -7656,8 +7656,10 @@ static void engine_arm_rereaches(Flow *sib, const Flow *parent, bool ahead_of_fr
             (long long)sib->pc.path_work, (long long)parent->pc.framed_work, (long long)parent->pc.path_work);
     sib->pc.birth_share = g_pass_open_share;
 }
-/* Banks to the site the running member stands at all the work its open step has retired and not yet banked to a
-   site, before the member moves off it, as the step's closing charge reads it (flow_age_running).
+static bool engine_turn_lasts(void);
+/* Banks all the work the running member's open step has retired and not yet banked, to the code site its work is
+   charged to (flow_pull_begin), before the member moves off the one it stands at, as the step's closing charge reads
+   it (flow_age_running).
    The rest of the step is charged at its end to wherever the member then stands. */
 static void engine_bank_step(Flow *f) {
     int64_t done = g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work;
@@ -7667,6 +7669,7 @@ static void engine_bank_step(Flow *f) {
             "retired (%lld) fell below what it already banked to sites (%lld) — both read the step's work counter",
             (long long)done, (long long)f->site_banked);
     flow_site_bank_running(done - f->site_banked);
+    if (!engine_turn_lasts()) flow_pull_end();
 }
 
 /* The running member stands at the site of an act the engine forces (solver/flow.h's FLOW_SITE_ACT, keyed by the
@@ -7755,6 +7758,7 @@ static void engine_turn_begin(void) {
     g_turn++;
     g_turn_work0 = flow_share_new_work();
     g_turn_repeats = false;
+    flow_pull_begin();
 }
 static bool engine_turn_lasts(void) {
     return !g_turn_repeats &&
@@ -21129,6 +21133,7 @@ static int engine_sched_slice(void) {
 
                 charged = flow_age_running(step_work, (int64_t)JS_FlowCompileWorkLife() - step_compile0, composed,
                                            frameless - composed);
+                if (!engine_turn_lasts()) flow_pull_end();
             }
             /* The stand's count and the coordinate are one quantity read two ways: quickjs counts down what the
                path retired under a page frame and the charge above added it. */
