@@ -1983,21 +1983,23 @@ void element_view_bounding_box_of(const CssPx (*r)[4], size_t n, CssPx out[4])
     free(kept);
 }
 
-void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *el, ElementViewFrame *out, double m[9],
-                              CssEnvSet *env, const char *asker)
+void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *el, ElementViewFrame *out,
+                              PlaneMap *map, CssEnvSet *env, const char *asker)
 {
     lxb_dom_element_t *stop = outer != NULL ? outer->root : NULL, *parent = css_parent_element(el);
     JSContext *dctx = document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
     const double ratio = viewport_device_pixel_ratio(dctx);
     LayoutJobServed s;
+    CssTransformMatrix3d full;
     CssTransformMatrix t, at;
     FlowPoint corner;
     CssPx x, y, e, f, d[2], from[2] = { css_px(0.0), css_px(0.0) };
-    double dx, dy, det;
+    double *m = map->m, dx, dy, det;
     bool scrolls;
 
     layout_job_served_begin(&s, asker);
-    t = css_transform_matrix_shown(el, stop);
+    full = css_transform_matrix_shown3d(el, stop);
+    t = css_transform_matrix3d_flatten(&full);
     at = parent == stop ? css_transform_matrix_identity() : css_transform_matrix_within(parent, stop);
     corner = flow_border_box_origin(el);
     layout_job_served_end(&s);
@@ -2030,8 +2032,15 @@ void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *
     m[6] = t.p.px;
     m[7] = t.q.px;
     m[8] = t.s.px;
+    for (int k = 0; k < 4; k++) map->z[k] = full.m[2][k].px;
+    for (int k = 0; k < 4; k++) *env |= full.m[2][k].env | full.m[k][2].env;
+    map->by_z[2] = full.m[3][2].px;
+    map->by_z[0] = full.m[0][2].px + x.px * map->by_z[2];
+    map->by_z[1] = full.m[1][2].px + y.px * map->by_z[2];
     if (m[6] != 0.0 || m[7] != 0.0 || !(m[8] > 0.0)) return;
     for (int k = 0; k < 6; k++) m[k] /= m[8];
+    for (int k = 0; k < 4; k++) map->z[k] /= m[8];
+    for (int k = 0; k < 3; k++) map->by_z[k] /= m[8];
     m[8] = 1.0;
     det = m[0] * m[4] - m[1] * m[3];
     if (det == 0.0) return;
@@ -2042,6 +2051,8 @@ void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *
     m[2] = m[5] = 0.0;
     out->corner[0] += out->x.px;
     out->corner[1] += out->y.px;
+    /* The depth where the frame's own offset, taken off a point of it, leaves the layout's. */
+    map->z[3] -= map->z[0] * out->x.px + map->z[1] * out->y.px;
     if ((m[1] == 0.0 && m[3] == 0.0 && fabs(m[0]) == fabs(m[4])) || (m[0] == 0.0 && m[4] == 0.0 && fabs(m[1]) == fabs(m[3]))) return;
     dx = out->corner[0] - floor(out->corner[0] * ratio + 0.5) / ratio;
     dy = out->corner[1] - floor(out->corner[1] * ratio + 0.5) / ratio;
@@ -2049,6 +2060,7 @@ void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *
     out->corner[1] -= dy;
     out->x = css_px_sub(out->x, css_px(dx));
     out->y = css_px_sub(out->y, css_px(dy));
+    map->z[3] += map->z[0] * dx + map->z[1] * dy;
     m[2] = m[0] * dx + m[1] * dy;
     m[5] = m[3] * dx + m[4] * dy;
 }

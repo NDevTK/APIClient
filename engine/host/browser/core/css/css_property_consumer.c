@@ -47,6 +47,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "appearance", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "aspect-ratio", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "backdrop-filter", CSS_CONSUMER_PAINT, CSS_REACH_LAYOUT, NULL, true },
+    { "backface-visibility", CSS_CONSUMER_PAINT, CSS_REACH_LAYOUT, NULL, true },
     { "background-attachment", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
     { "background-clip", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
     { "background-color", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },

@@ -49,6 +49,7 @@
 
 #include "core/css/css_length.h"
 #include "core/css/css_transform_function.h"
+#include "core/graphics/plane_map.h"
 
 /* The flattened 3x3: §12's six parameters in §12's own order (a = m11, b = m12, c = m21, d = m22, e = m41,
    f = m42) and the projective row p = m14, q = m24, s = m44, so a point maps to ((a x + c y + e) / w,
@@ -63,6 +64,9 @@ typedef struct {
 typedef struct {
     CssPx m[4][4];
 } CssTransformMatrix3d;
+
+/* css-transforms-2 §7's flattening of an element's 4x4 into its parent's plane: rows x, y, w over columns x, y, 1. */
+CssTransformMatrix css_transform_matrix3d_flatten(const CssTransformMatrix3d *m);
 
 /* §2's step 1 — "Start with the identity matrix." It is also the whole answer for an element no transform
    applies to, and that is a DERIVATION rather than a stand-in: mapping a point through the identity is the
@@ -108,9 +112,22 @@ CssTransformMatrix css_transform_matrix_within(lxb_dom_element_t *el, lxb_dom_el
    initial containing block, which the window's scroll moves. The caller has asked `el`'s displacement
    (core/layout/sticky_position.h) beside css_transform_matrix_current_ask. */
 CssTransformMatrix css_transform_matrix_shown(lxb_dom_element_t *el, lxb_dom_element_t *stop);
+/* The same before it is flattened, whose third row gives a point's depth in the 3D rendering context `el` is in, and whose third
+   column what a point off `el`'s own plane adds. The depth is `el`'s context's even where `stop` is beyond it. */
+CssTransformMatrix3d css_transform_matrix_shown3d(lxb_dom_element_t *el, lxb_dom_element_t *stop);
 
-/* Whether `el`'s own matrix can be more than a translation of its plane, so its box is painted on a plane of its own
-   (core/dom/element_view.h's ElementViewFrame). Read from computed values alone. */
+/* The outermost box of the 3D rendering context `el` is in (css-transforms-2 §4.1.2), `el` itself where it is in none. */
+lxb_dom_element_t *css_transform_context_root(lxb_dom_element_t *el);
+/* The map from `el`'s place in layout, with no scroll position, to that of what is around its context. */
+PlaneMap css_transform_context_map(lxb_dom_element_t *el);
+
+/* Whether `el` is laid on a plane of its own: its own matrix can be more than a translation of its plane, or it is in a 3D
+   rendering context (css-transforms-2 §4.1.2) with a transform or a back face to hide. Read from computed values alone. */
+bool css_transform_lays_plane(lxb_dom_element_t *el);
+
+/* Whether `el`'s box is painted on a plane of its own (core/dom/element_view.h's ElementViewFrame): it is laid on one, or it
+   establishes or extends a 3D rendering context with such a child, whose depth its own box is compared with. The second reads its
+   children's computed values, which the caller has asked. */
 bool css_transform_paints_apart(lxb_dom_element_t *el);
 
 /* `el`'s own matrix alone, with its parent's perspective, flattened into its parent's plane: a map between places measured from

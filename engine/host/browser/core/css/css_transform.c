@@ -174,10 +174,12 @@ static bool css_tr_clips(lxb_dom_element_t *el)
 /* §7.1 "Grouping property values": "overflow: any value other than visible or clip", "opacity: any value less
    than 1", "filter: any value other than none", "clip-path: any value other than none", "isolation: used value
    of isolate", "mix-blend-mode: any value other than normal", "contain: paint and any other property/value
-   combination that causes paint containment", and clip. Its `mask-image` and `mask-border-source` are properties no
-   declaration block holds yet (paint/stacking_order.h's residual), so they are none everywhere. */
+   combination that causes paint containment", clip, "mask-image: any value other than none" and, "will-change: any value
+   that specifies any of the above". Its `mask-border-source` is a property no declaration block holds yet, none everywhere. */
 static bool css_tr_groups(lxb_dom_element_t *el)
 {
+    static const char *const WILL_CHANGE[] = { "overflow", "overflow-x", "overflow-y", "opacity", "filter", "clip-path", "isolation",
+                                               "mask", "mask-image", "mix-blend-mode", "contain", "clip" };
     static const char *const AXES[] = { "overflow-x", "overflow-y" };
     size_t i;
 
@@ -189,9 +191,24 @@ static bool css_tr_groups(lxb_dom_element_t *el)
     if (css_computed_opacity(el) < 1.0 || !css_computed_filter_is_none(el, "filter") ||
         css_computed_keyword_is(el, "isolation", CSS_KEYWORD_ISOLATE) ||
         !css_computed_keyword_is(el, "mix-blend-mode", CSS_KEYWORD_NORMAL) || !css_computed_clip_path_is_none(el) ||
-        css_tr_clips(el))
+        css_tr_clips(el) || css_computed_has_mask(el))
         return true;
+    if (css_computed_will_change_is_auto(el)) return false;
+    for (i = 0; i < COUNTOF(WILL_CHANGE); i++)
+        if (css_computed_will_change_names(el, WILL_CHANGE[i])) return true;
     return false;
+}
+
+bool css_transform_hides_backface(lxb_dom_element_t *el)
+{
+    return css_computed_keyword_is(el, "backface-visibility", CSS_KEYWORD_HIDDEN) && css_transform_is_css_box_transformable(el);
+}
+
+bool css_transform_in_3d_context(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *parent = css_parent_element(el);
+
+    return parent != NULL && css_transform_style_used_preserve_3d(parent) && css_transform_is_css_box_transformable(el);
 }
 
 bool css_transform_style_used_preserve_3d(lxb_dom_element_t *el)
