@@ -1338,6 +1338,7 @@ typedef struct { char *key; char *val; signed char valkind; signed char val_assu
                  ConcolicPrincipalPin *ppin; int nppin; char **ptok; int nptok;
                  signed char truth; signed char truth_seen; signed char ex_contra;
                  char *adec; int adec_arm; signed char adec_what; signed char adec_neg; unsigned char adec_over; signed char adec_open;
+                 signed char needed;   /* the key is an attacker's source, and this path needs a value of it (concolic_needs_each) */
                  char *tostr;
                  char *prop;   /* the example the source at this key's string domain proposed (concolic_propose_step) */
                  /* …and the last one this path filed here, which a later question's prop_drop leaves: values the
@@ -1801,6 +1802,7 @@ static Cons *cons_entry(const char *key) {
     g_pins[g_pins_n].adec_neg = below ? below->adec_neg : 0;
     g_pins[g_pins_n].adec_over = below ? below->adec_over : 0;
     g_pins[g_pins_n].adec_open = below ? below->adec_open : 0;
+    g_pins[g_pins_n].needed = below ? below->needed : 0;
     g_pins[g_pins_n].tostr = (below && below->tostr) ? reclaim_strdup(below->tostr) : NULL;
     CHECK(!(below && below->tostr) || g_pins[g_pins_n].tostr,
           "concolic: OOM copying an inherited ToString determination");
@@ -2698,7 +2700,7 @@ static void pin_cons(PinBytes *o, const Cons *e) {
     for (int i = 0; i < e->nptok; i++) pin_str(o, e->ptok[i]);
     PIN_PUT(o, e->truth); PIN_PUT(o, e->truth_seen); PIN_PUT(o, e->ex_contra);
     pin_str(o, e->adec); PIN_PUT(o, e->adec_arm); PIN_PUT(o, e->adec_what); PIN_PUT(o, e->adec_neg);
-    PIN_PUT(o, e->adec_over); PIN_PUT(o, e->adec_open);
+    PIN_PUT(o, e->adec_over); PIN_PUT(o, e->adec_open); PIN_PUT(o, e->needed);
     pin_str(o, e->tostr);
     pin_str(o, e->prop);
     pin_str(o, e->prop_chose);
@@ -2803,7 +2805,7 @@ static void pin_gcons(PinIn *in, Cons *e) {
     for (int i = 0; i < e->nptok && !in->bad; i++) if (!(e->ptok[i] = pin_gstr(in))) in->bad = 1;
     PIN_GET(in, e->truth); PIN_GET(in, e->truth_seen); PIN_GET(in, e->ex_contra);
     e->adec = pin_gstr(in); PIN_GET(in, e->adec_arm); PIN_GET(in, e->adec_what); PIN_GET(in, e->adec_neg);
-    PIN_GET(in, e->adec_over); PIN_GET(in, e->adec_open);
+    PIN_GET(in, e->adec_over); PIN_GET(in, e->adec_open); PIN_GET(in, e->needed);
     e->tostr = pin_gstr(in);
     e->prop = pin_gstr(in);
     e->prop_chose = pin_gstr(in);
@@ -6971,6 +6973,34 @@ char *concolic_gate_beside(const char *own, const char *src, const char *payload
     val = !g_srcs[row].getter ? reclaim_strdup(payload) : shapef("%c%s", g_srcs[row].prefix, payload);
     CHECK(val != NULL, "concolic: OOM composing a gate's value");
     return val;
+}
+
+static void needed_visit(void *ud, const char *p, size_t n)
+{
+    int row = attacker_row(p, n);
+    const Cons *c;
+
+    (void)ud;
+    /* What a person types is their own text, which no attacker gives a value (attacker-sources.md). */
+    if (row < 0 || g_srcs[row].principal || g_srcs[row].deliver == SRC_DELIVER_USER_INPUT) return;
+    c = cons_find(g_srcs[row].src);
+    if (!c || !c->needed) cons_entry(g_srcs[row].src)->needed = 1;
+}
+
+void concolic_note_needed(const char *root) { concolic_root_declared_each(root, needed_visit, NULL); }
+
+int concolic_needs_each(void (*cb)(void *ud, const char *src), void *ud)
+{
+    int found = 0;
+
+    for (int i = 0; i < g_srcs_n; i++) {
+        const Cons *c = g_srcs[i].principal || row_is_state(i) ? NULL : cons_find(g_srcs[i].src);
+
+        if (!c || !c->needed) continue;
+        found++;
+        if (cb) cb(ud, g_srcs[i].src);
+    }
+    return found;
 }
 
 typedef struct { void (*cb)(void *ud, const char *kind, const char *name); void *ud; } ConditionsEach;
