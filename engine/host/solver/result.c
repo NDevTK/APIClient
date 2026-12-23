@@ -27,6 +27,7 @@
 #include "solver/dom_cow.h"   /* the DOM half of the swap census — see result_swap_json */
 #include "solver/driven_function.h"
 #include "solver/gap_report.h"   /* `_instanceGaps`: the DFAIL sites this instance crossed */
+#include "solver/observed_scripts.h"
 #include "solver/decide.h"
 #include "solver/absent.h"    /* …and which names a standard owns this realm answered with silence */
 #include "solver/source_cut.h" /* …and the snapshots first reads left, which candidates forked from */
