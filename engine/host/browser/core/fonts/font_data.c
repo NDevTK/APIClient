@@ -4,7 +4,10 @@
  * and which world made it shows in nothing. Which faces a document has is the document's own state
  * (core/css/css_font_selector.c), a flow's as every other. A face is kept for the process's life, as the reply its bytes
  * came from is. */
+#include <math.h>
 #include <string.h>
+
+#include <harfbuzz/hb-ot.h>
 
 #include <lexbor/core/base.h>
 
@@ -19,6 +22,9 @@ typedef struct {
     uint8_t        *sfnt;
     OpenTypeMetrics metrics;
     hb_font_t      *hb;       /* NULL for a file that holds no usable face */
+    size_t          base;     /* an instance's face in the table; its own place for a file's face, which alone has a `key` */
+    int            *coords;   /* an instance's normalized position, one for each axis of the face */
+    unsigned        ncoords;
 } WebFace;
 
 /* Interned by their bytes, immutable once made. A leak between worlds would show in the `webfont` document, whose arms
@@ -47,7 +53,7 @@ hb_font_t *font_data_harfbuzz(FontId f)
 
 const char *font_data_name(FontId f)
 {
-    return font_data_is_installed(f) ? installed_font_family((InstalledFont)f) : web_face(f)->key;
+    return font_data_is_installed(f) ? installed_font_family((InstalledFont)f) : g_web[web_face(f)->base]->key;
 }
 
 static size_t web_index(const char *key)
@@ -67,15 +73,11 @@ FontId font_data_web(const char *key)
     return i < g_web_n ? web_id(i) : FONT_ID_NONE;
 }
 
-FontId font_data_web_add(const char *key, uint8_t *sfnt, size_t len)
+/* A new face at the table's end, zeroed. */
+static WebFace *web_push(void)
 {
-    size_t i = web_index(key);
     WebFace *w;
 
-    if (i < g_web_n) {
-        lexbor_free(sfnt);
-        return web_id(i);
-    }
     if (g_web_n == g_web_cap) {
         size_t cap = g_web_cap ? 2 * g_web_cap : 8;
         WebFace **grown = lexbor_realloc(g_web, cap * sizeof *grown);
@@ -85,11 +87,86 @@ FontId font_data_web_add(const char *key, uint8_t *sfnt, size_t len)
         g_web_cap = cap;
     }
     w = lexbor_calloc(1, sizeof *w);
-    CHECK(w != NULL && strlen(key) < sizeof w->key, "out of memory holding a web font, or its key is no SHA-256");
+    CHECK(w != NULL, "out of memory holding a web font");
+    w->base = g_web_n;
+    return g_web[g_web_n++] = w;
+}
+
+FontId font_data_web_add(const char *key, uint8_t *sfnt, size_t len)
+{
+    size_t i = web_index(key);
+    WebFace *w;
+
+    if (i < g_web_n) {
+        lexbor_free(sfnt);
+        return web_id(i);
+    }
+    w = web_push();
+    CHECK(strlen(key) == sizeof w->key - 1, "a web font's key is no SHA-256");
     strcpy(w->key, key);
     w->sfnt = sfnt;
     /* Blink's font sanitizer takes a collection's first face too. */
     if (open_type_metrics_read(&w->metrics, sfnt, len, 0)) w->hb = harfbuzz_shaper_font_new(&w->metrics, 0);
-    g_web[g_web_n++] = w;
     return web_id(g_web_n - 1);
+}
+
+/* 'MVAR''s change of a metric at `hb`'s position, which FreeType adds to the face's own. */
+static int16_t web_metric(hb_font_t *hb, hb_ot_metrics_tag_t tag, int16_t v)
+{
+    return (int16_t)(v + (int)lrintf(hb_ot_metrics_get_variation(hb, tag)));
+}
+
+FontId font_data_instance(FontId f, const hb_variation_t *v, unsigned n)
+{
+    const WebFace *face;
+    hb_face_t *hb;
+    WebFace *w;
+    unsigned axes, k;
+    size_t base, i;
+    int *at;
+    bool moved = false;
+
+    if (font_data_is_installed(f)) return f;
+    face = web_face(f);
+    base = f - INSTALLED_FONT_COUNT;
+    DCHECK(face->coords == NULL, "an instance of a variable face was asked for its own instance");
+    hb = hb_font_get_face(face->hb);
+    axes = hb_ot_var_get_axis_count(hb);
+    if (axes == 0) return f;
+    at = lexbor_malloc(axes * sizeof *at);
+    CHECK(at != NULL, "out of memory placing a variable font's instance");
+    hb_ot_var_normalize_variations(hb, v, n, at, axes);
+    for (k = 0; k < axes; k++) moved |= at[k] != 0;
+    for (i = base + 1; moved && i < g_web_n; i++)
+        if (g_web[i]->base == base && memcmp(g_web[i]->coords, at, axes * sizeof *at) == 0) break;
+    if (!moved || i < g_web_n) {
+        lexbor_free(at);
+        return moved ? web_id(i) : f;
+    }
+    w = web_push();
+    face = g_web[base];
+    w->base = base;
+    w->coords = at;
+    w->ncoords = axes;
+    w->metrics = face->metrics;
+    w->hb = hb_font_create(hb);
+    hb_font_set_var_coords_normalized(w->hb, at, axes);
+    hb_font_make_immutable(w->hb);
+    w->metrics.hhea_ascender = web_metric(w->hb, HB_OT_METRICS_TAG_HORIZONTAL_ASCENDER, face->metrics.hhea_ascender);
+    w->metrics.hhea_descender = web_metric(w->hb, HB_OT_METRICS_TAG_HORIZONTAL_DESCENDER, face->metrics.hhea_descender);
+    w->metrics.hhea_line_gap = web_metric(w->hb, HB_OT_METRICS_TAG_HORIZONTAL_LINE_GAP, face->metrics.hhea_line_gap);
+    w->metrics.os2_typo_ascender = web_metric(w->hb, HB_OT_METRICS_TAG_HORIZONTAL_ASCENDER, face->metrics.os2_typo_ascender);
+    w->metrics.os2_typo_descender = web_metric(w->hb, HB_OT_METRICS_TAG_HORIZONTAL_DESCENDER, face->metrics.os2_typo_descender);
+    w->metrics.os2_typo_line_gap = web_metric(w->hb, HB_OT_METRICS_TAG_HORIZONTAL_LINE_GAP, face->metrics.os2_typo_line_gap);
+    return web_id(g_web_n - 1);
+}
+
+unsigned font_data_advance_width(FontId f, uint16_t glyph)
+{
+    hb_position_t units;
+
+    if (font_data_is_installed(f) || web_face(f)->coords == NULL)
+        return open_type_metrics_advance_width(font_data_metrics(f), glyph);
+    units = hb_font_get_glyph_h_advance(web_face(f)->hb, glyph);
+    return units > 0 ? (unsigned)units : 0;
 }

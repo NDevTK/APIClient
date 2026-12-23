@@ -2857,7 +2857,7 @@ static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
 
     STEP_ARM(DOC_DCL_STYLE);
         JS_FreeValue(ctx, cb_result);
-        r = style_change_event_run(ctx, &s->hdr, &s->walk, ctx);
+        r = style_change_event_run_loading(ctx, &s->hdr, &s->walk, ctx);
         if (r != 0) return r;
         fragment_scroll_try(ctx, /*loaded*/ false);
         return JS_STEP_DONE;

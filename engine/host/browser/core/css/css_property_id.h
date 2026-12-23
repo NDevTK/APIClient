@@ -273,7 +273,10 @@ typedef enum {
     X(FONT_FAMILY,         "font-family",         LXB_CSS_PROPERTY_FONT_FAMILY,    TEXT, ALL, UNTYPED)            \
     X(FONT_WEIGHT,         "font-weight",         LXB_CSS_PROPERTY_FONT_WEIGHT,    TEXT, ALL, UNTYPED)            \
     X(FONT_STYLE,          "font-style",          LXB_CSS_PROPERTY_FONT_STYLE,     TEXT, ALL, UNTYPED)            \
-    X(FONT_STRETCH,        "font-stretch",        LXB_CSS_PROPERTY_FONT_STRETCH,   TEXT, ALL, UNTYPED)
+    X(FONT_STRETCH,        "font-stretch",        LXB_CSS_PROPERTY_FONT_STRETCH,   TEXT, ALL, UNTYPED)            \
+    X(FONT_FEATURE_SETTINGS, "font-feature-settings", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED)               \
+    X(FONT_VARIATION_SETTINGS, "font-variation-settings", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED)           \
+    X(FONT_OPTICAL_SIZING, "font-optical-sizing", LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)
 
 typedef enum {
 #define CSS_PROPERTY_ID_ROW(id, name, lxb, shape, range, keywords) CSS_PROPERTY_##id,
