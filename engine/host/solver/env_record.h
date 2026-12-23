@@ -38,8 +38,15 @@ typedef enum {
        followed_chromium.h): the OS the host runs on, which decides the user agent and navigator.platform
        (core/frame/navigator.c, their reader). Call 0 is the one reading; a host or a fixture harness states it. */
     ENV_PLATFORM,
+    /* The machine's fonts and their configuration, by their hash (core/fonts/font_platform.h, its reader): call 0 is the one
+       table a visit's instances ask, and call 1, where there is one, states that it was lost, and that what was asked from then on
+       is of ENV_FONT_TABLE_BUILT_IN. ENV_FONT_TABLE_BUILT_IN, the modelled draw, is the fonts compiled into this binary, and a
+       recipe without the entry rests on those. */
+    ENV_FONT_TABLE,
     ENV_API_N
 } EnvApi;
+
+#define ENV_FONT_TABLE_BUILT_IN "built-in"
 
 /* Draw `call` of `api`: the record's value, else the host's draw, recorded. Borrowed for the instance's life. A
    later call is only ever stated, so it is asserted held. */
