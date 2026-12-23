@@ -18,6 +18,7 @@
 #include "core/css/css_container.h"
 #include "core/css/css_cursor.h"
 #include "core/css/css_aspect_ratio.h"
+#include "core/css/css_font_settings.h"
 #include "core/css/css_text_size_adjust.h"
 #include "core/css/css_user_select.h"
 #include "core/css/css_touch_action.h"
@@ -1330,6 +1331,7 @@ static char *table_longhand_value(const char *longhand, const char *value)
 bool css_shorthand_validates_longhand(const char *longhand)
 {
     int side, part;
+    bool settings;
 
     DCHECK(longhand != NULL, "the longhand-grammar question was asked about a NULL property name");
     /* CSS 2.1 §17.6.1's `border-spacing`, which lexbor's registry does not carry. */
@@ -1353,6 +1355,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "user-select") == 0) return true;
     /* css-size-adjust-1 §3's `text-size-adjust`; core/css/css_text_size_adjust.h owns its grammar. */
     if (strcmp(longhand, "text-size-adjust") == 0) return true;
+    /* css-fonts-4 §6.12 and §8.2's settings, whose grammars core/css/css_font_settings.h owns, and §8.1's keywords. */
+    if (css_font_settings_property(longhand, &settings) || strcmp(longhand, "font-optical-sizing") == 0) return true;
     /* css-sizing-4 §4.1's `aspect-ratio`; core/css/css_aspect_ratio.h owns its grammar. */
     if (strcmp(longhand, "aspect-ratio") == 0) return true;
     /* Pointer Events 4 §7.1's `touch-action`; core/css/css_touch_action.h owns its grammar. */
@@ -1386,6 +1390,7 @@ bool css_shorthand_validates_longhand(const char *longhand)
 
 char *css_shorthand_longhand_value(const char *longhand, const char *value)
 {
+    bool variation;
     const char *w[1], *kw;
     size_t wl[1];
     int side, part = border_part_index(longhand, &side);
@@ -1432,6 +1437,12 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     if (strcmp(longhand, "cursor") == 0) return css_cursor_specified(value);
     if (strcmp(longhand, "user-select") == 0) return css_user_select_specified(value);
     if (strcmp(longhand, "text-size-adjust") == 0) return css_text_size_adjust_specified(value);
+    if (css_font_settings_property(longhand, &variation)) return css_font_settings_specified(value, variation);
+    if (strcmp(longhand, "font-optical-sizing") == 0) {
+        if (css_shorthand_components(value, w, wl, 1) != 1 || wl[0] != 4) return NULL;
+        if (strncasecmp(w[0], "auto", 4) == 0) return css_sh_strdup("auto");
+        return strncasecmp(w[0], "none", 4) == 0 ? css_sh_strdup("none") : NULL;
+    }
     if (strcmp(longhand, "aspect-ratio") == 0) return css_aspect_ratio_specified(value);
     if (strcmp(longhand, "touch-action") == 0) return css_touch_action_specified(value);
     if (strcmp(longhand, "box-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_BOX);
@@ -2265,6 +2276,7 @@ void css_shorthand_init(void)
 #endif
 
     if (g_rows_n != 0) return;   /* process data over immutable rows; a later instance finds it built */
+    css_keyword_init();
     css_sh_rows_build();
 #if APICLIENT_DEV
     for (i = 0; i < g_rows_n; i++) {

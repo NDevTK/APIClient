@@ -655,7 +655,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
 {
     lxb_dom_element_t *style = m->items[r->lo].style;
     HarfBuzzShapeRequest q;
-    hb_feature_t features[FONT_FEATURES_MAX];
+    hb_feature_t *features;
     ThreadWorkSpan span;
     uint32_t *text;
     size_t n, len;
@@ -669,8 +669,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     q.font_size_px = tr_font_size(m, r).px;
     q.script = r->script;
     q.rtl = r->rtl;
-    q.features = features;
-    q.feature_count = font_features_of(style, r->caps.feature, features);
+    q.features = features = font_features_of(style, r->caps.feature, &q.feature_count);
     q.map = r->caps.map;
     q.case_locale = "";
     if (q.map != SMALL_CAPS_KEEP_CASE) {
@@ -684,6 +683,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     thread_work_end(&span, THREAD_WORK_TEXT_SHAPE, to - from);
     thread_work_charge(THREAD_WORK_TEXT_SHAPE, to - from);
     free(text);
+    lexbor_free(features);
     return n;
 }
 
@@ -1265,7 +1265,7 @@ static void tr_add_hyphen(TextRunMeasure *m, size_t i)
     {
         FontFallbackList faces;
         HarfBuzzShapeRequest q;
-        hb_feature_t features[FONT_FEATURES_MAX];
+        hb_feature_t *features;
         HarfBuzzGlyph *g;
         CssPx size = css_font_size_px(style);
         uint32_t cp = 0x2010;
@@ -1281,11 +1281,11 @@ static void tr_add_hyphen(TextRunMeasure *m, size_t i)
         q.font_size_px = size.px;
         q.script = USCRIPT_COMMON;
         q.rtl = css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL);
-        q.features = features;
-        q.feature_count = font_features_of(style, CSS_KEYWORD_NORMAL, features);
+        q.features = features = font_features_of(style, CSS_KEYWORD_NORMAL, &q.feature_count);
         q.map = SMALL_CAPS_KEEP_CASE;
         q.case_locale = "";
         n = harfbuzz_shaper_shape(&q, &cp, 1, 0, 1, &g);
+        lexbor_free(features);
         h->glyph_lo = (uint32_t)m->nglyphs;
         h->glyph_n = (uint32_t)n;
         tr_append_glyphs(m, g, n);

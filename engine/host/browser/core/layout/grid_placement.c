@@ -35,14 +35,6 @@ lxb_dom_node_t *grid_item_next(lxb_dom_element_t *container, lxb_dom_node_t **c)
     return NULL;
 }
 
-/* The start and end `<grid-line>`s of one axis of `el`: §8.3's longhands, which the cascade has already set
-   from §8.4's shorthands (core/css/css_grid_placement.h). */
-static void gp_axis_lines(lxb_dom_element_t *el, bool rows, CssGridLine *start, CssGridLine *end)
-{
-    css_computed_grid_line(el, rows ? "grid-row-start" : "grid-column-start", start);
-    css_computed_grid_line(el, rows ? "grid-row-end" : "grid-column-end", end);
-}
-
 /* A line or span's count: "If the <integer> is omitted, it defaults to 1." */
 static long gp_count(const CssGridLine *l)
 {
@@ -165,8 +157,10 @@ static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *tra
         *span = 1;
         return false;
     }
-    gp_axis_lines(el, ax->rows, &s, &e);
-    if (s.kind == CSS_GRID_LINE_SPAN && e.kind == CSS_GRID_LINE_SPAN) css_grid_line_free(&e);
+    /* §8.3's longhands, which the cascade has already set from §8.4's shorthands (core/css/css_grid_placement.h). */
+    s = css_computed_grid_line(el, ax->rows ? CSS_PROPERTY_GRID_ROW_START : CSS_PROPERTY_GRID_COLUMN_START);
+    e = css_computed_grid_line(el, ax->rows ? CSS_PROPERTY_GRID_ROW_END : CSS_PROPERTY_GRID_COLUMN_END);
+    if (s.kind == CSS_GRID_LINE_SPAN && e.kind == CSS_GRID_LINE_SPAN) e.kind = CSS_GRID_LINE_AUTO;
     if (s.kind == CSS_GRID_LINE_LINE && e.kind == CSS_GRID_LINE_LINE) {
         a = gp_line_at(ax, &s, false);
         b = gp_line_at(ax, &e, true);
@@ -184,8 +178,6 @@ static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *tra
         definite = false;
         b = sp->kind == CSS_GRID_LINE_SPAN && sp->name == NULL ? gp_count(sp) : 1;
     }
-    css_grid_line_free(&s);
-    css_grid_line_free(&e);
     if (definite && a < 0)
         DFAILF("%s is placed before the explicit grid's first line, which css-grid-1 §8.5 meets by adding implicit "
                "tracks at the start. BUILD those tracks", box_subject(el, buf, sizeof buf));

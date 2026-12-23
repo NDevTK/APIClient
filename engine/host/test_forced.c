@@ -2615,6 +2615,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/svgimagepaint.h"
 #include "fixture/clippath.h"
 #include "fixture/cssfilter.h"
+#include "fixture/varfont.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
@@ -2753,6 +2754,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintroot.h"
 #include "fixture/canvascolor.h"
 #include "fixture/gridnames.h"
+#include "fixture/typedstyle.h"
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
 #include "fixture/ttsink.h"
@@ -3505,6 +3507,7 @@ TF_DOCS[] = {
     { "svgimagepaint", HTML_SVGIMAGEPAINT },
     { "clippath", HTML_CLIPPATH },
     { "cssfilter", HTML_CSSFILTER },
+    { "varfont", HTML_VARFONT },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
@@ -3647,6 +3650,7 @@ TF_DOCS[] = {
     { "paintroot", HTML_PAINTROOT },
     { "canvascolor", HTML_CANVASCOLOR },
     { "gridnames", HTML_GRIDNAMES },
+    { "typedstyle", HTML_TYPEDSTYLE },
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
     { "ttsink", HTML_TTSINK },
@@ -3958,9 +3962,14 @@ TF_DOCS[] = {
    builds the property's effect. */
 static const char *const TF_UNAPPLIED[][2] = {
     { "csstransition", "transition-behavior" },
-    { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
-    { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "cssshadow", "text-shadow" },
+    { "multicol", "column-fill" },
+    { "multicol", "column-span" },
+    { "multicol", "column-wrap" },
+    { "fontvariant", "font-variant-alternates" },
+    { "fontvariant", "font-variant-emoji" },
+    { "fontvariant", "font-synthesis-style" },
+    { "varfont", "font-synthesis-style" },
+    { "cssshadow", "text-shadow" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 #endif

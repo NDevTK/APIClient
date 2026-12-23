@@ -348,8 +348,6 @@ bool svg_geometry_reference_box_ask(lxb_dom_element_t *el)
     lxb_dom_element_t *v = svg_nearest_viewport(el);
     double vb[4];
     CssPx unused;
-    char *kw;
-    bool view;
 
     /* The viewport chain: a nested svg's computed width and height, up to a viewBox or the outermost content
        box. */
@@ -363,10 +361,7 @@ bool svg_geometry_reference_box_ask(lxb_dom_element_t *el)
         v = svg_nearest_viewport(v);
     }
     if (!cssom_style_ask(el)) return false;
-    kw = css_computed_value(el, "transform-box");
-    view = kw != NULL && strcmp(kw, "view-box") == 0;
-    free(kw);
-    return view || svg_subtree_style_ask(el);
+    return css_computed_keyword_is(el, "transform-box", CSS_KEYWORD_VIEW_BOX) || svg_subtree_style_ask(el);
 }
 
 /* SVG 2 §8.10's object bounding box of `el` as x0, y0, x1, y1 in its user units, or false for an element with no
@@ -423,25 +418,22 @@ static bool svg_object_bounding_box(lxb_dom_element_t *el, double vw, double vh,
 
 void svg_geometry_reference_box(lxb_dom_element_t *el, double vw, double vh, double box[4])
 {
-    char *kw = css_computed_value(el, "transform-box");
+    CssKeyword kw = css_computed_keyword(el, "transform-box");
     double b[4];
     bool fill;
 
-    DCHECK(kw != NULL, "css-transforms-1 §5's computed `transform-box` came back as no value; its row derives one");
     box[0] = box[1] = box[2] = box[3] = 0;
-    if (strcmp(kw, "view-box") == 0) {
+    if (kw == CSS_KEYWORD_VIEW_BOX) {
         /* "Uses the nearest SVG viewport as reference box", "positioned at the origin of the coordinate system
            established by the viewBox attribute" (Chrome 155.0.8059.84 places it at user space's origin whatever
            the viewBox's min-x and min-y, css19-chrome/tb2 in the lane scratchpad). */
         box[2] = vw;
         box[3] = vh;
-        free(kw);
         return;
     }
     /* "For SVG elements without associated CSS layout box, the used value for content-box is fill-box and for
        border-box is stroke-box." */
-    fill = strcmp(kw, "fill-box") == 0 || strcmp(kw, "content-box") == 0;
-    free(kw);
+    fill = kw == CSS_KEYWORD_FILL_BOX || kw == CSS_KEYWORD_CONTENT_BOX;
     if (!fill) {
         char *stroke = css_computed_value(el, "stroke");
 
