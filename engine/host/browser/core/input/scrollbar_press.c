@@ -134,17 +134,18 @@ static void sp_press(JSContext *ctx, ScrollbarPressRun *r, const SpHit *h, JSVal
 {
     const Scrollbar *b = &h->set.bar[h->side];
     const ScrollbarParts *p = &b->parts;
-    const double from = p->button, scroll = sp_scroll(h);
+    const double from = p->track_at, scroll = sp_scroll(h);
     const bool jumps = act->button == 1 || (act->button == 0 && (act->modifiers & ENGINE_KEY_SHIFT) != 0);
     double thumb;
 
     if (act->button != 0 && !jumps) return;
     sp_take(ctx, h, target, false, scroll);
-    if (h->along < from || h->along >= from + p->track) {
-        if (act->button == 0) sp_begin(r, h, SCROLL_BY_LINE, h->along < from ? -1.0 : 1.0);
+    if (h->along < p->before || h->along >= p->length - p->after) {
+        if (act->button == 0) sp_begin(r, h, SCROLL_BY_LINE, h->along < p->before ? -1.0 : 1.0);
         return;
     }
-    if (p->thumb == 0) return;
+    /* A page's own track may leave room beside itself. */
+    if (p->thumb == 0 || h->along < from || h->along >= from + p->track) return;
     thumb = from + scrollbar_thumb_offset(&b->thumb, scroll);
     if (jumps) {
         /* ScrollbarController::GetScrollDistanceForAbsoluteJump, by whole pixels of the track. */

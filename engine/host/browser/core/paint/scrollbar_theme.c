@@ -32,6 +32,20 @@ int scrollbar_thumb_offset(const ScrollbarThumb *t, double scroll)
     return pos > 0.0f && pos < 1.0f ? 1 : (int)pos;
 }
 
+int scrollbar_theme_minimum_thumb(double ratio, bool thin)
+{
+    return (int)((float)ST_THUMB_MINIMUM * st_proportion(thin) * (float)ratio);
+}
+
+/* cc::ScrollUtils::CalculateScrollbarThumbLength. */
+int scrollbar_theme_thumb_length(int track, int visible, int total, int minimum)
+{
+    int length = total > 0 ? (int)lroundf((float)visible / (float)total * (float)track) : 0;
+
+    if (length < minimum) length = minimum;
+    return length > track ? track : length;
+}
+
 ScrollbarParts scrollbar_theme_parts(int length, double ratio, bool thin, int visible, int total)
 {
     ScrollbarParts p;
@@ -40,17 +54,12 @@ ScrollbarParts scrollbar_theme_parts(int length, double ratio, bool thin, int vi
     DCHECKF(length >= 0 && visible >= 0 && total >= 0, "a bar %d long over %d pixels of %d", length, visible, total);
     p.length = length;
     p.thickness = scrollbar_theme_thickness(ratio, thin);
-    p.button = st_scaled(ST_BUTTON, ratio, thin);
-    if (length < 2 * p.button) p.button = length / 2;
-    p.track = length <= 2 * p.button ? 0 : length - 2 * p.button;
-    /* cc::ScrollUtils::CalculateScrollbarThumbLength; a thumb longer than its track is as long as it. */
-    if (total > visible) {
-        const int minimum = (int)((float)ST_THUMB_MINIMUM * st_proportion(thin) * (float)ratio);
-
-        p.thumb = (int)lroundf((float)visible / (float)total * (float)p.track);
-        if (p.thumb < minimum) p.thumb = minimum;
-        if (p.thumb > p.track) p.thumb = p.track;
-    }
+    p.before = st_scaled(ST_BUTTON, ratio, thin);
+    if (length < 2 * p.before) p.before = length / 2;
+    p.track_at = p.after = p.before;
+    p.track = length - 2 * p.before;
+    if (total > visible)
+        p.thumb = scrollbar_theme_thumb_length(p.track, visible, total, scrollbar_theme_minimum_thumb(ratio, thin));
     p.thumb_thickness = st_scaled(ST_THUMB_THICKNESS, ratio, thin);
     p.thumb_thickness -= (p.thickness - p.thumb_thickness) % 2;
     return p;

@@ -33,10 +33,29 @@ static void sp_arrow(DisplayList *out, const ScrollbarSet *set, const Scrollbar 
 {
     ScrollbarArrow a;
 
-    scrollbar_theme_arrow(b->parts.thickness, b->parts.button, forward, &a);
+    scrollbar_theme_arrow(b->parts.thickness, forward ? b->parts.after : b->parts.before, forward, &a);
     for (int k = 0; k < a.rows; k++)
         sp_part(out, set, b, vertical, forward ? b->parts.length - 1 - a.first - k : a.first + k, a.at[k][0], 1,
                 a.at[k][1], 0.0, color);
+}
+
+DisplayState scrollable_area_thumb_state(DisplayList *out, const ScrollbarSet *set, bool vertical, DisplayState s,
+                                         uint32_t scroller, double scroll, int *at)
+{
+    DisplayThumb thumb;
+    DisplayPlace place;
+
+    memset(&thumb, 0, sizeof thumb);
+    memset(&place, 0, sizeof place);
+    thumb.rule = set->bar[vertical].thumb;
+    thumb.scroller = scroller;
+    thumb.vertical = vertical;
+    *at = scrollbar_thumb_offset(&thumb.rule, scroll);
+    place.parent = s.place;
+    place.thumb = display_list_add_thumb(out, &thumb);
+    place.at[vertical] = -(*at / set->ratio);
+    s.place = display_list_add_place(out, &place);
+    return s;
 }
 
 static void sp_bar(DisplayList *out, const ScrollbarSet *set, bool vertical, DisplayState s, uint32_t scroller,
@@ -45,34 +64,23 @@ static void sp_bar(DisplayList *out, const ScrollbarSet *set, bool vertical, Dis
     const CssColor ink = set->color[0], track = set->color[1];
     const Scrollbar *b = &set->bar[vertical];
     const ScrollbarParts *p = &b->parts;
-    DisplayThumb thumb;
-    DisplayPlace place;
-    DisplayState moved = s;
+    DisplayState moved;
     int at;
 
     sp_part(out, set, b, vertical, 0, 0, p->length, p->thickness, 0.0, track);
     sp_arrow(out, set, b, vertical, false, ink);
     sp_arrow(out, set, b, vertical, true, ink);
     if (p->thumb == 0) return;
-    memset(&thumb, 0, sizeof thumb);
-    memset(&place, 0, sizeof place);
-    thumb.rule = b->thumb;
-    thumb.scroller = scroller;
-    thumb.vertical = vertical;
-    at = scrollbar_thumb_offset(&b->thumb, scroll);
-    place.parent = s.place;
-    place.thumb = display_list_add_thumb(out, &thumb);
-    place.at[vertical] = -(at / set->ratio);
-    moved.place = display_list_add_place(out, &place);
+    moved = scrollable_area_thumb_state(out, set, vertical, s, scroller, scroll, &at);
     (void)display_list_set_state(out, moved);
-    sp_part(out, set, b, vertical, p->button + at, (p->thickness - p->thumb_thickness) / 2, p->thumb, p->thumb_thickness,
+    sp_part(out, set, b, vertical, p->track_at + at, (p->thickness - p->thumb_thickness) / 2, p->thumb, p->thumb_thickness,
             (p->thumb < p->thumb_thickness ? p->thumb : p->thumb_thickness) / 2.0, ink);
     (void)display_list_set_state(out, s);
 }
 
 void scrollable_area_paint(DisplayList *out, const ScrollbarSet *set, DisplayState s, uint32_t scroller, const double scroll[2])
 {
-    DCHECK(set->ratio > 0.0, "a scroll container's bars were painted at no scale");
+    DCHECK(set->ratio > 0.0 && !set->custom, "a scroll container's bars were painted at no scale, or are the page's to draw");
     (void)display_list_set_state(out, s);
     for (int k = 0; k < 2; k++)
         if (set->bar[k].shown) sp_bar(out, set, k == 1, s, scroller, scroll[k]);

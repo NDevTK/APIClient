@@ -54,9 +54,9 @@ bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, cons
     BoxResizerAxes resizer = { false, false };
     bool x, y;
     CssPx area[2], room[2];
-    int in[4], thickness;
+    int in[4], thick[2];
     bool thin, corner, ends_low, left;
-    lxb_dom_element_t *of;
+    lxb_dom_element_t *of, *source;
 
     memset(out, 0, sizeof *out);
     out->ratio = viewport_device_pixel_ratio(dctx);
@@ -76,7 +76,15 @@ bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, cons
     DCHECK(of != NULL, "a window with a scroll bar has no box to have it for");
     thin = css_computed_keyword_is(of, "scrollbar-width", CSS_KEYWORD_THIN);
     pl_colors(of, out->color);
-    thickness = scrollbar_theme_thickness(out->ratio, thin);
+    source = scroll_bars_custom_source(el, doc);
+    out->custom = source != NULL;
+    for (int k = 0; k < 2; k++) {
+        thick[k] = scrollbar_theme_thickness(out->ratio, thin);
+        if (source != NULL && !custom_scrollbar_thickness_ask(source, k == 1, out->ratio, &thick[k])) return false;
+    }
+    /* PaintLayerScrollableArea::CornerRect: as wide as the one is thick and as high as the other, or a square beside one. */
+    if (!x) thick[0] = thick[1];
+    if (!y) thick[1] = thick[0];
     /* The rectangle inside the borders, which the bars are at the edges of. */
     for (int k = 0; k < 2; k++) {
         const double from = box[k].px * out->ratio;
@@ -95,11 +103,11 @@ bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, cons
     left = el != NULL && css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
     corner = (x && y) || resizer.horizontal || resizer.vertical;
     if (corner) {
-        const int at = left ? in[0] : in[2] - thickness;
-
-        out->corner[0] = at;
-        out->corner[1] = in[3] - thickness;
-        out->corner[2] = out->corner[3] = thickness;
+        out->corner[0] = left ? in[0] : in[2] - thick[1];
+        out->corner[1] = in[3] - thick[0];
+        out->corner[2] = thick[1];
+        out->corner[3] = thick[0];
+        if (source != NULL && !custom_scrollbar_corner_ask(source, &out->corner_style)) return false;
     }
     for (int k = 0; k < 2; k++) {
         Scrollbar *b = &out->bar[k];
@@ -107,14 +115,21 @@ bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, cons
         int length;
 
         if (!(k == 1 ? y : x)) continue;
-        length = (k == 1 ? in[3] - in[1] : in[2] - in[0]) - (corner ? thickness : 0);
-        if (length <= 0) continue;
+        length = (k == 1 ? in[3] - in[1] : in[2] - in[0]) - (corner ? thick[1 - k] : 0);
+        if (length <= 0 || thick[k] <= 0) continue;
+        if (source != NULL) {
+            CustomScrollbar *c = &out->drawn[k];
+
+            if (!custom_scrollbar_ask(source, k == 1, out->ratio, length, visible, total, corner, c)) return false;
+            b->parts = (ScrollbarParts){ length, thick[k], c->before, c->after, c->track_at, c->track, c->thumb, thick[k] };
+        } else {
+            b->parts = scrollbar_theme_parts(length, out->ratio, thin, visible, total);
+        }
         b->shown = true;
-        b->parts = scrollbar_theme_parts(length, out->ratio, thin, visible, total);
-        b->frame[0] = k == 1 ? (left ? in[0] : in[2] - thickness) : in[0] + (left && corner ? thickness : 0);
-        b->frame[1] = k == 1 ? in[1] : in[3] - thickness;
-        b->frame[2] = k == 1 ? thickness : length;
-        b->frame[3] = k == 1 ? length : thickness;
+        b->frame[0] = k == 1 ? (left ? in[0] : in[2] - thick[1]) : in[0] + (left && corner ? thick[1] : 0);
+        b->frame[1] = k == 1 ? in[1] : in[3] - thick[0];
+        b->frame[2] = k == 1 ? thick[1] : length;
+        b->frame[3] = k == 1 ? length : thick[0];
         b->visible = room[k].px;
         if (b->parts.thumb > 0)
             b->thumb = (ScrollbarThumb){ out->ratio, k == 0 && ends_low ? visible - total : 0, total - visible,

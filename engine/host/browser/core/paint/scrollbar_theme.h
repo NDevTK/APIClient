@@ -21,11 +21,15 @@ typedef struct { double ratio, start, range, travel; } ScrollbarThumb;
 /* How far the thumb is from its track's beginning at `scroll`, a scroll position in CSS pixels; in device pixels. */
 int scrollbar_thumb_offset(const ScrollbarThumb *t, double scroll);
 
-/* A bar `length` long, over a box that shows `visible` pixels of `total`: a button of `button` at each end, the track
-   between them (none where the buttons leave no room), and the thumb, `thumb` long and `thumb_thickness` across in the
-   middle of the bar; none where nothing is out of view or the track is too short. */
-typedef struct { int length, thickness, button, track, thumb, thumb_thickness; } ScrollbarParts;
+/* A bar `length` long, over a box that shows `visible` pixels of `total`: a button `before` long at its beginning and one `after`
+   at its end, the track of `track` from `track_at` between them (none where the buttons leave no room), and the thumb, `thumb`
+   long and `thumb_thickness` across in the middle of the bar; none where nothing is out of view or the track is too short. */
+typedef struct { int length, thickness, before, after, track_at, track, thumb, thumb_thickness; } ScrollbarParts;
 ScrollbarParts scrollbar_theme_parts(int length, double ratio, bool thin, int visible, int total);
+/* The thumb's length on a track of `track`, no less than `minimum`, which is the theme's for its own, and no more than the
+   track. */
+int scrollbar_theme_thumb_length(int track, int visible, int total, int minimum);
+int scrollbar_theme_minimum_thumb(double ratio, bool thin);
 
 /* The arrow on a button `across` by `along` pixels: NativeThemeBase::PathForArrow drawn without smoothing, whose lines are
    `rows` pixels, the k-th of `at[k][1]` pixels from `at[k][0]`, `first` from the button's edge towards the arrow's point.
