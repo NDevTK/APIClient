@@ -51,7 +51,7 @@ use fetch_metadata::{Mode, Origin};
 use http_cache::{Field, HttpCache, Key, Plan, Transaction};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentRecord {
     pub name: String,
     pub url: String,
@@ -78,7 +78,8 @@ impl Tainting {
 }
 
 /// One request, every fact the zone judges and composes it from. `client` is the zone's record of the
-/// document it is made from, None for a navigation a person typed.
+/// document it is made from, None for a navigation a person typed: a history entry's request asked for again (`again`) has
+/// the one that first led to it.
 #[derive(Clone)]
 pub struct FetchRequest {
     pub method: String,
@@ -108,6 +109,7 @@ pub struct FetchRequest {
     /// leaves no sooner.
     pub not_before: Instant,
     pub client: Option<DocumentRecord>,
+    pub again: bool,
     /// Who asks: the asking instance, by the role the zone's registry stamps (Registry::role), or the person's send. A
     /// navigation the person typed is their instance's.
     pub asker: Asker,
@@ -1844,7 +1846,8 @@ impl ZoneFetch {
             origin: &f.request_origin,
             mode: r.mode,
             destination: &r.destination,
-            user_activation: r.client.is_none(),
+            // Chrome 159.0.8154.112 sends `Sec-Fetch-User` with the reload of a page a link led to too.
+            user_activation: r.client.is_none() || r.again,
             user_initiated: r.client.is_none(),
         };
         let serialized_origin = fetch_metadata::serialize_request_origin(&md_request, &site_fn);
@@ -2379,7 +2382,11 @@ pub(crate) mod tests {
 
     /// A navigation of the page's own act stopped at a redirect to `target`.
     pub(crate) fn paused_at(target: &str) -> Paused {
-        let mut r = crate::pay::seed_request("https://a.test/", CacheMode::Default);
+        let mut r = crate::pay::seed_request(
+            "https://a.test/",
+            CacheMode::Default,
+            crate::navigation_controller::Source::default(),
+        );
         r.asks_redirects = true;
         let f = Fetch {
             top_level: None,
@@ -2435,7 +2442,11 @@ pub(crate) mod tests {
         let _ = z.jar.receive(jar_uri(&at), cookie, from, now());
         let mut p = paused_at("https://b.test/x");
         let seen = "https://a.test/";
-        let mut r = crate::pay::seed_request(seen, CacheMode::Default);
+        let mut r = crate::pay::seed_request(
+            seen,
+            CacheMode::Default,
+            crate::navigation_controller::Source::default(),
+        );
         r.asker = Asker::PersonSend;
         r.destination = String::new();
         r.credentials = "include".to_owned();
@@ -2613,7 +2624,11 @@ pub(crate) mod tests {
         store(&mut z, b"strict=s1; SameSite=Strict; Secure");
         store(&mut z, b"open=o1; SameSite=None; Secure");
         store(&mut z, b"nameless; SameSite=Lax; Secure");
-        let mut r = crate::pay::seed_request(at.as_str(), CacheMode::Default);
+        let mut r = crate::pay::seed_request(
+            at.as_str(),
+            CacheMode::Default,
+            crate::navigation_controller::Source::default(),
+        );
         r.destination = String::new();
         r.mode = Mode::Cors;
         r.method = "DELETE".to_owned();
