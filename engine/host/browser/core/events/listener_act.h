@@ -39,13 +39,19 @@ char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn,
    before the flow runs anything else (solver/engine.c's flow_step), and every stint reads one tree.
    A walk that `compiles` also stops at an inline handler nothing has compiled, of a type an act causes, and answers
    LISTENER_ACT_COMPILE with the handler's target in `*fn` (a new reference), its type in `*act` (malloc'd) and no key:
-   the caller compiles it (event_target_handler_compile_flow), and a later walk finds the function. */
+   the caller compiles it (event_target_handler_compile_flow), and a later walk finds the function. Such a walk also
+   answers LISTENER_ACT_ACTIVATE at an element whose activation navigates to an address the attacker begins
+   (core/html/activation_address.h), with the element in `*fn` (a new reference) and its click in `*act` and `*key`;
+   `skip` is asked of it with `fn` undefined. */
 typedef struct ListenerActWalk ListenerActWalk;
 #define LISTENER_ACT_COMPILE 2
+#define LISTENER_ACT_ACTIVATE 3
 ListenerActWalk *listener_act_walk_new(JSContext *ctx, bool compiles);
 int listener_act_walk_step(ListenerActWalk *w, uint64_t nodes,
                            bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key), void *arg,
                            JSValue *fn, char **key, char **act);
+/* The envelope of a person's click at `n`, a node of this realm's document, NULL where no locator names it. malloc'd. */
+char *listener_act_click(JSContext *ctx, lxb_dom_node_t *n);
 JSContext *listener_act_walk_realm(const ListenerActWalk *w);
 bool listener_act_walk_done(const ListenerActWalk *w);
 void listener_act_walk_free(ListenerActWalk *w);

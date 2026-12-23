@@ -30,6 +30,7 @@ typedef struct {
     const lxb_dom_node_t *root;
     const lxb_dom_node_t *at;      /* the next node to consider; NULL once the walk has ended */
     lxb_dom_element_t *front;      /* the frontmost target so far; NULL while none */
+    bool anywhere;                 /* begun with hit_test_begin_anywhere: `x` and `y` are not read */
     bool every;                    /* begun with hit_test_begin_every: each target is kept, not the frontmost alone */
     lxb_dom_element_t **hits;      /* every target so far, back to front; js_malloc'd, owned, for the caller's visit */
     size_t nhits, cap;
@@ -39,6 +40,10 @@ typedef struct {
 void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y);
 /* Starts one that keeps every box that would be a target were nothing over it (elementsFromPoint()'s question). */
 void hit_test_begin_every(HitTest *h, const lxb_dom_node_t *root, double x, double y);
+/* Starts one that asks whether any point at all hits a box of the tree under `root`, `root`'s own included: the target is
+   the first box that takes the pointer somewhere, and there is none where no person could point at the tree. A box is
+   judged by its rectangles within its clips, whatever is painted over it. */
+void hit_test_begin_anywhere(HitTest *h, const lxb_dom_node_t *root);
 /* Walks on under the caller's resting drive `d` on its entered layout job: false when the drive rested, and the
    caller rests and asks again; true once every box has been tested. `ctx` allocates the kept targets. */
 bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d);

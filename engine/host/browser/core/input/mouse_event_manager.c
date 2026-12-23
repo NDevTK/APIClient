@@ -50,6 +50,7 @@
 #include "core/layout/layout_job.h"
 #include "solver/act_record.h"
 #include "solver/flow.h"
+#include "solver/solve.h"
 
 #define PTR_STAGES(X) \
     X(PTR_HIT,         "the act's hit test at its point (CSSOM View §5's \"a box in the viewport that would be a " \
@@ -530,6 +531,19 @@ again:
             if (JS_IsNull(s->target) && kind != ENGINE_POINTER_LEAVE) return ptr_done(ctx, in);
             if ((kind == ENGINE_POINTER_MOVE || kind == ENGINE_POINTER_LEAVE) && !ptr_is_observable(ctx, s)) PTR_LAST();
             ptr_record(ctx, s);
+        } else if (s->listener && kind == ENGINE_POINTER_PRESS && solve_candidate_payload() != NULL) {
+            /* A proof's click is one a person can perform. An exploring path clicks an element that has no box yet, since
+               what its handler reaches is the app's whatever would show it. */
+            bool reachable = false;
+
+            if ((r = input_hit_test_reaches_run(ctx, &s->hdr, &s->hit, s->target, &reachable)) != 0) {
+                JS_FreeValue(ctx, in);
+                return r;
+            }
+            if (!reachable) {
+                solve_click_unreachable();
+                return ptr_done(ctx, in);
+            }
         }
         DCHECK(JS_IsNull(s->target) ? kind == ENGINE_POINTER_LEAVE
                                     : node_of(s->target) != NULL && node_of(s->target)->type == LXB_DOM_NODE_TYPE_ELEMENT,
