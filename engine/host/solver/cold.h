@@ -25,6 +25,7 @@
 
 #include "quickjs.h"
 #include "solver/flow.h"   /* the park's unit is ONE member of the frontier */
+#include "core/json_buf.h"   /* the census's composed rows */
 
 /* WHAT THE FRONTIER'S SNAPSHOTS ARE MADE OF. Every `*_bytes` is host `malloc` unless the row says otherwise:
    the runtime's own allocations (the frame chains, the step machines) are counted by quickjs and reported in
@@ -971,9 +972,8 @@ void cold_park_cross(ColdParkCross *out);
 /* How many objects this document's park wrote by content in its born records ('b') that `is` answers true for:
    each is named in another process of the same build by its ordinal there. */
 long cold_park_born_count(bool (*is)(JSValueConst v));
-/* …its `gaps` as a JSON object, `{}` for none; the caller frees it. Composed between steps: NULL when the
-   allocator refuses it. */
-char *cold_park_cross_gaps_json(void);
+/* …its `gaps` as a JSON object, `{}` for none, composed into `b`'s pages: a page of many object kinds has a gap of each. */
+void cold_park_cross_gaps_json(JsonBuf *b);
 /* A frozen heap segment (cow.c) or DOM segment (dom_cow.c) is being freed: the park document's names for it are
    forgotten, since the park keys a written segment by its address and an allocation can reuse it. */
 void cold_heap_seg_freed(const void *seg);
