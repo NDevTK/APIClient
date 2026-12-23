@@ -316,7 +316,8 @@ int event_loop_race_arrival(JSContext *ctx, int stamped);
 
 /* Whether the next deadline any clock-driven source holds is ahead of the clock by a wait the host paces
    (solver/engine.h's engine_paced_holds), asked by the idle rung before any source is: the timeline then rests. An
-   arrival already at hand and due before the deadline is no wait, so the clock moves to it. */
+   arrival already at hand and due before the deadline is no wait, so the clock moves to it. A replay rests here, and in
+   the race above, where its recorded path did and was handed a routed record (solver/flow.h's flow_deliver_came). */
 bool event_loop_paced_wait(JSContext *ctx);
 
 /* How often each half asked its predicate: lifetime counts of the ask, ahead of the answer. The idle half is

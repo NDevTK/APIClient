@@ -1423,6 +1423,9 @@ int64_t flow_deliver_due(const Flow *f, int i);
    start every record its recording was handed, and what its path asks before a record came is asked as the recording
    asked it, without the record; so whatever decides the path reads this entry, never the queue's length. */
 int     flow_deliver_here(const Flow *f);
+/* Whether an entry came to `f` where its reply clock stands now, at a decision after `from` and none after `to`. A replay
+   alone finds one past the decision it stands at: its recorded path asked that far and rested there for the host. */
+bool    flow_deliver_came(const Flow *f, int from, int to);
 /* The point an arrival handed to `f` now came at, with `due` and `sent` as its edge stated them. */
 FlowArrival flow_arrival_now(const Flow *f, int64_t due, int64_t sent);
 /* Whether `f` stands below the ask its world was entered at, re-running toward it: an arm owing its re-ask or its
