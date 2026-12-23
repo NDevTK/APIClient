@@ -252,6 +252,7 @@ typedef struct {
     /* Whether the last character added was in a collapsible white-space run, so the next does not open a second
        surviving space (§4.1.1 step 4). It survives between nodes, so a run split across nodes collapses once. */
     bool in_white_space_run;
+    bool has_tab;   /* a preserved tab was collected */
     /* The last code point of the context's last text, or TEXT_TRANSFORM_NO_CHARACTER: whether `capitalize` finds the
        next text in the middle of a word.
        Named residual. Not covered: Blink's PreviousCharacter reads it from the text inside a float or an atomic
@@ -418,11 +419,11 @@ void text_run_measure_release(TextRunMeasure *m);
    their inline size after css-text-3 §4.1.2 "Phase II: Trimming and Positioning" trims its ends. The range is
    over items because CSS 2.2 §10.8's step 3 is over the boxes on the line, and a box is on a line exactly when
    one of its items is. A `hyphenated` line ends after its last item's U+00AD and shows its hyphen, which `size`
-   holds. */
+   holds; a `forced` one ends at a forced break, and an `emergency` one at a break only `overflow-wrap` allows. */
 typedef struct {
     size_t from, to;
     CssPx size;
-    bool hyphenated;
+    bool hyphenated, forced, emergency;
 } TextRunLine;
 
 /* `line.size` without the line's indent: zero where the line holds nothing that takes room. */
@@ -465,6 +466,34 @@ bool text_run_fill_done(const TextRunFill *f);
 void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m);
 size_t text_run_fill_end(TextRunFill *f, const TextRunMeasure *m, TextRunLine **lines);
 void text_run_fill_release(TextRunFill *f);
+
+/* The positions a line may end at among the items [from, to) of an answered run, which start a line and end one, for a reader
+   that chooses between them (core/layout/line_break_strategy.h). A `step` sums one item or answers whether the position it
+   takes is one: its item boundary, where the ink of a line from `from` would end there (its hyphen included, no indent) and
+   where the next line's would begin. The last one is `to`. */
+typedef struct {
+    TextRunLineSum line;
+    size_t walk, to;
+    bool complete;
+    bool uneven;       /* an item of negative size, whose positions do not ascend, or a `break-spaces` space, was summed */
+} TextRunBreakWalk;
+typedef struct {
+    size_t at;
+    double end, next;
+    bool hyphenated;
+} TextRunBreak;
+void text_run_breaks_begin(TextRunBreakWalk *w, const TextRunMeasure *m, size_t from, size_t to);
+bool text_run_breaks_step(TextRunBreakWalk *w, const TextRunMeasure *m, TextRunBreak *out);
+
+/* The line of items [line->from, line->to) measured: `begin` opens it, and `step` sums one item, true once `line`'s size and
+   hyphen are written. */
+void text_run_line_begin(TextRunLineSum *s, const TextRunMeasure *m, const TextRunLine *line);
+bool text_run_line_step(TextRunLineSum *s, const TextRunMeasure *m, TextRunLine *line);
+
+/* css-text-4 §9.1's indent of the line that starts at item `from`. */
+CssPx text_run_measure_indent(const TextRunMeasure *m, size_t from);
+/* Whether the run holds a preserved tab, whose width is the line's it lands on. */
+bool text_run_measure_has_tab(const TextRunMeasure *m);
 /* Between steps: the lines emitted so far (`*lines`, borrowed until the next step or `end`), and the available
    width of the line now open, which §9.4.2 lets vary line by line ("they may vary in width if available
    horizontal space is reduced due to floats"). */
