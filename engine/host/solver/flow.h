@@ -2798,6 +2798,11 @@ int64_t flow_charged_work_lifetime(void);
    another site (a fork stands it at the decision). flow_age_running charges the step's remainder to the site the
    member stands at when the step ends; the aging halves are charged there whole. */
 void  flow_site_bank_running(int64_t us);
+/* A turn is one pull of the code site its member was dispatched at (docs/scheduler-policy.md): from flow_pull_begin,
+   called at the dispatch, what the member runs is charged to that site and to none it passes, until flow_pull_end or
+   until another member is switched in. */
+void  flow_pull_begin(void);
+void  flow_pull_end(void);
 
 /* The forked sibling takes over its parent's account: both rank terms at the instant of the branch, and the fork
    edge that sends the work the arm burns to its family. Without it an arm would read zero reward and
