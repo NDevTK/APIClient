@@ -692,7 +692,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
     };
     r.push(("range".into(), "#text", range));
     let run = match state.solver {
-        Solver::Waiting => "solver waits: the last session is being saved",
+        Solver::Waiting => "solver waits: the last visit is being saved",
         Solver::Running => "solver running",
         Solver::Done => "solver done",
         Solver::Stopped => "solver stopped: its engine ended",
