@@ -27,7 +27,10 @@ const link = (to) => `<a href="${to}">${to}</a>`;
 const run = (js) => `<button onclick="${js}">${js}</button>`;
 let far = '';
 const PAGES = {
-  '/start': () => page('start', link('/two'), run("window.open('/popup')")),
+  '/start': () => page('start', link('/two'), run("window.open('/popup')"), '<iframe src=/self></iframe>'),
+  // Loads itself again until it has a referrer of its own, and says each one.
+  '/self': () => `<!doctype html><script>navigator.sendBeacon('/referrer/' + encodeURIComponent(document.referrer));
+if (!document.referrer.endsWith('/self')) location.href = location.href;</script>`,
   // Says whose document its opener shows, as often as that changes.
   '/popup': () => `<!doctype html><title>popup</title><script>let last;
 const now = () => { if (opener.closed) return 'closed'; try { return 'open ' + opener.location.pathname; } catch (e) { return e.name; } };
@@ -37,12 +40,13 @@ setInterval(() => { const s = now(); if (s !== last) navigator.sendBeacon('/open
   '/posted': () => page('posted', ''),
   '/landed': () => page('landed', ''),
 };
-const asked = [], openers = [];
+const asked = [], openers = [], referrers = [];
 const serve = (origin) => new Promise((ready) => {
   const s = createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
     if (path.startsWith('/opener/')) openers.push(decodeURIComponent(path.slice(8)));
-    if (PAGES[path] || path === '/moved') asked.push(`${req.method} ${origin}${path}`);
+    if (path.startsWith('/referrer/')) referrers.push(decodeURIComponent(path.slice(10)));
+    if ((PAGES[path] && path !== '/self') || path === '/moved') asked.push(`${req.method} ${origin}${path}`);
     if (path === '/moved') { res.writeHead(302, { Location: far + '/landed' }); return res.end(); }
     res.writeHead(200, { 'Content-Type': PAGES[path] ? 'text/html' : 'application/json', 'Cache-Control': 'no-store' });
     res.end(PAGES[path] ? PAGES[path]() : '{}');
@@ -87,6 +91,8 @@ other.close();
 if (args.log) writeFileSync(args.log, err);
 rmSync(dir, { recursive: true, force: true });
 
+// The first page was shown three times.
+const own = `http://127.0.0.1:${near.address().port}`;
 const lost = err.split('\n').filter((l) => l.includes('@INSTANCEGONE') || l.includes('@E ')).map((l) => l.slice(0, 400));
 const rows = [];
 let at = 0;
@@ -98,6 +104,8 @@ rows.push(['nothing else is loaded', asked.length === at, asked.slice(at).join('
 const seen = ['open /start', 'open /two', 'SecurityError'];
 rows.push(["the popup's opener is the page's window, whichever document it shows", openers.slice(0, 3).join() === seen.join(),
            openers.join(', ')]);
+rows.push(['a document that loads itself again has its own address as its referrer, and stops',
+           referrers.join() === Array(3).fill([`${own}/start`, `${own}/self`]).flat().join(), referrers.join(', ')]);
 rows.push(['the session ends with status 0 and loses no instance', code === 0 && lost.length === 0, `status ${code}; ${JSON.stringify(lost)}`]);
 for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
 process.exit(rows.every((r) => r[1]) ? 0 : 1);

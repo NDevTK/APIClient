@@ -31,7 +31,7 @@
 /* A frame's length prefix and its payload's leading fields. */
 #define FRAME_HEAD (8 + ACEP_HEAD)
 /* qjs_init's operands after the document (protocol.rs's INIT_FACTS) and a request's identity (IDENTITY). */
-#define INIT_FACTS 19
+#define INIT_FACTS 20
 #define IDENTITY 8
 /* The most parts one disk tier write carries: engine.c writes a stub's graph, head, track and held arrays. */
 #define SPILL_PARTS_MAX 64
@@ -567,7 +567,7 @@ int engine_process_main(void)
             html = doc;
             c.owned[0] = NULL;
             answer_i32(qjs_init(html, (unsigned)n, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9],
-                                f[10], f[11], f[12], f[13], f[14], f[15], f[16], f[17], f[18]));
+                                f[10], f[11], f[12], f[13], f[14], f[15], f[16], f[17], f[18], f[19]));
             break;
         }
         case K_LOAD: answer_i32(qjs_load()); break;
@@ -826,7 +826,7 @@ int engine_process_main(void)
             CHECK(joined != NULL, "the engine process ran out of memory holding a joined document");
             joined[n_joined++] = doc;
             answer_i32(qjs_join(doc, (unsigned)n, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9],
-                                f[10], f[11], f[12], f[13], f[14], f[15], f[16], f[17], f[18], arrival));
+                                f[10], f[11], f[12], f[13], f[14], f[15], f[16], f[17], f[18], f[19], arrival));
             break;
         }
         case K_TEARDOWN:
