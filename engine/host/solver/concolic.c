@@ -5471,6 +5471,21 @@ static int row_chain_walk(const char *root, char **bytes, int stop_at_key)
     return row;
 }
 
+/* The base of the declared source `src` where its read is that base's whole value, or -1. */
+static int src_whole_base(const char *src)
+{
+    const int row = src_row(src, strlen(src));
+
+    return row < 0 || g_srcs[row].key || g_srcs[row].path || g_srcs[row].json || g_srcs[row].principal ? -1 : row_base(row);
+}
+
+int concolic_same_component(const char *a, const char *b)
+{
+    const int base = src_whole_base(a);
+
+    return base >= 0 && base == src_whole_base(b);
+}
+
 const char *concolic_delivery_base(const char *root)
 {
     int row = root ? root_declared_row(root) : -1;
