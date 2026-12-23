@@ -154,6 +154,8 @@ static int64_t g_departures = 0;
    `g_departures` is raised on the line that removes. */
 static int64_t g_departures_teardown = 0;
 static Flow *g_running = NULL;   /* the flow currently holding the worker (the scheduler sets it) */
+static const Flow *g_pull_of;    /* the flow whose turn is a pull (flow_pull_begin), NULL outside one, */
+static struct FlowCodeSite *g_pull_at;  /* and the code site it was dispatched at, which its family's ledger keeps */
 /* The written stubs (flow.h's `sold`), each standing until its pick restores it or the registry releases it. */
 static Flow *g_rest_head;
 static size_t g_holds_n;   /* entries in the written stubs' record index (FlowHold, below) */
@@ -1656,6 +1658,7 @@ void  flow_set_running(Flow *f) {
     }
     g_running = f;
     g_running_switches++;
+    if (f != g_pull_of) flow_pull_end();
     /* The clock is not moved here. Serving the clock at a dispatch sets it to the winner's own queue coordinate,
        so an unplaced never-run account R stands at `g_vt + 1.0 + distance(R)` while the flow just dispatched stands
        at `g_vt + 1/(1+pulls) + distance`: R outranks it strictly once the winner's site has been served at all,
@@ -2622,13 +2625,27 @@ static void flow_prefix_charge(const FlowCodeSite *c, int64_t us) {
     if (c && c->kind == FLOW_SITE_COMPILE) g_prefix_compile_site_work += us;
 }
 
+void flow_pull_begin(void) {
+    DCHECK(g_running != NULL && g_running->at != NULL, "a turn was opened with no flow running, or at no site");
+    g_pull_of = g_running;
+    g_pull_at = g_running->at->code;
+}
+void flow_pull_end(void) { g_pull_of = NULL; g_pull_at = NULL; }
+
+/* The code site the running member's work is charged to: its pull's, and past the pull the one it stands at. A
+   compile is charged where it is ranked in either case (FLOW_SITE_COMPILE). */
+static FlowCodeSite *flow_service_site(void) {
+    FlowCodeSite *at = g_running->at->code;
+    return g_pull_of == g_running && at->kind != FLOW_SITE_COMPILE ? g_pull_at : at;
+}
+
 void flow_site_bank_running(int64_t us) {
     DCHECK(g_running != NULL && g_running->at != NULL && us >= 0,
            "work was banked to a site with no flow running, at no site, or as a negative amount");
     if (us == 0) return;
     g_running->site_banked += us;
     if (flow_in_prefix(g_running)) flow_prefix_charge(g_running->at->code, us);
-    else flow_code_charge(g_running->at->code, us);
+    else flow_code_charge(flow_service_site(), us);
 }
 
 /* The class `f` belongs in at code site (`kind`, `key`): its own drive count and priced decisions beside it. */
@@ -3667,7 +3684,7 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
         DCHECK(st != NULL && st->fam == g_running->family,
                "the running flow stands at no site, or at one in another family's ledger — flow_new, the fork and "
                "flow_stand_at keep `at` in the member's own family");
-        flow_code_charge(st->code, us - g_running->site_banked);
+        flow_code_charge(flow_service_site(), us - g_running->site_banked);
     }
     /* The units went to the turn, to the family's work and to the sites the member stood at. This is the only site
        that adds to the turn or the family's work, so a charge reaching `work` and missing `fam_work` would make a
