@@ -232,7 +232,7 @@ static void tw_visit(JSContext *ctx, void *st, JSStepVisit *v)
 static void tw_release(JSContext *ctx, void *st)
 {
     (void)ctx;
-    if (!JS_StepReleased()) node_filter_call_unlock(&((TreeWalkState *)st)->f);
+    node_filter_call_unlock(&((TreeWalkState *)st)->f);
 }
 
 /* §6.4 over `s->node`. Returns >0 (park), 0 with s->result set, or -1. */
