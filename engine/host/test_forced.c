@@ -2635,6 +2635,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/shadowhide.h"
 #include "fixture/resolvedmargin.h"
 #include "fixture/commitstyles.h"
+#include "fixture/animclock.h"
 #include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/gridlisting.h"
@@ -3565,6 +3566,7 @@ TF_DOCS[] = {
     { "shadowhide", HTML_SHADOWHIDE },
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
     { "commitstyles", HTML_COMMITSTYLES },
+    { "animclock", HTML_ANIMCLOCK },
     { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "gridlisting", HTML_GRIDLISTING },
