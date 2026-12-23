@@ -372,6 +372,29 @@ static CssPx gt_gutters(const GridAxisSizing *g, size_t start, size_t n)
     return kept > 1 ? css_px_scale(g->gap, (double)(kept - 1)) : css_px(0.0);
 }
 
+/* The inner height of `container`, whose own is indefinite, at its `property` (css-sizing-3 §3.3 "Box Edges for Sizing: the
+   box-sizing property"); false where that is none or a percentage of an indefinite height (CSS 2.1 §10.7). */
+static bool gt_inner_limit(lxb_dom_element_t *container, const char *property, CssPx *out)
+{
+    CssLength m = css_computed_length(container, property);
+    CssPx cb;
+    char buf[160];
+
+    if (m.kind == CSS_LENGTH_KEYWORD) {
+        if (m.keyword != CSS_KEYWORD_AUTO && m.keyword != CSS_KEYWORD_NONE)
+            DFAILF("%s is a grid container of indefinite height with an intrinsic `%s` keyword. BUILD css-sizing-3 §3.2's keyword "
+                   "in the row sizing", box_subject(container, buf, sizeof buf), property);
+        return false;
+    }
+    if (m.kind == CSS_LENGTH_ABSOLUTE) *out = m.px;
+    else if (used_value_containing_block_height(container, &cb)) *out = css_length_resolve_pct(m, cb);
+    else return false;
+    if (css_computed_keyword_is(container, "box-sizing", CSS_KEYWORD_BORDER_BOX))
+        *out = css_px_sub(*out, used_value_border_edge_from_content_px(container, css_px(0.0), true));
+    *out = css_px_max(*out, css_px(0.0));
+    return true;
+}
+
 void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, bool vertical,
                             GridSizingConstraint constraint, bool as_if_empty)
 {
@@ -408,31 +431,16 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
     g->contribs = NULL;
     g->ncontribs = g->contribs_cap = 0;
     g->avail = css_px(0.0);
-    g->min_definite = false;
-    g->min_avail = css_px(0.0);
+    g->min_definite = g->max_definite = false;
+    g->min_avail = g->max_avail = css_px(0.0);
     grid_placement_run(container, constraint != GRID_SIZING_AVAILABLE, as_if_empty, &g->placement);
     /* §11.2 "Track Sizing Terminology"'s available grid space: "If the grid container's size is definite, then
        use the size of its content box." A container whose size depends on its tracks is sized under the
        max-content constraint its §5.2 auto size is defined by. */
     if (constraint == GRID_SIZING_AVAILABLE) {
         if (vertical && grid_explicit_tracks_height_is_indefinite(container)) {
-            CssLength m = css_computed_length(container, "min-height");
-
-            g->constraint = GRID_SIZING_MAX_CONTENT;
-            /* A `min-height` length is definite; its inner size is css-sizing-3 §3.3's content box of it. */
-            if (m.kind == CSS_LENGTH_ABSOLUTE && m.px.px > 0.0) {
-                CssPx surround = used_value_border_edge_from_content_px(container, css_px(0.0), true);
-
-                g->min_definite = true;
-                g->min_avail = css_computed_keyword_is(container, "box-sizing", CSS_KEYWORD_BORDER_BOX)
-                                   ? css_px_max(css_px_sub(m.px, surround), css_px(0.0))
-                                   : m.px;
-            } else if (!(css_length_is_keyword(m, CSS_KEYWORD_AUTO) || m.kind == CSS_LENGTH_ABSOLUTE)) {
-                DFAILF("%s is a grid container with an indefinite height and a percentage or `calc()` "
-                       "`min-height`, which css-grid-1 §11.7 and §11.8 use for the free space where it is "
-                       "definite. BUILD its definiteness (CSS 2.1 §10.7 over the containing block's height)",
-                       box_subject(container, buf, sizeof buf));
-            }
+            g->min_definite = gt_inner_limit(container, "min-height", &g->min_avail) && g->min_avail.px > 0.0;
+            g->max_definite = gt_inner_limit(container, "max-height", &g->max_avail);
         } else {
             g->avail = ratio_first ? used_value_ratio_height_px(container) : used_value_content_px(container, vertical);
         }
@@ -524,6 +532,34 @@ static CssPx gt_sum(const GridAxisSizing *g)
 
     for (i = 0; i < g->ntracks; i++) s = css_px_add(s, g->tracks[i].base);
     return css_px_add(s, gt_gutters(g, 0, g->ntracks));
+}
+
+/* §11.6 "Maximize Tracks" over a definite available grid space. */
+static void gt_maximize(GridAxisSizing *g, CssPx avail)
+{
+    CssPx free_space = css_px_sub(avail, gt_sum(g));
+    bool froze = true;
+
+    while (froze && free_space.px > 0.0) {
+        size_t unfrozen = 0;
+        CssPx share;
+
+        for (size_t i = 0; i < g->ntracks; i++)
+            if (g->tracks[i].base.px < g->tracks[i].growth.px) unfrozen++;
+        if (unfrozen == 0) break;
+        share = css_px_scale(free_space, 1.0 / (double)unfrozen);
+        froze = false;
+        for (size_t i = 0; i < g->ntracks; i++) {
+            GridTrack *t = &g->tracks[i];
+            CssPx room = css_px_sub(t->growth, t->base), inc;
+
+            if (room.px <= 0.0) continue;
+            inc = css_px_min(share, room);
+            if (inc.px >= room.px) froze = true;
+            t->base = css_px_add(t->base, inc);
+            free_space = css_px_sub(free_space, inc);
+        }
+    }
 }
 
 /* The grid's size were every flexible track's base size raised to `fraction` times its flex factor (§11.7's
@@ -939,31 +975,12 @@ static void gt_size(GridAxisSizing *g)
        needed). For the purpose of this step: if sizing the grid container under a max-content constraint, the
        free space is infinite; if sizing under a min-content constraint, the free space is zero." */
     if (g->constraint == GRID_SIZING_MAX_CONTENT) {
+        /* The step's "If this would cause the grid to be larger than the grid container's inner size as limited by its
+           max-width/height, then redo this step" is not Chrome 159.0.8154.112's, whose tracks reach their growth limits past a
+           `max-height` (fixture/gridrowmin.h r31). */
         for (i = 0; i < g->ntracks; i++) g->tracks[i].base = g->tracks[i].growth;
     } else if (g->constraint == GRID_SIZING_AVAILABLE) {
-        bool froze = true;
-
-        free_space = css_px_sub(g->avail, gt_sum(g));
-        while (froze && free_space.px > 0.0) {
-            size_t unfrozen = 0;
-            CssPx share;
-
-            for (i = 0; i < g->ntracks; i++)
-                if (g->tracks[i].base.px < g->tracks[i].growth.px) unfrozen++;
-            if (unfrozen == 0) break;
-            share = css_px_scale(free_space, 1.0 / (double)unfrozen);
-            froze = false;
-            for (i = 0; i < g->ntracks; i++) {
-                GridTrack *t = &g->tracks[i];
-                CssPx room = css_px_sub(t->growth, t->base), inc;
-
-                if (room.px <= 0.0) continue;
-                inc = css_px_min(share, room);
-                if (inc.px >= room.px) froze = true;
-                t->base = css_px_add(t->base, inc);
-                free_space = css_px_sub(free_space, inc);
-            }
-        }
+        gt_maximize(g, g->avail);
     }
     /* §11.7 "Expand Flexible Tracks". */
     if (any_flex && g->constraint != GRID_SIZING_MIN_CONTENT) {
@@ -990,12 +1007,17 @@ static void gt_size(GridAxisSizing *g)
                 if (gt_crosses_flex(g, c))
                     fraction = css_px_max(fraction, gt_find_fr(g, c->start, c->start + c->span, c->max_content));
             }
-            /* "If using this flex fraction would cause the grid to be smaller than the grid container's
-               min-width/height …, then redo this step, treating the free space as definite and the available
-               grid space as equal to the grid container's inner size when it's sized to its min-width/height." */
+            /* "If using this flex fraction would cause the grid to be smaller than the grid container's min-width/height (or
+               larger than the grid container's max-width/height), then redo this step, treating the free space as definite
+               and the available grid space as equal to the grid container's inner size when it's sized to its min-width/height
+               (max-width/height)." */
             if (g->min_definite && gt_sum_at_fraction(g, fraction).px < g->min_avail.px)
                 fraction = css_px_sub(g->min_avail, gt_sum(g)).px > 0.0
                                ? gt_find_fr(g, 0, g->ntracks, g->min_avail)
+                               : css_px(0.0);
+            else if (g->max_definite && gt_sum_at_fraction(g, fraction).px > g->max_avail.px)
+                fraction = css_px_sub(g->max_avail, gt_sum(g)).px > 0.0
+                               ? gt_find_fr(g, 0, g->ntracks, g->max_avail)
                                : css_px(0.0);
         }
         /* "For each flexible track, if the product of the used flex fraction and the track's flex factor is
@@ -1023,19 +1045,6 @@ static void gt_size(GridAxisSizing *g)
                 if (g->tracks[i].max == CSS_GRID_BREADTH_AUTO)
                     g->tracks[i].base = css_px_add(g->tracks[i].base, share);
         }
-    }
-    /* §11.6 and §11.7 redo their step against the container's inner size "as limited by its max-width/height"
-       when the tracks would exceed it, which an indefinite height with a `max-height` can. */
-    if (g->vertical && g->constraint == GRID_SIZING_MAX_CONTENT &&
-        !css_computed_length_is(g->container, "max-height", CSS_KEYWORD_NONE)) {
-        CssLength m = css_computed_length(g->container, "max-height");
-        char buf[160];
-
-        if (m.kind != CSS_LENGTH_ABSOLUTE || css_computed_keyword_is(g->container, "box-sizing", CSS_KEYWORD_BORDER_BOX) ||
-            gt_sum(g).px > m.px.px)
-            DFAILF("%s is a grid container with an indefinite height whose rows may exceed its `max-height`, "
-                   "against which css-grid-1 §11.6 and §11.7 redo their step. BUILD that redo",
-                   box_subject(g->container, buf, sizeof buf));
     }
     g->sized = true;
 }
