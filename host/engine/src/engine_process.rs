@@ -138,7 +138,6 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
                     frame_owner: f(16),
                     creation_sandbox_flags: f(17),
                     about_base_url: f(18),
-                    referrer: f(19),
                 },
             ))
         }
@@ -170,7 +169,6 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
                     frame_owner: f(16),
                     creation_sandbox_flags: f(17),
                     about_base_url: f(18),
-                    referrer: f(19),
                 },
                 &arrival,
             ))

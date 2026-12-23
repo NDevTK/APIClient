@@ -210,8 +210,6 @@ typedef struct {
        NULL for the root navigable (nothing created it) and for a navigable created with a real address (its
        Document comes from a response and §2.4.3's about base URL is null for it). Owned. */
     const char *creator_base_url;
-    /* HTML §7.3.2.1's referrer of the initial about:blank: its creator's URL, or NULL with no creator. */
-    const char *creator_url;
     /* §7.1.5's determine the creation sandboxing flags for this navigable, taken at creation for `creator_policy`'s
        reason: §7.3.2.1 hands this set to the initial about:blank Document as its active sandboxing flag set, and
        the realm that lazily materializes that Document need not be its creator's. A creation fact like
@@ -658,7 +656,6 @@ static const CowRecordName PROXY_NAMES[] = {
     WP_CSTR(creator_policy.integrity_policy),
     WP_CSTR(creator_policy.referrer_policy),
     WP_CSTR(creator_base_url),
-    WP_CSTR(creator_url),
     WP_CSTR(top_level_url),
     WP_NAME(top_level_origin, proxy_name_top_level_origin, proxy_unname_top_level_origin),
 };
@@ -1014,7 +1011,6 @@ static JSContext *proxy_realm(JSContext *ctx, JSValueConst proxy, const ProxyDat
         DCHECK(w == p, "a WindowProxy's realm was materialized through a record that is not the proxy's own");
         w->realm = navigable_realm(ctx, p->doc, p->url, p->top_level_url, p->origin, proxy, NULL, 0, NULL, NULL,
                                    p->creator_policy, p->creator_base_url, p->creation_sandbox_flags, p->created);
-        if (p->creator_url) document_state_referrer(w->realm, p->creator_url);
         wp_set(ctx, proxy, w, &w->window, JS_GetGlobalObject(w->realm));
         /* HTML §6.4.2's writes to this Window while it had no realm are its record's from here. */
         user_activation_adopt(w->realm, w->deferred_activation, w->deferred_history);
@@ -1460,7 +1456,6 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
        has no creator, and a navigable created with an address takes its Document from a response, which §2.4.3
        gives a null about base URL. */
     p->creator_base_url = creator_base_url && *creator_base_url ? proxy_intern(creator_base_url) : NULL;
-    p->creator_url = p->creator_base_url ? proxy_intern(document_url(ctx)) : NULL;
     /* §7.1.5's creation sandboxing flags, decided by §7.4's create (see the field). An empty set is the ordinary
        answer (no `<iframe sandbox>`, no propagating opener), not "not yet known": §7.1.5 says a browsing context's
        popup sandboxing flag set starts empty and an absent `sandbox` attribute is an empty iframe sandboxing flag
@@ -4720,7 +4715,6 @@ static const JSRecordField PROXY_FIELDS[] = {
     WP_INTERNED(creator_policy.integrity_policy),
     WP_INTERNED(creator_policy.referrer_policy),
     WP_INTERNED(creator_base_url),
-    WP_INTERNED(creator_url),
     WP_INTERNED(top_level_url),
 };
 #undef WP_INTERNED

@@ -335,7 +335,7 @@ typedef struct {
          *inherited_coep_endpoint, *inherited_coep_report_only, *inherited_coep_report_only_endpoint,
          *inherited_referrer_policy;
     char *parent_navigable, *opener_navigable, *container_policy, *ancestor_origins, *frame_owner, *arrival,
-         *about_base_url, *referrer;
+         *about_base_url;
 } QjsPendingDocument;
 
 static QjsPendingDocument *g_pending;
@@ -418,7 +418,7 @@ static void qjs_pending_free(QjsPendingDocument *p)
                        &p->inherited_coep_report_only, &p->inherited_coep_report_only_endpoint,
                        &p->inherited_referrer_policy, &p->parent_navigable, &p->opener_navigable,
                        &p->container_policy, &p->ancestor_origins, &p->frame_owner, &p->arrival,
-                       &p->about_base_url, &p->referrer };
+                       &p->about_base_url };
     size_t i;
 
     DCHECK(p->decoded == NULL && p->scan == NULL && p->xscan == NULL,
@@ -440,7 +440,7 @@ static QjsPendingDocument *qjs_pending_new(const char *url, const char *top_leve
                                            const char *parent_navigable, const char *opener_navigable,
                                            const char *container_policy, const char *ancestor_origins,
                                            const char *frame_owner, const char *about_base_url,
-                                           const char *referrer, SandboxFlags creation_flags, NavigationParams np)
+                                           SandboxFlags creation_flags, NavigationParams np)
 {
     QjsPendingDocument *p = calloc(1, sizeof *p);
 
@@ -461,8 +461,6 @@ static QjsPendingDocument *qjs_pending_new(const char *url, const char *top_leve
     p->ancestor_origins = qjs_own(ancestor_origins);
     p->frame_owner = qjs_own(frame_owner);
     p->about_base_url = qjs_own(about_base_url);
-    CHECK(referrer != NULL, "the host stated no referrer of the document, not even that none is known");
-    p->referrer = qjs_own(referrer);
     p->creation_flags = creation_flags;
     p->np = np;   /* moved: the pending record frees it */
     return p;
@@ -610,8 +608,6 @@ static bool qjs_framing_admitted(const NavigationParams *np, const char *url, co
  * grammar, `-,-` for a navigable with no container frame element (navigable_root_frame_owner). */
 /* `about_base_url` is HTML §7.4.5's about base URL of an iframe srcdoc document, whose bytes are then the document
  * resource its embedder holds; empty for every other document. */
-/* `referrer` is HTML §7.5.1's referrer of the document, computed by the zone with the request that fetched it: a URL, or
- * empty for none, or `-` where no document navigated to it, which leaves it to whoever will (document_metadata.c). */
 /* `creation_sandbox_flags` is HTML §7.1.5 "Sandboxing"'s creation sandboxing flag set for this document's
  * navigable, separate from the container (§7.3.2.1 sets them in different steps). §7.1.5 reads the embedder's
  * iframe sandboxing flag set and its node document's active sandboxing flag set, which live in the creating
@@ -631,8 +627,7 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
                         const char *parent_navigable, const char *opener_navigable,
                         const char *container_policy,
                         const char *ancestor_origins, const char *frame_owner,
-                        const char *creation_sandbox_flags, const char *about_base_url,
-                        const char *referrer)
+                        const char *creation_sandbox_flags, const char *about_base_url)
 {
     /* §7.1.5's set, parsed before anything is built from it; see the read below. */
     SandboxFlags creation_flags = 0;
@@ -757,8 +752,7 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
                                 inherited_csp_self_origin, inherited_coep, inherited_coep_endpoint,
                                 inherited_coep_report_only, inherited_coep_report_only_endpoint,
                                 inherited_referrer_policy, parent_navigable, opener_navigable, container_policy,
-                                ancestor_origins, frame_owner, about_base_url, referrer,
-                                creation_flags, np);
+                                ancestor_origins, frame_owner, about_base_url, creation_flags, np);
     g_pending->origin = origin;   /* taken */
     engine_parse_begin(g_pending, html, html_len, &response_headers, /*is_root*/ true);
     g_pending->response_headers = response_headers;   /* taken */
@@ -893,7 +887,6 @@ static void qjs_init_install(QjsPendingDocument *p)
         navigation_timing_create(g_ctx, url, &p->response_headers, p->body_n);
         /* …and HTML §7.7's input from the same response. */
         document_state_x_frame_options(g_ctx, np->x_frame_options, np->n_x_frame_options);
-        document_state_referrer(g_ctx, strcmp(p->referrer, "-") ? p->referrer : NULL);
         /* The person's world states its top-level traversable's document, which the oracle's Chrome half observes,
            before any timeline builds its tree (solver/observed_world.h). */
         if (g_observed_world) rendering_shows_frames();
@@ -958,7 +951,7 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
                         const char *container_policy,
                         const char *ancestor_origins, const char *frame_owner,
                         const char *creation_sandbox_flags, const char *about_base_url,
-                        const char *referrer, const char *arrival)
+                        const char *arrival)
 {
     /* §7.1.5's set for this document's navigable, stated as in qjs_init. */
     SandboxFlags creation_flags = 0;
@@ -1066,8 +1059,7 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
     p = qjs_pending_new(url, top_level_url, inherited_csp, inherited_csp_report_only, inherited_csp_self_origin,
                         inherited_coep, inherited_coep_endpoint, inherited_coep_report_only,
                         inherited_coep_report_only_endpoint, inherited_referrer_policy, parent_navigable,
-                        opener_navigable, container_policy, ancestor_origins, frame_owner, about_base_url, referrer,
-                                creation_flags, np);
+                        opener_navigable, container_policy, ancestor_origins, frame_owner, about_base_url, creation_flags, np);
     p->doc = doc;
     p->arrival = qjs_own(arrival);
     engine_parse_begin(p, html, html_len, &response_headers, /*is_root*/ false);
@@ -1141,7 +1133,6 @@ static void qjs_join_install(QjsPendingDocument *p)
         document_set_encoding(cctx, joined_encoding);
         navigation_timing_create(cctx, url, &p->response_headers, p->body_n);
         document_state_x_frame_options(cctx, np->x_frame_options, np->n_x_frame_options);
-        document_state_referrer(cctx, strcmp(p->referrer, "-") ? p->referrer : NULL);
         /* HTML §7.5's parser over the Document that now has its realm, encoding and navigable, opened on the
            baseline for every timeline, as the root's is (qjs_init_install). The decode lives as long as the agent,
            since a timeline minted later parses it again. */

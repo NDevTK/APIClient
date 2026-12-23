@@ -419,11 +419,6 @@ void document_set_encoding_of(JSContext *ctx, const lxb_dom_document_t *dom, int
    operation: the response's `X-Frame-Options` as Fetch §2.2.2's get, decode, and split answers it, or NULL for a
    response that carried none (and for a Document created from no response). Copied. */
 void document_state_x_frame_options(JSContext *ctx, char *const *values, size_t n);
-/* HTML §3.1.4's referrer of this realm's Document, stated once by the operation that created it: a URL, "" for none, or
-   NULL where no document navigated to it. Copied. A Document whose creator states none has "". */
-void document_state_referrer(JSContext *ctx, const char *referrer);
-/* The referrer of `dom`, which has a record, as stated. Borrowed from the record. */
-const char *document_referrer(const lxb_dom_document_t *dom);
 /* Whether a container document at `ancestor`, an origin this Document is not same origin with, may present this
    Document in a child navigable: CSP §6.4.2.1 "frame-ancestors Navigation Response Check" for every enforced
    policy stating `frame-ancestors`, and when none does, HTML §7.7's check a navigation response's adherence to

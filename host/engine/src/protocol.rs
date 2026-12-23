@@ -23,7 +23,7 @@ pub const ENGINE_HEAP_MAX: u64 = 262_144 * 65_536;
 pub const MAX_FROM_ENGINE: u64 = ENGINE_HEAP_MAX + 64;
 
 /// The operands of qjs_init after the document, in the header's order (abi.rs's InitFacts).
-pub const INIT_FACTS: usize = 20;
+pub const INIT_FACTS: usize = 19;
 
 /// A message from the zone to the engine process.
 #[derive(Debug, PartialEq)]

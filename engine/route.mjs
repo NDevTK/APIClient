@@ -245,7 +245,7 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, residue, arriv
       inheritedCoep, inheritedCoepEndpoint,
       inheritedCoepReportOnly, inheritedCoepReportOnlyEndpoint, inheritedReferrerPolicy,
       parentNavigable, openerNavigable, containerPolicy, ancestorOrigins, frameOwner, creationSandboxFlags,
-      aboutBaseUrl: '', referrer: '-',
+      aboutBaseUrl: '',
     }, cs);
 
     adoptEnvironment(M);
@@ -598,20 +598,20 @@ async function service(e) {
     /* §7.4 step 14's answer is Fetch §2.2.6's response record with the document as BYTES beside it. This driver
        serves one literal document to every address and follows no redirect, so the URL list is the address
        asked for. `document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination>
-       <TAB><referrer policy><TAB><referrer><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` — address
-       last, past the twelfth tab after the verb; this driver reads the fields before it nowhere, and must not take the line's
+       <TAB><referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` — address
+       last, past the eleventh tab after the verb; this driver reads the fields before it nowhere, and must not take the line's
        tail for a URL. */
     const fetchArgs = op.slice('document.fetch\t'.length);
     let fetchAt = 0;
-    for (let k = 0; k < 11 && fetchAt >= 0; k++) {
+    for (let k = 0; k < 10 && fetchAt >= 0; k++) {
       const t = fetchArgs.indexOf('\t', fetchAt);
       fetchAt = t < 0 ? -1 : t + 1;
     }
     if (fetchAt <= 0 || fetchAt >= fetchArgs.length)
       fail('a document.fetch request is not ' +
            `\`document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination>` +
-           `<TAB><referrer policy><TAB><referrer><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>\`: ${op} — ` +
-           'core/frame/navigable.c writes all twelve fields on every path, the policy possibly empty');
+           `<TAB><referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>\`: ${op} — ` +
+           'core/frame/navigable.c writes all eleven fields on every path, the policy possibly empty');
     /* A response of another origin never reaches the asking instance: the asker is answered the destination's
        origin (`peer`) and a token for the response, as the native host answers it, and
        the `navigable.navigate` naming the token provisions the document from this driver's one literal. */
@@ -622,7 +622,7 @@ async function service(e) {
     }
     /* Fetch §2.2.6's response record, through the reply seam that records it: status 200, no headers, one URL. */
     e.reply(id, { status: 200, statusText: 'OK', headers: [], urlList: [fetchArgs.slice(fetchAt)],
-                  computedType: 'text/html', type: 'basic', setCookies: [], held: '-', referrer: '' }, HTML_B);
+                  computedType: 'text/html', type: 'basic', setCookies: [], held: '-' }, HTML_B);
   }
   return { step: r };
 }
