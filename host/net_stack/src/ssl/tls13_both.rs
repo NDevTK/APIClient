@@ -2,7 +2,7 @@
 //! the server's Certificate (RFC 8446 §4.4.2, or RFC 8879's CompressedCertificate), its CertificateVerify
 //! (§4.4.3), the Finished messages (§4.4.4), and the client's own empty Certificate.
 
-use crate::brotli::dec::decode::{BrotliDecoderResult, brotli_decoder_decompress};
+use apiclient_compression::brotli::dec::decode::{BrotliDecoderResult, brotli_decoder_decompress};
 
 use super::bytestring::{Cbb, CbbBody, Cbs};
 use super::client_hello::ext;

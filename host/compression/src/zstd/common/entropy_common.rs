@@ -3,7 +3,7 @@
 
 use super::fse_decompress::fse_decompress_wksp;
 use super::zstd_internal::{highbit32, read_le32};
-use crate::third_party::zstd::{ErrorCode, ZstdResult};
+use crate::zstd::{ErrorCode, ZstdResult};
 
 /// FSE_MIN_TABLELOG and FSE_TABLELOG_ABSOLUTE_MAX.
 pub const FSE_MIN_TABLELOG: u32 = 5;

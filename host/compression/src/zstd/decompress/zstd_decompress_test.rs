@@ -2,9 +2,9 @@
 //! whole and in pieces of input and output.
 
 use super::zstd_decompress::{DCtx, FrameHeader, FrameType, InBuffer, OutBuffer, get_frame_header};
-use crate::third_party::zstd::ErrorCode;
-use crate::third_party::zstd::common::xxhash::Xxh64State;
-use crate::third_party::zstd::common::zstd_internal::ZSTD_CONTENTSIZE_UNKNOWN;
+use crate::zstd::ErrorCode;
+use crate::zstd::common::xxhash::Xxh64State;
+use crate::zstd::common::zstd_internal::ZSTD_CONTENTSIZE_UNKNOWN;
 
 /// A block: Last_Block, Block_Type (0 raw, 1 RLE) and its content (an RLE block's one byte and size).
 enum Block<'a> {
