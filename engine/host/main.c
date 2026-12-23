@@ -2005,8 +2005,17 @@ static const char *paint_forced_word(Flow *f)
     return flow_path_forced(f) ? "forced" : "unforced";
 }
 
-/* An image of this instance's document: the frame HTML §8.1.7.3 update the rendering step 22 last painted in the
-   world the heap is standing in (core/paint/painted_frame.h), rasterized onto a surface the size CSS 2.1 §2.3.1
+/* The realm of the document the session page's traversable shows in the standing world, whichever navigation made it
+   active; NULL where a peer holds it, or none does. */
+static JSContext *paint_page_realm(void)
+{
+    JSValueConst page = document_window_proxy(g_ctx);
+
+    return window_proxy_is_remote(page) || window_proxy_destroyed(page) ? NULL : window_proxy_realm(g_ctx, page);
+}
+
+/* An image of the document this instance's page shows: the frame HTML §8.1.7.3 update the rendering step 22 last
+   painted in the world the heap is standing in (core/paint/painted_frame.h), rasterized onto a surface the size CSS 2.1 §2.3.1
    "The canvas" established at that paint, returned as the address of core/graphics/raster_surface.h's
    non-premultiplied RGBA8 run (four bytes per pixel, R G B A, row-major). It paints nothing: what a world looks
    like is what its own event loop last painted, so asking twice rasterizes one frame twice. It is an output
@@ -2025,7 +2034,7 @@ QJS_EXPORT const uint8_t *qjs_paint(void)
     DCHECK(g_ctx != NULL && g_dom != NULL,
            "an image was asked of an instance that was never initialised — there is no document to render and "
            "no realm holding the viewport whose region would size it");
-    return paint_document(g_ctx);
+    return paint_document(paint_page_realm());
 }
 
 /* The realm of the document of this instance named `doc` in the standing world, or NULL where this world holds no
@@ -2058,7 +2067,7 @@ QJS_EXPORT const char *qjs_paint_serial(const char *doc)
     const DocumentPaintFrame *frame;
 
     DCHECK(g_ctx != NULL && doc != NULL, "a frame's serial was asked of an uninitialised instance, or of no name");
-    docctx = *doc ? paint_realm(doc) : g_ctx;
+    docctx = *doc ? paint_realm(doc) : paint_page_realm();
     frame = docctx ? painted_frame_last(docctx) : NULL;
     snprintf(line, sizeof line, "%llu %d", (unsigned long long)(frame ? document_paint_serial(frame) : 0),
              docctx != NULL && document_completely_loaded(docctx));

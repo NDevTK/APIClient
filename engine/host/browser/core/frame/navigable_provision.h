@@ -33,9 +33,13 @@ void navigable_provision_forget(void);
    `incoming`, a document name minted here and never adopted, at `url` of `origin`; `commit` is what the
    navigable does on the answer. Borrowed throughout; the record crosses as text. The zone answers
    `{"seated": <incoming's name>}`; its refusal reaches the delivery as the failure arm's null
-   (solver/engine.c's flow_decline_fork), and the navigable keeps its document. */
+   (solver/engine.c's flow_decline_fork), and the navigable keeps its document. `handling` is the navigation's
+   historyHandling as the load job carries it.
+   The traversable a window presents does not move here: its commit is stated (session_history_document_left), and the
+   zone presents the peer and has this instance unload the outgoing Document, as after the person's own navigation. */
 void navigable_provision_ask(JSContext *ctx, JSValueConst proxy, NavigableCommit commit, const char *op,
-                             uint32_t incoming, const char *url, const Origin *origin, uint32_t navigation_id);
+                             uint32_t incoming, const char *url, const Origin *origin, uint32_t navigation_id,
+                             const char *handling);
 
 /* The provision record's nesting fields (navigable_notice.h) for `proxy`'s navigation to a document of `origin`.
    A nested navigable's are what its container holds, computed in the container's realm as §7.3.1.3's create

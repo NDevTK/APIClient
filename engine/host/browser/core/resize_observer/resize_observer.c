@@ -28,11 +28,14 @@
 #include "core/geometry/dom_rect.h"
 #include "core/idl_args.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 #include "core/realm.h"
 #include "core/resize_observer/resize_observer.h"
 #include "core/resize_observer/resize_observer_entry.h"
 #include "core/resize_observer/resize_observer_size.h"
+#include "core/timing/thread_work.h"
+#include "solver/metrics.h"
 
 /* ---- the shapes -------------------------------------------------------------------------------------------
  *
@@ -316,6 +319,76 @@ static JSValue ro_box_size(JSContext *rctx, lxb_dom_element_t *el, RoBoxOption b
     return resize_observer_size_new(rctx, ro_length_value(rctx, i), ro_length_value(rctx, b));
 }
 
+/* The layout ro_box_length reads of `el` on both axes for `box`, asked under the walk's resting drive. */
+static bool ro_box_ask(lxb_dom_element_t *el, RoBoxOption box)
+{
+    CssPx len;
+
+    if (!element_view_box_tests_ask(lxb_dom_interface_node(el))) return false;
+    if (!element_view_has_box(lxb_dom_interface_node(el)) ||
+        element_view_fragment_kind(el) == ELEMENT_VIEW_FRAGMENTS_LINE_BOXES)
+        return true;
+    if (box == RO_BOX_BORDER) return used_value_border_edge_ask(el, false, &len) && used_value_border_edge_ask(el, true, &len);
+    return used_value_content_ask(el, false, &len) && used_value_content_ask(el, true, &len);
+}
+
+/* The layout ro_create_and_populate_entry reads of `el`: §3.4.4's three boxes and step 6's padding. */
+static bool ro_entry_ask(lxb_dom_element_t *el)
+{
+    return ro_box_ask(el, RO_BOX_BORDER) && ro_box_ask(el, RO_BOX_CONTENT) &&
+           (!element_view_has_box(lxb_dom_interface_node(el)) ||
+            element_view_fragment_kind(el) == ELEMENT_VIEW_FRAGMENTS_LINE_BOXES ||
+            (used_value_surround_ask(el, false) && used_value_surround_ask(el, true)));
+}
+
+static lxb_dom_element_t *ro_target(JSContext *ctx, JSValueConst obs)
+{
+    JSValue target = JS_GetPropertyUint32(ctx, (JSValue)obs, ROB_TARGET);
+    lxb_dom_node_t *n = node_of(target);
+
+    JS_FreeValue(ctx, target);
+    DCHECK(n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT,
+           "a §3.1 ResizeObservation's target is not an Element — §2.1's `observe(Element target)` is the only "
+           "writer and Web IDL §3.2.15's brand plus the declaration's narrowing refuse everything else");
+    return lxb_dom_interface_element(n);
+}
+
+static RoBoxOption ro_box(JSContext *ctx, JSValueConst obs)
+{
+    int32_t box = (int32_t)ro_num_at(ctx, obs, ROB_BOX);
+
+    DCHECK(box >= 0 && box < RO_BOX_COUNT, "a §3.1 ResizeObservation's observedBox is not one §2.1 declares");
+    return (RoBoxOption)box;
+}
+
+void resize_observer_walk_start(ResizeObserverWalk *w)
+{
+    w->job = NULL;
+    w->o = w->t = 0;
+    w->entries = JS_UNDEFINED;
+}
+
+void resize_observer_walk_visit(JSContext *ctx, ResizeObserverWalk *w, JSStepVisit *v)
+{
+    v->val(ctx, &w->entries);
+    v->tree(ctx, (void **)&w->job, NULL, 0, &layout_job_step_ops);
+}
+
+/* Runs `run` over `arg` until it is done, on the job `w` owns: 0 with the walk back at its start, or a step code. */
+static int ro_walk_run(JSContext *ctx, JSStepHdr *hdr, ResizeObserverWalk *w, LayoutJobRun run, void *arg)
+{
+    int rc;
+
+    if (w->job == NULL) w->job = layout_job_new();
+    rc = layout_job_activate(ctx, hdr, w->job, run, arg);
+    if (rc == JS_STEP_YIELD) METRIC_ADD(resize_rests, 1);
+    if (rc) return rc;
+    layout_job_free(w->job);
+    JS_FreeValue(ctx, w->entries);
+    resize_observer_walk_start(w);
+    return 0;
+}
+
 /* ---- §3.1's `isActive()` ----------------------------------------------------------------------------------- */
 
 /* "Set currentSize by calculate box size given target and observedBox. Return true if currentSize is not equal
@@ -327,19 +400,12 @@ static JSValue ro_box_size(JSContext *rctx, lxb_dom_element_t *el, RoBoxOption b
  * ResizeObserver fires once as soon as it starts observing, before anything has resized. */
 static bool ro_observation_is_active(JSContext *ctx, JSValueConst obs)
 {
-    JSValue target = JS_GetPropertyUint32(ctx, (JSValue)obs, ROB_TARGET);
-    lxb_dom_node_t *n = node_of(target);
-    int32_t box;
+    lxb_dom_element_t *el = ro_target(ctx, obs);
+    RoBoxOption box = ro_box(ctx, obs);
     double now_i, now_b, was_i, was_b;
 
-    DCHECK(n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT,
-           "a §3.1 ResizeObservation's target is not an Element — §2.1's `observe(Element target)` is the only "
-           "writer and Web IDL §3.2.15's brand plus the declaration's narrowing refuse everything else");
-    box = (int32_t)ro_num_at(ctx, obs, ROB_BOX);
-    DCHECK(box >= 0 && box < RO_BOX_COUNT, "a §3.1 ResizeObservation's observedBox is not one §2.1 declares");
-    now_i = ro_box_length(ctx, lxb_dom_interface_element(n), (RoBoxOption)box, /*block*/ false).px;
-    now_b = ro_box_length(ctx, lxb_dom_interface_element(n), (RoBoxOption)box, /*block*/ true).px;
-    JS_FreeValue(ctx, target);
+    now_i = ro_box_length(ctx, el, box, /*block*/ false).px;
+    now_b = ro_box_length(ctx, el, box, /*block*/ true).px;
     was_i = ro_num_at(ctx, obs, ROB_LAST_INLINE);
     was_b = ro_num_at(ctx, obs, ROB_LAST_BLOCK);
     return now_i != was_i || now_b != was_b;
@@ -347,52 +413,77 @@ static bool ro_observation_is_active(JSContext *ctx, JSValueConst obs)
 
 /* ---- §3.4.1, §3.4.2, §3.4.3 -------------------------------------------------------------------------------- */
 
-void resize_observer_gather(JSContext *docctx, int32_t depth)
-{
-    JSValue list = ro_doc_list(docctx);
-    uint32_t nobs = ro_len(docctx, list), i;
+typedef struct {
+    ResizeObserverWalk *w;
+    int32_t             depth;
+} RoGather;
 
-    for (i = 0; i < nobs; i++) {                                        /* step 2 */
-        JSValue observer = JS_GetPropertyUint32(docctx, list, i);
+/* The gather's one activation, a LayoutJobRun: step 2 over the observations from the walk's place. */
+static bool ro_gather_run(JSContext *docctx, void *arg, LayoutJobDrive *d)
+{
+    const RoGather *g = arg;
+    ResizeObserverWalk *w = g->w;
+    JSValue list = ro_doc_list(docctx);
+    uint32_t nobs = ro_len(docctx, list);
+    bool done = true;
+
+    for (; done && w->o < nobs; w->o++, w->t = 0) {                     /* step 2 */
+        JSValue observer = JS_GetPropertyUint32(docctx, list, w->o);
         JSValue state = ro_state(docctx, observer);
-        JSValue targets, active, skipped;
-        uint32_t n, k;
+        JSValue targets;
+        uint32_t n;
 
         DCHECK(!JS_IsException(state), "a §3.2.1 [[resizeObservers]] list held something that is not a "
                                        "ResizeObserver — §2.1's constructor is its only writer");
-        active = JS_NewArray(docctx);
-        skipped = JS_NewArray(docctx);
-        CHECK(!JS_IsException(active) && !JS_IsException(skipped),
-              "a ResizeObserver's active or skipped target list could not be re-allocated");
-        /* STEP 2.1: "Clear observer’s [[activeTargets]], and [[skippedTargets]]." A FRESH Array rather than a
-           length reset, so a list the previous turn handed out (an entries walk holding one, a parked flow
-           standing in one) is not emptied under its reader. */
-        JS_DefinePropertyValueUint32(docctx, state, RO_S_ACTIVE, JS_DupValue(docctx, active), JS_PROP_C_W_E);
-        JS_DefinePropertyValueUint32(docctx, state, RO_S_SKIPPED, JS_DupValue(docctx, skipped), JS_PROP_C_W_E);
+        if (w->t == 0) {
+            /* STEP 2.1: "Clear observer’s [[activeTargets]], and [[skippedTargets]]." A FRESH Array rather than a
+               length reset, so a list the previous turn handed out (an entries walk holding one, a parked flow
+               standing in one) is not emptied under its reader. */
+            JSValue active = JS_NewArray(docctx), skipped = JS_NewArray(docctx);
+
+            CHECK(!JS_IsException(active) && !JS_IsException(skipped),
+                  "a ResizeObserver's active or skipped target list could not be re-allocated");
+            JS_DefinePropertyValueUint32(docctx, state, RO_S_ACTIVE, active, JS_PROP_C_W_E);
+            JS_DefinePropertyValueUint32(docctx, state, RO_S_SKIPPED, skipped, JS_PROP_C_W_E);
+        }
         targets = JS_GetPropertyUint32(docctx, state, RO_S_TARGETS);
         n = ro_len(docctx, targets);
-        for (k = 0; k < n; k++) {                                        /* step 2.2 */
-            JSValue obs = JS_GetPropertyUint32(docctx, targets, k);
+        while (done && w->t < n) {                                       /* step 2.2 */
+            JSValue obs = JS_GetPropertyUint32(docctx, targets, w->t);
+            lxb_dom_element_t *el = ro_target(docctx, obs);
 
-            if (ro_observation_is_active(docctx, obs)) {                 /* step 2.2.1 */
-                JSValue tgt = JS_GetPropertyUint32(docctx, obs, ROB_TARGET);
+            done = ro_box_ask(el, ro_box(docctx, obs));
+            if (done && ro_observation_is_active(docctx, obs)) {         /* step 2.2.1 */
                 /* step 2.2.1.1 and 2.2.1.2: the target's depth against the loop's, which is what puts an
                    observation the caller has already broadcast past this turn into `skipped` instead of
                    activating it again. */
-                int32_t td = ro_depth(docctx, node_of(tgt));
+                int32_t td = ro_depth(docctx, lxb_dom_interface_node(el));
+                JSValue into = JS_GetPropertyUint32(docctx, state, td > g->depth ? RO_S_ACTIVE : RO_S_SKIPPED);
 
-                JS_FreeValue(docctx, tgt);
-                ro_push(docctx, td > depth ? active : skipped, JS_DupValue(docctx, obs));
+                thread_work_charge(THREAD_WORK_DOM_WALK, (uint64_t)td);
+                ro_push(docctx, into, JS_DupValue(docctx, obs));
+                JS_FreeValue(docctx, into);
             }
             JS_FreeValue(docctx, obs);
+            if (!done) break;
+            thread_work_charge(THREAD_WORK_DOM_WALK, 1);
+            w->t++;
+            done = !layout_job_drive_spent(d);
         }
         JS_FreeValue(docctx, targets);
-        JS_FreeValue(docctx, active);
-        JS_FreeValue(docctx, skipped);
         JS_FreeValue(docctx, state);
         JS_FreeValue(docctx, observer);
+        if (!done) break;
     }
     JS_FreeValue(docctx, list);
+    return done;
+}
+
+int resize_observer_gather(JSContext *docctx, JSStepHdr *hdr, ResizeObserverWalk *w, int32_t depth)
+{
+    RoGather g = { .w = w, .depth = depth };
+
+    return ro_walk_run(docctx, hdr, w, ro_gather_run, &g);
 }
 
 /* §3.4.2 and §3.4.3 are ONE walk asked TWO questions — see resize_observer.h for why they are two entries. */
@@ -501,66 +592,95 @@ double resize_observer_broadcast_depth(JSContext *docctx)
     return d;
 }
 
-/* Step 2's per-observer body, up to but not including step 2.4's invoke — see resize_observer.h for the split.
-   Returns JS_UNDEFINED for step 2.1's "continue". */
-JSValue resize_observer_broadcast_prepare(JSContext *docctx, uint32_t i)
-{
-    JSValue list = ro_doc_list(docctx);
-    JSValue observer, state, active, entries, callback, out;
-    JSContext *rctx;
-    uint32_t n, k;
-    double shallowest;
+typedef struct {
+    ResizeObserverWalk *w;
+    JSValueConst        active;
+} RoBroadcast;
 
-    DCHECK(i < ro_len(docctx, list),
-           "§3.4.5 step 2 was asked for an observer past the end of the list resize_observer_broadcast_begin "
-           "counted — the count and the walk are one snapshot");
-    observer = JS_GetPropertyUint32(docctx, list, i);
-    state = ro_state(docctx, observer);
-    DCHECK(!JS_IsException(state),
-           "a §3.2.1 [[resizeObservers]] list held something that is not a ResizeObserver");
-    active = JS_GetPropertyUint32(docctx, state, RO_S_ACTIVE);
-    n = ro_len(docctx, active);
-    if (n == 0) {                                                        /* step 2.1: continue */
-        JS_FreeValue(docctx, active);
-        JS_FreeValue(docctx, state);
-        JS_FreeValue(docctx, observer);
-        JS_FreeValue(docctx, list);
-        return JS_UNDEFINED;
-    }
-    /* THE ENTRIES ARE MINTED IN THE OBSERVER'S OWN REALM. §2.1's constructor put this observer on the
-       CONSTRUCTING document's list, so that realm and `docctx` are the same one — a derivation, asserted here
-       rather than assumed, because it is exactly what is NOT true of the observer next door. */
-    rctx = ro_realm(docctx, state);
-    DCHECK(rctx == docctx,
-           "a ResizeObserver is on a document's [[resizeObservers]] list belonging to a realm that is not the "
-           "one it was constructed in — §2.1's constructor step 4 adds `this` to the CONSTRUCTING Document's "
-           "slot and nothing else writes either");
-    entries = JS_NewArray(rctx);                                         /* step 2.2 */
-    CHECK(!JS_IsException(entries), "§3.4.5 step 2.2's entries list could not be allocated");
-    shallowest = resize_observer_broadcast_depth(docctx);
-    for (k = 0; k < n; k++) {                                            /* step 2.3 */
-        JSValue obs = JS_GetPropertyUint32(docctx, active, k);
-        JSValue target = JS_GetPropertyUint32(docctx, obs, ROB_TARGET);
-        int32_t box = (int32_t)ro_num_at(docctx, obs, ROB_BOX);
+/* One activation of step 2.3 over an observer's [[activeTargets]], a LayoutJobRun: `w->entries` gets one entry per
+   observation from the walk's place. */
+static bool ro_broadcast_run(JSContext *docctx, void *arg, LayoutJobDrive *d)
+{
+    const RoBroadcast *b = arg;
+    ResizeObserverWalk *w = b->w;
+    uint32_t n = ro_len(docctx, b->active);
+    bool done = true;
+
+    while (done && w->t < n) {                                           /* step 2.3 */
+        JSValue obs = JS_GetPropertyUint32(docctx, (JSValue)b->active, w->t), target;
         double last_i = 0.0, last_b = 0.0;
         int32_t td;
 
-        DCHECK(box >= 0 && box < RO_BOX_COUNT,
-               "a §3.1 ResizeObservation's observedBox is not one §2.1's enumeration declares");
+        if (!ro_entry_ask(ro_target(docctx, obs))) { JS_FreeValue(docctx, obs); return false; }
+        target = JS_GetPropertyUint32(docctx, obs, ROB_TARGET);
         /* steps 2.3.1 and 2.3.2 */
-        ro_push(rctx, entries,
-                ro_create_and_populate_entry(rctx, target, (RoBoxOption)box, &last_i, &last_b));
+        ro_push(docctx, w->entries,
+                ro_create_and_populate_entry(docctx, target, ro_box(docctx, obs), &last_i, &last_b));
         /* STEP 2.3.3: "Set observation.lastReportedSizes to matching entry sizes." The two numbers come out of
            the very call that built the member the entry carries, so the value a page reads and the value the
            next frame's `isActive()` compares against are ONE computation and cannot come apart. */
         JS_DefinePropertyValueUint32(docctx, obs, ROB_LAST_INLINE, JS_NewFloat64(docctx, last_i), JS_PROP_C_W_E);
         JS_DefinePropertyValueUint32(docctx, obs, ROB_LAST_BLOCK, JS_NewFloat64(docctx, last_b), JS_PROP_C_W_E);
         td = ro_depth(docctx, node_of(target));                          /* step 2.3.4 */
-        if ((double)td < shallowest) shallowest = (double)td;            /* step 2.3.5 */
+        thread_work_charge(THREAD_WORK_DOM_WALK, (uint64_t)td + 1);
+        if ((double)td < resize_observer_broadcast_depth(docctx)) {      /* step 2.3.5 */
+            JSValue list = ro_doc_list(docctx);
+
+            JS_SetProperty(docctx, list, g_atom_depth, JS_NewFloat64(docctx, td));
+            JS_FreeValue(docctx, list);
+        }
         JS_FreeValue(docctx, target);
         JS_FreeValue(docctx, obs);
+        w->t++;
+        done = !layout_job_drive_spent(d);
     }
-    JS_SetProperty(docctx, list, g_atom_depth, JS_NewFloat64(docctx, shallowest));
+    return done;
+}
+
+int resize_observer_broadcast_prepare(JSContext *docctx, JSStepHdr *hdr, ResizeObserverWalk *w, uint32_t i, JSValue *out)
+{
+    JSValue list = ro_doc_list(docctx);
+    JSValue observer, state, active, callback, entries;
+    RoBroadcast b;
+    int rc;
+
+    DCHECK(i < ro_len(docctx, list),
+           "§3.4.5 step 2 was asked for an observer past the end of the list resize_observer_broadcast_begin "
+           "counted — the count and the walk are one snapshot");
+    observer = JS_GetPropertyUint32(docctx, list, i);
+    JS_FreeValue(docctx, list);
+    state = ro_state(docctx, observer);
+    DCHECK(!JS_IsException(state),
+           "a §3.2.1 [[resizeObservers]] list held something that is not a ResizeObserver");
+    active = JS_GetPropertyUint32(docctx, state, RO_S_ACTIVE);
+    *out = JS_UNDEFINED;
+    if (ro_len(docctx, active) == 0) {                                   /* step 2.1: continue */
+        JS_FreeValue(docctx, active);
+        JS_FreeValue(docctx, state);
+        JS_FreeValue(docctx, observer);
+        return 0;
+    }
+    /* THE ENTRIES ARE MINTED IN THE OBSERVER'S OWN REALM. §2.1's constructor put this observer on the
+       CONSTRUCTING document's list, so that realm and `docctx` are the same one — a derivation, asserted here
+       rather than assumed, because it is exactly what is NOT true of the observer next door. */
+    DCHECK(ro_realm(docctx, state) == docctx,
+           "a ResizeObserver is on a document's [[resizeObservers]] list belonging to a realm that is not the "
+           "one it was constructed in — §2.1's constructor step 4 adds `this` to the CONSTRUCTING Document's "
+           "slot and nothing else writes either");
+    if (JS_IsUndefined(w->entries)) {
+        w->entries = JS_NewArray(docctx);                                /* step 2.2 */
+        CHECK(!JS_IsException(w->entries), "§3.4.5 step 2.2's entries list could not be allocated");
+    }
+    b = (RoBroadcast){ .w = w, .active = active };
+    entries = JS_DupValue(docctx, w->entries);
+    rc = ro_walk_run(docctx, hdr, w, ro_broadcast_run, &b);
+    JS_FreeValue(docctx, active);
+    if (rc) {
+        JS_FreeValue(docctx, entries);
+        JS_FreeValue(docctx, state);
+        JS_FreeValue(docctx, observer);
+        return rc;
+    }
     callback = JS_GetPropertyUint32(docctx, state, RO_S_CALLBACK);
     DCHECK(JS_IsFunction(docctx, callback),
            "a ResizeObserver's [[callback]] is not callable — §2.1's constructor takes a "
@@ -569,16 +689,13 @@ JSValue resize_observer_broadcast_prepare(JSContext *docctx, uint32_t i)
     /* STEP 2.4's three operands, in the order the standard names them: the callback, the `this` value (the
        observer) and the second argument (the observer again). The caller performs the invoke because it runs
        the page's code and this component holds no rest point. */
-    out = JS_NewArray(docctx);
-    CHECK(!JS_IsException(out), "§3.4.5 step 2.4's call operands could not be allocated");
-    JS_DefinePropertyValueUint32(docctx, out, 0, callback, JS_PROP_C_W_E);
-    JS_DefinePropertyValueUint32(docctx, out, 1, JS_DupValue(docctx, observer), JS_PROP_C_W_E);
-    JS_DefinePropertyValueUint32(docctx, out, 2, entries, JS_PROP_C_W_E);
-    JS_FreeValue(docctx, active);
+    *out = JS_NewArray(docctx);
+    CHECK(!JS_IsException(*out), "§3.4.5 step 2.4's call operands could not be allocated");
+    JS_DefinePropertyValueUint32(docctx, *out, 0, callback, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(docctx, *out, 1, observer, JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(docctx, *out, 2, entries, JS_PROP_C_W_E);
     JS_FreeValue(docctx, state);
-    JS_FreeValue(docctx, observer);
-    JS_FreeValue(docctx, list);
-    return out;
+    return 0;
 }
 
 void resize_observer_broadcast_finish(JSContext *docctx, uint32_t i)

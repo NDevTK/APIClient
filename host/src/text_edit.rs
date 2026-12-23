@@ -7,6 +7,8 @@ pub struct TextEdit {
     pub text: String,
     /// The caret's position, in chars.
     pub caret: usize,
+    /// Whether the whole text is selected, which the next key replaces, deletes or lets go of.
+    pub all: bool,
 }
 
 impl TextEdit {
@@ -15,6 +17,15 @@ impl TextEdit {
         TextEdit {
             text: text.to_owned(),
             caret: text.chars().count(),
+            all: false,
+        }
+    }
+
+    /// An edit of `text` with all of it selected.
+    pub fn of_all(text: &str) -> TextEdit {
+        TextEdit {
+            all: !text.is_empty(),
+            ..TextEdit::of(text)
         }
     }
 
@@ -33,7 +44,37 @@ impl TextEdit {
 
     /// The pressed key `k` taken by the edit; whether it was one the edit has a use for.
     pub fn key(&mut self, k: &Key) -> bool {
-        let n = self.text.chars().count();
+        let mut n = self.text.chars().count();
+        let selected = std::mem::take(&mut self.all);
+        if selected {
+            match k.key.as_str() {
+                "Backspace" | "Delete" => {
+                    *self = TextEdit::default();
+                    return true;
+                }
+                "ArrowLeft" => {
+                    self.caret = 0;
+                    return true;
+                }
+                "ArrowRight" => {
+                    self.caret = n;
+                    return true;
+                }
+                "Home" | "End" => {}
+                "Enter" | "Escape" | "Tab" => {
+                    self.all = true;
+                    return false;
+                }
+                _ if !k.text.is_empty() => {
+                    *self = TextEdit::default();
+                    n = 0;
+                }
+                _ => {
+                    self.all = true;
+                    return false;
+                }
+            }
+        }
         match k.key.as_str() {
             "Backspace" if self.caret > 0 => {
                 self.caret -= 1;
@@ -54,5 +95,40 @@ impl TextEdit {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apiclient_window::Modifiers;
+
+    fn key(key: &str, text: &str) -> Key {
+        Key {
+            pressed: true,
+            key: key.to_owned(),
+            code: String::new(),
+            location: 0,
+            repeat: false,
+            modifiers: Modifiers::default(),
+            key_code: 0,
+            text: text.to_owned(),
+        }
+    }
+
+    /// What a key does to a text that is all selected.
+    #[test]
+    fn a_selected_text_goes_with_the_first_key() {
+        let after = |k: &str, text: &str| {
+            let mut e = TextEdit::of_all("abc");
+            e.key(&key(k, text));
+            (e.text, e.caret, e.all)
+        };
+        assert_eq!(after("x", "x"), ("x".to_owned(), 1, false));
+        assert_eq!(after("Backspace", ""), (String::new(), 0, false));
+        assert_eq!(after("ArrowLeft", ""), ("abc".to_owned(), 0, false));
+        assert_eq!(after("End", ""), ("abc".to_owned(), 3, false));
+        assert_eq!(after("Shift", ""), ("abc".to_owned(), 3, true));
+        assert!(!TextEdit::of_all("").all, "nothing to select");
     }
 }

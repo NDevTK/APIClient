@@ -146,4 +146,8 @@ bool grid_item_track_min_is_auto(lxb_dom_element_t *container, lxb_dom_element_t
    §6.6's transferred one, is refused by name. */
 CssPx grid_item_content_size_suggestion_inline(lxb_dom_element_t *container, lxb_dom_element_t *item);
 
+struct GridAxisAnswer;
+/* Whether two answers of LAYOUT_Q_GRID_AXIS are one (core/layout/layout_question.h's layout_answer_same). */
+bool grid_axis_answer_same(const struct GridAxisAnswer *a, const struct GridAxisAnswer *b);
+
 #endif

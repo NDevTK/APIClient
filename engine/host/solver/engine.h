@@ -524,6 +524,9 @@ void engine_paced_reached(double ms);
 bool engine_paced_holds(double ms);
 /* Whether a window presents this instance's top-level traversable (engine_set_presented). */
 int  engine_presented(void);
+/* Whether the document of `ctx` is the one that window shows: the active document of the session page's traversable, and
+   not of an auxiliary one this agent also holds. */
+bool engine_presents(JSContext *ctx);
 struct SourceCutLog;
 /* An arm forked off held snapshot `standby` (solver/source_cut.h), standing on frozen path `path` (borrowed;
    decide_blob_on_path) at the snapshot's cursor, assembled while the standby is switched in and returned with no

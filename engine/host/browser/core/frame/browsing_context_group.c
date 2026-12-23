@@ -54,7 +54,7 @@ void browsing_context_group_release(void)
 void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, const char *url,
                                  const Origin *origin, SandboxFlags final_sandbox_flags,
                                  const NavigableContainer *initiator, const char *provenance,
-                                 const char *driven, const char *pinned, const char *issuer, const char *held)
+                                 const char *driven, const char *pinned, const char *issuer, const char *held, const char *handling)
 {
     uint32_t swapped;
     char *op, *sandbox;
@@ -160,7 +160,7 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
        §7.5.10's destroy, which hands the Window back: step 10's note says only that a user agent "might destroy"
        it, and a superseded Document stays alive because a flow parked in it resumes there, so a read through the
        handle answers about that document. */
-    navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_SWAP, op, swapped, url, origin, navigation_id);
+    navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_SWAP, op, swapped, url, origin, navigation_id, handling);
     free(op);
     free(sandbox);
 }

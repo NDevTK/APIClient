@@ -13,9 +13,9 @@ static void probes_svglocalname(const char *js, Probe *tab, int *n) {
     fold_row(&ln_tt, &ln_why, param_value_is(js, "/api/svglocalname", "et", "svg"),
              "HTML §13.2.6.5: the end tag `</lineargradient>` did not close the `linearGradient` element, so the "
              "rect after it was parsed into it");
-    fold_row(&ln_tt, &ln_why, param_value_is(js, "/api/svglocalname", "qs", "10"),
-             "HTML §4.16.2 Case-sensitivity of selectors: a type selector did not match the SVG "
-             "`linearGradient` in its original case only (qs is `linearGradient` then `lineargradient`)");
+    fold_row(&ln_tt, &ln_why, param_value_is(js, "/api/svglocalname", "qs", "11"),
+             "a type selector did not match the SVG `linearGradient` whatever its case, as Chrome does in an HTML "
+             "document (qs is `linearGradient` then `lineargradient`)");
     fold_row(&ln_tt, &ln_why, param_value_is(js, "/api/svglocalname", "fo", "1"),
              "HTML §13.2.6.5: a parsed `foreignObject` is not an HTML integration point, so its `div` child is "
              "not in the HTML namespace");

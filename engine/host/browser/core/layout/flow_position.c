@@ -1007,15 +1007,6 @@ static bool fp_relative_offset_ask(lxb_dom_element_t *el)
    asking would trigger the ancestor's check, exponential in depth. It answers true where it cannot speak (no
    pass, another arm's point, an ancestor or stack position not held), which `derived_from` being NULL
    records. */
-/* Two lengths' examples compared, for an assertion only (as in core/layout/flow_placement.c): a public equality
-   over `CssPx` would let a caller branch on a concolic value's example and lose the other world's arm. Inside a
-   `DCHECK` there is no arm to lose. NaN equals itself here: two runs of one derivation both giving NaN
-   agree. */
-static bool fp_same_example(CssPx a, CssPx b)
-{
-    return a.px == b.px || (a.px != a.px && b.px != b.px);
-}
-
 /* Whether one of `el`'s two insets on an axis is a percentage or a math function that may hold one. */
 static bool fp_inset_has_percentage(lxb_dom_element_t *el, bool vertical)
 {
@@ -1054,7 +1045,7 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
        which carries it. */
     x = css_px_add(x, fp_relative_offset(el, false));
     y = css_px_add(y, fp_relative_offset(el, true));
-    return fp_same_example(x, rec.x) && fp_same_example(y, rec.y);
+    return layout_example_same(x, rec.x) && layout_example_same(y, rec.y);
 }
 
 /* CSS 2.2 §9.5.1's placement of float `el` (core/layout/float_placement.h), which is in its context root's

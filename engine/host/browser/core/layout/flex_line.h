@@ -89,4 +89,8 @@ size_t flex_line_break_step(FlexLineBreak *b, CssPx outer, CssPx inner_main, Css
    measurement asked, then §9.3's steps 5 and 6. */
 bool flex_line_question_run(LayoutQuestion q, LayoutAnswer *a);
 
+struct FlexLinesAnswer;
+/* Whether two answers of LAYOUT_Q_FLEX_LINES are one (core/layout/layout_question.h's layout_answer_same). */
+bool flex_lines_answer_same(const struct FlexLinesAnswer *a, const struct FlexLinesAnswer *b);
+
 #endif

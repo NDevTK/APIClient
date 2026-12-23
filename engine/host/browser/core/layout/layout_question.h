@@ -15,6 +15,8 @@
 
 #include <lexbor/dom/dom.h>
 
+#include "core/css/css_length.h"
+
 /* The kinds. A label is display text for a DFAIL reason and never an identity anything matches on. `code`, where it is
    more than 1:
    - USED_VALUE_PX: the property (used_value_px_property). UV_SIZED: the axis, box type and cyclic-percentage pass
@@ -71,6 +73,13 @@ bool layout_question_same(LayoutQuestion a, LayoutQuestion b);
 
 /* What a stacked question answers, one member per kind (core/layout/layout_job.h). */
 typedef union LayoutAnswer LayoutAnswer;
+
+/* Two lengths by their examples, and two answers of one question of `kind`, for an assert that compares one derivation with
+   a second. An example is no value to branch on: a layout reads a concolic length through css_length.h. A NaN is itself
+   here, since one derivation run twice agrees with itself. */
+bool layout_example_same(CssPx a, CssPx b);
+/* Two answers of one question of `kind`, compared so. */
+bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const LayoutAnswer *b);
 
 /* Buffer sizes for one rendered question and for a rendered chain. A chain that does not fit says so; this
    is a buffer on the aborting frame and not a limit on the chain. */

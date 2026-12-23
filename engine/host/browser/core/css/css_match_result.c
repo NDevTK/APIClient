@@ -11,7 +11,6 @@
 #include "core/css/css_layer_order.h"
 #include "core/css/css_match_result.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
-#include "solver/reclaim.h"
 
 struct CssMatchResult {
     lxb_dom_element_t     *el;
@@ -19,6 +18,8 @@ struct CssMatchResult {
     uint32_t               nscopes;
     CssMatchedDeclaration *v;        /* owned, `n` long, in the set's emission order */
     uint32_t               n, cap;
+    CssMatchedBlock      **blocks;   /* owned: one name each */
+    uint32_t               nblocks, blocks_cap;
     uint32_t               span;
     uint32_t               pseudo_styled;   /* css_match_result_pseudo_styled's bits */
     bool                   finished;
@@ -45,13 +46,32 @@ void css_match_result_free(CssMatchResult *m)
     uint32_t i;
 
     DCHECK(m != NULL, "a match result was freed through nothing");
-    for (i = 0; i < m->n; i++) {
-        free(m->v[i].name);
-        free(m->v[i].value);
-    }
+    for (i = 0; i < m->nblocks; i++) css_matched_block_unref(m->blocks[i]);
+    lexbor_free(m->blocks);
     lexbor_free(m->scopes);
     free(m->v);
     free(m);
+}
+
+void css_matched_block_unref(CssMatchedBlock *b)
+{
+    DCHECK(b->refs > 0, "a declaration block was let go by more than named it");
+    if (--b->refs == 0) b->destroy(b);
+}
+
+void css_match_result_hold(CssMatchResult *m, CssMatchedBlock *b)
+{
+    DCHECK(m != NULL && !m->finished, "a match result that is closed or absent was given a block to hold");
+    if (m->nblocks == m->blocks_cap) {
+        uint32_t cap = m->blocks_cap ? m->blocks_cap * 2 : 8;
+        CssMatchedBlock **grown = lexbor_realloc(m->blocks, (size_t)cap * sizeof *grown);
+
+        CHECK(grown != NULL, "css-match-result-oom: an element's matched blocks could not be grown");
+        m->blocks = grown;
+        m->blocks_cap = cap;
+    }
+    b->refs++;
+    m->blocks[m->nblocks++] = b;
 }
 
 void css_match_result_add(CssMatchResult *m, const char *name, const char *value, bool important,
@@ -75,10 +95,8 @@ void css_match_result_add(CssMatchResult *m, const char *name, const char *value
         m->cap = cap;
     }
     d = &m->v[m->n];
-    d->name = reclaim_strdup(name);
-    d->value = reclaim_strdup(value);
-    CHECK(d->name != NULL && d->value != NULL,
-          "css-match-result-oom: a matched declaration could not be copied into the element's result");
+    d->name = name;
+    d->value = value;
     d->important = important;
     d->layer = layer;
     d->specificity = specificity;

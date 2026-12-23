@@ -101,6 +101,7 @@ border-bottom: 1px solid #dadce0; }\
 #omnibox { flex-grow: 1; height: 30px; line-height: 30px; margin-left: 6px; padding: 0 14px; \
 background: #f1f3f4; border-radius: 15px; white-space: nowrap; overflow: hidden; }\
 #omnibox.editing { background: #ffffff; border: 2px solid #1a73e8; line-height: 26px; }\
+#omnibox.all #address { background: #b3d4fc; }\
 #caret { display: inline-block; width: 1px; height: 16px; vertical-align: top; background: #1a73e8; }\
 #caret.off { display: none; }\
 #panel { height: 28px; line-height: 28px; margin-left: 8px; padding: 0 10px; border-radius: 14px; \
@@ -177,6 +178,7 @@ pub fn records(state: &ChromeState) -> String {
     let button = |enabled: bool| if enabled { "button" } else { "button off" };
     let (omnibox, before, caret, after) = match &state.editing {
         None => ("", field(&state.address), "off", String::new()),
+        Some(e) if e.all => ("editing all", field(&e.text), "off", String::new()),
         Some(e) => {
             let (before, after) = e.halves();
             ("editing", field(before), "", field(after))
@@ -363,8 +365,14 @@ mod tests {
         s.editing = Some(TextEdit {
             text: "héllo".to_owned(),
             caret: 2,
+            all: false,
         });
         let r = records(&s);
         assert!(r.contains("omnibox\tclass\tediting\naddress\t#text\thé\ncaret\tclass\t\naddress-after\t#text\tllo\n"));
+        s.editing = Some(TextEdit::of_all("a"));
+        assert!(
+            records(&s)
+                .contains("omnibox\tclass\tediting all\naddress\t#text\ta\ncaret\tclass\toff\n")
+        );
     }
 }
