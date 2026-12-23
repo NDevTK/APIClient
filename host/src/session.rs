@@ -54,7 +54,7 @@ use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_view::identity::Identity;
 use apiclient_window::clipboard::{self, Selection};
-use apiclient_window::{Key, Modifiers};
+use apiclient_window::{Cursor, CursorIcon, Key, Modifiers};
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::document_name::name_parent;
 use apiclient_zone::egress_policy::{
@@ -87,6 +87,7 @@ use crate::notice::{
     world_document,
 };
 use crate::operations::{self, Handed};
+use crate::page_cursor;
 use crate::panel_document::{self, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::panel_document::{Panel, Room};
 use crate::panel_width::PanelWidth;
@@ -813,6 +814,10 @@ struct PageView {
     /// Closes the window; None once it did (close_window).
     close: Option<Box<dyn FnOnce()>>,
     raise: Box<dyn Fn()>,
+    /// The window's pointer over the page: the sink, the cursor of each document under it, and the one it has.
+    dress: Box<dyn Fn(Cursor)>,
+    cursors: BTreeMap<String, Cursor>,
+    dressed: Cursor,
     root: Option<InstanceId>,
     /// The document the person's top-level traversable shows, by name: the root's first, or the one a navigation of the
     /// page's own made since.
@@ -872,6 +877,7 @@ struct PageView {
 /// in, which keeps the pointer until every button is up.
 #[derive(Default)]
 struct Mouse {
+    /// The documents under the pointer, the page first and the innermost last.
     over: Vec<String>,
     grab: Option<String>,
     /// The pointer acts handed so far, which number them.
@@ -880,6 +886,9 @@ struct Mouse {
     next_move: Option<Instant>,
     held: bool,
 }
+
+/// The pointer over what says nothing of it.
+const ARROW: Cursor = Cursor::Named(CursorIcon::Default);
 
 /// The time between two moves handed to a document: a frame at the refresh rate the engine models (rendering.c's 60 Hz),
 /// since Chrome dispatches the moves of a frame as one before it renders.
@@ -1044,6 +1053,8 @@ pub struct WindowSinks {
     pub close: Box<dyn FnOnce()>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn()>,
+    /// What the pointer looks like over the page.
+    pub dress: Box<dyn Fn(Cursor)>,
 }
 
 /// The page area's display as the window opened: its environment lines and the device pixel ratio they state.
@@ -1080,7 +1091,7 @@ struct GrantAsk {
 }
 
 /// The row the arrow keys stand on: one by what it is, or the first or the last in view of the next state shown.
-enum Cursor {
+enum RowCursor {
     On(RowRef),
     First,
     Last,
@@ -1102,7 +1113,7 @@ struct PanelView {
     shown: Option<PanelState>,
     /// Whether the panel has the person's keys: they clicked in it last, and not in the page or the toolbar.
     focused: bool,
-    cursor: Option<Cursor>,
+    cursor: Option<RowCursor>,
     /// The wheel's turn over the panel in CSS pixels that has moved no row yet.
     wheel: f64,
     /// The asks made so far, and the one shown.
@@ -1337,12 +1348,12 @@ impl PanelView {
             state.typing = self.filter.editing.as_ref().map(halves);
             state.solver = self.solver;
             let edge = match self.cursor {
-                Some(Cursor::First) => state.rows.first(),
-                Some(Cursor::Last) => state.rows.last(),
-                Some(Cursor::On(_)) | None => None,
+                Some(RowCursor::First) => state.rows.first(),
+                Some(RowCursor::Last) => state.rows.last(),
+                Some(RowCursor::On(_)) | None => None,
             };
             if let Some(row) = edge {
-                self.cursor = Some(Cursor::On(row.key.clone()));
+                self.cursor = Some(RowCursor::On(row.key.clone()));
             }
             if let Some(at) = self.at_cursor(&state) {
                 state.selected = Some(at);
@@ -1358,7 +1369,7 @@ impl PanelView {
 
     /// The slot of the row the arrow keys stand on, where `state` shows it.
     fn at_cursor(&self, state: &PanelState) -> Option<usize> {
-        let Some(Cursor::On(key)) = &self.cursor else {
+        let Some(RowCursor::On(key)) = &self.cursor else {
             return None;
         };
         state.rows.iter().position(|r| r.key == *key)
@@ -1417,16 +1428,16 @@ impl PanelView {
                     None => None,
                 };
                 if let Some(row) = next {
-                    self.cursor = Some(Cursor::On(row.key.clone()));
+                    self.cursor = Some(RowCursor::On(row.key.clone()));
                     return true;
                 }
                 if at.is_some() && !self.scroll(if down { 1 } else { -1 }) {
                     return false;
                 }
                 self.cursor = Some(if down == at.is_some() {
-                    Cursor::Last
+                    RowCursor::Last
                 } else {
-                    Cursor::First
+                    RowCursor::First
                 });
                 true
             }
@@ -1502,7 +1513,7 @@ impl PanelView {
             _ => {
                 self.filter.leave();
                 if let PanelIntent::Row(k) = intent {
-                    self.cursor = seen.rows.get(k).map(|r| Cursor::On(r.key.clone()));
+                    self.cursor = seen.rows.get(k).map(|r| RowCursor::On(r.key.clone()));
                 }
                 match self.tab {
                     Tab::Findings => self.findings.act(intent, seen),
@@ -1676,6 +1687,11 @@ impl PageView {
         if p.buttons == 0 {
             self.mouse.grab = None;
         }
+        // A document the pointer is over no more says its cursor again when it comes back.
+        let mouse = &self.mouse;
+        self.cursors
+            .retain(|d, _| mouse.over.contains(d) || mouse.grab.as_ref() == Some(d));
+        self.dress();
         for (doc, p) in owed {
             if let Some((Some(waiting), PersonAct::Pointer(q))) = self.owed.back_mut()
                 && *waiting == doc
@@ -1685,6 +1701,22 @@ impl PageView {
                 continue;
             }
             self.owed.push_back((Some(doc), PersonAct::Pointer(p)));
+        }
+    }
+
+    /// The pointer over the page looks as the document it is in says: the one a press in progress began in, or the innermost
+    /// under it. The arrow, where that said nothing yet or the page is another one now.
+    fn dress(&mut self) {
+        let over = self
+            .mouse
+            .over
+            .last()
+            .filter(|_| self.mouse.over.first() == self.page.as_ref());
+        let document = self.mouse.grab.as_ref().or(over);
+        let cursor = document.and_then(|d| self.cursors.get(d)).unwrap_or(&ARROW);
+        if self.dressed != *cursor {
+            self.dressed = cursor.clone();
+            (self.dress)(self.dressed.clone());
         }
     }
 
@@ -2526,6 +2558,9 @@ impl Session {
             show: window.show,
             close: Some(window.close),
             raise: window.raise,
+            dress: window.dress,
+            cursors: BTreeMap::new(),
+            dressed: ARROW,
             root: None,
             page: None,
             arriving: None,
@@ -3797,6 +3832,36 @@ impl Session {
         });
         v.menu_at = Some((at, place.link));
         v.show_state();
+    }
+
+    /// Instance `i` stated the cursor over a document it holds. One the pointer has left since says nothing of it.
+    fn page_cursor(&mut self, i: usize, record: &str) -> Result<(), EngineFailure> {
+        let me = &self.instances[i];
+        let Some(v) = self.view.as_mut().filter(|_| me.observed) else {
+            return Err(EngineFailure(
+                "a cursor was stated by an instance no window shows".to_owned(),
+            ));
+        };
+        let Some((path, cursor)) = page_cursor::parse(record, v.ratio) else {
+            return Err(EngineFailure(format!(
+                "a cursor notice is not one cursor: {:?}",
+                record.chars().take(200).collect::<String>()
+            )));
+        };
+        let document = format!("{}{path}", pay::PERSON_ROOT_NAME);
+        let group = self
+            .reg
+            .group(me.id)
+            .expect("a seated instance is in a group");
+        refuse_unless(
+            self.reg.holder_in(group, &document) == Some(me.id),
+            format!("a cursor was stated over {document}, which another instance holds"),
+        )?;
+        if v.mouse.over.contains(&document) || v.mouse.grab.as_ref() == Some(&document) {
+            v.cursors.insert(document, cursor);
+            v.dress();
+        }
+        Ok(())
     }
 
     /// The person chose `chosen` of the menu `number`, or closed it; one the zone has replaced since asks nothing.
@@ -5760,6 +5825,7 @@ impl Session {
                 self.open_menu(i, place);
                 Ok(())
             }
+            Effect::Cursor(record) => self.page_cursor(i, &record),
             Effect::QuitChecked { canceled } => self.quit_checked(i, canceled),
             Effect::UnloadDone => self.unload_done(i),
             Effect::PersonAct(n) => self.relay_person_act(i, n),

@@ -86,7 +86,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "counter-increment", CSS_CONSUMER_LAYOUT, NULL, true },
     { "counter-reset", CSS_CONSUMER_LAYOUT, NULL, true },
     { "counter-set", CSS_CONSUMER_LAYOUT, NULL, true },
-    { "cursor", CSS_CONSUMER_NONE_YET, NULL, true },
+    { "cursor", CSS_CONSUMER_INPUT, NULL, true },
     { "direction", CSS_CONSUMER_LAYOUT, NULL, true },
     { "display", CSS_CONSUMER_LAYOUT, "css_computed_display", true },
     { "dominant-baseline", CSS_CONSUMER_NONE_YET, NULL, true },

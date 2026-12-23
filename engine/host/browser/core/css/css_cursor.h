@@ -12,6 +12,8 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_CURSOR_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_CURSOR_H
 
+#include <stdbool.h>
+
 #include "core/css/css_color_scheme.h"
 
 /* `value` (no CSS-wide keyword and no substitution function: the caller answers those first) against the
@@ -23,5 +25,15 @@ char *css_cursor_specified(const char *value);
    (the element's used color scheme) picks, and a prefixed keyword as its unprefixed one. OWNED; `specified` is
    the caller's. */
 char *css_cursor_computed(const char *specified, CssColorScheme scheme);
+
+/* One <cursor-image> of a computed value. */
+typedef struct {
+    char *item;   /* its `url("…")`, owned by the caller */
+    int   x, y;   /* its hot spot, the first pixel where the value gives none */
+} CssCursorImage;
+
+/* The next <cursor-image> of the computed value at `*at` (css_cursor_computed's), which it moves past it: false, with `*at` at
+   the keyword that ends the value, once there is none. */
+bool css_cursor_next_image(const char **at, CssCursorImage *out);
 
 #endif

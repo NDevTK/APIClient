@@ -3940,7 +3940,7 @@ TF_DOCS[] = {
    builds the property's effect. */
 static const char *const TF_UNAPPLIED[][2] = {
     { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
-    { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
+    { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
     { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "cssshadow", "text-shadow" },
     { "scrollbarwidth", "scrollbar-width" },

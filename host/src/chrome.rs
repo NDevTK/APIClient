@@ -14,8 +14,10 @@ use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::protocol::{Grade, Picture, PointerKind};
 use apiclient_sandbox::pump::{Pump, Waker};
 use apiclient_sandbox::{Priority, Role};
+use apiclient_window::Cursor;
 
 use crate::bad_message::{self, World, received_bad_message};
+use crate::page_cursor;
 use apiclient_window::Modifiers;
 
 use crate::pointer::PointerInput;
@@ -89,6 +91,7 @@ pub fn run<S: Shown>(
     intents: Sender<Found<S>>,
     zone: Waker,
     show: impl FnMut(Picture, &S),
+    dress: impl Fn(Cursor),
 ) {
     let mut c = Chrome {
         pump: Pump::new(),
@@ -98,6 +101,7 @@ pub fn run<S: Shown>(
         shown: None,
         acts: 0,
         pressed: None,
+        cursor: None,
         show,
     };
     let mut queued: VecDeque<ChromeInput<S>> = VecDeque::new();
@@ -138,7 +142,11 @@ pub fn run<S: Shown>(
                     p.coalesce(*q);
                     queued.pop_front();
                 }
-                c.pointer(p).map(|intent| {
+                let moved = c.pointer(p);
+                if let Some(cursor) = c.cursor.take() {
+                    dress(cursor);
+                }
+                moved.map(|intent| {
                     // A zone that has ended takes nothing.
                     if let Some((intent, seen)) = intent
                         && intents.send((intent, p.modifiers, seen)).is_ok()
@@ -175,6 +183,8 @@ struct Chrome<S, F: FnMut(Picture, &S)> {
     /// The pointer acts handed so far, which number them, and the intent of the element the newest press hit.
     acts: u32,
     pressed: Option<Vec<u8>>,
+    /// The cursor the newest act changed the pointer to, which the window has not been told of.
+    cursor: Option<Cursor>,
     show: F,
 }
 
@@ -230,6 +240,12 @@ impl<S: Shown, F: FnMut(Picture, &S)> Chrome<S, F> {
         self.acts += 1;
         p.qjs_person_pointer(DOCUMENT, act.person(self.acts))?;
         let notices = rest(p)?;
+        if let Some(record) = cursor_of(&notices) {
+            // The window's own surfaces draw no cursor of their own, so an image is refused at any size.
+            let (_, cursor) = page_cursor::parse(record, 0.0)
+                .ok_or_else(|| EngineFailure(format!("the chrome's cursor is none: {record:?}")))?;
+            self.cursor = Some(cursor);
+        }
         // An act the document could not observe states none: a move within an element, a press with no root.
         if !notices
             .split(|&b| b == b'\n')
@@ -359,13 +375,24 @@ fn rest(p: &mut EngineProcess) -> Result<Vec<u8>, EngineFailure> {
     refuse_unless(
         notices
             .split(|&b| b == b'\n')
-            .all(|l| l.is_empty() || l.starts_with(b"person.act\t")),
+            .all(|l| l.is_empty() || l.starts_with(b"person.act\t") || l.starts_with(CURSOR)),
         format!(
-            "the chrome document stated a notice other than the person's act: [{}]",
+            "the chrome document stated a notice other than the person's act and the cursor: [{}]",
             String::from_utf8_lossy(&notices)
         ),
     )?;
     Ok(notices)
+}
+
+/// The notice that states what the pointer looks like over a document.
+const CURSOR: &[u8] = b"cursor\t";
+
+/// The record of the last cursor `notices` state.
+fn cursor_of(notices: &[u8]) -> Option<&str> {
+    let line = notices
+        .split(|&b| b == b'\n')
+        .rfind(|l| l.starts_with(CURSOR))?;
+    std::str::from_utf8(&line[CURSOR.len()..]).ok()
 }
 
 /// The whole picture of `p`'s one world.
