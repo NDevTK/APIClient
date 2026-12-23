@@ -2382,7 +2382,8 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
            path and have not come to it. */
         if (g_order_ask) dec_owe_rest();
         if (g_c < dec_total()) {
-            DCHECKF(!flow_running() || flow_running()->cand_payload == NULL || flow_running()->cand_at_write,
+            DCHECKF(!flow_running() || flow_running()->cand_payload == NULL || flow_running()->cand_at_write ||
+                        flow_running()->cand_write.probes,
                     "a candidate's delivery made the page ask `%s` at slot %d of its recorded path of %d, where the "
                     "path asked another question and no observation had left it — the delivery contradicts the "
                     "path; compose the delivery from the path's facets on the delivered source (concolic_compose_head) "
@@ -2676,7 +2677,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     /* A branch over a RegExp match's result files what the match fixes on its subject. */
     concolic_match_facet(cond, arm);
     if (real == REAL_ARM_UNOBSERVED || arm != real) concolic_state_asked(cond, arm);
-    concolic_pieces_asked(cond, real == REAL_ARM_UNOBSERVED || arm != real);
+    concolic_pieces_asked(ctx, cond, real == REAL_ARM_UNOBSERVED || arm != real, eq_holds);
     concolic_cut_facet(ctx, cond, arm);
     /* An arm the component's observed example contradicts, over a question whose answer this path filed on the
        component's read (an equality's failing arm, the read's own truthy arm, a substring or program facet), has
