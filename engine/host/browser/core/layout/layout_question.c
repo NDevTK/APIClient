@@ -65,6 +65,7 @@ bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const La
     case LAYOUT_Q_USED_VALUE_PX:
     case LAYOUT_Q_SCROLLING_AREA:  return layout_example_same(a->px, b->px);
     case LAYOUT_Q_OVERFLOW_REACH:  return scrolling_area_reach_same(&a->reach, &b->reach);
+    case LAYOUT_Q_OVERFLOWS:       return a->overflows == b->overflows;
     case LAYOUT_Q_SCROLL_BARS:     return a->scroll_bar == b->scroll_bar;
     case LAYOUT_Q_UV_SIZED:
         return layout_example_same(a->sized.used, b->sized.used) && a->sized.substituted == b->sized.substituted &&
@@ -122,6 +123,7 @@ uint64_t layout_answer_digest(LayoutQuestionKind kind, const LayoutAnswer *a)
     case LAYOUT_Q_USED_VALUE_PX:
     case LAYOUT_Q_SCROLLING_AREA:  return layout_digest_px(h, a->px);
     case LAYOUT_Q_OVERFLOW_REACH:  return scrolling_area_reach_digest(h, &a->reach);
+    case LAYOUT_Q_OVERFLOWS:       return layout_digest_u64(h, a->overflows);
     case LAYOUT_Q_SCROLL_BARS:     return layout_digest_u64(h, a->scroll_bar);
     case LAYOUT_Q_UV_SIZED:
         h = layout_digest_u64(layout_digest_px(h, a->sized.used), a->sized.substituted);

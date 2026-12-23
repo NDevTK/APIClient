@@ -54,6 +54,7 @@
     X(LAYOUT_Q_PERCENTAGE_HEIGHT, "css-flexbox-1 §9.8 \"Definite and Indefinite Sizes\"' percentages below an item") \
     X(LAYOUT_Q_BASELINE, "css-align-3 §9.1 \"Determining the Baselines of a Box\"' first baseline of a container") \
     X(LAYOUT_Q_OVERFLOW_REACH, "css-overflow-3 §3.3's reach of what is in a box on one side") \
+    X(LAYOUT_Q_OVERFLOWS, "whether a box's scrolling area is past its edge on one axis") \
     X(LAYOUT_Q_SCROLLING_AREA, "CSSOM VIEW §2 \"Terminology\"' scrolling area extent on one axis") \
     X(LAYOUT_Q_SCROLL_BARS, "css-overflow-3 §5.1 \"Scrollbar Contributions to Sizing\"' scroll bars of one container")
 

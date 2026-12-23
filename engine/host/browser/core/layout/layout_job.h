@@ -135,7 +135,7 @@ typedef struct {
    `px` answers LAYOUT_Q_USED_VALUE_PX and LAYOUT_Q_SCROLLING_AREA (core/layout/used_value.h's used length), `sized`
    LAYOUT_Q_UV_SIZED and `content` LAYOUT_Q_CONTENT_BOX (its content extent), and `maybe` LAYOUT_Q_BASELINE
    (core/layout/box_baseline.h) and LAYOUT_Q_CB_EXTENT; `scroll_bar` LAYOUT_Q_SCROLL_BARS (core/layout/scroll_bars.h);
-   `reach` LAYOUT_Q_OVERFLOW_REACH (core/layout/scrolling_area.h);
+   `reach` LAYOUT_Q_OVERFLOW_REACH and `overflows` LAYOUT_Q_OVERFLOWS (core/layout/scrolling_area.h);
    `intrinsic` LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes); `origin` and `offset`
    LAYOUT_Q_ORIGIN and LAYOUT_Q_OFFSET (core/layout/flow_position.h's border-box origin, and where from); `bf` LAYOUT_Q_BF_BOX and LAYOUT_Q_BF_WALK; `grid`
    LAYOUT_Q_GRID_AXIS (core/layout/grid_track.c's sized axis); `flex_cross`, `flex_lines`, `flex_place` and
@@ -168,6 +168,7 @@ union LayoutAnswer {
     LayoutSized                   sized;
     bool                          percentage_height;
     bool                          scroll_bar;
+    bool                          overflows;
 };
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */

@@ -1,5 +1,6 @@
 /* CSSOM VIEW §2 "Terminology"'s SCROLLING AREA, for an element. See scrolling_area.h for why the term is a
    component, for the shape §2's four-row table shares, and for why an extent cannot stand in for it. */
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,7 @@
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/scroll_bars.h"
+#include "core/layout/sticky_position.h"
 #include "core/timing/thread_work.h"
 
 /* The subject of a crash in this file is the box being folded, never the element asked about: one scrollWidth measures every box
@@ -174,8 +176,7 @@ static bool sa_border_box_ask(const ScrollingAreaWalk *w, lxb_dom_element_t *d, 
     return true;
 }
 
-/* What is in `d` reaches how far on one side of one axis, from the corner of its border box. */
-static bool sa_reach_ask(lxb_dom_element_t *d, bool vertical, bool hi, ScrollingAreaReach *out)
+bool scrolling_area_reach_ask(lxb_dom_element_t *d, bool vertical, bool hi, ScrollingAreaReach *out)
 {
     const LayoutQuestion q = layout_question(LAYOUT_Q_OVERFLOW_REACH, d, 1u + (vertical ? 1u : 0u) + (hi ? 2u : 0u));
     LayoutAnswer a;
@@ -201,9 +202,10 @@ static bool sa_transformed_fold(ScrollingAreaWalk *w, lxb_dom_element_t *d)
     if (!sa_border_box_ask(w, d, r) || !css_transform_matrix_own_ask(d, sa_frame(w), &m)) return false;
     for (int a = 0; a < 2; a++) {
         if (replaced_element_is(d) || containment_layout(d) || scroll_container_content_clip_axis_is(d, a == 1)) continue;
-        if (!sa_reach_ask(d, a == 1, false, &reach)) return false;
+        if (!scrolling_area_reach_ask(d, a == 1, false, &reach)) return false;
+        w->apart = w->apart || reach.apart;
         lo = reach.has ? css_px_min(css_px(0.0), reach.at) : css_px(0.0);
-        if (!sa_reach_ask(d, a == 1, true, &reach)) return false;
+        if (!scrolling_area_reach_ask(d, a == 1, true, &reach)) return false;
         hi = reach.has ? css_px_max(r[2 + a], reach.at) : r[2 + a];
         r[a] = css_px_add(r[a], lo);
         r[2 + a] = css_px_sub(hi, lo);
@@ -529,13 +531,17 @@ static void sa_list_add(ScrollingAreaList *l, lxb_dom_element_t *el)
     l->v[l->n++] = el;
 }
 
-/* Whether `d`, a box below the walk root, is asked how far what is in it reaches: any but a non-replaced inline box and a table's
-   rows and columns, whose boxes are placed from the box around them. */
-static bool sa_holds(lxb_dom_element_t *d)
+bool scrolling_area_holds(lxb_dom_element_t *d)
 {
     const TableBoxKind kind = table_box_kind(css_computed_display(d));
 
     return !sa_is_non_replaced_inline(d) && (kind == TABLE_BOX_CELL || !table_box_kind_is_internal(kind));
+}
+
+/* `d`, which the walk meets, is shown elsewhere than it is folded (scrolling_area.h's `apart`). */
+static void sa_note_apart(ScrollingAreaWalk *w, lxb_dom_element_t *d)
+{
+    if (w->reach && (sticky_position_is(d) || css_transform_style_used_preserve_3d(d))) w->apart = true;
 }
 
 /* One box below the root that is asked what it holds, with that. */
@@ -545,13 +551,17 @@ static bool sa_held_fold(ScrollingAreaWalk *w, lxb_dom_element_t *d)
     FlowPoint o;
 
     if (!w->closed && !sa_descendant_fold(w, d)) return false;
+    sa_note_apart(w, d);
     /* Nothing in a transformed box is left for the walk around it (sa_transformed_fold). Layout and paint containment make a box
        the containing block of all in it, which is clipped or ink overflow (css-contain-2 §3.3 "Layout Containment"); and a replaced
        element's content is "outside the scope of the CSS formatting model" (CSS 2.2 §3.1 "Definitions"). */
-    if (sa_is_transformed(d) || replaced_element_is(d) || containment_layout(d) || containment_paint(d)) return true;
+    if (sa_is_transformed(d) || replaced_element_is(d) || containment_layout(d) || containment_paint(d)) {
+        if (!containment_paint(d) && (replaced_element_is(d) || containment_layout(d))) w->apart = true;
+        return true;
+    }
     if (!box_tree_next_in_ask(lxb_dom_interface_node(d), lxb_dom_interface_node(d), true)) return false;
     if (box_tree_next_in(lxb_dom_interface_node(d), lxb_dom_interface_node(d), true) == NULL) return true;
-    if (!sa_reach_ask(d, w->vertical, w->ending_at_hi, &reach)) return false;
+    if (!scrolling_area_reach_ask(d, w->vertical, w->ending_at_hi, &reach)) return false;
     if (!w->closed && reach.has) {
         CssPx at;
 
@@ -559,6 +569,7 @@ static bool sa_held_fold(ScrollingAreaWalk *w, lxb_dom_element_t *d)
         at = css_px_add(w->vertical ? o.y : o.x, reach.at);
         sa_fold_edge(w, at, at, false);
     }
+    w->apart = w->apart || reach.apart;
     for (uint32_t i = 0; i < reach.n; i++) sa_list_add(&w->found, reach.v[i]);
     return true;
 }
@@ -572,13 +583,31 @@ static bool sa_placed_fold(ScrollingAreaWalk *w, lxb_dom_element_t *d)
     return true;
 }
 
+/* Whether the in-flow content of the walk root has no extent across the axis, where no padding follows it (Chrome 159.0.8154.112):
+   it is as wide as its container and, in a block container, as high as it is laid out. */
+static bool sa_no_extent_across_ask(const ScrollingAreaWalk *w, bool *out)
+{
+    CssPx across, laid = css_px(0.0);
+
+    *out = false;
+    if (!w->vertical && used_value_height_behaves_as_auto(w->root)) return true;
+    if (!used_value_padding_edge_ask(w->root, !w->vertical, &across)) return false;
+    if (across.px <= 0.0 && !w->vertical && sa_is_block_container(w->root) && !block_flow_laid_out_height_ask(w->root, &laid))
+        return false;
+    *out = across.px <= 0.0 && laid.px <= 0.0;
+    return true;
+}
+
 /* Where the in-flow content of the walk root, a scroll container, ends before its children are folded: on the block axis of a
    block container CSS 2.1 §10.6.7's height over all of it, a margin at its end included; in a grid container, the last track;
    and otherwise its content box's own start. The end padding follows it (sa_walk_extent). */
 static bool sa_seed_in_flow(ScrollingAreaWalk *w)
 {
     CssPx at[2], lo, hi, size;
+    bool none;
 
+    if (!sa_no_extent_across_ask(w, &none)) return false;
+    if (none) return true;
     if (!sa_content_origin(w, w->root, at)) return false;
     lo = hi = at[w->vertical];
     if (sa_is_grid_container(w->root)) {
@@ -593,11 +622,51 @@ static bool sa_seed_in_flow(ScrollingAreaWalk *w)
         lo = css_px_add(lo, size);
     }
     w->pads = true;
+    w->pad = used_value_px(w->root, w->vertical ? "padding-bottom" : w->ending_at_hi ? "padding-right" : "padding-left");
     w->inner = w->ending_at_hi ? hi : lo;
     return true;
 }
 
-static bool sa_walk_complete(const ScrollingAreaWalk *w) { return w->n == NULL && w->taken == w->found.n; }
+/* css-overflow-3 §3.3: "Additional padding added to the scrollable overflow rectangle as necessary to enable scroll positions
+   that satisfy the requirements of both place-content: start and place-content: end alignment", which its Note states as the
+   box's own padding between "the edge of its in-flow (or floated) content" and its border edge. Before the walk is complete it is that of
+   what is folded so far. */
+static CssPx sa_walk_extent(const ScrollingAreaWalk *w)
+{
+    CssPx lo = w->lo, hi = w->hi;
+    char nbuf[160];
+
+    if (w->ending_at_hi) hi = w->best;
+    else                 lo = w->best;
+    if (w->pads) {
+        if (w->ending_at_hi) hi = css_px_max(hi, css_px_add(w->inner, w->pad));
+        else                 lo = css_px_min(lo, css_px_sub(w->inner, w->pad));
+    }
+    /* §2's table takes the ending edge as an extreme over the box's own edge on that side (the element's
+       padding edge, the viewport's initial containing block), so the extent cannot be below it; a smaller
+       answer is the two edges having been derived from different boxes. CSSOM VIEW §6's `scrollWidth` max()
+       and §4's `scroll()` clamp rest on this. */
+    DCHECKF(css_px_sub(hi, lo).px >= w->floor.px,
+            "%s %s, %s axis, beginning edge %g, ending edge %g, own extent %g: a scrolling area came out "
+            "smaller than the box it is the scrolling area of",
+            w->viewport ? "the viewport over" : "element", box_subject(w->root, nbuf, sizeof nbuf),
+            w->vertical ? "block" : "inline", lo.px, hi.px, w->floor.px);
+    return css_px_sub(hi, lo);
+}
+
+/* An extent in whole device pixels, as Chrome compares the area and its box. */
+static double sa_device_px(CssPx extent, double ratio) { return floor(extent.px * ratio + 0.5); }
+
+/* Whether what is folded so far is past the box's edge. */
+static bool sa_walk_overflows(const ScrollingAreaWalk *w)
+{
+    return w->stage != SA_STAGE_SEED && sa_device_px(sa_walk_extent(w), w->ratio) > w->room;
+}
+
+static bool sa_walk_complete(const ScrollingAreaWalk *w)
+{
+    return (w->n == NULL && w->taken == w->found.n) || (w->tells && sa_walk_overflows(w));
+}
 
 /* The walk's first step, under the caller's resting drive like every other: the element row's own padding box
    (§2's two beginning edges, and the padding edge folded into the ending extreme), or the viewport row's
@@ -670,9 +739,10 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
         if (element_view_has_box(n) && n != root && sa_is_out_of_flow(d)) {
             /* A box the viewport holds is in neither column: CSSOM VIEW §2's row for a viewport names every descendant's box, and
                Chrome 159.0.8154.112 leaves out one placed past the document's end, which no scroll brings into view. */
-            if (!used_value_fixed_to_viewport(d) && !sa_placed_fold(w, d)) return false;
+            if (used_value_fixed_to_viewport(d)) w->apart = true;
+            else if (!sa_placed_fold(w, d)) return false;
             descend = false;
-        } else if (element_view_has_box(n) && n != root && sa_holds(d)) {
+        } else if (element_view_has_box(n) && n != root && scrolling_area_holds(d)) {
             if (!sa_held_fold(w, d)) return false;
             descend = false;
         } else if (element_view_has_box(n)) {
@@ -682,6 +752,7 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
             if (w->stage == SA_STAGE_EDGE && n != root) {
                 const bool line = sa_is_non_replaced_inline(d);
 
+                sa_note_apart(w, d);
                 /* An inline box is folded with the lines it is on. One that is not is a set of border areas (§9.4.2), and a table's
                    row or column one, placed by its own rule. */
                 if (!w->closed && (!line || sa_inline_box_is_apart(w, d)) &&
@@ -936,35 +1007,6 @@ static void sa_walk_viewport(ScrollingAreaWalk *w, lxb_dom_node_t *doc, CssPx ic
     if (rootn != NULL && element_view_has_box(rootn)) sa_walk_open(w, lxb_dom_interface_element(rootn));
 }
 
-/* css-overflow-3 §3.3: "Additional padding added to the scrollable overflow rectangle as necessary to enable scroll positions
-   that satisfy the requirements of both place-content: start and place-content: end alignment", which its Note states as the
-   box's own padding between "the edge of its in-flow (or floated) content" and its border edge. */
-static CssPx sa_walk_extent(const ScrollingAreaWalk *w)
-{
-    CssPx lo = w->lo, hi = w->hi;
-    char nbuf[160];
-
-    DCHECK(sa_walk_complete(w) && w->has, "a scrolling area was read before its descendant walk was complete");
-    if (w->ending_at_hi) hi = w->best;
-    else                 lo = w->best;
-    if (w->pads) {
-        const char *end = w->vertical ? "padding-bottom" : w->ending_at_hi ? "padding-right" : "padding-left";
-
-        if (w->ending_at_hi) hi = css_px_max(hi, css_px_add(w->inner, used_value_px(w->root, end)));
-        else                 lo = css_px_min(lo, css_px_sub(w->inner, used_value_px(w->root, end)));
-    }
-    /* §2's table takes the ending edge as an extreme over the box's own edge on that side (the element's
-       padding edge, the viewport's initial containing block), so the extent cannot be below it; a smaller
-       answer is the two edges having been derived from different boxes. CSSOM VIEW §6's `scrollWidth` max()
-       and §4's `scroll()` clamp rest on this. */
-    DCHECKF(css_px_sub(hi, lo).px >= w->floor.px,
-            "%s %s, %s axis, beginning edge %g, ending edge %g, own extent %g: a scrolling area came out "
-            "smaller than the box it is the scrolling area of",
-            w->viewport ? "the viewport over" : "element", box_subject(w->root, nbuf, sizeof nbuf),
-            w->vertical ? "block" : "inline", lo.px, hi.px, w->floor.px);
-    return css_px_sub(hi, lo);
-}
-
 /* The question's parameter: the axis, and which of §2's two columns. */
 static unsigned sa_code(bool vertical, bool viewport) { return 1u + (vertical ? 1u : 0u) + (viewport ? 2u : 0u); }
 
@@ -1032,13 +1074,13 @@ bool scrolling_area_reach_question_run(LayoutQuestion q, LayoutAnswer *a)
         sa_walk_open(&c.area, q.element);
     }
     if (!sa_walk_run(q, &c)) return false;
-    a->reach = (ScrollingAreaReach){ .has = c.area.has, .at = c.area.best, .v = c.area.above.v, .n = c.area.above.n };
+    a->reach = (ScrollingAreaReach){ .has = c.area.has, .closed = c.area.closed, .apart = c.area.apart, .at = c.area.best, .v = c.area.above.v, .n = c.area.above.n };
     return true;
 }
 
 bool scrolling_area_reach_same(const ScrollingAreaReach *a, const ScrollingAreaReach *b)
 {
-    if (a->has != b->has || (a->has && !layout_example_same(a->at, b->at)) || a->n != b->n) return false;
+    if (a->has != b->has || a->closed != b->closed || a->apart != b->apart || (a->has && !layout_example_same(a->at, b->at)) || a->n != b->n) return false;
     for (uint32_t i = 0; i < a->n; i++)
         if (!layout_node_same(lxb_dom_interface_node(a->v[i]), lxb_dom_interface_node(b->v[i]))) return false;
     return true;
@@ -1046,10 +1088,26 @@ bool scrolling_area_reach_same(const ScrollingAreaReach *a, const ScrollingAreaR
 
 uint64_t scrolling_area_reach_digest(uint64_t h, const ScrollingAreaReach *a)
 {
-    h = layout_digest_u64(h, a->has);
+    h = layout_digest_u64(h, (a->has ? 1u : 0u) | (a->closed ? 2u : 0u) | (a->apart ? 4u : 0u));
     if (a->has) h = layout_digest_px(h, a->at);
     for (uint32_t i = 0; i < a->n; i++) h = layout_digest_u64(h, (uint64_t)(uintptr_t)a->v[i]);
     return h;
+}
+
+/* Opens the walk of one axis of `el`'s area, or of the viewport's over the document it is the root of. */
+static bool sa_walk_open_ask(ScrollingAreaWalk *w, lxb_dom_element_t *el, bool vertical, bool viewport)
+{
+    memset(w, 0, sizeof *w);
+    if (viewport) {
+        lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
+        CssPx extent;
+
+        if (!scrolling_area_viewport_ending_edge_ask(doc) || !scroll_bars_window_extent_ask(doc, vertical, &extent)) return false;
+        sa_walk_viewport(w, doc, extent, vertical);
+    } else {
+        sa_walk_element(w, el, vertical);
+    }
+    return true;
 }
 
 bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
@@ -1059,31 +1117,62 @@ bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
 
     DCHECKF(q.kind == LAYOUT_Q_SCROLLING_AREA && q.element != NULL && q.code == sa_code(vertical, viewport),
             "a scrolling area's body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    if (!layout_job_walk_resume(q.kind, q.element, &c)) {
-        memset(&c.area, 0, sizeof c.area);
-        if (viewport) {
-            lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(q.element)->owner_document);
-            CssPx extent;
+    if (!layout_job_walk_resume(q.kind, q.element, &c) && !sa_walk_open_ask(&c.area, q.element, vertical, viewport)) return false;
+    if (!sa_walk_run(q, &c)) return false;
+    a->px = sa_walk_extent(&c.area);
+    return true;
+}
 
-            if (!scrolling_area_viewport_ending_edge_ask(doc) || !scroll_bars_window_extent_ask(doc, vertical, &extent))
-                return false;
-            sa_walk_viewport(&c.area, doc, extent, vertical);
-        } else {
-            sa_walk_element(&c.area, q.element, vertical);
-        }
+/* The room of the box: its padding box, or the viewport's initial containing block, and with `whole` the bars and gutters too. */
+static bool sa_room_ask(lxb_dom_element_t *el, bool vertical, bool viewport, bool whole, CssPx *out)
+{
+    CssPx bars;
+
+    if (viewport) {
+        lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
+
+        if (!whole) return scroll_bars_window_extent_ask(doc, vertical, out);
+        *out = vertical ? viewport_icb_height(document_active_realm_of(doc)) : viewport_icb_width(document_active_realm_of(doc));
+        return true;
+    }
+    if (!used_value_padding_edge_ask(el, vertical, out)) return false;
+    if (!whole) return true;
+    if (!scroll_bars_room_ask(el, vertical, &bars)) return false;
+    *out = css_px_add(*out, bars);
+    return true;
+}
+
+bool scrolling_area_overflows_question_run(LayoutQuestion q, LayoutAnswer *a)
+{
+    const bool vertical = ((q.code - 1u) & 1u) != 0, viewport = ((q.code - 1u) & 2u) != 0, whole = ((q.code - 1u) & 4u) != 0;
+    LayoutWalkCursor c;
+
+    DCHECKF(q.kind == LAYOUT_Q_OVERFLOWS && q.element != NULL && q.code >= 1u && q.code <= 8u,
+            "whether a box's content is past its edge was asked by a question of kind %d with parameter %u", (int)q.kind, q.code);
+    if (!layout_job_walk_resume(q.kind, q.element, &c)) {
+        CssPx room;
+
+        if (!sa_room_ask(q.element, vertical, viewport, whole, &room) || !sa_walk_open_ask(&c.area, q.element, vertical, viewport))
+            return false;
+        c.area.tells = true;
+        c.area.ratio = viewport_device_pixel_ratio(
+            document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(q.element)->owner_document)));
+        c.area.room = sa_device_px(room, c.area.ratio);
     }
     if (!sa_walk_run(q, &c)) return false;
-    /* Nor does in-flow content with no extent across the axis (Chrome 159.0.8154.112), which is as wide as its container and,
-       in a block container, as high as it is laid out. */
-    if (c.area.pads && (vertical || !used_value_height_behaves_as_auto(c.area.root))) {
-        CssPx across, laid = css_px(0.0);
+    a->overflows = sa_walk_overflows(&c.area);
+    return true;
+}
 
-        if (!used_value_padding_edge_ask(c.area.root, !vertical, &across)) return false;
-        if (across.px <= 0.0 && !vertical && sa_is_block_container(c.area.root) &&
-            !block_flow_laid_out_height_ask(c.area.root, &laid))
-            return false;
-        if (across.px <= 0.0 && laid.px <= 0.0) c.area.pads = false;
-    }
-    a->px = sa_walk_extent(&c.area);
+bool scrolling_area_overflows_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool vertical, bool whole, bool *out)
+{
+    const LayoutQuestion q = layout_question(LAYOUT_Q_OVERFLOWS, el, sa_code(vertical, doc != NULL) + (whole ? 4u : 0u));
+    LayoutAnswer a;
+
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "Whether a box's content is past its edge was asked in laying that content out with the same bars. Fix it at the rule that "
+        "reads the bars: they are tried there, and not asked for.");
+    if (!layout_job_ask(q, &a)) return false;
+    *out = a.overflows;
     return true;
 }
