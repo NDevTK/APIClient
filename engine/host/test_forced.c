@@ -2578,6 +2578,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/personslow.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
@@ -3498,6 +3499,8 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "personslow", HTML_PERSONSLOW },
+    { "personslowrelay", HTML_PERSONSLOWRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
@@ -21521,7 +21524,8 @@ int main(int argc, char **argv) {
     /* The native host's engine process (engine_process.c), a return for the `--abi` arm's reason, taken before
        the attacker's site is stated: the zone states it, as it does to a WASM instance. */
 #if !defined(__EMSCRIPTEN__)
-    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH)) return engine_process_main();
+    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH) || arg_has(argc, argv, ENGINE_PROCESS_CHROME_SWITCH))
+        return engine_process_main();
 #endif
     /* The attacker's site (solver/concolic.h's concolic_set_attacker_site): the host the person verifying
        controls, stated by the party that spawned this process, for the ABI arm and a `--doc` run alike; a
