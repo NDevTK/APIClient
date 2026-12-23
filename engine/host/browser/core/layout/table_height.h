@@ -103,6 +103,8 @@ uint64_t table_heights_digest(uint64_t h, const TableUsedHeights *a);
    It is not a used `height`: under `content-box` (css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing
    property") the content box is this less `table_cell_vertical_edges`. */
 CssPx table_cell_used_border_box_height(const TableUsedHeights *heights, const TableGridCell *cell);
+/* Whether the rows of `cell`, which are sized, are higher than its content asked for while they were. */
+bool table_cell_has_grown(lxb_dom_element_t *cell);
 
 /* One row group box's block-axis extent: CSS 2.1 §17.5 Visual layout of table contents' rule 2 as a distance.
    On the inline axis a group equals a row (core/layout/used_value.c); here a group covers a run of rows
