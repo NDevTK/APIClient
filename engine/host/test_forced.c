@@ -2653,6 +2653,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/transformpaint.h"
 #include "fixture/sticky.h"
 #include "fixture/scrollextent.h"
+#include "fixture/scrollbars.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
@@ -2673,6 +2674,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
+#include "fixture/personscroll.h"
 #include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -3608,6 +3610,7 @@ TF_DOCS[] = {
     { "transformpaint", HTML_TRANSFORMPAINT },
     { "sticky", HTML_STICKY },
     { "scrollextent", HTML_SCROLLEXTENT },
+    { "scrollbars", HTML_SCROLLBARS },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
@@ -3629,6 +3632,7 @@ TF_DOCS[] = {
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
+    { "personscroll", HTML_PERSONSCROLL },
     { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
@@ -4101,7 +4105,6 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" },
     { "fontvariant", "font-variant-emoji" },
-    { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
 
