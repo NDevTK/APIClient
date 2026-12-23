@@ -178,12 +178,19 @@ impl RecordList {
             attacker: false,
             sort: Sort::Address,
             list: BTreeSet::new(),
-            // What names no endpoint is a heading with its count until the person looks into it.
+            // What names no endpoint, and what no attacker reaches, is a heading with its count until the person looks
+            // into it.
             page: None,
             folded: [
-                [Section::Pages, Section::Undetermined, Section::Assets]
-                    .map(all_of)
-                    .into(),
+                [
+                    Section::Forced,
+                    Section::Unreached,
+                    Section::Pages,
+                    Section::Undetermined,
+                    Section::Assets,
+                ]
+                .map(all_of)
+                .into(),
                 BTreeSet::new(),
             ],
             tallies: BTreeMap::new(),
@@ -860,9 +867,9 @@ mod tests {
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, ApiRow, AttackerRoots, Domain, Example, FindingDelivery, FindingRow,
-        LeftRequest, Param, ParkedRow, Provenance, RecordClass, RequestPart, Root, Search, Segment,
-        UrlAuthority, Verification, Witness,
+        AddressRoot, ApiRow, Assumption, AttackerRoots, Domain, Example, FindingDelivery,
+        FindingRow, LeftRequest, Missing, Param, ParkedRow, ParkedSearch, Provenance, RecordClass,
+        RequestPart, Root, Search, Segment, UrlAuthority, Verification, Witness,
     };
 
     fn api(digest: u128, address: &str) -> Row {
@@ -1051,6 +1058,10 @@ mod tests {
     }
 
     fn parked_row(sink: &str) -> Row {
+        parked_with(sink, vec![])
+    }
+
+    fn parked_with(sink: &str, searches: Vec<ParkedSearch>) -> Row {
         Row::Parked(Box::new(ParkedRow {
             partition: "https://a.test".to_owned(),
             search: Search {
@@ -1058,7 +1069,7 @@ mod tests {
                 source: "location.hash".to_owned(),
             },
             class: RecordClass::SinkFinding,
-            searches: vec![],
+            searches,
         }))
     }
 
@@ -1080,6 +1091,54 @@ mod tests {
         assert!(v.rows[3].main.ends_with("Reached, not proven (1)"));
         assert!(v.rows[3].sub.contains("not mean"));
         assert_eq!(l.count(Section::Proven), (2, 2));
+    }
+
+    /// A payload that ran only with something forced stands apart from what an attacker reaches, folded, and is no
+    /// unproven search; one another run still searches for stays with those.
+    #[test]
+    fn what_ran_only_forced_stands_apart() {
+        let search = |missing: &[&str]| ParkedSearch {
+            tried: 1,
+            reached: 1,
+            over: !missing.is_empty(),
+            why: (!missing.is_empty()).then(|| "forced".to_owned()),
+            missing: missing
+                .iter()
+                .map(|name| Missing {
+                    of: Assumption {
+                        kind: "absent-arm".to_owned(),
+                        name: (*name).to_owned(),
+                    },
+                    by: vec![],
+                })
+                .collect(),
+            sender_demand: vec![],
+            policy_blocks: vec![],
+            delivery: FindingDelivery::default(),
+        };
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
+        let two = search(&["location.search", "navigator.webdriver"]);
+        feed.upsert(parked_with("eval", vec![two, search(&["location.search"])]));
+        feed.upsert(parked_with(
+            "innerHTML",
+            vec![search(&["location.search"]), search(&[])],
+        ));
+        l.fold(&feed);
+        assert_eq!(l.count(Section::Unproven).0, 1);
+        let v = l.view(room(10), &feed, &[]);
+        assert_eq!(v.rows.len(), 3, "{:?}", mains(&v));
+        assert!(v.rows[0].main.ends_with("Reached, not proven (1)"));
+        assert!(v.rows[1].main.contains("innerHTML") && v.rows[1].tone == RowTone::Attacker);
+        assert!(v.rows[2].main.ends_with("Not attacker reachable (1)"));
+        l.act(PanelIntent::Row(2), &v).unwrap();
+        let v = l.view(room(10), &feed, &[]);
+        assert_eq!(v.rows[3].tone, RowTone::Plain);
+        assert!(
+            v.rows[3].sub.starts_with("needs a check on "),
+            "{}",
+            v.rows[3].sub
+        );
+        assert!(!v.rows[3].sub.contains("webdriver"));
     }
 
     /// The attacker's filter leaves the requests an attacker chooses a part of, under what the person typed, and gives the

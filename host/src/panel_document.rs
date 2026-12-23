@@ -103,8 +103,12 @@ pub const TABS: [(Tab, &str, &str); 4] = [
 pub enum Section {
     Proven,
     Unproven,
+    /// A payload ran only with something forced that no attacker's page does. No finding, and counted nowhere.
+    Forced,
     Requests,
     EntryPoints,
+    /// Listeners only a path no attacker reaches met: no way in, and counted nowhere.
+    Unreached,
     Pages,
     Undetermined,
     Assets,
@@ -135,10 +139,18 @@ pub fn section_words(s: Section) -> (&'static str, &'static str) {
             "Reached, not proven",
             "input gets there and no payload has run yet, which does not mean it is safe",
         ),
+        Section::Forced => (
+            "Not attacker reachable",
+            "a payload ran only with something an attacker's page cannot bring about",
+        ),
         Section::Requests => ("Requests", "what the page's code asks its own site"),
         Section::EntryPoints => (
             "Ways in",
             "events the page listens for that someone else can cause",
+        ),
+        Section::Unreached => (
+            "Not attacker reachable",
+            "events the page listens for only where it does what it did not do on this visit",
         ),
         Section::Pages => ("Pages", "documents the page was or can be taken to"),
         Section::Undetermined => (

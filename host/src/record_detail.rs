@@ -576,7 +576,7 @@ fn observed(l: &mut Lines, row: &ObservedRow) {
 /// What an attacker decides of the request, and what it takes for the page to send it.
 fn reach(l: &mut Lines, a: &ApiRow) {
     if let Some(r) = &a.attacker {
-        l.heading("What an attacker controls");
+        l.heading("What an attacker can choose");
         let words = |root: &str| plain_words::source(root, &a.partition);
         if let Some(root) = &r.address {
             l.toned("address", &words(root), Tone::Attacker);
@@ -838,22 +838,31 @@ pub fn entry_sentence(e: &EntryRow) -> String {
 }
 
 fn entry(l: &mut Lines, e: &EntryRow) {
-    l.heading("What someone else can do");
-    l.toned(
-        &e.act,
-        &entry_sentence(e),
-        match e.by {
-            Performer::Attacker => Tone::Attacker,
-            Performer::Victim => Tone::Plain,
-        },
-    );
-    l.field(
-        "who",
-        match e.by {
-            Performer::Attacker => "another page can do it by itself",
-            Performer::Victim => "a person using the page, whom an attacker gets to do it",
-        },
-    );
+    if e.reached {
+        l.heading("What someone else can do");
+        l.toned(
+            &e.act,
+            &entry_sentence(e),
+            match e.by {
+                Performer::Attacker => Tone::Attacker,
+                Performer::Victim => Tone::Plain,
+            },
+        );
+        l.field(
+            "who",
+            match e.by {
+                Performer::Attacker => "another page can do it by itself",
+                Performer::Victim => "a person using the page, whom an attacker gets to do it",
+            },
+        );
+    } else {
+        l.heading("Not attacker reachable");
+        l.field(&e.act, &entry_sentence(e));
+        l.field(
+            "needs",
+            "the page to do something it did not do on this visit",
+        );
+    }
     for s in &e.sources {
         let v = match &s.value {
             EntryValue::Js(types) => types.join(" or "),
@@ -861,12 +870,6 @@ fn entry(l: &mut Lines, e: &EntryRow) {
         };
         let from = plain_words::source(&s.name, &e.partition);
         l.field("hands it", &format!("{from}: {v}"));
-    }
-    if !e.reached {
-        l.field(
-            "reached",
-            "only where the page does something it did not do on this visit",
-        );
     }
     // Each path that reached it: the acts that reached it as steps, and the class it held of each source.
     let n = e.paths.len();
@@ -906,6 +909,9 @@ pub fn title(row: &Row) -> String {
         }
         Row::Entry(e) => format!("{} {}", e.act, entry_sentence(e)),
         Row::Finding(f) => finding_title(f),
+        Row::Parked(p) if record_row::only_forced(p) => {
+            format!("Input reaches {}, not attacker reachable", p.search.sink)
+        }
         Row::Parked(p) => format!("Input reaches {}, not proven", p.search.sink),
         Row::Observed(o) => format!("{} {}", o.key.method, observed_address(o)),
         Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {
@@ -1056,12 +1062,27 @@ pub fn senders(together: &[SenderPin]) -> String {
 
 /// A search that proved nothing as a person reads how far it got; the engine's own words are last.
 fn parked(l: &mut Lines, p: &ParkedRow) {
-    l.heading("Reached, not proven");
-    l.toned("", &parked_sentence(p), Tone::Attacker);
-    l.field(
-        "means",
-        "input an attacker chooses gets this far and no payload has run yet; that does not make it safe",
-    );
+    let forced = record_row::only_forced(p);
+    if forced {
+        l.heading("Not attacker reachable");
+        l.field("", &parked_sentence(p));
+    } else {
+        l.heading("Reached, not proven");
+        l.toned("", &parked_sentence(p), Tone::Attacker);
+        l.field(
+            "means",
+            "input an attacker chooses gets this far and no payload has run yet; that does not make it safe",
+        );
+    }
+    for (k, need) in record_row::forced_on(p).iter().flatten().enumerate() {
+        l.field(if k == 0 { "needs" } else { "and" }, need);
+    }
+    if record_row::forced_on(p).is_some() {
+        l.field(
+            "means",
+            "a payload ran only with that in place, which an attacker's page cannot bring about",
+        );
+    }
     let n = p.searches.len();
     for (k, s) in p.searches.iter().enumerate() {
         l.heading(&if n == 1 {
@@ -1084,10 +1105,6 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
         );
         let why = plain_words::stopped_search(s, &p.search.sink);
         l.opt("stopped by", &why);
-        for (k, m) in s.missing.iter().enumerate() {
-            let label = if k == 0 { "it needs" } else { "and" };
-            l.field(label, &plain_words::missing(m, &p.partition));
-        }
         for (k, together) in s.sender_demand.iter().enumerate() {
             l.field(if k == 0 { "needs" } else { "or" }, &senders(together));
         }
@@ -1113,19 +1130,12 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
     }
 }
 
-/// What a finding is, with what no run asked the server.
-fn proven(f: &FindingRow) -> String {
-    match plain_words::parts(&f.not_asked) {
-        None => "Proven".to_owned(),
-        Some(parts) => format!("Proven, the server not asked for that {parts}"),
-    }
-}
-
 /// A finding as a person proves and repeats it: what it is, the address that proves it, who does what, and the way
 /// from the attacker's input to the sink. The engine's own record of it is last.
 fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
-    l.heading(&proven(f));
+    l.heading("Proven");
     l.toned("", &finding_sentence(f), Tone::Attacker);
+    l.opt("not asked", &plain_words::not_asked(&f.not_asked));
     l.field(
         "how",
         "the solver delivered this payload, and it ran in this browser",
@@ -1133,7 +1143,6 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
     if let Some((said, tone)) = run.map(proof_run) {
         l.toned("in your page", said, tone);
     }
-    l.opt("not asked", &plain_words::not_asked(&f.not_asked));
     l.toned("payload", &f.poc, Tone::Plain);
     l.heading("Steps");
     steps(l, f.acts.as_deref(), Some(&f.attack));
@@ -1289,11 +1298,13 @@ pub fn proof_run(run: ProofRun) -> (&'static str, Tone) {
     }
 }
 
-/// The witness whose steps show what an attacker does with `a`: one a run verified, or else the one with the fewest.
+/// The witness whose steps show what an attacker does with `a`: one a run verified, or else the one with the fewest, of
+/// those whose path assumed nothing.
 fn attacked(a: &ApiRow) -> Option<&Witness> {
-    let proven = |w: &&Witness| matches!(w.proof, Some(Proof::Proven { .. }));
-    let mut all = a.witnesses.values().flatten().map(Arc::as_ref);
-    all.find(proven).or_else(|| a.simplest())
+    let proven = |w: &Witness| matches!(w.proof, Some(Proof::Proven { .. }));
+    let all = a.witnesses.values().flatten().map(Arc::as_ref);
+    all.filter(|w| w.acts.is_some() && w.assumed.is_empty())
+        .min_by_key(|w| (!proven(w), w.relies))
 }
 
 /// The attack a run verified `w` by.
@@ -1354,9 +1365,9 @@ fn request_to_look_for(a: &ApiRow, attack: Option<&str>) -> String {
 }
 
 /// The attacker's page that performs `row`'s steps (poc_page.rs): a finding's, as they fired; those of a request an
-/// attacker source has a part in, by the witness that stands best; and an entry point's, which nothing fired. Its page is
-/// the one of the record's origin among `speakers`. None for a record that states no act a person or an attacker performs:
-/// a request no attacker has a part in, and a parked search.
+/// attacker source has a part in, by the witness that stands best; and an entry point's an attacker reaches, which
+/// nothing fired. Its page is the one of the record's origin among `speakers`. None for a record no attacker's page
+/// reaches, and for a parked search.
 fn attack_page(row: &Row, speakers: &[Speaker]) -> Option<String> {
     let page = |origin: &str| {
         speakers
@@ -1373,7 +1384,7 @@ fn attack_page(row: &Row, speakers: &[Speaker]) -> Option<String> {
             origin: &f.partition,
             policy: f.delivery.attacker_policy.as_deref(),
             unfired: None,
-            needs: vec![],
+            not_asked: plain_words::not_asked(&f.not_asked),
             look: match (&f.request, proof_marker(&f.poc)) {
                 (Some(r), _) => Look::Request(format!(
                     "Look for the request {} {} from the target's page. Your server gets it, and nothing tells this page.",
@@ -1400,23 +1411,19 @@ fn attack_page(row: &Row, speakers: &[Speaker]) -> Option<String> {
                 origin: &a.partition,
                 policy: None,
                 unfired,
-                needs: {
-                    let own = w.assumed.assumed();
-                    let own = own.iter().map(|x| conditions::of(x, &a.partition));
-                    conditions::said(own.collect()).0
-                },
+                not_asked: None,
                 look: Look::Request(request_to_look_for(a, attack)),
             }
             .page()
         }
-        Row::Entry(e) => AttackPage {
+        Row::Entry(e) if e.reached => AttackPage {
             acts: Some(e.paths.iter().find_map(|p| p.acts.as_deref())?),
             attack: None,
             page: page(&e.origin)?,
             origin: &e.origin,
             policy: None,
             unfired: Some(plain_words::no_proof("entry-point")),
-            needs: vec![],
+            not_asked: None,
             look: Look::Unseen,
         }
         .page(),
