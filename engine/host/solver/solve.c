@@ -5365,6 +5365,10 @@ void solve_flow_begin(Flow *f) {
     }
 }
 
+/* A candidate of `e` is gone. The routes that rest on what no attacker does wait for the last one of those that do not
+   (search_seeds_from). */
+static void cand_gone(const Cand *e) { if (e->worth.rests == 0 && cand_live(e) == 0) seeds_moved(); }
+
 /* A candidate flow finished. The fire is recorded at the marker (js_x9), where the proof happens, and not here,
    because a flow owes nobody completion. The globals are not cleared: the next switch-in installs the next
    flow's state, and clearing in two places is how an asymmetry gets in. */
@@ -5401,6 +5405,7 @@ void solve_flow_end(Flow *f) {
                 f->fire.kind == FIRE_SINK ? f->fire.sink : "(null)", e->src ? e->src : "(null)");
         DCHECK(!f->cand_unserved, "a candidate finished that no switch-in served");
         e->ends++;
+        cand_gone(e);
     }
     f->cand_verifying = 0;
 }
@@ -5457,6 +5462,7 @@ void solve_flow_retired(const Flow *f) {
     if (f->delivery_contradicted) e->contradicted++;
     else if (f->cand_measured)    e->measured++;
     else                          e->retired++;
+    cand_gone(e);
 }
 
 /* ── @S JSON emit, written with core/json_buf.h ── Does (class, source) have a fire-verified finding? The
