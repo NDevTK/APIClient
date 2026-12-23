@@ -74,7 +74,9 @@ traces what it alone holds and takes what it shares as alive.
 - Marks lie outside the blocks, or a trace would copy them.
 - Reclaiming is no input: it moves no handle and no charge.
 
-*Open:* how much two long-lived worlds keep alive between them on a real site, and how much a block holds for one live record.
+*Open:* how much two long-lived worlds keep alive between them on a real site. And sparse blocks: most records die young and no
+handle comes back, so a block may end up held for one live record. The first remedy to try is to store such a block packed, a
+bitmap of its live places and those records in a row, which moves no handle.
 
 ## 5. What stays
 
@@ -104,6 +106,7 @@ Both are measured against the C engine on the same machine in the same session, 
 | Property reads, calls and closures in loops | no more than 1.3 times the C interpreter's processor time, unknowns off |
 | The writes of real worlds, recorded from the C engine on helix, react.dev and linear, replayed on the heap | less memory a live world than the C engine's on each, and a switch whose cost does not grow with what a world wrote |
 | A loop that forks once a turn, one arm ending, 100,000 turns | flat memory |
+| The same recorded worlds after 90 s | at most twice the bytes of what is alive |
 | Parked at every step of a small page and resumed | the same bytes |
 | Two and four threads on independent worlds | the same results as one thread, and at least 1.6 and 2.8 times the work a second |
 | Code | no capture written by hand; `unsafe` only in the heap; lines beside the C they replace |
