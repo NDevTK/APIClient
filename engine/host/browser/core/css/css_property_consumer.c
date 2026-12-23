@@ -176,6 +176,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "min-width", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "mix-blend-mode", CSS_CONSUMER_PAINT, CSS_REACH_LAYOUT, NULL, true },
     { "object-fit", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
+    { "object-position", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, "css_computed_object_position", true },
     { "opacity", CSS_CONSUMER_LAYOUT, CSS_REACH_INK, NULL, true },
     { "order", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "outline-color", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },

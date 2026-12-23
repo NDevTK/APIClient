@@ -45,7 +45,8 @@ typedef enum {
     CSS_COMPUTED_SHAPE_TRANSFORM_LIST,
     /* css-transforms-2 §5's `none` or the one function translate, rotate or scale equals: a CssTransformFunction */
     CSS_COMPUTED_SHAPE_TRANSFORM_FUNCTION,
-    /* css-transforms-1 §4's and css-transforms-2 §9's position with a Z offset: a CssTransformOrigin */
+    /* css-transforms-1 §4's and css-transforms-2 §9's position with a Z offset, and css-images-3 §4.6's position, whose
+       Z is 0: a CssTransformOrigin */
     CSS_COMPUTED_SHAPE_ORIGIN,
     /* css-transforms-2 §8's "the keyword none or an absolute length": a CssPerspective */
     CSS_COMPUTED_SHAPE_PERSPECTIVE
@@ -183,6 +184,7 @@ typedef enum {
     X(ISOLATION,           "isolation",           LXB_CSS_PROPERTY_ISOLATION,      KEYWORD, ALL, ISOLATION)       \
     X(IMAGE_ORIENTATION,   "image-orientation",   LXB_CSS_PROPERTY_IMAGE_ORIENTATION, KEYWORD, ALL, IMAGE_ORIENTATION) \
     X(IMAGE_RENDERING,     "image-rendering",     LXB_CSS_PROPERTY_IMAGE_RENDERING, KEYWORD, ALL, IMAGE_RENDERING) \
+    X(OBJECT_POSITION,     "object-position",     LXB_CSS_PROPERTY__UNDEF,         ORIGIN, ALL, NONE)            \
     X(OBJECT_FIT,          "object-fit",          LXB_CSS_PROPERTY_OBJECT_FIT,     KEYWORD, ALL, OBJECT_FIT)      \
     X(SCROLLBAR_GUTTER,    "scrollbar-gutter",    LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, SCROLLBAR_GUTTER)       \
     X(SCROLLBAR_WIDTH,     "scrollbar-width",     LXB_CSS_PROPERTY_SCROLLBAR_WIDTH, KEYWORD, ALL, SCROLLBAR_WIDTH) \
