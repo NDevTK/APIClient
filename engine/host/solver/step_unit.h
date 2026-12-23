@@ -473,6 +473,9 @@
     /* a refusal or a reply held for the replay to reach where its record took */ \
     /* it, found due at the resting arm: its rung takes it on the next step    */ \
     X(HELD_ARRIVAL,       "held-arrival-is-due", BELOW)                           \
+    /* the answers held back for a recorded act the resting path cannot take    */ \
+    /* arrive (solver/act_replay.h's act_replay_yield)                          */ \
+    X(HOLD_YIELDED,       "held-answers-arrive", BELOW)                           \
     X(AWAIT_PEER,         "await-peer-operation", BELOW)                          \
     /* the person's world with its task sources drained while a window presents */ \
     /* it, or its re-execution having performed every act relayed: the next act */ \

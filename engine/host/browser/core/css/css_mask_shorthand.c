@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "check.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_fill_layer.h"
 #include "core/css/css_mask_shorthand.h"
@@ -77,7 +78,7 @@ static bool mk_layer_parse(const char *text, size_t len, MaskLayer *out)
     static const int ORDER[] = { MK_POSITION, MK_REPEAT, MK_ORIGIN, MK_CLIP, MK_COMPOSITE, MK_MODE, MK_IMAGE };
     const char *w[CSS_FILL_LAYER_MAX_WORDS];
     size_t wl[CSS_FILL_LAYER_MAX_WORDS];
-    int n = css_fill_layer_words(text, len, w, wl, CSS_FILL_LAYER_MAX_WORDS);
+    int n = css_component_values(text, len, w, wl, CSS_FILL_LAYER_MAX_WORDS);
     unsigned i = 0, k;
 
     memset(out, 0, sizeof *out);
@@ -131,7 +132,7 @@ char *css_mask_shorthand_component(const char *value, const char *longhand)
     if (idx < 0) return NULL;
     if (css_wide_keyword(value)) return css_fill_layer_strdup(value);
     css_fill_layer_buf_init(&b);
-    while (css_fill_layer_next_group(value, len, &pos, &g, &gl)) {
+    while (css_comma_list_next(value, len, &pos, &g, &gl)) {
         if (!mk_layer_parse(g, gl, &layer)) {
             free(b.s);
             return NULL;
@@ -153,10 +154,10 @@ char *css_mask_shorthand_longhand_value(const char *longhand, const char *value)
     DCHECK(idx >= 0, "a longhand that is not `mask`'s was asked of its grammar");
     if (css_wide_keyword(value)) return css_fill_layer_strdup(value);
     css_fill_layer_buf_init(&b);
-    while (css_fill_layer_next_group(value, len, &pos, &g, &gl)) {
+    while (css_comma_list_next(value, len, &pos, &g, &gl)) {
         const char *w[CSS_FILL_LAYER_MAX_WORDS];
         size_t wl[CSS_FILL_LAYER_MAX_WORDS];
-        int n = css_fill_layer_words(g, gl, w, wl, CSS_FILL_LAYER_MAX_WORDS);
+        int n = css_component_values(g, gl, w, wl, CSS_FILL_LAYER_MAX_WORDS);
         char *v = NULL;
         unsigned took = n > 0 ? mk_match(idx, w, wl, (unsigned)n, &v) : 0;
 

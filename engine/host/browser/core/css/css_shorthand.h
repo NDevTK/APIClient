@@ -70,24 +70,13 @@ bool css_shorthand_number(const char *w, size_t n, double *out);
    number is its first `*number_n` bytes and its unit the rest; `*number_n` is 0 for a math function. */
 bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *number_n);
 
-/* THE COMPONENT VALUES of `v`, written into `w`/`len` as spans inside it. `max` is the grammar's own
-   multiplier, so a value carrying more components than the grammar admits is INVALID rather than truncated —
-   reported as -1, which every caller turns into the dropped declaration.
-   IT IS CSS Syntax §4 "Tokenization"'s SPLIT AND NOT A SPLIT ON WHITESPACE, which is three sentences and not a
-   nicety. A FUNCTION is one component value however many spaces its arguments carry, so `border: 1px solid
-   rgb(1, 2, 3)` is THREE and a whitespace split reports five and drops it as over-long. A `<string>` is one
-   however many spaces are INSIDE it (css-values-4 §4.4 "Quoted Strings: the <string> type": "they are
-   delimited by double quotes or single quotes, and correspond to the <string-token> production"), so
-   `list-style-type: "Note: "` is ONE and a whitespace split reports two. And a quote is only a delimiter when
-   it is not ESCAPED — §4.4: "Double quotes cannot occur inside double quotes, unless escaped".
-   EXPORTED for the reason §5.3's `<number>` above is: css-counter-styles-3 §4 "Defining Anonymous Counter
-   Styles: the symbols() function"' `[ <string> | <image> ]+` is a component-value list inside ONE component
-   value, so the consumer that owns that production asks here rather than writing a second split that would
-   disagree about `symbols("a b" url(x.png))`. */
+/* Whether `value` is a corner's `<length-percentage [0,∞]>{1,2}` (css-backgrounds-3 §4.1 "Curve Radii: the border-radius
+   properties"), math functions among them. */
+bool css_shorthand_corner_radius_valid(const char *value);
+
+/* core/css/css_component_value.h's css_component_values over the whole of `v`: the components as spans in `w`/`len`, or
+   -1 past `max`, the grammar's own multiplier, which every caller turns into the dropped declaration. */
 int css_shorthand_components(const char *v, const char **w, size_t *len, int max);
-/* css-values-4 §2.3 "Component Value Multipliers"' `#`: the next item of the comma-separated list `text` from
-   `*pos`, untrimmed, as a span in `*out`. A comma inside a function or a `<string>` does not separate. */
-bool css_comma_list_next(const char *text, size_t len, size_t *pos, const char **out, size_t *out_len);
 /* That list's items, trimmed, into `*items` (the array and each item OWNED); the count. An empty item is kept as an
    empty string, which no item grammar admits. */
 int css_comma_list_items(const char *text, char ***items);

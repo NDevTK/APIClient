@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "check.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_dimension.h"
 #include "core/css/css_gradient.h"
 #include "core/css/css_math.h"
@@ -37,79 +38,6 @@ static void grd_trim(const char **s, size_t *n)
 {
     while (*n > 0 && isspace((unsigned char)(*s)[0])) { (*s)++; (*n)--; }
     while (*n > 0 && isspace((unsigned char)(*s)[*n - 1])) (*n)--;
-}
-
-/* The next top-level comma group of a function's arguments, as a cursor: a stop list has no length limit. A
-   comma inside parentheses or quotes is not a separator. Past the end marks exhaustion, so a trailing comma
-   yields a final empty group and `linear-gradient(red,)` is refused. */
-static bool grd_next_group(const char *text, size_t len, size_t *pos, const char **out, size_t *out_len)
-{
-    size_t i, start;
-    int depth = 0;
-    char quote = 0;
-
-    if (*pos > len) return false;
-    i = start = *pos;
-    while (i < len) {
-        char c = text[i];
-
-        if (quote) {
-            if (c == '\\' && i + 1 < len) i++;
-            else if (c == quote) quote = 0;
-        } else if (c == '"' || c == '\'') {
-            quote = c;
-        } else if (c == '(') {
-            depth++;
-        } else if (c == ')') {
-            if (depth > 0) depth--;
-        } else if (c == ',' && depth == 0) {
-            break;
-        }
-        i++;
-    }
-    *out = text + start;
-    *out_len = i - start;
-    *pos = i + 1;
-    return true;
-}
-
-/* The component values of one group; -1 when there are more than `max`, which no production admits. */
-static int grd_words(const char *v, size_t n, const char **w, size_t *wl, int max)
-{
-    int cnt = 0;
-    size_t i = 0;
-
-    while (i < n) {
-        size_t s;
-        int depth = 0;
-        char quote = 0;
-
-        while (i < n && isspace((unsigned char)v[i])) i++;
-        if (i >= n) break;
-        s = i;
-        while (i < n) {
-            char c = v[i];
-
-            if (quote) {
-                if (c == '\\' && i + 1 < n) i++;
-                else if (c == quote) quote = 0;
-            } else if (c == '"' || c == '\'') {
-                quote = c;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                if (depth > 0) depth--;
-            } else if (depth == 0 && isspace((unsigned char)c)) {
-                break;
-            }
-            i++;
-        }
-        if (cnt == max) return -1;
-        w[cnt] = v + s;
-        wl[cnt] = i - s;
-        cnt++;
-    }
-    return cnt;
 }
 
 /* A span copied to a NUL-terminated string, for the entries core/css/css_length.h states over one. OWNED. */
@@ -246,10 +174,10 @@ static bool grd_stop_list(const char *text, size_t len, size_t pos, GrdPositionF
     const char *grp;
     size_t gl;
 
-    while (grd_next_group(text, len, &pos, &grp, &gl)) {
+    while (css_comma_list_next(text, len, &pos, &grp, &gl)) {
         const char *w[3];
         size_t wl[3];
-        int n = grd_words(grp, gl, w, wl, 3), i;
+        int n = css_component_values(grp, gl, w, wl, 3), i;
         CssColor probe;
 
         if (n >= 1 && css_color_parse(w[0], wl[0], &probe)) {
@@ -398,7 +326,7 @@ static bool grd_prefix(const char *grp, size_t gl, GrdPrefixFn prefix, CssGradie
 {
     const char *w[GRD_MAX_WORDS];
     size_t wl[GRD_MAX_WORDS];
-    int n = grd_words(grp, gl, w, wl, GRD_MAX_WORDS), i, took;
+    int n = css_component_values(grp, gl, w, wl, GRD_MAX_WORDS), i, took;
     unsigned method, after = 0;
     CssColorInterpolationMethod m;
 
@@ -449,7 +377,7 @@ bool css_gradient_parse(const char *text, size_t len, CssGradientSyntax *out)
     posfn = g.type == CSS_GRADIENT_CONIC ? grd_pos_angle : grd_pos_length;
     args = text + name_len + 1;
     args_len = len - name_len - 2;
-    if (!grd_next_group(args, args_len, &cursor, &grp, &gl)) return false;
+    if (!css_comma_list_next(args, args_len, &cursor, &grp, &gl)) return false;
     /* The prefix group is optional and no arm of any prefix is a `<color>`, so the first group is either the
        prefix or the first stop. A prefix that fails leaves no field written. */
     tried = g;

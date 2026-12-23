@@ -105,6 +105,8 @@ const char *cssom_supported_css_property_named(const char *name);
  * `CSS.supports(property, value)`, whose closing clause — "and value successfully parses according to that
  * property's grammar" — is this question and whose second Note is §6.7.1's Note said again. */
 char *cssom_parse_a_css_value(const char *name, const char *value);
+/* The same with its numbers whole, as the cascade holds them (LXB_CSS_NUMBER_FORM_EXACT). */
+char *cssom_parse_a_css_value_exact(const char *name, const char *value);
 
 /* A declaration block's declarations, collapsed and in order, with their numbers exact: parallel arrays of `n`,
    a value NULL for a declaration with none. The strings are owned. */
@@ -132,6 +134,8 @@ void cssom_install(JSContext *ctx, JSValueConst global);
 /* §7.1's ElementCSSInlineStyle `[SameObject, PutForwards=cssText] readonly attribute CSSStyleProperties style`
    — installed by the html layer, because the attribute is HTMLElement's and the object is this component's. */
 void cssom_install_style_attribute(JSContext *ctx, JSValueConst proto);
+/* Whether `el` implements ElementCSSInlineStyle: an HTMLElement, an SVGElement or a MathMLElement. */
+bool cssom_has_inline_style(const lxb_dom_element_t *el);
 /* Declares `name`, a longhand's registry spelling, as `value` in the style attribute of element `el`, as setProperty() does:
    what a user agent's own act writes there (a person's resizing). */
 void cssom_set_inline_property(JSContext *ctx, JSValueConst el, const char *name, const char *value);

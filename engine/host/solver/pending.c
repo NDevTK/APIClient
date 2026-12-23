@@ -9,6 +9,7 @@
 #include "solver/pending_index.h"
 #include "core/crypto/secure_hash.h"   /* the digests of a request's header list and body in its key */
 #include "check.h"
+#include "solver/engine.h"   /* engine_clock_paced */
 #include "core/loader/script_type.h"   /* PEND_SCRIPT_TYPE's "nothing yet": §4.12.1.1's null type */
 
 #include <stdlib.h>
@@ -485,6 +486,14 @@ int pending_entry_host_owed(JSValueConst e)
     return pend_owed(e) && !pending_entry_declined(e);
 }
 
+/* Whether the answer the host owes `e` has a place on the flow's path before it is given: its due point, which the
+   flow does not pass without it. A world paced to real time (engine_clock_paced) has none for it: the answer arrives
+   when the host gives it, and tasks, frames, timers and the person's acts go on until then, as in any browser. */
+static bool pend_awaited(JSValueConst e)
+{
+    return !engine_clock_paced() && pending_entry_host_owed(e);
+}
+
 int pending_entry_owed(JSValueConst e)
 {
     return pend_owed(e);
@@ -659,7 +668,7 @@ void pending_order_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
             JSValue e = pending_entry(reg, i);
             int64_t d = pend_due_with(reg, i, bound, bound_due);
 
-            if (d > 0 && d <= now && (pending_get_int(e, PEND_HAVE_VALUE) || pending_entry_host_owed(e)) &&
+            if (d > 0 && d <= now && (pending_get_int(e, PEND_HAVE_VALUE) || pend_awaited(e)) &&
                 (at < 0 || d < best) && pend_order_seq(reg, pending_entry_ordinal(reg, i)) == 0) {
                 at = i;
                 best = d;
@@ -688,52 +697,64 @@ void pending_order_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
     }
 }
 
-void pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
+bool pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
 {
-    DCHECK(next != NULL && now >= 0, "answers were landed with no clock to stamp them, or at a negative point");
-    /* In due order, a tie by index; an unanswered entry the host owes stops the walk, since everything due after
-       it arrives after it. A refusal is an answer here: it lands with its due cleared and takes no arrival
-       stamp, since its arms are forked (flow_decline_fork) rather than delivered. */
-    for (;;) {
-        int n = pend_len(reg), i, at = -1, answered = 0, have_at = 0;
-        int64_t best = 0, bound_due;
-        uint32_t bound = pend_bound(reg, &bound_due);
-        JSValue e;
+    int n = pend_len(reg), i, at = -1, answered = 0, have_at = 0;
+    int64_t best = 0, bound_due;
+    uint32_t bound = pend_bound(reg, &bound_due);
+    JSValue e;
 
-        for (i = 0; i < n; i++) {
-            int64_t due;
-            int have, refused;
+    DCHECK(next != NULL && now >= 0, "an answer was landed with no clock to stamp it, or at a negative point");
+    /* The first due, a tie by index; one the host still owes is waited for, since everything due after it arrives
+       after it. A refusal is an answer here: it lands with its due cleared and takes no arrival stamp, since its arms
+       are forked (flow_decline_fork) rather than delivered. */
+    for (i = 0; i < n; i++) {
+        int64_t due;
+        int have, refused;
 
-            due = pend_due_with(reg, i, bound, bound_due);
-            e = pending_entry(reg, i);
-            have = (int)pending_get_int(e, PEND_HAVE_VALUE);
-            refused = pend_decline_untaken(e);
-            if (due > 0 && due <= now && (have || refused || pending_entry_host_owed(e)) && (at < 0 || due < best)) {
-                at = i;
-                best = due;
-                answered = have || refused;
-                have_at = have;
-            }
-            JS_FreeValue(pend_ctx(), e);
-        }
-        if (at < 0 || !answered) return;
-        if (bound != 0 && pending_entry_ordinal(reg, at) == bound) {
-            /* The bound's entry lands, and the bound with it. */
-            cow_engine_write_begin();
-            CHECK(JS_DeleteProperty(pend_ctx(), reg, g_arrival_by_atom, 0) >= 0,
-                  "engine: a register's arrival bound could not be deleted");
-            cow_engine_write_end();
-        }
-        e = pending_unshare(reg, at);
-        pending_set_int(e, PEND_DUE, 0);
-        pending_set_int(e, PEND_LANDED, best);
-        if (have_at) {
-            uint64_t seq = pend_order_seq(reg, pending_entry_ordinal(reg, at));
-
-            pending_set_int(e, PEND_WORK_SEQ, (int64_t)(seq ? seq : next()));
+        due = pend_due_with(reg, i, bound, bound_due);
+        e = pending_entry(reg, i);
+        have = (int)pending_get_int(e, PEND_HAVE_VALUE);
+        refused = pend_decline_untaken(e);
+        if (due > 0 && due <= now && (have || refused || pend_awaited(e)) && (at < 0 || due < best)) {
+            at = i;
+            best = due;
+            answered = have || refused;
+            have_at = have;
         }
         JS_FreeValue(pend_ctx(), e);
     }
+    if (at < 0 || !answered) return false;
+    if (bound != 0 && pending_entry_ordinal(reg, at) == bound) {
+        /* The bound's entry lands, and the bound with it. */
+        cow_engine_write_begin();
+        CHECK(JS_DeleteProperty(pend_ctx(), reg, g_arrival_by_atom, 0) >= 0,
+              "engine: a register's arrival bound could not be deleted");
+        cow_engine_write_end();
+    }
+    e = pending_unshare(reg, at);
+    pending_set_int(e, PEND_DUE, 0);
+    pending_set_int(e, PEND_LANDED, engine_clock_paced() ? now : best);
+    if (have_at) {
+        uint64_t seq = pend_order_seq(reg, pending_entry_ordinal(reg, at));
+
+        pending_set_int(e, PEND_WORK_SEQ, (int64_t)(seq ? seq : next()));
+    }
+    JS_FreeValue(pend_ctx(), e);
+    return true;
+}
+
+bool pending_slot_unlanded(JSValueConst reg, int64_t slot)
+{
+    bool hit = false;
+
+    for (int i = 0, n = pend_len(reg); i < n && !hit; i++) {
+        JSValue e = pending_entry(reg, i);
+
+        hit = pending_get_int(e, PEND_SLOT) == slot && pending_get_int(e, PEND_DUE) > 0;
+        JS_FreeValue(pend_ctx(), e);
+    }
+    return hit;
 }
 
 int pending_answer_ahead(JSValueConst reg)
@@ -759,7 +780,7 @@ static int pend_next_due_at(JSValueConst reg, int64_t *due)
         JSValue e = pending_entry(reg, i);
         int64_t d = pend_due_with(reg, i, bound, bound_due);
 
-        if (d > 0 && (pending_get_int(e, PEND_HAVE_VALUE) || pending_entry_host_owed(e) ||
+        if (d > 0 && (pending_get_int(e, PEND_HAVE_VALUE) || pend_awaited(e) ||
                       pend_decline_untaken(e)) && (best == 0 || d < best)) {
             best = d;
             at = i;
@@ -932,7 +953,7 @@ int pending_due_owed(JSValueConst reg, int64_t now)
         JSValue e = pending_entry(reg, i);
         int64_t due = pend_due_with(reg, i, bound, bound_due);
 
-        hit = due > 0 && due <= now && pending_entry_host_owed(e);
+        hit = due > 0 && due <= now && pend_awaited(e);
         JS_FreeValue(pend_ctx(), e);
     }
     return hit;
@@ -1103,7 +1124,7 @@ int pending_arrival_outstanding(JSValueConst reg)
     for (i = 0; i < n && !hit; i++) {
         JSValue e = pending_entry(reg, i);
 
-        hit = pending_entry_host_owed(e) || pend_decline_untaken(e);
+        hit = pend_awaited(e) || pend_decline_untaken(e);
         DCHECK(!hit || pend_owed(e),
                "an arrival is outstanding on an entry its flow does not wait on — an entry the host can still "
                "answer and a refusal whose arms are not forked both carry no value, so a refused record took a "

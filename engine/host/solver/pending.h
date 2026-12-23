@@ -806,14 +806,17 @@ JSValue pending_ready_next_asked_at(JSValueConst reg, int64_t *landed);
    deadline race's deadline-first arm calls it after its timer fires. */
 void pending_restamp_answered(JSValueConst reg, uint64_t (*next)(void));
 /* A network answer reaches its flow at its due point on that flow's path (PEND_DUE), never when the zone wrote
-   it, and a refusal the same way. `pending_land_due` lands the entries due at or before `now` in due order, up to
-   the first one the host has not answered: each a private copy, its due cleared and an answer's arrival stamped by
-   `next`, so it arrives after every task its flow queued before that point. `pending_answer_ahead` asks whether an
+   it, and a refusal the same way. `pending_land_due` lands the first of the entries due at or before `now`, and answers
+   whether it did, which it does not where the host has not answered that one: a private copy, its due cleared and an
+   answer's arrival stamped by `next`, so it arrives after every task its flow queued before that point. `pending_answer_ahead` asks whether an
    answered entry has not landed yet; `pending_next_due` answers the earliest due point of an entry not yet landed
    that the host can still answer, has answered or has refused (0 for none); `pending_due_owed` whether a
    host-owed entry's due point is at or before `now`; `pending_next_due_owed` whether the entry pending_next_due
-   reads is one the host still owes. */
-void pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void));
+   reads is one the host still owes. In a world paced to real time (engine_clock_paced) an answer the host owes has no
+   place yet: these pass it over, and it lands at the clock's own reading once given. */
+bool pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void));
+/* Whether the entry of ordinal `slot` (PEND_SLOT) stands in `reg` with its answer not landed. */
+bool pending_slot_unlanded(JSValueConst reg, int64_t slot);
 /* A task is about to be queued at reply clock `now` of this register's flow: each answer whose due point the clock
    passed inside the running task, and which has not landed, arrived before it, so it takes its arrival stamp from
    `next` here, in due order, for its landing to keep. Landings happen between steps, and where a step begins is not a

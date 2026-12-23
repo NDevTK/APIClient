@@ -15,6 +15,7 @@
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/perform_scroll.h"
+#include "core/frame/session_history.h"
 #include "core/frame/window_proxy.h"
 #include "core/input/scroll_manager.h"
 #include "core/layout/scroll_container.h"
@@ -66,7 +67,10 @@ static bool scroll_box(ScrollManagerRun *r)
 
     if (x == b->cur[0] && y == b->cur[1]) return false;
     if (b->el) element_scrolling_scroll_element(&r->m, x, y, "auto");
-    else perform_scroll(b->dctx, b, x, y, lxb_dom_interface_element(document_root_node(b->dctx)), "auto");
+    else {
+        session_history_drop_kept_scroll(b->dctx);
+        perform_scroll(b->dctx, b, x, y, lxb_dom_interface_element(document_root_node(b->dctx)), "auto");
+    }
     return true;
 }
 

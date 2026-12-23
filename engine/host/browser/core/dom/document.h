@@ -255,10 +255,11 @@ bool document_load_parser_standing(JSContext *ctx);
 /* HTML §8.4.1's "active parser was aborted" boolean, initially false, which §8.4.1 step 7 and §8.4.3 step 8
    read. */
 bool document_active_parser_was_aborted(JSContext *ctx);
-/* §7.5.11 step 4.1, and §13.2.7 "The end"'s abort a parser steps 7 and 9, as a sub-sequence of the caller's machine,
+/* §7.5.11 step 4.1, and §13.2.7 "The end"'s abort a parser step 9, as a sub-sequence of the caller's machine,
    which owns `*step` (0 on the first leg), `fphase`, `cb` and `*ev` (JS_UNDEFINED on the first leg): the flag
-   rises, the load parser no longer stands, and the readiness becomes "interactive" then "complete", each
-   `readystatechange` dispatched in place. The caller has performed, or its load's task will perform, steps 3 and
+   rises, the load parser no longer stands, and the readiness becomes "complete", its `readystatechange` dispatched in
+   place. Step 7's "interactive" before it is not run: Chrome 159.0.8154.112 fires one event for a `stop()` while the
+   parser stands. The caller has performed, or its load's task will perform, steps 3 and
    8 over the parser itself. Returns the step code to return while parked (> 0), 0 when done, -1 having thrown;
    `in` is consumed. */
 int document_active_parser_abort_run(JSContext *realm, uint8_t *step, uint8_t *fphase, JSValue *cb, int cb_cap,
