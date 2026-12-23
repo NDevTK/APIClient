@@ -212,6 +212,14 @@ typedef enum {
     X(BACKGROUND_SIZE,    "background-size",       LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_REPEAT,  "background-repeat",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_ATTACHMENT, "background-attachment", LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_IMAGE,        "mask-image",          LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_POSITION,     "mask-position",       LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_SIZE,         "mask-size",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_REPEAT,       "mask-repeat",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_ORIGIN,       "mask-origin",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_CLIP,         "mask-clip",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_COMPOSITE,    "mask-composite",      LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_MODE,         "mask-mode",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(ANIMATION_NAME,            "animation-name",            LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_DURATION,        "animation-duration",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_TIMING_FUNCTION, "animation-timing-function", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \

@@ -137,6 +137,9 @@ bool css_computed_filter_is_none(lxb_dom_element_t *el, const char *name);
 /* Whether css-masking-1 §5.1 "Clipping Shape: the clip-path property"'s computed value of `el` is `none`. */
 bool css_computed_clip_path_is_none(lxb_dom_element_t *el);
 
+/* Whether a layer of `el`'s computed `mask-image` (css-masking-1 §7.1) is not `none`. */
+bool css_computed_has_mask(lxb_dom_element_t *el);
+
 /* css-masking-1 Appendix A's clipping region of `el` whose border box is `box` (client coordinates): false where
    `clip` does not clip it, which is a computed `auto` and any box that is not absolutely positioned ("The clip
    property applies only to absolutely positioned elements"). */

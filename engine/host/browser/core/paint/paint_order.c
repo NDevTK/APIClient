@@ -351,7 +351,7 @@ static PaintStep po_content_step(lxb_dom_element_t *el)
 
 /* Where one stacking context (or pseudo-context) of the walk stands: the CSS 2.1 §E.2 step it is at. */
 typedef enum {
-    PO_CTX_GROUP = 0,  /* PAINT_STEP_GROUP_BEGIN, for a context whose opacity is below 1 */
+    PO_CTX_GROUP = 0,  /* PAINT_STEP_GROUP_BEGIN, for a context whose opacity is below 1 or that has a mask */
     PO_CTX_ROOT,       /* step 1 */
     PO_CTX_STEP_2,
     PO_CTX_NEGATIVE,   /* step 3 */
@@ -444,7 +444,7 @@ static void po_push_context(PaintOrderCursor *c, lxb_dom_element_t *ce, bool pse
     f.pseudo = pseudo;
     /* A pseudo-context forms no stacking context, so its opacity is 1 (css-color-4 §3.3: "less than 1, it forms
        a stacking context"). */
-    f.group = !pseudo && css_computed_opacity(ce) < 1.0;
+    f.group = !pseudo && (css_computed_opacity(ce) < 1.0 || css_computed_has_mask(ce));
     f.phase = f.group ? PO_CTX_GROUP : PO_CTX_ROOT;
     po_push_frame(c, &f);
 }

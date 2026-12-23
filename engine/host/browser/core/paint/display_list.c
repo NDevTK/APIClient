@@ -876,11 +876,13 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
     DCHECKF((mark->kind == DISPLAY_MARK_SURFACE) == (mark->surface != 0),
             "a display mark of kind %d names child document %u: a surface names the document it embeds and no "
             "other kind names one", (int)mark->kind, mark->surface);
-    DCHECKF(mark->kind == DISPLAY_MARK_GROUP_BEGIN ? mark->opacity >= 0.0 && mark->opacity < 1.0
-                                                   : mark->opacity == 0.0,
-            "a display mark of kind %d carries opacity %g: a group composites at an opacity in [0, 1), which "
-            "css-color-4 §3.3 clamps to and an opacity of 1 forms no group, and no other kind has one",
-            (int)mark->kind, mark->opacity);
+    DCHECKF(mark->kind == DISPLAY_MARK_GROUP_BEGIN
+                ? mark->opacity >= 0.0 && mark->opacity <= 1.0 && mark->group_op <= DISPLAY_GROUP_MASK_EXCLUDE &&
+                  (mark->group_op == DISPLAY_GROUP_OVER || (mark->opacity == 1.0 && dl->open_group > 0))
+                : mark->opacity == 0.0 && mark->group_op == 0 && mark->group_luminance == 0,
+            "a display mark of kind %d carries opacity %g and group operator %d: a group's opacity is in [0, 1], a mask's "
+            "group is inside the one it masks, and no other kind has either",
+            (int)mark->kind, mark->opacity, (int)mark->group_op);
     DCHECKF((mark->kind == DISPLAY_MARK_SHADOW) == (mark->shadow_box != 0) && mark->shadow_box <= dl->rrect_n &&
             isfinite(mark->blur.px) && mark->blur.px >= 0.0,
             "a display mark of kind %d names shadow box %u of %zu with blur %g: a shadow, and no other kind, names one "

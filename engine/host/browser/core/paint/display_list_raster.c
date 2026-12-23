@@ -1796,6 +1796,23 @@ static bool dlr_ink_within(const double b[4], const RasterSurface *target, const
    bits. With it, every pixel the group holds has the coverage an unbounded surface would give it. */
 #define DLR_GROUP_MARGIN_PX 2.0
 
+/* Puts a closed group's image onto the one it is painted into. An opacity is an 8-bit alpha, rounded: Chrome 155.0.8059.84
+   composites a 0.5 group of black over white at 127 and a 0.3 one at 178, 255 - round(255 x opacity).
+   Named residual. Not covered: a same-origin iframe's group, which Chrome composites one step darker than a div's at the same
+   opacity, and the mask of a group the zone blends (`layered`), whose pictures are cut apart at a frame of another process.
+   Next diff builds: a layer kind that holds a mask. Absence shows as: a masked box around a cross-origin iframe painted whole. */
+static void dlr_group_put(RasterSurface *under, RasterSurface *group, const DisplayMark *m, bool layered)
+{
+    static const RasterAlphaOp OP[] = { [DISPLAY_GROUP_MASK] = RASTER_ALPHA_INTERSECT, [DISPLAY_GROUP_MASK_ADD] = RASTER_ALPHA_ADD,
+                                        [DISPLAY_GROUP_MASK_SUBTRACT] = RASTER_ALPHA_SUBTRACT,
+                                        [DISPLAY_GROUP_MASK_INTERSECT] = RASTER_ALPHA_INTERSECT,
+                                        [DISPLAY_GROUP_MASK_EXCLUDE] = RASTER_ALPHA_EXCLUDE };
+
+    if (m->group_luminance) raster_surface_luminance_to_alpha(group);
+    if (m->group_op == DISPLAY_GROUP_OVER) raster_surface_composite(under, group, floor(m->opacity * 255.0 + 0.5) / 255.0);
+    else if (!layered) raster_surface_combine_alpha(under, group, OP[m->group_op]);
+}
+
 /* A group's offscreen image, as Skia's saveLayer bounds a layer by its bounds intersected with the clip: the
    list's union of the group's visual rects in device pixels, within `target`, so memory scales with what the
    group holds rather than with the target. A group holding the canvas covers `target`. */
@@ -2110,7 +2127,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
        `base`; the array moves as it grows, so no pointer into it is kept across marks. */
     RasterSurface *const base = surface;
     RasterSurface *group = NULL;
-    double *group_opacity = NULL;
+    const DisplayMark **group_mark = NULL;
     size_t i, depth = 0, cap = 0, layer_depth = 0;
     uint8_t *promoted = layers != NULL ? dlr_promoted_groups(dl, surfaces) : NULL;
 
@@ -2171,19 +2188,11 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             if (depth == cap) {
                 cap = cap ? cap * 2 : 4;
                 group = realloc(group, cap * sizeof *group);
-                group_opacity = realloc(group_opacity, cap * sizeof *group_opacity);
-                CHECK(group != NULL && group_opacity != NULL, "out of memory growing the open paint groups");
+                group_mark = realloc(group_mark, cap * sizeof *group_mark);
+                CHECK(group != NULL && group_mark != NULL, "out of memory growing the open paint groups");
             }
             dlr_group_surface(m, s, dst, &group[depth]);
-            /* The group's opacity as an 8-bit alpha, rounded: Chrome 155 composites a 0.5 group of black over
-               white at 127 and a 0.3 one at 178, 255 - round(255 × opacity) at each of ten opacities from 0.01
-               to 0.99 (paint7-pages/paint9-alpha.html's divs, paint9-chrome/alpha-chrome155.png, lane
-               scratchpad). css-color-4 §3.3 states the blend and no precision.
-               Named residual. Not covered: a same-origin iframe's group, which Chrome 155 composites one step
-               darker than a div's at the same opacity (126 for 0.5 black over white; the same file's iframe
-               row). Next diff builds: the iframe's own composited layer, measured against that row. Absence
-               shows as: a same-origin iframe at opacity reading one unit lighter than Chrome's. */
-            group_opacity[depth] = floor(m->opacity * 255.0 + 0.5) / 255.0;
+            group_mark[depth] = m;
             depth++;
             count->marks++;
             break;
@@ -2202,7 +2211,8 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             DCHECKF(depth > 0, "display mark %zu closes a paint group none opened", i);
             if (depth == 0) { count->marks++; break; }
             depth--;
-            raster_surface_composite(depth > 0 ? &group[depth - 1] : base, &group[depth], group_opacity[depth]);
+            under = depth > 0 ? &group[depth - 1] : base;
+            dlr_group_put(under, &group[depth], group_mark[depth], depth == 0 && layer_depth > 0);
             raster_surface_free(&group[depth]);
             count->marks++;
             break;
@@ -2305,7 +2315,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
     while (depth > 0) raster_surface_free(&group[--depth]);
     free(promoted);
     free(group);
-    free(group_opacity);
+    free(group_mark);
     DCHECKF(count->marks == dl->n,
             "a display list of %zu mark(s) was rasterized and %zu of them were counted. `marks` is this "
             "rasterizer's count of marks it HAD AN ARM FOR AND PROCESSED, and core/paint/display_list.h "
