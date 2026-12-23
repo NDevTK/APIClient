@@ -10,6 +10,7 @@
 #include "core/css/css_logical.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_style_declaration.h"
 #include "core/css/css_length.h"
 #include "core/dom/document.h"
 #include "core/frame/viewport.h"
@@ -29,6 +30,8 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/scroll_bars.h"
+#include "core/layout/sizing_context.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
@@ -107,7 +110,7 @@ static CssPx fp_icb_width(lxb_dom_element_t *el)
            "the has-a-box predicate (core/dom/element_view.h), which is defined over exactly that question — so "
            "the two answers have come apart",
            box_subject(el, nbuf, sizeof nbuf), dctx == NULL ? "absent" : "present but presenting no viewport");
-    return viewport_icb_width(dctx);
+    return scroll_bars_window_extent_px(lxb_dom_interface_node(n->owner_document), false);
 }
 
 /* The share of the room beside `el` that its containing block's `text-align` puts on its line-left side, or -1 for none:
@@ -763,8 +766,9 @@ bool flow_padding_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
     FlowPoint p;
 
     if (!flow_border_box_origin_ask(el, &p)) return false;
-    p.x = css_px_add(p.x, used_value_leading_border_px(el, false));
-    p.y = css_px_add(p.y, used_value_leading_border_px(el, true));
+    if (!scroll_bars_leading_ask(el)) return false;
+    p.x = css_px_add(css_px_add(p.x, used_value_leading_border_px(el, false)), scroll_bars_leading_px(el, false));
+    p.y = css_px_add(css_px_add(p.y, used_value_leading_border_px(el, true)), scroll_bars_leading_px(el, true));
     *out = p;
     return true;
 }
@@ -1029,6 +1033,7 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
 {
     FlowPoint o;
     CssPx     top, x, y;
+    bool      side, bottom;
 
     if (cb == NULL) return true;
     /* A block an inline box is broken around is moved by that box too, whose lengths may not be held. */
@@ -1038,7 +1043,9 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
     if (button_layout_flow_root((lxb_dom_element_t *)cb) ||
         table_box_kind(css_computed_display((lxb_dom_element_t *)cb)) == TABLE_BOX_CELL)
         return true;
-    if (!flow_placement_origin_peek(cb, &o, NULL)) return true;
+    if (sizing_context_tried(lxb_dom_interface_node((lxb_dom_element_t *)cb), &side, &bottom))
+        o = (FlowPoint){ css_px(0.0), css_px(0.0) };
+    else if (!flow_placement_origin_peek(cb, &o, NULL)) return true;
     if (!flow_placement_peek(el, &top)) return true;
     /* The used lengths the composition reads are peeked, never asked: a check inside an assert takes no question,
        and a shed may have released them. A relative box's percentage offset reads its containing block's. */
@@ -1202,6 +1209,12 @@ bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
     LayoutAnswer             a;
 
     DCHECK(el != NULL && out != NULL, "a border box's position was asked for with no element or no out");
+    /* While its scroll bars are found out a container is at the origin, since they turn on no box around it. */
+    if (!cssom_style_ask(el)) return false;
+    if (scroll_bars_are_tried(el)) {
+        *out = (FlowPoint){ css_px(0.0), css_px(0.0) };
+        return true;
+    }
     if (flow_placement_origin_peek(el, &p, &cb)) {
         (void)flow_placement_origin_ask(el, &p, &cb);
         DCHECKF(fp_origin_agrees(el, cb, p),
@@ -1240,7 +1253,11 @@ bool flow_position_origin_question_run(LayoutQuestion q, LayoutAnswer *a)
     DCHECKF(q.kind == LAYOUT_Q_ORIGIN && el != NULL && q.code == 1u,
             "a border-box origin body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     if (!fp_relative_offset_ask(el) || !fp_border_box_origin_compute(el, &cb, &p)) return false;
-    (void)flow_placement_origin_ask(el, &p, NULL);
+    /* A trial of a scroll container's bars this question asked for may have placed the box, and recorded it. */
+    if (flow_placement_origin_ask(el, &p, NULL)) {
+        a->origin = p;
+        return true;
+    }
     /* CSS 2.2 §9.4.3 "Relative positioning", applied once here because it shifts any placement: "Once a box has
        been laid out according to the normal flow or floated, it may be shifted relative to this position."
        The record carries the shifted point, so descendants inherit the translation through §10.1's second

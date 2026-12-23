@@ -7,8 +7,8 @@
  * pressed and the one released on. A button pressed or released while another is down is a `pointermove` (§10 "Chorded
  * button interactions"). HTML §6.4.2 notifies activation before pointerdown and mousedown.
  * A listener act's click (solver/engine.c) is a press and a release at a given element.
- * Named residual. Not covered: the drags a browser itself performs beyond a selection (a native slider, a
- * scroll bar, drag and drop), the boundary events of a page that moves under a still pointer, `pointerrawupdate`
+ * Named residual. Not covered: the drags a browser itself performs beyond a selection and a
+ * scroll bar (a native slider, drag and drop), the boundary events of a page that moves under a still pointer, `pointerrawupdate`
  * and coalesced events, and a listener act's move onto its target and coordinates (all 0). Next diff builds: the boundary
  * events at the rendering opportunity after a layout. Absence shows as: a menu opened under the pointer keeping its first
  * item unlit until the mouse moves. */
@@ -46,6 +46,7 @@
 #include "core/input/mouse_event_manager.h"
 #include "core/input/mouse_pointer.h"
 #include "core/input/pointer_cursor.h"
+#include "core/input/scrollbar_press.h"
 #include "core/frame/viewport.h"
 #include "core/layout/layout_job.h"
 #include "solver/act_record.h"
@@ -55,7 +56,7 @@
 #define PTR_STAGES(X) \
     X(PTR_HIT,         "the act's hit test at its point (CSSOM View §5's \"a box in the viewport that would be a " \
                        "target for hit testing\", one resting drive per activation)") \
-    X(PTR_DRAG,        "css-ui-4 §4.1's resizing: a move of the corner a press took") \
+    X(PTR_DRAG,        "css-ui-4 §4.1's resizing, or a scroll bar's: a move of the corner or the thumb a press took") \
     X(PTR_CAPTURE,     "Pointer Events process pending pointer capture before the event (fire gotpointercapture)") \
     X(PTR_OVER,        "Pointer Events boundary events (pointerout, pointerleave, pointerover, pointerenter)") \
     X(PTR_MOUSE_OVER,  "UI Events boundary events (mouseout, mouseleave, mouseover, mouseenter)") \
@@ -63,6 +64,7 @@
                        "pointer event)") \
     X(PTR_MOUSE,       "Pointer Events mapping for devices that support hover (dispatch the mouse event unless PREVENT " \
                        "MOUSE EVENT is set)") \
+    X(PTR_BAR,         "a press on a scroll bar, which scrolls or takes its thumb") \
     X(PTR_RESIZE,      "css-ui-4 §4.1's resizing: a press on a box's corner takes it") \
     X(PTR_FOCUS,       "Pointer Events handle native mouse down (run HTML §6.6.4's focusing steps at a click " \
                        "focusable target, else at its document's viewport)") \
@@ -116,6 +118,7 @@ typedef struct {
     bool          pastes;         /* `editor` was begun */
     PointerCursorRun cursor;      /* PTR_CURSOR's */
     ElementResizeRun resize;      /* PTR_DRAG's and PTR_RESIZE's */
+    ScrollbarPressRun bar;        /* the same */
     uint8_t       selecting;      /* 1 while `select` runs, 2 while `page` does */
 } PointerState;
 
@@ -157,6 +160,7 @@ static void ptr_visit(JSContext *ctx, void *st, JSStepVisit *v)
     popover_hide_popovers_until_visit(ctx, &s->dismiss, v);
     pointer_cursor_visit(ctx, &s->cursor, v);
     element_resize_visit(ctx, &s->resize, v);
+    scrollbar_press_visit(ctx, &s->bar, v);
 }
 
 /* ---- the events ---------------------------------------------------------------------------------------------------- */
@@ -355,7 +359,7 @@ static bool ptr_is_observable(JSContext *ctx, PointerState *s)
 
     if (boundary_event_due(ctx, MOUSE_POINTER_OVER, s->target) || boundary_event_due(ctx, MOUSE_POINTER_MOUSE_OVER, s->target) ||
         !ptr_slot_is(ctx, MOUSE_POINTER_HOVER, s->target) ||
-        selection_controller_selecting(ctx) || element_resize_running(ctx) ||
+        selection_controller_selecting(ctx) || element_resize_running(ctx) || scrollbar_press_holding(ctx) ||
         (s->act.buttons == 0 && (mouse_pointer_pressed(ctx) || mouse_pointer_fact(ctx, MOUSE_POINTER_PREVENTED))))
         return true;
     pending = mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
@@ -410,6 +414,7 @@ static void ptr_apply(JSContext *ctx, PointerState *s)
             mouse_pointer_set(ctx, MOUSE_POINTER_PENDING, JS_NULL);
             mouse_pointer_set_fact(ctx, MOUSE_POINTER_PREVENTED, 0);
             element_resize_end(ctx);
+            scrollbar_press_end(ctx);
         }
         break;
     }
@@ -519,7 +524,12 @@ again:
             JSValue pending = kind == ENGINE_POINTER_LEAVE || (kind == ENGINE_POINTER_MOVE && s->act.buttons == 0)
                                   ? JS_NULL : mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
 
-            /* A pending capture stands for the hit test. */
+            if ((kind == ENGINE_POINTER_RELEASE || (kind == ENGINE_POINTER_MOVE && s->act.buttons != 0)) &&
+                scrollbar_press_holding(ctx)) {
+                JS_FreeValue(ctx, pending);
+                pending = scrollbar_press_target(ctx);
+            }
+            /* A pending capture stands for the hit test, and a held scroll bar. */
             if (kind == ENGINE_POINTER_LEAVE || !JS_IsNull(pending)) {
                 JS_FreeValue(ctx, s->target);
                 s->target = pending;
@@ -557,6 +567,11 @@ again:
             (r = element_resize_move_run(ctx, &s->hdr, &s->resize, s->act.client_x, s->act.client_y)) != 0) {
             JS_FreeValue(ctx, in);
             return r;
+        }
+        if (kind == ENGINE_POINTER_MOVE && scrollbar_press_holding(ctx)) {
+            JS_FreeValue(ctx, in);
+            r = scrollbar_press_move_run(ctx, &s->hdr, &s->bar, &s->act);
+            return r ? r : JS_STEP_DONE;
         }
         STEP_GOTO(s->hdr.stage, PTR_CAPTURE, &s->fphase, NULL);
     }
@@ -626,10 +641,24 @@ again:
             s->captured = mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
             if (!s->chorded) {
                 element_resize_end(ctx);
+                scrollbar_press_end(ctx);
                 mouse_pointer_set(ctx, MOUSE_POINTER_PENDING, JS_NULL);
                 mouse_pointer_set_fact(ctx, MOUSE_POINTER_PREVENTED, 0);
             }
             PTR_NEXT(PTR_SETTLE);
+        } else {
+            PTR_NEXT(PTR_BAR);
+        }
+    }
+    if (s->hdr.stage == PTR_BAR) {
+        if (!s->chorded && !s->listener && !JS_IsNull(s->target) &&
+            (r = scrollbar_press_run(ctx, &s->hdr, &s->bar, s->target, &s->act)) != 0) {
+            JS_FreeValue(ctx, in);
+            return r;
+        }
+        if (s->bar.on_bar) {
+            mouse_pointer_set_fact(ctx, MOUSE_POINTER_CLICKS, 0);
+            PTR_NEXT(PTR_CONTEXTMENU);
         } else {
             PTR_NEXT(PTR_RESIZE);
         }
@@ -817,7 +846,8 @@ again:
     DCHECK(s->hdr.stage == PTR_CURSOR, "a pointer act resumed at a stage PTR_STAGES does not name");
     JS_FreeValue(ctx, in);
     /* A corner being dragged keeps the cursor it was taken with. */
-    if (s->listener || s->recorded || kind == ENGINE_POINTER_LEAVE || element_resize_running(ctx)) return JS_STEP_DONE;
+    if (s->listener || s->recorded || kind == ENGINE_POINTER_LEAVE || element_resize_running(ctx) || scrollbar_press_holding(ctx))
+        return JS_STEP_DONE;
     r = pointer_cursor_run(ctx, &s->hdr, &s->cursor, s->target, s->act.client_x, s->act.client_y,
                            s->act.buttons != 0 && selection_controller_selecting(ctx));
     return r ? r : JS_STEP_DONE;
