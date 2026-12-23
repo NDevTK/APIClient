@@ -340,6 +340,24 @@ impl Registry {
         self.clusters.remove(&(group, cluster.clone()));
     }
 
+    /// Instance `id` takes no document any more: the next one of its agent cluster is seated in a new one.
+    pub fn release_instance(&mut self, id: InstanceId) {
+        self.clusters.retain(|_, held| *held != id);
+    }
+
+    /// The top-level traversable the document `name` of instance `id`'s browsing context group stands under: the name
+    /// of its document that holds it, and whether another document opened that traversable. None where a container on
+    /// the way up is no document the zone recorded.
+    pub fn top_level_of<'a>(&'a self, id: InstanceId, name: &'a str) -> Option<(&'a str, bool)> {
+        let mut n = name;
+        loop {
+            match self.navigable_of(id, n)? {
+                Navigable::Child { container, .. } => n = container,
+                Navigable::TopLevel(opener) => return Some((n, opener.is_some())),
+            }
+        }
+    }
+
     /// The origin instance `id`'s documents are of; None for an id the registry does not hold.
     pub fn origin(&self, id: InstanceId) -> Option<&Origin> {
         self.instances.get(&id).map(|i| &i.origin)

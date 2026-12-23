@@ -658,6 +658,10 @@ struct Instance {
     /// The person navigated away from its document (person_left), or closed the window (person_closed): it is
     /// handed no act after that.
     left: bool,
+    /// The unload of the document it left ended (`unload.done`).
+    unloaded: bool,
+    /// Its page is left and unloaded, so its frontier is written down and its process ends (end_left).
+    ends: bool,
     /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
     close: Close,
     close_until: Option<Instant>,
@@ -2894,6 +2898,8 @@ impl Session {
             quits_owed: 0,
             resumed_reading: None,
             after_unload: None,
+            unloaded: false,
+            ends: false,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
@@ -2933,8 +2939,90 @@ impl Session {
             x.observed && x.left && x.close == Close::NotHanded,
             "an unload.done from an instance the person did not navigate away from".to_owned(),
         )?;
-        self.unload_ended(x.id);
+        let at = x.id;
+        self.instances[i].unloaded = true;
+        self.unload_ended(at);
         Ok(())
+    }
+
+    /// Whether instance `i` runs only documents of pages the person has left: none of them stands under the traversable's
+    /// document, one arriving in it or one it may go back to, nor in a traversable another document opened; and what of the
+    /// person's leaving ran in its group is over.
+    /// Named residual. Not covered: a popup of the page left, of the page's own agent, which no window shows and which ends
+    /// with it, where Chrome's stays. Next diff builds: a window for a traversable a page opened, whose instance the
+    /// window then keeps. Absence shows as: a popup's timers silent once its opener was left.
+    fn left_behind(&self, i: usize) -> bool {
+        let Some(v) = &self.view else { return false };
+        let at = self.instances[i].id;
+        let group = self.reg.group(at);
+        let kept = [
+            v.root,
+            v.leaving.as_ref().map(|l| l.at),
+            v.arriving.as_ref().map(|a| a.at),
+            v.check.as_ref().map(|c| c.at),
+        ];
+        let shown = kept.into_iter().flatten().any(|k| {
+            k == at || {
+                let names = [
+                    v.page.as_deref(),
+                    v.arriving.as_ref().map(|a| &a.document[..]),
+                ];
+                self.reg.group(k) == group
+                    && self.reg.documents(at).any(|d| {
+                        let top = self.reg.top_level_of(at, &d.record.name);
+                        top.is_none_or(|(n, _)| names.contains(&Some(n)))
+                    })
+            }
+        });
+        let opened = || {
+            let mut tops = self.reg.documents(at);
+            tops.any(|d| matches!(self.reg.top_level_of(at, &d.record.name), Some((_, true))))
+        };
+        // The unload of a page runs in every instance that holds a document of it, and its own ends last.
+        let leaving = || {
+            self.instances.iter().any(|x| {
+                x.observed
+                    && x.left
+                    && !(x.unloaded || x.state.ended())
+                    && self.reg.group(x.id) == group
+            })
+        };
+        !shown
+            && !opened()
+            && !leaving()
+            && !self.instances.iter().any(|x| x.after_unload == Some(at))
+    }
+
+    /// Each process of the person's world whose pages the person has left ends: its frontier is written down, as at the
+    /// person's stop, and once it is its record is taken and the process torn down. What the page's unloading sent stays
+    /// owed to the network process, as a keepalive request outlives its document (Fetch §2.2.5 Requests).
+    fn end_left(&mut self, out: &BTreeMap<u64, usize>) {
+        if self.stopping() || !matches!(self.quit, Quit::Idle) {
+            return;
+        }
+        for i in 0..self.instances.len() {
+            let x = &self.instances[i];
+            let rests =
+                x.state.ended() || x.unloaded || x.state == State::Stalled && x.inbox.is_empty();
+            if !x.observed
+                || x.process.peer_id().is_none()
+                || !rests
+                || (x.ends && !x.state.ended())
+                || out.values().any(|&k| k == i)
+                || !self.left_behind(i)
+            {
+                continue;
+            }
+            let at = x.id;
+            self.reg.release_instance(at);
+            if x.state.ended() {
+                self.end_instance(i);
+            } else {
+                let x = &mut self.instances[i];
+                x.ends = true;
+                x.state = State::Running;
+            }
+        }
     }
 
     /// The document instance `old` held stopped holding back the one that replaced it: its unload ended, or the
@@ -3118,6 +3206,7 @@ impl Session {
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
             // nothing else would hand it on.
             self.settle()?;
+            self.end_left(&out);
             // The person's world is served apart and never ranked: each of its instances is stepped as soon as its
             // last turn finished. Solving steps are picked in Level 1's order with a fixed lag: pick k is made
             // once the picks before k - PICK_LAG are absorbed, and those only, since a pick is absorbed in pick
@@ -5525,7 +5614,7 @@ impl Session {
         // written down from the next step boundary until a step answers DONE (main.c's qjs_request_park), and the
         // result is printed as at any end, then the park document (qjs_park_next), which finish keeps in the
         // profile's park store for the next run's qjs_begin.
-        if !me.parking && stopping && !(me.observed && closing) {
+        if !me.parking && (me.ends || stopping && !(me.observed && closing)) {
             if let Some(bytes) = room {
                 me.process.qjs_park_room(bytes)?;
             }
@@ -7741,6 +7830,8 @@ impl Session {
             writing: false,
             last_partial: Instant::now(),
             partial_took: Duration::ZERO,
+            unloaded: false,
+            ends: false,
             partial_owed: false,
             inbox: Vec::new(),
             site,
@@ -7795,74 +7886,20 @@ impl Session {
                 serde_json::json!({"instance": id.0, "world": vector})
             );
         }
-        let root_at = self.solving_root();
-        let mut store = self.store;
-        let mut gone = self.gone;
-        let (parks, budget) = (self.parks, self.limits.tier.budget());
-        fold_passive(&mut store, &mut self.zone, &mut self.speakers, &self.reg);
-        let mut seen = self.refused_seen;
-        fold_refused(&mut store, &self.zone, &mut seen);
-        for (k, mut x) in self.instances.into_iter().enumerate() {
-            // A gone root's record was written as it went.
-            let root = root_at == Some(k);
-            if x.state == State::Gone {
-                continue;
-            }
-            let world = world_of(x.observed);
-            let Taken { doc, park, blobs } = match take_result(&mut store, &mut x) {
-                Ok(r) => r,
-                Err(f) => {
-                    gone.push(received_bad_message(&mut x.process, world, Some(x.id.0), f));
-                    continue;
-                }
-            };
-            let head = serde_json::json!({"instance": x.id.0, "url": x.url, "origin": x.stamp,
-                                          "ended": format!("{:?}", x.state),
-                                          "rest": x.rest.map(|r| format!("{r:?}"))});
-            if x.observed {
-                // The person's own world: what it observed is passive discovery, shown beside the solver's
-                // surface and never merged into it; it parks no frontier.
-                eprintln!(
-                    "[host] @OBSERVEDRESULT {head} {}",
-                    String::from_utf8_lossy(&doc)
-                );
-            } else {
-                if root {
-                    put_result(&doc, &park);
-                } else {
-                    eprintln!(
-                        "[host] @PEERRESULT {head} {}",
-                        String::from_utf8_lossy(&doc)
-                    );
-                    if !park.is_empty() {
-                        eprintln!("[host] @PEERPARK {head} {}", String::from_utf8_lossy(&park));
-                    }
-                }
-                // Every solving instance's park is kept, the root's and each peer's, under its own key.
-                if let Some(parks) = &parks
-                    && !parks.put(
-                        &x.residue,
-                        &self.digest,
-                        &environment::of_result(&doc),
-                        &park,
-                        &blobs,
-                        budget,
-                    )
-                {
-                    eprintln!(
-                        "[host] @PARKREFUSED {}",
-                        serde_json::json!({"key": x.residue, "bytes": park.len(),
-                                           "blobBytes": blobs.iter().map(Vec::len).sum::<usize>(),
-                                           "budget": budget})
-                    );
-                }
-            }
-            let id = x.id.0;
-            if let Err(f) = x.process.qjs_teardown() {
-                bad_message::gone(world, Some(id), &f);
-                gone.push(f);
+        fold_passive(
+            &mut self.store,
+            &mut self.zone,
+            &mut self.speakers,
+            &self.reg,
+        );
+        fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
+        for k in 0..self.instances.len() {
+            // One whose page the person left, or that went, was recorded as it ended.
+            if self.instances[k].process.peer_id().is_some() {
+                self.end_instance(k);
             }
         }
+        let (store, gone) = (self.store, self.gone);
         // Each solving step before the release was folded in there, and a park runs no page code, so a count here is
         // something a step filed late.
         if store.unwritten() > 0 {
@@ -7879,6 +7916,68 @@ impl Session {
                 gone.len(),
                 f.0
             ))),
+        }
+    }
+
+    /// Instance `k`, whose frontier is done or written down, ends: its result is printed, what it solved is kept in the
+    /// profile's park store, and its process is torn down.
+    fn end_instance(&mut self, k: usize) {
+        let root = self.solving_root() == Some(k);
+        let x = &mut self.instances[k];
+        let world = world_of(x.observed);
+        let Taken { doc, park, blobs } = match take_result(&mut self.store, x) {
+            Ok(r) => r,
+            Err(f) => {
+                let f = received_bad_message(&mut x.process, world, Some(x.id.0), f);
+                self.gone.push(f);
+                return;
+            }
+        };
+        x.partial_owed = false;
+        let head = serde_json::json!({"instance": x.id.0, "url": x.url, "origin": x.stamp,
+                                      "ended": format!("{:?}", x.state),
+                                      "rest": x.rest.map(|r| format!("{r:?}"))});
+        if x.observed {
+            // The person's own world: what it observed is passive discovery, shown beside the solver's surface and never
+            // merged into it; it parks no frontier.
+            eprintln!(
+                "[host] @OBSERVEDRESULT {head} {}",
+                String::from_utf8_lossy(&doc)
+            );
+        } else {
+            if root {
+                put_result(&doc, &park);
+            } else {
+                eprintln!(
+                    "[host] @PEERRESULT {head} {}",
+                    String::from_utf8_lossy(&doc)
+                );
+                if !park.is_empty() {
+                    eprintln!("[host] @PEERPARK {head} {}", String::from_utf8_lossy(&park));
+                }
+            }
+            // Every solving instance's park is kept, the root's and each peer's, under its own key.
+            if let Some(parks) = &self.parks
+                && !parks.put(
+                    &x.residue,
+                    &self.digest,
+                    &environment::of_result(&doc),
+                    &park,
+                    &blobs,
+                    self.limits.tier.budget(),
+                )
+            {
+                eprintln!(
+                    "[host] @PARKREFUSED {}",
+                    serde_json::json!({"key": x.residue, "bytes": park.len(),
+                                       "blobBytes": blobs.iter().map(Vec::len).sum::<usize>(),
+                                       "budget": self.limits.tier.budget()})
+                );
+            }
+        }
+        if let Err(f) = x.process.qjs_teardown() {
+            bad_message::gone(world, Some(x.id.0), &f);
+            self.gone.push(f);
         }
     }
 }

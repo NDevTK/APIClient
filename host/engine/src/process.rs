@@ -310,7 +310,7 @@ impl EngineProcess {
         } else {
             format!("{why} (the engine process ended: {exit:?})")
         });
-        self.spill.clear();
+        self.spill.end();
         self.broken = Some(f.clone());
         f
     }
@@ -370,7 +370,7 @@ impl EngineProcess {
                     self.record_end(exit);
                     let f = EngineFailure(format!("{why} (the engine process ended: {exit:?})"));
                     drop(self.peer.take());
-                    self.spill.clear();
+                    self.spill.end();
                     self.broken = Some(f.clone());
                     return Err(f);
                 }
@@ -1115,7 +1115,7 @@ impl EngineProcess {
     }
 
     /// qjs_teardown, then the process's own end, which must be a clean exit within the pump's grace.
-    pub fn qjs_teardown(mut self) -> Result<(), EngineFailure> {
+    pub fn qjs_teardown(&mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::Teardown)?;
         let exit = self
             .peer
@@ -1123,6 +1123,8 @@ impl EngineProcess {
             .expect("a live process has its peer")
             .end_and_reap(END_GRACE);
         self.record_end(exit);
+        self.spill.end();
+        self.broken = Some(EngineFailure("the engine process was torn down".to_owned()));
         match exit {
             Exit::Code(0) => Ok(()),
             e => Err(EngineFailure(format!(
