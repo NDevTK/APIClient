@@ -244,9 +244,7 @@ impl GapList {
             | PanelIntent::Line(_) => {
                 return Err("a gap's detail offers no such act".to_owned());
             }
-            PanelIntent::Sort | PanelIntent::Attacker => {
-                return Err("the Gaps list has one order".to_owned());
-            }
+            PanelIntent::Sort => return Err("the Gaps list has one order".to_owned()),
             PanelIntent::Close
             | PanelIntent::Tab(_)
             | PanelIntent::Filter

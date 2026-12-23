@@ -303,9 +303,7 @@ impl EgressList {
             PanelIntent::Copy(_) | PanelIntent::Open | PanelIntent::Send => {
                 return Err("a refusal's detail offers no copy, no send and no proof".to_owned());
             }
-            PanelIntent::Sort | PanelIntent::Attacker => {
-                return Err("the list has one order".to_owned());
-            }
+            PanelIntent::Sort => return Err("the list has one order".to_owned()),
             PanelIntent::Close
             | PanelIntent::Tab(_)
             | PanelIntent::Filter

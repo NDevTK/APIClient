@@ -49,7 +49,7 @@ pub struct Host {
 /// those holdings within one grant.
 /// A placeholder no run chose: the census's engine-process sampler measures the process's private writable
 /// mappings outside the linear memory, and its rise within a run is what this must cover.
-const HOST_HEADROOM_BYTES: u64 = 128 << 20;
+pub(crate) const HOST_HEADROOM_BYTES: u64 = 128 << 20;
 
 /// The zone's disk tier as the engine process reaches it. A write and a read stream their bytes between the
 /// instance's memory and the channel, so the process allocates nothing beside them however large the blob,

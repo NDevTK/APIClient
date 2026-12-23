@@ -234,8 +234,6 @@ pub struct PanelState {
     pub typing: Option<(String, String)>,
     /// What the list sorts by, where the tab offers it.
     pub sort: Option<Sort>,
-    /// Whether the list holds only what an attacker chooses a part of, where the tab offers that.
-    pub attacker: Option<bool>,
     /// The rows in the slots, from the first; never more than the document's slots.
     pub rows: Vec<RowView>,
     /// The slot of the selected row, where it is in view.
@@ -273,7 +271,6 @@ impl PanelState {
             filter: String::new(),
             typing: None,
             sort: None,
-            attacker: None,
             selected: None,
             first: 0,
             last: None,
@@ -295,8 +292,6 @@ pub enum PanelIntent {
     FilterClear,
     /// The list sorted by the other of its two orders.
     Sort,
-    /// Only what an attacker chooses a part of, or everything again.
-    Attacker,
     /// The row in a slot, by the slot's number: its detail opened, or a section folded or unfolded.
     Row(usize),
     /// Back from a detail to the list.
@@ -393,8 +388,7 @@ pub fn document(slots: usize) -> String {
         ));
     }
     let filter = "<div id=\"filter\"><div id=\"filter-box\" data-intent=\"filter\"></div><div id=\"filter-clear\" \
-                  class=\"chip off\" data-intent=\"filter-clear\">clear</div><div id=\"attacker\" class=\"chip off\" \
-                  data-intent=\"attacker\">attacker</div><div id=\"sort\" class=\"chip off\" \
+                  class=\"chip off\" data-intent=\"filter-clear\">clear</div><div id=\"sort\" class=\"chip off\" \
                   data-intent=\"sort\"></div></div>";
     let mut rows = String::from("<div id=\"list\">");
     for k in 0..slots {
@@ -519,12 +513,6 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         "class",
         chip(!state.filter.is_empty()),
     ));
-    let only = match state.attacker {
-        None => "chip off",
-        Some(false) => "chip",
-        Some(true) => "chip on",
-    };
-    r.push(("attacker".to_owned(), "class", only.to_owned()));
     r.push(("sort".to_owned(), "class", chip(state.sort.is_some())));
     let sort = match state.sort {
         None => "",
@@ -704,7 +692,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
     };
     r.push(("range".into(), "#text", range));
     let run = match state.solver {
-        Solver::Waiting => "solver waits: the last session is being saved",
+        Solver::Waiting => "solver waits: the last visit is being saved",
         Solver::Running => "solver running",
         Solver::Done => "solver done",
         Solver::Stopped => "solver stopped: its engine ended",
@@ -734,7 +722,6 @@ pub fn intent(v: &[u8]) -> Option<PanelIntent> {
         "filter" => PanelIntent::Filter,
         "filter-clear" => PanelIntent::FilterClear,
         "sort" => PanelIntent::Sort,
-        "attacker" => PanelIntent::Attacker,
         "list" => PanelIntent::List,
         "open" => PanelIntent::Open,
         "grant" => PanelIntent::Grant,
@@ -816,11 +803,11 @@ mod tests {
             .skip(1)
             .map(|s| s.split('"').next().unwrap())
             .collect();
-        // The tabs, the close, the filter's four, the rows, a detail's own (back, grant, open, send, its copies and
+        // The tabs, the close, the filter's three, the rows, a detail's own (back, grant, open, send, its copies and
         // lines) and the pager's two.
         assert_eq!(
             words.len(),
-            TABS.len() + 1 + 4 + 3 + 4 + COPY_FORMS.len() + lines(3) + 2
+            TABS.len() + 1 + 3 + 3 + 4 + COPY_FORMS.len() + lines(3) + 2
         );
         for w in &words {
             assert!(intent(w.as_bytes()).is_some(), "{w}");
@@ -830,7 +817,7 @@ mod tests {
         for refused in [
             &b"row-02"[..],
             b"row-",
-            b"copy-5",
+            b"copy-4",
             b"row-+1",
             b"tab-x",
             b"x",

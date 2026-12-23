@@ -238,7 +238,7 @@ bool act_replay_holds_answers(JSContext *ctx, Flow *f)
     if (k < 0 || p->yielded == k + 1) return false;
     if (solve_refire_recipe(f)) return act_replay_input_consumed(ctx, f, k);
     if (k < p->n) return hold_stands(&p->takes->at[k].hold, f->answers_landed, here);
-    if (flow_in_prefix(f) || (p->hold.landed != 0 && p->hold.until_clock >= 0))
+    if (flow_replays(f) || (p->hold.landed != 0 && p->hold.until_clock >= 0))
         return hold_stands(&p->hold, f->answers_landed, here);
     if (!act_replay_input_consumed(ctx, f, k)) return false;
     if (p->hold.landed == 0)
@@ -271,7 +271,7 @@ bool act_replay_point_reached(const Flow *f, int k, bool resting)
     g_open.k = k;
     g_open.at = (ActPoint){ engine_reply_clock(f), decide_cursor() };
     if (solve_refire_recipe(f)) return true;
-    if (k >= p->n) return !flow_in_prefix(f);
+    if (k >= p->n) return !flow_replays(f) || (resting && !flow_in_prefix(f));
     at = &p->takes->at[k];
     return (g_open.at.clock >= at->clock && g_open.at.cursor >= at->cursor) || (resting && !flow_in_prefix(f));
 }

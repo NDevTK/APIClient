@@ -2705,6 +2705,8 @@ int flow_in_prefix(const Flow *f) {
     return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
 }
 
+bool flow_replays(const Flow *f) { return f->resume_armed && (!f->resume_met || flow_in_prefix(f)); }
+
 /* Whether the pager's tail may not sell `f`: a stub is sold already, and a rebuilt member that has run nothing new
    holds only what its recipe rebuilds. Selling that one restarts its replay at the baseline, and the replay rests
    where it rested before, so a pressure that outlasts the replay would sell it at the same rest each time and it
