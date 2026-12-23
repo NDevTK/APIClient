@@ -2425,6 +2425,14 @@ static char *send_record_str(JSContext *ctx, JSValueConst q, const char *k) {
     return out;
 }
 
+/* The field of an op that begins at `from` and ends at the next tab, owned. */
+static char *send_op_field(const char *from) {
+    char *out = reclaim_strndup(from, strcspn(from, "\t"));
+
+    CHECK(out != NULL, "engine: OOM reading a field of a document load's request");
+    return out;
+}
+
 /* The identity of the network send rendezvous `op` names, read off the op as the engine wrote it, into `k`, whose
    six strings are malloc'd and the caller's (host_send_key_free). */
 static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
@@ -2435,32 +2443,29 @@ static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
 
     if (!strncmp(op, "document.fetch\t", 15)) {
         /* HTML §7.4.5's request, named by the fields the load job's op states after the incoming Document's name,
-           which names no part of the request: `navigate` mode with credentials `include`, its referrer `client`,
-           the op's referrer policy (the fifth field), its method (the sixth), its body (the eighth: `-` for null,
-           else base64) and its address (the remainder past the ninth tab, navigable.c's grammar). The ninth, the token
-           of the redirect it follows, is one session's name and no part of the request. */
-        const char *f = strchr(op + 15, '\t'), *at[9];
+           which names no part of the request (navigable.c's nav_load_fetch_op): `navigate` mode with credentials
+           `include`, and the op's own below. The token of the redirect it follows is one session's name and no part of
+           the request. */
+        enum { REACH, DRIVEN, PINNED, DESTINATION, POLICY, REFERRER, METHOD, CONTENT_TYPE, BODY, REDIRECT, FIELDS };
+        const char *f = strchr(op + 15, '\t'), *at[FIELDS];
 
         CHECKF(f != NULL, "a document.fetch op carries nothing after the incoming Document's name: `%.80s`", op);
         f++;
-        for (int t = 0; t < 9; t++) {
+        for (int t = 0; t < FIELDS; t++) {
             at[t] = f;
             f = strchr(f, '\t');
-            CHECKF(f != NULL, "a document.fetch op carries fewer than ten fields: `%.80s`", op);
+            CHECKF(f != NULL, "a document.fetch op carries too few fields: `%.80s`", op);
             f++;
         }
         DCHECK(*f != '\0', "a document.fetch op names no address");
-        method = reclaim_malloc((size_t)(at[6] - at[5]));
-        policy = reclaim_malloc((size_t)(at[5] - at[4]));
-        mode = reclaim_strdup("navigate"); referrer = reclaim_strdup("client");
+        method = send_op_field(at[METHOD]);
+        policy = send_op_field(at[POLICY]);
+        referrer = send_op_field(at[REFERRER]);
+        mode = reclaim_strdup("navigate");
         cred = reclaim_strdup("include"); url = reclaim_strdup(f);
-        CHECK(method && mode && referrer && cred && url && policy, "engine: OOM naming a document load's request");
-        memcpy(method, at[5], (size_t)(at[6] - at[5]) - 1);
-        method[at[6] - at[5] - 1] = '\0';
-        memcpy(policy, at[4], (size_t)(at[5] - at[4]) - 1);
-        policy[at[5] - at[4] - 1] = '\0';
-        b64_n = (size_t)(at[8] - at[7]) - 1;
-        if (!(b64_n == 1 && at[7][0] == '-')) b64 = at[7];
+        CHECK(mode && cred && url, "engine: OOM naming a document load's request");
+        b64_n = (size_t)(at[REDIRECT] - at[BODY]) - 1;
+        if (!(b64_n == 1 && at[BODY][0] == '-')) b64 = at[BODY];
     } else {
         const char *rec = op + 9;
 
