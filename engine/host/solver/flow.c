@@ -1836,7 +1836,7 @@ void flow_running_cascade_reach_written(const ElementTable *reached, bool layout
     bool kept;
 
     if (pc == NULL) return;
-    kept = layout_job_kept() && (!layout || layout_job_layout_moved(g_running->layout));
+    kept = layout_job_kept() && (!layout || layout_job_boxes_written(g_running->layout, reached));
     pc->cascade_inputs++;
     if (!kept) {
         flow_running_layout_drop();

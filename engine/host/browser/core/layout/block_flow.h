@@ -110,6 +110,7 @@
 
 #include "core/css/css_display.h"
 #include "core/css/css_length.h"
+#include "core/layout/layout_question.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/table_box.h"
 
@@ -577,6 +578,14 @@ bool block_flow_content_styles_ask(lxb_dom_element_t *cb);
 /* Lays out block container `el`'s own content in the current job — its stack, or its inline formatting context —
    which writes what that walk records (core/layout/flow_placement.h). False ("not yet") when it was deferred. */
 bool block_flow_walk_ask(lxb_dom_element_t *el);
+/* LAYOUT_Q_BF_WALK `q` asked as every reader of that stack asks it: the walk that puts the box in its context first. */
+bool block_flow_walk_question_ask(LayoutQuestion q);
+#if APICLIENT_DEV
+/* What the walks above `el` write before they ask a question about it, asked, for a job that is asked one alone: each block-level
+   box's place beside the floats of its block formatting context, `el`'s and those of the boxes it is in; and, where `on_stack`, an
+   `el` a stack holds, its own place in that context. */
+bool block_flow_placed_ask(lxb_dom_element_t *el, bool on_stack);
+#endif
 
 /* CSS 2.1 §10.6.3's (and, for a box that establishes a block formatting context, §10.6.7's) CONTENT-BASED
    HEIGHT of `el`'s box, in CSS pixels — the used value of a `height` that BEHAVES AS AUTO (css-sizing-3

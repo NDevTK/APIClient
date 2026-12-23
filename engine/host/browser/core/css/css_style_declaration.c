@@ -5565,7 +5565,7 @@ bool cssom_style_ask(lxb_dom_element_t *el)
     DCHECK(el != NULL, "an element's style was asked for no element");
     if (!layout_job_rests_innermost() && !layout_job_body_open()) return true;
     ready = container_selector_extents_ask(el) && cssom_match_ask(el);
-    DCHECK(ready || layout_job_allowance_spent() || layout_job_deferred(),
+    DCHECK(ready || layout_job_allowance_spent() || layout_job_deferred() || css_cascade_pass_extent_awaited(),
            "an element's style answered \"not yet\" with no question suspended and no allowance spent, so its "
            "step's next activation would ask the same thing over the same state for ever");
     return ready;

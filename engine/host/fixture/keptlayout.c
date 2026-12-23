@@ -1,10 +1,10 @@
 #include "test_forced_rows.h"
 #include "test_forced_host.h"
 
-/* The questions a hundred reads leave to a body: one layout's in `keptread`, and a hundred layouts' in `keptwrite`, where
-   every read follows a write. Each is under twice what it leaves. */
+/* The questions a hundred reads leave to a body: one layout's in `keptread`, and in `keptwrite`, where every read follows a write,
+   one layout's and what each write moves. Each is under twice what it leaves. */
 #define KL_READ_BODIES 2800
-#define KL_WRITE_BODIES 55000
+#define KL_WRITE_BODIES 12000
 
 /* The rows of the kept layout documents (fixture/keptlayout.h), one per document. */
 static void probes_keptlayout(const char *js, Probe *tab, int *n) {
@@ -39,8 +39,13 @@ static void probes_keptlayout(const char *js, Probe *tab, int *n) {
         { "/api/keptcontain", "m", "8,58,8,58,8,58,8,58,8,58,8",
           "css-position-3 §2.1: a box is not placed against the ancestor that establishes its containing block now" }
     };
-    const char *bwhy = NULL, *cwhy = NULL, *awhy = NULL, *twhy = NULL, *rwhy = NULL, *wwhy = NULL, *swhy = NULL;
-    int bt = 1, ct = 1, at = 1, rt = 1, wt = 1, st = 1, tt = 1;
+    static const TfNestWant BOX[] = {
+        { "/api/keptbox", "n", "40", "forty writes of a class did not each lay a page out" },
+        { "/api/keptbox", "c", "0", "CSSOM View §6: a rectangle read off the layout kept over a write is not the one a new layout "
+                                    "gives its box" }
+    };
+    const char *xwhy = NULL, *bwhy = NULL, *cwhy = NULL, *awhy = NULL, *twhy = NULL, *rwhy = NULL, *wwhy = NULL, *swhy = NULL;
+    int xt = 1, bt = 1, ct = 1, at = 1, rt = 1, wt = 1, st = 1, tt = 1;
 
     tf_nest_fold(js, READ, COUNTOF(READ), &rt, &rwhy);
     fold_row(&rt, &rwhy, tf_result_long(js, "_layoutJobsKept") >= 99,
@@ -49,7 +54,7 @@ static void probes_keptlayout(const char *js, Probe *tab, int *n) {
              "a hundred reads with no write between them laid the page out more than once");
     tf_nest_fold(js, WRITE, COUNTOF(WRITE), &wt, &wwhy);
     fold_row(&wt, &wwhy, tf_result_long(js, "_layoutStackedDeferred") < KL_WRITE_BODIES,
-             "a read after a write laid the page out more than once");
+             "a read after a write of one box's margin laid out boxes the margin does not move");
     tf_nest_fold(js, STEP, COUNTOF(STEP), &st, &swhy);
     fold_row(&st, &swhy, tf_result_long(js, "_layoutJobsKept") >= 9,
              "ten reads in ten tasks of a world that forks nothing did not each find the last one's layout");
@@ -63,7 +68,9 @@ static void probes_keptlayout(const char *js, Probe *tab, int *n) {
     fold_row(&ct, &cwhy, tf_result_long(js, "_layoutStackedDeferred") < KL_READ_BODIES * 8,
              "fifty writes of attributes whose rules declare ink alone laid the page out again");
     tf_nest_fold(js, CONTAIN, COUNTOF(CONTAIN), &bt, &bwhy);
+    tf_nest_fold(js, BOX, COUNTOF(BOX), &xt, &xwhy);
     const Probe rows[] = {
+        { "layout-kept-box", xt, BOX[0].addr, SESS_EXPLORE, xwhy },
         { "layout-kept-containing-block", bt, CONTAIN[0].addr, SESS_EXPLORE, bwhy },
         { "layout-kept-class", ct, CLASS[0].addr, SESS_EXPLORE, cwhy },
         { "layout-kept-animation", at, ANIM[0].addr, SESS_EXPLORE, awhy },

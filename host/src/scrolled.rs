@@ -30,14 +30,23 @@ pub struct Scrolled {
     read: Option<(Instant, Duration)>,
     /// The content that cannot be scrolled before it is painted.
     refused: Option<u64>,
-    /// The wheels over the page its frame is not after, oldest first: each one's number and the device pixels it moves the
-    /// window by, 0 for one whose effect only the page knows; how many there were; and how many the page was handed.
-    wheels: VecDeque<(u32, f64)>,
+    /// The wheels over the page its frame is not after, oldest first; how many there were; and how many the page was handed.
+    wheels: VecDeque<Wheel>,
     turned: u32,
     handed: u32,
     /// The window shows what is ahead of the page's frame. It goes on with what was read as the page's content changes under
     /// the scroll, and never begins with what is of another content.
     sliding: bool,
+}
+
+/// A wheel the page's frame is not after.
+struct Wheel {
+    number: u32,
+    /// The device point of the window it was turned over, and how far, in device pixels.
+    over: (f64, f64),
+    turned: f64,
+    /// How far it moves the window: 0 where something else takes it, None while nothing says what is under it.
+    moves: Option<f64>,
 }
 
 impl Scrolled {
@@ -48,7 +57,7 @@ impl Scrolled {
             self.since = Some(now);
         }
         self.mark = Some(mark);
-        self.wheels.retain(|(n, _)| *n > mark.wheels);
+        self.wheels.retain(|w| w.number > mark.wheels);
         self.slide();
     }
 
@@ -76,15 +85,31 @@ impl Scrolled {
     /// A wheel over the page at device point `over` of the window, which moves it by `delta` device pixels where nothing
     /// else takes it; `added` to the one before it, which the page was not handed yet.
     pub fn turn(&mut self, over: (f64, f64), delta: f64, added: bool) {
-        let moves = self.mark.is_some_and(|m| !m.blocked) && !self.holds(over);
-        let delta = if moves { delta } else { 0.0 };
-        if added && let Some((_, last)) = self.wheels.back_mut() {
-            *last += delta;
+        let moves = self.moves(over, delta);
+        if added && let Some(last) = self.wheels.back_mut() {
+            last.turned += delta;
+            last.moves = last.moves.zip(moves).map(|(a, b)| a + b);
         } else {
             self.turned += 1;
-            self.wheels.push_back((self.turned, delta));
+            self.wheels.push_back(Wheel {
+                number: self.turned,
+                over,
+                turned: delta,
+                moves,
+            });
         }
         self.slide();
+    }
+
+    fn moves(&self, over: (f64, f64), delta: f64) -> Option<f64> {
+        let mark = self.mark?;
+        if mark.blocked || delta == 0.0 {
+            return Some(0.0);
+        }
+        self.ahead
+            .as_ref()
+            .filter(|a| a.content == mark.content || self.sliding)?;
+        Some(if self.holds(over) { 0.0 } else { delta })
     }
 
     /// The page was handed the oldest wheel it was not.
@@ -102,7 +127,7 @@ impl Scrolled {
     pub fn drop_waiting(&mut self) {
         self.turned = self.handed;
         let handed = self.handed;
-        self.wheels.retain(|(n, _)| *n <= handed);
+        self.wheels.retain(|w| w.number <= handed);
         self.slide();
     }
 
@@ -114,10 +139,9 @@ impl Scrolled {
     fn target(&self) -> Option<i32> {
         let (mark, ahead) = (self.mark?, self.ahead.as_ref()?);
         let end = f64::from(ahead.end);
-        let to = self
-            .wheels
-            .iter()
-            .fold(f64::from(mark.to), |y, (_, d)| (y + d).clamp(0.0, end));
+        let to = self.wheels.iter().fold(f64::from(mark.to), |y, w| {
+            (y + w.moves.unwrap_or(0.0)).clamp(0.0, end)
+        });
         // No further than there is a picture of.
         let to = (to.round() as i32).clamp(
             ahead.at.saturating_sub(self.margin),
@@ -139,7 +163,8 @@ impl Scrolled {
     }
 
     /// When the page past the edges is to be read of the page in instance `at`: None where what is held is of the frame's
-    /// content and reaches far enough, and where the page has a wheel to scroll by first.
+    /// content and reaches far enough. At once for a page of which nothing was read, and for a wheel waiting on what is under
+    /// it; else once the content stands.
     pub fn due(&self, at: InstanceId) -> Option<Instant> {
         let (mark, since) = (self.mark?, self.since?);
         if self.page.as_ref()?.0 != at || mark.serial == 0 || self.refused == Some(mark.content) {
@@ -155,11 +180,14 @@ impl Scrolled {
                 };
                 (far && more).then_some(since)
             }
-            _ if !self.wheels.is_empty() => None,
-            _ => Some(
-                self.read
-                    .map_or(since + STANDS, |r| rests(r).max(since + STANDS)),
-            ),
+            held => {
+                let waits = self.wheels.iter().any(|w| w.moves.is_none());
+                if held.is_none() || waits {
+                    return Some(since);
+                }
+                let stands = since + STANDS;
+                Some(self.read.map_or(stands, |r| rests(r).max(stands)))
+            }
         }
     }
 
@@ -177,6 +205,13 @@ impl Scrolled {
             Some(_) => None,
         };
         self.ahead = ahead;
+        for i in 0..self.wheels.len() {
+            let w = &self.wheels[i];
+            if w.moves.is_none() {
+                self.wheels[i].moves = self.moves(w.over, w.turned);
+                self.slide();
+            }
+        }
         self.slide();
     }
 
@@ -468,6 +503,16 @@ mod tests {
         unread.stands(InstanceId(1), DOC, mark(1, 0, 0), now);
         unread.turn((0.0, 0.0), 3.0, false);
         assert_eq!(unread.to(), None);
+        // Until the page is read, which says so.
+        assert_eq!(unread.due(InstanceId(1)), Some(now));
+        unread.turn((0.0, 0.0), -2.0, true);
+        unread.turn((0.0, 1.5), 3.0, false);
+        unread.reads(Some(ahead(1, 0)), 8, now, Duration::ZERO);
+        assert_eq!(
+            unread.to(),
+            Some(1),
+            "the second is over the container by then"
+        );
     }
 
     #[test]
@@ -494,7 +539,7 @@ mod tests {
         let mut s = Scrolled::default();
         assert_eq!(s.due(id), None);
         s.stands(id, DOC, mark(1, 0, 0), now);
-        assert_eq!(s.due(id), Some(now + STANDS));
+        assert_eq!(s.due(id), Some(now), "nothing was read of it");
         let took = Duration::from_millis(50);
         s.reads(Some(ahead(1, 0)), 8, now, took);
         assert_eq!(s.due(id), None);
@@ -505,6 +550,9 @@ mod tests {
         // Another content waits until it stands, and as long as the last read's share asks.
         s.stands(id, DOC, mark(2, 5, 0), now + took);
         assert_eq!(s.due(id), Some(now + took + took * SHARE));
+        s.turn((0.0, 0.0), 1.0, false);
+        assert_eq!(s.due(id), Some(now + took), "a wheel waits on it");
+        s.stands(id, DOC, mark(2, 5, 1), now + took);
         s.reads(None, 8, now, Duration::ZERO);
         assert_eq!(s.due(id), None, "it cannot be scrolled so");
         s.stands(id, DOC, mark(3, 5, 0), now);

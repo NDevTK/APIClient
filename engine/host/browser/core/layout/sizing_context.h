@@ -99,8 +99,6 @@ void sizing_frame_end(SizingFrame *f);
 void sizing_reads_read(SizingReads reads);
 /* Whether the current context answers `reads` as the one they were asked in did. */
 bool sizing_reads_hold(SizingReads reads);
-/* Whether they tell of a container's scroll bars, tried or found. */
-bool sizing_reads_tell_of_bars(SizingReads reads);
 /* What a fact written now is a function of: how the current context answers every question the open computation has asked,
    its passes' included. */
 SizingReads sizing_reads_now(void);

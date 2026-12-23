@@ -109,6 +109,51 @@ bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const La
     return true;
 }
 
+uint64_t layout_answer_digest(LayoutQuestionKind kind, const LayoutAnswer *a)
+{
+    uint64_t h = (uint64_t)kind + 1;
+
+    switch (kind) {
+    case LAYOUT_Q_USED_VALUE_PX:
+    case LAYOUT_Q_SCROLLING_AREA:  return layout_digest_px(h, a->px);
+    case LAYOUT_Q_SCROLL_BARS:     return layout_digest_u64(h, a->scroll_bar);
+    case LAYOUT_Q_UV_SIZED:
+        h = layout_digest_u64(layout_digest_px(h, a->sized.used), a->sized.substituted);
+        return a->sized.substituted ? layout_digest_px(h, a->sized.len) : h;
+    case LAYOUT_Q_BF_BOX:
+    case LAYOUT_Q_BF_WALK:
+        h = layout_digest_px(layout_digest_px(h, a->bf.content_h), a->bf.border_h);
+        h = layout_digest_px(layout_digest_px(h, a->bf.top_pos), a->bf.top_neg);
+        h = layout_digest_px(layout_digest_px(h, a->bf.bottom_pos), a->bf.bottom_neg);
+        h = layout_digest_u64(h, (uint64_t)a->bf.collapse_through | (uint64_t)a->bf.is_table_wrapper << 1 |
+                                     (uint64_t)a->bf.has_line_box << 2);
+        return a->bf.has_line_box ? layout_digest_px(h, a->bf.baseline) : h;
+    case LAYOUT_Q_GRID_AXIS:       return grid_axis_answer_digest(h, a->grid);
+    case LAYOUT_Q_FLEX_CROSS:      return layout_digest_px(h, a->flex_cross);
+    case LAYOUT_Q_FLEX_LINES:      return flex_lines_answer_digest(h, a->flex_lines);
+    case LAYOUT_Q_FLEX_PLACE:      return flex_place_answer_digest(h, a->flex_place);
+    case LAYOUT_Q_INTRINSIC_INLINE:
+        return layout_digest_px(layout_digest_px(h, a->intrinsic.min_content), a->intrinsic.max_content);
+    case LAYOUT_Q_CONTENT_BOX:     return layout_digest_px(h, a->content);
+    case LAYOUT_Q_ORIGIN:          return layout_digest_px(layout_digest_px(h, a->origin.x), a->origin.y);
+    case LAYOUT_Q_FLEX_MAIN_BLOCK: return layout_digest_px(h, a->flex_main_block);
+    case LAYOUT_Q_TABLE_WIDTHS:    return table_widths_digest(h, a->table_widths);
+    case LAYOUT_Q_TABLE_HEIGHTS:   return table_heights_digest(h, a->table_heights);
+    case LAYOUT_Q_FLOAT_PLACE:
+        h = layout_digest_px(layout_digest_px(layout_digest_u64(h, a->float_box.right), a->float_box.left), a->float_box.top);
+        return layout_digest_px(layout_digest_px(h, a->float_box.width), a->float_box.height);
+    case LAYOUT_Q_PERCENTAGE_HEIGHT: return layout_digest_u64(h, a->percentage_height);
+    case LAYOUT_Q_CB_EXTENT:
+    case LAYOUT_Q_BASELINE:
+        h = layout_digest_u64(h, a->maybe.has);
+        return a->maybe.has ? layout_digest_px(h, a->maybe.px) : h;
+    case LAYOUT_Q__COUNT:
+        break;
+    }
+    DFAIL("an answer of no layout question was digested");
+    return 0;
+}
+
 const char *layout_question_ask(LayoutQuestion q, char *buf, size_t cap)
 {
     char sbuf[160];

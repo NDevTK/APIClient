@@ -2736,6 +2736,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/sticky.h"
 #include "fixture/scrollextent.h"
 #include "fixture/scrollbars.h"
+#include "fixture/scrollbarkept.h"
+#include "fixture/containertransition.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
@@ -3438,6 +3440,7 @@ TF_DOCS[] = {
     { "keptanim", HTML_KEPTANIM },
     { "keptclass", HTML_KEPTCLASS },
     { "keptcontain", HTML_KEPTCONTAIN },
+    { "keptbox", HTML_KEPTBOX },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
@@ -3694,6 +3697,8 @@ TF_DOCS[] = {
     { "sticky", HTML_STICKY },
     { "scrollextent", HTML_SCROLLEXTENT },
     { "scrollbars", HTML_SCROLLBARS },
+    { "scrollbarkept", HTML_SCROLLBARKEPT },
+    { "containertransition", HTML_CONTAINERTRANSITION },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
