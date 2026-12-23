@@ -7,7 +7,7 @@
 #include "solver/concolic.h"
 #include "solver/reclaim.h"
 
-typedef enum { NODE_OBJECT, NODE_ARRAY, NODE_FIELDS, NODE_LEAF } NodeKind;
+typedef enum { NODE_OBJECT, NODE_ARRAY, NODE_FIELDS, NODE_MESSAGE, NODE_FRAMES, NODE_LEAF } NodeKind;
 
 /* Part of a leaf's or a name's text: `shape`, an unknown's spelling, is NULL for the page's own bytes, `text` NULL for an
    unknown with no example. Of a leaf of bytes, `text` is the base64 of `length` of them and `gates`
@@ -21,6 +21,8 @@ typedef struct {
     BodyNode *value;
     bool submitter;
     char *filename, *content_type;
+    uint32_t number;        /* a message's record's field, or a frame's flags */
+    const char *wire;       /* a message's record's type, static */
 } Member;
 
 struct BodyNode {
@@ -33,6 +35,9 @@ struct BodyNode {
     char *gates;            /* `"key":value,…` the composing path proved of the leaf's unknown, NULL for none */
     char *control;          /* the same of the form control the value is held in */
     char **others; int n_others;
+    char *member;           /* the member the leaf's unknown was read from, NULL for none or for several */
+    char *packed;           /* `"1","2"`: the numbers of the packed list a leaf of bytes may be, NULL for none */
+    char *may_be_text;      /* the text it may be, NULL for none */
 };
 
 /* `v`, holding `n` of `*cap` elements, with room for one more. The passes over a tree keep their own stack, since the page
@@ -59,6 +64,8 @@ static BodyNode *node_new(NodeKind kind)
 BodyNode *body_node_object(void) { return node_new(NODE_OBJECT); }
 BodyNode *body_node_array(void) { return node_new(NODE_ARRAY); }
 BodyNode *body_node_fields(void) { return node_new(NODE_FIELDS); }
+BodyNode *body_node_message(void) { return node_new(NODE_MESSAGE); }
+BodyNode *body_node_frames(void) { return node_new(NODE_FRAMES); }
 
 BodyNode *body_node_ref(BodyNode *node)
 {
@@ -87,6 +94,9 @@ static void node_release(BodyNode *node)
     free(node->control);
     for (int i = 0; i < node->n_others; i++) free(node->others[i]);
     free(node->others);
+    free(node->member);
+    free(node->packed);
+    free(node->may_be_text);
     free(node);
 }
 
@@ -296,7 +306,9 @@ static BodyNode *leaf_read(JSContext *ctx, JSValueConst v, bool as_json)
     }
     spans_read(ctx, &leaf->spans, v, as_json);
     if (concolic_is(v)) {
-        const char *ident = concolic_ident_c(v);
+        const char *ident = concolic_ident_c(v), *member = concolic_read_name_c(v);
+
+        if (member) leaf->member = copy_n(member, strlen(member));
 
         /* A concatenation is no hole of its own: the gates stand on the one unknown it holds, where it holds one. */
         if (leaf->spans.n > 1) {
@@ -339,35 +351,73 @@ BodyNode *body_node_file(void)
     return leaf;
 }
 
-BodyNode *body_node_bytes(void)
+static BodyNode *leaf_of(const char *type)
 {
     BodyNode *leaf = node_new(NODE_LEAF);
 
-    leaf->type = "bytes";
+    leaf->type = type;
     return leaf;
 }
 
-void body_node_bytes_add(BodyNode *leaf, const uint8_t *bytes, size_t len, const char *shape, const char *root,
-                         const char *ident)
-{
-    char *b64 = NULL;
+BodyNode *body_node_bytes(void) { return leaf_of("bytes"); }
+BodyNode *body_node_string(void) { return leaf_of("string"); }
+BodyNode *body_node_digits(void) { return leaf_of("number"); }
 
-    DCHECK(leaf->kind == NODE_LEAF && !strcmp(leaf->type, "bytes"), "bytes were added to a node that is no leaf of them");
-    DCHECK(shape || (bytes && !root), "bytes of the page's own were stated with none, or with an unknown's root");
+/* The member of the leaf's unknowns once one of them, read from `member`, is added: the one they share. */
+static void member_join(BodyNode *leaf, const char *member)
+{
+    bool first = true;
+
+    for (int i = 0; i < leaf->spans.n - 1; i++) first &= leaf->spans.s[i].shape == NULL;
+    if (first) {
+        leaf->member = member ? copy_n(member, strlen(member)) : NULL;
+    } else if (leaf->member && (!member || strcmp(leaf->member, member))) {
+        free(leaf->member);
+        leaf->member = NULL;
+    }
+}
+
+void body_node_run_add(BodyNode *leaf, const uint8_t *bytes, size_t len, const BodyUnknown *u)
+{
+    char *text = NULL;
+    Span *s;
+
+    DCHECK(leaf->kind == NODE_LEAF, "a run of bytes was added to a node that holds others");
+    DCHECK(u || bytes, "bytes of the page's own were stated with none");
     if (len == 0) return;
-    if (bytes) {
+    if (bytes && !strcmp(leaf->type, "bytes")) {
         const size_t cap = JS_Base64EncodedSize(len) + 1;
 
-        b64 = reclaim_malloc(cap);
-        CHECK(b64, "body node: OOM encoding a request body's bytes");
-        b64[JS_Base64Encode(b64, cap, bytes, len)] = 0;
+        text = reclaim_malloc(cap);
+        CHECK(text, "body node: OOM encoding a request body's bytes");
+        text[JS_Base64Encode(text, cap, bytes, len)] = 0;
+    } else if (bytes) {
+        text = copy_n((const char *)bytes, len);
+        DCHECK(strlen(text) == len, "a run of a text leaf holds a NUL");
     }
-    span_add(&leaf->spans, b64, shape ? copy_n(shape, strlen(shape)) : NULL, root ? copy_n(root, strlen(root)) : NULL);
-    leaf->spans.s[leaf->spans.n - 1].length = len;
-    if (ident) leaf->spans.s[leaf->spans.n - 1].gates = gates_read(ident);
+    span_add(&leaf->spans, text, u ? copy_n(u->shape, strlen(u->shape)) : NULL,
+             u && u->root ? copy_n(u->root, strlen(u->root)) : NULL);
+    s = &leaf->spans.s[leaf->spans.n - 1];
+    s->length = len;
+    if (u && u->ident) s->gates = gates_read(u->ident);
+    if (u) member_join(leaf, u->member);
+}
+
+void body_node_packed(BodyNode *leaf, char *numbers)
+{
+    DCHECK(leaf->kind == NODE_LEAF && !strcmp(leaf->type, "bytes") && !leaf->packed,
+           "a packed list was stated on no leaf of bytes, or twice");
+    leaf->packed = numbers;
 }
 
 bool body_node_container(const BodyNode *node) { return node->kind != NODE_LEAF; }
+
+void body_node_may_be_text(BodyNode *leaf, const uint8_t *text, size_t len)
+{
+    DCHECK(leaf->kind == NODE_LEAF && !strcmp(leaf->type, "bytes") && !leaf->may_be_text,
+           "a text was stated as what bytes may be on no leaf of them, or twice");
+    leaf->may_be_text = copy_n((const char *)text, len);
+}
 
 const char *body_node_name(const BodyNode *node, int i)
 {
@@ -377,6 +427,18 @@ const char *body_node_name(const BodyNode *node, int i)
 const BodyNode *body_node_item(const BodyNode *node, int i)
 {
     return node->kind != NODE_LEAF && i < node->n ? node->m[i].value : NULL;
+}
+
+const BodyNode *body_node_message_of(const BodyNode *node)
+{
+    if (node->kind == NODE_FRAMES && node->n) node = node->m[0].value;
+    return node->kind == NODE_MESSAGE ? node : NULL;
+}
+
+uint32_t body_node_number(const BodyNode *message, int i)
+{
+    DCHECK(message->kind == NODE_MESSAGE, "a field number was asked of a node that is no message");
+    return i < message->n ? message->m[i].number : 0;
 }
 
 const BodyNode *body_node_get(const BodyNode *node, const char *name)
@@ -468,6 +530,22 @@ void body_node_field(JSContext *ctx, BodyNode *fields, JSValueConst name, BodyNo
     if (content_type) m->content_type = copy_n(content_type, strlen(content_type));
 }
 
+void body_node_wire_field(BodyNode *message, uint32_t number, const char *wire, BodyNode *child)
+{
+    Member *m;
+
+    DCHECK(message->kind == NODE_MESSAGE, "a record was added to a node that is no message");
+    m = member_add(message, child);
+    m->number = number;
+    m->wire = wire;
+}
+
+void body_node_frame(BodyNode *frames, uint8_t flags, BodyNode *child)
+{
+    DCHECK(frames->kind == NODE_FRAMES, "a frame was added to a node that is no list of them");
+    member_add(frames, child)->number = flags;
+}
+
 /* A leaf's whole text, malloc'd, or NULL where some part of it is an unknown with no example. */
 static char *leaf_text(const BodyNode *leaf)
 {
@@ -499,7 +577,8 @@ static bool same_members(const BodyNode *a, const BodyNode *b)
 {
     if (a->kind != b->kind || a->n != b->n || (a->kind == NODE_LEAF && strcmp(a->type, b->type))) return false;
     for (int i = 0; i < a->n; i++)
-        if (!same_text(a->m[i].name, b->m[i].name) || a->m[i].submitter != b->m[i].submitter) return false;
+        if (!same_text(a->m[i].name, b->m[i].name) || a->m[i].submitter != b->m[i].submitter ||
+            a->m[i].number != b->m[i].number || !same_text(a->m[i].wire, b->m[i].wire)) return false;
     return true;
 }
 
@@ -612,6 +691,11 @@ static void leaf_json(JsonBuf *b, const BodyNode *leaf)
         if (leaf->control) json_buf_raw(b, leaf->control);
         json_buf_raw(b, "}");
     }
+    if (leaf->may_be_text) { json_buf_raw(b, ","); json_buf_key(b, "text"); json_buf_str(b, leaf->may_be_text); }
+    if (leaf->packed) {
+        json_buf_raw(b, ","); json_buf_key(b, "packed");
+        json_buf_raw(b, "["); json_buf_raw(b, leaf->packed); json_buf_raw(b, "]");
+    }
     if (leaf->n_others) {
         json_buf_raw(b, ","); json_buf_key(b, "others");
         for (int i = 0; i < leaf->n_others; i++) { json_buf_raw(b, i ? "," : "["); json_buf_str(b, leaf->others[i]); }
@@ -619,19 +703,29 @@ static void leaf_json(JsonBuf *b, const BodyNode *leaf)
     }
 }
 
-/* One node, which stands at `m` in its container, or is the body's own where `m` is NULL. */
-static void node_json(JsonBuf *b, const BodyNode *node, const Member *m)
+/* One node, which stands at `m` in a container of kind `in`, or is the body's own where `m` is NULL. */
+static void node_json(JsonBuf *b, const BodyNode *node, const Member *m, NodeKind in)
 {
-    static const char *const CONTAINER[] = { [NODE_OBJECT] = "object", [NODE_ARRAY] = "array", [NODE_FIELDS] = "fields" };
+    static const char *const CONTAINER[] = { [NODE_OBJECT] = "object", [NODE_ARRAY] = "array", [NODE_FIELDS] = "fields",
+                                             [NODE_MESSAGE] = "message", [NODE_FRAMES] = "frames" };
 
     json_buf_raw(b, "{");
     if (m && m->name) {
         json_buf_key(b, "name"); json_buf_str(b, m->name); json_buf_raw(b, ",");
         if (m->name_spans.n) { json_buf_key(b, "nameSpans"); spans_json(b, &m->name_spans, false); json_buf_raw(b, ","); }
     }
+    if (m && m->wire) {
+        json_buf_key(b, "field"); json_buf_printf(b, "%u", m->number); json_buf_raw(b, ",");
+        json_buf_key(b, "wire"); json_buf_str(b, m->wire); json_buf_raw(b, ",");
+    } else if (m && in == NODE_FRAMES) {
+        json_buf_key(b, "flags"); json_buf_printf(b, "%u", m->number); json_buf_raw(b, ",");
+    }
     json_buf_key(b, "type"); json_buf_str(b, node->kind == NODE_LEAF ? node->type : CONTAINER[node->kind]);
     if (node->kind == NODE_LEAF) {
         leaf_json(b, node);
+        if (m && !m->name && node->member) {
+            json_buf_raw(b, ","); json_buf_key(b, "member"); json_buf_str(b, node->member);
+        }
     } else {
         json_buf_raw(b, ","); json_buf_key(b, "members"); json_buf_printf(b, "%d", node->n);
     }
@@ -646,15 +740,15 @@ typedef struct { const BodyNode *node; int i; } Level;
 
 void body_node_json(JsonBuf *b, BodyEncoding encoding, const BodyNode *node)
 {
-    static const char *const NAME[] = { NULL, "json", "form", "multipart", "text", "bytes" };
+    static const char *const NAME[] = { NULL, "json", "form", "multipart", "text", "bytes", "protobuf", "grpc", "grpc-text" };
     Level *open = NULL;
     int n = 0, cap = 0;
 
-    CHECK(encoding > BODY_ENCODING_UNSTATED && encoding <= BODY_ENCODING_BYTES,
+    CHECK(encoding > BODY_ENCODING_UNSTATED && encoding <= BODY_ENCODING_GRPC_TEXT,
           "a request body's structure was emitted with no encoding stated");
     json_buf_raw(b, "{"); json_buf_key(b, "encoding"); json_buf_str(b, NAME[encoding]);
     json_buf_raw(b, ","); json_buf_key(b, "nodes"); json_buf_raw(b, "[");
-    node_json(b, node, NULL);
+    node_json(b, node, NULL, NODE_LEAF);
     open = grown(open, n, &cap, sizeof *open);
     open[n++] = (Level){ node, 0 };
     while (n > 0) {
@@ -664,7 +758,7 @@ void body_node_json(JsonBuf *b, BodyEncoding encoding, const BodyNode *node)
         if (top->i == top->node->n) { n--; continue; }
         m = &top->node->m[top->i++];
         json_buf_raw(b, ",");
-        node_json(b, m->value, m);
+        node_json(b, m->value, m, top->node->kind);
         open = grown(open, n, &cap, sizeof *open);
         open[n++] = (Level){ m->value, 0 };
     }

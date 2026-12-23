@@ -155,6 +155,11 @@ bool concolic_is_json_value(JSValueConst v);
 /* Predicates + accessors — the ONLY concolic test is this domain-carrying one (never a binary know-nothing). */
 int         concolic_is(JSValueConst v);              /* 1 iff v is a concolic value */
 const char *concolic_shape_c(JSValueConst v);         /* display shape (NULL if not concolic) */
+/* The name of the member read the unknown `v` is, or is computed from alone: `id` for `state.user.id`, for `String(m.id)`
+   and for a byte of its encoding. NULL where it is no member's, or an array's item's. Borrowed. */
+const char *concolic_read_name_c(JSValueConst v);
+/* The spelling of that read, up to its name; NULL for no member's. Borrowed. */
+const char *concolic_read_c(JSValueConst v);
 /* Why a value's identity is absent: the kind of the operand no name source named, recorded on the value at its
    mint and carried to every value composed from it. */
 typedef enum ConcolicNameless {
