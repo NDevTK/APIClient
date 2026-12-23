@@ -618,9 +618,8 @@ ReplacedElement replaced_element_of(lxb_dom_element_t *el)
         r.has_width = true;
         r.has_height = true;
         r.has_ratio = false;
-        /* css-sizing-4 §5.1 gives it an explicit one. */
-        if (!containment_intrinsic_size(el, false, &r.width)) r.width = css_px(0.0);
-        if (!containment_intrinsic_size(el, true, &r.height)) r.height = css_px(0.0);
+        r.width = css_px(0.0);
+        r.height = css_px(0.0);
         r.ratio = 0.0;
     } else if (containment_inline_size(el)) {
         DFAILF("%s is a replaced element under css-contain-2 §3.2 \"Inline-Size Containment\", which applies size "

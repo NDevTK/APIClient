@@ -45,19 +45,9 @@ double (*display_list_ref_scroll(const DisplayListRef *ref, const double (*scrol
     return own;
 }
 
-const PlaneMap *display_list_plane_map(const DisplayList *dl, const DisplayMark *m)
-{
-    return m->plane != 0 ? &dl->matrix[dl->place[m->plane - 1].matrix - 1].map : NULL;
-}
-
 const double *display_list_group_map(const DisplayList *dl, const DisplayMark *m)
 {
-    return m->plane != 0 ? display_list_plane_map(dl, m)->m : NULL;
-}
-
-bool display_list_shares_3d(const DisplayList *dl, const DisplayMark *m, const DisplayMark *around)
-{
-    return around != NULL && m->plane != 0 && m->clip == 0 && dl->place[m->plane - 1].in_3d && around->plane == dl->place[m->plane - 1].parent;
+    return m->plane != 0 ? dl->matrix[dl->place[m->plane - 1].matrix - 1].m : NULL;
 }
 
 double display_matrix_even_scale(const double m[9])
@@ -71,7 +61,7 @@ double display_matrix_even_scale(const double m[9])
 /* The pixels ink of place `p` is drawn at for a CSS one, where that of `parent` is drawn at `outer`. */
 static double dlp_scale(const DisplayList *dl, const DisplayPlace *p, double outer)
 {
-    return p->matrix == 0 ? outer : outer * display_matrix_even_scale(dl->matrix[p->matrix - 1].map.m);
+    return p->matrix == 0 ? outer : outer * display_matrix_even_scale(dl->matrix[p->matrix - 1].m);
 }
 
 /* How far its own scroll container, or its own rule where it is sticky or a thumb, has moved place `i` (an index) on axis
@@ -210,36 +200,20 @@ bool display_mover_moves_with(const DisplayMover *a, const DisplayMover *b)
     return a->kind == b->kind && ((a->kind != DISPLAY_MOVER_STICKS && a->kind != DISPLAY_MOVER_THUMB) || a->by == b->by);
 }
 
-/* Unites `r` into the box `b`, which is of none where `*any` is false. */
-static void dlp_unite(double b[4], bool *any, const double r[4])
+/* Unites `r` into `g`. */
+static void dlp_unite(DisplayGroupBounds *g, const double r[4])
 {
     DCHECKF(isfinite(r[0]) && isfinite(r[1]) && isfinite(r[2]) && isfinite(r[3]) && r[0] <= r[2] && r[1] <= r[3],
             "a visual rect (%g, %g)-(%g, %g) is not a finite box", r[0], r[1], r[2], r[3]);
     if (!(r[2] > r[0] && r[3] > r[1])) return;
-    for (int k = 0; k < 4; k++) b[k] = !*any ? r[k] : k < 2 ? fmin(b[k], r[k]) : fmax(b[k], r[k]);
-    *any = true;
-}
-
-/* The box `r` around where `map` shows `g`'s rectangle: whether it inks, with `*unbounded` where it has no box. */
-static bool dlp_mapped(const DisplayGroupBounds *g, const double *map, double r[4], bool *unbounded)
-{
-    double back[9];
-
-    *unbounded = g->unbounded;
-    memcpy(r, g->rect, sizeof g->rect);
-    if (!g->any || map == NULL) return g->any;
-    /* A plane seen edge on shows nothing. */
-    if (!raster_warp_invert(map, back)) return *unbounded = false;
-    if (raster_warp_bounds(map, g->rect, r)) return true;
-    *unbounded = true;
-    return false;
+    for (int k = 0; k < 4; k++) g->rect[k] = !g->any ? r[k] : k < 2 ? fmin(g->rect[k], r[k]) : fmax(g->rect[k], r[k]);
+    g->any = true;
 }
 
 DisplayGroupBounds *display_sequence_group_bounds(const DisplaySequence *seq, DisplayStand *const *stand)
 {
-    /* The open groups, innermost last: each one's mark, its place in the answer, the number of the one that is the outermost of its
-       3D rendering context (0 for none, 1 for the first) and the map to what is around that. */
-    struct { const DisplayMark *mark; const DisplayList *dl; uint32_t list; size_t at, context; PlaneMap map; } *open = NULL;
+    /* The open groups, innermost last: each one's mark and its place in the answer. */
+    struct { const DisplayMark *mark; const DisplayList *dl; uint32_t list; size_t at; } *open = NULL;
     DisplayGroupBounds *v = NULL;
     size_t n = 0, cap = 0, depth = 0, open_cap = 0;
     DisplaySequenceWalk w = { .seq = seq };
@@ -247,7 +221,8 @@ DisplayGroupBounds *display_sequence_group_bounds(const DisplaySequence *seq, Di
     for (const DisplayMark *m; (m = display_sequence_next(&w)) != NULL;) {
         const DisplayMark *in;
         const DisplayStand *from, *into;
-        double r[4] = { 0 };
+        const double *map;
+        double r[4] = { 0 }, back[9];
         uint32_t place = m->place;
         CssEnvSet env;
         bool unbounded = false, ink;
@@ -264,16 +239,6 @@ DisplayGroupBounds *display_sequence_group_bounds(const DisplaySequence *seq, Di
                 CHECK(open != NULL, "out of memory bounding a paint's groups");
             }
             v[n] = (DisplayGroupBounds){ .any = false };
-            open[depth].context = 0;
-            if (m->plane != 0) open[depth].map = *display_list_plane_map(w.dl, m);
-            if (depth > 0 && open[depth - 1].list == w.list && display_list_shares_3d(w.dl, m, open[depth - 1].mark)) {
-                if (open[depth - 1].context == 0) {
-                    open[depth - 1].context = depth;
-                    v[open[depth - 1].at].context = true;
-                }
-                open[depth].context = open[depth - 1].context;
-                open[depth].map = plane_map_multiply(&open[depth - 1].map, &open[depth].map);
-            }
             open[depth].mark = m;
             open[depth].dl = w.dl;
             open[depth].list = w.list;
@@ -292,19 +257,18 @@ DisplayGroupBounds *display_sequence_group_bounds(const DisplaySequence *seq, Di
 
                 for (int k = 0; k < 4; k++) g->rect[k] += k < 2 ? -out : out;
             }
-            ink = dlp_mapped(g, m->plane != 0 ? open[depth].map.m : NULL, r, &unbounded);
-            if (open[depth].context != 0) {
-                DisplayGroupBounds *c = &v[open[open[depth].context - 1].at];
-
-                if (ink) dlp_unite(c->shown, &c->shown_any, r);
-                c->shown_unbounded = c->shown_unbounded || unbounded;
-                if (c != g) continue;
-                memcpy(r, c->shown, sizeof r);
-                ink = c->shown_any;
-                unbounded = c->shown_unbounded;
-            }
             if (depth == 0) continue;
+            map = display_list_group_map(w.dl, m);
+            ink = g->any;
+            unbounded = g->unbounded;
             place = m->place;
+            memcpy(r, g->rect, sizeof r);
+            /* A plane seen edge on shows nothing. */
+            if (ink && map != NULL && !raster_warp_invert(map, back)) ink = unbounded = false;
+            else if (ink && map != NULL && !raster_warp_bounds(map, g->rect, r)) {
+                ink = false;
+                unbounded = true;
+            }
         } else {
             ink = display_mark_visual_rect(m, r, &env, &unbounded);
         }
@@ -314,7 +278,7 @@ DisplayGroupBounds *display_sequence_group_bounds(const DisplaySequence *seq, Di
         DCHECKF(open[depth - 1].list != w.list ? (from->plane == 0) == (into->plane == 0) : from->plane == into->plane,
                 "display mark %zu is on plane %u in a group whose marks are on %u", w.i, from->plane, into->plane);
         for (int k = 0; ink && k < 4; k++) r[k] += into->moved[k & 1] - from->moved[k & 1];
-        if (ink) dlp_unite(v[open[depth - 1].at].rect, &v[open[depth - 1].at].any, r);
+        if (ink) dlp_unite(&v[open[depth - 1].at], r);
         v[open[depth - 1].at].unbounded = v[open[depth - 1].at].unbounded || unbounded;
     }
     DCHECKF(depth == 0, "%zu groups of a list that is drawn are still open", depth);

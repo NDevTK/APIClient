@@ -3418,9 +3418,10 @@ void flow_observed_class_moved(Flow *f) {
    at the next dispatch, so a wake finds it due within one quantum. */
 
 /* Every step counts, a re-execution's too, because the thread is what is shared. But a turn ends only once it ran a
-   quantum past what it re-executed: memory pressure sells the member a turn ends on, and one whose whole turn was its
-   replay would be sold where the replay began, for ever. So the lead stays under a quantum, one step and one turn's
-   replay (share_clock_charge asserts it), and a park drops it. */
+   quantum past what it re-executed, and as much as it re-executed: memory pressure sells the member a turn ends on, so
+   the next turn re-executes this one's path again, and turns of one length would spend the square of the path. So the
+   lead stays under a quantum, one step and twice one turn's replay (share_clock_charge asserts it), and a park drops
+   it. */
 static int share_clock_dispatch(ShareClock *c, int first, int second) {
     const int was = c->now;
 
@@ -3429,7 +3430,7 @@ static int share_clock_dispatch(ShareClock *c, int first, int second) {
     c->contended = first && second;
     c->step = 0;
     if (!c->contended) c->now = !first;
-    else if (c->turn_new >= ENGINE_QUANTUM_WORK) {
+    else if (c->turn_new >= ENGINE_QUANTUM_WORK && c->turn_new >= c->turn_replay) {
         if (c->lead <= 0) c->now = 0;
         else if (c->lead >= ENGINE_QUANTUM_WORK) c->now = 1;
     }
@@ -3454,9 +3455,9 @@ static void share_clock_charge(ShareClock *c, int64_t us, int replay) {
         if (c->turn_replay > c->replay_max) c->replay_max = c->turn_replay;
     } else c->turn_new += us;
     c->lead += c->now == 0 ? us : -us;
-    DCHECKF(!c->contended || llabs(c->lead) < ENGINE_QUANTUM_WORK + c->step_max + c->replay_max,
+    DCHECKF(!c->contended || llabs(c->lead) < ENGINE_QUANTUM_WORK + c->step_max + 2 * c->replay_max,
             "a share of the thread leads the other by %lld units (of the %s), past a quantum, the largest step (%lld) "
-            "and the largest replay of one turn (%lld) — a step ran that flow_share_dispatch did not choose the share of",
+            "and twice the largest replay of one turn (%lld) — a step ran that flow_share_dispatch did not choose the share of",
             (long long)c->lead, c == &g_share_own ? "page's own run and the rest" : "proof searches and the worlds",
             (long long)c->step_max, (long long)c->replay_max);
 }

@@ -412,16 +412,12 @@ static lxb_dom_element_t *lj_about(LayoutQuestion q)
 static void lj_push_stacked(LayoutJob *job, LayoutQuestion q, unsigned v)
 {
     LjSlot *s = lj_slot_for_write(job, q, v);
-    const SizingContext asked = job->sizing.current;
 
     DCHECK(!s->open && s->a == NULL, "a stacked layout question was pushed that is on the stack or answered already");
     s->open = true;
-    /* A paid one whose answer a shed released is computed in the context it was in, whoever asks for it (lj_rederive). */
-    if (!s->paid) s->at = asked;
+    s->at = job->sizing.current;
     if (s->cost == 0) s->cost = layout_cost_question(q, v, lj_about(q));
-    job->sizing.current = s->at;
     lj_entry_push(job, q, v);
-    job->sizing.current = asked;
 }
 
 /* The answered question of `s` does not stand after a write: it is asked again in its slot, and its next answer is compared with
