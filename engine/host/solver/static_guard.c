@@ -575,7 +575,6 @@ StaticGuardMode static_guard_set_mode(StaticGuardMode mode) {
 }
 StaticGuardMode static_guard_mode(void) { return g_sg_mode; }
 
-#define SG_OPEN_RECENT 8
 void static_guard_record_open(const void *p, size_t n) {
     uintptr_t lo, hi;
 
@@ -586,12 +585,16 @@ void static_guard_record_open(const void *p, size_t n) {
     if (g_sg_state != SG_READY || !g_sg_step || !n || !g_sg_rec_on || !c_alloc_record_size(p)) return;
     lo = (uintptr_t)p;
     hi = (uintptr_t)p + n;
-    /* Kept for the rest of the step, also while no capture route is current, since arming re-protects the arena and
-       reopens what is kept. So a record among the last kept is open already: a machine writes its few records field
-       by field, and a protection change per field was half of a fetching page's processor time. */
-    for (int i = 0; i < SG_OPEN_RECENT && i < (int)g_sg_opened_n; i++)
-        if (g_sg_opened[g_sg_opened_n - 1 - (size_t)i].lo <= lo && g_sg_opened[g_sg_opened_n - 1 - (size_t)i].hi >= hi)
-            return;
+    /* Kept for the rest of the step, also while no capture route is current, since arming re-protects the arena;
+       a repeat of the last opening (a record captured at every entry of its machine) is kept once. */
+    if (g_sg_opened_n && g_sg_opened[g_sg_opened_n - 1].lo == lo && g_sg_opened[g_sg_opened_n - 1].hi == hi) {
+        if (g_sg_armed) {
+            SgRange pr = sg_pages_of((SgRange){ lo, hi });
+            CHECK(mprotect((void *)pr.lo, pr.hi - pr.lo, PROT_READ | PROT_WRITE) == 0,
+                  "static guard: opening a record failed");
+        }
+        return;
+    }
     if (g_sg_opened_n == g_sg_opened_cap) {
         size_t cap = g_sg_opened_cap ? g_sg_opened_cap * 2 : 64;
         SgRange *t = realloc(g_sg_opened, cap * sizeof *t);

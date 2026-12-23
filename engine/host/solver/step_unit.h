@@ -78,11 +78,6 @@
     X(RETIRE_EXHAUSTED_ASK, "retire-a-request-no-peer-timeline-answers", ABOVE)   \
     X(RETIRE_CONTRADICTED_DELIVERY, "retire-a-candidate-its-delivery-contradicted", ABOVE) \
     X(RETIRE_MEASURED_CANDIDATE, "retire-a-candidate-its-measurement-emitted", ABOVE) \
-    /* a task boundary's drives left as one row, that row moving to its next     */ \
-    /* choices, and the row ending with none left (flow.h's `row`)              */ \
-    X(LEAVE_DRIVE_ROW,    "leave-the-drives-of-a-task-boundary", ABOVE)           \
-    X(DRIVE_ROW,          "read-the-next-choice-of-a-drive-row", ABOVE)           \
-    X(RETIRE_DRIVE_ROW,   "retire-a-drive-row-with-no-choice-left", ABOVE)        \
     /* A flow composing its delivery before it runs anything of the page's     */ \
     /* (solver/delivery_compose.h): rested between two units of a              */ \
     /* composition's search, or composed and installed.                        */ \
@@ -96,8 +91,7 @@
     X(SPIN_END,           "end-a-parsing-blocking-spin", ABOVE)                   \
     X(PARSE_END,          "the-end-readiness-interactive", ABOVE)                 \
     X(PARSE_SPIN,         "the-end-spin-before-a-deferred-script", ABOVE)         \
-    /* a frame ahead of a ready task (rendering.c's RENDERING_STARVED_MS)       */ \
-    X(RENDERING_STARVED,  "queue-a-rendering-opportunity-ahead-of-ready-tasks", ABOVE) \
+    X(PARSE_SPIN_RENDERING, "the-end-spin-queued-a-rendering-opportunity", ABOVE) \
     X(ROUTED_DELIVERY,    "routed-delivery", ABOVE)                               \
     X(ROUTED_NOT_MINE,    "routed-delivery-not-this-timeline", ABOVE)             \
     /* AND THE OTHER REFUSAL, WHICH IS A DIFFERENT FACT AND NOT A SHADE OF   */ \
@@ -244,8 +238,6 @@
     /* the same call held for its record and built below the owed rest,      */ \
     /* where nothing left to run reaches the recorded seed (engine.c)         */ \
     X(ORPHAN_RESUME_HELD, "resume-a-held-orphan-drive", BELOW)                    \
-    /* a flow with nothing left to run leaves its drives as a row            */ \
-    X(REST_DRIVE_ROW,     "leave-the-drives-of-a-rested-world", BELOW)           \
     /* an act on a listener's target, the person's or the attacker's, minting */ \
     /* its drive (solver/engine.c's engine_listener_act)                      */ \
     X(LISTENER_ACT,       "act-on-a-listener-target", ABOVE)                      \

@@ -59,12 +59,6 @@ PseudoElement *pseudo_element_create_anonymous_cell(lxb_dom_element_t *container
     return pe;
 }
 
-PseudoElement *pseudo_element_create_anonymous_box(lxb_dom_element_t *parent)
-{
-    DCHECK(parent != NULL, "an anonymous box was made under no element");
-    return pe_alloc(parent);
-}
-
 void pseudo_element_destroy(PseudoElement *pe)
 {
     if (pe == NULL) return;

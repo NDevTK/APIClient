@@ -133,15 +133,15 @@ typedef enum {
    address (a form, a link, a frame, a download), or an element, an import or a reply loading a file. */
 typedef enum { EPM_CODE = 1, EPM_NAVIGATION = 2, EPM_LOAD = 4 } EndpointMechanism;
 
-/* What a record is, published as `kind`. It is a fact of who asked for the address (each sighting's mechanism), never of
-   how the address looks or of its reply's type: what a request's own code reads is a call's, a script's text too. */
+/* What a record is, published as `kind`. It is a fact of the record's sightings and of its reply, never of how the
+   address looks. */
 #define ENDPOINT_KINDS(X)                                                                                    \
-    /* some sighting is the page's own code's or a navigation's that sends a body, or the reply is a script \
-       that hands data to a function the address names */                                                   \
+    /* some sighting is the page's own code's or a navigation's that sends a body, and no reply was a file; or \
+       the reply is a script that hands data to a function the address names */                             \
     X(EPK_CALL,         "call")                                                                              \
     /* a document's address: every sighting is a navigation or a load, and some is a navigation */           \
     X(EPK_PAGE,         "page")                                                                              \
-    /* every sighting is a load */                                                                           \
+    /* a reply's bytes were a static file, or every sighting is a load */                                    \
     X(EPK_ASSET,        "asset")                                                                             \
     /* a call whose address no run determined: it begins with an unknown that has no example, and the page   \
        wrote no name in the rest of it, so it names no endpoint */                                           \
@@ -428,9 +428,13 @@ void    endpoint_sets_json(JsonBuf *b);
 #define ENDPOINT_TAKE_SPELLING "endpoint-rows/6"
 const char *endpoint_take(void);
 
-/* Marks every record of (`method`, the path shape of `url`), the pair the reply register was keyed on, as an address
-   whose reply is a script that handed data to a function its query names (named_callback.h), which is a call's whatever
-   loaded it. The verdict is about the resource, so a later sighting of the address does not take it back. */
+/* Marks every record of (`method`, the path shape of `url`) as a static file's address. solver/reply_decode.c calls it
+   with the pair the reply register was keyed on when the trusted zone's `computedType` says the reply is a file:
+   whether a resource is one is a test over the reply's bytes, not the URL, and the verdict is about the resource, so a
+   later sighting of the address does not take it back. */
+void    endpoint_mark_asset(const char *method, const char *url);
+/* The same of an address whose reply is a script that handed data to a function its query names (named_callback.h), which
+   is a call's whatever the bytes are. */
 void    endpoint_mark_data(const char *method, const char *url);
 
 /* The record array in one walk: `emitted` records, of which `assets` are of the asset kind and `pre_program` were minted

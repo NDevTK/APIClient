@@ -23,9 +23,6 @@ bool css_font_face_weight(const char *value, CssFontRange *out);
 bool css_font_face_width(const char *value, CssFontRange *out);
 bool css_font_face_style(const char *value, CssFontFaceStyle *out);
 
-/* css-fonts-4 §2.3's keyword for a width of `percentage`, or NULL where it has none. */
-const char *css_font_face_width_keyword(double percentage);
-
 /* Whether `name` is one of the three descriptors (`font-stretch` is `font-width`'s legacy name alias,
    css-fonts-4 §4.4.1). */
 bool css_font_face_property_descriptor(const char *name);

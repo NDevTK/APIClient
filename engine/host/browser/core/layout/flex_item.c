@@ -16,59 +16,7 @@
 
 bool flex_item_display_is_flex_container(CssDisplay display)
 {
-    return css_display_is_flex(display);
-}
-
-bool flex_container_is_webkit_box(lxb_dom_element_t *container)
-{
-    return css_computed_display(container).inner == CSS_KEYWORD_WEBKIT_BOX;
-}
-
-/* The same of the box `item` is in. */
-static bool fi_in_webkit_box(lxb_dom_element_t *item)
-{
-    lxb_dom_element_t *parent = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(item)));
-
-    return parent != NULL && flex_container_is_webkit_box(parent);
-}
-
-CssKeyword flex_container_direction(lxb_dom_element_t *container)
-{
-    bool vertical, reverse;
-
-    if (!flex_container_is_webkit_box(container)) return css_computed_keyword(container, "flex-direction");
-    vertical = css_computed_keyword_is(container, "-webkit-box-orient", CSS_KEYWORD_VERTICAL);
-    reverse = css_computed_keyword_is(container, "-webkit-box-direction", CSS_KEYWORD_REVERSE);
-    if (vertical) return reverse ? CSS_KEYWORD_COLUMN_REVERSE : CSS_KEYWORD_COLUMN;
-    return reverse ? CSS_KEYWORD_ROW_REVERSE : CSS_KEYWORD_ROW;
-}
-
-CssKeyword flex_container_wrap(lxb_dom_element_t *container)
-{
-    return flex_container_is_webkit_box(container) ? CSS_KEYWORD_NOWRAP : css_computed_keyword(container, "flex-wrap");
-}
-
-static CssAlign fi_webkit_align(CssKeyword k)
-{
-    CssAlign a = { k, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false };
-
-    if (k == CSS_KEYWORD_START) a.value = CSS_KEYWORD_FLEX_START;
-    if (k == CSS_KEYWORD_END) a.value = CSS_KEYWORD_FLEX_END;
-    if (k == CSS_KEYWORD_JUSTIFY) a.value = CSS_KEYWORD_SPACE_BETWEEN;
-    if (k == CSS_KEYWORD_BASELINE) a.baseline = CSS_KEYWORD_FIRST;
-    return a;
-}
-
-CssAlign flex_container_justify_content(lxb_dom_element_t *container)
-{
-    if (!flex_container_is_webkit_box(container)) return css_computed_align(container, "justify-content");
-    return fi_webkit_align(css_computed_keyword(container, "-webkit-box-pack"));
-}
-
-CssAlign flex_container_align_items(lxb_dom_element_t *container)
-{
-    if (!flex_container_is_webkit_box(container)) return css_computed_align(container, "align-items");
-    return fi_webkit_align(css_computed_keyword(container, "-webkit-box-align"));
+    return css_display_spells(display, CSS_KEYWORD_FLEX) || css_display_spells(display, CSS_KEYWORD_INLINE_FLEX);
 }
 
 /* The container's `display` is asserted at every entry reading a property §5 declares `Applies to: flex
@@ -96,7 +44,7 @@ FlexMainAxis flex_container_main_axis(lxb_dom_element_t *el)
     CssKeyword v;
 
     fi_require_container(el, "§5.1 \"Flex Flow Direction: the flex-direction property\"");
-    v = flex_container_direction(el);
+    v = css_computed_keyword(el, "flex-direction");
     /* §5.1: `row` takes "the same orientation as the inline axis of the current writing mode", `column` "the
        block axis of the current writing mode", and each `-reverse` swaps main-start and main-end, an order this
        answer cannot carry. */
@@ -161,9 +109,9 @@ const char *flex_container_start_margin(lxb_dom_element_t *container, FlexAxis a
 
     DCHECK(axis == FLEX_AXIS_MAIN || axis == FLEX_AXIS_CROSS, "a flex container's start side was asked of no axis");
     swapped = axis == FLEX_AXIS_MAIN
-                  ? flex_container_direction(container) == CSS_KEYWORD_ROW_REVERSE ||
-                        flex_container_direction(container) == CSS_KEYWORD_COLUMN_REVERSE
-                  : flex_container_wrap(container) == CSS_KEYWORD_WRAP_REVERSE;
+                  ? css_computed_keyword_is(container, "flex-direction", CSS_KEYWORD_ROW_REVERSE) ||
+                        css_computed_keyword_is(container, "flex-direction", CSS_KEYWORD_COLUMN_REVERSE)
+                  : css_computed_keyword_is(container, "flex-wrap", CSS_KEYWORD_WRAP_REVERSE);
     side = css_logical_partner_of(container, inline_axis ? (swapped ? "margin-inline-end" : "margin-inline-start")
                                                          : (swapped ? "margin-block-end" : "margin-block-start"));
     DCHECK(side != NULL, "css-writing-modes-4 §6.4 mapped a flow-relative margin to no physical one");
@@ -192,7 +140,7 @@ bool flex_container_is_multi_line(lxb_dom_element_t *el)
     CssKeyword v;
 
     fi_require_container(el, "§5.2 \"Flex Line Wrapping: the flex-wrap property\"");
-    v = flex_container_wrap(el);
+    v = css_computed_keyword(el, "flex-wrap");
     /* §6 "Flex Lines" defines both words over §5.2's keywords: single-line is "one with flex-wrap: nowrap",
        multi-line "one with flex-wrap: wrap or flex-wrap: wrap-reverse". */
     switch (v) {
@@ -398,7 +346,6 @@ double flex_item_flexibility_factor(lxb_dom_element_t *item, const char *name)
     double n;
 
     DCHECK(item != NULL, "css-flexbox-1 §7.2's flexibility factor was asked for with no element");
-    if (fi_in_webkit_box(item)) name = "-webkit-box-flex";
     v = css_computed_value(item, name);
     DCHECKF(v != NULL,
             "the cascade produced no computed `%s` — css-flexbox-1 §7.2.1 \"The flex-grow property\" and §7.2.2 "
@@ -413,14 +360,12 @@ double flex_item_flexibility_factor(lxb_dom_element_t *item, const char *name)
             "dropped",
             name, v);
     free(v);
-    /* A `-webkit-box-flex` alone can be below zero. */
-    return n > 0.0 ? n : 0.0;
+    return n;
 }
 
 long flex_item_order(lxb_dom_element_t *el)
 {
-    bool group = fi_in_webkit_box(el);
-    char *v = css_computed_value(el, group ? "-webkit-box-ordinal-group" : "order"), *endp;
+    char *v = css_computed_value(el, "order"), *endp;
     long order;
     char nbuf[160];
 
@@ -431,5 +376,5 @@ long flex_item_order(lxb_dom_element_t *el)
             "%s: `order` computed to `%s`, which is not the integer its `Computed value:` line states",
             box_subject(el, nbuf, sizeof nbuf), v);
     free(v);
-    return group ? order - 1 : order;
+    return order;
 }

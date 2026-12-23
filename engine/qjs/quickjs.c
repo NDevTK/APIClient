@@ -28110,16 +28110,7 @@ bool JS_ParkedFlowsAtCheckpoint(JSRuntime *rt)
    parked in one step resume in the order they suspended, which is the order they would have completed had no
    preempt fired. The scheduler pumps it once per step for every flow it switches in (engine/host/solver/engine.c's
    flow_step), before it asks whether that flow has a program. */
-JSContext *JS_GetCallRealm(JSContext *ctx, JSValueConst func)
-{
-    JSContext *realm = JS_IsFunction(ctx, func) ? JS_GetFunctionRealm(ctx, func) : ctx;
-
-    if (realm) return realm;
-    JS_FreeValue(ctx, JS_GetException(ctx));
-    return ctx;
-}
-
-bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres, JSContext **prealm) {
+bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres) {
     JSAsyncFunctionState *base;
     JSFlowParkFn *fn;
     JSContext *ctx;
@@ -28142,7 +28133,6 @@ bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres, JSContext **prealm) {
     fn = base->park_fn;
     ctx = base->park_ctx;
     op = base->park_opaque;
-    if (prealm) *prealm = base->frame.is_call_root ? JS_GetCallRealm(ctx, base->frame.cur_func) : ctx;
     /* THE DISPOSER IS CLEARED AND NEVER CALLED HERE: running the body IS how this park's reference is
        discharged (each resume ends in the release its own park took), so calling it too would be the second
        free of the same reference. The disposer is for the path that does NOT run — teardown, page-out.
@@ -93024,42 +93014,6 @@ int JS_FunctionArgCount(JSValueConst fn)
 {
     DCHECK(JS_FunctionHasBody(fn), "the formal parameter count was asked of a value with no bytecode body");
     return JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode->arg_count;
-}
-
-int JS_FunctionPlaceRead(JSContext *ctx, JSValueConst fn, JSFunctionPlace *out)
-{
-    const JSFunctionBytecode *b;
-
-    DCHECK(JS_FunctionHasBody(fn), "the place of a function was asked of a value with no bytecode body");
-    b = JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode;
-    out->line = b->line_num;
-    out->column = b->col_num;
-    out->params_n = b->arg_count;
-    out->name = NULL;
-    out->script = JS_AtomToCString(ctx, b->filename);
-    if (out->script == NULL)
-        return 0;
-    if (b->func_name != JS_ATOM_NULL && b->func_name != JS_ATOM_empty_string &&
-        (out->name = JS_AtomToCString(ctx, b->func_name)) == NULL) {
-        JS_FreeCString(ctx, out->script);
-        return 0;
-    }
-    return 1;
-}
-
-const char *JS_FunctionParamName(JSContext *ctx, JSValueConst fn, int i)
-{
-    const JSFunctionBytecode *b;
-    const char *name;
-
-    DCHECK(JS_FunctionHasBody(fn), "a parameter's name was asked of a value with no bytecode body");
-    b = JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode;
-    DCHECK(i >= 0 && i < b->arg_count, "a parameter's name was asked past the function's formal parameters");
-    if (b->vardefs[i].var_name == JS_ATOM_NULL)
-        return NULL;
-    name = JS_AtomToCString(ctx, b->vardefs[i].var_name);
-    CHECK(name != NULL, "out of memory naming a function's parameter");
-    return name;
 }
 
 uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn)

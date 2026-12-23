@@ -96,8 +96,8 @@ typedef struct {
 typedef struct {
     lxb_dom_node_t *prev, *brk;
     size_t wi;
-    bool   classified, ifc, at_run, run_inline, escaping, placed, clamped, has_line_box;
-    CssPx  pos, clamp, run_pos, run_neg, esc_pos, esc_neg, baseline;
+    bool   classified, ifc, at_run, run_inline, escaping, placed, has_line_box;
+    CssPx  pos, run_pos, run_neg, esc_pos, esc_neg, baseline;
 } LayoutBfCursor;
 
 /* What LAYOUT_Q_UV_SIZED answers: the used value of the final pass CSS 2.1 §10.4 "Minimum and maximum widths"
@@ -175,9 +175,15 @@ void layout_job_release(LayoutJob *job);
 LayoutJob *layout_job_take_after_change(void);
 /* An input of layout was written that is no cascade input. */
 void layout_input_written(void);
-/* A cascade input was written that no answer of layout's is a function of, and `job` is what the flow keeps: its styles go
-   and its layout stays (solver/flow.c's flow_running_cascade_ink_written). */
-void layout_job_restyled(LayoutJob *job);
+/* A viewport scrolled, and an answer read where one stands: a fixed box's containing block is the viewport
+   (css-position-3 §2.1 Containing Blocks of Positioned Boxes), so a layout that placed one ends at the scroll, and
+   every other is kept over it.
+   Named residual. Not covered: the rest of such a layout, which the scroll leaves as it was. Next diff builds: a fixed box
+   placed from the initial containing block's origin and moved by the scroll where a position is read
+   (core/dom/element_scroll_position.h) and where it is painted. Absence shows as: `_layoutStackedDeferred` rising by the
+   page's boxes at each scroll of a page with a fixed box. */
+void layout_viewport_scrolled(void);
+void layout_job_read_viewport_scroll(void);
 /* Whether the running flow keeps a layout the next step would take. */
 bool layout_job_kept(void);
 /* Frees `job` whatever it holds: a flow's kept one at a write or the flow's teardown (solver/flow.c). */

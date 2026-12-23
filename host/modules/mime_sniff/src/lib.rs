@@ -563,6 +563,33 @@ pub fn javascript_essence(e: &str) -> bool {
     )
 }
 
+/// Whether a resource of this essence is a static file: an image, audio or video, font, ZIP-based or archive MIME type
+/// (§4.6 MIME type groups), or a script, a style sheet or a WebAssembly module.
+pub fn static_file_essence(e: &str) -> bool {
+    e.starts_with("image/")
+        || e.starts_with("audio/")
+        || e.starts_with("video/")
+        || e.starts_with("font/")
+        || e.ends_with("+zip")
+        || javascript_essence(e)
+        || matches!(
+            e,
+            "application/ogg"
+                | "application/font-cff"
+                | "application/font-off"
+                | "application/font-sfnt"
+                | "application/font-ttf"
+                | "application/font-woff"
+                | "application/vnd.ms-fontobject"
+                | "application/vnd.ms-opentype"
+                | "application/zip"
+                | "application/x-gzip"
+                | "application/x-rar-compressed"
+                | "application/wasm"
+                | "text/css"
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

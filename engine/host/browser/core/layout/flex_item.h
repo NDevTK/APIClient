@@ -20,7 +20,6 @@
 
 #include <lexbor/dom/dom.h>
 
-#include "core/css/css_align.h"
 #include "core/css/css_display.h"
 #include "core/css/css_length.h"
 #include "core/layout/block_flow.h"
@@ -69,19 +68,6 @@ bool flex_container_axis_is_vertical(lxb_dom_element_t *container, FlexAxis axis
    container's content-box extent on that axis where its layout has determined one, and NULL in an intrinsic
    size. A percentage follows Chrome rather than §2.3 (see the definition). */
 CssPx flex_container_gap(lxb_dom_element_t *container, FlexAxis axis, const CssPx *content);
-
-/* The values a flex container is laid out by: css-flexbox-1 §5.1's `flex-direction` and §5.2's `flex-wrap`, and
-   css-align-3's `justify-content` and `align-items`. A `-webkit-box` reads its own properties for them, as Blink lays one
-   out: `-webkit-box-orient` with `-webkit-box-direction`, a single line, `-webkit-box-pack` and `-webkit-box-align`.
-   Named residual. Not covered: an inline child of a `-webkit-box`, whose computed `display` Chrome keeps while it lays it
-   out in an anonymous block; here the child is blockified. Next diff builds: that anonymous item. Absence shows as:
-   getComputedStyle() answering `block` for a `span` in one. */
-CssKeyword flex_container_direction(lxb_dom_element_t *container);
-CssKeyword flex_container_wrap(lxb_dom_element_t *container);
-CssAlign flex_container_justify_content(lxb_dom_element_t *container);
-CssAlign flex_container_align_items(lxb_dom_element_t *container);
-/* Whether `container` is a `-webkit-box`, whose items have no `align-self`. */
-bool flex_container_is_webkit_box(lxb_dom_element_t *container);
 
 /* §5.2's two arms, in §6 "Flex Lines"' words: "A single-line flex container (i.e. one with flex-wrap: nowrap)
    lays out all of its children in a single line, even if that would cause its contents to overflow", versus a
@@ -157,13 +143,11 @@ bool flex_item_is_collapsed(lxb_dom_element_t *item);
    "specified number" / "specified value").
    Shared because §9.9.3 "Flex Item Intrinsic Size Contributions" reads its sign ("if the item is not growable",
    "not shrinkable") and §9.7 "Resolving Flexible Lengths" reads the number (the distribution ratio and its
-   less-than-one sum test). Zero gets no share: §9.7's step 2 freezes such an item. An item of a `-webkit-box` has its
-   `-webkit-box-flex` for both, a negative one zero. */
+   less-than-one sum test). Zero gets no share: §9.7's step 2 freezes such an item. */
 double flex_item_flexibility_factor(lxb_dom_element_t *item, const char *name);
 
 /* css-display-3 §3 "Display Order: the order property"'s ordinal group of element item `item`: `Computed value:
-   specified integer`. §4's anonymous item is unstyleable and takes the `Initial:` 0, at its caller. An item of a
-   `-webkit-box` is ordered by its `-webkit-box-ordinal-group`, whose initial 1 is 0 here. */
+   specified integer`. §4's anonymous item is unstyleable and takes the `Initial:` 0, at its caller. */
 long flex_item_order(lxb_dom_element_t *item);
 
 

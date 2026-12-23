@@ -362,12 +362,6 @@ JSValue event_loop_last_render(JSContext *ctx);
    moment where the wait moved the clock there and the later moment the clock stands at where the asks since the
    frame was computed had already carried it past. Counts the opportunity. */
 void event_loop_set_last_render(JSContext *ctx);
-/* The work on the running flow's reply clock (solver/engine.h's engine_loop_clock) since rendering last had its turn:
-   since the last rendering task ended, or was queued where it has not run yet, or since the agent's origin before the
-   first. A coordinate of the path, so a replay of it reads the same. The setter above states a task's queueing, and
-   the task states its end with event_loop_rendering_turn. */
-int64_t event_loop_since_rendering(JSContext *ctx);
-void event_loop_rendering_turn(JSContext *ctx);
 /* How many times the setter above has run on this timeline: the rendering opportunities taken, per flow. */
 double event_loop_render_opportunities(JSContext *ctx);
 

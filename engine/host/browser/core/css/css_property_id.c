@@ -101,18 +101,6 @@ CssPropertyId css_property_id_of(const char *name)
     return CSS_PROPERTY_INVALID;
 }
 
-CssPropertyId css_property_id_asked(const char *name)
-{
-    CssPropertyId id = css_property_id_of(name);
-
-    CHECKF(id != CSS_PROPERTY_INVALID,
-           "`%s`: a computed value was asked for a property this engine does not derive — it has no row in "
-           "core/css/css_property_id.h. BUILD THAT PROPERTY'S own `Computed value:` line in "
-           "core/css/css_computed_value.c, give it a row, and record the shorthands that can set it in css_shorthand.c",
-           name);
-    return id;
-}
-
 const char *css_property_name(CssPropertyId id)
 {
     DCHECKF((unsigned)id < CSS_PROPERTY_COUNT, "a property name was asked for id %u, which is no row", (unsigned)id);

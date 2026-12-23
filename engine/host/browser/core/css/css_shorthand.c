@@ -3015,9 +3015,7 @@ bool css_shorthand_complete_for(const char *longhand)
         "text-align", "text-align-last",
         /* css-text-4 states no shorthand over these three. */
         "text-transform", "letter-spacing", "word-spacing",
-        "-webkit-box-orient", "-webkit-box-direction", "-webkit-box-align", "-webkit-box-pack", "-webkit-box-flex",
-        "-webkit-box-ordinal-group", "-webkit-line-clamp",
-        "word-break", "line-break", "hyphens", "overflow-wrap", "text-overflow", "text-indent",
+        "word-break", "line-break", "hyphens", "overflow-wrap",
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",
         "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",
         "font-size-adjust", "font-variation-settings",
@@ -3038,9 +3036,8 @@ bool css_shorthand_complete_for(const char *longhand)
            physical corner radii; css-logical-1's flow-relative corner radii are longhands with no shorthand. */
         "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius",
-        /* css-text-decor-4 §2.5's `text-decoration`, a registry row, is the only shorthand over the first four. */
-        "text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color",
-        "text-underline-offset", "text-decoration-skip-ink", "-webkit-text-fill-color",
+        /* css-text-decor-3 §2.4's `text-decoration`, a registry row, is the only shorthand over these three. */
+        "text-decoration-line", "text-decoration-style", "text-decoration-color",
         /* SVG 2 §13.4's and §13.5's paint longhands; no shorthand sets them. */
         "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
         "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",

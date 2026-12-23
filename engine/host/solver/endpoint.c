@@ -97,9 +97,11 @@ typedef struct { int asked; WitSet *set; int stated; int nacts, nset; WitVerify 
                  uint64_t example; int shows;
                  int queued, told, gone; } Witness;
 enum { WIT_ACTS_NONE = INT_MAX };
+/* What the replies of a record's address were, the last of these any was: written after the record exists, a file by its
+   bytes (magic bytes and content type, not a URL suffix) and data by what its script did (named_callback.h). */
+typedef enum { EPR_NONE, EPR_FILE, EPR_DATA } EndpointReply;
 /* `mechanisms` is each EndpointMechanism a sighting was, a navigation that sent a body being the page's code composing a
-   request, and `reply_data` whether its reply was a script that handed data to a function the address names
-   (endpoint_mark_data): what the record is follows from the two (endpoint_kind). */
+   request: what the record is follows from those and the reply (endpoint_kind). */
 /* `prov` is what this record is evidence of, part of its identity rather than a label (endpoint.h has why the
    pending line's most-observed fold is right there and wrong here): every value, exclusion, bound and predicate on
    a record was observed at one grade, because a sighting at another grade cannot reach it. */
@@ -150,7 +152,7 @@ static void spans_free(EpSpans *sp) {
 }
 
 typedef struct { char *method; char *path; Param *params; int np, pcap;
-                 EpHeader *hdrs; int nh, hcap; int reply_data; unsigned mechanisms;
+                 EpHeader *hdrs; int nh, hcap; EndpointReply reply; unsigned mechanisms;
                  int prov; int pre_program; int door;
                  /* `driven` is whose act the sighting was (solver/engine.h's PENDING_DRIVEN_*), part of the
                     identity beside `prov`: a drive's values are offered as examples marked driven, so they may
@@ -279,7 +281,8 @@ static int address_names_nothing(const Endpoint *e) {
 
 static EndpointKind endpoint_kind(const Endpoint *e) {
     DCHECK(e->mechanisms, "a record holds no sighting's mechanism");
-    if (e->reply_data || (e->mechanisms & EPM_CODE))
+    if (e->reply == EPR_FILE) return EPK_ASSET;
+    if (e->reply == EPR_DATA || (e->mechanisms & EPM_CODE))
         return address_names_nothing(e) ? EPK_UNDETERMINED : EPK_CALL;
     return e->mechanisms & EPM_NAVIGATION ? EPK_PAGE : EPK_ASSET;
 }
@@ -3565,11 +3568,14 @@ void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
     thread_work_analysis_end(&a);
 }
 
-/* See endpoint.h. The key is the display spelling `endpoint_record` filed on each record: a concolic request carries its
-   shape to the host (core/fetch/fetch.c), so the string coming back with the reply is that display form, and a scan of it
-   could not be the record's, since its hole mask stayed behind. Every same-(method, path) record is marked, since what
-   the script did is a fact about the address. */
-void endpoint_mark_data(const char *method, const char *url) {
+/* The asset decision's reader: solver/reply_decode.c asks what a reply is (of `computedType`, the one type decision,
+   taken by the zone that read the bytes), and this marks the records whose replies were files. The key is the display spelling `endpoint_record` filed on each
+   record: a concolic request carries its shape to the host (core/fetch/fetch.c), so the string coming back with the
+   reply is that display form, and a scan of it could not be the record's, since its hole mask stayed behind. A component that hands the host a serialization still owes this call the shape: XHR §3.5.1 The
+   open() method parses, and URL Standard §1.3 "Percent-encoded bytes" puts U+007B ({) and U+007D (}) in the path
+   percent-encode set, so a serialization spells holes `%7B…%7D`; core/xhr/xml_http_request.c answers through
+   `xhr_request_address`, whose projection is this display form. Every same-(method, path) record is marked, since what the bytes were is a fact about the address. */
+static void endpoint_mark_reply(const char *method, const char *url, EndpointReply reply) {
     DCHECK(method && *method && url && *url,
            "a verdict on a reply arrived naming no request — the reply register is keyed on the (method, url) pair the "
            "request was owed under, so a verdict missing either half names no record");
@@ -3578,12 +3584,16 @@ void endpoint_mark_data(const char *method, const char *url) {
 
         if (strcmp(spelt_at(i)->text, url) || strcmp(e->method, method)) continue;
         for (int j = endpoint_of_path(method, e->path, -1); j >= 0; j = endpoint_of_path(method, e->path, j))
-            if (!g_eps[j].reply_data) {
-                g_eps[j].reply_data = 1;
+            if (g_eps[j].reply < reply) {
+                g_eps[j].reply = reply;
                 endpoint_touch(j);
             }
     }
 }
+
+void endpoint_mark_asset(const char *method, const char *url) { endpoint_mark_reply(method, url, EPR_FILE); }
+
+void endpoint_mark_data(const char *method, const char *url) { endpoint_mark_reply(method, url, EPR_DATA); }
 
 /* What the emitted array holds, in one walk (endpoint.h). */
 void endpoint_surface_census(long *assets, long *emitted, long *pre_program) {

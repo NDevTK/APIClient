@@ -94,8 +94,8 @@ static FpMain fp_main_terms(lxb_dom_element_t *container, const FlexLineMember *
    "behaves as start" because the axis "is not parallel with either left↔right axis". */
 static double fp_main_share(lxb_dom_element_t *container, CssKeyword v, FpAxes a)
 {
-    CssKeyword direction = flex_container_direction(container);
-    bool start_is_main_start = direction != CSS_KEYWORD_ROW_REVERSE && direction != CSS_KEYWORD_COLUMN_REVERSE;
+    bool start_is_main_start = !css_computed_keyword_is(container, "flex-direction", CSS_KEYWORD_ROW_REVERSE) &&
+                               !css_computed_keyword_is(container, "flex-direction", CSS_KEYWORD_COLUMN_REVERSE);
 
     if (a.main_vertical && (v == CSS_KEYWORD_LEFT || v == CSS_KEYWORD_RIGHT)) v = CSS_KEYWORD_START;
     switch (v) {
@@ -174,7 +174,7 @@ static void fp_line_main(lxb_dom_element_t *container, const FlexLineMember *m, 
        css-align-3 §4.3's fallback, `safe flow-start` or `safe center`, and css-align-3 §4.4's `safe` aligns an
        overflowing subject "as if the alignment mode were flow-start", the main-start side here: with no
        positive free space all three lead with nothing. */
-    jc = flex_container_justify_content(container);
+    jc = css_computed_align(container, "justify-content");
     switch (jc.value) {
     /* css-align-3 §5.1.3 "Flex Containers": `normal` "behaves as stretch", and `stretch` "behaves as
        flex-start" because flex controls main-axis stretching. */
@@ -393,7 +393,7 @@ double flex_position_static_share(lxb_dom_element_t *container, lxb_dom_element_
     double share;
 
     if (main) {
-        align = flex_container_justify_content(container);
+        align = css_computed_align(container, "justify-content");
         /* css-align-3 §5.1.3's `normal` "behaves as stretch", which "behaves as flow-start" in a flex container,
            as does §4.3's `space-between` fallback; `space-around` and `space-evenly` fall back to `center`. */
         switch (align.value) {

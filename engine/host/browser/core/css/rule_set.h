@@ -12,7 +12,6 @@
 #include <stdint.h>
 
 #include <lexbor/css/css.h>
-#include <lexbor/dom/dom.h>
 
 /* What a selector is filed under, and what its ancestor compounds are hashed as. A name's case is folded in every kind, so
    one key serves a document in quirks mode, a no-quirks one and a type selector's two cases (HTML §4.16.2). */
@@ -31,20 +30,6 @@ typedef enum {
 
 /* The element states a selector is filed under, each the name of its RULE_KEY_PSEUDO_CLASS key. */
 typedef enum { RULE_SET_STATE_FOCUS, RULE_SET_STATE_FOCUS_VISIBLE, RULE_SET_STATE_LINK, RULE_SET_STATE_ROOT, RULE_SET_STATES } RuleSetState;
-
-/* The states a selector may name anywhere in it that change with a person's acts, whose change is weighed before it is
-   written (core/css/pseudo_state_change.h). */
-typedef enum {
-    RULE_FEATURE_HOVER, RULE_FEATURE_ACTIVE, RULE_FEATURE_FOCUS, RULE_FEATURE_FOCUS_VISIBLE, RULE_FEATURE_FOCUS_WITHIN,
-    RULE_FEATURE_STATES
-} RuleFeatureState;
-
-/* One place a rule's selector names a state (Blink's RuleFeatureSet): the last simple selector of the compound it stands in,
-   and that of the compound a `:is()`, `:where()` or `:not()` holding it is in, which the same element matches, or NULL. */
-typedef struct {
-    uint32_t                  rule;
-    const lxb_css_selector_t *compound, *outer;
-} RuleFeature;
 
 /* One complex selector of a style rule. */
 typedef struct {
@@ -69,11 +54,6 @@ void rule_set_seal(RuleSet *s);
 uint32_t rule_set_count(const RuleSet *s);
 const RuleData *rule_set_at(const RuleSet *s, uint32_t i);
 const uint16_t *rule_set_hashes(const RuleSet *s, const RuleData *d);
-
-/* The places a selector of the set names `state`, borrowed; and whether `el` may match the compounds of one whatever its
-   states are, from its id, classes, attributes and local name. */
-const RuleFeature *rule_set_features(const RuleSet *s, RuleFeatureState state, uint32_t *n);
-bool rule_feature_admits(const RuleFeature *f, lxb_dom_element_t *el);
 
 /* The hash of a key, equal for two names that differ in ASCII case alone. */
 uint64_t rule_key_hash(RuleKeyKind kind, const lxb_char_t *name, size_t len);

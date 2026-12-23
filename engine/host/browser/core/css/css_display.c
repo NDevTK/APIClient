@@ -25,8 +25,6 @@ static const struct { CssKeyword shortk, outer, inner; } CSS_DISPLAY_SHORT[] = {
     { CSS_KEYWORD_GRID,         CSS_KEYWORD_BLOCK,  CSS_KEYWORD_GRID },
     { CSS_KEYWORD_INLINE_GRID,  CSS_KEYWORD_INLINE, CSS_KEYWORD_GRID },
     { CSS_KEYWORD_RUBY,         CSS_KEYWORD_INLINE, CSS_KEYWORD_RUBY },
-    { CSS_KEYWORD_WEBKIT_BOX,        CSS_KEYWORD_BLOCK,  CSS_KEYWORD_WEBKIT_BOX },
-    { CSS_KEYWORD_WEBKIT_INLINE_BOX, CSS_KEYWORD_INLINE, CSS_KEYWORD_WEBKIT_BOX },
 };
 
 #define CSS_DISPLAY_N(t) (sizeof(t) / sizeof((t)[0]))
@@ -34,7 +32,7 @@ static const struct { CssKeyword shortk, outer, inner; } CSS_DISPLAY_SHORT[] = {
 
 CssDisplay css_display_pair(CssKeyword outer, CssKeyword inner, bool list_item)
 {
-    CssDisplay d = { CSS_DISPLAY_PAIR, outer, inner, list_item, false, CSS_KEYWORD_INVALID };
+    CssDisplay d = { CSS_DISPLAY_PAIR, outer, inner, list_item, CSS_KEYWORD_INVALID };
     unsigned k;
 
     /* §2.3's `list-item` alone is `block flow list-item`. */
@@ -50,7 +48,7 @@ CssDisplay css_display_pair(CssKeyword outer, CssKeyword inner, bool list_item)
 
 static CssDisplay css_display_keyword(CssDisplayKind kind, CssKeyword k)
 {
-    CssDisplay d = { kind, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false, false, k };
+    CssDisplay d = { kind, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false, k };
 
     return d;
 }
@@ -188,11 +186,6 @@ char *css_display_serialize(CssDisplay d)
     /* `block ruby`, and a `run-in` box of an inner type other than flow: no single keyword says them. */
     snprintf(buf, sizeof buf, "%s %s", css_keyword_name(d.outer), css_keyword_name(d.inner));
     return css_display_strdup(buf);
-}
-
-bool css_display_is_flex(CssDisplay d)
-{
-    return d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_WEBKIT_BOX);
 }
 
 bool css_display_is_box(CssDisplay d, CssKeyword k)

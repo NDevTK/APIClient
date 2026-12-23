@@ -36,12 +36,8 @@ struct FpSlot;
 typedef struct {
     struct FpSlot  *tab;
     size_t          cap, used;
-    uint32_t        restyles;   /* flow_placement_record_restyled's calls */
 } FlowPlacementRecord;
 void flow_placement_record_release(FlowPlacementRecord *r);
-/* The styles the record's boxes were laid out by were let go while its layout stands (layout_job_restyled): what it says
-   of styles already asked holds no more. */
-void flow_placement_record_restyled(FlowPlacementRecord *r);
 /* The bytes the record's allocations asked for: its table, its entries and their anonymous box and float lists. */
 size_t flow_placement_record_bytes(const FlowPlacementRecord *r);
 
@@ -188,7 +184,7 @@ void flow_placement_inline_context_record(const lxb_dom_element_t *el, bool esta
 bool flow_placement_inline_context_peek(const lxb_dom_element_t *el, bool *out);
 
 /* core/layout/box_tree.h's children style ask over `box`: the last member it asked, which the next ask steps on
-   from, or the end once every member is asked. One held before the record was restyled is none. */
+   from, or the end once every member is asked. */
 void flow_placement_children_style_hold(const lxb_dom_element_t *box, BoxTreeChild asked);
 bool flow_placement_children_style_peek(const lxb_dom_element_t *box, BoxTreeChild *out);
 

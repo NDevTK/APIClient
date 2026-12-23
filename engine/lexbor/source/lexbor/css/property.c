@@ -2696,60 +2696,6 @@ lxb_css_property_column_width_serialize(const void *property, lexbor_serialize_c
 }
 
 void *
-lxb_css_property__webkit_box_flex_create(lxb_css_memory_t *memory)
-{
-    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_box_flex_t));
-}
-
-void *
-lxb_css_property__webkit_box_flex_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
-{
-    return lxb_css_property__undef_destroy(memory, property, self_destroy);
-}
-
-lxb_status_t
-lxb_css_property__webkit_box_flex_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
-{
-    return lxb_css_value_number_type_sr(property, cb, ctx);
-}
-
-void *
-lxb_css_property__webkit_box_ordinal_group_create(lxb_css_memory_t *memory)
-{
-    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_box_ordinal_group_t));
-}
-
-void *
-lxb_css_property__webkit_box_ordinal_group_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
-{
-    return lxb_css_property__undef_destroy(memory, property, self_destroy);
-}
-
-lxb_status_t
-lxb_css_property__webkit_box_ordinal_group_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
-{
-    return lxb_css_value_integer_type_sr(property, cb, ctx);
-}
-
-void *
-lxb_css_property__webkit_line_clamp_create(lxb_css_memory_t *memory)
-{
-    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_line_clamp_t));
-}
-
-void *
-lxb_css_property__webkit_line_clamp_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
-{
-    return lxb_css_property__undef_destroy(memory, property, self_destroy);
-}
-
-lxb_status_t
-lxb_css_property__webkit_line_clamp_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
-{
-    return lxb_css_value_integer_type_sr(property, cb, ctx);
-}
-
-void *
 lxb_css_property_column_count_create(lxb_css_memory_t *memory)
 {
     return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_column_count_t));
@@ -4609,12 +4555,6 @@ LXB_API void *
 lxb_css_property_text_overflow_destroy(lxb_css_memory_t *memory,
                                        void *style, bool self_destroy)
 {
-    lxb_css_property_text_overflow_t *to = style;
-
-    if (to != NULL && to->string.data != NULL) {
-        (void) lexbor_str_destroy(&to->string, memory->mraw, false);
-    }
-
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -4623,10 +4563,6 @@ lxb_css_property_text_overflow_serialize(const void *style,
                                          lexbor_serialize_cb_f cb, void *ctx)
 {
     const lxb_css_property_text_overflow_t *to = style;
-
-    if (to->type == LXB_CSS_VALUE__STRING) {
-        return lxb_css_serialize_string(to->string.data, to->string.length, cb, ctx);
-    }
 
     return lxb_css_value_serialize(to->type, cb, ctx);
 }
@@ -4758,61 +4694,6 @@ lxb_css_property_text_decoration_color_serialize(const void *style,
     return lxb_css_property_color_serialize(style, cb, ctx);
 }
 
-LXB_API void *
-lxb_css_property_text_decoration_thickness_create(lxb_css_memory_t *memory)
-{
-    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_text_decoration_thickness_t));
-}
-
-LXB_API void *
-lxb_css_property_text_decoration_thickness_destroy(lxb_css_memory_t *memory, void *style, bool self_destroy)
-{
-    return lxb_css_property__undef_destroy(memory, style, self_destroy);
-}
-
-LXB_API lxb_status_t
-lxb_css_property_text_decoration_thickness_serialize(const void *style, lexbor_serialize_cb_f cb, void *ctx)
-{
-    return lxb_css_value_length_percentage_sr(style, cb, ctx);
-}
-
-LXB_API void *
-lxb_css_property_text_underline_offset_create(lxb_css_memory_t *memory)
-{
-    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_text_underline_offset_t));
-}
-
-LXB_API void *
-lxb_css_property_text_underline_offset_destroy(lxb_css_memory_t *memory, void *style, bool self_destroy)
-{
-    return lxb_css_property__undef_destroy(memory, style, self_destroy);
-}
-
-LXB_API lxb_status_t
-lxb_css_property_text_underline_offset_serialize(const void *style, lexbor_serialize_cb_f cb, void *ctx)
-{
-    return lxb_css_value_length_percentage_sr(style, cb, ctx);
-}
-
-LXB_API void *
-lxb_css_property__webkit_text_fill_color_create(lxb_css_memory_t *memory)
-{
-    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_text_fill_color_t));
-}
-
-LXB_API void *
-lxb_css_property__webkit_text_fill_color_destroy(lxb_css_memory_t *memory, void *style, bool self_destroy)
-{
-    lxb_css_value_color_destroy(memory->mraw, style);
-    return lxb_css_property__undef_destroy(memory, style, self_destroy);
-}
-
-LXB_API lxb_status_t
-lxb_css_property__webkit_text_fill_color_serialize(const void *style, lexbor_serialize_cb_f cb, void *ctx)
-{
-    return lxb_css_property_color_serialize(style, cb, ctx);
-}
-
 /* Text-decoration. */
 
 LXB_API void *
@@ -4859,19 +4740,6 @@ lxb_css_property_text_decoration_serialize(const void *style,
         itis = true;
     }
 
-    if (td->thickness.type != LXB_CSS_VALUE__UNDEF) {
-        if (itis) {
-            lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
-        }
-
-        status = lxb_css_property_text_decoration_thickness_serialize(&td->thickness, cb, ctx);
-        if (status != LXB_STATUS_OK) {
-            return status;
-        }
-
-        itis = true;
-    }
-
     if (td->style.type != LXB_CSS_VALUE__UNDEF) {
         if (itis) {
             lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
@@ -4898,9 +4766,9 @@ lxb_css_property_text_decoration_serialize(const void *style,
     return LXB_STATUS_OK;
 }
 
-/* css-text-decor-4 §2.5 "Text Decoration Shorthand: the text-decoration property" sets text-decoration-line, -thickness,
-   -style and -color; "omitted values are set to their initial values". A CSS-wide keyword, held in `line.type`, sets all
-   four. */
+/* css-text-decor-3 §2.4 "Text Decoration Shorthand: the text-decoration property" sets
+   text-decoration-line, text-decoration-style and text-decoration-color; "omitted values are set to their
+   initial values". A CSS-wide keyword, held in `line.type`, sets all three. */
 LXB_API void *
 lxb_css_property_text_decoration_longhand(lxb_css_memory_t *memory, const void *style,
                                           size_t index)
@@ -4908,7 +4776,6 @@ lxb_css_property_text_decoration_longhand(lxb_css_memory_t *memory, const void *
     const lxb_css_property_text_decoration_t *td = style;
     bool wide = lxb_css_property_value_is_wide(td->line.type);
     lxb_css_property_text_decoration_line_t *line;
-    lxb_css_property_text_decoration_thickness_t *thickness;
     lxb_css_property_text_decoration_style_t *st;
     lxb_css_property_text_decoration_color_t *color;
 
@@ -4930,18 +4797,6 @@ lxb_css_property_text_decoration_longhand(lxb_css_memory_t *memory, const void *
     }
 
     if (index == 1) {
-        thickness = lxb_css_property_text_decoration_thickness_create(memory);
-        if (thickness != NULL) {
-            *thickness = td->thickness;
-            if (wide || thickness->type == LXB_CSS_VALUE__UNDEF) {
-                thickness->type = wide ? td->line.type : LXB_CSS_VALUE_AUTO;
-            }
-        }
-
-        return thickness;
-    }
-
-    if (index == 2) {
         st = lxb_css_property_text_decoration_style_create(memory);
         if (st != NULL) {
             st->type = wide ? td->line.type
@@ -4968,25 +4823,24 @@ lxb_css_property_text_decoration_longhand(lxb_css_memory_t *memory, const void *
     return color;
 }
 
-/* The shorthand holding the four longhands' values, each omitted where it holds its initial value, which the
-   shorthand would set it to; `none` when all four do. A CSS-wide keyword composes only when all four hold
+/* The shorthand holding the three longhands' values, each omitted where it holds its initial value, which the
+   shorthand would set it to; `none` when all three do. A CSS-wide keyword composes only when all three hold
    the same one. */
 LXB_API lxb_status_t
 lxb_css_property_text_decoration_compose(lxb_css_memory_t *memory,
                                          const void *const *values, void **out)
 {
     const lxb_css_property_text_decoration_line_t *line = values[0];
-    const lxb_css_property_text_decoration_thickness_t *thickness = values[1];
-    const lxb_css_property_text_decoration_style_t *st = values[2];
-    const lxb_css_property_text_decoration_color_t *color = values[3];
+    const lxb_css_property_text_decoration_style_t *st = values[1];
+    const lxb_css_property_text_decoration_color_t *color = values[2];
     lxb_css_property_text_decoration_t *td;
 
     *out = NULL;
 
     if (lxb_css_property_value_is_wide(line->type) || lxb_css_property_value_is_wide(st->type)
-        || lxb_css_property_value_is_wide(color->type) || lxb_css_property_value_is_wide(thickness->type))
+        || lxb_css_property_value_is_wide(color->type))
     {
-        if (line->type != st->type || line->type != color->type || line->type != thickness->type) {
+        if (line->type != st->type || line->type != color->type) {
             return LXB_STATUS_OK;
         }
     }
@@ -4997,15 +4851,10 @@ lxb_css_property_text_decoration_compose(lxb_css_memory_t *memory,
     }
 
     td->line = *line;
-    td->thickness.type = LXB_CSS_VALUE__UNDEF;
     td->style.type = LXB_CSS_VALUE__UNDEF;
     td->color.type = LXB_CSS_VALUE__UNDEF;
 
     if (!lxb_css_property_value_is_wide(line->type)) {
-        if (thickness->type != LXB_CSS_VALUE_AUTO) {
-            td->thickness = *thickness;
-        }
-
         if (st->type != LXB_CSS_TEXT_DECORATION_STYLE_SOLID) {
             td->style = *st;
         }
@@ -5018,8 +4867,7 @@ lxb_css_property_text_decoration_compose(lxb_css_memory_t *memory,
         }
 
         if (line->type == LXB_CSS_TEXT_DECORATION_LINE_NONE
-            && (td->style.type != LXB_CSS_VALUE__UNDEF || td->color.type != LXB_CSS_VALUE__UNDEF
-                || td->thickness.type != LXB_CSS_VALUE__UNDEF))
+            && (td->style.type != LXB_CSS_VALUE__UNDEF || td->color.type != LXB_CSS_VALUE__UNDEF))
         {
             td->line.type = LXB_CSS_VALUE__UNDEF;
         }

@@ -109,9 +109,6 @@ void report_exception_set_dedicated_worker_terms(bool (*implements)(JSValueConst
  * scheduler happens to hold. `exception` is BORROWED (the caller took it off the context with
  * JS_GetException and owns it); the frame dups it. Returns the handle JS_FlowNew returns. */
 JSValue *report_exception_flow(JSContext *ctx, JSValueConst exception);
-/* A function of the realm `ctx` whose call with an exception reports it for that realm's global, for a report a
-   scheduler queues: a callback invoked with "report" as its exception behaviour. Owned. */
-JSValue report_exception_callee(JSContext *ctx);
 
 /* A report with §8.1.4.6's omitError at its default, false: errorInfo is extracted from the exception. */
 void report_exception_work_start(ReportExceptionWork *w);

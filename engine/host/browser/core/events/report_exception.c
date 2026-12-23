@@ -409,23 +409,12 @@ JSValue extract_error_information(JSContext *ctx, JSValueConst exception, const 
 {
     char *owned = NULL;
     const char *what = JS_DiagCString(ctx, exception, &owned);
-    char *said;
-    JSValue message;
+    JSValue message = JS_NewString(ctx, what ? what : "Uncaught exception");
     char *path;
     uint32_t line = 0, col = 0;
     JSValue filename;
     JSValue ev;
 
-    /* The message is implementation-defined: Chrome 159 writes "Uncaught " and the value's string.
-       Named residual. Not covered: a Symbol, and an object that is no error, whose string Chrome takes from the
-       page's own toString. Next diff builds: that ToString as a step request of the extracting stage. Absence shows as: an
-       `error` event whose message for a thrown plain object is not "Uncaught [object Object]". */
-    said = lexbor_malloc(sizeof "Uncaught exception" + (what ? strlen(what) : 0));
-    CHECK(said != NULL, "§8.1.4.6's message could not be allocated");
-    strcpy(said, "Uncaught ");
-    strcat(said, what ? what : "exception");
-    message = JS_NewString(ctx, said);
-    lexbor_free(said);
     path = report_exception_position(ctx, exception, &line, &col);
     filename = JS_NewString(ctx, path);
     free(path);
@@ -609,24 +598,21 @@ static const JSTrampStepDef js_report_flow_def = {
     .steps = RXF_STEPS
 };
 
-/* Minted per report: `js_call_c_function` takes the callee's own realm, so the object decides which global
-   §8.1.4.6 reports for, and one held in a static would report every document's errors for the first. */
-JSValue report_exception_callee(JSContext *ctx)
-{
-    JSValue fn;
-
-    DCHECK(g_ready, "a report was asked for before this component was declared, so the error reporting mode has no "
-                    "key and step 6 cannot be asked");
-    fn = JS_NewCFunction2(ctx, NULL, "reportAnException", 1, JS_CFUNC_step, g_flow_stepid);
-    CHECK(!JS_IsException(fn), "§8.1.4.6's report callee could not be allocated");
-    return fn;
-}
-
 JSValue *report_exception_flow(JSContext *ctx, JSValueConst exception)
 {
-    JSValue fn = report_exception_callee(ctx);
+    JSValue fn;
     JSValue *base;
 
+    DCHECK(g_ready, "a classic script's abrupt completion asked for §8.1.4.4 step 8's report before this "
+                    "component was declared — the error reporting mode has no key, so step 6 cannot be asked");
+    /* MINTED IN THE REALM THAT USES IT, per report. `js_call_c_function` takes the callee's own realm, so this
+       object is what decides WHICH global §8.1.4.6 reports for — "script's settings object's global object",
+       which is the realm the program was compiled in and not the one the scheduler happens to hold. A function
+       held in a static would answer every document's report with the first document's ctx, which is the
+       per-realm defect §Browser-half names; there is nothing to cache here anyway, since a report is the
+       thing that just went wrong. */
+    fn = JS_NewCFunction2(ctx, NULL, "reportAnException", 1, JS_CFUNC_step, g_flow_stepid);
+    CHECK(!JS_IsException(fn), "§8.1.4.4 step 8's report callee could not be allocated");
     /* take_result FALSE — HTML §8.1.4.6 "Runtime script errors"' report an exception has no completion value
        to hand anybody: what its frame owes the scheduler is whether it ITSELF completed abruptly, which is
        the throw, and which arrives through `pres` either way. */

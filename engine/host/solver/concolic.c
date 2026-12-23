@@ -4,7 +4,6 @@
 #include "quickjs-step.h"
 #include "libregexp.h"        /* the string domain a delivery is composed from (domain_of) */
 #include "solver/absent.h"
-#include "solver/driven_function.h"
 #include "solver/flow.h"
 #include "solver/pending.h"   /* the session's context, which a JSON row's quoting runs in (json_row_compose) */
 #include "solver/decide.h"    /* the one speller of a constraint key */
@@ -9002,14 +9001,6 @@ JSValue concolic_example_string(JSContext *ctx, JSValueConst v) {
     return s;
 }
 
-/* Whether `op` over these two examples runs none of the page's code: two primitives, or §7.2.13 IsLooselyEqual
-   against null or undefined, whose steps answer an Object or a Symbol there without a ToPrimitive. */
-static int equality_operable(JSValueConst exa, JSValueConst exb, JSConcolicEqOp op) {
-    if (example_operable(exa) && example_operable(exb)) return 1;
-    return op == JS_CONCOLIC_EQ_LOOSE &&
-           (JS_IsNull(exa) || JS_IsUndefined(exa) || JS_IsNull(exb) || JS_IsUndefined(exb));
-}
-
 /* The comparison's own example: the engine's real equality run over values the run already holds
  * (`JS_IsStrictEqual` is §7.2.14, `JS_IsEqual` is §7.2.13), never a re-implementation of either. The caller
  * states which algorithm through `op`, which matters because `"1" == 1` is true and `"1" === 1` is false.
@@ -9028,7 +9019,7 @@ static JSValue cmp_example(JSContext *ctx, JSValueConst a, JSValueConst b, int c
     int havb = cb ? concolic_example_present(b) : 1;
     JSValue out = JS_UNDEFINED;
 
-    if (hava && havb && equality_operable(exa, exb, op)) {
+    if (hava && havb && example_operable(exa) && example_operable(exb)) {
         int eq;
         DCHECK(!concolic_is(exa) && !concolic_is(exb),
                "an example that is itself a concolic value reached the real comparison — `JS_IsEqual` would "
@@ -9046,7 +9037,7 @@ static JSValue cmp_example(JSContext *ctx, JSValueConst a, JSValueConst b, int c
             /* §7.2.13's only failure is an abrupt ToPrimitive, which the operand test above makes unreachable;
                a -1 means the two disagree about the operands, and the pending throw would surface in the
                page's next statement as a TypeError it never wrote. */
-            CHECK(eq >= 0, "concolic ==: 7.2.13 IsLooselyEqual refused two operands it needs no ToPrimitive for");
+            CHECK(eq >= 0, "concolic ==: 7.2.13 IsLooselyEqual refused two operands that carry no object");
         }
         out = JS_NewBool(ctx, eq ^ (is_neq ? 1 : 0));
     } else if (hava && havb && op != JS_CONCOLIC_EQ_LOOSE &&
@@ -12551,7 +12542,6 @@ void concolic_free(JSContext *ctx)
        and its precondition rows are claims in the registry below, so it is released before that registry's
        emptiness is asserted. */
     absent_free();
-    driven_functions_release();
     concolic_undeclare_sources(JSON_ROW_COMPONENT);   /* this component's own claims (concolic_declare_json_source) */
 #if APICLIENT_DEV
     if (g_srcs_n != 0)

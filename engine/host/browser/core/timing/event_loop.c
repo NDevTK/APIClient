@@ -21,7 +21,7 @@
 static int g_slot = -1;
 static JSAtom  g_atom_now = JS_ATOM_NULL, g_atom_render = JS_ATOM_NULL, g_atom_seq = JS_ATOM_NULL,
                g_atom_nest = JS_ATOM_NULL, g_atom_at = JS_ATOM_NULL, g_atom_licence = JS_ATOM_NULL,
-               g_atom_frames = JS_ATOM_NULL, g_atom_origin = JS_ATOM_NULL, g_atom_rendered_at = JS_ATOM_NULL;
+               g_atom_frames = JS_ATOM_NULL, g_atom_origin = JS_ATOM_NULL;
 
 /* A FIELD OF THE RECORD, as the VALUE it is. OWNED. The two moments may be unknown external input; the
    insertion counter may not, and el_num_get below is where that half is asserted. */
@@ -156,7 +156,6 @@ static void event_loop_agent_install(JSContext *ctx, JSAgentRecord *agent)
 
         JS_SetProperty(ctx, rec, g_atom_at, JS_NewFloat64(ctx, r));
         JS_SetProperty(ctx, rec, g_atom_origin, JS_NewFloat64(ctx, r));
-        JS_SetProperty(ctx, rec, g_atom_rendered_at, JS_NewFloat64(ctx, r));
     }
     /* 1 between event_loop_deadline_first answering that a deadline comes before the owed replies and the move
        to it; a per-flow fact, so it rides the delta like the clock. */
@@ -179,7 +178,6 @@ void event_loop_init(JSContext *ctx)
     DCHECK(g_slot < 0, "event_loop_init ran twice in one runtime — its slot is registration every agent shares");
     g_atom_now = JS_NewAtom(ctx, "eventLoopNow");
     g_atom_render = JS_NewAtom(ctx, "lastRenderOpportunityTime");
-    g_atom_rendered_at = JS_NewAtom(ctx, "replyClockAtRendering");
     g_atom_seq = JS_NewAtom(ctx, "taskInsertionOrder");
     g_atom_nest = JS_NewAtom(ctx, "runningTimerNestingLevel");
     g_atom_at = JS_NewAtom(ctx, "replyClockAtBase");
@@ -188,7 +186,7 @@ void event_loop_init(JSContext *ctx)
     g_atom_frames = JS_NewAtom(ctx, "renderOpportunitiesTaken");
     CHECK(g_atom_now != JS_ATOM_NULL && g_atom_render != JS_ATOM_NULL && g_atom_seq != JS_ATOM_NULL
           && g_atom_nest != JS_ATOM_NULL && g_atom_at != JS_ATOM_NULL && g_atom_licence != JS_ATOM_NULL
-          && g_atom_frames != JS_ATOM_NULL && g_atom_origin != JS_ATOM_NULL && g_atom_rendered_at != JS_ATOM_NULL,
+          && g_atom_frames != JS_ATOM_NULL && g_atom_origin != JS_ATOM_NULL,
           "event loop: the record's own keys could not be interned");
     g_slot = JS_NewAgentSlot(JS_GetRuntime(ctx));
     agent_declare_install(event_loop_agent_install);
@@ -202,8 +200,6 @@ void event_loop_init(JSContext *ctx)
                      "HTML §8.1.7 Event loops's virtual-clock key on that record");
     agent_state_atom("event_loop", &g_atom_render,
                      "HTML §8.1.7.1 Definitions' last-render-opportunity-time key on that record");
-    agent_state_atom("event_loop", &g_atom_rendered_at,
-                     "the key on that record naming the reply clock where rendering last had its turn");
     agent_state_atom("event_loop", &g_atom_seq,
                      "HTML §8.1.7 Event loops's task-insertion-order key on that record");
     agent_state_atom("event_loop", &g_atom_nest,
@@ -241,7 +237,6 @@ void event_loop_free(JSRuntime *rt)
     g_slot = -1;
     JS_FreeAtomRT(rt, g_atom_now);
     JS_FreeAtomRT(rt, g_atom_render);
-    JS_FreeAtomRT(rt, g_atom_rendered_at);
     JS_FreeAtomRT(rt, g_atom_seq);
     JS_FreeAtomRT(rt, g_atom_nest);
     JS_FreeAtomRT(rt, g_atom_at);
@@ -249,7 +244,7 @@ void event_loop_free(JSRuntime *rt)
     JS_FreeAtomRT(rt, g_atom_frames);
     JS_FreeAtomRT(rt, g_atom_origin);
     g_atom_now = g_atom_render = g_atom_seq = g_atom_nest = g_atom_at = g_atom_licence = JS_ATOM_NULL;
-    g_atom_frames = g_atom_origin = g_atom_rendered_at = JS_ATOM_NULL;
+    g_atom_frames = g_atom_origin = JS_ATOM_NULL;
 }
 
 /* The moment of reply-clock unit `u` past an agent's origin, in ms: one division of the whole count, so a unit
@@ -844,19 +839,11 @@ bool event_loop_paced_wait(JSContext *ctx)
     JSValue best = JS_UNDEFINED, now;
     EventLoopDeadlineName name;
     bool holds = false;
-    int src;
 
     if (!engine_clock_paced()) return false;
-    if ((src = el_earliest_deadline(ctx, &best, &name)) >= 0) {
+    if (el_earliest_deadline(ctx, &best, &name) >= 0) {
         now = event_loop_now(ctx);
-        holds = event_loop_before(ctx, now, best);
-        /* An arrival at hand is due first by its example, and the path may be the one whose arm puts the deadline
-           first: the race the source's step would ask is asked here, so that arm waits too. */
-        if (holds && el_arrival_at_hand_before(ctx, best))
-            holds = event_loop_race_commutes(ctx, (EventLoopDeadline)src)
-                  ? event_loop_deadline_first_commuting(ctx, best, name.s)
-                  : event_loop_deadline_first(ctx, (EventLoopDeadline)src, best, name.s);
-        holds = holds && el_paced_holds(ctx, best);
+        holds = event_loop_before(ctx, now, best) && !el_arrival_at_hand_before(ctx, best) && el_paced_holds(ctx, best);
         JS_FreeValue(ctx, now);
     }
     JS_FreeValue(ctx, best);
@@ -1067,17 +1054,6 @@ void event_loop_reach(JSContext *ctx, JSValueConst when, JSValueConst due)
 
 JSValue event_loop_last_render(JSContext *ctx) { return el_get(ctx, g_atom_render); }
 
-int64_t event_loop_since_rendering(JSContext *ctx)
-{
-    int64_t at = (int64_t)el_num_get(ctx, g_atom_rendered_at), now = engine_loop_clock();
-
-    DCHECKF(now >= at, "rendering last had its turn at reply clock %lld, past the running flow's %lld", (long long)at,
-            (long long)now);
-    return now - at;
-}
-
-void event_loop_rendering_turn(JSContext *ctx) { el_num_set(ctx, g_atom_rendered_at, (double)engine_loop_clock()); }
-
 void event_loop_set_last_render(JSContext *ctx)
 {
     /* THE CLOCK'S VALUE, not the base field — §8.1.7.3 Processing model's in-parallel list step 2 says "Set
@@ -1086,7 +1062,6 @@ void event_loop_set_last_render(JSContext *ctx)
     JSValue now = event_loop_now(ctx);
 
     el_set(ctx, g_atom_render, now);
-    event_loop_rendering_turn(ctx);
     JS_FreeValue(ctx, now);
     el_num_set(ctx, g_atom_frames, el_num_get(ctx, g_atom_frames) + 1);
 }

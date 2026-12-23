@@ -9,6 +9,7 @@ use apiclient_view::endpoint::{
     Basis, GroupKey, ObservedRequest, ObservedRow, Outcome, Part, RequestKind,
 };
 use apiclient_view::surface::{Body, BodyContent, Domain, Example, Param, Provenance};
+use mime_sniff::MimeType;
 use url::Url;
 
 use crate::operation::Stated;
@@ -42,9 +43,16 @@ fn kind_of(x: &Exchange) -> RequestKind {
             RequestKind::Page
         }
         "document" | "embed" | "frame" | "iframe" | "object" => RequestKind::Call,
-        // Fetch §2.2.5 Requests: `fetch()`, XMLHttpRequest, sendBeacon() and EventSource have the empty destination. The
-        // page's own code reads what they answer, a script's text too, so the reply's type decides nothing.
-        "" | "websocket" => RequestKind::Call,
+        // Fetch §2.2.5 Requests: `fetch()`, XMLHttpRequest, sendBeacon() and EventSource have the empty destination.
+        "" | "websocket" => match &x.outcome {
+            Outcome::Answered { mime, .. }
+                if MimeType::parse(mime)
+                    .is_some_and(|m| mime_sniff::static_file_essence(&m.essence())) =>
+            {
+                RequestKind::Asset
+            }
+            _ => RequestKind::Call,
+        },
         _ => RequestKind::Asset,
     }
 }
@@ -563,14 +571,14 @@ pub mod tests {
         assert_eq!(template, "/s/");
     }
 
-    /// What a request is follows from who asks for it, never from its address or its reply's type.
+    /// What a request is follows from who loads it and what its reply is, never from its address.
     #[test]
     fn a_kind_is_a_fact_of_the_exchange() {
         let k = |d: &str, mime: &str| kind_of(&exchange("GET", "https://a.test/api.js", d, mime));
         assert_eq!(k("", "application/json"), RequestKind::Call);
         assert_eq!(k("", ""), RequestKind::Call);
-        assert_eq!(k("", "text/javascript"), RequestKind::Call);
-        assert_eq!(k("", "image/svg+xml"), RequestKind::Call);
+        assert_eq!(k("", "text/javascript"), RequestKind::Asset);
+        assert_eq!(k("", "image/svg+xml"), RequestKind::Asset);
         assert_eq!(k("script", "application/json"), RequestKind::Asset);
         assert_eq!(k("iframe", "text/html"), RequestKind::Page);
         let mut post = exchange("POST", "https://a.test/login", "document", "text/html");

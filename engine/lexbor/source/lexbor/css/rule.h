@@ -218,9 +218,6 @@ struct lxb_css_rule_declaration {
         lxb_css_property_row_gap_t               *row_gap;
         lxb_css_property_column_width_t          *column_width;
         lxb_css_property_column_count_t          *column_count;
-        lxb_css_property__webkit_box_flex_t           *_webkit_box_flex;
-        lxb_css_property__webkit_box_ordinal_group_t  *_webkit_box_ordinal_group;
-        lxb_css_property__webkit_line_clamp_t         *_webkit_line_clamp;
         lxb_css_property_column_height_t         *column_height;
         lxb_css_property_columns_t               *columns;
         lxb_css_property_column_gap_t            *column_gap;
@@ -252,9 +249,6 @@ struct lxb_css_rule_declaration {
         lxb_css_property_text_decoration_line_t  *text_decoration_line;
         lxb_css_property_text_decoration_style_t *text_decoration_style;
         lxb_css_property_text_decoration_color_t *text_decoration_color;
-        lxb_css_property_text_decoration_thickness_t *text_decoration_thickness;
-        lxb_css_property_text_underline_offset_t *text_underline_offset;
-        lxb_css_property__webkit_text_fill_color_t *_webkit_text_fill_color;
         lxb_css_property_text_decoration_t       *text_decoration;
         lxb_css_property_fill_t                  *fill;
         lxb_css_property_fill_opacity_t          *fill_opacity;

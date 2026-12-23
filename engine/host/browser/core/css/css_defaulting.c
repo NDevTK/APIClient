@@ -110,7 +110,6 @@ static const char *const CSS_INHERITED[] = {
     "hyphenate-character", "hyphenate-limit-chars", "hyphens", "letter-spacing", "line-break", "line-height",
     "overflow-wrap", "tab-size", "text-align", "text-align-last", "text-autospace",
     "text-combine-upright", "text-emphasis-color", "text-emphasis-position", "text-emphasis-style",
-    "text-decoration-skip-ink", "-webkit-text-fill-color",
     "text-indent", "text-justify", "text-rendering", "text-shadow", "text-size-adjust", "text-spacing-trim",
     "text-transform", "text-underline-offset", "text-underline-position", "text-wrap", "text-wrap-mode",
     "text-wrap-style", "white-space", "white-space-collapse", "word-break", "word-spacing",

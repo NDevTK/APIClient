@@ -69,18 +69,15 @@ bool rendering_frames_shown(void);
    expires before the next frame: the clock is one clock, and a rendering opportunity that stepped over a due
    timer would run the page's frame before the work the page scheduled ahead of it.
    Returns 1 when a rendering task was queued (the driver has work again), 0 when no navigable might have a
-   rendering opportunity or a timer is due first. */
-int rendering_run_opportunity(JSContext *ctx);
-
-/* Beside a ready task, where the clock does not move: whether the next rendering task goes ahead of it (rendering.c's
-   RENDERING_STARVED_MS; the first one as soon as a frame interval has passed), a read; and that task, queued ahead of
-   every arrival. */
-bool rendering_starved(JSContext *ctx);
-void rendering_queue_starved(JSContext *ctx);
+   rendering opportunity or a timer is due first.
+   `due_only` is the ask from a spin of the event loop whose continuation is already runnable: the frame is
+   taken only if its moment is not after the current one, and the clock never moves to reach it. */
+int rendering_run_opportunity(JSContext *ctx, bool due_only);
 
 /* The arms by which rendering_run_opportunity declines an ask, in the order it tests them. */
 typedef enum {
     RENDERING_DECLINE_NO_OPPORTUNITY,   /* in-parallel step 1: no navigable might have a rendering opportunity */
+    RENDERING_DECLINE_FRAME_AHEAD,      /* a spin's ask whose frame is still ahead of the clock */
     RENDERING_DECLINE_TIMER_FIRST,      /* a timer expires before the frame */
     RENDERING_DECLINE_REPLY_OWED,       /* the frame is ahead and, in this timeline, an owed reply arrives first */
     RENDERING_DECLINE_N

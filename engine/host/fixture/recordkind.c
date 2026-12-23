@@ -4,9 +4,9 @@
 static void probes_recordkind(const char *js, Probe *tab, int *n) {
     static const struct { const char *url, *kind, *why; } KIND[] = {
         { "/rk/data.js", "\"kind\":\"call\"", "a fetch() answered with JSON is no call, or its address decided it" },
-        { "/rk/pixel", "\"kind\":\"call\"", "a fetch() is no call because its reply is an image" },
-        { "/rk/style", "\"kind\":\"call\"", "a fetch() is no call because its reply is a style sheet" },
-        { "/rk/code", "\"kind\":\"call\"", "a fetch() is no call because its reply is a script" },
+        { "/rk/pixel", "\"kind\":\"asset\"", "a fetch() whose reply is an image is no asset" },
+        { "/rk/style", "\"kind\":\"asset\"", "a fetch() whose reply is a style sheet is no asset" },
+        { "/rk/code", "\"kind\":\"asset\"", "a fetch() whose reply is a script is no asset" },
         { "/rk/api", "\"kind\":\"asset\"", "an <img>'s address is no asset" },
         { "/rk/both.png", "\"kind\":\"call\"", "an address the page's code also fetches stayed the preload's asset" },
         { "https://x.test/rk/frame", "\"kind\":\"page\"", "a frame's address is no page" },

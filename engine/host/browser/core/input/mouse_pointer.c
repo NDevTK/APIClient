@@ -8,7 +8,7 @@
 #include "core/input/mouse_pointer.h"
 
 #include "core/agent_state.h"
-#include "core/css/pseudo_state_change.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/flat_tree.h"
@@ -73,8 +73,7 @@ void mouse_pointer_set(JSContext *ctx, MousePointerSlot slot, JSValueConst el)
         was = JS_IsNull(old) ? NULL : node_of(old);
         JS_FreeValue(ctx, old);
         if (was == now) return;
-        pseudo_state_designation_changing(ctx, slot == MOUSE_POINTER_HOVER ? RULE_FEATURE_HOVER : RULE_FEATURE_ACTIVE, was,
-                                          now);
+        css_cascade_element_state_written(now != NULL ? now : was);
     }
     record_set(ctx, slot, JS_DupValue(ctx, el));
     if (slot_is_over(slot)) record_set(ctx, MP_STANDS_IN(slot), JS_NewInt32(ctx, 0));

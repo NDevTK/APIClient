@@ -643,7 +643,7 @@ void cow_delta_head_stats(const CowDelta *d, long *entries, long *bytes) {
     if (entries) *entries = d ? d->n : 0;
     if (bytes) *bytes = d ? (long)(sizeof *d + paged_blocks(&d->e.p) + paged_blocks(&d->hash.p)) : 0;
 }
-static void cow_install_chain(JSContext *ctx, CowSeg *want, bool dying);   /* defined with the rest of the chain walk */
+static void cow_install_chain(JSContext *ctx, CowSeg *want);   /* defined with the rest of the chain walk */
 
 /* THREE KEY SPACES SHARE ONE INDEX, AND THE SPACE IS PART OF THE KEY RATHER THAN A PROPERTY OF THE POINTER.
    A cell keys on its JSVarRef, a property slot on (obj pointer, atom), a STATE BLOB on (state kind, the thing
@@ -773,9 +773,6 @@ void cow_set_current(CowDelta *d) {
     DCHECK(g_engine_write_depth == 0,
            "the running flow's delta was swapped inside an engine-bookkeeping write — the bracket would put "
            "the OUTGOING flow's delta back and the incoming flow would run with captures pointed at it");
-    DCHECKF(d == NULL || JS_FlowGen() <= JS_FLOW_GEN_COMPILE || d->fork_gen < JS_FlowGen(),
-            "a flow that last forked at generation %u runs at generation %u, so what it creates reads as shared with its "
-            "siblings", (unsigned)(d ? d->fork_gen : 0), (unsigned)JS_FlowGen());
     g_current = d; JS_SetFlowForkGen(d ? d->fork_gen : 0);
     static_guard_route(d != NULL);
 }
@@ -995,18 +992,20 @@ void cow_state_kind_stats(int kind, long *asks, long *made) {
     if (made) *made = g_state_made[kind];
 }
 
-/* The scheduler's own bookkeeping (cow.h), expressed as "there is no current delta", which every hook here already
-   understands: baseline setup drops its captures the same way. The static guard stays armed: a bookkeeping write is
-   to the heap or to the solver's own statics, neither of which it holds, and a protection change per bracket was
-   most of a fetching page's processor time in a dev build. */
+/* THE SCHEDULER'S OWN BOOKKEEPING — see cow.h. It is expressed as "there is no current delta", which is the
+   statement every hook here already understands (`!g_current` is how baseline setup drops its captures), so
+   nothing else has to learn about it and no hook can be added that forgets to ask. */
 void cow_engine_write_begin(void) {
-    if (g_engine_write_depth++ == 0) { g_engine_write_saved = g_current; g_current = NULL; }
+    if (g_engine_write_depth++ == 0) { g_engine_write_saved = g_current; g_current = NULL; static_guard_route(0); }
 }
 void cow_engine_write_end(void) {
     DCHECK(g_engine_write_depth > 0,
            "cow_engine_write_end with no matching begin — an unbalanced bracket leaves the PAGE's writes "
            "uncaptured from here on, which is cross-flow leakage with nothing to report it");
-    if (--g_engine_write_depth == 0) { g_current = g_engine_write_saved; g_engine_write_saved = NULL; }
+    if (--g_engine_write_depth == 0) {
+        g_current = g_engine_write_saved; g_engine_write_saved = NULL;
+        static_guard_route(g_current != NULL);
+    }
 }
 
 /* The is_state entry's four operations, dispatched by TARGET KIND. One mechanism, three things it captures —
@@ -2286,10 +2285,8 @@ static bool cow_entry_is_layout(const CowEntry *e) {
    before the one below it, because the lower segment's flow-side state is precisely what the upper one's
    restore puts back. The invariant is within ONE frozen unit, whose entries are one flow's writes at one
    instant and are deduped, so no slot appears twice. */
-/* `dying` is whether the unit is being freed: no apply will read its flow side, so none is saved, and the walk asks the
-   allocator for nothing, which a release inside an unfunded sale may not (engine.c's engine_sale_release). */
-static void cow_unapply_entries(JSContext *ctx, const CowEntries *ents, int n, bool dying) {
-    for (int i = 0; !dying && i < n; i++) cow_save_cur(ctx, CowEntries_at(ents, (size_t)i));
+static void cow_unapply_entries(JSContext *ctx, const CowEntries *ents, int n) {
+    for (int i = 0; i < n; i++) cow_save_cur(ctx, CowEntries_at(ents, (size_t)i));
     for (int i = n - 1; i >= 0; i--) {
         CowEntry *e = CowEntries_at(ents, (size_t)i);
         if (!cow_entry_is_layout(e)) cow_restore_base(ctx, e);
@@ -2314,7 +2311,7 @@ void cow_unapply(JSContext *ctx, CowDelta *d) {
            "BASELINE as this flow's state, so the next apply replays the baseline and the flow resumes having "
            "lost every write this delta holds");
     cow_swap_begin();
-    cow_unapply_entries(ctx, &d->e, d->n, false);
+    cow_unapply_entries(ctx, &d->e, d->n);
     d->head_applied = 0;
     g_heads_applied--;
     cow_swap_end();
@@ -2435,7 +2432,7 @@ void cow_apply(JSContext *ctx, CowDelta *d) {
            "value as of the last switch-out, so everything this flow has written since is silently reverted "
            "inside the flow that wrote it");
     cow_swap_begin();
-    cow_install_chain(ctx, d->base, false);
+    cow_install_chain(ctx, d->base);
     cow_apply_entries(ctx, &d->e, d->n, "cow_apply: this flow's own head");
     d->head_applied = 1;
     g_heads_applied++;
@@ -2528,7 +2525,7 @@ CowDelta *cow_delta_fork(JSContext *ctx, CowDelta *src) {
     /* THE FETCH, for an applied delta only: unapply is what puts each entry's branch-point value into `cur`. A
        parked delta's entries hold it already, and running this on one would read the heap of whatever flow IS
        applied and record another timeline's values as this delta's. */
-    if (applied) cow_unapply_entries(ctx, &src->e, src->n, false);
+    if (applied) cow_unapply_entries(ctx, &src->e, src->n);
     cow_entries_each(&src->e, src->n, cow_entries_count_records, NULL);
     /* Sealed at its entry count, so a segment of fewer entries than a leaf is one block of exactly those. */
     paged_seal(&src->e.p, (size_t)src->n);
@@ -2683,65 +2680,13 @@ void cow_swap_stats(long *count, long *total, long *max) {
     if (max)   *max   = g_swap_max;
 }
 
-/* One install in 64 read for how many distinct slots its entries name (cow.h's CowSwapSample). */
-#define COW_SWAP_SAMPLE 64
-static CowSwapSample g_swap_sample;
-CowSwapSample cow_swap_sample(void) { return g_swap_sample; }
-
-typedef struct { CowKey *slots; size_t cap; long distinct; } CowKeySet;
-static void cow_key_set_add(CowKeySet *t, const CowSeg *s) {
-    for (int i = 0; i < s->n; i++) {
-        const CowEntry *e = CowEntries_at(&s->e, (size_t)i);
-        CowKey k;
-        size_t h;
-
-        if (!cow_entry_keyed(e)) { t->distinct++; continue; }
-        k = cow_key(e);
-        h = (size_t)(((uint64_t)(uintptr_t)k.ptr >> 4 ^ (uint64_t)k.tag << 3 ^ (uint64_t)k.space) *
-                     0x9e3779b97f4a7c15ull >> 32) & (t->cap - 1);
-        while (t->slots[h].ptr != NULL &&
-               (t->slots[h].ptr != k.ptr || t->slots[h].tag != k.tag || t->slots[h].space != k.space))
-            h = (h + 1) & (t->cap - 1);
-        if (t->slots[h].ptr == NULL) { t->slots[h] = k; t->distinct++; }
-    }
-}
-
-/* The slots the chains between `from` and `want` name, `touched` entries in all. A table refused leaves the install
-   unread. */
-static void cow_swap_sample_take(const CowSeg *from, const CowSeg *want, const CowSeg *common, long touched) {
-    CowKeySet t = { NULL, 64, 0 };
-
-    while (t.cap < 2 * (size_t)touched) t.cap *= 2;
-    t.slots = calloc(t.cap, sizeof *t.slots);
-    if (t.slots == NULL) return;
-    for (const CowSeg *s = from; s != common; s = s->base) cow_key_set_add(&t, s);
-    for (const CowSeg *s = want; s != common; s = s->base) cow_key_set_add(&t, s);
-    free(t.slots);
-    g_swap_sample.installs++;
-    g_swap_sample.entries += touched;
-    g_swap_sample.slots += t.distinct;
-}
-
-long cow_install_cost(const CowDelta *d) {
-    const CowSeg *a = g_cow_installed, *b = d->base;
-    int da = cow_seg_depth(a), db = cow_seg_depth(b);
-    long n = d->n;
-
-    for (; da > db; da--) { n += a->n; a = a->base; }
-    for (; db > da; db--) { n += b->n; b = b->base; }
-    for (; a != b; a = a->base, b = b->base) n += a->n + b->n;
-    return n;
-}
-
-/* `dying` is whether every segment above `want` on the installed chain is being freed (cow_unapply_entries). */
-static void cow_install_chain(JSContext *ctx, CowSeg *want, bool dying) {
+static void cow_install_chain(JSContext *ctx, CowSeg *want) {
     BookSpan span;
     CowSeg *common, *s;
     long touched = 0;
 
     BOOK_BEGIN(&span, BOOK_COW_INSTALL);
     common = cow_seg_common(g_cow_installed, want, &span);
-    DCHECK(!dying || common == want, "a chain being freed was installed over a segment it does not stand on");
 
     /* THE HEAP MAY NOT MOVE UNDER A CAPTURE'S READ, AND THIS IS THE ONE PLACE IT COULD.
        A capture reads a state off the live heap and writes it into an entry, and the ONE thing that can run
@@ -2762,12 +2707,10 @@ static void cow_install_chain(JSContext *ctx, CowSeg *want, bool dying) {
         DCHECK(!s->out, "the installed chain holds a frozen segment on the disk tier — the segment a resident "
                         "chain reaches is never moved");
         touched += s->n;
-        cow_unapply_entries(ctx, &s->e, s->n, dying);
+        cow_unapply_entries(ctx, &s->e, s->n);
     }
     for (s = want; s != common; s = s->base)
         touched += s->n;
-    if (g_swap_count % COW_SWAP_SAMPLE == 0 && touched > 0)
-        cow_swap_sample_take(g_cow_installed, want, common, touched);
     cow_apply_seg_until(ctx, want, common);
     cow_installed_set(want);
     g_swap_count++;
@@ -2781,7 +2724,7 @@ void cow_install_baseline(JSContext *ctx) {
            "the baseline was installed while captures are routed to a delta — a head standing on the heap "
            "would be left over a chain it was not written against");
     cow_swap_begin();
-    cow_install_chain(ctx, NULL, false);
+    cow_install_chain(ctx, NULL);
     cow_swap_end();
 }
 
@@ -2820,7 +2763,7 @@ void cow_delta_release(JSContext *ctx, CowDelta *d) {
        flow's heap and left `g_cow_installed` NULL under it. */
     cow_swap_begin();   /* the scheduler's own unapply is not a flow's write */
     for (s = d->base; s != surv; s = s->base)
-        if (s == g_cow_installed) { cow_install_chain(ctx, surv, true); break; }
+        if (s == g_cow_installed) { cow_install_chain(ctx, surv); break; }
     cow_swap_end();
     cow_seg_unref(ctx, d->base); d->base = NULL;
     cow_entries_release(ctx, &d->e, d->n);

@@ -1168,12 +1168,8 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
 
         if (layout_job_allowance_spent()) return false;
         if (k->walk.done && !k->in_text) {
-            const CssTextIndent indent = css_computed_text_indent(el);
-            const bool first = block_flow_run_is_first(el, run);
-
             IS_COMMIT(h, {
                 inline_run_walk_end(&k->walk);
-                text_run_measure_set_indent(&k->m, indent, first, css_px(0.0));
                 text_run_measure_finish_begin(&k->m);
                 k->collected = true;
             });

@@ -80,7 +80,6 @@
 #include "core/fonts/run_segmenter.h"
 #include "core/layout/line_break.h"
 #include "core/layout/line_break_tailoring.h"
-#include "core/layout/shaped_string.h"
 #include "core/layout/text_transform.h"
 #include "core/layout/white_space.h"
 
@@ -215,12 +214,15 @@ typedef struct {
     bool has_upper;                 /* the last character's small_caps_has_upper */
 } TextRunShapeRun;
 
-/* css-text-4 §6.3.1 "Hyphenation Control: the hyphens property"'s hyphen a line shows that ends after the U+00AD of
-   `item`. The first of the items of one box that follow each other owns `text`. */
+/* css-text-4 §6.3.1 "Hyphenation Control: the hyphens property"'s hyphen a line shows that ends after the U+00AD of `item`: its
+   glyphs `[glyph_lo, glyph_lo + glyph_n)` in the measurement's, its face and its width, snapped alone as Blink's
+   HyphenResult is. */
 typedef struct {
     size_t item;
-    ShapedString text;
-    bool owns;
+    FontId face;
+    bool synthetic_bold;
+    uint32_t glyph_lo, glyph_n;
+    CssPx width;
 } TextRunHyphen;
 
 /* css-text-3 §4.1.2's per-line sum over `[lo, at)`, taken forward one item at a time so a walk that is still
@@ -234,13 +236,6 @@ typedef struct {
     TextRunLineEnd hung;   /* `sum` less the collapsible spaces after the last kept character: hanging spaces in */
     TextRunLineEnd size;   /* the line `[lo, at)`'s inline size: `hung` less the spaces that hang at its end */
 } TextRunLineSum;
-
-/* css-text-4 §9.1 "First Line Indentation: the text-indent property" over one run: its used size, whether the run's
-   first line is "the first formatted line of a block container", and the two keywords. */
-typedef struct {
-    CssPx size;
-    bool  first, hanging, each_line;
-} TextRunIndent;
 
 /* The running state of one inline formatting context's measurement, written and read only through the entries
    below. */
@@ -258,7 +253,6 @@ typedef struct {
        inline between the two texts. Next diff builds: that box's last text as the character it leaves. Absence shows
        as: `foo<input value=x>bar` under `capitalize` reading `Bar` where Chrome reads `bar`. */
     uint32_t last_cp;
-    TextRunIndent indent;   /* none until `text_run_measure_set_indent` */
     /* [UAX14]'s action at every position of the run's code points (characters, forced breaks, atomics):
        `actions[k]` is the boundary before code point `k`, and `item_of_cp[k]` its item. Written by `finish`,
        which also applies §5.5's U+00A0 tailoring beside an atomic inline (`tr_atomic_nbsp_tailoring`), and
@@ -395,13 +389,6 @@ void text_run_measure_add_float(TextRunMeasure *m, lxb_dom_element_t *style, Css
    collapsible white-space run, as a float does not. */
 void text_run_measure_add_placeholder(TextRunMeasure *m, lxb_dom_element_t *style);
 
-/* The block container's text-indent, a percentage of `basis`: its content width for a fill (css-text-4 §9.1: "refers to
-   block container's own inline-axis inner size"), and zero for an intrinsic size ("percentages must
-   be treated as 0 for the purpose of calculating intrinsic size contributions"). `first` as in TextRunIndent. Set at
-   most once, before `finish_begin` where the two intrinsic answers are read and before `text_run_fill_begin` where
-   the lines are. A run measured without it, such as a label's, has none. */
-void text_run_measure_set_indent(TextRunMeasure *m, CssTextIndent indent, bool first, CssPx basis);
-
 /* Close the collection; nothing may be added afterwards. Each `step` then takes one item or position: the code
    points copied out, [UAX14]'s pass, §5.5's tailoring, and css-sizing-3 §2.1's walk, which sums one item toward
    the next position or takes that position; `done` says the two answers are readable. The pass is kept for the fill; each caller owes
@@ -424,9 +411,6 @@ typedef struct {
     CssPx size;
     bool hyphenated;
 } TextRunLine;
-
-/* `line.size` without the line's indent: zero where the line holds nothing that takes room. */
-CssPx text_run_measure_line_content(const TextRunMeasure *m, TextRunLine line);
 
 /* CSS 2.2 §9.4.2's distribution of an answered run across line boxes at one available width ("the width of a
    line box is determined by a containing block and the presence of floats"), as a walk over the run's code point
@@ -580,8 +564,9 @@ bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i);
    synthesized small capital. */
 CssPx text_run_measure_item_font_size(const TextRunMeasure *m, size_t i);
 
-/* The hyphen a hyphenated line of the fill ends with, drawn at its last item. Borrowed until the release. */
-const ShapedString *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line);
+/* The hyphen a hyphenated line of the fill ends with, drawn at its last item. */
+const TextRunHyphen *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line,
+                                                  const HarfBuzzGlyph **glyphs);
 
 /* Item `i`'s glyphs, for the character kind only: the cluster it begins, in logical order, stored at `*glyphs`
    (borrowed until the release); zero glyphs for a character inside a cluster or a tab. */

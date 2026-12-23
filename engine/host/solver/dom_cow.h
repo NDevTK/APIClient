@@ -385,7 +385,7 @@ void dom_cow_keyed_stats(long asks[DOM_COW_KEYED_CLASSES], long own[DOM_COW_KEYE
    a moment the STANDARD defines, and core/rendering/rendering.c's `rendering_run_opportunity` is where this
    engine reaches one. These two are raised from there; the rows exist to decide whether that moment WORKS as an
    identity, and they are able to say it does not.
-     `dom_cow_rendering_asked`   — at the CALL, ahead of the algorithm's decline arms.
+     `dom_cow_rendering_asked`   — at the CALL, ahead of all four of the algorithm's decline arms.
      `dom_cow_rendering_granted` — where a rendering task is queued (§8.1.7.3's in-parallel list step 3), which
                                    is where the running flow's site-set digest is read and recorded.
    THE ASK IS SEPARATE FROM THE GRANT BECAUSE THE GATE CAN LEGITIMATELY DECLINE — no navigable might have one,

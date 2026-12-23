@@ -1,5 +1,5 @@
-/* What a record is (solver/endpoint.h's ENDPOINT_KINDS): a fact of who asked for the address, never of how the
-   address looks or of the reply's type. */
+/* What a record is (solver/endpoint.h's ENDPOINT_KINDS): a fact of who asked for the address and of the reply's bytes,
+   and never of how the address looks. */
 #ifndef ENGINE_HOST_FIXTURE_RECORDKIND_H
 #define ENGINE_HOST_FIXTURE_RECORDKIND_H
 #ifndef TF_CANVAS_INK

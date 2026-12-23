@@ -14,8 +14,7 @@ static void probes_seedbase(const char *js, Probe *tab, int *n) {
     fold_row(&fd_tt, &fd_why, has,
              "NOT REACHED: no innerHTML record's source is the fragment's `slice(1)`, so the drive of sblate.js's "
              "sbRender never reached its write tainted");
-    fold_row(&fr_tt, &fr_why, has && s_field(js, "innerHTML", "{location.hash}.slice(1)", ",\"firedUnderNoAct\":") &&
-                                   s_num(js, "innerHTML", "{location.hash}.slice(1)", "firedUnderNoAct") > 0,
+    fold_row(&fr_tt, &fr_why, has && s_num(js, "innerHTML", "{location.hash}.slice(1)", "firedUnderNoAct") > 0,
              "the candidate for sbRender's markup write did not fire: its baseline seed refused sblate.js");
     fold_row(&fr_tt, &fr_why, has && s_stage(js, "innerHTML", "{location.hash}.slice(1)") != S_FIRED,
              "the search over sbRender's markup write states a finding, and neither the page nor a person's act calls "

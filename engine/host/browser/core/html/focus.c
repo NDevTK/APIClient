@@ -21,8 +21,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/agent_state.h"
-#include "core/css/pseudo_state_change.h"
-#include "core/rendering/visual_update.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/dom/document.h"
@@ -132,23 +131,18 @@ static void focused_area_designate(JSContext *realm, JSValueConst el, FocusVisib
 {
     JSValue rec = realm_value_get(realm, g_focus_slot), was;
     lxb_dom_node_t *from, *to = node_of(el);
-    bool was_indicated;
 
     DCHECK(JS_IsObject(rec), "a realm was asked to designate a focused area it has no record for");
     was = JS_GetPropertyStr(realm, rec, "el");
     from = node_of(was);
     if (from != to) {
-        was_indicated = focus_record_bool(realm, rec, "indicated");
         JS_SetPropertyStr(realm, rec, "el", JS_DupValue(realm, el));
         JS_SetPropertyStr(realm, rec, "indicated",
                           JS_NewBool(realm, visible == FOCUS_VISIBLE_UNSTATED
                                                 ? !focus_record_bool(realm, rec, "pointer") || focus_takes_text(to)
                                                 : visible == FOCUS_VISIBLE_TRUE));
         /* `:focus` and `:focus-visible` match other elements. */
-        pseudo_state_focus_changing(realm, from, was_indicated, to, focus_record_bool(realm, rec, "indicated"));
-        /* The caret is where the keyboard writes, indicated or not. */
-        if (focus_takes_text(from) || focus_takes_text(to))
-            visual_update_element_ink_changed(lxb_dom_interface_element(to != NULL ? to : from));
+        css_cascade_element_state_written(to != NULL ? to : from);
     }
     JS_FreeValue(realm, was);
     JS_FreeValue(realm, rec);
@@ -184,7 +178,7 @@ void focus_key_pressed(JSContext *docctx)
     if (focus_record_bool(docctx, rec, "pointer")) JS_SetPropertyStr(docctx, rec, "pointer", JS_FALSE);
     if (kind == FA_ELEMENT && !focus_record_bool(docctx, rec, "indicated")) {
         JS_SetPropertyStr(docctx, rec, "indicated", JS_TRUE);
-        pseudo_state_focus_changing(docctx, node_of(el), false, node_of(el), true);
+        css_cascade_element_state_written(node_of(el));
     }
     JS_FreeValue(docctx, rec);
     JS_FreeValue(docctx, el);

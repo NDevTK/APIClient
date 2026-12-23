@@ -13,14 +13,62 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* MIME Sniffing §4.6's image, audio or video, font, ZIP-based and archive groups: bytes a decoder turns into pixels or
-   samples, with no request shape and no address inside. Asked of the type the trusted zone computed over the bytes and
-   stamped on the record (`computedType`, host/modules/mime_sniff): the renderer is told a computed type and never derives
-   one. It says nothing of what the address is, which is who asked for it (endpoint.h's ENDPOINT_KINDS). */
+/* §4.6's ASSET GROUPS, together: a body in one of them is BYTES a decoder turns into pixels or samples, and
+   there is no request shape, no schema and no address inside it.
+   ASKED OF THE TYPE THE HOST COMPUTED AND STAMPED ON THE RECORD, WHICH THIS PROCESS MAY NOT DECIDE FOR ITSELF.
+   Sniffing is a NETWORK-side algorithm: a real browser runs it where the bytes arrive, CORB/ORB gates on its
+   result, and the renderer is TOLD a computed type it never derives from response bytes. This file is the
+   renderer. An engine that sniffs for itself can classify — and then MINE — a cross-origin body a real renderer
+   would have been handed as an opaque, empty response, and the endpoints it takes out of one are surface the
+   page could never have obtained, reported as a finding about the page. That is the same rule CLAUDE.md states
+   for active discovery ("CORS-bounded both ways") arriving from the other direction.
+   AND IT IS NOT THE RAW HEADER EITHER, WHICH IS THE CHANGE THIS PARAGRAPH USED TO ARGUE AGAINST ITSELF. What
+   stood here read `Content-Type` off the record's header list and ran Fetch §3.5 `Content-Type` header's
+   extract-a-MIME-type on it, and defended that as `the server's own STATEMENT, which the renderer legitimately parses`. The parse is
+   legitimate; deciding FROM IT WHAT THE RESOURCE IS is the thing that was already decided, by the zone that
+   held the bytes, one hop earlier — so two zones were answering one question about one response with nothing
+   to make them agree, and the one that could see the body was not the one being believed. `computedType` is
+   that zone's answer (`host/modules/mime_sniff`, where the trusted zone sniffs a type), and reading it is what makes the sniff single-sourced rather than absent.
+   The paragraph that stood here ended "The order is: the plumbing, then the reader." The plumbing is
+   `fetch_reply_new`'s `computed_type` parameter and safeFetch's stamp; this is the reader.
+   NAMED RESIDUAL — THIS PREDICATE ASKS A FIDELITY ANSWER A REPORTING QUESTION, AND THE TWO DIVERGE BY DESIGN.
+     WHAT IS NOT COVERED: `computedType` is MIME Sniffing's computed type, and that standard's
+       §7 "Determining the computed MIME type of a resource" ends "The computed MIME type is the supplied
+       MIME type" — so a resource a server MISLABELS computes the label, faithfully, and no browser says
+       otherwise. This predicate then answers NOT-AN-ASSET for it and the address is kept. The engine is not
+       wrong and neither is safeFetch: what a browser COMPUTES a resource to be and whether an address is a
+       STATIC ASSET RATHER THAN AN ENDPOINT are two questions, and CLAUDE.md states the second as
+       `magic-byte + content-type, not URL suffix` while §7 reaches the bytes at only three of its nine
+       steps and never runs §6.3 "Matching a font type pattern" at all — that one is §8.7 "Sniffing in a
+       font context"'s alone.
+     WHAT THE NEXT DIFF BUILDS: ONE LANDING, the trusted zone's own asset verdict stated BESIDE
+       `computedType` as a second field and read here in place of this predicate — the two-pool shape this
+       codebase has chosen twice rather than a grade on the existing one. The producer alone is a write with
+       no reader and is not a first member; the reader alone has nothing to read. The speller is
+       MIME Sniffing's (host/modules/mime_sniff), so neither half is new logic; what is missing is the field
+       between them.
+     HOW ITS ABSENCE WOULD SHOW: an address on the @H surface whose reply carried a declared type the bytes
+       contradict, reported to a person as an endpoint, with the record's own header list beside it naming the
+       type the server sent. */
 static bool is_asset(const MimeType *m)
 {
     return mime_type_is_image(m) || mime_type_is_audio_or_video(m) ||
            mime_type_is_font(m)  || mime_type_is_zip_based(m) || mime_type_is_archive(m);
+}
+
+/* Whether a resource of this type is a static file: an asset, or a script, a style sheet or a WebAssembly module, whose
+   bodies the readers below and the program delivery still take. */
+static bool is_static_file(const MimeType *m)
+{
+    char *essence;
+    bool file;
+
+    if (is_asset(m) || mime_type_is_javascript(m)) return true;
+    essence = mime_type_essence(m);
+    CHECK(essence, "reply_decode: OOM reading a reply's computed essence");
+    file = !strcmp(essence, "text/css") || !strcmp(essence, "application/wasm");
+    free(essence);
+    return file;
 }
 
 /* DID THE SERVER REFUSE THIS REQUEST — and the question is asked of the STATUS alone, because that is the one
@@ -323,7 +371,8 @@ void reply_decode_learn(JSContext *ctx, const char *method, const char *url, JSV
 
     DCHECK(method != NULL && *method,
            "a reply was read for its content while naming no method — the request it answers was owed under a "
-           "(method, url) pair, and the asserts below name it by that pair");
+           "(method, url) pair, and the asset verdict below is filed under that same pair, so a reply that has "
+           "lost half of its name can only retract the wrong record or none");
     DCHECK(url != NULL && *url,
            "a reply was read for its content while naming no address — every relative address inside a body "
            "resolves against the URL that was fetched, and a reply with none would resolve them against "
@@ -372,6 +421,7 @@ void reply_decode_learn(JSContext *ctx, const char *method, const char *url, JSV
     }
     free(ct);
 
+    if (is_static_file(&computed)) endpoint_mark_asset(method, url);
     if (is_asset(&computed)) {
         mime_type_free(&computed);
         JS_FreeValue(ctx, bodyv);

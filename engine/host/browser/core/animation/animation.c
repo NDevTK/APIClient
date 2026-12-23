@@ -128,44 +128,22 @@ static void an_new_promise(JSContext *ctx, JSValueConst slots, const char *name)
     sset(ctx, slots, k, JS_FALSE);
 }
 
-/* The half `Resolve` or `Reject` of slots `<name>`'s capability, marked settled. OWNED. */
-static JSValue an_capability_half(JSContext *ctx, JSValueConst slots, const char *name, const char *half)
+/* Settle slots `<name>` with `value`: a resolving function runs on a flow base, so it is called as one. */
+static void an_settle(JSContext *ctx, JSValueConst slots, const char *name, bool fulfil, JSValueConst value)
 {
     char k[32];
     JSValue fn;
+    int r;
 
-    snprintf(k, sizeof k, "%s%s", name, half);
+    snprintf(k, sizeof k, "%s%s", name, fulfil ? "Resolve" : "Reject");
     fn = sget(ctx, slots, k);
     DCHECK(JS_IsFunction(ctx, fn), "an Animation's promise has no resolving function — an_new_promise stores both");
-    snprintf(k, sizeof k, "%sSettled", name);
-    sset(ctx, slots, k, JS_TRUE);
-    return fn;
-}
-
-/* Resolve slots `<name>` with `value`, an Animation: ECMAScript §27.5.1.3 CreateResolvingFunctions reads its `then`, which
-   the page may define, so the function is called on a flow base.
-   Named residual. Not covered: a rest inside that call, after which the calling step's births go ahead of the rest of the
-   call's. Next diff builds: each caller's step returning there and going on when the call has ended. Absence shows as: a
-   replay whose stand series parts from its recording's at an animation that starts or finishes. */
-static void an_resolve(JSContext *ctx, JSValueConst slots, const char *name, JSValueConst value)
-{
-    JSValue fn = an_capability_half(ctx, slots, name, "Resolve");
-    int r = JS_CallAsFlow(ctx, fn, value);
-
+    r = JS_CallAsFlow(ctx, fn, value);
     JS_FreeValue(ctx, fn);
     DCHECK(r >= 0, "an Animation's promise resolving function completed abruptly — ECMAScript §27.2.1.3.2's "
                    "resolve turns a throwing `then` getter into a rejection, so the function itself never throws");
-}
-
-/* Reject slots `<name>` with `reason`. It runs no page code and is whole when this returns, so what the aborting step does
-   next follows it on every path; on a flow base it could rest, and the step's own births would go ahead of it. */
-static void an_reject(JSContext *ctx, JSValueConst slots, const char *name, JSValueConst reason)
-{
-    JSValue fn = an_capability_half(ctx, slots, name, "Reject");
-    int r = JS_SettleCapability(ctx, fn, reason);
-
-    JS_FreeValue(ctx, fn);
-    CHECK(r == 0, "rejecting an Animation's promise threw");
+    snprintf(k, sizeof k, "%sSettled", name);
+    sset(ctx, slots, k, JS_TRUE);
 }
 
 static bool an_settled(JSContext *ctx, JSValueConst slots, const char *name)
@@ -193,7 +171,7 @@ static void an_abort(JSContext *ctx, JSValueConst slots, const char *name)
 {
     JSValue err = an_dom_exception(ctx, "AbortError", "The animation was aborted"), p = sget(ctx, slots, name);
 
-    an_reject(ctx, slots, name, err);
+    an_settle(ctx, slots, name, false, err);
     JS_MarkPromiseHandled(ctx, p);
     JS_FreeValue(ctx, p);
     JS_FreeValue(ctx, err);
@@ -430,7 +408,7 @@ static void an_finish_notification_steps(JSContext *ctx, JSValueConst animation,
     JSValue cur, tt, tl, ev, record, end, when;
 
     if (an_play_state(ctx, slots) != AN_FINISHED) return;
-    an_resolve(ctx, slots, "finished", animation);
+    an_settle(ctx, slots, "finished", true, animation);
     cur = an_current_time(ctx, slots);
     tt = an_timeline_time(ctx, slots);
     ev = animation_playback_event_new(ctx, "finish", cur, tt);
@@ -593,7 +571,7 @@ static bool an_set_current_time(JSContext *ctx, JSValueConst animation, JSValueC
         an_apply_pending_rate(ctx, slots);
         sset(ctx, slots, "start", JS_NULL);
         sset(ctx, slots, "task", JS_NewInt32(ctx, AN_TASK_NONE));
-        an_resolve(ctx, slots, "ready", animation);
+        an_settle(ctx, slots, "ready", true, animation);
     }
     an_update_finished_state(ctx, animation, slots, true, false);
     return true;
@@ -618,7 +596,7 @@ static void an_set_start_time(JSContext *ctx, JSValueConst animation, JSValueCon
     }
     if (an_task(ctx, slots) != AN_TASK_NONE) {
         sset(ctx, slots, "task", JS_NewInt32(ctx, AN_TASK_NONE));
-        an_resolve(ctx, slots, "ready", animation);
+        an_settle(ctx, slots, "ready", true, animation);
     }
     an_update_finished_state(ctx, animation, slots, true, false);
     JS_FreeValue(ctx, tt);
@@ -712,7 +690,7 @@ static void an_reset_pending_tasks(JSContext *ctx, JSValueConst animation, JSVal
     an_apply_pending_rate(ctx, slots);
     an_abort(ctx, slots, "ready");
     an_new_promise(ctx, slots, "ready");
-    an_resolve(ctx, slots, "ready", animation);
+    an_settle(ctx, slots, "ready", true, animation);
 }
 
 /* §4.5.14 cancel an animation. */
@@ -776,11 +754,11 @@ static bool an_finish(JSContext *ctx, JSValueConst animation, JSValueConst slots
     if (an_task(ctx, slots) == AN_TASK_PAUSE && sresolved(ctx, slots, "start")) {
         sset(ctx, slots, "hold", JS_NULL);
         sset(ctx, slots, "task", JS_NewInt32(ctx, AN_TASK_NONE));
-        an_resolve(ctx, slots, "ready", animation);
+        an_settle(ctx, slots, "ready", true, animation);
     }
     if (an_task(ctx, slots) == AN_TASK_PLAY && sresolved(ctx, slots, "start")) {
         sset(ctx, slots, "task", JS_NewInt32(ctx, AN_TASK_NONE));
-        an_resolve(ctx, slots, "ready", animation);
+        an_settle(ctx, slots, "ready", true, animation);
     }
     an_update_finished_state(ctx, animation, slots, true, true);
     JS_FreeValue(ctx, tt);
@@ -920,7 +898,7 @@ static void an_run_play_task(JSContext *ctx, JSValueConst animation, JSValueCons
         JS_FreeValue(ctx, match);
         JS_FreeValue(ctx, s);
     }
-    an_resolve(ctx, slots, "ready", animation);
+    an_settle(ctx, slots, "ready", true, animation);
     an_update_finished_state(ctx, animation, slots, false, false);
 }
 
@@ -938,7 +916,7 @@ static void an_run_pause_task(JSContext *ctx, JSValueConst animation, JSValueCon
     }
     an_apply_pending_rate(ctx, slots);
     sset(ctx, slots, "start", JS_NULL);
-    an_resolve(ctx, slots, "ready", animation);
+    an_settle(ctx, slots, "ready", true, animation);
     an_update_finished_state(ctx, animation, slots, false, false);
 }
 
@@ -1301,7 +1279,7 @@ JSValue animation_create(JSContext *ctx, JSValueConst proto, JSValueConst timeli
     JS_DefinePropertyValue(ctx, obj, k, JS_DupValue(ctx, slots), 0);
     JS_FreeAtom(ctx, k);
     /* §4.5.7: the current ready promise is initially resolved with the animation itself. */
-    an_resolve(ctx, slots, "ready", obj);
+    an_settle(ctx, slots, "ready", true, obj);
     an_set_timeline(ctx, obj, slots, timeline);
     JS_FreeValue(ctx, slots);
     return obj;

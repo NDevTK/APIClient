@@ -81,12 +81,12 @@ static CssPx fx_cross_margins_stretch_fit(lxb_dom_element_t *el, bool vertical)
    §9.6 placement all read, so they cannot disagree about `align-self: auto`. See flex_cross_size.h. */
 CssAlign flex_cross_size_resolved_align(lxb_dom_element_t *container, lxb_dom_element_t *item)
 {
-    if (item != NULL && !flex_container_is_webkit_box(container)) {
+    if (item != NULL) {
         CssAlign self = css_computed_align(item, "align-self");
 
         if (self.value != CSS_KEYWORD_AUTO) return self;
     }
-    return flex_container_align_items(container);
+    return css_computed_align(container, "align-items");
 }
 
 /* §8.3's `stretch` antecedent, three conditions: "If the cross size property of the flex item computes to

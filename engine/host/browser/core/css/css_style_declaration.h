@@ -9,7 +9,6 @@
 #include <stdint.h>
 
 #include <lexbor/dom/dom.h>
-#include "core/css/rule_set.h"
 #include "quickjs.h"
 
 void cssom_init(JSContext *ctx);
@@ -30,15 +29,6 @@ void cssom_init(JSContext *ctx);
 char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
 /* The same, borrowed from the element's cascaded style until its record lets it go. */
 const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name);
-/* The properties of `el` with a cascaded value, one a call, as css_cascaded_style_next enumerates them. */
-bool cssom_cascaded_next(lxb_dom_element_t *el, uint32_t *at, const char **name);
-/* What a change of an element state a pseudo-class matches on can reach: no style, styles of which no layout question reads
-   the property, or layout. In that order. */
-typedef enum { CSSOM_STATE_NONE = 0, CSSOM_STATE_INK, CSSOM_STATE_LAYOUT } CssomStateEffect;
-/* What `state` changing on each of the `n` elements `el` reaches through the author rules of every root the entered layout
-   job's styles were resolved under (core/css/rule_set.h's features). It charges nothing. */
-CssomStateEffect cssom_state_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n);
-
 /* The location of the style sheet the declaration that value came from is in, or NULL for an embedded sheet, a style
    attribute and another origin. BORROWED for the current job. */
 const char *cssom_cascaded_sheet(lxb_dom_element_t *el, const char *name);

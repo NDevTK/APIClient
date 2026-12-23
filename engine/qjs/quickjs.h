@@ -912,8 +912,6 @@ JS_EXTERN JSValue JS_GetFunctionProto(JSContext *ctx);
    caller reaching for Web IDL's term gets a defined answer here where its own standard gives none; that is a
    choice the caller is making and states, never a step it is performing. */
 JS_EXTERN JSContext *JS_GetFunctionRealm(JSContext *ctx, JSValueConst func_obj);
-/* The same for a report about the call of `func`: a revoked Proxy, or a value that is no function, answers `ctx`. */
-JS_EXTERN JSContext *JS_GetCallRealm(JSContext *ctx, JSValueConst func);
 
 /* the following functions are used to select the intrinsic object to
    save memory */
@@ -3999,13 +3997,6 @@ JS_EXTERN bool JS_FunctionHasBody(JSValueConst v);
 /* The formal parameter count of a function object with a bytecode body (JSFunctionBytecode.arg_count), the
    count the orphan take hands over beside a body. */
 JS_EXTERN int JS_FunctionArgCount(JSValueConst fn);
-/* Where the page wrote `fn`, a function with a bytecode body, as Error.prototype.stack states a frame's place: its
-   script, line and column, with the name the page's bytes give it (NULL for none). `name` and `script` are the
-   caller's (JS_FreeCString). Answers 0 on allocation failure, with nothing to free. */
-typedef struct { const char *name, *script; int line, column, params_n; } JSFunctionPlace;
-JS_EXTERN int JS_FunctionPlaceRead(JSContext *ctx, JSValueConst fn, JSFunctionPlace *out);
-/* The name of its formal parameter `i`, the caller's, or NULL for one with no name (a pattern). */
-JS_EXTERN const char *JS_FunctionParamName(JSContext *ctx, JSValueConst fn, int i);
 /* What the takes cost: `entries / walks` is the mean count of closures one walk lists, and
    `full_candidates / walks_full` the mean candidate population over the walks whose reach ended. An ask of a take is
    answered by a list, by a walk kept from an earlier ask, or by a walk of its own, so a host that counts its asks
@@ -4378,9 +4369,7 @@ JS_EXTERN bool     JS_HasActivation(JSRuntime *rt);
    again at the one boundary where it can be.
    The read is done ONCE, by the pump, rather than by each park site: a fourth site that forgot would report a
    normal completion over a live throw, which is the exact defect this parameter exists to make impossible. */
-/* `prealm`, where not NULL, is given the realm of the function the continuation is a call of, whose global an
-   uncaught throw is reported for (Web IDL "invoke a callback function"). */
-JS_EXTERN bool     JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres, JSContext **prealm);
+JS_EXTERN bool     JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres);
 /* A PARKED FLOW IS A PIECE OF ONE FLOW'S TIMELINE, so a host that INTERLEAVES flows must carry them with the
    flow rather than leave them in the runtime. Each continuation owns a suspended async activation and resumes
    under that flow's COW delta; a scheduler that switched to a sibling and resumed one there would run it
