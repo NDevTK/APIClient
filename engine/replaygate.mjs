@@ -78,7 +78,8 @@ function shown(log) {
   return at;
 }
 /* The request the run `r` made under marks milder than any the runs `before` asked its address under, in words, or
-   null, and the count of addresses none of them asked for. */
+   null, and the count of addresses none of them asked for. A driven request is the tool's act under every other mark, and
+   which drives a run reaches before it ends is its order, so two driven ones agree. */
 function milder(r, before) {
   const known = new Map();
   let fresh = 0, what = null;
@@ -86,7 +87,8 @@ function milder(r, before) {
   for (const [url, marks] of shown(r.log)) {
     const stated = known.get(url);
     if (!stated) { fresh++; continue; }
-    for (const m of marks) if (!stated.some((s) => s.every((v, i) => v <= m[i])))
+    const driven = (s) => s[2] === RANKS[2].indexOf("driven");
+    for (const m of marks) if (!stated.some((s) => (driven(s) && driven(m)) || s.every((v, i) => v <= m[i])))
       what ??= `${url} was asked for as ${m.map((v, i) => RANKS[i][v]).join(" ")}`;
   }
   return { what, fresh };
