@@ -54,6 +54,7 @@
 #include "core/css/css_aspect_ratio.h"
 #include "core/css/css_font_settings.h"
 #include "core/css/css_text_size_adjust.h"
+#include "core/css/css_scrollbar.h"
 #include "core/css/css_touch_action.h"
 #include "core/css/css_value_parse.h"
 #include "core/css/css_serialize.h"
@@ -4205,6 +4206,15 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         free(spec);
         return out;
     }
+    /* css-scrollbars-1 §2: `Computed value: specified keyword or two computed colors`. */
+    case CSS_PROPERTY_SCROLLBAR_COLOR: {
+        CssColor current;
+        const bool named = css_scrollbar_color_names_current(spec) && cv_used_color_derive(el, "color", &current);
+        char *out = css_scrollbar_color_computed(css_element_color_scheme(el), named ? &current : NULL, spec);
+
+        free(spec);
+        return out;
+    }
     /* Pointer Events 4 §7.1: `Computed value: same as specified value`, over a value core/css/css_touch_action.h
        admitted, with Chrome 155's `manipulation` for all three terms.
        Named residual. Not covered: §7.2's direct manipulation behaviour (the pan and zoom a touch may start, and
@@ -4524,6 +4534,8 @@ CssResolvedKind css_resolved_kind(const char *name)
        `box-shadow`). Chrome 155 resolves it the same way: `currentcolor 3px 4px` under `color: red` reads
        `rgb(255, 0, 0) 3px 4px 0px`, and a child inherits the keyword and reads its own `color`. */
     if (strcmp(name, "text-shadow") == 0) return CSS_RESOLVED_USED;
+    /* And for the two of css-scrollbars-1 §2's scrollbar-color. */
+    if (strcmp(name, "scrollbar-color") == 0) return CSS_RESOLVED_USED;
     return CSS_RESOLVED_COMPUTED;
 }
 
@@ -4889,7 +4901,7 @@ static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, Css
            "asking a question §9 answers somewhere else — `width` resolves to a used value only IF RENDERED, "
            "`top` only IF POSITIONED, and anything else resolves to its COMPUTED value");
     DCHECK(strcmp(name, "box-shadow") != 0 && strcmp(name, "text-shadow") != 0 && strcmp(name, "filter") != 0 &&
-               strcmp(name, "backdrop-filter") != 0,
+               strcmp(name, "backdrop-filter") != 0 && strcmp(name, "scrollbar-color") != 0,
            "CSSOM §9's used colour was asked for a shadow, whose value is a list of `<shadow>`s and not one "
            "`<color>`: css_shadow_resolved answers it in `css_resolved_value`'s own arm");
     return cv_used_color_derive(el, name, out);
@@ -5428,8 +5440,9 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         char text[CSS_COLOR_FUNCTION_MAX];
 
         const bool filter = strcmp(name, "filter") == 0 || strcmp(name, "backdrop-filter") == 0;
+        const bool scrollbar = strcmp(name, "scrollbar-color") == 0;
 
-        if (filter || strcmp(name, "box-shadow") == 0 || strcmp(name, "text-shadow") == 0) {
+        if (filter || scrollbar || strcmp(name, "box-shadow") == 0 || strcmp(name, "text-shadow") == 0) {
             /* The computed lengths are absolute already, so what the used value adds is each `currentcolor`
                resolved against the used `color`. */
             char *v = css_computed_value(el, name), *text;
@@ -5439,7 +5452,8 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
                 free(v);
                 break;
             }
-            text = filter ? css_filter_resolved(v, &color) : css_shadow_resolved(v, &color);
+            text = filter ? css_filter_resolved(v, &color) : scrollbar ? css_scrollbar_color_resolved(v, &color)
+                                                                       : css_shadow_resolved(v, &color);
             free(v);
             {
                 JSValue r = JS_NewString(ctx, text);
