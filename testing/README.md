@@ -27,7 +27,8 @@ process, unsandboxed, under the same zone. Its run's first record is `@DEVENGINE
 engine's pid, so `gdb -p <pid>` attaches to it. No reading of such a run is a reading of the shipped engine.
 
 `--scripted-window <file>` in place of `--window` runs the session in a window with no screen, whose person is the file:
-an act a line, listed in `host/window/src/scripted.rs`. The acts enter where a platform's window hands its own, so they
+an act a line, listed in `host/window/src/scripted.rs`. `-` reads the acts from the standard input as they arrive, so a test
+makes each one after it saw what the last led to, as `testing/page_navigation_native.mjs` does. The acts enter where a platform's window hands its own, so they
 are judged as a person's. `testing/two_sessions_native.mjs` uses it to open the panel, resize and close over sessions
 that share a profile:
 
