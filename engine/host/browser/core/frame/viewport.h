@@ -261,6 +261,10 @@ double viewport_window_scroll(JSContext *ctx, bool vertical);
 void viewport_scroll_measured(const ElementScrollingMeasure *m, ScrollRequest x, ScrollRequest y,
                               const char *behavior);
 
+/* `window.scroll` as a function of this realm's own, whatever the page did to its global's: called with (0, 0) it is §3's
+   "scroll to the beginning of the document". OWNED. */
+JSValue viewport_scroll_function(JSContext *ctx);
+
 /* CSSOM VIEW §4's OWN ENUMERATION AND DICTIONARY, DECLARED WHERE §4 IS.
  *
  *     enum ScrollBehavior { "auto", "instant", "smooth" };
