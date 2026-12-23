@@ -254,7 +254,12 @@ void act_replay_yield(Flow *f)
 
     DCHECKF(solve_refire_recipe(f) || !flow_in_prefix(f),
             "a replay below its recorded coordinate rests holding answers back for act %d, which its recorded path "
-            "took, or gave the hold up for, before resting here", k);
+            "took, or gave the hold up for, before resting here: path work %lld of %lld, reply clock %lld, slot %d, %d "
+            "of %d acts taken, held since clock %lld, slot %d until %lld", k, (long long)f->pc.path_work,
+            (long long)f->resume_pc.path_work, (long long)engine_reply_clock(f), decide_cursor(), p->done, p->n,
+            (long long)(k < p->n ? p->takes->at[k].hold : p->hold).from_clock,
+            (k < p->n ? p->takes->at[k].hold : p->hold).from_cursor,
+            (long long)(k < p->n ? p->takes->at[k].hold : p->hold).until_clock);
     if (!solve_refire_recipe(f) && k >= p->n) {
         p->hold.until_clock = engine_reply_clock(f);
         p->hold.until_cursor = decide_cursor();
