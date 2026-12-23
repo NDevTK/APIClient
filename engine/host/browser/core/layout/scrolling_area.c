@@ -873,15 +873,11 @@ static void sa_walk_viewport(ScrollingAreaWalk *w, lxb_dom_node_t *doc, CssPx ic
        is over the empty set, and the area is the initial containing block. */
     rootn = document_document_element_of(doc);
     ending_at_hi = scrolling_area_viewport_ending_edge_at_higher_coordinate(doc, vertical);
-    /* THE INITIAL CONTAINING BLOCK'S TWO EDGES ON THIS AXIS, which are the coordinates 0 and `icb_extent` and
-       are DERIVED rather than assumed: CSS 2.2 §10.1 anchors the ICB "at the canvas origin", and
-       core/layout/flow_position.h places every box in that same space ("THE COORDINATE SPACE IS THE INITIAL
-       CONTAINING BLOCK'S"), which is what lets a descendant's margin edge and the ICB's own edge be operands of
-       one extreme at all. §2's viewport row takes ONE of them as the beginning edge outright — "the top edge of
-       the initial containing block", "the left edge of the initial containing block" — and folds the OTHER into
-       the extreme on the ending side, so both appear here and neither is beside the walk. */
-    lo = css_px(0.0);
-    hi = icb_extent;
+    /* The initial containing block's two edges on this axis: CSS 2.2 §10.1 "Definition of 'containing block'" anchors it
+       "at the canvas origin", past the gutter of a bar at its leading edge, in the space flow_position.h places every box
+       in. CSSOM View §2's viewport row begins at one of them and folds the other into the extreme. */
+    lo = scroll_bars_window_leading_px(doc, vertical);
+    hi = css_px_add(lo, icb_extent);
     /* "ALL OF THE VIEWPORT'S DESCENDANTS' BOXES" — every box in the document, so the walk is the document
        element's subtree with the DOCUMENT ELEMENT'S OWN margin edge folded in beside it. The root is one of the
        viewport's descendants and it is the one box a walk over its own subtree cannot contribute for itself;

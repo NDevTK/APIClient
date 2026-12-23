@@ -24,7 +24,8 @@ typedef enum {
     MOUSE_POINTER_ACTIVE,        /* the element being activated: `:active` */
     MOUSE_POINTER_SELECTING,     /* the text control a held press selects in (core/editing/selection_controller.h) */
     MOUSE_POINTER_RESIZING,      /* the box whose corner a held press drags (core/input/element_resize.h) */
-    MOUSE_POINTER_SCROLLBAR,     /* the element whose scroll bar's thumb is held (core/input/scrollbar_press.h) */
+    MOUSE_POINTER_SCROLLBAR,     /* the element whose scroll bar is held (core/input/scrollbar_press.h) */
+    MOUSE_POINTER_SCROLLBAR_OVER,   /* the element whose scroll bar the pointer is over */
     MOUSE_POINTER_SLOTS
 } MousePointerSlot;
 
@@ -40,6 +41,7 @@ typedef enum {
     MOUSE_POINTER_SCROLLBAR_HELD,   /* which bar that is, scrollbar_press.c's SP_*; 0 for none */
     MOUSE_POINTER_SCROLLBAR_FROM,
     MOUSE_POINTER_SCROLLBAR_AT,
+    MOUSE_POINTER_SCROLLBAR_OVER_PART,   /* which bar it is over and where, as HELD; 0 for none */
     MOUSE_POINTER_FACTS
 } MousePointerFact;
 

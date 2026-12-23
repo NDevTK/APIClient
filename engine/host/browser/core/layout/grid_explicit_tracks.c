@@ -9,6 +9,7 @@
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/grid_explicit_tracks.h"
+#include "core/layout/grid_subgrid.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
@@ -134,8 +135,17 @@ bool grid_explicit_tracks(lxb_dom_element_t *container, bool vertical, bool intr
 
     DCHECK(container != NULL && out != NULL, "a grid's explicit tracks were asked with no container or nowhere");
     memset(out, 0, sizeof *out);
+    if (grid_subgrid_parent(container, vertical) != NULL) {
+        grid_subgrid_tracks(container, vertical, intrinsic, out);
+        return true;
+    }
     if (!css_computed_grid_track_list(container, vertical ? "grid-template-rows" : "grid-template-columns", &list))
         return false;
+    /* "If there is no parent grid ... the used value is the initial value, none". */
+    if (list.subgrid) {
+        css_grid_track_list_free(&list);
+        return false;
+    }
     if (list.auto_n == 0) {
         out->list = list;
         return true;
@@ -191,6 +201,16 @@ void grid_explicit_tracks_free(GridExplicitTracks *t)
 {
     DCHECK(t != NULL, "a grid's explicit tracks were released with no record");
     css_grid_track_list_free(&t->list);
+    for (size_t i = 0; i < t->nareas; i++) free(t->areas[i].name);
+    free(t->areas);
+    t->areas = NULL;
+    t->nareas = 0;
     t->repeat_lo = t->repeat_hi = 0;
-    t->auto_fit = false;
+    t->auto_fit = t->subgrid = false;
+}
+
+const CssGridTrackSize *grid_track_size_at(const GridExplicitTracks *ex, const CssGridTrackList *autos, size_t t)
+{
+    DCHECK(autos->n >= 1, "css-grid-1 §7.6's <track-size>+ reached track sizing with no size in it");
+    return t < ex->list.n ? &ex->list.tracks[t] : &autos->tracks[(t - ex->list.n) % autos->n];
 }

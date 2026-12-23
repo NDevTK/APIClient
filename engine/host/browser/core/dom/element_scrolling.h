@@ -80,6 +80,7 @@ typedef struct {
     CssPx  lo[2], hi[2];      /* the box's own edges, in client coordinates */
     CssPx  area[2];           /* §2's scrolling area extent on each axis */
     CssPx  extent[2];         /* the box's own extent: an element's padding edge, or the viewport's ICB */
+    CssPx  view_lo[2], view_hi[2];   /* css-scroll-snap-1 §4.2's optimal viewing region: the edges less `scroll-padding` */
     double cur[2];            /* its current scroll position */
     bool   ending_at_hi[2];   /* §2's overflow directions: is the ending edge at the larger coordinate */
 } ElementScrollingBox;
