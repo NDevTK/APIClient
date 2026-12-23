@@ -2,6 +2,7 @@
 //! qjs_record_take) read into the solver panel's Findings row. A member of another shape refuses the row.
 
 use apiclient_view::identity::{Identity, Kind};
+use apiclient_view::surface::HeaderDiffers;
 use apiclient_view::surface::{FindingDelivery, FindingRow, LeftRequest, RecordClass, RequestPart};
 use serde_json::{Map, Value};
 
@@ -85,14 +86,30 @@ fn not_asked(attack: &Value) -> Read<Vec<RequestPart>> {
             continue;
         };
         for d in array(list, "notAsked")? {
-            parts.push(match str_of(object(d, "notAsked")?, "what")?.as_str() {
-                "path" => RequestPart::Path,
-                "query" => RequestPart::Query,
+            let d = object(d, "notAsked")?;
+            match str_of(d, "what")?.as_str() {
+                "path" => parts.push(RequestPart::Path),
+                "query" => parts.push(RequestPart::Query),
+                "headers" => {
+                    for h in array(member(d, "headers")?, "headers")? {
+                        let h = object(h, "headers")?;
+                        let value = |key: &str| -> Read<Option<String>> {
+                            member(h, key)?
+                                .as_str()
+                                .map_or(Ok(None), |v| Ok(Some(v.to_owned())))
+                        };
+                        parts.push(RequestPart::Header(HeaderDiffers {
+                            name: str_of(h, "name")?,
+                            sent: value("sent")?,
+                            opened: value("opened")?,
+                        }));
+                    }
+                }
                 other => return Err(format!("`notAsked.what` `{other}` is no part of a request")),
-            });
+            }
         }
     }
-    parts.sort_unstable();
+    parts.sort();
     parts.dedup();
     Ok(parts)
 }
@@ -234,6 +251,18 @@ mod tests {
         );
         let open =
             |asked: Value| serde_json::json!([{"step": "open", "address": "u", "notAsked": asked}]);
+        let headers = serde_json::json!([{"what": "headers", "headers": [
+            {"name": "Referer", "sent": "https://x.test/", "opened": null}]}]);
+        assert_eq!(
+            read_row(&with("attack", open(headers)))
+                .expect("a finding")
+                .not_asked,
+            [RequestPart::Header(HeaderDiffers {
+                name: "Referer".to_owned(),
+                sent: Some("https://x.test/".to_owned()),
+                opened: None,
+            })]
+        );
         let both = serde_json::json!([{"what": "query"}, {"what": "path"}]);
         assert_eq!(
             read_row(&with("attack", open(both)))

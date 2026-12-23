@@ -187,11 +187,22 @@ pub struct SourceInput {
     pub class: InputClass,
 }
 
-/// A part of a document's request.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+/// A part of a document's request in which an attack's differs from the one that fetched the document.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum RequestPart {
     Path,
     Query,
+    /// A header the server was seen to answer by.
+    Header(HeaderDiffers),
+}
+
+/// A request header as the document's load `sent` it and as the attacker's page's has it when it is `opened`; None for one
+/// not sent. `Cookie`'s value is the cookies' names.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct HeaderDiffers {
+    pub name: String,
+    pub sent: Option<String>,
+    pub opened: Option<String>,
 }
 
 /// One priced decision a sighting's path rested on (solver/flow.h's flow_priced_each): `absent-arm`
