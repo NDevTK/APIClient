@@ -156,30 +156,9 @@
  * the EXAMPLE and hands the pair to viewport.h's one seam, and a box whose size the author pinned arrives with
  * no fact to mint. Propagation from the operand, never a second policy.
  *
- * WHAT IS HONESTLY ABSENT: `checkVisibility` and `currentCSSZoom`. `checkVisibility` needs a flat-tree walk
- * over computed `content-visibility`, `visibility` and `opacity`, and this engine's cascade carries none of the
- * first; `currentCSSZoom` needs css-viewport's effective zoom.
- *
- * `scrollIntoView` WAS ON THAT LIST AND THE REASON GIVEN WAS THE RIGHT ONE — §6.1 gives it two algorithms of
- * its own, and neither is expressible while an element has no ASSOCIATED SCROLLING BOX. That absence is now
- * FILLED rather than worked around: CSSOM VIEW never defines "scrolling box", the definition it reaches for is
- * css-overflow-3 §3.1 "Managing Overflow: the overflow-x, overflow-y, and overflow properties"' SCROLL
- * CONTAINER, and core/layout/scroll_container.h is that one sentence with its `Applies to:` line asked. With it
- * the ancestor walk has a predicate to select on, DETERMINE THE SCROLL-INTO-VIEW POSITION has a rectangle to
- * align against (css-overflow-3 §2.3 "Scrolling Overflow" makes a scroll container's scrollport its PADDING
- * BOX), and both live in core/dom/element_scrolling.h. `scrollTop`'s own step 10 gained the same answer, so the
- * disjunct it used to reach past — "the element has no associated scrolling box" — is decided rather than
- * folded into the crash beside it.
- *
- * WHAT WAS ON THAT LIST AND SHOULD NOT HAVE BEEN: `scroll`, `scrollTo` and `scrollBy`, which stood here as
- * "§6's Promise-returning form of the setter below" that "arrive with the Promise the perform-a-scroll steps
- * return". The first half is right and the second was over-broad by nine of §6's eleven steps. Only step 11
- * performs a scroll. Steps 3 through 9 are the four questions this component already answers plus the two
- * VIEWPORT routes the setter beside them was already taking — a root element scrolls the window, and so does a
- * quirks-mode body that is not potentially scrollable — and §6's own steps 4, 5, 7 and 10 RETURN A RESOLVED
- * PROMISE with no scroll at all. A member is absent when its ALGORITHM cannot run, never when its last step
- * cannot; the ones that reach step 11 crash there exactly as the setter does, and that crash is now one site
- * for both. Reading a member's hardest step as the member is how a buildable one stays on an absent list. */
+ * `scrollIntoView` is two algorithms of §6.1 over an element's associated scrolling box. CSSOM VIEW never defines
+ * "scrolling box"; the definition it reaches for is css-overflow-3 §3.1's scroll container
+ * (core/layout/scroll_container.h), whose scrollport is its padding box, and both live in core/dom/element_scrolling.h. */
 #ifndef ENGINE_HOST_BROWSER_CORE_DOM_ELEMENT_VIEW_H
 #define ENGINE_HOST_BROWSER_CORE_DOM_ELEMENT_VIEW_H
 

@@ -8,6 +8,7 @@
 #include "quickjs-step.h"
 #include "core/canvas/canvas_rendering_context_2d.h"
 #include "core/agent_state.h"
+#include "core/display_lock/display_lock.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/dom/document.h"
@@ -119,7 +120,7 @@ static bool doc_has_rendering_work(JSContext *docctx)
     return page_reveal_pending(docctx) || visual_update_pending(docctx) || animation_frame_pending(docctx)
         || document_animations_pending(docctx)
         || media_query_list_pending(docctx) || intersection_observer_pending(docctx)
-        || scroll_events_pending(docctx) || viewport_resize_pending(docctx);
+        || scroll_events_pending(docctx) || viewport_resize_pending(docctx) || display_lock_pending(docctx);
 }
 
 /* Steps 2-5, as ONE walk, and the fusion is the spec's rather than a shortcut: step 2 collects the fully
@@ -176,7 +177,7 @@ static JSValue rendering_collect_docs(JSContext *ctx, RenderingExclusions *ex)
 /* Can the frame the in-parallel step would queue now run or queue the page's code? Asked of each document steps 2-5
    keep, step by step: 6's `pagereveal`, 7's focusing steps, 8's `resize`, 9's `scroll`, 10's `change`, 11's
    animation events and promise reactions, 14's callbacks, 16's ResizeObserver callbacks, 17's fixup unless the
-   viewport holds the focus, and 19's IntersectionObserver task. A step that can is counted as one whose listeners
+   viewport holds the focus, 19's IntersectionObserver task, and 16's contentvisibilityautostatechange task. A step that can is counted as one whose listeners
    are not inspected, except 6's, whose one target is asked for a listener. The walk's end asserts the answer
    (`quiet_framed`). */
 static bool rendering_frame_runs_page_code(JSContext *ctx)
@@ -195,7 +196,8 @@ static bool rendering_frame_runs_page_code(JSContext *ctx)
                viewport_resize_pending(docctx) || scroll_events_pending(docctx) ||
                media_query_list_pending(docctx) || document_animations_run_page_code(docctx) ||
                animation_frame_pending(docctx) || resize_observer_any(docctx) ||
-               !focus_focused_area_is_viewport(docctx) || intersection_observer_pending(docctx);
+               !focus_focused_area_is_viewport(docctx) || intersection_observer_pending(docctx) ||
+               display_lock_any(docctx);
         JS_FreeValue(ctx, proxy);
     }
     JS_FreeValue(ctx, docs);
@@ -284,8 +286,9 @@ typedef struct JSUpdateRendering {
     uint32_t  nro, ro;
     JSValue   robc;         /* §3.4.5 step 2.4's [callback, observer, entries] (owned) */
     int32_t   rodepth;
+    DisplayLockWalk lock;   /* step 16.2.3's walk over docs[i]'s `content-visibility: auto` elements, while it rests */
     ResizeObserverWalk row; /* step 16.2.5's gather, or §3.4.5 step 2.3 for observer `ro`, while it rests */
-    uint8_t   rostyled;     /* step 16.2.1 has run for THIS turn, whose gather rests */
+    uint8_t   rostyled;     /* THIS turn has run step 16.2.1 (1) and step 16.2.3 (2), whose successor rests */
     uint8_t   robegun;      /* §3.4.5 step 1 has run for THIS turn of step 16.2's loop */
     uint8_t   ro16;         /* where docs[i] stands inside step 16 — UR16_* below */
     ResizeObserverLoopError roerr;
@@ -395,6 +398,7 @@ static void js_update_rendering_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->frame_ts);
     v->val(ctx, &s->layout_start);
     intersection_observer_walk_visit(ctx, &s->iow, v);
+    display_lock_walk_visit(ctx, &s->lock, v);
     resize_observer_walk_visit(ctx, &s->row, v);
     report_exception_work_visit(ctx, &s->rep, v);
     STEP_CB_FOREACH(s->cb, k)
@@ -1340,6 +1344,9 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
 
             if (s->ro16 == UR16_ENTER) {
                 s->rodepth = 0;                                  /* STEP 16.1 */
+                /* css-contain-2 §4's updateNonInitial: what the last frame determined of the elements that were determined
+                   before takes effect in this one. */
+                display_lock_relevancy_apply(docctx);
                 s->robegun = 0;
                 s->ro16 = UR16_LOOP;
                 continue;
@@ -1352,28 +1359,17 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                         if (r) return r;
                         s->rostyled = 1;
                     }
-                    /* STEPS 16.2.2 THROUGH 16.2.4 ARE A WORK-SET THAT IS EMPTY BY CONSTRUCTION, asserted
-                       two-sidedly rather than skipped. 16.2.3 walks "each element element with 'auto' used
-                       value of 'content-visibility'", and this engine's cascade carries no such property at
-                       all, so that walk has nothing to visit, `hadInitialVisibleContentVisibilityDetermination`
-                       is still false at 16.2.4 and its `continue` cannot be taken.
-                       IT IS ASKED OF THE CASCADE AND NOT THROUGH `realm_awaits`, and that is core/realm.h's
-                       own rule rather than a preference: the producer here is not a member a page could name.
-                       An element gets that used value from a STYLESHEET as readily as from any IDL attribute,
-                       so a member probe would answer NO for a document that had it, and core/realm.h records
-                       what that mistake cost the last time it was made. `css_computed_models` is this tree's
-                       canonical way to ask the cascade what it carries — seven other files ask it of some
-                       property — and core/dom/element_view.c asks it of THIS one, at the disjunct of
-                       `scrollIntoView` step 7 that wants the very walk 16.2.3 wants. So this ROUTES to the
-                       existing spelling rather than adding a second answer to one question, and the day the
-                       property lands both sites fire together. */
-                    DCHECK(!css_computed_models("content-visibility"),
-                           "css-contain-2's `content-visibility` is in this engine's cascade now, so update "
-                           "the rendering step 16.2.3 has elements to walk: DETERMINE PROXIMITY TO THE "
-                           "VIEWPORT for each element with an 'auto' used value, and step 16.2.4's `continue` "
-                           "then restarts step 16.2's loop before it gathers — which is what makes an initial "
-                           "visibility determination reach the style and layout of the SAME frame. Build the "
-                           "walk and 16.2.2's flag; core/dom/element_view.c's scrollIntoView wants it too");
+                    /* STEPS 16.2.2 TO 16.2.4: each `content-visibility: auto` element's proximity to the viewport, on this
+                       layout; an initial determination that shows an element's contents restarts the loop, so this frame
+                       shows them. */
+                    if (s->rostyled == 1) {
+                        bool shown;
+
+                        r = display_lock_relevancy_run(docctx, &s->hdr, &s->lock, &shown);
+                        if (r) return r;
+                        s->rostyled = shown ? 0 : 2;
+                        if (shown) continue;
+                    }
                     r = resize_observer_gather(docctx, &s->hdr, &s->row, s->rodepth);   /* STEP 16.2.5 */
                     if (r) return r;
                     s->rostyled = 0;
