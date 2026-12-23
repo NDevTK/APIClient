@@ -1776,13 +1776,37 @@ static void cssd_inline_collect(lxb_dom_element_t *el, CssCascadedStyle *s, CssL
  * allowance, so charges and rest points do not depend on which flow parsed first. A paid parse is a free hit.
  *
  * RETIREMENT: this table goes when a CSSOM §6.4 rule owns a parsed form that survives its own serialization. */
+typedef struct {
+    CssMatchedBlock shared;   /* first */
+    CssDecls        d;
+} CssdBlock;
+
+static void cssd_block_destroy(CssMatchedBlock *b)
+{
+    CssdBlock *k = (CssdBlock *)b;
+
+    cssd_decls_free(&k->d);
+    lexbor_free(k);
+}
+
+/* A rule's collapsed block, one name of it the caller's. */
+static CssdBlock *cssd_block_new(const lxb_css_rule_declaration_list_t *list, const char *text, size_t len)
+{
+    CssdBlock *k = lexbor_calloc(1, sizeof *k);
+
+    CHECK(k != NULL, "cssom: a rule's declaration block could not be allocated");
+    k->shared = (CssMatchedBlock){ 1, cssd_block_destroy };
+    cssd_decls_from_list(list, text, len, &k->d);
+    return k;
+}
+
 typedef struct CssdSheetParse {
     char                 *text;  /* OWNED — the emission this parse is OF, and the whole of the key */
     size_t                len;
     lxb_css_memory_t     *mem;   /* OWNED — the arena the stylesheet, its rules and its selectors live in */
     lxb_css_stylesheet_t *sst;   /* BORROWED from `mem`, which is the one owner; NULL once a failed run ended */
     lxb_css_rule_t      **rules; /* OWNED array of rules borrowed from `mem`: the top-level list, by index */
-    CssDecls             *decls; /* OWNED, beside `rules`: a style rule's collapsed block, made when it first matches */
+    CssdBlock           **decls; /* owned, beside `rules`: a name of a style rule's collapsed block, NULL until it first matches */
     RuleSet              *set;   /* OWNED: the style rules' selectors by what their subjects must be */
     uint32_t              nrules;
     CssSheetParse        *run;   /* OWNED while the parse of `text` into `sst` is under way, else NULL */
@@ -1818,7 +1842,8 @@ static void cssd_sheet_parse_drop(CssdSheetParse *e)
         lxb_css_memory_destroy(e->mem, true);
     }
     free(e->text);
-    for (uint32_t i = 0; i < e->nrules; i++) cssd_decls_free(&e->decls[i]);
+    for (uint32_t i = 0; i < e->nrules; i++)
+        if (e->decls[i] != NULL) css_matched_block_unref(&e->decls[i]->shared);
     lexbor_free(e->decls);
     rule_set_free(e->set);
     free(e->rules);
@@ -2145,8 +2170,8 @@ static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sh
        §3.1's Scope Proximity. */
     if (scope != NULL)
         hit = !on->in.as_host && on->in.slotted == NULL &&
-              css_scope_match(scope, lxb_dom_interface_element(on->node), id, sheet->implicit_scope_root, d->selector, &spec,
-                              &proximity, keeps ? &u : NULL) == CSS_SCOPE_HIT;
+              css_scope_match(css_cascade_pass_scopes(), scope, lxb_dom_interface_element(on->node), id,
+                              sheet->implicit_scope_root, d->selector, &spec, &proximity, keeps ? &u : NULL) == CSS_SCOPE_HIT;
     else
         hit = selector_match_in(on->node, &on->in, d->selector, id, &spec, keeps ? &u : NULL);
     if (hit && (!a->hit || spec > a->specificity || (spec == a->specificity && proximity < a->proximity))) {
@@ -2227,8 +2252,8 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 
         /* The selector lists and declaration blocks this emission parses back to; a parse only when this sheet
            position's emission has changed since the last build (the parse table above). The table's arena owns
-           the stylesheet, and nothing kept here points into it: every value taken from a matched rule is
-           copied, and a parked build keeps only indices. */
+           the stylesheet, and nothing kept here points into it: the result holds the block it borrows strings
+           from, and a parked build keeps only indices. */
         p = cssd_sheet_parsed(css_author_sheets_count(sheets), view->text, sheet->len, &sheet->digest, rests, &parked, &scratch);
         if (parked) goto out;
         if (p->rules != NULL) {
@@ -2298,11 +2323,12 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                                                  a.proximity, at->seq + rule, j, sheet->location, at->scope);
                     continue;
                 }
-                if (p->decls[rule].v == NULL)
-                    cssd_decls_from_list(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len, &p->decls[rule]);
-                declared += p->decls[rule].n;
-                for (j = 0; j < p->decls[rule].n; j++) {
-                    const CssDecl *v = &p->decls[rule].v[j];
+                if (p->decls[rule] == NULL)
+                    p->decls[rule] = cssd_block_new(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len);
+                css_match_result_hold(m, &p->decls[rule]->shared);
+                declared += p->decls[rule]->d.n;
+                for (j = 0; j < p->decls[rule]->d.n; j++) {
+                    const CssDecl *v = &p->decls[rule]->d.v[j];
 
                     if (v->exact)
                         css_match_result_add(m, v->name, v->exact, v->important, layer, a.specificity, a.proximity,
