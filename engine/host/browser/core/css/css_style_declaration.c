@@ -4468,6 +4468,19 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
                                     k++, UA_DEFAULT[i].value);
     }
     k = cssd_ua_rules_collect(el, s, seq, k);
+    /* Blink's svg.css: `text, foreignObject { display: block }` and `text { white-space: nowrap }`. */
+    if (lxb_dom_interface_node(el)->ns == LXB_NS_SVG) {
+        const bool text = n == 4 && memcmp(tag, "text", 4) == 0;
+
+        if (text || (n == 13 && memcmp(tag, "foreignObject", 13) == 0)) {
+            css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "block");
+            table_display = true;
+        }
+        if (text) {
+            css_cascaded_style_add_held(s, "white-space-collapse", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "collapse");
+            css_cascaded_style_add_held(s, "text-wrap-mode", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "nowrap");
+        }
+    }
     /* The values below are the static tables' too. */
     /* The initial `inline` is declared only where no UA rule declares `display`: the table, the conditional
        rules, or the form-control rules (meter and progress, which have no table row). */
@@ -4653,6 +4666,8 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "overscroll-behavior-inline", "auto" }, { "overscroll-behavior-block", "auto" },
     /* css-viewport-1 §4 "The zoom property", `Initial: 1`; lexbor's registry has none. */
     { "zoom", "1" },
+    /* SVG 2 §11.10.1.1 "Text alignment, the ‘text-anchor’ property", `Initial: start`; lexbor's registry has none. */
+    { "text-anchor", "start" },
     /* css-images-3 §4.6 "Positioning Objects: the object-position property", `Initial: 50% 50%`; lexbor's registry has
        none. */
     { "object-position", "50% 50%" },
