@@ -5553,6 +5553,20 @@ lxb_css_property_state_text_overflow(lxb_css_parser_t *parser,
     lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
 
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_STRING) {
+        const lxb_css_syntax_token_string_t *str = lxb_css_syntax_token_string(token);
+
+        if (lexbor_str_init_append(&declar->u.text_overflow->string, parser->memory->mraw,
+                                   str->data, str->length) == NULL)
+        {
+            return lxb_css_parser_memory_fail(parser);
+        }
+
+        declar->u.text_overflow->type = LXB_CSS_VALUE__STRING;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
     if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
         return lxb_css_parser_failed(parser);
     }

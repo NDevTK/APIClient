@@ -78,7 +78,7 @@ static bool reveal_next(JSContext *ctx, CaretReveal *r, JSValueConst target)
         if (boxed)
             ready = block_flow_establishes_inline_context_ask(el, &context) && used_value_content_ask(el, false, &width) &&
                     used_value_surround_ask(el, true) &&
-                    (!context || line_box_glyphs_ask(el, whole, line_box_available_width_derived()));
+                    (!context || line_box_text_ask(el, whole, line_box_available_width_derived()));
         if (ready) {
             editing_text_open(ctx, target, &t);
             r->phase = boxed ? reveal_caret(ctx, r, el, &t, context, width) : REVEAL_DONE;
