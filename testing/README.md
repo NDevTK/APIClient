@@ -33,7 +33,10 @@ are judged as a person's, and the window writes each cursor it would show, which
 with Chrome's; `testing/element_resize_native.mjs` drags the corners that resize a box and compares each size with Chrome's.
 `testing/page_loading_native.mjs` presses Reload, Stop, Back and Forward and compares each request with Chrome's.
 `testing/page_acts_native.mjs` scrolls, types and follows a link on a long page that never rests, or on a real one kept on disk
-(`--saved <dir>`), and states the time from each act to its picture.
+(`--saved <dir>`), and states the time from each act to its picture and the processor time the page's engine spent in between.
+Compare two builds by the processor time: the time follows the load of the machine. Neither can be read inside a page, since
+`performance.now()`, `Date.now()` and the timers of our pages count work, so a page measures what an operation is charged and
+never how long it takes.
 `testing/page_visits_native.mjs` visits thirty pages and states the engine processes and their memory after each.
 `testing/two_sessions_native.mjs` uses it to open the panel, resize and close over sessions
 that share a profile:
