@@ -163,13 +163,13 @@ static void seen_member(JsonBuf *b, const char *key, const char *v, size_t n)
     free(s);
 }
 
-/* The headers of `seen` the attacker's page sends otherwise than the load had them, framing the page where `framed` and
+/* The headers of g_seen the attacker's page sends otherwise than the load had them, framing the page where `framed` and
    opening it where not, as objects appended to `rows`; answers how many. */
-static int attack_headers_differ(const char *seen, bool framed, JsonBuf *rows)
+static int attack_headers_differ(bool framed, JsonBuf *rows)
 {
     int n = 0;
 
-    for (const char *l = seen ? seen : ""; *l; l += strcspn(l, "\n"), l += *l == '\n') {
+    for (const char *l = g_seen ? g_seen : ""; *l; l += strcspn(l, "\n"), l += *l == '\n') {
         size_t nn, ns, na;
         const char *name = seen_field(l, 0, &nn), *sent = seen_field(l, 1, &ns);
         const char *attack = seen_field(l, framed ? 3 : 2, &na);
@@ -185,26 +185,6 @@ static int attack_headers_differ(const char *seen, bool framed, JsonBuf *rows)
     return n;
 }
 
-/* The `headers` entry of a `notAsked` list, of the rows `headers`, consumed. */
-static void attack_headers_entry(JsonBuf *b, JsonBuf *headers)
-{
-    json_buf_raw(b, "{");
-    json_buf_key(b, "what"); json_buf_str(b, "headers");
-    json_buf_raw(b, ","); json_buf_key(b, "headers"); json_buf_raw(b, "[");
-    json_buf_splice(b, headers);
-    json_buf_raw(b, "]}");
-}
-
-void attack_seen_not_asked(JsonBuf *b, const char *seen)
-{
-    JsonBuf headers = { 0 };
-
-    if (!attack_headers_differ(seen, false, &headers)) return;
-    json_buf_raw(b, ","); json_buf_key(b, "notAsked"); json_buf_raw(b, "[");
-    attack_headers_entry(b, &headers);
-    json_buf_raw(b, "]");
-}
-
 /* `,"notAsked":[...]` where the request for `to`, the address an attack whose candidate carries `payload` opens,
    differs from the one that fetched the document at `from`, the page being framed where `framed`. Answers whether it
    does. */
@@ -213,7 +193,7 @@ static bool attack_not_asked(JsonBuf *b, const char *from, const char *to, const
     const char *marker = strstr(payload, WITNESS_HEAD);
     const char *what[2];
     JsonBuf headers = { 0 };
-    int n = 0, nh = attack_headers_differ(g_seen, framed, &headers);
+    int n = 0, nh = attack_headers_differ(framed, &headers);
 
     if (marker) marker += sizeof WITNESS_HEAD - 1;
     if (attack_part_differs(location_address_path(from), location_address_path(to), marker)) what[n++] = "path";
@@ -226,8 +206,11 @@ static bool attack_not_asked(JsonBuf *b, const char *from, const char *to, const
         json_buf_raw(b, "}");
     }
     if (nh) {
-        if (n) json_buf_raw(b, ",");
-        attack_headers_entry(b, &headers);
+        json_buf_raw(b, n ? ",{" : "{");
+        json_buf_key(b, "what"); json_buf_str(b, "headers");
+        json_buf_raw(b, ","); json_buf_key(b, "headers"); json_buf_raw(b, "[");
+        json_buf_splice(b, &headers);
+        json_buf_raw(b, "]}");
     }
     json_buf_raw(b, "]");
     return true;
@@ -237,6 +220,49 @@ int attack_reaches(Flow *f)
 {
     DCHECK(f != NULL, "whether an attacker reaches a path was asked of no flow");
     return act_list_drivable(f) && !f->path_supposed && flow_assumed(f) == 0 && !flow_against_env_chosen(f);
+}
+
+/* A priced decision (flow_priced_set's text, split at its separator) that a world delivers, or that is an order of events. */
+static bool priced_is_no_ones(const char *kind, const char *name)
+{
+    static const char ABSENT[] = "absent-arm";
+
+    return strcmp(kind, ABSENT) ? !strncmp(name, FLOW_ORDER_NAME, sizeof FLOW_ORDER_NAME - 1)
+                                : concolic_absent_state_delivered(name);
+}
+
+typedef struct { int rests, inputs; } RestsCount;
+static void rests_condition(void *ud, const char *kind, const char *name)
+{
+    RestsCount *c = ud;
+
+    (void)name;
+    if (!strcmp(kind, "input-arm")) c->inputs++;
+    else c->rests++;
+}
+
+int attack_rests(const Flow *f, int *inputs)
+{
+    RestsCount c = { 0, 0 };
+    int npriced = 0;
+    char **priced;
+
+    DCHECK(f != NULL && f == flow_running(), "what a path rests on was asked of one that is not switched in");
+    for (int k = 0; k < flow_drives_called(f); k++) c.rests += !f->orphan_acts[k];
+    priced = flow_priced_set(f, &npriced);
+    for (int i = 0; i < npriced; i++) {
+        char *sep = strchr(priced[i], '\x1f');
+
+        CHECK(sep, "attack: a priced decision has no kind");
+        *sep = 0;
+        c.rests += !priced_is_no_ones(priced[i], sep + 1);
+        free(priced[i]);
+    }
+    free(priced);
+    concolic_conditions_each(rests_condition, &c);
+    c.rests += (f->path_supposed & FLOW_SUPPOSED_PEER) != 0;
+    *inputs = c.inputs;
+    return c.rests;
 }
 
 /* Whether a message act of the world is posted to the page by a frame's route, so that the attacker's page frames it. */
@@ -283,7 +309,6 @@ static void missing_state(void *ud, const char *src, const char *kind, const cha
 
 AttackMissing *attack_missing(JSContext *ctx, Flow *f, const char *root, int *n)
 {
-    static const char ABSENT[] = "absent-arm";
     const char *answered = attack_opened_address(ctx);
     UrlRecord opened;
     MissingList l = { NULL, 0, &opened, ctx };
@@ -309,9 +334,7 @@ AttackMissing *attack_missing(JSContext *ctx, Flow *f, const char *root, int *n)
 
         CHECK(sep, "attack: a priced decision has no kind");
         *sep = 0;
-        if (strcmp(priced[i], ABSENT) ? strncmp(sep + 1, FLOW_ORDER_NAME, sizeof FLOW_ORDER_NAME - 1) != 0
-                                      : !concolic_absent_state_delivered(sep + 1))
-            (void)missing_push(&l, priced[i], sep + 1);
+        if (!priced_is_no_ones(priced[i], sep + 1)) (void)missing_push(&l, priced[i], sep + 1);
         free(priced[i]);
     }
     free(priced);

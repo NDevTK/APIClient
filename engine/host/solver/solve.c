@@ -2,7 +2,6 @@
    context, inject it at the source, re-run the page's own code as a candidate flow, and prove it by firing. */
 #include "solver/solve.h"
 #include "solver/attack.h"
-#include "solver/state_chain.h"
 #include "solver/attacker_window.h"
 #include "solver/route_seed.h"   /* a finding whose attack claims what the server answers asks for that page */
 #include "solver/solve_html.h"
@@ -118,7 +117,21 @@ typedef struct { const char *directive; char *policy, *poc; } PolicyBlock;
    its source read (source_cut.h); drives an act calls, each candidate of which runs the page again; or a drive no act of
    a page user calls, on which every fire counts in `fired_no_act` and none is a PoC (act_list_drivable). Last, a path a
    candidate left before it reached any write there: what it delivered does not take that path. */
-typedef enum { ROUTE_UNDRIVEN, ROUTE_DRIVEN, ROUTE_NO_ACT, ROUTE_LEFT } RouteRank;
+typedef enum { ROUTE_UNDRIVEN, ROUTE_DRIVEN, ROUTE_NO_ACT, ROUTE_LEFT } RouteKind;
+/* What a route is worth to its search, compared in this order: whether a candidate left it, how many things it rests on that
+   no attacker does, its kind, and how many arms it took over attackers' sources that no pin decides (attack_rests). A fire is
+   a finding only on a route that rests on nothing, so those come before every other, and each that decided otherwise over the
+   attackers' sources (`arms`, no part of the order) is a route of its own: a page may clean a value on one and not on the
+   other. */
+typedef struct { RouteKind kind; int rests, inputs; uint64_t arms; } RouteWorth;
+static int route_worth_cmp(RouteWorth a, RouteWorth b) {
+    const int left = (a.kind == ROUTE_LEFT) - (b.kind == ROUTE_LEFT);
+
+    if (left) return left;
+    if (a.rests != b.rests) return a.rests < b.rests ? -1 : 1;
+    if (a.kind != b.kind) return a.kind < b.kind ? -1 : 1;
+    return (a.inputs > b.inputs) - (a.inputs < b.inputs);
+}
 
 /* The verdict on what a search's frozen path demanded of an attacker's principal: whether it pinned one (the
    evidence is `pp`). A test that pins nothing is not stated here: the candidates deliver origins composed from
@@ -412,8 +425,9 @@ typedef struct {
     /* Whether the flow standing at this sink was a drive (Flow.orphan), taken with `reinject`: its path stands on
        the drive, called or not yet calling another, whatever `chain_n` says. */
     int route_on_drive;
-    /* What a later detection may supersede the route for: see RouteRank. */
-    RouteRank route_rank;
+    /* What a later detection may supersede the route for. */
+    RouteWorth worth;
+    int fired_undelivered;   /* a forced fire rested on nothing but arms over attackers' sources no candidate delivered */
     int taken;   /* how many paths it has replayed, the standing one included */
     /* Whether that frozen path pinned an attacker's principal, captured beside the path
        (cand_learn_principal_gates) because every candidate replays that one path; see PrincipalDemand. */
@@ -534,7 +548,7 @@ static void gate_learn(void *ud, const char *src, const char *equals, int compos
 
     if (!composable) return;
     for (int i = 0; i < e->ngate; i++)
-        if (!strcmp(e->gate_src[i], src)) return;
+        if (concolic_same_gate(e->gate_src[i], src)) return;
     gs = realloc(e->gate_src, (size_t)(e->ngate + 1) * sizeof *gs);
     CHECK(gs, "solve: OOM learning a search's gate");
     e->gate_src = gs;
@@ -699,6 +713,12 @@ static int fire_forced(JSContext *ctx, Flow *f, Cand *e) {
     DCHECK(f == flow_running(), "a forced fire was recorded for a flow that does not hold the thread");
     candidate_measured();   /* the list is this candidate's output */
     e->fired_forced++;
+    {
+        int inputs = 0;
+
+        for (int i = 0; i < n; i++) inputs += !strcmp(missing[i].kind, "input-arm");
+        e->fired_undelivered |= inputs == n;
+    }
     if (n == 1 && (!strcmp(missing[0].kind, "state") || !strcmp(missing[0].kind, "typed")) &&
         !concolic_root_attackers_any(e->root)) {
         e->settled = 1;
@@ -2001,7 +2021,7 @@ static void cand_route_release(Cand *e) {
     e->chain = NULL; e->chain_doc = NULL; e->chain_again = NULL; e->chain_n = 0;
     e->route_on_drive = 0;
     e->origin_none = 0;
-    e->route_rank = ROUTE_UNDRIVEN;
+    e->worth = (RouteWorth){ 0 };
     e->click_none = 0;
     e->pg_demand = PG_UNEXAMINED;
     sender_pins_free(&e->pp);
@@ -2042,7 +2062,7 @@ static int chain_take(const Flow *f, uint64_t **chain, uint32_t **doc, unsigned 
    with this source, which is the only property a replayed path needs. It cannot re-open a fired search, because
    the guard is the fire itself (search_solved), and it pushes nothing, which keeps solve_resume_candidate's door
    free of seeding.
-   It is one capture per route, and a route of a lower RouteRank supersedes one of a higher, in whichever order the
+   It is one capture per route, and a route of more worth (RouteWorth) supersedes one of less, in whichever order the
    scheduler reached the two. */
 /* One attacker source's minimal input class on a route (concolic.h's ConcolicInputClass); `src` owned. */
 typedef struct RouteInput { char *src; ConcolicInputClass cls; } RouteInput;
@@ -2094,25 +2114,61 @@ static void route_inputs_take(Cand *e) {
     e->route_in_asked = 1;
 }
 
-static RouteRank route_rank_of(const Flow *f) {
-    return !act_list_drivable(f) ? ROUTE_NO_ACT : f->orphan ? ROUTE_DRIVEN : ROUTE_UNDRIVEN;
+typedef struct { uint64_t serial; int cursor, acts; RouteWorth w; } WorthRead;
+static WorthRead g_worth_read;
+static RouteWorth route_worth_of(const Flow *f) {
+    /* The last answer, for a path that writes often between two decisions. */
+    WorthRead last = g_worth_read;
+    const int cursor = decide_cursor(), acts = act_list_n(f);
+
+    if (last.serial == f->serial && last.cursor == cursor && last.acts == acts) return last.w;
+    last.w = (RouteWorth){ !act_list_drivable(f) ? ROUTE_NO_ACT : f->orphan ? ROUTE_DRIVEN : ROUTE_UNDRIVEN };
+    last.w.rests = attack_rests(f, &last.w.inputs);
+    last.w.arms = concolic_attacker_arms();
+    last.serial = f->serial; last.cursor = cursor; last.acts = acts;
+    g_worth_read = last;
+    return last.w;
+}
+
+/* Orders the routes of search `e`'s call path, the ones that rest on least first and then as they came: each one's `prev`. */
+static void routes_order(const Cand *e) {
+    int before = 0, *at = reclaim_malloc((size_t)g_pending_n * sizeof *at), n = 0;
+
+    CHECK(at, "solve: OOM ordering a search's routes");
+    for (int i = 0; i < g_pending_n; i++) {
+        const Cand *c = &g_pending[i];
+        int k = n;
+
+        if (c->sink != e->sink || c->at.frames != e->at.frames || c->at.path != e->at.path || strcmp(c->src, e->src)) continue;
+        for (; k > 0 && route_worth_cmp(c->worth, g_pending[at[k - 1]].worth) < 0; k--) at[k] = at[k - 1];
+        at[k] = i;
+        n++;
+    }
+    for (int k = 0; k < n; k++) {
+        g_pending[at[k]].prev = before;
+        before = at[k] + 1;
+    }
+    free(at);
 }
 
 static void cand_learn_path(Cand *e) {
     const Flow *f = flow_running();
-    RouteRank rank;
+    RouteWorth worth;
 
     DCHECK(e != NULL, "a re-injection point was taken for no search");
     CHECK(f != NULL, "a re-injection point was taken with no flow standing at the sink — both doors run inside "
                       "the flow that reached it, and the path frozen would be the last flow's");
-    rank = route_rank_of(f);
+    if (!e->reinject && search_solved(e)) return;   /* a solved search seeds no further candidates — see record_sink */
+    /* A candidate's path rests on less than the one it replays, since what it delivers is decided. */
+    if (e->reinject && f->cand_src) return;
+    worth = route_worth_of(f);
     if (e->reinject) {
-        if (rank >= e->route_rank) return;   /* the route stands */
+        if (route_worth_cmp(worth, e->worth) >= 0) return;   /* the route stands */
         cand_route_release(e);
-    } else if (search_solved(e)) {
-        return;  /* a solved search seeds no further candidates — see record_sink */
     }
-    e->route_rank = rank;
+    e->worth = worth;
+    e->fired_undelivered = 0;
+    routes_order(e);
     e->taken++;
     /* A resumed search's probe may read further writes of its own route, whose contexts its candidates need too. */
     e->end = f->pc.sink_writes;
@@ -2257,7 +2313,8 @@ static void write_shapes_grow(void) {
 }
 
 /* The search a detection of `src` at `at` belongs to, whose value spells `shape`: the one that reads that shape at that
-   call path already; else the last route there while it has seeded nothing and the detecting flow is the one that
+   call path already, on a route that rests on nothing the one whose path decided the same over the attackers' sources, or
+   else the shape's one route that rests on something, which it supersedes (cand_learn_path); else the last route there while it has seeded nothing and the detecting flow is the one that
    froze it, which then freezes it again here, since a candidate passes every earlier write of its route on the way;
    else the first one no detection opened (a resume made it), or a new one. NULL where the identity is solved and holds
    none there. */
@@ -2266,20 +2323,34 @@ static Cand *detection_search(const char *src, int sink, SolveWriteSite at, cons
     Cand *e, *last = NULL;
     WriteShape *w;
     int route = 0;
+    const RouteWorth worth = f ? route_worth_of(f) : (RouteWorth){ 0 };
+    const uint64_t spelled = write_shape_key(src, sink, at, shape);
+    const uint64_t key = f && worth.rests == 0 ? (spelled ^ worth.arms ^ 0x100) * 1099511628211ULL : spelled;
 
     write_shapes_grow();
-    w = write_shape_slot(write_shape_key(src, sink, at, shape));
+    w = write_shape_slot(key);
     if (w->route) return search_at(src, sink, at, w->route - 1);
+    if (key != spelled) {
+        const WriteShape *forced = write_shape_slot(spelled);
+
+        e = forced->route ? search_at(src, sink, at, forced->route - 1) : NULL;
+        if (e && e->worth.rests > 0) {
+            *w = (WriteShape){ key, forced->route };
+            g_shapes_n++;
+            return e;
+        }
+    }
     for (; (e = search_at(src, sink, at, route)) != NULL && e->opened; route++) last = e;
     if (!e && solved(sink, src)) return last;
     if (!e && last && last->tried == 0 && search_seeds(last) && f && last->route_by == f->serial &&
-        last->route_rank >= route_rank_of(f)) {
+        route_worth_cmp(worth, last->worth) <= 0) {
         cand_route_release(last);
         e = last;
         route = last->route;
     }
     if (!e) e = sink_search(src, sink, at, route, created);
-    w->key = write_shape_key(src, sink, at, shape);
+    w = write_shape_slot(key);
+    w->key = key;
     w->route = route + 1;
     g_shapes_n++;
     return e;
@@ -4260,11 +4331,13 @@ int solve_refires_owed(void) {
    while the route before it has seeded nothing. Each route's probes repeat its path, and a page that keeps writing new
    strings at one call path keeps extending the last one, so a route is seeded once the engine has done as much work
    since the route before it was seeded as that one's candidates repeat: the probes then cost no more than the work that
-   found their writes. A frontier with nothing else to run waits for nothing (solve_seeds_release). */
+   found their writes. A frontier with nothing else to run waits for nothing (solve_seeds_release). A route whose fire can be
+   no finding waits until none of the others is left to try. */
 static int64_t search_seeds_from(const Cand *e) {
     const Cand *p = e->prev ? &g_pending[e->prev - 1] : NULL;
 
     if (!p || e->tried > 0) return 0;
+    if (e->worth.rests > 0 && p->worth.rests == 0 && !g_seeds_released && (search_pending(p) || cand_live(p) > 0)) return INT64_MAX;
     if (p->tried == 0) return search_seeds(p) ? INT64_MAX : 0;
     return g_seeds_released ? 0 : p->seeded_at + p->route_work * p->tried;
 }
@@ -5337,7 +5410,7 @@ void solve_candidate_left(const Flow *f) {
     Cand *e = flow_search(f);
 
     if (e && e->reinject && e->taken == f->cand_write.taken && solve_candidate_short_of_write(f))
-        e->route_rank = ROUTE_LEFT;
+        e->worth.kind = ROUTE_LEFT;
 }
 
 void solve_flow_forked(const Flow *sib) {
@@ -5840,7 +5913,7 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         char t[32];
         Cand r;
         long unserved = 0, unserved_cold = 0, live_flows = 0;
-        int writes = 0, over = 1, policies = 0;
+        int writes = 0, over = 1, policies = 0, reach_open = 0, reach_tried = 0;
         const char *why;
 
         if (g_pending[i].by_recipe || solved(g_pending[i].sink, g_pending[i].src) || row_first(i) != i) continue;
@@ -5855,14 +5928,28 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             policies += g_pending[k].nblock;
             over = over && !search_pending(&g_pending[k]) && !g_pending[k].compose_tag && g_pending[k].snd.n == 0;
             writes++;
+            /* A route that rests on nothing: tried once its candidates have ended, and open while one has not, or where a
+               payload ran and what kept it from being a finding is an attacker's input no candidate composed. */
+            if (g_pending[k].reinject && g_pending[k].worth.rests == 0) {
+                if (search_pending(&g_pending[k]) || cand_live(&g_pending[k]) > 0 || g_pending[k].tried == 0 ||
+                    g_pending[k].fired_undelivered)
+                    reach_open = 1;
+                else reach_tried = 1;
+            }
         }
-        over = over && r.tried > 0 && live_flows == 0;
+        /* `attackerRoute`: what became of the paths to the sink that rest on nothing an attacker does not do. `tried`: there
+           were some and each was tried; `none`: the exploration ended, or the source itself is no attacker's, and there was
+           none; `open`: one is still to try or may still come, so nothing says that no attacker reaches the sink. */
+        const char *reach = r.settled ? "none" : reach_open ? "open" : reach_tried ? "tried" : flow_count() == 0 ? "none" : "open";
+
+        over = over && r.tried > 0 && live_flows == 0 && strcmp(reach, "open");
         if (n++) json_buf_raw(b, ",");
         json_buf_raw(b, "{"); json_buf_key(b, "sink"); json_buf_str(b, sink_name(r.sink));
         json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, r.src);
         json_buf_raw(b, ","); json_buf_key(b, "search"); json_buf_str(b, over ? "over" : "parked");
         json_buf_raw(b, ","); json_buf_key(b, "tried");
         snprintf(t, sizeof t, "%d", r.tried); json_buf_raw(b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "attackerRoute"); json_buf_str(b, reach);
         /* `writes`: how many searches this row folds, one per write (Cand). The counts are their sums; what
            describes one candidate's run is the search's that got furthest. */
         json_buf_raw(b, ","); json_buf_key(b, "writes");
@@ -6106,9 +6193,9 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
 int solve_count(void) { return g_sinks_n; }
 
 void solve_free(void) {
+    g_worth_read = (WorthRead){ 0 };
     g_proof_marker = 0;
     attack_free();
-    state_chain_free();
     /* The eval seam is given back first: the engine announces every evaluation while a hook is installed, and
        everything below frees the store add_pending writes into, so a later eval would detect into freed memory.
        NULL is the registration's word for "no host is listening". */

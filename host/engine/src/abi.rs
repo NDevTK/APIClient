@@ -102,7 +102,6 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_watch_proof", "(i64)"),
     ("qjs_seat_history_entry", "(i64)"),
     ("qjs_set_seen", "(i64)"),
-    ("qjs_set_readers", "(i64)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
     ("qjs_person_key", "(i32,i64,i64,i64,i32,i32,i32,i32)"),
@@ -792,13 +791,6 @@ impl EngineInstance {
     pub fn qjs_seat_history_entry(&mut self, record: &[u8]) {
         let a = [self.str_arg(record)];
         self.call("qjs_seat_history_entry", &a, &mut []);
-        self.release_args(&a);
-    }
-
-    /// qjs_set_readers: the pages that use what the root document stores.
-    pub fn qjs_set_readers(&mut self, lines: &[u8]) {
-        let a = [self.str_arg(lines)];
-        self.call("qjs_set_readers", &a, &mut []);
         self.release_args(&a);
     }
 

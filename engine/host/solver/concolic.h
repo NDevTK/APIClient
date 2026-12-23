@@ -1140,6 +1140,9 @@ const char *concolic_delivery_base(const char *root);
 /* Whether `a` and `b` name reads of one base whole, its own row or a getter's over it (`url.query` and
    `location.search`): a value delivered at one is the other's too, so a delivery holds one of them. */
 int concolic_same_component(const char *a, const char *b);
+/* Whether a gate on `a` and one on `b` set one value: one source, or one component. Asked wherever a gate joins a list
+   (solve.c's search, endpoint.c's delivery, witness_verify.c's queue), whose first one stands. */
+int concolic_same_gate(const char *a, const char *b);
 
 /* Comparison constraint domain: `x === 'admin'` on a concolic must FORK (not collapse to concrete false), and
    the taken arm pins/negates. An inequality is the negation of its equality (concolic_cmp_hook), so no
@@ -1745,6 +1748,9 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
                                    unsigned over, const char *open);
 /* …and on a request nobody sent, which the path went on over (engine.c): `request` its `METHOD address`. */
 void concolic_note_unsent(const char *request, int answered);
+/* The running path's decisions over attackers' sources, the arms it assumed of them and the values it pinned them to, as one
+   digest: equal for two paths that decided the same of them, in whatever order. */
+uint64_t    concolic_attacker_arms(void);
 /* The conditions a proof on the running flow's path holds under beside its priced decisions (flow_priced_each): every arm
    no observation of this visit picked, by the kind noted with it, and every value the path pinned on such an arm at a
    source no gate delivers. `name` is

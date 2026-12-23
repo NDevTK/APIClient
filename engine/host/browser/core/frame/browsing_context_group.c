@@ -99,7 +99,7 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t na
        statement that would make every read through it resolve into this heap instead of suspending. Minted from
        the navigable's CURRENT document, which is the one the swap supersedes, so the name is unique by the same
        induction every other document name here rests on. */
-    swapped = world_mint_doc(window_proxy_doc(proxy), /*next*/ true);
+    swapped = world_mint_doc(window_proxy_doc(proxy));
     char clock[ENGINE_CLOCK_TOKEN_CAP];
     NavigableNesting nest;
 

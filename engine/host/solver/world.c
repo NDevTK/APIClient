@@ -206,7 +206,7 @@ void world_doc_adopt(uint32_t doc)
  * buys is uniqueness by induction with no allocator and no round trip, which is what navigable.h says makes
  * creation synchronous — so the alternative has to keep that property and this is not the diff that finds one.
  * What is settled is that the LENGTH must not be a limit, whichever way that question goes. */
-uint32_t world_mint_doc(uint32_t parent, bool next)
+uint32_t world_mint_doc(uint32_t parent)
 {
     const char *self;
     char *buf;
@@ -233,7 +233,6 @@ uint32_t world_mint_doc(uint32_t parent, bool next)
         ordinal = ++g_baseline_mints;
         CHECK(ordinal > 0, "world registry: the baseline's creation ordinal wrapped — the next name collides");
     }
-    if (next) history = ~history;
     cap = strlen(self) + 30;
     buf = reclaim_malloc(cap);
     CHECK(buf != NULL, "world registry: OOM minting a document name — a document that cannot be named can "

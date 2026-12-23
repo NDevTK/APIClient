@@ -21,8 +21,6 @@ static const char *const OAG_STEPS[] = { OAG_STAGES(JS_STEP_STAGE_LABEL) NULL };
 typedef struct {
     JSStepHdr hdr;   /* first — the driver writes the def and the operand bounds through it */
 } OpenAgainFlow;
-/* What the machine's closure holds: a reader's address, or null for this page's own, and whether its window is this one. */
-enum { OAG_ADDRESS, OAG_SAME_WINDOW, OAG_DATA };
 
 /* The address the attacker opened this realm's traversable at, borrowed, or NULL for a navigable it did not open. */
 static const char *opened_address(JSContext *ctx)
@@ -41,25 +39,20 @@ static int open_again_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
 {
     OpenAgainFlow *s = st;
     const char *addr;
-    bool reader;
 
     (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     STEP_DISPATCH(OAG_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(OAG_OPEN);
-    reader = JS_IsString(JS_StepClosureData(&s->hdr, OAG_ADDRESS));
-    addr = reader ? JS_ToCString(ctx, JS_StepClosureData(&s->hdr, OAG_ADDRESS)) : opened_address(ctx);
+    addr = opened_address(ctx);
     DCHECK(addr != NULL, "the page was opened again in a realm open_again_available refuses");
     if (!addr) return JS_STEP_DONE;
     /* The new traversable's own state before its document exists: an empty session shed and a name the
        opener's target gives it. */
-    if (!JS_VALUE_GET_BOOL(JS_StepClosureData(&s->hdr, OAG_SAME_WINDOW))) {
-        storage_shed_session_forget(ctx);
-        window_proxy_name_forget(ctx, document_window_proxy(ctx));
-    }
-    navigable_open_again_load(ctx, addr, reader);
-    if (reader) JS_FreeCString(ctx, addr);
+    storage_shed_session_forget(ctx);
+    window_proxy_name_forget(ctx, document_window_proxy(ctx));
+    navigable_open_again_load(ctx, addr);
     return JS_STEP_DONE;
 }
 
@@ -88,27 +81,16 @@ void open_again_init(JSContext *ctx)
 
 void open_again_free(void) { agent_state_undo("open_again"); }   /* an index into the runtime's step table */
 
-static JSValue *open_flow(JSContext *ctx, JSValue address, bool same_window)
+JSValue *open_again_flow(JSContext *ctx)
 {
-    JSValueConst data[OAG_DATA] = { [OAG_ADDRESS] = address, [OAG_SAME_WINDOW] = JS_NewBool(ctx, same_window) };
     JSValue fn;
     JSValue *base;
 
     DCHECK(g_open_again_stepid >= 0, "the page was opened again before open_again_init registered its machine");
-    CHECK(!JS_IsException(address), "open again: OOM keeping a reader's address");
-    fn = JS_NewStepClosure(ctx, g_open_again_stepid, 0, OAG_DATA, data);
+    fn = JS_NewCFunction2(ctx, NULL, "openAgain", 0, JS_CFUNC_step, g_open_again_stepid);
     CHECK(!JS_IsException(fn), "the open-again task callee could not be allocated");
-    JS_FreeValue(ctx, address);
     base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 0, NULL, false);
     JS_FreeValue(ctx, fn);
     CHECK(base != NULL, "the open-again task frame could not be allocated");
     return base;
-}
-
-JSValue *open_again_flow(JSContext *ctx) { return open_flow(ctx, JS_NULL, false); }
-
-JSValue *open_reader_flow(JSContext *ctx, const char *address, bool same_window)
-{
-    DCHECK(address != NULL && *address, "a reader's page was opened with no address");
-    return open_flow(ctx, JS_NewString(ctx, address), same_window);
 }

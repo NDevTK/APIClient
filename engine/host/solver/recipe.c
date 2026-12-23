@@ -214,7 +214,6 @@ static const struct { const char *kind, *fields; } ACT_DETAIL[] = {
     { "close-request", "" },
     { "activation", "" },
     { "open", "" },
-    { "open-page", "address:s sameWindow:b" },
     { "unload-prompt", "confirmed:b" },
 };
 

@@ -1767,6 +1767,9 @@ static void dom_release_created_owned(DomUndo *e, int n)
     }
 }
 
+/* Depth of a delta entry being restored (unapply or apply) or a document released: the tree writes it makes are the
+   scheduler's, not any flow's act, so work they cause is charged to no flow. */
+static int g_dom_restoring;
 static void dom_release_created_all(DomUndo *e, int n)
 {
     int i;
@@ -1784,7 +1787,9 @@ static void dom_release_created_all(DomUndo *e, int n)
     for (i = 0; i < n; i++) {
         if (e[i].kind != 5 || !e[i].doc)
             continue;
+        g_dom_restoring++;   /* a tree a finished flow made comes apart in no path's act */
         dom_cow_destroy_document(e[i].doc);
+        g_dom_restoring--;
         e[i].doc = NULL;   /* the entry has spent its claim; nothing may act on it twice */
     }
 }
@@ -2724,9 +2729,6 @@ void dom_cow_discard_baseline(lxb_dom_node_t *node) {
  * which walks the document down to the deepest segment that actually survives. ONE path, exercised by every
  * flow that finishes rather than only by an eviction no test reaches. */
 /* per-entry UNAPPLY (flow -> parked): stash the flow's value into cur, restore the baseline. */
-/* Depth of a delta entry being restored (unapply or apply): the tree writes it makes are the scheduler's switch,
-   not any flow's act, so work they cause is charged to no flow. */
-static int g_dom_restoring;
 bool dom_cow_restoring(void) { return g_dom_restoring > 0; }
 
 /* A restore links an entry's node where the delta's order leaves it in no tree, beside a reference child of the

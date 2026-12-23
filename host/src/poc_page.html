@@ -40,8 +40,6 @@ function perform(step) {
     frame.hidden = false;
     frame.src = step.open;
     target = frame.contentWindow;
-  } else if ("open" in step && step.in === "same") {
-    target.location = step.open;
   } else if ("open" in step) {
     target = window.open(step.open, step.name ?? "_blank");
   } else if ("post" in step) {

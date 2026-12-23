@@ -104,7 +104,6 @@
 #include "solver/cow.h"
 #include "solver/endpoint.h"
 #include "solver/entry_point.h"
-#include "solver/state_chain.h"
 #include "solver/env_record.h"   /* the environment qjs_adopt_environment states */
 #include "solver/novelty.h"
 #include "solver/reply_body.h"
@@ -1533,16 +1532,6 @@ QJS_EXPORT void qjs_set_seen(const char *seen)
            "how a root was asked for was stated of the person's world, or after its frontier was seeded");
     CHECK(seen != NULL, "the zone stated nothing of how a root was asked for");
     attack_set_seen(seen);
-}
-
-/* The pages that use what this instance's page stores (solver/state_chain.h's state_chain_set_readers). Stated after qjs_init
-   and before qjs_begin. */
-QJS_EXPORT void qjs_set_readers(const char *lines)
-{
-    DCHECK(g_ctx != NULL && !g_begun && !g_observed_world,
-           "a page's readers were stated of the person's world, or after its frontier was seeded");
-    CHECK(lines != NULL && *lines, "the zone stated no reader of a page's state");
-    state_chain_set_readers(lines);
 }
 
 /* The person pressed (`pressed` 1) or released (0) a key in the window presenting this instance, solver/engine.h's
@@ -3161,13 +3150,12 @@ QJS_EXPORT const char *qjs_novelty_take(void) { return novelty_take(); }
 
 /* The surface rows that changed since the zone's take last reached the end, a page at a time, "" after the last:
    solver/endpoint.h's endpoint_take until it answers "", then solver/solve.h's solve_take, then
-   solver/entry_point.h's entry_point_take, then solver/state_chain.h's state_chain_take. Asked after each step, beside qjs_novelty_take, so the record store's
+   solver/entry_point.h's entry_point_take. Asked after each step, beside qjs_novelty_take, so the record store's
    rows follow the surface at the cost of what changed. */
 QJS_EXPORT const char *qjs_record_take(void)
 {
     const char *page = endpoint_take();
 
     if (!*page) page = solve_take(g_ctx);
-    if (!*page) page = entry_point_take();
-    return *page ? page : state_chain_take();
+    return *page ? page : entry_point_take();
 }
