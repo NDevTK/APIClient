@@ -12,6 +12,7 @@
 #include "core/css/css_style_declaration.h"
 #include "core/dom/document.h"
 #include "core/dom/element_view.h"
+#include "core/dom/node.h"
 #include "core/frame/viewport.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/layout_job.h"
@@ -79,6 +80,8 @@ static double sb_ratio(lxb_dom_node_t *n)
 
 static bool sb_is_container(lxb_dom_element_t *el) { return scroll_container_is(el) && !replaced_element_is(el); }
 
+static CssPx sb_thickness(lxb_dom_element_t *from);
+
 /* ---- the question ------------------------------------------------------------------------------------------ */
 
 static unsigned sb_code(bool window, bool side) { return 1u + (side ? 1u : 0u) + (window ? 2u : 0u); }
@@ -116,27 +119,147 @@ static bool sb_exceeds_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool x, b
     return ready;
 }
 
+/* Whether the content beside both bars is past an edge of the whole box, which they are no part of. */
+static bool sb_exceeds_whole_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool *out)
+{
+    const double ratio = sb_ratio(lxb_dom_interface_node(el));
+    const SizingContext outer = sizing_context_try(doc != NULL ? doc : lxb_dom_interface_node(el), true, true, false);
+    CssPx area[2], room[2];
+    bool ready = true;
+
+    for (int k = 0; k < 2 && ready; k++)
+        ready = !(doc != NULL ? !scrolling_area_viewport_ask(doc, k == 1, &area[k]) ||
+                                   !scroll_bars_window_extent_ask(doc, k == 1, &room[k])
+                        : !scrolling_area_element_ask(el, k == 1, &area[k]) || !used_value_padding_edge_ask(el, k == 1, &room[k]));
+    sizing_context_try_end(outer);
+    *out = false;
+    for (int k = 0; k < 2 && ready; k++)
+        if (floor(area[k].px * ratio + 0.5) > floor(css_px_add(room[k], sb_thickness(el)).px * ratio + 0.5)) *out = true;
+    return ready;
+}
+
+/* ---- the last layout's --------------------------------------------------------------------------------------- */
+
+/* The name of the pair on the internal slots (core/dom/node.h) of the container, or of the document for the window: bit 0 the bar
+   along the bottom, bit 1 the one down the side. */
+static JSAtom g_atom_bars = JS_ATOM_NULL;
+
+void scroll_bars_init(JSContext *ctx)
+{
+    DCHECK(g_atom_bars == JS_ATOM_NULL, "scroll_bars_init ran twice");
+    g_atom_bars = JS_NewAtom(ctx, "scrollBars");
+    CHECK(g_atom_bars != JS_ATOM_NULL, "the name of a container's scroll bars could not be interned");
+}
+
+void scroll_bars_free(JSRuntime *rt)
+{
+    JS_FreeAtomRT(rt, g_atom_bars);
+    g_atom_bars = JS_ATOM_NULL;
+}
+
+/* The pair, -1 where no layout left one. */
+static int sb_kept(const lxb_dom_node_t *of)
+{
+    const JSValueConst slots = node_internal_slots_peek(of);
+    JSContext *rctx;
+    JSValue v;
+    int bars = -1;
+
+    if (!JS_IsObject(slots)) return -1;
+    rctx = document_realm_of(of);
+    if (JS_GetOwnSlot(rctx, &v, slots, g_atom_bars) <= 0) return -1;
+    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_INT, "a container's kept scroll bars are no integer");
+    bars = JS_VALUE_GET_INT(v);
+    JS_FreeValue(rctx, v);
+    return bars;
+}
+
+/* LocalFrameView::PerformLayout's ForceVerticalScrollbarForFirstLayout, once there is a body.
+   Named residual. Not covered: a container whose box went away keeps its pair, where Blink's goes with the box. Next diff builds:
+   the pair dropped as a layout finds no box. Absence shows as: a bar on a container shown again, over content that only passes the
+   edge beside one. */
+static SbPair sb_last(const lxb_dom_node_t *of)
+{
+    const int bars = sb_kept(of);
+
+    if (bars < 0)
+        return (SbPair){ false, of->type == LXB_DOM_NODE_TYPE_DOCUMENT && document_body_of((lxb_dom_node_t *)of) != NULL };
+    return (SbPair){ (bars & 1) != 0, (bars & 2) != 0 };
+}
+
+void scroll_bars_keep(LayoutQuestion q, bool has)
+{
+    lxb_dom_node_t *of = lxb_dom_interface_node(q.element);
+    SbPair last;
+    int bars, bit;
+
+    if (q.code == SB_MEASURED) return;
+    if (q.code > 2) of = lxb_dom_interface_node(of->owner_document);
+    last = sb_last(of);
+    bit = ((q.code - 1u) & 1u) != 0 ? 2 : 1;
+    bars = (last.x ? 1 : 0) | (last.y ? 2 : 0);
+    if (((bars & bit) != 0) == has && (sb_kept(of) >= 0 || of->type != LXB_DOM_NODE_TYPE_DOCUMENT || document_body_of(of) == NULL))
+        return;
+    bars = has ? bars | bit : bars & ~bit;
+    CHECK(JS_DefinePropertyValue(document_realm_of(of), node_internal_slots(of), g_atom_bars, JS_NewInt32(document_realm_of(of), bars),
+                                 JS_PROP_C_W_E) >= 0, "a container's scroll bars could not be kept");
+}
+
 /* css-overflow-3 §5.1's "UAs must start with the assumption that no scrollbars are needed, and recalculate sizes if it turns out
    they are": the side bar is there where the content is past the end with none, or with the bottom bar that its width then calls
    for; and the bottom one where it is past the side beside whatever side bar there is. */
+static bool sb_from_none_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const SbStyle *s, bool *y)
+{
+    bool x = s->has.x;
+
+    if (!sb_exceeds_ask(el, doc, x, false, false, true, y)) return false;
+    if (!*y && s->asks.x) {
+        if (!sb_exceeds_ask(el, doc, x, false, false, false, &x)) return false;
+        if (x && !sb_exceeds_ask(el, doc, true, false, false, true, y)) return false;
+    }
+    return true;
+}
+
+/* The side bar by the last layout's pair, PaintLayerScrollableArea::UpdateAfterLayout: those of it that the content beside them
+   still calls for stay, `*stands` false where none does and the search begins from none. Two that are there for each other alone
+   (TryRemovingAutoScrollbars) do not. */
+static bool sb_from_last_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const SbStyle *s, SbPair last, bool *y, bool *stands)
+{
+    bool x = s->has.x, wide;
+
+    *stands = false;
+    if (last.x && s->asks.x && !sb_exceeds_ask(el, doc, true, last.y, false, false, &x)) return false;
+    if (last.y || x != s->has.x) {
+        if (!sb_exceeds_ask(el, doc, x, last.y, false, true, y)) return false;
+        *stands = *y || (x && !last.y);
+    }
+    if (*stands && *y && x && last.y && s->asks.x) {
+        if (!sb_exceeds_whole_ask(el, doc, &wide)) return false;
+        *stands = wide;
+    }
+    return true;
+}
+
 bool scroll_bars_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     const bool measured = q.code == SB_MEASURED, window = !measured && q.code > 2, side = !measured && ((q.code - 1u) & 1u) != 0;
     lxb_dom_node_t *doc = window ? lxb_dom_interface_node(lxb_dom_interface_node(q.element)->owner_document) : NULL;
     lxb_dom_element_t *el = q.element;
     const SbStyle s = sb_style(window ? sb_window_from(doc) : el, window);
-    bool x = s.has.x, y = s.has.y;
+    const SbPair last = measured ? (SbPair){ false, false } : sb_last(doc != NULL ? doc : lxb_dom_interface_node(el));
+    bool x = s.has.x, y = s.has.y, stands;
 
     if (measured) return sb_exceeds_ask(el, NULL, x, y, true, false, &a->scroll_bar);
     if (!side) {
         if (s.asks.y && !sb_question_ask(el, sb_code(window, true), &y)) return false;
+        if (last.x) {
+            if (!sb_exceeds_ask(el, doc, true, y, false, false, &a->scroll_bar)) return false;
+            if (a->scroll_bar) return true;
+        }
         return sb_exceeds_ask(el, doc, x, y, false, false, &a->scroll_bar);
     }
-    if (!sb_exceeds_ask(el, doc, x, false, false, true, &y)) return false;
-    if (!y && s.asks.x) {
-        if (!sb_exceeds_ask(el, doc, x, false, false, false, &x)) return false;
-        if (x && !sb_exceeds_ask(el, doc, true, false, false, true, &y)) return false;
-    }
+    if (!sb_from_last_ask(el, doc, &s, last, &y, &stands)) return false;
+    if (!stands && !sb_from_none_ask(el, doc, &s, &y)) return false;
     a->scroll_bar = y;
     return true;
 }
