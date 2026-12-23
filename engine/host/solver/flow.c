@@ -1568,6 +1568,8 @@ long flow_epoch_resets(void) { return g_epoch_resets; }
    starvation, so `g_starved_picks` sums two populations that call for opposite repairs, and this row separates
    them. See solver/flow.h for the reading and flow_between_units for the boundary. */
 static long g_starved_picks_idle = 0;
+/* What the last dispatch ask found, counted where its pick is dispatched. */
+static bool g_pick_starves, g_pick_starves_idle;
 long flow_starved_picks_idle(void) { return g_starved_picks_idle; }
 
 /* How deep the plateau is: the complement of `g_starved_picks` at the same line. `g_starved_picks` counts the pick
@@ -3774,6 +3776,9 @@ void flow_credit_pick(Flow *f) {
        per-member total with it, so the sum over standing members is a gauge and a difference of two gauges is not
        a number of dispatches. Counted on the one line every dispatch passes. */
     g_picks_total++;
+    g_starved_picks += g_pick_starves;
+    g_starved_picks_idle += g_pick_starves_idle;
+    g_pick_starves = g_pick_starves_idle = false;
     g_observed_picks_total += f->at->share == FLOW_SHARE_OBSERVED;
     /* And the subset that reached a member with an empty JavaScript execution context stack; see
        `g_unframed_picks_total` for why the census's gauge cannot answer this and why the increment is in the same
@@ -8605,8 +8610,8 @@ static void flow_count_plateau(FlowShare share, const Flow *seed, const FlowIxAn
     never_tie = never > 0 && (starving || (asked && best == seed)) && flow_ix_never_at(share, a->bw, entries);
     /* Starvation, counted at the line that decides; the census's gauges say a tied tail exists, not that a pick
        passed over it. It counts the dispatch pick returning a member dispatched before while a never-dispatched one
-       stood at the same weight, only where the pick displaces the incumbent (`best != seed`): engine.c credits a
-       dispatch inside `if (best != cur)`, so this and `picksLifetime` count one event and `starvedPicks <=
+       stood at the same weight, only where the pick displaces the incumbent (`best != seed`), and is raised where the
+       pick becomes a dispatch (flow_credit_pick; a waiting drive is ranked again instead), so `starvedPicks <=
        picksLifetime` holds (result.c asserts it). Counted, not asserted: one such pick is legitimate (ties go to the
        incumbent), and starvation is a rate. It does not separate a framed flow finishing its program while an arm
        born at its weight stands tied from a pass over a member with nothing in front of it; `g_starved_picks_idle`,
@@ -8615,10 +8620,8 @@ static void flow_count_plateau(FlowShare share, const Flow *seed, const FlowIxAn
        exactly. The complement, the incumbent keeping the thread level with a never-run member, is the plateau rows
        below. Exact `==`: two members at one weight read one value twice. Lifetime counters off the flows, reset by
        nothing; both raised under one condition, so `idle <= starved` by construction. */
-    if (starving && never_tie) {
-        g_starved_picks++;
-        if (flow_between_units(best) && !flow_holds_park(best)) g_starved_picks_idle++;
-    }
+    g_pick_starves = starving && never_tie;
+    g_pick_starves_idle = g_pick_starves && flow_between_units(best) && !flow_holds_park(best);
     /* And the complement, in one evaluation, so the identities hold by construction: `held` is decided by the same
        `best`, `seed` and `never_tie`, and every subset is raised inside its population's `if`, so
        `runs <= held <= asked` and `held_idle <= held` (asserted in result.c) fail only for a second writer. "A
@@ -8689,6 +8692,7 @@ static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, b
            waits on the host is out of the order, and its turn with it. */
         if (turn && seed && seed->ix_in && a.best != seed && !flow_turn_yields(seed, a.best)) {
             g_plateau_open = 0;
+            g_pick_starves = g_pick_starves_idle = false;
             return (Flow *)seed;
         }
         flow_count_plateau(share, seed, &a, &g_ix_entries);
