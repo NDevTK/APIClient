@@ -162,6 +162,7 @@
     X(PLUS_LIGHTER,       "plus-lighter") \
     X(FILL,               "fill") \
     X(CONTAIN,            "contain") \
+    X(CHAIN,              "chain") \
     X(COVER,              "cover") \
     X(SCALE_DOWN,         "scale-down") \
     X(HORIZONTAL,         "horizontal") \
@@ -306,6 +307,7 @@ typedef enum {
     CSS_KEYWORDS_OBJECT_FIT,
     CSS_KEYWORDS_SCROLLBAR_WIDTH,
     CSS_KEYWORDS_SCROLLBAR_GUTTER,
+    CSS_KEYWORDS_OVERSCROLL_BEHAVIOR,
     CSS_KEYWORDS_RESIZE,
     CSS_KEYWORDS_TEXT_RENDERING,
     CSS_KEYWORDS_TRANSFORM_BOX,
