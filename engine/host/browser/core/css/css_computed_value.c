@@ -50,6 +50,7 @@
 #include "core/css/css_property_id.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_aspect_ratio.h"
+#include "core/css/css_font_settings.h"
 #include "core/css/css_text_size_adjust.h"
 #include "core/css/css_touch_action.h"
 #include "core/css/css_value_parse.h"
@@ -1179,6 +1180,7 @@ void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
     family = css_computed_value(el, "font-family");
     lang = element_style_locale(el, &lang_len);
     font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), out);
+    out->no_synthetic_bold = css_computed_keyword_is(el, "font-synthesis-weight", CSS_KEYWORD_NONE);
     free(family);
     css_font_selector_add_loaded_faces(el, out);
 }
@@ -4249,6 +4251,17 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        core/css/css_text_size_adjust.h admitted. Its effect is conditioned "when displaying on a small device",
        and a desktop viewport is not one: Chrome 155 applies the multiplier to `font-size` only under
        Settings::TextSizeAdjustEnabled, which desktop leaves off, and a page there measures no change. */
+    case CSS_PROPERTY_FONT_OPTICAL_SIZING:
+        return spec;
+    case CSS_PROPERTY_FONT_FEATURE_SETTINGS:
+    case CSS_PROPERTY_FONT_VARIATION_SETTINGS: {
+        CssCvFontCtx slot;
+        CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+        char *out = css_font_settings_computed(css_cv_realm(el), &font, spec, id == CSS_PROPERTY_FONT_VARIATION_SETTINGS);
+
+        free(spec);
+        return out;
+    }
     case CSS_PROPERTY_TEXT_SIZE_ADJUST: {
         CssCvFontCtx slot;
         CssFontMetrics font = css_cv_font_metrics(&slot, el, name);

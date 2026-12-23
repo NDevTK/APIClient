@@ -2028,7 +2028,7 @@ static bool bp_underline(BpState *st, const BpRun *r, lxb_dom_element_t *a, size
             x1 = r->g[k + 1].origin_x;
         } else {
             const OpenTypeMetrics *m = font_data_metrics(r->g[k].face);
-            double adv = (double)open_type_metrics_advance_width(m, r->g[k].glyph) / m->units_per_em;
+            double adv = (double)font_data_advance_width(r->g[k].face, r->g[k].glyph) / m->units_per_em;
 
             x1 = css_px_add(r->g[k].origin_x, css_px_scale(css_font_size_px(r->g[k].style), adv));
         }

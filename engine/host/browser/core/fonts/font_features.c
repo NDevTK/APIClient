@@ -5,15 +5,25 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_font_settings.h"
 #include "core/fonts/font_features.h"
 
-typedef struct { hb_feature_t *v; unsigned n; } FontFeatureList;
+typedef struct { hb_feature_t *v; unsigned n, cap; } FontFeatureList;
+
+static void ff_add_tag(FontFeatureList *l, hb_tag_t tag, uint32_t value)
+{
+    if (l->n == l->cap) {
+        hb_feature_t *grown = lexbor_realloc(l->v, (l->cap = l->cap ? 2 * l->cap : 8) * sizeof *grown);
+
+        CHECK(grown != NULL, "out of memory listing the OpenType features of a style");
+        l->v = grown;
+    }
+    l->v[l->n++] = (hb_feature_t){ tag, value, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END };
+}
 
 static void ff_add(FontFeatureList *l, const char tag[4], uint32_t value)
 {
-    CHECK(l->n < FONT_FEATURES_MAX, "a style asks for more OpenType features than its properties have");
-    l->v[l->n++] = (hb_feature_t){ HB_TAG(tag[0], tag[1], tag[2], tag[3]), value, HB_FEATURE_GLOBAL_START,
-                                   HB_FEATURE_GLOBAL_END };
+    ff_add_tag(l, HB_TAG(tag[0], tag[1], tag[2], tag[3]), value);
 }
 
 /* Whether a computed list value holds the keyword `word`. */
@@ -46,7 +56,7 @@ static void ff_ligatures(FontFeatureList *l, lxb_dom_element_t *style)
     free(v);
 }
 
-unsigned font_features_of(lxb_dom_element_t *style, CssKeyword caps, hb_feature_t out[FONT_FEATURES_MAX])
+hb_feature_t *font_features_of(lxb_dom_element_t *style, CssKeyword caps, unsigned *n)
 {
     /* css-fonts-4 §6.10 "East Asian text rendering: the font-variant-east-asian property" and §6.7 "Numerical
        formatting: the font-variant-numeric property", one feature a term. */
@@ -62,9 +72,11 @@ unsigned font_features_of(lxb_dom_element_t *style, CssKeyword caps, hb_feature_
         { "font-variant-numeric", "diagonal-fractions", "frac" }, { "font-variant-numeric", "ordinal", "ordn" },
         { "font-variant-numeric", "slashed-zero", "zero" },
     };
-    FontFeatureList l = { out, 0 };
+    FontFeatureList l = { NULL, 0, 0 };
     char *v = NULL;
-    size_t i;
+    size_t i, at = 0;
+    uint32_t tag;
+    double value;
 
     /* css-fonts-4 §6.6 "Capitalization: the font-variant-caps property". */
     if (caps == CSS_KEYWORD_SMALL_CAPS || caps == CSS_KEYWORD_ALL_SMALL_CAPS) ff_add(&l, "smcp", 1);
@@ -87,5 +99,9 @@ unsigned font_features_of(lxb_dom_element_t *style, CssKeyword caps, hb_feature_
        synthesizes for no font. */
     if (css_computed_keyword_is(style, "font-variant-position", CSS_KEYWORD_SUB)) ff_add(&l, "subs", 1);
     if (css_computed_keyword_is(style, "font-variant-position", CSS_KEYWORD_SUPER)) ff_add(&l, "sups", 1);
-    return l.n;
+    v = css_computed_value(style, "font-feature-settings");
+    while (css_font_settings_next(v, &at, &tag, &value)) ff_add_tag(&l, tag, (uint32_t)(int64_t)value);
+    free(v);
+    *n = l.n;
+    return l.v;
 }
