@@ -146,16 +146,6 @@ typedef struct {
 lxb_css_value_angle_type_t;
 
 typedef struct {
-    lxb_css_value_type_t type;
-
-    union {
-        lxb_css_value_number_t number;
-        lxb_css_value_angle_t  angle;
-    } u;
-}
-lxb_css_value_hue_t;
-
-typedef struct {
     uint8_t r;
     uint8_t g;
     uint8_t b;
@@ -177,59 +167,27 @@ typedef struct {
 }
 lxb_css_value_color_hex_t;
 
-typedef struct {
-    /*
-     * If R is <percent> when G and B should be <percent> to.
-     * If R is <number> when G and B should be <number> to.
-     * R, G, B can be NONE regardless of neighboring values.
-     * 'A' can be <percentage> or <number> or NONE.
-     */
-
-    lxb_css_value_number_percentage_t r;
-    lxb_css_value_number_percentage_t g;
-    lxb_css_value_number_percentage_t b;
-    lxb_css_value_number_percentage_t a;
-
-    bool                              old;
-}
-lxb_css_value_color_rgba_t;
-
-typedef struct {
-    lxb_css_value_hue_t               h;
-    lxb_css_value_percentage_type_t   s;
-    lxb_css_value_percentage_type_t   l;
-    lxb_css_value_number_percentage_t a;
-
-    bool                              old;
-}
-lxb_css_value_color_hsla_t;
-
-typedef struct {
-    lxb_css_value_number_percentage_t l;
-    lxb_css_value_number_percentage_t a;
-    lxb_css_value_number_percentage_t b;
-    lxb_css_value_number_percentage_t alpha;
-}
-lxb_css_value_color_lab_t;
-
-typedef struct {
-    lxb_css_value_number_percentage_t l;
-    lxb_css_value_number_percentage_t c;
-    lxb_css_value_hue_t               h;
-    lxb_css_value_number_percentage_t a;
-}
-lxb_css_value_color_lch_t;
-
 typedef struct lxb_css_value_color lxb_css_value_color_t;
 
-/* CSS Color 4 §10.1's color(): its space (`xyz` held as `xyz-d65`, which it names), three components with a
-   percentage already a hundredth of itself, and the alpha clamped to [0, 1] at parse time (§16.1.2). `none` has
-   bit i set for a missing component i and bit 3 for a missing alpha, whose value is then 0. */
+/* One component of a colour function, or its alpha: `type` LXB_CSS_VALUE__NUMBER, __PERCENTAGE or __ANGLE (of `unit`)
+   with `num`, LXB_CSS_VALUE_NONE, or __MATH with `math`, a calculation tree in the declaration's mraw, which is a lone
+   channel keyword's too (css-color-5 §4.1 "Relative Color Syntax"). __UNDEF is an alpha the author left out. */
 typedef struct {
-    lxb_css_value_type_t space;
-    double               c[3];
-    double               alpha;
-    unsigned             none;
+    lxb_css_value_type_t     type;
+    double                   num;
+    lxb_css_unit_angle_t     unit;
+    struct lxb_css_math_node *math;
+}
+lxb_css_value_color_component_t;
+
+/* CSS Color 4 §4.1's colour functions, as the colour's `type` names one: rgb(), hsl(), hwb(), lab(), lch(), oklab(),
+   oklch() and color(), whose `space` it names (`xyz` held as `xyz-d65`; LXB_CSS_VALUE__UNDEF in the others). `legacy` is
+   the comma-separated form. `origin` is a relative colour's, in mraw and owned as light-dark()'s are, else NULL. */
+typedef struct {
+    lxb_css_value_type_t            space;
+    lxb_css_value_color_component_t c[4];
+    bool                            legacy;
+    lxb_css_value_color_t           *origin;
 }
 lxb_css_value_color_function_t;
 
@@ -298,11 +256,6 @@ struct lxb_css_value_color {
 
     union {
         lxb_css_value_color_hex_t        hex;
-        lxb_css_value_color_rgba_t       rgb;
-        lxb_css_value_color_hsla_t       hsl;
-        lxb_css_value_color_hsla_t       hwb;
-        lxb_css_value_color_lab_t        lab;
-        lxb_css_value_color_lch_t        lch;
         lxb_css_value_color_light_dark_t light_dark;
         lxb_css_value_color_function_t   function;
         lxb_css_value_color_mix_t        mix;
@@ -405,12 +358,12 @@ lxb_css_value_angle_sr(const lxb_css_value_angle_t *angle,
                        lexbor_serialize_cb_f cb, void *ctx);
 
 LXB_API lxb_status_t
-lxb_css_value_hue_sr(const lxb_css_value_hue_t *hue,
-                     lexbor_serialize_cb_f cb, void *ctx);
-
-LXB_API lxb_status_t
 lxb_css_value_color_serialize(const lxb_css_value_color_t *color,
                               lexbor_serialize_cb_f cb, void *ctx);
+
+/* Whether `color` is one of the colour functions above (`u.function`). */
+LXB_API bool
+lxb_css_value_color_is_function(const lxb_css_value_color_t *color);
 
 /* Frees the colours `color` owns (a light-dark()'s two, at any depth), not `color` itself. */
 LXB_API void

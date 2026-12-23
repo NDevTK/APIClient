@@ -28,6 +28,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <lexbor/css/value.h>
+
 #include "core/css/css_color_convert.h"
 #include "core/css/css_color_scheme.h"
 
@@ -191,6 +193,16 @@ size_t css_color_serialize_srgb(const CssColor *c, char out[CSS_COLOR_FUNCTION_M
    colour (`legacy_srgb`), and the colour's own function form otherwise (§16.5's `color(srgb ...)` included).
    Returns the length written, not counting the NUL. */
 size_t css_color_serialize_computed(const CssColor *c, char out[CSS_COLOR_FUNCTION_MAX]);
+
+/* The specified `<color>` `text` as CSSOM writes it: rgb(), hsl() and hwb() as the sRGB colour they are (CSS Color 4 §16.2.2),
+   and each math function of another one simplified (css-values-4 §10.13), numbers in `form`. OWNED; NULL where `text` is no
+   colour or is written so already.
+   Named residual. Not covered: a colour inside light-dark(), color-mix() or a relative colour's `from`, and a sum with a
+   channel keyword, whose number Chrome 159.0.8154.112 writes first (`calc(-55 + r)`). Next diff builds: this walk over the
+   parsed colour. Absence shows as: `el.style.color` reading `light-dark(rgb(1 2 3), red)` as the page wrote it.
+   Named residual. Not covered: css-color-5's alpha() and contrast-color(), which Chrome 159.0.8154.112 supports. Next diff
+   builds: both beside the relative functions. Absence shows as: a declaration of either dropped. */
+char *css_color_specified_serialize(const char *text, lxb_css_number_form_t form);
 
 /* §13.6 "Hue Interpolation"'s four algorithms; §13.3 makes `shorter` the default. */
 typedef enum {

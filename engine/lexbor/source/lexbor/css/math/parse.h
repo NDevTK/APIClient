@@ -62,12 +62,14 @@ typedef enum {
 lxb_css_math_rounding_t;
 
 /* §10.10's node kinds. NUMBER also holds a <calc-keyword>, since §10.7 resolves each at parse time; NONE is
-   clamp()'s `none` argument. */
+   clamp()'s `none` argument. CHANNEL is a css-color-5 §4.1 "Relative Color Syntax" keyword, a <number> known only with
+   the origin colour: `channel` names which of the function's it is. */
 typedef enum {
     LXB_CSS_MATH_NODE_NUMBER = 0,
     LXB_CSS_MATH_NODE_PERCENTAGE,
     LXB_CSS_MATH_NODE_DIMENSION,
     LXB_CSS_MATH_NODE_NONE,
+    LXB_CSS_MATH_NODE_CHANNEL,
     LXB_CSS_MATH_NODE_SUM,
     LXB_CSS_MATH_NODE_PRODUCT,
     LXB_CSS_MATH_NODE_NEGATE,
@@ -90,9 +92,15 @@ struct lxb_css_math_node {
     const lxb_css_data_t     *unit;     /* DIMENSION: the unit's registry row, NULL where none names it */
     lxb_css_math_function_t  function;  /* FUNCTION */
     lxb_css_math_rounding_t  rounding;  /* FUNCTION round() */
+    unsigned                 channel;   /* CHANNEL: its index in the channel table, and `name` its spelling */
+    const char               *name;
     lxb_css_math_node_t      **child;
     size_t                   length;
 };
+
+/* A relative colour's channel keywords (css-color-5 §4.1), its three components' and `alpha`, static storage. */
+#define LXB_CSS_MATH_CHANNELS 4
+typedef const char *lxb_css_math_channels_t[LXB_CSS_MATH_CHANNELS];
 
 
 /* The math function a FUNCTION token's name spells, ASCII case-insensitively; __UNDEF for any other name. */
@@ -118,6 +126,11 @@ lxb_css_math_node_equal(const lxb_css_math_node_t *a, const lxb_css_math_node_t 
 LXB_API lxb_css_math_node_t *
 lxb_css_math_parse(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
                    lxb_css_math_production_t want);
+
+/* The same inside a relative colour, where the keywords of `channels` are <number>s. */
+LXB_API lxb_css_math_node_t *
+lxb_css_math_parse_channels(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                            lxb_css_math_production_t want, const lxb_css_math_channels_t channels);
 
 /* CSS Syntax 3 §5.4.8 Parse a component value over `data`, which must be one math function: `*out` is its
    tree, or NULL where the text is anything else. The parser must have memory set and not be running. */

@@ -754,6 +754,13 @@ static char *cssd_math_specified(const char *name, char *value, lxb_css_number_f
     if (value == NULL || (name[0] == '-' && name[1] == '-') || css_pending_is(value) ||
         css_var_references(value))
         return value;
+    if (css_property_value_is_color(name)) {
+        char *color = css_color_specified_serialize(value, form);
+
+        if (color == NULL) return value;
+        free(value);
+        return color;
+    }
     value = cssd_counter_specified(name, value, form);
     value = cssd_dasharray_specified(name, value, form);
     if (!css_property_numeric_audited(name)) return value;

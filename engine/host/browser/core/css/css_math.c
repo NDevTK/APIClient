@@ -156,6 +156,11 @@ static MthVal mth_leaf(const Mth *m, const lxb_css_math_node_t *leaf)
         return out;
     case LXB_CSS_MATH_NODE_NONE:
         return out;
+    case LXB_CSS_MATH_NODE_CHANNEL:
+        CHECK(m->res->channel != NULL, "a channel keyword was evaluated with no origin colour; lexbor reads one only in a "
+                                       "relative colour, whose reader gives its channels");
+        out.num = css_px(m->res->channel[leaf->channel]);
+        return out;
     case LXB_CSS_MATH_NODE_DIMENSION:
         break;
     default:
@@ -868,6 +873,7 @@ static MthVal mth_reduce(Mth *m, const lxb_css_math_node_t *node, const MthVal *
     case LXB_CSS_MATH_NODE_PERCENTAGE:
     case LXB_CSS_MATH_NODE_DIMENSION:
     case LXB_CSS_MATH_NODE_NONE:
+    case LXB_CSS_MATH_NODE_CHANNEL:
         return mth_leaf(m, node);
     case LXB_CSS_MATH_NODE_SUM:
     case LXB_CSS_MATH_NODE_PRODUCT:
