@@ -4,7 +4,6 @@
 #include "quickjs-step.h"
 #include "libregexp.h"        /* the string domain a delivery is composed from (domain_of) */
 #include "solver/absent.h"
-#include "solver/driven_function.h"
 #include "solver/flow.h"
 #include "solver/pending.h"   /* the session's context, which a JSON row's quoting runs in (json_row_compose) */
 #include "solver/decide.h"    /* the one speller of a constraint key */
@@ -12543,7 +12542,6 @@ void concolic_free(JSContext *ctx)
        and its precondition rows are claims in the registry below, so it is released before that registry's
        emptiness is asserted. */
     absent_free();
-    driven_functions_release();
     concolic_undeclare_sources(JSON_ROW_COMPONENT);   /* this component's own claims (concolic_declare_json_source) */
 #if APICLIENT_DEV
     if (g_srcs_n != 0)

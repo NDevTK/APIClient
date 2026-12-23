@@ -51,7 +51,6 @@
 #include "solver/cow.h"
 #include "solver/engine.h"   /* a committed change survives a fresh load of the page */
 #include "solver/flow.h"
-#include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 #include "core/idl_args.h"
 #include "core/idl_slots.h"
 #include "core/realm.h"
@@ -442,30 +441,26 @@ void idb_transaction_set_state(JSContext *ctx, JSValueConst tx, int state)
            idb_transaction_changes hands out an owned reference and every caller (`git grep -n
            idb_transaction_changes -- engine/host`) frees before returning, so the holders are the transaction's
            slot record, this local and the COW deltas that captured a write to it. */
-/* Dev-only, and asked of one finish in 1 + n/16 for a frontier of n members: the walk reads every member's delta, so
-   asked at each finish it costs a run the square of its worlds. */
+/* The walk is dev-only: its result is read by the DCHECKF's condition and message alone, so a release build
+   would walk every member's delta to compose integers nothing prints. */
 #if APICLIENT_DEV
-        static STATIC_INSTRUMENT int64_t finishes;
+        /* THE IDENTITY. Every COW capture dups its target, so N entries naming this Array in the deltas of the
+           frontier are N references, counted once per shared base segment (flow_cow_entries_naming); with the
+           transaction's slot record and this reader, that is every holder. It is two-sided: a refcount above it
+           is a holder no delta accounts for (a pending request task's operation closure is the one door left),
+           and one below it is a reference a delta claims and does not hold, which the next unapply frees twice.
+           The list is emptied on the next line, so an unaccounted holder leaks an empty Array whose
+           Array.prototype edge keeps the whole realm alive. */
+        int cow_base = 0, cow_own = cow_entries_naming(changes, &cow_base);
+        int cow_all = flow_cow_entries_naming(changes);
 
-        if (finishes++ % (1 + flow_count() / 16) == 0) {
-            /* The identity: every COW capture dups its target, so N entries naming this Array in the deltas of the
-               frontier are N references, counted once per shared base segment (flow_cow_entries_naming); with the
-               transaction's slot record and this reader, that is every holder. It is two-sided: a refcount above it
-               is a holder no delta accounts for (a pending request task's operation closure is the one door left),
-               and one below it is a reference a delta claims and does not hold, which the next unapply frees twice.
-               The list is emptied on the next line, so an unaccounted holder leaks an empty Array whose
-               Array.prototype edge keeps the whole realm alive. */
-            int cow_base = 0, cow_own = cow_entries_naming(changes, &cow_base);
-            int cow_all = flow_cow_entries_naming(changes);
-
-            DCHECKF(JS_ValueRefCount(changes) == 2 + cow_all,
-                    "a finishing transaction's list of database changes is held by %d things where the holders "
-                    "this line can account for are %d: the transaction's slot record, this reader, and %d COW delta "
-                    "entries naming it across the frontier (%d in the running flow's own delta, %d in its base "
-                    "chain). A remainder above that is a holder no delta accounts for, such as a pending request "
-                    "task's operation closure; one below is a reference a delta claims and does not hold",
-                    JS_ValueRefCount(changes), 2 + cow_all, cow_all, cow_own, cow_base);
-        }
+        DCHECKF(JS_ValueRefCount(changes) == 2 + cow_all,
+                "a finishing transaction's list of database changes is held by %d things where the holders "
+                "this line can account for are %d: the transaction's slot record, this reader, and %d COW delta "
+                "entries naming it across the frontier (%d in the running flow's own delta, %d in its base "
+                "chain). A remainder above that is a holder no delta accounts for, such as a pending request "
+                "task's operation closure; one below is a reference a delta claims and does not hold",
+                JS_ValueRefCount(changes), 2 + cow_all, cow_all, cow_own, cow_base);
 #endif
         JS_FreeValue(ctx, changes);
         /* AND SO IS §2.7'S LIST OF HELD REQUEST TASKS, at the same door and for the same reason. A transaction
