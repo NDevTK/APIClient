@@ -2305,11 +2305,63 @@ bool used_value_height_is_ratio_dependent(lxb_dom_element_t *el)
  * itself definite because it's a percentage resolved against a definite length". A size-computing answer would
  * re-run each ancestor's layout once per level. */
 static bool uv_height_is_definite(lxb_dom_element_t *el);
+
+/* Whether internal table box `internal`'s table has a `height` a percentage in it resolves against. */
+static bool uv_table_height_is_specified(TableRef table)
+{
+    return table.element != NULL && !used_value_height_behaves_as_auto(table.element);
+}
+
+static bool uv_is_table_cell(lxb_dom_element_t *el)
+{
+    return uv_table_box_kind(el) == TABLE_BOX_CELL;
+}
+
+/* Whether a percentage in cell `cell` resolves once its row is sized, in Chrome 159.0.8154.112 where the cell has a length for
+   `height` or the table has one; and `*sized` whether it is, css-tables-3 §3.10.5 having the content laid out again at the
+   row's height. */
+static bool uv_cell_gives_height(lxb_dom_element_t *cell, bool *sized)
+{
+    const TableRef table = table_box_table_of(cell);
+
+    *sized = false;
+    if (css_computed_length(cell, "height").kind != CSS_LENGTH_ABSOLUTE && !uv_table_height_is_specified(table)) return false;
+    *sized = !sizing_context_has(table_ref_key(table));
+    return true;
+}
+
+/* The content height a cell's own length gives its replaced children while its row is sized. */
+static bool uv_cell_replaced_basis(lxb_dom_element_t *el, lxb_dom_element_t *cell, CssPx *out)
+{
+    const CssLength h = css_computed_length(cell, "height");
+
+    if (h.kind != CSS_LENGTH_ABSOLUTE || !replaced_element_is(el) || !uv_is_table_cell(cell)) return false;
+    *out = uv_is_border_box(cell) ? css_px_max(css_px_sub(h.px, table_cell_vertical_edges(cell)), css_px(0.0))
+                                  : css_px_max(h.px, css_px(0.0));
+    return true;
+}
+
+bool used_value_height_is_none_in_sized_cell(lxb_dom_element_t *el)
+{
+    CssLength h = css_computed_length(el, "height");
+    CssKeyword y;
+    UvCb cb;
+    bool sized;
+
+    if (h.kind != CSS_LENGTH_PERCENTAGE && h.kind != CSS_LENGTH_CALCULATED) return false;
+    y = css_computed_keyword(el, "overflow-y");
+    if ((y != CSS_KEYWORD_AUTO && y != CSS_KEYWORD_SCROLL) || css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) ||
+        css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED) || table_box_kind_is_internal(uv_table_box_kind(el)))
+        return false;
+    cb = uv_cb(el);
+    return cb.box == UV_CB_PRINCIPAL && uv_is_table_cell(cb.element) && uv_cell_gives_height(cb.element, &sized) && !sized;
+}
 static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical, bool with_border);
 static bool uv_grid_replaced_stretches(lxb_dom_element_t *el, const ReplacedElement *rep, bool vertical);
 
 bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
 {
+    CssPx basis;
     CssLength h;
     UvCb cb;
 
@@ -2342,6 +2394,8 @@ bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
        height walk. core/layout/block_flow.c asks THIS one of boxes it is only classifying and must not pay
        for the other. */
     if (css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) || css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED)) return false;
+    /* css-tables-3 §3.10's rows, row groups and cells take a percentage of the table's height. */
+    if (table_box_kind_is_internal(uv_table_box_kind(el))) return !uv_table_height_is_specified(table_box_table_of(el));
     /* §10.5: "A percentage height on the ROOT ELEMENT is relative to the initial containing block" — whose
        dimensions are the viewport's, so the root's percentage always resolves and never behaves as auto.
        §10.1's first case is the same element, which is why the NULL is that sentence rather than a gap. */
@@ -2381,7 +2435,7 @@ bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
        css-sizing-4 §4.2: a containing block whose height is ratio-dependent has a definite height, computed
        through its preferred aspect ratio (`uv_ratio_percentage_basis`). Chrome 155 resolves against it under a float's
        shrink-to-fit width too, so its width's definiteness is not asked. */
-    return !uv_height_is_definite(cb.element);
+    return !uv_height_is_definite(cb.element) && !uv_cell_replaced_basis(el, cb.element, &basis);
 }
 
 static lxb_dom_element_t *uv_definite_stretching_container(lxb_dom_element_t *el);
@@ -2423,6 +2477,9 @@ static bool uv_height_is_given(lxb_dom_element_t *el)
    solved from both insets, one its preferred aspect ratio gives (css-sizing-4 §4.2), or one its container gives. */
 static bool uv_height_is_definite(lxb_dom_element_t *el)
 {
+    bool sized;
+
+    if (uv_is_table_cell(el)) return uv_cell_gives_height(el, &sized) && sized;
     return !used_value_height_behaves_as_auto(el) || uv_abs_height_from_insets(el) || uv_has_ratio(el) ||
            uv_height_is_given(el);
 }
@@ -2530,7 +2587,7 @@ static bool uv_cb_height_compute(lxb_dom_element_t *el, CssPx *out)
         *out = uv_ratio_percentage_basis(cb.element, &ratio);
         return true;
     }
-    if (!uv_height_is_definite(cb.element)) return false;
+    if (!uv_height_is_definite(cb.element)) return uv_cell_replaced_basis(el, cb.element, out);
     *out = uv_content_size(cb.element, true, uv_surround(cb.element, true));
     return true;
 }

@@ -548,6 +548,9 @@ bool used_value_containing_block_height(lxb_dom_element_t *el, CssPx *out);
    intrinsic-ratio arms and §10.4's ratio table read the computed `auto` literally. It reads computed values
    and walks §10.1's chain, computing no size, so a caller can ask it before deciding to lay out. */
 bool used_value_height_behaves_as_auto(lxb_dom_element_t *el);
+/* Whether `el`, a scroller of a percentage height in a table cell whose percentages resolve once its row is sized, counts for no
+   content while it is, as Chrome 159.0.8154.112 lays out one whose content is taller than the cell's row. */
+bool used_value_height_is_none_in_sized_cell(lxb_dom_element_t *el);
 
 /* Whether `el`'s height is css-sizing-4 §4.2's ratio-dependent axis: it behaves as auto and `el` has a preferred
    aspect ratio. Such a height is its used width through the ratio rather than CSS 2.1 §10.6.3's height from its
