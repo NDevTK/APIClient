@@ -1145,6 +1145,9 @@ const char *concolic_delivery_base(const char *root);
 /* Whether `a` and `b` name reads of one base whole, its own row or a getter's over it (`url.query` and
    `location.search`): a value delivered at one is the other's too, so a delivery holds one of them. */
 int concolic_same_component(const char *a, const char *b);
+/* Whether a gate on `a` and one on `b` set one value: one source, or one component. Asked wherever a gate joins a list
+   (solve.c's search, endpoint.c's delivery, witness_verify.c's queue), whose first one stands. */
+int concolic_same_gate(const char *a, const char *b);
 
 /* Comparison constraint domain: `x === 'admin'` on a concolic must FORK (not collapse to concrete false), and
    the taken arm pins/negates. An inequality is the negation of its equality (concolic_cmp_hook), so no

@@ -533,7 +533,7 @@ static void gate_learn(void *ud, const char *src, const char *equals, int compos
 
     if (!composable) return;
     for (int i = 0; i < e->ngate; i++)
-        if (!strcmp(e->gate_src[i], src)) return;
+        if (concolic_same_gate(e->gate_src[i], src)) return;
     gs = realloc(e->gate_src, (size_t)(e->ngate + 1) * sizeof *gs);
     CHECK(gs, "solve: OOM learning a search's gate");
     e->gate_src = gs;

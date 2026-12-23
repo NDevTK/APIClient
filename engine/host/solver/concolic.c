@@ -5515,6 +5515,8 @@ int concolic_same_component(const char *a, const char *b)
     return base >= 0 && base == src_whole_base(b);
 }
 
+int concolic_same_gate(const char *a, const char *b) { return !strcmp(a, b) || concolic_same_component(a, b); }
+
 const char *concolic_delivery_base(const char *root)
 {
     int row = root ? root_declared_row(root) : -1;
