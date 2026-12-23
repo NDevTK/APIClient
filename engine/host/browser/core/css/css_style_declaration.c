@@ -2079,7 +2079,8 @@ static const struct {
     /* css-lists-3 §3.1.1 Properties Applying to ::marker, whose `white-space: pre` Chrome 159 gives an outside marker alone. Its `font-variant-numeric: tabular-nums` is of no property
        core/css/css_property_id.h computes. */
     { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "unicode-bidi", "isolate" },
-    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "white-space", "pre" },
+    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "white-space-collapse", "preserve" },
+    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "text-wrap-mode", "nowrap" },
     { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "text-transform", "none" },
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "content", "open-quote" },
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER, "content", "close-quote" },
@@ -2120,7 +2121,8 @@ static void cssd_ua_pseudo_collect(lxb_dom_element_t *el, CssCascadedStyle *s, u
     DCHECK(pe != NULL, "the UA origin's pseudo-element rules were collected for an element of a document");
     for (i = 0; i < sizeof UA_PSEUDO / sizeof UA_PSEUDO[0]; i++)
         if (cssd_ua_pseudo_row_matches(i, pe->originating, pe->id) &&
-            (pe->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER || strcmp(UA_PSEUDO[i].prop, "white-space") != 0 ||
+            (pe->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER ||
+             (strcmp(UA_PSEUDO[i].prop, "white-space-collapse") != 0 && strcmp(UA_PSEUDO[i].prop, "text-wrap-mode") != 0) ||
              css_marker_is_outside(pe->originating)))
             css_cascaded_style_add_held(s, UA_PSEUDO[i].prop, CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                         UA_PSEUDO[i].value);
@@ -3323,14 +3325,12 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "blockquote", "margin-inline-start", "40px" }, { "blockquote", "margin-inline-end", "40px" },
     { "figure", "margin-inline-start", "40px" },     { "figure", "margin-inline-end", "40px" },
     /* HTML §15.3.3's `listing, plaintext, pre, xmp { font-family: monospace; white-space: pre; }`, read by
-       core/fonts/font_matching.h's family walk and core/layout/text_run.c's white space processing.
-       `pre[wrap] { white-space: pre-wrap; }` is an attribute selector, which this table's keys do not express,
-       and its value is one text_run.c does not build yet. */
-    { "listing", "font-family", "monospace" },   { "listing", "white-space", "pre" },
-    { "plaintext", "font-family", "monospace" }, { "plaintext", "white-space", "pre" },
-    { "pre", "font-family", "monospace" },       { "pre", "white-space", "pre" },
-    { "xmp", "font-family", "monospace" },       { "xmp", "white-space", "pre" },
-    { "nobr", "white-space", "nowrap" },
+       core/fonts/font_matching.h's family walk and core/layout/white_space.c. `pre[wrap]` is css_flow_hints.c's. */
+    { "listing", "font-family", "monospace" },   { "listing", "white-space-collapse", "preserve" }, { "listing", "text-wrap-mode", "nowrap" },
+    { "plaintext", "font-family", "monospace" }, { "plaintext", "white-space-collapse", "preserve" }, { "plaintext", "text-wrap-mode", "nowrap" },
+    { "pre", "font-family", "monospace" },       { "pre", "white-space-collapse", "preserve" }, { "pre", "text-wrap-mode", "nowrap" },
+    { "xmp", "font-family", "monospace" },       { "xmp", "white-space-collapse", "preserve" }, { "xmp", "text-wrap-mode", "nowrap" },
+    { "nobr", "white-space-collapse", "collapse" }, { "nobr", "text-wrap-mode", "nowrap" },
     /* HTML §15.3.4 Phrasing content's `code, kbd, samp, tt { font-family: monospace; }` */
     { "code", "font-family", "monospace" }, { "kbd", "font-family", "monospace" },
     { "samp", "font-family", "monospace" }, { "tt", "font-family", "monospace" },
@@ -3471,7 +3471,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "select", "display", "inline-block" }, { "textarea", "display", "inline-block" },
     { "option", "display", "block" }, { "optgroup", "display", "block" },
     { "optgroup", "font-weight", "bolder" },
-    { "option", "font-weight", "normal" }, { "option", "white-space", "nowrap" },
+    { "option", "font-weight", "normal" }, { "option", "white-space-collapse", "collapse" }, { "option", "text-wrap-mode", "nowrap" },
     { "option", "padding-inline-start", "2px" }, { "option", "padding-inline-end", "2px" },
     { "option", "padding-block-end", "1px" }, { "option", "min-block-size", "1.2em" },
     /* HTML §15.3.12 "The fieldset and legend elements"' MARGINS AND PADDINGS, transcribed verbatim from the
@@ -3818,6 +3818,12 @@ static void cssd_form_set(CssdUaForm *f, const char *prop, const char *value, bo
     f->d[i] = (CssdUaDecl){ prop, value, important };
 }
 
+static void cssd_form_white_space(CssdUaForm *f, const char *collapse, const char *wrap)
+{
+    cssd_form_set(f, "white-space-collapse", collapse, false);
+    cssd_form_set(f, "text-wrap-mode", wrap, false);
+}
+
 static void cssd_form_padding(CssdUaForm *f, const char *block, const char *inline_)
 {
     cssd_form_set(f, "padding-block-start", block, false);
@@ -3977,7 +3983,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     cssd_form_set(f, "color", "FieldText", false);
     cssd_form_set(f, "text-align", "start", false);
     if (textarea) {
-        cssd_form_set(f, "white-space", "pre-wrap", false);
+        cssd_form_white_space(f, "preserve", "wrap");
         cssd_form_set(f, "overflow-wrap", "break-word", false);
         cssd_form_set(f, "font-family", "monospace", false);
         cssd_form_border(f, "1px", "solid", FIELD_BORDER);
@@ -3990,7 +3996,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
         cssd_form_padding(f, "1px", "2px");
     }
     if (button || (input && cssd_type_in(v, vlen, BUTTONS))) {
-        if (input) cssd_form_set(f, "white-space", "pre", false);
+        if (input) cssd_form_white_space(f, "preserve", "nowrap");
         cssd_form_set(f, "box-sizing", "border-box", false);
         cssd_form_set(f, "text-align", "center", false);
         cssd_form_padding(f, "1px", "6px");
@@ -4000,7 +4006,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     }
     if (select) {
         cssd_form_set(f, "box-sizing", "border-box", false);
-        cssd_form_set(f, "white-space", "pre", false);
+        cssd_form_white_space(f, "preserve", "nowrap");
         cssd_form_set(f, "background-color", "Field", false);
         cssd_form_border(f, "1px", "solid", FIELD_BORDER);
         cssd_form_set(f, "align-items", "center", false);
@@ -4018,7 +4024,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
         cssd_form_set(f, "overflow-x", "hidden", false);
         cssd_form_set(f, "overflow-y", "scroll", false);
         cssd_form_set(f, "alignment-baseline", "text-bottom", false);
-        cssd_form_set(f, "white-space", "nowrap", false);
+        cssd_form_white_space(f, "collapse", "nowrap");
     } else if (select) {
         cssd_form_set(f, "background-color", "ButtonFace", false);
         cssd_form_set(f, "overflow-x", "clip", true);
@@ -4037,7 +4043,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     if (input && cssd_attr_is_ascii_ci(v, vlen, "file")) {
         cssd_form_set(f, "color", "inherit", false);
         cssd_form_set(f, "text-align", "start", true);
-        cssd_form_set(f, "white-space", "pre", false);
+        cssd_form_white_space(f, "preserve", "nowrap");
         cssd_form_set(f, "text-overflow", "ellipsis", false);
     }
     if (input && cssd_type_in(v, vlen, TICK)) {
@@ -4296,7 +4302,7 @@ static const struct {
       { { "baseline-source", "auto" }, { "alignment-baseline", "middle" }, { "baseline-shift", "0px" } } },
     { "table", true, { { "font-weight", "initial" }, { "font-style", "initial" }, { "font-variant-caps", "initial" } } },
     { "table", true, { { "font-size", "initial" }, { "line-height", "initial" }, { "text-align", "initial" } } },
-    { "table", true, { { "white-space", "initial" } } },
+    { "table", true, { { "white-space-collapse", "initial" }, { "text-wrap-mode", "initial" } } },
     { "li", true, { { "list-style-position", "inside" } } },
     { "li dir,li menu,li ol,li ul", true, { { "list-style-position", "outside" } } },
     { UA_IN_ITEMS " dir," UA_IN_ITEMS " menu," UA_IN_ITEMS " ol," UA_IN_ITEMS " ul," UA_IN_ITEMS " li", true,

@@ -208,17 +208,21 @@ enum {
     LXB_CSS_PROPERTY_TEXT_RENDERING             = 0x00ba,
     LXB_CSS_PROPERTY_TEXT_TRANSFORM             = 0x00bb,
     LXB_CSS_PROPERTY_TEXT_UNDERLINE_OFFSET      = 0x00bc,
-    LXB_CSS_PROPERTY_TOP                        = 0x00bd,
-    LXB_CSS_PROPERTY_UNICODE_BIDI               = 0x00be,
-    LXB_CSS_PROPERTY_VERTICAL_ALIGN             = 0x00bf,
-    LXB_CSS_PROPERTY_VISIBILITY                 = 0x00c0,
-    LXB_CSS_PROPERTY_WHITE_SPACE                = 0x00c1,
-    LXB_CSS_PROPERTY_WIDTH                      = 0x00c2,
-    LXB_CSS_PROPERTY_WORD_BREAK                 = 0x00c3,
-    LXB_CSS_PROPERTY_WORD_SPACING               = 0x00c4,
-    LXB_CSS_PROPERTY_WRITING_MODE               = 0x00c5,
-    LXB_CSS_PROPERTY_Z_INDEX                    = 0x00c6,
-    LXB_CSS_PROPERTY__LAST_ENTRY                = 0x00c7
+    LXB_CSS_PROPERTY_TEXT_WRAP                  = 0x00bd,
+    LXB_CSS_PROPERTY_TEXT_WRAP_MODE             = 0x00be,
+    LXB_CSS_PROPERTY_TEXT_WRAP_STYLE            = 0x00bf,
+    LXB_CSS_PROPERTY_TOP                        = 0x00c0,
+    LXB_CSS_PROPERTY_UNICODE_BIDI               = 0x00c1,
+    LXB_CSS_PROPERTY_VERTICAL_ALIGN             = 0x00c2,
+    LXB_CSS_PROPERTY_VISIBILITY                 = 0x00c3,
+    LXB_CSS_PROPERTY_WHITE_SPACE                = 0x00c4,
+    LXB_CSS_PROPERTY_WHITE_SPACE_COLLAPSE       = 0x00c5,
+    LXB_CSS_PROPERTY_WIDTH                      = 0x00c6,
+    LXB_CSS_PROPERTY_WORD_BREAK                 = 0x00c7,
+    LXB_CSS_PROPERTY_WORD_SPACING               = 0x00c8,
+    LXB_CSS_PROPERTY_WRITING_MODE               = 0x00c9,
+    LXB_CSS_PROPERTY_Z_INDEX                    = 0x00ca,
+    LXB_CSS_PROPERTY__LAST_ENTRY                = 0x00cb
 };
 typedef uintptr_t lxb_css_property_type_t;
 
@@ -2160,6 +2164,22 @@ enum {
 };
 typedef unsigned int lxb_css_text_underline_offset_type_t;
 
+
+
+enum {
+    LXB_CSS_TEXT_WRAP_MODE_WRAP   = LXB_CSS_VALUE_WRAP,
+    LXB_CSS_TEXT_WRAP_MODE_NOWRAP = LXB_CSS_VALUE_NOWRAP
+};
+typedef unsigned int lxb_css_text_wrap_mode_type_t;
+
+enum {
+    LXB_CSS_TEXT_WRAP_STYLE_AUTO    = LXB_CSS_VALUE_AUTO,
+    LXB_CSS_TEXT_WRAP_STYLE_BALANCE = LXB_CSS_VALUE_BALANCE,
+    LXB_CSS_TEXT_WRAP_STYLE_STABLE  = LXB_CSS_VALUE_STABLE,
+    LXB_CSS_TEXT_WRAP_STYLE_PRETTY  = LXB_CSS_VALUE_PRETTY
+};
+typedef unsigned int lxb_css_text_wrap_style_type_t;
+
 enum {
     LXB_CSS_TOP_AUTO        = LXB_CSS_VALUE_AUTO,
     LXB_CSS_TOP__LENGTH     = LXB_CSS_VALUE__LENGTH,
@@ -2200,6 +2220,14 @@ enum {
     LXB_CSS_WHITE_SPACE_PRE_LINE     = LXB_CSS_VALUE_PRE_LINE
 };
 typedef unsigned int lxb_css_white_space_type_t;
+
+enum {
+    LXB_CSS_WHITE_SPACE_COLLAPSE_COLLAPSE        = LXB_CSS_VALUE_COLLAPSE,
+    LXB_CSS_WHITE_SPACE_COLLAPSE_PRESERVE        = LXB_CSS_VALUE_PRESERVE,
+    LXB_CSS_WHITE_SPACE_COLLAPSE_PRESERVE_BREAKS = LXB_CSS_VALUE_PRESERVE_BREAKS,
+    LXB_CSS_WHITE_SPACE_COLLAPSE_BREAK_SPACES    = LXB_CSS_VALUE_BREAK_SPACES
+};
+typedef unsigned int lxb_css_white_space_collapse_type_t;
 
 enum {
     LXB_CSS_WIDTH_AUTO        = LXB_CSS_VALUE_AUTO,

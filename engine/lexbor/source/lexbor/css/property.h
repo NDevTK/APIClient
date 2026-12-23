@@ -262,9 +262,16 @@ typedef struct {
 lxb_css_property_text_indent_t;
 
 typedef struct {
-    lxb_css_white_space_type_t type;
+    lxb_css_value_type_t collapse;
+    lxb_css_value_type_t wrap;
 }
 lxb_css_property_white_space_t;
+
+typedef struct {
+    lxb_css_value_type_t mode;
+    lxb_css_value_type_t style;
+}
+lxb_css_property_text_wrap_t;
 
 typedef lxb_css_value_number_length_t lxb_css_property_tab_size_t;
 
@@ -1606,6 +1613,35 @@ lxb_css_property_white_space_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_white_space_serialize(const void *style,
                                        lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_white_space_longhand(lxb_css_memory_t *memory,
+                                      const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_white_space_compose(lxb_css_memory_t *memory,
+                                     const void *const *values, void **out);
+
+/* Text-wrap. */
+
+LXB_API void *
+lxb_css_property_text_wrap_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_text_wrap_destroy(lxb_css_memory_t *memory,
+                                   void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_text_wrap_serialize(const void *style,
+                                     lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_text_wrap_longhand(lxb_css_memory_t *memory,
+                                    const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_text_wrap_compose(lxb_css_memory_t *memory,
+                                   const void *const *values, void **out);
 
 /* Tab-size. */
 

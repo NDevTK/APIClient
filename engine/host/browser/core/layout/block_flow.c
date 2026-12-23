@@ -48,6 +48,7 @@
 #include "core/layout/table_width.h"
 #include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
+#include "core/layout/white_space.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 static char *bf_computed(lxb_dom_element_t *el, const char *name)
@@ -622,20 +623,19 @@ bool block_flow_member_is_all_document_white_space(BoxTreeChild c)
    text sequence is the contents of. */
 static bool bf_chars_generate_box(lxb_dom_element_t *style, const lxb_char_t *d, size_t len)
 {
-    char *ws;
+    WhiteSpaceRules ws;
     bool collapses;
 
     /* A run that is not entirely white space has content §9.2.2.1's sentence says nothing about collapsing
        away, so it generates a box whatever `white-space` says. */
     if (!bf_chars_all_document_white_space(d, len)) return true;
     if (control_text_kind(style) != CONTROL_TEXT_NONE) return len != 0;   /* preserved (white_space_rules) */
-    ws = bf_computed(style, "white-space");
-    collapses = strcmp(ws, "normal") == 0 || strcmp(ws, "nowrap") == 0;
-    /* `pre-line` collapses spaces and tabs and preserves segment breaks (css-text-3 §4.1.3 "Segment Break
+    /* `preserve-breaks` collapses spaces and tabs and preserves segment breaks (css-text-3 §4.1.3 "Segment Break
        Transformation Rules"), so a run of only spaces and tabs collapses away and one holding a line feed is a
        forced break with a line box. */
-    if (strcmp(ws, "pre-line") == 0) collapses = d == NULL || memchr(d, '\n', len) == NULL;
-    free(ws);
+    ws = white_space_rules(style);
+    collapses = ws.space == TEXT_RUN_SPACE_COLLAPSIBLE &&
+                (!ws.preserve_breaks || d == NULL || memchr(d, '\n', len) == NULL);
     /* THE COLLAPSED ARM IS §9.2.2.1's SENTENCE AND NOT A SHORTCUT PAST ONE, and it is exact only because of
        what §16.6 makes `normal` and `nowrap` do: a collapsible run between two BLOCK-LEVEL boxes is removed
        entirely, so there is no anonymous inline box and nothing to place. Inside an INLINE formatting context

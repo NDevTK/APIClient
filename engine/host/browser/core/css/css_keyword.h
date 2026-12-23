@@ -184,6 +184,11 @@
     X(MATH_AUTO,          "math-auto") \
     X(ALL,                "all") \
     X(BALANCE,            "balance") \
+    X(PRETTY,             "pretty") \
+    X(STABLE,             "stable") \
+    X(PRESERVE,           "preserve") \
+    X(PRESERVE_BREAKS,    "preserve-breaks") \
+    X(BREAK_SPACES,       "break-spaces") \
     X(BOUNDING_BOX,       "bounding-box") \
     X(VISIBLEPAINTED,     "visiblepainted") \
     X(VISIBLEFILL,        "visiblefill") \
@@ -246,6 +251,9 @@ typedef enum {
     CSS_KEYWORDS_TEXT_UNDERLINE_OFFSET,
     CSS_KEYWORDS_TEXT_DECORATION_SKIP_INK,
     CSS_KEYWORDS_TEXT_TRANSFORM,
+    CSS_KEYWORDS_WHITE_SPACE_COLLAPSE,
+    CSS_KEYWORDS_TEXT_WRAP_MODE,
+    CSS_KEYWORDS_TEXT_WRAP_STYLE,
     CSS_KEYWORDS_WORD_BREAK,
     CSS_KEYWORDS_LINE_BREAK,
     CSS_KEYWORDS_HYPHENS,
