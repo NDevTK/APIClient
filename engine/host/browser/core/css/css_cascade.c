@@ -44,11 +44,11 @@ struct CssCascade {
     CssCascadeDecl *v;
     unsigned        n, cap;
     CssLayerOrder *const *layers;   /* borrowed, `trees` long */
-    uint32_t        trees;
+    uint32_t        trees, outer;   /* the last `outer` trees are outside the element's own, the nearest first */
     unsigned        levels;         /* the longest order's length */
 };
 
-CssCascade *css_cascade_create(CssLayerOrder *const *layers, uint32_t n)
+CssCascade *css_cascade_create(CssLayerOrder *const *layers, uint32_t n, uint32_t outer)
 {
     CssCascade *c = lexbor_calloc(1, sizeof(*c));
 
@@ -59,6 +59,7 @@ CssCascade *css_cascade_create(CssLayerOrder *const *layers, uint32_t n)
     CHECK(c != NULL, "cssom: OOM building CSS Cascade §6's cascade");
     c->layers = layers;
     c->trees = n;
+    c->outer = outer;
     for (uint32_t i = 0; i < n; i++)
         if (css_layer_order_count(layers[i]) > c->levels) c->levels = css_layer_order_count(layers[i]);
     return c;
@@ -180,7 +181,8 @@ static uint64_t cascade_level(const CssCascade *c, unsigned origin, bool importa
        important rules the declaration whose cascade layer is EARLIEST wins." One field, read from both ends. */
     key = important ? (nl - 1 - li) : li;
     /* §6.1's Context, above Element-Attached Styles: the earlier tree wins for normal rules and the later for important. */
-    context = important ? tree : c->trees - 1 - tree;
+    context = tree < c->trees - c->outer ? tree + c->outer : c->trees - 1 - tree;   /* from the outermost in */
+    context = important ? context : c->trees - 1 - context;
     return (((uint64_t)cascade_band(origin, important) * c->trees + context) * 2u + (element_attached ? 1u : 0u)) *
                (uint64_t)c->levels + key;
 }

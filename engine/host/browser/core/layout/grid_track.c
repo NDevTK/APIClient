@@ -36,7 +36,7 @@ static const CssGridTrackSize *gt_track_size_of(const GridExplicitTracks *ex, co
     return t < ex->list.n ? &ex->list.tracks[t] : &auto_list->tracks[(t - ex->list.n) % auto_list->n];
 }
 
-/* `item`'s number among `container`'s grid items, in order-modified document order. */
+/* `item`'s number among `container`'s grid items, as grid_item_next answers them. */
 static size_t gt_item_index(lxb_dom_element_t *container, lxb_dom_element_t *item)
 {
     lxb_dom_node_t *c = flex_container_first_child(container), *it;
@@ -1170,7 +1170,7 @@ static void gt_alignment(const GridAxisSizing *g, CssPx *lead, CssPx *between)
 /* What LAYOUT_Q_GRID_AXIS answers (core/layout/layout_job.h): one axis of a container sized, as its readers
    take it. `offset[t]` is track `t`'s start from the grid's start, with §10.5's leading space and the widened
    gutters before it; `base[t]` its used size; `sum` §5.2's tracks and gutters. `items` are the grid items' nodes
-   (core/layout/grid_placement.h) in the order §8.5 placed them, each spanning `span[k]` tracks from `start[k]`. One block of the job's answer
+   (core/layout/grid_placement.h) as grid_item_next answers them, each spanning `span[k]` tracks from `start[k]`. One block of the job's answer
    storage, laid out in the order the fields name. */
 struct GridAxisAnswer {
     size_t                    ntracks, nitems;

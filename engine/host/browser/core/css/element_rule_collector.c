@@ -37,7 +37,7 @@ void element_rule_collector_begin(ElementRuleCollector *c, const lxb_dom_node_t 
     c->heap = NULL;
     c->heap_n = c->heap_cap = 0;
     c->unknown = 0;
-    if (!c->in.as_host && c->in.slotted == NULL)
+    if (!c->in.as_host && c->in.slotted == NULL && c->in.part == NULL)
         c->unknown = element_names_each(lxb_dom_interface_element((lxb_dom_node_t *)node), erc_key, c);
 }
 
@@ -125,9 +125,10 @@ void element_rule_collector_open(ElementRuleCollector *c, const RuleSet *set, ui
     c->set = set;
     c->heap_n = 0;
     c->last = UINT32_MAX;
-    if (c->in.slotted != NULL || c->in.as_host) {
+    if (c->in.slotted != NULL || c->in.part != NULL || c->in.as_host) {
         /* A host may match a selector filed under no key too, as `:is(:host, .a)` is; nothing else can name one. */
-        at = rule_set_kind(set, c->in.slotted != NULL ? RULE_KEY_SLOTTED : RULE_KEY_HOST, &n);
+        at = rule_set_kind(set, c->in.slotted != NULL ? RULE_KEY_SLOTTED : c->in.part != NULL ? RULE_KEY_PART : RULE_KEY_HOST,
+                           &n);
         erc_bucket(c, at, n, rule);
         at = rule_set_kind(set, RULE_KEY_UNIVERSAL, &n);
         if (c->in.as_host) erc_bucket(c, at, n, rule);

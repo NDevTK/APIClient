@@ -23,6 +23,7 @@ typedef enum {
     RULE_KEY_PSEUDO_CLASS,   /* RULE_SET_STATE's names */
     RULE_KEY_HOST,           /* no key: what a shadow host is asked of its shadow tree's sheets */
     RULE_KEY_SLOTTED,        /* no key: what an element is asked of the sheets of a slot's tree it is assigned to */
+    RULE_KEY_PART,           /* no key: what an element is asked of the sheets of a tree its ::part() names are exposed in */
     RULE_KEY_UNIVERSAL,      /* no key: every element's */
     RULE_KEY_KINDS
 } RuleKeyKind;

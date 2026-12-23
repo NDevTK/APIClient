@@ -2582,6 +2582,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/listimage.h"
 #include "fixture/ruleset.h"
 #include "fixture/selectoredge.h"
+#include "fixture/componentsite.h"
 #include "fixture/controlstate.h"
 #include "fixture/familyvar.h"
 #include "fixture/fragmenttarget.h"
@@ -3445,6 +3446,7 @@ TF_DOCS[] = {
     { "listimage", HTML_LISTIMAGE },
     { "ruleset", HTML_RULESET },
     { "selectoredge", HTML_SELECTOREDGE },
+    { "componentsite", HTML_COMPONENTSITE },
     { "controlstate", HTML_CONTROLSTATE },
     { "familyvar", HTML_FAMILYVAR },
     { "fragmenttarget", HTML_FRAGMENTTARGET },

@@ -2693,6 +2693,7 @@ void node_clone_visit_state(JSContext *ctx, NodeCloneState *s, JSStepVisit *v)
 {
     /* The cursors are nodes and own nothing. A forked arm needs its own copy of the stack. */
     v->buf(ctx, (void **)&s->stack, sizeof(NodeCloneFrame) * (size_t)s->scap);
+    v->val(ctx, &s->fallback);
 }
 
 static void node_clone_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -2853,19 +2854,16 @@ static lxb_dom_node_t *clone_a_single_node(lxb_dom_document_t *doc, lxb_dom_node
 /* §4.4 clone a single node with step 2.4's custom element half for an element: the is value, the registry and
    create an element's upgrade reaction, which need the realm clone_a_single_node does not take. `copy` is
    dom_cow's before the wrapper is minted, so the caller notes or places it first.
-   Named residual. Not covered: step 2.2's fallbackRegistry, which only §4.5 importNode's step 5.2 supplies;
-   js_doc_import_node validates it and passes nothing. Next diff builds: NodeCloneState carrying that registry
-   from the import to this call. Absence shows as: importNode with a scoped customElementRegistry, of an element
-   whose own registry is null, producing a copy that resolves no definition in that registry. */
+   `fallback` is step 2.2's fallbackRegistry. */
 static void clone_custom_element_steps(JSContext *ctx, lxb_dom_document_t *doc, lxb_dom_node_t *n,
-                                       lxb_dom_node_t *copy)
+                                       lxb_dom_node_t *copy, JSValueConst fallback)
 {
     if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
-        custom_elements_cloned(ctx, lxb_dom_interface_element(n), lxb_dom_interface_element(copy), doc, JS_NULL);
+        custom_elements_cloned(ctx, lxb_dom_interface_element(n), lxb_dom_interface_element(copy), doc, fallback);
 }
 
 void node_clone_start(JSStepHdr *hdr, NodeCloneState *s, lxb_dom_node_t *node,
-                      lxb_dom_document_t *document, bool subtree, int base, int after)
+                      lxb_dom_document_t *document, bool subtree, JSValue fallback, int base, int after)
 {
     DCHECK(node != NULL, "`clone a node` was started on no node");
     DCHECK(s->src == NULL, "a second `clone a node` was started while one was still walking — the state holds "
@@ -2874,6 +2872,7 @@ void node_clone_start(JSStepHdr *hdr, NodeCloneState *s, lxb_dom_node_t *node,
     /* §4.4's `document` argument, whose default is the node's own document. */
     s->doc = document ? document : node->owner_document;
     s->deep = subtree;
+    s->fallback = fallback;
     s->after = after;
     hdr->stage = base + NODE_CLONE_PHASE_ROOT;
 }
@@ -2898,7 +2897,7 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
         } else {
             s->copy = clone_a_single_node(s->doc, n);
             dom_cow_note_created(s->copy);   /* covers the descendants too, which are reached through the root */
-            clone_custom_element_steps(ctx, s->doc, n, s->copy);
+            clone_custom_element_steps(ctx, s->doc, n, s->copy, s->fallback);
             pi_attrs_note_cloned(ctx, s->copy);
         }
         /* A shallow clone goes on too: step 6 clones a clonable shadow root whatever `subtree` is. */
@@ -2917,7 +2916,8 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
         pi_attrs_note_cloned(ctx, s->cnode);
         if (!dom_cow_link_is_flows(s->dst, s->cnode)) dom_cow_note_created(s->cnode);
         lxb_dom_node_insert_child(s->dst, s->cnode);
-        clone_custom_element_steps(ctx, doc, s->src, s->cnode);
+        /* Neither step 6.7 nor a template's cloning steps pass the fallback on, and each of those is a level of its own. */
+        clone_custom_element_steps(ctx, doc, s->src, s->cnode, s->sp == 0 ? s->fallback : JS_NULL);
         hdr->stage = base + NODE_CLONE_PHASE_TEMPLATE;
         return JS_STEP_YIELD;
     }
@@ -2998,6 +2998,8 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
            already had. */
         if (s->sp == 0) {
             s->src = NULL;              /* the state may be started again */
+            JS_FreeValue(ctx, s->fallback);
+            s->fallback = JS_NULL;
             hdr->stage = s->after;
             return JS_STEP_YIELD;
         }
@@ -3053,7 +3055,7 @@ static int js_node_clone(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
             return JS_STEP_ABRUPT;
         }
         /* Step 2, in the node's own document. */
-        node_clone_start(hdr, s, n, NULL, deep, CN_ROOT, CN_RETURN);
+        node_clone_start(hdr, s, n, NULL, deep, JS_NULL, CN_ROOT, CN_RETURN);
         return JS_STEP_YIELD;
     }
 
