@@ -2656,6 +2656,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputreverse.h"
 #include "fixture/urlsinks.h"
 #include "fixture/selfnavigate.h"
+#include "fixture/callspell.h"
 #include "fixture/routemessage.h"
 #include "fixture/routelater.h"
 #include "fixture/listraised.h"
@@ -4186,6 +4187,8 @@ TF_DOCS[] = {
     { "inputmaps", HTML_INPUTMAPS },
     { "inputreverse", HTML_INPUTREVERSE },
     { "selfnavigate", HTML_SELFNAVIGATE },
+    { "callspell", HTML_CALLSPELL },
+    { "callleave", HTML_CALLLEAVE },
     { "urlbase", HTML_URLBASE },
     { "urlframe", HTML_URLFRAME },
     { "urlsvga", HTML_URLSVGA },
