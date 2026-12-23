@@ -1,7 +1,7 @@
 //! What the solver panel calls the engine's terms: the one table a person's words come from, so a word means one thing on
 //! every tab. The engine's own spelling of a value stands wherever this table does not know it.
 
-use apiclient_view::surface::{Assumed, Assumption, InputClass, Over, Provenance};
+use apiclient_view::surface::{Assumed, Assumption, InputClass, Over, ParkedSearch, Provenance};
 
 /// How the solver came to know a record.
 pub fn provenance(p: Provenance) -> &'static str {
@@ -37,7 +37,6 @@ fn over(o: &[Over]) -> String {
 /// know is shown as it stands.
 pub fn stopped(why: &str) -> &str {
     match why {
-        "source-encodes" => "the browser encodes the characters a payload needs in this input",
         "origin-not-ownable" => "the page only takes messages from a site the attacker cannot own",
         "not-clickable" => "the element takes no room on the page, so nobody can click it",
         "scheme-decided" => {
@@ -59,6 +58,41 @@ pub fn stopped(why: &str) -> &str {
         "address-not-openable" => "it ran in a page nobody can open by its address",
         word => word,
     }
+}
+
+/// What stopped search `s` over `sink`, where it says: `stopped`'s words, with the characters the browser encodes named.
+pub fn stopped_search(s: &ParkedSearch, sink: &str) -> Option<String> {
+    let why = s.why.as_deref()?;
+    if why != "source-encodes" {
+        return Some(stopped(why).to_owned());
+    }
+    // Markup is left through its brackets; another sink's exits differ, so each encoded character is named.
+    let markup = sink == "innerHTML";
+    let encoded: Vec<char> = s
+        .delivery
+        .source_encodes
+        .iter()
+        .flat_map(|e| e.chars())
+        .collect();
+    let named: Vec<String> = encoded
+        .iter()
+        .filter(|c| {
+            if markup {
+                "<>".contains(**c)
+            } else {
+                **c != ' '
+            }
+        })
+        .map(char::to_string)
+        .collect();
+    let list = match named.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => "what a payload needs".to_owned(),
+    };
+    Some(format!(
+        "the browser encodes {list} in this source, and the page does not decode it"
+    ))
 }
 
 /// Who, but the site itself, can put a state step's value there (solver/attack.h's `by`).

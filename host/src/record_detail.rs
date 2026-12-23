@@ -1062,7 +1062,7 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
                 "more to try"
             },
         );
-        let why = s.why.as_deref().map(|w| plain_words::stopped(w).to_owned());
+        let why = plain_words::stopped_search(s, &p.search.sink);
         l.opt("stopped by", &why);
         l.opt("missing", &s.missing);
         for (k, together) in s.sender_demand.iter().enumerate() {
