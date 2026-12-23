@@ -2890,6 +2890,15 @@ void session_history_document_navigated(JSContext *ctx, const char *handling)
     free(op);
 }
 
+void session_history_document_left(JSContext *ctx, const char *handling, uint32_t incoming)
+{
+    const char *const fields[] = { handling, world_doc_name(incoming) };
+    char *op = engine_notice_build("history.leave", fields, sizeof fields / sizeof fields[0]);
+
+    engine_host_notify(ctx, op);
+    free(op);
+}
+
 void session_history_init(JSContext *ctx)
 {
     DCHECK(g_slot == JS_INVALID_CLASS_ID, "session_history_init ran twice — §7.4.1's record is declared once per AGENT");

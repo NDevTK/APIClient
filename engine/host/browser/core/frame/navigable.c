@@ -515,7 +515,7 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
                                  const NavigableNesting *nest, const NavigableContainer *ic, const char *provenance,
                                  const char *driven, const char *pinned, const char *issuer, const char *held,
                                  const char *method, const char *content_type, const char *body,
-                                 const NavStatedResponse *stated)
+                                 const NavStatedResponse *stated, const char *handling)
 {
     char *op;
 
@@ -591,7 +591,7 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
         free(sandbox);
         free(opener_id);
     }
-    navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_TO_PEER, op, incoming, url, origin, navigation_id);
+    navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_TO_PEER, op, incoming, url, origin, navigation_id, handling);
     free(op);
 }
 
@@ -1274,7 +1274,10 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     const NavMarks m = nav_path_marks();
     const char *iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
-    CHECK(iss != NULL, "navigable: OOM taking the sourceDocument off a load whose Document is another origin's");
+    const char *handling = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_HISTORY_HANDLING));
+
+    CHECK(iss != NULL && handling != NULL,
+          "navigable: OOM taking the sourceDocument off a load whose Document is another origin's");
     /* The request the zone makes for `-`, §7.4.5 step 6's POST resource included; a held response's load is the
        zone's own record, so its record restates no request. */
     const char *ctype = NULL;
@@ -1296,12 +1299,13 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), incoming, addr, origin, flags, &nest, &ic,
                          m.provenance, m.driven, m.pinned, iss, held,
                          strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
-                         strcmp(held, "-") || !b64 ? "-" : b64, &stated);
+                         strcmp(held, "-") || !b64 ? "-" : b64, &stated, handling);
     nav_stated_response_free(&stated);
     navigable_container_free(&ic);
     navigable_nesting_free(&nest);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
+    JS_FreeCString(ctx, handling);
     JS_FreeCString(ctx, iss);
 }
 
@@ -2060,12 +2064,14 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                 /* …and §7.4.2.2's sourceDocument, the document whose act the navigation is. */
                 const char *swap_iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
+                const char *handling = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_HISTORY_HANDLING));
                 NavigableContainer ic;
 
-                CHECK(swap_iss != NULL, "navigable: OOM taking §7.1.3.2's sourceDocument off the load job");
+                CHECK(swap_iss != NULL && handling != NULL, "navigable: OOM taking §7.1.3.2's sourceDocument off the load job");
                 nav_job_container(ctx, s, &ic);
                 browsing_context_group_swap(ctx, proxy, nav_load_navigation_id(ctx, s), dest_url, origin,
-                                            final_flags, &ic, m.provenance, m.driven, m.pinned, swap_iss, held);
+                                            final_flags, &ic, m.provenance, m.driven, m.pinned, swap_iss, held, handling);
+                JS_FreeCString(ctx, handling);
                 navigable_container_free(&ic);
                 JS_FreeCString(ctx, swap_iss);
             }
