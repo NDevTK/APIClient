@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "check.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_font_family.h"
 #include "core/css/css_font_shorthand.h"
@@ -262,46 +263,23 @@ static bool font_line_height_valid(const char *w, size_t len)
 
 /* ---- §2.7's SEQUENCE ------------------------------------------------------------------------------------- */
 
-/* THE COMPONENT VALUES of the declaration, as spans into it. `/` is NOT split here — it binds the size to the
- * line-height and is separated below — but a component is otherwise whitespace-delimited, with parentheses
- * and strings counted so a `<family-name>` or a function carrying spaces stays one component.
- *
- * IT STOPS AT `max` RATHER THAN FAILING, AND `max` IS DERIVED FROM §2.7's GRAMMAR RATHER THAN PICKED. That
- * distinction is the whole reason this differs from css_shorthand.c's splitter, which refuses a value carrying
- * more components than its grammar admits: `margin`'s `{1,4}` really is a maximum, and `<'font-family'>#` is
- * not — its `#` has no upper bound, so a fixed buffer that DROPPED a long family list would be a CAP wearing a
- * parse error, and a bundle's own `font: 14px A, B, C, …` stack is exactly the value that hits it.
- * SO ONLY THE BOUNDED PREFIX IS TOKENIZED. Everything §2.7 puts before `<'font-family'>#` is at most eight
- * components — four `||` terms, one of which (§2.4's `oblique <angle>`) may be two; then the size term, which
- * is at most three when the `/` is written detached on both sides (`12pt / 14pt`) — and the family is then the
- * REST OF THE DECLARATION, taken verbatim because a family list's own commas and spaces must not be split. The
- * ninth slot is the one the family starts in, and is what lets "no words left" mean "no family" rather than
- * "the buffer ran out"; the tenth is asserted-unreachable slack so that reading is provable rather than tight. */
+/* The first component values of the declaration (core/css/css_component_value.h), at most `max`, which is what §2.7
+ * puts before `<'font-family'>#`: four `||` terms, one of which (§2.4's `oblique <angle>`) may be two, then the size,
+ * a `/` and the line-height, eight in all. The ninth is where the family starts, so "no words left" is "no family",
+ * and the family is the rest of the declaration, whose `#` has no bound. */
 #define FONT_MAX_WORDS 10
 
 typedef struct { const char *s; size_t n; } FontWord;
 
 static int font_words(const char *v, FontWord *w, int max)
 {
+    const char *const end = v + strlen(v);
     int n = 0;
 
-    while (*v && n < max) {
-        const char *s;
-        int depth = 0;
-        char q = '\0';
-
-        while (*v && isspace((unsigned char)*v)) v++;
-        if (!*v) break;
-        s = v;
-        while (*v && (q != '\0' || depth > 0 || !isspace((unsigned char)*v))) {
-            if (q != '\0') { if (*v == q) q = '\0'; }
-            else if (*v == '"' || *v == '\'') q = *v;
-            else if (*v == '(') depth++;
-            else if (*v == ')' && depth > 0) depth--;
-            v++;
-        }
-        w[n].s = s;
-        w[n].n = (size_t)(v - s);
+    while (n < max && (v = css_component_value_start(v, end)) < end) {
+        w[n].s = v;
+        v = css_component_value_end(v, end);
+        w[n].n = (size_t)(v - w[n].s);
         n++;
     }
     return n;
@@ -379,46 +357,18 @@ static int font_prefix_slot(const FontWord *w, int n, int i, const bool *filled,
     return -1;
 }
 
-/* §2.7's `[ / <'line-height'> ]?`, whose slash may be written attached to either side or to neither —
-   `12pt/14pt`, `12pt /14pt`, `12pt/ 14pt` and `12pt / 14pt` are one declaration. So the size component is the
-   text up to the first `/` outside a string, and the line-height is what follows it, wherever the whitespace
-   fell. Returns the number of WORDS the size-and-line-height term consumed, or -1 for a value outside the
-   grammar; `*plh` is left NULL when the optional term is absent. */
+/* §2.7's `<'font-size'> [ / <'line-height'> ]?` from word `i`. Returns the number of words it takes, or -1 for a value
+   outside the grammar; `*has_lh` says whether the optional term is there, in `*plh`. */
 static int font_size_term(const FontWord *w, int n, int i, FontWord *psize, FontWord *plh, bool *has_lh)
 {
-    const char *slash = NULL;
-    size_t k;
-    char q = '\0';
-
-    for (k = 0; k < w[i].n; k++) {
-        if (q != '\0') { if (w[i].s[k] == q) q = '\0'; continue; }
-        if (w[i].s[k] == '"' || w[i].s[k] == '\'') { q = w[i].s[k]; continue; }
-        if (w[i].s[k] == '/') { slash = w[i].s + k; break; }
-    }
     *has_lh = false;
-    psize->s = w[i].s;
-    psize->n = slash ? (size_t)(slash - w[i].s) : w[i].n;
-    if (psize->n == 0) return -1;   /* a `/` with no size before it */
-    if (slash != NULL) {
-        size_t rest = w[i].n - psize->n - 1;
-
-        *has_lh = true;
-        if (rest > 0) { plh->s = slash + 1; plh->n = rest; return 1; }
-        if (i + 1 >= n) return -1;   /* `12px/` with nothing after it */
-        plh->s = w[i + 1].s;
-        plh->n = w[i + 1].n;
-        return 2;
-    }
-    /* The slash opens the NEXT component instead. */
-    if (i + 1 < n && w[i + 1].n > 0 && w[i + 1].s[0] == '/') {
-        *has_lh = true;
-        if (w[i + 1].n > 1) { plh->s = w[i + 1].s + 1; plh->n = w[i + 1].n - 1; return 2; }
-        if (i + 2 >= n) return -1;
-        plh->s = w[i + 2].s;
-        plh->n = w[i + 2].n;
-        return 3;
-    }
-    return 1;
+    if (w[i].s[0] == '/') return -1;   /* a `/` with no size before it */
+    *psize = w[i];
+    if (i + 1 >= n || w[i + 1].s[0] != '/') return 1;
+    if (i + 2 >= n) return -1;   /* `12px/` with nothing after it */
+    *has_lh = true;
+    *plh = w[i + 2];
+    return 3;
 }
 
 /* §2.7's grammar, run over `value`. `out` receives the seven Set Explicitly values, each OWNED, or the whole

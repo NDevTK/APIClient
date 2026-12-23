@@ -151,6 +151,7 @@
 #include "core/css/css_mask_shorthand.h"
 #include "core/css/css_shipped_property.h"
 #include "core/css/css_property_consumer.h"
+#include "core/css/css_serialize.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_var.h"   /* css-variables-1 §3's var(), for the parse-time rule below */
 #include "core/css/css_counter_style_descriptors.h"
@@ -1006,6 +1007,8 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
        cannot judge; that is the crash below, and `css_math_is_lone_function` is what keeps a page's typo out of
        it (it answers TRUE for a math function whose type is FAILURE, which `css_math_matches` cannot). */
     if (shape == CSS_NUMERIC_WHOLE || css_math_is_lone_function(value, strlen(value))) return false;
+    if (strncmp(name, "border-", 7) == 0 && strcmp(name + strlen(name) - 7, "-radius") == 0)
+        return css_shorthand_corner_radius_valid(value);
     DFAIL("a declaration lexbor refused carries a MATH FUNCTION as ONE COMPONENT of a multi-component value, "
           "for a property whose grammar puts a numeric production in a component position and which "
           "core/css/css_shorthand.h does not expand — `font-style: oblique calc(10deg)` "
@@ -2391,6 +2394,21 @@ static uint32_t cssd_author_collect(const CssMatchResult *m, CssCascadedStyle *s
     return css_match_result_span(m);
 }
 
+/* A property's name as a declaration's text has it. A custom property's is any identifier, which the text's next parse has to
+   read back as itself: Chrome 159.0.8154.112 writes `--a\/b`. */
+static void cssd_put_name(CssBuf *out, const char *name)
+{
+    char *ident;
+
+    if (name[0] != '-' || name[1] != '-') {
+        css_buf_add(out, name);
+        return;
+    }
+    ident = css_serialize_identifier(name, strlen(name));
+    css_buf_add(out, ident);
+    free(ident);
+}
+
 /* ---- CSS Syntax's "parse a stylesheet's contents", for CSSOM §6.4's rule objects --------------------------
  *
  * §6.6's SERIALIZE A CSS DECLARATION, and the BLOCK serialization its entries are joined into with a single
@@ -2402,7 +2420,7 @@ static void cssd_append_declaration(CssBuf *out, bool *first, const char *name, 
 {
     if (!*first) css_buf_add(out, " ");
     *first = false;
-    css_buf_add(out, name);
+    cssd_put_name(out, name);
     css_buf_add(out, ": ");
     /* §6.6's step 4 is conditional — "if value contains any non-whitespace characters, append value to s" — so
        a valueless declaration serializes as `name: ;`, which is what the algorithm produces. */
@@ -5927,7 +5945,7 @@ static char *cssd_parse_value_in(const char *name, const char *value, lxb_css_nu
        THE NAME IS COMPARED CASE-SENSITIVELY BECAUSE THIS ENTRY IS, which its own paragraph below states: a
        caller holding a page's spelling has already resolved it through cssom_supported_css_property_named. */
     if (strcmp(name, "font-family") == 0) return css_var_references(value) ? cssd_strdup(value) : css_font_family_value(value);
-    css_buf_add(&text, name);
+    cssd_put_name(&text, name);
     css_buf_add(&text, ":");
     css_buf_add(&text, value);
     list = cssd_parse_block(text.s, text.n, &mem);
@@ -6742,7 +6760,8 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
         JS_FreeValue(ctx, block);
         return JS_STEP_DONE;
     }
-    if (!cssd_computed_has_declarations(ctx, block)) {
+    /* A computed block's declarations are the supported longhands', so any other name but a custom property's has none. */
+    if ((canonical == NULL && strncmp(name, "--", 2) != 0) || !cssd_computed_has_declarations(ctx, block)) {
         JS_FreeValue(ctx, block);
         *presult = JS_NewStringLen(ctx, "", 0);
         return JS_STEP_DONE;

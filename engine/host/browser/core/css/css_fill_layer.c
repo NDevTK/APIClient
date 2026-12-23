@@ -6,6 +6,7 @@
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 #include "check.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_fill_layer.h"
 #include "core/css/css_image.h"
 #include "core/css/css_serialize.h"
@@ -51,83 +52,6 @@ const char *css_fill_layer_keyword(const char *const *set, unsigned n, const cha
     return NULL;
 }
 
-bool css_fill_layer_next_group(const char *text, size_t len, size_t *pos, const char **out, size_t *out_len)
-{
-    size_t i, start;
-    int depth = 0;
-    char quote = 0;
-
-    if (*pos > len) return false;
-    i = start = *pos;
-    while (i < len) {
-        char c = text[i];
-
-        if (quote) {
-            if (c == '\\' && i + 1 < len) i++;
-            else if (c == quote) quote = 0;
-        } else if (c == '"' || c == '\'') {
-            quote = c;
-        } else if (c == '(') {
-            depth++;
-        } else if (c == ')') {
-            if (depth > 0) depth--;
-        } else if (c == ',' && depth == 0) {
-            break;
-        }
-        i++;
-    }
-    *out = text + start;
-    *out_len = i - start;
-    *pos = i + 1;
-    return true;
-}
-
-int css_fill_layer_words(const char *v, size_t n, const char **w, size_t *wl, int max)
-{
-    int cnt = 0;
-    size_t i = 0;
-
-    while (i < n) {
-        size_t s;
-        int depth = 0;
-        char quote = 0;
-
-        while (i < n && isspace((unsigned char)v[i])) i++;
-        if (i >= n) break;
-        if (v[i] == '/') {
-            if (cnt == max) return -1;
-            w[cnt] = v + i;
-            wl[cnt] = 1;
-            cnt++;
-            i++;
-            continue;
-        }
-        s = i;
-        while (i < n) {
-            char c = v[i];
-
-            if (quote) {
-                if (c == '\\' && i + 1 < n) i++;
-                else if (c == quote) quote = 0;
-            } else if (c == '"' || c == '\'') {
-                quote = c;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')') {
-                if (depth > 0) depth--;
-            } else if (depth == 0 && (isspace((unsigned char)c) || c == '/')) {
-                break;
-            }
-            i++;
-        }
-        if (cnt == max) return -1;
-        w[cnt] = v + s;
-        wl[cnt] = i - s;
-        cnt++;
-    }
-    return cnt;
-}
-
 char *css_fill_layer_group_at(const char *text, unsigned k, unsigned *count)
 {
     size_t len = strlen(text), pos;
@@ -136,7 +60,7 @@ char *css_fill_layer_group_at(const char *text, unsigned k, unsigned *count)
     unsigned i = 0;
     char *out = NULL;
 
-    for (pos = 0; css_fill_layer_next_group(text, len, &pos, &g, &gl);) {
+    for (pos = 0; css_comma_list_next(text, len, &pos, &g, &gl);) {
         if (i == k) {
             while (gl > 0 && isspace((unsigned char)g[0])) { g++; gl--; }
             while (gl > 0 && isspace((unsigned char)g[gl - 1])) gl--;

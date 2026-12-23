@@ -1,4 +1,5 @@
 /* css-variables-1 §3 "Using Cascading Variables: the var() notation" and css-env-1's env(), the syntax half. See css_var.h. */
+#include <ctype.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -105,6 +106,19 @@ static CvFunction cv_function_at(const char *s, size_t i)
     return cv_word_at(s, i, "var(") ? CV_VAR : cv_word_at(s, i, "env(") ? CV_ENV : CV_NO_FUNCTION;
 }
 
+/* Past the ident code point or the escape at `i`, whose hexadecimal digits end with the one white space that may follow them
+   (CSS Syntax 3 §4.3.7 "Consume an escaped code point"). */
+static size_t cv_skip_ident_part(const char *s, size_t i)
+{
+    size_t digits = 0;
+
+    if (s[i] != '\\' || s[i + 1] == '\0') return i + 1;
+    while (digits < 6 && isxdigit((unsigned char)s[i + 1 + digits])) digits++;
+    if (digits == 0) return i + 2;
+    i += 1 + digits;
+    return cv_space((unsigned char)s[i]) ? i + 1 : i;
+}
+
 /* Past the ident at `i`; `i` where none starts (CSS Syntax 3 §4.3.9 "Check if three code points would start an ident
    sequence"). */
 static size_t cv_skip_ident(const char *s, size_t i)
@@ -113,7 +127,7 @@ static size_t cv_skip_ident(const char *s, size_t i)
 
     if (s[k] == '-') k++;
     if (!cv_ident_byte((unsigned char)s[k]) || cv_digit(s[k]) || (s[k] == '\\' && s[k + 1] == '\0')) return i;
-    while (cv_ident_byte((unsigned char)s[k])) k += s[k] == '\\' && s[k + 1] != '\0' ? 2 : 1;
+    while (cv_ident_byte((unsigned char)s[k])) k = cv_skip_ident_part(s, k);
     return k;
 }
 
@@ -220,7 +234,7 @@ static CvTail cv_tail(const char *s, size_t n)
             if (s[i] == '%') { i++; t = CV_T_NONE; }
             else if (cv_starts_ident(s + i)) { i = cv_skip_ident(s, i); t = CV_T_NAMED; }
         } else if ((s[i] == '#' && cv_ident_byte((unsigned char)s[i + 1])) || (s[i] == '@' && cv_starts_ident(s + i + 1))) {
-            for (i++; cv_ident_byte((unsigned char)s[i]);) i += s[i] == '\\' && s[i + 1] != '\0' ? 2 : 1;
+            for (i++; cv_ident_byte((unsigned char)s[i]);) i = cv_skip_ident_part(s, i);
             t = CV_T_NAMED;
         } else if (cv_starts_ident(s + i)) {
             i = cv_skip_ident(s, i);
