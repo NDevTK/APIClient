@@ -67,6 +67,8 @@ pub struct SeedDocument {
     pub record: DocumentRecord,
     /// The document's referrer (HTML §7.5.1), where a document led to it.
     pub referrer: Option<String>,
+    /// The session history entry it stands at, as the person's traversable has it.
+    pub history: Option<String>,
 }
 
 /// The root document's name, `d1`, the first of the session's document names: the solving instance's.
@@ -166,6 +168,7 @@ pub fn loaded_document(
         computed_type: r.computed_type,
         body: r.body,
         referrer: Some(r.referrer),
+        history: None,
         record: doc_record,
     })
 }

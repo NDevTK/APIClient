@@ -1503,6 +1503,16 @@ QJS_EXPORT void qjs_person_command(const char *command)
     engine_person_command(command);
 }
 
+/* The session history entry the zone seats the root Document at (core/frame/session_history.h's session_history_seat_entry).
+   After qjs_init and before the Document's first script; a Document that replaces another one's page waits for that one's
+   unload, so its entry is stated once the zone knows it. */
+QJS_EXPORT void qjs_seat_history_entry(const char *record)
+{
+    DCHECK(g_ctx != NULL && flow_running() == NULL, "a history entry was seated in no Document, or while a timeline runs");
+    CHECK(record != NULL, "the zone seated no history entry");
+    session_history_seat_entry(g_ctx, record);
+}
+
 /* The person opened a finding's proof, the address this instance's document is loaded from: its witness's marker is
    watched for (solver/solve.h's solve_watch_proof). Stated after qjs_init and before qjs_begin. */
 QJS_EXPORT void qjs_watch_proof(const char *marker)
