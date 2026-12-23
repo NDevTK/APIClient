@@ -22,6 +22,7 @@
 #include "core/css/css_transition_shorthand.h"
 #include "core/css/container_selector.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_basic_shape.h"
 #include "core/css/css_paint.h"
 #include "core/css/css_contain.h"
 #include "core/css/css_container.h"
@@ -4107,16 +4108,13 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         free(spec);
         return out;
     }
-    /* css-masking-1 §5.1: `Computed value: as specified, but with <url> values made absolute`, over a value
-       core/css/css_basic_shape.h admitted.
-       NAMED RESIDUAL — WHAT IS NOT COVERED: the `<url>` clause, and css-shapes-1 §3.2 "Computed Values of Basic
-       Shapes"' exceptions (omitted values included, a circle's or ellipse's position as offsets, lengths
-       absolute, rect() and xywh() as inset()); the value stands as specified. WHAT THE NEXT DIFF BUILDS: a
-       parsed `<basic-shape>` with §3.3 "Serialization of Basic Shapes" over its computed form. HOW ITS ABSENCE
-       WOULD SHOW: getComputedStyle reading back a page's own spelling of a shape where Chrome answers the
-       canonical one. Whether the value is `none`, which is what the stacking context reads, is exact. */
-    case CSS_PROPERTY_CLIP_PATH:
-        return spec;
+    /* css-masking-1 §5.1: `Computed value: as specified, but with <url> values made absolute`, and css-shapes-1 §3.2's of a shape. */
+    case CSS_PROPERTY_CLIP_PATH: {
+        char *out = css_clip_path_computed(el, spec);
+
+        free(spec);
+        return out;
+    }
     /* css-ui-4 §6.1: `Computed value: specified keyword`, over a value core/css/css_user_select.h admitted.
        core/editing/page_place.c reads `none` for a person's selection.
        Named residual. Not covered: `all`, which selects the element whole, and an editable element's `auto`, which is
@@ -4528,8 +4526,43 @@ static JSValue css_resolved_length(JSContext *ctx, CssLength len, const char *af
     return viewport_env_derived(len.px, op, idl_member_types("CSSStyleDeclaration", "getPropertyValue"), out);
 }
 
+/* The corner whose radius is `name`, as css_computed_border_radius numbers them, or -1. */
+static int cv_radius_corner(const char *name)
+{
+    static const char *const CORNER[] = { "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
+                                          "border-bottom-left-radius" };
+    int i;
+
+    for (i = 0; i < 4; i++)
+        if (strcmp(CORNER[i], name) == 0) return i;
+    return -1;
+}
+
+/* css-backgrounds-3 §4.1's computed value, two <length-percentage>s, the second left out where it is the
+   first. */
+static char *cv_radius_text(lxb_dom_element_t *el, int corner)
+{
+    CssLength r[2];
+    char *h, *v, *out;
+    size_t n;
+
+    css_computed_border_radius(el, corner, r);
+    h = css_length_serialize(&r[0]);
+    v = css_length_serialize(&r[1]);
+    n = strlen(h) + strlen(v) + 2;
+    out = lexbor_malloc(n);
+    CHECK(out != NULL, "css: OOM serializing a border radius");
+    snprintf(out, n, "%s%s%s", h, strcmp(h, v) == 0 ? "" : " ", strcmp(h, v) == 0 ? "" : v);
+    free(h);
+    free(v);
+    return out;
+}
+
 char *css_computed_text(lxb_dom_element_t *el, const char *name)
 {
+    const int corner = cv_radius_corner(name);
+
+    if (corner >= 0) return cv_radius_text(el, corner);
     if (name[0] == '-' && name[1] == '-') return css_custom_property_computed(el, name);
     return css_computed_models(name) ? css_computed_serialize(el, css_property_id_of(name)) : css_cv_specified(el, name);
 }
@@ -5471,12 +5504,12 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
     case CSS_RESOLVED_USED_IF_POSITIONED:
         if (!resolved_display_generates_a_box_ask(el)) return false;
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;
-        if (!used_value_offset_operands_ask(el, false) || !used_value_offset_operands_ask(el, true) ||
-            !used_value_insets_ask(el, false, true) || !used_value_insets_ask(el, true, true))
-            return false;
+        if (!used_value_insets_ask(el, false, true) || !used_value_insets_ask(el, true, true)) return false;
+        /* css-position-3 §3.3's offset reads the containing block alone; the other two solve over the box's own lengths. */
         if (css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) ||
             css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED))
-            return flow_border_box_origin_ask(el, &o);
+            return used_value_offset_operands_ask(el, false) && used_value_offset_operands_ask(el, true) &&
+                   flow_border_box_origin_ask(el, &o);
         return true;
     case CSS_RESOLVED_TRANSFORM:
         return css_transform_matrix_resolved_ask(el);

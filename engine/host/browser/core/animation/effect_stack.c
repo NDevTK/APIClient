@@ -263,7 +263,7 @@ static bool es_interval(const EsEffect *e, const char *name, size_t *a, size_t *
     return false;
 }
 
-static bool es_mentions_currentcolor(const char *v) { return strcasecmp(v, "currentcolor") == 0; }
+static bool es_mentions_currentcolor(const char *v) { return strcasestr(v, "currentcolor") != NULL; }
 
 /* The colour `currentcolor` is for `name`: the subject's used `color`, or for `color` itself its parent's (CSS Color 4 §6.4
    "The currentcolor keyword"). False for the initial value. */

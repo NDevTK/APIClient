@@ -2625,6 +2625,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/varfont.h"
 #include "fixture/percentheight.h"
 #include "fixture/keyframes.h"
+#include "fixture/shapevalue.h"
+#include "fixture/interpolation.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
@@ -3544,6 +3546,8 @@ TF_DOCS[] = {
     { "varfont", HTML_VARFONT },
     { "percentheight", HTML_PERCENTHEIGHT },
     { "keyframes", HTML_KEYFRAMES },
+    { "shapevalue", HTML_SHAPEVALUE },
+    { "interpolation", HTML_INTERPOLATION },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },

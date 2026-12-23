@@ -41,6 +41,10 @@ bool css_interpolation_merges(JSContext *realm, const char *property, const char
 char *css_interpolation_at(JSContext *realm, const char *property, const char *a, const char *b, double p,
                            const CssColor *current);
 
+/* CSS Color 4 §13 "Color Interpolation" of two colours' text, as every colour in a value combines; NULL where one is no colour.
+   OWNED. */
+char *css_interpolation_color_at(const char *a, const char *b, double p, const CssColor *current);
+
 /* css-values-4 §3's addition of `v` onto the value `under` below it, or with `accumulates` its accumulation: no range is applied,
    which the interpolation of the result does. NULL where the pair has no sum, whose result is `v`. OWNED. */
 char *css_interpolation_add(JSContext *realm, const char *property, const char *under, const char *v, bool accumulates);
