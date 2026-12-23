@@ -578,14 +578,13 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
        nothing and neither do its children. */
 }
 
-size_t svg_paint_outermost(lxb_dom_element_t *el, const CssPx box[4], DisplayList *out)
+/* The content of outermost `svg` element `el` over `box`, whose viewBox is `vb` (NULL for none), stretched to the box whatever
+   its preserveAspectRatio where `stretch`. */
+static size_t svg_paint_root(lxb_dom_element_t *el, const CssPx box[4], const double *vb, bool stretch, DisplayList *out)
 {
     SvgWalk w = { out, 0, NULL, 0, 0, NULL, 0, 0 };
     SvgFrame root;
-    double vb[4];
 
-    DCHECK(el != NULL && out != NULL && svg_geometry_name_is(el, "svg") && lxb_dom_interface_node(el)->ns == LXB_NS_SVG,
-           "svg_paint_outermost was handed something other than an svg element");
     memset(&root, 0, sizeof root);
     root.el = root.style = el;
     root.chain = SVG_NO_CHAIN;
@@ -593,9 +592,10 @@ size_t svg_paint_outermost(lxb_dom_element_t *el, const CssPx box[4], DisplayLis
     root.clip[1] = box[1].px;
     root.clip[2] = box[0].px + box[2].px;
     root.clip[3] = box[1].px + box[3].px;
-    if (svg_geometry_viewbox(el, vb)) {
+    if (vb != NULL) {
         if (vb[2] == 0 || vb[3] == 0) return 0;   /* §8.6: "A value of zero disables rendering" */
-        root.m = svg_viewport_transform(el, box[0].px, box[1].px, box[2].px, box[3].px, vb);
+        root.m = stretch ? sm_translate_scale(box[0].px, box[1].px, box[2].px / vb[2], box[3].px / vb[3])
+                         : svg_viewport_transform(el, box[0].px, box[1].px, box[2].px, box[3].px, vb);
         root.vw = vb[2];
         root.vh = vb[3];
     } else {
@@ -621,4 +621,64 @@ size_t svg_paint_outermost(lxb_dom_element_t *el, const CssPx box[4], DisplayLis
     free(w.v);
     free(w.chain);
     return w.marks;
+}
+
+size_t svg_paint_outermost(lxb_dom_element_t *el, const CssPx box[4], DisplayList *out)
+{
+    double vb[4];
+
+    DCHECK(el != NULL && out != NULL && svg_geometry_name_is(el, "svg") && lxb_dom_interface_node(el)->ns == LXB_NS_SVG,
+           "svg_paint_outermost was handed something other than an svg element");
+    return svg_paint_root(el, box, svg_geometry_viewbox(el, vb) ? vb : NULL, false, out);
+}
+
+size_t svg_paint_image(lxb_dom_element_t *root, const ImageNaturalSize *natural, const CssPx box[4], DisplayList *out)
+{
+    double vb[4], opacity;
+    bool has_viewbox;
+    size_t marks = 0;
+    CssColor color;
+    DisplayMark m;
+
+    DCHECK(svg_geometry_name_is(root, "svg") && lxb_dom_interface_node(root)->ns == LXB_NS_SVG,
+           "an SVG image was painted from a document whose document element is no svg element");
+    if (css_computed_display_is(root, CSS_KEYWORD_NONE)) return 0;
+    /* The root's background is its canvas's (css-backgrounds-3 §2.11.2), so its opacity does not reach it. */
+    if (css_used_color(root, "background-color", &color) && color.a > 0) {
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_FILL_RECT;
+        m.whole_px = 1;
+        for (int i = 0; i < 4; i++) m.rect[i] = display_px(box[i]);
+        m.color = color;
+        display_list_append(out, &m);
+        marks++;
+    }
+    opacity = css_computed_opacity(root);
+    if (opacity <= 0) return marks;
+    if (opacity < 1) {
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_GROUP_BEGIN;
+        m.opacity = opacity;
+        display_list_append(out, &m);
+        marks++;
+    }
+    /* Blink's SVGSVGElement::CurrentViewBoxRect: an image with no viewBox and both natural dimensions is scaled as one with the
+       viewBox they make, under `preserveAspectRatio: none`. */
+    has_viewbox = svg_geometry_viewbox(root, vb);
+    if (!has_viewbox && natural->has_width && natural->has_height) {
+        if (natural->width > 0 && natural->height > 0) {
+            const double own[4] = { 0, 0, natural->width, natural->height };
+
+            marks += svg_paint_root(root, box, own, true, out);
+        }
+    } else {
+        marks += svg_paint_root(root, box, has_viewbox ? vb : NULL, false, out);
+    }
+    if (opacity < 1) {
+        memset(&m, 0, sizeof m);
+        m.kind = DISPLAY_MARK_GROUP_END;
+        display_list_append(out, &m);
+        marks++;
+    }
+    return marks;
 }

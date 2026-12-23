@@ -297,13 +297,14 @@ static lxb_html_token_t *html_parse_token_done(lxb_html_tokenizer_t *tkz, lxb_ht
        `</script>` token standing on one IS §13.2.6.4.8, and a stray `</script>` in any other mode is standing
        on something else and takes that mode's ignore rule. */
     script_node = style_node = NULL;
-    /* HTML §4.2.6's first trigger, taken the same way: a `style` is the current node only in "text" mode
-       (§13.2.6.2's generic raw text element parsing), where its end tag and end-of-file pop it. */
+    /* HTML §4.2.6's first trigger, taken the same way: an HTML `style` is the current node only in "text" mode
+       (§13.2.6.2's generic raw text element parsing), where its end tag and end-of-file pop it, as they do an SVG one that
+       is the current node in foreign content (§13.2.6.5). */
     if (token->tag_id == LXB_TAG_STYLE || token->tag_id == LXB_TAG__END_OF_FILE) {
         lxb_dom_node_t *cur = lxb_html_tree_current_node(tree);
 
         if (cur != NULL && cur->type == LXB_DOM_NODE_TYPE_ELEMENT && cur->local_name == LXB_TAG_STYLE &&
-            cur->ns == LXB_NS_HTML &&
+            (cur->ns == LXB_NS_HTML || cur->ns == LXB_NS_SVG) &&
             (token->tag_id == LXB_TAG__END_OF_FILE || (token->type & LXB_HTML_TOKEN_TYPE_CLOSE)))
             style_node = cur;
     }

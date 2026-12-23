@@ -12,6 +12,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/layout_job.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
@@ -29,6 +30,7 @@ static const char *const TBC_SIDES[4] = { "top", "right", "bottom", "left" };
 typedef struct {
     lxb_dom_element_t *table;
     const TableGrid   *grid;      /* borrowed */
+    const TableGridCell **slots;  /* owned; the cell covering each grid slot, row by row, NULL where none does */
     TableBoxRow       *rows;      /* owned; `grid->nrows` entries, in §17.2's display order */
     size_t             nrows;
     TableColumnBoxMap  columns;   /* owned */
@@ -46,7 +48,21 @@ bool table_border_collapse_selected(TableRef table)
 typedef struct {
     bool  hidden;   /* rule 1: "Any border with this value suppresses all borders at this location." */
     CssPx width;    /* rule 3's maximum over every candidate, `none` included at its computed width of zero */
+    TableCollapsedBorder winner;   /* rule 3's and rule 4's border, no element while every candidate is zero wide */
 } TbcEdge;
+
+/* Rule 3's order: "If several have the same 'border-width' then styles are preferred in this order: 'double', 'solid',
+   'dashed', 'dotted', 'ridge', 'outset', 'groove', and the lowest: 'inset'." */
+static int tbc_style_rank(lxb_dom_element_t *el, const char *name)
+{
+    static const CssKeyword ORDER[] = { CSS_KEYWORD_DOUBLE, CSS_KEYWORD_SOLID, CSS_KEYWORD_DASHED, CSS_KEYWORD_DOTTED,
+                                        CSS_KEYWORD_RIDGE, CSS_KEYWORD_OUTSET, CSS_KEYWORD_GROOVE, CSS_KEYWORD_INSET };
+    CssKeyword k = css_computed_keyword(el, name);
+    int i = 0;
+
+    while (i < (int)(sizeof ORDER / sizeof ORDER[0]) && ORDER[i] != k) i++;
+    return i;
+}
 
 static TbcEdge tbc_edge_empty(void)
 {
@@ -54,12 +70,16 @@ static TbcEdge tbc_edge_empty(void)
 
     e.hidden = false;
     e.width = css_px(0.0);
+    e.winner = (TableCollapsedBorder){ css_px(0.0), NULL, TBC_TOP, 0, 0 };
     return e;
 }
 
-/* One box meeting the edge. A NULL element (an anonymous box, or an empty slot) contributes nothing: its
+/* One box meeting the edge, in rule 4's order: "a style set on a cell wins over one on a row, which wins over a row group,
+   column, column group and, lastly, table", and of two boxes of one kind "the one further to the left (if the table's
+   'direction' is 'ltr'; right, if it is 'rtl') and further to the top wins", so a later box wins only by width or style.
+   `order` is its place as `TableCollapsedBorder` counts it. A NULL element (an anonymous box, or an empty slot) contributes nothing: its
    `border-style` is the initial `none`, width zero, never `hidden`. */
-static void tbc_meet(TbcEdge *e, lxb_dom_element_t *el, int side)
+static void tbc_meet(TbcEdge *e, lxb_dom_element_t *el, int side, size_t order)
 {
     char name[32];
     CssLength w;
@@ -78,6 +98,15 @@ static void tbc_meet(TbcEdge *e, lxb_dom_element_t *el, int side)
            "\"Line Thickness: the border-width properties\"' `Computed value:` line is `absolute length, "
            "snapped as a border width` and every arm of that derivation produces one, so a percentage or a "
            "keyword here is a rule that did not run");
+    if (w.px.px > 0.0) {
+        int style;
+
+        snprintf(name, sizeof name, "border-%s-style", TBC_SIDES[side]);
+        style = tbc_style_rank(el, name);
+        if (w.px.px > e->winner.width.px || (w.px.px == e->winner.width.px && style < e->winner.style)) {
+            e->winner = (TableCollapsedBorder){ w.px, el, side, style, order };
+        }
+    }
     e->width = css_px_max(e->width, w.px);
 }
 
@@ -93,17 +122,45 @@ static CssPx tbc_used(const TbcEdge *e)
 /* The cell box covering grid slot (`row`, `col`), or NULL where none reaches it (§17.5's rule 5 does not
    require a full grid). The first match wins: for an overlap, core/layout/table_grid.h's recorded reading
    (`TableGridCell.overlaps`) makes the first-reached cell the one the grid says is there. */
-static lxb_dom_element_t *tbc_cell_at(const TableGrid *g, size_t row, size_t col)
+static const TableGridCell *tbc_cell_at(const TbcBoxes *b, size_t row, size_t col)
 {
-    size_t i;
+    return b->slots[row * b->grid->ncols + col];
+}
 
-    for (i = 0; i < g->ncells; i++) {
+static void tbc_meet_cell(const TbcBoxes *b, TbcEdge *e, size_t row, size_t col, int side)
+{
+    const TableGridCell *k = tbc_cell_at(b, row, col);
+
+    if (k != NULL) tbc_meet(e, k->box.element, side, (size_t)(k - b->grid->cells));
+}
+
+/* Row `row`'s place, and its row group's, among the boxes `TableCollapsedBorder.order` counts. */
+static size_t tbc_row_order(const TbcBoxes *b, size_t row) { return b->grid->ncells + row; }
+
+static size_t tbc_group_order(const TbcBoxes *b, size_t row)
+{
+    return b->grid->ncells + b->nrows + (size_t)(table_grid_group_of_row(b->grid, row) - b->grid->groups);
+}
+
+/* The place of every column (0), every column group (1) and the table (2). */
+static size_t tbc_last_order(const TbcBoxes *b, size_t which)
+{
+    return b->grid->ncells + b->nrows + b->grid->ngroups + which;
+}
+
+static const TableGridCell **tbc_slots(const TableGrid *g)
+{
+    const TableGridCell **slots = layout_job_scratch_calloc(g->nrows * g->ncols + 1, sizeof *slots);
+
+    CHECK(slots != NULL, "out of memory placing a table's cells for CSS 2.1 §17.6.2");
+    for (size_t i = 0; i < g->ncells; i++) {
         const TableGridCell *k = &g->cells[i];
 
-        if (row >= k->row && row < k->row + k->rowspan && col >= k->col && col < k->col + k->colspan)
-            return k->box.element;
+        for (size_t r = k->row; r < k->row + k->rowspan; r++)
+            for (size_t c = k->col; c < k->col + k->colspan; c++)
+                if (slots[r * g->ncols + c] == NULL) slots[r * g->ncols + c] = k;
     }
-    return NULL;
+    return slots;
 }
 
 /* The column box (`group` false) or column-group box (`group` true) occupying grid column `col`, or NULL. */
@@ -148,60 +205,67 @@ static bool tbc_group_ends(const TbcBoxes *b, size_t row)
 /* ---- The two resolutions ---------------------------------------------------------------------------------
    `line` is a grid line, 0 to the count inclusive: `n` columns have `n + 1` vertical lines, the outermost two
    on the table's perimeter. See the header for the membership. */
-static CssPx tbc_vertical(const TbcBoxes *b, size_t line, size_t row)
+static TbcEdge tbc_vertical_edge(const TbcBoxes *b, size_t line, size_t row)
 {
     TbcEdge e = tbc_edge_empty();
     size_t ncols = b->grid->ncols;
     int k;
 
-    if (line > 0) tbc_meet(&e, tbc_cell_at(b->grid, row, line - 1), TBC_RIGHT);
-    if (line < ncols) tbc_meet(&e, tbc_cell_at(b->grid, row, line), TBC_LEFT);
+    if (line > 0) tbc_meet_cell(b, &e, row, line - 1, TBC_RIGHT);
+    if (line < ncols) tbc_meet_cell(b, &e, row, line, TBC_LEFT);
+    /* A row, a row group and the table have a vertical border only at the outermost two lines. */
+    if ((line == 0 || line == ncols) && row < b->nrows) {
+        tbc_meet(&e, b->rows[row].element, line == 0 ? TBC_LEFT : TBC_RIGHT, tbc_row_order(b, row));
+        tbc_meet(&e, b->rows[row].group, line == 0 ? TBC_LEFT : TBC_RIGHT, tbc_group_order(b, row));
+    }
     for (k = 0; k < 2; k++) {
         bool group = (k == 1);
 
         if (line > 0 && tbc_column_ends(&b->columns, line - 1, group))
-            tbc_meet(&e, tbc_column_at(&b->columns, line - 1, group), TBC_RIGHT);
+            tbc_meet(&e, tbc_column_at(&b->columns, line - 1, group), TBC_RIGHT, tbc_last_order(b, (size_t)k));
         if (line < ncols && tbc_column_starts(&b->columns, line, group))
-            tbc_meet(&e, tbc_column_at(&b->columns, line, group), TBC_LEFT);
+            tbc_meet(&e, tbc_column_at(&b->columns, line, group), TBC_LEFT, tbc_last_order(b, (size_t)k));
     }
-    /* A row, a row group and the table have a vertical border only at the outermost two lines. */
-    if (line == 0 || line == ncols) {
-        int side = (line == 0) ? TBC_LEFT : TBC_RIGHT;
+    if (line == 0 || line == ncols) tbc_meet(&e, b->table, line == 0 ? TBC_LEFT : TBC_RIGHT, tbc_last_order(b, 2));
+    return e;
+}
 
-        if (row < b->nrows) {
-            tbc_meet(&e, b->rows[row].element, side);
-            tbc_meet(&e, b->rows[row].group, side);
-        }
-        tbc_meet(&e, b->table, side);
-    }
+static CssPx tbc_vertical(const TbcBoxes *b, size_t line, size_t row)
+{
+    TbcEdge e = tbc_vertical_edge(b, line, row);
+
     return tbc_used(&e);
 }
 
-static CssPx tbc_horizontal(const TbcBoxes *b, size_t line, size_t col)
+static TbcEdge tbc_horizontal_edge(const TbcBoxes *b, size_t line, size_t col)
 {
     TbcEdge e = tbc_edge_empty();
     size_t nrows = b->nrows;
 
-    if (line > 0) {
-        tbc_meet(&e, tbc_cell_at(b->grid, line - 1, col), TBC_BOTTOM);
-        /* Rule 1 gives each row one grid row, so an interior horizontal line is the bottom of the row above
-           and the top of the row below. */
-        tbc_meet(&e, b->rows[line - 1].element, TBC_BOTTOM);
-        if (tbc_group_ends(b, line - 1)) tbc_meet(&e, b->rows[line - 1].group, TBC_BOTTOM);
-    }
-    if (line < nrows) {
-        tbc_meet(&e, tbc_cell_at(b->grid, line, col), TBC_TOP);
-        tbc_meet(&e, b->rows[line].element, TBC_TOP);
-        if (tbc_group_starts(b, line)) tbc_meet(&e, b->rows[line].group, TBC_TOP);
-    }
+    /* Rule 1 gives each row one grid row, so an interior horizontal line is the bottom of the row above and the top of the row
+       below. */
+    if (line > 0) tbc_meet_cell(b, &e, line - 1, col, TBC_BOTTOM);
+    if (line < nrows) tbc_meet_cell(b, &e, line, col, TBC_TOP);
+    if (line > 0) tbc_meet(&e, b->rows[line - 1].element, TBC_BOTTOM, tbc_row_order(b, line - 1));
+    if (line < nrows) tbc_meet(&e, b->rows[line].element, TBC_TOP, tbc_row_order(b, line));
+    if (line > 0 && tbc_group_ends(b, line - 1))
+        tbc_meet(&e, b->rows[line - 1].group, TBC_BOTTOM, tbc_group_order(b, line - 1));
+    if (line < nrows && tbc_group_starts(b, line)) tbc_meet(&e, b->rows[line].group, TBC_TOP, tbc_group_order(b, line));
     /* A column, a column group and the table have a horizontal border only at the top and bottom. */
     if (line == 0 || line == nrows) {
         int side = (line == 0) ? TBC_TOP : TBC_BOTTOM;
 
-        tbc_meet(&e, tbc_column_at(&b->columns, col, false), side);
-        tbc_meet(&e, tbc_column_at(&b->columns, col, true), side);
-        tbc_meet(&e, b->table, side);
+        tbc_meet(&e, tbc_column_at(&b->columns, col, false), side, tbc_last_order(b, 0));
+        tbc_meet(&e, tbc_column_at(&b->columns, col, true), side, tbc_last_order(b, 1));
+        tbc_meet(&e, b->table, side, tbc_last_order(b, 2));
     }
+    return e;
+}
+
+static CssPx tbc_horizontal(const TbcBoxes *b, size_t line, size_t col)
+{
+    TbcEdge e = tbc_horizontal_edge(b, line, col);
+
     return tbc_used(&e);
 }
 
@@ -233,6 +297,7 @@ static void tbc_gather(TableRef table, const TableGrid *grid, TbcBoxes *out)
     /* An anonymous table's own border styles are the initial `none`, so it is no candidate (tbc_meet). */
     out->table = table.element;
     out->grid = grid;
+    out->slots = tbc_slots(grid);
     out->rows = NULL;
     /* The grid places the rows (§17.5's rule 1), but only `table_box_rows` gives each row's group, so both
        are read and asserted to agree: a mismatch would resolve a border from the wrong, still real, box. */
@@ -261,6 +326,7 @@ static void tbc_gather(TableRef table, const TableGrid *grid, TbcBoxes *out)
 static void tbc_scatter(TbcBoxes *b)
 {
     DCHECK(b != NULL, "CSS 2.1 §17.6.2's gathered boxes were released through no answer");
+    layout_job_scratch_free(b->slots);
     table_box_rows_free(b->rows, b->nrows);
     table_column_boxes_release(&b->columns);
     b->rows = NULL;
@@ -296,18 +362,15 @@ static TableCollapsedEdges tbc_cell_charge(const TbcBoxes *b, const TableGridCel
     out.right = css_px(0.0);
     out.bottom = css_px(0.0);
     out.left = css_px(0.0);
-    /* Perimeter lines are the table's (the equation's two `0.5 * border-width` terms), so a cell at the grid's
-       edge keeps zero on that side. */
     for (i = cell->row; i < rend; i++) {
-        if (cell->col > 0) out.left = css_px_max(out.left, tbc_vertical(b, cell->col, i));
-        if (cend < ncols) out.right = css_px_max(out.right, tbc_vertical(b, cend, i));
+        out.left = css_px_max(out.left, tbc_vertical(b, cell->col, i));
+        out.right = css_px_max(out.right, tbc_vertical(b, cend, i));
     }
     for (i = cell->col; i < cend; i++) {
-        if (cell->row > 0) out.top = css_px_max(out.top, tbc_horizontal(b, cell->row, i));
-        if (rend < b->nrows) out.bottom = css_px_max(out.bottom, tbc_horizontal(b, rend, i));
+        out.top = css_px_max(out.top, tbc_horizontal(b, cell->row, i));
+        out.bottom = css_px_max(out.bottom, tbc_horizontal(b, rend, i));
     }
-    /* "borders are centered on the grid lines between the cells": each of the two cells at an interior line
-       carries half, and the halves sum to the equation's `border-width_i`. */
+    /* "Borders are centered on the grid lines between the cells", so a cell holds the half of each that lies inside its lines. */
     out.top = css_px_scale(out.top, 0.5);
     out.right = css_px_scale(out.right, 0.5);
     out.bottom = css_px_scale(out.bottom, 0.5);
@@ -390,4 +453,48 @@ TableCollapsedEdges table_collapsed_table_edges(TableRef table)
     tbc_scatter(&boxes);
     table_grid_release(&grid);
     return own;
+}
+
+/* The border painted along one edge: none inside a cell that spans the line, or where rule 1 or 2 leaves none. */
+static TableCollapsedBorder tbc_painted(const TbcEdge *e, bool spanned)
+{
+    if (spanned || e->hidden) return (TableCollapsedBorder){ css_px(0.0), NULL, TBC_TOP, 0, 0 };
+    return e->winner;
+}
+
+void table_collapsed_borders(TableRef table, const TableGrid *grid, TableCollapsedBorders *out)
+{
+    size_t nrows = grid->nrows, ncols = grid->ncols;
+    TbcBoxes b;
+
+    tbc_gather(table, grid, &b);
+    out->nrows = nrows;
+    out->ncols = ncols;
+    out->vertical = layout_job_scratch_calloc((ncols + 1) * nrows + 1, sizeof *out->vertical);
+    out->horizontal = layout_job_scratch_calloc((nrows + 1) * ncols + 1, sizeof *out->horizontal);
+    CHECK(out->vertical != NULL && out->horizontal != NULL, "out of memory resolving a table's collapsed borders");
+    for (size_t r = 0; r < nrows; r++)
+        for (size_t line = 0; line <= ncols; line++) {
+            TbcEdge e = tbc_vertical_edge(&b, line, r);
+            bool spanned = line > 0 && line < ncols && tbc_cell_at(&b, r, line) != NULL &&
+                           tbc_cell_at(&b, r, line) == tbc_cell_at(&b, r, line - 1);
+
+            out->vertical[r * (ncols + 1) + line] = tbc_painted(&e, spanned);
+        }
+    for (size_t line = 0; line <= nrows && nrows > 0; line++)
+        for (size_t c = 0; c < ncols; c++) {
+            TbcEdge e = tbc_horizontal_edge(&b, line, c);
+            bool spanned = line > 0 && line < nrows && tbc_cell_at(&b, line, c) != NULL &&
+                           tbc_cell_at(&b, line, c) == tbc_cell_at(&b, line - 1, c);
+
+            out->horizontal[line * ncols + c] = tbc_painted(&e, spanned);
+        }
+    tbc_scatter(&b);
+}
+
+void table_collapsed_borders_release(TableCollapsedBorders *b)
+{
+    layout_job_scratch_free(b->vertical);
+    layout_job_scratch_free(b->horizontal);
+    b->vertical = b->horizontal = NULL;
 }

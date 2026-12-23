@@ -556,12 +556,6 @@ void        cow_state_kind_stats(int kind, long *asks, long *made);
 /* What the delta swaps have cost so far: how many chain installs, how many entries they touched in total, and
    the worst single one. A switch is supposed to be O(divergence); this says what the divergence actually is. */
 void cow_swap_stats(long *count, long *total, long *max);
-/* One install in 64: how many were read, the entries they touched, and the distinct slots those entries name. An
-   entry that names no slot (a coroutine's swap, a collection's record) counts as one of its own. */
-typedef struct { long installs, entries, slots; } CowSwapSample;
-CowSwapSample cow_swap_sample(void);
-/* The entries a switch to `d` touches from the chain now installed: what cow_apply of it counts, and its head's. */
-long cow_install_cost(const CowDelta *d);
 
 /* WHICH COROUTINE-ACTIVATION SWAPS THE SESSION REACHED AND WHICH IT RECORDED — the `is_gendata` entry kind,
    split by its two sub-kinds (a GENERATOR object and an async resolve/reject CLOSURE) and by whether the
@@ -668,11 +662,6 @@ void cow_delta_head_stats(const CowDelta *d, long *entries, long *bytes);
    in bytes asked: its head's entries and index, and the entries of each segment of its chain still here. */
 long cow_delta_seg_entries_max(const CowDelta *d);
 size_t cow_delta_block_max(const CowDelta *d);
-
-/* The fork generation of what a cold resume rebuilds: its objects, and the fork every restored head stands past, so a
-   restored member captures its writes to them. A session's own first generation is above it, so what a restored member
-   creates is its own. */
-#define COW_GEN_RESTORED (JS_FLOW_GEN_COMPILE + 1)
 
 /* What a serialized copy of one parked delta's head would hold: entry by kind, the bytes of the host records it
    saved, and each value its flow-side half holds handed to `val` (a parked head, so `cur`). The unit is entries,

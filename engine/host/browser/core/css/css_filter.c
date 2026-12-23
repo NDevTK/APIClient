@@ -25,12 +25,12 @@ typedef enum {
     FL_SHADOW        /* drop-shadow( [ <color>? && <length>{2,3} ] ) */
 } FlArgs;
 
-static const struct { const char *name; FlArgs args; const char *omitted; } FL_FUNCTIONS[] = {
-    { "url", FL_URL, NULL }, { "src", FL_URL, NULL },
-    { "blur", FL_LENGTH, "0px" }, { "brightness", FL_AMOUNT, "1" }, { "contrast", FL_AMOUNT, "1" },
-    { "drop-shadow", FL_SHADOW, NULL }, { "grayscale", FL_AMOUNT, "1" }, { "hue-rotate", FL_ANGLE, "0deg" },
-    { "invert", FL_AMOUNT, "1" }, { "opacity", FL_AMOUNT, "1" }, { "saturate", FL_AMOUNT, "1" },
-    { "sepia", FL_AMOUNT, "1" },
+/* `capped`: "Values of amount over 100% are allowed but UAs must clamp the values to 1." */
+static const struct { const char *name; FlArgs args; const char *omitted; bool capped; } FL_FUNCTIONS[] = {
+    { "url", FL_URL, NULL, false }, { "src", FL_URL, NULL, false }, { "blur", FL_LENGTH, "0px", false },
+    { "brightness", FL_AMOUNT, "1", false }, { "contrast", FL_AMOUNT, "1", false }, { "drop-shadow", FL_SHADOW, NULL, false },
+    { "grayscale", FL_AMOUNT, "1", true }, { "hue-rotate", FL_ANGLE, "0deg", false }, { "invert", FL_AMOUNT, "1", true },
+    { "opacity", FL_AMOUNT, "1", true }, { "saturate", FL_AMOUNT, "1", false }, { "sepia", FL_AMOUNT, "1", true },
 };
 
 /* drop-shadow()'s most arguments: a colour and three lengths. */
@@ -182,6 +182,43 @@ static int fl_split(const char *args, size_t args_n, char **inner, const char **
     return css_shorthand_components(*inner, a, al, max);
 }
 
+/* One argument as it was given, its number in CSSOM's form, an amount no more than its function takes and a unitless zero with
+   its unit; a colour stands as it is. */
+static void fl_put_argument(FlBuf *b, int row, const char *w, size_t n)
+{
+    static const lxb_css_math_production_t WANT[] = { [FL_LENGTH] = LXB_CSS_MATH_PRODUCTION_LENGTH,
+                                                      [FL_AMOUNT] = LXB_CSS_MATH_PRODUCTION_NUMBER,
+                                                      [FL_ANGLE] = LXB_CSS_MATH_PRODUCTION_ANGLE,
+                                                      [FL_SHADOW] = LXB_CSS_MATH_PRODUCTION_LENGTH };
+    const FlArgs kind = FL_FUNCTIONS[row].args;
+    size_t u = n;
+    char *text = NULL, *unit;
+    double d;
+
+    if (kind == FL_SHADOW && fl_color(w, n)) {
+        fl_put(b, w, n);
+        return;
+    }
+    if (memchr(w, '(', n) != NULL) {
+        lxb_css_math_production_t want = kind == FL_AMOUNT && !fl_math(w, n, WANT[kind]) ? LXB_CSS_MATH_PRODUCTION_PERCENTAGE
+                                                                                         : WANT[kind];
+
+        text = css_math_specified_serialize(w, n, want, LXB_CSS_NUMBER_FORM_CSSOM);
+    } else {
+        while (u > 0 && (isalpha((unsigned char)w[u - 1]) || w[u - 1] == '%')) u--;
+        if (css_shorthand_number(w, u, &d)) {
+            unit = u < n ? fl_dupn(w + u, n - u) : fl_dupn(kind == FL_ANGLE ? "deg" : "px", kind == FL_AMOUNT ? 0 : kind == FL_ANGLE ? 3 : 2);
+            for (char *c = unit; *c; c++) *c = (char)tolower((unsigned char)*c);
+            if (FL_FUNCTIONS[row].capped) d = fmin(d, *unit == '%' ? 100.0 : 1.0);
+            text = css_length_serialize_number(d, unit);
+            free(unit);
+        }
+    }
+    if (text != NULL) fl_puts(b, text);
+    else fl_put(b, w, n);
+    free(text);
+}
+
 char *css_filter_specified(const char *value)
 {
     size_t len, i;
@@ -229,7 +266,7 @@ char *css_filter_specified(const char *value)
         fl_puts(&out, "(");
         for (i = 0; i < (size_t)m; i++) {
             if (i > 0) fl_puts(&out, " ");
-            fl_put(&out, a[i], al[i]);
+            fl_put_argument(&out, row, a[i], al[i]);
         }
         fl_puts(&out, ")");
         free(inner);
@@ -275,6 +312,33 @@ static void fl_put_color(FlBuf *b, const char *w, size_t n)
     DCHECK(ok, "filter-effects-1 §6.2: a drop-shadow colour the specified-value grammar admitted does not parse");
     css_color_serialize_computed(&c, text);
     fl_puts(b, text);
+}
+
+/* A `<number>`, `<percentage>` or `<angle>` argument as filter_effect_color takes it. */
+static double fl_scalar(JSContext *realm, const CssFontMetrics *font, int row, const char *w, size_t n)
+{
+    const FlArgs kind = FL_FUNCTIONS[row].args;
+    size_t u = n;
+    double d;
+    char *copy;
+
+    if (kind == FL_ANGLE) {
+        /* css_math_specified_serialize leaves a math function over angles one term. */
+        if (n > 6 && strncmp(w, "calc(", 5) == 0) {
+            w += 5;
+            n = u = n - 6;
+        }
+        if (css_shorthand_number(w, n, &d)) return d;
+        while (u > 0 && isalpha((unsigned char)w[u - 1])) u--;
+        if (u > 0 && u < n && css_shorthand_number(w, u, &d) && css_angle_deg(w + u, n - u, d, &d)) return d;
+        return 0;
+    }
+    if (css_shorthand_number(w, n, &d)) return d;
+    if (w[n - 1] == '%' && css_shorthand_number(w, n - 1, &d)) return d / 100;
+    copy = fl_dupn(w, n);
+    if (!css_length_math_number(realm, font, copy, &d)) d = 1;
+    free(copy);
+    return fmax(FL_FUNCTIONS[row].capped ? fmin(d, 1) : d, 0);
 }
 
 char *css_filter_computed(JSContext *realm, const CssFontMetrics *font, const char *specified)
@@ -331,31 +395,18 @@ char *css_filter_computed(JSContext *realm, const CssFontMetrics *font, const ch
         }
         else if (m == 0) fl_puts(&out, FL_FUNCTIONS[row].omitted);
         else if (kind == FL_LENGTH) fl_put_length(&out, realm, font, a[0], al[0], true);
-        else fl_put(&out, a[0], al[0]);
+        else {
+            char *text = css_length_serialize_number(fl_scalar(realm, font, row, a[0], al[0]), kind == FL_ANGLE ? "deg" : "");
+
+            fl_puts(&out, text);
+            free(text);
+        }
         fl_puts(&out, ")");
         free(inner);
     }
     free(w);
     free(wl);
     return out.s;
-}
-
-/* A `<number>`, `<percentage>` or `<angle>` argument as filter_effect_color takes it. */
-static double fl_scalar(JSContext *realm, const CssFontMetrics *font, FlArgs kind, const char *w, size_t n,
-                        double omitted)
-{
-    size_t u = n;
-    double d = omitted;
-    char *copy;
-
-    if (css_shorthand_number(w, n, &d)) return d;
-    if (kind == FL_AMOUNT && w[n - 1] == '%' && css_shorthand_number(w, n - 1, &d)) return d / 100;
-    while (kind == FL_ANGLE && u > 0 && isalpha((unsigned char)w[u - 1])) u--;
-    if (u > 0 && u < n && css_shorthand_number(w, u, &d) && css_angle_deg(w + u, n - u, d, &d)) return d;
-    copy = fl_dupn(w, n);
-    if (kind != FL_AMOUNT || !css_length_math_number(realm, font, copy, &d)) d = omitted;
-    free(copy);
-    return d < 0 && kind == FL_AMOUNT ? 0 : d;
 }
 
 static double fl_px(JSContext *realm, const CssFontMetrics *font, const char *w, size_t n)
@@ -368,7 +419,8 @@ static double fl_px(JSContext *realm, const CssFontMetrics *font, const char *w,
     return ok && len.kind == CSS_LENGTH_ABSOLUTE ? len.px.px : 0;
 }
 
-FilterEffect *css_filter_effects(JSContext *realm, const CssFontMetrics *font, const char *specified, uint32_t *n)
+FilterEffect *css_filter_effects(JSContext *realm, const CssFontMetrics *font, const char *specified, const CssColor *current,
+                                 uint32_t *n)
 {
     size_t len = strlen(specified), args_n, al[FL_SHADOW_PARTS + 1], *wl;
     const char *args, *a[FL_SHADOW_PARTS + 1], **w;
@@ -399,9 +451,10 @@ FilterEffect *css_filter_effects(JSContext *realm, const CssFontMetrics *font, c
             e->dx = fl_px(realm, font, a[first], al[first]);
             e->dy = fl_px(realm, font, a[first + 1], al[first + 1]);
             if (m - (color >= 0) == 3) e->sigma = fmax(fl_px(realm, font, a[first + 2], al[first + 2]), 0);
-            /* `currentcolor`, the omitted colour, is black where no element's `color` is asked. */
-            if (color < 0 || !css_color_parse(a[color], al[color], &e->color))
-                css_color_parse("#000000", 7, &e->color);
+            css_color_parse("#000000", 7, &e->color);
+            if (color < 0 && current != NULL) e->color = *current;
+            if (color >= 0) css_color_parse_in(a[color], al[color], current != NULL ? current : &e->color,
+                                               CSS_COLOR_SCHEME_LIGHT, &e->color);
         } else if (kind == FL_LENGTH) {
             e->kind = FILTER_EFFECT_BLUR;
             e->sigma = m == 0 ? 0 : fmax(fl_px(realm, font, a[0], al[0]), 0);
@@ -409,7 +462,7 @@ FilterEffect *css_filter_effects(JSContext *realm, const CssFontMetrics *font, c
             double omitted = kind == FL_ANGLE ? 0 : 1;
 
             filter_effect_color(FL_FUNCTIONS[row].name,
-                                m == 0 ? omitted : fl_scalar(realm, font, kind, a[0], al[0], omitted), e);
+                                m == 0 ? omitted : fl_scalar(realm, font, row, a[0], al[0]), e);
         }
         ++*n;
         free(inner);
@@ -417,6 +470,26 @@ FilterEffect *css_filter_effects(JSContext *realm, const CssFontMetrics *font, c
     free(w);
     free(wl);
     return out;
+}
+
+char *css_filter_resolved(const char *computed, const CssColor *current)
+{
+    static const char HEAD[] = "drop-shadow(", KEYWORD[] = "currentcolor";
+    char text[CSS_COLOR_FUNCTION_MAX];
+    const char *p = computed, *at;
+    CssColor c = *current;
+    FlBuf out = { NULL, 0, 0 };
+
+    css_color_convert(&c, CSS_COLOR_SPACE_SRGB);
+    css_color_serialize_computed(&c, text);
+    while ((at = strstr(p, "drop-shadow(currentcolor")) != NULL) {
+        fl_put(&out, p, (size_t)(at - p));
+        fl_puts(&out, HEAD);
+        fl_puts(&out, text);
+        p = at + sizeof HEAD - 1 + sizeof KEYWORD - 1;
+    }
+    fl_puts(&out, p);
+    return out.s;
 }
 
 bool css_filter_is_none(const char *computed)

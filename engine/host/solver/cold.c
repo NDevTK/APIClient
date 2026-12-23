@@ -5091,7 +5091,7 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
         seg = cow_seg_cross_read(ctx, base, roots, (int)n_roots, cells, (int)n_cells, count, &gap);
     } else {
         head = cow_delta_cross_read(ctx, base, roots, (int)n_roots, cells, (int)n_cells, count,
-                                    COW_GEN_RESTORED, &gap);
+                                    JS_FLOW_GEN_COMPILE + 1, &gap);
     }
     if (seg || head) {
         cow_slot_each(head, seg, park_slot_roots, &pv);
@@ -5255,7 +5255,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
                                       NULL, park_timeline_handle, NULL, park_born_cell,
                                       kind == 'b' ? park_born_cell_built : NULL };
 
-        JS_SetFlowGen(COW_GEN_RESTORED);
+        JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
         read = JS_FlowGraphCrossReadCells(ctx, bytes, len, &rx, roots, (int)n_roots, cells, (int)n_cells) >= 0;
         JS_SetFlowGen(gen);
         DCHECK(read || (born->n == before && born->n_cells == cells_before),
@@ -6255,7 +6255,7 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
 
         memcpy(&n_roots, bytes, 4);
         CHECK(n_roots == 1, "cold: an 'R' record's reply is not one value");
-        JS_SetFlowGen(COW_GEN_RESTORED);
+        JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
         CHECK(JS_FlowGraphCrossRead(ctx, bytes, len, &rx, &reply, 1) >= 0 && (JS_IsObject(reply) || JS_IsNull(reply)),
               "cold: an 'R' record's reply does not read in this instance as a reply record or the network error");
         JS_SetFlowGen(gen);
@@ -6499,9 +6499,7 @@ static void park_scalars_put(Flow *f, const int64_t *v)
     int i = 0;
 
 #define PARK_SCALAR_PUT(type, name, lo, hi) f->name = (type)v[i++];
-    flow_dispatch_due_set(f, 0);
     FLOW_RECORD_SCALARS(PARK_SCALAR_PUT)
-    if (f->dispatch_due) { f->dispatch_due = 0; flow_dispatch_due_set(f, 1); }   /* counted where it is set */
 #undef PARK_SCALAR_PUT
 }
 
@@ -6577,7 +6575,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
         if (job_seq > stamp) stamp = job_seq;
     }
     if (m->ns + m->ne) flow_priced_restore(f, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
-    if (f->orphan || f->row) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
+    if (f->orphan) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
     flow_observed_class_moved(f);
     for (int k = 0; m->row_body && k < m->rows.n; k++) {
         if (m->rows.row[k].id > stamp) stamp = m->rows.row[k].id;

@@ -52,7 +52,6 @@
 #include <unistd.h>   /* getentropy, the analysis marker's source */
 #include "core/dom/node_interface.h"   /* dom_document_create, where a Document is made */
 #include "core/html/html_parse.h"      /* html_parse_document, which owns the tokens it produces */
-#include "solver/paged.h"
 #include "solver/reclaim.h"
 
 enum { SINK_EVAL = 0, SINK_HTML = 1, SINK_URL = 2, SINK_REQUEST = 3 };   /* sink classes, each with its own breakouts and fire oracle */
@@ -5435,10 +5434,6 @@ static void emit_policy_blocks(JsonBuf *b, int i) {
     if (n) json_buf_raw(b, "]");
 }
 
-/* What solve_json_array counts of each search's flows, in pages, since searches stand in their thousands. */
-typedef struct { long unserved, cold, live; } SearchTally;
-PAGED_DEFINE(SearchTallies, SearchTally)
-
 int solve_json_array(JsonBuf *b, JSContext *ctx) {
     int n = 0;
     json_buf_raw(b, "[");
@@ -5448,27 +5443,27 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
     }
     /* The drain record's reasons: each search's unserved births, all standing (Cand's `served`), split by
        whether the member is a stub the pager sold, which no pick serves until its restore. */
-    SearchTallies tally = { PAGED_INIT(SearchTally, reclaim_calloc) };
+    long *unserved_of = g_pending_n ? reclaim_calloc(2 * (size_t)g_pending_n, sizeof *unserved_of) : NULL;
+    long *unserved_cold_of = unserved_of ? unserved_of + g_pending_n : NULL;
 
-    if (!SearchTallies_grow(&tally, (size_t)g_pending_n)) {   /* absent: the allocator refused the rows */
-        SearchTallies_free(&tally);
-        json_buf_lose(b);
-        return n;
-    }
+    if (g_pending_n && !unserved_of) { json_buf_lose(b); return n; }   /* absent: the allocator refused the rows */
     for (int k = 0; k < flow_count(); k++) {
         const Flow *uf = flow_at(k);
         Cand *e = uf->cand_unserved ? flow_search(uf) : NULL;
 
         if (!e) continue;
-        SearchTallies_at(&tally, (size_t)(e - g_pending))->unserved++;
-        if (flow_cold(uf)) SearchTallies_at(&tally, (size_t)(e - g_pending))->cold++;
+        unserved_of[e - g_pending]++;
+        if (flow_cold(uf)) unserved_cold_of[e - g_pending]++;
     }
     /* The live flows of each search, walked once for the population assert below; dev-only, as the assert is. */
+    long *live_of = NULL;
 #if APICLIENT_DEV
+    live_of = g_pending_n ? reclaim_calloc((size_t)g_pending_n, sizeof *live_of) : NULL;
+    CHECK(g_pending_n == 0 || live_of != NULL, "solve: OOM counting the searches' live flows");
     for (int k = 0; k < flow_count(); k++) {
         Cand *e = flow_search(flow_at(k));
 
-        if (e) SearchTallies_at(&tally, (size_t)(e - g_pending))->live++;
+        if (e) live_of[e - g_pending]++;
     }
 #endif
     for (int i = 0; i < g_pending_n; i++) {
@@ -5483,9 +5478,9 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         for (int k = i; k < g_pending_n; k++) {
             if (!row_holds(i, k)) continue;
             row_counts_add(&r, &g_pending[k]);
-            unserved += SearchTallies_at(&tally, (size_t)k)->unserved;
-            unserved_cold += SearchTallies_at(&tally, (size_t)k)->cold;
-            live_flows += SearchTallies_at(&tally, (size_t)k)->live;
+            unserved += unserved_of[k];
+            unserved_cold += unserved_cold_of[k];
+            if (live_of) live_flows += live_of[k];
             writes++;
         }
         if (n++) json_buf_raw(b, ",");
@@ -5728,7 +5723,8 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         json_buf_raw(b, "}");
     }
     json_buf_raw(b, "]");
-    SearchTallies_free(&tally);
+    free(live_of);
+    free(unserved_of);
     return !b->lost;
 }
 

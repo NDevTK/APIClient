@@ -163,8 +163,7 @@ typedef struct {
 } FragmentParse;
 
 /* THE THREE HALVES OF THE OWNERSHIP DECLARATION a member puts on its IdlStepDecl. See core/idl_args.h for why
-   `visit` is the ONE list and `release` is only what a declaration cannot name: the parse's private tree and its
-   XML parse, which no world but this machine's holds, so a member declares it as its `dropped` too. */
+   `visit` is the ONE list and `release` is only what a declaration cannot name. */
 void fragment_parse_visit(JSContext *ctx, void *st, JSStepVisit *v);
 void fragment_parse_release(JSContext *ctx, void *st);
 const char *fragment_parse_unforkable(const void *st);

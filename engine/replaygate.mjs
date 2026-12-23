@@ -77,37 +77,21 @@ function shown(log) {
   }
   return at;
 }
-/* The request the run `r` made under marks milder than any the runs `before` asked its address under, in words, or
-   null, and the count of addresses none of them asked for. */
-function milder(r, before) {
+/* Fails the resumed run `r` where it asked for an address the uninterrupted runs `before` asked for, under marks
+   milder than any of theirs: the trusted zone would judge the request as the page's own. An address none of them asked for is counted, since a park can fall anywhere. */
+function heldToMarks(r, before) {
+  if (!r.ok || r.na) return r;
   const known = new Map();
-  let fresh = 0, what = null;
+  let fresh = 0;
   for (const b of before) for (const [url, marks] of shown(b.log)) known.set(url, [...(known.get(url) ?? []), ...marks]);
   for (const [url, marks] of shown(r.log)) {
     const stated = known.get(url);
     if (!stated) { fresh++; continue; }
     for (const m of marks) if (!stated.some((s) => s.every((v, i) => v <= m[i])))
-      what ??= `${url} was asked for as ${m.map((v, i) => RANKS[i][v]).join(" ")}`;
+      return { ...r, ok: false, why: `${url} was asked for as ${m.map((v, i) => RANKS[i][v]).join(" ")}, milder than ` +
+                                     `the uninterrupted run ever asked` };
   }
-  return { what, fresh };
-}
-/* How far past the plain run's end the uninterrupted run goes on for a request a resumed run made under milder marks:
-   the plain run ends where its rows are answered, and the resumed one starts from worlds it had not run on. */
-const FURTHER = 8;
-/* States on the resumed run `r` a request it made under marks milder than any of the uninterrupted runs' `before`,
-   which first go on past their end, twice as far each time. It is no verdict: a schedule reaches some worlds late,
-   and that a rebuilt path holds every mark it was parked with is asserted where it runs on (solver/flow.c's
-   flow_resume_step_closed). */
-function heldToMarks(doc, r, before) {
-  if (!r.ok || r.na) return r;
-  const events = before[0].events, store = join(out, `${doc}.further.store`);
-  let m = milder(r, before);
-  for (let far = 2; m.what && far <= FURTHER; far *= 2) {
-    rmSync(store, { recursive: true, force: true });
-    m = milder(r, [...before, run(doc, "further", ["--cold-park", store, "--park-at-events", String(far * events)])]);
-  }
-  rmSync(store, { recursive: true, force: true });
-  return { ...r, fresh: m.fresh, milder: m.what && `${m.what}, milder than an uninterrupted run of ${FURTHER * events} events` };
+  return { ...r, fresh };
 }
 /* Fails a resume by the writing build that refused a record, or read one back as something else. */
 function heldToBytes(r) {
@@ -145,7 +129,7 @@ for (const doc of docs) {
   const holds = (f) => existsSync(f) && statSync(f).size > 0;
   const parked = park.ok && holds(store);
   const resumed = (mode, ...extra) =>
-    parked ? heldToMarks(doc, run(doc, mode, ["--cold-resume", store, ...extra, ...environmentArgs(park.log, store)]),
+    parked ? heldToMarks(run(doc, mode, ["--cold-resume", store, ...extra, ...environmentArgs(park.log, store)]),
                          [plain, park])
     : park.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
     : { ok: false, rc: null, why: "not run: the park failed", log: "" };
@@ -167,7 +151,7 @@ for (const doc of docs) {
   const replayed = [resume, same, slice].some((r) => r.ok && !r.na);
   if (scored && !pass) failed++;
   rows.push({ doc, scored, pass, plain, ram, park, resume, same, slice });
-  const v = (r) => (r.na ? "nothing parked" : r.ok ? (r.milder ? `OK, ${r.milder}` : "OK") : r.timedOut ? `unscored (${r.why})` : `FAIL (${r.why})`);
+  const v = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : r.timedOut ? `unscored (${r.why})` : `FAIL (${r.why})`);
   console.log(`[replaygate] ${doc}: ${!scored ? "UNSCORED, plain " + v(plain) : !pass ? "FAIL" : replayed ? "PASS" : "NOT REPLAYED"}` +
               (scored ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}; same ${v(same)}; slice ${v(slice)}` : ""));
 }

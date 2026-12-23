@@ -7,8 +7,7 @@
    Chrome does with and without a call of `wsWrite`.
    A world that drives `wsWrite` beside the page's unfinished run ends the page's run without a request.
    A state read from outside the page (`source`: storage, cookies, the window's name) is unknown before its write, so
-   whether the write changed it is a question both answers of which are worlds, and is not asked (`unwritten`, a
-   function and not a flag, since a drive reads a false member as unknown).
+   whether the write changed it is a question both answers of which are worlds, and is not asked.
    Every other function is called by the script, the writing ones with nothing to write (`wsDry`), since each function
    left uncalled is a drive of its own in every world.
    Two of test_forced.c's exploring documents (its TF_DOCS table). Each ends with TF_CANVAS_INK, which test_forced.c
@@ -23,10 +22,8 @@
     "<!doctype html><html><body><div id=ws></div>" \
     "<script>" \
     "var wsList = [], wsAbsent = [], wsDry = 0, wsWrote = 0;\n" \
-    "function wsSame(a, b) { return a === b; }\n" \
-    "function wsNever() { return false; }\n" \
     "function ws(name, make, source) {\n" \
-    "  try { var made = make(); wsSame(wsNever(), 0); made[0](); wsDry = 1; made[1](); wsDry = 0; wsList.push({ name: name, unwritten: source ? wsNever : wsSame, read: made[0], write: made[1] }); }\n" \
+    "  try { var made = make(); made[0](); wsDry = 1; made[1](); wsDry = 0; wsList.push({ name: name, source: source, read: made[0], write: made[1] }); }\n" \
     "  catch (e) { wsAbsent.push(name); }\n" \
     "}\n" \
     "function el(tag, html) { var e = document.createElement(tag); if (html) e.innerHTML = html; document.getElementById('ws').appendChild(e); return e; }\n"
@@ -43,7 +40,7 @@
     "    if (arm === 'write' && turn === 1) want = now;\n" \
     "    for (i = 0; i < now.length; i++) {\n" \
     "      if (now[i] !== want[i]) wrong.push(turn + '-' + wsList[i].name);\n" \
-    "      if (want !== before && turn === 1 && wsList[i].unwritten(now[i], before[i])) wrong.push('unwritten-' + wsList[i].name);\n" \
+    "      if (want !== before && turn === 1 && !wsList[i].source && now[i] === before[i]) wrong.push('unwritten-' + wsList[i].name);\n" \
     "    }\n" \
     "  }\n" \
     "  if (arm === 'quiet' && wsWrote) return;\n" \

@@ -9,6 +9,7 @@
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_transition_shorthand.h"
 #include "core/css/css_background_shorthand.h"
+#include "core/css/css_mask_shorthand.h"
 #include "core/css/css_basic_shape.h"
 #include "core/css/css_color.h"
 #include "core/css/css_computed_value.h"
@@ -1100,6 +1101,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
        longhand with a list of its own; core/css/css_background_shorthand.h owns §2.10 and this table owns the
        row, exactly as CSS_SH_FONT is the seam for §2.7. */
     if (strcmp(shorthand, "background") == 0) return css_background_shorthand_component(value, longhand);
+    if (strcmp(shorthand, "mask") == 0) return css_mask_shorthand_component(value, longhand);
 
     /* ---- CSS Animations 1 §4.9's `animation`, a comma-separated list of `<single-animation>`s whose
        grammar core/css/css_animation_shorthand.h owns. */
@@ -1362,6 +1364,7 @@ bool css_shorthand_validates_longhand(const char *longhand)
        lexbor's parser owns the colour's. The question is FORWARDED rather than answered here, because the list
        and the grammar behind it are one statement in one file. */
     if (css_background_shorthand_validates_longhand(longhand)) return true;
+    if (css_mask_shorthand_validates_longhand(longhand)) return true;
     /* CSS Animations 1 §4's eight, none of which lexbor types: core/css/css_animation_shorthand.h's grammars. */
     if (css_animation_shorthand_validates_longhand(longhand)) return true;
     /* CSS Transitions' five, likewise: core/css/css_transition_shorthand.h's grammars. */
@@ -1398,6 +1401,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     if (css_var_references(value)) return css_sh_strdup(value);
     if (css_background_shorthand_validates_longhand(longhand))
         return css_background_shorthand_longhand_value(longhand, value);
+    if (css_mask_shorthand_validates_longhand(longhand)) return css_mask_shorthand_longhand_value(longhand, value);
     if (css_animation_shorthand_validates_longhand(longhand))
         return css_animation_shorthand_longhand_value(longhand, value);
     if (css_transition_shorthand_validates_longhand(longhand))
@@ -1524,6 +1528,7 @@ typedef enum {
     CSS_SH_TRANSITION,  /* CSS Transitions 2 §2.6's `transition`, core/css/css_transition_shorthand.h's */
     CSS_SH_BACKGROUND,  /* css-backgrounds-3 §2.10's `background`, whose grammar is a LIST OF LAYERS and lives
                            in core/css/css_background_shorthand.h */
+    CSS_SH_MASK,        /* css-masking-1 §7.9's `mask`, core/css/css_mask_shorthand.h's */
     CSS_SH_GRID_TEMPLATE,   /* css-grid-1 §7.4's `grid-template`, whose grammar is core/css/css_grid_template.h's */
     CSS_SH_GRID,            /* css-grid-1 §7.8's `grid`, the same component's */
     CSS_SH_GRID_PLACEMENT,  /* css-grid-1 §8.4's three placement shorthands, whose grammar is
@@ -1610,7 +1615,7 @@ static const CssShorthandRow SHORTHANDS[] = {
     { "animation",     CSS_ANIMATION_SHORTHAND_LONGHANDS, CSS_ANIMATION_SHORTHAND_N, CSS_SH_ANIMATION,
       "1s linear 0s infinite alternate both paused spin", NULL, NULL },
     { "background",    CSS_BACKGROUND_SHORTHAND_LONGHANDS, CSS_BACKGROUND_SHORTHAND_N, CSS_SH_BACKGROUND,
-      "url(chess.png) 40% 50% / 10em auto round fixed border-box gray", NULL, NULL },
+      "url(\"chess.png\") 40% 50% / 10em auto round fixed border-box gray", NULL, NULL },
     { "border",        LH_BORDER,        17, CSS_SH_BORDER,    "1px solid red", NULL, NULL },
     { "border-bottom", LH_BORDER_BOTTOM,  3, CSS_SH_ALL_OF,    "1px solid red", BORDER_PART_INITIAL, NULL },
     { "border-color",  LH_BORDER_COLOR,   4, CSS_SH_FOUR_SIDE, "red green", NULL, NULL },
@@ -1670,6 +1675,9 @@ static const CssShorthandRow SHORTHANDS[] = {
     /* css-logical-1 §4.2's two rows: `auto`, a negative length and a percentage, which `<'margin-top'>` admits. */
     { "margin-block",  LH_MARGIN_BLOCK,   2, CSS_SH_TWO_AXIS,  "auto -2px",       NULL, NULL },
     { "margin-inline", LH_MARGIN_INLINE,  2, CSS_SH_TWO_AXIS,  "3% auto",         NULL, NULL },
+    /* css-masking-1 §7.9: every term away from its initial, in the order the serialization writes them. */
+    { "mask",          CSS_MASK_SHORTHAND_LONGHANDS, CSS_MASK_SHORTHAND_N, CSS_SH_MASK,
+      "url(\"m.png\") 40% 50% / 10em auto round fill-box no-clip exclude luminance", NULL, NULL },
     /* css-ui-4 §3.1. */
     { "outline",       LH_OUTLINE,        3, CSS_SH_OUTLINE,   "red solid 1px", NULL, NULL },
     /* css-logical-1 §4.4's two rows. */
@@ -2196,6 +2204,7 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
     case CSS_SH_FLEX:      return css_sh_flex_value(values);
     case CSS_SH_FONT:      return css_font_shorthand_value(values);
     case CSS_SH_BACKGROUND: return css_background_shorthand_value(values);
+    case CSS_SH_MASK: return css_mask_shorthand_value(values);
     case CSS_SH_ANIMATION:  return css_animation_shorthand_value(values);
     case CSS_SH_TRANSITION: return css_transition_shorthand_value(values);
     case CSS_SH_GRID_TEMPLATE: return css_grid_template_value(false, values);
@@ -2983,6 +2992,7 @@ bool css_shorthand_complete_for(const char *longhand)
         "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",
         "background-image", "background-position", "background-size", "background-repeat",
         "background-attachment", "background-origin", "background-clip", "background-color",
+        "mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode",
         /* CSS Animations 1 §4.9's `animation`, in the table above, is the only shorthand over these eight. */
         "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
         "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name",

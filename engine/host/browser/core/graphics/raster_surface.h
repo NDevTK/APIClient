@@ -92,6 +92,20 @@ void raster_surface_get(const RasterSurface *s, int x, int y, uint8_t rgba[4]);
    an offscreen rendering blended "into the current composite rendering". `src` lies inside `dst`. */
 void raster_surface_composite(RasterSurface *dst, const RasterSurface *src, double alpha);
 
+/* `src`'s alpha `a` onto `dst`'s alpha `b` at every pixel of `dst`, one outside `src` having none (css-masking-1 §7.8's
+   operators and §7.10's masking). `dst`'s colours are kept. `src` lies inside `dst`. */
+typedef enum {
+    RASTER_ALPHA_ADD = 1,    /* a + b - ab */
+    RASTER_ALPHA_SUBTRACT,   /* a(1 - b) */
+    RASTER_ALPHA_INTERSECT,  /* ab, which is also what a mask leaves of what it masks */
+    RASTER_ALPHA_EXCLUDE     /* a + b - 2ab */
+} RasterAlphaOp;
+void raster_surface_combine_alpha(RasterSurface *dst, const RasterSurface *src, RasterAlphaOp op);
+
+/* Each pixel's alpha times its colour's luminance (css-masking-1 §7.10.1 "Mask processing"'s luminance mask, over sRGB
+   components as Chrome 159.0.8154.112 takes them). */
+void raster_surface_luminance_to_alpha(RasterSurface *s);
+
 /* THE ONE QUANTIZATION — a component in [0, 1] to the byte this surface stores, clamped and rounded half up.
    IT IS EXPORTED SO THERE IS ONE ANSWER AND NOT TWO. A second compositor — core/paint/display_list_raster.c's
    image sink is the first — has to turn the same doubles into the same bytes, and a private copy of

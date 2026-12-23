@@ -1022,7 +1022,7 @@ static void io_walk_observer_start(IoUpdateWalk *w)
 {
     w->t = w->k = 0;
     w->phase = IOW_THROTTLE;
-    w->ask = w->answered = IO_ASK_NONE;
+    w->ask = IO_ASK_NONE;
     w->holds = 0;
     w->pred = JS_UNDEFINED;
     w->peer = IO_PEER_UNASKED;
@@ -1076,12 +1076,11 @@ static bool io_update_ask(JSContext *ctx, IoUpdateWalk *w, int ask, int *holds)
            "§3.2.10 step 2.2 asked an ordering question it has no predicate or no name for");
     if (JS_IsBool(w->pred)) {
         *holds = JS_ToBool(ctx, w->pred);
-    } else if (w->answered == ask) {
+    } else if (w->ask == ask) {
         *holds = w->holds;
-        w->answered = IO_ASK_NONE;
+        w->ask = IO_ASK_NONE;
     } else {
-        DCHECK(w->answered == IO_ASK_NONE && w->ask == IO_ASK_NONE,
-               "a target reached another ask than the one the walk had answered for it");
+        DCHECK(w->ask == IO_ASK_NONE, "a target reached another ask than the one the walk had answered for it");
         w->ask = (uint8_t)ask;
         return false;
     }
@@ -1379,8 +1378,6 @@ int intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w
                 rc = step_tobool_run(ctx, hdr, w->pred, IO_UPDATE_ASK[w->ask], &holds);
                 if (rc) return rc;
                 w->holds = holds != 0;
-                w->answered = w->ask;   /* read where the target is reached, which its root's layout may rest before */
-                w->ask = IO_ASK_NONE;
             }
             w->job = layout_job_take();
         }
