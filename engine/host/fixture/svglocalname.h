@@ -3,10 +3,10 @@
    and is the same name createElementNS gives. The page reads, over markup assigned to innerHTML and over the
    parse of the document itself: the localName of parsed `linearGradient`, `foreignObject`, `clipPath` and
    `feGaussianBlur`; that the lowercase end tag `</lineargradient>` closes the element (the rect after it is the
-   svg's child); that a type selector matches in the element's own case only (HTML §4.16.2 Case-sensitivity of
-   selectors); that a parsed `foreignObject` is an HTML integration point (its `div` is in the HTML namespace);
-   and that a parsed element and a createElementNS one of the same name answer the same selector. Chrome gives
-   the same answers.
+   svg's child); that a type selector matches it whatever its case (HTML §4.16.2 Case-sensitivity of selectors
+   asks for the element's own case; Chrome 158.0.8127.88 matches both, and this engine follows it); that a parsed
+   `foreignObject` is an HTML integration point (its `div` is in the HTML namespace); and that a parsed element
+   and a createElementNS one of the same name answer the same selector. Chrome gives the same answers.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_SVGLOCALNAME_H
