@@ -478,6 +478,7 @@ static void dec_leave_path(void) {
     flow_priced_truncate(g_c);   /* the slots above the cursor are no longer this flow's */
     flow_born_cut(g_c);
     dec_cut_at_cursor();
+    solve_candidate_left(flow_running());
 }
 
 /* End the chain at the cursor: freeze the surviving prefix as dec_leave_path's comment says, and release this
