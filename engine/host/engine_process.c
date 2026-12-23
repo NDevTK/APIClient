@@ -50,7 +50,7 @@ enum {
     K_PERSON_LEAVE, K_SET_REPLAYS_PERSON, K_PERSON_ACT, K_PERSON_ENDED, K_PERSON_NAVIGATE, K_PERSON_DISPLAY,
     K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED, K_PERSON_WHEEL, K_PAINT_SERIAL,
     K_PERSON_FRAGMENT, K_WATCH_PROOF,
-    K_PERSON_MOVE_WAITING, K_PARK_ROOM, K_PERSON_COMMAND, K_SEAT_HISTORY_ENTRY,
+    K_PERSON_MOVE_WAITING, K_PARK_ROOM, K_PERSON_COMMAND, K_SEAT_HISTORY_ENTRY, K_SET_SEEN, K_PAINT_AHEAD,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -674,6 +674,17 @@ int engine_process_main(void)
         case K_PAINT: answer_picture(qjs_paint()); break;
         case K_PAINT_DOCUMENT: answer_picture(qjs_paint_document(take_str(&c, "document name"))); break;
         case K_PAINT_SERIAL: answer_string(qjs_paint_serial(take_str(&c, "document name")), "qjs_paint_serial"); break;
+        case K_PAINT_AHEAD: {
+            uint64_t margin = take_u64(&c, "a margin");
+            const uint8_t *bytes;
+            uint8_t f[8];
+
+            CHECKF(margin <= INT_MAX, "the zone asked for %llu device pixels past the window", (unsigned long long)margin);
+            bytes = qjs_paint_ahead((unsigned)margin);
+            put_u64(f, qjs_paint_ahead_bytes());
+            answer(K_ANSWER_BYTES, f, sizeof f, (const char *)bytes, qjs_paint_ahead_bytes());
+            break;
+        }
         case K_REQUEST_PAINT_EVERY_WORLD: qjs_request_paint_every_world(); answer_unit(); break;
         case K_SET_OBSERVED_WORLD: qjs_set_observed_world(); answer_unit(); break;
         case K_PACE_CLOCK: qjs_pace_clock(); answer_unit(); break;
@@ -738,6 +749,7 @@ int engine_process_main(void)
         }
         case K_PERSON_FRAGMENT: qjs_person_fragment(take_str(&c, "the person's fragment address")); answer_unit(); break;
         case K_PERSON_COMMAND: qjs_person_command(take_str(&c, "the person's command")); answer_unit(); break;
+        case K_SET_SEEN: qjs_set_seen(take_str(&c, "how the root was asked for")); answer_unit(); break;
         case K_WATCH_PROOF: qjs_watch_proof(take_str(&c, "a proof's marker")); answer_unit(); break;
         case K_SEAT_HISTORY_ENTRY: qjs_seat_history_entry(take_str(&c, "a history entry")); answer_unit(); break;
         case K_PERSON_KEY: {

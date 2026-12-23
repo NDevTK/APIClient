@@ -3657,8 +3657,11 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
 
 struct BoxPaintWalk {
     BpState           st;
-    PaintOrderCursor *order;
+    PaintOrderCursor *order;    /* owned; NULL where the offers are `kept`'s, of which `at` were taken */
+    KeptPaint        *kept;
+    size_t            at;
     size_t            before;   /* the list's length when the walk began */
+    size_t            from;     /* …and before the last offer */
     bool              ok;       /* false once an offer stopped the painter */
     bool              held;     /* `step` and `el` are the next offer, taken from `order` and not yet painted */
     PaintStep         step;
@@ -3668,8 +3671,7 @@ struct BoxPaintWalk {
     CanvasFlush       *flush;    /* …and where it is a canvas's mark, the walk painting it (canvas_flush.h) */
 };
 
-BoxPaintWalk *box_paint_begin(JSContext *ctx, lxb_dom_element_t *context_el, DisplayList *out,
-                              BoxPaintCensus *census)
+static BoxPaintWalk *bp_begin(JSContext *ctx, DisplayList *out, BoxPaintCensus *census)
 {
     BoxPaintWalk *w;
 
@@ -3697,16 +3699,55 @@ BoxPaintWalk *box_paint_begin(JSContext *ctx, lxb_dom_element_t *context_el, Dis
     w->st.why = 0u;
     w->before = out->n;
     w->ok = true;
+    return w;
+}
+
+BoxPaintWalk *box_paint_begin(JSContext *ctx, lxb_dom_element_t *context_el, DisplayList *out, BoxPaintCensus *census)
+{
+    BoxPaintWalk *w = bp_begin(ctx, out, census);
+
     /* `context_el` is asserted by paint_order_begin, which owns its precondition. */
     w->order = paint_order_begin(context_el);
     return w;
 }
 
-/* Takes the next offer from the order into the walk, once; false when the sequence is complete. */
+BoxPaintWalk *box_paint_begin_kept(JSContext *ctx, KeptPaint *kept, DisplayList *out, BoxPaintCensus *census)
+{
+    BoxPaintWalk *w = bp_begin(ctx, out, census);
+
+    kept_paint_index(kept);
+    w->kept = kept;
+    return w;
+}
+
+/* Takes the next offer from the order into the walk, once; false when the sequence is complete. box_paint_ready has passed over
+   the kept ones that stand. */
 static bool bp_hold_next(BoxPaintWalk *w)
 {
-    if (!w->held) w->held = paint_order_next(w->order, &w->step, &w->el);
+    if (w->held) return true;
+    if (w->kept == NULL) {
+        w->held = paint_order_next(w->order, &w->step, &w->el);
+    } else if (w->at < w->kept->n) {
+        const KeptOffer *o = &w->kept->v[w->at++];
+
+        w->held = true;
+        w->step = o->step;
+        w->el = o->el;
+    }
     return w->held;
+}
+
+/* Passes over the kept offers that stand, one rest unit of them. False where the next is another such. */
+static bool bp_pass_standing(BoxPaintWalk *w)
+{
+    size_t n = rest_unit_items(REST_UNIT_PAINT_KEPT_OFFERS);
+
+    if (w->held || w->kept == NULL) return true;
+    while (w->at < w->kept->n && kept_paint_stands(w->kept, w->kept->v[w->at].el)) {
+        w->at++;
+        if (--n == 0) return false;
+    }
+    return true;
 }
 
 /* CSS 2.1 §E.2's step 7.2 over `el`'s line boxes, asked before `bp_line_boxes` reads them: which shape of
@@ -3878,6 +3919,8 @@ static bool bp_decode_pending(BoxPaintWalk *w)
     return false;
 }
 
+bool box_paint_ended(BoxPaintWalk *w) { return !bp_hold_next(w); }
+
 bool box_paint_ready(BoxPaintWalk *w)
 {
     LayoutJobDrive d;
@@ -3887,6 +3930,7 @@ bool box_paint_ready(BoxPaintWalk *w)
     DCHECK(css_cascade_record_is_held(),
            "CSS 2.1 §E.2's next offer was asked with no cascade record held — its caller asks inside the layout "
            "job the walk paints on");
+    if (!bp_pass_standing(w)) return false;
     if (!bp_hold_next(w)) return bp_decode_pending(w);
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     /* The offer's own reads: an outline that is not drawn reads no rectangle (bp_outline declines it first). */
@@ -3918,8 +3962,17 @@ bool box_paint_step(BoxPaintWalk *w)
         return false;
     }
     w->held = false;
+    w->from = w->st.out->n;
     w->ok = bp_offer(w->step, w->el, &w->st);
     return w->ok;
+}
+
+KeptOffer box_paint_offer(const BoxPaintWalk *w, size_t *at)
+{
+    DCHECK(!w->held && w->el != NULL, "a painter was asked which offer it painted before the first or with the next one held");
+    CHECKF(w->st.out->n <= UINT32_MAX, "a paint laid %zu marks, past a kept offer's numbers", w->st.out->n);
+    *at = w->at - (w->kept != NULL);
+    return (KeptOffer){ w->el, w->step, (uint32_t)w->from, (uint32_t)w->st.out->n };
 }
 
 lxb_dom_element_t *const *box_paint_scrollers(const BoxPaintWalk *w, size_t *n)
@@ -3980,7 +4033,7 @@ bool box_paint_end(BoxPaintWalk *w)
                 "been read more than once for one offer",
                 w->st.census->offers, i, w->st.census->decline[i]);
     ok = w->ok;
-    paint_order_free(w->order);
+    if (w->order != NULL) paint_order_free(w->order);
     paint_property_tree_builder_free(w->st.tree);
     image_decoder_free(w->decoder);
     canvas_flush_destroy(w->st.ctx, w->flush);

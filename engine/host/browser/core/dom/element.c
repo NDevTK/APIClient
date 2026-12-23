@@ -15,6 +15,7 @@
 #include <lexbor/html/html.h>
 
 #include "check.h"
+#include "core/css/attribute_change.h"
 #include "quickjs.h"
 #include "solver/concolic.h"
 #include "solver/dom_cow.h"
@@ -2537,8 +2538,8 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
     mutation_observer_queue_record(rctx, MR_TYPE_ATTRIBUTES, lxb_dom_interface_node(el), local, ns,
                                    old_val, old_len, JS_UNDEFINED, JS_UNDEFINED, NULL, NULL);
     custom_elements_attribute_changed(rctx, el, ns, local, old_val, old_len, val, val_len);
-    /* The attribute may change what the document renders. */
-    visual_update_document_changed(lxb_dom_interface_node(el)->owner_document);
+    /* The attribute may change what the document renders, which the write of a weighed one stated. */
+    if (!attribute_change_is_weighed(ns, local)) visual_update_document_changed(lxb_dom_interface_node(el)->owner_document);
     /* DOM §4.2.2 "Shadow tree": a slottable's `slot` and a slot's `name`. */
     slot_attribute_changed(rctx, el, ns, local);
     /* Step 3. HTML §8.1.8.1 "Event handlers" is first because it adds a listener, and the others can start work

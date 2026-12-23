@@ -3,7 +3,8 @@
 
 /* The rows of the `statesinks` document (fixture/statesinks.h). */
 static void probes_statesinks(const char *js, Probe *tab, int *n) {
-    /* @S: the eval sink reached by concolic state.code, breakout constructed + fire-verified. Read from the
+    /* @S: the eval sink reached by concolic state.code, breakout constructed and run, with the state it is missing
+       stated. Read from the
        ONE document above — there is no second line to keep in step with it. */
     const char *ss = js;
     /* @S JS: the eval sink's argument is scanned per ECMAScript §12 and the hole is in §12.9.4's
@@ -12,17 +13,18 @@ static void probes_statesinks(const char *js, Probe *tab, int *n) {
        closing quote. The deleted CANDS_JS wrote a second `;` that no §12 rule asks for, and the assertion
        carried it; a payload one byte longer than the state requires is exactly what a derivation must stop
        producing, so the expected text is the derivation's. @S HTML: fire-verified via Lexbor re-parse. */
-    int s_eval = s_poc(ss, "eval", "{state}.code", "';" TF_WITNESS "//");
+    int s_eval = s_forced(ss, "eval", "{state}.code", "';" TF_WITNESS "//", "[{\"kind\":\"state\",\"name\":\"{state}.code\"}]");
     /* THE SECOND §12 STATE, and it is the half that distinguishes a derivation from a renamed table: the same
        sink class, a different lexical state, and an escape no fixed list contained. The expected text is
        JSON-escaped because the escape IS a LineTerminator — §12.4 puts it outside the comment — so what the
        report carries is a backslash and an `n`, not a byte a payload table could have spelled. */
-    int s_evalc = s_poc(ss, "eval", "{state}.note", "\\n" TF_WITNESS);
+    int s_evalc = s_forced(ss, "eval", "{state}.note", "\\n" TF_WITNESS, "[{\"kind\":\"state\",\"name\":\"{state}.note\"}]");
+    static const char html[] = "[{\"kind\":\"state\",\"name\":\"{state}.html\"}]";
     /* Either firing element solve_html derives fires at a connected write: the iframe at its insertion, the
        nested svg at its pop. */
-    int s_html = s_poc(ss, "innerHTML", "{state}.html", "<iframe onload=" TF_WITNESS ">") ||
-                 s_poc(ss, "innerHTML", "{state}.html", "<svg><svg onload=" TF_WITNESS ">");
-    int s_url = s_poc(ss, "location", "{state}.next", "javascript:" TF_WITNESS);
+    int s_html = s_forced(ss, "innerHTML", "{state}.html", "<iframe onload=" TF_WITNESS ">", html) ||
+                 s_forced(ss, "innerHTML", "{state}.html", "<svg><svg onload=" TF_WITNESS ">", html);
+    int s_url = s_forced(ss, "location", "{state}.next", "javascript:" TF_WITNESS, "[{\"kind\":\"state\",\"name\":\"{state}.next\"}]");
     /* THE STAGES BEHIND EACH OF THOSE ROWS. The rows above assert the PAYLOAD TEXT, which only a real
        derivation followed by a real fire can produce, and nothing here relaxes them — these say WHERE a run
        that has not got there yet has got to. `-derived` is a search whose candidate list has grown past the
@@ -68,25 +70,9 @@ static void probes_statesinks(const char *js, Probe *tab, int *n) {
     int s_evalc_way   = s_runway(ss, "eval",      "{state}.note",    st_evalc);
     int s_html_way    = s_runway(ss, "innerHTML", "{state}.html",    st_html);
     int s_url_way     = s_runway(ss, "location",  "{state}.next",    st_url);
-    /* …AND THE TWO SETS ARE HELD AGAINST EACH OTHER, WHICH IS WHAT WOULD HAVE CAUGHT THE FALSE GREEN THE DAY
-       IT APPEARED. A verdict row and its stage row are computed from the SAME bytes about the SAME record, so
-       "this PoC is fire-verified" and "this record carries no PoC" cannot both be true — and they stood side
-       by side in one smoke line (`s-url=1` beside `s-url-atsink=0`) for as long as the verdict was three loose
-       greps over the whole document. Two rows that can disagree and are never compared are two rows the reader
-       has to notice by eye, which is the same failure as a field nobody reads.
-       ONE DIRECTION ONLY, because only one of them is an implication: a FIRED row demands S_FIRED, while a
-       0 verdict beside S_FIRED would be a record whose PoC text is not the one the derivation must produce —
-       which is a real state the fixture must be able to report rather than crash on, and it is exactly what a
-       regressed derivation looks like. */
-    DCHECK(!s_eval  || st_eval  == S_FIRED, "the @S eval verdict is green for a record whose own stage says it "
-                                            "carries no PoC — one of the two is not reading the record it names");
-    DCHECK(!s_evalc || st_evalc == S_FIRED, "the @S eval-comment verdict is green for a record whose own stage "
-                                            "says it carries no PoC");
-    DCHECK(!s_html  || st_html  == S_FIRED, "the @S markup verdict is green for a record whose own stage says "
-                                            "it carries no PoC");
-    DCHECK(!s_url   || st_url   == S_FIRED, "the @S URL verdict is green for a record whose own stage says it "
-                                            "carries no PoC — this is the pair that stood contradictory in the "
-                                            "smoke line, satisfied out of a parked search's own candidate list");
+    /* No attacker writes the injected state, so a verdict above is a search's forced fire and never a finding. */
+    DCHECK(st_eval != S_FIRED && st_evalc != S_FIRED && st_html != S_FIRED && st_url != S_FIRED,
+           "a sink fed by injected state alone is stated as a finding");
     /* AND THE LADDER IS MONOTONE, WHICH IS WHAT STOPS A DEAD STATE BEING REACHED IN SILENCE — HELD FOR EVERY
        DERIVED SEARCH AND NOT FOR THE ONE THAT HAPPENED TO HAVE THE ROWS. The four implications live in
        S_LADDER_MONOTONE, which states them once and is EXPANDED at each site so the crash names the search;

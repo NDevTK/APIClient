@@ -1830,16 +1830,50 @@ void flow_running_cascade_written(void)
     flow_running_layout_drop();
 }
 
-void flow_running_cascade_ink_written(void)
+void flow_running_cascade_reach_written(const ElementTable *reached, bool layout)
 {
     FlowPathCounters *pc = flow_written_counters();
-    bool kept = layout_job_kept();
+    bool kept;
 
     if (pc == NULL) return;
+    kept = layout_job_kept() && (!layout || layout_job_layout_moved(g_running->layout));
     pc->cascade_inputs++;
-    if (kept) layout_job_restyled(g_running->layout);
-    else flow_running_layout_drop();
+    if (!kept) {
+        flow_running_layout_drop();
+        return;
+    }
+    style_write_log_add(layout_job_style_writes(g_running->layout), pc->cascade_inputs, reached);
+    for (size_t i = 0; i < reached->cap; i++)
+        if (reached->v[i] != NULL) layout_job_restyled(g_running->layout, reached->v[i]);
+    layout_job_inputs_moved(g_running->layout);
 }
+
+void flow_running_effect_ink_written(lxb_dom_element_t *el)
+{
+    FlowPathCounters *pc = flow_written_counters();
+    bool kept;
+
+    if (pc == NULL) return;
+    kept = layout_job_kept();
+    pc->layout_inputs++;
+    if (!kept) {
+        flow_running_layout_drop();
+        return;
+    }
+    layout_job_restyled(g_running->layout, el);
+    layout_job_inputs_moved(g_running->layout);
+}
+
+void flow_running_ink_written(lxb_dom_element_t *el)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc == NULL) return;
+    pc->ink_writes++;
+    if (g_running->layout != NULL) kept_paint_written(layout_job_kept_paint(g_running->layout), el, pc->ink_writes);
+}
+
+uint64_t flow_running_ink_writes(void) { return g_running != NULL ? g_running->pc.ink_writes : 0; }
 
 static void flow_layout_drop(Flow *f)
 {
@@ -2782,7 +2816,16 @@ static uint64_t stand_fold(uint64_t h, uint64_t v) {
 
 /* Members the cold tier rebuilt with their parked counters, and of those that reached the parked stand series'
    move count, the ones whose series agreed and the ones whose series left it (flow.h's `resume_met`). Lifetime. */
-static long g_resume_armed, g_resume_met, g_resume_left;
+static long g_resume_armed, g_resume_met, g_resume_left, g_resume_moot;
+
+void flow_settled(Flow *f) {
+    DCHECK(f != NULL && f->cand_src != NULL, "a member that asks no question was ended as one another run settled");
+    if (f->cand_measured) return;
+    f->cand_measured = 1;
+    f->resume_moot = f->resume_armed && !f->resume_met;
+    g_resume_moot += f->resume_moot;
+}
+long flow_resume_moot(void) { return g_resume_moot; }
 
 void flow_resume_arm(Flow *f, const FlowPathCounters *parked, bool restored) {
     DCHECK(f != NULL && parked != NULL && !f->resume_armed && f->pc.stand_moves == 0 && f->pc.path_work == 0,
@@ -2842,6 +2885,7 @@ static void flow_resume_meet(Flow *f, int64_t coord) {
 
     f->resume_met = 1;
     if (same) g_resume_met++; else g_resume_left++;
+    if (f->resume_moot) { f->resume_moot = 0; g_resume_moot--; }
     DCHECKF(f->pc.stand_digest == f->resume_pc.stand_digest,
             "a member the cold tier rebuilt (%s) reached its parked stand series' %lld moves on a different series "
             "(digest %llx at framed work %lld, parked %llx at %lld) — its rebuild moved its stand where the parked "
@@ -3145,20 +3189,32 @@ void flow_mark_forced_arm(FlowForcedBy by) {
     flow_observed_class_moved(g_running);
 }
 
+void flow_mark_supposed(void) {
+    DCHECK(g_running != NULL, "a decision the page is not known to take was recorded with no flow running");
+    DCHECK(engine_session_forks(), "the person's own world took a decision no observation picked");
+    g_running->path_supposed |= FLOW_SUPPOSED_OWN;
+}
+
 void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     DCHECK(f != NULL, "another instance's flow's marks were written onto no flow");
-    DCHECK((m.forced == 0 || m.forced == 1) && (m.pinned == 0 || m.pinned == 1) && (m.driven == 0 || m.driven == 1),
-           "another instance's flow's marks are not three bits — engine.c composes them from the wire's three "
+    DCHECK((m.forced == 0 || m.forced == 1) && (m.pinned == 0 || m.pinned == 1) && (m.driven == 0 || m.driven == 1) &&
+               (m.sent == 0 || m.sent == 1),
+           "another instance's flow's marks are not bits — engine.c composes them from the wire's three "
            "words");
     DCHECK(!m.forced || engine_session_forks(),
            "the person's own world took a forced flow's act from another instance — a forced world's navigation, "
            "delivery or operation reached a timeline of the world the window shows");
     if (m.forced && !f->path_forced) f->forced_by = FLOW_FORCED_PEER;
+    if (m.sent && (m.forced || m.driven)) f->path_supposed |= FLOW_SUPPOSED_PEER;
     f->path_forced |= m.forced;
     f->path_peer_pinned |= m.pinned;
     f->path_peer_driven |= m.driven;
     flow_marks_counted(f, f);
     flow_observed_class_moved(f);
+}
+
+int flow_drives_called(const Flow *f) {
+    return !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
 }
 
 int flow_path_driven(const Flow *f) {
@@ -3174,7 +3230,7 @@ int flow_path_driven(const Flow *f) {
     DCHECK(f->path_peer_driven == 0 || f->path_peer_driven == 1,
            "a flow's peer drive mark is neither set nor clear — flow_take_peer_marks writes it as a bit");
     return flow_mark_held(f, f->resume_pc.driven_at,
-                          f->orphan || f->user_acts_n > 0 || f->cand_src != NULL || f->path_peer_driven);
+                          flow_drives_called(f) > 0 || f->user_acts_n > 0 || f->cand_src != NULL || f->path_peer_driven);
 }
 
 int flow_attacker_acts_only(const Flow *f) {
@@ -3183,7 +3239,7 @@ int flow_attacker_acts_only(const Flow *f) {
 
 int flow_path_victim_driven(const Flow *f) {
     DCHECK(f != NULL, "a flow was asked whether a victim act or a drive gates its path, of no flow");
-    return f->orphan || victim_acts(f) > 0 || f->cand_src != NULL || f->path_peer_driven;
+    return flow_drives_called(f) > 0 || victim_acts(f) > 0 || f->cand_src != NULL || f->path_peer_driven;
 }
 
 int flow_path_victim_act(const Flow *f) {
@@ -3203,6 +3259,7 @@ int flow_path_victim_act(const Flow *f) {
 FlowPathMarks flow_path_marks(const Flow *f) {
     const int forced = flow_path_forced(f);
     FlowPathMarks m = { forced, forced && !f->path_forced ? FLOW_FORCED_PARKED : f->forced_by,
+                        f->path_supposed,
                         flow_path_pinned(f) && !f->path_peer_pinned,
                         f->path_peer_driven, f->path_peer_pinned,
                         -1, -1, NULL, FLOW_FORCED_NONE };
@@ -3476,6 +3533,13 @@ int flow_priced_log(Flow *f) {
     f->priced_log.slots = a;
     f->priced_log.env = v;
     return set;
+}
+
+int flow_against_env_chosen(Flow *f) {
+    while (f->priced_log.orders < f->env_slots_n &&
+           !strncmp(f->env_slot_names[f->priced_log.orders], FLOW_ORDER_NAME, sizeof FLOW_ORDER_NAME - 1))
+        f->priced_log.orders++;
+    return f->priced_log.orders < f->env_slots_n;
 }
 
 /* `f`'s priced lists lost a decision, or took one under those its assumption set covers. */
@@ -4003,7 +4067,8 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     sib->born = parent->script_i < parent->dyn_n ? FLOW_BORN_IN_PROGRAMS : FLOW_BORN_AFTER_PROGRAMS;
     /* The marks are monotone, so the parent holds every mark it held at the branch; one it has gained since is
        its own arm's (decide.c marks after the fork takes its blobs) and is not the sibling's. */
-    DCHECK(at_branch.forced <= flow_path_forced(parent) && at_branch.pinned <= flow_path_pinned(parent) &&
+    DCHECK(at_branch.forced <= flow_path_forced(parent) && !(at_branch.supposed & ~parent->path_supposed) &&
+           at_branch.pinned <= flow_path_pinned(parent) &&
            at_branch.peer_driven <= parent->path_peer_driven && at_branch.peer_pinned <= parent->path_peer_pinned &&
            (at_branch.forced == 0 || at_branch.forced == 1) && (at_branch.pinned == 0 || at_branch.pinned == 1) &&
            (at_branch.peer_driven == 0 || at_branch.peer_driven == 1) &&
@@ -4016,7 +4081,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
            sib->picks == 0 &&
            sib->cand_replay == 0.0 && sib->cand_replay_of == 0 && sib->cand_replay_arms == 0 &&
            sib->cand_surv == 0.0 && sib->cand_rung == 0 && sib->path_forced == 0 && sib->forced_by == 0 &&
-           sib->path_pinned == 0 && sib->path_peer_driven == 0 && sib->path_peer_pinned == 0 &&
+           sib->path_supposed == 0 && sib->path_pinned == 0 && sib->path_peer_driven == 0 && sib->path_peer_pinned == 0 &&
            sib->assumed_slots_n == 0 && sib->env_slots_n == 0,
            "a forked sibling was credited, charged, dispatched or decided before inheriting its parent's account — "
            "the inheritance assigns every one of these fields, and `picks` must still be zero because no dispatch "
@@ -4138,6 +4203,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
        from too, and a sibling born clean of it would claim its addresses rest on the document's own bytes. Not in
        the equality, for `path_forced`'s reason. */
     sib->path_pinned = at_branch.pinned;
+    sib->path_supposed = at_branch.supposed;   /* its own arm raises it where it re-executes the branch */
     sib->path_peer_driven = at_branch.peer_driven;
     sib->path_peer_pinned = at_branch.peer_pinned;
     /* The parent's counters hold what its own arm raised since the branch, and the sibling's arm raised its own there. */
@@ -4237,7 +4303,7 @@ static void flow_rest_unlink(Flow *f) {
     g_rest_n--;
 }
 
-/* The record index of the host-owed written stubs: by a record's object, the stubs whose register holds it or whose
+/* The record index of the host-owed stubs: by a record's object, the stubs whose register holds it or whose
    bytes name it, so a wake reads the stubs its records name rather than the written list. Chains keyed on the
    object's address, which stays the record's while it is filed, since the register and the write each hold a
    reference on it. Plain calloc: a refusal through the reclaim edge would sell a flow inside the index's update. */
@@ -4275,21 +4341,21 @@ static void hold_link(FlowHold *h) {
     g_holds_n++;
 }
 
-/* Files `f`, a written stub keeping its host-owed mark, under each record its register holds and its bytes name. */
+/* Files `f`, a stub keeping its host-owed mark, under each record its register holds and a written one's bytes name. */
 static void flow_holds_index(Flow *f) {
-    const void *const *named;
-    uint32_t nn = JS_FlowGraphNamedObjects(f->sold->g, &named);
+    const void *const *named = NULL;
+    uint32_t nn = f->sold ? JS_FlowGraphNamedObjects(f->sold->g, &named) : 0;
     int nr = pending_count(f->pending), k = 0;
 
     DCHECK(f->cold && f->owed && f->holds == NULL && f->holds_n == 0,
-           "a member was filed in the record index that is not a host-owed written stub, or was filed twice");
+           "a member was filed in the record index that is not a host-owed stub, or was filed twice");
     if (nr + (int64_t)nn == 0) return;
     f->holds = malloc(sizeof *f->holds * ((size_t)nr + nn));
     CHECK(f->holds != NULL, "flow: OOM filing a written stub in the record index");
     for (int i = 0; i < nr; i++, k++) {
         JSValue e = pending_entry(f->pending, i);
 
-        DCHECK(JS_IsObject(e), "a written stub's register holds an entry that is no record");
+        DCHECK(JS_IsObject(e), "a stub's register holds an entry that is no record");
         f->holds[k].rec = JS_VALUE_GET_PTR(e);
         JS_FreeValue(pending_ctx(), e);
         f->holds[k].f = f;
@@ -4303,17 +4369,22 @@ static void flow_holds_index(Flow *f) {
     f->holds_n = k;
 }
 
-static void flow_holds_drop(Flow *f) {
-    for (int i = 0; i < f->holds_n; i++) {
+/* Takes `f` out of the index under its filings from the `keep`-th on; its register's come first. */
+static void flow_holds_unlink(Flow *f, int keep) {
+    for (int i = keep; i < f->holds_n; i++) {
         FlowHold *h = &f->holds[i];
 
         *h->pprev = h->next;
         if (h->next) h->next->pprev = h->pprev;
         g_holds_n--;
     }
+    f->holds_n = keep;
+}
+
+static void flow_holds_drop(Flow *f) {
+    flow_holds_unlink(f, 0);
     free(f->holds);
     f->holds = NULL;
-    f->holds_n = 0;
 }
 
 void flow_delta_attach(Flow *f, void *d) {
@@ -4346,7 +4417,8 @@ static void flow_sold_drop(JSContext *ctx, Flow *f) {
     f->sold->dom_made = NULL;
     f->sold->dom_made_n = 0;
     flow_sx_leave(f);
-    if (f->holds) flow_holds_drop(f);
+    /* Out from under the records its bytes named; what it rests on stays filed, with no allocation in a shed. */
+    if (f->holds) flow_holds_unlink(f, pending_count(f->pending));
     flow_rest_unlink(f);
     flow_sold_free(ctx, f->sold); f->sold = NULL;
     cow_delta_release(ctx, (CowDelta *)f->delta); f->delta = NULL;
@@ -4390,12 +4462,6 @@ void flow_sold_shed(JSContext *ctx, Flow *f) {
     flow_sold_drop(ctx, f);
     /* Its rebuild replays it, so a drive waits for its body as an unwritten stub's does. */
     if (f->orphan) flow_drive_waits_again(f);
-    /* Its rebuild re-asks what a wake would answer, as an unwritten sale's stub does (flow_sale_end). */
-    if (f->owed) {
-        f->owed = 0;
-        flow_ix_insert(f);
-        frontier_rank_changed();
-    }
     g_snaps_shed++;
 }
 
@@ -4489,7 +4555,7 @@ void flow_rebuild_begin(Flow *f) {
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
-    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0;
+    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0; f->resume_moot = 0;
     /* The reply trail is kept: it is the recipe's record of the replies the path took, and the replay's parks are
        answered from it (engine.c's reply_trail_recorded). */
     f->op_done = 0;   /* the replay re-performs every operation its path took */
@@ -4653,7 +4719,16 @@ static struct { double w, x, ikey; int64_t turn; FlowBirth seq; } g_sale_key;
 static void flow_sale_key_read(const Flow *f, __typeof__(g_sale_key) *k);
 #endif
 
-void flow_sale_begin(Flow *f) {
+/* Whether the event that ends `f`'s rest can reach the stub it becomes: an answer reaches the record its register keeps
+   (pending_stand_ins, pending_stand_ins_take), a refusal is final, and every other event (a message, an operation, a
+   join, the person's act, a moment) reaches each member. A rendezvous not settled yet is given back at the sale instead,
+   so its rebuild asks again, unless a park is writing the member, which nothing runs after. A sale its block does not fund files
+   nothing, so its stub asks again too. */
+static bool flow_rest_stands(const Flow *f) {
+    return engine_parking() || !pending_kind_host_owed(f->pending, FLOW_PENDING_HOSTREQ);
+}
+
+void flow_sale_begin(Flow *f, bool funded) {
     DCHECK(f != NULL && f != g_running && !f->cold && !f->held && !f->assembling && !f->bulk_released,
            "a sale began on the running flow, a held snapshot, a sibling being assembled or a member already sold");
     DCHECK(g_sale_of == NULL, "a sale began inside another — the refusal edge is latched while a sale runs");
@@ -4665,7 +4740,7 @@ void flow_sale_begin(Flow *f) {
     flow_sale_key_read(f, &g_sale_key);
 #endif
     if (f->ix_in) flow_ix_remove(f);
-    else { flow_owed_unlink(f); if (!f->sold) f->owed = 0; }
+    else { flow_owed_unlink(f); f->owed = (f->sold || funded) && flow_rest_stands(f); }
     /* A written stub keeps its mark, so the wake of a record its stand-ins hold is the event that makes its pick
        due (flow_wake_owed_holding). */
     if (f->sold) flow_rest_link(f);
@@ -4712,11 +4787,10 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
 #endif
     g_sale_of = NULL;
     /* A stub keeps its rank: its key stood still across the sale (asserted above), so it is indexed as it stood,
-       in a stub class, and a sale moves no pick; a written one keeping its host-owed mark is filed under the records
-       whose wake makes its pick due. An unwritten one owes nothing a wake answers: its rebuild re-asks. */
-    DCHECK(f->sold || !f->owed, "an unwritten stub kept a host-owed mark — its sale clears it");
+       in a stub class, and a sale moves no pick; one keeping its host-owed mark is filed under the records whose wake makes
+       its pick due. */
     if (!f->owed) flow_ix_insert(f);
-    else flow_holds_index(f);
+    else if (!engine_parking()) flow_holds_index(f);   /* nothing is answered after a park */
     /* And its bytes are here, so the pager's disk-tier picks read it, host-owed or not. */
     if (f->sold) {
         flow_sx_insert(f, SX_BYTES);
@@ -4748,7 +4822,7 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     f->bulk_reads = flow_park_reads(f);
 #endif
     /* Out of every query first. A member being sold left them at flow_sale_begin. */
-    DCHECK(!f->cold || (f == g_sale_of && !f->ix_in && (f->sold || !flow_host_owed(f))),
+    DCHECK(!f->cold || (f == g_sale_of && !f->ix_in),
            "a stub's bulk was released outside its sale, or while a query still holds it");
     if (f->cold)        { }
     else if (f->ix_in)  flow_ix_remove(f);
@@ -4838,6 +4912,7 @@ void flow_release(JSContext *ctx, Flow *f) {
     DCHECK(f != g_sale_of, "a member was released inside its own sale");
     /* A stub's register holds its stand-ins, or a restoring stub's its own; the drop of a pair's last naming
        withdraws the request. */
+    if (f->holds) flow_holds_drop(f);
     if (f->cold) pending_free(ctx, &f->pending);
     /* A restoring stub never installed: the records it kept. */
     if (f->restore) cold_restore_release(ctx, f);
@@ -5405,7 +5480,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
-    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0;
+    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0; f->resume_moot = 0;
     /* And the dispatch count, which nothing else writes to zero: a member arrives never-chosen and the number only
        rises. */
     f->picks = 0;
@@ -8338,7 +8413,6 @@ static inline int64_t flow_silence_us_to_sink(const Flow *f, double floor) {
    engine.c's yield decision asks the same question of the incumbent; a second spelling there would drift the day a
    second site learns to mark. */
 int flow_host_owed(const Flow *f) { return f->owed; }
-int flow_stood_owed(const Flow *f) { return f->owed || f->park_owed; }
 
 /* The members out of the order's index because they are host-owed (`g_owed_head`), linked so a wake reads the marked
    members and not the frontier. A member is on this list exactly when flow_host_owed says so. */
@@ -8360,7 +8434,7 @@ static void flow_owed_unlink(Flow *f) {
 
 int flow_host_owed_count(void) {
     int n = 0;
-    for (int i = 0; i < g_flows_n; i++) if (flow_stood_owed(FLOW_AT(i))) n++;
+    for (int i = 0; i < g_flows_n; i++) if (flow_host_owed(FLOW_AT(i))) n++;
     return n;
 }
 
@@ -8393,10 +8467,10 @@ void flow_set_host_owed(Flow *f) {
 void flow_clear_host_owed(Flow *f) {
     DCHECK(f != NULL, "a host event cleared the mark of no flow at all");
     /* A clear reaches marked and unmarked members alike (the host answers whoever it reaches), and only a marked one
-       comes back into the order's index. A written stub is on neither list: its clear makes it pickable, in its
+       comes back into the order's index. A stub is on neither list: its clear makes it pickable, in its
        stub class. A restoring stub rests on the host-owed list as a resident member does. */
     int was_owed = flow_host_owed(f) && (!f->cold || f->restore != NULL);
-    int stub_owed = flow_host_owed(f) && f->cold && f->sold != NULL && f != g_sale_of;
+    int stub_owed = flow_host_owed(f) && f->cold && f->restore == NULL && f != g_sale_of;
     if (was_owed) flow_owed_unlink(f);
     if (stub_owed && f->holds) flow_holds_drop(f);
     f->owed = 0;
@@ -8444,6 +8518,15 @@ static int flow_sold_names(const Flow *f, const PendRecs *recs) {
     return 0;
 }
 
+#if APICLIENT_DEV
+/* Whether `m` is a stub at rest whose register holds, or whose bytes name, one of `recs`. */
+static bool flow_stub_rests_on(const Flow *m, const PendRecs *recs)
+{
+    return m->owed && m->cold && m->restore == NULL &&
+           (flow_register_holds(m, recs) || (m->sold && flow_sold_names(m, recs)));
+}
+#endif
+
 void flow_wake_owed_holding(const PendRecs *recs) {
     Flow *m = g_owed_head, *next;
     int woke = 0;
@@ -8457,7 +8540,7 @@ void flow_wake_owed_holding(const PendRecs *recs) {
         flow_ix_insert(m);
         woke++;
     }
-    /* And the written stubs that kept their mark: a stub's register is its stand-ins (pending_stand_ins), keyed
+    /* And the stubs that kept their mark: a stub's register is its stand-ins (pending_stand_ins), keyed
        under their pairs, so a fill or a refusal writes them as it writes every resident record; a record named
        outside the stub is its bytes' own (flow_sold_names), which the write answers in place. Both are filed in
        the record index at the sale's end, so the stubs are read off it by the records written. A woken stub
@@ -8466,14 +8549,13 @@ void flow_wake_owed_holding(const PendRecs *recs) {
     DCHECK(g_sale_of == NULL, "a wake ran inside a sale — the sold member is filed in the record index only as its "
                               "sale ends, so its wake would be lost");
 #if APICLIENT_DEV
-    /* The index's answer against a walk of the written list, at a sampled cadence (flow_pick's): the stubs the
+    /* The index's answer against a walk of every member, at a sampled cadence (flow_pick's): the stubs the
        walk would wake, counted before the index wakes any. */
     static int64_t wakes;
     long want = -1;
     if (g_cold_n <= 256 || (++wakes & 15) == 0) {
         want = 0;
-        for (m = g_rest_head; m; m = m->rest_next)
-            want += m->owed && (flow_register_holds(m, recs) || flow_sold_names(m, recs));
+        for (int i = 0; i < g_flows_n; i++) want += flow_stub_rests_on(FLOW_AT(i), recs);
     }
 #endif
     {
@@ -8497,9 +8579,8 @@ void flow_wake_owed_holding(const PendRecs *recs) {
         }
         for (int i = 0; i < nh; i++) {
             m = *(Flow **)paged_at(&hit, (size_t)i);
-            DCHECK(m->cold && m->sold != NULL && !m->ix_in && (m->rest_prev != NULL || g_rest_head == m),
-                   "the record index woke a member that is not a written stub on the written list, or one already "
-                   "in the order's index");
+            DCHECK(m->cold && m->restore == NULL && !m->ix_in,
+                   "the record index woke a member that is no stub at rest, or one already in the order's index");
             flow_holds_drop(m);
             flow_ix_insert(m);
             woke++;
@@ -8508,10 +8589,9 @@ void flow_wake_owed_holding(const PendRecs *recs) {
 #if APICLIENT_DEV
         if (want >= 0) {
             long left = 0;
-            for (m = g_rest_head; m; m = m->rest_next)
-                left += m->owed && (flow_register_holds(m, recs) || flow_sold_names(m, recs));
+            for (int i = 0; i < g_flows_n; i++) left += flow_stub_rests_on(FLOW_AT(i), recs);
             DCHECKF(nh == want && left == 0,
-                    "the record index woke %d written stub(s) where a walk of the written list wakes %ld, and %ld "
+                    "the record index woke %d stub(s) where a walk of every member wakes %ld, and %ld "
                     "it names stay host-owed — a stub's register or bytes changed after it was filed, or a "
                     "transition filed or dropped it against its mark", nh, want, left);
         }
@@ -9004,11 +9084,10 @@ static void flow_ix_check(void) {
             continue;
         }
         if (m->cold) {
-            DCHECK(m->ix_in == flow_in_order(m) && (m->sold || m->restore || !flow_host_owed(m)) &&
+            DCHECK(m->ix_in == flow_in_order(m) &&
                        m->bulk_released && (m->sold != NULL) == (m->rest_prev != NULL || g_rest_head == m),
-                   "a stub stands in the order's index other than exactly while it is not host-owed, is marked "
-                   "host-owed without being written or restoring, holds its bulk, or stands on the written list "
-                   "exactly when it is not written");
+                   "a stub stands in the order's index other than exactly while it is not host-owed, holds its bulk, "
+                   "or stands on the written list exactly when it is not written");
             if (m->restore && flow_host_owed(m)) owed++;   /* on the host-owed list, as a resident member is */
             if (!m->ix_in) continue;
         } else if (flow_host_owed(m)) {

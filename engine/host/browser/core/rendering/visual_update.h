@@ -37,8 +37,9 @@ void visual_update_document_changed(lxb_dom_document_t *doc);
    nothing. */
 void visual_update_element_changed(lxb_dom_element_t *el);
 
-/* The same for a write layout reads nothing of: a selection, a bitmap's pixels. Every other visual
-   update is an input of the kept layout too (core/layout/layout_job.h), so the two above drop it. */
+/* The same for a write layout reads nothing of: a selection, a bitmap's pixels, a colour. Every other visual
+   update is an input of the kept layout too (core/layout/layout_job.h), so the two above drop it. `el`'s reaches what is below it
+   in the flat tree; a document's any element, which the next frame then paints. */
 void visual_update_document_ink_changed(lxb_dom_document_t *doc);
 void visual_update_element_ink_changed(lxb_dom_element_t *el);
 

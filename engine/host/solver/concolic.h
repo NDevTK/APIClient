@@ -741,6 +741,12 @@ const char *concolic_input_token(ConcolicInputClass cls);
 int         concolic_path_proposals(const char *root,
                                     void (*cb)(void *ud, const char *src, const char *equals, int composable),
                                     void *ud);
+/* The running path took an arm over a value of root `root` that its own run did not: each attacker's source among the
+   root's members then has a value the path needs. */
+void        concolic_note_needed(const char *root);
+/* Each such source, handed to `cb` (NULL to count alone); answers how many. None is a path an attacker who opens the page as
+   this run did stands on. */
+int         concolic_needs_each(void (*cb)(void *ud, const char *src), void *ud);
 /* The class of the declared source `src` (asserted declared), its base's for a getter row. */
 ConcolicInputClass concolic_input_class(const char *src);
 /* The class of source path `src`, declared or not (an act's source a drive names without declaring it): a declared
@@ -750,10 +756,6 @@ ConcolicInputClass concolic_input_class_of(const char *src);
 /* Every declared attacker source (a principal and a getter row aside) whose class is not ANY, handed to `cb`
    with it; answers how many. */
 int         concolic_input_constrained_each(void (*cb)(void *ud, const char *src, ConcolicInputClass cls), void *ud);
-/* The precondition token of the first declared precondition source (concolic_declare_source_precondition, an
-   observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or that a
-   gate of its world delivers, or NULL: a path that took the arm where app state holds a value. */
-const char *concolic_path_precondition(void);
 /* Whether the running candidate's bytes enter as the whole value of a source an attack's step sets: a declared
    delivery's, a browser state's, or a member's of the state the application holds. */
 int         concolic_candidate_stated(void);
@@ -1015,7 +1017,7 @@ void        concolic_set_state_claimant(void (*claim)(const char *src));
 /* As concolic_declare_source_precondition, for state whose value the observed world holds (a reply's bytes, which
    a server answered): a sink over it is that precondition's result (concolic_source_precondition), and an arm
    against its example takes nothing as present, so it is no input a witness lists (concolic_root_assumable_any),
-   labels no path (concolic_path_precondition) and is priced as an environment unknown's
+   is priced as an environment unknown's
    (concolic_member_environment). It is never marked absent. */
 void        concolic_declare_observed_precondition(const char *component, const char *src,
                                                    SourcePreconditionKind kind);
@@ -1057,9 +1059,8 @@ const char *concolic_source_attacker_page(const char *root);
 /* The precondition token of the first precondition member of `root`, or NULL when no member declares one. */
 const char *concolic_source_precondition(const char *root);
 /* Whether `v` is unknown only through state no attacker writes: its root has members and none names an attacker
-   source (concolic_member_delivered), so each is a precondition row or an environment unknown. `*pre` is the
-   first precondition member's token, or NULL where none is one. */
-int         concolic_value_unattacked(JSValueConst v, const char **pre);
+   source (concolic_member_delivered), so each is a precondition row or an environment unknown. */
+int         concolic_value_unattacked(JSValueConst v);
 
 /* THE DECLARED DELIVERY as a report states it: the mechanism's TOKEN and the address component the payload
    rides (0 for every mechanism that is not an address). Returns 0 when this source declared none — which is a
@@ -1103,6 +1104,17 @@ int         concolic_root_lone(const char *root);
    asks to learn whether an attacker source roots it at all, so two declaring members answer 1 rather than
    crashing as concolic_source_delivery does, which must name one member's envelope. */
 int         concolic_root_delivered_any(const char *root);
+/* Does any member name one whose bytes an attacker's page supplies? A delivered member but typed text
+   (SRC_DELIVER_USER_INPUT): a person types what they like, never the attacker's bytes (docs/spec/attacker-sources.md). */
+int         concolic_root_attackers_any(const char *root);
+/* Declares the sources whose identity begins with `prefix` (static text) as ones the person's acts decide: every value
+   is what some act the path states, or its absence, makes so, and the claimant states the act where an arm needs it.
+   An arm over such a source alone (concolic_root_acts_only) rests on no condition beside those acts. Idempotent.
+   Named residual. Not covered: a dialog's answer, a picker's choice and a permission prompt's, whose arms state no act.
+   Next diff builds: each answer as an act of the person's (solver/act_record.h). Absence shows as: a fire behind
+   `confirm()` kept as a search whose `missing` names the dialog. */
+void        concolic_declare_source_acts(const char *prefix);
+int         concolic_root_acts_only(const char *root);
 /* Calls `cb` with each member of `root` that names a declared source (a delivery, a precondition or a principal),
    as a slice of `root`, in root order; answers how many. 0 for NULL. */
 int         concolic_root_declared_each(const char *root, void (*cb)(void *ud, const char *p, size_t n), void *ud);
@@ -1735,7 +1747,7 @@ void concolic_note_unsent(const char *request, int answered);
    source no gate delivers. `name` is
    the condition as the page wrote it with the arm the path took. Kinds: `held-arm` (against what this visit
    holds), `unread-arm` (nothing this visit read tells which way), `input-arm` (an attacker's source the world does not
-   deliver, for which attack_unstated refuses the proof), `request-failed` and `request-answered`. */
+   deliver), `request-failed` and `request-answered`. */
 void concolic_conditions_each(void (*cb)(void *ud, const char *kind, const char *name), void *ud);
 /* Visits every decided truth the running flow's constraint holds, once per key: the head and every frozen segment
    under it, where an entry a nearer copy of its key shadows is visited only as that copy, in the chain's order.

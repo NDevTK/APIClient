@@ -13,7 +13,7 @@
 
 static const char HTML_SPAROUTE[] =
     "<!doctype html><html><body>"
-    "<div id='srView'></div>"
+    "<div id='srView'>reports</div>"
     "<script>"
     "function srRoute() {"
     "  if (location.hash === '#/reports') {"

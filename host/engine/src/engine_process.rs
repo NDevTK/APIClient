@@ -364,6 +364,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_command(&command);
             Event::Unit
         }
+        Call::SetSeen(seen) => {
+            inst.qjs_set_seen(&seen);
+            Event::Unit
+        }
         Call::WatchProof(marker) => {
             inst.qjs_watch_proof(&marker);
             Event::Unit
@@ -409,6 +413,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::Paint => painted(inst.qjs_paint()),
         Call::PaintDocument(doc) => painted(inst.qjs_paint_document(&doc)),
         Call::PaintSerial(doc) => Event::Bytes(inst.qjs_paint_serial(&doc)),
+        Call::PaintAhead(margin) => Event::Bytes(inst.qjs_paint_ahead(margin)),
         // The process ends with this call, which gives everything the engine holds back at once. Its own teardown
         // releases it piece by piece, longer the more members it holds, for the leak census that checks a dev build.
         Call::Teardown => {

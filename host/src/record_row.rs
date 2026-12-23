@@ -8,8 +8,8 @@ use apiclient_view::endpoint::{
     GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
 };
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, EntryRow, Feed, FindingRow, Param, ParkedRow, Performer, Provenance,
-    RecordClass, Row, RowKey,
+    ApiRow, Body, BodyContent, EntryRow, Feed, FindingRow, Param, ParkedRow, PartKind, Performer,
+    Provenance, RecordClass, Row, RowKey,
 };
 
 use crate::panel_document::{RowRef, RowTone, RowView, Section};
@@ -28,7 +28,7 @@ pub struct Record {
     pub learned: u64,
     /// A finding whose attack holds only where the server sends this page at another path, which follows every one that
     /// states no such claim.
-    pub server_claim: bool,
+    pub not_asked: bool,
     /// Whether an attacker chooses a part of it.
     pub attacker: bool,
     /// What the text filter reads, in lower case: the row's own words and the engine's.
@@ -66,32 +66,51 @@ fn fields_sent(b: &Body) -> Option<String> {
     (!names.is_empty()).then(|| format!("sends {}", names.join(", ")))
 }
 
-/// What an attacker chooses of `a`.
-fn attacker_part(a: &ApiRow) -> Option<String> {
+/// What an attacker can do with `a`: choose parts of it, or make the page send it.
+pub fn attacker_part(a: &ApiRow) -> Option<String> {
+    if a.part.part == PartKind::Triggered {
+        return Some("an attacker can make the page send this".to_owned());
+    }
     let r = a.attacker.as_ref()?;
-    let part = if r.address.is_some() {
-        "the address"
-    } else if r.body.is_empty() {
-        "a header"
-    } else {
-        "the body"
-    };
-    Some(format!("an attacker chooses {part}"))
+    let mut parts: Vec<String> = r.address.iter().map(|_| "address".to_owned()).collect();
+    parts.extend(r.headers.iter().map(|(name, _)| format!("header {name}")));
+    if !r.body.is_empty() {
+        parts.push("body".to_owned());
+    }
+    Some(format!("an attacker can choose: {}", parts.join(", ")))
+}
+
+/// What the payload of `p` that ran forced on the least rested on, which no attacker's page brings about.
+pub fn forced_on(p: &ParkedRow) -> Option<Vec<String>> {
+    let forced = p.searches.iter().filter(|s| !s.missing.is_empty());
+    let least = forced.min_by_key(|s| s.missing.len())?;
+    let needs = least.missing.iter();
+    Some(
+        needs
+            .map(|m| plain_words::missing(m, &p.partition))
+            .collect(),
+    )
+}
+
+/// Whether every search of `p` ended with a payload that ran only forced.
+pub fn only_forced(p: &ParkedRow) -> bool {
+    !p.searches.is_empty() && p.searches.iter().all(|s| !s.missing.is_empty())
 }
 
 /// When the page sends `a`, what an attacker chooses of it, and whether it spends the person's session, each in a few
 /// words.
 fn when_sent(a: &ApiRow) -> Vec<String> {
-    let mut said = vec![match (a.driven, a.provenance) {
-        (true, _) => "in code this visit did not run".to_owned(),
-        (_, Provenance::Observed) => "sent on this visit".to_owned(),
-        (_, Provenance::Derived) => "sent by the page's code".to_owned(),
-        (_, Provenance::Forced) => "behind a check this visit did not pass".to_owned(),
-    }];
+    let how = match (a.driven, a.provenance) {
+        (true, _) => "in code this visit did not run",
+        (_, Provenance::Observed) => "sent on this visit",
+        (_, Provenance::Derived) => "sent by the page's code",
+        (_, Provenance::Forced) => "behind a check this visit did not pass",
+    };
+    // What an attacker has the page do says more than whether this visit did it.
+    let mut said = vec![attacker_part(a).unwrap_or_else(|| how.to_owned())];
     let acts = a.simplest().and_then(|w| w.acts.as_deref());
     said.extend(acts.and_then(after_acts));
     said.extend(a.body.as_ref().and_then(fields_sent));
-    said.extend(attacker_part(a));
     if a.credentials
         .iter()
         .any(|c| c.as_deref() == Some("include"))
@@ -184,7 +203,7 @@ pub fn observed(o: &ObservedRow) -> Record {
         },
         said,
         learned: 0,
-        server_claim: false,
+        not_asked: false,
         attacker: false,
         text,
         members: Vec::new(),
@@ -229,8 +248,8 @@ pub fn api(a: &ApiRow) -> Record {
         view,
         said,
         learned: 0,
-        server_claim: false,
-        attacker: a.attacker.is_some(),
+        not_asked: false,
+        attacker: attacker_part(a).is_some(),
         text,
         members: Vec::new(),
     }
@@ -238,6 +257,7 @@ pub fn api(a: &ApiRow) -> Record {
 
 pub fn entry(e: &EntryRow) -> Record {
     let by = match e.by {
+        _ if !e.reached => "only where the page does what it did not do on this visit",
         Performer::Victim => "a person has to do it",
         Performer::Attacker => "another page can do it",
     };
@@ -268,12 +288,16 @@ pub fn entry(e: &EntryRow) -> Record {
         &e.partition,
     ]);
     Record {
-        section: Section::EntryPoints,
+        section: if e.reached {
+            Section::EntryPoints
+        } else {
+            Section::Unreached
+        },
         view,
         said,
         learned: 0,
-        server_claim: false,
-        attacker: !e.sources.is_empty(),
+        not_asked: false,
+        attacker: e.class == RecordClass::SecurityApi,
         text,
         members: Vec::new(),
     }
@@ -281,8 +305,8 @@ pub fn entry(e: &EntryRow) -> Record {
 
 pub fn finding(f: &FindingRow) -> Record {
     let mut said = vec![];
-    if f.server_claim {
-        said.push("only if the server sends this page there".to_owned());
+    if !f.not_asked.is_empty() {
+        said.push("the server was not asked for that page".to_owned());
     }
     said.push(match &f.request {
         Some(r) => format!("{} {}", r.method, r.url),
@@ -293,9 +317,6 @@ pub fn finding(f: &FindingRow) -> Record {
     } else {
         "proven in several steps".to_owned()
     });
-    if !f.assumes.is_empty() {
-        said.push("needs a state this visit did not have".to_owned());
-    }
     let view = RowView {
         key: RowRef::Row(RowKey::Record(f.partition.clone(), f.identity)),
         lead: String::new(),
@@ -318,7 +339,7 @@ pub fn finding(f: &FindingRow) -> Record {
         view,
         said,
         learned: 0,
-        server_claim: f.server_claim,
+        not_asked: !f.not_asked.is_empty(),
         attacker: true,
         text,
         members: Vec::new(),
@@ -341,6 +362,15 @@ pub fn parked(p: &ParkedRow) -> Record {
         .filter_map(|s| plain_words::stopped_search(s, &p.search.sink))
         .collect();
     let mut said: Vec<String> = whys.into_iter().collect();
+    let forced = only_forced(p);
+    if let Some(needs) = forced_on(p) {
+        let needs = needs.join(", and ");
+        if forced {
+            said = vec![format!("needs {needs}")];
+        } else {
+            said.push(format!("a payload ran only with {needs}"));
+        }
+    }
     said.push(format!(
         "{} tried, {reached} arrived there",
         counted(tried, "payload")
@@ -361,7 +391,11 @@ pub fn parked(p: &ParkedRow) -> Record {
         lead: String::new(),
         main: record_detail::parked_sentence(p),
         sub: String::new(),
-        tone: RowTone::Attacker,
+        tone: if forced {
+            RowTone::Plain
+        } else {
+            RowTone::Attacker
+        },
     };
     let text = lower(&[
         &view.main,
@@ -369,15 +403,23 @@ pub fn parked(p: &ParkedRow) -> Record {
         &p.search.sink,
         &p.search.source,
         &p.partition,
-        "not proven",
+        if forced {
+            "not attacker reachable"
+        } else {
+            "not proven"
+        },
     ]);
     Record {
-        section: Section::Unproven,
+        section: if forced {
+            Section::Forced
+        } else {
+            Section::Unproven
+        },
         view,
         said,
         learned: 0,
-        server_claim: false,
-        attacker: true,
+        not_asked: false,
+        attacker: !forced,
         text,
         members: Vec::new(),
     }
@@ -497,7 +539,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         },
         said,
         learned: 0,
-        server_claim: false,
+        not_asked: false,
         attacker: rows.iter().any(|r| r.attacker),
         text: words.join("\n"),
         members: sent

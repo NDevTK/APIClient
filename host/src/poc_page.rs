@@ -32,8 +32,8 @@ pub struct AttackPage<'a> {
     pub policy: Option<&'a str>,
     /// Why nothing has fired, or None where the solver ran these steps and they worked.
     pub unfired: Option<String>,
-    /// What the run rested on beside its steps.
-    pub needs: Vec<String>,
+    /// What no run asked the server of the address the steps open.
+    pub not_asked: Option<String>,
     pub look: Look<'a>,
 }
 
@@ -125,8 +125,7 @@ impl AttackPage<'_> {
         }
     }
 
-    /// `part` as a step of the block: `by` (`attacker`, `person`, `server`, or `already` for what the browser holds
-    /// before) and `says`, its sentence. An attacker's holds
+    /// `part` as a step of the block: `by` (`attacker`, `person` or `server`) and `says`, its sentence. An attacker's holds
     /// `open`, an address, with the window's `name` or `in`, `frame`, where it opens in this page's frame, or `post`, the
     /// message, with the path to the frame that takes it (`windows`) and that frame's origin (`to`) where the page opened
     /// does not; a server's its answer. It is for a target opened at `address`, in a frame where one of its messages reaches it
@@ -186,7 +185,6 @@ impl AttackPage<'_> {
                 let by = match said.actor {
                     Actor::Person => "person",
                     Actor::Attacker => "attacker",
-                    Actor::State => "already",
                 };
                 (by, format!("{}.", said.text))
             }
@@ -227,8 +225,8 @@ impl AttackPage<'_> {
                 }
             )),
         }
-        if !self.needs.is_empty() {
-            top.push(format!("Works if {}.", self.needs.join(", and ")));
+        if let Some(what) = &self.not_asked {
+            top.push(format!("Not asked: {what}."));
         }
         let mut block_of = json!({
             "target": self.message_target(),
@@ -295,7 +293,7 @@ mod tests {
             origin: "https://v.test",
             policy: None,
             unfired: None,
-            needs: vec![],
+            not_asked: None,
             look: Look::Marker("123456789012345"),
         }
     }
@@ -359,7 +357,7 @@ mod tests {
         p.page = evil;
         p.policy = Some(evil);
         p.unfired = Some(evil.to_owned());
-        p.needs = vec![evil.to_owned()];
+        p.not_asked = Some(evil.to_owned());
         p.look = Look::Request(evil.to_owned());
         let page = p.page().unwrap();
         assert_eq!(steps(&page)["steps"][1]["open"], evil);
@@ -371,7 +369,7 @@ mod tests {
         assert!(!shown.contains('\u{202e}') && !shown.contains('\u{2028}'));
     }
 
-    /// What nothing proved says so first and opens the page its acts are performed in; what a proof rests on is said next;
+    /// What nothing proved says so first and opens the page its acts are performed in; what no run asked is said next;
     /// and a payload in the attacker's own address, a sender the page checks and a target reached framed are arranged.
     #[test]
     fn what_the_attacker_must_arrange() {
@@ -382,12 +380,12 @@ mod tests {
             None,
         );
         p.unfired = Some("no run did".to_owned());
-        p.needs = vec!["you are signed in".to_owned(), "x is stored".to_owned()];
+        p.not_asked = Some("whether it is sent".to_owned());
         let page = p.page().unwrap();
         let first = page.split_once("</h1>\n").unwrap().1;
         assert!(first.starts_with(
-            "<p class=\"note\">Nothing has fired: no run did.</p>\n<p class=\"note\">Works if you are signed in, and x is \
-             stored.</p>\n<p class=\"note\" id=\"place\">Host this page on https://v.test.a.example."
+            "<p class=\"note\">Nothing has fired: no run did.</p>\n<p class=\"note\">Not asked: whether it is sent.\
+             </p>\n<p class=\"note\" id=\"place\">Host this page on https://v.test.a.example."
         ));
         let poc = steps(&page);
         assert_eq!(poc["host"]["origin"], "https://v.test.a.example");
@@ -407,17 +405,6 @@ mod tests {
             poc["steps"][1]["says"],
             "opens https://v.test/p again in a new window."
         );
-        let held = r#"[{"step":"state","source":"document.cookie","value":"a=1","by":["plain-http"]},
-            {"step":"open","address":"https://v.test/p"}]"#;
-        let page = proof(None, Some(held)).page().unwrap();
-        let poc = steps(&page);
-        assert_eq!(poc["steps"][0]["by"], "already");
-        let says = poc["steps"][0]["says"].as_str().unwrap();
-        assert!(
-            says.starts_with("document.cookie must already hold a=1 ("),
-            "{says}"
-        );
-        assert!(page.contains("<meta name=\"referrer\" content=\"no-referrer\">"));
         assert_eq!(proof(Some("not json"), None).page(), None);
     }
 }

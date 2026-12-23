@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use apiclient_zone::egress_policy::Answerer;
 
-use crate::fetch::{Act, Answer};
+use crate::fetch::{Act, Answer, Stop};
 use crate::operations::OperationAct;
 
 /// An answered act's identity: the request a fetch's hop sends, or the operation an instance asks of a document
@@ -30,6 +30,8 @@ enum Recorded {
 #[derive(Default)]
 pub struct AnswerRecord {
     answers: HashMap<Identity, (Answerer, Recorded, Option<String>)>,
+    /// The person's acts the newest of which ended with no reply, and with what.
+    stops: HashMap<Act, Stop>,
 }
 
 impl AnswerRecord {
@@ -68,6 +70,9 @@ impl AnswerRecord {
     }
 
     pub fn keep_reply(&mut self, act: &Act, by: Answerer, a: &Answer, grant: Option<String>) {
+        if by == Answerer::Person {
+            self.stops.remove(act);
+        }
         self.keep(
             Identity::Fetch(act.clone()),
             by,
@@ -76,12 +81,27 @@ impl AnswerRecord {
         );
     }
 
-    pub fn reply_for(&self, act: &Act, asker: Answerer) -> Option<(Answer, Option<String>)> {
+    /// The person's act ended with `s` and no reply.
+    pub fn keep_stop(&mut self, act: &Act, s: Stop) {
+        self.stops.insert(act.clone(), s);
+    }
+
+    /// The reply to `act`, or for a re-execution what stopped the person's, which its world read in the reply's place. The
+    /// tool's own act is not answered by it.
+    #[allow(clippy::type_complexity)]
+    pub fn reply_for(
+        &self,
+        act: &Act,
+        asker: Answerer,
+    ) -> Option<(Result<Answer, Stop>, Option<String>)> {
+        if let Some(s) = self.stops.get(act).filter(|_| asker == Answerer::Record) {
+            return Some((Err(s.clone()), None));
+        }
         let (r, g) = self.recorded_for(&Identity::Fetch(act.clone()), asker)?;
         let Recorded::Reply(a) = r else {
             unreachable!("a fetch's identity holds a reply: keep_reply writes the two together")
         };
-        Some((a.clone(), g.cloned()))
+        Some((Ok(a.clone()), g.cloned()))
     }
 
     /// The person's timeline's completion of operation `op`. Only the person's is kept: the person's instance runs

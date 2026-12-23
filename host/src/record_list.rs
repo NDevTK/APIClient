@@ -178,12 +178,19 @@ impl RecordList {
             attacker: false,
             sort: Sort::Address,
             list: BTreeSet::new(),
-            // What names no endpoint is a heading with its count until the person looks into it.
+            // What names no endpoint, and what no attacker reaches, is a heading with its count until the person looks
+            // into it.
             page: None,
             folded: [
-                [Section::Pages, Section::Undetermined, Section::Assets]
-                    .map(all_of)
-                    .into(),
+                [
+                    Section::Forced,
+                    Section::Unreached,
+                    Section::Pages,
+                    Section::Undetermined,
+                    Section::Assets,
+                ]
+                .map(all_of)
+                .into(),
                 BTreeSet::new(),
             ],
             tallies: BTreeMap::new(),
@@ -243,7 +250,7 @@ impl RecordList {
             String::new()
         };
         let h = self.heading_of(key, r);
-        (h, r.server_claim, (by, r.learned), key.clone())
+        (h, r.not_asked, (by, r.learned), key.clone())
     }
 
     /// Whether the person's filter and the attacker's one let `r` stand in the list.
@@ -860,9 +867,10 @@ mod tests {
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, ApiRow, AttackerRoots, Domain, Example, FindingDelivery, FindingRow,
-        LeftRequest, Param, ParkedRow, Provenance, RecordClass, Root, Search, Segment,
-        UrlAuthority, Verification, Witness,
+        AddressRoot, ApiRow, Assumption, AttackerPart, AttackerRoots, Delivery, Domain, Example,
+        FindingDelivery, FindingRow, LeftRequest, Missing, Param, ParkedRow, ParkedSearch,
+        PartKind, Provenance, RecordClass, RequestPart, Root, Search, Segment, UrlAuthority,
+        Verification, Witness,
     };
 
     fn api(digest: u128, address: &str) -> Row {
@@ -896,6 +904,12 @@ mod tests {
             destinations: vec![],
             url_authority: UrlAuthority::Unknown,
             needs: None,
+            part: apiclient_view::surface::AttackerPart {
+                part: apiclient_view::surface::PartKind::Opened,
+                victim_act: Some(false),
+                triggers: vec![],
+            },
+            safe_method: true,
             assumes: None,
             input_class: None,
             params: vec![],
@@ -1011,7 +1025,7 @@ mod tests {
     }
 
     /// A finding row, a request finding where `request` states the request that left.
-    fn finding_row(digest: u128, request: Option<LeftRequest>, server_claim: bool) -> Row {
+    fn finding_row(digest: u128, request: Option<LeftRequest>, not_asked: bool) -> Row {
         Row::Finding(Box::new(FindingRow {
             partition: "https://a.test".to_owned(),
             identity: Identity {
@@ -1038,9 +1052,12 @@ mod tests {
             delivery: FindingDelivery::default(),
             pinned_sources: None,
             acts: None,
-            assumes: vec![],
             input_class: vec![],
-            server_claim,
+            not_asked: if not_asked {
+                vec![RequestPart::Path]
+            } else {
+                vec![]
+            },
             attack: "[]".to_owned(),
             recipe_digest: "ab".to_owned(),
             recipe: "00".to_owned(),
@@ -1048,6 +1065,10 @@ mod tests {
     }
 
     fn parked_row(sink: &str) -> Row {
+        parked_with(sink, vec![])
+    }
+
+    fn parked_with(sink: &str, searches: Vec<ParkedSearch>) -> Row {
         Row::Parked(Box::new(ParkedRow {
             partition: "https://a.test".to_owned(),
             search: Search {
@@ -1055,7 +1076,7 @@ mod tests {
                 source: "location.hash".to_owned(),
             },
             class: RecordClass::SinkFinding,
-            searches: vec![],
+            searches,
         }))
     }
 
@@ -1072,14 +1093,64 @@ mod tests {
         let v = l.view(room(10), &feed, &[]);
         assert_eq!(v.rows.len(), 5, "{:?}", mains(&v));
         assert!(v.rows[0].main.ends_with("Proven (2)"));
-        assert!(!v.rows[1].sub.contains("only if the server"));
-        assert!(v.rows[2].sub.starts_with("only if the server"));
+        assert!(!v.rows[1].sub.contains("the server was not asked"));
+        assert!(v.rows[2].sub.starts_with("the server was not asked"));
         assert!(v.rows[3].main.ends_with("Reached, not proven (1)"));
         assert!(v.rows[3].sub.contains("not mean"));
         assert_eq!(l.count(Section::Proven), (2, 2));
     }
 
-    /// The attacker's filter leaves the requests an attacker chooses a part of, under what the person typed, and gives the
+    /// A payload that ran only with something forced stands apart from what an attacker reaches, folded, and is no
+    /// unproven search; one another run still searches for stays with those.
+    #[test]
+    fn what_ran_only_forced_stands_apart() {
+        let search = |missing: &[&str]| ParkedSearch {
+            tried: 1,
+            reached: 1,
+            over: !missing.is_empty(),
+            why: (!missing.is_empty()).then(|| "forced".to_owned()),
+            missing: missing
+                .iter()
+                .map(|name| Missing {
+                    of: Assumption {
+                        kind: "absent-arm".to_owned(),
+                        name: (*name).to_owned(),
+                    },
+                    by: vec![],
+                })
+                .collect(),
+            sender_demand: vec![],
+            policy_blocks: vec![],
+            delivery: FindingDelivery::default(),
+        };
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
+        let two = search(&["location.search", "navigator.webdriver"]);
+        feed.upsert(parked_with("eval", vec![two, search(&["location.search"])]));
+        feed.upsert(parked_with(
+            "innerHTML",
+            vec![search(&["location.search"]), search(&[])],
+        ));
+        l.fold(&feed);
+        assert_eq!(l.count(Section::Unproven).0, 1);
+        let v = l.view(room(10), &feed, &[]);
+        assert_eq!(v.rows.len(), 3, "{:?}", mains(&v));
+        assert!(v.rows[0].main.ends_with("Reached, not proven (1)"));
+        assert!(v.rows[1].main.contains("innerHTML") && v.rows[1].tone == RowTone::Attacker);
+        assert!(v.rows[2].main.ends_with("Not attacker reachable (1)"));
+        l.act(PanelIntent::Row(2), &v).unwrap();
+        let v = l.view(room(10), &feed, &[]);
+        assert_eq!(v.rows[3].tone, RowTone::Plain);
+        assert!(
+            v.rows[3]
+                .sub
+                .starts_with("needs the query of the page's address to be other"),
+            "{}",
+            v.rows[3].sub
+        );
+        assert!(!v.rows[3].sub.contains("webdriver"));
+    }
+
+    /// The attacker's filter leaves the requests an attacker chooses a part of or makes the page send, under what the person typed, and gives the
     /// rest back.
     #[test]
     fn what_an_attacker_has_a_part_in_is_a_filter() {
@@ -1094,16 +1165,60 @@ mod tests {
             body: vec![],
             victim_act: false,
         });
+        a.part.part = PartKind::Shaped;
+        put(&mut feed, Row::Api(a));
+        let Row::Api(mut a) = api(3, "/sent") else {
+            unreachable!()
+        };
+        a.part = AttackerPart {
+            part: PartKind::Triggered,
+            victim_act: None,
+            triggers: vec![Delivery {
+                victim_act: true,
+                sources: r#"[{"source":"message.data","delivery":"cross-document-message"}]"#
+                    .to_owned(),
+            }],
+        };
+        a.safe_method = false;
+        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false, None, 200)
+            .iter()
+            .map(|l| format!("{} {}", l.label, l.value))
+            .collect();
+        for line in [
+            " an attacker can make the page send this",
+            "method GET may change something on the server",
+            "takes a message from the attacker's page",
+            "and an act of the person's on the page",
+        ] {
+            assert!(said.iter().any(|s| s == line), "{line} in {said:?}");
+        }
+        // One no run fed that alone has sent is a learned request like any other.
+        let mut unproven = a.clone();
+        unproven.identity.digest = 4;
+        unproven.part.part = PartKind::Unproven;
+        let unproven = Row::Api(unproven);
+        let lines = record_detail::lines(&unproven, false, None, 200);
+        assert!(!lines.iter().any(|l| l.value.contains("attacker")));
+        assert_eq!(
+            record_detail::copy(&unproven, crate::record_detail::CopyForm::Page, &[]),
+            None
+        );
+        put(&mut feed, unproven);
         put(&mut feed, Row::Api(a));
         assert!(l.fold(&feed));
         let v = l.view(room(10), &feed, &[]);
-        assert_eq!((v.attacker, v.rows.len()), (Some(false), 3));
+        assert_eq!((v.attacker, v.rows.len()), (Some(false), 5));
         l.act(PanelIntent::Attacker, &v).unwrap();
         let v = l.view(room(10), &feed, &[]);
-        assert_eq!((v.attacker, v.rows.len()), (Some(true), 2));
+        assert_eq!((v.attacker, v.rows.len()), (Some(true), 3));
         assert!(v.rows[1].main.contains("/chosen"));
+        assert!(
+            v.rows[2]
+                .sub
+                .starts_with("an attacker can make the page send this")
+        );
         l.act(PanelIntent::Attacker, &v).unwrap();
-        assert_eq!(l.view(room(10), &feed, &[]).rows.len(), 3);
+        assert_eq!(l.view(room(10), &feed, &[]).rows.len(), 5);
     }
 
     /// Rows sort by address, or in the order learned; a replaced row keeps its place in that order, and a removed one
@@ -1570,7 +1685,7 @@ mod tests {
         assert_eq!(sub(&l, 0), format!("each {link}"));
         assert_eq!(sub(&l, 1), "");
         l.filter(&Words::of("server"));
-        assert!(sub(&l, 0).starts_with("each only if the server"));
+        assert!(sub(&l, 0).starts_with("each the server was not asked"));
         l.filter(&Words::default());
         for d in 1..20 {
             feed.remove(&finding_row(d, None, false).key());

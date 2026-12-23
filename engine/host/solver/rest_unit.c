@@ -40,6 +40,10 @@
    ceiling, bound (2), is not yet asserted: an offer's own layout reads run whole inside it. */
 #define REST_UNIT_PAINT_OFFERS_N   16u
 
+/* Kept offers passed over per rest point, 4096: the collector's step, a like number of loads. A placeholder, not a value: what
+   sets it is the thread time of such a step on real sites. */
+#define REST_UNIT_PAINT_KEPT_OFFERS_N   4096u
+
 /* Bytes a style sheet parse tokenizes per suspension, 8192. The floor is a suspension's cost, a return out of
    lexbor's parse and a resume, which a few KiB amortize. The ceiling is bound (2): at core/timing/thread_work.h's
    490 units per KiB, 8 KiB charge 3920, under a tenth of the quantum and under the drive's work allowance. */
@@ -118,6 +122,7 @@ size_t rest_unit_items(RestUnitKind kind)
         break;
     case REST_UNIT_GC_WORK:     n = REST_UNIT_GC_WORK_N;     break;
     case REST_UNIT_PAINT_OFFERS: n = REST_UNIT_PAINT_OFFERS_N; break;
+    case REST_UNIT_PAINT_KEPT_OFFERS: n = REST_UNIT_PAINT_KEPT_OFFERS_N; break;
     case REST_UNIT_CSSOM_INPUT: n = REST_UNIT_CSSOM_INPUT_N; break;
     case REST_UNIT_DECODE_BYTES: n = REST_UNIT_DECODE_BYTES_N; break;
     case REST_UNIT_ORPHAN_ENTRIES: n = REST_UNIT_ORPHAN_ENTRIES_N; break;

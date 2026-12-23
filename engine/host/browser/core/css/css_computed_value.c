@@ -3377,18 +3377,23 @@ double css_computed_opacity(lxb_dom_element_t *el)
     return out;
 }
 
+/* `id`'s computed text on `el`, borrowed from the record; its row always derives one. */
+static const char *cv_text(lxb_dom_element_t *el, CssPropertyId id)
+{
+    const char *v = cv_value(el, id).text;
+
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_TEXT && v != NULL,
+            "the computed `%s` came back as no text; its row derives one", css_property_name(id));
+    return v;
+}
+
 bool css_computed_filter_is_none(lxb_dom_element_t *el, const char *name)
 {
-    char *v;
-    bool none;
+    bool backdrop = strcmp(name, "backdrop-filter") == 0;
 
-    DCHECKF(strcmp(name, "filter") == 0 || strcmp(name, "backdrop-filter") == 0,
+    DCHECKF(backdrop || strcmp(name, "filter") == 0,
             "`%s` is not one of the two properties whose value is filter-effects-1 §5's grammar", name);
-    v = css_computed_value(el, name);
-    DCHECKF(v != NULL, "the computed `%s` came back as no value; its row derives one", name);
-    none = css_filter_is_none(v);
-    free(v);
-    return none;
+    return css_filter_is_none(cv_text(el, backdrop ? CSS_PROPERTY_BACKDROP_FILTER : CSS_PROPERTY_FILTER));
 }
 
 FilterEffect *css_computed_filter_effects(lxb_dom_element_t *el, const char *name, uint32_t *n)
@@ -3424,13 +3429,12 @@ static bool cv_list_next(const char *s, size_t *pos, const char **item, size_t *
 
 bool css_computed_has_mask(lxb_dom_element_t *el)
 {
-    char *v = css_computed_value(el, "mask-image");
+    const char *v = cv_text(el, CSS_PROPERTY_MASK_IMAGE);
     size_t pos = 0, len;
     const char *item;
     bool any = false;
 
     while (!any && cv_list_next(v, &pos, &item, &len)) any = !(len == 4 && strncasecmp(item, "none", 4) == 0);
-    free(v);
     return any;
 }
 
@@ -3515,17 +3519,20 @@ bool css_computed_transform_box_is_content(lxb_dom_element_t *el)
     return k == CSS_KEYWORD_CONTENT_BOX || k == CSS_KEYWORD_FILL_BOX;
 }
 
+bool css_computed_will_change_is_auto(lxb_dom_element_t *el)
+{
+    return strcasecmp(cv_text(el, CSS_PROPERTY_WILL_CHANGE), "auto") == 0;
+}
+
 bool css_computed_will_change_names(lxb_dom_element_t *el, const char *property)
 {
-    char *v = css_computed_value(el, "will-change");
     const char *p;
     size_t n = strlen(property);
     bool found = false;
 
-    DCHECK(v != NULL, "css-will-change-1 §2's computed `will-change` came back as no value; its row derives one");
     /* `auto | <animateable-feature>#`: comma-separated, each feature one identifier, compared "ASCII
        case-insensitive" as §2's <custom-ident> arm states. */
-    for (p = v; *p != '\0' && !found;) {
+    for (p = cv_text(el, CSS_PROPERTY_WILL_CHANGE); *p != '\0' && !found;) {
         const char *s, *e;
 
         while (*p == ' ' || *p == '\t' || *p == '\n' || *p == ',') p++;
@@ -3535,35 +3542,29 @@ bool css_computed_will_change_names(lxb_dom_element_t *el, const char *property)
         while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n')) e--;
         found = (size_t)(e - s) == n && strncasecmp(s, property, n) == 0;
     }
-    free(v);
     return found;
 }
 
 unsigned css_computed_contain(lxb_dom_element_t *el)
 {
-    char *v = css_computed_value(el, "contain");
+    const char *v = cv_text(el, CSS_PROPERTY_CONTAIN);
     bool ok;
     unsigned bits = 0;
 
-    DCHECK(v != NULL, "css-contain-2 §2's computed `contain` came back as no value; its row derives one always");
     ok = css_contain_parse(v, &bits);
     DCHECKF(ok, "css-contain-2 §2's computed `contain` `%s` is not in the grammar its own derivation writes", v);
-    free(v);
     return bits;
 }
 
 unsigned css_computed_container_type(lxb_dom_element_t *el)
 {
-    char *v = css_computed_value(el, "container-type");
+    const char *v = cv_text(el, CSS_PROPERTY_CONTAINER_TYPE);
     bool ok;
     unsigned bits = 0;
 
-    DCHECK(v != NULL, "CSS Conditional 5 §5.1's computed `container-type` came back as no value; its row derives "
-                      "one always");
     ok = css_container_type_parse(v, &bits);
     DCHECKF(ok, "CSS Conditional 5 §5.1's computed `container-type` `%s` is not in the grammar its own derivation "
                 "writes", v);
-    free(v);
     return bits;
 }
 

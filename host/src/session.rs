@@ -44,6 +44,7 @@ use apiclient_engine::abi::{
     ENGINE_STEP_DONE, ENGINE_STEP_PARKING, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD,
     EVENT_LOOP_WORK_PER_MS, InitFacts,
 };
+use apiclient_engine::ahead::{Ahead, AheadInk};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text, room_is_short};
 use apiclient_engine::protocol::{
     Grade, PERSON_KEY_ALT, PERSON_KEY_ALT_GRAPH, PERSON_KEY_CAPS_LOCK, PERSON_KEY_CONTROL,
@@ -107,6 +108,7 @@ use crate::registry::{
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::result_delta;
+use crate::scrolled::Scrolled;
 use crate::send_form::{Reply, Sent};
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
@@ -129,6 +131,10 @@ const PEER_RECORD_LATENCY_WORK: u64 = 5_000_000;
 /// up to PICK_LAG + 1 solving steps are out at once. A constant, so no host's core count sets what a step is paid.
 /// A placeholder: no measurement chose it.
 const PICK_LAG: u64 = 3;
+
+/// How long the page in view works without a rest before the window says so: the length from which Long Tasks API §1
+/// Introduction counts a task as one the person notices.
+const LONG_TASK: Duration = Duration::from_millis(50);
 
 /// How long the person waits on a page that is asked to unload, as Chrome does (render_frame_host_impl.cc's
 /// kUnloadTimeout, 500 ms): on a check if unloading is canceled, before a navigation's fetch or a close of the browser
@@ -290,6 +296,17 @@ enum Clears {
     Req(u32),
 }
 
+/// Whose request a waiting route's load makes (`load_route`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RouteAsk {
+    /// The attack's own open of a claimed address.
+    Outside,
+    /// The person's navigation from another page, made again.
+    Navigated,
+    /// A person typing the address.
+    Typed,
+}
+
 /// How a document's load ended, as seating reads it: the zone's refusal, Fetch's network error, or the
 /// response's URL, header list and bytes (fetched now, or held from the instance's own load).
 enum Load {
@@ -443,6 +460,8 @@ enum Then {
         address: String,
         record: DocRecord,
         claim: Option<(String, Identity)>,
+        /// How it is asked for.
+        ask: RouteAsk,
     },
     /// Shows the reply of the person's send of this number in the solver panel's form.
     PersonSend(u64),
@@ -665,6 +684,8 @@ struct Instance {
     left: bool,
     /// The unload of the document it left ended (`unload.done`).
     unloaded: bool,
+    /// Since when the page it shows the person is at work without a rest.
+    busy: Option<Instant>,
     /// Its page is left and unloaded, so its frontier is written down and its process ends (end_left).
     ends: bool,
     /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
@@ -689,8 +710,9 @@ struct Instance {
     seated: Instant,
     /// How its clock keeps real time; None for a solving instance, whose clock is work alone.
     pace: Option<Pace>,
-    /// The serial of the last frame the zone took of each document it holds (qjs_paint_serial), "" its root's.
-    painted: BTreeMap<String, u64>,
+    /// The serial and the content of the last frame the zone took of each document it holds (qjs_paint_serial), "" its
+    /// root's: a child document's frame is of its embedder's content alone.
+    painted: BTreeMap<String, (u64, u64)>,
     /// The person's acts the zone handed it that it has not yet stated performed: the zone's record a `person.act`
     /// notice is attested against (attest_person_act).
     handed: VecDeque<HandedAct>,
@@ -895,6 +917,12 @@ struct PageView {
     /// The document whose last frame was withheld, being blank and the document still loading.
     withheld: Option<(InstanceId, String)>,
     surfaces: BTreeMap<String, Picture>,
+    /// The page as the person scrolled it while its own frame is not there yet, and the picture of that, which `last` is
+    /// behind.
+    scrolled: Scrolled,
+    slid: Option<Picture>,
+    /// The serial of the page's frame `last` is, None where that is another page's or none.
+    marked: Option<u64>,
     /// Device pixels per CSS pixel, the scale of every picture the zone composes (environment.rs).
     ratio: f64,
     /// How many context menus were opened, which numbers them, and what the open one is over: the instance, and the
@@ -921,12 +949,23 @@ struct Mouse {
     held: bool,
 }
 
+/// The page past the window's edges as it was asked of the engine process `peer`.
+struct Reading {
+    peer: u64,
+    margin: i32,
+    asked: Instant,
+}
+
 /// The pointer over what says nothing of it.
 const ARROW: Cursor = Cursor::Named(CursorIcon::Default);
 
 /// The time between two moves handed to a document: a frame at the refresh rate the engine models (rendering.c's 60 Hz),
 /// since Chrome dispatches the moves of a frame as one before it renders.
 const MOVE_EVERY: Duration = Duration::from_micros(16_667);
+
+/// How much of the page is read past each edge of the window, in windows. A choice: a turn of the wheel is a seventh of one
+/// or less, and a page's frame for it takes a second or two at the most on the largest pages measured.
+const AHEAD_WINDOWS: u32 = 1;
 
 /// A person's world and the solving browsing context group re-executing it (ROOT_NAME's group). Each document of
 /// the person's world has its counterpart there under the same creation path below the root (operations.rs's
@@ -1641,6 +1680,8 @@ impl PageView {
         self.panel.findings.proof_is(ProofRun::NoPage);
         self.history.document_gone();
         self.owed.clear();
+        self.scrolled.drop_waiting();
+        self.slid = None;
         self.page_loads = false;
         self.navigates = None;
         self.shown.loading = false;
@@ -1687,7 +1728,31 @@ impl PageView {
         let page = self.page.as_ref();
         let last = self.last.as_ref();
         let last = last.filter(|l| self.root == Some(l.at) && page == Some(&l.document))?;
-        Some((&last.document, &last.picture))
+        Some((&last.document, self.slid.as_ref().unwrap_or(&last.picture)))
+    }
+
+    /// Shows the page, scrolled as the person has it.
+    fn show_page(&mut self) {
+        let Some(last) = &self.last else {
+            return;
+        };
+        let surfaces = &self.surfaces;
+        let child = |document: &str| {
+            let of = surfaces.get(document).filter(|c| c.framed)?;
+            Some(flat(of, surfaces))
+        };
+        self.slid = self
+            .scrolled
+            .picture(&last.picture, child)
+            .filter(|_| self.root == Some(last.at));
+        let shown = match &self.slid {
+            Some(p) => Picture {
+                layers: Vec::new(),
+                ..p.clone()
+            },
+            None => composed(&last.picture, surfaces),
+        };
+        (self.show)(Some(shown));
     }
 
     /// Owes the pointer act `p` of the page's area to the documents it concerns: the one under it, or the one a press in
@@ -1881,6 +1946,8 @@ pub struct Session {
     routes_declared: u64,
     /// The address each route's load ended at, where a redirect made it another: its document's.
     route_landed: BTreeMap<String, String>,
+    /// What each route document seated began from (`route_start`), as digests: the same start is the same run.
+    routes_seated: BTreeSet<[u8; 32]>,
     /// The findings' claims about a server that were put to the egress decision, by origin, each with whether it was
     /// refused. None is put to it twice, however its load ended, except a refused one after the person's next grant.
     claims: BTreeMap<(String, Identity), bool>,
@@ -1947,19 +2014,30 @@ fn surfaces_of(
     p: &Picture,
     doc: &str,
 ) -> Result<(), EngineFailure> {
+    p.layers
+        .iter()
+        .try_for_each(|l| embeds(reg, creating, at, l, doc))
+}
+
+/// surfaces_of for one layer.
+fn embeds(
+    reg: &Registry,
+    creating: &BTreeMap<Named, String>,
+    at: InstanceId,
+    l: &PaintLayer,
+    doc: &str,
+) -> Result<(), EngineFailure> {
+    let PaintLayer::Surface { document, .. } = l else {
+        return Ok(());
+    };
     let group = reg.group(at).expect("a painting instance is in a group");
-    for l in &p.layers {
-        if let PaintLayer::Surface { document, .. } = l {
-            let container = reg
-                .container_of(at, document)
-                .or_else(|| creating.get(&(group, document.clone())).map(String::as_str));
-            refuse_unless(
-                container == Some(doc),
-                format!("a picture of {doc} embeds {document}, which is not a child of it"),
-            )?;
-        }
-    }
-    Ok(())
+    let container = reg
+        .container_of(at, document)
+        .or_else(|| creating.get(&(group, document.clone())).map(String::as_str));
+    refuse_unless(
+        container == Some(doc),
+        format!("a picture of {doc} embeds {document}, which is not a child of it"),
+    )
 }
 
 /// `p` with each child's picture composed in at its surface (compositor::flatten), each child composed first; a
@@ -2113,8 +2191,7 @@ pub fn seat_document(
     }
     inst.qjs_set_referenced(referenced)?;
     inst.qjs_set_arrival(arrival)?;
-    // The attacker's site where the person configured none: RFC 2606's `attacker.test`, which no victim lists
-    // and no server answers. Named residual. Not covered: a site the person configures, and its check (one
+    // The attacker's site where the person configured none. Named residual. Not covered: a site the person configures, and its check (one
     // uncredentialed GET of a fresh name under it, no redirect followed). Next diff builds the setting in the
     // host's chrome and that check through the zone's fetch. Its absence shows as every run stating this site.
     inst.qjs_set_attacker_site(ATTACKER_SITE.as_bytes())?;
@@ -2127,6 +2204,9 @@ pub fn seat_document(
     }
     if let Some(record) = begin.history {
         inst.qjs_seat_history_entry(record)?;
+    }
+    if let Some(seen) = begin.seen {
+        inst.qjs_set_seen(seen)?;
     }
     inst.qjs_begin(begin.recipes, begin.writer)
 }
@@ -2142,6 +2222,9 @@ pub struct Begin<'a> {
     pub proof: Option<&'a str>,
     /// The session history entry the document stands at (navigation_controller.rs's `seat_record`).
     pub history: Option<&'a str>,
+    /// How the server was seen to tell the document's load from an attack's open of it (pay.rs's seen_text); None for a
+    /// document that open loaded.
+    pub seen: Option<&'a str>,
 }
 
 impl<'a> Begin<'a> {
@@ -2154,6 +2237,7 @@ impl<'a> Begin<'a> {
             writer: b"",
             proof: None,
             history: None,
+            seen: None,
         }
     }
 
@@ -2167,6 +2251,7 @@ impl<'a> Begin<'a> {
                 writer: r.writer.as_bytes(),
                 proof: None,
                 history: r.history.as_deref(),
+                seen: None,
             },
             None => Begin::fresh(digest),
         }
@@ -2356,6 +2441,7 @@ impl Session {
             waiting_routes: BTreeMap::new(),
             routes_declared: 0,
             route_landed: BTreeMap::new(),
+            routes_seated: BTreeSet::new(),
             claims: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
@@ -2700,6 +2786,9 @@ impl Session {
             last: None,
             withheld: None,
             surfaces: BTreeMap::new(),
+            scrolled: Scrolled::default(),
+            slid: None,
+            marked: None,
             ratio: display.ratio,
             menus: 0,
             menu_at: None,
@@ -2914,6 +3003,7 @@ impl Session {
             seated_at: None,
             after_unload: None,
             unloaded: false,
+            busy: None,
             ends: false,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
@@ -3101,10 +3191,45 @@ impl Session {
         }
     }
 
+    /// Where the work on the page in view stands, the one state the toggle and the panel show. The solving instances of pages
+    /// the person left count for nothing here; one that rests until something new reaches it has run what it could.
+    fn solver(&self) -> Solver {
+        let loading = self.view.as_ref().is_some_and(|v| v.shown.loading);
+        let of = |i: &usize| !self.instances[*i].observed && self.stage(*i) != 2;
+        let own: Vec<State> = (0..self.instances.len())
+            .filter(of)
+            .map(|i| self.instances[i].state)
+            .collect();
+        let busy = |x: &Instance| x.busy.is_some_and(|t| t.elapsed() >= LONG_TASK);
+        if !self.waiting_trunks.is_empty() {
+            Solver::Waiting
+        } else if own.is_empty() || own.contains(&State::Running) {
+            Solver::Running
+        } else if own.iter().all(|s| *s == State::Gone) {
+            Solver::Stopped
+        } else if loading || self.instances.iter().any(busy) {
+            Solver::Page
+        } else {
+            Solver::Done
+        }
+    }
+
+    /// When the page in view, at work now, will have been so for LONG_TASK, while the window says it is done.
+    fn busy_due(&self) -> Option<Instant> {
+        let done = self
+            .view
+            .as_ref()
+            .is_some_and(|v| v.panel.solver == Solver::Done);
+        let since = self.instances.iter().filter_map(|x| x.busy);
+        since.map(|t| t + LONG_TASK).min().filter(|_| done)
+    }
+
     /// Each instance's standing in the sharing of the system's room: the person's pages in view, what has work to run, and
     /// what has none.
     fn stand(&mut self) {
         for x in &mut self.instances {
+            x.busy = (x.observed && !x.left && x.state == State::Running)
+                .then(|| x.busy.unwrap_or_else(Instant::now));
             if x.process.peer_id().is_none() {
                 continue;
             }
@@ -3201,6 +3326,7 @@ impl Session {
                 v.page = None;
                 v.leaving = None;
                 v.owed.clear();
+                v.scrolled.drop_waiting();
                 v.check = None;
             }
             // The close supersedes a check of the page's unloading that was not written yet, a navigation's or the quit's.
@@ -3257,6 +3383,7 @@ impl Session {
         let mut pick_of: BTreeMap<usize, u64> = BTreeMap::new();
         // A held pick's step, or None for an instance that failed on it, whose pick is absorbed with no turn.
         let mut held: BTreeMap<u64, (usize, Option<i32>)> = BTreeMap::new();
+        let mut reading: Option<Reading> = None;
         loop {
             self.take_close_requests();
             self.take_second_starts();
@@ -3285,6 +3412,7 @@ impl Session {
             let paced_due = self.pay_waits();
             let early_due = self.zone.start_due(&mut self.net, Instant::now());
             self.hand_person_acts(&out);
+            let ahead_due = self.ask_ahead(&mut out, &mut reading);
             let move_due = self
                 .view
                 .as_ref()
@@ -3414,6 +3542,7 @@ impl Session {
                 .collect();
             for (peer, i) in lost {
                 out.remove(&peer);
+                reading.take_if(|r| r.peer == peer);
                 if let Some(&k) = pick_of.get(&i) {
                     held.insert(k, (i, None));
                 }
@@ -3436,9 +3565,11 @@ impl Session {
                 .into_iter()
                 .chain(paced_due)
                 .chain(move_due)
+                .chain(ahead_due)
                 .chain(early_due)
                 .chain(quit_due)
                 .chain(self.close_due())
+                .chain(self.busy_due())
                 .min();
             let next = self.pump.next_any(due).unwrap_or_else(|| {
                 assert!(
@@ -3486,6 +3617,22 @@ impl Session {
                 self.fail_instance(x, f);
                 continue;
             };
+            if let Some(r) = reading.take_if(|r| r.peer == peer) {
+                match self.named(i, |s| s.instances[i].process.ahead_event(ev)) {
+                    Ok(None) => reading = Some(r),
+                    answered => {
+                        out.remove(&peer);
+                        let taken = answered.and_then(|a| {
+                            let a = a.expect("no answer is the arm above");
+                            self.named(i, |s| s.take_ahead(i, &r, a))
+                        });
+                        if let Err(f) = taken {
+                            self.fail_instance(i, f);
+                        }
+                    }
+                }
+                continue;
+            }
             let step = match self.named(i, |s| s.instances[i].process.step_event(ev)) {
                 Ok(None) => continue,
                 Ok(Some(step)) => Some(step),
@@ -3599,6 +3746,7 @@ impl Session {
     /// person's answer to the wait. The instance states each act it performs as `person.act`, at its target and
     /// due point, which `relay_person_act` hands the solving instance re-executing that world.
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
+        let solver = self.solver();
         let Some(v) = &mut self.view else {
             return;
         };
@@ -3624,28 +3772,45 @@ impl Session {
                     delta,
                     modifiers,
                 } => {
-                    let (doc, client) = match v.seen() {
+                    let over = client;
+                    let (doc, client, page) = match v.seen() {
                         Some((root, last)) => {
                             let (doc, at) = documents_at(root, last, &v.surfaces, v.ratio, client)
                                 .pop()
                                 .expect("the top-level document is under every point");
-                            (Some(doc), at)
+                            let page = doc == root;
+                            (Some(doc), at, page)
                         }
                         None => continue,
                     };
-                    if let Some((
-                        waiting,
-                        PersonAct::Wheel {
-                            delta: sum,
-                            modifiers: held,
-                            ..
-                        },
-                    )) = v.owed.back_mut()
-                        && *waiting == doc
-                        && *held == modifiers
-                        && (sum.0 + delta.0, sum.1 + delta.1) != (0.0, 0.0)
-                    {
-                        *sum = (sum.0 + delta.0, sum.1 + delta.1);
+                    let added = match v.owed.back_mut() {
+                        Some((
+                            waiting,
+                            PersonAct::Wheel {
+                                delta: sum,
+                                modifiers: held,
+                                ..
+                            },
+                        )) if *waiting == doc
+                            && *held == modifiers
+                            && (sum.0 + delta.0, sum.1 + delta.1) != (0.0, 0.0) =>
+                        {
+                            *sum = (sum.0 + delta.0, sum.1 + delta.1);
+                            true
+                        }
+                        _ => false,
+                    };
+                    // One turned sideways or with a key held does something else (mouse_wheel_event_manager.c).
+                    if page {
+                        let plain = delta.0 == 0.0 && modifier_bits(&modifiers) == 0;
+                        let down = if plain { delta.1 * v.ratio } else { 0.0 };
+                        let over = (over.0 * v.ratio, over.1 * v.ratio);
+                        v.scrolled.turn(over, down, added);
+                        if v.scrolled.to().is_some() || v.slid.is_some() {
+                            v.show_page();
+                        }
+                    }
+                    if added {
                         continue;
                     }
                     v.owed.push_back((
@@ -3800,19 +3965,6 @@ impl Session {
         let page = v.history.current_url();
         let moved = page.is_some_and(|url| v.panel.api.on_page(url));
         let api = v.panel.api.fold(feed) || moved;
-        // One that rests until something new reaches it has run what it could.
-        let mut solvers = self.instances.iter().filter(|x| !x.observed).peekable();
-        let gone = self.instances.iter().filter(|x| !x.observed);
-        let mut gone = gone.map(|x| x.state == State::Gone).peekable();
-        let solver = if !self.waiting_trunks.is_empty() {
-            Solver::Waiting
-        } else if solvers.peek().is_none() || solvers.any(|x| x.state == State::Running) {
-            Solver::Running
-        } else if gone.peek().is_some() && gone.all(|g| g) {
-            Solver::Stopped
-        } else {
-            Solver::Done
-        };
         let turned = std::mem::replace(&mut v.panel.solver, solver) != solver;
         if api || refused || gaps || findings || turned {
             let findings = v.panel.findings.count(Section::Proven).0;
@@ -3957,6 +4109,10 @@ impl Session {
                             "screenX": screen.0, "screenY": screen.1, "deltaX": delta.0, "deltaY": delta.1,
                             "modifiers": modifiers});
                         s.handed_person(i, "wheel", Some(doc.clone()), detail);
+                        let v = s.view.as_mut().expect("tested above");
+                        if v.page.as_ref() == Some(&doc) {
+                            v.scrolled.hand();
+                        }
                     }
                     PersonAct::Resize { call, reading } => {
                         let v = s.view.as_mut().expect("tested above");
@@ -4328,6 +4484,7 @@ impl Session {
             v.leaving = Some(LeftPage { at, page });
         }
         v.owed.clear();
+        v.scrolled.drop_waiting();
         v.navigates = None;
         v.sources.clear();
         v.history.document_left();
@@ -4759,6 +4916,7 @@ impl Session {
         v.check = None;
         // What the person did to the document left is no act of the next one; the window's size is.
         v.owed.clear();
+        v.scrolled.drop_waiting();
         v.owed.extend(a.resizes.into_iter().map(|r| (None, r)));
         v.shows(a.document, &a.url);
         if let Some(record) = v.history.seat_record() {
@@ -4960,7 +5118,8 @@ impl Session {
                         address,
                         record,
                         claim,
-                    } => self.seat_route(&name, &address, record, claim, outcome)?,
+                        ask,
+                    } => self.seat_route(&name, &address, record, claim, ask, outcome)?,
                 }
             }
         }
@@ -5210,6 +5369,7 @@ impl Session {
             referrer: None,
             history: self.view.as_ref().and_then(|v| v.history.seat_record()),
             record: record.clone(),
+            outside: false,
         };
         self.seat_root(&doc, record, Role::Person, false)
     }
@@ -5583,6 +5743,9 @@ impl Session {
         // visits' paths stand in one instance. Absence shows as: a solved page come back to by Reload branching on the
         // `history.state` or the scroll position of its first visit.
         let seat = residue.map_or(doc.history.as_deref(), |r| r.history.as_deref());
+        let seen = (replays && !doc.outside)
+            .then(|| self.seen_as(&doc.url))
+            .flatten();
         let view = self.view.as_ref().filter(|_| !replays);
         let proof = view
             .and_then(|v| v.proof.as_ref())
@@ -5600,6 +5763,7 @@ impl Session {
             &Begin {
                 proof: proof.as_deref(),
                 history: seat,
+                seen: seen.as_deref(),
                 ..Begin::of(digest.as_bytes(), residue)
             },
         )?;
@@ -5616,6 +5780,12 @@ impl Session {
         if !replays && let Some(v) = &mut self.view {
             v.crashed();
         }
+    }
+
+    /// What a solving instance of the document at `url` is told of how its server tells the load from an attack's open
+    /// (pay.rs's seen_text), or None where no load of it is known.
+    fn seen_as(&self, url: &str) -> Option<String> {
+        Some(pay::seen_text(&self.zone.navigation(url)?.outside))
     }
 
     /// The residue kept under `key` for an instance about to be seated, where it is a solving one (`solving`): the
@@ -5788,11 +5958,11 @@ impl Session {
         // embedders' pictures (Chromium's surface embedding): the embedder's instance never holds their pixels.
         let mut recompose = false;
         for doc in self.reg.child_documents(at) {
-            let (serial, _) = me.process.qjs_paint_serial(Some(&doc))?;
-            if me.painted.get(&doc) == Some(&serial) {
+            let mark = me.process.qjs_paint_serial(Some(&doc))?;
+            if me.painted.get(&doc) == Some(&(mark.serial, mark.content)) {
                 continue;
             }
-            me.painted.insert(doc.clone(), serial);
+            me.painted.insert(doc.clone(), (mark.serial, mark.content));
             let p = me.process.qjs_paint_document(&doc)?;
             refuse_unless(
                 p.grade != Grade::Forced,
@@ -5810,7 +5980,8 @@ impl Session {
             // window's frame request carried to the engine as the rendering opportunity, on the person's clock. How
             // its absence would show: a page's requestAnimationFrame loop running as fast as the engine steps rather
             // than at the display's rate.
-            let (serial, loaded) = me.process.qjs_paint_serial(None)?;
+            let mark = me.process.qjs_paint_serial(None)?;
+            let loaded = mark.loaded;
             // The tab loads from the person's navigation until their document is completely loaded (HTML §7.5.8
             // Finishing the loading process, after §13.2.7 The end's load event), as Chromium's spinner does.
             if v.page_loads && loaded {
@@ -5822,13 +5993,14 @@ impl Session {
                 }
                 v.show_state();
             }
-            if me.painted.get("") != Some(&serial)
+            if me.painted.get("") != Some(&(mark.serial, mark.content))
                 || (loaded
                     && v.withheld
                         .as_ref()
                         .is_some_and(|(w, d)| *w == at && v.page.as_ref() == Some(d)))
             {
-                me.painted.insert(String::new(), serial);
+                me.painted
+                    .insert(String::new(), (mark.serial, mark.content));
                 // The person's own instance runs one world and forks nothing, so its picture is never of a forced
                 // path; it lives while the window is open, so its last frame is read with its timeline standing.
                 let mut p = me.process.qjs_paint()?;
@@ -5876,15 +6048,101 @@ impl Session {
                         v.shown.title = title;
                         v.show_state();
                     }
+                    v.marked = v.withheld.is_none().then_some(mark.serial);
                 }
+            }
+            if v.marked == Some(mark.serial)
+                && let Some(last) = &v.last
+                && last.at == at
+            {
+                v.scrolled.stands(at, &last.document, mark, Instant::now());
+                recompose = recompose || v.scrolled.to().is_some() || v.slid.is_some();
             }
         }
         if recompose
             && let Some(last) = &v.last
             && self.reg.group(last.at) == self.reg.group(at)
         {
-            let p = composed(&last.picture, &v.surfaces);
-            (v.show)(Some(p));
+            v.show_page();
+        }
+        Ok(())
+    }
+
+    /// Asks for the page past the window's edges once its content stood long enough (Scrolled::due), where nothing its instance
+    /// owes or is owed waits: its answer is `out` as a step's is, so the window goes on while it is drawn. Answers when to ask,
+    /// where that is later.
+    fn ask_ahead(
+        &mut self,
+        out: &mut BTreeMap<u64, usize>,
+        reading: &mut Option<Reading>,
+    ) -> Option<Instant> {
+        let v = self.view.as_ref()?;
+        let at = v.root?;
+        let height = v.last.as_ref().filter(|l| l.at == at)?.picture.height;
+        let i = self.index_of(at);
+        let x = &self.instances[i];
+        if x.state.ended() || x.writing || x.left || out.values().any(|&k| k == i) {
+            return None;
+        }
+        let asked = Instant::now();
+        let due = v.scrolled.due(at)?;
+        if due > asked {
+            return Some(due);
+        }
+        let margin = height.saturating_mul(AHEAD_WINDOWS).min(i32::MAX as u32);
+        let sent = self.named(i, |s| {
+            let p = &mut s.instances[i].process;
+            p.send_ahead(margin)?;
+            p.peer_id()
+                .ok_or_else(|| EngineFailure("the engine process ended".to_owned()))
+        });
+        match sent {
+            Ok(peer) => {
+                out.insert(peer, i);
+                *reading = Some(Reading {
+                    peer,
+                    margin: margin as i32,
+                    asked,
+                });
+            }
+            Err(f) => self.fail_instance(i, f),
+        }
+        None
+    }
+
+    /// The page past the window's edges instance `i` answered `reading` with.
+    fn take_ahead(
+        &mut self,
+        i: usize,
+        reading: &Reading,
+        ahead: Result<Ahead, String>,
+    ) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let Some(v) = self.view.as_mut().filter(|v| v.root == Some(at)) else {
+            return Ok(());
+        };
+        let Some(page) = &v.page else {
+            return Ok(());
+        };
+        for l in ahead.iter().flat_map(|a| &a.layers) {
+            if let AheadInk::Surface(surface) = &l.ink {
+                embeds(&self.reg, &self.creating, at, surface, page)?;
+            }
+        }
+        let took = reading.asked.elapsed();
+        eprintln!(
+            "[host] @AHEAD {}",
+            match &ahead {
+                Ok(a) =>
+                    serde_json::json!({"instance": at.0, "at": a.at, "end": a.end, "layers": a.layers.len(),
+                                            "held": a.held.len(), "ms": took.as_millis() as u64}),
+                Err(why) => serde_json::json!({"instance": at.0, "refused": why}),
+            }
+        );
+        v.scrolled
+            .reads(ahead.ok(), reading.margin, reading.asked, took);
+        if v.scrolled.to().is_some() || v.slid.is_some() {
+            v.show_page();
         }
         Ok(())
     }
@@ -6808,8 +7066,9 @@ impl Session {
     /// The waiting routes Level 1 may pick, as its candidates. One whose document is loading, or has an instance whose
     /// frontier is not done, waits for it: that instance explores what a second load of the address would. One load of
     /// a site is out at a time, since a document whose load is out is the site's unserved document being served.
+    /// None is loaded while the system is short of room (process.rs's room_is_short): one more instance would end another.
     fn route_candidates(&self) -> Vec<level1::Candidate> {
-        if self.stopping() {
+        if self.stopping() || room_is_short(&self.limits.tier) {
             return Vec::new();
         }
         let loading: Vec<&str> = self
@@ -6848,16 +7107,36 @@ impl Session {
             .remove(&n)
             .expect("a picked route is one still waiting");
         let name = self.route_name(&r.address);
-        let mut request = pay::seed_request(&r.address, CacheMode::Default, Source::default());
+        // A claimed address is asked for as the attack opens it. The person's own load of a page is made again as it was, so
+        // its record answers it and nothing is sent; any other page is asked for as a person typing its address does.
+        let person = self
+            .zone
+            .navigation(&r.address)
+            .and_then(|n| n.person.clone());
+        let (ask, mut request) = match person {
+            _ if r.claim.is_some() => (
+                RouteAsk::Outside,
+                pay::outside_request(&r.address, "document"),
+            ),
+            Some(p) if p.client.is_some() => (RouteAsk::Navigated, p),
+            Some(p) => (RouteAsk::Typed, p),
+            None => (
+                RouteAsk::Typed,
+                pay::seed_request(&r.address, CacheMode::Default, Source::default()),
+            ),
+        };
         request.provenance = r.provenance;
         request.driven = r.driven;
         request.pinned = r.pinned;
+        request.actor = Actor::Tool;
         request.asker = Role::Solving.into();
+        request.asks_redirects = false;
+        request.not_before = Instant::now();
         let id = self.zone.begin(&mut self.net, request, None);
         eprintln!(
             "[host] @ROUTESEED {}",
             serde_json::json!({"from": r.from.0, "issuer": r.issuer, "address": r.address,
-                               "document": name, "fetch": id.number()})
+                               "document": name, "fetch": id.number(), "ask": format!("{ask:?}")})
         );
         self.waiting.insert(
             id,
@@ -6867,6 +7146,7 @@ impl Session {
                 address: r.address,
                 record: r.record,
                 claim: r.claim,
+                ask,
             },
         );
     }
@@ -6882,6 +7162,26 @@ impl Session {
         format!("r{hex}-{k}")
     }
 
+    /// The digest of everything a route's instance runs `doc` from: its address, marks, referrer and reply, how it was
+    /// asked for, and the cookies its script sees.
+    fn route_start(&mut self, doc: &pay::SeedDocument) -> [u8; 32] {
+        let cookies = self.zone.document_view_pairs(&doc.url, true);
+        let marks = format!("{:?} {}", doc.record.record, doc.outside);
+        let mut h = Sha256::new();
+        for part in [
+            doc.url.as_bytes(),
+            marks.as_bytes(),
+            doc.referrer.as_deref().unwrap_or_default().as_bytes(),
+            &doc.header_block,
+            &doc.body,
+            cookies.as_bytes(),
+        ] {
+            h.update((part.len() as u64).to_le_bytes());
+            h.update(part);
+        }
+        h.finalize().into()
+    }
+
     /// A route's load ended with `outcome`: its document seated as a new solving root, or the refusal recorded.
     fn seat_route(
         &mut self,
@@ -6889,16 +7189,28 @@ impl Session {
         address: &str,
         record: DocRecord,
         claim: Option<(String, Identity)>,
+        ask: RouteAsk,
         outcome: Outcome,
     ) -> Result<(), EngineFailure> {
         if let (Some(c), Outcome::Declined(_)) = (claim, &outcome) {
             self.claims.insert(c, true);
         }
+        let referrer = match &outcome {
+            Outcome::Response(r) => r.referrer.clone(),
+            _ => String::new(),
+        };
         match pay::loaded_document(address, name, record, outcome) {
-            Ok(doc) => {
+            Ok(mut doc) => {
+                doc.referrer = (ask == RouteAsk::Navigated).then_some(referrer);
+                doc.outside = ask == RouteAsk::Outside;
                 let r = doc.record.clone();
                 if r.url != address {
                     self.route_landed.insert(address.to_owned(), r.url.clone());
+                }
+                let start = self.route_start(&doc);
+                if !self.routes_seated.insert(start) {
+                    declined(&format!("document.seed {address}"), "seated-already");
+                    return Ok(());
                 }
                 self.seat_root(&doc, r, Role::Solving, false)
             }
@@ -7868,6 +8180,7 @@ impl Session {
             d.seated.record.origin.clone(),
         );
         let asked = self.named_by(d.by, &name);
+        let top_level = matches!(d.seated.navigable, Navigable::TopLevel(_));
         // Named residual. Not covered: a page that goes to an origin another instance of its group already hosts, which is
         // seated apart from it: the document it left there, or a popup's or a frame's. Next diff joins it to that
         // instance and has it present the joined document. Absence shows as: a page back at an origin whose popup is still
@@ -7910,6 +8223,9 @@ impl Session {
         let (reporter, known) = self.reporter(&origin);
         // A solving instance of a group re-executing the person's world takes the acts on its documents.
         let replays = !observed && self.replays_person(d.group);
+        let seen = (!observed && top_level)
+            .then(|| self.seen_as(&url))
+            .flatten();
         let seated = learn(&mut process, &known).and_then(|()| {
             if d.presented {
                 process.qjs_set_presented()?;
@@ -7924,7 +8240,10 @@ impl Session {
                 d.referenced,
                 arrival.as_bytes(),
                 d.cookies.as_deref().map(str::as_bytes),
-                &Begin::of(digest.as_bytes(), residue.as_ref()),
+                &Begin {
+                    seen: seen.as_deref(),
+                    ..Begin::of(digest.as_bytes(), residue.as_ref())
+                },
             )
         });
         if let Err(f) = seated {
@@ -7977,6 +8296,7 @@ impl Session {
             last_partial: Instant::now(),
             partial_took: Duration::ZERO,
             unloaded: false,
+            busy: None,
             ends: false,
             partial_owed: false,
             inbox: Vec::new(),

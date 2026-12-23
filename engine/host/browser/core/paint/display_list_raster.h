@@ -107,6 +107,7 @@
 #include "core/css/css_length.h"
 #include "core/graphics/raster_surface.h"
 #include "core/paint/display_list.h"
+#include "core/paint/display_list_places.h"
 
 /* THE DEVICE DIMENSIONS OF A SURFACE THAT RENDERS `region`, which is the one place the CSS-pixel-to-device-
    pixel rounding is decided. Only `region[2]` and `region[3]` are read: the extent of a rectangle is the same
@@ -163,6 +164,12 @@ typedef enum {
     DISPLAY_LAYER_GROUP_END
 } DisplayLayerKind;
 
+/* A clip over a layer that moves with other things than it does: device x0, y0, x1, y1, infinite where it does not cut. */
+typedef struct {
+    DisplayMover mover;
+    double       rect[4];
+} DisplayLayerClip;
+
 typedef struct {
     DisplayLayerKind kind;
     RasterSurface    picture;
@@ -171,6 +178,9 @@ typedef struct {
     double           clip[4];      /* device x0, y0, x1, y1 */
     double           radii[4][2];  /* device corner radii, top-left first, each horizontal then vertical */
     double           opacity;
+    DisplayMover     mover;        /* of a layer of display_list_raster_ahead */
+    DisplayLayerClip *apart;       /* …and the `apart_n` clips over it that move apart from it, owned */
+    size_t           apart_n;
 } DisplayLayer;
 
 /* The layers in paint order, owned. A zeroed struct is an empty sequence. */
@@ -181,17 +191,46 @@ typedef struct {
 
 void display_layers_free(DisplayLayers *layers);
 
-/* `dl` rasterized into `layers` (empty on entry), each picture a surface of `width` x `height` device pixels at
+/* `seq` rasterized into `layers` (empty on entry), each picture a surface of `width` x `height` device pixels at
    (x, y); with no foreign surface the result is one picture, the image `display_list_raster_embedding` draws. `scroll` is
-   where the window and each scroll container of the list are scrolled to, which display_list_draws_scroll answered for, or
+   where the window and each scroll container of its lists are scrolled to, which display_list_draws_scroll answered for, or
    NULL for where they were when it was painted (core/paint/display_list_places.h). */
-void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
+void display_list_raster_layers(const DisplaySequence *seq, double device_px_per_css_px, const double (*scroll)[2],
                                 const DisplaySurfaceSource *surfaces, int x, int y, int width, int height,
                                 DisplayLayers *layers, DisplayListRasterCount *count);
 
-/* `display_list_raster` over a list that may embed surfaces, each resolved through `surfaces` and composited at
+/* A picture of more of the page than the window shows, which whoever shows it scrolls before the page is painted again, as
+   Chromium's compositor scrolls the tiles beyond a layer's visible rectangle. Its layers are cut also where the marks change
+   what they move with (DisplayMover), each picture no larger than its ink. A `held` rectangle, device x0, y0, x1, y1 moving
+   with `mover`, is where a wheel may scroll something other than the window: a scroll container with somewhere to go, or a child
+   navigable. */
+typedef struct {
+    DisplayMover mover;
+    uint32_t     list, scroller;   /* whose it is; scroller 0 for a child navigable */
+    double       rect[4];
+} DisplayHeld;
+typedef struct {
+    DisplayLayers layers;
+    DisplayHeld  *held;
+    size_t        held_n, held_cap;
+    const char   *why;   /* of a page that cannot be scrolled so, what of it cannot */
+} DisplayAhead;
+void display_ahead_free(DisplayAhead *ahead);
+
+/* `seq` rasterized into `out` (empty on entry) for a window of `width` x `height` device pixels, with `above` and `below` of the
+   page past its edges. `scroll_end` is how far the person's input scrolls the window and each scroll container, as `scroll` is
+   numbered. False, nothing drawn and `out->why` stated, where a mark's ink is another at another scroll position of the window.
+   Named residual. Not covered: a group whose marks move apart, a rounded clip that moves apart from what it cuts, a backdrop
+   filter or a blend mode over what a layer before it holds, and a layer group. Next diff builds: groups and backdrops on the
+   layers, which the zone composes. Absence shows as: a page with a blurred sticky header scrolling only as fast as it is
+   painted. */
+bool display_list_raster_ahead(const DisplaySequence *seq, double device_px_per_css_px, const double (*scroll)[2],
+                               const double *scroll_end, const DisplaySurfaceSource *surfaces, int width, int height,
+                               int above, int below, DisplayAhead *out, DisplayListRasterCount *count);
+
+/* `display_list_raster` over lists that may embed surfaces, each resolved through `surfaces` and composited at
    its mark's place in the order. `display_list_raster` is this with no source, for a list that holds none. */
-void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
+void display_list_raster_embedding(const DisplaySequence *seq, double device_px_per_css_px, const double (*scroll)[2],
                                    const DisplaySurfaceSource *surfaces, RasterSurface *surface,
                                    DisplayListRasterCount *count);
 

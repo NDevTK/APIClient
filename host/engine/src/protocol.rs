@@ -173,6 +173,8 @@ pub enum Call {
     PaintDocument(Vec<u8>),
     /// qjs_paint_serial: which frame `PaintDocument` would read, empty for `Paint`'s document, as text.
     PaintSerial(Vec<u8>),
+    /// qjs_paint_ahead: the page's document with this many device pixels past the window's edges, main.c's bytes.
+    PaintAhead(u64),
     /// qjs_request_paint_every_world: from the next step on, the engine yields at each world's closing edge
     /// with that world standing.
     RequestPaintEveryWorld,
@@ -231,6 +233,8 @@ pub enum Call {
     WatchProof(Vec<u8>),
     /// qjs_seat_history_entry: the session history entry the zone seats the root document at.
     SeatHistoryEntry(Vec<u8>),
+    /// qjs_set_seen: how the server was seen to tell the root document's load from an attack's open; after Init, before Begin.
+    SetSeen(Vec<u8>),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
     PersonKey(PersonKey),
     /// qjs_person_leave: the person navigated the presented traversable to another instance's document, or
@@ -361,6 +365,7 @@ impl Call {
             | Call::PersonHitIntent
             | Call::PacedWait
             | Call::PaintSerial(_)
+            | Call::PaintAhead(_)
             | Call::ParkBlob(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
             | Call::SetArrival(_)
@@ -393,6 +398,7 @@ impl Call {
             | Call::PersonCommand(_)
             | Call::WatchProof(_)
             | Call::SeatHistoryEntry(_)
+            | Call::SetSeen(_)
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
             | Call::PersonNavigate
@@ -658,6 +664,8 @@ const PERSON_MOVE_WAITING: u8 = 69;
 const PARK_ROOM: u8 = 70;
 const PERSON_COMMAND: u8 = 71;
 const SEAT_HISTORY_ENTRY: u8 = 72;
+const SET_SEEN: u8 = 73;
+const PAINT_AHEAD: u8 = 74;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -888,6 +896,11 @@ impl Call {
             Call::Paint => bare(PAINT),
             Call::PaintDocument(b) => one(PAINT_DOCUMENT, b),
             Call::PaintSerial(b) => one(PAINT_SERIAL, b),
+            Call::PaintAhead(margin) => {
+                let mut w = Writer::new(PAINT_AHEAD);
+                w.u64(*margin);
+                w.frame()
+            }
             Call::RequestPaintEveryWorld => bare(REQUEST_PAINT_EVERY_WORLD),
             Call::SetObservedWorld => bare(SET_OBSERVED_WORLD),
             Call::SetPresented => bare(SET_PRESENTED),
@@ -958,6 +971,7 @@ impl Call {
             Call::PersonCommand(b) => one(PERSON_COMMAND, b),
             Call::WatchProof(b) => one(WATCH_PROOF, b),
             Call::SeatHistoryEntry(b) => one(SEAT_HISTORY_ENTRY, b),
+            Call::SetSeen(b) => one(SET_SEEN, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
             Call::ParkBlob(i) => {
                 let mut w = Writer::new(PARK_BLOB);
@@ -1193,6 +1207,7 @@ impl Call {
             PAINT => Call::Paint,
             PAINT_DOCUMENT => Call::PaintDocument(r.bytes()?),
             PAINT_SERIAL => Call::PaintSerial(r.bytes()?),
+            PAINT_AHEAD => Call::PaintAhead(r.u64()?),
             REQUEST_PAINT_EVERY_WORLD => Call::RequestPaintEveryWorld,
             SET_OBSERVED_WORLD => Call::SetObservedWorld,
             SET_PRESENTED => Call::SetPresented,
@@ -1306,6 +1321,7 @@ impl Call {
             PERSON_COMMAND => Call::PersonCommand(r.bytes()?),
             WATCH_PROOF => Call::WatchProof(r.bytes()?),
             SEAT_HISTORY_ENTRY => Call::SeatHistoryEntry(r.bytes()?),
+            SET_SEEN => Call::SetSeen(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
             PARK_BLOB => Call::ParkBlob(
                 u32::try_from(r.u64()?)
@@ -1689,6 +1705,7 @@ mod tests {
             Call::NoveltyLearn(b"novelty/2\nendpoint 3f3cd10f7581604d87d28e192080bc3b\n".to_vec()),
             Call::RequestPark,
             Call::ParkRoom(1 << 40),
+            Call::PaintAhead(900),
             Call::SpillWritten(9),
             Call::SpillBytes(None),
             Call::SpillBytes(Some(b"blob".to_vec())),
@@ -1800,6 +1817,7 @@ mod tests {
             Call::PersonCommand(b"Copy".to_vec()),
             Call::WatchProof(b"123456789012345".to_vec()),
             Call::SeatHistoryEntry(b"3\t1\tauto\t0\t700\tAA==".to_vec()),
+            Call::SetSeen(b"[{}]".to_vec()),
             Call::PaceClock,
             Call::PacedWait,
             Call::PacedReached(16.5),

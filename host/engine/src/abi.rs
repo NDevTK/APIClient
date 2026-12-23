@@ -70,6 +70,8 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_paint", "i64()"),
     ("qjs_paint_document", "i64(i64)"),
     ("qjs_paint_serial", "i64(i64)"),
+    ("qjs_paint_ahead", "i64(i32)"),
+    ("qjs_paint_ahead_bytes", "i32()"),
     ("qjs_paint_layers", "i64()"),
     ("qjs_paint_picture", "i64(i32)"),
     ("qjs_paint_bytes", "i32()"),
@@ -101,6 +103,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_command", "(i64)"),
     ("qjs_watch_proof", "(i64)"),
     ("qjs_seat_history_entry", "(i64)"),
+    ("qjs_set_seen", "(i64)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
     ("qjs_person_key", "(i32,i64,i64,i64,i32,i32,i32,i32)"),
@@ -793,6 +796,13 @@ impl EngineInstance {
         self.release_args(&a);
     }
 
+    /// qjs_set_seen: how the server was `seen` to tell the root document's load from an attack's open of it.
+    pub fn qjs_set_seen(&mut self, seen: &[u8]) {
+        let a = [self.str_arg(seen)];
+        self.call("qjs_set_seen", &a, &mut []);
+        self.release_args(&a);
+    }
+
     /// qjs_person_navigate: the person began a navigation of the presented traversable from the browser UI.
     pub fn qjs_person_navigate(&mut self) {
         self.call("qjs_person_navigate", &[], &mut []);
@@ -905,6 +915,17 @@ impl EngineInstance {
         let line = self.string(guest_address(&r[0]));
         self.release_args(&a);
         line
+    }
+
+    /// qjs_paint_ahead: the page's document with `margin` device pixels past the window's edges.
+    pub fn qjs_paint_ahead(&mut self, margin: u64) -> Vec<u8> {
+        let margin =
+            u32::try_from(margin).expect("the zone asks for less than a coordinate counts");
+        let mut r = [Val::I64(0)];
+        self.call("qjs_paint_ahead", &[Val::I32(margin as i32)], &mut r);
+        let at = guest_address(&r[0]);
+        let n = u64::from(self.u32_entry("qjs_paint_ahead_bytes"));
+        self.bytes_at(at, n)
     }
 
     /// The picture whose first run `qjs_paint` or `qjs_paint_document` answered at `px`, with its registers.

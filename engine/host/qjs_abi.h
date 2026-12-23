@@ -68,6 +68,7 @@ QJS_EXPORT void qjs_person_command(const char *command);
 /* The person opened a finding's proof here; its marker is watched for (main.c). */
 QJS_EXPORT void qjs_watch_proof(const char *marker);
 QJS_EXPORT void qjs_seat_history_entry(const char *record);
+QJS_EXPORT void qjs_set_seen(const char *differs);
 /* The person pressed or released a key in the presenting window (main.c). */
 QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, const char *text, int location,
                                int key_code, int modifiers, int repeat);
@@ -261,6 +262,9 @@ QJS_EXPORT unsigned qjs_paint_bytes(void);
 QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc);
 /* Which frame that would read, without rasterizing it (main.c). */
 QJS_EXPORT const char *qjs_paint_serial(const char *doc);
+/* The page past the window's edges, for the zone to scroll before the page is painted again (main.c states the bytes). */
+QJS_EXPORT const uint8_t *qjs_paint_ahead(unsigned margin);
+QJS_EXPORT unsigned qjs_paint_ahead_bytes(void);
 QJS_EXPORT const char *qjs_paint_layers(void);
 QJS_EXPORT const uint8_t *qjs_paint_picture(unsigned k);
 /* …AND WHETHER THERE WAS A FRAME TO READ. `qjs_paint` reads the frame update the rendering step 22 last painted in

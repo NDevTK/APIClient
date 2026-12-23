@@ -103,8 +103,12 @@ pub const TABS: [(Tab, &str, &str); 4] = [
 pub enum Section {
     Proven,
     Unproven,
+    /// A payload ran only with something forced that no attacker's page does. No finding, and counted nowhere.
+    Forced,
     Requests,
     EntryPoints,
+    /// Listeners only a path no attacker reaches met: no way in, and counted nowhere.
+    Unreached,
     Pages,
     Undetermined,
     Assets,
@@ -135,10 +139,18 @@ pub fn section_words(s: Section) -> (&'static str, &'static str) {
             "Reached, not proven",
             "input gets there and no payload has run yet, which does not mean it is safe",
         ),
+        Section::Forced => (
+            "Not attacker reachable",
+            "a payload ran only with something an attacker's page cannot bring about",
+        ),
         Section::Requests => ("Requests", "what the page's code asks its own site"),
         Section::EntryPoints => (
             "Ways in",
             "events the page listens for that someone else can cause",
+        ),
+        Section::Unreached => (
+            "Not attacker reachable",
+            "events the page listens for only where it does what it did not do on this visit",
         ),
         Section::Pages => ("Pages", "documents the page was or can be taken to"),
         Section::Undetermined => (
@@ -250,13 +262,15 @@ pub struct PanelState {
     pub solver: Solver,
 }
 
-/// Where the solving of the page stands.
+/// Where the work on the page in view stands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Solver {
     /// It waits for the last session's host to write its own solving down.
     Waiting,
     Running,
-    /// It ran what it could reach.
+    /// The solver ran what it could reach, and the page itself is loading or at work on a task or a frame.
+    Page,
+    /// The solver ran what it could reach, and the page rests.
     Done,
     /// Every engine that solved is gone.
     Stopped,
@@ -295,7 +309,7 @@ pub enum PanelIntent {
     FilterClear,
     /// The list sorted by the other of its two orders.
     Sort,
-    /// Only what an attacker chooses a part of, or everything again.
+    /// Only what an attacker chooses a part of or makes the page send, or everything again.
     Attacker,
     /// The row in a slot, by the slot's number: its detail opened, or a section folded or unfolded.
     Row(usize),
@@ -706,6 +720,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
     let run = match state.solver {
         Solver::Waiting => "solver waits: the last visit is being saved",
         Solver::Running => "solver running",
+        Solver::Page => "solver done, the page still works",
         Solver::Done => "solver done",
         Solver::Stopped => "solver stopped: its engine ended",
     };

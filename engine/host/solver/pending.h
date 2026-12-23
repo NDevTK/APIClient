@@ -544,6 +544,8 @@ int  pending_count(JSValueConst reg);
    g_paged_reqs): an answered HOSTREQ entry still awaits answers from other peer timelines, so answered entries
    are counted too. */
 int  pending_count_kind(JSValueConst reg, int kind);
+/* Whether the host still owes an entry of `kind` its answer: one it refused is settled. */
+bool pending_kind_host_owed(JSValueConst reg, int kind);
 
 /* Entry `i`, owned by the caller. */
 JSValue pending_entry(JSValueConst reg, int i);

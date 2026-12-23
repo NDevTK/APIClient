@@ -25,6 +25,12 @@ pub enum Role {
     Solving,
 }
 
+/// Whether `method` is safe (RFC 9110 §9.2.1 Safe Methods: "request methods are considered 'safe' if their defined semantics
+/// are essentially read-only").
+pub fn method_is_safe(method: &str) -> bool {
+    matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE")
+}
+
 /// Who asks: an instance, by the role its registry record stamps, or the person, whose click on the solver panel's Send
 /// sends one request the zone composed. An instance's role is a `Role`, which has no word for the second, so no
 /// instance's act can be judged as the person's send.
