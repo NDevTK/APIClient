@@ -50,6 +50,19 @@ testing/census/standing.sh <out-root> --backstop-s 300 &             # every new
 kill -TERM $(cat <out-root>/standing.pid)                            # stops it at the running seed
 ```
 
+## Proofs in real Chrome
+
+`testing/poc_chrome.mjs` opens the attacks a result calls proven in real Chrome, from an attacker's page and with
+real input, and says of each whether it fired, did not, or cannot be performed from what its record states.
+`testing/firing_range/measure.mjs` runs the host over the client-side pages of Google's Firing Range and then that
+check, as one measure; its `--report` compares two runs:
+
+```
+node testing/firing_range/measure.mjs <artifacts-dir> <out-dir> --chrome /opt/chrome-for-testing-<version>/chrome
+node testing/firing_range/measure.mjs --report <out-dir> <out-dir before>
+node testing/poc_chrome.mjs <chrome> <out.json> <result file or directory>...
+```
+
 ## The served fixtures
 
 `testing/fixtures/` holds documents this project wrote, each stating in its own prose what it predicts. They are

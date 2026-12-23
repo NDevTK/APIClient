@@ -17,6 +17,8 @@ pub enum Actor {
     Person,
     /// The attacker's page or server.
     Attacker,
+    /// Nobody during the attack: what the browser must already hold.
+    State,
 }
 
 /// One step of a PoC as the person reads it.
@@ -74,6 +76,17 @@ fn cause(kind: &str, ty: &str, at: &str) -> Option<String> {
     })
 }
 
+/// Where an act or a post goes when the opened page frames its document: the frames' locators, outermost first.
+fn in_frame(step: &Value) -> String {
+    match step.get("frames").and_then(Value::as_array) {
+        Some(f) if !f.is_empty() => {
+            let path: Vec<String> = f.iter().map(text).collect();
+            format!(" in the frame {}", path.join(" > "))
+        }
+        _ => String::new(),
+    }
+}
+
 /// The step an act of the `acts` array states, or None for a message act, which is the attacker's post.
 fn act_step(act: &Value) -> Option<Step> {
     let raw = || Step {
@@ -84,7 +97,7 @@ fn act_step(act: &Value) -> Option<Step> {
         return Some(raw());
     };
     let kind = get(o, "kind").unwrap_or_default();
-    let at = target(&get(o, "target").unwrap_or_default());
+    let at = target(&get(o, "target").unwrap_or_default()) + &in_frame(act);
     let person = |text: String| {
         Some(Step {
             actor: Actor::Person,
@@ -124,7 +137,7 @@ fn unsolved_post(act: &Value) -> Step {
     }
 }
 
-/// An attack step (solver/attack.h): a serve, an open or a post.
+/// An attack step (solver/attack.h): a state, a serve, an open, what a person types or hands over, or a post.
 fn attack_step(step: &Value) -> Step {
     let g = |name: &str| step.get(name).map(text);
     let text = match g("step").as_deref() {
@@ -134,6 +147,34 @@ fn attack_step(step: &Value) -> Step {
             g("url").unwrap_or_default(),
             g("body").unwrap_or_default()
         ),
+        Some("state") => {
+            let by: Vec<&str> = match step.get("by").and_then(Value::as_array) {
+                Some(w) => w.iter().filter_map(Value::as_str).collect(),
+                None => Vec::new(),
+            };
+            let text = format!(
+                "Before: {} must already hold {} ({})",
+                g("source").unwrap_or_default(),
+                g("value").unwrap_or_default(),
+                crate::plain_words::state_setters(&by)
+            );
+            return Step {
+                actor: Actor::State,
+                text,
+            };
+        }
+        Some("type") => {
+            return Step {
+                actor: Actor::Person,
+                text: format!("The text to type is {}", g("text").unwrap_or_default()),
+            };
+        }
+        Some("file") => {
+            return Step {
+                actor: Actor::Person,
+                text: format!("The file holds {}", g("text").unwrap_or_default()),
+            };
+        }
         Some("open") => {
             // attack.h's `serverClaim`: the address has another path than the page the PoC fired in.
             let claim = g("serverClaim").map_or("", |_| ", if the server sends this page there");
@@ -153,8 +194,9 @@ fn attack_step(step: &Value) -> Step {
             return Step { actor, text };
         }
         Some("post") => format!(
-            "The attacker's page posts {} from {} ({}) by its {} route",
+            "The attacker's page posts {}{} from {} ({}) by its {} route",
             g("data").unwrap_or_default(),
+            in_frame(step),
             g("origin").unwrap_or_default(),
             g("originOwned").unwrap_or_default(),
             g("route").unwrap_or_default()
@@ -223,10 +265,10 @@ mod tests {
             {"kind":"message","target":"window","type":"message","route":"opener"},
             {"kind":"scroll","target":"document","type":"scroll"},
             {"kind":"input","target":"#q","type":"change"}]"##;
-        let attack = r#"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
+        let attack = r##"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
             {"step":"open","address":"https://v.test/#p"},
             {"step":"post","route":"opener","origin":"https://a.test","originOwned":"attacker-site",
-             "data":{"k":1},"after":1}]"#;
+             "data":{"k":1},"frames":["#f"],"after":1}]"##;
         let s = steps(Some(acts), Some(attack)).unwrap();
         assert_eq!(
             texts(&s),
@@ -239,7 +281,7 @@ mod tests {
                 (Actor::Person, "Click the element #go"),
                 (
                     Attacker,
-                    "The attacker's page posts {\"k\":1} from https://a.test (attacker-site) by its opener route"
+                    "The attacker's page posts {\"k\":1} in the frame #f from https://a.test (attacker-site) by its opener route"
                 ),
                 (Actor::Person, "Scroll the page"),
                 (

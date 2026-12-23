@@ -267,7 +267,7 @@ static JSValue st_absent_value(JSContext *ctx, JSValueConst slots, JSAtom key)
        with that precondition rather than reported as a delivery. The key is absent from the observed area and
        `null` is that absence, so an arm against the example takes the key as present (an assumption). */
     if (!concolic_source_precondition_declared_by("storage", src)) {
-        concolic_declare_source_precondition("storage", src, SRC_PRE_SAME_ORIGIN_STORE);
+        concolic_declare_source_state("storage", src, SRC_PRE_SAME_ORIGIN_STORE, NULL);
         concolic_source_precondition_absent("storage", src);
     }
     /* §12.2.1's `getter DOMString? getItem(DOMString key)`: a prior session's value is a String or null in every

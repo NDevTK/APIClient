@@ -45,6 +45,7 @@
 #include "solver/solve.h"
 #include "solver/attacker_window.h"
 #include "solver/witness_verify.h"
+#include "solver/compose.h"
 #include "solver/delivery_compose.h"   /* the delivery a flow composes as its first work */
 #include "core/frame/javascript_url.h"   /* a javascript: navigation's checks and its null arm */
 #include "core/frame/open_again.h"   /* the attacker opening the page again */
@@ -363,6 +364,21 @@ static char *decline_req_name(JSContext *ctx, JSValueConst e)
     JS_FreeCString(ctx, m); JS_FreeCString(ctx, u);
     JS_FreeValue(ctx, mv); JS_FreeValue(ctx, uv);
     return out;
+}
+
+/* The running path goes on over the request of record `e`, which nobody sent, as if it had failed or been `answered`: a
+   condition of every proof on it (concolic_conditions_each). A synchronous host request is named by its operation. */
+static void engine_note_unsent(JSContext *ctx, JSValueConst e, int answered)
+{
+    JSValue ov = pending_get(e, PEND_OP);
+    const char *op = JS_IsString(ov) ? JS_ToCString(ctx, ov) : NULL;
+    char *name = op ? reclaim_strdup(op) : decline_req_name(ctx, e);
+
+    CHECK(name != NULL && (op || !JS_IsString(ov)), "engine: OOM naming an unsent request");
+    concolic_note_unsent(name, answered);
+    free(name);
+    if (op) JS_FreeCString(ctx, op);
+    JS_FreeValue(ctx, ov);
 }
 
 /* The index of the logged refusal of park `slot` on `f`'s path, or -1. */
@@ -7266,6 +7282,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                here rather than at the fork because a sibling is born with no mark its parent lacks. */
             if (fetch_reply_unobserved(ctx, pv)) {
                 flow_mark_forced_arm(FLOW_FORCED_UNSENT_REPLY);
+                engine_note_unsent(ctx, p, 1);
                 DCHECK(flow_path_forced(f), "a flow took a reply no server sent and its path is not forced");
             }
             /* The program a JavaScript-typed body makes, before the settle; a streamed head has no body yet,
@@ -8965,6 +8982,7 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
            so the waiting arm inherits the path from before the refusal. */
         if (g_sess_forking) {
             flow_mark_forced_arm(FLOW_FORCED_DECLINE);
+            engine_note_unsent(ctx, e, 0);
             DCHECK(flow_path_forced(f), "the failure arm of a decline stands on an unobserved outcome and its path "
                                         "is not marked forced — its requests would be graded derived");
         }
@@ -10651,14 +10669,15 @@ static void engine_orphan_seed_stand(Flow *f, int r) {
         engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
 }
 
-/* The act of scrolling the target `loc` names into view, malloc'd: what a PoC states and the key its question is
-   recorded under. */
-static char *scroll_act_of(const char *loc) {
-    size_t n = strlen(loc) + 64;
-    char *act = reclaim_malloc(n);
+/* The act of scrolling the target `loc` names in `ctx`'s document into view, malloc'd: what a PoC states and the key
+   its question is recorded under. */
+static char *scroll_act_of(JSContext *ctx, const char *loc) {
+    char *frames = listener_act_frames(ctx);
+    char *act = composef("{\"kind\":\"scroll\",\"target\":\"%s\",\"type\":\"scroll\"%s%s%s}", loc,
+                         *frames ? ",\"frames\":[" : "", frames, *frames ? "]" : "");
 
+    free(frames);
     CHECK(act, "engine: OOM spelling a scroll act");
-    snprintf(act, n, "{\"kind\":\"scroll\",\"target\":\"%s\",\"type\":\"scroll\"}", loc);
     return act;
 }
 
@@ -10671,7 +10690,7 @@ static bool scroll_already_asked(void *arg, lxb_dom_element_t *t) {
     bool asked;
 
     if (!loc) return true;   /* a target no locator names is one no PoC could tell a person to scroll to */
-    act = scroll_act_of(loc);
+    act = scroll_act_of(k->ctx, loc);
     asked = flow_act_asked(k->f, act);
     free(act);
     free(loc);
@@ -10916,7 +10935,7 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
     if (!target) return 0;
     loc = listener_act_target_locator(ctx, lxb_dom_interface_node(target));
     DCHECK(loc != NULL, "a target scroll_already_asked admitted has no locator — it refuses exactly those");
-    act = scroll_act_of(loc);
+    act = scroll_act_of(ctx, loc);
     free(loc);
     key = reclaim_strdup(act);
     CHECK(key, "engine: OOM naming a scroll act");
@@ -11373,7 +11392,7 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
             return STEP_UNIT_NONE;
         loc = listener_act_target_locator(doc, lxb_dom_interface_node(el));
         DCHECK(loc != NULL, "a recorded scroll's target has no locator, which every scrolled target had");
-        flow_user_act_push(f, scroll_act_of(loc), at);
+        flow_user_act_push(f, scroll_act_of(doc, loc), at);
         free(loc);
         act_record(f, doc, "tool", "scroll", el, NULL, "{}");
         flow_install_base(f, doc, user_scroll_flow(doc, el));

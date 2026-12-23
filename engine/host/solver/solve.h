@@ -390,7 +390,8 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       [,"sourceEncodes":".."][,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"]
                       [,"deliveryKey":".."][,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]]
                       [,"originCandidates":[..]][,"policyBlocks":[{"directive":..,"policy":..,"poc":..},..]]
-                      [,"senderDemand":[[..]..]][,"firedUnderUndeliveredSource":U]}`
+                      [,"senderDemand":[[..]..]][,"firedUnderUndeliveredSource":U]
+                      [,"firedUnstated":U,"missing":".."]}`
    The parked shape exists because absence is never a "safe" verdict: a sink an attacker source REACHES is
    reported whether or not its breakout has been solved, and it carries how far the search got plus the source's
    own declaration. There is deliberately no "verified":false — the entry states what was searched, never that
