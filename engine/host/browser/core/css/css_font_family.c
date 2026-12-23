@@ -569,9 +569,9 @@ static void ff_serialize_item(FfBuf *out, const FfItem *it)
         ff_buf_add(out, it->generic, strlen(it->generic));
         return;
     }
-    if (ff_name_is_ident_sequence(it->name)) {
-        /* CSSOM §2.1's SERIALIZE A WHITESPACE-SEPARATED LIST, which the name already IS: §2.1.1 joined its
-           identifiers "by single spaces" and every part has just been tested as a bare ident. */
+    if (strchr(it->name, ' ') == NULL && ff_name_is_ident_sequence(it->name)) {
+        /* One identifier. A name of several is quoted in Chrome 159.0.8154.112, where CSSOM §2.1 "Common Serializing Idioms"
+           would write its list of identifiers. */
         ff_buf_add(out, it->name, strlen(it->name));
         return;
     }
