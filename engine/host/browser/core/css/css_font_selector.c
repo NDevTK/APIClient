@@ -235,7 +235,7 @@ typedef struct {
     JSValue        body;      /* the reply's body, whose bytes the decode borrows (owned) */
     double         steps;     /* the decode's coordinate: its steps so far, each of one rest unit's work */
     FontContainer *file;      /* the decode at `steps`, a re-derivable cache */
-} FontReply;
+} WebFontReply;
 
 static int g_reply_stepid = -1;
 
@@ -247,7 +247,7 @@ static void font_reply_file_destroy(JSContext *ctx, void *p)
 
 static void font_reply_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
-    FontReply *s = stp;
+    WebFontReply *s = stp;
 
     /* A new state is zeroed, and a zeroed JSValue is not JS_UNDEFINED. */
     if (!s->started) return;
@@ -276,7 +276,7 @@ static void sel_loaded(JSContext *ctx, JSStepHdr *hdr, const char *key, JSValueC
 
 static int font_reply_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
-    FontReply *s = stp;
+    WebFontReply *s = stp;
     JSValueConst reply = step_arg(&s->hdr, 0);
     size_t n = 0;
     FontContainerStatus st;
@@ -330,7 +330,7 @@ static int font_reply_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
 }
 
 static const JSTrampStepDef font_reply_def = {
-    sizeof(FontReply), font_reply_step, NULL, 0, .visit = font_reply_visit,
+    sizeof(WebFontReply), font_reply_step, NULL, 0, .visit = font_reply_visit,
     .algorithm = "css-fonts-4 §4.8.2 Font fetching requirements' processResponse", .steps = FONT_REPLY_STEPS
 };
 
