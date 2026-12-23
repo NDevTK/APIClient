@@ -152,7 +152,7 @@ static void probes_flowborder(const char *js, Probe *tab, int *n) {
         { "sh", "12.8px%202px%7C3px%2016px%7C1px%20solid%20rgb(0%2C%200%2C%200)%7C12.8px%202px" },
         { "box", "58%2C27%2C4%2C7" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32];
+    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {
@@ -161,7 +161,11 @@ static void probes_flowborder(const char *js, Probe *tab, int *n) {
 
         snprintf(name[i], sizeof name[i], "flowborder-%s", R[i][0]);
         snprintf(addr[i], sizeof addr[i], "/api/lbd/%s", R[i][0]);
-        fold_row(&t, &w, param_value_only_undriven(js, addr[i], "v", R[i][1]), "a flow-relative border or radius is read otherwise than Chrome reads it");
+        if (!param_value_only_undriven(js, addr[i], "v", R[i][1])) {
+            param_undriven_values(js, addr[i], "v", got, sizeof got);
+            snprintf(msg[i], sizeof msg[i], "a flow-relative border or radius is read otherwise than Chrome reads it: `%s`", got);
+            fold_row(&t, &w, 0, msg[i]);
+        }
         rows[i] = (Probe){ name[i], t, "/api/lbd/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));

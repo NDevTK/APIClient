@@ -102,7 +102,7 @@ static void probes_webkitscrollbar(const char *js, Probe *tab, int *n) {
           ")%2Cinline" },
         { "s", "true%2Ctrue%2Ctrue%2Ctrue%2Ctrue%2Ctrue%2Ctrue%2Cfalse%2Cfalse" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32];
+    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {
@@ -111,7 +111,11 @@ static void probes_webkitscrollbar(const char *js, Probe *tab, int *n) {
 
         snprintf(name[i], sizeof name[i], "webkitscrollbar-%s", R[i][0]);
         snprintf(addr[i], sizeof addr[i], "/api/wk/%s", R[i][0]);
-        fold_row(&t, &w, param_value_only_undriven(js, addr[i], "v", R[i][1]), "is not Chrome's");
+        if (!param_value_only_undriven(js, addr[i], "v", R[i][1])) {
+            param_undriven_values(js, addr[i], "v", got, sizeof got);
+            snprintf(msg[i], sizeof msg[i], "is not Chrome's: `%s`", got);
+            fold_row(&t, &w, 0, msg[i]);
+        }
         rows[i] = (Probe){ name[i], t, "/api/wk/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
