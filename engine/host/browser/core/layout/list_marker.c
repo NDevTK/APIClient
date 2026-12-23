@@ -1,4 +1,5 @@
 /* css-lists-3 §3.2 "Generating Marker Contents", read for which arm an element is on. See list_marker.h. */
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,8 +11,14 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_style_declaration.h"   /* the style ask of the ::marker the generation test reads */
 #include "core/css/css_value_parse.h"
+#include "core/css/counter_style.h"
+#include "core/css/style_image.h"
+#include "core/dom/document.h"
 #include "core/dom/pseudo_element.h"
+#include "core/image/bitmap_image.h"
+#include "core/image/image_orientation.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/counters_attachment_context.h"
 #include "core/layout/list_marker.h"
 
 /* A computed value; every property read here has an initial value, so NULL is a cascade failure, asserted.
@@ -27,34 +34,23 @@ static char *lm_computed(lxb_dom_element_t *el, const char *name)
     return v;
 }
 
-/* Refuses §3.2's second arm ("list-style-image on the originating element defines a marker image") for any
-   value but `none`: css-images-3 §2 "Image Values: the <image> type" makes it a question about the image's
-   validity, which only a fetch decides (see list_marker.h). The release arm falls through to the third arm,
-   which is §2's error handling for an invalid image ("allowing the list-style-type to render in its place"),
-   the answer a browser reaches once the load fails; dev refuses deciding that before any load. */
-static void lm_require_marker_image_is_decidable(lxb_dom_element_t *el, const char *image)
+/* The address of `el`'s `list-style-image` where it defines a marker image: OWNED, NULL for `none` and for an image that
+   failed to load, which css-images-3 §2 Image Values: the <image> type calls invalid ("allowing the list-style-type to
+   render in its place"). One that is still loading is an image of no size, as Chrome 159 has it.
+   Named residual. Not covered: a gradient, which Blink sizes half the marker's ascent each way. Next diff: that size and
+   the gradient's mark. Absence shows as the item's `list-style-type` in a gradient's place. */
+static char *lm_image(lxb_dom_element_t *el, double *dppx)
 {
-#if APICLIENT_DEV
-    char bbuf[160];
+    JSContext *ctx = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
+    char *v = lm_computed(el, "list-style-image"), *url;
 
-    DFAILF("%s has `list-style-image: %s`: css-lists-3 §3.2 \"Generating Marker Contents\"' second arm is "
-           "\"list-style-image on the originating element defines a marker image\", and whether this one does "
-           "is not a cascade question. css-images-3 §2 \"Image Values: the <image> type\" ties it to the "
-           "image's VALIDITY — \"In some cases an image is invalid, such as a <url> pointing to a resource "
-           "that is not a valid image format or that has failed to load\" — and an image this engine has not "
-           "fetched has not failed to load, so it is neither valid nor invalid and §3.2's second arm has no "
-           "answer. BUILD the load: core/css/css_image.h's `css_image_kind` already says which arm of §2's "
-           "`<image>` production this value took, and css-values-4 §4.5.1 \"Relative URLs\" is where the "
-           "`<url>` arm's absolute form comes from — core/css/css_font_src.h holds this engine's decision that "
-           "the cascade does not resolve one, so the resolution belongs to the fetching component and the base "
-           "it resolves against is a named residual at core/css/css_style_sheet.c. ANSWERING INSTEAD WOULD "
-           "PICK AN ARM: calling the image valid states contents nothing has read, and calling it invalid "
-           "states a load failure that has not happened",
-           box_subject(el, bbuf, sizeof bbuf), image);
-#else
-    (void) el;
-    (void) image;
-#endif
+    url = ctx != NULL && strcmp(v, "none") != 0 ? style_image_url(ctx, v, dppx) : NULL;
+    free(v);
+    if (url != NULL && style_image_state(ctx, url) == STYLE_IMAGE_FAILED) {
+        free(url);
+        return NULL;
+    }
+    return url;
 }
 
 /* Refuses a `list-style-type` lexbor's css-lists-3 §3.4 "Text-based Markers: the list-style-type property" row
@@ -106,6 +102,7 @@ bool list_marker_box_generated_ask(lxb_dom_element_t *el)
 
 bool list_marker_box_generated(lxb_dom_element_t *el)
 {
+    double dppx;
     char *v;
     bool yes;
 
@@ -137,9 +134,9 @@ bool list_marker_box_generated(lxb_dom_element_t *el)
         free(v);
     }
 
-    v = lm_computed(el, "list-style-image");
-    if (strcmp(v, "none") != 0) lm_require_marker_image_is_decidable(el, v);
+    v = lm_image(el, &dppx);
     free(v);
+    if (v != NULL) return true;
 
     v = lm_computed(el, "list-style-type");
     lm_require_type_is_in_the_grammar(el, v);
@@ -152,18 +149,218 @@ bool list_marker_box_generated(lxb_dom_element_t *el)
 
 ListMarkerPosition list_marker_position(lxb_dom_element_t *list_item)
 {
-    char bbuf[160];
-
     DCHECK(list_item != NULL && list_marker_box_generated(list_item),
            "css-lists-3 §3.5 \"Positioning Markers: The list-style-position property\" was asked where the "
            "marker box of an element that has none is placed — §3.1 generates one only for a list item, and "
            "§3.2's last arm gives some list items none");
-    /* §3.5's inline-box arm: a list item whose outer display type is not block. */
-    DCHECKF(css_computed_display(list_item).outer == CSS_KEYWORD_BLOCK,
-            "%s: css-lists-3 §3.5 reads `outside` as \"equivalent to inside\" for a list item that is an inline "
-            "box, and this list item's computed `display` is not block-level — BUILD §3.5's inline-box arm here",
-            box_subject(list_item, bbuf, sizeof bbuf));
-    (void) bbuf;
-    return css_computed_keyword_is(list_item, "list-style-position", CSS_KEYWORD_INSIDE)
-               ? LIST_MARKER_POSITION_INSIDE : LIST_MARKER_POSITION_OUTSIDE;
+    return css_marker_is_outside(list_item) ? LIST_MARKER_POSITION_OUTSIDE : LIST_MARKER_POSITION_INSIDE;
+}
+
+bool list_marker_is_outside(lxb_dom_element_t *el)
+{
+    return pseudo_element_from(el) == NULL && list_marker_box_generated(el) &&
+           list_marker_position(el) == LIST_MARKER_POSITION_OUTSIDE;
+}
+
+lxb_dom_element_t *list_marker_inside(lxb_dom_element_t *el)
+{
+    if (pseudo_element_from(el) != NULL || !list_marker_box_generated(el) ||
+        list_marker_position(el) == LIST_MARKER_POSITION_OUTSIDE)
+        return NULL;
+    return list_marker_pseudo_element(el);
+}
+
+bool list_marker_ask(lxb_dom_element_t *el)
+{
+    if (!list_marker_box_generated_ask(el)) return false;
+    return pseudo_element_from(el) != NULL || !list_marker_box_generated(el) ||
+           cssom_style_ask(list_marker_pseudo_element(el));
+}
+
+bool list_marker_content_is_normal(lxb_dom_element_t *marker)
+{
+    char *v = lm_computed(marker, "content");
+    bool yes = strcmp(v, "normal") == 0;
+
+    free(v);
+    return yes;
+}
+
+static lxb_dom_element_t *lm_item(lxb_dom_element_t *marker)
+{
+    const PseudoElement *pe = pseudo_element_from(marker);
+
+    DCHECK(pe != NULL && pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "a marker's measure was asked of no ::marker");
+    return pe->originating;
+}
+
+bool list_marker_image(lxb_dom_element_t *marker, ListMarkerImage *out)
+{
+    lxb_dom_element_t *item = lm_item(marker);
+    JSContext *ctx = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(item)->owner_document));
+    ImageOrientation o;
+    uint32_t w = 0, h = 0, dw = 0, dh = 0;
+    double dppx = 1.0;
+    JSValue img;
+
+    memset(out, 0, sizeof *out);
+    out->width = out->height = css_px(0);
+    if (!list_marker_content_is_normal(marker)) return false;
+    out->url = lm_image(item, &dppx);
+    if (out->url == NULL) return false;
+    img = style_image_bitmap(ctx, out->url);
+    if (JS_IsObject(img)) {
+        bitmap_image_size(ctx, img, &w, &h);
+        o = bitmap_image_drawn_orientation(ctx, img, !css_computed_keyword_is(marker, "image-orientation", CSS_KEYWORD_NONE));
+        image_orientation_drawn_size(o, w, h, &dw, &dh);
+        out->width = css_px(dw / dppx);
+        out->height = css_px(dh / dppx);
+    }
+    JS_FreeValue(ctx, img);
+    return true;
+}
+
+/* `list_item`'s computed `list-style-type` parsed into `vp`'s session, which the caller ends. */
+static const lxb_css_property_list_style_type_t *lm_type(lxb_dom_element_t *list_item, CssValueParse *vp)
+{
+    char *v = lm_computed(list_item, "list-style-type");
+    const lxb_css_rule_declaration_t *d;
+
+    css_value_parse_begin(vp);
+    d = css_value_parse(vp, LXB_CSS_PROPERTY_LIST_STYLE_TYPE, v, strlen(v));
+    free(v);
+    return d != NULL ? d->u.list_style_type : NULL;
+}
+
+/* The styles css-counter-styles-3 §6.3 Symbolic: disc, circle, square, disclosure-open, disclosure-closed lets no
+   `@counter-style` override. */
+static ListMarkerSymbol lm_symbol_of(const lxb_css_property_list_style_type_t *t)
+{
+    if (t == NULL || t->type != LXB_CSS_VALUE__COUNTER_STYLE) return LIST_MARKER_SYMBOL_NONE;
+    switch (t->counter_style.type) {
+    case LXB_CSS_VALUE_DISC:              return LIST_MARKER_SYMBOL_DISC;
+    case LXB_CSS_VALUE_CIRCLE:            return LIST_MARKER_SYMBOL_CIRCLE;
+    case LXB_CSS_VALUE_SQUARE:            return LIST_MARKER_SYMBOL_SQUARE;
+    case LXB_CSS_VALUE_DISCLOSURE_OPEN:   return LIST_MARKER_SYMBOL_DISCLOSURE_OPEN;
+    case LXB_CSS_VALUE_DISCLOSURE_CLOSED: return LIST_MARKER_SYMBOL_DISCLOSURE_CLOSED;
+    default:                              return LIST_MARKER_SYMBOL_NONE;
+    }
+}
+
+
+bool list_marker_counts(lxb_dom_element_t *list_item)
+{
+    double dppx;
+    char *image = lm_image(list_item, &dppx);
+    CssValueParse vp;
+    const lxb_css_property_list_style_type_t *t;
+    bool yes;
+
+    free(image);
+    if (image != NULL) return false;
+    t = lm_type(list_item, &vp);
+    yes = t != NULL && t->type == LXB_CSS_VALUE__COUNTER_STYLE && lm_symbol_of(t) == LIST_MARKER_SYMBOL_NONE;
+
+    css_value_parse_end(&vp);
+    return yes;
+}
+
+char *list_marker_text(lxb_dom_element_t *marker)
+{
+    lxb_dom_element_t *item = lm_item(marker);
+    double dppx;
+    char *image = lm_image(item, &dppx), *out;
+    CssValueParse vp;
+    const lxb_css_property_list_style_type_t *t = lm_type(item, &vp);
+
+    free(image);
+    if (image != NULL) out = strdup("");
+    else if (t != NULL && t->type == LXB_CSS_VALUE__STRING)
+        out = strndup((const char *)t->string.data, t->string.length);
+    else if (t != NULL && t->type == LXB_CSS_VALUE__COUNTER_STYLE && lm_symbol_of(t) == LIST_MARKER_SYMBOL_NONE)
+        out = counter_style_marker_string(lxb_dom_interface_node(item), &t->counter_style,
+                                          counters_attachment_list_item_number(marker));
+    else
+        out = strdup("");
+    CHECK(out != NULL, "list marker: OOM taking a marker's text");
+    css_value_parse_end(&vp);
+    return out;
+}
+
+ListMarkerSymbol list_marker_symbol(lxb_dom_element_t *marker)
+{
+    lxb_dom_element_t *item = lm_item(marker);
+    CssValueParse vp;
+    ListMarkerSymbol symbol;
+    double dppx;
+    char *image;
+
+    if (!list_marker_content_is_normal(marker)) return LIST_MARKER_SYMBOL_NONE;
+    image = lm_image(item, &dppx);
+    free(image);
+    if (image != NULL) return LIST_MARKER_SYMBOL_NONE;
+    symbol = lm_symbol_of(lm_type(item, &vp));
+    css_value_parse_end(&vp);
+    return symbol;
+}
+
+static bool lm_is_disclosure(ListMarkerSymbol s)
+{
+    return s == LIST_MARKER_SYMBOL_DISCLOSURE_OPEN || s == LIST_MARKER_SYMBOL_DISCLOSURE_CLOSED;
+}
+
+/* `em` of `marker`'s font size as a LayoutUnit. */
+static CssPx lm_em(lxb_dom_element_t *marker, const char *name, double em)
+{
+    CssPx size = css_font_size_px(marker);
+
+    return css_px_atom(name, &size, 1, floor(size.px * em * 64.0) / 64.0);
+}
+
+/* Blink's ListMarker::RelativeSymbolMarkerRect and DisclosureSymbolSize, whose integer divisions are C's. */
+ListMarkerSymbolBox list_marker_symbol_box(lxb_dom_element_t *marker)
+{
+    ListMarkerSymbol symbol = list_marker_symbol(marker);
+    CssPx ascent = css_font_ascent_px(marker);
+    int a = (int)ascent.px, third = a * 2 / 3;
+    ListMarkerSymbolBox b;
+
+    DCHECK(symbol != LIST_MARKER_SYMBOL_NONE, "a text marker was asked for its symbol's box");
+    if (lm_is_disclosure(symbol)) {
+        b.size = lm_em(marker, "Blink DisclosureSymbolSize", 0.66);
+        b.start = css_px(0);
+        b.above = b.size;
+        return b;
+    }
+    b.size = css_px_atom("Blink symbol marker width", &ascent, 1, (third + 1) / 2);
+    b.start = css_px(1);
+    b.above = css_px_atom("Blink symbol marker rise", &ascent, 1, a - 3 * (a - third) / 2);
+    return b;
+}
+
+/* Blink's ListMarker::WidthOfSymbol between InlineMarginsForInside's two margins. */
+CssPx list_marker_symbol_inside_width(lxb_dom_element_t *marker)
+{
+    CssPx size = list_marker_symbol_box(marker).size;
+
+    if (lm_is_disclosure(list_marker_symbol(marker)))
+        return css_px_add(size, lm_em(marker, "Blink inside disclosure marker margin", 0.4));
+    return css_px_add(css_px_add(size, css_px(1)), lm_em(marker, "Blink inside marker margin", 1.0));
+}
+
+/* Blink's ListMarker::InlineMarginsForOutside. */
+CssPx list_marker_outside_offset(lxb_dom_element_t *marker, CssPx width)
+{
+    ListMarkerSymbol symbol = list_marker_symbol(marker);
+    CssPx ascent = css_font_ascent_px(marker);
+    ListMarkerImage image;
+
+    if (list_marker_image(marker, &image)) {
+        free(image.url);
+        return css_px_add(image.width, css_px(LIST_MARKER_IMAGE_PADDING));
+    }
+    if (symbol == LIST_MARKER_SYMBOL_NONE) return width;
+    if (lm_is_disclosure(symbol))
+        return css_px_add(list_marker_symbol_box(marker).size, lm_em(marker, "Blink outside disclosure marker margin", 0.5));
+    return css_px_atom("Blink outside marker offset", &ascent, 1, (int)ascent.px * 2 / 3 + 8);
 }

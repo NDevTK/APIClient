@@ -26,6 +26,11 @@ static JSProperty *add_property(JSContext *ctx,
                     return NULL;
                 p->prop = new_prop;
             }
+            /* The same keys at the same positions, and one more. */
+            if (new_sh->order_at == 0 && sh->order_at != 0) {
+                new_sh->order = js_key_order_dup(sh->order);
+                new_sh->order_at = sh->order_at;
+            }
             p->shape = js_dup_shape(new_sh);
             js_free_shape(ctx->rt, sh);
             return &p->prop[new_sh->prop_count - 1];
@@ -149,6 +154,7 @@ static int delete_property(JSContext *ctx, JSObject *p, JSAtom atom, bool as_slo
             if (js_shape_prepare_update(ctx, p, &pr))
                 return -1;
             sh = p->shape;
+            js_key_order_forget(ctx, sh, (int)(h - 1));
             /* remove property */
             if (lpr) {
                 lpr = &get_shape_prop(sh)[lpr_idx];

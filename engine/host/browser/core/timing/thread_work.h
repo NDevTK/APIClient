@@ -62,17 +62,20 @@
 /* Layout, per 1024 items of each kind's input: a CSS 2.1 §9.4.1 question answered (core/layout/layout_job.h's
    BF_BOX and BF_WALK memo entries), a line box item taken (a character collected with its advance measured, so
    a glyph run is priced by its characters, a css-sizing-3 §2.1 walk position or a §9.4.2 fill position, with a
-   box's §10.8.1 metrics counted as THREAD_WORK_LINE_ITEMS_PER_METRIC items), and a style rule's selector
-   tested against an element by the author origin's match, an element itself counting as
-   THREAD_WORK_SELECTOR_TESTS_PER_ELEMENT tests. A relative least-squares fit of each kind's own span CPU over
-   its inputs on five fixture documents (5c3814b1, dev) gave 42.4 us a question with 0.236 us an item, and
-   0.810 us an element with 0.150 us a test, each document within a factor of 1.7 of the fit; over 0.222 us an
-   opcode that is 191, 1.06, 3.65 and 0.67 units. A line item is one unit, which a charge of one item rounds to
-   at any rate up to 1024. */
+   box's §10.8.1 metrics counted as THREAD_WORK_LINE_ITEMS_PER_METRIC items). A relative least-squares fit of each
+   kind's own span CPU over its inputs on five fixture documents (5c3814b1, dev) gave 42.4 us a question with
+   0.236 us an item, each document within a factor of 1.7 of the fit; over 0.222 us an opcode that is 191 and 1.06
+   units. A line item is one unit, which a charge of one item rounds to at any rate up to 1024. */
 #define THREAD_WORK_UNITS_PER_KI_LAYOUT_BOXES (191 * 1024)
 #define THREAD_WORK_UNITS_PER_KI_LINE_ITEMS 1024
-#define THREAD_WORK_UNITS_PER_KI_SELECTOR_TESTS 686
-#define THREAD_WORK_SELECTOR_TESTS_PER_ELEMENT 5
+/* An author match, per 1024 steps, a step being one name of an element looked up in one sheet's rule set
+   (core/css/element_rule_collector.h): 0.13 us, and 0.15 us with the element's own names, over 0.222 us an opcode. An
+   element, a selector matched against it and a declaration taken from a rule that matched count as so many steps: 0.7,
+   0.9 to 1.3 and 0.24 us over two saved sites' sheets, 48,128 elements (release, load 7). */
+#define THREAD_WORK_UNITS_PER_KI_SELECTOR_STEPS 686
+#define THREAD_WORK_SELECTOR_STEPS_PER_ELEMENT 5
+#define THREAD_WORK_SELECTOR_STEPS_PER_TEST 7
+#define THREAD_WORK_SELECTOR_STEPS_PER_DECLARATION 2
 /* What one box metric derivation is in line items: a strut's three font metric derivations, or an atomic
    inline's split margin box, cost what a hundred items do. */
 #define THREAD_WORK_LINE_ITEMS_PER_METRIC 100
@@ -84,6 +87,8 @@
    twCssomBuildSpans/Input/Us rows read from runs on several JS-heavy app pages, against each run's CPU per unit
    of its other work, with every site's sheets within a stated factor of the fit. */
 #define THREAD_WORK_UNITS_PER_KIB_CSSOM 361
+/* The author origin's emission, per 1024 rules visited: 1 us a rule over 0.222 us an opcode, over a saved site's 52 sheets. */
+#define THREAD_WORK_UNITS_PER_KI_EMITTED_RULES 4608
 #define THREAD_WORK_CSSOM_BYTES_PER_RULE 48
 /* A resting tree walk (a named-property lookup, a live collection) rests at every node and is charged one node per
    rest, so the per-call floor above (rounded up) prices a node at one unit whatever the rate; the rate states that
@@ -132,7 +137,7 @@ typedef enum {
     THREAD_WORK_INTL,           /* an Intl host question's bytes (core/intl/intl_host.h) */
     THREAD_WORK_LAYOUT_BOX,     /* a §9.4.1 question body run, charged per question answered (layout_job.c) */
     THREAD_WORK_LAYOUT_LINE,    /* a line box fill or intrinsic run's items taken (layout_job.c's spends) */
-    THREAD_WORK_SELECTOR_MATCH, /* style rules tested by one element's author match (css_style_declaration.c) */
+    THREAD_WORK_SELECTOR_MATCH, /* an author match's steps (css_style_declaration.c) */
     THREAD_WORK_DOM_WALK,       /* nodes a tree walk visited (core/dom/named_walk.c, collections.c,
                                    core/layout/scrolling_area.c); a listener act walk's
                                    (core/events/listener_act.c) runs in an analysis span */
@@ -143,6 +148,7 @@ typedef enum {
     THREAD_WORK_STRING_DOMAIN,  /* a string domain's search words (solver/concolic.c's composition) */
     THREAD_WORK_CANVAS_RASTER,  /* pixels a canvas's operations are painted over (core/canvas/canvas_flush.h's
                                    price of each, charged where it is recorded) */
+    THREAD_WORK_SHEET_EMIT,     /* rules of a tree's sheets emitted for the cascade (core/css/css_author_sheets.c) */
     THREAD_WORK_N
 } ThreadWorkKind;
 

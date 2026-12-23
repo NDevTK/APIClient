@@ -30,6 +30,7 @@ use apiclient_view::surface::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::api_row::Stated;
 use crate::document_name::name_parent;
 use crate::groups::{self, Groups, Moved};
 use crate::observed::{self, Endpoint, Exchange, Kept};
@@ -44,7 +45,7 @@ const RESTORED: ReporterId = 0;
 const MAGIC: &str = "apiclient-record-store/1";
 /// A take page's first line: solver/endpoint.h's ENDPOINT_TAKE_SPELLING for endpoint rows, solver/solve.h's
 /// SOLVE_TAKE_SPELLING for findings.
-const RECORD_SPELLING: &str = "endpoint-rows/5";
+const RECORD_SPELLING: &str = "endpoint-rows/6";
 const FINDING_SPELLING: &str = "finding-rows/1";
 const ENTRY_SPELLING: &str = "entry-rows/3";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
@@ -657,7 +658,8 @@ impl RecordStore {
         Ok(())
     }
 
-    /// A witness line: the next witness of a record `r` stated, or one it stated already, whose verification rose.
+    /// A witness line: a further witness of a record `r` stated, one it holds, whose verification rose, or that another
+    /// took the place of one it holds.
     /// The record's row in the feed is the instance's that stated it last, so another instance's witness brings
     /// that instance's row back.
     fn witness(
@@ -670,15 +672,21 @@ impl RecordStore {
             .rows
             .get_mut(&of)
             .ok_or_else(|| format!("a witness of {of}, which no earlier line states"))?;
-        if at > row.witnesses.len() {
+        let held = row.witnesses.contains_key(&at);
+        let last = row.witnesses.keys().next_back();
+        if matches!(w, Stated::Superseded) && !held {
             return Err(format!(
-                "witness {at} of {of} was stated where witness {} is due",
-                row.witnesses.len()
+                "witness {at} of {of} was superseded, which it does not hold"
             ));
         }
-        let put = |v: &mut Vec<Option<Arc<Witness>>>, w| match v.get_mut(at) {
-            Some(was) => *was = w,
-            None => v.push(w),
+        if !held && last.is_some_and(|n| at < *n) {
+            return Err(format!("witness {at} of {of} was stated after a later one"));
+        }
+        let put = |v: &mut BTreeMap<u64, Option<Arc<Witness>>>, w| {
+            match w {
+                Stated::Is(w) => v.insert(at, w),
+                Stated::Superseded => v.remove(&at),
+            };
         };
         put(&mut row.witnesses, w.clone());
         let key = RowKey::Record(r.partition.clone(), of);
@@ -1854,7 +1862,7 @@ mod tests {
             "identity": id, "kind": "call", "method": "GET", "url": "https://a.test/u/{location.hash}",
             "resolved": "https://a.test/u/", "operations": [], "documents": ["1"], "addressSpans": [{"text": "https://a.test/u/"},
                              {"text": "{location.hash}", "root": "location.hash", "attackerSource": true}],
-            "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
+            "provenance": "derived", "driven": false, "sightings": 2, "door": "fetch", "mintedAt": "post-program",
             "addressClass": "unknown", "witnessClass": "may-rest-on",
             "addressRoot": "location.hash", "attackerRooted": attacker, "credentials": ["include", null],
             "destinations": ["same-origin"], "attackerNeeds": false, "assumes": [null],
@@ -1923,8 +1931,8 @@ mod tests {
                 class: InputClass::Exact
             }])
         );
-        assert_eq!(row.witnesses[0], None);
-        let w = row.witnesses[1].as_ref().expect("an asked witness");
+        assert_eq!((row.witnesses[&0].clone(), row.sightings), (None, 2));
+        let w = row.witnesses[&1].as_ref().expect("an asked witness");
         assert_eq!((w.world.as_str(), w.work), ("1:0:3", 812));
         assert_eq!(
             w.assumed.assumed(),
@@ -1961,7 +1969,7 @@ mod tests {
         let changes = s.feed().changes_since(rev);
         assert!(
             matches!(&changes[..], [Change::Upsert(Row::Group(g)), Change::Upsert(Row::Api(a))] if g.security == 1 && a.class == RecordClass::SecurityApi
-                && matches!(a.witnesses[1].as_ref().and_then(|w| w.proof.as_ref()), Some(Proof::Refused(_)))),
+                && matches!(a.witnesses[&1].as_ref().and_then(|w| w.proof.as_ref()), Some(Proof::Refused(_)))),
             "{changes:?}"
         );
         let mut asset: Value = serde_json::from_str(&api_line(A, true)).expect("a row");
@@ -2033,7 +2041,7 @@ mod tests {
                 "number from 1",
             ),
             (
-                serde_json::json!({"fact": 9, "kind": "absent-read", "name": "k"}),
+                serde_json::json!({"fact": 9, "kind": "environment-arm", "name": "k"}),
                 "where fact 3 is due",
             ),
             (
@@ -2041,8 +2049,8 @@ mod tests {
                 "no earlier line states",
             ),
             (
-                serde_json::json!({"witness": 1, "of": A, "asked": false}),
-                "witness 0 is due",
+                serde_json::json!({"witness": 1, "of": A, "superseded": true}),
+                "does not hold",
             ),
             (
                 serde_json::json!({"witness": 0, "of": A, "asked": true}),
@@ -2083,7 +2091,7 @@ mod tests {
         let worlds = |s: &RecordStore| match s.feed().get(&record) {
             Some(Row::Api(a)) => a
                 .witnesses
-                .iter()
+                .values()
                 .map(|w| {
                     w.as_ref()
                         .map(|w| (w.world.clone(), w.assumed.assumed().len()))
@@ -2111,8 +2119,17 @@ mod tests {
                 Some(("1:0:4".to_owned(), 1))
             ]
         );
+        let gone = serde_json::json!({"witness": 1, "of": A, "superseded": true});
+        assert_eq!(s.records(&mut one, &record_page(&[gone.to_string()])), []);
+        assert_eq!(worlds(&s), [None, Some(("1:0:4".to_owned(), 1))]);
+        let late = serde_json::json!({"witness": 1, "of": A, "asked": false});
+        let got = s.records(&mut one, &record_page(&[late.to_string()]));
+        assert!(
+            matches!(&got[..], [r] if r.reason.contains("after a later one")),
+            "{got:?}"
+        );
         drop((one, two));
-        assert_eq!(worlds(&s).len(), 3, "the row outlives its instance");
+        assert_eq!(worlds(&s).len(), 2, "the row outlives its instance");
     }
 
     /// The page's requests stand beside the solver's records: neither row changes the other, and a poll adds none.

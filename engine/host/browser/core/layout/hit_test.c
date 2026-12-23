@@ -10,6 +10,7 @@
 #include "core/dom/pseudo_element.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/list_marker.h"
 #include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
@@ -93,12 +94,12 @@ static bool hit_test_unclipped(const HitTest *h, lxb_dom_element_t *el)
     return in;
 }
 
-/* The styles the walk's step over element `n` reads: its ::before and ::after generation. */
+/* The styles the walk's step over element `n` reads: its ::marker's, ::before's and ::after's generation. */
 static bool ht_generated_asks(const lxb_dom_node_t *n)
 {
     lxb_dom_element_t *el = lxb_dom_interface_element((lxb_dom_node_t *)n);
 
-    return generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE) &&
+    return list_marker_ask(el) && generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE) &&
            generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER);
 }
 

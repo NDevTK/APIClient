@@ -277,6 +277,9 @@ bool css_computed_models_length(const char *name);
    disagree about a shadow boundary that only one of them was written to cross. */
 lxb_dom_element_t *css_parent_element(lxb_dom_element_t *el);
 
+/* css-lists-3 §3.5 Positioning Markers: The list-style-position property: whether `list_item`'s marker is `outside`. */
+bool css_marker_is_outside(lxb_dom_element_t *list_item);
+
 /* The element's BOX PARENT's `display` — the nearest ancestor element that GENERATES a box, which is not the
    parent element when a `display: contents` ancestor sits between them, read as its computed value. FALSE at the
    root, with `*out` unwritten. Exported

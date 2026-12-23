@@ -1274,7 +1274,7 @@ static bool link_type_supported(lxb_dom_element_t *el)
 }
 
 /* §4.6.8.23, fetch and process the linked resource, which is §4.2.4.3's default. `media` does not decide the
-   fetch, only whether the sheet applies, which the cascade asks (css_style_sheet_media_matches), and whether it
+   fetch, only whether the sheet applies, which the cascade asks (css_style_sheet_media), and whether it
    blocks. `obtained` is not set, as in link_modulepreload. Where nothing is to be fetched, the sheet the element
    had is removed and a load in flight goes on. */
 static void link_stylesheet(JSContext *ctx, lxb_dom_element_t *el, bool by_parser)

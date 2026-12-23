@@ -2604,6 +2604,27 @@ typedef struct JSProtoChain {
 enum { PROTOCHAIN_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_proto_chain_steps[] = { PROTOCHAIN_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
+/* Whether `v` is no Object, over an unknown by this path's own value: 1 with `*out` a Boolean unknown whose example is
+   false (`C`'s chain is asked of an Object alone), or `*out` false where its types admit no Object; 0 otherwise. */
+static int js_unknown_not_object(JSContext *ctx, JSValueConst v, JSValueConst target, const char *step, JSValue *out)
+{
+    unsigned types;
+    JSValueConst ops[2] = { v, target };
+    JSValue ex;
+    int prim;
+
+    if (likely(!js_value_is_concolic(v))) return 0;
+    types = g_concolic.lang_types(v);
+    if (types && !(types & JS_LANG_TYPE_OBJECT)) { *out = JS_FALSE; return 1; }
+    ex = g_concolic.example(ctx, v);
+    prim = js_concolic_held(v) && !JS_IsObject(ex);
+    JS_FreeValue(ctx, ex);
+    if (!prim) return 0;
+    *out = g_concolic.derived(ctx, step, ops, 2, JS_FALSE);
+    if (js_value_is_concolic(*out)) g_concolic.type_fix(ctx, *out, JS_LANG_TYPE_BOOLEAN);
+    return 1;
+}
+
 static int js_proto_chain_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSProtoChain *s = st;
@@ -2615,6 +2636,8 @@ static int js_proto_chain_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         s->obj = JS_UNDEFINED;
         s->cur = JS_UNDEFINED;
         if (!JS_IsObject(v)) { s->result = JS_FALSE; return 0; }      /* step 1 */
+        if (js_unknown_not_object(ctx, v, s->hdr.this_val, "20.1.3.3 step 1", &s->result))
+            return JS_IsException(s->result) ? -1 : 0;
         s->obj = JS_ToObject(ctx, s->hdr.this_val);                   /* step 2 */
         if (JS_IsException(s->obj)) { s->obj = JS_UNDEFINED; return -1; }
         s->cur = js_dup(v);
@@ -2798,10 +2821,8 @@ static int js_lookup_acc_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
     if (js_value_is_concolic(s->cur)) {
         int arm;
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
-        /* `real` UNSTATED: the derived link carries no example, so nothing observed says which completion a
-           real session reaches. */
-        r = step_fork_run(ctx, &s->hdr, s->cur, "legacy accessor lookup step 3.d", 2,
-                          JS_OUTCOME_REAL_UNSTATED, &arm);
+        r = step_fork_run(ctx, &s->hdr, s->cur, "legacy accessor lookup step 3.d", 2, proto_chain_real(ctx, s->cur),
+                          &arm);
         if (r) return r;
         if (arm == PROTO_CHAIN_ENDS) {   /* step 3.d */
             s->result = JS_UNDEFINED;

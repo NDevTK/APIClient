@@ -1106,6 +1106,8 @@ const DROP = new Map([
                    and `securitySinks`. A schedule that read an absent name a different number of times and
                    still learned the same surface passes, and one that learned less fails on the surface. */
                 "_absent",
+                /* …and the forks of the page's own run, counted as `_forkAt`'s are. */
+                "_observedSplits", "_observedLeft",
                 /* THE PLACEMENT CENSUS, FOURTEEN COUNTS IN ONE NESTED OBJECT, AND IT LEAVES WHOLE BECAUSE NOT
                    ONE OF ITS ROWS IS A GEOMETRY. That is the question to ask of it — a document's LAYOUT
                    ought to agree under every schedule even where the AMOUNT OF LAYOUT WORK does not, so a
@@ -1508,7 +1510,8 @@ function checkCoverage(doc, sched, result) {
    a different finding, not the same one moved. Both come back as a sorted list of canonical strings, so the
    comparison below is one operation over both and never asks which it is holding. */
 /* A record's assumptions as the facts its set numbers name (solver/endpoint.h's endpoint_sets_json), each set the facts
-   on its chain, once each, a fact about a source replacing the earlier ones about it. */
+   on its chain, once each, a fact about a source replacing the earlier ones about it. Of its sightings, how few acts and
+   facts they needed: which of two that need as much is told is the schedule's, and so is how often the runs asked. */
 function stated(result, e) {
   const facts = (n) => {
     const seen = new Set(), out = [];
@@ -1519,8 +1522,12 @@ function stated(result, e) {
     }
     return out;
   };
-  return { ...e, assumes: e.assumes && e.assumes.map(facts),
-           witness: e.witness.map((w) => { if (!w) return w; const { set, ...m } = w; return { ...m, assumed: facts(set) }; }) };
+  const { witness, sightings, ...row } = e;
+  const needs = witness.map((w) => w && [w.acts ? w.acts.length : null, facts(w.set).length]);
+  const within = (a, b) => (a[0] ?? Infinity) <= (b[0] ?? Infinity) && a[1] <= b[1];
+  const least = needs.filter((w) => !w || !needs.some((o) => o && within(o, w) && !within(w, o)));
+  return { ...row, assumes: e.assumes && e.assumes.map(facts),
+           witness: [...new Set(least.map((w) => JSON.stringify(w)))] };
 }
 function surfaceSet(result, surface) {
   const v = surface === "fetchCallSites" ? result[surface].map((e) => stated(result, e)) : result[surface];

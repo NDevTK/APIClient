@@ -597,12 +597,7 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     if a.driven {
         l.field("", "in code this visit did not run");
     }
-    // The first sighting whose acts a person can repeat, or else the first.
-    let mut sightings = a.witnesses.iter().flatten();
-    let shown = sightings
-        .clone()
-        .find(|w| w.acts.is_some())
-        .or_else(|| sightings.next());
+    let shown = a.simplest();
     let checks = shown.map_or_else(Vec::new, |w| w.assumed.assumed());
     let own = checks.iter().map(|x| conditions::of(x, &a.partition));
     let (needs, inside) = conditions::said(own.collect());
@@ -774,7 +769,13 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
             l.field(&format!("way {}", k + 1), &v);
         }
     }
-    for (k, w) in a.witnesses.iter().enumerate() {
+    l.heading("Sightings");
+    l.field(
+        "seen",
+        &format!("at least {}", counted(a.sightings, "time")),
+    );
+    l.field("listed", "those that need the least");
+    for (k, w) in a.witnesses.values().enumerate() {
         l.heading(&format!("Sighting {}", k + 1));
         let Some(w) = w else {
             l.field("verification", "no flow stood at the sighting");
@@ -1332,7 +1333,8 @@ pub fn tests_row() -> ApiRow {
         params: vec![],
         headers: vec![],
         body: None,
-        witnesses: vec![],
+        sightings: 1,
+        witnesses: std::collections::BTreeMap::new(),
     }
 }
 

@@ -1064,6 +1064,8 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"hand\" width=\"20\" height=\"20\" fill=\"#0000ff\"/>"  \
     "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff00ff\"/>"                                  \
     "<stop offset=\"1\" stop-color=\"#ff00ff\"/></linearGradient></svg>"
+/* fixture/ownrun.h's scripts: about a quantum of work each. */
+#define OWNRUN_WORK "for (var orj = 0; orj < 6000; orj++) orn += orj % 3;"
 static const TfServed TF_SERVED[] = {
     /* fixture/recordkind.h's replies whose bytes are files. */
     { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
@@ -1150,6 +1152,10 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/lsmissing.css", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/sheet/ls4.css", "text/css", "html { color: red }" },
     { "https://x.test/sheet/ls5.css", "text/css", "html { color: red }" },
+    { "https://x.test/sheet/or.css", "text/css", "html { color: rgb(1, 2, 3) }" },
+    { "https://x.test/chunk/or1.js", "text/javascript", OWNRUN_WORK },
+    { "https://x.test/chunk/or2.js", "text/javascript", OWNRUN_WORK },
+    { "https://x.test/chunk/or3.js", "text/javascript", OWNRUN_WORK },
     /* The sheets and scripts of fixture/sheetblock.h's documents. */
     { "https://x.test/pl/missing.js", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/pl/missing.css", "text/plain", "Not Found", 0, 404 },
@@ -1534,6 +1540,45 @@ static JSValue tf_attacker_site(JSContext *ctx, const char *abs, const char *mod
     reply = fetch_reply_new(ctx, 404, "Not Found", &eh, "", 0, (const char *const *)&abs, 1, "",
                             cors ? "cors" : !strcmp(mode, "no-cors") ? "opaque" : "basic");
     header_list_free(&eh);
+    return reply;
+}
+
+/* A reply as the zone states one (qjs_provide): its record's text and its bytes beside it, so one stated twice is one
+   value (solver/reply_value.h). */
+static JSValue tf_zone_reply(JSContext *ctx, int status, const char *status_text, const HeaderList *headers,
+                             const char *body, size_t body_len, const char *const *url_list, int url_list_n,
+                             const char *computed_type, const char *type) {
+    JsonBuf b = JSON_BUF_AT_REST;
+    char code[16], *text;
+    JSValue reply;
+
+    snprintf(code, sizeof code, "%d", status);
+    json_buf_raw(&b, "{\"status\":");
+    json_buf_raw(&b, code);
+    json_buf_raw(&b, ",\"statusText\":");
+    json_buf_str(&b, status_text);
+    json_buf_raw(&b, ",\"headers\":[");
+    for (int i = 0; i < headers->n; i++) {
+        json_buf_raw(&b, i ? ",[" : "[");
+        json_buf_str(&b, headers->e[i].name);
+        json_buf_raw(&b, ",");
+        json_buf_str(&b, headers->e[i].value);
+        json_buf_raw(&b, "]");
+    }
+    json_buf_raw(&b, "],\"urlList\":[");
+    for (int i = 0; i < url_list_n; i++) {
+        if (i) json_buf_raw(&b, ",");
+        json_buf_str(&b, url_list[i]);
+    }
+    json_buf_raw(&b, "],\"computedType\":");
+    json_buf_str(&b, computed_type);
+    json_buf_raw(&b, ",\"type\":");
+    json_buf_str(&b, type);
+    json_buf_raw(&b, "}");
+    text = json_buf_take(&b);
+    CHECK(text != NULL, "the fixture could not write a reply's record");
+    reply = engine_reply_record(ctx, text, (const uint8_t *)body, body_len);
+    free(text);
     return reply;
 }
 
@@ -2081,10 +2126,10 @@ static int fixture_provide(JSContext *ctx) {
             if (sv) g_tf_served_answers[sv - TF_SERVED]++;
             reply = g_tf_host && g_tf_host->reply ? g_tf_host->reply(ctx, &ask) : JS_UNINITIALIZED;
             if (JS_IsUninitialized(reply))
-                reply = fetch_reply_new(ctx, sv && sv->status ? sv->status : 200, sv && sv->status ? "Not Found" : "OK",
-                                        &eh, rbody, rlen, (const char *const[]){ abs, sv ? sv->to : NULL },
-                                        sv && sv->to ? 2 : 1, rtype,
-                                        !cross ? "basic" : cors ? "cors" : "opaque");
+                reply = tf_zone_reply(ctx, sv && sv->status ? sv->status : 200, sv && sv->status ? "Not Found" : "OK",
+                                      &eh, rbody, rlen, (const char *const[]){ abs, sv ? sv->to : NULL },
+                                      sv && sv->to ? 2 : 1, rtype,
+                                      !cross ? "basic" : cors ? "cors" : "opaque");
             header_list_free(&eh);
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_GRANTS, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
@@ -2459,6 +2504,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
+#include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
 #include "fixture/rafcancel.h"
@@ -2515,7 +2561,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/repost.h"
 #include "fixture/persontype.h"
 #include "fixture/assumeloop.h"
+#include "fixture/sightings.h"
+#include "fixture/sightways.h"
 #include "fixture/closurekinds.h"
+#include "fixture/orphanlist.h"
 #include "fixture/handparam.h"
 #include "fixture/enterkey.h"
 #include "fixture/caretkeys.h"
@@ -2525,6 +2574,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pageselect.h"
 #include "fixture/richkeys.h"
 #include "fixture/selectionmodify.h"
+#include "fixture/listua.h"
+#include "fixture/svguse.h"
+#include "fixture/listmarker.h"
+#include "fixture/listimage.h"
+#include "fixture/ruleset.h"
+#include "fixture/groupedreplaced.h"
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
@@ -2832,7 +2887,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/blobunk.h"
 #include "fixture/cssescunk.h"
 #include "fixture/gencontent.h"
-#include "fixture/counters.h"
+#include "fixture/counterstyle.h"
+#include "fixture/counterscope.h"
+#include "fixture/counterauthor.h"
+#include "fixture/countercjk.h"
 #include "fixture/quotes.h"
 #include "fixture/globalcall.h"
 #include "fixture/dynfuncsink.h"
@@ -2895,6 +2953,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mediasrc.h"
 #include "fixture/tasetunk.h"
 #include "fixture/cellref.h"
+#include "fixture/ownrun.h"
+#include "fixture/looplen.h"
+#include "fixture/ownsplit.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -3035,6 +3096,9 @@ TF_DOCS[] = {
     { "modload", HTML_MODLOAD },
     { "scripterr", HTML_SCRIPTERR },
     { "dwspin", HTML_DWSPIN },
+    { "ownrun", HTML_OWNRUN },
+    { "looplen", HTML_LOOPLEN },
+    { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
     { "sheetblock", HTML_SHEETBLOCK },
     { "sheetfork", HTML_SHEETFORK },
     { "dwpause", HTML_DWPAUSE },
@@ -3297,6 +3361,7 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
+    { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
     { "rafcancel", HTML_RAFCANCEL },
@@ -3350,7 +3415,10 @@ TF_DOCS[] = {
     { "repost", HTML_REPOST },
     { "persontype", HTML_PERSONTYPE },
     { "assumeloop", HTML_ASSUMELOOP },
+    { "sightings", HTML_SIGHTINGS },
+    { "sightways", HTML_SIGHTWAYS },
     { "closurekinds", HTML_CLOSUREKINDS },
+    { "orphanlist", HTML_ORPHANLIST },
     { "handparam", HTML_HANDPARAM },
     { "enterkey", HTML_ENTERKEY },
     { "caretkeys", HTML_CARETKEYS },
@@ -3360,6 +3428,12 @@ TF_DOCS[] = {
     { "pageselect", HTML_PAGESELECT },
     { "richkeys", HTML_RICHKEYS },
     { "selectionmodify", HTML_SELECTIONMODIFY },
+    { "listua", HTML_LISTUA },
+    { "svguse", HTML_SVGUSE },
+    { "listmarker", HTML_LISTMARKER },
+    { "listimage", HTML_LISTIMAGE },
+    { "ruleset", HTML_RULESET },
+    { "groupedreplaced", HTML_GROUPEDREPLACED },
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
@@ -3693,7 +3767,10 @@ TF_DOCS[] = {
     { "blobunk", HTML_BLOBUNK },
     { "cssescunk", HTML_CSSESCUNK },
     { "gencontent", HTML_GENCONTENT },
-    { "counters", HTML_COUNTERS },
+    { "counterstyle", HTML_COUNTERSTYLE },
+    { "counterscope", HTML_COUNTERSCOPE },
+    { "counterauthor", HTML_COUNTERAUTHOR },
+    { "countercjk", HTML_COUNTERCJK },
     { "quotes", HTML_QUOTES },
     { "fontvariant", HTML_FONTVARIANT },
     { "multicol", HTML_MULTICOL },
@@ -8580,10 +8657,12 @@ TfErrEdges g_tf_err_edges[] = {
     { "saBOOMsaCK",  0, 0, 0, 0 },
     /* HTML_HOSTARM's two throws, the example's world after its paint and the priced world at once;
        `host-example-first` reads their order. */
+    { "haBOOMhaOWN", 0, 0, 0, 0 },
     { "haBOOMhaOBS", 0, 0, 0, 0 },
     { "haBOOMhaLS",  0, 0, 0, 0 },
     /* HTML_FRESHRUN's two throws, the example's world after its run and the priced world at once;
        `observed-fresh-code` reads their order. */
+    { "frBOOMfrOWN", 0, 0, 0, 0 },
     { "frBOOMfrOBS", 0, 0, 0, 0 },
     { "frBOOMfrLS",  0, 0, 0, 0 },
     { "ssBOOMssEND", 0, 0, 0, 0 },

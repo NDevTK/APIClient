@@ -274,10 +274,10 @@ void engine_set_checkpoint_hook(void (*fn)(JSContext *ctx));
  * JS_CFUNC_STEP_DEF, never to ask less. It does not stash unconditionally, because an unconsumed stash would
  * abort the next fork far from its cause. `asked` is the constraint key, or NULL. `assumed_slot` and `env_slot`
  * are the sibling's priced arm (solver/flow.h's FlowPathMarks) and `priced_name` its subject's root, non-NULL
- * exactly when one of them is a slot. Requires a running flow in a forking session
- * (asserted). */
+ * exactly when one of them is a slot; `against` is that arm's FlowForcedBy where its example contradicts it. Requires
+ * a running flow in a forking session (asserted). */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name);
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against);
 
 /* Whether this session forks at all (explore vs verify). The interpreter and step driver read the policy
  * through the flow-control hook table, whose absent `branch`/`outcome` already mean the ordinary arm (-1, or
@@ -1051,6 +1051,7 @@ void engine_drive_restored(const struct Flow *f);
    records, or its body's (JS_OrphanHash), which a listener's act does, since a listener is found again by its target
    and its body and not by how many closures the path made. */
 bool engine_drive_named(JSContext *ctx, JSValueConst fn, uint64_t hash);
+void engine_nest_ran(JSContext *ctx);
 
 /* Inbound: a cross-agent operation (core/frame/remote_op.h) another instance's flow is parked on, routed here
    because this instance holds the document it names. It is attached to every live timeline, because one

@@ -6,7 +6,8 @@
  * The set is a function of the root's sheet objects, their rules and the realm's viewport (a conditional group
  * rule's condition and a sheet's media), and of nothing about the element being resolved. A layout job holds
  * one per root it resolves under (core/css/css_cascade_pass.h states why those inputs do not move while it
- * does). */
+ * does), and what it emits is kept for the next ask until one of them changes, as Blink's active style sheets are, for
+ * every flow that reads the same ones. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_AUTHOR_SHEETS_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_AUTHOR_SHEETS_H
 
@@ -18,15 +19,16 @@
 
 #include "core/css/css_layer_order.h"
 #include "core/css/css_rule.h"
+#include "core/css/css_style_sheet.h"
 
 /* One applying sheet: `si` is its position in the root's sheet list, and `view` its emission (owned by the
    set; `view.text` is never NULL, since a sheet that emits no rule contributes only layer declarations), `len`
-   its length and `digest` its FNV-1a 64, the key a flow's paid parse is recorded under. */
+   its length and `digest` the name of its bytes, a flow's paid parse being recorded under its short form. */
 typedef struct {
     uint32_t            si;
     CssRuleCascadeSheet view;
     size_t              len;
-    uint64_t            digest;
+    CssSheetContent     digest;
     /* CSS Cascade 6 §3.5.4's root for the sheet's `@scope` rules with no `<scope-start>`, or NULL for none */
     const lxb_dom_node_t *implicit_scope_root;
     /* CSSOM §6.1's location, which a relative URL of the sheet resolves against (css-values-4 §4.5.4 "URL Processing
@@ -45,6 +47,8 @@ CssAuthorSheets *css_author_sheets_open(lxb_dom_node_t *root);
 bool css_author_sheets_run(CssAuthorSheets *s, bool rests);
 bool css_author_sheets_sealed(const CssAuthorSheets *s);
 void css_author_sheets_free(CssAuthorSheets *s);
+/* Lets go of what is kept for later sets; at the agent's end, or under pressure, since an ask makes it again. */
+void css_author_sheets_drop_kept(void);
 
 const lxb_dom_node_t *css_author_sheets_root(const CssAuthorSheets *s);
 /* The sealed order every layer node of the set's views belongs to; a cascade over it reads indices only. */

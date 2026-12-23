@@ -411,8 +411,8 @@ StackingLayer stacking_layer_of(lxb_dom_element_t *el)
 }
 
 /* A box's place in the box tree's pre-order (core/layout/box_tree.h's box_tree_next_in): flat-tree node `n`
-   (`pseudo` 0), or the ::before (-1) or ::after (1) box of element `n`, which css-pseudo-4 §4.1 places as `n`'s
-   first and last box children. */
+   (`pseudo` 0), or the inside ::marker (-2), ::before (-1) or ::after (1) box of element `n`, which css-lists-3 §3.1 and
+   css-pseudo-4 §4.1 place as `n`'s first and last box children. */
 typedef struct {
     lxb_dom_node_t *n;
     int pseudo;
@@ -423,10 +423,12 @@ static SoPlace so_place(lxb_dom_element_t *el)
     const PseudoElement *pe = pseudo_element_from(el);
 
     if (pe == NULL) return (SoPlace){ lxb_dom_interface_node(el), 0 };
-    DCHECK(pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER,
-           "a pseudo-element box other than ::before or ::after was ordered; the box tree generates no other");
+    DCHECK(pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER ||
+               pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER,
+           "a pseudo-element box other than ::marker, ::before or ::after was ordered; the box tree generates no other");
     return (SoPlace){ lxb_dom_interface_node(pe->originating),
-                      pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE ? -1 : 1 };
+                      pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER   ? -2
+                      : pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE ? -1 : 1 };
 }
 
 /* The place `p` is a child of: a generated box's originating element, else the flat-tree parent; `n` is NULL
@@ -489,8 +491,9 @@ static int so_tree_order(lxb_dom_element_t *a, lxb_dom_element_t *b)
             y = py;
             continue;
         }
-        if (x.pseudo == -1 || y.pseudo == 1) return -1;
-        if (x.pseudo == 1 || y.pseudo == -1) return 1;
+        if (x.pseudo < 0 && y.pseudo < 0) return x.pseudo - y.pseudo;
+        if (x.pseudo < 0 || y.pseudo == 1) return -1;
+        if (x.pseudo == 1 || y.pseudo < 0) return 1;
         if (so_follows(x.n, y.n)) return -1;
         DCHECK(so_follows(y.n, x.n),
                "two flat-tree children of one parent are neither before the other — flat_tree_next_sibling and "
