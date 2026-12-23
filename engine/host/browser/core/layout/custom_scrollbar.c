@@ -125,6 +125,13 @@ static bool cs_button_ask(lxb_dom_element_t *source, uint32_t state, bool platfo
     return true;
 }
 
+/* BackButtonStart, ForwardButtonStart, BackButtonEnd and ForwardButtonEnd, from the bar's beginning on, and the pieces of the track
+   before the thumb and after it. */
+static const uint32_t CS_BUTTON[4] = { CS_STATE(DECREMENT) | CS_STATE(START), CS_STATE(INCREMENT) | CS_STATE(START),
+                                       CS_STATE(DECREMENT) | CS_STATE(END), CS_STATE(INCREMENT) | CS_STATE(END) };
+static const uint32_t CS_PIECE[2] = { CS_STATE(DECREMENT) | CS_STATE(START) | CS_STATE(SINGLE_BUTTON),
+                                      CS_STATE(INCREMENT) | CS_STATE(END) | CS_STATE(SINGLE_BUTTON) };
+
 static void cs_add(CustomScrollbar *b, lxb_dom_element_t *style, int along, int length)
 {
     if (style == NULL || length <= 0) return;
@@ -137,11 +144,6 @@ bool custom_scrollbar_ask(lxb_dom_element_t *source, bool side, double ratio, in
 {
     const uint32_t state = cs_axis(side) | (total > visible ? CS_STATE(ENABLED) : CS_STATE(DISABLED)) |
                            (corner ? CS_STATE(CORNER_PRESENT) : 0);
-    /* BackButtonStart, ForwardButtonStart, BackButtonEnd and ForwardButtonEnd, from the bar's beginning on. */
-    static const uint32_t BUTTON[4] = { CS_STATE(DECREMENT) | CS_STATE(START), CS_STATE(INCREMENT) | CS_STATE(START),
-                                        CS_STATE(DECREMENT) | CS_STATE(END), CS_STATE(INCREMENT) | CS_STATE(END) };
-    static const uint32_t PIECE[2] = { CS_STATE(DECREMENT) | CS_STATE(START) | CS_STATE(SINGLE_BUTTON),
-                                       CS_STATE(INCREMENT) | CS_STATE(END) | CS_STATE(SINGLE_BUTTON) };
     const char *const begin = side ? "margin-top" : "margin-left", *const end = side ? "margin-bottom" : "margin-right";
     const int thick = scrollbar_theme_thickness(ratio, false);
     lxb_dom_element_t *bar, *button[4], *track, *piece[2], *thumb;
@@ -154,14 +156,14 @@ bool custom_scrollbar_ask(lxb_dom_element_t *source, bool side, double ratio, in
         !cs_part_ask(source, CS_ID(_THUMB), state | cs_pointed(SCROLLBAR_PART_THUMB, over, held), &thumb))
         return false;
     for (int k = 0; k < 4; k++) {
-        if (!cs_button_ask(source, state | BUTTON[k] | cs_pointed((ScrollbarPart)(SCROLLBAR_PART_BACK_BUTTON_START + k), over, held),
+        if (!cs_button_ask(source, state | CS_BUTTON[k] | cs_pointed((ScrollbarPart)(SCROLLBAR_PART_BACK_BUTTON_START + k), over, held),
                            k == 0 || k == 3, &button[k]))
             return false;
         size[k] = button[k] == NULL ? 0 : cs_size(button[k], side, ratio, length, thick);
     }
     for (int k = 0; k < 2; k++)
         if (!cs_part_ask(source, CS_ID(_TRACK_PIECE),
-                         state | PIECE[k] | cs_pointed((ScrollbarPart)(SCROLLBAR_PART_BACK_TRACK + k), over, held), &piece[k]))
+                         state | CS_PIECE[k] | cs_pointed((ScrollbarPart)(SCROLLBAR_PART_BACK_TRACK + k), over, held), &piece[k]))
             return false;
     out->before = size[0] + size[1];
     out->after = size[2] + size[3];
@@ -200,4 +202,28 @@ bool custom_scrollbar_ask(lxb_dom_element_t *source, bool side, double ratio, in
 bool custom_scrollbar_corner_ask(lxb_dom_element_t *source, lxb_dom_element_t **out)
 {
     return cs_part_ask(source, CS_ID(_CORNER), 0, out);
+}
+
+bool custom_scrollbar_styles_ask(lxb_dom_element_t *el, lxb_dom_element_t *out[CUSTOM_SCROLLBAR_STYLES], int *n)
+{
+    static const lxb_css_selector_pseudo_element_id_t WHOLE[3] = { LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR, CS_ID(_TRACK),
+                                                                   CS_ID(_THUMB) };
+    lxb_dom_element_t *part;
+
+    *n = 0;
+    if (!cs_is(el)) return true;
+    for (int side = 0; side < 2; side++) {
+        const uint32_t state = cs_axis(side == 1) | CS_STATE(ENABLED);
+
+        for (int k = 0; k < 9; k++) {
+            if (!(k < 3   ? cs_part_ask(el, WHOLE[k], state, &part)
+                  : k < 7 ? cs_button_ask(el, state | CS_BUTTON[k - 3], k == 3 || k == 6, &part)
+                          : cs_part_ask(el, CS_ID(_TRACK_PIECE), state | CS_PIECE[k - 7], &part)))
+                return false;
+            if (part != NULL) out[(*n)++] = part;
+        }
+    }
+    if (!custom_scrollbar_corner_ask(el, &part)) return false;
+    if (part != NULL) out[(*n)++] = part;
+    return true;
 }

@@ -45,4 +45,9 @@ bool custom_scrollbar_ask(lxb_dom_element_t *source, bool side, double ratio, in
 /* The style of ::-webkit-scrollbar-corner, NULL where no rule draws it. */
 bool custom_scrollbar_corner_ask(lxb_dom_element_t *source, lxb_dom_element_t **out);
 
+/* The styles `el`'s own rules give the parts of its bars and their corner with no pointer over them, `*n` of them into `out`,
+   whose images are fetched before any is painted (core/css/style_image.h); none where it has no such rule. */
+enum { CUSTOM_SCROLLBAR_STYLES = 2 * 9 + 1 };
+bool custom_scrollbar_styles_ask(lxb_dom_element_t *el, lxb_dom_element_t *out[CUSTOM_SCROLLBAR_STYLES], int *n);
+
 #endif
