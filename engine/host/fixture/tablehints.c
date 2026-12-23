@@ -15,7 +15,7 @@ static void probes_tablehints(const char *js, Probe *tab, int *n) {
 
         fold_row(&tt, &why, param_value_only_undriven(js, WANT[i].path, "ok", WANT[i].ok),
                  "NOT REACHED, or fewer cases agree with Chrome; `bad` names the others");
-        fold_row(&tt, &why, param_value_only_undriven(js, WANT[i].path, "bad", "control is wrong"),
+        fold_row(&tt, &why, param_value_only_undriven(js, WANT[i].path, "bad", "control%20is%20wrong"),
                  "a case differs from Chrome's, or the control was not seen");
         const Probe rows[] = { { WANT[i].row, tt, WANT[i].path, SESS_EXPLORE, why } };
         probes_append(tab, n, rows, (int)COUNTOF(rows));
