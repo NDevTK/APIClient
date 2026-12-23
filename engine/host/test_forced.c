@@ -2748,6 +2748,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/scrollbars.h"
 #include "fixture/scrollbarkept.h"
 #include "fixture/containertransition.h"
+#include "fixture/scrollbargutter.h"
+#include "fixture/scrollbarcolor.h"
+#include "fixture/webkitscrollbar.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
@@ -3712,6 +3715,9 @@ TF_DOCS[] = {
     { "scrollbars", HTML_SCROLLBARS },
     { "scrollbarkept", HTML_SCROLLBARKEPT },
     { "containertransition", HTML_CONTAINERTRANSITION },
+    { "scrollbargutter", HTML_SCROLLBARGUTTER },
+    { "scrollbarcolor", HTML_SCROLLBARCOLOR },
+    { "webkitscrollbar", HTML_WEBKITSCROLLBAR },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },

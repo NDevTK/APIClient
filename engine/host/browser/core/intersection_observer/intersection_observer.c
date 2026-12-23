@@ -440,7 +440,7 @@ static IoRect io_viewport_rect(JSContext *ctx)
            "§2.2's root intersection rectangle was asked of a document NO NAVIGABLE IS PRESENTING — §3.2.10 "
            "note says this step can only be reached if the document is fully active, and update-the-rendering "
            "step 2 collects only fully active documents");
-    r.x = css_px(0.0);
+    r.x = scroll_bars_window_leading_px(lxb_dom_interface_node(document_associated(ctx)), false);
     r.y = css_px(0.0);
     r.w = scroll_bars_window_extent_px(lxb_dom_interface_node(document_associated(ctx)), false);
     r.h = scroll_bars_window_extent_px(lxb_dom_interface_node(document_associated(ctx)), true);

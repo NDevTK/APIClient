@@ -1570,6 +1570,12 @@ static bool
 lxb_selectors_follows_part(const lxb_css_selector_t *selector);
 
 static bool
+lxb_selectors_follows_scrollbar(const lxb_selectors_t *selectors, const lxb_css_selector_t *selector);
+
+static bool
+lxb_selectors_scrollbar_class(const lxb_selectors_t *selectors, unsigned type);
+
+static bool
 lxb_selectors_part(const lexbor_str_t *want, const lxb_char_t *names);
 
 static lxb_selectors_nested_t *
@@ -1695,6 +1701,68 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
 
         default:
             break;
+    }
+
+    return false;
+}
+
+/* Whether `selector` is asked of the scroll bar part the match is for: it stands after that pseudo-element in its compound, or in
+   a list of a functional pseudo-class that does. */
+static bool
+lxb_selectors_follows_scrollbar(const lxb_selectors_t *selectors, const lxb_css_selector_t *selector)
+{
+    const lxb_selectors_nested_t *scope = selectors->current;
+
+    if (selectors->pseudo_element < LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_RESIZER
+        || selectors->pseudo_element > LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR_TRACK_PIECE)
+    {
+        return false;
+    }
+
+    for (;;) {
+        while (selector->combinator == LXB_CSS_SELECTOR_COMBINATOR_CLOSE && selector->prev != NULL) {
+            selector = selector->prev;
+
+            if (selector->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT) {
+                return true;
+            }
+        }
+
+        scope = scope->parent;
+
+        if (scope == NULL) {
+            return false;
+        }
+
+        selector = scope->entry->selector;
+    }
+}
+
+/* `:window-inactive` and `:double-button` hold of no part here: the window is active, and no platform's bar has two buttons at an
+   end. */
+static bool
+lxb_selectors_scrollbar_class(const lxb_selectors_t *selectors, unsigned type)
+{
+    static const struct { unsigned type; uint32_t state; } CLASS[] = {
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_HORIZONTAL,     LXB_SELECTORS_SCROLLBAR_HORIZONTAL },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_VERTICAL,       LXB_SELECTORS_SCROLLBAR_VERTICAL },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_DECREMENT,      LXB_SELECTORS_SCROLLBAR_DECREMENT },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_INCREMENT,      LXB_SELECTORS_SCROLLBAR_INCREMENT },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_START,          LXB_SELECTORS_SCROLLBAR_START },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_END,            LXB_SELECTORS_SCROLLBAR_END },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_SINGLE_BUTTON,  LXB_SELECTORS_SCROLLBAR_SINGLE_BUTTON },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_CORNER_PRESENT, LXB_SELECTORS_SCROLLBAR_CORNER_PRESENT },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_ENABLED,        LXB_SELECTORS_SCROLLBAR_ENABLED },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_DISABLED,       LXB_SELECTORS_SCROLLBAR_DISABLED },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER,          LXB_SELECTORS_SCROLLBAR_HOVER },
+        { LXB_CSS_SELECTOR_PSEUDO_CLASS_ACTIVE,         LXB_SELECTORS_SCROLLBAR_ACTIVE },
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(CLASS) / sizeof(CLASS[0]); i++) {
+        if (CLASS[i].type == type) {
+            return (selectors->scrollbar_state & CLASS[i].state) != 0;
+        }
     }
 
     return false;
@@ -2263,6 +2331,10 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
     lxb_dom_attr_t *attr;
     const lxb_dom_node_t *root;
     const lxb_css_selector_pseudo_t *pseudo = &selector->u.pseudo;
+
+    if (lxb_selectors_follows_scrollbar(selectors, selector)) {
+        return lxb_selectors_scrollbar_class(selectors, pseudo->type);
+    }
 
     switch (pseudo->type) {
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_ANY_LINK:
