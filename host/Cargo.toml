@@ -81,6 +81,14 @@ workspace = true
 panic = "abort"
 debug = "line-tables-only"
 
+# `cargo test` and `cargo clippy`: a panic's lines are named, and no other debug information is written, since every lane's
+# test builds share one directory.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # check.h's dev regime: the workspace's debug assertions (DCHECK) and overflow checks armed over release
 # codegen, its registry dependencies built as in release.
 [profile.host-dev]

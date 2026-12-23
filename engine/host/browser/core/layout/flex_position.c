@@ -583,6 +583,18 @@ bool flex_place_answer_same(const struct FlexPlaceAnswer *a, const struct FlexPl
     return true;
 }
 
+uint64_t flex_place_answer_digest(uint64_t h, const struct FlexPlaceAnswer *a)
+{
+    size_t i;
+
+    h = layout_digest_u64(h, a->n);
+    for (i = 0; i < a->n; i++) {
+        h = layout_digest_px(layout_digest_px(layout_digest_u64(h, (uintptr_t)a->first[i]), a->x[i]), a->y[i]);
+        h = layout_digest_px(layout_digest_px(h, a->w[i]), a->h[i]);
+    }
+    return h;
+}
+
 /* §9.5 and §9.6 for every member of `container`, whose operands are answered: each line's main-axis placement
    once (fp_line_main), and each line's cross size and position once (fp_lines_place), so the placement of a
    container is linear in its members. */

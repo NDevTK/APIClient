@@ -91,6 +91,7 @@ bool table_heights_question_ask(TableRef table, bool assigned, const TableUsedHe
 /* The body of LAYOUT_Q_TABLE_HEIGHTS (core/layout/layout_job.h's LayoutBody): the walks §17.5.3 reads asked (each
    cell's content height and the cell baselines a row's MIN measures), then its heights. */
 bool table_heights_question_run(LayoutQuestion q, LayoutAnswer *a);
+uint64_t table_heights_digest(uint64_t h, const TableUsedHeights *a);
 
 /* One cell's used border-box height from the answer above, the twin of core/layout/table_width.h's
    `table_cell_used_border_box`: a cell's box fills the rows it covers (§17.5, and §17.5.3: "Cell boxes that are

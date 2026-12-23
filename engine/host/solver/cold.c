@@ -5034,6 +5034,7 @@ static bool park_vals_same(JSContext *ctx, const ParkVals *pv, const JSValue *ro
             JS_VALUE_GET_TAG(roots[i]) == JS_TAG_FUNCTION_BYTECODE &&
             JS_VALUE_GET_PTR(pv->v[i]) == JS_VALUE_GET_PTR(roots[i]))
             continue;   /* a body mark's body, which SameValue does not compare */
+        if (JS_IsUninitialized(pv->v[i]) && JS_IsUninitialized(roots[i])) continue;   /* a cell not initialized yet */
         if (!JS_IsArrayBuffer(pv->v[i]) || !JS_IsArrayBuffer(roots[i])) return false;
         a = JS_GetArrayBuffer(ctx, &na, pv->v[i]);
         b = JS_GetArrayBuffer(ctx, &nb, roots[i]);

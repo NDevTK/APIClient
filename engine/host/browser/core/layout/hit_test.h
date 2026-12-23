@@ -36,6 +36,7 @@ typedef struct {
     size_t nhits, cap;
     lxb_dom_element_t *plane_of;   /* the element whose nearest transformed box, itself counted, `plane` is, NULL for none */
     lxb_dom_element_t *plane;
+    bool bounded, on_bar;          /* whether the point was told from the window's scroll bars, and is on one: over no element */
 } HitTest;
 
 /* Starts a hit test of the boxes of the tree under `root` (an element) at client point (x, y). */

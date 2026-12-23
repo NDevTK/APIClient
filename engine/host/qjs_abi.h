@@ -263,6 +263,9 @@ QJS_EXPORT unsigned qjs_paint_bytes(void);
 QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc);
 /* Which frame that would read, without rasterizing it (main.c). */
 QJS_EXPORT const char *qjs_paint_serial(const char *doc);
+/* The page past the window's edges, for the zone to scroll before the page is painted again (main.c states the bytes). */
+QJS_EXPORT const uint8_t *qjs_paint_ahead(unsigned margin);
+QJS_EXPORT unsigned qjs_paint_ahead_bytes(void);
 QJS_EXPORT const char *qjs_paint_layers(void);
 QJS_EXPORT const uint8_t *qjs_paint_picture(unsigned k);
 /* …AND WHETHER THERE WAS A FRAME TO READ. `qjs_paint` reads the frame update the rendering step 22 last painted in

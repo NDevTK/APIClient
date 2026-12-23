@@ -30,22 +30,35 @@ typedef struct {
 
 /* `v` is owned. `closed` is the stack having answered, and until then `by` the sizing context it is laid out in; `again`
    counts the boxes a re-derivation of the closed stack (layout_job_shed's residency span) has appended again, each asserted
-   equal to the one recorded. */
+   equal to the one recorded. A stack laid out again after a write writes over the `was` boxes of the last one, and `differs` is
+   that one of its own is another. */
 typedef struct {
     BlockFlowAnonBox *v;
-    size_t            n, cap, again;
+    size_t            n, cap, again, was;
     SizingContext     by;
-    bool              closed;
+    bool              closed, differs;
 } FpAnon;
 
-/* `v` is owned; `closed` is the search having ended. */
+/* A search below a box, `node` its cost node (core/layout/layout_cost.h): `at` where it stands, and `begun` that it does. */
 typedef struct {
+    LayoutCostNode      node;
+    bool                begun, answered, known, establishes;   /* `known`: `establishes` is an answer, the last */
+    BlockFlowInlineScan at;
+} FpInline;
+
+/* The same for floats: `v` is owned, and `was` and `differs` are as an FpAnon's. */
+typedef struct {
+    LayoutCostNode      node;
+    bool                begun, answered, differs;
+    lxb_dom_node_t     *at;
     lxb_dom_element_t **v;
-    size_t              n, cap;
-    bool                closed;
+    size_t              n, cap, was;
 } FpFloats;
 
-typedef lxb_dom_node_t *FpNode;
+typedef struct {
+    FlowFloatAvoid band;
+    bool           beside;
+} FpAvoid;
 
 /* `at` is the last member whose style was asked, under the styles of the record's restyle `restyles`. */
 typedef struct {
@@ -55,10 +68,10 @@ typedef struct {
 
 #define FP_FACTS(X)                                                                                              \
     X(top, CssPx) X(origin, FpOrigin) X(bfc_entry, FlowBfcEntry) X(bfc_top, CssPx)                               \
-    X(children_style, FpStyleAsk) X(inline_context, bool) X(inline_scan, BlockFlowInlineScan)                  \
+    X(children_style, FpStyleAsk) X(inline_context, FpInline)                                                  \
     X(anon, FpAnon) X(run_first, FlowRunStart) X(run_after, FlowRunStart) X(run_top_first, CssPx)                \
     X(run_top_after, CssPx) X(table_box, CssPx) X(anon_table, CssPx) X(floats, FpFloats)                         \
-    X(float_scan, FpNode) X(float_box, FlowFloatBox) X(float_avoid, FlowFloatAvoid)
+    X(float_box, FlowFloatBox) X(float_avoid, FpAvoid)
 
 typedef enum {
 #define X(name, type) FP_##name,
@@ -67,10 +80,10 @@ typedef enum {
     FP_KINDS
 } FpKind;
 
-/* What follows a fact: the node of the answer whose computation wrote it (core/layout/layout_cost.h), which a reader's answer
-   is computed from, and what that computation had asked of the sizing context (core/layout/sizing_context.h). */
+/* What follows a fact: its name for what is computed from it (core/layout/layout_cost.h), 0 for one of the box tree's structure,
+   and what the computation that wrote it had asked of the sizing context (core/layout/sizing_context.h). */
 typedef struct {
-    LayoutCostNode cost;
+    LayoutCostFact fact;
     SizingReads    reads;
 } FpFrom;
 #define FP_SIZE(type) ((sizeof(type) + sizeof(FpFrom) + FP_FACT_ALIGN - 1) / FP_FACT_ALIGN * FP_FACT_ALIGN)
@@ -203,8 +216,7 @@ static FpFrom *fp_from(const void *fact, FpKind k)
 }
 
 /* The facts of the box tree's structure, which no sizing context decides. Every other fact is a position or an extent. */
-#define FP_STRUCTURE (UINT32_C(1) << FP_children_style | UINT32_C(1) << FP_inline_context | UINT32_C(1) << FP_inline_scan | \
-                      UINT32_C(1) << FP_floats | UINT32_C(1) << FP_float_scan)
+#define FP_STRUCTURE (UINT32_C(1) << FP_children_style | UINT32_C(1) << FP_inline_context | UINT32_C(1) << FP_floats)
 
 /* Whether `a` is what a reader of a container's anonymous boxes, or the stack that `writes` them, finds in the current
    context. A stack being laid out has its boxes in no context but its own, and lays them out beside a closed list; a residency
@@ -215,16 +227,28 @@ static bool fp_anon_is(const FpAnon *a, SizingReads reads, bool writes)
     return (!writes || thread_work_residency_open()) && sizing_reads_hold(reads);
 }
 
-/* Fact `k` of `el` as the current context finds it, or NULL, with `*v` the first slot that holds none of the kind. */
-static void *fp_fact_find(const lxb_dom_element_t *el, FpKind k, bool writes, unsigned *v)
+/* Whether the fact is what its writer writes after the last write to the document: its answer stands, or is being computed. */
+static bool fp_is_now(const FpFrom *from)
+{
+    const LayoutCostNode by = layout_cost_fact_writer(from->fact);
+
+    return layout_cost_fact_is(from->fact) &&
+           (by == 0 || layout_cost_is_open(by) || layout_cost_stands(by, false) == LAYOUT_COST_STANDS);
+}
+
+/* Fact `k` of `el` as the current context finds it, or NULL. For one that writes it, `*v` is then the first slot that holds none
+   of the kind, and `*old`, where it is not NULL, one that is no fact any more, which the write takes. */
+static void *fp_fact_find(const lxb_dom_element_t *el, FpKind k, bool writes, unsigned *v, void **old)
 {
     const FlowPlacementRecord *r = layout_job_placement();
     bool free_slot = false;
 
     *v = 0;
+    if (writes) *old = NULL;
     for (unsigned at = 0; r != NULL && r->cap != 0; at++) {
         const FpSlot *slot = &r->tab[fp_probe(r->tab, r->cap, el, at)];
         void *fact;
+        const FpFrom *from;
 
         if (slot->el == NULL) {
             if (!free_slot) *v = at;
@@ -237,28 +261,42 @@ static void *fp_fact_find(const lxb_dom_element_t *el, FpKind k, bool writes, un
             if (FP_STRUCTURE >> k & 1) return NULL;
             continue;
         }
-        if (k == FP_anon ? fp_anon_is(fact, fp_from(fact, k)->reads, writes) : sizing_reads_hold(fp_from(fact, k)->reads))
-            return fact;
+        if (FP_STRUCTURE >> k & 1) return fact;
+        from = fp_from(fact, k);
+        if (writes ? !fp_is_now(from) : !layout_cost_fact_is(from->fact)) {
+            if (writes && *old == NULL) *old = fact;
+            continue;
+        }
+        if (k == FP_anon ? fp_anon_is(fact, from->reads, writes) : sizing_reads_hold(from->reads)) return fact;
     }
     return NULL;
 }
 
 /* Fact `k` of `el` in the current context, zeroed when this write is its first there (`*had` false); NULL when no record is
-   held. The pointer is the caller's until the next fact written for the box, which moves the entry. */
-static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
+   held. `*old` is whether it is one the open computation wrote before a write to the document, still as it was, for the caller to
+   compare. The pointer is the caller's until the next fact written for the box, which moves the entry. */
+static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had, bool *old)
 {
     LayoutJobCommit commit;
     FpSlot *slot;
     FpEntry *e;
     size_t at, was;
     unsigned v;
-    void *fact;
+    void *fact, *over = NULL;
 
-    *had = false;
+    *had = *old = false;
     if (layout_job_placement() == NULL) return NULL;
-    fact = fp_fact_find(el, k, true, &v);
+    fact = fp_fact_find(el, k, true, &v, &over);
     *had = fact != NULL;
     if (*had) return fact;
+    if (over != NULL) {
+        FpFrom *from = fp_from(over, k);
+
+        *old = layout_cost_fact_writer(from->fact) == layout_cost_scope();
+        from->reads = sizing_reads_now();
+        layout_cost_fact_wrote(from->fact, *old);
+        return over;
+    }
     slot = fp_slot_for_write(el, v);
     was = slot->e != NULL ? slot->e->bytes : 0;
     layout_job_commit_begin(&commit, NULL, NULL);
@@ -273,19 +311,94 @@ static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
     e->has |= UINT32_C(1) << k;
     e->bytes = (uint32_t)(was + fp_size[k]);
     fact = (unsigned char *)e->v + at;
-    *fp_from(fact, k) = (FpFrom){ layout_cost_scope(), FP_STRUCTURE >> k & 1 ? 0 : sizing_reads_now() };
+    if ((FP_STRUCTURE >> k & 1) == 0) {
+        *fp_from(fact, k) = (FpFrom){ layout_cost_fact(), sizing_reads_now() };
+        layout_cost_fact_wrote(fp_from(fact, k)->fact, false);
+    }
     return fact;
 }
 
-/* `fp_<fact>` reads a fact of an entry, NULL when it is absent; `fp_<fact>_for_write` is fp_fact_for_write. */
-#define X(name, type)                                                                          \
-    static inline const type *fp_##name(const FpEntry *e) { return fp_fact(e, FP_##name); }    \
-    static inline type *fp_##name##_for_write(const lxb_dom_element_t *el, bool *had)          \
-    {                                                                                          \
-        return fp_fact_for_write(el, FP_##name, had);                                          \
-    }
+/* `fp_<fact>` reads a fact of an entry, NULL when it is absent. */
+#define X(name, type) static inline const type *fp_##name(const FpEntry *e) { return fp_fact(e, FP_##name); }
 FP_FACTS(X)
 #undef X
+
+/* Writes `value`, fact `name` of `el`, where a record is held, and answers whether it agrees by `agree` with the one its
+   computation wrote before, which a step taken again writes again. What is computed from the fact stands where `same` finds it is
+   what it was before the last write to the document. */
+#define FP_PUT(name, type, same_, agree)                                                       \
+    static bool fp_put_##name(const lxb_dom_element_t *el, type value)                         \
+    {                                                                                          \
+        bool had, old, agrees = true;                                                          \
+        type *was = fp_fact_for_write(el, FP_##name, &had, &old);                              \
+                                                                                               \
+        if (was == NULL) return true;                                                          \
+        if (had) agrees = agree(*was, value);                                                  \
+        if ((had || old) && !same_(*was, value))                                               \
+            layout_cost_fact_wrote(fp_from(was, FP_##name)->fact, false);                      \
+        *was = value;                                                                          \
+        return agrees;                                                                         \
+    }
+
+static bool fp_point_same(FpOrigin a, FpOrigin b)
+{
+    return layout_px_same(a.at.x, b.at.x) && layout_px_same(a.at.y, b.at.y) && a.cb == b.cb;
+}
+static bool fp_point_agree(FpOrigin a, FpOrigin b)
+{
+    return layout_example_same(a.at.x, b.at.x) && layout_example_same(a.at.y, b.at.y);
+}
+static bool fp_run_same(FlowRunStart a, FlowRunStart b)
+{
+    return layout_px_same(a.pos, b.pos) && layout_px_same(a.run_pos, b.run_pos) && layout_px_same(a.run_neg, b.run_neg) &&
+           a.escaping == b.escaping;
+}
+static bool fp_run_agree(FlowRunStart a, FlowRunStart b)
+{
+    return layout_example_same(a.pos, b.pos) && layout_example_same(a.run_pos, b.run_pos) &&
+           layout_example_same(a.run_neg, b.run_neg) && a.escaping == b.escaping;
+}
+static bool fp_float_same(FlowFloatBox a, FlowFloatBox b)
+{
+    return layout_px_same(a.left, b.left) && layout_px_same(a.top, b.top) && layout_px_same(a.width, b.width) &&
+           layout_px_same(a.height, b.height) && a.right == b.right;
+}
+static bool fp_float_agree(FlowFloatBox a, FlowFloatBox b)
+{
+    return layout_example_same(a.left, b.left) && layout_example_same(a.top, b.top);
+}
+static bool fp_bfc_same(FlowBfcEntry a, FlowBfcEntry b)
+{
+    return layout_px_same(a.base, b.base) && layout_px_same(a.run_pos, b.run_pos) && layout_px_same(a.run_neg, b.run_neg) &&
+           a.cleared == b.cleared;
+}
+static bool fp_bfc_agree(FlowBfcEntry a, FlowBfcEntry b)
+{
+    return layout_example_same(a.base, b.base) && layout_example_same(a.run_pos, b.run_pos) &&
+           layout_example_same(a.run_neg, b.run_neg) && a.cleared == b.cleared;
+}
+static bool fp_avoid_same(FpAvoid a, FpAvoid b)
+{
+    return a.beside == b.beside &&
+           (!a.beside || (layout_px_same(a.band.left, b.band.left) && layout_px_same(a.band.width, b.band.width)));
+}
+static bool fp_avoid_agree(FpAvoid a, FpAvoid b)
+{
+    return a.beside == b.beside &&
+           (!a.beside || (layout_example_same(a.band.left, b.band.left) && layout_example_same(a.band.width, b.band.width)));
+}
+FP_PUT(top, CssPx, layout_px_same, layout_example_same)
+FP_PUT(origin, FpOrigin, fp_point_same, fp_point_agree)
+FP_PUT(bfc_entry, FlowBfcEntry, fp_bfc_same, fp_bfc_agree)
+FP_PUT(bfc_top, CssPx, layout_px_same, layout_example_same)
+FP_PUT(run_first, FlowRunStart, fp_run_same, fp_run_agree)
+FP_PUT(run_after, FlowRunStart, fp_run_same, fp_run_agree)
+FP_PUT(run_top_first, CssPx, layout_px_same, layout_example_same)
+FP_PUT(run_top_after, CssPx, layout_px_same, layout_example_same)
+FP_PUT(table_box, CssPx, layout_px_same, layout_example_same)
+FP_PUT(anon_table, CssPx, layout_px_same, layout_example_same)
+FP_PUT(float_box, FlowFloatBox, fp_float_same, fp_float_agree)
+FP_PUT(float_avoid, FpAvoid, fp_avoid_same, fp_avoid_agree)
 
 /* The entry of the box tree's structure (FP_STRUCTURE) `el` holds, or NULL. */
 static const FpEntry *fp_entry_peek(const lxb_dom_element_t *el)
@@ -298,15 +411,41 @@ static const FpEntry *fp_entry_peek(const lxb_dom_element_t *el)
     return r->tab[i].el == NULL ? NULL : r->tab[i].e;
 }
 
-/* Fact `k` of `el`, a position or an extent, as the current context finds it, or NULL. */
-static const void *fp_fact_read(const lxb_dom_element_t *el, FpKind k)
+/* Whether it is told if fact `from` stands, its writer's answer found to where a question it waits for was asked again. */
+static bool fp_told(const FpFrom *from, LayoutCostStanding *is)
+{
+    const LayoutCostNode by = layout_cost_fact_writer(from->fact);
+
+    *is = by == 0 || layout_cost_is_open(by) ? LAYOUT_COST_STANDS : layout_cost_stands(by, true);
+    return *is != LAYOUT_COST_NOT_YET;
+}
+
+/* Fact `k` of `el`, a position or an extent, as the current context finds it, or NULL where there is none or it does not stand.
+   Where `settle` a question that decides whether it does is asked again, a read; else such a fact is none yet, and the caller asks
+   the question that writes it. */
+static const void *fp_fact_read(const lxb_dom_element_t *el, FpKind k, bool settle)
 {
     unsigned v;
-    const void *fact = fp_fact_find(el, k, false, &v);
+    const void *fact;
 
-    if (fact == NULL) return NULL;
+    for (;;) {
+        FpFrom from;
+        LayoutCostStanding is;
+
+        fact = fp_fact_find(el, k, false, &v, NULL);
+        if (fact == NULL) return NULL;
+        from = *fp_from(fact, k);
+        if (fp_is_now(&from)) break;
+        if (!settle) return NULL;
+        LAYOUT_READ(fp_told(&from, &is));
+        if (is == LAYOUT_COST_STALE) return NULL;
+    }
+    if (k == FP_float_avoid && !((const FpAvoid *)fact)->beside) {
+        layout_cost_look_fact(fp_from(fact, k)->fact);
+        return fact;
+    }
     sizing_reads_read(fp_from(fact, k)->reads);
-    layout_cost_read(fp_from(fact, k)->cost);
+    layout_cost_read_fact(fp_from(fact, k)->fact);
     return fact;
 }
 
@@ -349,27 +488,21 @@ bool flow_placement_is_held(void) { return layout_job_placement() != NULL; }
 
 void flow_placement_record(const lxb_dom_element_t *el, CssPx top)
 {
-    CssPx *was;
-    bool had;
-
     DCHECK(el != NULL, "CSS 2.1 §9.4.1's placement record was handed a position with no box to attach it to. "
                        "§9.2.1.1's anonymous block box is the one thing on that stack with no element, and "
                        "the walk skips it here rather than passing a null: an anonymous box is never asked "
                        "for by element, so a record entry for one could only ever be dead weight");
-    was = fp_top_for_write(el, &had);
-    if (was == NULL) return;
+    if (layout_job_placement() == NULL) return;
     /* The same box placed twice in one job is ordinary and must agree: a stack staged mid-step writes that
        step again, and the stack reads computed values and the child list and nothing else. A box may already
        hold an origin and no top: one key, facts written by two components in either order. */
-    DCHECKF(!had || layout_example_same(*was, top),
-            "CSS 2.1 §9.4.1's walk placed one box at two different tops inside ONE pass: %g then %g. The "
+    if (!fp_put_top(el, top))
+        DFAILF("CSS 2.1 §9.4.1's walk placed one box at two different tops inside ONE pass, the second %g. The "
             "walk reads computed values and the child list and nothing else, so two runs of it over one "
             "document answer the same number — which makes this either a document that changed under the "
             "pass (core/layout/flow_placement.h names the three places that is asserted, and one of them "
-            "has let something through) or a walk whose `pass` argument moves a position",
-            was->px, top.px);
+            "has let something through) or a walk whose `pass` argument moves a position", top.px);
     g_placements++;
-    *was = top;
 }
 
 /* THE LOOKUP, SHARED BY EVERY READER AND COUNTING NOTHING — see the header for why the census belongs to the
@@ -381,7 +514,7 @@ bool flow_placement_peek(const lxb_dom_element_t *el, CssPx *out)
 
     DCHECK(el != NULL, "CSS 2.1 §9.4.1's placement record was asked about no box");
     DCHECK(out != NULL, "CSS 2.1 §9.4.1's placement record was asked with nowhere to put the answer");
-    v = fp_fact_read(el, FP_top);
+    v = fp_fact_read(el, FP_top, false);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -394,7 +527,7 @@ bool flow_placement_origin_peek(const lxb_dom_element_t *el, FlowPoint *out, con
     DCHECK(el != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was asked about no box");
     DCHECK(out != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was asked with nowhere "
                         "to put the answer");
-    v = fp_fact_read(el, FP_origin);
+    v = fp_fact_read(el, FP_origin, false);
     if (v == NULL) return false;
     *out = v->at;
     if (cb_out != NULL) *cb_out = v->cb;
@@ -404,29 +537,18 @@ bool flow_placement_origin_peek(const lxb_dom_element_t *el, FlowPoint *out, con
 void flow_placement_origin_record(const lxb_dom_element_t *el, FlowPoint origin,
                                   const lxb_dom_element_t *derived_from)
 {
-    FpOrigin *was;
-    bool had;
-
     DCHECK(el != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was handed a point with "
                        "no box to attach it to");
     /* The count is taken before the guard: a derivation made with no record held still happened, and
        `origin_derived` counts derivations, not entries. Counting here, once per derivation, is what keeps a
        caller from recording without counting. */
     g_origin_derived++;
-    was = fp_origin_for_write(el, &had);
-    if (was == NULL) return;
     /* One box's origin computed twice in one pass is unreachable: core/layout/flow_position.c asks this record
-       before it computes, so a second computation is a read that missed where a write had landed. The numbers
-       are compared rather than the state, because a disagreement is the finding. */
-    DCHECKF(!had || (layout_example_same(was->at.x, origin.x) && layout_example_same(was->at.y, origin.y)),
-            "CSS 2 §8.1 \"Box dimensions\"' border-box origin was computed twice in one pass for one box and "
-            "the two disagree: (%g, %g) then (%g, %g). core/layout/flow_position.c reads this record before it "
-            "computes, so a second computation at all means a read missed a key a write had landed — and "
-            "two different answers mean the document moved under the pass on an axis its tree version "
-            "cannot see",
-            was->at.x.px, was->at.y.px, origin.x.px, origin.y.px);
-    was->at = origin;
-    was->cb = derived_from;
+       before it computes, so a second computation is a read that missed where a write had landed. */
+    if (!fp_put_origin(el, (FpOrigin){ origin, derived_from }))
+        DFAILF("CSS 2 §8.1 \"Box dimensions\"' border-box origin was computed twice in one pass for one box and the two "
+               "disagree, the second (%g, %g): a read missed a point a write had landed, and the document moved under the pass",
+               origin.x.px, origin.y.px);
 }
 
 bool flow_placement_origin_ask(const lxb_dom_element_t *el, FlowPoint *out, const lxb_dom_element_t **cb_out)
@@ -443,7 +565,7 @@ bool flow_placement_anon_peek(const lxb_dom_element_t *el, const BlockFlowAnonBo
 
     DCHECK(el != NULL && v != NULL && n != NULL,
            "CSS 2.2 §9.2.1.1's anonymous-box record was asked about no box or with nowhere to answer");
-    a = fp_fact_read(el, FP_anon);
+    a = fp_fact_read(el, FP_anon, false);
     if (a == NULL || !a->closed) return false;
     *v = a->v;
     *n = a->n;
@@ -460,15 +582,34 @@ bool flow_placement_anon_ask(const lxb_dom_element_t *el, const BlockFlowAnonBox
 
 void flow_placement_anon_derived(void) { g_anon_derived++; }
 
+/* The list of `el` the open stack writes, begun where it has written none yet. */
+static FpAnon *fp_anon_for_write(const lxb_dom_element_t *el)
+{
+    bool had, old;
+    FpAnon *a = fp_fact_for_write(el, FP_anon, &had, &old);
+
+    if (a == NULL || had) return a;
+    a->by = layout_job_sizing_contexts()->current;
+    a->differs = !old || !a->closed;
+    a->was = a->n;
+    a->n = a->again = 0;
+    a->closed = false;
+    return a;
+}
+
+static bool fp_anon_box_same(const BlockFlowAnonBox *a, const BlockFlowAnonBox *b)
+{
+    return a->run.after == b->run.after && a->run.end == b->run.end && layout_px_same(a->content_x, b->content_x) &&
+           layout_px_same(a->content_y, b->content_y) && layout_px_same(a->height, b->height);
+}
+
 void flow_placement_anon_append(const lxb_dom_element_t *el, BlockFlowAnonBox box)
 {
     FpAnon *a;
-    bool had;
 
     DCHECK(el != NULL, "CSS 2.2 §9.2.1.1's anonymous-box record was handed a box with no container");
-    a = fp_anon_for_write(el, &had);
+    a = fp_anon_for_write(el);
     if (a == NULL) return;
-    if (!had) a->by = layout_job_sizing_contexts()->current;
     if (a->closed) {
         const BlockFlowAnonBox *was = a->again < a->n ? &a->v[a->again] : NULL;
 
@@ -496,16 +637,16 @@ void flow_placement_anon_append(const lxb_dom_element_t *el, BlockFlowAnonBox bo
         a->v = v;
         a->cap = cap;
     }
+    if (a->n >= a->was || !fp_anon_box_same(&a->v[a->n], &box)) a->differs = true;
     a->v[a->n++] = box;
 }
 
 void flow_placement_anon_close(const lxb_dom_element_t *el)
 {
     FpAnon *a;
-    bool had;
 
     DCHECK(el != NULL, "CSS 2.2 §9.2.1.1's anonymous-box record was closed for no container");
-    a = fp_anon_for_write(el, &had);
+    a = fp_anon_for_write(el);
     if (a == NULL) return;
     if (a->closed) {
         DCHECKF(thread_work_residency_open() && a->again == a->n,
@@ -517,28 +658,16 @@ void flow_placement_anon_close(const lxb_dom_element_t *el)
     }
     a->closed = true;
     fp_from(a, FP_anon)->reads = sizing_reads_now();
-}
-
-static bool fp_same_run(FlowRunStart a, FlowRunStart b)
-{
-    return layout_example_same(a.pos, b.pos) && layout_example_same(a.run_pos, b.run_pos) &&
-           layout_example_same(a.run_neg, b.run_neg) && a.escaping == b.escaping;
+    if (a->differs || a->n != a->was) layout_cost_fact_wrote(fp_from(a, FP_anon)->fact, false);
 }
 
 void flow_placement_run_record(const lxb_dom_element_t *container, const lxb_dom_element_t *after,
                                FlowRunStart s)
 {
-    FlowRunStart *was;
-    bool had;
-
     DCHECK(container != NULL, "a run start was recorded for no container");
-    was = after != NULL ? fp_run_after_for_write(after, &had) : fp_run_first_for_write(container, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || fp_same_run(*was, s),
-            "one run of CSS 2.2 §9.2.1.1 started at two different stack states in one job (position %g then %g); "
-            "the stack reads only the tree and the cascade, so a resumed step writes the state it wrote before",
-            was->pos.px, s.pos.px);
-    *was = s;
+    if (!(after != NULL ? fp_put_run_after(after, s) : fp_put_run_first(container, s)))
+        DFAILF("one run of CSS 2.2 §9.2.1.1 started at two different stack states in one job, the second at position %g; "
+               "the stack reads only the tree and the cascade, so a resumed step writes the state it wrote before", s.pos.px);
 }
 
 bool flow_placement_run_peek(const lxb_dom_element_t *container, const lxb_dom_element_t *after,
@@ -547,7 +676,7 @@ bool flow_placement_run_peek(const lxb_dom_element_t *container, const lxb_dom_e
     const FlowRunStart *v;
 
     DCHECK(container != NULL && out != NULL, "a run start was asked for no container or with nowhere to put it");
-    v = after != NULL ? fp_fact_read(after, FP_run_after) : fp_fact_read(container, FP_run_first);
+    v = after != NULL ? fp_fact_read(after, FP_run_after, false) : fp_fact_read(container, FP_run_first, false);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -555,15 +684,9 @@ bool flow_placement_run_peek(const lxb_dom_element_t *container, const lxb_dom_e
 
 void flow_placement_run_top_record(const lxb_dom_element_t *container, const lxb_dom_element_t *after, CssPx top)
 {
-    CssPx *was;
-    bool had;
-
     DCHECK(container != NULL, "a run's line box top was recorded for no container");
-    was = after != NULL ? fp_run_top_after_for_write(after, &had) : fp_run_top_first_for_write(container, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || layout_example_same(*was, top),
-            "one run's line boxes were put at two tops in one job: %g then %g", was->px, top.px);
-    *was = top;
+    if (!(after != NULL ? fp_put_run_top_after(after, top) : fp_put_run_top_first(container, top)))
+        DFAILF("one run's line boxes were put at two tops in one job, the second %g", top.px);
 }
 
 bool flow_placement_run_top_peek(const lxb_dom_element_t *container, const lxb_dom_element_t *after, CssPx *out)
@@ -571,7 +694,7 @@ bool flow_placement_run_top_peek(const lxb_dom_element_t *container, const lxb_d
     const CssPx *v;
 
     DCHECK(container != NULL && out != NULL, "a run's line box top was asked for no container or nowhere");
-    v = after != NULL ? fp_fact_read(after, FP_run_top_after) : fp_fact_read(container, FP_run_top_first);
+    v = after != NULL ? fp_fact_read(after, FP_run_top_after, false) : fp_fact_read(container, FP_run_top_first, false);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -579,16 +702,9 @@ bool flow_placement_run_top_peek(const lxb_dom_element_t *container, const lxb_d
 
 void flow_placement_table_box_record(const lxb_dom_element_t *table, CssPx top)
 {
-    CssPx *was;
-    bool had;
-
     DCHECK(table != NULL, "a table box position was recorded for no table");
-    was = fp_table_box_for_write(table, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || layout_example_same(*was, top),
-            "a table box was placed at two tops on its wrapper's stack in one job: %g then %g",
-            was->px, top.px);
-    *was = top;
+    if (!fp_put_table_box(table, top))
+        DFAILF("a table box was placed at two tops on its wrapper's stack in one job, the second %g", top.px);
 }
 
 /* The key of anonymous table `table`: its run's first part, an element (a cell or a proper table child). */
@@ -602,25 +718,53 @@ static const lxb_dom_element_t *fp_anon_table_key(TableRef table)
 
 void flow_placement_anon_table_record(TableRef table, CssPx top)
 {
-    bool had;
-    CssPx *was = fp_anon_table_for_write(fp_anon_table_key(table), &had);
+    if (!fp_put_anon_table(fp_anon_table_key(table), top))
+        DFAILF("an anonymous table was placed at two tops on its container's stack in one job, the second %g", top.px);
+}
 
-    if (was == NULL) return;
-    DCHECKF(!had || layout_example_same(*was, top),
-            "an anonymous table was placed at two tops on its container's stack in one job: %g then %g",
-            was->px, top.px);
-    *was = top;
+/* ---- searches --------------------------------------------------------------------------------------------- */
+
+/* The node of a search about `el`, held in `*node`, as the next activation of it finds it: true where it goes on, and false where
+   it starts, new or because what it found so far does not stand. */
+static bool fp_search_goes_on(lxb_dom_element_t *el, LayoutCostNode *node, LayoutCostScan ask)
+{
+    if (*node == 0) {
+        *node = layout_cost_scan(el, ask);
+        return false;
+    }
+    if (layout_cost_stands(*node, false) == LAYOUT_COST_STANDS) return true;
+    layout_cost_restart(*node);
+    return false;
+}
+
+LayoutCostNode flow_placement_floats_begin(lxb_dom_element_t *root, LayoutCostScan ask, lxb_dom_node_t **at)
+{
+    FpFloats *l;
+    bool had, old;
+
+    DCHECK(root != NULL && at != NULL, "a float search was begun for no context or with nowhere to say where it stands");
+    l = fp_fact_for_write(root, FP_floats, &had, &old);
+    CHECK(l != NULL, "a float search was begun with no placement record to hold it");
+    if (!fp_search_goes_on(root, &l->node, ask)) {
+        l->differs = !l->answered;
+        l->was = l->n;
+        l->n = 0;
+        l->begun = l->answered = false;
+    }
+    DCHECK(!l->answered, "a float search was begun whose answer stands");
+    *at = l->begun ? l->at : NULL;
+    return l->node;
 }
 
 void flow_placement_floats_append(const lxb_dom_element_t *root, lxb_dom_element_t *f)
 {
     FpFloats *l;
-    bool had;
+    bool had, old;
 
     DCHECK(root != NULL && f != NULL, "a context's float was recorded for no context root or no float");
-    l = fp_floats_for_write(root, &had);
+    l = fp_fact_for_write(root, FP_floats, &had, &old);
     if (l == NULL) return;
-    DCHECK(!l->closed, "a float was appended to a context whose list was already closed");
+    DCHECK(!l->answered, "a float was appended to a context whose list was already closed");
     if (l->n == l->cap) {
         size_t cap = l->cap != 0 ? l->cap * 2 : 4;
         LayoutJobCommit commit;
@@ -633,18 +777,32 @@ void flow_placement_floats_append(const lxb_dom_element_t *root, lxb_dom_element
         l->v = v;
         l->cap = cap;
     }
+    if (l->n >= l->was || l->v[l->n] != f) l->differs = true;
     l->v[l->n++] = f;
 }
 
-void flow_placement_floats_close(const lxb_dom_element_t *root)
+void flow_placement_floats_hold(const lxb_dom_element_t *root, lxb_dom_node_t *next)
 {
     FpFloats *l;
-    bool had;
+    bool had, old;
+
+    DCHECK(root != NULL && next != NULL, "a float search's place was held for no context or no node");
+    l = fp_fact_for_write(root, FP_floats, &had, &old);
+    DCHECK(had && !l->answered, "a float search held its place that was not begun, or after its context's answer was recorded");
+    l->at = next;
+    l->begun = true;
+}
+
+bool flow_placement_floats_close(const lxb_dom_element_t *root)
+{
+    FpFloats *l;
+    bool had, old;
 
     DCHECK(root != NULL, "a context's float list was closed for no context root");
-    l = fp_floats_for_write(root, &had);
-    if (l == NULL) return;
-    l->closed = true;
+    l = fp_fact_for_write(root, FP_floats, &had, &old);
+    DCHECK(had && !l->answered, "a context's float list was closed that was not begun, or twice");
+    l->answered = true;
+    return !l->differs && l->n == l->was;
 }
 
 bool flow_placement_floats_peek(const lxb_dom_element_t *root, lxb_dom_element_t *const **v, size_t *n)
@@ -653,7 +811,8 @@ bool flow_placement_floats_peek(const lxb_dom_element_t *root, lxb_dom_element_t
 
     DCHECK(root != NULL && v != NULL && n != NULL, "a context's floats were asked for no root or nowhere");
     l = fp_floats(fp_entry_peek(root));
-    if (l == NULL || !l->closed) return false;
+    if (l == NULL || !l->answered || layout_cost_stands(l->node, false) != LAYOUT_COST_STANDS) return false;
+    layout_cost_read(l->node);
     *v = l->v;
     *n = l->n;
     return true;
@@ -661,41 +820,29 @@ bool flow_placement_floats_peek(const lxb_dom_element_t *root, lxb_dom_element_t
 
 void flow_placement_float_box_record(const lxb_dom_element_t *f, FlowFloatBox b)
 {
-    FlowFloatBox *was;
-    bool had;
-
     DCHECK(f != NULL, "a float's placement was recorded for no float");
-    was = fp_float_box_for_write(f, &had);
-    if (was == NULL) return;
-    DCHECK(!had || (layout_example_same(was->left, b.left) && layout_example_same(was->top, b.top)),
-           "one float was placed at two positions in one job; §9.5.1 reads only earlier boxes");
-    *was = b;
+    if (!fp_put_float_box(f, b)) DFAIL("one float was placed at two positions in one job; §9.5.1 reads only earlier boxes");
 }
 
-bool flow_placement_float_box_peek(const lxb_dom_element_t *f, FlowFloatBox *out)
+static bool fp_float_box_read(const lxb_dom_element_t *f, bool settle, FlowFloatBox *out)
 {
     const FlowFloatBox *v;
 
     DCHECK(f != NULL && out != NULL, "a float's placement was asked for no float or with nowhere to put it");
-    v = fp_fact_read(f, FP_float_box);
+    v = fp_fact_read(f, FP_float_box, settle);
     if (v == NULL) return false;
     *out = *v;
     return true;
 }
 
+bool flow_placement_float_box_peek(const lxb_dom_element_t *f, FlowFloatBox *out) { return fp_float_box_read(f, false, out); }
+bool flow_placement_float_box_read(const lxb_dom_element_t *f, FlowFloatBox *out) { return fp_float_box_read(f, true, out); }
+
 void flow_placement_bfc_entry_record(const lxb_dom_element_t *el, FlowBfcEntry b)
 {
-    FlowBfcEntry *was;
-    bool had;
-
     DCHECK(el != NULL, "a box's place in its formatting context was recorded for no box");
-    was = fp_bfc_entry_for_write(el, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || (layout_example_same(was->base, b.base) && layout_example_same(was->run_pos, b.run_pos) &&
-                      layout_example_same(was->run_neg, b.run_neg) && was->cleared == b.cleared),
-            "one box was put at two places in its formatting context in one job: base %g then %g",
-            was->base.px, b.base.px);
-    *was = b;
+    if (!fp_put_bfc_entry(el, b))
+        DFAILF("one box was put at two places in its formatting context in one job, the second at base %g", b.base.px);
 }
 
 bool flow_placement_bfc_entry_peek(const lxb_dom_element_t *el, FlowBfcEntry *out)
@@ -703,7 +850,7 @@ bool flow_placement_bfc_entry_peek(const lxb_dom_element_t *el, FlowBfcEntry *ou
     const FlowBfcEntry *v;
 
     DCHECK(el != NULL && out != NULL, "a box's place in its formatting context was asked for no box or nowhere");
-    v = fp_fact_read(el, FP_bfc_entry);
+    v = fp_fact_read(el, FP_bfc_entry, false);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -711,129 +858,100 @@ bool flow_placement_bfc_entry_peek(const lxb_dom_element_t *el, FlowBfcEntry *ou
 
 void flow_placement_bfc_frame_record(const lxb_dom_element_t *el, CssPx top)
 {
-    CssPx *was;
-    bool had;
-
     DCHECK(el != NULL, "a box's content edge in its formatting context was recorded for no box");
-    was = fp_bfc_top_for_write(el, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || layout_example_same(*was, top),
-            "one box's top content edge was put at two places in its formatting context in one job: %g then %g",
-            was->px, top.px);
-    *was = top;
+    if (!fp_put_bfc_top(el, top))
+        DFAILF("one box's top content edge was put at two places in its formatting context in one job, the second %g", top.px);
 }
 
-bool flow_placement_bfc_frame_peek(const lxb_dom_element_t *el, CssPx *top)
+static bool fp_bfc_top_read(const lxb_dom_element_t *el, bool settle, CssPx *top)
 {
     const CssPx *v;
 
     DCHECK(el != NULL && top != NULL, "a box's content edge in its formatting context was asked for no box or nowhere");
-    v = fp_fact_read(el, FP_bfc_top);
+    v = fp_fact_read(el, FP_bfc_top, settle);
     if (v == NULL) return false;
     *top = *v;
     return true;
 }
 
-void flow_placement_float_avoid_record(const lxb_dom_element_t *el, FlowFloatAvoid a)
+bool flow_placement_bfc_frame_peek(const lxb_dom_element_t *el, CssPx *top) { return fp_bfc_top_read(el, false, top); }
+bool flow_placement_bfc_frame_read(const lxb_dom_element_t *el, CssPx *top) { return fp_bfc_top_read(el, true, top); }
+
+void flow_placement_float_avoid_record(const lxb_dom_element_t *el, const FlowFloatAvoid *a)
 {
-    FlowFloatAvoid *was;
-    bool had;
+    FpAvoid v = { .beside = a != NULL };
 
     DCHECK(el != NULL, "a box's placement beside floats was recorded for no box");
-    was = fp_float_avoid_for_write(el, &had);
-    if (was == NULL) return;
-    DCHECKF(!had || (layout_example_same(was->left, a.left) && layout_example_same(was->width, a.width)),
-            "one box was placed beside floats at two places in one job: left %g then %g", was->left.px,
-            a.left.px);
-    *was = a;
+    if (a != NULL) v.band = *a;
+    if (!fp_put_float_avoid(el, v)) DFAIL("one box was placed beside floats at two places in one job");
 }
 
-bool flow_placement_float_avoid_peek(const lxb_dom_element_t *el, FlowFloatAvoid *out)
+bool flow_placement_float_avoid_read(const lxb_dom_element_t *el, FlowFloatAvoid *out)
 {
-    const FlowFloatAvoid *v;
+    const FpAvoid *v;
 
     DCHECK(el != NULL && out != NULL, "a box's placement beside floats was asked for no box or nowhere");
-    v = fp_fact_read(el, FP_float_avoid);
-    if (v == NULL) return false;
-    *out = *v;
+    v = fp_fact_read(el, FP_float_avoid, true);
+    if (v == NULL || !v->beside) return false;
+    *out = v->band;
     return true;
 }
 
-void flow_placement_float_scan_hold(const lxb_dom_element_t *root, lxb_dom_node_t *next)
+LayoutCostNode flow_placement_inline_context_begin(lxb_dom_element_t *el, LayoutCostScan ask, bool *begun,
+                                                   BlockFlowInlineScan *at)
 {
-    lxb_dom_node_t **at;
-    bool had;
+    FpInline *v;
+    bool had, old;
 
-    DCHECK(root != NULL && next != NULL, "a float search's place was held for no context or no node");
-    at = fp_float_scan_for_write(root, &had);
-    CHECK(at != NULL, "a float search stopped with no placement record to hold its place; it stops only under a "
-                      "resting drive, whose job holds one");
-    DCHECK(fp_floats(fp_entry_peek(root)) == NULL || !fp_floats(fp_entry_peek(root))->closed,
-           "a float search held its place after its context's answer was recorded");
-    *at = next;
+    DCHECK(el != NULL && begun != NULL && at != NULL, "an inline formatting context scan was begun for no container or with "
+                                                      "nowhere to say where it stands");
+    v = fp_fact_for_write(el, FP_inline_context, &had, &old);
+    CHECK(v != NULL, "the inline formatting context condition was asked with no placement record held; every computed-value read "
+                     "it makes needs the job that holds one");
+    if (!fp_search_goes_on(el, &v->node, ask)) v->begun = v->answered = false;
+    DCHECK(!v->answered, "an inline formatting context scan was begun whose answer stands");
+    *begun = v->begun;
+    if (v->begun) *at = v->at;
+    return v->node;
 }
 
-bool flow_placement_float_scan_peek(const lxb_dom_element_t *root, lxb_dom_node_t **out)
+void flow_placement_inline_context_hold(const lxb_dom_element_t *el, const BlockFlowInlineScan *at)
 {
-    lxb_dom_node_t *const *v;
-
-    DCHECK(root != NULL && out != NULL, "a float search's place was asked for no context or nowhere to put it");
-    v = fp_float_scan(fp_entry_peek(root));
-    if (v == NULL) return false;
-    *out = *v;
-    return true;
-}
-
-void flow_placement_inline_scan_hold(const lxb_dom_element_t *el, const BlockFlowInlineScan *at)
-{
-    BlockFlowInlineScan *v;
-    bool had;
+    FpInline *v;
+    bool had, old;
 
     DCHECK(el != NULL && at != NULL, "an inline formatting context scan's place was held for no container");
-    v = fp_inline_scan_for_write(el, &had);
-    CHECK(v != NULL, "an inline formatting context scan stopped with no placement record to hold its place; it "
-                     "stops only under a resting drive, whose job holds one");
-    DCHECK(fp_inline_context(fp_entry_peek(el)) == NULL,
-           "an inline formatting context scan held its place after its container's answer was recorded");
-    *v = *at;
+    v = fp_fact_for_write(el, FP_inline_context, &had, &old);
+    DCHECK(had && !v->answered, "an inline formatting context scan held its place that was not begun, or after its container's "
+                                "answer was recorded");
+    v->at = *at;
+    v->begun = true;
 }
 
-bool flow_placement_inline_scan_peek(const lxb_dom_element_t *el, BlockFlowInlineScan *out)
+bool flow_placement_inline_context_record(const lxb_dom_element_t *el, bool establishes)
 {
-    const BlockFlowInlineScan *v;
-
-    DCHECK(el != NULL && out != NULL, "an inline formatting context scan's place was asked for no container or "
-                                      "nowhere to put it");
-    if (fp_inline_context(fp_entry_peek(el)) != NULL) return false;   /* the answer ends the hold */
-    v = fp_inline_scan(fp_entry_peek(el));
-    if (v == NULL) return false;
-    *out = *v;
-    return true;
-}
-
-void flow_placement_inline_context_record(const lxb_dom_element_t *el, bool establishes)
-{
-    bool *was, had;
+    FpInline *v;
+    bool had, old;
 
     DCHECK(el != NULL, "the inline formatting context condition was recorded for no container");
-    was = fp_inline_context_for_write(el, &had);
-    CHECK(was != NULL, "the inline formatting context condition was answered with no placement record held; every "
-                       "computed-value read it made needs the job that holds one");
-    DCHECKF(!had || *was == establishes,
-            "one container's inline formatting context condition was answered both ways in one job (%d then %d)",
-            (int)*was, (int)establishes);
-    *was = establishes;
+    v = fp_fact_for_write(el, FP_inline_context, &had, &old);
+    DCHECK(had && !v->answered, "the inline formatting context condition was answered that was not asked, or twice");
+    had = v->known && v->establishes == establishes;
+    v->answered = v->known = true;
+    v->establishes = establishes;
+    return had;
 }
 
 bool flow_placement_inline_context_peek(const lxb_dom_element_t *el, bool *out)
 {
-    const bool *v;
+    const FpInline *v;
 
     DCHECK(el != NULL && out != NULL,
            "the inline formatting context condition was asked for no container or nowhere to answer");
     v = fp_inline_context(fp_entry_peek(el));
-    if (v == NULL) return false;
-    *out = *v;
+    if (v == NULL || !v->answered || layout_cost_stands(v->node, false) != LAYOUT_COST_STANDS) return false;
+    layout_cost_read(v->node);
+    *out = v->establishes;
     return true;
 }
 
@@ -841,10 +959,10 @@ void flow_placement_children_style_hold(const lxb_dom_element_t *box, BoxTreeChi
 {
     const FlowPlacementRecord *r = layout_job_placement();
     FpStyleAsk *was;
-    bool had;
+    bool had, old;
 
     DCHECK(box != NULL, "a children style ask's place was held for no box");
-    was = fp_children_style_for_write(box, &had);
+    was = fp_fact_for_write(box, FP_children_style, &had, &old);
     CHECK(was != NULL, "a children style ask ran under a resting drive with no placement record to hold its place; "
                      "a resting drive's job holds one");
     DCHECK(!had || was->restyles != r->restyles || box_tree_child_exists(was->at),
@@ -868,7 +986,7 @@ bool flow_placement_table_box_peek(const lxb_dom_element_t *table, CssPx *out)
     const CssPx *v;
 
     DCHECK(table != NULL && out != NULL, "a table box position was asked for no table or with nowhere to put it");
-    v = fp_fact_read(table, FP_table_box);
+    v = fp_fact_read(table, FP_table_box, false);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -879,7 +997,7 @@ bool flow_placement_anon_table_peek(TableRef table, CssPx *out)
     const CssPx *v;
 
     DCHECK(out != NULL, "an anonymous table's position was asked with nowhere to put it");
-    v = fp_fact_read(fp_anon_table_key(table), FP_anon_table);
+    v = fp_fact_read(fp_anon_table_key(table), FP_anon_table, false);
     if (v == NULL) return false;
     *out = *v;
     return true;

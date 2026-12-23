@@ -43,6 +43,7 @@
 #include "core/layout/line_clamp.h"
 #include "core/layout/list_box.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_height.h"
@@ -391,96 +392,90 @@ static void bf_require_float_in_context(lxb_dom_element_t *f, lxb_dom_element_t 
             box_subject(up, ubuf, sizeof ubuf));
 }
 
-/* §9.5's FLOATS, ANYWHERE IN ONE CONTEXT'S SUBTREE, IN DOCUMENT ORDER — which a pre-order walk IS, and which
-   matters because every one of §9.5.1's nine rules that mentions another box says "earlier in the source
-   document". The walk holds its place in the placement record when a resting drive spends its elements; with no
-   record held it runs to its end in one call, gathering into its own array.
-   POSITION IS ASKED BEFORE `float` because CSS 2.2 §9.7 is not applied to the computed `float` in this engine:
-   an `position: absolute; float: left` element still reads `left`. A SKIPPED SUBTREE IS SKIPPED WHOLE, which is
-   §10.6.7's own example — "floats inside absolutely positioned descendants or other floats are not [taken into
-   account]" — and why the float test is answered before the establishes-a-context test: a float is both. */
+/* The search of context root `root`'s subtree for §9.5's floats, from `*at` or, where that is NULL, its start. False ("not yet") with
+   `*at` the node it goes on from, or NULL.
+   Position is asked before `float` because CSS 2.2 §9.7 is not applied to the computed `float` in this engine: a
+   `position: absolute; float: left` element still reads `left`. A subtree is skipped whole as §10.6.7 has it: "floats inside
+   absolutely positioned descendants or other floats are not [taken into account]". */
+static bool bf_floats_steps(lxb_dom_element_t *root, lxb_dom_node_t **at)
+{
+    lxb_dom_node_t *const rn = lxb_dom_interface_node(root);
+
+    if (*at == NULL) {
+        if (!cssom_style_ask(root) || !box_tree_next_in_ask(rn, rn, true)) return false;
+        *at = box_tree_next_in(rn, rn, true);
+    }
+    while (*at != NULL) {
+        lxb_dom_element_t *e = NULL;
+        bool descend = true;
+
+        if ((*at)->type == LXB_DOM_NODE_TYPE_ELEMENT) {
+            lxb_dom_element_t *const el = lxb_dom_interface_element(*at);
+
+            if (layout_job_allowance_spent() || !cssom_style_ask(el)) return false;
+            /* §9.2 "Controlling box generation": `display: none` generates no box, so there is nothing here for §9.5 to float
+               and nothing under it either. `contents` keeps its children's boxes, and this walk reaches them because it is over
+               the element tree. */
+            if (css_computed_display_is(el, CSS_KEYWORD_NONE) ||
+                css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) ||
+                css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED)) {
+                descend = false;
+            } else if (block_flow_is_floated(el)) {
+                e = el;
+                descend = false;
+            } else if (bf_establishes_block_formatting_context(el)) {
+                descend = false;
+            }
+        }
+        /* The step's generated boxes are asked before the float is recorded, so a step that rests takes this node again from its
+           start rather than recording it twice. */
+        if (!box_tree_next_in_ask(*at, rn, descend)) return false;
+        if (e != NULL) {
+            bf_require_float_in_context(e, root);
+            flow_placement_floats_append(root, e);
+        }
+        *at = bf_scan_next(*at, descend, rn);
+    }
+    return true;
+}
+
+static bool bf_floats_search(lxb_dom_element_t *root)
+{
+    lxb_dom_node_t *at;
+    const LayoutCostNode node = flow_placement_floats_begin(root, bf_floats_search, &at);
+    const uint32_t since = layout_cost_changed(node);
+    bool done;
+
+    layout_cost_open(node);
+    done = bf_floats_steps(root, &at);
+    layout_cost_close(node, done);
+    if (!done) {
+        if (at != NULL) flow_placement_floats_hold(root, at);
+        return false;
+    }
+    if (flow_placement_floats_close(root)) layout_cost_same(node, since);
+    return true;
+}
+
+/* The search is a pre-order walk, which is document order, and every one of §9.5.1's nine rules that mentions another box says
+   "earlier in the source document". It holds its place in the placement record when a resting drive stops it. */
 bool block_flow_context_floats_ask(lxb_dom_element_t *el, lxb_dom_element_t ***v, size_t *n)
 {
     lxb_dom_element_t *root, *const *held;
-    lxb_dom_element_t **local = NULL;
-    size_t held_n, local_n = 0, local_cap = 0;
-    lxb_dom_node_t *nd, *rn;
-    bool recorded = flow_placement_is_held();
 
     DCHECK(el != NULL && v != NULL && n != NULL,
            "CSS 2.2 §9.5's population was asked about a formatting context with no box or nowhere to answer");
     root = bf_context_root(el);
-    rn = lxb_dom_interface_node(root);
-    if (!flow_placement_floats_peek(root, &held, &held_n)) {
-        if (!recorded || !flow_placement_float_scan_peek(root, &nd)) {
-            if (recorded && !box_tree_next_in_ask(rn, rn, true)) return false;
-            nd = box_tree_next_in(rn, rn, true);
-        }
-        while (nd != NULL) {
-            bool descend = true, floated = false;
-
-            if (nd->type == LXB_DOM_NODE_TYPE_ELEMENT) {
-                lxb_dom_element_t *e = lxb_dom_interface_element(nd);
-
-                if (recorded && (layout_job_allowance_spent() || !cssom_style_ask(e))) {
-                    flow_placement_float_scan_hold(root, nd);
-                    return false;
-                }
-                /* §9.2 "Controlling box generation": `display: none` generates no box, so there is nothing
-                   here for §9.5 to float and nothing under it either. `contents` keeps its children's boxes,
-                   and this walk reaches them because it is over the element tree. */
-                if (css_computed_display_is(e, CSS_KEYWORD_NONE) ||
-                    css_computed_keyword_is(e, "position", CSS_KEYWORD_ABSOLUTE) ||
-                    css_computed_keyword_is(e, "position", CSS_KEYWORD_FIXED)) {
-                    descend = false;
-                } else if (block_flow_is_floated(e)) {
-                    floated = true;
-                    descend = false;
-                } else if (bf_establishes_block_formatting_context(e)) {
-                    descend = false;
-                }
-            }
-            /* The step's generated boxes are asked before the float is recorded, so a step that rests takes
-               this node again from its start rather than recording it twice. */
-            if (recorded && !box_tree_next_in_ask(nd, rn, descend)) {
-                flow_placement_float_scan_hold(root, nd);
-                return false;
-            }
-            if (floated) {
-                lxb_dom_element_t *e = lxb_dom_interface_element(nd);
-
-                bf_require_float_in_context(e, root);
-                if (recorded) {
-                    flow_placement_floats_append(root, e);
-                } else {
-                    if (local_n == local_cap) {
-                        size_t cap = local_cap != 0 ? local_cap * 2 : 4;
-                        lxb_dom_element_t **g = layout_job_scratch_realloc(local, cap * sizeof *g);
-
-                        CHECK(g != NULL, "out of memory gathering one block formatting context's floats");
-                        local = g;
-                        local_cap = cap;
-                    }
-                    local[local_n++] = e;
-                }
-            }
-            nd = bf_scan_next(nd, descend, rn);
-        }
-        if (!recorded) {
-            *v = local;
-            *n = local_n;
-            return true;
-        }
-        flow_placement_floats_close(root);
-        if (!flow_placement_floats_peek(root, &held, &held_n))
+    if (!flow_placement_floats_peek(root, &held, n)) {
+        if (!bf_floats_search(root)) return false;
+        if (!flow_placement_floats_peek(root, &held, n))
             CHECK_FAIL("a closed float list was not readable back from the placement record that holds it");
     }
-    *n = held_n;
     *v = NULL;
-    if (held_n == 0) return true;
-    *v = layout_job_scratch_alloc(held_n * sizeof **v);
+    if (*n == 0) return true;
+    *v = layout_job_scratch_alloc(*n * sizeof **v);
     CHECK(*v != NULL, "out of memory copying one block formatting context's floats");
-    memcpy(*v, held, held_n * sizeof **v);
+    memcpy(*v, held, *n * sizeof **v);
     return true;
 }
 
@@ -1085,10 +1080,66 @@ static bool bf_inline_scan_advance(lxb_dom_element_t *el, lxb_dom_element_t **pa
     return true;
 }
 
-bool block_flow_establishes_inline_context_ask(lxb_dom_element_t *el, bool *out)
+/* The scan of `el`'s content from `*s`, or, where not `*begun`, its start. False ("not yet") with `*begun` whether `*s` is where it
+   goes on from. */
+static bool bf_inline_context_steps(lxb_dom_element_t *el, bool *begun, BlockFlowInlineScan *s, bool *establishes)
+{
+    if (!*begun) {
+        if (!cssom_style_ask(el) || !box_tree_first_child_ask(el)) return false;
+        s->parent = el;
+        s->at = box_tree_first_child(el);
+        s->inline_level = false;
+        *begun = true;
+    }
+    while (box_tree_child_exists(s->at)) {
+        bool enter = false;
+
+        if (!box_tree_child_is_generated(s->at) && s->at.node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+            (layout_job_allowance_spent() || !cssom_style_ask(lxb_dom_interface_element(s->at.node))))
+            return false;
+        switch (block_flow_child_kind(s->parent, s->at)) {
+        case BLOCK_FLOW_CHILD_NO_BOX:
+        case BLOCK_FLOW_CHILD_OUTSIDE_MARKER:
+        case BLOCK_FLOW_CHILD_FLOAT:
+            break;
+        case BLOCK_FLOW_CHILD_BLOCK:
+            *establishes = false;
+            return true;
+        case BLOCK_FLOW_CHILD_INLINE:
+            if (s->parent == el) s->inline_level = true;
+            /* A text sequence and a text node have no children: only an inline box is entered. */
+            enter = !box_tree_child_is_generated(s->at) && s->at.node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
+                    bf_generates_inline_box(lxb_dom_interface_element(s->at.node));
+            break;
+        }
+        if (!bf_inline_scan_advance(el, &s->parent, &s->at, enter)) return false;
+    }
+    DCHECK(s->parent == el, "a §9.4.2 scan ended inside an inline box — its advance climbs out of every box it "
+                            "entered before it reports the container's sequence ended");
+    *establishes = s->inline_level;
+    return true;
+}
+
+static bool bf_inline_context_search(lxb_dom_element_t *el)
 {
     BlockFlowInlineScan s;
+    bool begun, done, establishes = false;
+    const LayoutCostNode node = flow_placement_inline_context_begin(el, bf_inline_context_search, &begun, &s);
+    const uint32_t since = layout_cost_changed(node);
 
+    layout_cost_open(node);
+    done = bf_inline_context_steps(el, &begun, &s, &establishes);
+    layout_cost_close(node, done);
+    if (!done) {
+        if (begun) flow_placement_inline_context_hold(el, &s);
+        return false;
+    }
+    if (flow_placement_inline_context_record(el, establishes)) layout_cost_same(node, since);
+    return true;
+}
+
+bool block_flow_establishes_inline_context_ask(lxb_dom_element_t *el, bool *out)
+{
     DCHECK(el != NULL && out != NULL, "CSS 2.2 §9.4.2's establishing condition was asked with no element or "
                                       "nowhere to answer");
     DCHECK(flow_placement_is_held(), "CSS 2.2 §9.4.2's establishing condition was asked with no layout job "
@@ -1101,45 +1152,9 @@ bool block_flow_establishes_inline_context_ask(lxb_dom_element_t *el, bool *out)
         return true;
     }
     if (flow_placement_inline_context_peek(el, out)) return true;
-    if (!flow_placement_inline_scan_peek(el, &s)) {
-        if (!box_tree_first_child_ask(el)) return false;
-        s.parent = el;
-        s.at = box_tree_first_child(el);
-        s.inline_level = false;
-    }
-    while (box_tree_child_exists(s.at)) {
-        bool enter = false;
-
-        if (!box_tree_child_is_generated(s.at) && s.at.node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
-            (layout_job_allowance_spent() || !cssom_style_ask(lxb_dom_interface_element(s.at.node)))) {
-            flow_placement_inline_scan_hold(el, &s);
-            return false;
-        }
-        switch (block_flow_child_kind(s.parent, s.at)) {
-        case BLOCK_FLOW_CHILD_NO_BOX:
-        case BLOCK_FLOW_CHILD_OUTSIDE_MARKER:
-        case BLOCK_FLOW_CHILD_FLOAT:
-            break;
-        case BLOCK_FLOW_CHILD_BLOCK:
-            flow_placement_inline_context_record(el, false);
-            *out = false;
-            return true;
-        case BLOCK_FLOW_CHILD_INLINE:
-            if (s.parent == el) s.inline_level = true;
-            /* A text sequence and a text node have no children: only an inline box is entered. */
-            enter = !box_tree_child_is_generated(s.at) && s.at.node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
-                    bf_generates_inline_box(lxb_dom_interface_element(s.at.node));
-            break;
-        }
-        if (!bf_inline_scan_advance(el, &s.parent, &s.at, enter)) {
-            flow_placement_inline_scan_hold(el, &s);
-            return false;
-        }
-    }
-    DCHECK(s.parent == el, "a §9.4.2 scan ended inside an inline box — its advance climbs out of every box it "
-                           "entered before it reports the container's sequence ended");
-    flow_placement_inline_context_record(el, s.inline_level);
-    *out = s.inline_level;
+    if (!bf_inline_context_search(el)) return false;
+    if (!flow_placement_inline_context_peek(el, out))
+        CHECK_FAIL("an inline formatting context's condition was not readable back from the placement record that holds it");
     return true;
 }
 
@@ -2228,6 +2243,7 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
         }
     if (last == 0) {
         layout_job_scratch_free(v);
+        flow_placement_float_avoid_record(ce, NULL);
         return true;
     }
     shrinks = table_wrapper_generates(css_computed_display(ce)) || used_value_auto_width_fits_content(ce);
@@ -2309,7 +2325,9 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
 
         a.left = css_px_sub(left, fit.cb_left);
         a.width = css_px_sub(right, left);
-        flow_placement_float_avoid_record(ce, a);
+        flow_placement_float_avoid_record(ce, &a);
+    } else {
+        flow_placement_float_avoid_record(ce, NULL);
     }
     *band_h = fit.h0;
     *top = y;
@@ -2334,7 +2352,7 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
     size_t n, i;
     char cbuf[160];
 
-    if (!flow_placement_float_avoid_peek(ce, &a)) return true;
+    if (!flow_placement_float_avoid_read(ce, &a)) return true;
     if (!used_value_content_ask(el, false, &right)) return false;
     if (!block_flow_context_floats_ask(el, &v, &n)) return false;
     root = block_flow_context_root(el);
@@ -3080,6 +3098,23 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
         *result = b;
         return true;
     }
+    /* A scroll container's automatic height holds the bar along its bottom, and is measured with none down its side. It
+       establishes a formatting context, so no margin meets through it or its edges. */
+    if (scroll_container_is(el) && used_value_height_behaves_as_auto(el)) {
+        CssPx w, h;
+        BfBox inner;
+
+        if (used_value_height_is_ratio_dependent(el) && !used_value_border_edge_ask(el, false, &w)) return false;
+        if (!block_flow_auto_height_ask(el, &h)) return false;
+        b.border_h = used_value_border_edge_from_content_px(el, h, true);
+        if (pass != BF_BASELINE_NONE) {
+            if (!bf_walk(el, pass, &inner)) return false;
+            b.baseline = inner.baseline;
+            b.has_line_box = inner.has_line_box;
+        }
+        *result = b;
+        return true;
+    }
     if (!bf_height_needs_content(el)) {
         /* §8.3.1's first adjoining pair, a box's top margin and its first in-flow child's, does not read the
            box's height, so where the margins escape through its top edge the run is the walk's. */
@@ -3280,6 +3315,46 @@ static bool bf_stack_ask(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
     return bf_question_ask(q, out);
 }
 
+#if APICLIENT_DEV
+/* The stack that places `el` beside floats, which is its box parent's where it is a block-level box in flow that floats must not
+   overlap, or NULL. */
+static lxb_dom_element_t *bf_avoiding_container(lxb_dom_element_t *el)
+{
+    const BoxTreeChild c = box_tree_child_of_node(lxb_dom_interface_node(el));
+    lxb_dom_element_t *p = box_tree_parent(c);
+
+    if (p == NULL || !block_flow_display_is_block_container(css_computed_display(p)) ||
+        block_flow_child_kind(p, c) != BLOCK_FLOW_CHILD_BLOCK || !block_flow_avoids_floats(el))
+        return NULL;
+    return p;
+}
+
+bool block_flow_placed_ask(lxb_dom_element_t *el, bool on_stack)
+{
+    const lxb_dom_element_t *below = NULL;
+
+    /* From the outermost in, since an inner stack is laid out in the band an outer one gives its box. */
+    for (;;) {
+        lxb_dom_element_t *next = NULL;
+        BfBox unused;
+
+        for (lxb_dom_element_t *x = el; x != NULL && x != below; x = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(x))))
+            if (bf_avoiding_container(x) != NULL) next = x;
+        if (next == NULL) return !on_stack || bf_require_entry(el);
+        if (!bf_stack_ask(bf_avoiding_container(next), BF_BASELINE_NONE, &unused)) return false;
+        below = next;
+    }
+}
+#endif
+
+bool block_flow_walk_question_ask(LayoutQuestion q)
+{
+    BfBox unused;
+
+    DCHECK(q.kind == LAYOUT_Q_BF_WALK, "a §9.4.1 stack was asked again by another kind's question");
+    return bf_stack_ask(q.element, (BfBaseline)(q.code - 1u), &unused);
+}
+
 static bool bf_walk(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
 {
     if (!bf_stack_ask(el, pass, out)) return false;
@@ -3316,6 +3391,7 @@ static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
     [LAYOUT_Q_BASELINE]         = box_baseline_question_run,
     [LAYOUT_Q_PERCENTAGE_HEIGHT] = percentage_height_question_run,
     [LAYOUT_Q_SCROLLING_AREA]   = scrolling_area_question_run,
+    [LAYOUT_Q_SCROLL_BARS]      = scroll_bars_question_run,
 };
 
 bool block_flow_drive_deferred(LayoutJobDrive *d)
@@ -3453,7 +3529,8 @@ static bool bf_flex_auto_block_size(lxb_dom_element_t *el, CssPx *out, bool *ans
     return flex_cross_size_content_based_ask(el, out);
 }
 
-bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
+/* block_flow_auto_height_ask's height of the content alone, with the bars it is measured with. */
+static bool bf_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
 {
     CssDisplay d;
     bool container, flex, grid;
@@ -3468,13 +3545,6 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
        if the element had no content, following the same logic as when sizing as if empty". A block container
        or a flex container with no content has a content height of zero; a grid container's explicit rows and
        gutters still size an empty grid, which its arm below answers. */
-    {
-        CssPx inline_size;
-
-        /* CalculateIntrinsicBlockSizeIgnoringChildren: a form control's default size, then containment. */
-        if (layout_text_control_default_size(el, &inline_size, out)) return true;
-        if (list_box_is(el)) return list_box_content_block_size_ask(el, out);
-    }
     if (containment_size(el) && (container || flex)) {
         *out = css_px(0.0);
         return true;
@@ -3509,6 +3579,24 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
     if (!bf_stack_ask(el, BF_BASELINE_NONE, &b)) return false;
     *out = b.content_h;
     return true;
+}
+
+bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
+{
+    ScrollBarsMeasure m;
+    CssPx inline_size;
+    bool done;
+
+    DCHECK(el != NULL, "a content-based height was asked for with no element");
+    /* CalculateIntrinsicBlockSizeIgnoringChildren: a form control's default size, which has its bar's room, then
+       containment. */
+    if (layout_text_control_default_size(el, &inline_size, out)) return true;
+    if (list_box_is(el)) return list_box_content_block_size_ask(el, out);
+    if (!scroll_bars_measure_begin(&m, el)) return false;
+    done = bf_auto_height_ask(el, out);
+    scroll_bars_measure_end(&m);
+    if (done) *out = css_px_add(*out, m.room);
+    return done;
 }
 
 bool block_flow_laid_out_height_ask(lxb_dom_element_t *el, CssPx *out)

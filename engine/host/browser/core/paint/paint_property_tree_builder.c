@@ -356,6 +356,15 @@ DisplayState paint_property_tree_state(PaintPropertyTreeBuilder *b, lxb_dom_elem
     return s;
 }
 
+uint32_t paint_property_tree_scroller(PaintPropertyTreeBuilder *b, lxb_dom_element_t *el, const char *asker)
+{
+    const uint32_t place = paint_property_tree_state(b, el, CLIP_CHAIN_CONTENTS, asker).place;
+    const uint32_t scroller = place != 0 ? b->out->place[place - 1].scroller : 0;
+
+    DCHECK(scroller != 0 && b->scroller[scroller - 1] == el, "the contents of a scroll container stand in the place of another");
+    return scroller;
+}
+
 PaintPropertyTreeBuilder *paint_property_tree_builder_begin(JSContext *ctx, DisplayList *out)
 {
     PaintPropertyTreeBuilder *b = calloc(1, sizeof *b);

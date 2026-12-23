@@ -87,6 +87,33 @@ static const char HTML_KEPTCONTAIN[] =
            "['p', 't', 'h', 'k'].forEach(function (c) { b.className = c; left(); b.className = ''; left() });"
            "g.className = 'up'; left(); g.className = ''; left();"
            "fetch('/api/keptcontain?m=' + m);");
+/* keptbox: a page of blocks, inline boxes, floats, a table, a flex and a grid container, a list and an absolutely positioned box, on
+   which forty classes that lay out are put on and off boxes an arithmetic sequence picks. After each, every box's rectangle is read
+   off the layout kept, and again off a new one: `title` is an attribute that is not weighed, so its write drops the first. */
+#define KL_BOXES                                                                                                               \
+    "<div id=a1><div id=a2><p id=a3>one <b id=a4>two</b> three</p><p id=a5>four <i id=a6><em id=a7>five</em> six</i></p></div>" \
+    "<div id=a8>text before<div id=a9>a block</div>text after</div></div>"                                                     \
+    "<div id=b1><div id=b2 class=f>float</div><p id=b3>beside the float <span id=b4>run on</span></p><p id=b5>below</p></div>"  \
+    "<table id=t1><tr id=t2><td id=t3>a<td id=t4><p id=t5>b</p><tr id=t6><td id=t7>c c c<td id=t8>d</table>"                    \
+    "<div id=x1 class=x><div id=x2>one</div><div id=x3><p id=x4>two</p></div>three</div>"                                       \
+    "<div id=g1 class=g><div id=g2>one</div><div id=g3><p id=g4>two</p></div><div id=g5>three</div></div>"                      \
+    "<ul id=l1><li id=l2>one<li id=l3><p id=l4>two</p></ul>"                                                                   \
+    "<div id=p1 class=r><div id=p2><i id=p3 class=o>placed</i></div></div><div id=z1>last</div>"
+static const char HTML_KEPTBOX[] =
+    "<!doctype html><html><style>body{margin:4px;width:300px}.f{float:left;width:30%}.x{display:flex}.r{position:relative}"
+    ".g{display:grid;grid-template-columns:1fr 2fr}.o{position:absolute;top:1px}"
+    ".c0{margin-top:7px}.c1{width:60%}.c2{padding:3px 5px}.c3{display:none}.c4{height:30px}.c5{font-size:20px}"
+    ".c6{position:relative;left:3px;top:2px}.c7{border:2px solid}.c8{text-align:center}.c9{overflow:hidden}"
+    ".c10 p{margin:1px}.c11+*{margin-left:9px}</style><body>" KL_BOXES
+    "<script>var E = [].slice.call(document.querySelectorAll('[id]')), r = 1, bad = [], n = 0;"
+    "function pick(k) { r = r * 48271 % 2147483647; return r % k }"
+    "function all() { return E.map(function (e) { var q = e.getBoundingClientRect();"
+    "  return e.id + ' ' + [q.left, q.top, q.width, q.height] }) }"
+    "function step(el, c) { var kept, now; el.classList.toggle(c); kept = all(); document.body.title = n++; now = all();"
+    "  now.forEach(function (w, k) { if (w !== kept[k]) bad.push(n + ' ' + el.id + '.' + c + ' ' + kept[k] + ' not ' + w) }) }"
+    "for (var i = 0; i < 40; i++) step(E[pick(E.length)], 'c' + pick(12));"
+    "fetch('/api/keptbox?n=' + n + '&c=' + bad.length + '&bad=' + bad.slice(0, 3));</script>" TF_CANVAS_INK "</body></html>";
+#undef KL_BOXES
 #undef KL_DOC
 #undef KL_ROW
 #undef KL_4

@@ -14,6 +14,12 @@ pub enum Encoding {
     Text,
     /// The body is the bytes of a buffer.
     Bytes,
+    /// A Protocol Buffers message (solver/body_wire.h).
+    Protobuf,
+    /// gRPC's length-prefixed messages, as gRPC-Web and Connect's streaming calls send them.
+    Grpc,
+    /// The same in base64.
+    GrpcText,
 }
 
 /// An unknown a value holds: the source its bytes entered through, never `Root::Literal`, and the engine's spelling of it.
@@ -67,6 +73,10 @@ pub enum NodeValue {
     Object(usize),
     Array(usize),
     Fields(usize),
+    /// A Protocol Buffers message, which holds its records.
+    Message(usize),
+    /// Length-prefixed messages.
+    Frames(usize),
     Leaf(Box<Leaf>),
     Bytes(Vec<ByteSpan>),
 }
@@ -78,11 +88,37 @@ pub struct Name {
     pub spans: Vec<Span>,
 }
 
+/// A Protocol Buffers record's wire type.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WireKind {
+    Varint,
+    I64,
+    Len,
+    Group,
+    I32,
+}
+
+/// What a wire format states of a node where another has its name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wire {
+    /// A message's record.
+    Field { number: u32, kind: WireKind },
+    /// A length-prefixed message.
+    Frame { flags: u8 },
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Node {
     /// How many containers hold it.
     pub depth: usize,
     pub name: Option<Name>,
+    pub wire: Option<Wire>,
+    /// The name of the member the page read the value of a node with no name from: a label, and nothing that is sent.
+    pub member: Option<String>,
+    /// The numbers a node of bytes holds should it be a packed list of them, and the text should it be one, which its
+    /// bytes cannot say.
+    pub packed: Vec<String>,
+    pub may_be_text: Option<String>,
     pub value: NodeValue,
     /// Whether it is the entry of the control that submitted its form.
     pub submitter: bool,

@@ -54,6 +54,7 @@ mod registry;
 mod request_text;
 mod requests;
 mod result_delta;
+mod scrolled;
 mod send_form;
 mod session;
 mod shipped_engine;
@@ -61,6 +62,7 @@ mod text_edit;
 mod text_filter;
 mod ui;
 mod web_test;
+mod wire_body;
 
 use std::io::BufRead;
 use std::path::Path;

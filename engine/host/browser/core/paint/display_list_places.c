@@ -64,8 +64,9 @@ static double dlp_scale(const DisplayList *dl, const DisplayPlace *p, double out
     return p->matrix == 0 ? outer : outer * display_matrix_even_scale(dl->matrix[p->matrix - 1].m);
 }
 
-/* How far its own scroll container, or its own rule where it is sticky, has moved place `i` (an index) on axis `k`, in CSS pixels.
-   `stuck` holds how far each sticky place before it, by number, is shifted inside its scroll container, and takes `i`'s. */
+/* How far its own scroll container, or its own rule where it is sticky or a thumb, has moved place `i` (an index) on axis
+   `k`, in CSS pixels. `stuck` holds how far each sticky place before it, by number, is shifted inside its scroll container,
+   and takes `i`'s. */
 static double dlp_moved(const DisplayList *dl, size_t i, const double (*scroll)[2], double (*stuck)[2], int k)
 {
     const DisplayPlace *p = &dl->place[i];
@@ -73,6 +74,12 @@ static double dlp_moved(const DisplayList *dl, size_t i, const double (*scroll)[
     double base, own;
 
     if (scroll == NULL || p->matrix != 0) return 0.0;
+    if (p->thumb != 0) {
+        const DisplayThumb *t = &dl->thumb[p->thumb - 1];
+
+        return t->vertical == (uint32_t)k ? -(scrollbar_thumb_offset(&t->rule, scroll[t->scroller][k]) / t->rule.ratio) - p->at[k]
+                                        : 0.0;
+    }
     if (p->sticky == 0) return scroll[p->scroller][k] - p->at[k];
     s = &dl->sticky[p->sticky - 1];
     base = s->outer[k] != 0 ? stuck[s->outer[k]][k] : 0.0;
@@ -145,6 +152,52 @@ DisplayStand *display_list_stands(const DisplayList *dl, double s, const double 
     }
     free(stuck);
     return stand;
+}
+
+DisplayMover *display_list_movers(const DisplayList *dl)
+{
+    DisplayMover *v = calloc(dl->place_n + 1, sizeof *v);
+
+    CHECK(v != NULL, "out of memory placing a display list");
+    v[0].flat = true;
+    for (size_t i = 0; i < dl->place_n; i++) {
+        const DisplayPlace *p = &dl->place[i];
+        DisplayMover *m = &v[i + 1];
+
+        *m = v[p->parent];
+        if (p->matrix != 0) {
+            m->flat = false;
+        } else if (p->thumb != 0) {
+            const DisplayThumb *t = &dl->thumb[p->thumb - 1];
+
+            if (t->scroller != 0) m->scroller = t->scroller;
+            else if (t->vertical) {
+                m->kind = m->kind == DISPLAY_MOVER_STILL && m->flat ? DISPLAY_MOVER_THUMB : DISPLAY_MOVER_REPAINTS;
+                m->by = (uint32_t)i + 1;
+                m->thumb = t->rule;
+            }
+        } else if (p->sticky != 0) {
+            const DisplaySticky *s = &dl->sticky[p->sticky - 1];
+            const StickyAxis *a = &s->axis[1];
+
+            if (s->scroller[1] == 0 && (a->start > -HUGE_VAL || a->end < HUGE_VAL)) {
+                m->kind = m->kind == DISPLAY_MOVER_SCROLLS && m->flat ? DISPLAY_MOVER_STICKS : DISPLAY_MOVER_REPAINTS;
+                m->by = (uint32_t)i + 1;
+                m->rule = *a;
+            }
+        } else if (p->scroller != 0) {
+            m->scroller = p->scroller;
+        } else {
+            m->kind = m->kind == DISPLAY_MOVER_STILL && m->flat ? DISPLAY_MOVER_SCROLLS : DISPLAY_MOVER_REPAINTS;
+        }
+        if (p->bound && m->kind != DISPLAY_MOVER_STILL) m->kind = DISPLAY_MOVER_REPAINTS;
+    }
+    return v;
+}
+
+bool display_mover_moves_with(const DisplayMover *a, const DisplayMover *b)
+{
+    return a->kind == b->kind && ((a->kind != DISPLAY_MOVER_STICKS && a->kind != DISPLAY_MOVER_THUMB) || a->by == b->by);
 }
 
 /* Unites `r` into `g`. */

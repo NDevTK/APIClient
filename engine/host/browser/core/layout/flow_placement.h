@@ -11,9 +11,9 @@
  * first ask about any child answers its siblings'. The origin is a recursion over ancestors, for
  * which remembering the return value is the collapse; its section below states that. */
 
-/* The record's lifetime is its job's (layout_job_placement), for all of that job's activations. Nothing here decides whether an entry is still good: the job's
- * validity argument (no DOM write while a job's activation holds the thread; a driven job rests only inside
- * its own flow's member call) is what makes every entry an answer about the current tree. Each served answer
+/* The record's lifetime is its job's (layout_job_placement). An entry is an answer about the current tree where the computation
+ * that wrote it stands after the last write to the document (core/layout/layout_cost.h), and else is none; its writer writes over
+ * it when it is run again. Each served answer
  * is still checked against its own derivation where that is cheap: a position written twice must agree, and
  * core/layout/flow_position.c re-derives a recorded origin's equation at each hit.
  * RETIREMENT: this component goes when layout produces a box tree that paint reads, because a position is then
@@ -28,6 +28,7 @@
 #include "core/css/css_length.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/layout_cost.h"
 #include "core/layout/table_box.h"
 
 /* The record's storage, owned by a layout job. `tab` is a power-of-two table, NULL with `cap` 0 before the
@@ -135,10 +136,15 @@ void flow_placement_anon_table_record(TableRef table, CssPx top);
 bool flow_placement_anon_table_peek(TableRef table, CssPx *out);
 
 /* CSS 2.2 §9.5's floats in the block formatting context `root` establishes, in document order, as
-   block_flow_context_floats_ask gathers them; keyed by the context root. The list is appended while the search
-   runs and closed when it ends; a peek answers only a closed list, which the record owns. */
+   block_flow_context_floats_ask gathers them; keyed by the context root. `begin` answers the search's cost node
+   (core/layout/layout_cost.h), whose scope an activation of it runs in, and in `*at` the node it examines next, NULL for the
+   first: a search a write moved starts again. The list is appended while the search runs and closed when it ends, which answers
+   whether it is the one before the write; `hold` keeps its place when a resting drive stops it. A peek answers only a closed list
+   that stands, which the record owns. */
+LayoutCostNode flow_placement_floats_begin(lxb_dom_element_t *root, LayoutCostScan ask, lxb_dom_node_t **at);
 void flow_placement_floats_append(const lxb_dom_element_t *root, lxb_dom_element_t *f);
-void flow_placement_floats_close(const lxb_dom_element_t *root);
+void flow_placement_floats_hold(const lxb_dom_element_t *root, lxb_dom_node_t *next);
+bool flow_placement_floats_close(const lxb_dom_element_t *root);
 bool flow_placement_floats_peek(const lxb_dom_element_t *root, lxb_dom_element_t *const **v, size_t *n);
 
 /* CSS 2.2 §9.5.1's placement of one float: its MARGIN box in its context root's content-box frame (x from that
@@ -149,6 +155,8 @@ typedef struct {
 } FlowFloatBox;
 void flow_placement_float_box_record(const lxb_dom_element_t *f, FlowFloatBox b);
 bool flow_placement_float_box_peek(const lxb_dom_element_t *f, FlowFloatBox *out);
+/* The same, a read: where a question decides whether the placement stands after a write, it is asked again. */
+bool flow_placement_float_box_read(const lxb_dom_element_t *f, FlowFloatBox *out);
 
 /* Where a box's block formatting context puts it, written by its parent's walk before the box is asked, so the
    box's own walk can place its contents against the context while that parent walk is still open. In the context
@@ -162,29 +170,29 @@ typedef struct {
 void flow_placement_bfc_entry_record(const lxb_dom_element_t *el, FlowBfcEntry e);
 bool flow_placement_bfc_entry_peek(const lxb_dom_element_t *el, FlowBfcEntry *out);
 /* A block container's top content edge in its context root's content-box frame, recorded by its own walk once
-   its top margin is resolved; a context root's own is zero. */
+   its top margin is resolved, or by a run of line boxes its margins escape to; a context root's own is zero. A walk under way
+   peeks at whether it is resolved yet. */
 void flow_placement_bfc_frame_record(const lxb_dom_element_t *el, CssPx top);
 bool flow_placement_bfc_frame_peek(const lxb_dom_element_t *el, CssPx *top);
+bool flow_placement_bfc_frame_read(const lxb_dom_element_t *el, CssPx *top);
 
 /* CSS 2.2 §9.5's placement of a box that must not overlap the context's floats, written by its parent's walk
    before the box is asked: the band its border box takes, between the floats and its non-`auto` horizontal
    margins, as a left edge in its containing block's content-box frame and a width, which is the border box's
-   when its `width` is `auto`. Absent for a box no float is beside. */
+   when its `width` is `auto`; or, NULL, that no float is beside it. The answer, false for that and where its parent's walk has not
+   written it, is a read, as flow_placement_float_box_read is. */
 typedef struct {
     CssPx left, width;
 } FlowFloatAvoid;
-void flow_placement_float_avoid_record(const lxb_dom_element_t *el, FlowFloatAvoid a);
-bool flow_placement_float_avoid_peek(const lxb_dom_element_t *el, FlowFloatAvoid *out);
+void flow_placement_float_avoid_record(const lxb_dom_element_t *el, const FlowFloatAvoid *a);
+bool flow_placement_float_avoid_read(const lxb_dom_element_t *el, FlowFloatAvoid *out);
 
-/* The node that search examines next, held when a resting drive stopped it, so the next ask continues there. */
-void flow_placement_float_scan_hold(const lxb_dom_element_t *root, lxb_dom_node_t *next);
-bool flow_placement_float_scan_peek(const lxb_dom_element_t *root, lxb_dom_node_t **out);
-
-/* CSS 2.2 §9.4.2's establishing condition over block container `el`'s content (core/layout/block_flow.h's
-   ask): the scan's place, held when a resting drive stopped it, and the answer, whose record ends the hold. */
-void flow_placement_inline_scan_hold(const lxb_dom_element_t *el, const BlockFlowInlineScan *at);
-bool flow_placement_inline_scan_peek(const lxb_dom_element_t *el, BlockFlowInlineScan *out);
-void flow_placement_inline_context_record(const lxb_dom_element_t *el, bool establishes);
+/* CSS 2.2 §9.4.2's establishing condition over block container `el`'s content (core/layout/block_flow.h's ask): a search as the
+   floats' is, `*begun` whether it has a place, `*at`, to go on from, and `record` answers whether the condition is what it was. */
+LayoutCostNode flow_placement_inline_context_begin(lxb_dom_element_t *el, LayoutCostScan ask, bool *begun,
+                                                   BlockFlowInlineScan *at);
+void flow_placement_inline_context_hold(const lxb_dom_element_t *el, const BlockFlowInlineScan *at);
+bool flow_placement_inline_context_record(const lxb_dom_element_t *el, bool establishes);
 bool flow_placement_inline_context_peek(const lxb_dom_element_t *el, bool *out);
 
 /* core/layout/box_tree.h's children style ask over `box`: the last member it asked, which the next ask steps on

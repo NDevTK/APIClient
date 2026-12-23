@@ -1,0 +1,94 @@
+/* See paint_layer_scrollable_area.h. */
+#include <math.h>
+#include <string.h>
+
+#include "check.h"
+#include "core/css/css_computed_value.h"
+#include "core/css/css_style_declaration.h"
+#include "core/dom/document.h"
+#include "core/frame/viewport.h"
+#include "core/layout/box_resizer.h"
+#include "core/layout/scroll_bars.h"
+#include "core/layout/scrolling_area.h"
+#include "core/layout/used_value.h"
+#include "core/paint/paint_layer_scrollable_area.h"
+
+static int pl_round(double v) { return (int)floor(v + 0.5); }
+
+/* A border width in whole device pixels, which the computed one is (css-backgrounds-3 §3.3 "Line Thickness: the border-width
+   properties"). */
+static int pl_border(lxb_dom_element_t *el, const char *name, double ratio)
+{
+    return pl_round(css_computed_length(el, name).px.px * ratio);
+}
+
+bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const CssPx box[4], bool on_plane, ScrollbarSet *out)
+{
+    JSContext *dctx = document_active_realm_of(doc);
+    BoxResizerAxes resizer = { false, false };
+    bool x, y;
+    CssPx area[2], room[2];
+    int in[4], thickness;
+    bool thin, corner, ends_low, left;
+
+    memset(out, 0, sizeof *out);
+    out->ratio = viewport_device_pixel_ratio(dctx);
+    if (el != NULL ? !scroll_bar_ask(el, false, &x) || !scroll_bar_ask(el, true, &y)
+                   : !scroll_bar_window_ask(doc, false, &x) || !scroll_bar_window_ask(doc, true, &y))
+        return false;
+    if (!x && !y) return true;
+    for (int k = 0; k < 2; k++)
+        if (el != NULL ? !scrolling_area_element_ask(el, k == 1, &area[k]) || !used_value_padding_edge_ask(el, k == 1, &room[k])
+                       : !scrolling_area_viewport_ask(doc, k == 1, &area[k]) ||
+                             !scroll_bars_window_extent_ask(doc, k == 1, &room[k]))
+            return false;
+    if (el == NULL && !scrolling_area_viewport_ending_edge_ask(doc)) return false;
+    ends_low = el != NULL ? !scrolling_area_ending_edge_at_higher_coordinate(el, false)
+                          : !scrolling_area_viewport_ending_edge_at_higher_coordinate(doc, false);
+    thin = scroll_bars_are_thin(el, doc);
+    thickness = scrollbar_theme_thickness(out->ratio, thin);
+    /* The rectangle inside the borders, which the bars are at the edges of. */
+    for (int k = 0; k < 2; k++) {
+        const double from = box[k].px * out->ratio;
+
+        out->at[k] = on_plane ? from : floor(from + 0.5);
+        in[k] = 0;
+        in[k + 2] = pl_round(on_plane ? box[k + 2].px * out->ratio : from + box[k + 2].px * out->ratio - out->at[k]);
+    }
+    if (el != NULL) {
+        in[0] += pl_border(el, "border-left-width", out->ratio);
+        in[1] += pl_border(el, "border-top-width", out->ratio);
+        in[2] -= pl_border(el, "border-right-width", out->ratio);
+        in[3] -= pl_border(el, "border-bottom-width", out->ratio);
+        resizer = box_resizer_axes(el);
+    }
+    left = el != NULL && css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
+    corner = (x && y) || resizer.horizontal || resizer.vertical;
+    if (corner) {
+        const int at = left ? in[0] : in[2] - thickness;
+
+        out->corner[0] = at;
+        out->corner[1] = in[3] - thickness;
+        out->corner[2] = out->corner[3] = thickness;
+    }
+    for (int k = 0; k < 2; k++) {
+        Scrollbar *b = &out->bar[k];
+        const int visible = pl_round(room[k].px * out->ratio), total = pl_round(area[k].px * out->ratio);
+        int length;
+
+        if (!(k == 1 ? y : x)) continue;
+        length = (k == 1 ? in[3] - in[1] : in[2] - in[0]) - (corner ? thickness : 0);
+        if (length <= 0) continue;
+        b->shown = true;
+        b->parts = scrollbar_theme_parts(length, out->ratio, thin, visible, total);
+        b->frame[0] = k == 1 ? (left ? in[0] : in[2] - thickness) : in[0] + (left && corner ? thickness : 0);
+        b->frame[1] = k == 1 ? in[1] : in[3] - thickness;
+        b->frame[2] = k == 1 ? thickness : length;
+        b->frame[3] = k == 1 ? length : thickness;
+        b->visible = room[k].px;
+        if (b->parts.thumb > 0)
+            b->thumb = (ScrollbarThumb){ out->ratio, k == 0 && ends_low ? visible - total : 0, total - visible,
+                                         b->parts.track - b->parts.thumb };
+    }
+    return true;
+}

@@ -70,6 +70,8 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_paint", "i64()"),
     ("qjs_paint_document", "i64(i64)"),
     ("qjs_paint_serial", "i64(i64)"),
+    ("qjs_paint_ahead", "i64(i32)"),
+    ("qjs_paint_ahead_bytes", "i32()"),
     ("qjs_paint_layers", "i64()"),
     ("qjs_paint_picture", "i64(i32)"),
     ("qjs_paint_bytes", "i32()"),
@@ -921,6 +923,17 @@ impl EngineInstance {
         let line = self.string(guest_address(&r[0]));
         self.release_args(&a);
         line
+    }
+
+    /// qjs_paint_ahead: the page's document with `margin` device pixels past the window's edges.
+    pub fn qjs_paint_ahead(&mut self, margin: u64) -> Vec<u8> {
+        let margin =
+            u32::try_from(margin).expect("the zone asks for less than a coordinate counts");
+        let mut r = [Val::I64(0)];
+        self.call("qjs_paint_ahead", &[Val::I32(margin as i32)], &mut r);
+        let at = guest_address(&r[0]);
+        let n = u64::from(self.u32_entry("qjs_paint_ahead_bytes"));
+        self.bytes_at(at, n)
     }
 
     /// The picture whose first run `qjs_paint` or `qjs_paint_document` answered at `px`, with its registers.

@@ -13,6 +13,7 @@
 #include "solver/pending.h"   /* …and PROV_*, the vocabulary those words spell */
 #include "solver/act_list.h"   /* the acts a sighting's flow performed */
 #include "solver/body_text.h"  /* a body read back from its text */
+#include "solver/body_wire.h"  /* …and from the wire format its type names */
 #include "solver/attack.h"     /* a verification's attack, composed as a PoC's is */
 #include "solver/attacker_window.h"
 #include "solver/witness_verify.h"   /* the queue an eligible witness is verified through */
@@ -2167,8 +2168,7 @@ static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, 
     return json_buf_take(&p);
 }
 
-/* A body composed in a buffer as its bytes, each range an unknown was written into its own span: nothing decodes, since
-   the page's own serializer ran with the real names and values. */
+/* A body composed in a buffer as its bytes, each range an unknown was written into its own span. */
 static BodyNode *body_bytes_node(const EndpointBody *body) {
     BodyNode *leaf = body_node_bytes();
     const uint8_t *bytes = (const uint8_t *)body->bytes;
@@ -2180,11 +2180,12 @@ static BodyNode *body_bytes_node(const EndpointBody *body) {
         DCHECKF(at <= s->off && s->off + s->len <= body->len,
                 "a request body's unknown range %zu+%zu overlaps the one before it, which ends at %zu, or passes the "
                 "body's end %zu", s->off, s->len, at, body->len);
-        body_node_bytes_add(leaf, bytes + at, s->off - at, NULL, NULL, NULL);
-        body_node_bytes_add(leaf, s->known ? bytes + s->off : NULL, s->len, s->shape, s->root, s->ident);
+        body_node_run_add(leaf, bytes + at, s->off - at, NULL);
+        body_node_run_add(leaf, s->known ? bytes + s->off : NULL, s->len,
+                          &(BodyUnknown){ s->shape, s->root, s->ident, s->member });
         at = s->off + s->len;
     }
-    body_node_bytes_add(leaf, bytes + at, body->len - at, NULL, NULL, NULL);
+    body_node_run_add(leaf, bytes + at, body->len - at, NULL);
     return leaf;
 }
 
@@ -2200,7 +2201,11 @@ static BodyNode *body_text_node(JSContext *ctx, const char *mime, JSValueConst t
     if (mime && mime_type_parse(&mt, mime, strlen(mime)) && mt.type && mt.subtype) {
         const bool plain = !strcmp(mt.type, "text") && !strcmp(mt.subtype, "plain");
 
-        if (mime_type_is_json(&mt) || plain) {
+        /* A Protocol Buffers message as a JSON array, each member at its field's number: Google's own clients' type, which
+           ends in no `+json`. */
+        const bool jspb = !strcmp(mt.type, "application") && !strcmp(mt.subtype, "json+protobuf");
+
+        if (mime_type_is_json(&mt) || plain || jspb) {
             node = body_text_json(ctx, text);
             *encoding = BODY_ENCODING_JSON;
         } else if (!strcmp(mt.type, "application") && !strcmp(mt.subtype, "x-www-form-urlencoded")) {
@@ -2216,6 +2221,24 @@ static BodyNode *body_text_node(JSContext *ctx, const char *mime, JSValueConst t
     return node;
 }
 
+/* The wire format the body's type names. */
+static WireFormat body_wire_format(const EndpointBody *body) {
+    WireFormat format = WIRE_NONE;
+    MimeType mt;
+
+    mime_type_init(&mt);
+    if (body->mime && mime_type_parse(&mt, body->mime, strlen(body->mime))) format = wire_format_of(&mt);
+    mime_type_free(&mt);
+    return format;
+}
+
+/* The structure a body's bytes have in the wire format its type names, NULL where it names none or they are not in it. */
+static BodyNode *body_wire_node(const EndpointBody *body, BodyEncoding *encoding) {
+    const WireFormat format = body_wire_format(body);
+
+    return format == WIRE_NONE ? NULL : body_wire_read(body, format, encoding);
+}
+
 /* The body as a structure, a reference the caller frees: the producer's own, or the one its bytes or text show. NULL,
    with no encoding, for no body and for bytes the request sends whose type has no reader here. */
 static BodyNode *body_structure(JSContext *ctx, const EndpointBody *body, BodyEncoding *encoding) {
@@ -2228,6 +2251,7 @@ static BodyNode *body_structure(JSContext *ctx, const EndpointBody *body, BodyEn
         *encoding = body->encoding;
         return body_node_ref(body->node);
     }
+    if ((node = body_wire_node(body, encoding)) != NULL) return node;
     if (body->nspan > 0) {
         *encoding = BODY_ENCODING_BYTES;
         return body_bytes_node(body);
@@ -2244,13 +2268,26 @@ static BodyNode *body_structure(JSContext *ctx, const EndpointBody *body, BodyEn
     return node;
 }
 
-/* The names a body adds to its record's identity: an object's members, a form's entries, and the ranges of a buffer that
-   unknowns were written into. Two bodies of one address that differ only below a member are one record. */
+/* The names a body adds to its record's identity: an object's members, a form's entries, a message's field numbers, and the
+   ranges of a buffer that unknowns were written into, where its type names no format whose fields those would be. Two bodies of one address that differ only below a member are one record. */
 static void body_names(KvBuf *out, const EndpointBody *body, const BodyNode *node) {
     const char *name;
+    const BodyNode *message;
 
     if (!node) return;
-    for (int i = 0; i < body->nspan; i++) {
+    if ((message = body_node_message_of(node)) != NULL) {
+        uint32_t field, before = 0;
+
+        /* A repeated field is one name. */
+        for (int i = 0; (field = body_node_number(message, i)) != 0; before = field, i++) {
+            char number[16];
+            const int n = snprintf(number, sizeof number, "%u", field);
+
+            if (field != before) kv_add(out, number, (size_t)n, "", 0, EP_BODY, 0, NULL);
+        }
+        return;
+    }
+    for (int i = 0; i < body->nspan && body_wire_format(body) == WIRE_NONE; i++) {
         char range[64];
         const int n = snprintf(range, sizeof range, "body[%zu:%zu]", body->span[i].off,
                                body->span[i].off + body->span[i].len);

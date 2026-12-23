@@ -4247,15 +4247,14 @@ static void deliver_take_marks(Flow *f, EngineArrival m)
 
 /* Whether entry `i` of the routed records on `f` (switched in), the earliest-due that has come, may be delivered now: once the flow's reply clock has reached
    its due point (engine_route), as a network answer lands, and a replaying flow's record has reached where it took
-   the delivery; on an arm of a snapshot, once its replay has reached where its frozen path delivered it, which that
-   path did at or past the due point. Both halves of the record's say are source_cut_delivery_ready's. */
+   the delivery, on an arm of a snapshot where its frozen path did. Both halves of the record's say are source_cut_delivery_ready's. */
 static int flow_deliver_ready(JSContext *ctx, const Flow *f, int i)
 {
     JSValue entry, rv, ov;
     const char *record, *origin;
     int ready;
 
-    if (!f->hold_on && flow_deliver_due(f, i) > engine_reply_clock(f)) return 0;
+    if (flow_deliver_due(f, i) > engine_reply_clock(f)) return 0;
     entry = flow_deliver_entry(f, i);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
     ov = JS_GetPropertyUint32(ctx, entry, 1);
@@ -4365,8 +4364,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     CHECK(record != NULL && origin != NULL,
           "engine: OOM reading a routed delivery off its queue — a record that cannot be read is a peer's "
           "message this document never receives");
-    /* A held replay delivers where its recorded path did, which took it at or past its due point: a path that
-       waited for it there moved its reply clock to the point (the ROUTED_CLOCK_MOVE rung), so the replay does. */
+    /* A record given up to with nothing else to run is taken at or past its due point too. */
     if (f->hold_on && came.due > engine_reply_clock(f)) engine_reply_wait(f, came.due - engine_reply_clock(f));
     /* Where this timeline's path took it, which an arm replaying the path waits for (solver/source_cut.h). */
     source_cut_note_delivery(record, origin, came);
@@ -4917,7 +4915,7 @@ static int flow_perform_clock_owed(const Flow *f)
     at = f->op_at[f->op_done];
     return at > engine_reply_clock(f) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
-           (f->hold_on || routed_due(f) > at) &&
+           routed_due(f) > at &&
            (join_point(f) < 0 || join_point(f) > at) && perform_head_due(f) > at &&
            !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
 }
@@ -4932,7 +4930,7 @@ static int flow_perform_head_clock_owed(const Flow *f)
     return at != INT64_MAX && at > engine_reply_clock(f) && !flow_replays(f) &&
            (f->op_done >= f->op_log_n || f->op_at[f->op_done] > at) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
-           (f->hold_on || routed_due(f) > at) &&
+           routed_due(f) > at &&
            (join_point(f) < 0 || join_point(f) > at);
 }
 
@@ -12622,7 +12620,7 @@ static int flow_join_clock_owed(const Flow *f)
     if (!doc || !join_seed_of(doc)) return 0;
     return at > engine_reply_clock(f) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
-           (f->hold_on || routed_due(f) > at) &&
+           routed_due(f) > at &&
            !decide_arrival_ahead(JOIN_TAKEN, join_what(doc));
 }
 
@@ -13898,15 +13896,16 @@ static int preempt_hook(int kind) {
            generation, clause one, rather than as a separate clause that would silence this while the hook ranked
            against a set the pick never used. What this catches with no published change: a tie handed on by the
            pick's registry order, a rival recomputed against a stale cache, a weight term moving with something not
-           listed; each is a COW delta swap bought with nothing.
+           listed; each is a COW delta swap bought with nothing. The turn is an input too: a rival within its margin
+           (flow_turn_margin) takes the thread once it is over.
            The reward clause reads flow_reward, the family's account flow_weight uses, not `cur->val`, one member's
            ledger, which a sibling's emission does not move. */
         DCHECK(flow_frontier_gen() != g_ranked_gen ||
                flow_family_notch(cur) != g_ranked_silence ||
                flow_optimism_den(cur) != g_ranked_opt_den || flow_reward(cur) != g_ranked_val ||
-               flow_distance(cur) != g_ranked_dist,
+               flow_distance(cur) != g_ranked_dist || !engine_turn_lasts(),
                "the value yield fired on a flow whose rank nothing changed since it was switched in — generation, "
-               "silence notch, optimism denominator, reward and distance are unchanged, so the pick and the hook are "
+               "silence notch, optimism denominator, reward and distance are unchanged and its turn lasts, so the pick and the hook are "
                "answering one state two ways");
         return 1;
     }
@@ -16243,8 +16242,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                timer or frame the wait passes, which then runs late. */
             /* A routed record due ahead of the flow's reply clock and ahead of every answer it waits for, and
                nothing else to run: the flow waits for the record as for an answer, its clock moving to the
-               record's due point, after which the delivery rung takes it. A replaying arm delivers where its
-               frozen path did instead (flow_deliver_ready). */
+               record's due point, after which the delivery rung takes it. A replay waits for it here where its
+               recorded path did, since it holds the record from where that path was handed it. */
             /* An operation the replay owes, whose take point is ahead of the clock and of every other due point,
                and nothing else to run: the flow waits for the peer's question as for an answer, its clock moving to
                the point (flow_perform_due). A rebuild waits here where its path waited for the question's due
@@ -16283,7 +16282,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_JOIN_CLOCK_MOVE;
                 return 0;
             }
-            else if (!f->hold_on && routed_due(f) != INT64_MAX && routed_due(f) > engine_reply_clock(f) &&
+            else if (routed_due(f) != INT64_MAX && routed_due(f) > engine_reply_clock(f) &&
                      (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > routed_due(f))) {
                 engine_reply_wait(f, routed_due(f) - engine_reply_clock(f));
                 g_step_unit = STEP_UNIT_ROUTED_CLOCK_MOVE;
@@ -16301,8 +16300,18 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_HOLD_YIELDED;
                 return 0;
             }
+            /* Where a re-fire that left its record holds a landed reply and no timer is active, the clock does not
+               move: replies are taken in order, so the next one's landing brings no slot ahead of the held one's, and
+               the arm below releases it at this clock, where this path's own replay, whose record takes it at its
+               cursor, takes it too.
+               Named residual. Not covered: with a timer active the clock moves, and a reply released after that is
+               taken by the path's own replay before the move. Next diff builds: the release's reply clock in the
+               recipe. How its absence shows: a sold re-fire's replay meeting its parked series on another clock. */
             else if (pending_next_due(f->pending) > 0 &&
-                     (pending_next_due(f->pending) <= engine_reply_clock(f) || !pending_next_due_owed(f->pending))) {
+                     (pending_next_due(f->pending) <= engine_reply_clock(f) ||
+                      (!pending_next_due_owed(f->pending) &&
+                       (!flow_pending_ready(f) || !flow_reply_held(f) || flow_in_prefix(f) ||
+                        (g_timer_active_hook && g_timer_active_hook(ctx)))))) {
                 int64_t due = pending_next_due(f->pending), now = engine_reply_clock(f);
 
                 if (due > now) engine_reply_wait(f, due - now);

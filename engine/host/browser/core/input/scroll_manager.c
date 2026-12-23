@@ -17,6 +17,7 @@
 #include "core/dom/perform_scroll.h"
 #include "core/frame/session_history.h"
 #include "core/frame/window_proxy.h"
+#include "core/input/person_scroll.h"
 #include "core/input/scroll_manager.h"
 #include "core/layout/scroll_container.h"
 
@@ -25,18 +26,27 @@ void scroll_manager_visit(JSContext *ctx, ScrollManagerRun *r, JSStepVisit *v)
     v->tree(ctx, (void **)&r->job, NULL, 0, &layout_job_step_ops);
 }
 
-void scroll_manager_begin(ScrollManagerRun *r, lxb_dom_element_t *from, ScrollGranularity granularity, double dx,
-                          double dy)
+void scroll_manager_begin_box(ScrollManagerRun *r, lxb_dom_element_t *box, lxb_dom_node_t *doc, ScrollGranularity granularity,
+                              double dx, double dy)
 {
-    DCHECK(r->job == NULL && from != NULL && isfinite(dx) && isfinite(dy),
-           "a scroll began inside another, from no element, or by a distance that is no number");
+    DCHECK(r->job == NULL && doc != NULL && isfinite(dx) && isfinite(dy),
+           "a scroll began inside another, in no document, or by a distance that is no number");
     memset(r, 0, sizeof *r);
     r->job = layout_job_take();
-    r->doc = lxb_dom_interface_node(lxb_dom_interface_node(from)->owner_document);
-    r->at = from;
+    r->doc = doc;
+    r->at = box;
+    r->alone = true;
     r->granularity = (uint8_t)granularity;
     r->dx = dx;
     r->dy = dy;
+}
+
+void scroll_manager_begin(ScrollManagerRun *r, lxb_dom_element_t *from, ScrollGranularity granularity, double dx,
+                          double dy)
+{
+    DCHECK(from != NULL, "a scroll began from no element");
+    scroll_manager_begin_box(r, from, lxb_dom_interface_node(lxb_dom_interface_node(from)->owner_document), granularity, dx, dy);
+    r->alone = false;
 }
 
 /* The distance on one axis of the measured box, in CSS pixels. */
@@ -70,6 +80,7 @@ static bool scroll_box(ScrollManagerRun *r)
     else {
         session_history_drop_kept_scroll(b->dctx);
         perform_scroll(b->dctx, b, x, y, lxb_dom_interface_element(document_root_node(b->dctx)), "auto");
+        person_scroll_moved(b->dctx);
     }
     return true;
 }
@@ -94,7 +105,7 @@ static bool scroll_next(ScrollManagerRun *r)
     if (r->open) {
         if (r->m.axis < 2 && element_scrolling_measure_next(&r->m)) return true;
         r->open = false;
-        if (scroll_box(r)) return false;
+        if (scroll_box(r) || r->alone) return false;
         if (r->m.box.el) {
             r->at = css_parent_element(r->m.box.el);
             return true;
