@@ -20,6 +20,7 @@
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/pseudo_element.h"
+#include "core/dom/shadow_root.h"   /* the shadow-including root */
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
 #include "core/rendering/visual_update.h"   /* an element state's write is a visible effect */
@@ -412,7 +413,7 @@ bool css_cascade_tree_is_shown(const lxb_dom_node_t *n)
 
     DCHECK(n != NULL, "a tree was asked of at no node");
     doc = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? n : lxb_dom_interface_node(n->owner_document);
-    return document_active_realm_of(doc) != NULL && node_is_connected(n);
+    return document_active_realm_of(doc) != NULL && shadow_root_shadow_including_root((lxb_dom_node_t *)n) == doc;
 }
 
 void css_cascade_tree_written(const lxb_dom_node_t *n)

@@ -7152,6 +7152,8 @@ void concolic_set_probed(char *const *srcs, int n, InputProbe *p)
     g_probed = n ? p : NULL;
 }
 
+void concolic_probe_gone(const InputProbe *p) { if (g_probed == p) g_probed = NULL; }
+
 /* The base row of the probed component `src` is the read of or the getter's answer to, or -1. */
 static int probed_row(const char *src)
 {

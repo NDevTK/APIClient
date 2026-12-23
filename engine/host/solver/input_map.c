@@ -51,9 +51,19 @@ static void ask_free(InputAsk *a)
         free((void *)p->f.not_equal);
         free((char *)p->f.equals);
         concolic_compose_free(p->compose);
-        free(p->ident); free(p->composed); free(p->seen); free(p->held);
+        free(p->ident); free(p->composed);
     }
     free(a->p); free(a->base); free(a->src);
+}
+
+InputProbe *input_probe_new(void)
+{
+    InputProbe *p = reclaim_calloc(1, sizeof *p);
+
+    CHECK(p, "input map: OOM beginning a probe");
+    p->made.by = (HashIndex)HASH_INDEX_INIT;
+    p->tested.by = (HashIndex)HASH_INDEX_INIT;
+    return p;
 }
 
 void input_probe_add(InputProbe *p, InputAsk a)
@@ -61,19 +71,24 @@ void input_probe_add(InputProbe *p, InputAsk a)
     InputAsk *grown = reclaim_realloc(p->ask, (size_t)(p->n + 1) * sizeof *grown);
 
     CHECK(grown, "input map: OOM taking a component's tests");
-    if (!p->n) p->by_ident = (HashIndex)HASH_INDEX_INIT;
     p->ask = grown;
     p->ask[p->n++] = a;
+}
+
+static void seen_free(InputSeenList *l)
+{
+    for (int i = 0; i < l->n; i++) { free(l->v[i].ident); free(l->v[i].text); free(l->v[i].held); free(l->v[i].base); }
+    free(l->v);
+    hash_index_free(&l->by);
+    l->v = NULL;
+    l->n = l->cap = 0;
 }
 
 void input_probe_settle(InputProbe *p)
 {
     p->settled = true;
-    for (int i = 0; i < p->nv; i++) { free(p->v[i].ident); free(p->v[i].text); free(p->v[i].held); }
-    free(p->v);
-    if (p->n) hash_index_free(&p->by_ident);
-    p->v = NULL;
-    p->nv = p->vcap = 0;
+    seen_free(&p->made);
+    seen_free(&p->tested);
 }
 
 void input_probe_free(InputProbe *p)
@@ -82,48 +97,50 @@ void input_probe_free(InputProbe *p)
     input_probe_settle(p);
     for (int i = 0; i < p->n; i++) ask_free(&p->ask[i]);
     free(p->ask);
-    *p = (InputProbe){ 0 };
+    free(p);
 }
 
-static InputSeen *seen_of(const InputProbe *p, const char *ident)
+static InputSeen *seen_of(const InputSeenList *l, const char *ident, uint64_t site)
 {
-    for (int i = hash_index_first(&p->by_ident, hash_mix_text(HASH_SEED, ident)); i; i = hash_index_next(&p->by_ident, i))
-        if (!strcmp(p->v[i - 1].ident, ident)) return &p->v[i - 1];
+    const uint64_t h = hash_mix(hash_mix_text(HASH_SEED, ident), &site, sizeof site);
+
+    for (int i = hash_index_first(&l->by, h); i; i = hash_index_next(&l->by, i))
+        if (l->v[i - 1].site == site && !strcmp(l->v[i - 1].ident, ident)) return &l->v[i - 1];
     return NULL;
 }
 
-static InputSeen *seen_entry(InputProbe *p, const char *ident)
+/* The entry of `ident` at `site` (0 for a value computed), added where the list has none. */
+static InputSeen *seen_entry(InputSeenList *l, const char *ident, uint64_t site)
 {
-    InputSeen *s = seen_of(p, ident);
+    InputSeen *s = seen_of(l, ident, site);
 
     if (s) return s;
-    if (p->nv == p->vcap) {
-        p->vcap = p->vcap ? 2 * p->vcap : 32;
-        p->v = reclaim_realloc(p->v, (size_t)p->vcap * sizeof *p->v);
-        CHECK(p->v, "input map: OOM listing what a probe's run computed");
+    if (l->n == l->cap) {
+        l->cap = l->cap ? 2 * l->cap : 32;
+        l->v = reclaim_realloc(l->v, (size_t)l->cap * sizeof *l->v);
+        CHECK(l->v, "input map: OOM listing what a probe's run computed");
     }
-    p->v[p->nv++] = (InputSeen){ .ident = own(ident) };
-    hash_index_add(&p->by_ident, hash_mix_text(HASH_SEED, ident));
-    return &p->v[p->nv - 1];
+    l->v[l->n++] = (InputSeen){ .ident = own(ident), .site = site };
+    hash_index_add(&l->by, hash_mix(hash_mix_text(HASH_SEED, ident), &site, sizeof site));
+    return &l->v[l->n - 1];
 }
 
 void input_probe_composed(InputProbe *p, const char *ident, const char *const *fields, int n)
 {
     const char *best = NULL;
+    char *held;
+    InputSeen *s;
 
     if (p->settled) return;
     for (int i = 0; i < n; i++) {
-        const InputSeen *s = seen_of(p, fields[i]);
-
+        s = seen_of(&p->made, fields[i], 0);
         if (s && s->text && (!best || strlen(s->text) > strlen(best))) best = s->text;
     }
-    if (best) {
-        char *held = own(best);
-        InputSeen *s = seen_entry(p, ident);
-
-        free(s->held);
-        s->held = held;
-    }
+    if (!best) return;
+    held = own(best);
+    s = seen_entry(&p->made, ident, 0);
+    free(s->held);
+    s->held = held;
 }
 
 void input_probe_made(InputProbe *p, const char *ident, const char *text, double number)
@@ -131,7 +148,7 @@ void input_probe_made(InputProbe *p, const char *ident, const char *text, double
     InputSeen *s;
 
     if (p->settled) return;
-    s = seen_entry(p, ident);
+    s = seen_entry(&p->made, ident, 0);
     free(s->text);
     s->text = own(text);
     s->is_number = !text;
@@ -140,22 +157,33 @@ void input_probe_made(InputProbe *p, const char *ident, const char *text, double
 
 void input_probe_tested(InputProbe *p, const char *base, const char *ident, uint64_t site)
 {
-    const InputSeen *s = p->settled ? NULL : seen_of(p, ident);
+    const InputSeen *s = p->settled ? NULL : seen_of(&p->made, ident, 0);
+    InputSeen *t;
 
-    for (int i = 0; s && (s->text || s->is_number) && i < p->n; i++)
-        for (int k = 0; !strcmp(p->ask[i].base, base) && k < p->ask[i].n; k++) {
-            InputPiece *q = &p->ask[i].p[k];
-            const int matched = !strcmp(q->ident, ident) ? 2 : q->site == site ? 1 : 0;
+    if (!s || (!s->text && !s->is_number)) return;
+    t = seen_entry(&p->tested, ident, site);
+    if (t->base) return;   /* the first of a loop's */
+    t->base = own(base);
+    t->text = own(s->text);
+    t->held = own(s->held);
+    t->is_number = s->is_number;
+    t->number = s->number;
+}
 
-            if (matched <= q->matched) continue;
-            free(q->seen);
-            free(q->held);
-            q->matched = matched;
-            q->seen = own(s->text);
-            q->held = own(s->held);
-            q->is_number = s->is_number;
-            q->number = s->number;
-        }
+/* What a probe's run made of the value piece `q` of the component `base` tests: the value of that very identity, else the first
+   one tested at the same place, since what a value is made of may depend on the path. NULL for none. */
+static const InputSeen *seen_at(const InputProbe *p, const char *base, const InputPiece *q)
+{
+    const InputSeen *at = NULL;
+
+    for (int i = 0; i < p->tested.n; i++) {
+        const InputSeen *s = &p->tested.v[i];
+
+        if (strcmp(s->base, base)) continue;
+        if (!strcmp(s->ident, q->ident)) return s;
+        if (!at && s->site == q->site) at = s;
+    }
+    return at;
 }
 
 /* The tests of one text the probe's run made: `text`, borrowed, and the facts over it. */
@@ -351,7 +379,7 @@ static int group_cmp(const void *a, const void *b)
 }
 
 /* The component for the tests of `a`, or for those against the visit alone. */
-static char *solve_tests(const InputAsk *a, const char *read, bool against)
+static char *solve_tests(const InputProbe *pr, const InputAsk *a, const char *read, bool against)
 {
     Group *g = reclaim_calloc((size_t)a->n, sizeof *g);
     InputFact *f = reclaim_malloc((size_t)a->n * (size_t)a->n * sizeof *f);
@@ -363,7 +391,8 @@ static char *solve_tests(const InputAsk *a, const char *read, bool against)
     CHECK(g && f, "input map: OOM grouping a component's tests");
     for (int k = 0; k < a->n && ok; k++) {
         const InputPiece *q = &a->p[k];
-        const char *text = q->seen ? q->seen : q->is_number ? q->held : NULL;
+        const InputSeen *s = seen_at(pr, a->base, q);
+        const char *text = s ? s->text ? s->text : s->held : NULL;
         InputFact fact = q->f;
         int at = 0;
 
@@ -376,8 +405,8 @@ static char *solve_tests(const InputAsk *a, const char *read, bool against)
             if (!q->composed) { ok = false; break; }
             fact.equals = q->composed;
         }
-        if (q->seen) fact.read = fact.has_lo || fact.has_hi ? INPUT_NUMBER : INPUT_TEXT;   /* §7.2.12 compares a String so */
-        else fact.read = q->number == (double)strlen(text) ? INPUT_LENGTH : INPUT_NUMBER;
+        if (s->text) fact.read = fact.has_lo || fact.has_hi ? INPUT_NUMBER : INPUT_TEXT;   /* §7.2.12 compares a String so */
+        else fact.read = s->number == (double)strlen(text) ? INPUT_LENGTH : INPUT_NUMBER;
         while (at < n && strcmp(g[at].text, text)) at++;
         if (at == n) g[n++] = (Group){ text, f + (size_t)at * (size_t)a->n, 0 };
         g[at].f[g[at].n++] = fact;
@@ -393,12 +422,12 @@ static char *solve_tests(const InputAsk *a, const char *read, bool against)
     return out;
 }
 
-char *input_ask_solve(const InputAsk *a)
+char *input_ask_solve(const InputProbe *p, const InputAsk *a)
 {
     const size_t first = a->lead != 0;
-    char *read = input_probe_read(a->lead), *out = solve_tests(a, read, false);
+    char *read = input_probe_read(a->lead), *out = solve_tests(p, a, read, false);
 
-    if (!out) out = solve_tests(a, read, true);
+    if (!out) out = solve_tests(p, a, read, true);
     free(read);
     if (out && !out[first]) { free(out); return NULL; }   /* the empty component is the visit's own */
     return out;

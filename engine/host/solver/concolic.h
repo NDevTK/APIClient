@@ -736,6 +736,8 @@ int         concolic_path_asks(const char *root, void (*cb)(void *ud, InputAsk *
    example, still an unknown to the page, and reports what it computes and tests to `p` (borrowed; NULL for none, where the
    session holds no asks of its route). 0 components end it. */
 void        concolic_set_probed(char *const *srcs, int n, InputProbe *p);
+/* `p` is about to be freed: a world still reporting to it reports to none. */
+void        concolic_probe_gone(const InputProbe *p);
 /* The attacker sources other than `root`'s base whose whole value a gate can carry (an address component or
    the navigable's name) that the running flow filed facets on (a substring facet on the read, a tuple facet on
    its list) and pinned no whole value of, each handed to `cb` with the composition of the value that meets those

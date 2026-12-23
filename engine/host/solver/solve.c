@@ -54,6 +54,7 @@
 #include <stdio.h>
 #include <unistd.h>   /* getentropy, the analysis marker's source */
 #include "core/dom/node_interface.h"   /* dom_document_create, where a Document is made */
+#include "core/html/html_base_element.h"   /* which element decides a relative address's host */
 #include "core/html/html_parse.h"      /* html_parse_document, which owns the tokens it produces */
 #include "solver/hash_index.h"
 #include "solver/input_map.h"
@@ -282,9 +283,10 @@ typedef struct {
     int ngate;
     /* The tests the route's path made of values computed from other components (concolic_path_asks), which its probes' runs
        read as input_map.h's probe until one that arrives settles them as gates (asks_settle), and the bases of those gates
-       that stand (asks_withdraw). Owned. */
+       that stand (asks_withdraw). Owned. `path_probed`: the route is a probe's own path, a resumed session's before any
+       detection, which only a world that delivers those components takes. */
     InputProbe *asks;
-    uint8_t asks_settled, asks_gated;
+    uint8_t asks_settled, asks_gated, path_probed;
     /* The co-sources: the base rows of the other attacker sources the searched value is a function of
        (concolic_root_cobases), which every candidate of this search reads as the bytes they hold in its world
        (concolic_set_cosources). The union over this search's detections; owned. */
@@ -571,8 +573,7 @@ static void gate_learn(void *ud, const char *src, const char *equals, int compos
 static void ask_take(void *ud, InputAsk *ask) {
     Cand *e = ud;
 
-    if (!e->asks) e->asks = reclaim_calloc(1, sizeof *e->asks);
-    CHECK(e->asks, "solve: OOM taking a route's tests");
+    if (!e->asks) e->asks = input_probe_new();
     input_probe_add(e->asks, *ask);
 }
 
@@ -587,18 +588,26 @@ static InputPiece *ask_piece(const Cand *e, const char *label) {
     return &e->asks->ask[i].p[k];
 }
 
+static void cand_route_release(Cand *e);
 /* A probe's run arrived at the route's write: what it showed of the tested values says what each component must hold, a gate
    of every candidate after it. A component it shows no text for is none, and a fire then states the test as missing. */
 static void asks_settle(Cand *e) {
-    if (!e->asks || e->asks_settled) return;
+    const Flow *f = flow_running();
+    int owed = 0;   /* the components the arriving run read as the probe, less those answered */
+
+    if (!e->asks || e->asks_settled || !e->reinject) return;   /* a run that gives its search the path settles it after */
+    for (int i = 0; i < f->cand_gn; i++) owed += input_is_probe(f->cand_gval[i]);
     e->asks_settled = 1;
     for (int i = 0; i < e->asks->n; i++) {
-        char *read = input_ask_solve(&e->asks->ask[i]);
+        char *read = input_ask_solve(e->asks, &e->asks->ask[i]);
 
         if (read) { gate_learn(e, e->asks->ask[i].src, read, 1); e->asks_gated = 1; }
+        owed -= read != NULL;
         free(read);
     }
     input_probe_settle(e->asks);
+    seeds_moved();
+    if (e->path_probed && owed > 0) cand_route_release(e);   /* the next detection gives it one */
 }
 
 /* Drops search `e`'s gates on the base `src` is delivered through: the fire's address bytes there, which sent
@@ -2081,10 +2090,10 @@ static void cand_route_release(Cand *e) {
     for (int k = 0; k < e->ngate; k++) { free(e->gate_src[k]); free(e->gate_val[k]); }
     free(e->gate_src); free(e->gate_val);
     e->gate_src = NULL; e->gate_val = NULL; e->ngate = 0;
+    concolic_probe_gone(e->asks);
     input_probe_free(e->asks);
-    free(e->asks);
     e->asks = NULL;
-    e->asks_settled = e->asks_gated = 0;
+    e->asks_settled = e->asks_gated = e->path_probed = 0;
     free(e->serve_method); free(e->serve_url);
     e->serve_method = NULL; e->serve_url = NULL;
     e->seeded = 0; e->seeded_var = 0; e->vf_seeded = 0;
@@ -2231,6 +2240,8 @@ static void cand_learn_path(Cand *e) {
     e->route_work = f->pc.path_work;
     if (f && !f->cand_src && e->root) route_inputs_take(e);
     e->reinject = decide_freeze_path();
+    e->path_probed = f->cand_src && f->cand_write.probes;
+    if (f->cand_src) flow_running()->cand_write.taken = e->taken;   /* its own path from here */
     DCHECK(e->route_acct == NULL,
            "a search's route account was taken twice for one route — it is taken with the path");
     e->route_acct = flow_route_hold(f);
@@ -2326,6 +2337,7 @@ static void cand_learn_path(Cand *e) {
         e->compose = heads_delivery(head, &h);
     }
     seeds_file(e);
+    if (e->path_probed) asks_settle(e);
 }
 
 /* The strings the detections read, each by its identity, class, call path and display shape, and the route of the
@@ -3318,7 +3330,7 @@ static void derive_breakouts(Cand *e) {
     }
     g_solver_parses--;
     free(js);
-    DCHECK(built == 0 || cand_has_escape(e) || search_solved(e),
+    DCHECK(built == 0 || cand_has_escape(e) || search_solved(e) || !search_seeds(e),
            "a derivation constructed an escape that this search does not hold — the constructed count and the "
            "search's own payload list are the two ends of one hand-off, so a search left holding nothing but "
            "its probes after a derivation that built something has DROPPED it, and the report would state "
@@ -3326,7 +3338,7 @@ static void derive_breakouts(Cand *e) {
            "exit from the state its bytes landed in. The third term is the ONE drop this is not: a search "
            "closed by a fire seeds nothing further by design, and a RESUMED one that fired holds no row in "
            "`pl` to show for it, so the list is a proxy for closure that answers `no` about a solved search "
-           "and the fire is the fact");
+           "and the fire is the fact. A search that gave its route back holds none until a detection gives it one");
 }
 
 
@@ -4251,7 +4263,6 @@ void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const 
     JS_FreeValue(ctx, body);
     free(rs);
 }
-bool solve_url_sink(JSContext *ctx, JSValueConst arg) { return solve_url_sink_of(ctx, arg, solve_write_site_here(ctx)); }
 bool solve_url_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     ThreadWorkAnalysis a;
     const Flow *f = flow_running();
@@ -4274,9 +4285,14 @@ void solve_html_sink(JSContext *ctx, JSValueConst arg) {
 }
 void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at) {
     ThreadWorkAnalysis a;
+    JSValue by_base;
 
     thread_work_analysis_begin(&a);
-    request_sink_at(ctx, url, base, at);
+    /* A relative address is requested from where the base element says, whose own address is read against the document's. */
+    by_base = html_base_element_decides(ctx, url);
+    if (JS_IsUndefined(by_base)) request_sink_at(ctx, url, base, at);
+    else request_sink_at(ctx, by_base, document_fallback_base_url_of(document_associated(ctx)), at);
+    JS_FreeValue(ctx, by_base);
     thread_work_analysis_end(&a);
 }
 void solve_request_parked(JSContext *ctx, const FetchRequest *req) {
@@ -4437,10 +4453,16 @@ static int search_pending(const Cand *e) {
     return search_seeds(e) && !e->origin_none && (e->seeded < e->npl || e->vf_seeded < e->nvf);
 }
 
+/* Whether the next candidate of `e` is an attack whose route's asks no probe has settled yet: a probe of a route the search has
+   left may have derived it first, and without their texts it would run on what the path assumed. */
+static int asks_awaited(const Cand *e) {
+    return e->asks && !e->asks_settled && e->seeded < e->npl && e->pl[e->seeded].kind == CAND_ESCAPE;
+}
+
 /* Whether pending search `e` can seed now: it waits for no earlier route, no composer of it is out, since every candidate
    delivers what that composes, and its request is known where its bytes are the answer to one. */
 static int search_ready(Cand *e) {
-    return engine_work_retired() >= search_seeds_from(e) && !e->compose_tag &&
+    return engine_work_retired() >= search_seeds_from(e) && !e->compose_tag && !asks_awaited(e) &&
            (e->seeded < e->npl || !e->compose) && search_link(e);
 }
 
@@ -5079,7 +5101,7 @@ int solve_seed_candidates(JSContext *ctx) {
            close it, and release the path the install below reads. */
         if (!search_pending(e) || !search_ready(e)) continue;
         if (e->tried == 0) e->seeded_at = engine_work_retired();
-        for (; e->seeded < e->npl; e->seeded++, e->seeded_var = 0) {
+        for (; e->seeded < e->npl && !asks_awaited(e); e->seeded++, e->seeded_var = 0) {
             Flow *f;
             int nvar = 1, v;
             /* Withdrawn: this search's own measurement has since contradicted this spelling, so it does not
@@ -5286,6 +5308,7 @@ static void cand_install(Flow *f) {
         }
         ngate -= probes;
         if (rc) f->cand_write.probes = probes > 0;
+        if (probes && !rc->asks && !rc->reinject) g_pending[rc - g_pending].asks = input_probe_new();
         concolic_set_probed(gsrc ? gsrc + ngate : NULL, probes, probes && f->cand_write.taken == rc->taken ? rc->asks : NULL);
     }
     concolic_set_gates(gsrc, gval, ghead, ngate);
@@ -5474,13 +5497,14 @@ static void asks_withdraw(Cand *e) {
     int first = 0;
 
     if (!e->asks || (e->asks_settled && !e->asks_gated) || search_solved(e) || e->nmissing || !e->reinject ||
-        search_pending(e) || e->compose_tag || cand_live(e) > 0)
+        (search_pending(e) && !asks_awaited(e)) || e->compose_tag || cand_live(e) > 0)
         return;
+    if (e->path_probed) { cand_route_release(e); return; }
     if (e->asks_settled) {
         for (int i = 0; i < e->asks->n; i++) gate_drop_base(e, e->asks->ask[i].src);
         while (first < e->npl && e->pl[first].kind != CAND_ESCAPE) first++;
         if (first == e->npl) first = 0;
-    }
+    } else if (asks_awaited(e)) first = e->seeded;
     e->asks_settled = 1;
     e->asks_gated = 0;
     input_probe_settle(e->asks);
@@ -6393,7 +6417,6 @@ void solve_free(void) {
         for (int k = 0; k < g_pending[i].ngate; k++) { free(g_pending[i].gate_src[k]); free(g_pending[i].gate_val[k]); }
         free(g_pending[i].gate_src);
         input_probe_free(g_pending[i].asks);
-        free(g_pending[i].asks);
         free(g_pending[i].gate_val);
         for (int k = 0; k < g_pending[i].nco; k++) free(g_pending[i].co_src[k]);
         free(g_pending[i].co_src);

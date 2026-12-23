@@ -441,7 +441,7 @@ impl EngineProcess {
                 Ok(Event::RoomWant(bytes)) => {
                     self.wanted = Some(bytes);
                     if !self.driven {
-                        self.give_room();
+                        self.give_room(0);
                     }
                 }
                 Ok(e) if e.answer_type() == Some(want) => {
@@ -666,8 +666,8 @@ impl EngineProcess {
     }
 
     /// Answers `room_wanted` with the room there is: all of it for one that serves the person, which has nothing to give back, and
-    /// its part for another.
-    pub fn give_room(&mut self) {
+    /// its part for another; `kept` bytes less than that.
+    pub fn give_room(&mut self, kept: u64) {
         let wanted = self.wanted.take();
         debug_assert!(
             wanted.is_some(),
@@ -680,7 +680,7 @@ impl EngineProcess {
                 self.peer.as_ref().expect("a live process has its peer"),
             ),
         };
-        self.send(Call::RoomGrant(room));
+        self.send(Call::RoomGrant(room.saturating_sub(kept)));
     }
 
     fn leave_owed(&mut self, call: Call) {
