@@ -7609,11 +7609,13 @@ int64_t engine_loop_clock(void) {
     if (g_in_step > 0) g_step_loop_clock = clock;
     return clock;
 }
+/* See engine.h. */
+int64_t engine_path_coord(const Flow *f) { return f == flow_running() ? engine_clock_coord() : f->pc.path_work; }
 /* See engine.h. A member not replaying reads no clock, so an arm owing its re-ask never reaches the read. */
 int engine_below_coordinate(const Flow *f) {
     DCHECK(f != NULL, "whether a replay stands below its coordinate was asked of no member");
     if (!f->resume_armed) return 0;
-    return (f == flow_running() ? engine_clock_coord() : f->pc.path_work) < f->resume_pc.path_work;
+    return engine_path_coord(f) < f->resume_pc.path_work;
 }
 /* What the open step has retired under a page frame, its compile and frameless work left out: the stand's clock,
    which a fork's arm takes at the branch. */
