@@ -2816,7 +2816,16 @@ static uint64_t stand_fold(uint64_t h, uint64_t v) {
 
 /* Members the cold tier rebuilt with their parked counters, and of those that reached the parked stand series'
    move count, the ones whose series agreed and the ones whose series left it (flow.h's `resume_met`). Lifetime. */
-static long g_resume_armed, g_resume_met, g_resume_left;
+static long g_resume_armed, g_resume_met, g_resume_left, g_resume_moot;
+
+void flow_settled(Flow *f) {
+    DCHECK(f != NULL && f->cand_src != NULL, "a member that asks no question was ended as one another run settled");
+    if (f->cand_measured) return;
+    f->cand_measured = 1;
+    f->resume_moot = f->resume_armed && !f->resume_met;
+    g_resume_moot += f->resume_moot;
+}
+long flow_resume_moot(void) { return g_resume_moot; }
 
 void flow_resume_arm(Flow *f, const FlowPathCounters *parked, bool restored) {
     DCHECK(f != NULL && parked != NULL && !f->resume_armed && f->pc.stand_moves == 0 && f->pc.path_work == 0,
@@ -2876,6 +2885,7 @@ static void flow_resume_meet(Flow *f, int64_t coord) {
 
     f->resume_met = 1;
     if (same) g_resume_met++; else g_resume_left++;
+    if (f->resume_moot) { f->resume_moot = 0; g_resume_moot--; }
     DCHECKF(f->pc.stand_digest == f->resume_pc.stand_digest,
             "a member the cold tier rebuilt (%s) reached its parked stand series' %lld moves on a different series "
             "(digest %llx at framed work %lld, parked %llx at %lld) — its rebuild moved its stand where the parked "
@@ -4545,7 +4555,7 @@ void flow_rebuild_begin(Flow *f) {
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
-    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0;
+    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0; f->resume_moot = 0;
     /* The reply trail is kept: it is the recipe's record of the replies the path took, and the replay's parks are
        answered from it (engine.c's reply_trail_recorded). */
     f->op_done = 0;   /* the replay re-performs every operation its path took */
@@ -5461,7 +5471,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
-    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0;
+    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0; f->resume_moot = 0;
     /* And the dispatch count, which nothing else writes to zero: a member arrives never-chosen and the number only
        rises. */
     f->picks = 0;

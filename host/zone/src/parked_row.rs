@@ -37,8 +37,9 @@ pub fn read(o: &Map<String, Value>) -> Read<ParkedSearch> {
 }
 
 /// The kinds of a `missing` entry (solver/attack.h's attack_missing).
-const KINDS: [&str; 11] = [
+const KINDS: [&str; 12] = [
     "state",
+    "typed",
     "caller",
     "peer",
     "address",

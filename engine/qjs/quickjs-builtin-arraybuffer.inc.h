@@ -357,6 +357,32 @@ static JSValue js_ab_image_element(JSContext *ctx, JSObject *p, uint32_t idx, co
     return r;
 }
 
+/* The element 10.4.5.17 TypedArrayGetElement answers where TypedArraySetElement stored `unknown`: the element type's
+   conversion of it (ToUint8 of a clock's milliseconds is one byte of them). It is `unknown` itself where that
+   conversion left its example as it was, and otherwise a derivation whose example is the converted element. */
+static JSValue js_ab_exact_element(JSContext *ctx, JSObject *p, uint32_t idx, JSValueConst unknown)
+{
+    JSValue ex, at = JS_UNDEFINED, ops[1], r;
+    char op[96], name[ATOM_GET_STR_BUF_SIZE];
+    bool same;
+
+    if (!js_concolic_held(unknown))
+        return js_dup(unknown);
+    ex = js_concolic_operand(ctx, unknown);
+    same = JS_IsObject(ex) || !js_get_fast_array_element_concrete(ctx, p, idx, &at) || js_same_value(ctx, ex, at);
+    JS_FreeValue(ctx, ex);
+    if (same) {
+        JS_FreeValue(ctx, at);
+        return js_dup(unknown);
+    }
+    ops[0] = unsafe_unconst(unknown);
+    snprintf(op, sizeof op, "10.4.5.17 TypedArrayGetElement (%s)",
+             JS_AtomGetStrRT(ctx->rt, name, sizeof name, ctx->rt->class_array[p->class_id].class_name));
+    r = g_concolic.derived(ctx, op, ops, 1, at);
+    DCHECK(!JS_IsUninitialized(r), "a stored unknown's element derived no unknown");
+    return r;
+}
+
 static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *pval)
 {
     JSObject *bufobj = p->u.typed_array->buffer;
@@ -418,7 +444,7 @@ static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *p
            prevent, and NO SPELLING OF THIS CHECK CAN MAKE THAT ERROR. */
         if (memcmp(&abuf->data[offset], s->witness, (size_t)length) != 0)
             continue;
-        *pval = js_dup(s->unknown);
+        *pval = js_ab_exact_element(ctx, p, idx, s->unknown);
         return true;
     }
     return false;

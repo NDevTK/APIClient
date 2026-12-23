@@ -149,12 +149,6 @@ fn attack_step(step: &Value) -> Step {
             g("url").unwrap_or_default(),
             g("body").unwrap_or_default()
         ),
-        Some("type") => {
-            return Step {
-                actor: Actor::Person,
-                text: format!("The text to type is {}", g("text").unwrap_or_default()),
-            };
-        }
         Some("file") => {
             return Step {
                 actor: Actor::Person,
