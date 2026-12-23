@@ -20,6 +20,7 @@
 #include "core/css/css_time_value.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
+#include "core/dom/shadow_root.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 
@@ -359,6 +360,17 @@ static const char *const LONGHAND_ORDER[] = {
     "animation-direction", "animation-fill-mode", "animation-play-state",
 };
 
+/* Whether a `@keyframes` rule named `name` (CSS Animations 1 §3) applies to `el`'s animations: one of the shadow tree it
+   hosts, or of its own tree. An outer tree's is none, which css-shadow-1 §4.2 "Name-Defining Constructs and Inheritance"
+   would find and Chrome 159 does not. */
+static bool ca_keyframes(JSContext *ctx, lxb_dom_element_t *el, const char *name)
+{
+    lxb_dom_node_t *hosted = shadow_root_of_element(ctx, el);
+
+    return (hosted != NULL && css_author_sheets_keyframes(cssom_author_sheets(hosted), name)) ||
+           css_author_sheets_keyframes(cssom_author_sheets(node_root(lxb_dom_interface_node(el))), name);
+}
+
 /* `rendered`: whether `el` is displayed, and inside nothing displayed as `none`. */
 static void ca_update(lxb_dom_element_t *el, bool rendered)
 {
@@ -366,7 +378,6 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
     lxb_dom_node_t *node = lxb_dom_interface_node(el);
     JSValue wrap, existing, fresh, out, proto, tl;
     CaList names = { NULL, 0 }, lists[7];
-    struct CssAuthorSheets *sheets;
     int i, j, nl = (int)(sizeof LONGHAND_ORDER / sizeof LONGHAND_ORDER[0]);
     uint32_t k, m;
 
@@ -384,7 +395,6 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         lists[j].n = 0;
         if (names.n) ca_longhand(el, LONGHAND_ORDER[j], &lists[j]);
     }
-    sheets = cssom_author_sheets(lxb_dom_interface_node(node->owner_document));
     proto = JS_GetClassProto(ctx, g_class);
     tl = animation_timeline_default(ctx);
     /* Both lists are the engine's own, so their holes and appends never reach the page's %Array.prototype%. */
@@ -395,7 +405,7 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         char *name = ca_name_of(names.v[i]);
         JSValue anim = JS_UNDEFINED, slots, fx;
 
-        if (strcmp(names.v[i], "none") == 0 || !css_author_sheets_keyframes(sheets, name)) { free(name); continue; }
+        if (strcmp(names.v[i], "none") == 0 || !ca_keyframes(ctx, el, name)) { free(name); continue; }
         for (k = ca_len(ctx, existing); k-- > 0;) {
             JSValue a = JS_GetPropertyUint32(ctx, existing, k);
 
@@ -487,11 +497,17 @@ static JSValue ca_slot(JSContext *ctx, JSValueConst animation, const char *k)
     return v;
 }
 
+/* `n`'s parent in the shadow-including tree, a shadow root's being its host. */
+static lxb_dom_node_t *ca_including_parent(lxb_dom_node_t *n)
+{
+    return shadow_root_is(n) ? lxb_dom_interface_node(shadow_root_host(n)) : n->parent;
+}
+
 static int ca_depth(lxb_dom_node_t *n)
 {
     int d = 0;
 
-    for (; n->parent; n = n->parent) d++;
+    while ((n = ca_including_parent(n)) != NULL) d++;
     return d;
 }
 
@@ -501,9 +517,15 @@ int css_animations_tree_order(lxb_dom_node_t *a, lxb_dom_node_t *b)
     lxb_dom_node_t *x;
 
     if (a == b) return 0;
-    for (; da > db; da--) { a = a->parent; if (a == b) return 1; }    /* `b` is an ancestor of `a` */
-    for (; db > da; db--) { b = b->parent; if (b == a) return -1; }   /* `a` is an ancestor of `b` */
-    while (a->parent != b->parent) { a = a->parent; b = b->parent; }
+    for (; da > db; da--) { a = ca_including_parent(a); if (a == b) return 1; }    /* `b` is an ancestor of `a` */
+    for (; db > da; db--) { b = ca_including_parent(b); if (b == a) return -1; }   /* `a` is an ancestor of `b` */
+    while (ca_including_parent(a) != ca_including_parent(b)) {
+        a = ca_including_parent(a);
+        b = ca_including_parent(b);
+    }
+    /* DOM §4.8's shadow-including preorder has a host's shadow root before its children. */
+    if (shadow_root_is(a)) return -1;
+    if (shadow_root_is(b)) return 1;
     for (x = a; x; x = x->next)
         if (x == b) return -1;
     return 1;

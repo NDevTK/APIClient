@@ -13,7 +13,7 @@
 #include "core/css/css_style_declaration.h"
 #include "core/css/style_image.h"
 #include "core/dom/document.h"
-#include "core/dom/named_walk.h"
+#include "core/dom/flat_tree.h"
 #include "core/layout/layout_job.h"
 #include "core/rendering/visual_update.h"
 #include "core/timing/thread_work.h"
@@ -24,8 +24,8 @@ struct StyleChangeWalk {
     LayoutJob      *job;      /* owned */
     lxb_dom_node_t *root;     /* the Document; the running flow's nodes, shared by address */
     lxb_dom_node_t *cursor;   /* the element updated next; NULL once the walk is done */
-    lxb_dom_node_t *hidden;   /* the cursor's outermost ancestor displayed as `none`, or NULL: nothing under it is
-                                 rendered, whatever slot it is assigned to */
+    lxb_dom_node_t *hidden;   /* the cursor or its outermost ancestor that is in no flat tree or displayed as `none`,
+                                 or NULL: nothing under it is rendered */
     bool resolves;            /* a cascade input was written: the update of each element's animations is owed */
     bool loads;               /* each element's text starts its font loads */
     CssFontTextPlace text;    /* where those of the cursor's stand */
@@ -37,7 +37,16 @@ STATIC_INSTRUMENT static unsigned long long g_elements, g_rests;
 unsigned long long style_change_walk_elements_life(void) { return g_elements; }
 unsigned long long style_change_walk_rests_life(void) { return g_rests; }
 
-/* A walk over every element of the Document `root`. OWNED. */
+/* The element after `n` in flat_tree_covering_next's order: an element of a shadow tree has a style as any other. Every
+   element comes after its css_parent_element, whose updated style it inherits. */
+static lxb_dom_node_t *walk_next(lxb_dom_node_t *n, lxb_dom_node_t *root)
+{
+    do n = flat_tree_covering_next(n, root);
+    while (n != NULL && n->type != LXB_DOM_NODE_TYPE_ELEMENT);
+    return n;
+}
+
+/* A walk over every element of the Document `root`'s shadow-including tree. OWNED. */
 static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, bool resolves, bool loads)
 {
     StyleChangeWalk *w = calloc(1, sizeof *w);
@@ -50,7 +59,7 @@ static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, bool resolve
     w->root = root;
     w->resolves = resolves;
     w->loads = loads;
-    w->cursor = named_walk_successor(root, root);
+    w->cursor = walk_next(root, root);
     return w;
 }
 
@@ -81,10 +90,10 @@ static bool walk_style_ask(lxb_dom_node_t *el)
    that rests in its walk then holds the styles of one path and not of the document. */
 static void walk_advance(StyleChangeWalk *w)
 {
-    lxb_dom_node_t *next = named_walk_successor(w->cursor, w->root), *n = w->cursor;
-    lxb_dom_node_t *kept = next != NULL ? next->parent : w->root;
+    lxb_dom_node_t *next = walk_next(w->cursor, w->root), *n = w->cursor;
+    lxb_dom_node_t *kept = next != NULL ? flat_tree_covering_parent(next) : w->root;
 
-    for (; n != kept; n = n->parent) {
+    for (; n != kept; n = flat_tree_covering_parent(n)) {
         DCHECK(n != NULL, "a style change walk's next element is under no inclusive ancestor of the one before it");
         if (n == w->hidden) w->hidden = NULL;
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) css_cascade_pass_element_shed(lxb_dom_interface_element(n));
@@ -109,6 +118,7 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
     while (ready && w->cursor != NULL) {
         lxb_dom_element_t *el = lxb_dom_interface_element(w->cursor);
 
+        if (w->hidden == NULL && flat_tree_parent(w->cursor) == NULL) w->hidden = w->cursor;
         if (w->hidden == NULL && !walk_style_ask(w->cursor)) break;
         if (w->loads && !css_font_selector_declared(w->root)) w->loads = false;
         if (!w->loads && !w->resolves) {
