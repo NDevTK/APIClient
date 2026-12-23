@@ -30,10 +30,19 @@ static const struct { CssKeyword shortk, outer, inner; } CSS_DISPLAY_SHORT[] = {
 #define CSS_DISPLAY_N(t) (sizeof(t) / sizeof((t)[0]))
 #define CSS_DISPLAY_MAX_TOKENS 3
 
-static CssDisplay css_display_pair(CssKeyword outer, CssKeyword inner, bool list_item)
+CssDisplay css_display_pair(CssKeyword outer, CssKeyword inner, bool list_item)
 {
     CssDisplay d = { CSS_DISPLAY_PAIR, outer, inner, list_item, CSS_KEYWORD_INVALID };
+    unsigned k;
 
+    /* §2.3's `list-item` alone is `block flow list-item`. */
+    if (list_item) {
+        if (outer == CSS_KEYWORD_BLOCK && inner == CSS_KEYWORD_FLOW) d.keyword = CSS_KEYWORD_LIST_ITEM;
+        return d;
+    }
+    for (k = 0; k < CSS_DISPLAY_N(CSS_DISPLAY_SHORT); k++)
+        if (CSS_DISPLAY_SHORT[k].outer == outer && CSS_DISPLAY_SHORT[k].inner == inner)
+            d.keyword = CSS_DISPLAY_SHORT[k].shortk;
     return d;
 }
 
@@ -135,9 +144,10 @@ CssDisplay css_display_blockify(CssDisplay d)
        blockified, it becomes a block box (losing its flow-root nature). For consistency, a run-in flow-root box
        also blockifies to a block box." */
     case CSS_DISPLAY_PAIR:
-        if (d.inner == CSS_KEYWORD_FLOW_ROOT && d.outer != CSS_KEYWORD_BLOCK) d.inner = CSS_KEYWORD_FLOW;
-        d.outer = CSS_KEYWORD_BLOCK;
-        return d;
+        return css_display_pair(CSS_KEYWORD_BLOCK,
+                                d.inner == CSS_KEYWORD_FLOW_ROOT && d.outer != CSS_KEYWORD_BLOCK ? CSS_KEYWORD_FLOW
+                                                                                                 : d.inner,
+                                d.list_item);
     }
     DFAILF("a display value of kind %u, none of the three css_display.h declares", (unsigned)d.kind);
     return d;
@@ -154,7 +164,6 @@ static char *css_display_strdup(const char *s)
 char *css_display_serialize(CssDisplay d)
 {
     char buf[64];
-    unsigned k;
 
     switch (d.kind) {
     case CSS_DISPLAY_INTERNAL:
@@ -164,6 +173,7 @@ char *css_display_serialize(CssDisplay d)
         break;
     }
     DCHECK(d.kind == CSS_DISPLAY_PAIR, "a display value of a kind css_display.h does not declare was serialized");
+    if (d.keyword != CSS_KEYWORD_INVALID) return css_display_strdup(css_keyword_name(d.keyword));
     if (d.list_item) {
         /* §2.3's defaults are omitted, `list-item` last, as the table's `list-item` and `inline list-item`. */
         snprintf(buf, sizeof buf, "%s%s%s%slist-item",
@@ -173,9 +183,6 @@ char *css_display_serialize(CssDisplay d)
                  d.inner != CSS_KEYWORD_FLOW ? " " : "");
         return css_display_strdup(buf);
     }
-    for (k = 0; k < CSS_DISPLAY_N(CSS_DISPLAY_SHORT); k++)
-        if (CSS_DISPLAY_SHORT[k].outer == d.outer && CSS_DISPLAY_SHORT[k].inner == d.inner)
-            return css_display_strdup(css_keyword_name(CSS_DISPLAY_SHORT[k].shortk));
     /* `block ruby`, and a `run-in` box of an inner type other than flow: no single keyword says them. */
     snprintf(buf, sizeof buf, "%s %s", css_keyword_name(d.outer), css_keyword_name(d.inner));
     return css_display_strdup(buf);
@@ -190,19 +197,9 @@ bool css_display_is_box(CssDisplay d, CssKeyword k)
 
 bool css_display_spells(CssDisplay d, CssKeyword k)
 {
-    unsigned i;
-
     DCHECKF(css_keyword_set_has(CSS_KEYWORDS_DISPLAY, k),
             "keyword %u was asked of a display value, and it is not a one-keyword `display` value", (unsigned)k);
-    /* A `<display-internal>` or a `<display-box>` is its keyword, and the two sets share none with each other or with
-       the pairs' spellings below. */
-    if (d.kind != CSS_DISPLAY_PAIR) return d.keyword == k;
-    /* §2.3's `list-item` alone is `block flow list-item`. */
-    if (d.list_item) return k == CSS_KEYWORD_LIST_ITEM && d.outer == CSS_KEYWORD_BLOCK && d.inner == CSS_KEYWORD_FLOW;
-    for (i = 0; i < CSS_DISPLAY_N(CSS_DISPLAY_SHORT); i++)
-        if (CSS_DISPLAY_SHORT[i].shortk == k)
-            return CSS_DISPLAY_SHORT[i].outer == d.outer && CSS_DISPLAY_SHORT[i].inner == d.inner;
-    return false;
+    return d.keyword == k;
 }
 
 const char *css_display_name(CssDisplay d, char *buf, size_t cap)

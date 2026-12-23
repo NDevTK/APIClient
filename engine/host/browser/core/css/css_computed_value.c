@@ -761,8 +761,7 @@ static CssDisplay cv_display_specified(lxb_dom_element_t *el)
         if (parent != NULL) return css_computed_style_held(parent, CSS_PROPERTY_DISPLAY).display;
     }
     /* css-display-3 §2's `Initial: inline`. */
-    d = (CssDisplay){ CSS_DISPLAY_PAIR, CSS_KEYWORD_INLINE, CSS_KEYWORD_FLOW, false, CSS_KEYWORD_INVALID };
-    return d;
+    return css_display_pair(CSS_KEYWORD_INLINE, CSS_KEYWORD_FLOW, false);
 }
 
 static CssDisplay cv_display(lxb_dom_element_t *el)
@@ -809,7 +808,7 @@ CssDisplay css_computed_display(lxb_dom_element_t *el)
 
     if (d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_GRID) &&
         cv_control_owns_its_box(el))
-        d.inner = CSS_KEYWORD_FLOW_ROOT;
+        return css_display_pair(d.outer, CSS_KEYWORD_FLOW_ROOT, d.list_item);
     return d;
 }
 
