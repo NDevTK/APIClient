@@ -959,7 +959,11 @@ int window_proxy_hosted_top_levels(JSValueConst *out, int cap)
    is about to release leaves it first, since a row names its object by pointer and the next scan would read a freed
    record, and a proxy a flow graph's read rebuilt enters it, so the restored timeline answers its document with the
    navigable it held. Called by the runtime with the record whole; it reads only the table and, for a rebuilt one,
-   the record. */
+   the record.
+   Named residual. Not covered: a rebuilt proxy that met its original still in the table, once, in the candstarve document
+   near its memory limit. A sold member holding an iframe does not do it, nor an original the sale's collection
+   has yet to reach. Next diff builds: the sale's settle (JS_FlowGraphSettle) naming the holder of a WindowProxy it leaves
+   standing, for this check to state. Absence shows as: the assert below with no word of who kept the original. */
 static void proxy_index_owner(JSValueConst owner, bool present)
 {
     int i;

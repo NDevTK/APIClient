@@ -107,22 +107,22 @@ static void ct_delete(JSContext *ctx, JSValueConst set, const char *k)
     JS_FreeAtom(ctx, a);
 }
 
-/* Adds the transition `a` (owned) of `prop` to an element's running set, whose values its computed style reads. */
-static void ct_run(JSContext *ctx, JSValueConst running, const char *prop, JSValue a)
+/* Adds the transition `a` (owned) of `prop` to `el`'s running set, whose values its computed style reads. */
+static void ct_run(JSContext *ctx, lxb_dom_element_t *el, JSValueConst running, const char *prop, JSValue a)
 {
     JS_SetPropertyStr(ctx, running, prop, a);
-    layout_input_written();
+    css_cascade_effect_written(el, css_property_effect_reach(prop, el));
 }
 
-static void ct_unrun(JSContext *ctx, JSValueConst running, const char *prop)
+static void ct_unrun(JSContext *ctx, lxb_dom_element_t *el, JSValueConst running, const char *prop)
 {
     ct_delete(ctx, running, prop);
-    layout_input_written();
+    css_cascade_effect_written(el, css_property_effect_reach(prop, el));
 }
 
 /* Level 2 §3's cancel a transition: disassociate it from its owning element, then Web Animations §4.5.14's
    cancel an animation. */
-static void ct_cancel(JSContext *ctx, JSValueConst running, const char *prop)
+static void ct_cancel(JSContext *ctx, lxb_dom_element_t *el, JSValueConst running, const char *prop)
 {
     JSValue a = ct_get(ctx, running, prop), slots;
 
@@ -134,7 +134,7 @@ static void ct_cancel(JSContext *ctx, JSValueConst running, const char *prop)
     JS_FreeValue(ctx, slots);
     animation_cancel(ctx, a);
     JS_FreeValue(ctx, a);
-    ct_unrun(ctx, running, prop);
+    ct_unrun(ctx, el, running, prop);
 }
 
 /* ---- matching transition-property values ------------------------------------------------------------------- */
@@ -541,7 +541,7 @@ static void ct_interrupt(JSContext *ctx, JSValueConst rec, lxb_dom_element_t *el
     DCHECK(current != NULL, "a running CSS transition is not in effect: its effect fills backwards and it leaves the running set "
                             "when it finishes");
     JS_ToInt32(ctx, &gen, g);
-    ct_cancel(ctx, running, prop);
+    ct_cancel(ctx, el, running, prop);
     if (strcmp(current, after) != 0 && css_interpolation_merges(ctx, prop, current, after) &&
         ct_combined(l, idx, &duration, &delay) > 0) {
         if (strcmp(reversing, after) == 0) {
@@ -550,9 +550,9 @@ static void ct_interrupt(JSContext *ctx, JSValueConst rec, lxb_dom_element_t *el
                `after`, so the arm above has already cancelled it. */
             DCHECK(factor > 0, "a reversal reached a shortening factor of 0 with the current value unequal to the "
                                "after-change value");
-            ct_run(ctx, running, prop, ct_start(ctx, el, l, idx, prop, current, after, gen, end, factor));
+            ct_run(ctx, el, running, prop, ct_start(ctx, el, l, idx, prop, current, after, gen, end, factor));
         } else {
-            ct_run(ctx, running, prop, ct_start(ctx, el, l, idx, prop, current, after, gen, current, 1));
+            ct_run(ctx, el, running, prop, ct_start(ctx, el, l, idx, prop, current, after, gen, current, 1));
         }
     }
     free(current);
@@ -578,7 +578,7 @@ static void ct_property(JSContext *ctx, JSValueConst rec, lxb_dom_element_t *el,
     if (JS_IsObject(run) && strcmp(animation_play_state(ctx, run), "finished") == 0) {
         JSValue end = ct_slot(ctx, run, "cssTransitionEnd");
 
-        ct_unrun(ctx, running, prop);
+        ct_unrun(ctx, el, running, prop);
         JS_SetPropertyStr(ctx, completed, prop, JS_DupValue(ctx, end));
         JS_FreeCString(ctx, c);
         c = JS_ToCString(ctx, end);
@@ -596,13 +596,13 @@ static void ct_property(JSContext *ctx, JSValueConst rec, lxb_dom_element_t *el,
             JS_ToInt32(ctx, &gen, g);
             JS_FreeValue(ctx, g);
             ct_delete(ctx, completed, prop);
-            ct_run(ctx, running, prop, ct_start(ctx, el, l, idx, prop, b, after, gen, b, 1));
+            ct_run(ctx, el, running, prop, ct_start(ctx, el, l, idx, prop, b, after, gen, b, 1));
         } else if (c != NULL && strcmp(c, after) != 0) {
             ct_delete(ctx, completed, prop);
         }
     }
     if (JS_IsObject(run) && idx < 0) {
-        ct_cancel(ctx, running, prop);
+        ct_cancel(ctx, el, running, prop);
     } else if (JS_IsObject(run) && !ct_slot_is(ctx, run, "cssTransitionEnd", after)) {
         ct_interrupt(ctx, rec, el, l, prop, after, idx, run);
     }
@@ -687,7 +687,7 @@ void css_transitions_update_unrendered(lxb_dom_element_t *el)
         JSValue k = JS_GetPropertyUint32(ctx, keys, i);
         const char *p = JS_ToCString(ctx, k);
 
-        ct_cancel(ctx, running, p);
+        ct_cancel(ctx, el, running, p);
         JS_FreeCString(ctx, p);
         JS_FreeValue(ctx, k);
     }

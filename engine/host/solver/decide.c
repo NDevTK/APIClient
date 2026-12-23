@@ -1114,6 +1114,17 @@ void *decide_blob_new(void *seg) {
     return b;
 }
 
+void *decide_blob_rewound(void *blob) {
+    DecideBlob *b = blob, *r = decide_blob_new(b->seg);
+
+    r->ans = b->ans;
+    r->ans_met = b->ans_met;
+    b->ans = NULL;
+    b->ans_met = NULL;
+    decide_blob_free(b);
+    return r;
+}
+
 void decide_blob_answer(void *blob, const char *const *keys, const int *arms, int n) {
     DecideBlob *b = blob;
     DecAnswers *a;
@@ -2349,10 +2360,12 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
            recorded tail is left behind and this branch forks like any other.
            A candidate's delivery may not be what makes it ask another question here: an observation that
            falsifies its path's premise (an arrival or completion its record does not hold) leaves the path at
-           that site first (decide_completion, decide_arrival), after which no slot stands at the cursor. */
+           that site first (decide_completion, decide_arrival), after which no slot stands at the cursor. One at its
+           search's write is past the end of its record: what is left there is arrivals that came first on the recorded
+           path and have not come to it. */
         if (g_order_ask) dec_owe_rest();
         if (g_c < dec_total()) {
-            DCHECKF(!flow_running() || flow_running()->cand_payload == NULL,
+            DCHECKF(!flow_running() || flow_running()->cand_payload == NULL || flow_running()->cand_at_write,
                     "a candidate's delivery made the page ask `%s` at slot %d of its recorded path of %d, where the "
                     "path asked another question and no observation had left it — the delivery contradicts the "
                     "path; compose the delivery from the path's facets on the delivered source (concolic_compose_head) "

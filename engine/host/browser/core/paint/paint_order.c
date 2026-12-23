@@ -449,6 +449,17 @@ static bool po_blends(lxb_dom_element_t *el)
     return !css_computed_keyword_is(el, "mix-blend-mode", CSS_KEYWORD_NORMAL);
 }
 
+bool paint_order_groups(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *parent = css_parent_element(el);
+
+    if (lxb_dom_interface_node(el)->ns == LXB_NS_SVG && parent != NULL && lxb_dom_interface_node(parent)->ns == LXB_NS_SVG)
+        return false;
+    return css_transform_paints_apart(el) || css_computed_opacity(el) < 1.0 || css_computed_has_mask(el) ||
+           !css_computed_clip_path_is_none(el) || !css_computed_filter_is_none(el, "filter") ||
+           !css_computed_filter_is_none(el, "backdrop-filter") || po_blends(el);
+}
+
 /* Whether stacking context `ce` is painted as one image before it meets what is under it: a transform that lays it on a plane
    of its own (css-transforms-1 §2), css-color-4 §3.3's opacity,
    css-masking-1's masks and clipping paths, filter-effects-1's filters, compositing-1 §3.4.1 "The mix-blend-mode property",
@@ -458,9 +469,7 @@ static bool po_context_groups(lxb_dom_element_t *ce, const PoList *members)
 {
     size_t i;
 
-    if (css_transform_paints_apart(ce) || css_computed_opacity(ce) < 1.0 || css_computed_has_mask(ce) || !css_computed_clip_path_is_none(ce) ||
-        !css_computed_filter_is_none(ce, "filter") || !css_computed_filter_is_none(ce, "backdrop-filter") || po_blends(ce))
-        return true;
+    if (paint_order_groups(ce)) return true;
     if (po_is_root_element(lxb_dom_interface_node(ce))) return false;
     for (i = 0; i < members->n; i++)
         if (stacking_context_forms(members->v[i]) && po_blends(members->v[i])) return true;

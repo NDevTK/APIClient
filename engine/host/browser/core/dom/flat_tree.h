@@ -43,5 +43,7 @@ lxb_dom_node_t *flat_tree_next_in(const lxb_dom_node_t *n, const lxb_dom_node_t 
 lxb_dom_node_t *flat_tree_covering_next(const lxb_dom_node_t *n, const lxb_dom_node_t *root);
 /* `n`'s flat-tree parent, or its DOM parent where it is in no flat tree. */
 lxb_dom_node_t *flat_tree_covering_parent(const lxb_dom_node_t *n);
+/* Whether `a` comes before `b` in that order, two nodes of one shadow-including tree with neither above the other. */
+bool flat_tree_covering_precedes(const lxb_dom_node_t *a, const lxb_dom_node_t *b);
 
 #endif
