@@ -50,7 +50,7 @@ static void probes_cellpercent(const char *js, Probe *tab, int *n) {
         { "div-tab-flex", "0%2B100%200%2B100%200%2B100%200%2B100%2045%2B10" },
         { "collapse", "0%2B100%201%2B98%201%2B98%202%2B96" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
+    static char name[COUNTOF(R)][64], addr[COUNTOF(R)][64], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {

@@ -190,8 +190,8 @@ typedef struct {
 /* The zoom every length core/layout and core/paint read of `el`'s style is scaled by, and §4.1's currentCSSZoom. */
 double css_effective_zoom(lxb_dom_element_t *el);
 double css_current_zoom(lxb_dom_element_t *el);
-/* §4's unscaled value of `px`, "the scaled value divided by the element's effective zoom": what a member of CSSOM or CSSOM
-   View other than a client rectangle gives a page. */
+/* css-viewport-1 §4's unscaled value of `px`, "the scaled value divided by the element's effective zoom": what a member
+   of CSSOM or CSSOM View other than a client rectangle gives a page. */
 CssPx css_unscaled_px(lxb_dom_element_t *el, CssPx px);
 
 /* css-transforms-2 §9 "The perspective-origin Property"'s computed value of `el`: two offsets from the reference box

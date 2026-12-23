@@ -64,7 +64,7 @@ static SbStyle sb_style(lxb_dom_element_t *from, bool window)
     if (css_computed_keyword_is(bars, "scrollbar-width", CSS_KEYWORD_NONE)) return s;
     sb_axis(css_computed_keyword(from, "overflow-x"), window, &s.has.x, &s.asks.x);
     sb_axis(css_computed_keyword(from, "overflow-y"), window, &s.has.y, &s.asks.y);
-    /* css-overflow-3 §3.3 "Reserving space for the scrollbar: the scrollbar-gutter property". */
+    /* css-overflow-3 §5.2 "Reserving space for the scrollbar: the scrollbar-gutter property". */
     gutter = css_computed_keyword(bars, "scrollbar-gutter");
     if (gutter != CSS_KEYWORD_AUTO && (window || s.has.y || s.asks.y || css_computed_keyword_is(from, "overflow-y", CSS_KEYWORD_HIDDEN)))
         s.gutters = gutter == CSS_KEYWORD_STABLE ? 1 : 2;
@@ -422,7 +422,10 @@ CssPx scroll_bars_px(lxb_dom_element_t *el, bool vertical)
     return out;
 }
 
-/* Whether `el` may have room taken at its left: beside its bar in `rtl`, and its other gutter in either direction. */
+/* Whether `el` may have room taken at its left: beside its bar in `rtl`, and its other gutter in either direction.
+   Named residual. Not covered: an `rtl` container with gutters at both edges and content past its left edge, which Chrome
+   159.0.8154.112 shows first scrolled left by a bar's thickness, or by two with a bar along the bottom alone. Next diff builds:
+   the scroll position a container keeps where its bars change its scroll origin. Absence shows as: its first `scrollLeft` 0. */
 static bool sb_leads(lxb_dom_element_t *el, SbStyle *style)
 {
     if (!sb_is_container(el)) return false;

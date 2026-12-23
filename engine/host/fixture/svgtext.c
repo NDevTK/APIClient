@@ -45,7 +45,7 @@ static void probes_svgtext(const char *js, Probe *tab, int *n) {
         { "display", "%7C" },
         { "grey", "%7C" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
+    static char name[COUNTOF(R)][64], addr[COUNTOF(R)][64], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {

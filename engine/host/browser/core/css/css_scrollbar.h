@@ -1,5 +1,5 @@
 /* The two scroll bar properties whose values are no single keyword or colour: css-scrollbars-1 §2 "Scrollbar Colors: the
- * scrollbar-color property" and css-overflow-3 §3.3 "Reserving space for the scrollbar: the scrollbar-gutter property". */
+ * scrollbar-color property" and css-overflow-3 §5.2 "Reserving space for the scrollbar: the scrollbar-gutter property". */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_SCROLLBAR_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_SCROLLBAR_H
 

@@ -4658,7 +4658,7 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "aspect-ratio", "auto" },
     /* Pointer Events 4 §7.1 "The touch-action CSS property", `Initial: auto`; lexbor's registry has none. */
     { "touch-action", "auto" },
-    /* css-scrollbars-1 §2's scrollbar-color and css-overflow-3 §3.3's scrollbar-gutter, each `Initial: auto`; lexbor's registry
+    /* css-scrollbars-1 §2's scrollbar-color and css-overflow-3 §5.2's scrollbar-gutter, each `Initial: auto`; lexbor's registry
        has neither. */
     { "scrollbar-color", "auto" }, { "scrollbar-gutter", "auto" },
     /* css-overscroll-1 §4.3 and §4.4, each `Initial: auto`; lexbor's registry has none. */
@@ -4671,8 +4671,8 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     /* css-images-3 §4.6 "Positioning Objects: the object-position property", `Initial: 50% 50%`; lexbor's registry has
        none. */
     { "object-position", "50% 50%" },
-    /* css-scroll-snap-1 §5.1 "Scroll Snapping Area: the scroll-margin property", `Initial: 0`, and §4.2 "Scroll Snapport:
-       the scroll-padding property", `Initial: auto`; lexbor's registry has neither. */
+    /* css-scroll-snap-1 §5.1 "Scroll Snapping Area: the scroll-margin property", `Initial: 0`, and
+       css-scroll-snap-1 §4.2 "Scroll Snapport: the scroll-padding property", `Initial: auto`; lexbor's registry has neither. */
     { "scroll-margin-top", "0px" }, { "scroll-margin-right", "0px" },
     { "scroll-margin-bottom", "0px" }, { "scroll-margin-left", "0px" },
     { "scroll-margin-block-start", "0px" }, { "scroll-margin-block-end", "0px" },

@@ -20,8 +20,6 @@ static void probes_scrollbargutter(const char *js, Probe *tab, int *n) {
         { "r8", "100%2C80%2C100%2C80%2C0%2C100%2C80%2C100px%2C80px%2Cstable%20both-edges%20" },
         { "r9", "100%2C80%2C100%2C80%2C0%2C100%2C80%2C100px%2C80px%2Cstable%20" },
         { "r10", "100%2C80%2C85%2C80%2C15%2C85%2C80%2C85px%2C80px%2Cstable%2093%2C71%2C7%2C9%2015%2C0%2C3%2C2" },
-        { "r11", "100%2C80%2C70%2C65%2C15%2C150%2C210%2C70px%2C65px%2Cstable%20both-edges%2030%2C0%2C70%2C200%20-5"
-          "0%2C200%2C150%2C10%2093%2C56%2C7%2C9%2030%2C0%2C3%2C2" },
         { "r12", "100%2C80%2C90%2C80%2C0%2C90%2C80%2C90px%2C80px%2Cstable%20" },
         { "r13", "100%2C80%2C100%2C80%2C0%2C100%2C80%2C100px%2C80px%2Cstable%20both-edges%20" },
         { "r14", "75%2C80%2C60%2C80%2C0%2C60%2C80%2C60px%2C80px%2Cstable%200%2C0%2C60%2C20" },

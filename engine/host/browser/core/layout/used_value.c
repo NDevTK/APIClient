@@ -2321,20 +2321,22 @@ static bool uv_is_table_cell(lxb_dom_element_t *el)
     return uv_table_box_kind(el) == TABLE_BOX_CELL;
 }
 
-/* Whether a percentage in cell `cell` resolves once its row is sized, in Chrome 159.0.8154.112 where the cell has a length for
-   `height` or the table has one; and `*sized` whether it is, css-tables-3 §3.10.5 having the content laid out again at the
-   row's height. */
+/* Whether a percentage in cell `cell` may resolve once its row is sized, in Chrome 159.0.8154.112 where the cell has a length
+   for `height` or the table has one; and `*sized` whether it does, css-tables-3 §3.10.5 having the content laid out again at the
+   row's height: of a cell with no length only where its rows are higher than its content asks (Blink's ComputeCellBlockSize). */
 static bool uv_cell_gives_height(lxb_dom_element_t *cell, bool *sized)
 {
     const TableRef table = table_box_table_of(cell);
+    const bool own = css_computed_length(cell, "height").kind == CSS_LENGTH_ABSOLUTE;
 
     *sized = false;
-    if (css_computed_length(cell, "height").kind != CSS_LENGTH_ABSOLUTE && !uv_table_height_is_specified(table)) return false;
-    *sized = !sizing_context_has(table_ref_key(table));
+    if (!own && !uv_table_height_is_specified(table)) return false;
+    *sized = !sizing_context_has(table_ref_key(table)) && (own || table_cell_has_grown(cell));
     return true;
 }
 
-/* The content height a cell's own length gives its replaced children while its row is sized. */
+/* The content height a cell's own length gives its replaced children, whatever its row's height (Blink's
+   CalculateReplacedChildPercentageSize). */
 static bool uv_cell_replaced_basis(lxb_dom_element_t *el, lxb_dom_element_t *cell, CssPx *out)
 {
     const CssLength h = css_computed_length(cell, "height");
@@ -2439,7 +2441,7 @@ bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
        css-sizing-4 §4.2: a containing block whose height is ratio-dependent has a definite height, computed
        through its preferred aspect ratio (`uv_ratio_percentage_basis`). Chrome 155 resolves against it under a float's
        shrink-to-fit width too, so its width's definiteness is not asked. */
-    return !uv_height_is_definite(cb.element) && !uv_cell_replaced_basis(el, cb.element, &basis);
+    return !uv_cell_replaced_basis(el, cb.element, &basis) && !uv_height_is_definite(cb.element);
 }
 
 static lxb_dom_element_t *uv_definite_stretching_container(lxb_dom_element_t *el);
@@ -2591,7 +2593,8 @@ static bool uv_cb_height_compute(lxb_dom_element_t *el, CssPx *out)
         *out = uv_ratio_percentage_basis(cb.element, &ratio);
         return true;
     }
-    if (!uv_height_is_definite(cb.element)) return uv_cell_replaced_basis(el, cb.element, out);
+    if (uv_cell_replaced_basis(el, cb.element, out)) return true;
+    if (!uv_height_is_definite(cb.element)) return false;
     *out = uv_content_size(cb.element, true, uv_surround(cb.element, true));
     return true;
 }
@@ -6054,6 +6057,13 @@ static bool uv_cb_height_ask(lxb_dom_element_t *el)
         uv_ratio(cb.element, uv_box_kind(cb.element), &r))
         return true;   /* read where it is used (`uv_ratio_percentage_basis`) */
     return uv_cb_question_ask(el, true, &a);
+}
+
+bool used_value_table_height_limit_px(lxb_dom_element_t *table, bool is_max, CssPx *out)
+{
+    DCHECK(table != NULL && out != NULL, "a table's limit was asked of no element or for no answer");
+    if (css_computed_length(table, is_max ? "max-height" : "min-height").kind == CSS_LENGTH_KEYWORD) return false;
+    return uv_limit(table, uv_box_kind(table), true, is_max, UV_CYCLIC_NONE, out);
 }
 
 bool used_value_limits_ask(lxb_dom_element_t *el, bool vertical)

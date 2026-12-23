@@ -23,22 +23,31 @@ static bool cs_styled(lxb_dom_element_t *el, lxb_css_selector_pseudo_element_id_
     return css_cascade_pass_pseudo_styled(el, id);
 }
 
-/* ComputedStyle::HasCustomScrollbarStyle. */
-static bool cs_is(lxb_dom_element_t *el) { return cs_styled(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR); }
-
-lxb_dom_element_t *custom_scrollbar_source(lxb_dom_element_t *el, lxb_dom_element_t *root, lxb_dom_element_t *body)
+/* ComputedStyle::UsesStandardScrollbarStyle. */
+static bool cs_is_standard(lxb_dom_element_t *el)
 {
-    lxb_dom_element_t *of = el != NULL ? el : root;
     char *color;
     bool standard;
 
-    if (!css_computed_keyword_is(of, "scrollbar-width", CSS_KEYWORD_AUTO)) return NULL;
-    color = css_computed_value(of, "scrollbar-color");
+    if (!css_computed_keyword_is(el, "scrollbar-width", CSS_KEYWORD_AUTO)) return true;
+    color = css_computed_value(el, "scrollbar-color");
     standard = color != NULL && strcmp(color, "auto") != 0;
     free(color);
-    if (standard) return NULL;
-    if (el == NULL && body != NULL && cs_is(body)) return body;
-    return cs_is(of) ? of : NULL;
+    return standard;
+}
+
+/* ComputedStyle::HasCustomScrollbarStyle. */
+static bool cs_is(lxb_dom_element_t *el)
+{
+    return !cs_is_standard(el) && cs_styled(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR);
+}
+
+lxb_dom_element_t *custom_scrollbar_source(lxb_dom_element_t *el, lxb_dom_element_t *root, lxb_dom_element_t *body)
+{
+    if (el != NULL) return cs_is(el) ? el : NULL;
+    if (cs_is_standard(root)) return NULL;
+    if (body != NULL && cs_is(body)) return body;
+    return cs_is(root) ? root : NULL;
 }
 
 /* SelectorChecker::CheckScrollbarPseudoClass's `:hover` and `:active` of `part`, SCROLLBAR_PART_NONE for the track. */

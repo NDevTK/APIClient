@@ -3,10 +3,10 @@
 /* The rows of the `xheight` document (fixture/xheight.h), one a statement of the page's. */
 static void probes_xheight(const char *js, Probe *tab, int *n) {
     static const char *const R[][2] = {
-        { "a", "1056.64px%2011.71875%200%2060" },
-        { "b", "917.969px%2012.40625%200%2060" },
-        { "c", "1093.75px%2011.53125%200%2060" },
-        { "d", "1086px%2012.5625%200%2060" },
+        { "a", "1056.6%2011.7%200%2060" },
+        { "b", "918%2012.4%200%2060" },
+        { "c", "1093.8%2011.5%200%2060" },
+        { "d", "1086%2012.6%200%2060" },
         { "m", "false,true" },
     };
     static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];

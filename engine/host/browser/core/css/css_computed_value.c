@@ -4732,10 +4732,12 @@ static JSValue cv_crossing(JSContext *ctx, CvShorthandLengths *over, const CssPx
 
         return n == 1 ? viewport_env_derived(lens[0], op, types, v) : viewport_env_derived_joint(lens, n, op, types, v);
     }
-    over->len = lexbor_realloc(over->len, (over->n + n) * sizeof *over->len);
-    CHECK(over->len != NULL, "cssom: OOM collecting a shorthand's lengths");
-    memcpy(over->len + over->n, lens, n * sizeof *lens);
-    over->n += n;
+    if (n != 0) {
+        over->len = lexbor_realloc(over->len, (over->n + n) * sizeof *over->len);
+        CHECK(over->len != NULL, "cssom: OOM collecting a shorthand's lengths");
+        memcpy(over->len + over->n, lens, n * sizeof *lens);
+        over->n += n;
+    }
     json_buf_printf(&over->op, " (%s)", op);
     return v;
 }

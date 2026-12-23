@@ -19,15 +19,9 @@
  * to be 0.5em wide by 1em tall") and 1em for `ic`, which `font_metrics_typical_advance_measure_em` below decides per glyph and
  * per direction by asking the face.
  *
- * WHETHER THE ADVANCE MEASURES AND THE X-HEIGHT CARRY AN ENVIRONMENT FACT IS OPEN, WHICH IS THE NEXT DECISION THIS FILE
- * OWES. core/frame/viewport.h's test is whether the model picked one point out of a range the environment
- * leaves free. Each is a measurement of a face THIS ENGINE PICKED, so `1ch` against `fontSize` is a two-member ratio a fingerprinting probe reads exactly as it reads `1cap`, and by
- * viewport.h's test it needs a fact. What is NOT yet decided is how many facts a face is: `A` and `D` are two
- * rows below because a page can subtract them, and by that argument every glyph's advance would be a row of
- * its own — which cannot be right, since all of them are read out of ONE table of ONE face and the arm to
- * explore is "another reader has another face" rather than "another reader has this ch and that ic". Settling
- * that is a change to css_length.h's fact vocabulary and to core/frame/viewport.c's seam, and it comes AFTER
- * the face rather than with it.
+ * Named residual. Not covered: an environment fact on the advance measures and the x-height, which a page reads as a ratio
+ * to its font size as it reads the ascent and descent. Next diff builds: one fact for the face itself, which every measure of
+ * it carries. Absence shows as a branch on `1ch` or `1ex` against `fontSize` taking one arm.
  *
  * WHERE THE FACE'S BYTES COME FROM. The face is THIS USER AGENT'S OWN — css-fonts-4 §5.2's "or a USER AGENT'S
  * DEFAULT FONT if none are available" — so it is bytes the engine ships, compiled in, and NOT read from any of

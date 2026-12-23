@@ -443,7 +443,7 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        lengths are core/paint/scrollbar_theme.h's. */
     case CSS_KEYWORDS_SCROLLBAR_WIDTH:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_THIN || k == CSS_KEYWORD_NONE;
-    /* css-overflow-3 §3.3 "Reserving space for the scrollbar: the scrollbar-gutter property": `auto | stable && both-edges?`,
+    /* css-overflow-3 §5.2 "Reserving space for the scrollbar: the scrollbar-gutter property": `auto | stable && both-edges?`,
        the pair as core/css/css_scrollbar.h writes it. */
     case CSS_KEYWORDS_SCROLLBAR_GUTTER:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_STABLE || k == CSS_KEYWORD_STABLE_BOTH_EDGES;

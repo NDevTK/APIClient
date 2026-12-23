@@ -1403,7 +1403,7 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "aspect-ratio") == 0) return true;
     /* Pointer Events 4 §7.1's `touch-action`; core/css/css_touch_action.h owns its grammar. */
     if (strcmp(longhand, "touch-action") == 0) return true;
-    /* css-scrollbars-1 §2's and css-overflow-3 §3.3's two; core/css/css_scrollbar.h owns their grammars. */
+    /* css-scrollbars-1 §2's and css-overflow-3 §5.2's two; core/css/css_scrollbar.h owns their grammars. */
     if (strcmp(longhand, "scrollbar-color") == 0 || strcmp(longhand, "scrollbar-gutter") == 0) return true;
     /* css-images-3 §4.6's `object-position`, a `<position>`; core/css/css_position_value.h. */
     if (strcmp(longhand, "object-position") == 0) return true;
@@ -3058,7 +3058,7 @@ bool css_shorthand_complete_for(const char *longhand)
         /* css-color-4 §3.3, filter-effects-1 §5, filter-effects-2 §2 and compositing-2 §3.4.1 and §3.4.2, each
            declared standalone. */
         "opacity", "filter", "backdrop-filter", "mix-blend-mode", "isolation",
-        /* css-scrollbars-1 §2 and §3 and css-overflow-3 §3.3, each declared standalone. */
+        /* css-scrollbars-1 §2 and §3 and css-overflow-3 §5.2, each declared standalone. */
         "scrollbar-color", "scrollbar-width", "scrollbar-gutter",
         /* css-images-3 §4.5, §4.6, §5.1 and §5.2, each declared standalone. */
         "object-fit", "object-position", "image-orientation", "image-rendering",
@@ -3160,8 +3160,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
         /* SVG 2 §14.2.4.2's stop properties; no shorthand sets them. */
         "stop-color", "stop-opacity",
-        /* SVG 2 §11.10.1.1's `text-anchor`; no shorthand sets it. */
-        "text-anchor",
+        /* SVG 2 §11.10.1.1's `text-anchor` and css-inline-3 §4.1's `dominant-baseline`; no shorthand sets them. */
+        "text-anchor", "dominant-baseline",
         /* css-ui-4 §6.1's `appearance`; no shorthand sets it. */
         "appearance",
         /* css-color-adjust-1 §2.2's `color-scheme`; no shorthand sets it. */

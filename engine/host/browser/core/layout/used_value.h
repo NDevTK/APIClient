@@ -185,6 +185,10 @@ bool used_value_insets_ask(lxb_dom_element_t *el, bool vertical, bool resolved);
    surround, which §3.3's conversion reads, and the containing block's width or height a percentage resolves
    against. False ("not yet") when one was deferred. */
 bool used_value_limits_ask(lxb_dom_element_t *el, bool vertical);
+/* The length or percentage `table` has for `min-height` or `max-height`, which §10.7 leaves undefined on a table and its rows'
+   distribution takes in (core/layout/table_height.c), in the box its `box-sizing` names: false where it has a keyword or a
+   `max-height` with no basis. */
+bool used_value_table_height_limit_px(lxb_dom_element_t *table, bool is_max, CssPx *out);
 
 /* The operands of `el`'s used insets and margins on one axis — its own size's and its containing block's, which
    a percentage, §10.3.3's `auto` margins and §10.3.7/§10.6.4's constraint equation read — asked under a resting
