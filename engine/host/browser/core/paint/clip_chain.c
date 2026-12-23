@@ -89,13 +89,13 @@ bool clip_chain_ask(lxb_dom_element_t *el, ClipChain which, struct LayoutJobDriv
 }
 
 /* Adds the padding edge's curve of `el`, whose padding box is `r`, to `out` where any corner has one. */
-static void cc_round(ClipRegion *out, lxb_dom_element_t *el, const CssPx r[4], const char *asker)
+static void cc_round(const ElementViewFrame *frame, ClipRegion *out, lxb_dom_element_t *el, const CssPx r[4], const char *asker)
 {
     CssPx box[4], in[4];
     ClipRRect rr;
     bool curved = false;
 
-    element_view_bounding_box_served_px(el, box, asker);
+    element_view_bounding_box_served_px(frame, el, box, asker);
     used_value_border_widths_px(el, in);
     used_value_inner_radii_px(el, box[2], box[3], in, rr.radii);
     for (int c = 0; c < 4 && !curved; c++) curved = rr.radii[c][0].px > 0.0;
@@ -106,8 +106,10 @@ static void cc_round(ClipRegion *out, lxb_dom_element_t *el, const CssPx r[4], c
     out->rounded[out->rounded_n++] = rr;
 }
 
-bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, ClipRegion *out, const char *asker)
+bool clip_chain_region(const ElementViewFrame *frame, lxb_dom_element_t *el, ClipChain which, ClipRegion *out,
+                       const char *asker)
 {
+    lxb_dom_element_t *const root = frame != NULL ? frame->root : NULL;
     lxb_dom_element_t *c;
     CssPx r[4];
     bool clipped = false;
@@ -116,21 +118,22 @@ bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, ClipRegion *out, 
     *out = (ClipRegion){ 0 };
     out->rect[0] = out->rect[1] = css_px(-CLIP_CHAIN_UNBOUNDED);
     out->rect[2] = out->rect[3] = css_px(2.0 * CLIP_CHAIN_UNBOUNDED);
-    for (c = cc_first(el, which); c != NULL; c = cc_containing_block(c)) {
+    for (c = el == root && which != CLIP_CHAIN_CONTENTS ? NULL : cc_first(el, which); c != NULL;
+         c = c == root ? NULL : cc_containing_block(c)) {
         bool x = scroll_container_content_clip_axis_is(c, false), y = scroll_container_content_clip_axis_is(c, true);
 
         if (!x && !y) continue;
-        element_view_overflow_clip_rect_served_px(c, r, asker);
+        element_view_overflow_clip_rect_served_px(frame, c, r, asker);
         if (x) cc_narrow(out->rect, r, 0);
         if (y) cc_narrow(out->rect, r, 1);
-        if (x && y) cc_round(out, c, r, asker);
+        if (x && y) cc_round(frame, out, c, r, asker);
         clipped = true;
     }
-    for (c = el; c != NULL; c = cc_next(c)) {
+    for (c = el; c != NULL; c = c == root ? NULL : cc_next(c)) {
         CssPx box[4];
 
         if (!cc_clips(c)) continue;
-        element_view_bounding_box_served_px(c, box, asker);
+        element_view_bounding_box_served_px(frame, c, box, asker);
         if (!css_computed_clip_region(c, box, r)) continue;
         /* `clip` cuts every descendant, a fixed one of a box the window scrolls among them. */
         out->parts = out->parts || element_scroll_position_window_moves(c) != element_scroll_position_window_moves(el);

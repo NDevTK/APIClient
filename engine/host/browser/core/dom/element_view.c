@@ -100,12 +100,14 @@ typedef struct {
     bool            is_root; /* "the element is the root element" */
     bool            is_body; /* "the element is the body element" */
     bool            has_box; /* "the element has an associated box" — element_view.h's one predicate */
+    const ElementViewFrame *frame;   /* the plane its rectangles are asked on, NULL for client coordinates */
 } EvTarget;
 
 /* The four questions, over an ELEMENT — §2's internal-algorithm entry, which §9's Range members reach through
    `element_view_client_rects_ask` without a receiver to brand. */
 static void ev_target_of_element(lxb_dom_element_t *el, EvTarget *t)
 {
+    t->frame = NULL;
     t->node = lxb_dom_interface_node(el);
     DCHECK(t->node->owner_document != NULL,
            "an element wrapper was reached whose node has no owner document — every node this engine mints "
@@ -1403,9 +1405,9 @@ static bool ev_px_is(CssPx v, double k)
    four comparisons go through core/css/css_length.h's `css_px_min`/`css_px_max` rather than through `<` on the
    examples, for that component's own stated reason: the loser at this viewport is the winner at another, so the
    answer carries BOTH operands' environment facts and a C branch on the example would delete an arm. */
-static void ev_map_through_transforms(lxb_dom_element_t *el, CssPx *x, CssPx *y, CssPx *w, CssPx *h)
+static void ev_map_through_transforms(lxb_dom_element_t *el, lxb_dom_element_t *stop, CssPx *x, CssPx *y, CssPx *w, CssPx *h)
 {
-    CssTransformMatrix ctm = css_transform_matrix_current(el);
+    CssTransformMatrix ctm = css_transform_matrix_within(el, stop);
     CssPx cx[4], cy[4], min_x, min_y, max_x, max_y;
     unsigned i;
 
@@ -1481,11 +1483,23 @@ static void ev_client_rect_px(const EvTarget *t, lxb_dom_element_t *el, const Cs
     double dx, dy;
     bool scrolls = element_scroll_position_displacement(el, &dx, &dy);
 
+    if (t->frame != NULL) {
+        double rx, ry;
+
+        (void)element_scroll_position_displacement(t->frame->root, &rx, &ry);
+        dx -= rx;
+        dy -= ry;
+    }
     x = css_px_sub(x, css_px(dx));
     y = css_px_sub(y, css_px(dy));
-    ev_map_through_transforms(el, &x, &y, &w, &h);
-    out[0] = css_px_sub(x, css_px(scrolls ? viewport_window_scroll(t->dctx, false) : 0.0));
-    out[1] = css_px_sub(y, css_px(scrolls ? viewport_window_scroll(t->dctx, true) : 0.0));
+    ev_map_through_transforms(el, t->frame != NULL ? t->frame->root : NULL, &x, &y, &w, &h);
+    if (t->frame != NULL) {
+        out[0] = css_px_add(x, t->frame->x);
+        out[1] = css_px_add(y, t->frame->y);
+    } else {
+        out[0] = css_px_sub(x, css_px(scrolls ? viewport_window_scroll(t->dctx, false) : 0.0));
+        out[1] = css_px_sub(y, css_px(scrolls ? viewport_window_scroll(t->dctx, true) : 0.0));
+    }
     out[2] = w;
     out[3] = h;
 }
@@ -1887,9 +1901,81 @@ void element_view_bounding_box_of(const CssPx (*r)[4], size_t n, CssPx out[4])
     free(kept);
 }
 
+void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *el, ElementViewFrame *out, double m[9],
+                              CssEnvSet *env, const char *asker)
+{
+    lxb_dom_element_t *stop = outer != NULL ? outer->root : NULL, *parent = css_parent_element(el);
+    JSContext *dctx = document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
+    const double ratio = viewport_device_pixel_ratio(dctx);
+    LayoutJobServed s;
+    CssTransformMatrix t, at;
+    FlowPoint corner;
+    CssPx x, y, e, f;
+    double dx, dy, det;
+    bool scrolls;
+
+    layout_job_served_begin(&s, asker);
+    t = css_transform_matrix_within(el, stop);
+    at = parent == stop ? css_transform_matrix_identity() : css_transform_matrix_within(parent, stop);
+    corner = flow_border_box_origin(el);
+    layout_job_served_end(&s);
+    css_transform_matrix_map(at, corner.x, corner.y, &e, &f);
+    scrolls = element_scroll_position_displacement(el, &dx, &dy);
+    if (outer != NULL) {
+        double rx, ry;
+
+        (void)element_scroll_position_displacement(outer->root, &rx, &ry);
+        x = css_px_sub(outer->x, css_px(dx - rx));
+        y = css_px_sub(outer->y, css_px(dy - ry));
+    } else {
+        x = css_px(-dx - (scrolls ? viewport_window_scroll(dctx, false) : 0.0));
+        y = css_px(-dy - (scrolls ? viewport_window_scroll(dctx, true) : 0.0));
+    }
+    /* The box's corner at a whole device pixel of the outer plane, as Chrome places a transformed box. */
+    dx = e.px + x.px - (outer != NULL ? outer->corner[0] : 0.0);
+    dy = f.px + y.px - (outer != NULL ? outer->corner[1] : 0.0);
+    x = css_px_add(x, css_px(floor(dx * ratio + 0.5) / ratio - dx));
+    y = css_px_add(y, css_px(floor(dy * ratio + 0.5) / ratio - dy));
+    *env = t.a.env | t.b.env | t.c.env | t.d.env | t.e.env | t.f.env | t.p.env | t.q.env | t.s.env | x.env | y.env;
+    out->root = el;
+    out->x = out->y = css_px(0.0);
+    out->corner[0] = corner.x.px;
+    out->corner[1] = corner.y.px;
+    m[0] = t.a.px + x.px * t.p.px;
+    m[1] = t.c.px + x.px * t.q.px;
+    m[2] = t.e.px + x.px * t.s.px;
+    m[3] = t.b.px + y.px * t.p.px;
+    m[4] = t.d.px + y.px * t.q.px;
+    m[5] = t.f.px + y.px * t.s.px;
+    m[6] = t.p.px;
+    m[7] = t.q.px;
+    m[8] = t.s.px;
+    if (m[6] != 0.0 || m[7] != 0.0 || !(m[8] > 0.0)) return;
+    for (int k = 0; k < 6; k++) m[k] /= m[8];
+    m[8] = 1.0;
+    det = m[0] * m[4] - m[1] * m[3];
+    if (det == 0.0) return;
+    e = css_px_add(css_px_scale(t.e, 1.0 / t.s.px), x);
+    f = css_px_add(css_px_scale(t.f, 1.0 / t.s.px), y);
+    out->x = css_px_sub(css_px_scale(e, m[4] / det), css_px_scale(f, m[1] / det));
+    out->y = css_px_sub(css_px_scale(f, m[0] / det), css_px_scale(e, m[3] / det));
+    m[2] = m[5] = 0.0;
+    out->corner[0] += out->x.px;
+    out->corner[1] += out->y.px;
+    if ((m[1] == 0.0 && m[3] == 0.0 && fabs(m[0]) == fabs(m[4])) || (m[0] == 0.0 && m[4] == 0.0 && fabs(m[1]) == fabs(m[3]))) return;
+    dx = out->corner[0] - floor(out->corner[0] * ratio + 0.5) / ratio;
+    dy = out->corner[1] - floor(out->corner[1] * ratio + 0.5) / ratio;
+    out->corner[0] -= dx;
+    out->corner[1] -= dy;
+    out->x = css_px_sub(out->x, css_px(dx));
+    out->y = css_px_sub(out->y, css_px(dy));
+    m[2] = m[0] * dx + m[1] * dy;
+    m[5] = m[3] * dx + m[4] * dy;
+}
+
 /* §6's get the bounding box in css_length.h's vocabulary, for a caller that compares rectangles in C (see
    element_view.h). Step 2's zeros are the spec's own number for every user agent, so they stay concrete. */
-void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4])
+static void ev_bounding_box_in(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx out[4])
 {
     EvTarget t;
     CssPx (*r)[4] = NULL;
@@ -1897,6 +1983,7 @@ void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4])
 
     DCHECK(el != NULL, "§6's get-the-bounding-box was invoked as an internal algorithm with no element");
     ev_target_of_element(el, &t);
+    t.frame = frame;
     n = ev_client_rects_px(&t, &r);   /* step 1 */
     if (n == 0)                        /* step 2 */
         out[0] = out[1] = out[2] = out[3] = css_px(0.0);
@@ -1905,18 +1992,21 @@ void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4])
     free(r);
 }
 
-void element_view_border_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker)
+void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4]) { ev_bounding_box_in(NULL, el, out); }
+
+void element_view_border_box_served_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx out[4], const char *asker)
 {
     LayoutJobServed s;
     EvTarget t;
     CssPx r[4];
 
     if (element_view_fragment_kind(el) != ELEMENT_VIEW_FRAGMENTS_TABLE) {
-        element_view_bounding_box_served_px(el, out, asker);
+        element_view_bounding_box_served_px(frame, el, out, asker);
         return;
     }
     layout_job_served_begin(&s, asker);
     ev_target_of_element(el, &t);
+    t.frame = frame;
     if (t.has_box) {
         ev_border_area_px(el, r);
         ev_client_rect_px(&t, el, r, out);
@@ -1926,12 +2016,12 @@ void element_view_border_box_served_px(lxb_dom_element_t *el, CssPx out[4], cons
     layout_job_served_end(&s);
 }
 
-void element_view_bounding_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker)
+void element_view_bounding_box_served_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx out[4], const char *asker)
 {
     LayoutJobServed s;
 
     layout_job_served_begin(&s, asker);
-    element_view_bounding_box_px(el, out);
+    ev_bounding_box_in(frame, el, out);
     layout_job_served_end(&s);
 }
 
@@ -1943,7 +2033,7 @@ void element_view_bounding_box_served_px(lxb_dom_element_t *el, CssPx out[4], co
    property", which moves the clip edge of an `overflow: clip` or paint-contained box outward; the CSS parser
    drops the declaration. Next diff builds: the property's computed value, added to this rectangle for those
    two kinds of clip. Absence shows as: a target inside an `overflow-clip-margin` band reported clipped. */
-void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4])
+static void ev_overflow_clip_rect_in(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx out[4])
 {
     ElementViewFragments kind;
     EvTarget t;
@@ -1954,6 +2044,7 @@ void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4])
            "an overflow clip rectangle was asked of an element that generates no box; css-overflow-3 §3.1's "
            "content clip is a box's");
     ev_target_of_element(el, &t);
+    t.frame = frame;
     DCHECK(!ev_has_svg_layout_box(t.node),
            "an overflow clip rectangle was asked of an SVG layout box, which has no padding box");
     kind = element_view_fragment_kind(el);
@@ -1983,12 +2074,15 @@ void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4])
     ev_client_rect_px(&t, el, r, out);
 }
 
-void element_view_overflow_clip_rect_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker)
+void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4]) { ev_overflow_clip_rect_in(NULL, el, out); }
+
+void element_view_overflow_clip_rect_served_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx out[4],
+                                               const char *asker)
 {
     LayoutJobServed s;
 
     layout_job_served_begin(&s, asker);
-    element_view_overflow_clip_rect_px(el, out);
+    ev_overflow_clip_rect_in(frame, el, out);
     layout_job_served_end(&s);
 }
 
