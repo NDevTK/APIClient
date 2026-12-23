@@ -5212,10 +5212,23 @@ static const char *css_resolved_physical(lxb_dom_element_t *el, const char *name
     return partner != NULL ? partner : name;
 }
 
+/* A margin that is not `auto` resolves to itself, its percentage of the containing block's width: Chrome 159.0.8154.112 answers
+   the declared `margin-right: 0px` of a 40px box in a 300px one, where CSS 2.1 §10.3.3 "Block-level, non-replaced elements in
+   normal flow" makes the used value of an over-constrained box's end margin 260px. False for `auto`. */
+static bool css_resolved_margin(lxb_dom_element_t *el, const char *name, CssPx *out)
+{
+    const CssLength m = css_computed_length(el, name);
+
+    if (m.kind == CSS_LENGTH_KEYWORD) return false;
+    *out = m.kind == CSS_LENGTH_ABSOLUTE ? m.px : css_length_resolve_pct(m, used_value_containing_block_width(el));
+    return true;
+}
+
 /* §9's resolved value of a longhand, inside the caller's hold. */
 static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el, const char *name)
 {
     JSValue out;
+    CssPx margin;
 
     name = css_resolved_physical(el, name);
     switch (css_resolved_kind(name)) {
@@ -5240,6 +5253,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         }
         if (strcmp(name, "height") == 0)
             return css_resolved_px(ctx, css_px_add(used_value_px(el, name), block_flow_table_captions_height(el)));
+        if (strncmp(name, "margin-", 7) == 0 && css_resolved_margin(el, name, &margin)) return css_resolved_px(ctx, margin);
         return css_resolved_px(ctx, used_value_px(el, name));
     case CSS_RESOLVED_USED_IF_POSITIONED:
         /* "If the property applies to a positioned element and the resolved value of the display property is
