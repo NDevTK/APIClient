@@ -1606,8 +1606,9 @@ typedef struct {
 void engine_ladder_task_census(EngineLadderTaskCensus *out);
 
 /* The switches by what became of the member the thread left: it ended, it waits, or it could run on and a member that
-   ranks above it took the thread, apart where it had forked since it was dispatched. Lifetime. */
-typedef struct { long ended, waiting, unseated, unseated_forked; } EngineSwitchCensus;
+   ranks above it took the thread, apart where it had forked since it was dispatched. `turns_repeated`: the turns that
+   ended at a question the member had forked at in the same turn. Lifetime. */
+typedef struct { long ended, waiting, unseated, unseated_forked, turns_repeated; } EngineSwitchCensus;
 EngineSwitchCensus engine_switch_census(void);
 
 /* The frontier's own numbers as one reading, filled in one call so no caller assembles them from two instants;
