@@ -3578,19 +3578,12 @@ long cold_park_born_count(bool (*is)(JSValueConst v))
     return n;
 }
 
-char *cold_park_cross_gaps_json(void)
+void cold_park_cross_gaps_json(JsonBuf *b)
 {
-    size_t cap = 3, w;
-    char *b;
-
-    for (int i = 0; i < g_cross_gaps_n; i++) cap += strlen(g_cross_gaps[i].name) + 32;
-    b = malloc(cap);
-    if (b == NULL) return NULL;
-    w = (size_t)snprintf(b, cap, "{");
+    json_buf_raw(b, "{");
     for (int i = 0; i < g_cross_gaps_n; i++)
-        w += (size_t)snprintf(b + w, cap - w, "%s\"%s\":%ld", i ? "," : "", g_cross_gaps[i].name, g_cross_gaps[i].n);
-    snprintf(b + w, cap - w, "}");
-    return b;
+        json_buf_printf(b, "%s\"%s\":%ld", i ? "," : "", g_cross_gaps[i].name, g_cross_gaps[i].n);
+    json_buf_raw(b, "}");
 }
 
 /* A member's records beside its flow record, rendered by the writers that find its gaps, and the gap set those

@@ -1296,7 +1296,7 @@ int result_cold_json(JsonBuf *b) {
        cursor_hist_json, which takes each one's name for its asserts. */
     char *cursors;
     JsonBuf sale = JSON_BUF_AT_REST;   /* sized by the sales' gap kinds and shapes, so held in pages */
-    char *park_gaps;
+    JsonBuf park_gaps = JSON_BUF_AT_REST;   /* and by the parks' */
     char *ahead;
     ColdResumed resumed;
     /* The park preview ask census, taken in one call so the partition over its arms is one moment. */
@@ -1608,10 +1608,10 @@ int result_cold_json(JsonBuf *b) {
     swide = stretch_widest_json();
     sover = stretch_overruns_json();
     engine_sale_census_json(&sale);
-    park_gaps = cold_park_cross_gaps_json();   /* the row borrows it until the render below */
+    cold_park_cross_gaps_json(&park_gaps);
     if (!cursors || !ahead || !edge || !xedge || !rungs || !doors || !acls || !witness || !swide || !sover ||
-        sale.lost || !park_gaps) {
-        free(park_gaps);
+        sale.lost || park_gaps.lost) {
+        json_buf_free(&park_gaps);
         json_buf_free(&sale);
         free(swide);
         free(sover);
@@ -1800,7 +1800,7 @@ int result_cold_json(JsonBuf *b) {
         METRIC_SET(park_cross_unstarted, cross.unstarted);
         METRIC_SET(park_cross_restorable, cross.restorable);
         METRIC_SET(park_cross_replays, cross.replays);
-        METRIC_SET_OBJECT(park_cross_gaps, park_gaps);
+        METRIC_SET_OBJECT_BUF(park_cross_gaps, &park_gaps);
     }
     METRIC_SET(replay_hits, rp_hits);
     METRIC_SET(replay_left, rp_left);
@@ -2127,7 +2127,7 @@ int result_cold_json(JsonBuf *b) {
     free(doors);
     free(acls);
     free(witness);
-    free(park_gaps);
+    json_buf_free(&park_gaps);
     cold_census_release(&c);
     return !b->lost;
 }
