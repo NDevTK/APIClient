@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "core/animation/animation.h"
+#include "core/animation/animation_holder.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_interpolation.h"
 #include "core/animation/css_transitions.h"
@@ -434,13 +435,17 @@ static JSContext *es_realm(lxb_dom_element_t *el)
 void effect_stack_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq)
 {
     EsStack k = { .el = el };
+    JSValue holder;
     size_t i;
+    bool held;
 
     DCHECK(css_cascade_pass_animations_apply(), "an effect stack was collected into an after-change cascade, which CSS "
                                                 "Transitions Level 1 §3 excludes it from");
-    /* An animation holds its element's wrapper as its owning element. */
-    if (!JS_IsObject(node_wrap_peek(lxb_dom_interface_node(el)))) return;
     k.ctx = es_realm(el);
+    holder = animation_holder_peek(k.ctx, el);
+    held = JS_IsObject(holder);
+    JS_FreeValue(k.ctx, holder);
+    if (!held) return;
     if (css_animations_any(el)) es_effects_add(&k, css_animations_of(k.ctx, el), CSS_ORIGIN_ANIMATION);
     if (element_animations_any(el)) es_effects_add(&k, element_animations_of(k.ctx, el), CSS_ORIGIN_ANIMATION);
     es_effects_add(&k, css_transitions_running(k.ctx, el), CSS_ORIGIN_TRANSITION);
