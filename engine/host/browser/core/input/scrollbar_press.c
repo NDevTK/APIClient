@@ -20,10 +20,13 @@
 #include "core/layout/scroll_container.h"
 #include "core/layout/used_value.h"
 #include "core/paint/paint_layer_scrollable_area.h"
+#include "core/rendering/visual_update.h"
 #include "solver/rest_unit.h"
 
-/* MOUSE_POINTER_SCROLLBAR_HELD: which bar is held, and whether by its thumb; 0 for none. */
-enum { SP_HELD = 1, SP_SIDE = 2, SP_WINDOW = 4, SP_THUMB = 8 };
+/* MOUSE_POINTER_SCROLLBAR_HELD and MOUSE_POINTER_SCROLLBAR_OVER_PART: which bar it is, whether the page draws it, and its
+   ScrollbarPart times SP_PART, which is SCROLLBAR_PART_THUMB where the thumb is held; 0 for none. */
+enum { SP_SIDE = 1, SP_WINDOW = 2, SP_CUSTOM = 4, SP_PART = 8 };
+#define SP_PART_OF(on) ((ScrollbarPart)((on) / SP_PART))
 
 /* What is under the pointer: the bar, where along it, in device pixels, and whether it is on one. `el` is NULL for the window. */
 typedef struct {
@@ -89,19 +92,102 @@ static bool sp_hit_ask(lxb_dom_element_t *target, double x, double y, SpHit *h)
     return true;
 }
 
-bool scrollbar_press_at_ask(lxb_dom_element_t *hit, double x, double y, bool *on_bar)
-{
-    SpHit h;
-
-    if (!sp_hit_ask(hit, x, y, &h)) return false;
-    *on_bar = h.on_bar;
-    return true;
-}
-
 static double sp_scroll(const SpHit *h)
 {
     return h->el != NULL ? element_scroll_position(h->el, h->side)
                          : viewport_window_scroll(document_active_realm_of(h->doc), h->side);
+}
+
+/* ScrollbarTheme::HitTest: what of its bar the point is on. */
+static ScrollbarPart sp_part(const SpHit *h)
+{
+    const Scrollbar *b = &h->set.bar[h->side];
+    const ScrollbarParts *p = &b->parts;
+    const int platform[4] = { p->before, 0, 0, p->after };
+    const int *button = h->set.custom ? h->set.drawn[h->side].button : platform;
+    double from = 0.0, thumb;
+
+    for (int k = 0; k < 4; k++) {
+        if (k == 2) from = p->length - p->after;
+        if (h->along >= from && h->along < from + button[k]) return (ScrollbarPart)(SCROLLBAR_PART_BACK_BUTTON_START + k);
+        from += button[k];
+    }
+    /* A page's own track may leave room beside itself. */
+    if (p->thumb == 0 || h->along < p->track_at || h->along >= p->track_at + p->track) return SCROLLBAR_PART_BAR;
+    thumb = p->track_at + scrollbar_thumb_offset(&b->thumb, sp_scroll(h));
+    return h->along < thumb ? SCROLLBAR_PART_BACK_TRACK
+           : h->along < thumb + p->thumb ? SCROLLBAR_PART_THUMB : SCROLLBAR_PART_FORWARD_TRACK;
+}
+
+static int sp_on(const SpHit *h, ScrollbarPart part)
+{
+    return (h->side ? SP_SIDE : 0) | (h->el == NULL ? SP_WINDOW : 0) | (h->set.custom ? SP_CUSTOM : 0) | (int)part * SP_PART;
+}
+
+bool scrollbar_press_at_ask(lxb_dom_element_t *hit, double x, double y, int *on)
+{
+    SpHit h;
+
+    if (!sp_hit_ask(hit, x, y, &h)) return false;
+    *on = h.on_bar ? sp_on(&h, sp_part(&h)) : 0;
+    return true;
+}
+
+/* Whether a bar the pointer is on or off at `on` looks different for it: a page's own may, the platform's track does not. */
+static bool sp_shows(int on)
+{
+    return on != 0 && ((on & SP_CUSTOM) != 0 || SP_PART_OF(on) <= SCROLLBAR_PART_FORWARD_BUTTON_END ||
+                       SP_PART_OF(on) == SCROLLBAR_PART_THUMB);
+}
+
+/* `slot` and `fact`, which name a bar and its part, become `target` and `on`. */
+static void sp_point(JSContext *ctx, MousePointerSlot slot, MousePointerFact fact, JSValueConst target, int on)
+{
+    const JSValue was = mouse_pointer_get(ctx, slot);
+    const int before = mouse_pointer_fact(ctx, fact);
+    const JSValueConst at[2] = { was, target };
+    const int state[2] = { before, on };
+
+    DCHECK(on == 0 || !JS_IsNull(target), "the pointer is on a scroll bar of no element");
+    if (before != on || (on != 0 && (JS_IsNull(was) || node_of(was) != node_of(target)))) {
+        mouse_pointer_set(ctx, slot, on != 0 ? target : JS_NULL);
+        mouse_pointer_set_fact(ctx, fact, on);
+        for (int k = 0; k < 2; k++) {
+            lxb_dom_node_t *n = JS_IsNull(at[k]) ? NULL : node_of(at[k]);
+
+            if (n == NULL || !sp_shows(state[k])) continue;
+            if (state[k] & SP_WINDOW) visual_update_document_bars_changed(n->owner_document);
+            else visual_update_element_ink_changed(lxb_dom_interface_element(n));
+        }
+    }
+    JS_FreeValue(ctx, was);
+}
+
+void scrollbar_press_over(JSContext *ctx, JSValueConst target, int on)
+{
+    sp_point(ctx, MOUSE_POINTER_SCROLLBAR_OVER, MOUSE_POINTER_SCROLLBAR_OVER_PART, target, on);
+}
+
+/* The part of the bar that `slot` and `fact` name. */
+static ScrollbarPart sp_pointed(JSContext *ctx, MousePointerSlot slot, MousePointerFact fact, const lxb_dom_element_t *el, bool side)
+{
+    const int on = mouse_pointer_fact(ctx, fact);
+    JSValue at;
+    bool yes;
+
+    if (on == 0 || ((on & SP_SIDE) != 0) != side || ((on & SP_WINDOW) != 0) != (el == NULL)) return SCROLLBAR_PART_NONE;
+    at = mouse_pointer_get(ctx, slot);
+    yes = !JS_IsNull(at) && (el == NULL || lxb_dom_interface_element(node_of(at)) == el);
+    JS_FreeValue(ctx, at);
+    return yes ? SP_PART_OF(on) : SCROLLBAR_PART_NONE;
+}
+
+void scrollbar_press_parts(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool side, ScrollbarPart *over, ScrollbarPart *held)
+{
+    JSContext *ctx = document_active_realm_of(doc);
+
+    *over = sp_pointed(ctx, MOUSE_POINTER_SCROLLBAR_OVER, MOUSE_POINTER_SCROLLBAR_OVER_PART, el, side);
+    *held = sp_pointed(ctx, MOUSE_POINTER_SCROLLBAR, MOUSE_POINTER_SCROLLBAR_HELD, el, side);
 }
 
 static void sp_begin(ScrollbarPressRun *r, const SpHit *h, ScrollGranularity by, double d)
@@ -110,14 +196,11 @@ static void sp_begin(ScrollbarPressRun *r, const SpHit *h, ScrollGranularity by,
     r->scrolls = true;
 }
 
-/* Takes the bar, by its thumb where `thumb`: what a move needs is where along the bar it was taken, in 1/64 device pixels,
+/* Takes the bar by `part`: what a move needs, where that is the thumb, is where along the bar it was taken, in 1/64 device pixels,
    and the scroll position then, in device ones. */
-static void sp_take(JSContext *ctx, const SpHit *h, JSValueConst target, bool thumb, double scroll)
+static void sp_take(JSContext *ctx, const SpHit *h, JSValueConst target, ScrollbarPart part, double scroll)
 {
-    mouse_pointer_set(ctx, MOUSE_POINTER_SCROLLBAR, target);
-    mouse_pointer_set_fact(ctx, MOUSE_POINTER_SCROLLBAR_HELD,
-                           SP_HELD | (h->side ? SP_SIDE : 0) | (h->el == NULL ? SP_WINDOW : 0) |
-                                                                  (thumb ? SP_THUMB : 0));
+    sp_point(ctx, MOUSE_POINTER_SCROLLBAR, MOUSE_POINTER_SCROLLBAR_HELD, target, sp_on(h, part));
     mouse_pointer_set_fact(ctx, MOUSE_POINTER_SCROLLBAR_FROM, (int32_t)floor(h->along * 64.0 + 0.5));
     mouse_pointer_set_fact(ctx, MOUSE_POINTER_SCROLLBAR_AT, (int32_t)floor(scroll * h->set.ratio + 0.5));
 }
@@ -133,31 +216,28 @@ static double sp_scroll_at(const ScrollbarThumb *t, double scroll, double way)
 static void sp_press(JSContext *ctx, ScrollbarPressRun *r, const SpHit *h, JSValueConst target, const EnginePointer *act)
 {
     const Scrollbar *b = &h->set.bar[h->side];
-    const ScrollbarParts *p = &b->parts;
-    const double from = p->track_at, scroll = sp_scroll(h);
+    const ScrollbarPart part = sp_part(h);
+    const double scroll = sp_scroll(h);
     const bool jumps = act->button == 1 || (act->button == 0 && (act->modifiers & ENGINE_KEY_SHIFT) != 0);
-    double thumb;
 
     if (act->button != 0 && !jumps) return;
-    sp_take(ctx, h, target, false, scroll);
-    if (h->along < p->before || h->along >= p->length - p->after) {
-        if (act->button == 0) sp_begin(r, h, SCROLL_BY_LINE, h->along < p->before ? -1.0 : 1.0);
+    sp_take(ctx, h, target, part, scroll);
+    if (part <= SCROLLBAR_PART_FORWARD_BUTTON_END) {
+        if (act->button == 0)
+            sp_begin(r, h, SCROLL_BY_LINE,
+                     part == SCROLLBAR_PART_BACK_BUTTON_START || part == SCROLLBAR_PART_BACK_BUTTON_END ? -1.0 : 1.0);
         return;
     }
-    /* A page's own track may leave room beside itself. */
-    if (p->thumb == 0 || h->along < from || h->along >= from + p->track) return;
-    thumb = from + scrollbar_thumb_offset(&b->thumb, scroll);
+    if (part == SCROLLBAR_PART_BAR) return;
     if (jumps) {
         /* ScrollbarController::GetScrollDistanceForAbsoluteJump, by whole pixels of the track. */
-        const double way = h->along - p->thumb / 2.0 - thumb,
+        const double way = h->along - b->parts.thumb / 2.0 - b->parts.track_at - scrollbar_thumb_offset(&b->thumb, scroll),
                      to = sp_scroll_at(&b->thumb, scroll, copysign(floor(fabs(way) + 0.5), way));
 
-        sp_take(ctx, h, target, true, to);
+        sp_take(ctx, h, target, SCROLLBAR_PART_THUMB, to);
         sp_begin(r, h, SCROLL_BY_PIXEL, to - scroll);
-    } else if (h->along >= thumb && h->along < thumb + p->thumb) {
-        sp_take(ctx, h, target, true, scroll);
-    } else {
-        sp_begin(r, h, SCROLL_BY_PAGE, h->along < thumb ? -1.0 : 1.0);
+    } else if (part != SCROLLBAR_PART_THUMB) {
+        sp_begin(r, h, SCROLL_BY_PAGE, part == SCROLLBAR_PART_BACK_TRACK ? -1.0 : 1.0);
     }
 }
 
@@ -247,7 +327,7 @@ int scrollbar_press_move_run(JSContext *ctx, JSStepHdr *hdr, ScrollbarPressRun *
 {
     JSValue el = scrollbar_press_target(ctx);
     const int held = mouse_pointer_fact(ctx, MOUSE_POINTER_SCROLLBAR_HELD);
-    const int rc = JS_IsNull(el) || !(held & SP_THUMB) || !node_is_connected(node_of(el))
+    const int rc = JS_IsNull(el) || SP_PART_OF(held) != SCROLLBAR_PART_THUMB || !node_is_connected(node_of(el))
                        ? 0 : sp_run(ctx, hdr, r, el, act, held);
 
     JS_FreeValue(ctx, el);
@@ -257,6 +337,5 @@ int scrollbar_press_move_run(JSContext *ctx, JSStepHdr *hdr, ScrollbarPressRun *
 void scrollbar_press_end(JSContext *ctx)
 {
     if (mouse_pointer_fact(ctx, MOUSE_POINTER_SCROLLBAR_HELD) == 0) return;
-    mouse_pointer_set(ctx, MOUSE_POINTER_SCROLLBAR, JS_NULL);
-    mouse_pointer_set_fact(ctx, MOUSE_POINTER_SCROLLBAR_HELD, 0);
+    sp_point(ctx, MOUSE_POINTER_SCROLLBAR, MOUSE_POINTER_SCROLLBAR_HELD, JS_NULL, 0);
 }
