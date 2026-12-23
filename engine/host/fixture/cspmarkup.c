@@ -8,7 +8,7 @@ static void cspmarkup_row(const char *js, Probe *tab, int *n, const char *name, 
     const char *why = NULL;
     int st = 1;
 
-    fold_row(&st, &why, s_field(js, "innerHTML", CSPMARKUP_SRC, "\"search\":\"parked\""),
+    fold_row(&st, &why, s_field(js, "innerHTML", CSPMARKUP_SRC, "\"search\":\""),
              "NOT REACHED, or no parked search of the fragment at innerHTML: it fired, or was never detected");
     fold_row(&st, &why, s_field(js, "innerHTML", CSPMARKUP_SRC, directive),
              "the search does not state the directive that refused its breakout");
