@@ -1726,8 +1726,9 @@ typedef struct JSProxyData {
    Spans are part of the buffer's own state, saved and restored with its bytes by JS_BufferStateSave and
    JS_BufferStateRestore. */
 /* JS_AB_SPAN_AT: an unknown value at a known offset, its staleness decided by the recorded bytes.
-   JS_AB_SPAN_ANY: a write at an unknown offset, which writes nothing and covers every byte the offset could
-   name. It has no recorded bytes and stands for the life of the buffer.
+   JS_AB_SPAN_ANY: a write at an unknown offset, which covers every byte the offset could name. It has no recorded bytes
+   and stands for the life of the buffer. Where the offset has an example the write is made there too, for a reader that
+   asks what the buffer holds in the examples' world (`stored`).
 
    Named residual. Not covered: an ANY span covers the whole buffer, where the offset's own domain may be
    narrower. Next diff builds: a JSConcolicHooks member that answers an unknown's bounds, and a span of that
@@ -1744,6 +1745,7 @@ typedef struct JSArrayBufferSpan {
     uint32_t offset;      /* byte offset into the data block; the START of the covered range for an ANY span */
     uint32_t extent;      /* bytes covered: the element's width for AT, the offset domain's extent for ANY */
     uint8_t kind;         /* JS_AB_SPAN_AT / JS_AB_SPAN_ANY / JS_AB_SPAN_IMAGE */
+    uint8_t stored;       /* ANY only: the block holds what this write did where its offset is the offset's example */
     uint8_t witness[8];   /* AT only: the bytes standing in the block when this span was recorded */
     JSValue unknown;      /* the unknown VALUE written, or JS_UNINITIALIZED when an ANY span's value was
                              concrete. ONE COUNTED REFERENCE when set. */
@@ -3071,8 +3073,10 @@ static bool js_get_fast_array_element(JSContext *ctx, JSObject *p, uint32_t idx,
 static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *pval);
 static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, int length,
                            JSValueConst unknown);
+static JSValue js_concolic_operand(JSContext *ctx, JSValueConst v);
+static bool js_concolic_held(JSValueConst v);
 static void js_ab_span_set_any(JSContext *ctx, JSObject *bufobj, JSValueConst index,
-                               JSValueConst unknown);
+                               JSValueConst unknown, bool stored);
 /* and the serializer's, which writes the record as data and rebuilds it (BC_TAG_ARRAY_BUFFER_SPANS) */
 static JSArrayBufferSpan *js_ab_span_push(JSRuntime *rt, JSArrayBuffer *abuf);
 static void js_ab_span_free_values(JSRuntime *rt, JSArrayBufferSpan *s);
@@ -51090,6 +51094,7 @@ static void fg_abuf(FGWriter *w, FGBuf *out, JSObject *p)
                     (s->kind == JS_AB_SPAN_IMAGE) == !JS_IsUninitialized(s->image),
                 "flow graph: an ArrayBuffer span of kind %d disagrees with its codec and its image", s->kind);
         fg_u8(out, s->kind);
+        fg_u8(out, s->stored);
         fg_u32(out, s->offset);
         fg_u32(out, s->extent);
         fg_put(out, s->witness, sizeof s->witness);
@@ -52308,10 +52313,11 @@ static void fg_rabuf(FGReader *r, JSObject *p)
         memset(s, 0, sizeof *s);
         s->unknown = s->index = s->image = JS_UNINITIALIZED;
         s->kind = fg_r8(r);
+        s->stored = fg_r8(r);
         s->offset = fg_r32(r);
         s->extent = fg_r32(r);
         memcpy(s->witness, fg_take(r, sizeof s->witness), sizeof s->witness);
-        CHECK(s->kind <= JS_AB_SPAN_IMAGE && s->extent > 0 && (uint64_t)s->offset + s->extent <= len &&
+        CHECK(s->kind <= JS_AB_SPAN_IMAGE && s->stored <= (s->kind == JS_AB_SPAN_ANY) && s->extent > 0 && (uint64_t)s->offset + s->extent <= len &&
                   (s->kind != JS_AB_SPAN_AT || s->extent <= 8),
               "flow graph: an ArrayBuffer span is not one over the buffer's bytes");
         s->unknown = fg_rvalue(r);
@@ -78687,7 +78693,7 @@ static JSValue js_ta_fill_copy_unknown(JSContext *ctx, JSTACoerce *s)
             r = js_ta_store_run(ctx, p, start_ex, final_ex, s->prim[0]);
         if (r == 0 && !JS_IsUninitialized(idx))
             js_ab_span_set_any(ctx, p->u.typed_array->buffer, idx,
-                               js_value_is_concolic(s->prim[0]) ? s->prim[0] : JS_UNINITIALIZED);
+                               js_value_is_concolic(s->prim[0]) ? s->prim[0] : JS_UNINITIALIZED, have);
     } else {
         JSValue res = JS_UNDEFINED, moved;
 
@@ -78699,7 +78705,7 @@ static JSValue js_ta_fill_copy_unknown(JSContext *ctx, JSTACoerce *s)
         JS_FreeValue(ctx, res);
         if (r == 0 && !JS_IsUninitialized(idx)) {
             moved = js_ta_moved_value(ctx, p, idx);
-            js_ab_span_set_any(ctx, p->u.typed_array->buffer, idx, moved);
+            js_ab_span_set_any(ctx, p->u.typed_array->buffer, idx, moved, have);
             JS_FreeValue(ctx, moved);
         }
     }
