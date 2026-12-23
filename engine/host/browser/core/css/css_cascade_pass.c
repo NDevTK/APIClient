@@ -44,6 +44,7 @@ typedef struct CpElement {
     uint8_t                   subtree_boxes;   /* css_cascade_pass_subtree_boxes_hold's answer plus one, 0 for none */
     uint8_t                   containing;      /* css_cascade_pass_containing_block_hold's case plus one, 0 for none, */
     lxb_dom_element_t        *containing_of;   /* and its element */
+    uint8_t                   sticky;          /* css_cascade_pass_sticky_hold's answer plus one, 0 for none */
     unsigned                  containers_asked;   /* one more than the sizing context css_cascade_pass_containers_hold
                                                      was last called in, 0 for none */
 } CpElement;
@@ -226,6 +227,7 @@ static void cp_element_restyle(CpElement *e)
     e->match_made = e->cascaded_made = e->paid = e->matched = false;
     e->subtree_boxes = 0;
     e->containing = 0;
+    e->sticky = 0;
     e->containers_asked = 0;
 }
 
@@ -811,6 +813,19 @@ void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned whic
     DCHECK(which < UINT8_MAX, "a containing block's case does not fit its record");
     slot->containing = (uint8_t)(which + 1u);
     slot->containing_of = of;
+}
+
+bool css_cascade_pass_sticky_held(lxb_dom_element_t *el, bool *out)
+{
+    const CpElement *slot = cp_slot(cp_held(), el);
+
+    *out = slot->sticky == 2;
+    return slot->sticky != 0;
+}
+
+void css_cascade_pass_sticky_hold(lxb_dom_element_t *el, bool moved)
+{
+    cp_slot(cp_held(), el)->sticky = moved ? 2 : 1;
 }
 
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el)
