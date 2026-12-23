@@ -1599,12 +1599,6 @@ void line_box_record_shed(LineBoxRecord *r)
 }
 
 #if APICLIENT_DEV
-/* NaN equals itself here: one derivation run twice over one document agrees with itself. */
-static bool lb_same_px(CssPx a, CssPx b)
-{
-    return a.px == b.px || (a.px != a.px && b.px != b.px);
-}
-
 /* A held fill against its second derivation from the same key, which a dev build takes unpriced and without
    resting, so it retires the work a release build does: a key that omits an operand of the fill answers a second
    asker with the first asker's lines. */
@@ -1619,7 +1613,7 @@ static void lb_fill_compare_lines(const LbFill *held, const LbFill *fresh)
             held->n, fresh->n);
     for (i = 0; i < fresh->n; i++)
         DCHECKF(fresh->lines[i].from == held->lines[i].from && fresh->lines[i].to == held->lines[i].to &&
-                    lb_same_px(fresh->lines[i].size, held->lines[i].size),
+                    layout_example_same(fresh->lines[i].size, held->lines[i].size),
                 "%s, line box %zu: a layout job holds items [%zu, %zu) at %g px where a fresh fill puts "
                 "[%zu, %zu) at %g px, so the line box record's key omits an operand of the fill",
                 box_subject(held->style, sbuf, sizeof sbuf), i, held->lines[i].from, held->lines[i].to,
@@ -1633,9 +1627,9 @@ static void lb_fill_compare_facts(const LbFill *held, const LbFill *fresh)
 
     for (i = 0; i < fresh->n; i++)
         DCHECKF(fresh->facts[i].exists == held->facts[i].exists &&
-                    lb_same_px(fresh->facts[i].e.above, held->facts[i].e.above) &&
-                    lb_same_px(fresh->facts[i].e.below, held->facts[i].e.below) &&
-                    lb_same_px(fresh->facts[i].top, held->facts[i].top),
+                    layout_example_same(fresh->facts[i].e.above, held->facts[i].e.above) &&
+                    layout_example_same(fresh->facts[i].e.below, held->facts[i].e.below) &&
+                    layout_example_same(fresh->facts[i].top, held->facts[i].top),
                 "%s, line box %zu: a layout job holds CSS 2.2 §10.8's extent (%g above, %g below, top %g) "
                 "where a fresh derivation gives (%g, %g, %g)", box_subject(held->style, sbuf, sizeof sbuf), i,
                 held->facts[i].e.above.px, held->facts[i].e.below.px, held->facts[i].top.px,
@@ -1645,7 +1639,7 @@ static void lb_fill_compare_facts(const LbFill *held, const LbFill *fresh)
             box_subject(held->style, sbuf, sizeof sbuf), held->shifts.n, fresh->shifts.n);
     for (i = 0; i < fresh->shifts.n; i++)
         DCHECKF(fresh->shifts.v[i].el == held->shifts.v[i].el &&
-                    lb_same_px(fresh->shifts.v[i].abs, held->shifts.v[i].abs),
+                    layout_example_same(fresh->shifts.v[i].abs, held->shifts.v[i].abs),
                 "%s, inline box %zu: a layout job holds a baseline shift of %g where a fresh derivation gives %g",
                 box_subject(held->style, sbuf, sizeof sbuf), i, held->shifts.v[i].abs.px,
                 fresh->shifts.v[i].abs.px);
