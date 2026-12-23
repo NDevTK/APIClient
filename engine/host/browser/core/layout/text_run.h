@@ -554,8 +554,9 @@ CssPx text_run_measure_line_offset(const TextRunMeasure *m, TextRunLine line, si
    margin, border or padding on a mixed-direction line whose content sits one edge away from Chrome's. */
 typedef struct {
     TextRunLine line;
-    CssPx *left, *right;   /* per item of the line: its extent's visual left and right edges; owned */
-    bool *rtl;             /* per item: laid right to left (an odd level); owned */
+    CssPx *left, *right;   /* per item of the line: its extent's visual left and right edges; owned, `right` being
+                              `left` one item on where neither `reordered` nor `lead` */
+    bool *rtl;             /* per item: laid right to left (an odd level); owned, NULL where not `reordered` */
     CssPx *lead;           /* per item of a justified line, how much of it is expansion before its ink, or NULL; owned */
     bool reordered;        /* some piece moved or is right to left; when false each item lies at its logical
                               offsets, `text_run_measure_line_offset`'s values themselves */

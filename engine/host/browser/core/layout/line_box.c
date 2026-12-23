@@ -1356,6 +1356,7 @@ typedef struct LbFill {
     LineBoxAvailableWidth avail;
     TextRunLine   *lines;
     size_t         n;
+    TextRunVisualLine *visual; /* one per line, placed when it is first read; `left` NULL before that */
     LbLineFacts   *facts;      /* one per line, published once every one is written */
     LbLineFacts   *partial;
     size_t         extents;
@@ -1422,6 +1423,7 @@ static void lb_fill_init(LbFill *f, lxb_dom_element_t *style, BlockFlowRun run, 
     f->justifying = false;
     f->lines = NULL;
     f->n = 0;
+    f->visual = NULL;
     f->facts = NULL;
     f->partial = NULL;
     f->extents = 0;
@@ -1480,6 +1482,9 @@ static void lb_fill_release(LbFill *f)
     if (f->phase == LB_FILL_DISTRIBUTE) text_run_fill_release(&f->dist);
     if (f->wrap != NULL) line_break_strategy_release(f->wrap);
     free(f->wrap);
+    for (size_t i = 0; f->visual != NULL && i < f->n; i++)
+        if (f->visual[i].left != NULL) text_run_visual_line_release(&f->visual[i]);
+    free(f->visual);
     free(f->lines);
     free(f->facts);
     free(f->partial);
@@ -2925,7 +2930,27 @@ static LineBoxGlyph *lb_glyphs_room(LineBoxGlyph *v, size_t n, size_t *cap)
     return grown;
 }
 
-/* The visual extent of items `[lo, hi)` of `line` once it is reordered (text_run.h's TextRunVisualLine): the
+/* Line `i` of a complete fill in visual order, placed once for every reader, as Blink holds a line's fragment items: the
+   hit test, the scrolling area, a box's fragments and the paint each read every line. Its walk is one over items the
+   fill charged. */
+static const TextRunVisualLine *lb_visual_line(LbFill *f, size_t i)
+{
+    LayoutJobCommit commit;
+
+    DCHECK(f->phase == LB_FILL_LINES && i < f->n, "a line was read in visual order before its fill was whole: a line still "
+                                                  "being justified has other advances");
+    if (f->visual != NULL && f->visual[i].left != NULL) return &f->visual[i];
+    layout_job_commit_begin(&commit, NULL, NULL);
+    if (f->visual == NULL) {
+        f->visual = calloc(f->n, sizeof *f->visual);
+        CHECK(f->visual != NULL, "out of memory holding a fill's lines in visual order");
+    }
+    text_run_visual_line_begin(&f->visual[i], &f->m, f->lines[i]);
+    layout_job_commit_end(&commit);
+    return &f->visual[i];
+}
+
+/* The visual extent of items `[lo, hi)` of line `i` once it is reordered (text_run.h's TextRunVisualLine): the
    leftmost and rightmost edges of their extents, distances from the line box's start edge. An empty range is
    a position, the edge item `lo` begins at in its own direction: its left edge, or its right edge where it is
    laid right to left (the line's end where `lo` is `line.to`).
@@ -2933,22 +2958,20 @@ static LineBoxGlyph *lb_glyphs_room(LineBoxGlyph *v, size_t n, size_t *cap)
    items apart on the line (Blink's InlineLayoutStateStack::UpdateBoxDataFragmentRange), and a culled inline's
    one rectangle per item. Next diff builds: the visual runs of a box's items as its fragments. Absence shows as:
    getClientRects() answering one rectangle where Chrome answers several. */
-static void lb_visual_extent(const TextRunMeasure *m, TextRunLine line, size_t lo, size_t hi, CssPx *left,
-                             CssPx *right)
+static void lb_visual_extent(LbFill *f, size_t i, size_t lo, size_t hi, CssPx *left, CssPx *right)
 {
-    TextRunVisualLine vis;
+    const TextRunVisualLine *vis = lb_visual_line(f, i);
+    const TextRunLine line = f->lines[i];
     size_t j;
 
     DCHECK(line.from <= lo && lo <= hi && hi <= line.to, "a visual extent was asked of items off its line");
-    text_run_visual_line_begin(&vis, m, line);
-    *left = lo == hi && lo < line.to && text_run_visual_line_rtl(&vis, lo) ? text_run_visual_line_right(&vis, lo)
-                                                                          : text_run_visual_line_left(&vis, lo);
-    *right = lo == hi ? *left : text_run_visual_line_right(&vis, hi - 1);
-    for (j = lo; vis.reordered && j < hi; j++) {
-        if (text_run_visual_line_left(&vis, j).px < left->px) *left = text_run_visual_line_left(&vis, j);
-        if (text_run_visual_line_right(&vis, j).px > right->px) *right = text_run_visual_line_right(&vis, j);
+    *left = lo == hi && lo < line.to && text_run_visual_line_rtl(vis, lo) ? text_run_visual_line_right(vis, lo)
+                                                                         : text_run_visual_line_left(vis, lo);
+    *right = lo == hi ? *left : text_run_visual_line_right(vis, hi - 1);
+    for (j = lo; vis->reordered && j < hi; j++) {
+        if (text_run_visual_line_left(vis, j).px < left->px) *left = text_run_visual_line_left(vis, j);
+        if (text_run_visual_line_right(vis, j).px > right->px) *right = text_run_visual_line_right(vis, j);
     }
-    text_run_visual_line_release(&vis);
 }
 
 /* Whether a line of `style` that overflows is cut (line_box.h). Blink reads the property of a box that is no element from
@@ -3017,7 +3040,7 @@ bool line_box_sequence_caret(lxb_dom_element_t *style, BlockFlowRun run, LineBox
     }
     if (!any) return false;
     if (opened) item = f->lines[line].from;
-    lb_visual_extent(&f->m, f->lines[line], item, item, x, &right);
+    lb_visual_extent(f, line, item, item, x, &right);
     *x = css_px_add(lb_fill_align(f, style, line), *x);
     *baseline = css_px_add(facts[line].top, facts[line].e.above);
     if (opened) *baseline = css_px_add(*baseline, css_used_line_height_px(style));
@@ -3059,7 +3082,7 @@ size_t line_box_sequence_lines(lxb_dom_element_t *style, BlockFlowRun run, LineB
 size_t line_box_sequence_at_x(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t line,
                               CssPx x)
 {
-    TextRunVisualLine vis;
+    const TextRunVisualLine *vis;
     double best = INFINITY, start, px;
     size_t i, j, seen = 0, at = 0;
     LbFill *f;
@@ -3071,22 +3094,21 @@ size_t line_box_sequence_at_x(lxb_dom_element_t *style, BlockFlowRun run, LineBo
     if (line >= f->n) return seen;
     at = seen;
     start = lb_fill_align(f, style, line).px;
-    text_run_visual_line_begin(&vis, &f->m, f->lines[line]);
+    vis = lb_visual_line(f, line);
     for (j = f->lines[line].from; j < f->lines[line].to; j++) {
         bool rtl;
 
         if (!lb_caret_counts(&f->m, j)) continue;
-        rtl = text_run_visual_line_rtl(&vis, j);
+        rtl = text_run_visual_line_rtl(vis, j);
         /* The place before the character, then the place after it where it is no forced break. */
         for (int after = 0; after <= !text_run_measure_item_is_forced_break(&f->m, j); after++) {
-            px = start + (rtl == (after != 0) ? text_run_visual_line_left(&vis, j) : text_run_visual_line_right(&vis, j)).px;
+            px = start + (rtl == (after != 0) ? text_run_visual_line_left(vis, j) : text_run_visual_line_right(vis, j)).px;
             if (fabs(px - x.px) > best) continue;
             best = fabs(px - x.px);
             at = seen + (size_t)after;
         }
         seen++;
     }
-    text_run_visual_line_release(&vis);
     return at;
 }
 
@@ -3248,15 +3270,15 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
         /* The line's baseline, `e.above` (its maximum `A'`) below its top edge: the coordinate
            `line_box_inline_fragments` and `lb_reduce` use, read at a third point of the same stack. */
         CssPx baseline = css_px_add(facts[i].top, facts[i].e.above);
-        TextRunVisualLine vis;
+        const TextRunVisualLine *vis;
         LbCut cut = { .cut = false };
 
-        text_run_visual_line_begin(&vis, &f->m, f->lines[i]);
+        vis = lb_visual_line(f, i);
         if ((clamped && i == clamp_line) || (cuts && f->lines[i].size.px > lb_line_width(f, i).px)) {
             free(mark.v);
             if (clamped && i == clamp_line) shaped_string_ellipsis(style, &mark);
             else lb_overflow_string(style, &mark);
-            cut = lb_cut_line(&f->m, &vis, f->lines[i], css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL),
+            cut = lb_cut_line(&f->m, vis, f->lines[i], css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL),
                               lb_line_width(f, i), mark.width);
             lb_push_string(&out->ellipses, &out->ellipses_n, &ellipses_cap, &mark, style, i,
                            css_px_add(lb_fill_align(f, style, i), cut.at), baseline);
@@ -3270,12 +3292,12 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
 
             /* The other three kinds are refused by `text_run_measure_item_cp`, whose message says what a forced
                break's U+000A and an atomic's U+FFFC are for; this is the test every line walk makes. */
-            if (text_run_measure_item_is_atomic(&f->m, j) && lb_cut_hides(&cut, &vis, j)) {
+            if (text_run_measure_item_is_atomic(&f->m, j) && lb_cut_hides(&cut, vis, j)) {
                 out->hidden = lexbor_realloc(out->hidden, (out->hidden_n + 1) * sizeof *out->hidden);
                 CHECK(out->hidden != NULL, "out of memory listing the boxes a cut line leaves out");
                 out->hidden[out->hidden_n++] = text_run_measure_item_style(&f->m, j);
             }
-            if (!text_run_measure_item_is_text(&f->m, j) || lb_cut_hides(&cut, &vis, j)) continue;
+            if (!text_run_measure_item_is_text(&f->m, j) || lb_cut_hides(&cut, vis, j)) continue;
             /* css-text-3 §4.1.2 renders a preserved tab "as a horizontal shift", not as a glyph. */
             if (text_run_measure_item_cp(&f->m, j) == 0x0009) continue;
             /* css-text-4 §7.3's distribution, read only where a character is placed, so a context whose lines
@@ -3288,9 +3310,9 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
                pieces are placed at the widths `TextRunLine.size` sums, so a cluster's position and its line's
                width describe one text. A right-to-left cluster's glyphs, held in logical order, are drawn from
                the last. */
-            at = css_px_add(align, text_run_visual_line_left(&vis, j));
-            ink = css_px_add(at, text_run_visual_line_lead(&vis, j));
-            rtl = text_run_visual_line_rtl(&vis, j);
+            at = css_px_add(align, text_run_visual_line_left(vis, j));
+            ink = css_px_add(at, text_run_visual_line_lead(vis, j));
+            rtl = text_run_visual_line_rtl(vis, j);
             if (text_run_measure_item_style(&f->m, j) != shift_of || i != shift_line) {
                 shift_of = text_run_measure_item_style(&f->m, j);
                 shift_line = i;
@@ -3303,7 +3325,7 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
                                at, y);
                 continue;
             }
-            right = css_px_add(align, text_run_visual_line_right(&vis, j));
+            right = css_px_add(align, text_run_visual_line_right(vis, j));
             cuts_line = lb_line_skips_ink(text_run_measure_item_cp(&f->m, j));
             for (k = 0; k < nh; k++) {
                 const HarfBuzzGlyph *g = &hb[rtl ? nh - 1 - k : k];
@@ -3323,7 +3345,6 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
                 pen += g->x_advance;
             }
         }
-        text_run_visual_line_release(&vis);
     }
     free(mark.v);
 }
@@ -4123,7 +4144,7 @@ static bool lb_inline_fragments_ask(lxb_dom_element_t *el, bool boxes, lxb_dom_e
                 CssPx left, right;
                 CssPx start, end;
 
-                lb_visual_extent(&f->m, lines[i], lo, hi, &left, &right);
+                lb_visual_extent(f, i, lo, hi, &left, &right);
                 start = css_px_add(ctx.box[b].origin_x, css_px_add(align, left));
                 end = css_px_add(ctx.box[b].origin_x, css_px_add(align, right));
                 /* The line's baseline, its maximum `A'` (`e.above`) below its top, from which every box on it
@@ -4229,7 +4250,7 @@ static LineBoxFragment lb_text_fragment(LbFill *f, lxb_dom_element_t *style, con
 
     CssPx left, right;
 
-    lb_visual_extent(&f->m, f->lines[i], lo, hi, &left, &right);
+    lb_visual_extent(f, i, lo, hi, &left, &right);
     if (lo < hi) {
         /* A part of a text spans whole 1/64 px, rounded outwards, as Blink's FragmentItem::LocalRect has it
            (LayoutUnit::FromFloatEncompassRound over its caret positions). */
@@ -4306,7 +4327,7 @@ bool line_box_static_position_ask(lxb_dom_element_t *el, lxb_dom_element_t **est
         {
             CssPx left, right;
 
-            lb_visual_extent(&f->m, f->lines[i], k, k, &left, &right);
+            lb_visual_extent(f, i, k, k, &left, &right);
             *x = css_px_add(ctx.box[b].origin_x, css_px_add(lb_fill_align(f, style, i), left));
         }
         found++;
@@ -4403,13 +4424,13 @@ static LineBoxCharacter *lb_characters(lxb_dom_element_t *style, BlockFlowRun ru
 {
     LbFill *f = lb_layout(style, run, avail);
     const LbLineFacts *facts = lb_fill_facts(f, style);
-    TextRunVisualLine vis;
+    const TextRunVisualLine *vis;
     size_t i, j;
 
     for (i = 0; i < f->n; i++, ++*lines) {
         CssPx start = css_px_add(ox, lb_fill_align(f, style, i));
 
-        text_run_visual_line_begin(&vis, &f->m, f->lines[i]);
+        vis = lb_visual_line(f, i);
         for (j = f->lines[i].from; j < f->lines[i].to; j++) {
             bool breaks = text_run_measure_item_is_forced_break(&f->m, j);
             LineBoxCharacter c = { .length = 1, .cp = '\n', .line = *lines, .forced_break = breaks };
@@ -4420,12 +4441,12 @@ static LineBoxCharacter *lb_characters(lxb_dom_element_t *style, BlockFlowRun ru
                 continue;
             if (c.node == NULL) continue;
             if (!breaks) c.cp = text_run_measure_item_cp(&f->m, j);
-            c.left = css_px_add(start, text_run_visual_line_left(&vis, j));
-            c.right = breaks ? c.left : css_px_add(start, text_run_visual_line_right(&vis, j));
+            c.left = css_px_add(start, text_run_visual_line_left(vis, j));
+            c.right = breaks ? c.left : css_px_add(start, text_run_visual_line_right(vis, j));
             c.top = css_px_add(oy, facts[i].top);
             c.bottom = css_px_add(c.top, css_px_add(facts[i].e.above, facts[i].e.below));
             c.baseline = css_px_add(c.top, facts[i].e.above);
-            c.rtl = text_run_visual_line_rtl(&vis, j);
+            c.rtl = text_run_visual_line_rtl(vis, j);
             if (*n == *cap) {
                 *cap = *cap ? 2 * *cap : 64;
                 v = layout_job_scratch_realloc(v, *cap * sizeof *v);
@@ -4433,7 +4454,6 @@ static LineBoxCharacter *lb_characters(lxb_dom_element_t *style, BlockFlowRun ru
             }
             v[(*n)++] = c;
         }
-        text_run_visual_line_release(&vis);
     }
     return v;
 }

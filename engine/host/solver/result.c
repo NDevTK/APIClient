@@ -2027,6 +2027,9 @@ int result_cold_json(JsonBuf *b) {
         METRIC_SET(tw_string_domain_words, (long long)tw.bytes[THREAD_WORK_STRING_DOMAIN]);
         METRIC_SET(tw_string_domain_us, tw.cpu_us[THREAD_WORK_STRING_DOMAIN]);
         METRIC_SET(tw_canvas_raster_input, (long long)tw.charged_input[THREAD_WORK_CANVAS_RASTER]);
+        METRIC_SET(tw_box_read_spans, tw.spans[THREAD_WORK_BOX_READ]);
+        METRIC_SET(tw_box_read_input, (long long)tw.bytes[THREAD_WORK_BOX_READ]);
+        METRIC_SET(tw_box_read_us, tw.cpu_us[THREAD_WORK_BOX_READ]);
         METRIC_SET(tw_sheet_emit_spans, tw.spans[THREAD_WORK_SHEET_EMIT]);
         METRIC_SET(tw_sheet_emit_rules, (long long)tw.bytes[THREAD_WORK_SHEET_EMIT]);
         METRIC_SET(tw_sheet_emit_us, tw.cpu_us[THREAD_WORK_SHEET_EMIT]);
