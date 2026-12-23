@@ -11,6 +11,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/dom/document.h"
+#include "core/encoding/encoding.h"
 #include "core/dom/element_scrolling.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
@@ -632,7 +633,7 @@ static void ur_assert_ink_raised(JSContext *docctx, const DocumentPaintFrame *f)
 {
     const DocumentPaintFrame *last = painted_frame_last(docctx);
 
-    if (last == NULL || visual_update_pending(docctx) || document_paint_is_patched(last) || document_paint_is_patched(f)) return;
+    if (last == NULL || visual_update_moves(docctx) || document_paint_is_patched(last) || document_paint_is_patched(f)) return;
     DCHECKF(display_list_ink(document_paint_list(last)) == display_list_ink(document_paint_list(f)),
             "frame %llu draws other ink than frame %llu and no write between them raised a visual update, so a page with "
             "nothing else to do would have kept the old picture: the write of what changed is to call "
@@ -669,7 +670,7 @@ static void ur_assert_scrolled(JSContext *docctx, const DocumentPaintFrame *f)
     double (*scroll)[2];
     size_t n, x, y;
 
-    if (last == NULL || !visual_update_pending(docctx) || visual_update_repaints(docctx) ||
+    if (last == NULL || !visual_update_moves(docctx) || visual_update_repaints(docctx) ||
         (scroll = document_paint_scroll_ask(last, docctx, &n)) == NULL)
         return;
     if (!ur_draws_alike(last, (const double (*)[2])scroll, f, NULL, &x, &y))
@@ -765,7 +766,7 @@ static bool ur_shows_last(JSContext *docctx)
     size_t n;
 
     if (last == NULL || visual_update_repaints(docctx)) return false;
-    if (!visual_update_pending(docctx)) {
+    if (!visual_update_moves(docctx)) {
         if (ur_paints_anyway(docctx)) return false;
         METRIC_ADD(frames_standing, 1);
         return true;
@@ -775,6 +776,18 @@ static bool ur_shows_last(JSContext *docctx)
     free(scroll);
     METRIC_ADD(frames_moved, 1);
     return true;
+}
+
+/* The tab of doc's node navigable shows doc's title, as step 22's user interface. */
+static void ur_title(JSContext *docctx)
+{
+    size_t raw_n, n;
+    char *raw = document_title(lxb_dom_interface_node(document_associated(docctx)), &raw_n);
+    char *title = encoding_scalar_value_string(raw, raw_n, &n);
+
+    painted_frame_titled(docctx, title, n);
+    free(title);
+    free(raw);
 }
 
 /* Step 22's close and step 23: doc reflects its current state, so its pending visual update is taken. */
@@ -1616,6 +1629,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             u->painted = ur_publish(docctx, u);
             if (!u->painted) return JS_STEP_YIELD;
         }
+        if (g_shows && visual_update_pending(docctx)) ur_title(docctx);
         {
             int rc = ur_size_children(ctx, s, docctx, u);
 

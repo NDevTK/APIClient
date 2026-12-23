@@ -35,6 +35,8 @@ typedef struct {
 } LayoutMarks;
 void layout_marks_release(LayoutMarks *m);
 
+bool layout_marks_name(const LayoutMarks *m, const lxb_dom_element_t *el);
+
 /* `el` and what is below it are laid out otherwise than they were: its style was written, or it is new in the tree. */
 void layout_marks_write(LayoutMarks *m, lxb_dom_element_t *el);
 
