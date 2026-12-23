@@ -3090,31 +3090,6 @@ lxb_css_property_overflow_wrap_serialize(const void *style,
     return lxb_css_value_serialize(ow->type, cb, ctx);
 }
 
-/* Word-wrap. */
-
-LXB_API void *
-lxb_css_property_word_wrap_create(lxb_css_memory_t *memory)
-{
-    return lexbor_mraw_calloc(memory->mraw,
-                              sizeof(lxb_css_property_word_wrap_t));
-}
-
-LXB_API void *
-lxb_css_property_word_wrap_destroy(lxb_css_memory_t *memory,
-                                   void *style, bool self_destroy)
-{
-    return lxb_css_property__undef_destroy(memory, style, self_destroy);
-}
-
-LXB_API lxb_status_t
-lxb_css_property_word_wrap_serialize(const void *style,
-                                     lexbor_serialize_cb_f cb, void *ctx)
-{
-    const lxb_css_property_word_wrap_t *ww = style;
-
-    return lxb_css_value_serialize(ww->type, cb, ctx);
-}
-
 /* Word-spacing. */
 
 LXB_API void *

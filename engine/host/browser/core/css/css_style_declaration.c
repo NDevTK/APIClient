@@ -139,6 +139,7 @@
 #include "core/css/css_value_parse.h"
 #include "core/css/css_page.h"
 #include "core/css/css_property_numeric.h"
+#include "core/css/css_flow_hints.h"
 #include "core/css/css_presentational_hints.h"
 #include "core/css/css_rule.h"
 #include "core/css/css_scope.h"
@@ -148,6 +149,7 @@
 #include "core/css/css_transition_shorthand.h"
 #include "core/css/css_background_shorthand.h"
 #include "core/css/css_shipped_property.h"
+#include "core/css/css_property_consumer.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_var.h"   /* css-variables-1 §3's var(), for the parse-time rule below */
 #include "core/css/css_counter_style_descriptors.h"
@@ -549,6 +551,9 @@ typedef struct {
        `@property` body, as the sheet builds it and as its descriptors are read), so a name outside the property
        set is kept. */
     bool descriptors;
+    /* The text is a feature query's declaration, which asks what this engine supports and applies to nothing, so a
+       property it names crosses no gap. */
+    bool query;
 } CssDecls;
 
 static void cssd_decls_free(CssDecls *d)
@@ -772,6 +777,9 @@ static char *cssd_math_specified(const char *name, char *value, lxb_css_number_f
 static void cssd_decls_collect(CssDecls *d, const char *name, char *value, char *exact, bool important)
 {
     int at = cssd_decls_index(d, name);
+
+    if ((d->context == CSSOM_BLOCK_UNRESTRICTED || d->context == CSSOM_BLOCK_KEYFRAME) && !d->descriptors && !d->query)
+        css_property_consumer_declared(name, value);
 
     /* THE ONE POINT EVERY DECLARATION ENTERING A BLOCK CONVERGES ON, which is why the math-function invariant
        is asserted here and not at any of the three call sites. A longhand arrives from the declaration as
@@ -1153,7 +1161,7 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
        this engine has not built, and its drop is the gap a run reports. */
     if ((d->context == CSSOM_BLOCK_UNRESTRICTED || d->context == CSSOM_BLOCK_KEYFRAME) && !d->descriptors &&
         !(name[0] == '-' && name[1] == '-') && cssom_supported_css_property_named(name) == NULL) {
-        if (css_shipped_property_is(name))
+        if (!d->query && css_shipped_property_is(name))
             DFAILF_DETAIL(name, "a page declares `%s`, a property the followed Chrome ships and this engine has not "
                           "built, so the declaration is dropped as an unknown one. Build the property (its grammar, "
                           "computed value and every effect), or the supported property it aliases", name);
@@ -1276,11 +1284,8 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
  * declaration whose value is empty, which is why §6.6's step 4 is conditional — and a `__UNDEF` can never be
  * that, because the re-judge is asked ABOUT the raw span and there is none to ask about.
  * ON FALSE NEITHER OUT-PARAMETER IS WRITTEN, so a caller cannot free what it never received. */
-/* Compat §3.4.1's unprefixed property for `name` where this engine can honour the alias: the property is supported
-   and its grammar is the engine's own, so a declaration renamed to it is validated by that grammar. NULL otherwise.
-   Named residual: an alias of a property lexbor's registry types (`-webkit-align-items`, `-webkit-flex`, the
-   `-webkit-border-*-radius` four, ...) is not honoured, since its value reaches no grammar under the alias. The next
-   diff adds those rows to lexbor's own alias table. Its absence shows as such a declaration dropped. */
+/* The property `name` is a legacy alias of, where that property's grammar is the engine's own, so a declaration renamed to it is
+   validated by that grammar; NULL otherwise. An alias of a property lexbor types is a key of lexbor's own registry. */
 static const char *cssd_host_alias_target(const char *name)
 {
     const char *target = css_legacy_name_alias_target(name);
@@ -2499,6 +2504,31 @@ static void cssd_serialize_begin(const CssDecls *d, CssdSerialize *z, lxb_css_nu
                            "write one declaration twice");
 }
 
+/* Named residual: the longhands a pending shorthand leaves in a block. Not covered: the order Chrome lists them in (its
+   property table's, `border-top-color` first), and `background-position-x`, `background-position-y` and
+   `text-decoration-thickness`, which are no longhands here. Next diff builds: those three, and the table's order beside the
+   grammar's. Absence shows as: `border: var(--b); border-left-color: blue` reading its empty longhands back in another
+   order. */
+/* Pending-substitution declaration `i` written as the shorthand it is of, with that shorthand's own value, and every
+   declaration from the same one marked. §6.6 writes a pending longhand no shorthand absorbs as the empty string, which a
+   text parsed again reads as no declaration: `font: var(--f); font-size: 2em` would keep the size alone. The list is in the
+   order of each property's last declaration, so what overrides a part of the shorthand comes after it here too. */
+static void cssd_serialize_pending(const CssDecls *d, CssdSerialize *z, unsigned i)
+{
+    const CssDecl *v = &d->v[i];
+    const char *original;
+    char *shorthand;
+    unsigned j;
+
+    if (!css_pending_split(v->exact, &shorthand, &original))
+        CHECK_FAIL("cssom: a pending-substitution value holds no shorthand; its test and its split have come apart");
+    cssd_append_declaration(&z->out, &z->first, shorthand, original, v->important);
+    free(shorthand);
+    for (j = i; j < d->n; j++)
+        if (d->v[j].exact != NULL && d->v[j].important == v->important && strcmp(d->v[j].exact, v->exact) == 0)
+            z->done[j] = true;
+}
+
 /* One iteration of the declaration loop: false once every declaration has been visited. */
 static bool cssd_serialize_step(const CssDecls *d, CssdSerialize *z)
 {
@@ -2516,6 +2546,10 @@ static bool cssd_serialize_step(const CssDecls *d, CssdSerialize *z)
 
         /* "If property is in already serialized, continue with the steps labeled declaration loop." */
         if (done[i]) return true;
+        if (z->form == LXB_CSS_NUMBER_FORM_EXACT && d->v[i].exact != NULL && css_pending_is(d->v[i].exact)) {
+            cssd_serialize_pending(d, z, i);
+            return true;
+        }
         /* "If property maps to one or more shorthand properties, let shorthands be an array of those shorthand
            properties, in preferred order." A property that maps to none — every shorthand, every custom
            property, and every longhand no recorded shorthand sets — answers 0 and goes straight out. */
@@ -2614,6 +2648,21 @@ char *cssom_serialize_declarations(const char *text, size_t len, CssomBlockConte
     out = cssd_serialize_decls(&d);
     cssd_decls_free(&d);
     return out;
+}
+
+bool cssom_supports_declaration(const char *text, size_t len)
+{
+    CssDecls d = { .query = true };
+    unsigned i;
+    bool ok;
+
+    DCHECK(g_ready, "a feature query was answered before cssom_init built the parser it goes through");
+    d.context = CSSOM_BLOCK_UNRESTRICTED;
+    cssd_decls_from_text(text, len, &d);
+    ok = d.n > 0;
+    for (i = 0; i < d.n && ok; i++) ok = css_property_consumer_supports(d.v[i].name, d.v[i].value);
+    cssd_decls_free(&d);
+    return ok;
 }
 
 char *cssom_serialize_stored_declarations(const char *text, size_t len, CssomBlockContext context)
@@ -2834,6 +2883,22 @@ static void cssd_pending_begin(CssomRulesRun *run, lxb_css_rule_t *r, void *pare
     p->next = list ? list->first : NULL;
 }
 
+/* A parsed rule's declarations with the important ones after the others, each part in its order, which is how Chrome
+   159.0.8154.112 keeps a block it parsed (`color: red !important; top: 0` reads back `top` first). */
+static void cssd_decls_important_last(CssDecls *d)
+{
+    CssDecl *v;
+    unsigned i, n = 0;
+
+    if (d->n < 2) return;
+    v = lexbor_malloc(d->n * sizeof *v);
+    CHECK(v != NULL, "cssom: OOM ordering a rule's declarations");
+    for (i = 0; i < d->n; i++) if (!d->v[i].important) v[n++] = d->v[i];
+    for (i = 0; i < d->n; i++) if (d->v[i].important) v[n++] = d->v[i];
+    memcpy(d->v, v, n * sizeof *v);
+    lexbor_free(v);
+}
+
 /* The pending block's collection, then its serialization, a declaration at a time, until `*worked` reaches
    `budget` or the block is whole; a whole block reports its rule. Each declaration's work is the bytes it
    took or wrote. */
@@ -2847,6 +2912,7 @@ static CssomEmit cssd_pending_continue(CssomRulesRun *run, CssomRuleFn cb, void 
     DCHECK(p->rule != NULL && cb != NULL, "a style rule's block was continued with none pending or no report");
     while (!p->serializing) {
         if (p->next == NULL) {
+            cssd_decls_important_last(&p->d);
             cssd_serialize_begin(&p->d, &p->z, LXB_CSS_NUMBER_FORM_EXACT);
             p->serializing = true;
             break;
@@ -3191,6 +3257,8 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        the other attribute-conditional rules below. */
     { "address", "display", "block" }, { "blockquote", "display", "block" },
     { "center", "display", "block" }, { "dialog", "display", "block" },
+    /* "center text within themselves ... and to align descendants to the center", in Chrome's value for both. */
+    { "center", "text-align", "-webkit-center" },
     { "div", "display", "block" },   { "figure", "display", "block" },
     { "figcaption", "display", "block" }, { "footer", "display", "block" },
     { "form", "display", "block" },  { "header", "display", "block" },
@@ -3257,6 +3325,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "plaintext", "font-family", "monospace" }, { "plaintext", "white-space", "pre" },
     { "pre", "font-family", "monospace" },       { "pre", "white-space", "pre" },
     { "xmp", "font-family", "monospace" },       { "xmp", "white-space", "pre" },
+    { "nobr", "white-space", "nowrap" },
     /* HTML §15.3.4 Phrasing content's `code, kbd, samp, tt { font-family: monospace; }` */
     { "code", "font-family", "monospace" }, { "kbd", "font-family", "monospace" },
     { "samp", "font-family", "monospace" }, { "tt", "font-family", "monospace" },
@@ -3288,6 +3357,10 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     /* HTML §15.3.8 Tables — all nine box types, because a `<tbody>` reading `inline` is not a table this engine
        cannot lay out, it is a box CSS 2 §9.2 says exists nowhere in a table. */
     { "table", "display", "table" }, { "caption", "display", "table-caption" },
+    { "table", "box-sizing", "border-box" }, { "table", "border-spacing", "2px" }, { "table", "border-collapse", "separate" },
+    /* Chrome 159.0.8154.112's -webkit-center for the section's `caption` rule, and its `th`, which core/css/
+       css_computed_value.c computes. */
+    { "caption", "text-align", "-webkit-center" }, { "th", "text-align", "-internal-center" },
     { "colgroup", "display", "table-column-group" }, { "col", "display", "table-column" },
     { "thead", "display", "table-header-group" }, { "tbody", "display", "table-row-group" },
     { "tfoot", "display", "table-footer-group" }, { "tr", "display", "table-row" },
@@ -3340,6 +3413,15 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        reads the shift BEFORE the alignment baseline; a cell whose shift did not inherit would answer
        `baseline` for a row the markup aligned to its top.
        `table > tr` is a row of UA_RULE. */
+    /* The section's `thead, tbody, tfoot, tr { border-color: inherit; }`. */
+    { "thead", "border-top-color", "inherit" }, { "thead", "border-right-color", "inherit" },
+    { "thead", "border-bottom-color", "inherit" }, { "thead", "border-left-color", "inherit" },
+    { "tbody", "border-top-color", "inherit" }, { "tbody", "border-right-color", "inherit" },
+    { "tbody", "border-bottom-color", "inherit" }, { "tbody", "border-left-color", "inherit" },
+    { "tfoot", "border-top-color", "inherit" }, { "tfoot", "border-right-color", "inherit" },
+    { "tfoot", "border-bottom-color", "inherit" }, { "tfoot", "border-left-color", "inherit" },
+    { "tr", "border-top-color", "inherit" }, { "tr", "border-right-color", "inherit" },
+    { "tr", "border-bottom-color", "inherit" }, { "tr", "border-left-color", "inherit" },
     { "thead", "baseline-source", "auto" }, { "thead", "alignment-baseline", "middle" },
     { "thead", "baseline-shift", "0px" },
     { "tbody", "baseline-source", "auto" }, { "tbody", "alignment-baseline", "middle" },
@@ -3352,35 +3434,13 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "td", "baseline-shift", "inherit" },
     { "th", "baseline-source", "inherit" }, { "th", "alignment-baseline", "inherit" },
     { "th", "baseline-shift", "inherit" },
-    /* HTML §15.3.11 "The hr element"' MARGINS, two of the six declarations that section states over the bare
-       type selector `hr`:
-         hr {
-           color: gray;
-           border-style: inset;
-           border-width: 1px;
-           margin-block: 0.5em;
-           margin-inline: auto;
-           overflow: hidden;
-         }
-       `auto` SURVIVES core/layout/used_value.c BECAUSE OF THE ROW THAT IS NOT HERE, which is worth stating
-       because it looks like luck: an `<hr>` is `display: block` with no `width` row, so CSS 2.1 §10.3.3
-       "Block-level, non-replaced elements in normal flow"' rule 5 applies — "if 'width' is set to 'auto', any
-       other 'auto' values become '0'" — and both inline margins are 0, which is what a browser gives a
-       full-width rule too. The arm that would abort is §10.3.7's, and only an ABSOLUTELY POSITIONED box
-       reaches it.
-       WHAT IS NOT COVERED — the section's `border-style: inset` and `border-width: 1px`, which are what a
-       browser PAINTS an `<hr>` as, and they are held out by the RASTERIZER rather than by this table:
-       core/paint/display_list_raster.c DFAILs by name on it, in that file's own words — "a `groove`,
-       `ridge`, `inset` or `outset` border side reached the rasterizer, which draws only CSS 2.1 §8.5.3's
-       `solid`" — so these two rows would abort every document containing an `<hr>` rather than draw one.
-       WHAT THE NEXT DIFF BUILDS: a lightening and a darkening entry in core/css/css_color.h, which that
-       crash names as the
-       missing thing and which this file cannot supply. HOW ITS ABSENCE WOULD SHOW: an `<hr>` occupies the
-       right amount of vertical space in a rendered document and paints no line in it, so a page divided by
-       rules reads as one column of prose with gaps at the divisions.
-       THE SPACE IS NOT THE LINE AND LANDING IT TAKES NOTHING AWAY — an `<hr>` had `margin: 0` and a 0 content
-       height, so it occupied no space at all and separated nothing; it now separates its neighbours by the
-       1em a browser gives them, and is still invisible. */
+    /* HTML §15.3.11 "The hr element" */
+    { "hr", "color", "gray" },
+    { "hr", "border-top-style", "inset" }, { "hr", "border-top-width", "1px" },
+    { "hr", "border-right-style", "inset" }, { "hr", "border-right-width", "1px" },
+    { "hr", "border-bottom-style", "inset" }, { "hr", "border-bottom-width", "1px" },
+    { "hr", "border-left-style", "inset" }, { "hr", "border-left-width", "1px" },
+    { "hr", "overflow-x", "hidden" },         { "hr", "overflow-y", "hidden" },
     { "hr", "margin-block-start", "0.5em" },  { "hr", "margin-block-end", "0.5em" },
     { "hr", "margin-inline-start", "auto" },  { "hr", "margin-inline-end", "auto" },
     /* HTML §15.3.10 Form controls, HTML §15.3.12 The fieldset and legend elements, and HTML §15.5's widget sections. An
@@ -4236,6 +4296,9 @@ static const struct {
     /* HTML §15.3.8 Tables, whose `vertical-align: middle` is css-inline-3 §4.2's three longhands. */
     { "table > tr", false,
       { { "baseline-source", "auto" }, { "alignment-baseline", "middle" }, { "baseline-shift", "0px" } } },
+    { "table", true, { { "font-weight", "initial" }, { "font-style", "initial" }, { "font-variant-caps", "initial" } } },
+    { "table", true, { { "font-size", "initial" }, { "line-height", "initial" }, { "text-align", "initial" } } },
+    { "table", true, { { "white-space", "initial" } } },
     { "li", true, { { "list-style-position", "inside" } } },
     { "li dir,li menu,li ol,li ul", true, { { "list-style-position", "outside" } } },
     { UA_IN_ITEMS " dir," UA_IN_ITEMS " menu," UA_IN_ITEMS " ol," UA_IN_ITEMS " ul," UA_IN_ITEMS " li", true,
@@ -4331,6 +4394,7 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
 {
     size_t n = 0;
     const lxb_char_t *tag = lxb_dom_element_local_name(el, &n);
+    const lxb_dom_node_t *document = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
     const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi;
     bool display_important = false, table_display = false;
     CssdUaForm form;
@@ -4398,8 +4462,19 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     if (unicode_bidi != NULL)
         css_cascaded_style_add_held(s, "unicode-bidi", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     unicode_bidi);
+    /* HTML §15.3.8's quirks rule `table { color: initial; }` as Chrome 159.0.8154.112 computes it: the page's `text`. */
+    if (n == 5 && memcmp(tag, "table", 5) == 0 && lxb_dom_interface_node(el)->ns == LXB_NS_HTML &&
+        lxb_dom_interface_node(el)->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS) {
+        char text[HTML_LEGACY_COLOR_MAX];
+        const bool own = css_flow_hints_page_color(document, "text", text);
+
+        css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? text : "initial");
+    }
     if (cssd_ua_any_link(el, tag, n)) {
-        css_cascaded_style_add_held(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "LinkText");
+        char link[HTML_LEGACY_COLOR_MAX];
+        const bool own = css_flow_hints_page_color(document, "link", link);
+
+        css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? link : "LinkText");
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     "underline");
     }
@@ -6837,7 +6912,8 @@ static bool cssom_supported_css_property(uintptr_t id, const lxb_css_entry_data_
     DCHECK(e->length == strlen((const char *)e->name),
            "a lexbor property row's declared length is not its own strlen, so an IDL attribute name derived "
            "from it would be truncated or would read past the row");
-    return true;
+    /* lexbor's grammar for a property the followed Chrome does not ship (`hanging-punctuation`) supports none here. */
+    return css_shipped_property_is((const char *)e->name);
 }
 
 /* CSSOM §2 Terminology's SUPPORTED CSS PROPERTY SET, ASKED BY NAME — the same question the row predicate above
@@ -6925,6 +7001,18 @@ static void cssd_own_init(void)
         cssd_own_add(CSS_TRANSITION_SHORTHAND_LONGHANDS[i]);
     for (i = 0; (n = css_shorthand_name_at(i)) != NULL; i++)
         cssd_own_add(n);
+    css_property_consumer_assert(g_own, g_own_n);
+    {
+        const char *names[LXB_CSS_PROPERTY__LAST_ENTRY];
+        unsigned count = 0;
+
+        for (i = 0; i < LXB_CSS_PROPERTY__LAST_ENTRY; i++) {
+            const lxb_css_entry_data_t *e = lxb_css_property_by_id(i);
+
+            if (cssom_supported_css_property(i, e)) names[count++] = (const char *)e->name;
+        }
+        css_property_consumer_assert(names, count);
+    }
 }
 
 /* ONE ID, ONE NAME — the seam every consumer of the space goes through, so the registry's rows and this

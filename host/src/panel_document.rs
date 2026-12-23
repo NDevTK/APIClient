@@ -34,6 +34,8 @@ pub struct Room {
     pub slots: usize,
     /// The columns of a detail's values.
     pub columns: usize,
+    /// The width of a row's text, in CSS pixels.
+    pub width: u32,
 }
 
 impl Room {
@@ -41,7 +43,22 @@ impl Room {
         Room {
             slots: slots(height),
             columns: record_detail::columns_in(width),
+            width: width.saturating_sub(1 + 2 * 8),
         }
+    }
+
+    /// How many of `rows`, from the first, the list has the height for; at least one. A row with no lead wraps its text
+    /// (`.row.wide`), which 12px sans-serif text of an average width decides here and the panel's layout there.
+    pub fn holds<'a>(self, rows: impl Iterator<Item = &'a RowView>) -> usize {
+        let mut left = self.slots as u32 * ROW;
+        let fits = |r: &&RowView| {
+            let wraps = r.lead.is_empty() && r.main.chars().count() as u32 * 6 > self.width;
+            let tall = ROW + if wraps { LINE } else { 0 };
+            let fits = tall <= left;
+            left = left.saturating_sub(tall);
+            fits
+        };
+        rows.take_while(fits).count().max(1)
     }
 }
 
@@ -224,6 +241,8 @@ pub struct PanelState {
     /// The list's position of the first slot's row, and how many rows it shows.
     pub first: usize,
     pub total: usize,
+    /// The first row of the view that ends with the last one, where the rows are of several heights.
+    pub last: Option<usize>,
     /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
     pub solver: Solver,
@@ -237,6 +256,8 @@ pub enum Solver {
     Running,
     /// It ran what it could reach.
     Done,
+    /// Every engine that solved is gone.
+    Stopped,
 }
 
 impl PanelState {
@@ -252,6 +273,7 @@ impl PanelState {
             sort: None,
             selected: None,
             first: 0,
+            last: None,
             total: rows.len(),
             rows,
             detail: None,
@@ -336,14 +358,14 @@ background: #1a73e8; border-radius: 4px; }\
 .dk { height: 16px; margin-bottom: -16px; overflow: hidden; color: #5f6368; font-family: monospace; font-size: 11px; }\
 .dl.heading .dk { width: auto; font-family: sans-serif; }\
 .dv { height: 16px; overflow: hidden; white-space: pre; font-family: monospace; font-size: 11px; }\
-.row { height: 33px; padding: 1px 8px 0 8px; border-bottom: 1px solid #f1f3f4; }\
+.row { min-height: 33px; padding: 1px 8px 0 8px; border-bottom: 1px solid #f1f3f4; }\
 .row.selected { background: #e8f0fe; }\
 .row.off { display: none; }\
 .method, .address, .facts { height: 16px; line-height: 16px; overflow: hidden; white-space: nowrap; }\
 .method { width: 54px; margin-bottom: -16px; color: #3c4043; font-weight: bold; font-size: 11px; }\
 .address { margin-left: 60px; }\
 .row.wide .method { display: none; }\
-.row.wide .address { margin-left: 0; }\
+.row.wide .address { margin-left: 0; white-space: normal; height: auto; max-height: 32px; }\
 .facts { color: #5f6368; font-size: 11px; }\
 .row.heading { background: #f8f9fa; }\
 .row.heading .address { font-weight: bold; }\
@@ -602,12 +624,15 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         r.push((format!("d{k}-k"), "#text", key));
         r.push((format!("d{k}-v"), "#text", value));
     }
-    let empty = match (state.tab, state.solver != Solver::Done) {
+    let empty = match (state.tab, matches!(state.solver, Solver::Waiting | Solver::Running)) {
         _ if state.total > 0 || !list => String::new(),
         _ if !state.filter.is_empty() => {
             format!("Nothing here holds \u{201c}{}\u{201d}.", field(&state.filter))
         }
         (Tab::Findings, true) => "Nothing proven yet. The solver is still looking.".to_owned(),
+        (Tab::Findings | Tab::Api, false) if state.solver == Solver::Stopped => {
+            "The solver's engine ended before it was done, so this says nothing about the page. Reload to try again.".to_owned()
+        }
         (Tab::Findings, false) => {
             "The solver has run everything it could reach and proved nothing. That does not make the page safe."
                 .to_owned()
@@ -670,6 +695,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         Solver::Waiting => "solver waits: the last session is being saved",
         Solver::Running => "solver running",
         Solver::Done => "solver done",
+        Solver::Stopped => "solver stopped: its engine ended",
     };
     r.push(("run".into(), "#text", run.to_owned()));
     let pager = |on: bool| if on { "pager" } else { "pager off" }.to_owned();

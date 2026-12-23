@@ -283,11 +283,6 @@ typedef struct {
 }
 lxb_css_property_overflow_wrap_t;
 
-typedef struct {
-    lxb_css_word_wrap_type_t type;
-}
-lxb_css_property_word_wrap_t;
-
 typedef lxb_css_value_length_percentage_t lxb_css_property_word_spacing_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_letter_spacing_t;
 
@@ -1632,19 +1627,6 @@ lxb_css_property_overflow_wrap_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_overflow_wrap_serialize(const void *style,
                                          lexbor_serialize_cb_f cb, void *ctx);
-
-/* Word-wrap. */
-
-LXB_API void *
-lxb_css_property_word_wrap_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_word_wrap_destroy(lxb_css_memory_t *memory,
-                                   void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_word_wrap_serialize(const void *style,
-                                     lexbor_serialize_cb_f cb, void *ctx);
 
 /* Word-spacing. */
 

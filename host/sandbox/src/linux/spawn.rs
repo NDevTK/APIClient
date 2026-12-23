@@ -13,6 +13,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::Priority;
+
 /// The switch that makes a host binary the init of a sandbox's PID namespace.
 pub const REAPER_SWITCH: &str = "--type=sandbox-init";
 /// Where the program's executable sits in the init, as an O_PATH descriptor.
@@ -30,6 +32,7 @@ pub struct Launch<'a> {
     /// `(descriptor in this process, number in the program)`; every other descriptor is closed. Numbers are
     /// distinct and below `REAPER_PROGRAM_FD`.
     pub fds: &'a [(RawFd, RawFd)],
+    pub priority: Priority,
 }
 
 pub struct Process {
@@ -67,6 +70,7 @@ struct Prepared {
     fds: Vec<(RawFd, RawFd)>,
     /// The descriptors the init keeps, ascending: the targets and REAPER_PROGRAM_FD.
     keep: Vec<RawFd>,
+    priority: Priority,
 }
 
 fn open_path(p: &CStr) -> OwnedFd {
@@ -113,6 +117,48 @@ fn write_file(path: &CStr, bytes: &[u8], msg: &'static [u8]) {
     }
 }
 
+/// The nice value of `Priority::BestEffort`, Chromium's kBackgroundPriority (base/process/process_linux.cc), and its text.
+const BEST_EFFORT: (c_long, &[u8]) = (5, b"5");
+
+/// Lowers a child that has its own session to `BEST_EFFORT`; raw syscalls only. The nice value orders the threads of one
+/// scheduling group, and where the kernel groups each session (sched(7), The autogroup feature) the group's own value
+/// orders it against the others. A kernel without that feature has no such file. An unprivileged writer is refused with
+/// EAGAIN until 100 ms after the last write on the system (kernel/sched/autogroup.c), so that one refusal is waited out.
+fn lower_priority() {
+    // SAFETY: raw syscalls over a NUL-terminated path and live buffers.
+    unsafe {
+        libc::syscall(libc::SYS_setpriority, libc::PRIO_PROCESS, 0, BEST_EFFORT.0);
+        let fd = libc::syscall(
+            libc::SYS_openat,
+            libc::AT_FDCWD,
+            c"/proc/self/autogroup".as_ptr(),
+            libc::O_WRONLY | libc::O_CLOEXEC,
+        );
+        if fd < 0 {
+            return;
+        }
+        while libc::syscall(
+            libc::SYS_write,
+            fd,
+            BEST_EFFORT.1.as_ptr(),
+            BEST_EFFORT.1.len(),
+        ) < 0
+            && *libc::__errno_location() == libc::EAGAIN
+        {
+            let wait = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 10_000_000,
+            };
+            libc::syscall(
+                libc::SYS_nanosleep,
+                &wait,
+                std::ptr::null::<libc::timespec>(),
+            );
+        }
+        libc::syscall(libc::SYS_close, fd);
+    }
+}
+
 /// The cloned child, before it execs the init. It runs in a copy of a possibly multithreaded parent, so it
 /// makes raw syscalls only and allocates nothing.
 fn child(p: &Prepared) -> ! {
@@ -133,6 +179,9 @@ fn child(p: &Prepared) -> ! {
         // terminal's Ctrl-C) reaches the spawner alone, which ends its sandboxes in its own order.
         if libc::syscall(libc::SYS_setsid) < 0 {
             fail(b"@E {\"phase\":\"sandbox\",\"reason\":\"setsid failed\"}\n");
+        }
+        if p.priority == Priority::BestEffort {
+            lower_priority();
         }
         // user_namespaces(7): an unprivileged writer maps only its own ids, after denying setgroups.
         write_file(
@@ -322,6 +371,7 @@ impl Process {
             gid_map: CString::new(format!("0 {gid} 1\n")).expect("no NUL"),
             fds: spec.fds.to_vec(),
             keep,
+            priority: spec.priority,
         };
         let flags = libc::CLONE_NEWUSER
             | libc::CLONE_NEWPID
@@ -365,7 +415,13 @@ impl Process {
 
     /// Starts `program` outside any sandbox, a development vehicle: `chan` at descriptor `at`, this process's
     /// stdout, stderr and environment, stdin at /dev/null, and a SIGKILL when this process ends.
-    pub fn spawn_unconfined(program: &Path, args: &[&OsStr], chan: RawFd, at: RawFd) -> Process {
+    pub fn spawn_unconfined(
+        program: &Path,
+        args: &[&OsStr],
+        chan: RawFd,
+        at: RawFd,
+        priority: Priority,
+    ) -> Process {
         use std::os::unix::process::CommandExt;
         assert!(!args.is_empty(), "argv holds the program's name");
         let mut cmd = std::process::Command::new(program);
@@ -386,6 +442,9 @@ impl Process {
                     || libc::setsid() < 0
                 {
                     return Err(std::io::Error::last_os_error());
+                }
+                if priority == Priority::BestEffort {
+                    lower_priority();
                 }
                 Ok(())
             });

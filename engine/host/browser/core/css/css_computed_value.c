@@ -378,6 +378,23 @@ static char *css_cv_substitute_for(lxb_dom_element_t *el, const char *text)
     return css_var_substitute(text, css_cv_var_lookup, el);
 }
 
+/* The computed value of custom property `name` (css-variables-1 §2 "Defining Custom Properties: the --* family of
+   properties": "specified value with variables substituted, or the guaranteed-invalid value"), which is what `var(name)`
+   substitutes. OWNED; NULL for the guaranteed-invalid value. */
+static char *css_cv_custom_computed(lxb_dom_element_t *el, const char *name)
+{
+    char *id = css_serialize_identifier(name, strlen(name)), *out;
+    size_t n = strlen(id) + sizeof "var()";
+    char *text = lexbor_malloc(n);
+
+    CHECK(text != NULL, "css-variables-1 §2: OOM naming the custom property a computed value was asked of");
+    snprintf(text, n, "var(%s)", id);
+    free(id);
+    out = css_cv_substitute_for(el, text);
+    lexbor_free(text);
+    return out;
+}
+
 /* Named residual: the cascaded value is text the declaration's serializer wrote, and every computed value is
    derived by parsing it again, where Chrome hands the cascade the parsed value. Numbers survive the round trip
    because the cascade's declarations are written in the exact number form (lexbor/css/value.h); a value whose
@@ -391,6 +408,7 @@ static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
     char *shorthand = NULL;
     const char *original = NULL;
     char *sub, *out;
+    bool physical;
 
     DCHECK(name != NULL, "css-variables-1 §3's substitution step was asked for no property");
     if (name[0] == '-' && name[1] == '-') return cascaded;
@@ -429,6 +447,10 @@ static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
     if (css_pending_split(cascaded, &shorthand, &original)) {
         sub = css_cv_substitute_for(el, original);
         out = sub != NULL ? css_shorthand_component(shorthand, sub, name, LXB_CSS_NUMBER_FORM_EXACT) : NULL;
+        /* The declaration that won is of the other property of css-logical-1 §4's pair: a `padding-inline` gives
+           `padding-left` the component of its own longhand. */
+        if (out == NULL && sub != NULL && css_logical_group_of(name, &physical) != CSS_LOGICAL_GROUP_NONE)
+            out = css_shorthand_component(shorthand, sub, css_logical_partner_of(el, name), LXB_CSS_NUMBER_FORM_EXACT);
         free(sub);
         free(shorthand);
         free(cascaded);
@@ -1835,6 +1857,21 @@ static char *computed_text_align(lxb_dom_element_t *el, const char *name, char *
     char *inherited;
     bool start, rtl;
 
+    /* A table lets none of the -webkit- values, which place blocks, into it, and a `th` is centred where its parent has
+       the initial value (Chrome 159.0.8154.112, fixture/tablehints.h). */
+    if (strncmp(spec, "-webkit-", 8) == 0 && lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_TABLE)) {
+        free(spec);
+        return css_cv_strdup("start");
+    }
+    if (css_cv_is(spec, "-internal-center")) {
+        const char *held;
+
+        free(spec);
+        parent = css_parent_element(el);
+        held = parent != NULL ? css_computed_style_held(parent, css_property_id_of(name)).text : "start";
+        DCHECK(held != NULL, "a `th` found no computed `text-align` on its parent element");
+        return css_cv_strdup(css_cv_is(held, "start") ? "center" : held);
+    }
     if (css_cv_is(spec, "-webkit-auto")) {
         free(spec);
         return css_cv_strdup("start");
@@ -4612,7 +4649,8 @@ static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, cons
         free(v);
         return out;
     }
-    v = css_computed_models(name) ? css_computed_value(el, name) : css_cv_specified(el, name);
+    v = name[0] == '-' && name[1] == '-' ? css_cv_custom_computed(el, name)
+        : css_computed_models(name)      ? css_computed_value(el, name) : css_cv_specified(el, name);
     /* A property no cascade layer answers at all — a custom property nobody set — is the EMPTY STRING, which
        is §6.6.1's own answer for one that is not set rather than a default standing in for a value.
        A SUPPORTED PROPERTY MAY NOT REACH THAT ARM, asserted here rather than left true by agreement between
@@ -5339,10 +5377,9 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         return out;
     }
     case CSS_RESOLVED_BORDER_SPACING: {
-        /* §9 makes this property's resolved value its COMPUTED value, and CSS 2.1 §17.6.1 "The separated
-           borders model" makes that "two absolute lengths" — so §6.7.2 serializes both, in §17.6.1's own order
-           (horizontal first), which is the order the `Value:` line is read in and the order every user agent
-           reports. The computed value is asked for AS ONE rather than re-derived from the cascade here, for
+        /* §9 makes this property's resolved value its computed value, CSS 2.1 §17.6.1 "The separated borders model"'s
+           "two absolute lengths", the horizontal first, and one where the two are the same (Chrome 159.0.8154.112).
+           The computed value is asked for AS ONE rather than re-derived from the cascade here, for
            the same reason the transform arm above does: §17.6.1's derivation absolutizes, and a resolved value
            built from the SPECIFIED value would report a `1em` spacing as `1em`. */
         CssBorderSpacing bs = css_computed_border_spacing(el);
@@ -5354,7 +5391,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         both = lexbor_malloc(n);
         CHECK(both != NULL, "cssom: OOM serializing a `border-spacing` — a dropped half would report one "
                             "spacing where CSS 2.1 §17.6.1 defines two");
-        snprintf(both, n, "%s %s", h, v);
+        snprintf(both, n, strcmp(h, v) ? "%s %s" : "%s", h, v);
         free(h);
         free(v);
         /* THE STRING IS A FUNCTION OF BOTH LENGTHS' FACTS AND THE SEAM TAKES ONE SET, which is why this is a

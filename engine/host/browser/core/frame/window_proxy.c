@@ -210,6 +210,8 @@ typedef struct {
        NULL for the root navigable (nothing created it) and for a navigable created with a real address (its
        Document comes from a response and §2.4.3's about base URL is null for it). Owned. */
     const char *creator_base_url;
+    /* HTML §7.3.2.1's referrer of the initial about:blank: its creator's URL, or NULL with no creator. */
+    const char *creator_url;
     /* §7.1.5's determine the creation sandboxing flags for this navigable, taken at creation for `creator_policy`'s
        reason: §7.3.2.1 hands this set to the initial about:blank Document as its active sandboxing flag set, and
        the realm that lazily materializes that Document need not be its creator's. A creation fact like
@@ -473,13 +475,32 @@ static bool proxy_name_top_level_origin(JSContext *ctx, const void *rec, const v
 }
 /* `doc` by its document name (solver/world.h's world_doc_name), which the creating history mints alike in every
    process; `creator` by its world's name (world_name), null for a navigable made outside any flow. */
+/* A document's cross-session name: `h` where this agent hosts it, else `p`, then its name. Hosting is stated because no
+   later session re-derives it for a navigable read back (HTML §7.3.1's initial about:blank, adopted at its creation). */
+static char *proxy_doc_text(uint32_t doc)
+{
+    const char *name;
+    char *out;
+    size_t n;
+
+    DCHECK(doc != 0, "a WindowProxy names no active document");
+    name = world_doc_name(doc);
+    n = strlen(name);
+    out = malloc(n + 2);
+    CHECK(out != NULL, "window proxy: OOM naming a document across sessions");
+    out[0] = world_doc_hosted(doc) ? 'h' : 'p';
+    memcpy(out + 1, name, n + 1);
+    return out;
+}
 static bool proxy_name_doc(JSContext *ctx, const void *rec, const void *field, JSValue *out)
 {
-    uint32_t doc = *(const uint32_t *)field;
-
     (void)rec;
-    DCHECK(doc != 0, "a WindowProxy names no active document");
-    if (out) *out = JS_NewString(ctx, world_doc_name(doc));
+    if (out) {
+        char *t = proxy_doc_text(*(const uint32_t *)field);
+
+        *out = JS_NewString(ctx, t);
+        free(t);
+    }
     return true;
 }
 static bool proxy_name_creator(JSContext *ctx, const void *rec, const void *field, JSValue *out)
@@ -601,8 +622,12 @@ static void proxy_unname_doc(JSContext *ctx, void *rec, void *field, JSValueCons
     uint32_t doc;
 
     (void)rec;
-    CHECK(*s, "window proxy: a cross-session record names its document with an empty name");
-    doc = world_doc_intern(s);
+    CHECK((*s == 'h' || *s == 'p') && s[1], "window proxy: a cross-session record names its document with no hosting "
+                                            "statement or an empty name");
+    doc = world_doc_intern(s + 1);
+    if (*s == 'h') world_doc_adopt(doc);
+    CHECK(world_doc_hosted(doc) == (*s == 'h'),
+          "window proxy: a cross-session record names as a peer's a document this agent hosts");
     JS_FreeCString(ctx, s);
     memcpy(field, &doc, sizeof doc);
 }
@@ -656,6 +681,7 @@ static const CowRecordName PROXY_NAMES[] = {
     WP_CSTR(creator_policy.integrity_policy),
     WP_CSTR(creator_policy.referrer_policy),
     WP_CSTR(creator_base_url),
+    WP_CSTR(creator_url),
     WP_CSTR(top_level_url),
     WP_NAME(top_level_origin, proxy_name_top_level_origin, proxy_unname_top_level_origin),
 };
@@ -1011,6 +1037,7 @@ static JSContext *proxy_realm(JSContext *ctx, JSValueConst proxy, const ProxyDat
         DCHECK(w == p, "a WindowProxy's realm was materialized through a record that is not the proxy's own");
         w->realm = navigable_realm(ctx, p->doc, p->url, p->top_level_url, p->origin, proxy, NULL, 0, NULL, NULL,
                                    p->creator_policy, p->creator_base_url, p->creation_sandbox_flags, p->created);
+        if (p->creator_url) document_state_referrer(w->realm, p->creator_url);
         wp_set(ctx, proxy, w, &w->window, JS_GetGlobalObject(w->realm));
         /* HTML §6.4.2's writes to this Window while it had no realm are its record's from here. */
         user_activation_adopt(w->realm, w->deferred_activation, w->deferred_history);
@@ -1374,6 +1401,14 @@ static void proxy_adopt_realm(JSContext *ctx, JSValueConst proxy, JSContext *rea
     wp_set(ctx, proxy, p, &p->window, JS_GetGlobalObject(realm));
 }
 
+void window_proxy_no_creator_url(JSValueConst proxy)
+{
+    ProxyData *p = JS_GetOpaque(proxy, g_proxy_class);
+
+    DCHECK(p != NULL && p->realm == NULL, "a navigable's creation was restated after its document was built");
+    p->creator_url = NULL;
+}
+
 JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Origin *origin, const char *name,
                          bool is_popup, SandboxFlags creation_sandbox_flags, OpenerPolicyValue opener_policy,
                          SerializedPolicyContainer creator_policy, const char *creator_base_url,
@@ -1456,6 +1491,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
        has no creator, and a navigable created with an address takes its Document from a response, which §2.4.3
        gives a null about base URL. */
     p->creator_base_url = creator_base_url && *creator_base_url ? proxy_intern(creator_base_url) : NULL;
+    p->creator_url = p->creator_base_url ? proxy_intern(document_url(ctx)) : NULL;
     /* §7.1.5's creation sandboxing flags, decided by §7.4's create (see the field). An empty set is the ordinary
        answer (no `<iframe sandbox>`, no propagating opener), not "not yet known": §7.1.5 says a browsing context's
        popup sandboxing flag set starts empty and an absent `sandbox` attribute is an empty iframe sandboxing flag
@@ -4715,6 +4751,7 @@ static const JSRecordField PROXY_FIELDS[] = {
     WP_INTERNED(creator_policy.integrity_policy),
     WP_INTERNED(creator_policy.referrer_policy),
     WP_INTERNED(creator_base_url),
+    WP_INTERNED(creator_url),
     WP_INTERNED(top_level_url),
 };
 #undef WP_INTERNED
@@ -4734,8 +4771,8 @@ static bool proxy_graph_doc(const void *rec, const void *field, char **out)
 
     (void)rec;
     memcpy(&doc, field, sizeof doc);
-    DCHECK(doc != 0, "a WindowProxy names no active document");
-    return proxy_graph_text(world_doc_name(doc), out);
+    *out = proxy_doc_text(doc);
+    return true;
 }
 static bool proxy_graph_creator(const void *rec, const void *field, char **out)
 {

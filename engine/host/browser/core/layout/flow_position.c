@@ -109,6 +109,26 @@ static CssPx fp_icb_width(lxb_dom_element_t *el)
     return viewport_icb_width(dctx);
 }
 
+/* The share of the room beside `el` that its containing block's `text-align` puts on its line-left side, or -1 for none:
+   HTML §15.2's "align descendants", which Chrome 159.0.8154.112 gives the -webkit- values alone, over a block neither of
+   whose margins is `auto` (fixture/flowhints.h). */
+static double fp_align_descendants_share(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *cb = used_value_containing_block_mode_element(el);
+    char *align;
+    double share = -1.0;
+
+    if (cb == el || css_computed_length_is(el, "margin-left", CSS_KEYWORD_AUTO) ||
+        css_computed_length_is(el, "margin-right", CSS_KEYWORD_AUTO))
+        return share;
+    align = css_computed_value(cb, "text-align");
+    if (strcmp(align, "-webkit-center") == 0) share = 0.5;
+    else if (strcmp(align, "-webkit-left") == 0) share = 0.0;
+    else if (strcmp(align, "-webkit-right") == 0) share = 1.0;
+    free(align);
+    return share;
+}
+
 /* §9.4.1's inline-axis rule, one rule with two answers: "each box's left outer edge touches the left edge of the
    containing block (for right-to-left formatting, right edges touch)", the containing block's inline-start side
    by css-writing-modes-4 §6.4 in the writing mode §7.4 names (`used_value_containing_block_ends_at_leading`).
@@ -121,6 +141,7 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
 {
     FlowFloatAvoid avoid;
     bool from_right;
+    double aligned;
     char nbuf[160], wbuf[64];
 
     if (css_logical_axis_is_vertical(used_value_containing_block_mode_element(el), CSS_LOGICAL_AXIS_INLINE))
@@ -132,6 +153,7 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
                box_subject_computed(used_value_containing_block_mode_element(el), "writing-mode", wbuf,
                                     sizeof wbuf));
     from_right = used_value_containing_block_ends_at_leading(el, false);
+    aligned = fp_align_descendants_share(el);
 
     /* CSS 2.2 §9.5: a box placed beside the floats of its block formatting context takes the band they leave
        it, as its parent's walk recorded. Chrome for Testing 155.0.8059.84 resolves CSS 2.1 §10.3.3 within that
@@ -143,11 +165,20 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
         bool auto_right = css_computed_length_is(el, "margin-right", CSS_KEYWORD_AUTO);
         double share;
 
-        if (auto_left && auto_right) share = 0.5;
+        if (aligned >= 0.0) share = aligned;
+        else if (auto_left && auto_right) share = 0.5;
         else if (auto_left || auto_right) share = auto_left ? 1.0 : 0.0;
         else share = from_right ? 1.0 : 0.0;
         return css_px_add(avoid.left, css_px_scale(css_px_sub(avoid.width, used_value_border_edge_px(el, false)),
                                                    share));
+    }
+    if (aligned >= 0.0) {
+        CssPx left = block_flow_band_margin_px(el, "margin-left");
+        CssPx room = css_px_sub(css_px_sub(css_px_sub(cb_width, left), block_flow_band_margin_px(el, "margin-right")),
+                                used_value_border_edge_px(el, false));
+
+        if (room.px > 0.0) return css_px_add(left, css_px_scale(room, aligned));
+        /* A box with no room starts at its containing block's start edge. */
     }
     if (!from_right) return used_value_px(el, "margin-left");
     return css_px_sub(css_px_sub(cb_width, used_value_px(el, "margin-right")),

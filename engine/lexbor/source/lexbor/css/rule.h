@@ -191,7 +191,6 @@ struct lxb_css_rule_declaration {
         lxb_css_property_line_break_t            *line_break;
         lxb_css_property_hyphens_t               *hyphens;
         lxb_css_property_overflow_wrap_t         *overflow_wrap;
-        lxb_css_property_word_wrap_t             *word_wrap;
         lxb_css_property_word_spacing_t          *word_spacing;
         lxb_css_property_letter_spacing_t        *letter_spacing;
         lxb_css_property_hanging_punctuation_t   *hanging_punctuation;
