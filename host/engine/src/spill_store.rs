@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use apiclient_sandbox::platform::{self, RELEASE_GRANULE};
 
 /// The zone's disk tier budget, shared by every instance's store whichever zone thread serves the instance: the
-/// most their blobs may hold together, what they hold now, and how many stores (live instances) share it, which
-/// is also the count the platform's room is shared among (process.rs's room_share). Cloning shares it.
+/// most their blobs may hold together, what they hold now, and how many stores (live instances) share it in each
+/// standing, by which the platform's room is shared too (process.rs's room_share). Cloning shares it.
 #[derive(Clone, Debug)]
 pub struct DiskTier(Arc<TierState>);
 
@@ -39,7 +39,30 @@ struct TierState {
 #[derive(Debug, Default)]
 struct Account {
     held: u64,
-    stores: usize,
+    served: usize,
+    working: usize,
+    resting: usize,
+}
+
+impl Account {
+    fn count(&mut self, s: Standing) -> &mut usize {
+        match s {
+            Standing::Served => &mut self.served,
+            Standing::Working => &mut self.working,
+            Standing::Resting => &mut self.resting,
+        }
+    }
+}
+
+/// How a live instance stands as the platform's room is shared.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Standing {
+    /// It serves the person: a page in view, or the host's own document.
+    Served,
+    /// It has work to run that no person waits on.
+    Working,
+    /// It has nothing to run, so it grows no more.
+    Resting,
 }
 
 /// The default budget given `available` bytes free: the followed Chromium's own default for its HTTP disk cache,
@@ -100,7 +123,22 @@ impl DiskTier {
 
     /// How many instances' stores share the tier now.
     pub fn live(&self) -> usize {
-        self.account().stores
+        let a = self.account();
+        a.served + a.working + a.resting
+    }
+
+    /// Into how many parts the platform's room is divided for an instance standing as `s`. Each one served has a part and
+    /// the working ones share one between them, so no count of them takes from the page in view. A resting one is granted
+    /// what a further working one would be.
+    pub fn room_parts(&self, s: Standing) -> u64 {
+        let a = self.account();
+        let working = a.working + usize::from(s == Standing::Resting);
+        let parts = a.served + usize::from(working > 0);
+        (match s {
+            Standing::Served => parts,
+            Standing::Working | Standing::Resting => parts * working.max(1),
+        })
+        .max(1) as u64
     }
 
     fn account(&self) -> MutexGuard<'_, Account> {
@@ -146,14 +184,15 @@ pub struct SpillStore {
     end: u64,
     next_key: u64,
     held: u64,
+    standing: Standing,
     /// Its instance ended, so the tier counts it no more.
     ended: bool,
 }
 
 impl SpillStore {
     /// The store of one instance, its blobs counted against `tier`, whose directory its backing file is made in.
-    pub fn new(tier: DiskTier) -> SpillStore {
-        tier.account().stores += 1;
+    pub fn new(tier: DiskTier, standing: Standing) -> SpillStore {
+        *tier.account().count(standing) += 1;
         SpillStore {
             tier,
             file: None,
@@ -163,6 +202,7 @@ impl SpillStore {
             end: 0,
             next_key: 1,
             held: 0,
+            standing,
             ended: false,
         }
     }
@@ -170,6 +210,20 @@ impl SpillStore {
     /// The tier the store's blobs count against.
     pub fn tier(&self) -> &DiskTier {
         &self.tier
+    }
+
+    pub fn standing(&self) -> Standing {
+        self.standing
+    }
+
+    /// The instance stands as `s` from now on.
+    pub fn stand(&mut self, s: Standing) {
+        debug_assert!(!self.ended, "an ended instance was given a standing");
+        let mut a = self.tier.account();
+        *a.count(self.standing) -= 1;
+        *a.count(s) += 1;
+        drop(a);
+        self.standing = s;
     }
 
     /// Bytes the instance has on disk now, across its blobs.
@@ -265,14 +319,14 @@ impl SpillStore {
     /// Forgets every blob and closes the backing file, which the OS then reclaims; the store being replaced gives
     /// its bytes back to the tier as it drops.
     pub fn clear(&mut self) {
-        *self = SpillStore::new(self.tier.clone());
+        *self = SpillStore::new(self.tier.clone(), self.standing);
     }
 
     /// The instance ended: its blobs are gone, and it is no live instance of the tier's count.
     pub fn end(&mut self) {
         self.clear();
         self.ended = true;
-        self.tier.account().stores -= 1;
+        *self.tier.account().count(self.standing) -= 1;
     }
 
     fn file(&mut self) -> &File {
@@ -351,7 +405,7 @@ impl Drop for SpillStore {
     fn drop(&mut self) {
         self.tier.give(self.held);
         if !self.ended {
-            self.tier.account().stores -= 1;
+            *self.tier.account().count(self.standing) -= 1;
         }
     }
 }
@@ -376,7 +430,10 @@ mod tests {
     #[test]
     fn extents_are_reused_joined_and_cut() {
         let dir = fresh_dir("extents");
-        let mut s = SpillStore::new(DiskTier::new(Some(u64::MAX), dir.clone()));
+        let mut s = SpillStore::new(
+            DiskTier::new(Some(u64::MAX), dir.clone()),
+            Standing::Working,
+        );
         let blob = |n: usize, b: u8| vec![b; n];
         let a = s.write(&blob(10_000, 1), 1);
         let b = s.write(&blob(20_000, 2), 1);
@@ -425,7 +482,10 @@ mod tests {
     #[test]
     fn blobs_read_back_through_reuse_and_release() {
         let dir = fresh_dir("model");
-        let mut s = SpillStore::new(DiskTier::new(Some(u64::MAX), dir.clone()));
+        let mut s = SpillStore::new(
+            DiskTier::new(Some(u64::MAX), dir.clone()),
+            Standing::Working,
+        );
         let mut live: Vec<(u64, Vec<u8>)> = Vec::new();
         let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = || {
@@ -476,8 +536,8 @@ mod tests {
     fn the_tier_bounds_every_store_together() {
         let dir = fresh_dir("tier");
         let tier = DiskTier::new(Some(100_000), dir.clone());
-        let mut a = SpillStore::new(tier.clone());
-        let mut b = SpillStore::new(tier.clone());
+        let mut a = SpillStore::new(tier.clone(), Standing::Working);
+        let mut b = SpillStore::new(tier.clone(), Standing::Working);
         assert_ne!(
             a.write(&[1; 90_000], 1),
             0,
@@ -499,7 +559,7 @@ mod tests {
             "the rest of the budget is within the second instance's part"
         );
         assert_eq!(tier.held(), 100_000);
-        let c = SpillStore::new(tier.clone());
+        let c = SpillStore::new(tier.clone(), Standing::Working);
         assert_eq!(tier.live(), 3, "each store is a live instance");
         drop(c);
         drop(a);
@@ -560,7 +620,10 @@ mod tests {
     fn killed_holder_leaves_nothing() {
         if let Some(dir) = std::env::var_os(CHILD) {
             let dir = PathBuf::from(dir);
-            let mut s = SpillStore::new(DiskTier::new(Some(u64::MAX), dir.clone()));
+            let mut s = SpillStore::new(
+                DiskTier::new(Some(u64::MAX), dir.clone()),
+                Standing::Working,
+            );
             for b in 0..3u8 {
                 assert_ne!(s.write(&vec![b; 1 << 20], 1), 0);
             }
@@ -627,5 +690,42 @@ mod tests {
             "only the named control is left"
         );
         std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
+    }
+
+    /// The room's division: the pages in view first, the working instances one part together, the resting ones none.
+    #[test]
+    fn the_room_is_shared_by_standing() {
+        let dir = fresh_dir("standing");
+        let tier = DiskTier::new(Some(100_000), dir.clone());
+        let page = SpillStore::new(tier.clone(), Standing::Served);
+        assert_eq!(
+            tier.room_parts(Standing::Served),
+            1,
+            "alone, the page has it all"
+        );
+        let mut behind: Vec<SpillStore> = (0..6)
+            .map(|_| SpillStore::new(tier.clone(), Standing::Working))
+            .collect();
+        assert_eq!(
+            tier.room_parts(Standing::Served),
+            2,
+            "six behind it take one part"
+        );
+        assert_eq!(tier.room_parts(Standing::Working), 12);
+        for x in &mut behind[1..] {
+            x.stand(Standing::Resting);
+        }
+        assert_eq!(
+            tier.room_parts(Standing::Working),
+            2,
+            "those with nothing to run take none"
+        );
+        behind[0].end();
+        assert_eq!(tier.room_parts(Standing::Served), 1);
+        assert_eq!(tier.live(), 6, "an ended one is no longer counted");
+        drop(behind);
+        drop(page);
+        assert_eq!(tier.live(), 0);
+        std::fs::remove_dir(&dir).expect("the store named nothing in its directory");
     }
 }
