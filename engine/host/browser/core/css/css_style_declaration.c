@@ -3413,6 +3413,15 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        reads the shift BEFORE the alignment baseline; a cell whose shift did not inherit would answer
        `baseline` for a row the markup aligned to its top.
        `table > tr` is a row of UA_RULE. */
+    /* The section's `thead, tbody, tfoot, tr { border-color: inherit; }`. */
+    { "thead", "border-top-color", "inherit" }, { "thead", "border-right-color", "inherit" },
+    { "thead", "border-bottom-color", "inherit" }, { "thead", "border-left-color", "inherit" },
+    { "tbody", "border-top-color", "inherit" }, { "tbody", "border-right-color", "inherit" },
+    { "tbody", "border-bottom-color", "inherit" }, { "tbody", "border-left-color", "inherit" },
+    { "tfoot", "border-top-color", "inherit" }, { "tfoot", "border-right-color", "inherit" },
+    { "tfoot", "border-bottom-color", "inherit" }, { "tfoot", "border-left-color", "inherit" },
+    { "tr", "border-top-color", "inherit" }, { "tr", "border-right-color", "inherit" },
+    { "tr", "border-bottom-color", "inherit" }, { "tr", "border-left-color", "inherit" },
     { "thead", "baseline-source", "auto" }, { "thead", "alignment-baseline", "middle" },
     { "thead", "baseline-shift", "0px" },
     { "tbody", "baseline-source", "auto" }, { "tbody", "alignment-baseline", "middle" },
