@@ -2965,6 +2965,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/recread.h"
 #include "fixture/msgchain.h"
 #include "fixture/msgorigin.h"
+#include "fixture/msgregexp.h"
 #include "fixture/libstate.h"
 #include "fixture/mixedroot.h"
 #include "fixture/envsink.h"
@@ -3922,6 +3923,7 @@ TF_DOCS[] = {
     { "recread", HTML_RECREAD },
     { "msgchain", HTML_MSGCHAIN },
     { "msgorigin", HTML_MSGORIGIN },
+    { "msgregexp", HTML_MSGREGEXP },
     { "libstate", HTML_LIBSTATE },
     { "mixedroot", HTML_MIXEDROOT },
     { "envsink", HTML_ENVSINK },

@@ -650,6 +650,15 @@ int concolic_head_is_payloads(const char *head);
    the component's prefix. NULL where no program facet is filed on the read or a member holds a unit the
    component's alphabet cannot spell. A proposal, decided by re-execution. */
 ConcolicCompose *concolic_compose_value(const char *root);
+/* The compositions of an origin the attacker can own that meets what the running flow filed on its read of the
+   principal `src` (a message's `origin`), a match against a RegExp among it, each handed to `cb` in the order they are
+   to be tried, owned by it: a host under the attacker's site, then a registrable domain with a letter the page's own
+   program names nowhere, so its check admits that domain beside the one it was written for; under `https:`, then
+   `http:`. Answers how many: 0, calling nothing, where no program is filed there.
+   Named residual. Not covered: a public suffix of more than one label (`example.co.uk`), whose last two labels no
+   one registers. Next diff builds: the registrable domain read off the Public Suffix List the host already holds.
+   Absence shows as: a message proof posted from a two-label name that is a public suffix. */
+int         concolic_path_origins(const char *src, void (*cb)(void *ud, ConcolicCompose *c), void *ud);
 /* Runs `c`'s next units as the running flow's work, each charged (THREAD_WORK_STRING_DOMAIN) and followed by a
    rest offer: 1 composed, 0 when the policy took the thread. Asserts `c` is not composed. */
 int         concolic_compose_step(ConcolicCompose *c);
