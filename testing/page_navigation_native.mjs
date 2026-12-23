@@ -1,7 +1,7 @@
 // The window follows the page: apiclient-host --scripted-window clicks links, a form and buttons of loopback pages on two
 // origins and the toolbar's Back and Forward, and each act is made on the page the last one led to, so a page the window
 // did not go on to answers none of them. The rows compare the documents the two servers were asked for, in order, with
-// what the acts lead to, and pass when each page left said so (pagehide) and no instance is gone.
+// what the acts lead to, and a popup the first page opened says what its opener shows meanwhile.
 //
 //   node testing/page_navigation_native.mjs --host <apiclient-host> --engine <qjs.cwasm> [--log <file>]
 "use strict";
@@ -21,24 +21,27 @@ if (!args.host || !args.engine) {
 // Each page fills three bands of the window with what a click on them does.
 const page = (name, first, second = '', third = '') => `<!doctype html><title>${name}</title>
 <style>body { margin: 0 } body > * { position: absolute; left: 0; width: 600px; height: 180px; margin: 0 }
-a, button { display: block; width: 100%; height: 100% }</style>
-<div style="top: 60px">${first}</div><div style="top: 260px">${second}</div><div style="top: 460px">${third}</div>
-<script>addEventListener('pagehide', () => navigator.sendBeacon('/left/${name}'));</script>`;
+a, form, button { display: block; width: 100%; height: 100% }</style>
+<div style="top: 60px">${first}</div><div style="top: 260px">${second}</div><div style="top: 460px">${third}</div>`;
 const link = (to) => `<a href="${to}">${to}</a>`;
 const run = (js) => `<button onclick="${js}">${js}</button>`;
 let far = '';
 const PAGES = {
-  '/start': () => page('start', link('/two')),
+  '/start': () => page('start', link('/two'), run("window.open('/popup')")),
+  // Says whose document its opener shows, as often as that changes.
+  '/popup': () => `<!doctype html><title>popup</title><script>let last;
+const now = () => { if (opener.closed) return 'closed'; try { return 'open ' + opener.location.pathname; } catch (e) { return e.name; } };
+setInterval(() => { const s = now(); if (s !== last) navigator.sendBeacon('/opener/' + encodeURIComponent(last = s)); }, 200);</script>`,
   '/two': () => page('two', link(far + '/far'), run('history.back()'), run("location.replace('/moved')")),
   '/far': () => page('far', '<form method=post action=/posted><input type=hidden name=q value=x><button>send</button></form>'),
   '/posted': () => page('posted', ''),
   '/landed': () => page('landed', ''),
 };
-const asked = [], left = [];
+const asked = [], openers = [];
 const serve = (origin) => new Promise((ready) => {
   const s = createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
-    if (path.startsWith('/left/')) left.push(path.slice(6));
+    if (path.startsWith('/opener/')) openers.push(decodeURIComponent(path.slice(8)));
     if (PAGES[path] || path === '/moved') asked.push(`${req.method} ${origin}${path}`);
     if (path === '/moved') { res.writeHead(302, { Location: far + '/landed' }); return res.end(); }
     res.writeHead(200, { 'Content-Type': PAGES[path] ? 'text/html' : 'application/json', 'Cache-Control': 'no-store' });
@@ -53,6 +56,7 @@ const click = (x, y) => [`move ${x} ${y}`, 'press', 'release', 'wait 4000'];
 const BACK = click(22, 54), FORWARD = click(54, 54), FIRST = click(200, 220), SECOND = click(200, 420), THIRD = click(200, 620);
 const STEPS = [
   ['the address given', ['wait 8000'], 'GET near/start'],
+  ['a popup', SECOND, 'GET near/popup'],
   ['a link', FIRST, 'GET near/two'],
   ['a link to another origin', FIRST, 'GET far/far'],
   ['a form sent there', FIRST, 'POST far/posted'],
@@ -89,8 +93,9 @@ for (const [what, , ...documents] of STEPS) {
   rows.push([`${what} loads ${documents.join(', then ')}`, got.join() === documents.join(), `asked for ${got.join(', ') || 'nothing'}`]);
 }
 rows.push(['nothing else is loaded', asked.length === at, asked.slice(at).join(', ')]);
-const leaves = ['start', 'two', 'far', 'posted', 'far', 'two', 'start', 'two', 'landed', 'start'];
-rows.push(['each page left says so', left.join() === leaves.join(), left.join(', ')]);
+const seen = ['open /start', 'open /two', 'SecurityError'];
+rows.push(["the popup's opener is the page's window, whichever document it shows", openers.slice(0, 3).join() === seen.join(),
+           openers.join(', ')]);
 rows.push(['the session ends with status 0 and loses no instance', code === 0 && lost.length === 0, `status ${code}; ${JSON.stringify(lost)}`]);
 for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
 process.exit(rows.every((r) => r[1]) ? 0 : 1);
