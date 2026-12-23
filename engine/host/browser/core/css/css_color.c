@@ -123,6 +123,20 @@ static const CssNamedColor *css_named_color(const char *name)
     return NULL;
 }
 
+bool css_color_named_rgb(const char *text, size_t len, uint32_t *rgb)
+{
+    char name[24];   /* longer than the longest, `lightgoldenrodyellow` */
+    const CssNamedColor *named;
+    size_t i;
+
+    if (len >= sizeof name) return false;
+    for (i = 0; i < len; i++) name[i] = text[i] >= 'A' && text[i] <= 'Z' ? (char)(text[i] - 'A' + 'a') : text[i];
+    name[len] = '\0';
+    if (strlen(name) != len || (named = css_named_color(name)) == NULL) return false;
+    *rgb = named->rgb;
+    return true;
+}
+
 /* ---- CSS Color 4 §10's COLOUR SPACE KEYWORDS -----------------------------------------------------------------
  *
  * ONE TABLE, BOTH DIRECTIONS. `color()`'s grammar names ten keywords for nine spaces, and §16.5 serializes a

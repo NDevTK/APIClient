@@ -138,6 +138,7 @@
 #include "core/css/css_value_parse.h"
 #include "core/css/css_page.h"
 #include "core/css/css_property_numeric.h"
+#include "core/css/css_flow_hints.h"
 #include "core/css/css_presentational_hints.h"
 #include "core/css/css_rule.h"
 #include "core/css/css_scope.h"
@@ -3190,6 +3191,8 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        the other attribute-conditional rules below. */
     { "address", "display", "block" }, { "blockquote", "display", "block" },
     { "center", "display", "block" }, { "dialog", "display", "block" },
+    /* "center text within themselves ... and to align descendants to the center", in Chrome's value for both. */
+    { "center", "text-align", "-webkit-center" },
     { "div", "display", "block" },   { "figure", "display", "block" },
     { "figcaption", "display", "block" }, { "footer", "display", "block" },
     { "form", "display", "block" },  { "header", "display", "block" },
@@ -3256,6 +3259,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "plaintext", "font-family", "monospace" }, { "plaintext", "white-space", "pre" },
     { "pre", "font-family", "monospace" },       { "pre", "white-space", "pre" },
     { "xmp", "font-family", "monospace" },       { "xmp", "white-space", "pre" },
+    { "nobr", "white-space", "nowrap" },
     /* HTML §15.3.4 Phrasing content's `code, kbd, samp, tt { font-family: monospace; }` */
     { "code", "font-family", "monospace" }, { "kbd", "font-family", "monospace" },
     { "samp", "font-family", "monospace" }, { "tt", "font-family", "monospace" },
@@ -3287,6 +3291,10 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     /* HTML §15.3.8 Tables — all nine box types, because a `<tbody>` reading `inline` is not a table this engine
        cannot lay out, it is a box CSS 2 §9.2 says exists nowhere in a table. */
     { "table", "display", "table" }, { "caption", "display", "table-caption" },
+    { "table", "box-sizing", "border-box" }, { "table", "border-spacing", "2px" }, { "table", "border-collapse", "separate" },
+    /* Chrome 159.0.8154.112's -webkit-center for the section's `caption` rule, and its `th`, which core/css/
+       css_computed_value.c computes. */
+    { "caption", "text-align", "-webkit-center" }, { "th", "text-align", "-internal-center" },
     { "colgroup", "display", "table-column-group" }, { "col", "display", "table-column" },
     { "thead", "display", "table-header-group" }, { "tbody", "display", "table-row-group" },
     { "tfoot", "display", "table-footer-group" }, { "tr", "display", "table-row" },
@@ -3351,35 +3359,13 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "td", "baseline-shift", "inherit" },
     { "th", "baseline-source", "inherit" }, { "th", "alignment-baseline", "inherit" },
     { "th", "baseline-shift", "inherit" },
-    /* HTML §15.3.11 "The hr element"' MARGINS, two of the six declarations that section states over the bare
-       type selector `hr`:
-         hr {
-           color: gray;
-           border-style: inset;
-           border-width: 1px;
-           margin-block: 0.5em;
-           margin-inline: auto;
-           overflow: hidden;
-         }
-       `auto` SURVIVES core/layout/used_value.c BECAUSE OF THE ROW THAT IS NOT HERE, which is worth stating
-       because it looks like luck: an `<hr>` is `display: block` with no `width` row, so CSS 2.1 §10.3.3
-       "Block-level, non-replaced elements in normal flow"' rule 5 applies — "if 'width' is set to 'auto', any
-       other 'auto' values become '0'" — and both inline margins are 0, which is what a browser gives a
-       full-width rule too. The arm that would abort is §10.3.7's, and only an ABSOLUTELY POSITIONED box
-       reaches it.
-       WHAT IS NOT COVERED — the section's `border-style: inset` and `border-width: 1px`, which are what a
-       browser PAINTS an `<hr>` as, and they are held out by the RASTERIZER rather than by this table:
-       core/paint/display_list_raster.c DFAILs by name on it, in that file's own words — "a `groove`,
-       `ridge`, `inset` or `outset` border side reached the rasterizer, which draws only CSS 2.1 §8.5.3's
-       `solid`" — so these two rows would abort every document containing an `<hr>` rather than draw one.
-       WHAT THE NEXT DIFF BUILDS: a lightening and a darkening entry in core/css/css_color.h, which that
-       crash names as the
-       missing thing and which this file cannot supply. HOW ITS ABSENCE WOULD SHOW: an `<hr>` occupies the
-       right amount of vertical space in a rendered document and paints no line in it, so a page divided by
-       rules reads as one column of prose with gaps at the divisions.
-       THE SPACE IS NOT THE LINE AND LANDING IT TAKES NOTHING AWAY — an `<hr>` had `margin: 0` and a 0 content
-       height, so it occupied no space at all and separated nothing; it now separates its neighbours by the
-       1em a browser gives them, and is still invisible. */
+    /* HTML §15.3.11 "The hr element" */
+    { "hr", "color", "gray" },
+    { "hr", "border-top-style", "inset" }, { "hr", "border-top-width", "1px" },
+    { "hr", "border-right-style", "inset" }, { "hr", "border-right-width", "1px" },
+    { "hr", "border-bottom-style", "inset" }, { "hr", "border-bottom-width", "1px" },
+    { "hr", "border-left-style", "inset" }, { "hr", "border-left-width", "1px" },
+    { "hr", "overflow-x", "hidden" },         { "hr", "overflow-y", "hidden" },
     { "hr", "margin-block-start", "0.5em" },  { "hr", "margin-block-end", "0.5em" },
     { "hr", "margin-inline-start", "auto" },  { "hr", "margin-inline-end", "auto" },
     /* HTML §15.3.10 Form controls, HTML §15.3.12 The fieldset and legend elements, and HTML §15.5's widget sections. An
@@ -4235,6 +4221,9 @@ static const struct {
     /* HTML §15.3.8 Tables, whose `vertical-align: middle` is css-inline-3 §4.2's three longhands. */
     { "table > tr", false,
       { { "baseline-source", "auto" }, { "alignment-baseline", "middle" }, { "baseline-shift", "0px" } } },
+    { "table", true, { { "font-weight", "initial" }, { "font-style", "initial" }, { "font-variant-caps", "initial" } } },
+    { "table", true, { { "font-size", "initial" }, { "line-height", "initial" }, { "text-align", "initial" } } },
+    { "table", true, { { "white-space", "initial" } } },
     { "li", true, { { "list-style-position", "inside" } } },
     { "li dir,li menu,li ol,li ul", true, { { "list-style-position", "outside" } } },
     { UA_IN_ITEMS " dir," UA_IN_ITEMS " menu," UA_IN_ITEMS " ol," UA_IN_ITEMS " ul," UA_IN_ITEMS " li", true,
@@ -4327,6 +4316,7 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
 {
     size_t n = 0;
     const lxb_char_t *tag = lxb_dom_element_local_name(el, &n);
+    const lxb_dom_node_t *document = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
     const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi;
     bool display_important = false, table_display = false;
     CssdUaForm form;
@@ -4394,8 +4384,19 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     if (unicode_bidi != NULL)
         css_cascaded_style_add_held(s, "unicode-bidi", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     unicode_bidi);
+    /* HTML §15.3.8's quirks rule `table { color: initial; }` as Chrome 159.0.8154.112 computes it: the page's `text`. */
+    if (n == 5 && memcmp(tag, "table", 5) == 0 && lxb_dom_interface_node(el)->ns == LXB_NS_HTML &&
+        lxb_dom_interface_node(el)->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS) {
+        char text[HTML_LEGACY_COLOR_MAX];
+        const bool own = css_flow_hints_page_color(document, "text", text);
+
+        css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? text : "initial");
+    }
     if (cssd_ua_any_link(el, tag, n)) {
-        css_cascaded_style_add_held(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "LinkText");
+        char link[HTML_LEGACY_COLOR_MAX];
+        const bool own = css_flow_hints_page_color(document, "link", link);
+
+        css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? link : "LinkText");
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     "underline");
     }
