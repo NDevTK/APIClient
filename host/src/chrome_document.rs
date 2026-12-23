@@ -105,8 +105,7 @@ border-bottom: 1px solid #dadce0; }\
 .button.off { color: #bdc1c6; }\
 .button.none { display: none; }\
 #omnibox { flex-grow: 1; height: 30px; line-height: 30px; margin-left: 6px; padding: 0 14px; \
-background: #f1f3f4; cursor: text; border-radius: 15px; white-space: nowrap; overflow: hidden; \
-user-select: text; }\
+background: #f1f3f4; cursor: text; border-radius: 15px; white-space: nowrap; overflow: hidden; }\
 #omnibox.editing { background: #ffffff; border: 2px solid #1a73e8; line-height: 26px; }\
 #omnibox.all #address { background: #b3d4fc; }\
 #caret { display: inline-block; width: 1px; height: 16px; vertical-align: top; background: #1a73e8; }\
