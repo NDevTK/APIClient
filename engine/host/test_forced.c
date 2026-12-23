@@ -2578,6 +2578,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
 #include "fixture/personfragment.h"
@@ -2629,6 +2630,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
 #include "fixture/resolvedmargin.h"
+#include "fixture/gridtight.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -2934,6 +2936,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/fpakey.h"
 #include "fixture/uspreckey.h"
 #include "fixture/msglang.h"
+#include "fixture/msglist.h"
 #include "fixture/fpaselect.h"
 #include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
@@ -3494,6 +3497,7 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
     { "personfragment", HTML_PERSONFRAGMENT },
@@ -3545,6 +3549,7 @@ TF_DOCS[] = {
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
+    { "gridtight", HTML_GRIDTIGHT },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
@@ -3876,6 +3881,7 @@ TF_DOCS[] = {
     { "fpakey", HTML_FPAKEY },
     { "uspreckey", HTML_USPRECKEY },
     { "msglang", HTML_MSGLANG },
+    { "msglist", HTML_MSGLIST },
     { "fpaselect", HTML_FPASELECT },
     { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },

@@ -8703,6 +8703,18 @@ void cssom_install_style_attribute(JSContext *ctx, JSValueConst proto)
     idl_install_accessor(ctx, proto, "style", js_el_get_style, 0, g_put_forwards_id);
 }
 
+void cssom_set_inline_property(JSContext *ctx, JSValueConst el, const char *name, const char *value)
+{
+    JSValue style = js_el_get_style(ctx, el, 0), block;
+
+    CHECK(!JS_IsException(style), "cssom: OOM reaching an element's style attribute");
+    block = cssd_block(ctx, style);
+    CHECK(!JS_IsException(block), "cssom: an element's style attribute has no declaration block");
+    cssd_write_declaration(ctx, block, name, CSSD_WRITE_VALUE, value, false, JS_UNDEFINED);
+    JS_FreeValue(ctx, block);
+    JS_FreeValue(ctx, style);
+}
+
 void cssom_install(JSContext *ctx, JSValueConst global)
 {
     JSValue base = realm_value_get(ctx, g_declaration_proto_slot);

@@ -806,6 +806,7 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, bool for
                "core/dom/element_view.h's has-a-box predicate is where an element outside a rendered tree "
                "leaves, and the two answers have come apart",
                box_subject(el, nbuf, sizeof nbuf));
+        layout_job_read_viewport_scroll();
         *out = css_px(viewport_window_scroll(dctx, vertical));
         return true;
     case USED_VALUE_ABS_CB_PADDING_EDGE: {

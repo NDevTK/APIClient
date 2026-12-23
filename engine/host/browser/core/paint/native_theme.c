@@ -6,6 +6,7 @@
 #include "core/canvas/canvas_path.h"
 #include "core/graphics/raster_stroke.h"
 #include "core/graphics/rasterizer.h"
+#include "core/layout/box_resizer.h"
 #include "core/paint/native_theme.h"
 
 void native_theme_part_size(NativeThemePart part, CssPx *width, CssPx *height)
@@ -268,4 +269,32 @@ void native_theme_paint_menu_list_arrow(DisplayList *out, const CssPx rect[4], d
     nt_op(&p, CANVAS_PATH_OP_LINE, (const double[]){ x + 4, y + 4 }, 2);
     nt_op(&p, CANVAS_PATH_OP_LINE, (const double[]){ x + 8, y }, 2);
     nt_mark(out, rect, &p, 2, color);
+}
+
+static void nt_pixel(DisplayList *out, double x, double y, double grey)
+{
+    DisplayMark m;
+
+    memset(&m, 0, sizeof m);   /* a published frame writes its marks by value, padding included */
+    m.kind = DISPLAY_MARK_FILL_RECT;
+    m.rect[0] = display_px(css_px(x));
+    m.rect[1] = display_px(css_px(y));
+    m.rect[2] = m.rect[3] = display_px(css_px(1.0));
+    m.color = css_color_make(CSS_COLOR_SPACE_SRGB, grey, grey, grey, 0.6, 0u, true);
+    display_list_append(out, &m);
+}
+
+/* The pixels Chrome 159.0.8154.112's aliased one pixel strokes cover: lines 7 and 3 pixels long, 2 from the corner's edges.
+   Named residual. Not covered: a device pixel ratio other than 1, whose strokes are drawn in device pixels there. Next diff
+   builds: the strokes as paths with no antialiasing. Absence shows as: a coarser corner on a dense screen. */
+void native_theme_paint_resizer(DisplayList *out, double left, double top, bool on_left)
+{
+    static const int LONG[] = { 7, 3 };
+    const double bottom = top + BOX_RESIZER_SIZE;
+
+    for (int light = 0; light < 2; light++)
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < LONG[k] - light; i++)
+                nt_pixel(out, on_left ? left + 2 + i : left + BOX_RESIZER_SIZE - 3 - i, bottom - 2 - LONG[k] + light + i,
+                         light ? 1.0 : 0.0);
 }
