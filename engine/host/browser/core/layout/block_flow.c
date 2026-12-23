@@ -3595,6 +3595,10 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
        containment. */
     if (layout_text_control_default_size(el, &inline_size, out)) return true;
     if (list_box_is(el)) return list_box_content_block_size_ask(el, out);
+    if (used_value_height_is_none_in_sized_cell(el)) {
+        *out = css_px(0.0);
+        return true;
+    }
     if (!scroll_bars_measure_begin(&m, el)) return false;
     done = bf_auto_height_ask(el, out);
     scroll_bars_measure_end(&m);
