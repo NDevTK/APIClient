@@ -2837,7 +2837,7 @@ static bool bp_outside_marker(BpState *st, lxb_dom_element_t *el)
 {
     const BlockFlowRun whole = { NULL, NULL };
     lxb_dom_element_t *marker;
-    const LineBoxAvailableWidth none = line_box_available_width_stated(css_px(0));
+    LineBoxAvailableWidth fits;
     CssPx rect[4], baseline, width, text_baseline, unused, rise, lead, edge, out;
     ListMarkerImage image;
     bool rtl;
@@ -2863,10 +2863,12 @@ static bool bp_outside_marker(BpState *st, lxb_dom_element_t *el)
         return rtl ? bp_marker_symbol(st, marker, edge, css_px_add(edge, out), baseline)
                    : bp_marker_symbol(st, marker, css_px_sub(edge, out), edge, baseline);
     }
-    if (!line_box_sequence_caret(marker, whole, none, 0, false, &unused, &text_baseline)) return true;
-    /* The text is laid out in the width its box shrinks to fit. */
-    out = list_marker_outside_offset(marker, width = used_value_content_px(marker, false));
-    return bp_context_text(st, marker, whole, none, rtl ? css_px_add(edge, css_px_sub(out, width)) : css_px_sub(edge, out),
+    /* The text is laid out in the width its box shrinks to fit, so a right to left one overflows no line's left edge. */
+    width = used_value_content_px(marker, false);
+    fits = line_box_available_width_stated(width);
+    if (!line_box_sequence_caret(marker, whole, fits, 0, false, &unused, &text_baseline)) return true;
+    out = list_marker_outside_offset(marker, width);
+    return bp_context_text(st, marker, whole, fits, rtl ? css_px_add(edge, css_px_sub(out, width)) : css_px_sub(edge, out),
                            css_px_sub(baseline, text_baseline));
 }
 
@@ -2884,7 +2886,7 @@ static bool bp_outside_marker_ask(lxb_dom_element_t *el)
     return box_first_baseline_ask(el, &has, &unused) &&
            (list_marker_symbol(marker) != LIST_MARKER_SYMBOL_NONE ||
             (used_value_content_ask(marker, false, &unused) &&
-             line_box_text_ask(marker, whole, line_box_available_width_stated(css_px(0)))));
+             line_box_text_ask(marker, whole, line_box_available_width_stated(unused))));
 }
 
 /* The caret of the editing host `el` where it has no content, on the line it has all the same. */
