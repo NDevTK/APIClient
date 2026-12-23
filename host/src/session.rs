@@ -464,6 +464,8 @@ struct TopLevel {
     opener: Option<(String, Opener)>,
     /// Whether a peer holds a WindowProxy for its navigable.
     referenced: bool,
+    /// Whether that navigable is the traversable the window presents.
+    presented: bool,
     record: DocRecord,
     sandbox: u16,
     /// The asking flow's reply clock.
@@ -482,6 +484,8 @@ struct NewDocument<'a> {
     html: Vec<u8>,
     facts: InitFacts<'a>,
     referenced: bool,
+    /// Whether the window presents its traversable, once the document that asked is left.
+    presented: bool,
     cookies: Option<String>,
     clock: u64,
     what: &'a str,
@@ -753,6 +757,19 @@ struct Last {
     picture: Picture,
 }
 
+/// A document a navigation of the presented page's own leads to, seated in another instance, whose scripts wait until the
+/// page's instance states that the navigation goes on to it (`history.leave`) and has unloaded its own document.
+struct Arriving {
+    from: InstanceId,
+    at: InstanceId,
+    cluster: (GroupId, AgentClusterKey),
+    document: String,
+    url: String,
+    /// The display's last reading as it was seated, and the person's resizes since.
+    display_call: u32,
+    resizes: Vec<PersonAct>,
+}
+
 /// Where the person's world is shown: the window's sink for its pictures, and the instance holding the
 /// person's top-level document once one is seated.
 struct PageView {
@@ -765,6 +782,7 @@ struct PageView {
     /// The document the person's top-level traversable shows, by name: the root's first, or the one a navigation of the
     /// page's own made since.
     page: Option<String>,
+    arriving: Option<Arriving>,
     /// The instance whose document the person navigated away from, until the navigation's document is seated:
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
     /// applied leaves it in place.
@@ -1533,6 +1551,16 @@ impl PageView {
             kind: Ask::Leave,
         });
         (self.panel.link.confirm)(c);
+    }
+
+    /// `document` at `url` is the page from now on, and loads.
+    fn shows(&mut self, document: String, url: &str) {
+        self.page = Some(document);
+        self.shown.address = url.to_owned();
+        self.shown.can_back = self.history.can_go_back();
+        self.shown.can_forward = self.history.can_go_forward();
+        self.shown.loading = true;
+        self.show_state();
     }
 
     /// The document the person sees and its picture, while its instance presents the page still.
@@ -2450,6 +2478,7 @@ impl Session {
             raise: window.raise,
             root: None,
             page: None,
+            arriving: None,
             leaving: None,
             check: None,
             proof: None,
@@ -2743,11 +2772,44 @@ impl Session {
     /// The document instance `old` held stopped holding back the one that replaced it: its unload ended, or the
     /// instance ended with it, as Chrome commits once the renderer it waited on is gone.
     fn unload_ended(&mut self, old: InstanceId) {
+        // One that ended before its navigation went on to a document leaves that document unshown.
+        if self
+            .view
+            .as_ref()
+            .and_then(|v| v.arriving.as_ref())
+            .is_some_and(|a| a.from == old)
+        {
+            self.discard_arriving();
+        }
         for x in &mut self.instances {
             if x.after_unload == Some(old) {
                 x.after_unload = None;
             }
         }
+    }
+
+    /// The document seated for a navigation of the page's own that will not go on to it, none of whose scripts ran, is
+    /// ended with its instance, as Chrome discards the speculative frame of a navigation another replaced.
+    fn discard_arriving(&mut self) {
+        let Some(a) = self.view.as_mut().and_then(|v| v.arriving.take()) else {
+            return;
+        };
+        let i = self.index_of(a.at);
+        let x = &mut self.instances[i];
+        if x.state == State::Gone {
+            return;
+        }
+        let why = x
+            .process
+            .shutdown_for_bad_message(EngineFailure("its navigation was replaced".to_owned()));
+        eprintln!(
+            "[host] @DISCARDED {}",
+            serde_json::json!({"instance": a.at.0, "document": a.document, "url": a.url, "why": why.0})
+        );
+        x.state = State::Gone;
+        x.inbox.clear();
+        self.held.end(a.at);
+        self.reg.release_cluster(a.cluster.0, &a.cluster.1);
     }
 
     /// The window closed, once, as the session begins to stop: nothing may keep it open any more (every unload check
@@ -2778,6 +2840,7 @@ impl Session {
         if ending {
             return;
         }
+        self.discard_arriving();
         for i in 0..self.instances.len() {
             let x = &self.instances[i];
             if !x.observed || x.state.ended() || x.left || out.values().any(|&k| k == i) {
@@ -3226,6 +3289,12 @@ impl Session {
                     );
                     v.display_call = call;
                     self.environment.push_str(reading);
+                    if let Some(a) = &mut v.arriving {
+                        a.resizes.push(PersonAct::Resize {
+                            call,
+                            reading: reading.clone(),
+                        });
+                    }
                     v.owed.push_back((None, act));
                 }
                 // Chromium binds F12 to the developer tools' toggle, which the browser handles before the page or
@@ -3797,6 +3866,7 @@ impl Session {
         }
         v.owed.clear();
         v.history.document_gone();
+        self.discard_arriving();
         self.navigate(address, cache_mode, Some(id));
     }
 
@@ -4151,12 +4221,54 @@ impl Session {
             "[host] @PAGE {}",
             serde_json::json!({"document": document, "handling": format!("{handling:?}"), "instance": at.0, "url": url})
         );
-        v.page = Some(document);
-        v.shown.address = url.to_owned();
-        v.shown.can_back = v.history.can_go_back();
-        v.shown.can_forward = v.history.can_go_forward();
-        v.shown.loading = true;
-        v.show_state();
+        v.shows(document, url);
+        self.discard_arriving();
+        Ok(())
+    }
+
+    /// A navigation of the presented page's own goes on to `document`, which the zone seated in another instance for it:
+    /// that instance presents the page from now on, and the one left unloads its document as after the person's
+    /// navigation. Which instance and address those are is the zone's record of the navigation; one it seated nothing
+    /// for is refused, and one the page has gone on from since is dropped.
+    fn page_left(
+        &mut self,
+        i: usize,
+        handling: Application,
+        document: &str,
+    ) -> Result<(), EngineFailure> {
+        let from = self.instances[i].id;
+        let Some(v) = self.view.as_mut().filter(|v| v.root == Some(from)) else {
+            eprintln!(
+                "[host] @HISTORYLOADDROPPED {}",
+                serde_json::json!({"document": document, "why": "the instance no longer holds the traversable's document"})
+            );
+            return Ok(());
+        };
+        let Some(a) = v
+            .arriving
+            .take_if(|a| a.from == from && a.document == document)
+        else {
+            return Err(EngineFailure(format!(
+                "history.leave names {document}, which the zone seated for no navigation of the page"
+            )));
+        };
+        v.history
+            .loaded(handling, &a.url)
+            .map_err(|why| EngineFailure(format!("history.leave: {why}")))?;
+        eprintln!(
+            "[host] @PAGE {}",
+            serde_json::json!({"document": a.document, "handling": format!("{handling:?}"), "instance": a.at.0, "url": a.url})
+        );
+        v.root = Some(a.at);
+        v.root_call = a.display_call;
+        v.check = None;
+        // What the person did to the document left is no act of the next one; the window's size is.
+        v.owed.clear();
+        v.owed.extend(a.resizes.into_iter().map(|r| (None, r)));
+        v.shows(a.document, &a.url);
+        if !self.person_left(from) {
+            self.unload_ended(from);
+        }
         Ok(())
     }
 
@@ -4715,10 +4827,22 @@ impl Session {
         }
     }
 
-    /// The person's root instance `at` ended: every solving instance re-executing its world takes no act after
-    /// those relayed, and an act whose document the re-execution never created is stated unperformed.
+    /// The person's instance `at` ended: where it was the last of its world, every solving instance re-executing that
+    /// world takes no act after those relayed, and an act whose document the re-execution never created is stated unperformed.
     fn person_world_ended(&mut self, at: InstanceId) {
-        let Some(r) = self.replays.remove(&at) else {
+        let group = self.reg.group(at);
+        // The page's own navigations keep its world in the group: it goes on in the instances still running there.
+        let goes_on = self
+            .instances
+            .iter()
+            .any(|x| x.id != at && x.observed && !x.state.ended() && self.reg.group(x.id) == group);
+        let key = self
+            .replays
+            .iter()
+            .find(|(_, r)| Some(r.person) == group)
+            .map(|(&k, _)| k)
+            .filter(|_| !goes_on);
+        let Some(r) = key.and_then(|k| self.replays.remove(&k)) else {
             return;
         };
         let Some(solving) = r.solving else {
@@ -5480,6 +5604,7 @@ impl Session {
                 document,
                 url,
             } => self.page_loaded(i, handling, document, &url),
+            Effect::HistoryLeave { handling, document } => self.page_left(i, handling, &document),
             Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
             Effect::NavigationRestart => self.restart_navigation(i),
             Effect::ProofRan => self.proof_ran(i),
@@ -6345,6 +6470,7 @@ impl Session {
                 group,
                 opener,
                 referenced,
+                presented: false,
                 record,
                 sandbox,
                 clock: c.clock,
@@ -6490,6 +6616,14 @@ impl Session {
                 .group(at)
                 .expect("the registry holds the navigating instance")
         };
+        // The zone's own record says whose navigable the outgoing document is of: the page's, or a popup's.
+        let presented = self.view.as_ref().is_some_and(|v| {
+            v.root == Some(at)
+                && v.page
+                    .as_ref()
+                    .and_then(|page| self.reg.asker(at, page))
+                    .is_some_and(|page| page.record.name == nav.record.name)
+        });
         // Named residual. Not covered: the initiator's policy container the record carries reaches a top-level
         // document as none (top_level_facts). Next diff hands it to that document's facts. Its absence shows as
         // a top-level local-scheme document another instance seats answering with no CSP its initiator's
@@ -6501,6 +6635,7 @@ impl Session {
             group,
             opener,
             referenced: !p.swap,
+            presented,
             record,
             // HTML §7.1.5: the engine's statement can only add flags to the zone's record of the navigable.
             sandbox: nav.sandbox | p.sandbox,
@@ -6849,6 +6984,7 @@ impl Session {
             html: bytes,
             facts,
             referenced: true,
+            presented: false,
             cookies,
             clock: c.clock,
             what: &what,
@@ -6923,6 +7059,7 @@ impl Session {
             html: bytes,
             facts,
             referenced: t.referenced,
+            presented: t.presented,
             cookies,
             clock: t.clock,
             what: &t.what,
@@ -6993,6 +7130,14 @@ impl Session {
             d.seated.record.url.clone(),
             d.seated.record.origin.clone(),
         );
+        // Named residual. Not covered: a page that goes to an origin another instance of its group already hosts, which is
+        // seated apart from it: the document it left there, or a popup's or a frame's. Next diff joins it to that
+        // instance and has it present the joined document. Absence shows as: a page back at an origin whose popup is still
+        // open reaching that popup as if it were of another origin.
+        if d.presented {
+            self.discard_arriving();
+            self.reg.release_cluster(d.group, &d.cluster);
+        }
         if let Some(holder) = self.reg.cluster(d.group, &d.cluster) {
             self.reg.seat(holder, d.seated);
             eprintln!(
@@ -7027,6 +7172,9 @@ impl Session {
         // A solving instance of a group re-executing the person's world takes the acts on its documents.
         let replays = !observed && self.replays_person(d.group);
         let seated = learn(&mut process, &known).and_then(|()| {
+            if d.presented {
+                process.qjs_set_presented()?;
+            }
             if replays {
                 process.qjs_set_replays_person()?;
             }
@@ -7048,6 +7196,7 @@ impl Session {
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("a provisioned engine process ended while it was seated".to_owned())
         })?);
+        let cluster = (d.group, d.cluster.clone());
         self.reg
             .add_instance(id, d.group, d.cluster, origin.clone());
         debug_assert_eq!(
@@ -7076,7 +7225,7 @@ impl Session {
             id,
             process,
             observed,
-            url,
+            url: url.clone(),
             residue: key,
             reporter,
             stamp: stamp_of(&origin),
@@ -7094,7 +7243,7 @@ impl Session {
             close_until: None,
             quits_owed: 0,
             resumed_reading: None,
-            after_unload: None,
+            after_unload: d.presented.then_some(d.by),
             crossed: BTreeSet::new(),
             seated: Instant::now(),
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
@@ -7102,6 +7251,18 @@ impl Session {
             handed: VecDeque::new(),
             clipboard: Access::default(),
         });
+        if d.presented {
+            let v = self.view.as_mut().expect("a page is presented by a window");
+            v.arriving = Some(Arriving {
+                from: d.by,
+                at: id,
+                cluster,
+                document: name.clone(),
+                url,
+                display_call: v.display_call,
+                resizes: Vec::new(),
+            });
+        }
         self.release_held_acts(d.group, &name);
         Ok(())
     }

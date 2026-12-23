@@ -6,6 +6,7 @@
 //! them needs is the zone's fetch, which asks the egress decision as every act does. A presented instance's
 //! `history.step` states a history step its document applied (core/frame/session_history.c's sh_notify_applied),
 //! its `history.load` that a navigation of the page's own made another document of the instance the page's,
+//! its `history.leave` that one made a document the zone seated in another instance the page's,
 //! its `unload.checked` that HTML §7.4.2.4's check if unloading is canceled ended for the person's navigation, an
 //! instance of the person's world's `quit.checked` that its checks for the person's request to close the browser
 //! ended, and the left instance's `unload.done` that the unload of the document the navigation replaced ended.
@@ -424,6 +425,12 @@ pub enum Effect {
         handling: Application,
         document: String,
         url: String,
+    },
+    /// `history.leave`: a navigation of the presented page's own replaced its document by `document`, which the zone
+    /// seated in another instance.
+    HistoryLeave {
+        handling: Application,
+        document: String,
     },
     /// `navigation.restart`: the presented document's active entry is no longer one the address the person entered is a
     /// fragment of (Chromium's RestartCrossDocument).
@@ -1249,14 +1256,25 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             url: (*url).to_owned(),
         });
     }
-    if verb == "history.load" {
-        // `history.load <push|replace|reload> <document> <url>`.
+    if verb == "history.load" || verb == "history.leave" {
+        // `history.load <push|replace|reload> <document> <url>`, `history.leave <push|replace|reload> <document>`.
         let handling = match f.get(1) {
             Some(&"push") => Some(Application::Push),
             Some(&"replace") => Some(Application::Replace),
             Some(&"reload") => Some(Application::Reload),
             _ => None,
         };
+        if verb == "history.leave" {
+            let (Some(handling), 3) = (handling, f.len()) else {
+                return Err(EngineFailure(format!(
+                    "a history.leave notice is not a history handling and a document: {line:?}"
+                )));
+            };
+            return Ok(Effect::HistoryLeave {
+                handling,
+                document: f[2].to_owned(),
+            });
+        }
         let url = f
             .get(3)
             .filter(|u| url::Url::parse(u).is_ok_and(|p| p.as_str() == **u));

@@ -91,6 +91,9 @@ void session_history_new_document_activated(JSContext *ctx);
  * with the navigation's `handling` ("push", "replace", or "reload" for §7.4.3's) as `history.load`. Any other
  * navigable's states nothing. */
 void session_history_document_navigated(JSContext *ctx, const char *handling);
+/* The same for a navigation whose Document `incoming` the zone seated in a peer: `history.leave`, on which the zone
+ * presents that one. Its address is the zone's to say. */
+void session_history_document_left(JSContext *ctx, const char *handling, uint32_t incoming);
 
 /* HTML §7.4.4's URL AND HISTORY UPDATE STEPS, given this realm's Document and a new URL — IN TWO HALVES,
  * because step 11 runs the page's code.

@@ -320,6 +320,12 @@ impl Registry {
         );
     }
 
+    /// The agent cluster `cluster` of `group` is held by no instance any more: the next document of it is seated in a
+    /// new one.
+    pub fn release_cluster(&mut self, group: GroupId, cluster: &AgentClusterKey) {
+        self.clusters.remove(&(group, cluster.clone()));
+    }
+
     /// The origin instance `id`'s documents are of; None for an id the registry does not hold.
     pub fn origin(&self, id: InstanceId) -> Option<&Origin> {
         self.instances.get(&id).map(|i| &i.origin)
