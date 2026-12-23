@@ -183,6 +183,8 @@ union LayoutAnswer {
    by the page's boxes for a write to one of them. */
 LayoutJob *layout_job_take(void);
 void layout_job_release(LayoutJob *job);
+/* `job`'s cascade record. BORROWED. */
+CssCascadeRecord *layout_job_cascade_of(LayoutJob *job);
 /* An empty job whose cascade record resolves CSS Transitions Level 1 §3's after-change style; never kept. */
 LayoutJob *layout_job_take_after_change(void);
 /* An input of layout was written that is no cascade input. */
