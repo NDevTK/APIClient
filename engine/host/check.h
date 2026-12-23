@@ -305,12 +305,12 @@ static inline int apiclient_assert_fmt_check(const char *fmt, ...) { (void) fmt;
 static inline const char *apiclient_gap_detail_check(const char *detail) { return detail; }
 
 #if !APICLIENT_DCHECK_AUDIT
-#define CHECK(cond, msg)  do { if (!(cond)) { APICLIENT_ASSERT_EMIT("@WHY", #cond, (msg)); abort(); } } while (0)
-#define CHECK_FAIL(msg)   do { APICLIENT_ASSERT_EMIT("@WHY", "unreachable", (msg)); abort(); } while (0)
+#define CHECK(cond, msg)  do { if (!(cond)) { APICLIENT_ASSERT_EMIT("@E", #cond, (msg)); abort(); } } while (0)
+#define CHECK_FAIL(msg)   do { APICLIENT_ASSERT_EMIT("@E", "unreachable", (msg)); abort(); } while (0)
 
 /* CHECKF / CHECK_FAILF — a CHECK whose reason carries runtime data. Always active, exactly like CHECK. */
-#define CHECKF(cond, ...) do { if (!(cond)) { APICLIENT_ASSERT_EMITF("@WHY", #cond, __VA_ARGS__); abort(); } } while (0)
-#define CHECK_FAILF(...)  do { APICLIENT_ASSERT_EMITF("@WHY", "unreachable", __VA_ARGS__); abort(); } while (0)
+#define CHECKF(cond, ...) do { if (!(cond)) { APICLIENT_ASSERT_EMITF("@E", #cond, __VA_ARGS__); abort(); } } while (0)
+#define CHECK_FAILF(...)  do { APICLIENT_ASSERT_EMITF("@E", "unreachable", __VA_ARGS__); abort(); } while (0)
 #endif
 
 /* DCHECK — dev-only fatal; compiled out in release (side-effect-free condition required). The condition is
