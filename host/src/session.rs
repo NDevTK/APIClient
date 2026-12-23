@@ -5367,6 +5367,12 @@ impl Session {
                         picture: p,
                     });
                     if v.withheld.is_none() && v.last != last {
+                        if replaces || v.last.is_none() {
+                            eprintln!(
+                                "[host] @SHOWN {}",
+                                serde_json::json!({"document": v.page, "instance": at.0, "url": v.shown.address})
+                            );
+                        }
                         v.last = last;
                         recompose = true;
                     }
