@@ -245,7 +245,7 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, residue, arriv
       inheritedCoep, inheritedCoepEndpoint,
       inheritedCoepReportOnly, inheritedCoepReportOnlyEndpoint, inheritedReferrerPolicy,
       parentNavigable, openerNavigable, containerPolicy, ancestorOrigins, frameOwner, creationSandboxFlags,
-      aboutBaseUrl: '',
+      aboutBaseUrl: '', referrer: '-',
     }, cs);
 
     adoptEnvironment(M);
@@ -622,7 +622,7 @@ async function service(e) {
     }
     /* Fetch §2.2.6's response record, through the reply seam that records it: status 200, no headers, one URL. */
     e.reply(id, { status: 200, statusText: 'OK', headers: [], urlList: [fetchArgs.slice(fetchAt)],
-                  computedType: 'text/html', type: 'basic', setCookies: [], held: '-' }, HTML_B);
+                  computedType: 'text/html', type: 'basic', setCookies: [], held: '-', referrer: '' }, HTML_B);
   }
   return { step: r };
 }
