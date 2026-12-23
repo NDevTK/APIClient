@@ -2217,6 +2217,14 @@ static int dec_reply_unrecorded(JSValueConst subject, uint32_t asked) {
     return 1;
 }
 
+/* Whether the running candidate's delivered bytes ask `key` themselves, run as code by another sink on the way: the
+   question is over a name those bytes spell, which the page's recorded path never held. */
+static int dec_delivery_asks(const char *key) {
+    const Flow *f = flow_running();
+
+    return key && f && f->cand_payload && *f->cand_payload && strstr(key, f->cand_payload) != NULL;
+}
+
 static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int restartable, int nonforking,
                       int real_arm, int refined, int *forked, const char *site) {
     uint32_t asked = key ? dec_key_hash(key) : 0;
@@ -2280,8 +2288,8 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
         arm = g_ans->arm[dec_answer_of(key, asked)];
         dec_append(arm, asked, dec_subject_sig(subject));
         g_c++;
-    } else if (arm == DEC_REPLAY_CONTRADICTED) {
-        /* The delivery took an arm the recorded path did not, so this candidate's timeline does not exist from
+    } else if (arm == DEC_REPLAY_CONTRADICTED || (g_c < dec_total() && dec_delivery_asks(key))) {
+        /* The delivery took an arm the recorded path did not, or left it for code of its own, so this candidate's timeline does not exist from
            here: no slot, no fork, and the flow parks before its arm (engine.c's preempt policy answers yes for it)
            to be retired at its next step. A branch's arm parks at its first dispatch; a machine's outcome parks
            at the offer quickjs.c's step driver and its two argument-list chains make after every answer, before
