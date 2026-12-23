@@ -5,6 +5,7 @@
 #include "core/agent_state.h"
 #include "core/realm.h"
 #include "core/css/child_change.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/layout/layout_job.h"   /* the inputs of the kept layout */
@@ -138,7 +139,7 @@ static void vu_children_changed(JSContext *ctx, lxb_dom_node_t *parent)
     DCHECK(parent != NULL && parent->owner_document != NULL,
            "DOM §4.2.3's children changed steps named a parent that has no node document");
     if (!child_change_is_unseen(parent)) visual_update_document_changed(parent->owner_document);
-    else if (node_is_connected(parent)) visual_update_document_titled(parent->owner_document);
+    else if (css_cascade_tree_is_shown(parent)) visual_update_document_titled(parent->owner_document);
 }
 
 void visual_update_init(JSContext *ctx)
