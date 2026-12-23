@@ -7228,23 +7228,34 @@ static uint64_t arm_hash(uint64_t h, const char *s)
     do h = (h ^ (unsigned char)*s) * 1099511628211ull; while (*s++);
     return h;
 }
+typedef struct { const char *src; uint64_t sum; } ArmsDigest;
+/* The digest of the decision `text` (concolic_event_normal), 0 for one over another event than the digest's own. */
+static uint64_t arm_text_hash(const ArmsDigest *d, const char *text)
+{
+    char *own = concolic_event_normal(text, d->src);
+    uint64_t h = own ? arm_hash(14695981039346656037ull, own) : 0;
+
+    free(own);
+    return h;
+}
 static void attacker_arm_one(const Cons *e, void *ud)
 {
-    uint64_t *sum = ud;
+    ArmsDigest *d = ud;
+    uint64_t h;
 
     /* A sum over the entries, since two paths may have come to the same decisions in another order. */
-    if (e->adec && e->adec_over & CONCOLIC_OVER_ATTACKER)
-        *sum += arm_hash(arm_hash(14695981039346656037ull, e->adec) ^ (uint64_t)(e->adec_arm ^ e->adec_neg), "arm");
-    if (e->val && pre_row(e->key, strlen(e->key)) < 0)
-        *sum += arm_hash(arm_hash(arm_hash(14695981039346656037ull, e->key), e->val) ^ (uint64_t)e->valkind, "pin");
+    if (e->adec && e->adec_over & CONCOLIC_OVER_ATTACKER && (h = arm_text_hash(d, e->adec)))
+        d->sum += arm_hash(h ^ (uint64_t)(e->adec_arm ^ e->adec_neg), "arm");
+    if (e->val && pre_row(e->key, strlen(e->key)) < 0 && (h = arm_text_hash(d, e->key)))
+        d->sum += arm_hash(arm_hash(h, e->val) ^ (uint64_t)e->valkind, "pin");
 }
 
-uint64_t concolic_attacker_arms(void)
+uint64_t concolic_attacker_arms(const char *src)
 {
-    uint64_t sum = 0;
+    ArmsDigest d = { src, 0 };
 
-    cons_each(attacker_arm_one, &sum);
-    return sum;
+    cons_each(attacker_arm_one, &d);
+    return d.sum;
 }
 
 void concolic_conditions_each(void (*cb)(void *ud, const char *kind, const char *name), void *ud)
@@ -8210,6 +8221,44 @@ const char *concolic_source_identity(const char *src)
         g_members[m].name = name;
     }
     return g_members[m].name;
+}
+
+/* What a cut display holds before its digest (shape_cut): U+2026 HORIZONTAL ELLIPSIS, then a brace no other display opens so. */
+#define SHAPE_CUT_MARK "\xe2\x80\xa6{#"
+
+/* The row of the event `src` is delivered by, or -1 for a source that is none. */
+static int event_row(const char *src)
+{
+    int row = src_row(src, strlen(src)), m;
+
+    if (row < 0 && (m = member_row_of(src)) >= 0) row = src_row(g_members[m].root, strlen(g_members[m].root));
+    while (row >= 0 && !g_srcs[row].event && g_srcs[row].parent) row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
+    return row >= 0 && g_srcs[row].event ? row : -1;
+}
+
+char *concolic_event_normal(const char *text, const char *src)
+{
+    const int row = event_row(src);
+    const char *own = row >= 0 ? g_srcs[row].src : NULL, *event = row >= 0 ? g_srcs[row].event : NULL, *cut;
+    size_t common = 0, on = own ? strlen(own) : 0, en = own ? strlen(event) : 0, n = 0;
+    char *out;
+
+    if (!own) { out = reclaim_strdup(text); CHECK(out, "concolic: OOM spelling an event's display"); return out; }
+    while (own[common] && own[common] == event[common]) common++;
+    while (common && own[common - 1] != ':') common--;   /* what every event of the sequence begins with */
+    DCHECKF(common > 0, "the event `%s` and its sequence `%s` begin with no name of their own", own, event);
+    out = reclaim_malloc(strlen(text) * (en > on ? en : on) / on + en + 1);
+    CHECK(out, "concolic: OOM spelling an event's display");
+    cut = strstr(text, SHAPE_CUT_MARK);
+    while (*text && text != cut) {
+        if (strncmp(text, own, common)) { out[n++] = *text++; continue; }
+        if (strncmp(text, own, on)) { free(out); return NULL; }
+        memcpy(out + n, event, en);
+        n += en;
+        text += on;
+    }
+    out[n] = 0;
+    return out;
 }
 
 /* The injection identities of the lists unknown Strings were split into, each in concolic_source_sequence's spelling, once:
@@ -13498,7 +13547,7 @@ static char *shape_cut(const char *lead, const uint8_t *d)
     out = reclaim_malloc(head + 5 + 32 + 2);
     if (!out) return NULL;
     memcpy(out, lead, head);
-    memcpy(out + head, "\xe2\x80\xa6{#", 5);   /* U+2026 HORIZONTAL ELLIPSIS, then the braced digest */
+    memcpy(out + head, SHAPE_CUT_MARK, 5);
     for (i = 0; i < 16; i++) {
         out[head + 5 + 2 * i] = HEX[d[i] >> 4];
         out[head + 5 + 2 * i + 1] = HEX[d[i] & 15];

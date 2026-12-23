@@ -979,6 +979,10 @@ const char *concolic_source_identity(const char *src);
    page that walks such a list hands every element to one use, and its length is unknown, so the elements are one
    sequence of values to a search (solve.c's sighting_of_search), whatever the finding is named by. */
 char       *concolic_source_sequence(const char *src);
+/* `text`, a display, with each name of the event `src` is delivered by spelled as its sequence (concolic_source_identity) and
+   the digest of a cut one left out, malloc'd, so the writes two events of one sequence reach the same way spell alike. NULL where
+   it names another event of that sequence; `text` itself for a `src` that is no event. */
+char       *concolic_event_normal(const char *text, const char *src);
 /* One pin this flow made on a principal: the sender identity a delivery must present. `tok` and `kind` are the
    operand the page compared against, `loose` whether the equality was §7.2.13 IsLooselyEqual ( x, y ) rather
    than §7.2.14 IsStrictlyEqual ( x, y ). `subject` is the injection identity of the value compared, which is the
@@ -1766,8 +1770,9 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
 /* …and on a request nobody sent, which the path went on over (engine.c): `request` its `METHOD address`. */
 void concolic_note_unsent(const char *request, int answered);
 /* The running path's decisions over attackers' sources, the arms it assumed of them and the values it pinned them to, as one
-   digest: equal for two paths that decided the same of them, in whatever order. */
-uint64_t    concolic_attacker_arms(void);
+   digest: equal for two paths that decided the same of them, in whatever order. For a `src` that is one event of a sequence
+   its own event is read as the sequence (concolic_event_normal) and the other events' decisions are left out. */
+uint64_t    concolic_attacker_arms(const char *src);
 /* The conditions a proof on the running flow's path holds under beside its priced decisions (flow_priced_each): every arm
    no observation of this visit picked, by the kind noted with it, and every value the path pinned on such an arm at a
    source no gate delivers. `name` is
