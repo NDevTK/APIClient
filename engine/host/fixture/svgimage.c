@@ -8,7 +8,7 @@ static void probes_svgimage(const char *js, Probe *tab, int *n) {
         { "types", "true%200%7Ctrue%200%7Ctrue%20300" },
         { "canvas", "255%2C0%2C0%2C255%7C0%2C0%2C255%2C255%7C0%2C0%2C0%2C0%7C255%2C0%2C0%2C255%7C0%2C0%2C255%2C255%7C"
           "0%2C0%2C0%2C0" },
-        { "boxes", "20x10%7C40x20" },
+        { "boxes", "20x10%7C40x20%7C200x125%7C200x125%7C800x9%7C0x0" },
     };
     static char name[COUNTOF(R)][24], addr[COUNTOF(R)][24];
     Probe rows[COUNTOF(R)];

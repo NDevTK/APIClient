@@ -2581,7 +2581,14 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
         {
             ReplacedElement rep = replaced_element_of(el);
 
-            if (rep.replaced) m = used_value_replaced_content_based_minimum(el, &rep, vertical);
+            if (rep.replaced) {
+                m = used_value_replaced_content_based_minimum(el, &rep, vertical);
+                /* A percentage `max-width` is definite here, the column having its width. */
+                if (vertical && rep.has_ratio && uv_limit(el, box, false, true, UV_CYCLIC_NONE, &mx))
+                    m = css_px_min(m, replaced_element_transfer(&rep, mx,
+                                                                intrinsic_border_padding(el, INTRINSIC_AXIS_HORIZONTAL),
+                                                                intrinsic_border_padding(el, INTRINSIC_AXIS_VERTICAL), true));
+            }
             else if (vertical) m = used_value_block_level_content_px(el, true);
             else m = grid_item_content_size_suggestion_inline(grid, el);
         }
