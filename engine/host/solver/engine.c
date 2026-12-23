@@ -23,6 +23,7 @@
 #include "core/fetch/scheme_fetch.h"   /* Fetch §4.3 Scheme fetch: who answers a park's address — this agent
                                           or the host — asked once, at the one place a park takes one */
 #include "core/timing/event_loop.h"   /* the moment a network answer is asked at */
+#include "solver/driven_function.h"
 #include "solver/engine.h"
 #include "solver/dom_seal.h"   /* the seal's names for the root document's nodes */
 #include "quickjs-step.h"   /* a host answer is taken by a step machine, and a throw ends it JS_STEP_ABRUPT */
@@ -9743,6 +9744,13 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
            "a driven orphan's call is being built in a timeline that cannot reach the closure — another timeline "
            "built it, so its environment is state this flow's delta never captured; the take and the route both "
            "filter by the closure's timeline");
+    {
+        ThreadWorkAnalysis span;
+
+        thread_work_analysis_begin(&span);   /* stated once a session, so no path's work */
+        driven_function_note(ctx, fn, hash);
+        thread_work_analysis_end(&span);
+    }
     if (act && strstr(act, "\"kind\":\"click\"")) return engine_act_click_call(ctx, fn);
     if (argc > 0) {
         args = (JSValue *)reclaim_malloc((size_t)argc * sizeof(JSValue));
