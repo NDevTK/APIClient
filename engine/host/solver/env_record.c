@@ -212,6 +212,9 @@ int env_record_stated(EnvApi api) {
     return e && e->stated;
 }
 
+/* The longest value a line states, a SHA-256 in hexadecimal, and its NUL. */
+enum { ENV_VALUE_CAP = 65 };
+
 /* One `api call value` line of `text` at `*at`, advancing past it: 1, 0 at the end, or -1 when malformed. */
 static int env_line(const char **at, char *api, size_t api_n, uint32_t *call, char *value, size_t value_n) {
     const char *p = *at, *end = strchr(p, '\n');
@@ -236,7 +239,7 @@ static int env_line(const char **at, char *api, size_t api_n, uint32_t *call, ch
 }
 
 const char *env_record_adopt_lines(const char *text) {
-    char api[64], value[64];
+    char api[64], value[ENV_VALUE_CAP];
     uint32_t call;
     const char *at, *why;
     int r;
@@ -251,7 +254,7 @@ const char *env_record_adopt_lines(const char *text) {
 }
 
 const char *env_record_adopt_display_reading(const char *text, uint32_t *call) {
-    char api[2][64], value[2][64];
+    char api[2][64], value[2][ENV_VALUE_CAP];
     uint32_t c[2];
     const char *at = text, *why;
     uint32_t k;
