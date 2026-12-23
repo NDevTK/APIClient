@@ -13884,20 +13884,14 @@ static int preempt_hook(int kind) {
             g_rival_w, flow_weight(g_rival), (long long)g_rival_fam_coord_notch, (long long)flow_family_notch(g_rival));
     if (cur && g_rival && flow_weight(g_rival) - flow_weight(cur) >
                               (engine_turn_lasts() ? flow_turn_margin(cur) : 0.0)) {   /* value yield */
-        /* The value yield may fire only on a rank change: a flow picked to run, against which nothing has changed,
-           must still be running ("a top-ranked flow runs on at ~zero switch cost"). What can change the answer is
-           exactly what is snapshotted at switch-in: the frontier generation (a fork or finish, and an emission, bump
-           it), the running flow's silence notch (its own and its family's thread time since emission, in whole
-           cooperative quanta), its completed-unit count, its family's reward, and its fitness distance. A parked
-           flow burns no CPU and its `val` cannot change without running. The list is re-derived whenever
-           flow_weight's formula changes; a term left off makes this fire on a legitimate rank change.
-           The eligible set is also an input (the comparison is best-eligible-other > cur), and host-owed marks
-           decide membership of it; a mark change calls frontier_rank_changed() (flow.c), so it arrives through the
-           generation, clause one, rather than as a separate clause that would silence this while the hook ranked
-           against a set the pick never used. What this catches with no published change: a tie handed on by the
-           pick's registry order, a rival recomputed against a stale cache, a weight term moving with something not
-           listed; each is a COW delta swap bought with nothing. The turn is an input too: a rival within its margin
-           (flow_turn_margin) takes the thread once it is over.
+        /* The value yield fires only on a rank change: a flow picked to run, against which nothing has changed, must
+           still be running. What can change the answer is what is snapshotted at switch-in: the frontier generation
+           (a fork, a finish and an emission bump it, and so does a mark that decides who is eligible, through
+           frontier_rank_changed), the running flow's silence notch (its own and its family's thread time since
+           emission, in whole cooperative quanta), its completed-unit count, its family's reward and its fitness
+           distance. The turn is an input too: a rival within its margin (flow_turn_margin) takes the thread once it
+           is over. A parked flow's `val` cannot change without running. The list is re-derived whenever flow_weight's
+           formula changes; a term left off makes this fire on a legitimate rank change.
            The reward clause reads flow_reward, the family's account flow_weight uses, not `cur->val`, one member's
            ledger, which a sibling's emission does not move. */
         DCHECK(flow_frontier_gen() != g_ranked_gen ||

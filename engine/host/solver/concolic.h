@@ -690,6 +690,9 @@ void        concolic_tuple_facet(JSValueConst list, const char *name, int holds,
 /* The branch over a comparison of a search result (an occurrence index, JS_FunctionSearchResult) with a Number,
    on its arm `arm`: narrows the result's set on this path and files what the set proves about the receiver. */
 void        concolic_search_facet(JSValueConst cond, int arm);
+/* The branch over `cond` was decided, `against` the arm its example takes or with no example: the value it asks of is listed
+   among the pieces of the source it was computed from. */
+void        concolic_pieces_asked(JSValueConst cond, int against);
 /* Asked after the two above, on an arm this visit's values do not take: the String the search or the match was over, where
    it is derived of browser state (concolic_declare_source_state), is what a proof's state step must hold, so the state
    is composed from it. */
@@ -720,6 +723,15 @@ void        concolic_set_deliveries(char *const *srcs, char *const *vals, int n)
    derivation of a second source's read stating no value for that source. */
 int         concolic_path_gates(const char *root,
                                 void (*cb)(void *ud, const char *src, const char *equals, int composable), void *ud);
+/* Each base source other than `root`'s of whose read the running path asked nothing, but of values it computed from it, where
+   an arm went against the visit's own: handed to `cb` with the text input_text_for finds for what it decided of them, as the
+   source's read answers it, or for the arms against the visit alone where no text takes them all. The text is a guess a
+   candidate delivers beside its payload: its run takes the arms the page takes, so a wrong one leaves the route
+   (docs/spec/at-s-poc.md). A source no text was found for is not handed out. Answers how many such sources there are.
+   Named residual. Not covered: a value computed by an operation that changes the text (a reversal, a table read). Next diff
+   builds: the text's place found by running the operation on a marked text. Absence shows as: an `input-arm` over such a
+   value among a search's `missing`. */
+int         concolic_path_asks(const char *root, void (*cb)(void *ud, const char *src, const char *text), void *ud);
 /* The attacker sources other than `root`'s base whose whole value a gate can carry (an address component or
    the navigable's name) that the running flow filed facets on (a substring facet on the read, a tuple facet on
    its list) and pinned no whole value of, each handed to `cb` with the composition of the value that meets those

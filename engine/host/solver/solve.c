@@ -562,6 +562,9 @@ static void gate_learn(void *ud, const char *src, const char *equals, int compos
     e->ngate++;
 }
 
+/* A text found for what the path decided of a source's pieces (concolic_path_asks), which the candidates deliver. */
+static void ask_learn(void *ud, const char *src, const char *text) { gate_learn(ud, src, text, 1); }
+
 /* Drops search `e`'s gates on the base `src` is delivered through: the fire's address bytes there, which sent
    the request to the attacker's host, decide that base, as a head composed from the frozen path's facets on it
    cannot. */
@@ -2266,6 +2269,7 @@ static void cand_learn_path(Cand *e) {
         head = captured ? NULL : concolic_compose_head(e->root, e->src);
 
         concolic_path_gates(e->root, gate_learn, e);
+        concolic_path_asks(e->root, ask_learn, e);
         concolic_path_heads(e->root, heads_take, &h);
         e->compose = heads_delivery(head, &h);
     }
