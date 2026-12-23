@@ -1201,6 +1201,14 @@ static CssPx uv_icb(lxb_dom_element_t *el, bool vertical)
     return scroll_bars_window_extent_px(lxb_dom_interface_node(n->owner_document), vertical);
 }
 
+/* What `uv_icb` reads, asked. */
+static bool uv_icb_ask(lxb_dom_element_t *el, bool vertical)
+{
+    CssPx unused;
+
+    return scroll_bars_window_extent_ask(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), vertical, &unused);
+}
+
 CssPx used_value_initial_containing_block_px(lxb_dom_element_t *el, bool vertical)
 {
     return uv_icb(el, vertical);
@@ -5902,6 +5910,7 @@ static bool uv_cb_height_ask(lxb_dom_element_t *el)
     LayoutAnswer a;
     UsedAspectRatio r;
 
+    if (cb.box == UV_CB_INITIAL || cb.box == UV_CB_VIEWPORT) return uv_icb_ask(el, true);
     if (cb.box != UV_CB_PRINCIPAL && cb.box != UV_CB_POSITIONED_PADDING) return true;
     if (cb.box == UV_CB_PRINCIPAL && used_value_height_behaves_as_auto(cb.element) &&
         uv_ratio(cb.element, uv_box_kind(cb.element), &r))
@@ -5930,6 +5939,12 @@ bool used_value_insets_ask(lxb_dom_element_t *el, bool vertical, bool resolved)
         CssLength len = css_computed_length(el, SIDES[vertical ? 1 : 0][i]);
 
         if (len.kind != CSS_LENGTH_PERCENTAGE && len.kind != CSS_LENGTH_CALCULATED) continue;
+        if (css_computed_keyword_is(el, "position", CSS_KEYWORD_STICKY)) {
+            lxb_dom_element_t *sc = scroll_container_nearest_for_axis(el, vertical);
+
+            if (!(sc == NULL ? uv_icb_ask(el, vertical) : uv_content_question_ask(sc, vertical, &a))) return false;
+            continue;
+        }
         if (!(vertical ? uv_cb_height_ask(el) : uv_cb_width_ask(el))) return false;
         if (vertical && resolved && uv_cb(el).box == UV_CB_PRINCIPAL &&
             !uv_content_question_ask(uv_cb(el).element, true, &a))

@@ -1032,6 +1032,7 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
 {
     FlowPoint o;
     CssPx     top, x, y;
+    bool      side, bottom;
 
     if (cb == NULL) return true;
     /* A block an inline box is broken around is moved by that box too, whose lengths may not be held. */
@@ -1041,7 +1042,8 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
     if (button_layout_flow_root((lxb_dom_element_t *)cb) ||
         table_box_kind(css_computed_display((lxb_dom_element_t *)cb)) == TABLE_BOX_CELL)
         return true;
-    if (!flow_placement_origin_peek(cb, &o, NULL)) return true;
+    if (sizing_context_tried(lxb_dom_interface_node((lxb_dom_element_t *)cb), &side, &bottom)) o = (FlowPoint){ css_px(0.0), css_px(0.0) };
+    else if (!flow_placement_origin_peek(cb, &o, NULL)) return true;
     if (!flow_placement_peek(el, &top)) return true;
     /* The used lengths the composition reads are peeked, never asked: a check inside an assert takes no question,
        and a shed may have released them. A relative box's percentage offset reads its containing block's. */

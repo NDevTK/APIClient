@@ -366,9 +366,9 @@ bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out);
 /* What the job has answered LAYOUT_Q_SCROLL_BARS question `q` in the current sizing context, for the context's own answers, which
    no computation has asked; false where it has not. It outlives a shed of the answers, since which of them hold turns on it.
    Two containers' answers may hold on each other's, one's found while the other was tried: they do where each has the bars the
-   other was found with. `owe` gives its cost to who reads an answer that holds on it. */
+   other was found with. `rest_on` gives its reads and its cost, beside the answer's own, to who reads an answer that holds on it. */
 bool layout_job_found_bar(LayoutQuestion q, bool *out);
-void layout_job_owe_bar(LayoutQuestion q);
+void layout_job_rest_on_bar(LayoutQuestion q);
 
 /* Ask a question. Asserts a drive is open: every ask has one
    beneath it on the C stack. True with `*out` written when the memo holds the answer; otherwise the question is

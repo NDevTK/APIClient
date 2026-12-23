@@ -394,13 +394,17 @@ bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_e
 bool element_scrolling_measure_viewport_ask(ElementScrollingMeasure *m, JSContext *dctx)
 {
     lxb_dom_node_t *root = document_root_node(dctx);
+    CssPx unused;
 
     /* A CHECK because the walk dereferences the document element in release: a viewport is the area a
        navigable presents a document in, so a viewport with no document element is two records come apart. */
     CHECK(root != NULL && root->owner_document != NULL,
           "CSSOM VIEW §4's scroll() measured a viewport whose realm presents no document element; its step 4, "
           "\"if there is no viewport\", is the step that should have returned");
-    if (!scrolling_area_viewport_ending_edge_ask(lxb_dom_interface_node(root->owner_document))) return false;
+    if (!scrolling_area_viewport_ending_edge_ask(lxb_dom_interface_node(root->owner_document)) ||
+        !scroll_bars_window_extent_ask(lxb_dom_interface_node(root->owner_document), false, &unused) ||
+        !scroll_bars_window_extent_ask(lxb_dom_interface_node(root->owner_document), true, &unused))
+        return false;
     m->doc = lxb_dom_interface_node(root->owner_document);
     es_box_open_viewport(m->doc, dctx, &m->box);
     m->axis = ES_X;
