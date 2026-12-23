@@ -13883,6 +13883,21 @@ static int engine_drop_jobs(JSContext *ctx) {
     return dropped;
 }
 
+/* A callback the event loop invoked threw (a timer's, a microtask's, an idle callback's), and Web IDL's "invoke a
+   callback function" with "report" reports it for the global of `realm`, the callback's. The report runs the page's
+   `error` listeners, so it is the flow's next job and rests as any does; HTML §8.1.4.6 step 7.3 writes the page
+   error, where no listener handled it. */
+static void flow_report_uncaught(JSContext *ctx, Flow *f, JSContext *realm) {
+    JSValue args[2];
+
+    DCHECK(realm != NULL, "an uncaught throw of a callback names no realm to report it for");
+    args[1] = JS_GetException(ctx);
+    args[0] = report_exception_callee(realm);
+    flow_job_push_next(realm, f, JS_CallTaskJob(), 2, (JSValueConst *)args);
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+}
+
 /* Runs one of the flow's queued jobs under its applied COW delta, then frees its result. The pick is HTML §8.1.7's
    microtask checkpoint, not a FIFO pop: arrival order within a queue, but no task may begin while this flow holds
    a microtask, so `setTimeout(f, 0)` cannot run in the middle of a promise chain. */
@@ -13899,14 +13914,7 @@ static void flow_run_one_job(JSContext *ctx, Flow *f) {
     g_jobs_run++;
     JSValue r = flow_job_run(ctx, job);    /* the reaction runs in this flow's timeline */
     engine_take_suspension(ctx);
-    /* A job that threw is a page error, as a script that threw is: a promise reaction, a queueMicrotask callback
-       or a delivered message reports through §8.1.4.6 Runtime script errors' "report an exception", the same hook a
-       script uses (core/events/report_exception.h). */
-    if (JS_IsException(r)) {
-        JSValue e = JS_GetException(ctx);
-        result_page_error_value(ctx, e);
-        JS_FreeValue(ctx, e);
-    }
+    if (JS_IsException(r)) flow_report_uncaught(ctx, f, flow_job_call_realm(ctx, job));
     JS_FreeValue(ctx, r);
     /* The record's reference, not its contents: forked arms name the same records, so the arguments go with the
        last arm's reference; freeing them here would empty a job a sibling has not run. */
@@ -14640,6 +14648,7 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
     FlowAgent *a = flow_agent_running(f);
     JSRuntime *rt = JS_GetRuntime(ctx);
     JSValue cv = JS_UNDEFINED, evaluation = JS_UNDEFINED;
+    JSContext *uncaught = a->realm;
     int program_done = 0, program_ran = 1;
     /* A continuation parked at a microtask checkpoint waits for the agent's microtasks, as in flow_next_unit_pass. */
     const int at_ckpt = flow_job_microtask(f) > 0 &&
@@ -14655,7 +14664,7 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
     }
     if (JS_HasRunnableParkedFlow(rt) && !at_ckpt) {
         g_step_unit = STEP_UNIT_AGENT_RESUME_PARKED;
-        JS_ResumeParkedFlow(rt, &cv);
+        JS_ResumeParkedFlow(rt, &cv, &uncaught);
     } else if (at_ckpt) {
         g_step_unit = STEP_UNIT_AGENT_RUN_JOB;
         flow_run_one_job(a->realm, f);
@@ -14755,9 +14764,7 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
         return 0;
     }
     if (JS_IsException(cv)) {
-        JSValue e = JS_GetException(a->realm);
-        result_page_error_value(a->realm, e);
-        JS_FreeValue(a->realm, e);
+        flow_report_uncaught(a->realm, f, uncaught);
     }
     JS_FreeValue(a->realm, cv);
     if (program_done) {
@@ -15125,17 +15132,14 @@ void engine_pick_fresh(long out[5][2]) {
 /* The pump's next parked continuation of the switched-in flow `f`, resumed for one leg, and the step's verdict. */
 static int flow_resume_parked(JSContext *ctx, Flow *f) {
     JSValue pcv = JS_UNDEFINED;
+    JSContext *realm = ctx;
 
     DCHECK(!flow_blocked(f), "a parked continuation was resumed while its flow waits on a synchronous answer — the "
                              "ladder answers NEXT_HOST_BLOCKED first, since the resume re-enters the wait and "
                              "retires a step whose taking depends on when the host answered");
-    if (JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv)) {
+    if (JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv, &realm)) {
         engine_take_suspension(ctx);
-        if (JS_IsException(pcv)) {
-            JSValue e = JS_GetException(ctx);
-            result_page_error_value(ctx, e);
-            JS_FreeValue(ctx, e);
-        }
+        if (JS_IsException(pcv)) flow_report_uncaught(ctx, f, realm);
         JS_FreeValue(ctx, pcv);
         return flow_blocked(f) ? FLOW_STEP_OWED : 0;
     }

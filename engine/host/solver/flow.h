@@ -1561,6 +1561,12 @@ void flow_job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCons
    before every queued task with a later stamp, so the queue's tasks stay in arrival order. */
 void flow_job_push_arrived(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueConst *argv,
                            JSTaskHandle handle, uint64_t seq);
+/* The same for a microtask the flow runs before everything it holds: the rest of the job that just ended, as a
+   report of its uncaught throw is ("report an exception" stands inside Web IDL's "invoke a callback function",
+   ahead of the checkpoint that follows it). */
+void flow_job_push_next(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueConst *argv);
+/* The realm of the function `entry` calls, `ctx` for a job that names none. */
+JSContext *flow_job_call_realm(JSContext *ctx, JSValueConst entry);
 /* The next arrival stamp: one monotone counter per instance, issued to both of a flow's task carriers (a `jobs`
    record at flow_job_push; a `dyn` row's `dyn_run`, and its `dyn_id` at creation). flow.c's g_work_seq says why
    the two share a clock: an order over arrival is the one §8.1.7.1 "Definitions" and §8.1.7.3 "Processing

@@ -6366,6 +6366,28 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
     cow_engine_write_end();
 }
 
+void flow_job_push_next(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueConst *argv) {
+    JSValue *q = job_queue_of_realm(f, ctx);
+    int at = job_queue_len(*q);
+    JSValue last;
+
+    job_push(ctx, f, fn, argc, argv, 0, JS_TASK_HANDLE_NONE, 0);
+    if (at == 0) return;
+    cow_engine_write_begin();
+    last = job_entry(*q, at);
+    for (; at > 0; at--) flow_list_put(ctx, *q, (uint32_t)at, job_entry(*q, at - 1));
+    flow_list_put(ctx, *q, 0, last);
+    cow_engine_write_end();
+}
+
+JSContext *flow_job_call_realm(JSContext *ctx, JSValueConst entry) {
+    JSValue fn = JS_GetPropertyUint32(ctx, entry, JOB_HDR);
+    JSContext *realm = JS_GetCallRealm(ctx, fn);
+
+    JS_FreeValue(ctx, fn);
+    return realm;
+}
+
 /* Which entry the next pick would take, without taking it: shared by flow_job_take and flow_task_precedes, because
    the order is not a FIFO pop. Within a kind it is arrival order; across kinds a task may not begin while this
    flow holds a microtask (HTML §8.1.4.4 "Calling scripts"' clean up after running script step 3), so index 0 is
