@@ -3954,6 +3954,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     cssd_form_set(f, "text-align", "start", false);
     if (textarea) {
         cssd_form_set(f, "white-space", "pre-wrap", false);
+        cssd_form_set(f, "overflow-wrap", "break-word", false);
         cssd_form_set(f, "font-family", "monospace", false);
         cssd_form_border(f, "1px", "solid", FIELD_BORDER);
         cssd_form_set(f, "background-color", "Field", false);

@@ -2765,6 +2765,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flowhints.h"
 #include "fixture/embeddedhints.h"
 #include "fixture/quirkhints.h"
+#include "fixture/linebreaks.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3653,6 +3654,7 @@ TF_DOCS[] = {
     { "flowhints", HTML_FLOWHINTS },
     { "embeddedhints", HTML_EMBEDDEDHINTS },
     { "quirkhints", HTML_QUIRKHINTS },
+    { "linebreaks", HTML_LINEBREAKS },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3940,7 +3942,7 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
     { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
+    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "cssshadow", "text-shadow" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 
