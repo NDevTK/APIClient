@@ -4631,6 +4631,9 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "aspect-ratio", "auto" },
     /* Pointer Events 4 §7.1 "The touch-action CSS property", `Initial: auto`; lexbor's registry has none. */
     { "touch-action", "auto" },
+    /* css-scrollbars-1 §2's scrollbar-color and css-overflow-3 §3.3's scrollbar-gutter, each `Initial: auto`; lexbor's registry
+       has neither. */
+    { "scrollbar-color", "auto" }, { "scrollbar-gutter", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the
        text-shadow property", each `Initial: none`; lexbor's registry carries neither. */
     { "box-shadow", "none" }, { "text-shadow", "none" },
