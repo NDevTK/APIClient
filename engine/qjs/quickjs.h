@@ -3465,6 +3465,11 @@ typedef struct JSConcolicHooks {
        ParseJSON's own value. The host mints it from `text` with `value` (consumed) as its example: a concolic
        that is a JSON value, and that names the JSON text a delivery at `text`'s source composes. */
     JSValue (*json_parse)(JSContext *ctx, JSValueConst text, JSValue value);
+    /* The unknown `v` is a text §25.5.4 JSON.stringify wrote, of one structure in every world: `text` (consumed) is what it
+       wrote with each unknown as its example, or as null. And, asked of any unknown, that text and the operands it was
+       written from, both borrowed: their number, or 0 for a value never so stated. */
+    void (*json_template_set)(JSValueConst v, JSValue text);
+    int (*json_template)(JSValueConst v, JSValueConst *text, const JSValue **ops);
     /* Whether IsCallable(Get(v, key)) is false for every value the unknown `v` can be — 1 when the host can say
        so, 0 when it cannot. 27.5.1.3 step 2.i asks it of an unknown resolution with no example for `then`. */
     int (*member_never_callable)(JSContext *ctx, JSValueConst v, JSAtom key);
@@ -3745,7 +3750,7 @@ typedef struct JSConcolicHooks {
 #define JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(X) \
     X(derived) X(example) X(call) X(type_fix) X(type_facet) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
-    X(string_length_reached) X(json_parse) X(member_never_callable) X(link_enumerates_nothing) X(member_get_never_throws)                  \
+    X(string_length_reached) X(json_parse) X(json_template_set) X(json_template) X(member_never_callable) X(link_enumerates_nothing) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
     X(builtin) X(predicate) X(true_only_of) X(match_program) X(lead) X(own_key_mint) X(base_nullish) X(global_bound) X(global_unbound) X(key_owner) \
     X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array) X(type_tag) X(add) X(cmp) X(rel)     \

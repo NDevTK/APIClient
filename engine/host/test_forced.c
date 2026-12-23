@@ -2472,6 +2472,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/xhrtext.h"
 #include "fixture/isarraytype.h"
 #include "fixture/typetag.h"
+#include "fixture/storedjson.h"
 #include "fixture/mixinunknown.h"
 #include "fixture/griditem.h"
 #include "fixture/contentsflex.h"
@@ -3463,6 +3464,7 @@ TF_DOCS[] = {
     { "xhrtext", HTML_XHRTEXT },
     { "isarraytype", HTML_ISARRAYTYPE },
     { "typetag", HTML_TYPETAG },
+    { "storedjson", HTML_STOREDJSON },
     { "mixinunknown", HTML_MIXINUNKNOWN },
     { "griditem", HTML_GRIDITEM },
     { "contentsflex", HTML_CONTENTSFLEX },
