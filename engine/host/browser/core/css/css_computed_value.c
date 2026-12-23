@@ -873,12 +873,10 @@ static CssAlign cv_align(lxb_dom_element_t *el, CssPropertyId id)
     return a;
 }
 
-CssAlign css_computed_align(lxb_dom_element_t *el, const char *name)
+CssAlign css_computed_align_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_property_shape(id) == CSS_COMPUTED_SHAPE_ALIGN,
-            "`%s`: css_computed_align was asked for a property that is none of css-align-3's six", name);
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_ALIGN,
+            "`%s`: css_computed_align was asked for a property that is none of css-align-3's six", css_property_name(id));
     return cv_value(el, id).align;
 }
 
@@ -2108,11 +2106,9 @@ static CssLength cv_length_cascaded(lxb_dom_element_t *el, CssPropertyId id)
     return len;
 }
 
-CssLength css_computed_length(lxb_dom_element_t *el, const char *name)
+CssLength css_computed_length_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_property_shape(id) == CSS_COMPUTED_SHAPE_LENGTH,
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_LENGTH,
            "`%s`: css_computed_length was asked for a property whose `Computed value:` line is not a LENGTH. "
            "For a KEYWORD one — `display`, `float`, `position`, `box-sizing`, `direction`, `writing-mode`, "
            "`alignment-baseline`, `baseline-source`, `caption-side`, `table-layout`, `border-collapse`, an "
@@ -2125,21 +2121,19 @@ CssLength css_computed_length(lxb_dom_element_t *el, const char *name)
            "is TWO absolute lengths (CSS 2.1 §17.6.1 \"The separated borders model\"), and this entry answers "
            "ONE `CssLength` with nowhere to put the second, so it would report the horizontal spacing as the "
            "whole of the property; `css_computed_border_spacing` answers the pair",
-           name);
+           css_property_name(id));
     return cv_value(el, id).length;
 }
 
 /* The keyword arm of the entry above, asked as a question. See css_computed_value.h for why it is one entry
    rather than two lines each caller writes, and for which spec rules ask it. */
-bool css_computed_length_is(lxb_dom_element_t *el, const char *name, CssKeyword keyword)
+bool css_computed_length_is_by(lxb_dom_element_t *el, CssPropertyId id, CssKeyword keyword)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_keyword_set_has(css_property_keywords(id), keyword),
+    DCHECKF(css_keyword_set_has(css_property_keywords(id), keyword),
             "`%s` was asked whether it computes to keyword %u, which its grammar does not admit, so the answer "
             "would be false for every element",
-            name, (unsigned)keyword);
-    return css_length_is_keyword(css_computed_length(el, name), keyword);
+            css_property_name(id), (unsigned)keyword);
+    return css_length_is_keyword(css_computed_length_by(el, id), keyword);
 }
 
 /* ---- the KEYWORD shape: `Computed value: specified keyword` ---------------------------------------------- */
@@ -2225,26 +2219,22 @@ static CssKeyword cv_keyword(lxb_dom_element_t *el, CssPropertyId id)
     return k;
 }
 
-CssKeyword css_computed_keyword(lxb_dom_element_t *el, const char *name)
+CssKeyword css_computed_keyword_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_property_shape(id) == CSS_COMPUTED_SHAPE_KEYWORD,
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_KEYWORD,
             "`%s`: css_computed_keyword was asked for a property whose row is not KEYWORD-shaped "
             "(core/css/css_property_id.h); ask the entry its shape names",
-            name);
+            css_property_name(id));
     return cv_value(el, id).keyword;
 }
 
-bool css_computed_keyword_is(lxb_dom_element_t *el, const char *name, CssKeyword keyword)
+bool css_computed_keyword_is_by(lxb_dom_element_t *el, CssPropertyId id, CssKeyword keyword)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_keyword_set_has(css_property_keywords(id), keyword),
+    DCHECKF(css_keyword_set_has(css_property_keywords(id), keyword),
             "`%s` was asked whether it computes to keyword %u, which its grammar does not admit, so the answer "
             "would be false for every element",
-            name, (unsigned)keyword);
-    return css_computed_keyword(el, name) == keyword;
+            css_property_name(id), (unsigned)keyword);
+    return css_computed_keyword_by(el, id) == keyword;
 }
 
 /* ---- css-inline-3 §5.1 "Line Spacing: the line-height property" -------------------------------------------- */
@@ -4340,22 +4330,16 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
 /* The element's computed style record answers a value it already derived (core/css/css_computed_style.h).
    The answer is an owned copy. A name with no row, or a row of another shape, crashes; in release each is
    answered with the specified value and held nowhere. */
-char *css_computed_value(lxb_dom_element_t *el, const char *name)
+char *css_computed_value_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
     const char *text;
 
-    DCHECKF(id != CSS_PROPERTY_INVALID,
-            "`%s`: a computed value was asked for a property this component does not derive — it has no row in "
-            "core/css/css_property_id.h. BUILD THAT PROPERTY'S own `Computed value:` line in css_cv_computed, "
-            "give it a row, and record the shorthands that can set it in css_shorthand.c",
-            name);
     DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_TEXT,
             "`%s`: a typed computed value was asked for as text, which drops the facts a length carries and is parsed "
             "again by its reader. Ask the entry its shape names in core/css/css_property_id.h, or "
             "css_computed_serialize for the text a page or a crash message reads",
-            name);
-    if (id == CSS_PROPERTY_INVALID || css_property_shape(id) != CSS_COMPUTED_SHAPE_TEXT) return css_cv_specified(el, name);
+            css_property_name(id));
+    if (css_property_shape(id) != CSS_COMPUTED_SHAPE_TEXT) return css_computed_serialize(el, id);
     text = cv_value(el, id).text;
     return text != NULL ? css_cv_strdup(text) : NULL;
 }
@@ -4741,13 +4725,11 @@ static CssStyleColor cv_color(lxb_dom_element_t *el, CssPropertyId id)
     return out;
 }
 
-CssStyleColor css_computed_color(lxb_dom_element_t *el, const char *name)
+CssStyleColor css_computed_color_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_property_shape(id) == CSS_COMPUTED_SHAPE_COLOR,
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_COLOR,
             "`%s`: css_computed_color was asked for a property whose row is not COLOR-shaped "
-            "(core/css/css_property_id.h); ask the entry its shape names", name);
+            "(core/css/css_property_id.h); ask the entry its shape names", css_property_name(id));
     return cv_value(el, id).color;
 }
 
