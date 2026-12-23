@@ -830,7 +830,7 @@ mod tests {
         for refused in [
             &b"row-02"[..],
             b"row-",
-            b"copy-4",
+            b"copy-5",
             b"row-+1",
             b"tab-x",
             b"x",

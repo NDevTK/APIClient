@@ -27,7 +27,7 @@ pub struct Step {
 }
 
 /// A JSON value's text: a string as its own text, anything else as compact JSON.
-fn text(v: &Value) -> String {
+pub fn text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         v => v.to_string(),
@@ -167,9 +167,19 @@ fn attack_step(step: &Value) -> Step {
     }
 }
 
-/// The steps of a PoC from its `acts` (None where the engine states none) and its `attack` (None for a witness
-/// no fire verified); None where a text does not parse as the array its grammar states.
-pub fn steps(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Step>> {
+/// One step as the engine states it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    /// An attack step (solver/attack.h).
+    Attack(Value),
+    /// An act (solver/act_list.h): a person's, the attacker's open, or the post of a world that has no attack.
+    Act(Value),
+}
+
+/// The steps of a PoC in the order they are performed, from its `acts` (None where the engine states none) and its
+/// `attack` (None for a witness no fire verified); None where a text does not parse as the array its grammar states.
+/// Its sentences (`steps`) and its page (poc_page.rs) are two renderings of this list.
+pub fn parts(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Part>> {
     let array = |s: &str| match serde_json::from_str::<Value>(s) {
         Ok(Value::Array(a)) => Some(a),
         _ => None,
@@ -179,33 +189,41 @@ pub fn steps(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Step>> {
         None => Vec::new(),
     };
     let Some(attack) = attack else {
-        return Some(
-            acts.iter()
-                .map(|a| act_step(a).unwrap_or_else(|| unsolved_post(a)))
-                .collect(),
-        );
+        return Some(acts.into_iter().map(Part::Act).collect());
     };
-    let attack = array(attack)?;
-    let mut out = Vec::new();
-    let (before, posts): (Vec<&Value>, Vec<&Value>) = attack
-        .iter()
-        .partition(|s| s.get("step").and_then(Value::as_str) != Some("post"));
-    out.extend(before.into_iter().map(attack_step));
+    let (posts, before): (Vec<Value>, Vec<Value>) = array(attack)?
+        .into_iter()
+        .partition(|s| s.get("step").and_then(Value::as_str) == Some("post"));
+    let mut out: Vec<Part> = before.into_iter().map(Part::Attack).collect();
     let mut posts = posts.into_iter().peekable();
     let mut done = 0u64;
-    for act in &acts {
-        let Some(step) = act_step(act) else {
+    for act in acts {
+        // A message act is one of the attack's posts.
+        if act_step(&act).is_none() {
             continue;
-        };
+        }
         while let Some(p) = posts.next_if(|p| p.get("after").and_then(Value::as_u64) <= Some(done))
         {
-            out.push(attack_step(p));
+            out.push(Part::Attack(p));
         }
-        out.push(step);
+        out.push(Part::Act(act));
         done += 1;
     }
-    out.extend(posts.map(attack_step));
+    out.extend(posts.map(Part::Attack));
     Some(out)
+}
+
+/// `part` as the person reads it.
+pub fn step_of(part: &Part) -> Step {
+    match part {
+        Part::Attack(s) => attack_step(s),
+        Part::Act(a) => act_step(a).unwrap_or_else(|| unsolved_post(a)),
+    }
+}
+
+/// The steps of a PoC (`parts`) as sentences.
+pub fn steps(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Step>> {
+    Some(parts(acts, attack)?.iter().map(step_of).collect())
 }
 
 #[cfg(test)]
