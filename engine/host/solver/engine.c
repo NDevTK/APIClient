@@ -7348,7 +7348,8 @@ bool engine_page_code_on_stack(void) { return g_sess_ctx != NULL && JS_HasActiva
    and overwriting would leak a decision blob and pin blob nothing names, keeping the frozen decision prefix under
    them alive. A backstop: the two ways to reach it without a consumer crash where they are born. */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against) {
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against,
+                        int branch) {
     Flow *f = flow_running();
     FlowPathMarks marks;
     const char *pname;
@@ -7380,6 +7381,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
             marks.env_slot = env_slot;
             marks.priced_name = pname;
             marks.against = against;
+            marks.branch = (FlowBranchKind)branch;
             engine_arm_rereaches(engine_sibling_assemble(ctx, f, NULL, NULL, dec_blob, pin_blob, marks), f, false);
             return 0;
         }
@@ -7423,6 +7425,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
     g_fork_marks.env_slot = env_slot;
     g_fork_marks.priced_name = pname;
     g_fork_marks.against = against;
+    g_fork_marks.branch = (FlowBranchKind)branch;
     return 1;
 }
 
@@ -12736,6 +12739,58 @@ void engine_join_route_owed(Flow *f, const Journal *route)
         join_owe(f, (uint32_t)e->name, e->due);
     }
     journal_release(&own);
+}
+
+/* What `f`, resting on the host, waits for first: a request by its method and address, a synchronous operation by its name;
+   NULL where its register holds none, so it waits for time, an act or a message. malloc'd. */
+static char *page_run_waits(JSContext *ctx, const Flow *f)
+{
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        char *name = NULL;
+
+        if (pending_entry_host_owed(e)) {
+            if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ || host_entry_is_send(ctx, e)) {
+                name = refused_req_name(ctx, e);
+            } else {
+                JSValue ov = pending_get(e, PEND_OP);
+                const char *op = JS_ToCString(ctx, ov);
+
+                CHECK(op != NULL, "engine: OOM naming what the page's own run waits for");
+                name = reclaim_strdup(op);
+                CHECK(name != NULL, "engine: OOM naming what the page's own run waits for");
+                name[strcspn(name, "\t")] = '\0';
+                JS_FreeCString(ctx, op);
+                JS_FreeValue(ctx, ov);
+            }
+        }
+        JS_FreeValue(ctx, e);
+        if (name) return name;
+    }
+    return NULL;
+}
+
+/* See engine.h. */
+void engine_page_run_json(JsonBuf *b)
+{
+    const FlowPageRun r = flow_page_run();
+    const Flow *f = r.path;
+
+    json_buf_printf(b, "{\"paths\":%d,\"served\":%lld,\"of\":%lld,\"left\":", r.paths, (long long)r.served, (long long)r.of);
+    if (r.left) json_buf_str(b, r.left);
+    else json_buf_raw(b, "null");
+    if (f) {
+        char *waits = flow_host_owed(f) ? page_run_waits(pending_ctx(), f) : NULL;
+
+        json_buf_printf(b, ",\"work\":%lld,\"requests\":%lld,\"acts\":%d,\"actsGiven\":%d,\"doing\":\"%s\",\"waits\":",
+                        (long long)r.work, (long long)f->park_slots, f->person.done, act_replay_list_n(f->person.list),
+                        flow_host_owed(f) ? "waiting" : flow_in_prefix(f) || flow_cold(f) ? "stored"
+                        : f->in_compile ? "compiling" : "running");
+        if (waits) json_buf_str(b, waits);
+        else json_buf_raw(b, "null");
+        free(waits);
+    }
+    json_buf_raw(b, "}");
 }
 
 /* Whether unstarted row `k` of `f`, still owed its bytes, was filed by a parser. HTML §4.12.1.1 files a

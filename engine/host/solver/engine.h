@@ -275,14 +275,14 @@ void engine_set_checkpoint_hook(void (*fn)(JSContext *ctx));
  *   - The flow's own scheduler step, when `restartable` (solver_decide_restartable) says re-running the step
  *     reaches the asking code again. The sibling is assembled here with no frame and replays its recorded arm.
  *     Returns 0: nothing is owed and the FORKED bit is not raised.
- * A C body that is neither has no resume point, and this DFAILs naming `site`; the fix is to declare it with
- * JS_CFUNC_STEP_DEF, never to ask less. It does not stash unconditionally, because an unconsumed stash would
- * abort the next fork far from its cause. `asked` is the constraint key, or NULL. `assumed_slot` and `env_slot`
+ * A C body that is neither has no resume point, and this DFAILs naming `site`: declare it with JS_CFUNC_STEP_DEF. An
+ * unconsumed stash would abort the next fork far from its cause, so it stashes for no other caller. `asked` is the constraint key, or NULL. `assumed_slot` and `env_slot`
  * are the sibling's priced arm (solver/flow.h's FlowPathMarks) and `priced_name` its subject's root, non-NULL
- * exactly when one of them is a slot; `against` is that arm's FlowForcedBy where its example contradicts it. Requires
- * a running flow in a forking session (asserted). */
+ * exactly when one of them is a slot; `against` is that arm's FlowForcedBy where its example contradicts it,
+ * `branch` the question it answers (FlowBranchKind). Requires a running flow in a forking session (asserted). */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against);
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against,
+                        int branch);
 
 /* Whether this session forks at all (explore vs verify). The interpreter and step driver read the policy
  * through the flow-control hook table, whose absent `branch`/`outcome` already mean the ordinary arm (-1, or
@@ -1077,6 +1077,11 @@ void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *
 /* …and the joins that route's path was handed, `route`, in place of `f`'s own of the same documents; one the route never
    was is taken after them. */
 void engine_join_route_owed(struct Flow *f, const Journal *route);
+/* Writes where the page's own run stands (flow.h's flow_page_run) as one JSON object at the end of `b`: how many paths are
+   of it and what the furthest is doing, its work, the requests it made and the person's acts it took again, out of those
+   it was given; the request or operation it waits for; what its class was served, an open step's work left out; and, where
+   none stands, why the last one left. */
+void engine_page_run_json(JsonBuf *b);
 /* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
    it left and the deepest program it started are this document's, raised into the row census (the deepest row
    left, the deepest program started) as ENGINE_LEAVE_ROW and the compile raise them for a cursor moved here. */

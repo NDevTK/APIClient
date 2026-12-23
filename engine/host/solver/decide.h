@@ -194,6 +194,11 @@ void decide_leave(JSContext *ctx);
  * a modelled default the forked arm contradicts. -1 means the flow has committed to neither, and the caller
  * falls back to the concolic's own example, which is the modelled UA answer. */
 int  decide_value_arm(JSValueConst cond);
+/* decide_value_arm in two halves, for a reader that asks about one value again and again: the key of the question a branch
+   over `cond` asks (owned by the caller; NULL where it has no spelling) with its polarity, and the running flow's arm for
+   that question. */
+char *decide_value_question(JSValueConst cond, bool *negated);
+int   decide_question_arm(const char *question, bool negated);
 
 /* Decisions taken on THIS run so far (the replay/extend cursor) — the scheduler reads it to know how far a
    re-run got before forking. */
@@ -295,7 +300,8 @@ int  decide_order_owed(void);
 #define DECIDE_FORK_ORPHAN_FIELD "13:driven orphan"
 int decide_fork_json(JsonBuf *b);
 /* The `_observedSplits` object: the display of each value with no example that the page's own run forked over, with
-   the forks its row can prove. Both arms of such a fork stay in the observed class, so these are what divides it. */
+   the forks its row can prove. The run keeps the first arm of such a fork and the other leaves the observed class, an order
+   of events nobody fixed excepted, so these are the values a visit may answer otherwise than the run stated. */
 int decide_observed_splits_json(JsonBuf *b);
 /* The running member left the observed class for the reason `why`: filed with the value the decision being made is
    about, where one is. `_observedLeft` publishes the rows as `_observedSplits` does. A fork's sibling is assembled

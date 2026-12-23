@@ -693,6 +693,8 @@ struct Instance {
     /// until a step answers DONE.
     writing: bool,
     /// When its surface document was last read (surface_partial), and whether a step has run since.
+    /// Where the page's own run stands in it, as its last surface document said (solver/engine.h's engine_page_run_json).
+    page_run: serde_json::Value,
     last_partial: Instant,
     /// …and what that read took, composing, decoding and folding it.
     partial_took: Duration,
@@ -3030,6 +3032,7 @@ impl Session {
             parking: false,
             rest: None,
             writing: false,
+            page_run: serde_json::Value::Null,
             last_partial: Instant::now(),
             partial_took: Duration::ZERO,
             partial_owed: false,
@@ -6507,11 +6510,19 @@ impl Session {
         let root = self.solving_root() == Some(i);
         let began = Instant::now();
         let me = &mut self.instances[i];
-        let doc = result_members(&me.process.qjs_surface_document()?)?;
+        let mut doc = result_members(&me.process.qjs_surface_document()?)?;
         fold_gaps(&mut self.store, me, &doc)?;
         if !me.observed {
             fold_parked(&mut self.store, me, &doc);
         }
+        me.page_run = doc
+            .get("pageRun")
+            .cloned()
+            .ok_or_else(|| EngineFailure("a surface document states no pageRun".to_owned()))?;
+        if root {
+            state_person_run(&mut doc, &self.instances)?;
+        }
+        let me = &mut self.instances[i];
         if root && let Some(delta) = self.partials.delta(&doc) {
             put_delta(&delta);
         }
@@ -8531,6 +8542,7 @@ impl Session {
             parking: false,
             rest: None,
             writing: false,
+            page_run: serde_json::Value::Null,
             last_partial: Instant::now(),
             partial_took: Duration::ZERO,
             unloaded: false,
@@ -8798,6 +8810,23 @@ fn result_members(doc: &[u8]) -> Result<serde_json::Map<String, serde_json::Valu
             "the result document is not JSON: {e}"
         ))),
     }
+}
+
+/// Beside where the page's own run stands in the solving instance whose document is `doc`, where the person's world stands,
+/// which it re-executes: how far behind it is. Null where no world of the person's is open.
+fn state_person_run(
+    doc: &mut serde_json::Map<String, serde_json::Value>,
+    instances: &[Instance],
+) -> Result<(), EngineFailure> {
+    let person = instances
+        .iter()
+        .find(|x| x.observed)
+        .map_or(serde_json::Value::Null, |x| x.page_run.clone());
+    doc.get_mut("pageRun")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| EngineFailure("a surface document's pageRun is no object".to_owned()))?
+        .insert("person".to_owned(), person);
+    Ok(())
 }
 
 /// `delta` on stdout as `@RESULTDELTA <json>` (result_delta.rs states the format).
