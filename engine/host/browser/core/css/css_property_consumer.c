@@ -226,7 +226,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "text-transform", CSS_CONSUMER_LAYOUT, NULL, true },
     { "text-underline-offset", CSS_CONSUMER_PAINT, NULL, true },
     { "text-wrap-mode", CSS_CONSUMER_LAYOUT, NULL, true },
-    { "text-wrap-style", CSS_CONSUMER_NONE_YET, NULL, true },
+    { "text-wrap-style", CSS_CONSUMER_LAYOUT, NULL, true },
     { "top", CSS_CONSUMER_LAYOUT, NULL, true },
     { "touch-action", CSS_CONSUMER_PLATFORM, NULL, true },
     { "transform", CSS_CONSUMER_LAYOUT, NULL, true },

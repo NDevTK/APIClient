@@ -2787,6 +2787,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/uasheet.h"
 #include "fixture/floatcaption.h"
 #include "fixture/captionrects.h"
+#include "fixture/textwrap.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3700,6 +3701,7 @@ TF_DOCS[] = {
     { "uasheet", HTML_UASHEET },
     { "floatcaption", HTML_FLOATCAPTION },
     { "captionrects", HTML_CAPTIONRECTS },
+    { "textwrap", HTML_TEXTWRAP },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },

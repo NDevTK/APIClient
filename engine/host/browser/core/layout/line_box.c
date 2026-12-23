@@ -42,6 +42,7 @@
 #include "core/layout/layout_unit.h"
 #include "core/dom/pseudo_element.h"
 #include "core/layout/line_box.h"
+#include "core/layout/line_break_strategy.h"
 #include "core/layout/line_clamp.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
@@ -1317,6 +1318,7 @@ typedef enum {
     LB_FILL_COLLECT = 0,  /* the content's collection */
     LB_FILL_WALK,         /* [UAX14]'s pass and css-sizing-3 §2.1's walk over the code point positions */
     LB_FILL_DISTRIBUTE,   /* CSS 2.2 §9.4.2's distribution */
+    LB_FILL_WRAP,         /* css-text-4 §5.4's `balance` or `pretty` over its lines */
     LB_FILL_CHECK,        /* a dev build's second derivation of the lines, compared line for line */
     LB_FILL_LINES
 } LbFillPhase;
@@ -1332,6 +1334,7 @@ typedef struct LbFill {
     TextRunMeasure m;
     LbCollect      col;        /* live while `phase` is LB_FILL_COLLECT */
     TextRunFill    dist;       /* live while `phase` is LB_FILL_DISTRIBUTE */
+    LineBreakStrategy *wrap;   /* owned, while `phase` is LB_FILL_WRAP and it holds the lines */
     LbFillPhase    phase;
     lxb_dom_element_t *style;
     BlockFlowRun   run;
@@ -1395,6 +1398,7 @@ static void lb_fill_init(LbFill *f, lxb_dom_element_t *style, BlockFlowRun run, 
     f->style = style;
     f->run = run;
     f->avail = avail;
+    f->wrap = NULL;
     f->lines = NULL;
     f->n = 0;
     f->facts = NULL;
@@ -1450,6 +1454,8 @@ static void lb_fill_release(LbFill *f)
         text_run_measure_finish_begin(&f->m);
     }
     if (f->phase == LB_FILL_DISTRIBUTE) text_run_fill_release(&f->dist);
+    if (f->wrap != NULL) line_break_strategy_release(f->wrap);
+    free(f->wrap);
     free(f->lines);
     free(f->facts);
     free(f->partial);
@@ -2008,8 +2014,31 @@ static bool lb_fill_measure_pull(LbFill *f)
     return true;
 }
 
+/* The greedy lines go to the strategy the block's `text-wrap-style` names, where they are ones it chooses again.
+   Named residual. Not covered: a run beside a float, where Blink's LineWidths gives the lines beside one simple float their own
+   width. Next diff builds: the bands' widths in LineBreakWidths. Absence shows as: a `text-wrap: pretty` paragraph with a
+   floated image in it ending in one short word where Chrome's does not. */
+static void lb_fill_wrap_begin(LbFill *f)
+{
+    const CssKeyword style = css_computed_keyword(f->style, "text-wrap-style");
+    size_t clamp = 0;
+    char *align;
+
+    if ((style != CSS_KEYWORD_BALANCE && style != CSS_KEYWORD_PRETTY) || f->bands || f->n < 2) return;
+    if (line_clamp_is_container(f->style) && f->run.after == NULL) clamp = line_clamp_lines(f->style);
+    align = css_computed_value(f->style, "text-align");
+    f->wrap = lexbor_malloc(sizeof *f->wrap);
+    CHECK(f->wrap != NULL, "out of memory choosing where one inline formatting context's lines end");
+    line_break_strategy_begin(f->wrap, style == CSS_KEYWORD_BALANCE, strcmp(align, "justify") == 0,
+                              css_font_size_px(f->style).px, clamp, f->dist.available, f->lines, f->n);
+    f->lines = NULL;
+    free(align);
+}
+
 static bool lb_fill_lines_pull(LbFill *f)
 {
+    const LbFillPhase filled = APICLIENT_DEV && f->checks ? LB_FILL_CHECK : LB_FILL_LINES;
+
     if (!lb_fill_measure_pull(f)) return false;
     if (f->phase == LB_FILL_WALK) {
         if (!lb_fill_bands_ask(f)) return false;
@@ -2032,7 +2061,8 @@ static bool lb_fill_lines_pull(LbFill *f)
         }
         LB_FILL_COMMIT(f, {
             f->n = text_run_fill_end(&f->dist, &f->m, &f->lines);
-            f->phase = APICLIENT_DEV && f->checks ? LB_FILL_CHECK : LB_FILL_LINES;
+            lb_fill_wrap_begin(f);
+            f->phase = f->wrap != NULL ? LB_FILL_WRAP : filled;
         });
         if (f->bands) {
             DCHECK(f->extents == f->n, "a banded fill closed with a line box whose extent was not taken");
@@ -2049,7 +2079,20 @@ static bool lb_fill_lines_pull(LbFill *f)
             }
 #endif
         }
-        DCHECK(f->n == 0 || f->lines != NULL, "CSS 2.2 §9.4.2's fill reported line boxes and handed back none");
+        DCHECK(f->n == 0 || f->lines != NULL || f->wrap != NULL,
+               "CSS 2.2 §9.4.2's fill reported line boxes and handed back none");
+    }
+    if (f->phase == LB_FILL_WRAP) {
+        while (!line_break_strategy_done(f->wrap)) {
+            if (!lb_left()) return false;
+            LB_FILL_COMMIT(f, line_break_strategy_step(f->wrap, &f->m));
+            layout_job_line_items_charge(1);
+        }
+        f->lines = line_break_strategy_end(f->wrap);
+        line_break_strategy_release(f->wrap);
+        free(f->wrap);
+        f->wrap = NULL;
+        f->phase = filled;
     }
 #if APICLIENT_DEV
     if (f->phase == LB_FILL_CHECK) {

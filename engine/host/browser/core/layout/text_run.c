@@ -38,6 +38,7 @@ void text_run_measure_init(TextRunMeasure *m)
     m->count = 0;
     m->capacity = 0;
     m->in_white_space_run = false;
+    m->has_tab = false;
     m->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
     m->indent = (TextRunIndent){ .size = css_px(0.0) };
     m->actions = NULL;
@@ -136,6 +137,7 @@ static void tr_append(TextRunMeasure *m, uint32_t cp, TextRunText *t, uint32_t o
     if (m->web_faces != NULL && space != TEXT_RUN_SPACE_COLLAPSIBLE)
         css_font_selector_walk_character(m->web_faces, cp);
     c->cp = cp;
+    if (cp == 0x0009) m->has_tab = true;
     c->face = font_matching_font_for_character(&m->faces, cp, &c->synthetic_bold);
     if (!t->language_known && line_break_reads_language(cp)) {
         size_t n;
@@ -920,11 +922,31 @@ static CssPx tr_end_size(const TextRunMeasure *m, const TextRunLineEnd *e, size_
                       tr_snapped_width(css_px_add(css_px_sum_value(&e->run), tr_end_pending(m, e, cut))));
 }
 
-/* The same size as a number alone, for a comparison that interns no form. */
+/* `tr_end_offset` as a number alone, which interns no form. */
+static double tr_end_offset_px(const TextRunMeasure *m, const TextRunLineEnd *e, size_t kend)
+{
+    return e->closed.v.px + e->run.v.px + tr_end_pending(m, e, kend).px;
+}
+
+/* `tr_end_size` as a number alone, for a comparison that interns no form. */
 static double tr_end_size_px(const TextRunMeasure *m, const TextRunLineEnd *e, size_t cut)
 {
     if (e->run_seg == TEXT_RUN_NO_SEG) return e->closed.v.px;
     return e->closed.v.px + tr_snapped_px(e->run.v.px + tr_end_pending(m, e, cut).px);
+}
+
+/* Whether item boundary `at` stands after a forced line break, the edges, floats and placeholders between them aside. */
+static bool tr_after_forced_break(const TextRunMeasure *m, size_t at)
+{
+    const TextRunItem *last;
+    LineBreakClass c;
+
+    while (at > 0 && !tr_kind_has_code_point(m->items[at - 1].kind)) at--;
+    if (at == 0) return false;
+    last = &m->items[at - 1];
+    c = line_break_class_of(last->cp);
+    return last->kind == TEXT_RUN_ITEM_FORCED_BREAK ||
+           (last->kind == TEXT_RUN_ITEM_CHAR && (c == LB_CLASS_BK || c == LB_CLASS_NL));
 }
 
 /* css-text-4 §9.1 "First Line Indentation: the text-indent property"'s space before the line that opens at item `lo`:
@@ -934,19 +956,9 @@ static CssPx tr_line_indent(const TextRunMeasure *m, size_t lo)
 {
     const TextRunIndent *t = &m->indent;
     bool affected = lo == 0 && t->first;
-    size_t i = lo;
 
     if (t->size.px == 0.0 && t->size.env == CSS_ENV_NONE) return t->size;
-    if (t->each_line && lo > 0) {
-        while (i > 0 && !tr_kind_has_code_point(m->items[i - 1].kind)) i--;
-        if (i > 0) {
-            const TextRunItem *last = &m->items[i - 1];
-            LineBreakClass c = line_break_class_of(last->cp);
-
-            affected = last->kind == TEXT_RUN_ITEM_FORCED_BREAK ||
-                       (last->kind == TEXT_RUN_ITEM_CHAR && (c == LB_CLASS_BK || c == LB_CLASS_NL));
-        }
-    }
+    if (t->each_line && lo > 0) affected = tr_after_forced_break(m, lo);
     return affected != t->hanging ? t->size : css_px(0.0);
 }
 
@@ -2096,7 +2108,7 @@ bool text_run_fill_done(const TextRunFill *f)
 }
 
 /* One line ending at `to`, of inline size `size` before the hyphen it shows there. */
-static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, CssPx size)
+static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, CssPx size, bool forced, bool emergency)
 {
     const TextRunHyphen *h = to > f->start ? tr_hyphen_of(m, to - 1) : NULL;
 
@@ -2110,6 +2122,8 @@ static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, Css
     f->out[f->n].from = f->start;
     f->out[f->n].to = to;
     f->out[f->n].hyphenated = h != NULL;
+    f->out[f->n].forced = forced;
+    f->out[f->n].emergency = emergency;
     f->out[f->n].size = h != NULL ? css_px_add(size, h->text.width) : size;
     f->n++;
     f->start = to;
@@ -2164,7 +2178,7 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
            position were not taken: the comparison is at `at` and the emission at `prev`. `prev > start` is
            §9.4.2's cannot-be-split condition stated positively. */
         if (f->prev > f->start && !tr_fits_px(tr_end_size_px(m, &f->line.size, f->line.at), f->available.px)) {
-            tr_fill_emit(f, m, f->prev, tr_line_sum_size(m, &f->at_prev));
+            tr_fill_emit(f, m, f->prev, tr_line_sum_size(m, &f->at_prev), false, f->prev_emergency);
             if (f->passed) {
                 /* A position the emitted line passed over may end the line it opened: the walk goes on from there. */
                 f->walk = f->prev_walk + 1;
@@ -2187,7 +2201,7 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
                they are left out of its size as on any other line. Next: this line's size is its hung size
                clamped to the larger of its size and the available width. Absence shows as a centred or
                end-aligned `pre-wrap` line that ends in spaces sitting further toward the end than a browser's. */
-            tr_fill_emit(f, m, at, tr_line_sum_size(m, &f->line));
+            tr_fill_emit(f, m, at, tr_line_sum_size(m, &f->line), !eot || tr_after_forced_break(m, at), false);
             tr_line_sum_open(m, &f->line, at);
         }
         f->prev = at;
@@ -2273,6 +2287,79 @@ void text_run_fill_release(TextRunFill *f)
     free(f->out);
     f->out = NULL;
 }
+
+void text_run_breaks_begin(TextRunBreakWalk *w, const TextRunMeasure *m, size_t from, size_t to)
+{
+    size_t lo = 0, hi = m->ncps;
+
+    tr_require_answers(m);
+    tr_require_used_sizes(m);
+    DCHECK(from < to && to <= m->count, "the break positions of a range outside the run's items were asked for");
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+
+        if (m->item_of_cp[mid] < from) lo = mid + 1;
+        else hi = mid;
+    }
+    *w = (TextRunBreakWalk){ .walk = lo + 1, .to = to };
+    tr_line_sum_open_at(&w->line, from, css_px(0.0));
+}
+
+bool text_run_breaks_step(TextRunBreakWalk *w, const TextRunMeasure *m, TextRunBreak *out)
+{
+    const size_t i = w->walk;
+    const bool eot = i >= m->ncps;
+    const size_t at = eot ? m->count : tr_item_boundary_of_cp(m->item_of_cp, i);
+    const TextRunHyphen *h;
+
+    DCHECK(!w->complete, "a walk over a line's break positions was stepped past its end");
+    if (w->line.at < at) {
+        const TextRunItem *it = &m->items[w->line.at];
+
+        if (it->kind == TEXT_RUN_ITEM_CHAR ? it->space == TEXT_RUN_SPACE_BREAKS
+                                           : tr_kind_has_size(it->kind) &&
+                                             tr_sized_px(m, w->line.at, TEXT_RUN_SIZE_MAX_CONTENT).px < 0.0)
+            w->uneven = true;
+        tr_line_sum_add(m, &w->line, TEXT_RUN_SIZE_MAX_CONTENT);
+        return false;
+    }
+    DCHECK(at <= w->to, "a line's last break position was passed over, so it ends where the run has none");
+    w->walk++;
+    w->complete = at == w->to;
+    if (!w->complete && (m->actions[i] != LINE_BREAK_OPPORTUNITY ||
+                         !tr_opportunity_enabled(m, m->item_of_cp[i - 1], m->item_of_cp[i])))
+        return false;
+    h = tr_hyphen_of(m, at - 1);
+    out->at = at;
+    out->hyphenated = h != NULL;
+    out->end = tr_end_offset_px(m, &w->line.size, at) + (h != NULL ? h->text.width.px : 0.0);
+    /* The next line's first glyph stands where this one's text runs on to it, with the kerning between them. */
+    out->next = tr_end_offset_px(m, &w->line.sum, w->to);
+    return true;
+}
+
+void text_run_line_begin(TextRunLineSum *s, const TextRunMeasure *m, const TextRunLine *line)
+{
+    DCHECK(line->from < line->to && line->to <= m->count, "a line outside the run's items was measured");
+    tr_line_sum_open(m, s, line->from);
+}
+
+bool text_run_line_step(TextRunLineSum *s, const TextRunMeasure *m, TextRunLine *line)
+{
+    const TextRunHyphen *h;
+
+    tr_line_sum_add(m, s, TEXT_RUN_SIZE_MAX_CONTENT);
+    if (s->at < line->to) return false;
+    h = tr_hyphen_of(m, line->to - 1);
+    line->hyphenated = h != NULL;
+    line->size = tr_line_sum_size(m, s);
+    if (h != NULL) line->size = css_px_add(line->size, h->text.width);
+    return true;
+}
+
+CssPx text_run_measure_indent(const TextRunMeasure *m, size_t from) { return tr_line_indent(m, from); }
+
+bool text_run_measure_has_tab(const TextRunMeasure *m) { return m->has_tab; }
 
 /* CSS 2.2 §9.4.2's per-item position on one line box: a distance from the line box's start edge, not a
    coordinate (see text_run.h). */
