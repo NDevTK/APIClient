@@ -1114,6 +1114,17 @@ void *decide_blob_new(void *seg) {
     return b;
 }
 
+void *decide_blob_rewound(void *blob) {
+    DecideBlob *b = blob, *r = decide_blob_new(b->seg);
+
+    r->ans = b->ans;
+    r->ans_met = b->ans_met;
+    b->ans = NULL;
+    b->ans_met = NULL;
+    decide_blob_free(b);
+    return r;
+}
+
 void decide_blob_answer(void *blob, const char *const *keys, const int *arms, int n) {
     DecideBlob *b = blob;
     DecAnswers *a;
@@ -2020,6 +2031,14 @@ static void dec_note_priced(JSValueConst subject, int forced_arm, int from) {
     else if (dec_subject_environment(subject)) flow_note_env_slot(slot, dec_priced_name(subject));
 }
 
+/* An arm over `v` that the path's own run did not take (`forced_arm`), or that nothing it read decides, is one an attacker's
+   source in `v` is needed for. */
+static void dec_note_needed(JSValueConst v, int forced_arm, int real) {
+    const char *root = forced_arm || real == REAL_ARM_UNOBSERVED ? concolic_root_c(v) : NULL;
+
+    if (root) concolic_note_needed(root);
+}
+
 /* What an arm over `v` assumes about, as concolic.h's ConcolicOver bits: a member of its root declaring a
    precondition the observed world does not hold (application state: absent.c's record members, served or
    missing, and the origin's own stores), a delivery (an attacker source), or a hole a drive minted (the drive's
@@ -2341,10 +2360,12 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
            recorded tail is left behind and this branch forks like any other.
            A candidate's delivery may not be what makes it ask another question here: an observation that
            falsifies its path's premise (an arrival or completion its record does not hold) leaves the path at
-           that site first (decide_completion, decide_arrival), after which no slot stands at the cursor. */
+           that site first (decide_completion, decide_arrival), after which no slot stands at the cursor. One at its
+           search's write is past the end of its record: what is left there is arrivals that came first on the recorded
+           path and have not come to it. */
         if (g_order_ask) dec_owe_rest();
         if (g_c < dec_total()) {
-            DCHECKF(!flow_running() || flow_running()->cand_payload == NULL,
+            DCHECKF(!flow_running() || flow_running()->cand_payload == NULL || flow_running()->cand_at_write,
                     "a candidate's delivery made the page ask `%s` at slot %d of its recorded path of %d, where the "
                     "path asked another question and no observation had left it — the delivery contradicts the "
                     "path; compose the delivery from the path's facets on the delivered source (concolic_compose_head) "
@@ -2521,6 +2542,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
 
     forced_arm = decide_note_forced_arm(cond, real, arm);
     dec_note_priced(cond, forced_arm, slot);
+    dec_note_needed(cond, forced_arm, real);
 
     /* The source equals tok on the arm that makes the equality true (arm 1; `!==` arrives as `===`). The root
        travels with the pin, read off the comparison result (pred_new gives it the tested operand's root): whose
@@ -2930,7 +2952,12 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
         /* The arm this flow ends on, against the machine's declaration, as decide_branch does, before the forked
            bit (a message to the driver, not part of the arm) is composed. Only a question asked before `real` is
            eliminated can fire it. */
-        dec_note_priced(over, decide_note_forced_arm(over, real_arm, arm), slot);
+        {
+            const int forced_arm = decide_note_forced_arm(over, real_arm, arm);
+
+            dec_note_priced(over, forced_arm, slot);
+            dec_note_needed(over, forced_arm, real_arm);
+        }
         if (arm == 1) {
             /* The answer, written under every name it has (see outcome_settle), after decide_note_forced_arm,
                which may have taken this operand's example away, and on the arm that ended the walk, which also

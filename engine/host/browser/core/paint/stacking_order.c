@@ -111,7 +111,7 @@ static bool so_effect_forms(lxb_dom_element_t *el)
     if (n->ns == LXB_NS_SVG && n->parent != NULL && n->parent->type == LXB_DOM_NODE_TYPE_ELEMENT &&
         n->parent->ns == LXB_NS_SVG)
         return false;
-    for (i = 0; i < COUNTOF(EFFECTS); i++)
+    for (i = 0; !css_computed_will_change_is_auto(el) && i < COUNTOF(EFFECTS); i++)
         if (css_computed_will_change_names(el, EFFECTS[i])) return true;
     return css_computed_opacity(el) < 1.0 || !css_computed_filter_is_none(el, "filter") ||
            !css_computed_filter_is_none(el, "backdrop-filter") ||

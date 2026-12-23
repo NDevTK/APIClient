@@ -823,13 +823,9 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (!painted_frame_shown(ctx, &shown)) return JS_NULL;
     if (held != shown.serial) {
-        const DisplayList *dl = document_paint_list(shown.frame);
-
         raster_surface_free(&out);
         document_paint_raster(shown.frame, shown.scroll, &out, &count);
-        held = shown.serial;
-        for (size_t i = 0; i < dl->n; i++)
-            if (dl->v[i].kind == DISPLAY_MARK_SURFACE) held = 0;
+        held = document_paint_embeds(shown.frame) ? 0 : shown.serial;
     }
     dx = (int)floor(x * dpr);
     dy = (int)floor(y * dpr);
@@ -1199,6 +1195,9 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-s.json", "application/json", JSONREST_BODY },
+    /* fixture/sheettransition.h's late sheet. */
+    { "https://x.test/sheet/st.css", "text/css",
+      ".t{opacity:0;width:200px;transition:all 10s}.u::before{content:\"b\";color:red;transition:color 10s}" },
     { "https://x.test/sheet/linkrest.css", "text/css", LINKREST_SHEET },
     { "https://x.test/sheet/linknest.css", "text/css", LINKNEST_SHEET },
     { "https://x.test/sheet/fontload.css", "text/css", FONTLOAD_SHEET },
@@ -1963,6 +1962,11 @@ void tf_notices_drain(void)
                 plen == strlen(PENDING_PROVENANCE_DERIVED) &&
                 !memcmp(tab + 1, PENDING_PROVENANCE_DERIVED, plen))
                 g_seed_route_derived = 1;
+            {
+                static const char SECOND[] = "https://x.test/secondpage-b";
+
+                if (alen >= sizeof SECOND - 1 && !memcmp(addr, SECOND, sizeof SECOND - 1)) g_seed_second_page = 1;
+            }
         }
         if (g_tf_host && g_tf_host->notice) g_tf_host->notice(nz, len);
         if (!end) break;
@@ -2402,6 +2406,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framestands.h"
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
+#include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2552,7 +2557,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/hostappend.h"
 #include "fixture/attrsink.h"
 #include "fixture/storednamed.h"
+#include "fixture/secondpage.h"
 #include "fixture/framesink.h"
+#include "fixture/triggered.h"
 #include "fixture/stateattack.h"
 #include "fixture/firecond.h"
 #include "fixture/xhrsink.h"
@@ -2898,6 +2905,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/encodehole.h"
 #include "fixture/transitionhidden.h"
 #include "fixture/transitionstart.h"
+#include "fixture/sheettransition.h"
 #include "fixture/formsched.h"
 #include "fixture/jsframe.h"
 #include "fixture/datablock.h"
@@ -3344,9 +3352,13 @@ TF_DOCS[] = {
     { "framestands", HTML_FRAMESTANDS },
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
+    { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
+    { "keptanim", HTML_KEPTANIM },
+    { "keptclass", HTML_KEPTCLASS },
+    { "keptcontain", HTML_KEPTCONTAIN },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
@@ -3860,6 +3872,7 @@ TF_DOCS[] = {
     { "encodehole", HTML_ENCODEHOLE },
     { "transitionhidden", HTML_TRANSITIONHIDDEN },
     { "transitionstart", HTML_TRANSITIONSTART },
+    { "sheettransition", HTML_SHEETTRANSITION },
     { "formsched", HTML_FORMSCHED },
     { "jsframe", HTML_JSFRAME },
     { "datablock", HTML_DATABLOCK },
@@ -3990,7 +4003,9 @@ TF_DOCS[] = {
     { "hostappend", HTML_HOSTAPPEND },
     { "attrsink", HTML_ATTRSINK },
     { "storednamed", HTML_STOREDNAMED },
+    { "secondpage", HTML_SECONDPAGE },
     { "framesink", HTML_FRAMESINK },
+    { "triggered", HTML_TRIGGERED },
     { "stateattack", HTML_STATEATTACK },
     { "firecond", HTML_FIRECOND },
     { "xhrsink", HTML_XHRSINK },
@@ -8475,6 +8490,7 @@ static const IdlStepDecl HOSTREQ_DECL = { hostreq_step, sizeof(HostReqState), ho
    computed route and stated `derived`" is the fact the row is about; "the last one did" would be a fact about
    the interleaving. */
 int g_seed_route_derived;
+int g_seed_second_page;
 int g_seed_declarations;
 /* Document loads this host was asked to perform for a cross-site address. A navigable created at another
    agent's address is announced on a `navigable.create` notice and its load is the peer's, so the navigation
@@ -8692,7 +8708,7 @@ static int hostreq_answer_all(JSContext *ctx)
                     CHECK(framing.n > 0, "a framing document was asked for by a name no row states");
                 }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
-                bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false;
+                bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false, second = false;
                 size_t ask_len = (size_t)(end - asked), ak;
                 bool own_doc = tf_own_document_at(asked, ask_len);
                 for (ak = 0; ak + 11 <= ask_len && !cookie_doc; ak++)
@@ -8709,6 +8725,7 @@ static int hostreq_answer_all(JSContext *ctx)
                     fpaint_b = !memcmp(asked + ak, "/framepaint-b", 13);
                 }
                 for (ak = 0; ak + 8 <= ask_len && !ifrunk; ak++) ifrunk = !memcmp(asked + ak, "/ifrunk/", 8);
+                for (ak = 0; ak + 13 <= ask_len && !second; ak++) second = !memcmp(asked + ak, "/secondpage-b", 13);
                 for (ak = 0; ak + 8 <= ask_len && !locenc; ak++) locenc = !memcmp(asked + ak, "/locenc/", 8);
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
                    status 200, no headers but a framing row's (the bytes come out of a string literal), the document's
@@ -8717,13 +8734,13 @@ static int hostreq_answer_all(JSContext *ctx)
                     const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
                                      : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
                                      : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B
-                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD
+                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B
                                      : framing_doc ? FRAMING_BODY : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
                                 : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
                                 : fpaint_b ? sizeof FRAMEPAINT_B - 1 : ifrunk ? sizeof IFRUNK_CHILD - 1
-                                : locenc ? sizeof LOCENC_CHILD - 1
+                                : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1
                                 : framing_doc ? sizeof FRAMING_BODY - 1 : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
 
@@ -14429,7 +14446,7 @@ TF_UNIT void display_list_surface_selftest(void)
     display_list_append(&dl, &m);
     display_list_seal(&dl);
     raster_surface_init(&s, 60, 60);
-    display_list_raster_embedding(&dl, 1.0, NULL, &SRC, &s, &c);
+    display_list_raster_embedding(&DISPLAY_SEQUENCE_ONE(&dl), 1.0, NULL, &SRC, &s, &c);
     CHECKF(c.marks == dl.n, "@SURFACE counted %zu of %zu marks", c.marks, dl.n);
     tf_surface_expect(&s, 25, 25, 0, 0, 255, "the child's picture is not at its content box");
     tf_surface_expect(&s, 10, 10, 0, 128, 0, "the picture is not clipped to the content edge's curve");
@@ -14477,7 +14494,7 @@ TF_UNIT void display_list_surface_selftest(void)
         m.rect[3].px = 30;
         display_list_append(&dl, &m);
         display_list_seal(&dl);
-        display_list_raster_layers(&dl, 1.0, NULL, &SRC, 0, 0, 60, 60, &layers, &c);
+        display_list_raster_layers(&DISPLAY_SEQUENCE_ONE(&dl), 1.0, NULL, &SRC, 0, 0, 60, 60, &layers, &c);
         CHECKF(layers.n == COUNTOF(WANT) && c.marks == dl.n, "@SURFACE layers: %zu layers for %zu marks (%zu "
                "counted), want %zu", layers.n, dl.n, c.marks, COUNTOF(WANT));
         for (size_t k = 0; k < layers.n; k++)
@@ -22346,7 +22363,11 @@ int main(int argc, char **argv) {
         /* Named residual. Not covered: a person's acts under the replay gate, since a person's world is never parked. Next
            diff builds: a park of that world's one timeline, whose recorded acts the resume performs again. Absence shows
            as: engine/replaygate.mjs scoring no person-world document's resume. */
-        CHECK(cold_residue == NULL, "a document whose run is the person's world was resumed from a park");
+        if (cold_residue != NULL) {
+            printf("NOT ASKED: the document runs as the person's world, which no residue is resumed as\n");
+            fflush(stdout);
+            exit(1);
+        }
         engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
         engine_run_person_world(ctx);
     } else {
@@ -22619,7 +22640,7 @@ int main(int argc, char **argv) {
     for (int i = 0; resumed_doc && flow_at(i); i++) {
         const Flow *f = flow_at(i);
 
-        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_stood_owed(f);
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
     }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&

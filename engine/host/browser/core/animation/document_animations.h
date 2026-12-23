@@ -40,6 +40,8 @@ JSValue document_animations_all(JSContext *ctx);
 /* Has a cascade input of the running flow been written since this Document's last whole style change event, so
    that update the rendering step 16.2.1's recalculation has CSS animations to update? True before the first. */
 bool document_animations_style_stale(JSContext *docctx);
+/* The generation that event ran at; false before the first, or with no flow running. */
+bool document_animations_style_generation(JSContext *docctx, uint64_t *gen);
 /* The whole style change event over this Document has run at the running flow's cascade input generation. */
 void document_animations_style_resolved(JSContext *docctx);
 

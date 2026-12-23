@@ -164,6 +164,10 @@ typedef enum {
     PAINT_STEP_GROUP_END
 } PaintStep;
 
+/* Whether a property of `el`'s own puts its sequence between the last two, once it has a box. One of its members' blending does
+   too. False for an SVG element under another, which its outermost `svg` paints. */
+bool paint_order_groups(lxb_dom_element_t *el);
+
 /* ONE OFFER is a step and an element. A consumer that meets an operand it cannot compute stops asking for the
    next one, and everything already offered stays offered — so it keeps its prefix instead of losing the run.
    `el` IS ALWAYS AN ELEMENT OF THE DOCUMENT THE WALK WAS STARTED IN, and the two halves of the walk guarantee

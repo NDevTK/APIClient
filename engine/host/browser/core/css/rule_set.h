@@ -39,12 +39,26 @@ typedef enum {
     RULE_FEATURE_STATES
 } RuleFeatureState;
 
+/* Which elements a rule can match whose compound another element matches: that element, those below it in the flat tree, those
+   below its parent and after it, or any of the document. */
+typedef enum { RULE_REACH_ITSELF, RULE_REACH_BELOW, RULE_REACH_AFTER, RULE_REACH_ANY } RuleReach;
+
 /* One place a rule's selector names a state (Blink's RuleFeatureSet): the last simple selector of the compound it stands in,
-   and that of the compound a `:is()`, `:where()` or `:not()` holding it is in, which the same element matches, or NULL. */
+   and that of the compound a `:is()`, `:where()` or `:not()` holding it is in, which the same element matches, or NULL; and
+   the rule's subject compound, by its last too, with where the elements that match it stand from one that matches these. */
 typedef struct {
     uint32_t                  rule;
-    const lxb_css_selector_t *compound, *outer;
+    const lxb_css_selector_t *at;        /* the simple selector that names it */
+    const lxb_css_selector_t *compound, *outer, *subject;
+    RuleReach                 reach;
 } RuleFeature;
+
+/* An attribute that is being written: its local name, and its value before and after, NULL where there is none. */
+typedef struct {
+    const char       *local;
+    const lxb_char_t *was, *now;
+    size_t            was_len, now_len;
+} RuleAttributeChange;
 
 /* One complex selector of a style rule. */
 typedef struct {
@@ -74,6 +88,14 @@ const uint16_t *rule_set_hashes(const RuleSet *s, const RuleData *d);
    states are, from its id, classes, attributes and local name. */
 const RuleFeature *rule_set_features(const RuleSet *s, RuleFeatureState state, uint32_t *n);
 bool rule_feature_admits(const RuleFeature *f, lxb_dom_element_t *el);
+/* The places an attribute's name or a class is named, `kind` and `hash` being its key's: `*n` of them from the number answered on,
+   each read by it; and whether `el`, whose attribute is being
+   written, may match those compounds before or after, and the place's own simple selector only one of the times. */
+uint32_t rule_set_named(RuleSet *s, RuleKeyKind kind, uint64_t hash, uint32_t *n);
+const RuleFeature *rule_set_named_at(const RuleSet *s, uint32_t i);
+bool rule_feature_moves(const RuleFeature *f, lxb_dom_element_t *el, const RuleAttributeChange *change);
+/* The same of the rule's subject compound. */
+bool rule_feature_subject_admits(const RuleFeature *f, lxb_dom_element_t *el);
 
 /* The hash of a key, equal for two names that differ in ASCII case alone. */
 uint64_t rule_key_hash(RuleKeyKind kind, const lxb_char_t *name, size_t len);

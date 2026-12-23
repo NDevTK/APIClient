@@ -115,7 +115,8 @@ struct LayoutJob {
     size_t    emits;     /* rules its author origin's emission may still write in this activation */
     int64_t   work_end;     /* the count of the thread's work (engine_thread_work) at which a resting drive's activation has spent its own */
     bool      resting;   /* a resting drive is open, as the job's outermost */
-    bool      undrained; /* …and its begin spent an allowance computing the last activation's questions */
+    bool      undrained; /* …and its begin spent an allowance computing the last activation's questions, or the styles a restyle
+                            let go */
     LjSlot   *memo;
     LayoutAnswer **answers;   /* chunks of LJ_ANSWER_CHUNK answers, owned */
     size_t    answer_chunks, answer_cap, answer_used;
@@ -140,6 +141,8 @@ struct LayoutJob {
     LayoutCosts         costs;       /* core/layout/layout_cost.h's nodes; a shed keeps them */
     LineBoxRecord       line_boxes;  /* core/layout/line_box.h's fills, for this job */
     IntrinsicSizeRecord intrinsic;   /* core/layout/intrinsic_size.h's measurements, for this job */
+    KeptPaint           paint;       /* the last whole paint read off these answers */
+    StyleWriteLog       style_writes;
     SelectorUndet       decline;     /* a resting match's decline, borrowed, until layout_job_fork keeps it */
     SelectorPred        kept;        /* the decline's predicate, owned until its fork is answered */
     LayoutJob          *alive_prev, *alive_next;   /* the driven jobs alive, for layout_job_held */
@@ -356,20 +359,28 @@ static void lj_init(LayoutJob *job)
     selector_pred_init(&job->kept);
 }
 
-/* Releases everything the job owns and leaves its fields dangling; the job's allocation and its alive links stay. */
-static void lj_release(LayoutJob *job)
+/* Releases what the job answered of layout, and its stack, and leaves their fields dangling. */
+static void lj_release_layout(LayoutJob *job)
 {
     sizing_contexts_release(&job->sizing);
     flow_placement_record_release(&job->placement);
-    css_cascade_record_release(&job->cascade);
     counters_attachment_record_release(&job->counters);
     control_text_record_release(&job->control_texts);
     line_box_record_release(&job->line_boxes);
     intrinsic_size_record_release(&job->intrinsic);
     layout_costs_release(&job->costs);
+    kept_paint_release(&job->paint);
     free(job->stack);
     free(job->memo);
     lj_answers_free(job);
+}
+
+/* Releases everything the job owns and leaves its fields dangling; the job's allocation and its alive links stay. */
+static void lj_release(LayoutJob *job)
+{
+    lj_release_layout(job);
+    css_cascade_record_release(&job->cascade);
+    style_write_log_release(&job->style_writes);
 }
 
 /* Returns a left, resting job to the empty state lj_new makes, keeping its allocation, its alive links, the
@@ -522,14 +533,46 @@ void layout_job_release(LayoutJob *job)
     *slot = job;
 }
 
-void layout_job_restyled(LayoutJob *job)
+void layout_job_restyled(LayoutJob *job, lxb_dom_element_t *el)
 {
     DCHECK(job != g_entered && job->left && job->n == 0,
            "a layout job was restyled that is entered or holds a question; a flow keeps one with neither");
-    css_cascade_record_restyle(&job->cascade);
+    css_cascade_record_restyle(&job->cascade, el);
     flow_placement_record_restyled(&job->placement);
-    job->inputs = lj_inputs_now();
 }
+
+void layout_job_inputs_moved(LayoutJob *job)
+{
+    job->inputs = lj_inputs_now();
+    job->cascade.stamped = false;
+}
+
+bool layout_job_layout_moved(LayoutJob *job)
+{
+    const size_t live = c_alloc_live();
+    LayoutJob kept = { 0 };
+
+    DCHECK(job != g_entered && job->left && job->n == 0,
+           "a layout job lost its answers that is entered or holds a question; a flow keeps one with neither");
+    if (!css_cascade_record_layout_moved(&job->cascade)) return false;
+    lj_release_layout(job);
+    lj_init(&kept);
+    kept.cascade = job->cascade;
+    kept.style_writes = job->style_writes;
+    kept.alive_prev = job->alive_prev;
+    kept.alive_next = job->alive_next;
+    kept.flow = job->flow;
+    kept.own = job->own;
+    kept.held = job->held - (int64_t)(live - c_alloc_live());
+    kept.left = true;
+    kept.takes = job->takes;
+    *job = kept;
+    return true;
+}
+
+KeptPaint *layout_job_kept_paint(LayoutJob *job) { return &job->paint; }
+StyleWriteLog *layout_job_style_writes(LayoutJob *job) { return &job->style_writes; }
+KeptPaint *layout_job_entered_paint(void) { return &lj_current()->paint; }
 
 void layout_input_written(void)
 {
@@ -792,7 +835,7 @@ bool layout_job_drive_begin_resting(LayoutJobDrive *d)
     job->emits = rest_unit_items(REST_UNIT_CASCADE_EMITS);
     job->work_end = engine_thread_work() + (int64_t)rest_unit_items(REST_UNIT_LAYOUT_WORK);
     job->resting = true;
-    job->undrained = !block_flow_drive_deferred(d);
+    job->undrained = !(block_flow_drive_deferred(d) && cssom_restyled_ask());
     return !job->undrained;
 }
 
