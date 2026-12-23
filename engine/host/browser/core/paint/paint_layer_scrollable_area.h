@@ -9,6 +9,7 @@
 
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
+#include "core/layout/custom_scrollbar.h"
 #include "core/paint/scrollbar_theme.h"
 
 /* One bar: its rectangle (x, y, width, height) in whole device pixels from the set's `at`; its parts, along it; and what
@@ -30,6 +31,11 @@ typedef struct {
     CssColor  color[2];
     Scrollbar bar[2];
     int       corner[4];
+    /* Where the page's own rules draw them (core/layout/custom_scrollbar.h), whose styles are the entered layout job's: what each
+       is made of, and the corner's style or NULL. */
+    bool               custom;
+    CustomScrollbar    drawn[2];
+    lxb_dom_element_t *corner_style;
 } ScrollbarSet;
 
 /* The bars of scroll container `el`, whose border box is `box` in CSS pixels, or with NULL those of the window over `doc`, whose

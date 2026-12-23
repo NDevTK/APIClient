@@ -42,6 +42,9 @@ CssPx scroll_bars_window_extent_px(lxb_dom_node_t *doc, bool vertical);
    window over `doc`: itself, or the root (css-scrollbars-1 §2 and §3). NULL for a window over no box. */
 lxb_dom_element_t *scroll_bars_style_of(lxb_dom_element_t *el, lxb_dom_node_t *doc);
 
+/* The element whose rules draw those bars, NULL where they are the platform's (core/layout/custom_scrollbar.h). */
+lxb_dom_element_t *scroll_bars_custom_source(lxb_dom_element_t *el, lxb_dom_node_t *doc);
+
 /* The bars `overflow: scroll` alone gives, and the room they and any gutter take: what a box adds to its container's
    measurement of it, which Blink makes before it knows whether an `auto` box needs a bar. */
 CssPx scroll_bars_forced_px(lxb_dom_element_t *el, bool vertical);
