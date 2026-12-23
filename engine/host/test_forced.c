@@ -2648,6 +2648,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/varspace.h"
+#include "fixture/varpaint.h"
 #include "fixture/gridintrinsic.h"
 #include "fixture/varrollback.h"
 #include "fixture/mathnumber.h"
@@ -3589,6 +3590,7 @@ TF_DOCS[] = {
     { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "varspace", HTML_VARSPACE },
+    { "varpaint", HTML_VARPAINT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
     { "varrollback", HTML_VARROLLBACK },
     { "mathnumber", HTML_MATHNUMBER },
