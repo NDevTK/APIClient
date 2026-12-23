@@ -2696,6 +2696,60 @@ lxb_css_property_column_width_serialize(const void *property, lexbor_serialize_c
 }
 
 void *
+lxb_css_property__webkit_box_flex_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_box_flex_t));
+}
+
+void *
+lxb_css_property__webkit_box_flex_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property__webkit_box_flex_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_number_type_sr(property, cb, ctx);
+}
+
+void *
+lxb_css_property__webkit_box_ordinal_group_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_box_ordinal_group_t));
+}
+
+void *
+lxb_css_property__webkit_box_ordinal_group_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property__webkit_box_ordinal_group_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_integer_type_sr(property, cb, ctx);
+}
+
+void *
+lxb_css_property__webkit_line_clamp_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_line_clamp_t));
+}
+
+void *
+lxb_css_property__webkit_line_clamp_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property__webkit_line_clamp_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_integer_type_sr(property, cb, ctx);
+}
+
+void *
 lxb_css_property_column_count_create(lxb_css_memory_t *memory)
 {
     return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_column_count_t));
@@ -4555,6 +4609,12 @@ LXB_API void *
 lxb_css_property_text_overflow_destroy(lxb_css_memory_t *memory,
                                        void *style, bool self_destroy)
 {
+    lxb_css_property_text_overflow_t *to = style;
+
+    if (to != NULL && to->string.data != NULL) {
+        (void) lexbor_str_destroy(&to->string, memory->mraw, false);
+    }
+
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -4563,6 +4623,10 @@ lxb_css_property_text_overflow_serialize(const void *style,
                                          lexbor_serialize_cb_f cb, void *ctx)
 {
     const lxb_css_property_text_overflow_t *to = style;
+
+    if (to->type == LXB_CSS_VALUE__STRING) {
+        return lxb_css_serialize_string(to->string.data, to->string.length, cb, ctx);
+    }
 
     return lxb_css_value_serialize(to->type, cb, ctx);
 }

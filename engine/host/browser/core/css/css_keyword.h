@@ -195,7 +195,13 @@
     X(ANYWHERE,           "anywhere") \
     X(LOOSE,              "loose") \
     X(STRICT,             "strict") \
-    X(MANUAL,             "manual")
+    X(MANUAL,             "manual") \
+    X(WEBKIT_BOX,         "-webkit-box") \
+    X(WEBKIT_INLINE_BOX,  "-webkit-inline-box") \
+    X(INLINE_AXIS,        "inline-axis") \
+    X(BLOCK_AXIS,         "block-axis") \
+    X(REVERSE,            "reverse") \
+    X(JUSTIFY,            "justify")
 
 /* INVALID is zero so a zeroed value that is not a keyword holds no keyword. */
 typedef enum {
@@ -235,6 +241,10 @@ typedef enum {
     CSS_KEYWORDS_LINE_BREAK,
     CSS_KEYWORDS_HYPHENS,
     CSS_KEYWORDS_OVERFLOW_WRAP,
+    CSS_KEYWORDS_WEBKIT_BOX_ORIENT,
+    CSS_KEYWORDS_WEBKIT_BOX_DIRECTION,
+    CSS_KEYWORDS_WEBKIT_BOX_ALIGN,
+    CSS_KEYWORDS_WEBKIT_BOX_PACK,
     CSS_KEYWORDS_POSITION,
     CSS_KEYWORDS_BOX_SIZING,
     CSS_KEYWORDS_CLEAR,
