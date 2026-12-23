@@ -26,6 +26,7 @@
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
 #include "core/layout/sticky_position.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/used_value.h"
 #include "solver/rest_unit.h"
 
@@ -115,11 +116,12 @@ static void es_box_open_viewport(lxb_dom_node_t *doc, JSContext *dctx, EsBox *b)
     b->dctx = dctx;
     /* THE VIEWPORT'S EDGES IN CLIENT COORDINATES ARE THE ORIGIN AND ITS OWN SIZE, by the definition of the
        space: CSSOM VIEW §2's client coordinates are relative to the viewport's top-left. Its extent is CSS 2.1
-       §10.1's INITIAL CONTAINING BLOCK, which "has the dimensions of the viewport" — core/frame/viewport.h. */
+       §10.1's INITIAL CONTAINING BLOCK, which "has the dimensions of the viewport" — less its scroll bars
+       (core/layout/scroll_bars.h). */
     for (a = ES_X; a <= ES_Y; a++) {
         bool vertical = (a == ES_Y);
 
-        b->extent[a] = vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
+        b->extent[a] = scroll_bars_window_extent_px(doc, vertical);
         b->lo[a] = css_px(0.0);
         b->hi[a] = b->extent[a];
         b->ending_at_hi[a] = scrolling_area_viewport_ending_edge_at_higher_coordinate(doc, vertical);

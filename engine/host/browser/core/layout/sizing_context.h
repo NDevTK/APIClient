@@ -1,5 +1,9 @@
 /* The sizing contexts of a layout job, and what an answer read of them.
  *
+ * Which scroll bars a container of `overflow: auto` has is the other fact of this kind (core/layout/scroll_bars.h): it is found out
+ * by laying the content out with no bar and then with one, so a context also holds the bars a container is tried with. An answer
+ * made of them is held with those, and is the answer wherever the container has the same, found or tried.
+ *
  * A sizing context is the set of containers whose grid rows or flex lines are being sized. A grid area's block size is what
  * its rows' sizing computes (css-grid-1 §11 "Grid Layout Algorithm"), and a multi-line flex item's stretched cross size is its
  * line's only once the lines are built (css-flexbox-1 §9.8 "Definite and Indefinite Sizes"), so an answer that asks whether a
@@ -23,8 +27,13 @@
 
 /* A context's number in its job, 0 outside every one. A number names one set of containers entered in one order. */
 typedef uint32_t SizingContext;
-/* A set of (container, whether it is being sized), interned in its job; 0 is none. */
+/* A set of (question, answer), interned in its job; 0 is none. */
 typedef uint32_t SizingReads;
+
+/* What is asked of a context about `of`, an element or, of the window's bars, a document's node: whether it is being sized; and
+   whether it is tried with some bars, of which SIZING_BAR_X the one along its bottom and SIZING_BAR_Y the one down its side are.
+   The last two are asked, and answered, whether or not it is being tried: core/layout/scroll_bars.h answers them then. */
+typedef enum { SIZING_SIZED = 0, SIZING_TRIED, SIZING_BAR_X, SIZING_BAR_Y } SizingKind;
 
 /* An open computation. `base` is the context it began in; `reads` what it asked of that one, kept at `held` between its
    activations, and `own` the containers it entered itself and asked about. `body` is whether what is read in it stays in it. */
@@ -44,13 +53,13 @@ typedef struct {
     uint32_t         *ctx_tab;     /* `ctx` by parent and container, a power of two long */
     uint32_t          ctx_tab_cap;
     SizingContext     current;
-    uintptr_t        *item;        /* the sets' members, each set's in order */
+    uint64_t         *item;        /* the sets' members, each set's in order */
     uint32_t          nitem, item_cap;
     struct ScSet     *set;
     uint32_t          nset, set_cap;
     uint32_t         *set_tab;     /* `set` by content */
     uint32_t          set_tab_cap;
-    uintptr_t        *scratch;
+    uint64_t         *scratch;
     uint32_t          scratch_cap;
     SizingFrame      *frame;       /* the innermost, on its computation's C frame */
 } SizingContexts;
@@ -65,6 +74,15 @@ void sizing_context_enter_as(const SizingContexts *from, SizingContext at);
 
 /* Whether `container` is being sized in the current context: a question the computation asks. */
 bool sizing_context_has(const lxb_dom_element_t *container);
+
+/* Adds that `of` is tried with bars `x` and `y`, in no context that tries it already, and the pair that ends it. */
+SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y);
+void sizing_context_try_end(const lxb_dom_node_t *of, bool x, bool y, SizingContext outer);
+/* Whether `of` is tried in the current context, a question the computation asks, and with which bars where it is, which is not
+   one: whoever goes on to use a bar, tried or found, states it with sizing_context_bars_read. */
+bool sizing_context_tries(const lxb_dom_node_t *of);
+bool sizing_context_tried(const lxb_dom_node_t *of, bool *x, bool *y);
+void sizing_context_bars_read(const lxb_dom_node_t *of, bool x, bool y);
 
 /* Opens and closes an activation of a computation in the current context, `held` being where what all of them asked is kept.
    `end` gives a pass's to the frame around it. It ends in the frame that began it, or at the unwind of its body's run. */

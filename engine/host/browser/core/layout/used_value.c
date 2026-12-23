@@ -35,6 +35,7 @@
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/item_edges.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/layout_text_control.h"
 #include "core/layout/layout_unit.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
@@ -47,6 +48,7 @@
 #include "core/layout/table_width.h"
 #include "core/layout/table_wrapper.h"
 #include "core/timing/thread_work.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
 #include "core/layout/used_value.h"
@@ -607,13 +609,46 @@ static CssPx uv_border_box_size(lxb_dom_element_t *el, CssPx declared, bool vert
    respective sides".
    `s` IS THE CALLER'S OWN SURROUND, passed in rather than recomputed, so the sum subtracted here is byte-
    identical to the one the caller adds back — see the note on uv_surround_total for why that is the difference
-   between an assert that means what it says and one a rounding artifact can trip. */
-static CssPx uv_content_size(lxb_dom_element_t *el, bool vertical, UvSurround s)
+   between an assert that means what it says and one a rounding artifact can trip.
+   In this file a content extent under derivation holds the box's scroll bars, which the sizing properties leave in the box:
+   css-overflow-3 §5.1 "Scrollbar Contributions to Sizing" has their space "subtracted from space allotted to the" content
+   area. `uv_inner_size` is that extent, and `uv_content_size` the content box, less the bars and floored at zero. */
+static CssPx uv_inner_size(lxb_dom_element_t *el, bool vertical, UvSurround s)
 {
     CssPx used = used_value_px(el, vertical ? "height" : "width");
 
     if (!uv_is_border_box(el)) return used;
     return css_px_sub(used, uv_surround_total(s));
+}
+
+static CssPx uv_less_bars(lxb_dom_element_t *el, bool vertical, CssPx extent)
+{
+    CssPx bars = scroll_bars_px(el, vertical);
+
+    return bars.px == 0.0 ? extent : css_px_max(css_px_sub(extent, bars), css_px(0.0));
+}
+
+static CssPx uv_content_size(lxb_dom_element_t *el, bool vertical, UvSurround s)
+{
+    return uv_less_bars(el, vertical, uv_inner_size(el, vertical, s));
+}
+
+/* What the bars add to `el`'s width where its content sizes it, beyond the bar the measurement of that content holds: one that
+   `overflow: auto` turned out to need. A control's default size has the bar's room whether or not there is one. */
+static CssPx uv_added_bars(lxb_dom_element_t *el)
+{
+    CssPx w, h;
+
+    if (layout_text_control_default_size(el, &w, &h)) return css_px(0.0);
+    return css_px_sub(scroll_bars_px(el, false), scroll_bars_forced_px(el, false));
+}
+
+/* The keyword's inline size of `el` over `available`, with its scroll bar's room. */
+static CssPx uv_intrinsic_keyword_px(lxb_dom_element_t *el, CssKeyword k, CssPx available)
+{
+    CssPx bars = uv_added_bars(el);
+
+    return css_px_add(intrinsic_keyword_inline_px(el, k, css_px_sub(available, bars)), bars);
 }
 
 /* CSS 2.1 §17.5.2 Table width algorithms: the 'table-layout' property, as the one thing §10 has to say about a
@@ -1163,7 +1198,7 @@ static CssPx uv_icb(lxb_dom_element_t *el, bool vertical)
               "element generates no box. BUILD §9's missing conjunct over the predicate that already decides "
               "it — core/dom/element_view.h's `element_view_has_box`, which is defined over exactly this "
               "question — so the resolved value takes §9's computed-value escape before §10 is ever asked");
-    return vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
+    return scroll_bars_window_extent_px(lxb_dom_interface_node(n->owner_document), vertical);
 }
 
 CssPx used_value_initial_containing_block_px(lxb_dom_element_t *el, bool vertical)
@@ -2823,7 +2858,7 @@ static bool uv_limit(lxb_dom_element_t *el, UvBox box, bool vertical, bool is_ma
     case CSS_KEYWORD_MAX_CONTENT:
     case CSS_KEYWORD_FIT_CONTENT: {
         CssPx px = vertical ? block_flow_auto_height(el)
-                            : intrinsic_keyword_inline_px(el, len.keyword, uv_stretch_fit_content_width(el, box));
+                            : uv_intrinsic_keyword_px(el, len.keyword, uv_stretch_fit_content_width(el, box));
 
         *out = uv_is_border_box(el) ? css_px_add(px, uv_surround_total(uv_surround(el, vertical))) : px;
         return true;
@@ -2997,8 +3032,8 @@ static CssPx uv_ratio_basis(lxb_dom_element_t *el, const UsedAspectRatio *r)
     if (css_computed_length(el, "min-height").kind != CSS_LENGTH_KEYWORD &&
         uv_limit(el, box, true, false, UV_CYCLIC_NONE, &v))
         h = css_px_max(h, v);
-    if (!uv_is_border_box(el)) return h;
-    return css_px_max(css_px_sub(h, uv_surround_total(uv_surround(el, true))), css_px(0.0));
+    if (uv_is_border_box(el)) h = css_px_max(css_px_sub(h, uv_surround_total(uv_surround(el, true))), css_px(0.0));
+    return uv_less_bars(el, true, h);
 }
 
 /* The flex container whose definite height stretches `el`'s `auto` one, or NULL: css-flexbox-1 §9.8 "Definite and
@@ -3737,10 +3772,7 @@ static CssPx uv_block_auto_width(lxb_dom_element_t *el, CssLength size_len, UvBo
  * 'available width' in CSS2.1§10.3.5 and computed by the rules in CSS2.1§10.3.3" — which is why the subtraction
  * below is the same six-term one `uv_block_auto_width` performs and not a second spelling of it.
  *
- * THE SCROLL BAR TERM IS ZERO AND THAT IS A DERIVATION rather than an omitted operand: this user agent renders
- * no scroll bar, which core/dom/element_view.h states as a UA CHOICE the model makes and which every CSSOM VIEW
- * member there already answers under. Writing the term as a literal zero here would be one component deciding
- * that again; it is absent because there is nothing to subtract.
+ * THE SCROLL BAR TERM is `uv_added_bars`: subtracted with the others and added back, since the width in this file holds it.
  *
  * WHY THE FORMULA IS WRITTEN IN CSS 2.2's ORDER AND NOT css-sizing-3 §2.1's `clamp`. css-sizing-3 §2.1
  * "Auto Box Sizes" states the same
@@ -3755,10 +3787,11 @@ static CssPx uv_block_auto_width(lxb_dom_element_t *el, CssLength size_len, UvBo
  * THE ANSWER IS THE CONTENT WIDTH, and css-sizing-3 §3.3's `box-sizing` conversion is applied to the RESULT
  * exactly as it is to §10.3.3's equation above: every term §10.3.5 names is CSS 2.2's, and CSS 2.2 knows only
  * the content box. */
+static CssPx uv_shrink_to_fit_over(lxb_dom_element_t *el, CssPx available);
+
 static CssPx uv_shrink_to_fit_width(lxb_dom_element_t *el, CssLength size_len, UvBox box)
 {
     UvSurround s = uv_surround(el, false);
-    IntrinsicInlineSizes in = intrinsic_inline_sizes(el);
     CssPx margins, available, content;
 
     DCHECK(box == UV_BOX_FLOAT || box == UV_BOX_INLINE_BLOCK || box == UV_BOX_INLINE_FLEX_GRID,
@@ -3790,7 +3823,7 @@ static CssPx uv_shrink_to_fit_width(lxb_dom_element_t *el, CssLength size_len, U
                          uv_margin(el, "margin-right", "margin-left",
                                    css_computed_length(el, "margin-right"), box, NULL));
     available = css_px_sub(css_px_sub(used_value_containing_block_width(el), uv_surround_total(s)), margins);
-    content = css_px_min(css_px_max(in.min_content, available), in.max_content);
+    content = uv_shrink_to_fit_over(el, available);
     /* THE RESULT NEEDS NO FLOOR, and that is the formula's own arithmetic rather than a clamp left out:
        `max(min-content, available)` is at least the min-content size, which core/layout/intrinsic_size.c
        asserts non-negative, and `min` with the max-content size cannot take it below that same non-negative
@@ -4360,8 +4393,9 @@ static CssPx uv_abs_exposed_of(lxb_dom_element_t *el, CssPx content, UvSurround 
 static CssPx uv_shrink_to_fit_over(lxb_dom_element_t *el, CssPx available)
 {
     IntrinsicInlineSizes in = intrinsic_inline_sizes(el);
+    CssPx bars = uv_added_bars(el);
 
-    return css_px_min(css_px_max(in.min_content, available), in.max_content);
+    return css_px_add(css_px_min(css_px_max(in.min_content, css_px_sub(available, bars)), in.max_content), bars);
 }
 
 /* Whether §10.6.4's solve over `size_len` reads the content-based height: the all-three-`auto` entry, rule 1
@@ -5394,7 +5428,7 @@ static CssLength uv_block_fit_content_len(lxb_dom_element_t *el, CssLength as_au
     CssPx fill = uv_block_auto_width(el, as_auto, box), surround = css_px(0.0), w;
 
     if (uv_is_border_box(el)) surround = uv_surround_total(uv_surround(el, false));
-    w = intrinsic_keyword_inline_px(el, CSS_KEYWORD_FIT_CONTENT, css_px_max(css_px_sub(fill, surround), css_px(0.0)));
+    w = uv_intrinsic_keyword_px(el, CSS_KEYWORD_FIT_CONTENT, css_px_max(css_px_sub(fill, surround), css_px(0.0)));
     return uv_len_px(css_px_add(w, surround));
 }
 
@@ -5416,7 +5450,7 @@ static CssLength uv_preferred_len(lxb_dom_element_t *el, UvBox box, bool vertica
         len.keyword = CSS_KEYWORD_AUTO;
         return len;
     }
-    w = intrinsic_keyword_inline_px(el, len.keyword, uv_stretch_fit_content_width(el, box));
+    w = uv_intrinsic_keyword_px(el, len.keyword, uv_stretch_fit_content_width(el, box));
     if (uv_is_border_box(el)) w = css_px_add(w, uv_surround_total(uv_surround(el, false)));
     return uv_len_px(w);
 }
@@ -5753,9 +5787,11 @@ static bool uv_content_question_ask(lxb_dom_element_t *el, bool vertical, Layout
 bool used_value_content_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     bool vertical = q.code == 2;
+    ScrollBars bars;
 
     DCHECKF(q.kind == LAYOUT_Q_CONTENT_BOX && q.element != NULL && (q.code == 1 || q.code == 2),
             "a content extent body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    if (!scroll_bars_ask(q.element, &bars)) return false;
     a->content = uv_content_size(q.element, vertical, uv_surround(q.element, vertical));
     return true;
 }
@@ -5821,6 +5857,7 @@ static bool uv_cb_width_ask(lxb_dom_element_t *el)
 static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical)
 {
     LayoutAnswer a;
+    ScrollBars bars;
 
     if (vertical && uv_box_kind(el) == UV_BOX_TABLE && table_box_kind_is_row_group(uv_table_box_kind(el))) {
         const TableUsedHeights *heights;
@@ -5829,7 +5866,7 @@ static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical)
         return table_box_table_of_ask(el, &table) && table_heights_question_ask(table, true, &heights);
     }
     return uv_px_question_ask(el, vertical ? UV_PX_HEIGHT + 1u : UV_PX_WIDTH + 1u, &a) &&
-           used_value_surround_ask(el, vertical);
+           used_value_surround_ask(el, vertical) && scroll_bars_ask(el, &bars);
 }
 
 bool used_value_declared_margins_ask(lxb_dom_element_t *el, bool vertical, CssPx out[2])
@@ -6321,7 +6358,7 @@ static CssPx uv_edge_px(lxb_dom_element_t *el, bool vertical, bool with_border)
                "boxes none, and §17.5 rule 2's extent is then all three of its edges");
         return uv_table_row_group_extent(el);
     }
-    content = uv_content_size(el, vertical, s);
+    content = uv_inner_size(el, vertical, s);
     DCHECK(content.px >= 0.0,
            "the CONTENT box derived from a used size is NEGATIVE. Under `box-sizing: border-box` css-sizing-3 §3.3 "
            "floors it at zero and this component's border-box arm implements that floor by taking the larger of "
@@ -6330,7 +6367,8 @@ static CssPx uv_edge_px(lxb_dom_element_t *el, bool vertical, bool with_border)
            "different terms and no longer describe the same box. Under `content-box` the used size IS the "
            "content box, and CSS 2.1 §10.2's `width` is a non-negative <length>, so a negative one is a "
            "derivation that lost an operand");
-    return css_px_add(content, with_border ? uv_surround_total(s) : s.padding);
+    if (with_border) return css_px_add(content, uv_surround_total(s));
+    return uv_less_bars(el, vertical, css_px_add(content, s.padding));
 }
 
 CssPx used_value_padding_edge_px(lxb_dom_element_t *el, bool vertical)
@@ -6441,7 +6479,7 @@ CssPx used_value_leading_edge_px(lxb_dom_element_t *el, bool vertical)
 
     DCHECK(el != NULL, "CSS 2.1 §8.1's leading border and padding were asked for with no element");
     s = uv_leading_side(el, vertical);
-    return css_px_add(s.border, s.padding);
+    return css_px_add(css_px_add(s.border, s.padding), scroll_bars_leading_px(el, vertical));
 }
 
 /* CSS 2 §8.1's OUTERMOST NESTING, stated over the border edge above rather than over a third surround — "the

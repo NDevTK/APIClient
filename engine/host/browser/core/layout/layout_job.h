@@ -77,6 +77,7 @@
 #include "core/layout/layout_question.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/line_box.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/scrolling_area.h"
 
 typedef struct LayoutJob LayoutJob;
@@ -137,7 +138,8 @@ typedef struct {
    LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS (core/layout/table_width.h's and table_height.h's answers,
    in the answer storage), `float_box` for LAYOUT_Q_FLOAT_PLACE (core/layout/float_placement.h's margin box),
    `maybe` for LAYOUT_Q_BASELINE (core/layout/box_baseline.h's) and LAYOUT_Q_CB_EXTENT, `sized` for
-   LAYOUT_Q_UV_SIZED (both core/layout/used_value.h's), and `percentage_height` for LAYOUT_Q_PERCENTAGE_HEIGHT
+   LAYOUT_Q_UV_SIZED (both core/layout/used_value.h's), `scroll_bars` for LAYOUT_Q_SCROLL_BARS
+   (core/layout/scroll_bars.h's), and `percentage_height` for LAYOUT_Q_PERCENTAGE_HEIGHT
    (core/layout/percentage_height.h's). */
 struct GridAxisAnswer;
 struct TableUsedWidths;
@@ -161,6 +163,7 @@ union LayoutAnswer {
     LayoutMaybePx                 maybe;
     LayoutSized                   sized;
     bool                          percentage_height;
+    ScrollBars                    scroll_bars;
 };
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
@@ -360,6 +363,9 @@ void layout_job_line_metrics_charge(size_t n);
 /* True with `*out` written when the current job's memo holds stacked question `q`'s answer in the current sizing
    context; it pushes nothing and re-derives nothing, so a dev check may call it inside an unpriced span. */
 bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out);
+/* What the job has answered LAYOUT_Q_SCROLL_BARS question `q` in the current sizing context, for the context's own answers, which
+   no computation has asked; false where it has not. It outlives a shed of the answers, since which of them hold turns on it. */
+bool layout_job_found_bars(LayoutQuestion q, ScrollBars *out);
 
 /* Ask a question. Asserts a drive is open: every ask has one
    beneath it on the C stack. True with `*out` written when the memo holds the answer; otherwise the question is

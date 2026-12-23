@@ -34,6 +34,7 @@
 #include "core/layout/used_value.h"
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/scroll_bars.h"
 #include "core/timing/thread_work.h"
 
 /* The subject of a crash in this file is the box being folded, never the element asked about: one scrollWidth measures every box
@@ -928,8 +929,7 @@ bool scrolling_area_viewport_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out)
     /* A document with no document element (DOM §4.2.1 lets a page remove it) has no descendant box: the area is the
        initial containing block. */
     if (root == NULL) {
-        *out = vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
-        return true;
+        return scroll_bars_window_extent_ask(doc, vertical, out);
     }
     return sa_ask(lxb_dom_interface_element(root), sa_code(vertical, true), out);
 }
@@ -947,10 +947,10 @@ bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
     if (!layout_job_walk_resume(q.kind, q.element, &c)) {
         if (viewport) {
             lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(q.element)->owner_document);
-            JSContext *dctx = document_active_realm_of(doc);
+            CssPx extent;
 
-            if (!scrolling_area_viewport_ending_edge_ask(doc)) return false;
-            sa_walk_viewport(&c.area, doc, vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx), vertical);
+            if (!scrolling_area_viewport_ending_edge_ask(doc) || !scroll_bars_window_extent_ask(doc, vertical, &extent)) return false;
+            sa_walk_viewport(&c.area, doc, extent, vertical);
         } else if (edge) {
             c.area.vertical = vertical;
             c.area.ending_at_hi = second;

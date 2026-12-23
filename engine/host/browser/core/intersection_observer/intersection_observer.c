@@ -30,6 +30,7 @@
 #include "core/intersection_observer/intersection_observer_entry.h"
 #include "core/layout/layout_unit.h"
 #include "core/layout/scroll_container.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/used_value.h"
 #include "core/realm.h"
 #include "core/timing/hr_time.h"
@@ -441,8 +442,8 @@ static IoRect io_viewport_rect(JSContext *ctx)
            "step 2 collects only fully active documents");
     r.x = css_px(0.0);
     r.y = css_px(0.0);
-    r.w = viewport_icb_width(ctx);
-    r.h = viewport_icb_height(ctx);
+    r.w = scroll_bars_window_extent_px(lxb_dom_interface_node(document_associated(ctx)), false);
+    r.h = scroll_bars_window_extent_px(lxb_dom_interface_node(document_associated(ctx)), true);
     return r;
 }
 

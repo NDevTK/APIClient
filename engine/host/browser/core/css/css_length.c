@@ -14,6 +14,7 @@
 #include "core/crypto/secure_hash.h"
 #include "core/css/css_length.h"
 #include "core/css/css_math.h"
+#include "core/dom/document.h"
 #include "core/frame/viewport.h"
 #include "core/realm.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
@@ -22,6 +23,7 @@
 #include <lexbor/css/value.h>
 #include "solver/reclaim.h"
 #include "core/layout/layout_job.h"   /* a layout read may grow the table here */
+#include "core/layout/scroll_bars.h"
 
 /* ---- the per-realm form table ------------------------------------------------------------------------------
    A form names facts of exactly one realm (css_px_combine asserts it), so the realm owns it: each realm's table
@@ -1289,23 +1291,12 @@ static CssPx css_len_viewport(JSContext *realm, CssLenViewportSize size, CssLenV
         DFAIL("a viewport-percentage unit named a size outside §6.1.2.1's three");
         return css_px(0.0);
     }
-    /* §6.1.2.1's ONE DIVERGENCE, asserted rather than assumed: "if the value of overflow or scrollbar-gutter on
-       the root element in either axis would cause scrollbars to appear … unconditionally … the computed values
-       of the viewport-percentage lengths in that axis are reduced in accordance with the initial containing
-       block. Otherwise … the viewport-percentage lengths are sized assuming that scrollbars do not exist (EVEN
-       IF THIS DIVERGES FROM THE INITIAL CONTAINING BLOCK)." This user agent renders no scroll bar, so the ICB
-       is the viewport and the two sentences answer the same number — which is what makes resolving these units
-       against §10.1's rectangle, and inheriting ITS environment fact, the whole rule rather than half of it.
-       The day a scroll bar reduces the ICB the two separate: `vw` keeps following the unreduced viewport unless
-       the root element's `overflow` forces the bar unconditionally, so that number becomes a fact of its own
-       and this arm stops being able to borrow the ICB's. */
-    DCHECK(w.px == viewport_width(realm) && h.px == viewport_height(realm),
-           "css-values §6.1.2.1 sizes a viewport-percentage length assuming SCROLLBARS DO NOT EXIST, even where "
-           "that diverges from the initial containing block, and the ICB this engine answers is no longer the "
-           "whole viewport — so `vw` can no longer be a percentage of it. Read the root element's computed "
-           "`overflow` in the axis: where it forces a scroll bar unconditionally the unit follows the reduced "
-           "ICB, and otherwise it follows the unreduced viewport, which is then a SECOND environment fact "
-           "beside CSS_ENV_ICB_WIDTH and needs its own row in core/frame/viewport.c's seam");
+    /* §6.1.2.1: "if the value of overflow or scrollbar-gutter on the root element in either axis would cause scrollbars to
+       appear … unconditionally … the computed values of the viewport-percentage lengths in that axis are reduced in accordance
+       with the initial containing block. Otherwise … the viewport-percentage lengths are sized assuming that scrollbars do
+       not exist (even if this diverges from the initial containing block)." */
+    w = css_px_sub(w, scroll_bars_window_forced_px(lxb_dom_interface_node(document_associated(realm)), false));
+    h = css_px_sub(h, scroll_bars_window_forced_px(lxb_dom_interface_node(document_associated(realm)), true));
     if (axis == CSS_LEN_VP_W) return css_px_scale(w, k);
     if (axis == CSS_LEN_VP_H) return css_px_scale(h, k);
     /* §6.1.2.2: "vmin: equal to the smaller of vw and vh", "vmax: … the larger". BOTH axes are operands, so
