@@ -431,7 +431,7 @@ static bool cv_box_parent_display_held(const lxb_dom_node_t *n, CssDisplay *out)
    outer type or spelling. */
 static bool display_is_flex_or_grid_container(CssDisplay d)
 {
-    return d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_GRID);
+    return (css_display_is_flex(d) || (d.kind == CSS_DISPLAY_PAIR && d.inner == CSS_KEYWORD_GRID));
 }
 
 /* ONE ELEMENT'S LOCAL NAME, compared EXACTLY. An HTML element's local name is lower case for every element a
@@ -628,7 +628,7 @@ bool css_marker_is_outside(lxb_dom_element_t *list_item)
    non-inherited property is the initial value; `inherit` takes the parent's computed value whole. */
 static CssDisplay cv_display_specified(lxb_dom_element_t *el)
 {
-    CssDisplay d = { CSS_DISPLAY_BOX, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false, CSS_KEYWORD_NONE };
+    CssDisplay d = { CSS_DISPLAY_BOX, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false, false, CSS_KEYWORD_NONE };
     const PseudoElement *pe = pseudo_element_from(el);
     CssDefaulting defaulting;
     char *cascaded;
@@ -659,6 +659,25 @@ static CssDisplay cv_display_specified(lxb_dom_element_t *el)
     return css_display_pair(CSS_KEYWORD_INLINE, CSS_KEYWORD_FLOW, false);
 }
 
+/* Chrome 159.0.8154.112 makes a `-webkit-box` that stacks its children and clamps its lines a block container, so its text
+   is no anonymous item and its lines can be counted (css-overflow-4 §5.1 "Limiting Visible Lines: the line-clamp shorthand
+   property"'s legacy form). */
+static CssDisplay cv_line_clamped(lxb_dom_element_t *el, CssDisplay d)
+{
+    char *clamp;
+
+    if (d.kind != CSS_DISPLAY_PAIR || d.inner != CSS_KEYWORD_WEBKIT_BOX ||
+        !css_computed_keyword_is(el, "-webkit-box-orient", CSS_KEYWORD_VERTICAL))
+        return d;
+    clamp = css_computed_value(el, "-webkit-line-clamp");
+    if (strcmp(clamp, "none") != 0) {
+        d = css_display_pair(d.outer, CSS_KEYWORD_FLOW_ROOT, d.list_item);
+        d.line_clamp = true;
+    }
+    free(clamp);
+    return d;
+}
+
 static CssDisplay cv_display(lxb_dom_element_t *el)
 {
     bool out_of_flow;
@@ -673,7 +692,7 @@ static CssDisplay cv_display(lxb_dom_element_t *el)
 
         out_of_flow = p == CSS_KEYWORD_ABSOLUTE || p == CSS_KEYWORD_FIXED;
     }
-    return display_blockified_if(el, cv_display_specified(el), out_of_flow);
+    return cv_line_clamped(el, display_blockified_if(el, cv_display_specified(el), out_of_flow));
 }
 
 /* The value itself, which getComputedStyle serializes. */
@@ -701,7 +720,7 @@ CssDisplay css_computed_display(lxb_dom_element_t *el)
 {
     CssDisplay d = cv_display_of(el);
 
-    if (d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_GRID) &&
+    if ((css_display_is_flex(d) || (d.kind == CSS_DISPLAY_PAIR && d.inner == CSS_KEYWORD_GRID)) &&
         cv_control_owns_its_box(el))
         return css_display_pair(d.outer, CSS_KEYWORD_FLOW_ROOT, d.list_item);
     return d;
@@ -767,12 +786,10 @@ static CssAlign cv_align(lxb_dom_element_t *el, CssPropertyId id)
     return a;
 }
 
-CssAlign css_computed_align(lxb_dom_element_t *el, const char *name)
+CssAlign css_computed_align_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_property_shape(id) == CSS_COMPUTED_SHAPE_ALIGN,
-            "`%s`: css_computed_align was asked for a property that is none of css-align-3's six", name);
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_ALIGN,
+            "`%s`: css_computed_align was asked for a property that is none of css-align-3's six", css_property_name(id));
     return cv_value(el, id).align;
 }
 
@@ -1040,14 +1057,16 @@ double css_computed_font_weight(lxb_dom_element_t *el)
 
 void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
 {
-    char *family;
+    char *family, *style;
     const char *lang;
     size_t lang_len;
 
     DCHECK(el != NULL, "css-fonts-4 §5.2's family walk was asked for no element");
     family = css_computed_value(el, "font-family");
     lang = element_style_locale(el, &lang_len);
-    font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), out);
+    style = css_computed_value(el, "font-style");
+    font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), css_font_style_slope(style), out);
+    free(style);
     free(family);
     css_font_selector_add_loaded_faces(el, out);
 }
@@ -1067,8 +1086,8 @@ void css_initial_font_fallback_list(FontFallbackList *out)
 {
     char *family = cssom_initial_value("font-family");
 
-    /* css-fonts-4 §2.2's `Initial: normal`, "Same as 400". */
-    font_matching_resolve(family, NULL, 0, 400.0, out);
+    /* css-fonts-4 §2.2's `Initial: normal`, "Same as 400", and §2.4's upright one. */
+    font_matching_resolve(family, NULL, 0, 400.0, 0.0, out);
     free(family);
 }
 
@@ -1983,11 +2002,9 @@ static CssLength cv_length_cascaded(lxb_dom_element_t *el, CssPropertyId id)
     return len;
 }
 
-CssLength css_computed_length(lxb_dom_element_t *el, const char *name)
+CssLength css_computed_length_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_property_shape(id) == CSS_COMPUTED_SHAPE_LENGTH,
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_LENGTH,
            "`%s`: css_computed_length was asked for a property whose `Computed value:` line is not a LENGTH. "
            "For a KEYWORD one — `display`, `float`, `position`, `box-sizing`, `direction`, `writing-mode`, "
            "`alignment-baseline`, `baseline-source`, `caption-side`, `table-layout`, `border-collapse`, an "
@@ -2000,21 +2017,19 @@ CssLength css_computed_length(lxb_dom_element_t *el, const char *name)
            "is TWO absolute lengths (CSS 2.1 §17.6.1 \"The separated borders model\"), and this entry answers "
            "ONE `CssLength` with nowhere to put the second, so it would report the horizontal spacing as the "
            "whole of the property; `css_computed_border_spacing` answers the pair",
-           name);
+           css_property_name(id));
     return cv_value(el, id).length;
 }
 
 /* The keyword arm of the entry above, asked as a question. See css_computed_value.h for why it is one entry
    rather than two lines each caller writes, and for which spec rules ask it. */
-bool css_computed_length_is(lxb_dom_element_t *el, const char *name, CssKeyword keyword)
+bool css_computed_length_is_by(lxb_dom_element_t *el, CssPropertyId id, CssKeyword keyword)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_keyword_set_has(css_property_keywords(id), keyword),
+    DCHECKF(css_keyword_set_has(css_property_keywords(id), keyword),
             "`%s` was asked whether it computes to keyword %u, which its grammar does not admit, so the answer "
             "would be false for every element",
-            name, (unsigned)keyword);
-    return css_length_is_keyword(css_computed_length(el, name), keyword);
+            css_property_name(id), (unsigned)keyword);
+    return css_length_is_keyword(css_computed_length_by(el, id), keyword);
 }
 
 /* ---- the KEYWORD shape: `Computed value: specified keyword` ---------------------------------------------- */
@@ -2097,29 +2112,27 @@ static CssKeyword cv_keyword(lxb_dom_element_t *el, CssPropertyId id)
        resizer area, writing the box's `width`/`height` as Chrome's ResizeObserver-visible inline style. Its
        absence shows, once a drag act exists, as a drag on a `resize: both` box's corner leaving its size. */
     if (id == CSS_PROPERTY_RESIZE && k == CSS_KEYWORD_AUTO) return CSS_KEYWORD_BOTH;
+    if (id == CSS_PROPERTY_WEBKIT_BOX_ORIENT && k == CSS_KEYWORD_INLINE_AXIS) return CSS_KEYWORD_HORIZONTAL;
+    if (id == CSS_PROPERTY_WEBKIT_BOX_ORIENT && k == CSS_KEYWORD_BLOCK_AXIS) return CSS_KEYWORD_VERTICAL;
     return k;
 }
 
-CssKeyword css_computed_keyword(lxb_dom_element_t *el, const char *name)
+CssKeyword css_computed_keyword_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_property_shape(id) == CSS_COMPUTED_SHAPE_KEYWORD,
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_KEYWORD,
             "`%s`: css_computed_keyword was asked for a property whose row is not KEYWORD-shaped "
             "(core/css/css_property_id.h); ask the entry its shape names",
-            name);
+            css_property_name(id));
     return cv_value(el, id).keyword;
 }
 
-bool css_computed_keyword_is(lxb_dom_element_t *el, const char *name, CssKeyword keyword)
+bool css_computed_keyword_is_by(lxb_dom_element_t *el, CssPropertyId id, CssKeyword keyword)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_keyword_set_has(css_property_keywords(id), keyword),
+    DCHECKF(css_keyword_set_has(css_property_keywords(id), keyword),
             "`%s` was asked whether it computes to keyword %u, which its grammar does not admit, so the answer "
             "would be false for every element",
-            name, (unsigned)keyword);
-    return css_computed_keyword(el, name) == keyword;
+            css_property_name(id), (unsigned)keyword);
+    return css_computed_keyword_by(el, id) == keyword;
 }
 
 /* ---- css-inline-3 §5.1 "Line Spacing: the line-height property" -------------------------------------------- */
@@ -2295,6 +2308,83 @@ static CssTabSize cv_tab_size(lxb_dom_element_t *el)
 CssTabSize css_computed_tab_size(lxb_dom_element_t *el)
 {
     return cv_value(el, CSS_PROPERTY_TAB_SIZE).tab_size;
+}
+
+/* `spec` by css-text-4 §9.1's grammar. CONSUMES `spec`. FALSE outside it, which only a substitution can produce. The
+   components stand in any order, and white space inside a function separates none. */
+static bool cv_text_indent_of(lxb_dom_element_t *el, char *spec, CssTextIndent *out)
+{
+    const char *p = spec;
+    char *length = NULL;
+    bool ok = true;
+
+    out->hanging = out->each_line = false;
+    while (ok) {
+        const char *start;
+        size_t n;
+        int depth = 0;
+
+        p += strspn(p, " \t\r\n\f");
+        if (*p == '\0') break;
+        for (start = p; *p != '\0' && (depth > 0 || strchr(" \t\r\n\f", *p) == NULL); p++)
+            depth += (*p == '(') - (*p == ')');
+        n = (size_t)(p - start);
+        if (n == 7 && strncasecmp(start, "hanging", n) == 0) {
+            ok = !out->hanging;
+            out->hanging = true;
+        } else if (n == 9 && strncasecmp(start, "each-line", n) == 0) {
+            ok = !out->each_line;
+            out->each_line = true;
+        } else {
+            ok = length == NULL;
+            if (ok) length = strndup(start, n);
+            CHECK(!ok || length != NULL, "a text-indent's length could not be held");
+        }
+    }
+    free(spec);
+    if (length != NULL && !css_length_is_length_percentage(length)) ok = false;
+    if (!ok || length == NULL) {
+        free(length);
+        return false;
+    }
+    return computed_length(el, "text-indent", length, &out->length);
+}
+
+static CssTextIndent cv_text_indent(lxb_dom_element_t *el)
+{
+    CssTextIndent out;
+    CssDefaulting defaulting;
+    char *cascaded;
+    bool ok;
+
+    css_cv_modelled(el, "text-indent");
+    cascaded = css_cv_cascaded(el, "text-indent");
+    defaulting = css_defaulting_of("text-indent", cascaded);
+    /* css-values-5 "Resolving in Properties"' invalid-at-computed-value-time rule, as cv_length states it. */
+    if (defaulting == CSS_DEFAULTING_DECLARED) {
+        if (cv_text_indent_of(el, cascaded, &out)) return out;
+        defaulting = css_defaulting_of("text-indent", "unset");
+    } else {
+        free(cascaded);
+    }
+    if (defaulting == CSS_DEFAULTING_INHERITED) {
+        lxb_dom_element_t *parent = css_parent_element(el);
+
+        if (parent != NULL) return css_computed_style_held(parent, CSS_PROPERTY_TEXT_INDENT).text_indent;
+    }
+    ok = cv_text_indent_of(el, cssom_initial_value("text-indent"), &out);
+    DCHECK(ok, "`text-indent`'s initial value is not css-text-4 §9.1's `0`");
+    return out;
+}
+
+CssTextIndent css_computed_text_indent(lxb_dom_element_t *el)
+{
+    return cv_value(el, CSS_PROPERTY_TEXT_INDENT).text_indent;
+}
+
+const char *css_text_indent_keywords(CssTextIndent t)
+{
+    return t.hanging ? t.each_line ? " hanging each-line" : " hanging" : t.each_line ? " each-line" : "";
 }
 
 CssLineHeight css_computed_line_height(lxb_dom_element_t *el)
@@ -2907,28 +2997,24 @@ bool css_computed_transform_style_is_preserve_3d(lxb_dom_element_t *el)
     return cv_value(el, CSS_PROPERTY_TRANSFORM_STYLE).keyword == CSS_KEYWORD_PRESERVE_3D;
 }
 
-/* css-multicol-2 §4.3 "The Number of Columns: the column-count property": `Computed value: specified value`, a math
-   function resolved to the nearest integer (css-values-4 §10.9) and clamped to the row's `[1,∞]`. CONSUMES `spec`. */
-static char *css_cv_column_count(lxb_dom_element_t *el, char *spec)
+/* A property whose value is one `<number>` or `<integer>` beside keywords, and whose `Computed value:` line is the
+   specified value: a math function is resolved, an `<integer>`'s to the nearest one (css-values-4 §10.9 "Type
+   Checking"), and clamped to the property's range, which starts at `lo`. CONSUMES `spec`. */
+static char *css_cv_number(lxb_dom_element_t *el, const char *name, char *spec, bool integer, double lo)
 {
     CssComputedFont slot;
     CssFontMetrics font;
     double v;
-    char *out;
 
     if (strchr(spec, '(') == NULL) return spec;
-    font = css_computed_font_metrics(&slot, el, "column-count");
+    font = css_computed_font_metrics(&slot, el, name);
     if (!css_length_math_number(css_cv_realm(el), &font, spec, &v)) {
-        DFAILF("`column-count: %s` was parsed as an integer math function and resolves to no number", spec);
+        DFAILF("`%s: %s` was parsed as a number's math function and resolves to no number", name, spec);
         return spec;
     }
-    v = floor(v + 0.5);
-    if (!(v >= 1.0)) v = 1.0;
-    if (v > (double)INT_MAX) v = (double)INT_MAX;
     free(spec);
-    CHECK((out = malloc(16)) != NULL, "out of memory for a computed column-count");
-    snprintf(out, 16, "%d", (int)v);
-    return out;
+    if (integer) v = fmin(fmax(floor(v + 0.5), (double)INT_MIN), (double)INT_MAX);
+    return css_length_serialize_number(fmax(v, lo), "");
 }
 
 /* css-color-4 §3.3 "Transparency: the opacity property": `<opacity-value> = <number> | <percentage>`, with
@@ -4182,14 +4268,20 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        not tell them apart could place neither. */
     case CSS_PROPERTY_FLOAT:
     case CSS_PROPERTY_WHITE_SPACE:
+        return spec;
     case CSS_PROPERTY_Z_INDEX:
+        return css_cv_number(el, name, spec, true, -INFINITY);
     /* A `<number>` is carried as text with nothing lost, so the consumer compares the number, never the text:
        `0.0` and `0e0` are zero. */
     case CSS_PROPERTY_FLEX_GROW:
     case CSS_PROPERTY_FLEX_SHRINK:
+        return css_cv_number(el, name, spec, false, 0.0);
+    case CSS_PROPERTY_WEBKIT_BOX_FLEX:
+        return css_cv_number(el, name, spec, false, -INFINITY);
     /* css-display-3 §3 "Display Order: the order property", `Computed value: specified integer`, an
        `<integer>` carried as text; core/layout/flex_line.c parses it for order-modified document order. */
     case CSS_PROPERTY_ORDER:
+        return css_cv_number(el, name, spec, true, -INFINITY);
     /* css-lists-3 §3.4 "Text-based Markers: the list-style-type property" (`Computed value: specified value`,
        which lexbor's row serializes). core/layout/list_marker.h
        reads it off the originating element, after `list-style-image`, which §3.2 "Generating Marker
@@ -4205,9 +4297,14 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        list, each item a pair of string values`; Chrome 155's grammar has no content-language value, so the
        computed value is the specified one (lexbor's row serializes each string quoted). */
     case CSS_PROPERTY_QUOTES:
+    /* css-overflow-3 §6.1's `text-overflow`: `Computed value: as specified`, of which Chrome 159.0.8154.112's grammar is
+       `clip | ellipsis | <string>`. */
+    case CSS_PROPERTY_TEXT_OVERFLOW:
         return spec;
     case CSS_PROPERTY_COLUMN_COUNT:
-        return css_cv_column_count(el, spec);
+    case CSS_PROPERTY_WEBKIT_LINE_CLAMP:
+    case CSS_PROPERTY_WEBKIT_BOX_ORDINAL_GROUP:
+        return css_cv_number(el, name, spec, true, 1.0);
     case CSS_PROPERTY_FONT_VARIANT_LIGATURES:
     case CSS_PROPERTY_FONT_VARIANT_NUMERIC:
     case CSS_PROPERTY_FONT_VARIANT_EAST_ASIAN:
@@ -4223,22 +4320,16 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
 /* The element's computed style record answers a value it already derived (core/css/css_computed_style.h).
    The answer is an owned copy. A name with no row, or a row of another shape, crashes; in release each is
    answered with the specified value and held nowhere. */
-char *css_computed_value(lxb_dom_element_t *el, const char *name)
+char *css_computed_value_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
     const char *text;
 
-    DCHECKF(id != CSS_PROPERTY_INVALID,
-            "`%s`: a computed value was asked for a property this component does not derive — it has no row in "
-            "core/css/css_property_id.h. BUILD THAT PROPERTY'S own `Computed value:` line in css_cv_computed, "
-            "give it a row, and record the shorthands that can set it in css_shorthand.c",
-            name);
     DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_TEXT,
             "`%s`: a typed computed value was asked for as text, which drops the facts a length carries and is parsed "
             "again by its reader. Ask the entry its shape names in core/css/css_property_id.h, or "
             "css_computed_serialize for the text a page or a crash message reads",
-            name);
-    if (id == CSS_PROPERTY_INVALID || css_property_shape(id) != CSS_COMPUTED_SHAPE_TEXT) return css_cv_specified(el, name);
+            css_property_name(id));
+    if (css_property_shape(id) != CSS_COMPUTED_SHAPE_TEXT) return css_computed_serialize(el, id);
     text = cv_value(el, id).text;
     return text != NULL ? css_cv_strdup(text) : NULL;
 }
@@ -4282,6 +4373,17 @@ char *css_computed_serialize(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_COMPUTED_SHAPE_TAB_SIZE:
         return v.tab_size.is_number ? css_length_serialize_number(v.tab_size.number, "")
                                     : css_length_serialize_px(v.tab_size.px.px);
+    case CSS_COMPUTED_SHAPE_TEXT_INDENT: {
+        const char *keywords = css_text_indent_keywords(v.text_indent);
+        char *length = css_length_serialize(&v.text_indent.length), *out;
+        size_t n = strlen(length) + strlen(keywords) + 1;
+
+        out = lexbor_malloc(n);
+        CHECK(out != NULL, "cssom: out of memory serializing a text-indent");
+        snprintf(out, n, "%s%s", length, keywords);
+        free(length);
+        return out;
+    }
     case CSS_COMPUTED_SHAPE_COLOR: {
         /* CSS Color 4 §16: §16.2's legacy form in sRGB, each other space's own form, and `currentcolor` as itself. */
         char text[CSS_COLOR_FUNCTION_MAX];
@@ -4357,7 +4459,7 @@ CssResolvedKind css_resolved_kind(const char *name)
     if (strcmp(name, "fill") == 0 || strcmp(name, "stroke") == 0) return CSS_RESOLVED_PAINT;
     /* The same sentence for a property whose whole value is a <color> outside §9's list (SVG 2 §14.2.4.2's
        stop-color): "The resolved value of a <color> is its used value". */
-    if (strcmp(name, "stop-color") == 0) return CSS_RESOLVED_USED;
+    if (strcmp(name, "stop-color") == 0 || strcmp(name, "-webkit-text-fill-color") == 0) return CSS_RESOLVED_USED;
     if (strcmp(name, "filter") == 0 || strcmp(name, "backdrop-filter") == 0) return CSS_RESOLVED_USED;
     /* And for the <color> inside a <shadow> (css-text-decor-4 §4's `text-shadow`, which §9 does not list beside
        `box-shadow`). Chrome 155 resolves it the same way: `currentcolor 3px 4px` under `color: red` reads
@@ -4382,89 +4484,55 @@ static JSValue css_resolved_px(JSContext *ctx, CssPx len)
                                 idl_member_types("CSSStyleDeclaration", "getPropertyValue"), v);
 }
 
-/* The computed value, for a property whose resolved value §9 says the computed value IS. A length-valued one
-   is serialized from the `CssPx` its own entry answers rather than from text, which is what carries the
-   environment fact across: `getComputedStyle(el).borderTopWidth` is a device-pixel-ratio question and
-   `getComputedStyle(el).width` on a `50vw` box is a viewport question, and neither is a number the author's
-   own declarations determined. */
+/* A computed length of any kind, with the keywords `after` following it. What the string derives from is its length
+   term's facts, so a `calc(100% - 2rem)` is as much a function of the default font size as a bare `2rem`. */
+static JSValue css_resolved_length(JSContext *ctx, CssLength len, const char *after)
+{
+    char *text, op[96];
+    size_t n, room;
+    JSValue out;
+
+    DCHECKF(len.kind != CSS_LENGTH_KEYWORD || *after == '\0', "a keyword was serialized with `%s` after it", after);
+    if (len.kind == CSS_LENGTH_KEYWORD) return JS_NewString(ctx, css_keyword_name(len.keyword));
+    if (len.kind == CSS_LENGTH_ABSOLUTE && *after == '\0') return css_resolved_px(ctx, len.px);
+    /* A tree keeps its percentages, so its text derives from its leaves' environment facts only. */
+    DCHECK(len.tree == NULL || css_math_tree_env(len.tree) == CSS_ENV_NONE,
+           "a computed calculation tree whose leaves carry an environment fact was serialized, and its text "
+           "reaches the page with no source. Build the joint fact carrier over a tree's leaves for "
+           "viewport_env_derived, as a Sum passes its length term");
+    if (len.kind == CSS_LENGTH_CALCULATED && len.tree == NULL && len.px.px == 0.0 && len.px.env == CSS_ENV_NONE)
+        DFAIL("a calculation of a percentage and a zero length was serialized, and `calc(50%)` (css-values-4 §10.10.1 "
+              "returns a Sum's single child, so `50%`) and `calc(50% + 0px)` (which keeps both terms) arrive alike. "
+              "Build a flag beside core/css/css_math.c's `pct_term` that says the length term existed, and have "
+              "css_length_parse answer CSS_LENGTH_PERCENTAGE without it");
+    text = css_length_serialize(&len);
+    n = strlen(text);
+    room = strlen(after) + 1;
+    text = realloc(text, n + room);
+    CHECK(text != NULL, "a computed length's text could not be held");
+    memcpy(text + n, after, room);
+    out = JS_NewString(ctx, text);
+    free(text);
+    if (len.kind == CSS_LENGTH_PERCENTAGE || len.tree != NULL) return out;
+    /* The string reads the percentage and the keywords too, so each is an operand of the crossing, by value. */
+    if (len.kind == CSS_LENGTH_ABSOLUTE) snprintf(op, sizeof op, "serialize a length as <number>px%s", after);
+    else snprintf(op, sizeof op, "serialize calc(%.17g%% + <number>px)%s", len.pct, after);
+    return viewport_env_derived(len.px, op, idl_member_types("CSSStyleDeclaration", "getPropertyValue"), out);
+}
+
+/* The computed value, for a property whose resolved value CSSOM §9 "Resolved Values" says is the computed value.
+   A length is serialized from the CssLength its own entry answers rather than from text, which carries its
+   environment facts across: `borderTopWidth` is a function of the device pixel ratio. */
 static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, const char *name)
 {
     char *v;
     JSValue out;
 
-    if (css_computed_models_length(name)) {
-        CssLength len = css_computed_length(el, name);
+    if (css_computed_models_length(name)) return css_resolved_length(ctx, css_computed_length(el, name), "");
+    if (strcmp(name, "text-indent") == 0) {
+        CssTextIndent t = css_computed_text_indent(el);
 
-        if (len.kind == CSS_LENGTH_ABSOLUTE)   return css_resolved_px(ctx, len.px);
-        if (len.kind == CSS_LENGTH_PERCENTAGE) {
-            /* "The percentage AS SPECIFIED" — §8.3, §8.4 and §10.2's computed value for one, serialized by
-               §6.7.2's own rule for a `<percentage>`. It resolves against the containing block, and that is a
-               USED value this arm has already established §9 does not ask for. */
-            char *pct = css_length_serialize_pct(len.pct);
-
-            out = JS_NewString(ctx, pct);
-            free(pct);
-            return out;
-        }
-        if (len.kind == CSS_LENGTH_CALCULATED && len.tree != NULL) {
-            char *calc = css_math_tree_serialize(len.tree);
-
-            /* A tree keeps its percentages, so its text derives from its leaves' environment facts only. */
-            DCHECK(css_math_tree_env(len.tree) == CSS_ENV_NONE,
-                   "a computed calculation tree whose leaves carry an environment fact was serialized, and its "
-                   "text reaches the page with no source. Build the joint fact carrier over a tree's leaves "
-                   "for viewport_env_derived, as the Sum arm below passes its length term");
-            out = JS_NewString(ctx, calc);
-            free(calc);
-            return out;
-        }
-        if (len.kind == CSS_LENGTH_CALCULATED) {
-            char *calc;
-
-            /* css-values-4 §10.13 "Serialization"'s Sum branch — see css_length.h for the shape and for
-               §10.13's own `calc(20px + 0%)` → `calc(0% + 20px)` example that pins it.
-               THE ONE RESIDUE IT CANNOT NAME IS THE ONE WITH NO LENGTH TERM. §10.10.1 "Simplification" ends a
-               Sum with "if root has only a single child at this point, return the child", so `calc(50%)`
-               simplifies to a bare `<percentage>` and serializes as `50%`, while `calc(50% + 0px)` keeps both
-               terms because "zero-valued terms cannot be simply removed from a Sum" — and the pair that arrives
-               here is identical in both cases. A carried ENVIRONMENT FACT settles it whenever there is one
-               (only a `<length>` leaf can put one there, so its presence proves the dimension term is), and a
-               plain zero with no fact does not.
-               THIS IS THE ONLY PLACE THE DISTINCTION IS OBSERVABLE — every used value resolves the two to the
-               same number against every basis — which is why it crashes HERE rather than being carried by
-               every `CssLength` in the engine. */
-            if (len.px.px == 0.0 && len.px.env == CSS_ENV_NONE)
-                DFAIL("css-values-4 §10.13 \"Serialization\" was asked for a math function whose residue is a "
-                      "percentage and a ZERO length carrying no environment fact, and the two values that "
-                      "produce it serialize DIFFERENTLY: `calc(50%)` is §10.10.1's single-child Sum, which "
-                      "\"returns the child\", so its computed value is a bare `<percentage>` and §10.13's step "
-                      "for a root that \"is a numeric value (number, percentage, or dimension)\" writes `50%`; "
-                      "`calc(50% + 0px)` keeps both terms, because \"zero-valued terms cannot be simply removed "
-                      "from a Sum\", and writes `calc(0% + 0px)`. `CssMathValue` records `pct_term` and has no "
-                      "`num_term`, so the Sum's dimension child is not known to have existed. BUILD the "
-                      "symmetric flag in core/css/css_math.c — the same §10.10.1 sentence justifies both, and "
-                      "the producers are the ones that already write `pct_term` — then `css_length_parse` "
-                      "answers CSS_LENGTH_PERCENTAGE for the single-child Sum and this arm has no ambiguity "
-                      "left to crash on");
-            calc = css_length_serialize_calc(len.pct, len.px.px);
-            out = JS_NewString(ctx, calc);
-            free(calc);
-            /* The percentage is unresolved, so what this string DERIVES from is the length term's facts — a
-               `calc(100% - 2rem)` reports a different `calc(100% - Npx)` to a reader whose default font size
-               differs, and that is the same fork `css_resolved_px` mints for a bare `2rem`. */
-            {
-                /* The string reads the percentage too, so it is an operand of the crossing, by value. */
-                char op[64];
-
-                snprintf(op, sizeof op, "serialize calc(%.17g%% + <number>px)", len.pct);
-                return viewport_env_derived(len.px, op, idl_member_types("CSSStyleDeclaration", "getPropertyValue"),
-                                            out);
-            }
-        }
-        DCHECK(len.kind == CSS_LENGTH_KEYWORD,
-               "a computed length is none of the four kinds css_length.h defines — the parse answers exactly "
-               "one of them and crashes rather than inventing a fifth");
-        return JS_NewString(ctx, css_keyword_name(len.keyword));
+        return css_resolved_length(ctx, t.length, css_text_indent_keywords(t));
     }
     /* css-text-3 §4.2's `tab-size` length is minted, since it is a function of whatever facts its units read. */
     if (strcmp(name, "tab-size") == 0) {
@@ -4624,13 +4692,11 @@ static CssStyleColor cv_color(lxb_dom_element_t *el, CssPropertyId id)
     return out;
 }
 
-CssStyleColor css_computed_color(lxb_dom_element_t *el, const char *name)
+CssStyleColor css_computed_color_by(lxb_dom_element_t *el, CssPropertyId id)
 {
-    CssPropertyId id = css_property_id_of(name);
-
-    DCHECKF(id != CSS_PROPERTY_INVALID && css_property_shape(id) == CSS_COMPUTED_SHAPE_COLOR,
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_COLOR,
             "`%s`: css_computed_color was asked for a property whose row is not COLOR-shaped "
-            "(core/css/css_property_id.h); ask the entry its shape names", name);
+            "(core/css/css_property_id.h); ask the entry its shape names", css_property_name(id));
     return cv_value(el, id).color;
 }
 
@@ -4651,6 +4717,7 @@ static CssComputedValue cv_derive(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_COMPUTED_SHAPE_DISPLAY:        v.display = cv_display(el); return v;
     case CSS_COMPUTED_SHAPE_ALIGN:          v.align = cv_align(el, id); return v;
     case CSS_COMPUTED_SHAPE_TAB_SIZE:       v.tab_size = cv_tab_size(el); return v;
+    case CSS_COMPUTED_SHAPE_TEXT_INDENT:    v.text_indent = cv_text_indent(el); return v;
     case CSS_COMPUTED_SHAPE_COLOR:          v.color = cv_color(el, id); return v;
     case CSS_COMPUTED_SHAPE_GRID_LINE:      v.grid_line = cv_grid_line(el, id); return v;
     case CSS_COMPUTED_SHAPE_GRID_AUTO_FLOW: v.grid_auto_flow = cv_grid_auto_flow(el); return v;

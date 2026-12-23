@@ -613,6 +613,7 @@ size_t display_list_bitmap_count(const DisplayList *dl)
 
 bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env, bool *unbounded)
 {
+    const double soft = DISPLAY_SHADOW_REACH * m->blur.px;
     RasterPath p;
     bool any;
 
@@ -629,14 +630,8 @@ bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env,
     case DISPLAY_MARK_PATH:
     case DISPLAY_MARK_SURFACE:
     case DISPLAY_MARK_BACKDROP:
-        for (int k = 0; k < 4; k++) *env |= m->rect[k].env;
-        r[0] = m->rect[0].px;
-        r[1] = m->rect[1].px;
-        r[2] = m->rect[0].px + m->rect[2].px;
-        r[3] = m->rect[1].px + m->rect[3].px;
-        return m->rect[2].px > 0.0 && m->rect[3].px > 0.0;
     case DISPLAY_MARK_SHADOW: {
-        double out = m->shadow_inset ? 0.0 : DISPLAY_SHADOW_REACH * m->blur.px;
+        const double out = m->shadow_inset ? 0.0 : soft;
 
         for (int k = 0; k < 4; k++) *env |= m->rect[k].env;
         r[0] = m->rect[0].px - out;
@@ -650,9 +645,11 @@ bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env,
         *env = m->glyph.origin_x.env | m->glyph.origin_y.env | m->glyph.em.env;
         raster_path_init(&p);
         font_metrics_glyph_outline(m->glyph.face, m->glyph.glyph, m->glyph.em.px, m->glyph.origin_x.px,
-                                   m->glyph.origin_y.px, m->glyph.synthetic_bold, &p);
+                                   m->glyph.origin_y.px, m->glyph.synthesis, &p);
         any = raster_path_control_bounds(&p, r);
         raster_path_free(&p);
+        *env |= m->blur.env;
+        for (int k = 0; any && k < 4; k++) r[k] += k < 2 ? -soft : soft;
         return any;
     case DISPLAY_MARK_GROUP_BEGIN:
     case DISPLAY_MARK_GROUP_END:
@@ -933,11 +930,14 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             "first", (int)mark->kind, mark->effect_n, mark->effect, dl->effect_n);
     DCHECK(mark->kind != DISPLAY_MARK_BACKDROP || (dl->open_group > 0 && dl->open_group == dl->n),
            "a backdrop's image is not the first mark of an open group, whose own marks it would take for its backdrop");
-    DCHECKF((mark->kind == DISPLAY_MARK_SHADOW) == (mark->shadow_box != 0) && mark->shadow_box <= dl->rrect_n &&
-            isfinite(mark->blur.px) && mark->blur.px >= 0.0,
-            "a display mark of kind %d names shadow box %u of %zu with blur %g: a shadow, and no other kind, names one "
-            "display_list_add_shadow_box answered, and its blur radius is finite and not negative", (int)mark->kind,
-            mark->shadow_box, dl->rrect_n, mark->blur.px);
+    DCHECKF((mark->kind == DISPLAY_MARK_SHADOW) == (mark->shadow_box != 0) && mark->shadow_box <= dl->rrect_n,
+            "a display mark of kind %d names shadow box %u of %zu: a shadow, and no other kind, names one "
+            "display_list_add_shadow_box answered", (int)mark->kind, mark->shadow_box, dl->rrect_n);
+    DCHECKF(isfinite(mark->blur.px) && mark->blur.px >= 0.0 &&
+                (mark->blur.px == 0.0 || mark->kind == DISPLAY_MARK_SHADOW || mark->kind == DISPLAY_MARK_GLYPH ||
+                 mark->kind == DISPLAY_MARK_PATH),
+            "a display mark of kind %d is blurred by %g: a box's shadow and a text's are, by a finite radius that is not "
+            "negative", (int)mark->kind, mark->blur.px);
     DCHECKF(mark->tile <= (mark->kind == DISPLAY_MARK_IMAGE ? dl->tile_n : 0), "a display mark of kind %d names tile %u of "
             "%zu; an image of a background layer names one display_list_add_tile answered", (int)mark->kind, mark->tile,
             dl->tile_n);
@@ -1118,6 +1118,7 @@ CssEnvSet display_list_env(const DisplayList *dl)
         /* A path's geometry is placed by its viewport, whose box is `rect`. */
         case DISPLAY_MARK_PATH:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
+            env |= dl->v[i].blur.env;
             break;
         case DISPLAY_MARK_BORDER:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
@@ -1139,7 +1140,7 @@ CssEnvSet display_list_env(const DisplayList *dl)
         case DISPLAY_MARK_GLYPH:
             env |= dl->v[i].glyph.origin_x.env;
             env |= dl->v[i].glyph.origin_y.env;
-            env |= dl->v[i].glyph.em.env;
+            env |= dl->v[i].glyph.em.env | dl->v[i].blur.env;
             break;
         }
     }
@@ -1184,6 +1185,7 @@ uint64_t display_list_ink(const DisplayList *dl)
         h = dl_ink(h, &m->surface, sizeof m->surface);
         h = dl_ink(h, &m->blend, sizeof m->blend);
         h = dl_ink(h, dl->effect + m->effect, m->effect_n * sizeof *dl->effect);
+        h = dl_ink_px(h, &m->blur, 1);
         if (m->clip.on) h = dl_ink_px(h, m->clip.rect, 4);
         if (m->kind == DISPLAY_MARK_BORDER)
             for (int k = 0; k < 4; k++) {

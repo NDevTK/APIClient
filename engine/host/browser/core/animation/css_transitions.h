@@ -7,9 +7,7 @@
  * generation and CSS Transitions Level 2 §4.1 "Animation composite order" its order. An element's sets and its
  * before-change style are held on its wrapper, so every update is the running flow's own write.
  * A running transition's current value enters the cascade at the transition origin (Level 1 §4 "Application of
- * transitions"), except in the style change event's own after-change cascade.
- * Named residual. Not covered: the transition events (Level 2 §5.1). Next diff: their dispatch at the update
- * animations and send events step. Its absence shows as no `transitionrun` reaching a listener. */
+ * transitions"), except in the style change event's own after-change cascade. */
 #ifndef ENGINE_HOST_BROWSER_CORE_ANIMATION_CSS_TRANSITIONS_H
 #define ENGINE_HOST_BROWSER_CORE_ANIMATION_CSS_TRANSITIONS_H
 

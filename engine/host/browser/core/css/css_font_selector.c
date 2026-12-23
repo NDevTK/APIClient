@@ -662,6 +662,22 @@ static void sel_narrow(const SelFont *font, SelFace *f, size_t n)
     sel_narrow_weight(f, n, w.lo);
 }
 
+/* The computed `font-style` `st` as the angle a face is asked for. */
+static double sel_slope(const CssFontFaceStyle *st)
+{
+    return st->slant == CSS_FONT_FACE_ITALIC ? FONT_ITALIC_SLOPE : st->slant == CSS_FONT_FACE_OBLIQUE ? st->angle.lo : 0.0;
+}
+
+double css_font_style_slope(const char *value)
+{
+    CssFontFaceStyle st;
+
+    if (css_font_face_style(value, &st)) return sel_slope(&st);
+    DFAILF("a computed font-style `%s` is no keyword and no angle; build the missing form (a math function) in "
+           "core/css/css_font_face_descriptors.c's property-side read", value);
+    return 0.0;
+}
+
 static CssFontSelectorWalk *sel_walk_open(lxb_dom_node_t *doc, const SelFont *font, double weight)
 {
     const CssRuleFontFace *rules;
@@ -695,7 +711,7 @@ static CssFontSelectorWalk *sel_walk_open(lxb_dom_node_t *doc, const SelFont *fo
             any_web = true;
             sel_push_family(w, fam);
         } else if (font_matching_installed_family(list.v[i].generic, list.v[i].name, font->lang, font->lang_len, weight,
-                                                  &fam.installed)) {
+                                                  css_font_style_slope(font->style), &fam.installed)) {
             sel_push_family(w, fam);
         }
     }
@@ -710,9 +726,6 @@ static CssFontSelectorWalk *sel_walk_open(lxb_dom_node_t *doc, const SelFont *fo
 /* Blink's kBoldThreshold: a face that supports no weight as high is emboldened for a desired one that is
    (CSSSegmentedFontFace::GetFontData). */
 #define SEL_BOLD_THRESHOLD 600.0
-
-/* css-fonts-4 §2.4's `italic` as the angle Blink asks a face for (kItalicSlopeValue). */
-#define SEL_ITALIC_SLOPE 14.0
 
 #define SEL_TAG_WGHT HB_TAG('w', 'g', 'h', 't')
 #define SEL_TAG_WDTH HB_TAG('w', 'd', 't', 'h')
@@ -738,11 +751,10 @@ static double sel_clamp(double v, CssFontRange r) { return fmin(fmax(v, r.lo), r
 
 /* The instance of `f`'s face for `font` at weight `want`, as Blink's FontCustomPlatformData::GetFontPlatformData makes it:
    css-fonts-4 §4.4's ranges, or under an `auto` descriptor the file's, hold the desired weight, width and slant; then §8.2's
-   settings; then §8.1's optical size, which a setting of `opsz` stands for. `*bold` is turned off where the file has the
-   weight.
+   settings; then §8.1's optical size, which a setting of `opsz` stands for. `synthesis` loses what the file has.
    Named residual. Not covered: the `font-variation-settings` descriptor (css-fonts-4 §4.6). Next diff builds: it on the rule,
    between the two. Absence shows as: a face whose rule sets an axis drawn at that axis's default. */
-static FontId sel_instance(const SelFont *font, const SelFace *f, double want, bool *bold)
+static FontId sel_instance(const SelFont *font, const SelFace *f, double want, FontSynthesis *synthesis)
 {
     hb_face_t *hb = hb_font_get_face(font_data_harfbuzz(f->id));
     hb_ot_var_axis_info_t axis;
@@ -758,14 +770,14 @@ static FontId sel_instance(const SelFont *font, const SelFace *f, double want, b
     if (hb_ot_var_get_axis_count(hb) == 0) return f->id;
     (void)css_font_face_width(font->width, &width);
     (void)css_font_face_style(font->style, &style);
-    slope = style.slant == CSS_FONT_FACE_ITALIC ? SEL_ITALIC_SLOPE : style.slant == CSS_FONT_FACE_OBLIQUE ? style.angle.lo : 0.0;
+    slope = sel_slope(&style);
     ital = style.slant == CSS_FONT_FACE_ITALIC && hb_ot_var_find_axis_info(hb, SEL_TAG_ITAL, &axis) && axis.min_value <= 1.0f &&
            axis.max_value >= 1.0f;
     sel_position_add(&p, SEL_TAG_ITAL, ital ? 1.0 : 0.0);
     r = f->weight;
     if (f->auto_weight && hb_ot_var_find_axis_info(hb, SEL_TAG_WGHT, &axis)) {
         r = (CssFontRange){ axis.min_value, axis.max_value };
-        if (axis.max_value > 400.0f) *bold = false;
+        if (axis.max_value > 400.0f) synthesis->bold = false;
     }
     sel_position_add(&p, SEL_TAG_WGHT, sel_clamp(want, r));
     r = f->width;
@@ -773,10 +785,14 @@ static FontId sel_instance(const SelFont *font, const SelFace *f, double want, b
         r = (CssFontRange){ axis.min_value, axis.max_value };
     sel_position_add(&p, SEL_TAG_WDTH, sel_clamp(width.lo, r));
     /* "Positive values turn counter-clockwise" in OpenType and clockwise in CSS. */
-    r = f->style.slant == CSS_FONT_FACE_ITALIC ? (CssFontRange){ SEL_ITALIC_SLOPE, SEL_ITALIC_SLOPE } : f->style.angle;
-    if (hb_ot_var_find_axis_info(hb, SEL_TAG_SLNT, &axis) && (ital || f->auto_style))
+    r = f->style.slant == CSS_FONT_FACE_ITALIC ? (CssFontRange){ FONT_ITALIC_SLOPE, FONT_ITALIC_SLOPE } : f->style.angle;
+    if (ital) synthesis->italic = false;
+    if (hb_ot_var_find_axis_info(hb, SEL_TAG_SLNT, &axis) && (ital || f->auto_style)) {
+        if (axis.min_value < 0.0f) synthesis->italic = false;
         value = ital ? axis.default_value : sel_clamp(-slope, (CssFontRange){ axis.min_value, axis.max_value });
-    else value = -sel_clamp(slope, r);
+    } else {
+        value = -sel_clamp(slope, r);
+    }
     sel_position_add(&p, SEL_TAG_SLNT, value);
     while (css_font_settings_next(font->settings, &at, &tag, &value)) {
         opsz |= tag == SEL_TAG_OPSZ;
@@ -793,7 +809,8 @@ static void sel_add_loaded_faces(CssFontSelectorWalk *w, const SelFont *font, Fo
     InstalledFont seen[INSTALLED_FONT_COUNT];
     unsigned before = 0, u;
     size_t i, k;
-    bool bold;
+    const OpenTypeMetrics *file;
+    FontSynthesis synthesis;
     FontId id;
 
     for (i = 0; i < w->nfamilies; i++) {
@@ -808,9 +825,17 @@ static void sel_add_loaded_faces(CssFontSelectorWalk *w, const SelFont *font, Fo
             SelFace *f = &w->faces[k];
 
             if (!f->matched || !sel_face_load(w, f, false) || f->id == FONT_ID_NONE) continue;
-            bold = f->weight.hi < SEL_BOLD_THRESHOLD && out->weight >= SEL_BOLD_THRESHOLD;
-            id = sel_instance(font, f, out->weight, &bold);
-            font_matching_add_web_face(out, id, before, bold, f->all ? NULL : &f->range);
+            synthesis.bold = f->weight.hi < SEL_BOLD_THRESHOLD && out->weight >= SEL_BOLD_THRESHOLD;
+            synthesis.italic = f->style.slant != CSS_FONT_FACE_ITALIC && f->style.angle.hi < FONT_ITALIC_SLOPE &&
+                               out->slope >= FONT_ITALIC_SLOPE;
+            id = sel_instance(font, f, out->weight, &synthesis);
+            /* A file that says it is bold or italic is drawn as it is, whatever its rule says. */
+            file = font_data_metrics(f->id);
+            if (file->has_os2) {
+                synthesis.bold &= file->os2_weight_class < SEL_BOLD_THRESHOLD;
+                synthesis.italic &= (file->os2_fs_selection & 1) == 0;
+            }
+            font_matching_add_web_face(out, id, before, synthesis, f->all ? NULL : &f->range);
         }
     }
 }
@@ -861,7 +886,8 @@ void css_font_selector_add_loaded_faces(lxb_dom_element_t *style, FontFallbackLi
 {
     CssFontSelectorWalk *w = sel_open_element(style, out);
 
-    out->no_synthetic_bold = css_computed_keyword_is(style, "font-synthesis-weight", CSS_KEYWORD_NONE);
+    out->allowed = (FontSynthesis){ !css_computed_keyword_is(style, "font-synthesis-weight", CSS_KEYWORD_NONE),
+                                    !css_computed_keyword_is(style, "font-synthesis-style", CSS_KEYWORD_NONE) };
     if (w != NULL) css_font_selector_walk_free(w);
 }
 

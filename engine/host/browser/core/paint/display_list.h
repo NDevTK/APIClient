@@ -352,7 +352,7 @@ typedef struct {
 typedef struct {
     uint16_t glyph;              /* the glyph id in `face` HarfBuzz shaped the run to */
     FontId face;          /* the face css-fonts-4 §5.2 renders it with */
-    bool synthetic_bold;         /* drawn with Chrome's synthetic bold (core/fonts/font_matching.h) */
+    FontSynthesis synthesis;
     DisplayPx origin_x, origin_y; /* the PEN POSITION; `origin_y` is the BASELINE */
     DisplayPx em;                 /* css-values-4 §6.1.1's em — the used `font-size` this glyph is scaled to */
 } DisplayGlyph;
@@ -521,9 +521,10 @@ typedef struct {
     uint32_t          group_parent;
     uint8_t           group_unbounded;
     /* The SHADOW kind's index + 1 into the list's rounded rectangles, of the border box an outer shadow is cut out of or
-       the opening an inset one falls around; its blur radius; and which of the two it is. */
+       the opening an inset one falls around, and which of the two it is. */
     uint32_t          shadow_box;
     uint8_t           shadow_inset;
+    /* The blur radius of a SHADOW, and of a GLYPH or a PATH that is a text's shadow (css-text-decor-4 §4). */
     DisplayPx         blur;
     /* The PATH kind's index into the list's own paths. */
     uint32_t          path;

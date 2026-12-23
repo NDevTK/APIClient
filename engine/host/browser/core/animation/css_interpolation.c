@@ -59,6 +59,7 @@ typedef enum {
     CI_VISIBILITY,   /* Chrome 155's visible-wins step (see the header) */
     CI_LINE_HEIGHT,  /* a number or a length, each with its own kind; `normal` is neither */
     CI_TAB_SIZE,     /* a number or a length, each with its own kind */
+    CI_TEXT_INDENT,  /* css-text-4 §9.1's length, between two with the same keywords */
     CI_CLIP,         /* css-masking-1 Appendix A's rect(), offset by offset; `auto` is no length */
     CI_UNBUILT       /* a type this file does not build yet */
 } CiType;
@@ -120,6 +121,7 @@ static CiType ci_type(const char *property, double *lo, double *hi)
     case CSS_COMPUTED_SHAPE_COLOR: return CI_COLOR;
     case CSS_COMPUTED_SHAPE_LINE_HEIGHT: *lo = 0; return CI_LINE_HEIGHT;
     case CSS_COMPUTED_SHAPE_TAB_SIZE: *lo = 0; return CI_TAB_SIZE;
+    case CSS_COMPUTED_SHAPE_TEXT_INDENT: return CI_TEXT_INDENT;
     case CSS_COMPUTED_SHAPE_KEYWORD:
         DCHECKF(strcmp(property, "visibility") == 0, "`%s` is a keyword property Chrome interpolates and this file "
                 "gives no type: build its interpolation type", property);
@@ -216,6 +218,24 @@ static bool ci_clip(const char *s, double px[4])
     return strcmp(p, ")") == 0;
 }
 
+/* A computed text-indent as css_text_indent_keywords ends it: its length into `*out`, its keywords (from the space
+   before them, or empty) into `*keywords`. */
+static bool ci_text_indent(const char *s, CiLength *out, const char **keywords)
+{
+    const char *end = strstr(s, " hanging");
+    char *length;
+    bool ok;
+
+    if (end == NULL) end = strstr(s, " each-line");
+    if (end == NULL) end = s + strlen(s);
+    *keywords = end;
+    length = strndup(s, (size_t)(end - s));
+    CHECK(length != NULL, "css interpolation: OOM reading a computed text-indent");
+    ok = ci_length(length, out);
+    free(length);
+    return ok;
+}
+
 /* css-values-4 §3's "by computed value" over two rect()s: an offset interpolates where both are lengths, and an
    `auto` meets only an `auto`, which a length cannot be combined with. */
 static bool ci_clip_merges(const char *a, const char *b)
@@ -242,6 +262,7 @@ bool css_interpolation_merges(const char *property, const char *a, const char *b
 {
     double lo, hi, x, y;
     CiLength la, lb;
+    const char *ka, *kb;
     CiType t = ci_type(property, &lo, &hi);
 
     DCHECK(a != NULL && b != NULL, "a pair was asked to interpolate with a value missing");
@@ -250,6 +271,9 @@ bool css_interpolation_merges(const char *property, const char *a, const char *b
     case CI_NUMBER:
     case CI_INTEGER: return ci_number(a, &x) && ci_number(b, &y);
     case CI_LENGTH: return ci_length(a, &la) && ci_length(b, &lb);
+    /* css-text-4 §9.1's `Animation type: by computed value type`, whose keywords do not combine: Chrome
+       159.0.8154.112 flips from `0px hanging` to `100px` at the midpoint. */
+    case CI_TEXT_INDENT: return ci_text_indent(a, &la, &ka) && ci_text_indent(b, &lb, &kb) && strcmp(ka, kb) == 0;
     case CI_COLOR: return true;
     case CI_CLIP: return ci_clip_merges(a, b);
     case CI_VISIBILITY: return strcmp(a, "visible") == 0 || strcmp(b, "visible") == 0;
@@ -274,6 +298,17 @@ static char *ci_checked(char *s)
     return s;
 }
 
+static char *ci_length_at(const CiLength *a, const CiLength *b, double p, double lo)
+{
+    double px = ci_mix(a->px, b->px, p), pct = ci_mix(a->pct, b->pct, p);
+
+    /* §5.6.1: two lengths interpolate as a length and two percentages as a percentage, each clamped by
+       §3.1; any other pair is a calc() whose clamp waits for the used value (§10.12 "Range Checking"). */
+    if (!a->has_pct && !b->has_pct) return ci_checked(css_length_serialize_px(fmax(px, lo)));
+    if (!a->has_px && !b->has_px) return ci_checked(css_length_serialize_pct(fmax(pct, lo)));
+    return ci_checked(css_length_serialize_calc(pct, px));
+}
+
 char *css_interpolation_at(const char *property, const char *a, const char *b, double p, const CssColor *current)
 {
     double lo, hi, x, y, v;
@@ -292,17 +327,25 @@ char *css_interpolation_at(const char *property, const char *a, const char *b, d
         return ci_checked(css_length_serialize_number(fmin(fmax(v, lo), hi), ""));
     case CI_LENGTH: {
         CiLength la, lb;
-        double px, pct;
 
         ci_length(a, &la);
         ci_length(b, &lb);
-        px = ci_mix(la.px, lb.px, p);
-        pct = ci_mix(la.pct, lb.pct, p);
-        /* §5.6.1: two lengths interpolate as a length and two percentages as a percentage, each clamped by
-           §3.1; any other pair is a calc() whose clamp waits for the used value (§10.12 "Range Checking"). */
-        if (!la.has_pct && !lb.has_pct) return ci_checked(css_length_serialize_px(fmax(px, lo)));
-        if (!la.has_px && !lb.has_px) return ci_checked(css_length_serialize_pct(fmax(pct, lo)));
-        return ci_checked(css_length_serialize_calc(pct, px));
+        return ci_length_at(&la, &lb, p, lo);
+    }
+    case CI_TEXT_INDENT: {
+        CiLength la, lb;
+        const char *k;
+        char *length, *out;
+        size_t n;
+
+        ci_text_indent(a, &la, &k);
+        ci_text_indent(b, &lb, &k);
+        length = ci_length_at(&la, &lb, p, lo);
+        n = strlen(length) + strlen(k) + 1;
+        out = ci_checked(malloc(n));
+        snprintf(out, n, "%s%s", length, k);
+        free(length);
+        return out;
     }
     case CI_COLOR: {
         CssColor ca, cb, r;
