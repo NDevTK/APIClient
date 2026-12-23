@@ -19,6 +19,7 @@
 #include "core/frame/window_proxy.h"
 #include "core/html/activation_address.h"
 #include "core/html/html_form.h"
+#include "core/html/html_iframe.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/input_value.h"
 #include "core/json_buf.h"
@@ -198,6 +199,41 @@ char *listener_act_frames(JSContext *ctx)
     return frames;
 }
 
+/* The place of the navigable `ud` holds among its parent document's children. */
+typedef struct { JSValueConst nav; int at; } ChildPlace;
+static bool child_place_visit(JSContext *ctx, JSValueConst nav, void *ud)
+{
+    ChildPlace *p = ud;
+
+    (void)ctx;
+    if (JS_VALUE_GET_PTR(nav) == JS_VALUE_GET_PTR(p->nav)) return true;
+    p->at++;
+    return false;
+}
+
+char *listener_act_windows(JSContext *ctx)
+{
+    JSValue cur = JS_DupValue(ctx, document_window_proxy(ctx)), parent;
+    char *out = reclaim_strdup("");
+
+    CHECK(out != NULL, "listener act: OOM spelling a window path");
+    while (window_proxy_is(parent = window_proxy_parent_navigable(ctx, cur)) && !window_proxy_is_remote(parent)) {
+        ChildPlace p = { cur, 0 };
+        char *next;
+
+        iframe_each_child_navigable(window_proxy_realm(ctx, parent), child_place_visit, &p);
+        next = composef("%d%s%s", p.at, *out ? "," : "", out);
+        CHECK(next != NULL, "listener act: OOM spelling a window path");
+        free(out);
+        out = next;
+        JS_FreeValue(ctx, cur);
+        cur = parent;
+    }
+    JS_FreeValue(ctx, parent);
+    JS_FreeValue(ctx, cur);
+    return out;
+}
+
 /* The `,"frames":[…]` member of an act in this realm's document: nothing for one no local document frames. */
 static void act_frames(JsonBuf *b, JSContext *ctx)
 {
@@ -356,6 +392,12 @@ static char *window_act(JSContext *ctx, JSValueConst fn, const char *type)
 
         json_buf_printf(&b, "{\"kind\":\"message\",\"target\":\"window\",\"type\":\"message\",%s", route);
         act_frames(&b, ctx);
+        {
+            char *windows = listener_act_windows(ctx);
+
+            if (*windows) json_buf_printf(&b, ",\"windows\":[%s]", windows);
+            free(windows);
+        }
         if (name) json_buf_printf(&b, ",\"handler\":\"%s\"", name);
         json_buf_raw(&b, "}");
         act = json_buf_take(&b);

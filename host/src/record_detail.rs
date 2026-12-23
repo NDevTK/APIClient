@@ -272,6 +272,7 @@ fn steps(l: &mut Lines, acts: Option<&str>, attack: Option<&str>) {
                 let who = match s.actor {
                     Actor::Person => "you",
                     Actor::Attacker => "attacker",
+                    Actor::State => "already",
                 };
                 l.field(&format!("{} {who}", k + 1), &s.text);
             }
@@ -1061,8 +1062,9 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
                 "more to try"
             },
         );
-        let why = s.why.as_deref().map(|w| plain_words::stopped(w).to_owned());
+        let why = plain_words::stopped_search(s, &p.search.sink);
         l.opt("stopped by", &why);
+        l.opt("missing", &s.missing);
         for (k, together) in s.sender_demand.iter().enumerate() {
             l.field(if k == 0 { "needs" } else { "or" }, &senders(together));
         }

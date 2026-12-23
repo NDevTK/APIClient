@@ -31,8 +31,10 @@ static void probes_pocgates(const char *js, Probe *tab, int *n) {
     fold_row(&sp_tt, &sp_why, hn && s_field(js, "innerHTML", ns, ",\"precondition\":\"same-origin\""),
              "the PoC whose path took the arm where this origin's storage holds `beta` is not labelled with that "
              "precondition");
-    fold_row(&sp_tt, &sp_why, !(hn && s_field(js, "innerHTML", ns, "{\"source\":\"localStorage")),
-             "the PoC names the storage source its path pinned as though an attacker delivered it");
+    fold_row(&sp_tt, &sp_why,
+             hn && s_field(js, "innerHTML", ns, "\"step\":\"state\",\"source\":\"localStorage[\\\"pgMode\\\"]\","
+                                                "\"value\":\"beta\",\"by\":[]"),
+             "the attack does not state the stored value its path needs, and that nobody but the site sets it");
     /* Each PoC states its minimal input classes: the gated one the fragment its path pinned as one exact value,
        the stored-value one its root alone, a string domain; and the stored-value one the stored key it took as
        present among the state its fired path assumed. */
@@ -45,9 +47,8 @@ static void probes_pocgates(const char *js, Probe *tab, int *n) {
              "the stored-value PoC does not state its root, window.name, as its one source and a string domain");
     const char *sa_why = NULL; int sa_tt = 1;
     fold_row(&sa_tt, &sa_why,
-             hn && s_field(js, "innerHTML", ns, "\"assumes\":[{\"kind\":\"absent-arm\",\"name\":\"") &&
-                 s_field(js, "innerHTML", ns, "pgMode"),
-             "the stored-value PoC does not state the arm that took the stored key as present");
+             hn && s_field(js, "innerHTML", ns, "\"assumes\":[]"),
+             "the stored-value PoC calls the value a step sets an assumption");
     const Probe rows[] = {
         { "pg-gated", gt_tt, "/api/pg-gated", SESS_EXPLORE, gt_why },
         { "pg-gates-poc", gp_tt, "pgParams.get('q')", SESS_EXPLORE, gp_why },

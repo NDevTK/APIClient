@@ -685,6 +685,10 @@ void        concolic_tuple_facet(JSValueConst list, const char *name, int holds,
 /* The branch over a comparison of a search result (an occurrence index, JS_FunctionSearchResult) with a Number,
    on its arm `arm`: narrows the result's set on this path and files what the set proves about the receiver. */
 void        concolic_search_facet(JSValueConst cond, int arm);
+/* Asked after the two above, on an arm this visit's values do not take: the String the search or the match was over, where
+   it is derived of browser state (concolic_declare_source_state), is what a proof's state step must hold, so the state
+   is composed from it. */
+void        concolic_state_asked(JSValueConst cond, int arm);
 /* The branch over the truthiness of a RegExp match's result (`cond`, or its negation), on its arm `arm`: files
    the compiled program on the subject as matching it on the true arm and as not matching it on the false arm
    (none for a match begun at a lastIndex the page set), the string domain's members (concolic_compose_head). */
@@ -747,9 +751,15 @@ ConcolicInputClass concolic_input_class_of(const char *src);
    with it; answers how many. */
 int         concolic_input_constrained_each(void (*cb)(void *ud, const char *src, ConcolicInputClass cls), void *ud);
 /* The precondition token of the first declared precondition source (concolic_declare_source_precondition, an
-   observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or
-   NULL: a path that took the arm where app state holds a value. */
+   observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or that a
+   gate of its world delivers, or NULL: a path that took the arm where app state holds a value. */
 const char *concolic_path_precondition(void);
+/* Whether the running candidate's bytes enter as the whole value of a source an attack's step sets: a declared
+   delivery's, a browser state's, or a member's of the state the application holds. */
+int         concolic_candidate_stated(void);
+/* Whether every member of `root` that names state this visit lacks (concolic_member_absent_state) is one this world
+   delivers. */
+int         concolic_absent_state_delivered(const char *root);
 /* The running flow's gates: further deliveries of the attacker sources its search's path pinned (`srcs` and the
    Strings `vals` they were pinned to, concolic_path_gates), or a witness verification's further sources
    (concolic_gate_beside), installed after its candidate and its deliveries at every switch-in. Each is composed
@@ -763,7 +773,8 @@ void        concolic_set_gates(char *const *srcs, char *const *vals, char *const
    the navigable's name, a named-access or JSON row, or a row on `own`'s base other than a tuple beside `own`'s
    own tuple. */
 char       *concolic_gate_beside(const char *own, const char *src, const char *payload);
-/* The running candidate world's deliveries at declared base sources: the candidate's own base, then each gated
+/* The running candidate world's deliveries at declared base sources and at the state's own member a precondition
+   root's payload is delivered at (token `state`): the candidate's own base, then each gated
    base, each handed to `cb` with its delivery token (emit_delivery's grammar) and the bytes a read of it answers
    (`read`, borrowed for the call), computed by the function those reads call. Answers how many. */
 int         concolic_delivered_each(void (*cb)(void *ud, const char *src, const char *kind, const char *read),
@@ -884,6 +895,10 @@ typedef enum {
        Carried verbatim: a body reader decodes the bytes the server sent and nothing transforms them on the way.
        The PoC states it as a serve act, the request and the bytes the attacker's server answers it with. */
     SRC_DELIVER_ATTACKER_SERVER,
+    /* No one delivers it to the victim: state of the victim's browser that must already stand when the attack opens
+       the page (concolic_declare_source_state). A candidate is delivered at the state's read, so that every check of
+       the page's runs on the whole value, and the attack states those bytes as a state step (attack.h). */
+    SRC_DELIVER_STATE,
 } SourceDeliverKind;
 /* AND EVERY ROW NAMES ITS CLAIMANT — the declare, the give-back and the ask-first below are one mechanism
    around that one field. A declaration here is core/platform.h's FOURTH paragraph exactly: the STORAGE is this component's array and
@@ -941,6 +956,10 @@ void        concolic_declare_source_event(const char *component, const char *src
    zone's sequence name carried with the routed record and declared here. Absence shows as: a document receiving
    a peer's repeated posts opening one @S search per post, with @WFQ's creditsPaidLifetime growing with them. */
 const char *concolic_source_identity(const char *src);
+/* `src`'s identity with each index into a list an unknown String was split into (`….split(…).3`) spelled `*`, malloc'd: a
+   page that walks such a list hands every element to one use, and its length is unknown, so the elements are one
+   sequence of values to a search (solve.c's sighting_of_search), whatever the finding is named by. */
+char       *concolic_source_sequence(const char *src);
 /* One pin this flow made on a principal: the sender identity a delivery must present. `tok` and `kind` are the
    operand the page compared against, `loose` whether the equality was §7.2.13 IsLooselyEqual ( x, y ) rather
    than §7.2.14 IsStrictlyEqual ( x, y ). `subject` is the injection identity of the value compared, which is the
@@ -983,6 +1002,12 @@ typedef enum {
 } SourcePreconditionKind;
 void        concolic_declare_source_precondition(const char *component, const char *src,
                                                  SourcePreconditionKind kind);
+/* As concolic_declare_source_precondition, for state of the victim's browser that a string sets (a cookie, a storage
+   item): a candidate is delivered at its read, and so is a value the path pinned or proposed for it, as a gate. The
+   source stays one no attacker delivers for every question of who writes it. `refuses` names the units the state cannot
+   hold. */
+void        concolic_declare_source_state(const char *component, const char *src, SourcePreconditionKind kind,
+                                          const char *refuses);
 /* As concolic_declare_source_precondition, for state whose value the observed world holds (a reply's bytes, which
    a server answered): a sink over it is that precondition's result (concolic_source_precondition), and an arm
    against its example takes nothing as present, so it is no input a witness lists (concolic_root_assumable_any),
@@ -1662,17 +1687,22 @@ struct WitSet *concolic_witness_set(long *visited);
    flow's own example contradicts it, or there is no example) is an assumption the pin store cannot state. It
    is recorded as the decision taken, never as a value.
    BRANCH: `spelling` is the condition's shape and `taken` its §7.1.2 ToBoolean ( argument ) on this path.
-   OUTCOME: `spelling` is `op(operand)` and `taken` the completion index the asking machine declared. */
-typedef enum { CONCOLIC_DECISION_NONE = 0, CONCOLIC_DECISION_BRANCH, CONCOLIC_DECISION_OUTCOME } ConcolicDecision;
+   OUTCOME: `spelling` is `op(operand)` and `taken` the completion index the asking machine declared.
+   REQUEST: a request nobody sent, `spelling` its `METHOD address`, and `taken` 0 where the path went on as if it had
+   failed, 1 as if a server had answered; a condition alone (concolic_conditions_each). */
+typedef enum { CONCOLIC_DECISION_NONE = 0, CONCOLIC_DECISION_BRANCH, CONCOLIC_DECISION_OUTCOME,
+               CONCOLIC_DECISION_REQUEST } ConcolicDecision;
 /* What an assumed decision is over: one bit per population some member of its subject's root belongs to, so a
    mixed root states each. `state` is a precondition the observed world does not hold (concolic_root_assumable_any),
    `attacker` a declared delivery (concolic_root_delivered_any), `driven` a hole a drive of code the page never
-   called minted (CONCOLIC_WHOSE_INSTRUMENT: an argument, the receiver or a closure binding). A decision over none
-   of the three is grounded by the observed world and is no assumption. */
+   called minted (CONCOLIC_WHOSE_INSTRUMENT: an argument, the receiver or a closure binding), and `world` where it is
+   over none of the three: what this visit held or nothing read an example of. A witness lists no decision over `world`
+   alone, which is a condition a proof states (concolic_conditions_each). */
 #define CONCOLIC_DECISION_OVER(X) \
     X(CONCOLIC_OVER_STATE,    "state") \
     X(CONCOLIC_OVER_ATTACKER, "attacker") \
-    X(CONCOLIC_OVER_DRIVEN,   "driven")
+    X(CONCOLIC_OVER_DRIVEN,   "driven") \
+    X(CONCOLIC_OVER_WORLD,    "world")
 #define CONCOLIC_OVER_BIT(id, word) id##_BIT,
 enum { CONCOLIC_DECISION_OVER(CONCOLIC_OVER_BIT) CONCOLIC_OVER_COUNT };
 #undef CONCOLIC_OVER_BIT
@@ -1684,13 +1714,25 @@ const char *concolic_over_word(int bit);
 /* decide.c's note on an unobserved or contradicted branch arm that pinned nothing: `key` is the branch's constraint key,
    whose truth decide_arm has recorded as `arm` (asserted), `shape` the condition's display shape, `neg`
    the polarity between the condition and its predicate and `over` its ConcolicOver bits (nonzero, asserted). The
-   first spelling of one key is kept, with its population. */
-void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over);
+   first spelling of one key is kept, with its population. `open` is the condition kind a proof states the arm by
+   (concolic_conditions_each), a static string, or NULL for an arm the path's priced decisions state or an earlier
+   one implies. */
+void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over,
+                                  const char *open);
 /* …and on an outcome walk that settled on a completion other than the machine's declared real one (or the
    machine declared none): `key` is the settled completion's outcome key, whose truth outcome_settle has
    recorded as 1 (asserted). */
 void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion,
-                                   unsigned over);
+                                   unsigned over, const char *open);
+/* …and on a request nobody sent, which the path went on over (engine.c): `request` its `METHOD address`. */
+void concolic_note_unsent(const char *request, int answered);
+/* The conditions a proof on the running flow's path holds under beside its priced decisions (flow_priced_each): every arm
+   no observation of this visit picked, by the kind noted with it, and every value the path pinned on such an arm at a
+   source no gate delivers. `name` is
+   the condition as the page wrote it with the arm the path took. Kinds: `held-arm` (against what this visit
+   holds), `unread-arm` (nothing this visit read tells which way), `input-arm` (an attacker's source the world does not
+   deliver, for which attack_unstated refuses the proof), `request-failed` and `request-answered`. */
+void concolic_conditions_each(void (*cb)(void *ud, const char *kind, const char *name), void *ud);
 /* Visits every decided truth the running flow's constraint holds, once per key: the head and every frozen segment
    under it, where an entry a nearer copy of its key shadows is visited only as that copy, in the chain's order.
    Hands over the key, its truth, and whether it was taken on its example's arm (concolic_branch_seen), borrowed
