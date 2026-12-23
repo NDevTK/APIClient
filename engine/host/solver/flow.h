@@ -228,8 +228,10 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path.
-   marks: the path's marks a request is judged by (FLOW_MARK_*), which a rebuilt path holds before it runs on. */
-enum { FLOW_MARK_FORCED = 1, FLOW_MARK_PINNED = 2, FLOW_MARK_PEER_DRIVEN = 4, FLOW_MARK_PEER_PINNED = 8 };
+   marks: the path's marks a request is judged by (FLOW_MARK_*: flow_path_forced, flow_path_pinned and the acts and
+     peers' drives of flow_path_driven). They only rise, so what a rebuilt path was parked with stands from its parked
+     coordinate on, whatever its replay raised. */
+enum { FLOW_MARK_FORCED = 1, FLOW_MARK_PINNED = 2, FLOW_MARK_DRIVEN = 4 };
 /* What the thread is shared between (flow.c's flow_share_dispatch): the observed class, whose paths the page's own
    run takes; the proof searches, the members that replay a path to a sink an attacker value reached with a payload in
    its place; and every other world. */
