@@ -268,6 +268,8 @@ enum Delivery {
     /// The person entered an address that is a fragment of the presented document's (qjs_person_fragment), written
     /// before the instance's next step.
     PersonFragment(String),
+    /// The person traversed by this delta to an entry the instance holds (qjs_person_traverse), written before its next step.
+    PersonTraverse(i32),
     /// The person chose this editing command in the window's menu (qjs_person_command), written before the instance's next
     /// step.
     PersonCommand(&'static str),
@@ -674,6 +676,8 @@ struct Instance {
     /// until a step answers DONE.
     writing: bool,
     /// When its surface document was last read (surface_partial), and whether a step has run since.
+    /// Where the page's own run stands in it, as its last surface document said (solver/engine.h's engine_page_run_json).
+    page_run: serde_json::Value,
     last_partial: Instant,
     /// …and what that read took, composing, decoding and folding it.
     partial_took: Duration,
@@ -3009,6 +3013,7 @@ impl Session {
             parking: false,
             rest: None,
             writing: false,
+            page_run: serde_json::Value::Null,
             last_partial: Instant::now(),
             partial_took: Duration::ZERO,
             partial_owed: false,
@@ -3449,7 +3454,7 @@ impl Session {
             // The profile is let go of before the first solving instance is stepped to write its frontier down.
             let releasing = self.stopping() && self.singleton.is_some();
             let partial_due = self.pay_partials(&out, &pick_of);
-            let paced_due = self.pay_waits();
+            let paced_due = self.pay_waits(&out);
             let early_due = self.zone.start_due(&mut self.net, Instant::now());
             self.hand_person_acts(&out);
             let ahead_due = self.ask_ahead(&mut out, &mut reading);
@@ -4791,19 +4796,8 @@ impl Session {
         let root = v
             .root
             .expect("the history holds entries only of a presented document");
-        let i = self.index_of(root);
-        if self.instances[i].writing {
-            return;
-        }
-        let handed = self.named(i, |s| s.instances[i].process.qjs_person_traverse(delta));
-        self.handed_person(i, "traverse", None, serde_json::json!({"delta": delta}));
-        if let Err(f) = handed {
-            self.fail_instance(i, f);
-            return;
-        }
-        let x = &mut self.instances[i];
-        if x.state == State::Stalled {
-            x.state = State::Running;
+        if !self.instances[self.index_of(root)].writing {
+            self.deliver(root, Delivery::PersonTraverse(delta));
         }
     }
 
@@ -5941,6 +5935,10 @@ impl Session {
                     me.process.qjs_person_fragment(&url)?;
                     self.handed_person(i, "fragment", None, serde_json::json!({"url": url}));
                 }
+                Delivery::PersonTraverse(delta) => {
+                    me.process.qjs_person_traverse(delta)?;
+                    self.handed_person(i, "traverse", None, serde_json::json!({"delta": delta}));
+                }
                 Delivery::PersonCommand(command) => {
                     me.process.qjs_person_command(command)?;
                     self.handed_person(i, "command", None, serde_json::json!({"command": command}));
@@ -6408,11 +6406,19 @@ impl Session {
         let root = self.solving_root() == Some(i);
         let began = Instant::now();
         let me = &mut self.instances[i];
-        let doc = result_members(&me.process.qjs_surface_document()?)?;
+        let mut doc = result_members(&me.process.qjs_surface_document()?)?;
         fold_gaps(&mut self.store, me, &doc)?;
         if !me.observed {
             fold_parked(&mut self.store, me, &doc);
         }
+        me.page_run = doc
+            .get("pageRun")
+            .cloned()
+            .ok_or_else(|| EngineFailure("a surface document states no pageRun".to_owned()))?;
+        if root {
+            state_person_run(&mut doc, &self.instances)?;
+        }
+        let me = &mut self.instances[i];
         if root && let Some(delta) = self.partials.delta(&doc) {
             put_delta(&delta);
         }
@@ -6448,12 +6454,13 @@ impl Session {
         next
     }
 
-    /// Steps again each instance whose wait for its next timer or frame is over, and answers when the next one is.
-    fn pay_waits(&mut self) -> Option<Instant> {
+    /// Steps again each instance whose wait for its next timer or frame is over, and answers when the next one is. One that is
+    /// `out`, a resting one asked for its page past the window's edges, is told once it answered.
+    fn pay_waits(&mut self, out: &BTreeMap<u64, usize>) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         for i in 0..self.instances.len() {
             let x = &mut self.instances[i];
-            if !x.waits_for_time() {
+            if !x.waits_for_time() || out.values().any(|&k| k == i) {
                 continue;
             }
             let pace = x.pace.as_mut().expect("tested above");
@@ -8431,6 +8438,7 @@ impl Session {
             parking: false,
             rest: None,
             writing: false,
+            page_run: serde_json::Value::Null,
             last_partial: Instant::now(),
             partial_took: Duration::ZERO,
             unloaded: false,
@@ -8697,6 +8705,23 @@ fn result_members(doc: &[u8]) -> Result<serde_json::Map<String, serde_json::Valu
             "the result document is not JSON: {e}"
         ))),
     }
+}
+
+/// Beside where the page's own run stands in the solving instance whose document is `doc`, where the person's world stands,
+/// which it re-executes: how far behind it is. Null where no world of the person's is open.
+fn state_person_run(
+    doc: &mut serde_json::Map<String, serde_json::Value>,
+    instances: &[Instance],
+) -> Result<(), EngineFailure> {
+    let person = instances
+        .iter()
+        .find(|x| x.observed)
+        .map_or(serde_json::Value::Null, |x| x.page_run.clone());
+    doc.get_mut("pageRun")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| EngineFailure("a surface document's pageRun is no object".to_owned()))?
+        .insert("person".to_owned(), person);
+    Ok(())
 }
 
 /// `delta` on stdout as `@RESULTDELTA <json>` (result_delta.rs states the format).

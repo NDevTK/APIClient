@@ -12640,6 +12640,58 @@ void engine_join_route_owed(Flow *f, const Journal *route)
     journal_release(&own);
 }
 
+/* What `f`, resting on the host, waits for first: a request by its method and address, a synchronous operation by its name;
+   NULL where its register holds none, so it waits for time, an act or a message. malloc'd. */
+static char *page_run_waits(JSContext *ctx, const Flow *f)
+{
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        char *name = NULL;
+
+        if (pending_entry_host_owed(e)) {
+            if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ || host_entry_is_send(ctx, e)) {
+                name = refused_req_name(ctx, e);
+            } else {
+                JSValue ov = pending_get(e, PEND_OP);
+                const char *op = JS_ToCString(ctx, ov);
+
+                CHECK(op != NULL, "engine: OOM naming what the page's own run waits for");
+                name = reclaim_strdup(op);
+                CHECK(name != NULL, "engine: OOM naming what the page's own run waits for");
+                name[strcspn(name, "\t")] = '\0';
+                JS_FreeCString(ctx, op);
+                JS_FreeValue(ctx, ov);
+            }
+        }
+        JS_FreeValue(ctx, e);
+        if (name) return name;
+    }
+    return NULL;
+}
+
+/* See engine.h. */
+void engine_page_run_json(JsonBuf *b)
+{
+    const FlowPageRun r = flow_page_run();
+    const Flow *f = r.path;
+
+    json_buf_printf(b, "{\"paths\":%d,\"served\":%lld,\"of\":%lld,\"left\":", r.paths, (long long)r.served, (long long)r.of);
+    if (r.left) json_buf_str(b, r.left);
+    else json_buf_raw(b, "null");
+    if (f) {
+        char *waits = flow_host_owed(f) ? page_run_waits(pending_ctx(), f) : NULL;
+
+        json_buf_printf(b, ",\"work\":%lld,\"requests\":%lld,\"acts\":%d,\"actsGiven\":%d,\"doing\":\"%s\",\"waits\":",
+                        (long long)r.work, (long long)f->park_slots, f->person.done, act_replay_list_n(f->person.list),
+                        flow_host_owed(f) ? "waiting" : flow_in_prefix(f) || flow_cold(f) ? "stored"
+                        : f->in_compile ? "compiling" : "running");
+        if (waits) json_buf_str(b, waits);
+        else json_buf_raw(b, "null");
+        free(waits);
+    }
+    json_buf_raw(b, "}");
+}
+
 /* Whether unstarted row `k` of `f`, still owed its bytes, was filed by a parser. HTML §4.12.1.1 files a
    parser-inserted external script as the pending parsing-blocking script or in the list of scripts that will
    execute when the document has finished parsing, and a script-inserted one with a position in the list of
@@ -13823,27 +13875,22 @@ static int preempt_hook(int kind) {
             g_rival_w, flow_weight(g_rival), (long long)g_rival_fam_coord_notch, (long long)flow_family_notch(g_rival));
     if (cur && g_rival && flow_weight(g_rival) - flow_weight(cur) >
                               (engine_turn_lasts() ? flow_turn_margin(cur) : 0.0)) {   /* value yield */
-        /* The value yield may fire only on a rank change: a flow picked to run, against which nothing has changed,
-           must still be running ("a top-ranked flow runs on at ~zero switch cost"). What can change the answer is
-           exactly what is snapshotted at switch-in: the frontier generation (a fork or finish, and an emission, bump
-           it), the running flow's silence notch (its own and its family's thread time since emission, in whole
-           cooperative quanta), its completed-unit count, its family's reward, and its fitness distance. A parked
-           flow burns no CPU and its `val` cannot change without running. The list is re-derived whenever
-           flow_weight's formula changes; a term left off makes this fire on a legitimate rank change.
-           The eligible set is also an input (the comparison is best-eligible-other > cur), and host-owed marks
-           decide membership of it; a mark change calls frontier_rank_changed() (flow.c), so it arrives through the
-           generation, clause one, rather than as a separate clause that would silence this while the hook ranked
-           against a set the pick never used. What this catches with no published change: a tie handed on by the
-           pick's registry order, a rival recomputed against a stale cache, a weight term moving with something not
-           listed; each is a COW delta swap bought with nothing.
+        /* The value yield fires only on a rank change: a flow picked to run, against which nothing has changed, must
+           still be running. What can change the answer is what is snapshotted at switch-in: the frontier generation
+           (a fork, a finish and an emission bump it, and so does a mark that decides who is eligible, through
+           frontier_rank_changed), the running flow's silence notch (its own and its family's thread time since
+           emission, in whole cooperative quanta), its completed-unit count, its family's reward and its fitness
+           distance. The turn is an input too: a rival within its margin (flow_turn_margin) takes the thread once it
+           is over. A parked flow's `val` cannot change without running. The list is re-derived whenever flow_weight's
+           formula changes; a term left off makes this fire on a legitimate rank change.
            The reward clause reads flow_reward, the family's account flow_weight uses, not `cur->val`, one member's
            ledger, which a sibling's emission does not move. */
         DCHECK(flow_frontier_gen() != g_ranked_gen ||
                flow_family_notch(cur) != g_ranked_silence ||
                flow_optimism_den(cur) != g_ranked_opt_den || flow_reward(cur) != g_ranked_val ||
-               flow_distance(cur) != g_ranked_dist,
+               flow_distance(cur) != g_ranked_dist || !engine_turn_lasts(),
                "the value yield fired on a flow whose rank nothing changed since it was switched in — generation, "
-               "silence notch, optimism denominator, reward and distance are unchanged, so the pick and the hook are "
+               "silence notch, optimism denominator, reward and distance are unchanged and its turn lasts, so the pick and the hook are "
                "answering one state two ways");
         return 1;
     }

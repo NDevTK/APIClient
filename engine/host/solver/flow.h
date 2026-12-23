@@ -1668,6 +1668,11 @@ double flow_weight(const Flow *f);
    on its path): stands it in the class of the share it now draws on. The order's index asserts a member's share where
    it enters. */
 void flow_observed_class_moved(Flow *f);
+/* Where the page's own run stands: the member of the observed class whose path is the longest, `paths` of them standing,
+   and the work it reached, which a rebuild under way has not run again. `path` is NULL where none stands, `left` naming why
+   the last one did not go on. `served` is the work the class was given, out of `of`. */
+typedef struct { const Flow *path; int paths; int64_t work, served, of; const char *left; } FlowPageRun;
+FlowPageRun flow_page_run(void);
 /* Whether `f` is of the observed class: a member on a path the page's own run takes. */
 int flow_observed(const Flow *f);
 

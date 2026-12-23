@@ -190,6 +190,22 @@ void layout_job_release(LayoutJob *job);
 CssCascadeRecord *layout_job_cascade_of(LayoutJob *job);
 /* An empty job whose cascade record resolves CSS Transitions Level 1 §3's after-change style; never kept. */
 LayoutJob *layout_job_take_after_change(void);
+/* The same for a layout no page code asked for: the rendering step's own, for the picture and the observers. A selector's
+   test of an attribute that holds an unknown is then no question of the path's: it is answered by the unknown's example,
+   or as the empty string's where it has none, and the job is provisional from there. layout_job_take gives page code no
+   provisional layout, so the first read by page code that rests on such a test asks it, and forks there. */
+LayoutJob *layout_job_take_for_picture(void);
+/* Whether the entered job answers for the picture; false where none is entered. */
+bool layout_job_for_picture(void);
+/* The entered job answered such a test; `supposed` where the unknown holds no example. */
+void layout_job_provisional(bool supposed);
+/* The rendering step tells page code something it read off the entered job: an observer's entry, an animation's or a
+   transition's start. Where an answer the job rests on was supposed for an unknown with no example, the path is none the
+   page is known to take from here (flow_mark_supposed).
+   Named residual. Not covered: the arm whose attribute the test would have answered otherwise, whose callback never runs.
+   Next diff builds: the test asked where the entry is queued, of the elements it is about. Absence shows as: an observer's
+   callback that a stored class alone brings about, never run. */
+void layout_job_told_page(void);
 /* An input of layout was written that is no cascade input. */
 void layout_input_written(void);
 /* Inputs of the styles were written that no answer of layout's is a function of, and `job` is what the flow keeps: the styles of

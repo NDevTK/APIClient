@@ -1341,7 +1341,7 @@ static double mq_unit_px(const char *u, double n, const MqEnv *e, bool *ok)
     }
     if (!strcmp(u, "em") || !strcmp(u, "rem")) return n * e->font_size;
     if (!strcmp(u, "ex") || !strcmp(u, "rex"))
-        return n * e->font_size * font_metrics_x_height_em();
+        return n * e->font_size * font_metrics_x_height_em(font_matching_first_available(&e->faces));
     /* §6.1.1's `ch`/`ic` ENTRY rather than the general advance measure: outside the context of an element the
        units still mean what the section says they mean, including its assumed values for a face that cannot
        supply the glyph. The direction is horizontal because there is no element to read `writing-mode` off, so
@@ -1926,41 +1926,95 @@ JSValue media_query_matches_value(JSContext *ctx, const MediaQuerySet *set)
    observable in the fork census as two keys over one feature name with hits on all four combinations.
    RETIRED BY: a media feature's value being a fact a length and a query both read. */
 
-bool media_query_matches_now(JSContext *ctx, const MediaQuerySet *set)
+/* An answer and what it rests on: the constraint key of the branch a page takes over it, by which the running flow may
+   have pinned the answer (NULL for one no environment changes, or whose identity has no spelling), and the environment's
+   own answer, which stands while the flow is pinned to neither. */
+typedef struct {
+    char *question;   /* owned */
+    bool  negated;
+    bool  example;
+} MqAnswer;
+
+static MqAnswer mq_answer(JSContext *ctx, const MediaQuerySet *set)
 {
     JSValue v = media_query_matches_value(ctx, set);
-    int arm;
-    bool r;
+    MqAnswer a = { 0 };
 
     if (!concolic_is(v)) {
-        r = JS_ToBool(ctx, v) != 0;
-        JS_FreeValue(ctx, v);
-        return r;
-    }
-    /* THE ENGINE's OWN READ CONCRETIZES ON THE FLOW's PIN — asked BY VALUE so decide.c stays the only speller
-       of the constraint key. -1 is "this flow has committed to neither arm", and the modelled example is then
-       the answer, exactly as core/html/page_visibility.c does for `hidden`. */
-    arm = decide_value_arm(v);
-    if (arm >= 0) {
-        JS_FreeValue(ctx, v);
-        return arm == 1;
-    }
-    {
+        a.example = JS_ToBool(ctx, v) != 0;
+    } else {
         JSValue ex = concolic_example(ctx, v);
 
-        r = JS_ToBool(ctx, ex) != 0;
+        a.question = decide_value_question(v, &a.negated);
+        a.example = JS_ToBool(ctx, ex) != 0;
         JS_FreeValue(ctx, ex);
     }
     JS_FreeValue(ctx, v);
+    return a;
+}
+
+/* The answer in the running flow: its pin where it has one, else the environment's. */
+static bool mq_answer_here(const MqAnswer *a)
+{
+    const int arm = a->question != NULL ? decide_question_arm(a->question, a->negated) : -1;
+
+    return arm >= 0 ? arm == 1 : a->example;
+}
+
+bool media_query_matches_now(JSContext *ctx, const MediaQuerySet *set)
+{
+    MqAnswer a = mq_answer(ctx, set);
+    const bool r = mq_answer_here(&a);
+
+    free(a.question);
     return r;
+}
+
+/* What every answer of one realm rests on beside the flow's pins: the document, its viewport's reading, by which the
+   answers' identities are spelled, and the numbers a query is evaluated against. */
+typedef struct {
+    uint32_t doc;
+    char     reading[VIEWPORT_READING_MAX];
+    double   width, height, dppx, dev_width, dev_height, font_size, ascent, line_height;
+    int      color_bits;
+} MqPlace;
+
+static MqPlace mq_place(JSContext *ctx)
+{
+    MqEnv e;
+    MqPlace p = { 0 };
+
+    mq_env(ctx, &e);
+    p.doc = window_proxy_doc(document_window_proxy(ctx));
+    viewport_reading_spell(ctx, p.reading);
+    p.width = e.width;
+    p.height = e.height;
+    p.dppx = e.dppx;
+    p.dev_width = e.dev_width;
+    p.dev_height = e.dev_height;
+    p.font_size = e.font_size;
+    p.ascent = e.ascent;
+    p.line_height = e.line_height;
+    p.color_bits = e.color_bits;
+    return p;
+}
+
+static bool mq_place_same(const MqPlace *a, const MqPlace *b)
+{
+    return a->doc == b->doc && strcmp(a->reading, b->reading) == 0 && a->width == b->width && a->height == b->height &&
+           a->dppx == b->dppx && a->dev_width == b->dev_width && a->dev_height == b->dev_height &&
+           a->font_size == b->font_size && a->ascent == b->ascent && a->line_height == b->line_height &&
+           a->color_bits == b->color_bits;
 }
 
 struct MediaQueryMemo {
     JSContext  *ctx;
     const Flow *flow;     /* the running flow and its cascade input generation at the open */
     uint64_t    writes;
+    MqPlace     place;    /* what `answer` was read in: the open's, or the last `holds`' */
     char      **key;      /* owned, `cap` slots, NULL for empty: a power-of-two open-addressed table */
     bool       *val;
+    MqAnswer   *answer;
     size_t      used, cap;
 };
 
@@ -1972,6 +2026,7 @@ MediaQueryMemo *media_query_memo_open(JSContext *ctx)
     DCHECK(ctx != NULL, "a media query memo was opened in no realm");
     m->ctx = ctx;
     m->flow = flow_running_cascade_writes(&m->writes);
+    m->place = mq_place(ctx);
     return m;
 }
 
@@ -2006,18 +2061,22 @@ bool media_query_matches_memo(MediaQueryMemo *m, const MediaQuerySet *set)
         size_t cap = m->cap ? m->cap * 2 : 16, j;
         char **k = lexbor_calloc(cap, sizeof *k);
         bool *v = lexbor_calloc(cap, sizeof *v);
+        MqAnswer *a = lexbor_calloc(cap, sizeof *a);
 
-        CHECK(k != NULL && v != NULL, "media queries: OOM growing a memo of answers");
+        CHECK(k != NULL && v != NULL && a != NULL, "media queries: OOM growing a memo of answers");
         for (j = 0; j < m->cap; j++) {
             if (m->key[j] == NULL) continue;
             i = mq_memo_probe(k, cap, m->key[j]);
             k[i] = m->key[j];
             v[i] = m->val[j];
+            a[i] = m->answer[j];
         }
         free(m->key);
         free(m->val);
+        free(m->answer);
         m->key = k;
         m->val = v;
+        m->answer = a;
         m->cap = cap;
     }
     i = mq_memo_probe(m->key, m->cap, key);
@@ -2025,27 +2084,35 @@ bool media_query_matches_memo(MediaQueryMemo *m, const MediaQuerySet *set)
         free(key);
         return m->val[i];
     }
-    r = media_query_matches_now(m->ctx, set);
+    m->answer[i] = mq_answer(m->ctx, set);
+    r = mq_answer_here(&m->answer[i]);
     m->key[i] = key;
     m->val[i] = r;
     m->used++;
     return r;
 }
 
-bool media_query_memo_holds(const MediaQueryMemo *m, JSContext *ctx)
+bool media_query_memo_holds(MediaQueryMemo *m, JSContext *ctx)
 {
-    for (size_t i = 0; i < m->cap; i++) {
-        MediaQuerySet *set;
-        bool same;
+    const MqPlace here = mq_place(ctx);
+    const bool same = mq_place_same(&here, &m->place);
+    bool holds = true;
 
+    for (size_t i = 0; i < m->cap; i++) {
         if (m->key[i] == NULL) continue;
-        set = media_query_parse(m->key[i]);
-        DCHECK(set != NULL, "a media query list's serialization does not parse");
-        same = media_query_matches_now(ctx, set) == m->val[i];
-        media_query_free(set);
-        if (!same) return false;
+        if (!same) {
+            MediaQuerySet *set = media_query_parse(m->key[i]);
+
+            DCHECK(set != NULL, "a media query list's serialization does not parse");
+            free(m->answer[i].question);
+            m->answer[i] = mq_answer(ctx, set);
+            media_query_free(set);
+        }
+        holds = holds && mq_answer_here(&m->answer[i]) == m->val[i];
+        if (same && !holds) break;
     }
-    return true;
+    m->place = here;
+    return holds;
 }
 
 uint64_t media_query_memo_digest(const MediaQueryMemo *m)
@@ -2067,8 +2134,12 @@ void media_query_memo_close(MediaQueryMemo *m)
     size_t i;
 
     DCHECK(m != NULL, "a media query memo was closed through nothing");
-    for (i = 0; i < m->cap; i++) free(m->key[i]);
+    for (i = 0; i < m->cap; i++) {
+        free(m->key[i]);
+        free(m->answer[i].question);
+    }
     free(m->key);
     free(m->val);
+    free(m->answer);
     free(m);
 }

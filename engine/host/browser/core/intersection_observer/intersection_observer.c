@@ -440,7 +440,7 @@ static IoRect io_viewport_rect(JSContext *ctx)
            "§2.2's root intersection rectangle was asked of a document NO NAVIGABLE IS PRESENTING — §3.2.10 "
            "note says this step can only be reached if the document is fully active, and update-the-rendering "
            "step 2 collects only fully active documents");
-    r.x = css_px(0.0);
+    r.x = scroll_bars_window_leading_px(lxb_dom_interface_node(document_associated(ctx)), false);
     r.y = css_px(0.0);
     r.w = scroll_bars_window_extent_px(lxb_dom_interface_node(document_associated(ctx)), false);
     r.h = scroll_bars_window_extent_px(lxb_dom_interface_node(document_associated(ctx)), true);
@@ -724,7 +724,7 @@ bool intersection_observer_frame_shown(JSContext *ctx, lxb_dom_element_t *contai
 
     DCHECK(container != NULL && document_active_realm_of(lxb_dom_interface_node(container->node.owner_document)) == ctx,
            "a peer's viewport intersection was computed for a container outside the realm asked");
-    job = layout_job_take();
+    job = layout_job_take_for_picture();
     layout_job_enter(job);
     if (!element_view_has_box(lxb_dom_interface_node(container))) {
         layout_job_leave(job);
@@ -1294,9 +1294,11 @@ static bool io_update_target(JSContext *ctx, IoUpdateRun *run, LayoutJobDrive *d
     prev_visible = JS_ToBool(ctx, v) > 0;
     JS_FreeValue(ctx, v);
     if ((double)threshold_index != prev_index || reported != prev_intersecting ||
-        is_visible != prev_visible)                                       /* step 2.2.18 */
+        is_visible != prev_visible) {                                     /* step 2.2.18 */
+        layout_job_told_page();
         io_queue_entry(ctx, observer, state, frame_ts, root.peer ? NULL : &root_bounds, target_rect, inter,
                        reported, is_visible, ratio, target, root.unknown && is_intersecting ? w : NULL);
+    }
     JS_DefinePropertyValueUint32(ctx, reg, IOR_PREV_THRESHOLD, JS_NewFloat64(ctx, (double)threshold_index),
                                  JS_PROP_C_W_E); /* 2.2.19 */
     JS_DefinePropertyValueUint32(ctx, reg, IOR_PREV_INTERSECTING, JS_NewBool(ctx, reported),
@@ -1386,7 +1388,7 @@ int intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w
                 w->answered = w->ask;   /* read where the target is reached, which its root's layout may rest before */
                 w->ask = IO_ASK_NONE;
             }
-            w->job = layout_job_take();
+            w->job = layout_job_take_for_picture();
         }
         rc = layout_job_activate(ctx, hdr, w->job, io_update_run, &run);
         if (rc == JS_STEP_YIELD) METRIC_ADD(intersect_rests, 1);
@@ -1487,7 +1489,7 @@ lxb_dom_element_t *intersection_observer_target_out_of_view(JSContext *ctx,
                                                             bool (*skip)(void *arg, lxb_dom_element_t *t),
                                                             void *arg)
 {
-    LayoutJob *job = layout_job_take();
+    LayoutJob *job = layout_job_take_for_picture();
     lxb_dom_element_t *found;
 
     layout_job_enter(job);

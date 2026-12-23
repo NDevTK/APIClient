@@ -151,33 +151,6 @@ static bool sh_list(const char *value, CssShadowKind kind, ShadowEach each, void
     }
 }
 
-/* A length's specified serialization: a math function simplified, a unitless zero as `0px`, a literal as its
-   number and lowercased unit. */
-static void sh_put_specified_length(ShadowBuf *b, const char *w, size_t n)
-{
-    size_t k, u;
-    double v;
-    char unit[16];
-    bool ok = css_shorthand_length(w, n, false, &k);
-
-    DCHECK(ok, "a shadow length the grammar admitted is no <length> when serialized");
-    if (k == 0) {
-        sh_take(b, css_math_specified_serialize(w, n, LXB_CSS_MATH_PRODUCTION_LENGTH, LXB_CSS_NUMBER_FORM_CSSOM));
-        return;
-    }
-    ok = css_shorthand_number(w, k, &v);
-    DCHECK(ok, "a shadow length's number the grammar admitted does not parse");
-    if (k == n) {
-        sh_puts(b, "0px");
-        return;
-    }
-    DCHECK(n - k < sizeof unit, "a CSS length unit is longer than every unit css-values-4 §6 names");
-    for (u = 0; u < n - k && u < sizeof unit - 1; u++)
-        unit[u] = (char)((w[k + u] >= 'A' && w[k + u] <= 'Z') ? w[k + u] - 'A' + 'a' : w[k + u]);
-    unit[u] = '\0';
-    sh_take(b, css_length_serialize_number_in(v, unit, LXB_CSS_NUMBER_FORM_CSSOM));
-}
-
 static void sh_each_specified(const ShadowItem *it, ShadowBuf *b, void *ctx)
 {
     int i;
@@ -196,8 +169,11 @@ static void sh_each_specified(const ShadowItem *it, ShadowBuf *b, void *ctx)
         sh_puts(b, " ");
     }
     for (i = 0; i < it->lengths; i++) {
+        char *len = css_shorthand_length_specified(it->len[i], it->len_n[i], false, LXB_CSS_NUMBER_FORM_CSSOM);
+
+        CHECK(len != NULL, "a shadow length the grammar admitted is no <length> when serialized");
         if (i > 0) sh_puts(b, " ");
-        sh_put_specified_length(b, it->len[i], it->len_n[i]);
+        sh_take(b, len);
     }
     if (it->inset) sh_puts(b, " inset");
 }

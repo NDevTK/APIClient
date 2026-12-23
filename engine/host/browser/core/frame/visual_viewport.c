@@ -313,7 +313,7 @@ static int js_vv_extent_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(s->job);
     (void)layout_job_drive_begin_resting(&d);
-    while (!done && block_flow_drive_deferred(&d)) done = scroll_bars_window_extent_ask(doc, m == VV_HEIGHT, &px);
+    while (!done && block_flow_drive_deferred(&d)) done = scroll_bars_window_client_ask(doc, m == VV_HEIGHT, &px);
     layout_job_drive_end(&d);
     layout_job_leave(s->job);
     rest_unit_end();

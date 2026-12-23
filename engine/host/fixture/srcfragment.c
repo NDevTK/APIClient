@@ -37,7 +37,9 @@ static void probes_srcfragment(const char *js, Probe *tab, int *n) {
         fold_row(&se_tt, &se_why, has, "NOT REACHED: no markup @S record's source holds `{location.hash}.match(`");
         enc = has && s_field(js, "innerHTML", src, "\"why\":\"source-encodes\"");
         fold_row(&se_tt, &se_why, enc, "sr5's search does not state that the source's transform refuses every escape");
-        fold_row(&se_tt, &se_why, enc && s_num(js, "innerHTML", src, "tried") <= s_num(js, "innerHTML", src, "probes"),
+        /* Each of the search's routes has its probes. */
+        fold_row(&se_tt, &se_why, enc && s_num(js, "innerHTML", src, "tried") <=
+                                             s_num(js, "innerHTML", src, "probes") * s_num(js, "innerHTML", src, "writes"),
                  "sr5's search ran an escape the measured delivery cannot carry");
         const Probe rows[] = {
             { "sr5-source-encodes", se_tt, "srRow('sr5'", SESS_EXPLORE, se_why },
