@@ -2571,6 +2571,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/controlstate.h"
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
+#include "fixture/hiddenpaint.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -3431,6 +3432,7 @@ TF_DOCS[] = {
     { "controlstate", HTML_CONTROLSTATE },
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
+    { "hiddenpaint", HTML_HIDDENPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -20128,7 +20130,7 @@ static void abi_paint(const char *dir, const char *doc_id, const char *url)
         static const char *const DECLINE_LABEL[] = {
             "transparent", "propagated-to-canvas", "root-background", "no-border-area",
             "no-inline-context", "no-characters", "no-replaced-content", "unbuilt-replaced",
-            "unbuilt-step", "no-outline",
+            "unbuilt-step", "hidden", "no-outline",
         };
         int put_n;
 
