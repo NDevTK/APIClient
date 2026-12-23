@@ -12823,6 +12823,8 @@ void engine_page_run_json(JsonBuf *b)
         if (waits) json_buf_str(b, waits);
         else json_buf_raw(b, "null");
     }
+    json_buf_raw(b, ",\"errors\":");
+    result_own_errors_json(b);
     json_buf_raw(b, "}");
 }
 

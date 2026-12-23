@@ -65,6 +65,7 @@
 typedef struct {
     char *msg;
     char *at;
+    int   own;       /* whether the page's own run (solver/flow.h's flow_observed) reported one */
     int   standing;
     int   retracted;
     int   unforced;
@@ -146,6 +147,8 @@ void result_page_error(const char *msg, const char *filename) {
     /* Whose occurrence it is, read off the standing flow at the report: HTML §8.1.4.6 and §8.1.4.7 report in the
        flow whose script or checkpoint raised it, and a report outside any flow is the page's. */
     int explored = engine_path_explored();
+    const Flow *f = flow_running();
+    const int own = f == NULL || flow_observed(f);
 
     if (!msg || !*msg) return;
     /* Never NULL: "" is §8.1.4.6's answer for no backtrace, and NULL would be a caller that never asked. */
@@ -174,6 +177,7 @@ void result_page_error(const char *msg, const char *filename) {
             int owned_now = !explored && row->unforced == 0 && !explored_declared(msg, filename);
 
             row->standing++;
+            row->own |= own;
             if (!explored) row->unforced++;
             if (owned_now && g_err_hook) g_err_hook(msg, filename, RESULT_PAGE_ERROR_OWNED);
             if (!was_standing && g_err_hook) g_err_hook(msg, filename, RESULT_PAGE_ERROR_STANDS);
@@ -199,6 +203,7 @@ void result_page_error(const char *msg, const char *filename) {
     g_errs[g_errs_n].standing = 1;
     g_errs[g_errs_n].retracted = 0;
     g_errs[g_errs_n].unforced = !explored;
+    g_errs[g_errs_n].own = own;
     if (g_errs[g_errs_n].msg && g_errs[g_errs_n].at) {
         g_errs_n++;
     } else {
@@ -480,6 +485,19 @@ static int errs_json_array(JsonBuf *b, ErrsArray which) {
     }
     json_buf_raw(b, "]");
     return !b->lost;
+}
+
+void result_own_errors_json(JsonBuf *b)
+{
+    int n = 0;
+
+    json_buf_raw(b, "[");
+    for (int i = 0; i < g_errs_n; i++) {
+        if (!g_errs[i].own || !g_errs[i].standing) continue;
+        if (n++) json_buf_raw(b, ",");
+        json_buf_str(b, g_errs[i].msg);
+    }
+    json_buf_raw(b, "]");
 }
 
 /* Every composer below is sized by what it writes: solver/compose.h's `composef` measures and allocates, so no
