@@ -96,6 +96,7 @@
 #include "core/idl_indexed.h"   /* §6.6.1's `getter CSSOMString item(unsigned long index)` — the getter half */
 #include "quickjs-step.h"
 #include "core/realm.h"
+#include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"
@@ -156,6 +157,8 @@
 #include "core/css/css_style_sheet.h"
 #include "core/css/element_rule_collector.h"
 #include "core/css/rule_set.h"
+#include "core/dom/shadow_root.h"
+#include "core/dom/slot.h"
 #include "core/css/style_sheet_list.h"
 #include "solver/concolic.h"   /* §6.6.1's `item` takes an index unknown external input crosses AS ITSELF */
 #include "solver/dom_cow.h"
@@ -328,10 +331,8 @@ static int32_t cssd_computed_pseudo(JSContext *ctx, JSValueConst block)
    whose browsing context container is being rendered"; otherwise it is the empty list. The block is live, so
    the condition is asked at each read of its declarations. A document no navigable presents has no active
    realm, which is its having no browsing context. */
-/* NAMED RESIDUAL, two of step 5's conjuncts. Not covered: "part of the flat tree" (a shadow host's unslotted
-   light child) and "being rendered" (an iframe container that renders nothing). Next: the flat-tree slot
-   assignment test and the container's own box. How its absence shows: a resolved value read for an element
-   step 5 gives no declarations, and a layout entry reached for an element with no box. */
+/* Named residual. Not covered: "being rendered", an iframe container that renders nothing. Next diff: the container's own box.
+   Absence shows as: a resolved value read for an element step 5 gives no declarations. */
 static bool cssd_computed_has_declarations(JSContext *ctx, JSValueConst block)
 {
     lxb_dom_element_t *el = cssd_owner_element(ctx, block);
@@ -341,6 +342,9 @@ static bool cssd_computed_has_declarations(JSContext *ctx, JSValueConst block)
     if (cssd_computed_pseudo(ctx, block) == CSSD_OBJ_NULL) return false;
     n = lxb_dom_interface_node(el);
     if (!node_is_connected(n) || n->owner_document == NULL) return false;
+    /* Part of the flat tree: its parents there lead to the document. */
+    for (const lxb_dom_node_t *p = n; p->type != LXB_DOM_NODE_TYPE_DOCUMENT;)
+        if ((p = flat_tree_parent(p)) == NULL) return false;
     return document_active_realm_of(lxb_dom_interface_node(n->owner_document)) != NULL;
 }
 
@@ -2103,22 +2107,17 @@ static bool cssd_pseudo_is_boxed(lxb_css_selector_pseudo_element_id_t id)
     return false;
 }
 
-/* What a match result's rules are matched against. A pseudo-element's are matched on its originating element, asking for the
-   pseudo-element, and an instance's on the element it copies, inside its tree. */
-typedef struct {
-    lxb_dom_element_t                   *origin;
-    const lxb_dom_node_t                *tree_root;   /* an instance's, else NULL */
-    lxb_css_selector_pseudo_element_id_t pseudo;
-} CssdMatchSubject;
-
-static CssdMatchSubject cssd_match_subject(lxb_dom_element_t *subject)
+/* The element whose rules style `subject`, the pseudo-element of it they name or __UNDEF, and for a use element's instance the
+   root of the tree it is matched in: a pseudo-element's rules are matched on its originating element, and an instance's on the
+   element it copies, inside its tree. */
+static lxb_dom_element_t *cssd_match_origin(lxb_dom_element_t *subject, lxb_css_selector_pseudo_element_id_t *pseudo,
+                                            const lxb_dom_node_t **tree_root)
 {
     const PseudoElement *pe = pseudo_element_from(subject);
 
-    if (pe == NULL) return (CssdMatchSubject){ subject, NULL, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF };
-    if (pe->corresponding != NULL)
-        return (CssdMatchSubject){ pe->corresponding, lxb_dom_interface_node(pe->tree_root), pe->id };
-    return (CssdMatchSubject){ pe->originating, NULL, pe->id };
+    *pseudo = pe != NULL ? pe->id : LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
+    *tree_root = pe != NULL && pe->corresponding != NULL ? lxb_dom_interface_node(pe->tree_root) : NULL;
+    return pe == NULL ? subject : pe->corresponding != NULL ? pe->corresponding : pe->originating;
 }
 
 /* The answer of one rule, over those of its selectors that were tested. */
@@ -2128,13 +2127,15 @@ typedef struct {
     SelectorUndet undet;                    /* the first test that was not determined */
 } CssdRuleMatch;
 
-/* Matches one selector of a rule for `id` on the subject's element and adds its answer to `a`. With `keeps` false a test
-   that is not determined ends in selector_match_node's own abort. */
-static void cssd_selector_test(const CssdMatchSubject *on, const CssAuthorSheet *sheet, const RuleData *d,
+/* Matches one selector of a rule for `id` in the scope `on` and adds its answer to `a`. With `keeps` false a test
+   that is not determined ends in selector_match_node's own abort.
+   Named residual. Not covered: a scoped style rule for a shadow host or a slotted element, which is not matched. Next diff:
+   core/css/css_scope.h's match over a SelectorTree. Absence shows as `@scope { :host { } }` of a shadow tree styling
+   nothing. */
+static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sheet, const RuleData *d,
                                lxb_css_selector_pseudo_element_id_t id, bool keeps, CssdRuleMatch *a)
 {
     const CssScope *scope = sheet->view.scope[d->rule];
-    lxb_dom_node_t *node = lxb_dom_interface_node(on->origin);
     lxb_css_selector_specificity_t spec = 0;
     uint32_t proximity = CSS_SCOPE_PROXIMITY_NONE;
     SelectorUndet u = { 0 };
@@ -2143,12 +2144,11 @@ static void cssd_selector_test(const CssdMatchSubject *on, const CssAuthorSheet 
     /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as `:scope`, and carries
        §3.1's Scope Proximity. */
     if (scope != NULL)
-        hit = css_scope_match(scope, on->origin, id, sheet->implicit_scope_root, d->selector, &spec, &proximity,
-                              keeps ? &u : NULL) == CSS_SCOPE_HIT;
-    else if (on->tree_root != NULL)
-        hit = selector_match_instance(node, on->tree_root, d->selector, &spec, keeps ? &u : NULL);
+        hit = !on->in.as_host && on->in.slotted == NULL &&
+              css_scope_match(scope, lxb_dom_interface_element(on->node), id, sheet->implicit_scope_root, d->selector, &spec,
+                              &proximity, keeps ? &u : NULL) == CSS_SCOPE_HIT;
     else
-        hit = selector_match_pseudo_element(node, NULL, d->selector, id, &spec, keeps ? &u : NULL);
+        hit = selector_match_in(on->node, &on->in, d->selector, id, &spec, keeps ? &u : NULL);
     if (hit && (!a->hit || spec > a->specificity || (spec == a->specificity && proximity < a->proximity))) {
         a->hit = true;
         a->specificity = (uint32_t)spec;
@@ -2160,7 +2160,7 @@ static void cssd_selector_test(const CssdMatchSubject *on, const CssAuthorSheet 
 #if APICLIENT_DEV
 /* Whether every selector of `p`'s that matches the subject is one the collector answers: the buckets and the ancestor filter
    leave out no rule. Asked of each doubling count of the sheets a match ends. */
-static void cssd_collected_check(ElementRuleCollector *c, const CssdMatchSubject *on, const CssdSheetParse *p)
+static void cssd_collected_check(ElementRuleCollector *c, const CssMatchScope *on, const CssdSheetParse *p)
 {
     STATIC_INSTRUMENT static uint64_t g_checked;
     const RuleData *next;
@@ -2171,7 +2171,6 @@ static void cssd_collected_check(ElementRuleCollector *c, const CssdMatchSubject
     next = element_rule_collector_next(c);
     for (uint32_t i = 0; i < rule_set_count(p->set); i++) {
         const RuleData *d = rule_set_at(p->set, i);
-        lxb_dom_node_t *node = lxb_dom_interface_node(on->origin);
         lxb_css_selector_specificity_t spec;
         SelectorUndet u;
 
@@ -2179,8 +2178,9 @@ static void cssd_collected_check(ElementRuleCollector *c, const CssdMatchSubject
             next = element_rule_collector_next(c);
             continue;
         }
-        DCHECKF(!(on->tree_root != NULL ? selector_match_instance(node, on->tree_root, d->selector, &spec, &u)
-                                        : selector_match_pseudo_element(node, NULL, d->selector, d->pseudo, &spec, &u)),
+        /* A rule for the element's own tree may match a slot, about which another tree's sheet asks nothing but ::slotted(). */
+        if (on->in.slotted != NULL) continue;
+        DCHECKF(!selector_match_in(on->node, &on->in, d->selector, d->pseudo, &spec, &u),
                 "rule %u of a sheet matches an element its rule set does not answer it for: the key it is filed under, or an "
                 "ancestor identifier it was hashed with, is one a match does not need", d->rule);
     }
@@ -2198,19 +2198,27 @@ static void cssd_collected_check(ElementRuleCollector *c, const CssdMatchSubject
 static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 {
     lxb_dom_element_t *subject = css_match_result_element(m);
-    const CssdMatchSubject on = cssd_match_subject(subject);
+    const lxb_dom_node_t *tree_root;
+    lxb_css_selector_pseudo_element_id_t pseudo;
+    lxb_dom_element_t *origin = cssd_match_origin(subject, &pseudo, &tree_root);
     const bool element = pseudo_element_from(subject) == NULL;
-    const CssAuthorSheets *sheets = css_match_result_sheets(m);
+    uint32_t nscopes;
+    const CssMatchScope *scopes = css_match_result_scopes(m, &nscopes);
     CssMatchPosition *at = css_match_result_position(m);
     uint64_t tested = 0, declared = 0, steps = at->begun ? 0 : THREAD_WORK_SELECTOR_STEPS_PER_ELEMENT;
-    bool closed = false, parked;
+    bool closed = false, collecting = false, parked;
     ThreadWorkSpan tw;
     ElementRuleCollector c;
     CssdSheetParse scratch = { 0 };   /* a residency span's parse of a sheet the table does not hold (cssd_sheet_parsed) */
 
     thread_work_begin(&tw);
     at->begun = true;
-    element_rule_collector_begin(&c, lxb_dom_interface_node(on.origin), on.tree_root);
+    for (; at->scope < nscopes; at->scope++, at->sheet = 0) {
+    const CssMatchScope *on = &scopes[at->scope];
+    const CssAuthorSheets *sheets = on->sheets;
+
+    element_rule_collector_begin(&c, on->node, &on->in);
+    collecting = true;
     for (; at->sheet < css_author_sheets_count(sheets); at->sheet++, at->rule = 0) {
         const CssAuthorSheet *sheet = css_author_sheets_at(sheets, at->sheet);
         const CssRuleCascadeSheet *view = &sheet->view;
@@ -2250,18 +2258,18 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                 /* A selector whose subject names a pseudo-element is that pseudo-element's: on an element's own match it
                    tells whether the pseudo-element may be styled, where an undetermined test may. */
                 for (; d != NULL && d->rule == rule; d = element_rule_collector_next(&c)) {
-                    if (d->pseudo != on.pseudo && !(element && cssd_pseudo_is_boxed(d->pseudo))) continue;
+                    if (d->pseudo != pseudo && !(element && cssd_pseudo_is_boxed(d->pseudo))) continue;
                     if (!taken && !layout_job_rule_take()) goto out;
                     taken = true;
                     tested++;
-                    if (d->pseudo != on.pseudo) {
+                    if (d->pseudo != pseudo) {
                         CssdRuleMatch styled = { 0 };
 
-                        cssd_selector_test(&on, sheet, d, d->pseudo, true, &styled);
+                        cssd_selector_test(on, sheet, d, d->pseudo, true, &styled);
                         if (styled.hit || styled.undet.undetermined) css_match_result_pseudo_styled_add(m, d->pseudo);
                         continue;
                     }
-                    cssd_selector_test(&on, sheet, d, on.pseudo, rests, &a);
+                    cssd_selector_test(on, sheet, d, pseudo, rests, &a);
                 }
                 /* A resting build keeps Kleene's third answer: the job's step machine forks on the predicate
                    (layout_job_decline) and the build parks at this rule, which the next run tests again with
@@ -2287,7 +2295,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     for (j = 0; j < sd->n; j++)
                         if (sd->value[j])
                             css_match_result_add(m, sd->name[j], sd->value[j], sd->important[j], layer, a.specificity,
-                                                 a.proximity, at->seq + rule, j, sheet->location);
+                                                 a.proximity, at->seq + rule, j, sheet->location, at->scope);
                     continue;
                 }
                 if (p->decls[rule].v == NULL)
@@ -2298,11 +2306,11 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 
                     if (v->exact)
                         css_match_result_add(m, v->name, v->exact, v->important, layer, a.specificity, a.proximity,
-                                             at->seq + rule, j, sheet->location);
+                                             at->seq + rule, j, sheet->location, at->scope);
                 }
             }
 #if APICLIENT_DEV
-            cssd_collected_check(&c, &on, p);
+            cssd_collected_check(&c, on, p);
 #endif
         }
         /* css-cascade-5 §6.1's Order of Appearance across sheets: "declarations from style sheets independently
@@ -2310,11 +2318,14 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
         at->seq += view->n;
         cssd_sheet_parse_drop(&scratch);
     }
-    if (element) cssd_ua_pseudo_styled(m, on.origin);
+    element_rule_collector_end(&c);
+    collecting = false;
+    }
+    if (element) cssd_ua_pseudo_styled(m, origin);
     css_match_result_finish(m, at->seq);
     closed = true;
 out:
-    element_rule_collector_end(&c);
+    if (collecting) element_rule_collector_end(&c);
     cssd_sheet_parse_drop(&scratch);
     /* Charged by the match's input (core/timing/thread_work.h's steps), the element itself once; a sheet re-parsed for it
        charges its bytes inside. */
@@ -4762,14 +4773,81 @@ static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
     return node_root(lxb_dom_interface_node(pe == NULL ? el : pe->corresponding != NULL ? pe->corresponding : pe->originating));
 }
 
+/* The trees whose sheets an element's match asks (css-shadow-1 §3.2), from the outermost in: its own; that of each slot it is
+   assigned to after flattening, whose ::slotted() rules it is asked; and the shadow tree it hosts, whose :host rules it is.
+   Named residual. Not covered: ::part(), which css-shadow-parts-1 lets an outer tree's rule name. Next diff builds: its
+   parse, and a scope for the host's tree and each its `exportparts` leads to. Absence shows as: a rule with ::part() is
+   dropped as invalid. */
+typedef struct {
+    CssMatchScope *v;   /* `held`, or owned once there are more */
+    uint32_t       n, cap;
+    CssMatchScope  held[4];
+} CssdScopes;
+
+static void cssd_scopes_free(CssdScopes *s)
+{
+    if (s->v != s->held) lexbor_free(s->v);
+    s->v = s->held;
+    s->n = 0;
+}
+
+static void cssd_scopes_add(CssdScopes *s, const CssAuthorSheets *sheets, lxb_dom_node_t *node, SelectorTree in)
+{
+    if (s->n == s->cap) {
+        CssMatchScope *grown = lexbor_malloc((size_t)s->cap * 2 * sizeof *grown);
+
+        CHECK(grown != NULL, "cssom: OOM collecting the trees whose sheets style an element");
+        memcpy(grown, s->v, s->n * sizeof *grown);
+        if (s->v != s->held) lexbor_free(s->v);
+        s->v = grown;
+        s->cap *= 2;
+    }
+    s->v[s->n++] = (CssMatchScope){ sheets, node, in };
+}
+
+/* `s` filled with `el`'s scopes; false, with nothing held, when `rests` and a sheet set parked. A tree that has no rule is
+   left out, but the element's own. */
+static bool cssd_scopes_ask(CssdScopes *s, lxb_dom_element_t *el, bool rests)
+{
+    lxb_css_selector_pseudo_element_id_t pseudo;
+    const lxb_dom_node_t *tree_root;
+    lxb_dom_element_t *origin = cssd_match_origin(el, &pseudo, &tree_root);
+    lxb_dom_node_t *node = lxb_dom_interface_node(origin), *slot, *shadow;
+    JSContext *ctx = document_realm_of(node);
+    CssAuthorSheets *sheets;
+
+    s->v = s->held;
+    s->n = 0;
+    s->cap = sizeof s->held / sizeof s->held[0];
+    sheets = cssd_author_sheets(cssd_subject_root(el), rests);
+    if (sheets == NULL) return false;
+    cssd_scopes_add(s, sheets, node, (SelectorTree){ .tree_root = tree_root });
+    if (tree_root != NULL || ctx == NULL) return true;
+    /* A shadow tree's slot is no flattened slottable: DOM §4.2.2.3's find flattened slottables puts its own in its place. */
+    slot = slot_is(node) && shadow_root_is(node_root(node)) ? NULL : slot_assigned_slot(ctx, node);
+    for (; slot != NULL; slot = slot_assigned_slot(ctx, slot)) {
+        if ((sheets = cssd_author_sheets(node_root(slot), rests)) == NULL) goto parked;
+        if (css_author_sheets_count(sheets) > 0) cssd_scopes_add(s, sheets, slot, (SelectorTree){ .slotted = node });
+    }
+    shadow = shadow_root_of_element(ctx, origin);
+    if (shadow != NULL) {
+        if ((sheets = cssd_author_sheets(shadow, rests)) == NULL) goto parked;
+        if (css_author_sheets_count(sheets) > 0) cssd_scopes_add(s, sheets, node, (SelectorTree){ .as_host = true });
+    }
+    return true;
+parked:
+    cssd_scopes_free(s);
+    return false;
+}
+
 /* `el`'s match result a shed released, re-derived whole in a residency span and held. The caller asks again, so
    the asker pays the hit's price. */
-static void cssd_match_rederive(lxb_dom_element_t *el, CssAuthorSheets *sheets)
+static void cssd_match_rederive(lxb_dom_element_t *el, const CssdScopes *scopes)
 {
     CssMatchResult *match;
 
     thread_work_residency_begin();
-    match = css_match_result_create(el, sheets);
+    match = css_match_result_create(el, scopes->v, scopes->n);
     if (!cssd_match_result_run(match, false))
         DFAIL("an author match re-derived with no resting drive stopped before the set's end");
     css_cascade_pass_match_hold(match);
@@ -4784,11 +4862,12 @@ static void cssd_match_rederive(lxb_dom_element_t *el, CssAuthorSheets *sheets)
    pairing asks this element's `writing-mode` and `direction` back mid-resolution. */
 static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
 {
-    CssAuthorSheets *sheets;
+    CssdScopes scopes;
     CssMatchResult *match;
     CssCascadedStyle *s;
     CssdHintCollect hints;
     CssLayerOrder *order;
+    bool queries = false;
     uint32_t seq;
 
     /* The match-result build owns the per-sheet parse table, and an inner build whose sheet
@@ -4801,18 +4880,19 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
            "css-logical-1 §4's pairing is the one nested resolution an element's cascade makes, and it runs "
            "after collection; a nested read added inside the collection is what this crash names");
     g_collecting_sheets = true;
-    sheets = cssd_author_sheets(cssd_subject_root(el), false);
+    if (!cssd_scopes_ask(&scopes, el, false)) DFAIL("a sheet set asked with no resting drive parked");
     /* CSS Conditional 5 §5.4's conditions read the query containers' styles and layout, which are other
        elements' collections, so they are resolved before this one begins. */
-    if (css_author_sheets_container_queries(sheets)) {
+    for (uint32_t i = 0; i < scopes.n; i++) queries = queries || css_author_sheets_container_queries(scopes.v[i].sheets);
+    if (queries) {
         g_collecting_sheets = false;
         container_selector_extents(el);
         g_collecting_sheets = true;
     }
-    order = css_author_sheets_order(sheets);
-    if (!css_cascade_pass_match_ask(el, sheets, &match) && match == NULL && css_cascade_pass_match_paid(el)) {
-        cssd_match_rederive(el, sheets);
-        if (!css_cascade_pass_match_ask(el, sheets, &match))
+    order = css_author_sheets_order((CssAuthorSheets *)scopes.v[0].sheets);
+    if (!css_cascade_pass_match_ask(el, scopes.v[0].sheets, &match) && match == NULL && css_cascade_pass_match_paid(el)) {
+        cssd_match_rederive(el, &scopes);
+        if (!css_cascade_pass_match_ask(el, scopes.v[0].sheets, &match))
             DFAIL("a paid match result re-derived in a residency span did not answer as the hit");
     }
     if (match == NULL || !css_match_result_closed(match)) {
@@ -4823,14 +4903,15 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
             DFAIL("an element's style was read under a resting drive without a cssom_style_ask that answered it, so "
                   "its author match runs whole inside one step. The reading step asks the style first (for a box "
                   "tree step, core/layout/box_tree.h's ask mode) and rests on \"not yet\"");
-        if (match == NULL) match = css_match_result_create(el, sheets);
+        if (match == NULL) match = css_match_result_create(el, scopes.v, scopes.n);
         if (!cssd_match_result_run(match, false))
             DFAIL("an author match built with no resting drive stopped before the set's end — only a resting "
                   "build takes rules from an allowance");
         css_cascade_pass_match_hold(match);
     }
     g_collecting_sheets = false;
-    s = css_cascaded_style_create(el, order);
+    s = css_cascaded_style_create(el, scopes.v, scopes.n);
+    cssd_scopes_free(&scopes);
     seq = cssd_author_collect(match, s);
     /* A pseudo-element has no style attribute and no presentational hints, which are an element's.
        Named residual. Not covered: the properties ::first-line (css-pseudo-4 §2.1.2), ::first-letter (§2.2.4),
@@ -4873,22 +4954,22 @@ CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)
     return sheets;
 }
 
-/* `el`'s author match over `sheets` under the resting drive, asked inside the collection bracket, which it
+/* `el`'s author match over `scopes` under the resting drive, asked inside the collection bracket, which it
    closes. */
-static bool cssd_match_ask(lxb_dom_element_t *el, CssAuthorSheets *sheets)
+static bool cssd_match_ask(lxb_dom_element_t *el, const CssdScopes *scopes)
 {
     CssMatchResult *match;
     bool closed;
 
     DCHECK(g_collecting_sheets, "a resting author match was asked outside the collection bracket");
-    closed = css_cascade_pass_match_ask(el, sheets, &match);
+    closed = css_cascade_pass_match_ask(el, scopes->v[0].sheets, &match);
     if (!closed && match == NULL && css_cascade_pass_match_paid(el)) {
-        cssd_match_rederive(el, sheets);
-        closed = css_cascade_pass_match_ask(el, sheets, &match);
+        cssd_match_rederive(el, scopes);
+        closed = css_cascade_pass_match_ask(el, scopes->v[0].sheets, &match);
         DCHECK(closed, "a paid match result re-derived in a residency span did not answer as the hit");
     }
     if (!closed) {
-        if (match == NULL) match = css_match_result_create(el, sheets);
+        if (match == NULL) match = css_match_result_create(el, scopes->v, scopes->n);
         closed = cssd_match_result_run(match, true);
         if (closed) css_cascade_pass_match_hold(match);
         else css_cascade_pass_match_park(match);
@@ -4897,17 +4978,14 @@ static bool cssd_match_ask(lxb_dom_element_t *el, CssAuthorSheets *sheets)
     return closed;
 }
 
-/* The root's sheet set, asked inside the collection bracket it opens; NULL, with the bracket closed, when its
-   emission parked. */
-static CssAuthorSheets *cssd_sheets_ask(lxb_dom_element_t *el)
+/* `el`'s scopes, asked inside the collection bracket it opens; false, with the bracket closed, when an emission parked. */
+static bool cssd_scopes_collect(CssdScopes *scopes, lxb_dom_element_t *el)
 {
-    CssAuthorSheets *sheets;
-
     DCHECK(!g_collecting_sheets, "a resting author match was asked inside another element's collection");
     g_collecting_sheets = true;
-    sheets = cssd_author_sheets(cssd_subject_root(el), true);
-    if (sheets == NULL) g_collecting_sheets = false;
-    return sheets;
+    if (cssd_scopes_ask(scopes, el, true)) return true;
+    g_collecting_sheets = false;
+    return false;
 }
 
 /* A cascade build has no start to go back to: css-values-4's computed values are marked while they are derived. The
@@ -4921,15 +4999,15 @@ static void cssd_commit_restart(void *held)
 
 bool cssom_match_ask(lxb_dom_element_t *el)
 {
-    CssAuthorSheets *sheets;
+    CssdScopes scopes;
     LayoutJobCommit commit;
     bool ready;
 
     DCHECK(el != NULL, "an element's author match was asked for no element");
     if (!layout_job_rests_innermost()) return true;
     layout_job_commit_begin(&commit, cssd_commit_restart, NULL);
-    sheets = cssd_sheets_ask(el);
-    ready = sheets != NULL && cssd_match_ask(el, sheets);
+    ready = cssd_scopes_collect(&scopes, el) && cssd_match_ask(el, &scopes);
+    cssd_scopes_free(&scopes);
     layout_job_commit_end(&commit);
     return ready;
 }

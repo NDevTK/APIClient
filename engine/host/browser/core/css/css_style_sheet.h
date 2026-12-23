@@ -14,17 +14,7 @@
  * spec sections — a field written by a creator and read by nobody is dead weight that reads as modelled. §6.1
  * lists thirteen. The CONSTRUCTED FLAG is modelled because it has a reader: §6.1.2's `insertRule` step 5 is "If
  * parsed rule is an @import rule, and the constructed flag is set, throw a SyntaxError DOMException", and that
- * member is built. The constructor document and the stylesheet base URL are not, and
- * each is waiting on a DIFFERENT reader: the constructor document on DOM's `adoptedStyleSheets`; and the stylesheet base URL on any
- * resolution of a relative `url()` — of which this build has none at all, so storing it would model nothing a
- * page can observe.
- *
- * THE DISALLOW MODIFICATION FLAG IS THE ONE THAT IS WAITING ON A WRITER RATHER THAN A READER, which is why it
- * is named apart from the three above and why the same sentence no longer covers it. §6.1.2's `replaceSync` is
- * built and its step 1 READS it; the ONE algorithm in CSSOM whose steps say "Set the disallow modification
- * flag" is `replace`, which is absent for a reason of its own (its steps settle a promise from work done in
- * parallel). So a latch here would be one nothing can ever set, and every read of it would answer a constant —
- * the mirror of the read-with-no-writer defect rather than a fix for it. It lands WITH `replace`.
+ * member is built, and the constructor document has `adoptedStyleSheets`. The stylesheet base URL is not modelled.
  *
  * `media` IS A STATE ITEM AND NOT A LIVE READ, AND THAT IS THE ONE PLACE THIS COMPONENT PARTS COMPANY WITH THE
  * TITLE. §6.1 says both are "specified when created" and says of both that a value specified to an ATTRIBUTE of
@@ -166,6 +156,10 @@ void css_style_sheet_media_attribute_changed(JSContext *ctx, JSValueConst sheet,
    insert-a-CSS-rule, which is why the question travels there rather than the rule travelling back here.
    The receiver is a CSSStyleSheet or this asserts — every caller has already brand-checked it. */
 bool css_style_sheet_constructed(JSValueConst sheet);
+/* §6.1's constructor document of a constructed sheet, borrowed. */
+lxb_dom_document_t *css_style_sheet_constructor_document(JSValueConst sheet);
+/* The interface's class, which a declaration brands a CSSStyleSheet by. */
+JSClassID css_style_sheet_class_id(void);
 
 /* §6.1's CSS RULES, as the very Array §6.1.2's [SameObject] `cssRules` shares — for the CASCADE, which resolves
    the author layer from the RULE OBJECTS. That sharing is the whole point: it is what makes `insertRule`,

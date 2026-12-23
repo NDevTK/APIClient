@@ -2335,10 +2335,11 @@ Flow *flow_best(void);
  * asking each member). `why` names the asker, because the dispatch loop (per step) and the host's Level-1 poll
  * (engine_runnable) pass identical arguments at different cadences, and FLOW_SCANS counts them apart. */
 Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why);
-/* Whether `held`, whose turn lasts, gives the thread to `rival` of its share: a member worth half a finding more, which
-   a site no path has run and a new emission each are, and a sibling dated a few units earlier is not. A drive
-   row has no turn: each choice it makes is a world, and those wait beside it. */
-#define FLOW_TURN_MARGIN 0.5
+/* Whether `held`, whose turn lasts, gives the thread to `rival` of its share: a member worth a finding more, as one
+   whose family has just emitted is. The optimism of a site no path has run is at most 1 (flow.c's site_optimism), so
+   standing at a new site ends no other's turn. A drive row has no turn: each choice it makes is a world, and those
+   wait beside it. */
+#define FLOW_TURN_MARGIN 1.0
 bool  flow_turn_yields(const Flow *held, const Flow *rival);
 
 /* The best flow that could use the thread other than `cur`: what the preempt hook compares the running flow
@@ -2521,6 +2522,9 @@ void  flow_restored_census(FlowRestored *live, FlowRestored *gone);
 /* Members handed parked counters, and of those whose series reached the parked move count, the ones that agreed
    and the ones that left it. Lifetime. */
 void  flow_resume_stand(long *armed, long *met, long *left);
+/* Of the armed, the searches retired before their series reached the parked move count, their question answered by
+   another member (Flow.cand_measured, Flow.delivery_contradicted): no work is owed them, so no meeting is. Lifetime. */
+long  flow_resume_ended(void);
 /* Standing members of a resumed residue no pick has rebuilt or restored yet (`stubs`), and standing members handed
    parked counters whose stand series has not reached their move count (`unmet`). */
 void  flow_resume_standing(long *stubs, long *unmet);
