@@ -1083,7 +1083,7 @@ void engine_join_route_owed(struct Flow *f, const Journal *route);
    of it; what the furthest is doing (waiting for an answer, compiling, running, or rebuilding, which runs its path again up
    to where it stood) and whether the cold tier holds it; its work, the requests it made and the person's acts it took
    again, out of those it was given; the request or operation it waits for; what its class was served, an open step's work
-   left out; and, where none stands, why the last one left. */
+   left out; where none stands, why the last one left; and the uncaught errors the page's own run reported. */
 void engine_page_run_json(JsonBuf *b);
 /* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
    it left and the deepest program it started are this document's, raised into the row census (the deepest row
