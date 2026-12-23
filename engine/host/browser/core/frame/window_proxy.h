@@ -281,6 +281,9 @@ typedef enum {
 } WindowProxyDocumentState;
 
 WindowProxyDocumentState window_proxy_document_state(uint32_t doc);
+/* The active Document of the navigable that presented `doc` in the asking timeline before navigations replaced it; `doc`
+   itself where none did. */
+uint32_t window_proxy_document_shown_since(uint32_t doc);
 
 /* THE NAVIGABLE A VALUE NAMES, whichever of its two spellings it is: the value itself when it IS a
    WindowProxy, and the asking realm's WindowProxy when it is that realm's Window GLOBAL, stated here so a caller

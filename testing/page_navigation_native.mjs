@@ -66,6 +66,8 @@ const STEPS = [
   ['Forward', FORWARD, 'GET near/two'],
   ['location.replace, redirected to another origin', THIRD, 'GET near/moved', 'GET far/landed'],
   ['Back past the page replaced', BACK, 'GET near/start'],
+  ['the first link again', FIRST, 'GET near/two'],
+  ['the other origin again', FIRST, 'GET far/far'],
 ];
 const dir = mkdtempSync(join(tmpdir(), 'page-navigation-')), script = join(dir, 'script');
 writeFileSync(script, [...STEPS.flatMap((s) => s[1]), 'close', ''].join('\n'));
