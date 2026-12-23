@@ -5255,7 +5255,7 @@ void solve_flow_begin(Flow *f) {
         if (e && search_solved(e)) flow_retire_fitness(f);
         /* And one whose search nothing can add to ends at its next step, with every timeline it left: a row it forked
            before its fire would open the page again, fire again and leave another. A re-fire is the person's ask. */
-        if (e && search_exhausted(e) && !f->cand_refire && !f->compose) f->cand_measured = 1;
+        if (e && search_exhausted(e) && !f->cand_refire && !f->compose) flow_settled(f);
         /* And the runway this candidate had walked when it last held the thread, taken with `turns` because the two
            are one reading: `turns` says the WFQ gave this search the thread, this says how far it got. Samples are
            taken here and at the finish only, so a flow switched in once contributes the zero it had before it ran.

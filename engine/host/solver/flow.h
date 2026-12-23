@@ -404,6 +404,7 @@ typedef struct Flow {
        (flow_stand_at). `resume_armed` is 0 for every other member. */
     FlowPathCounters resume_pc;
     int resume_armed, resume_met, resume_restored;
+    unsigned char resume_moot;       /* the member ended because another run settled what it asks (flow_settled) */
     unsigned char resume_past;       /* the steps closed since the series met, at most 2: the second opened past the
                                         parked point and is the first whose work is new (flow_resume_step_closed) */
     unsigned char resume_observed;   /* whether it was of the observed class when its rebuild began, its class until
@@ -2594,6 +2595,10 @@ void  flow_restored_census(FlowRestored *live, FlowRestored *gone);
 /* Members handed parked counters, and of those whose series reached the parked move count, the ones that agreed
    and the ones that left it. Lifetime. */
 void  flow_resume_stand(long *armed, long *met, long *left);
+/* `f`, a candidate or a verification, ends at its next step: another run settled what it asks. One the cold tier
+   rebuilt may then depart before its series reaches the parked one, which flow_resume_moot counts. */
+void  flow_settled(Flow *f);
+long  flow_resume_moot(void);
 /* Standing members of a resumed residue no pick has rebuilt or restored yet (`stubs`), and standing members handed
    parked counters whose stand series has not reached their move count (`unmet`). */
 void  flow_resume_standing(long *stubs, long *unmet);

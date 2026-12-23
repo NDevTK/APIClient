@@ -55,14 +55,13 @@ pub fn stopped(why: &str) -> &str {
         "not-reached" => "no run carried the input as far as the sink",
         "changed-on-the-way" => "the page changed every payload before the sink",
         "did-not-run" => "payloads arrived whole and none of them ran",
-        "forced" => "a payload ran, but not by what an attacker's page can do",
         word => word,
     }
 }
 
 /// What stopped search `s` over `sink`, where it says: `stopped`'s words, with the characters the browser encodes named.
 pub fn stopped_search(s: &ParkedSearch, sink: &str) -> Option<String> {
-    let why = s.why.as_deref()?;
+    let why = s.why.as_deref().filter(|_| s.missing.is_empty())?;
     if why != "source-encodes" {
         return Some(stopped(why).to_owned());
     }
@@ -95,6 +94,9 @@ pub fn stopped_search(s: &ParkedSearch, sink: &str) -> Option<String> {
     ))
 }
 
+/// How the name of a decision over the order of events begins (flow.h's FLOW_ORDER_NAME).
+const ORDER: &str = "the order of events: ";
+
 /// What a payload's run rested on that no attacker's page does (solver/attack.h's attack_missing), in a record of
 /// `origin`.
 pub fn missing(m: &Missing, origin: &str) -> String {
@@ -126,6 +128,10 @@ pub fn missing(m: &Missing, origin: &str) -> String {
         "peer" => "another page of the site doing by itself what the solver made it do".to_owned(),
         "address" => format!("a page nobody can open by its address, {}", m.of.name),
         "input-arm" => format!("{what}, which no step of the attack sets"),
+        "absent-arm" if !m.of.name.starts_with(ORDER) => {
+            format!("{what} to be other than on this visit")
+        }
+        "environment-arm" => format!("another browser: {what} to be other than here"),
         _ => assumption(&m.of, origin),
     }
 }
@@ -152,8 +158,7 @@ pub fn not_asked(differ: &[RequestPart]) -> Option<String> {
 
 /// A state a path assumed that this visit did not have, in a record of `origin`.
 pub fn assumption(a: &Assumption, origin: &str) -> String {
-    // flow.h's FLOW_ORDER_NAME.
-    if a.name.starts_with("the order of events: ") {
+    if a.name.starts_with(ORDER) {
         return "replies, timers and frames come in another order than on this visit".to_owned();
     }
     let what = source(&a.name, origin);

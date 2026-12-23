@@ -903,6 +903,12 @@ mod tests {
             destinations: vec![],
             url_authority: UrlAuthority::Unknown,
             needs: None,
+            part: apiclient_view::surface::AttackerPart {
+                part: apiclient_view::surface::PartKind::Opened,
+                victim_act: Some(false),
+                triggers: vec![],
+            },
+            safe_method: true,
             assumes: None,
             input_class: None,
             params: vec![],
@@ -1134,7 +1140,9 @@ mod tests {
         let v = l.view(room(10), &feed, &[]);
         assert_eq!(v.rows[3].tone, RowTone::Plain);
         assert!(
-            v.rows[3].sub.starts_with("needs a check on "),
+            v.rows[3]
+                .sub
+                .starts_with("needs the query of the page's address to be other"),
             "{}",
             v.rows[3].sub
         );
