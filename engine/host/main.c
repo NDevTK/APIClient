@@ -43,7 +43,7 @@
 #include "browser/core/frame/ancestor_throttle.h"   /* whether a response may be shown in its frame */
 #include "browser/core/frame/navigable.h"
 #include "browser/core/editing/editing_behavior.h"   /* the names qjs_person_command takes */
-#include "browser/core/input/wheel_progress.h"
+#include "browser/core/input/person_scroll.h"
 #include "browser/core/input/mouse_event_manager.h"   /* the intent qjs_person_hit_intent reads off the hit */
 #include "browser/core/dom/creation_name.h"   /* the element an act names */
 #include "browser/core/dom/node.h"
@@ -2087,10 +2087,11 @@ QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc)
     return paint_document(paint_realm(doc));
 }
 
-/* What `qjs_paint_document(doc)` would read ("" for `qjs_paint`'s document), as `<serial> <loaded> <content> <at> <wheels>
-   <blocked>`: the frame's serial (core/paint/painted_frame.h), 0 where the world holds none, and whether the document is
+/* What `qjs_paint_document(doc)` would read ("" for `qjs_paint`'s document), as `<serial> <loaded> <content> <at> <to>
+   <wheels> <blocked>`: the frame's serial (core/paint/painted_frame.h), 0 where the world holds none, and whether the document is
    completely loaded; then what a scroll of the frame ahead of the page goes by: document_paint_content, the device pixels the
-   window is scrolled down by in it, how many of the person's wheels it is after and whether the page may refuse one. It
+   window is scrolled down by in it and by now, where the person's own act took it since, how many of their wheels that is
+   after and whether the page may refuse one. It
    rasterizes nothing, so the zone asks it after each step and the picture only for a serial it has not taken. Valid until
    the next ask. */
 QJS_EXPORT const char *qjs_paint_serial(const char *doc)
@@ -2103,11 +2104,12 @@ QJS_EXPORT const char *qjs_paint_serial(const char *doc)
     DCHECK(g_ctx != NULL && doc != NULL, "a frame's serial was asked of an uninitialised instance, or of no name");
     docctx = *doc ? paint_realm(doc) : paint_page_realm();
     framed = docctx != NULL && painted_frame_shown(docctx, &shown);
-    snprintf(line, sizeof line, "%llu %d %llu %d %u %d", framed ? (unsigned long long)shown.serial : 0ull,
+    snprintf(line, sizeof line, "%llu %d %llu %d %d %u %d", framed ? (unsigned long long)shown.serial : 0ull,
              docctx != NULL && document_completely_loaded(docctx),
              framed ? (unsigned long long)document_paint_content(shown.frame, shown.scroll) : 0ull,
-             framed ? document_paint_window_device_at(shown.frame, shown.scroll) : 0, framed ? shown.wheels : 0u,
-             framed && wheel_progress_blocked(docctx));
+             framed ? document_paint_window_device_at(shown.frame, shown.scroll) : 0,
+             framed ? (int)lround(shown.window_at * document_paint_ratio(shown.frame)) : 0, framed ? shown.wheels : 0u,
+             framed && person_scroll_blocked(docctx));
     return line;
 }
 

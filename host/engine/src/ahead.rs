@@ -15,7 +15,9 @@ pub struct FrameMark {
     pub content: u64,
     /// How far down the window is scrolled in it, in device pixels.
     pub at: i32,
-    /// How many of the person's wheels it is after.
+    /// Where the person's own act took it since, which no frame shows yet; `at` where none did.
+    pub to: i32,
+    /// How many of the person's wheels that is after.
     pub wheels: u32,
     /// Whether the page may refuse a wheel.
     pub blocked: bool,
@@ -34,6 +36,7 @@ impl FrameMark {
             loaded: flag(w.next())?,
             content: w.next()?.parse().ok()?,
             at: w.next()?.parse().ok()?,
+            to: w.next()?.parse().ok()?,
             wheels: w.next()?.parse().ok()?,
             blocked: flag(w.next())?,
         };
@@ -372,13 +375,19 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_mark_is_its_six_fields() {
-        let mark = FrameMark::parse(b"5 1 99 -0 3 0").expect("six fields");
+    fn a_frame_mark_is_its_seven_fields() {
+        let mark = FrameMark::parse(b"5 1 99 -0 40 3 0").expect("seven fields");
         assert_eq!(
-            (mark.serial, mark.loaded, mark.content, mark.wheels),
-            (5, true, 99, 3)
+            (mark.serial, mark.loaded, mark.content, mark.to, mark.wheels),
+            (5, true, 99, 40, 3)
         );
-        for bad in ["", "5 1", "5 2 99 0 3 0", "5 1 99 0 3 0 0", "x 1 99 0 3 0"] {
+        for bad in [
+            "",
+            "5 1",
+            "5 2 99 0 0 3 0",
+            "5 1 99 0 0 3 0 0",
+            "x 1 99 0 0 3 0",
+        ] {
             assert_eq!(FrameMark::parse(bad.as_bytes()), None, "{bad:?}");
         }
     }

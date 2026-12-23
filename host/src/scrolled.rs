@@ -35,6 +35,9 @@ pub struct Scrolled {
     wheels: VecDeque<(u32, f64)>,
     turned: u32,
     handed: u32,
+    /// The window shows what is ahead of the page's frame. It goes on with what was read as the page's content changes under
+    /// the scroll, and never begins with what is of another content.
+    sliding: bool,
 }
 
 impl Scrolled {
@@ -46,6 +49,15 @@ impl Scrolled {
         }
         self.mark = Some(mark);
         self.wheels.retain(|(n, _)| *n > mark.wheels);
+        self.slide();
+    }
+
+    fn slide(&mut self) {
+        let same = self
+            .ahead
+            .as_ref()
+            .is_some_and(|a| self.mark.is_some_and(|m| m.content == a.content));
+        self.sliding = (same || self.sliding) && self.target().is_some();
     }
 
     fn of(&mut self, at: InstanceId, document: &str) {
@@ -68,10 +80,11 @@ impl Scrolled {
         let delta = if moves { delta } else { 0.0 };
         if added && let Some((_, last)) = self.wheels.back_mut() {
             *last += delta;
-            return;
+        } else {
+            self.turned += 1;
+            self.wheels.push_back((self.turned, delta));
         }
-        self.turned += 1;
-        self.wheels.push_back((self.turned, delta));
+        self.slide();
     }
 
     /// The page was handed the oldest wheel it was not.
@@ -90,16 +103,21 @@ impl Scrolled {
         self.turned = self.handed;
         let handed = self.handed;
         self.wheels.retain(|(n, _)| *n <= handed);
+        self.slide();
     }
 
     /// Where the window is scrolled to as the person sees it, None where that is where the page's frame has it.
     pub fn to(&self) -> Option<i32> {
+        self.target().filter(|_| self.sliding)
+    }
+
+    fn target(&self) -> Option<i32> {
         let (mark, ahead) = (self.mark?, self.ahead.as_ref()?);
         let end = f64::from(ahead.end);
         let to = self
             .wheels
             .iter()
-            .fold(f64::from(mark.at), |y, (_, d)| (y + d).clamp(0.0, end));
+            .fold(f64::from(mark.to), |y, (_, d)| (y + d).clamp(0.0, end));
         // No further than there is a picture of.
         let to = (to.round() as i32).clamp(
             ahead.at.saturating_sub(self.margin),
@@ -159,6 +177,7 @@ impl Scrolled {
             Some(_) => None,
         };
         self.ahead = ahead;
+        self.slide();
     }
 
     /// `page` scrolled to where the person has it, with `child` answering each child document's own picture: its layers are
@@ -283,6 +302,7 @@ mod tests {
             loaded: true,
             content,
             at,
+            to: at,
             wheels,
             blocked: false,
         }
@@ -369,6 +389,27 @@ mod tests {
         assert_eq!(s.to(), Some(7));
         s.stands(InstanceId(1), DOC, mark(1, 5, 3), now);
         assert_eq!(s.to(), None);
+    }
+
+    #[test]
+    fn a_key_moves_the_page_once_the_page_scrolled_and_before_it_paints() {
+        let now = Instant::now();
+        let mut s = seated(now);
+        let to = |content, to| FrameMark {
+            to,
+            ..mark(content, 0, 0)
+        };
+        s.stands(InstanceId(1), DOC, to(1, 4), now);
+        assert_eq!(rows(&s), Some(vec![200, 5, 6, 7]));
+        s.turn((0.0, 0.0), 2.0, false);
+        assert_eq!(s.to(), Some(6));
+        // The page changes under the scroll, which goes on over what was read of it.
+        s.stands(InstanceId(1), DOC, to(2, 4), now);
+        assert_eq!(s.to(), Some(6));
+        s.stands(InstanceId(1), DOC, mark(2, 6, 1), now);
+        assert_eq!(s.to(), None);
+        s.stands(InstanceId(1), DOC, to(2, 4), now);
+        assert_eq!(s.to(), None, "over what was read of another content");
     }
 
     #[test]

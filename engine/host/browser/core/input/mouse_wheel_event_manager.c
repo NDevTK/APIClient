@@ -23,8 +23,8 @@
 #include "core/frame/viewport.h"
 #include "core/input/input_hit_test.h"
 #include "core/input/mouse_wheel_event_manager.h"
+#include "core/input/person_scroll.h"
 #include "core/input/scroll_manager.h"
-#include "core/input/wheel_progress.h"
 #include "solver/act_record.h"
 #include "solver/flow.h"
 
@@ -188,7 +188,7 @@ static int wheel_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
     WheelState *s = st;
     int r = wheel_run(ctx, st, cb_result, out_cb, out_argc);
 
-    if (r == JS_STEP_DONE && JS_IsUndefined(step_arg(&s->hdr, ARG_TARGET))) wheel_progress_turned(ctx);
+    if (r == JS_STEP_DONE && JS_IsUndefined(step_arg(&s->hdr, ARG_TARGET))) person_scroll_wheel_done(ctx);
     return r;
 }
 

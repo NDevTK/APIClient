@@ -3,7 +3,7 @@
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/frame/viewport.h"
-#include "core/input/wheel_progress.h"
+#include "core/input/person_scroll.h"
 #include "core/realm.h"
 #include "core/paint/document_paint.h"
 #include "core/paint/painted_frame.h"
@@ -37,6 +37,13 @@ static void pf_show(JSContext *docctx, JSValueConst rec, JSValue scroll, uint64_
     JS_SetProperty(docctx, rec, g_atom_wheels, JS_NewUint32(docctx, wheels));
 }
 
+/* The frame `rec` holds is of docctx's document as it stands. */
+static void pf_show_now(JSContext *docctx, JSValueConst rec, JSValue scroll, uint64_t serial)
+{
+    pf_show(docctx, rec, scroll, serial, person_scroll_wheels(docctx));
+    person_scroll_painted(docctx);
+}
+
 void painted_frame_publish(JSContext *docctx, DocumentPaintFrame *f)
 {
     JSValue rec, obj;
@@ -48,7 +55,7 @@ void painted_frame_publish(JSContext *docctx, DocumentPaintFrame *f)
     JS_SetOpaque(obj, f);
     rec = pf_record(docctx);
     JS_SetProperty(docctx, rec, g_atom_frame, obj);
-    pf_show(docctx, rec, JS_NULL, document_paint_serial(f), wheel_progress_count(docctx));
+    pf_show_now(docctx, rec, JS_NULL, document_paint_serial(f));
     JS_FreeValue(docctx, rec);
 }
 
@@ -57,8 +64,8 @@ void painted_frame_scroll(JSContext *docctx, const double (*scroll)[2], size_t n
     JSValue rec = pf_record(docctx);
 
     DCHECK(painted_frame_last(docctx) != NULL, "a document no frame was painted of was scrolled in its frame's place");
-    pf_show(docctx, rec, JS_NewArrayBufferCopy(docctx, (const uint8_t *)scroll, n * sizeof *scroll), document_paint_serial_next(),
-            wheel_progress_count(docctx));
+    pf_show_now(docctx, rec, JS_NewArrayBufferCopy(docctx, (const uint8_t *)scroll, n * sizeof *scroll),
+                document_paint_serial_next());
     JS_FreeValue(docctx, rec);
 }
 
@@ -79,12 +86,14 @@ bool painted_frame_shown(JSContext *docctx, PaintedFrame *out)
     serial = JS_GetProperty(docctx, rec, g_atom_serial);
     CHECK(JS_IsNumber(serial) && JS_ToFloat64(docctx, &number, serial) == 0, "a painted-frame record's serial is no number");
     out->serial = (uint64_t)number;
-    /* A wheel that moved nothing paints nothing: the frame stands where the document does, after every wheel of it. */
+    out->window_at = document_paint_window_at(out->frame, out->scroll);
+    if (person_scroll_ahead(docctx)) out->window_at = viewport_window_scroll(docctx, true);
+    /* A wheel that moved nothing paints nothing: where the window stands is after every wheel of it. */
     wheels = JS_GetProperty(docctx, rec, g_atom_wheels);
     CHECK(JS_ToUint32(docctx, &out->wheels, wheels) == 0, "a painted-frame record's wheels are no number");
     JS_FreeValue(docctx, wheels);
-    if (document_paint_window_at(out->frame, out->scroll) == viewport_window_scroll(docctx, true))
-        out->wheels = wheel_progress_count(docctx);
+    if (out->window_at == viewport_window_scroll(docctx, true))
+        out->wheels = person_scroll_wheels(docctx);
     JS_FreeValue(docctx, serial);
     JS_FreeValue(docctx, scroll);
     JS_FreeValue(docctx, rec);

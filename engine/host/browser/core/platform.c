@@ -136,7 +136,7 @@
 #include "core/rendering/page_reveal.h"
 #include "core/rendering/visual_update.h"
 #include "core/paint/painted_frame.h"
-#include "core/input/wheel_progress.h"
+#include "core/input/person_scroll.h"
 #include "core/rendering/rendering.h"
 #include "core/resize_observer/resize_observer.h"
 #include "core/storage/storage.h"
@@ -323,7 +323,7 @@ static void d_visual_viewport(JSContext *c, const PlatformAgent *a) { (void)a; v
 static void d_scroll_events(JSContext *c, const PlatformAgent *a) { (void)a; scroll_events_init(c); }
 static void d_media_query_list(JSContext *c, const PlatformAgent *a) { (void)a; media_query_list_init(c); }
 static void d_visual_update(JSContext *c, const PlatformAgent *a) { (void)a; visual_update_init(c); }
-static void d_wheel_progress(JSContext *c, const PlatformAgent *a) { (void)a; wheel_progress_init(c); }
+static void d_person_scroll(JSContext *c, const PlatformAgent *a) { (void)a; person_scroll_init(c); }
 static void d_painted_frame(JSContext *c, const PlatformAgent *a) { (void)a; painted_frame_init(c); }
 static void d_animation(JSContext *c, const PlatformAgent *a) { (void)a; animation_init(c); }
 static void d_rendering(JSContext *c, const PlatformAgent *a) { (void)a; rendering_init(c); }
@@ -598,7 +598,7 @@ static void r_animation_frame(JSRuntime *rt) { animation_frame_free(rt); }
 static void r_idle_callback(JSRuntime *rt) { idle_callback_free(rt); }
 static void r_structured_clone(JSRuntime *rt) { structured_clone_free(rt); }
 static void r_visual_update(JSRuntime *rt) { visual_update_free(rt); }
-static void r_wheel_progress(JSRuntime *rt) { wheel_progress_free(rt); }
+static void r_person_scroll(JSRuntime *rt) { person_scroll_free(rt); }
 static void r_painted_frame(JSRuntime *rt) { painted_frame_free(rt); }
 static void r_rendering(JSRuntime *rt) { rendering_free(rt); }
 static void r_document(JSRuntime *rt) { document_agent_free(rt); }
@@ -1043,8 +1043,8 @@ static const PlatformComponent PLATFORM[] = {
        22 takes it. It registers on DOM §4.2.3's children changed list, whose table core/dom/node.c gives back per
        agent. */
     { "visual_update",       d_visual_update,       NULL,        r_visual_update },
-    /* The person's wheels a document finished, which its painted frame is stamped with. */
-    { "wheel_progress",      d_wheel_progress,      NULL,        r_wheel_progress },
+    /* The person's own scrolls of a document, which its painted frame is stamped with. */
+    { "person_scroll",       d_person_scroll,       NULL,        r_person_scroll },
     /* A document's last painted frame, before `rendering`, whose step 22 publishes it. */
     { "painted_frame",       d_painted_frame,       NULL,        r_painted_frame },
     /* Web Animations, before `rendering`, whose step 11 runs its update animations and send events. It follows
