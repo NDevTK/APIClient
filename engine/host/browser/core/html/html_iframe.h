@@ -63,11 +63,8 @@ void iframe_destroy_navigable(JSContext *ctx, JSValueConst wrapper);
 void iframe_run_load_event_steps(JSContext *ctx, JSValueConst wrapper);
 /* The post-connection steps for `n`, in its node document's realm. Does nothing for a node that is not an
    `<iframe>`. Called by both ways into DOM §4.2.3 insert step 12: core/dom/element.c's walk and
-   node_parser_insertion_steps.
-
-   Named residual. Not covered: step 1, which returns when the node document's browsing context is null. Next diff
-   builds: that test. Absence shows as: an iframe inserted into a DOMParser's document with a `contentWindow` that
-   is not null; Chrome 159.0.8154.112 answers null for one in a createHTMLDocument() document. */
+   node_parser_insertion_steps. In a document with no browsing context it makes no navigable: Chrome 159.0.8154.112
+   answers a null `contentWindow` for one in a createHTMLDocument() document. */
 void iframe_post_connection_steps(JSContext *ctx, lxb_dom_node_t *n);
 /* The same steps for the light tree of a Document whose parse ran no insertion steps (core/dom/document.h's
    document_parsed_unstepped). */
