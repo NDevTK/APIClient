@@ -163,13 +163,13 @@ static void seen_member(JsonBuf *b, const char *key, const char *v, size_t n)
     free(s);
 }
 
-/* The headers of g_seen the attacker's page sends otherwise than the load had them, framing the page where `framed` and
+/* The headers of `seen` the attacker's page sends otherwise than the load had them, framing the page where `framed` and
    opening it where not, as objects appended to `rows`; answers how many. */
-static int attack_headers_differ(bool framed, JsonBuf *rows)
+static int attack_headers_differ(const char *seen, bool framed, JsonBuf *rows)
 {
     int n = 0;
 
-    for (const char *l = g_seen ? g_seen : ""; *l; l += strcspn(l, "\n"), l += *l == '\n') {
+    for (const char *l = seen ? seen : ""; *l; l += strcspn(l, "\n"), l += *l == '\n') {
         size_t nn, ns, na;
         const char *name = seen_field(l, 0, &nn), *sent = seen_field(l, 1, &ns);
         const char *attack = seen_field(l, framed ? 3 : 2, &na);
@@ -185,6 +185,26 @@ static int attack_headers_differ(bool framed, JsonBuf *rows)
     return n;
 }
 
+/* The `headers` entry of a `notAsked` list, of the rows `headers`, consumed. */
+static void attack_headers_entry(JsonBuf *b, JsonBuf *headers)
+{
+    json_buf_raw(b, "{");
+    json_buf_key(b, "what"); json_buf_str(b, "headers");
+    json_buf_raw(b, ","); json_buf_key(b, "headers"); json_buf_raw(b, "[");
+    json_buf_splice(b, headers);
+    json_buf_raw(b, "]}");
+}
+
+void attack_seen_not_asked(JsonBuf *b, const char *seen)
+{
+    JsonBuf headers = { 0 };
+
+    if (!attack_headers_differ(seen, false, &headers)) return;
+    json_buf_raw(b, ","); json_buf_key(b, "notAsked"); json_buf_raw(b, "[");
+    attack_headers_entry(b, &headers);
+    json_buf_raw(b, "]");
+}
+
 /* `,"notAsked":[...]` where the request for `to`, the address an attack whose candidate carries `payload` opens,
    differs from the one that fetched the document at `from`, the page being framed where `framed`. Answers whether it
    does. */
@@ -193,7 +213,7 @@ static bool attack_not_asked(JsonBuf *b, const char *from, const char *to, const
     const char *marker = strstr(payload, WITNESS_HEAD);
     const char *what[2];
     JsonBuf headers = { 0 };
-    int n = 0, nh = attack_headers_differ(framed, &headers);
+    int n = 0, nh = attack_headers_differ(g_seen, framed, &headers);
 
     if (marker) marker += sizeof WITNESS_HEAD - 1;
     if (attack_part_differs(location_address_path(from), location_address_path(to), marker)) what[n++] = "path";
@@ -206,11 +226,8 @@ static bool attack_not_asked(JsonBuf *b, const char *from, const char *to, const
         json_buf_raw(b, "}");
     }
     if (nh) {
-        json_buf_raw(b, n ? ",{" : "{");
-        json_buf_key(b, "what"); json_buf_str(b, "headers");
-        json_buf_raw(b, ","); json_buf_key(b, "headers"); json_buf_raw(b, "[");
-        json_buf_splice(b, &headers);
-        json_buf_raw(b, "]}");
+        if (n) json_buf_raw(b, ",");
+        attack_headers_entry(b, &headers);
     }
     json_buf_raw(b, "]");
     return true;

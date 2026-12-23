@@ -54,16 +54,16 @@ void attack_missing_json(JsonBuf *b, const AttackMissing *m, int n);
    frontier is seeded, one line for each header: `name<TAB>sent<TAB>opened<TAB>framed`, what the load had and what the
    attacker's page sends when it opens the address and when it frames it, each empty for none. attack_free drops it. */
 void attack_set_seen(const char *seen);
+/* `,"notAsked":[..]` onto `b` where the headers `seen` (attack_set_seen's lines) names differ for another page the attacker
+   opens on the way, nothing where none does. */
+void attack_seen_not_asked(JsonBuf *b, const char *seen);
 void attack_free(void);
 /* The running candidate world `f`'s attack as a JSON array of those steps, malloc'd: what a finding is proven by, so
    the world's attack_missing is empty. `*claimed`, where given, is A where the open step has a `notAsked`, malloc'd,
    else NULL.
    State the page's own code writes from an attacker's value is no missing state: that world delivers the attacker's
-   source, and the act of opening the page again (engine.c's engine_open_again) has the second load read what the first
-   stored.
-   Named residual. Not covered: that chain where the write and the read stand in two pages of one origin. Next diff
-   builds: the open act at another address of the origin. Absence shows as: a `state` entry of a search, for an item
-   another page of the site writes from its address. */
+   source, and the act of opening the page again (engine.c's engine_open_again), or another page of the origin that uses
+   what it stored (state_chain.h), has the second load read what the first stored. */
 char *attack_json(JSContext *ctx, const struct Flow *f, char **claimed);
 
 #endif
