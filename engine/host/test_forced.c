@@ -121,6 +121,7 @@
 #include "core/css/css_at_rule_prelude.h"
 #include "core/css/css_computed_value.h"   /* css-display-3 §2.8's root rule, asserted where a page could otherwise abort the engine */
 #include "core/css/css_logical.h"   /* css-writing-modes-4 §6.4's table — the one component that answers in a vertical writing mode */
+#include "core/css/css_property_consumer.h"
 #include "core/css/css_property_syntax.h"
 #include "core/css/css_var.h"   /* css-variables-1 §3's var() substitution, the syntax half */
 #include "core/css/css_pending_substitution.h"   /* css-values-5 "Substitution in Shorthand Properties" */
@@ -803,7 +804,21 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     char hex[7];
     int dx, dy;
 
-    (void)this_val;
+    /* A coordinate that is unknown (a driven function's argument) derives an unknown pixel, read at the example where both
+       coordinates have one. */
+    if (argc >= 2 && (concolic_is(argv[0]) || concolic_is(argv[1]))) {
+        JSValueConst unk[2];
+        JSValue at[2], real = JS_UNDEFINED;
+        int n = 0;
+
+        for (int k = 0; k < 2; k++) {
+            if (concolic_is(argv[k])) unk[n++] = argv[k];
+            at[k] = concolic_is(argv[k]) ? concolic_example(ctx, argv[k]) : JS_DupValue(ctx, argv[k]);
+        }
+        if (!JS_IsUndefined(at[0]) && !JS_IsUndefined(at[1])) real = js_painted_frame_pixel(ctx, this_val, 2, (JSValueConst *)at);
+        for (int k = 0; k < 2; k++) JS_FreeValue(ctx, at[k]);
+        return JS_IsException(real) ? real : concolic_new_derived(ctx, "paintedFramePixel", unk, n, real);
+    }
     if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (frame == NULL) return JS_NULL;
@@ -3903,6 +3918,26 @@ TF_DOCS[] = {
     { "gapsite", HTML_GAPSITE },
 #endif
 };
+
+#if APICLIENT_DEV
+/* The documents that read the grammar, the cascade or the CSSOM of a property nothing applies yet. A row goes with the diff that
+   builds the property's effect. */
+static const char *const TF_UNAPPLIED[][2] = {
+    { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
+    { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
+    { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
+    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
+    { "scrollbarwidth", "scrollbar-width" },
+};
+
+/* The stacking contexts below are asked of these four, whose own effects are not painted. */
+static void tf_effects_excuse(bool on)
+{
+    static const char *const NAME[] = { "backdrop-filter", "clip-path", "filter", "mix-blend-mode" };
+
+    for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
+}
+#endif
 
 /* The member named `name`. Refuses a name that is no member, since the run would answer for no document. */
 TF_UNIT const char *tf_doc_named(const char *name) {
@@ -17264,6 +17299,9 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
         off += (size_t)snprintf(doc + off, sizeof doc - off, "<div style=\"%s\"></div>", cs[i].style);
     if (off < sizeof doc) off += (size_t)snprintf(doc + off, sizeof doc - off, "</body></html>");
     CHECKF(off < sizeof doc, "the %s stacking document outgrew its buffer", label);
+#if APICLIENT_DEV
+    tf_effects_excuse(true);
+#endif
     root = lxb_dom_document_element(lxb_dom_interface_document(bp_scratch_document(ctx, doc)));
     CHECKF(root != NULL, "the %s stacking document parsed with no root element", label);
     job = tf_job_enter();
@@ -17279,6 +17317,9 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
     }
     CHECKF(i == n, "the %s stacking document has fewer body children than it was written with", label);
     tf_job_leave(job);
+#if APICLIENT_DEV
+    tf_effects_excuse(false);
+#endif
     printf("@STACK %s ok=1\n", label);
 }
 
@@ -18400,6 +18441,9 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
 
     LayoutJob *job;
 
+#if APICLIENT_DEV
+    css_property_consumer_excuse("text-orientation", true);
+#endif
     vert = tf_ib_box(d, body, "p", "writing-mode:vertical-rl");
     horz = tf_ib_box(d, body, "p", NULL);
     vrtl = tf_ib_box(d, body, "p", "writing-mode:vertical-rl;direction:rtl");
@@ -18541,6 +18585,9 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
        so a vertical element still in this document would abort the next row that paints it. The discard
        destroys every one, so no later walk can reach them. */
     tf_job_leave(job);
+#if APICLIENT_DEV
+    css_property_consumer_excuse("text-orientation", false);
+#endif
     dom_cow_discard_baseline(lxb_dom_interface_node(vert));
     dom_cow_discard_baseline(lxb_dom_interface_node(horz));
     dom_cow_discard_baseline(lxb_dom_interface_node(vrtl));
@@ -21972,6 +22019,10 @@ int main(int argc, char **argv) {
     tf_host_begin();
     /* A document that reads its painted frame is one whose frames are shown; every other one solves. */
     if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFrame")) rendering_shows_frames();
+#if APICLIENT_DEV
+    for (size_t i = 0; doc_name != NULL && i < COUNTOF(TF_UNAPPLIED); i++)
+        if (strcmp(TF_UNAPPLIED[i][0], doc_name) == 0) css_property_consumer_excuse(TF_UNAPPLIED[i][1], true);
+#endif
     {
         ThreadWorkCensus at_run;
 
