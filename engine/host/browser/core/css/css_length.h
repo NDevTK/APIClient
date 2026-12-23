@@ -72,9 +72,8 @@
  *   CONTAINING BLOCK" — so `50vw` is half of `viewport_icb_width` and inherits the ICB's environment fact,
  *   which is the entire reason the computed-value path had to stop being text. §6.1.2.1 adds one divergence
  *   (where the root element's `overflow` forces scrollbars unconditionally the units follow the reduced ICB,
- *   and otherwise they assume scrollbars do not exist EVEN IF that diverges from the ICB) and this user agent
- *   renders no scroll bar, so the two rectangles are one — asserted at the resolution rather than assumed, so
- *   the day a scroll bar reduces the ICB the crash stands where `vw` would have to stop following it.
+ *   and otherwise they assume scrollbars do not exist EVEN IF that diverges from the ICB), so `viewport_icb_width`
+ *   is the rectangle with no bar and core/layout/scroll_bars.h's forced window bars are taken from it.
  *   `vi`/`vb` still crash: they are stated in the BOX'S INLINE AXIS, which is `writing-mode` and `direction`,
  *   both inherited — and so do `svi`, `lvb` and the rest, through the SAME crash, because the axis question is
  *   §6.1.2.2's and is independent of which of §6.1.2.1's sizes the family names.

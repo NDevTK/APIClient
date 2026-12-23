@@ -18,6 +18,7 @@
 #include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/fonts/open_type_metrics.h"
+#include "core/frame/viewport.h"
 #include "core/html/html_form.h"
 #include "core/html/integer_microsyntax.h"
 #include "core/html/number_microsyntax.h"
@@ -29,6 +30,7 @@
 #include "core/layout/layout_unit.h"
 #include "core/layout/used_value.h"
 #include "core/paint/native_theme.h"
+#include "core/paint/scrollbar_theme.h"
 
 /* layout_text_control.cc's kFontFamiliesWithInvalidCharWidth: families whose fonts lack a usable
    'OS/2'.xAvgCharWidth on some platform, which Chrome measures by the '0' glyph on every platform. */
@@ -165,14 +167,13 @@ static CssPx ltc_text_field_block_size(lxb_dom_element_t *el)
     return css_used_line_height_px(el);
 }
 
-/* layout_text_control::ScrollbarThickness: the vertical scrollbar track's width, which Chrome 155 on desktop
-   Linux gives a textarea's default size though this engine renders no classic scrollbar. */
-static CssPx ltc_scrollbar_thickness(void)
+/* layout_text_control::ScrollbarThickness: a bar's, whatever `scrollbar-width` is. */
+static CssPx ltc_scrollbar_thickness(lxb_dom_element_t *el)
 {
-    CssPx w, h;
+    const double ratio = viewport_device_pixel_ratio(
+        document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document)));
 
-    native_theme_part_size(NATIVE_THEME_PART_SCROLLBAR_VERTICAL_TRACK, &w, &h);
-    return w;
+    return css_px(scrollbar_theme_thickness(ratio, false) / ratio);
 }
 
 /* TextAreaIntrinsicInlineSize: `cols` average characters, rounded up, plus a scrollbar where the block axis's
@@ -182,7 +183,7 @@ static CssPx ltc_text_area_inline_size(lxb_dom_element_t *el)
     CssKeyword y = css_computed_keyword(el, "overflow-y");
     double w = ceil(ltc_avg_char_width(el) * ltc_positive_attribute(el, "cols", 20));
 
-    if (y == CSS_KEYWORD_SCROLL || y == CSS_KEYWORD_AUTO) w += ltc_scrollbar_thickness().px;
+    if (y == CSS_KEYWORD_SCROLL || y == CSS_KEYWORD_AUTO) w += ltc_scrollbar_thickness(el).px;
     return css_px(w);
 }
 
@@ -192,7 +193,7 @@ static CssPx ltc_text_area_block_size(lxb_dom_element_t *el)
 {
     double h = css_used_line_height_px(el).px * ltc_positive_attribute(el, "rows", 2);
 
-    if (css_computed_keyword_is(el, "overflow-x", CSS_KEYWORD_SCROLL)) h += ltc_scrollbar_thickness().px;
+    if (css_computed_keyword_is(el, "overflow-x", CSS_KEYWORD_SCROLL)) h += ltc_scrollbar_thickness(el).px;
     return css_px(h);
 }
 
