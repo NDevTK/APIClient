@@ -1084,10 +1084,16 @@ static void frontier_vt_serve(const Flow *f) {
        turn, which both call this, so the incremental maximum is exact. */
     if (v > g_vt) { g_vt = v; fam_refile_clock(); }
     /* The definition, asserted: `g_vt` is the largest coordinate on a ledger. It catches a second writer of
-       `earned` that does not serve the clock. O(members) and dev-only, as flow_is_min_weight, and paid once per
-       emission rather than per pick. */
-    DCHECK(acct_vt_leads(), "an account on its ledger stands above the frontier's clock — the clock must be the largest "
-                            "coordinate any such account holds, so a site credited an account without serving it");
+       `earned` that does not serve the clock. O(members) and dev-only, so it is asked of one emission in 1 + n/16
+       for a frontier of n members, as the order's oracle is of a pick (flow_pick). */
+#if APICLIENT_DEV
+    static int64_t serves;
+    const bool asked = serves++ % (1 + g_flows_n / 16) == 0;
+
+    DCHECK(!asked || acct_vt_leads(),
+           "an account on its ledger stands above the frontier's clock — the clock must be the largest coordinate any "
+           "such account holds, so a site credited an account without serving it");
+#endif
     /* And moving the clock is a rank change, raised at the writer: this value is a term of every unplaced account's
        weight, and the preempt hook's rival cache is correct only if every such move arrives through the frontier
        generation (engine.c: "the eligible set the hook ranks against is the same one the pick used"). Raised on
@@ -1567,6 +1573,8 @@ long flow_epoch_resets(void) { return g_epoch_resets; }
    starvation, so `g_starved_picks` sums two populations that call for opposite repairs, and this row separates
    them. See solver/flow.h for the reading and flow_between_units for the boundary. */
 static long g_starved_picks_idle = 0;
+/* What the last dispatch ask found, counted where its pick is dispatched. */
+static bool g_pick_starves, g_pick_starves_idle;
 long flow_starved_picks_idle(void) { return g_starved_picks_idle; }
 
 /* How deep the plateau is: the complement of `g_starved_picks` at the same line. `g_starved_picks` counts the pick
@@ -2755,8 +2763,8 @@ void flow_stand_series(uint64_t *digest, int64_t *moves) {
    the count is a fact about the product at the drive's arrival, as the clock it is placed at is, and not about any
    executed prefix, so nothing on either drive's path could make them agree. */
 void flow_orphan_seen_restored(Flow *f) {
-    DCHECK(f != NULL && f->orphan && f->started && f->restore == NULL && !f->resume_armed && f->at != NULL,
-           "a drive count was restored on a member that is not a drive the cold tier is keeping");
+    DCHECK(f != NULL && (f->orphan || f->row) && f->started && f->restore == NULL && !f->resume_armed && f->at != NULL,
+           "a drive count was restored on a member that is neither a drive nor a drive row the cold tier is keeping");
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 
@@ -2767,6 +2775,25 @@ void flow_set_orphan_seen(Flow *f, int64_t seen) {
            "at its body — engine.c stands the drive at its body before it writes the count");
     f->orphan_seen = seen;
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
+}
+
+static int64_t g_drives_waiting;
+int64_t flow_drives_waiting(void) { return g_drives_waiting; }
+
+void flow_dispatch_due_set(Flow *f, int due) {
+    g_drives_waiting += due - f->dispatch_due;
+    f->dispatch_due = due;
+    DCHECK(g_drives_waiting >= 0, "more drives were dispatched than made");
+}
+
+bool flow_row_rank(Flow *f) {
+    const int64_t was = f->orphan_seen;
+
+    DCHECK((f->row & (FLOW_ROW_ACTS | FLOW_ROW_FRESH | FLOW_ROW_PAST)) && f->at != NULL,
+           "a world that is no drive row, or one with no choice left, was ranked as one");
+    f->orphan_seen = g_drives_waiting / FLOW_ROW_WAITING;
+    if (f->at->seen != f->orphan_seen) flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
+    return f->orphan_seen > was;
 }
 
 /* The other kind of quantity in the weight. flow_credit_emit is a ledger entry: it records that something was
@@ -3041,7 +3068,7 @@ static int flow_priced(const Flow *f) { return flow_assumed(f) + flow_against_en
 static int flow_observed_class(const Flow *f) {
     if (flow_in_prefix(f)) return f->resume_observed;
     return !flow_path_forced(f) && flow_priced(f) == 0 && !f->orphan && f->cand_src == NULL && f->user_acts_n == 0 &&
-           !f->path_peer_driven && !f->resume_stub;
+           !f->path_peer_driven && !f->resume_stub && !f->row;
 }
 
 int flow_observed(const Flow *f) { return flow_observed_class(f); }
@@ -3073,6 +3100,7 @@ static const char *flow_observed_left_why(const Flow *f) {
     if (f->cand_src) return "an @S candidate";
     if (f->user_acts_n) return "an act this tool performs";
     if (f->path_peer_driven) return "a peer's drive";
+    if (f->row) return "a drive row";
     return "a resume";
 }
 
@@ -3725,6 +3753,9 @@ void flow_credit_pick(Flow *f) {
        per-member total with it, so the sum over standing members is a gauge and a difference of two gauges is not
        a number of dispatches. Counted on the one line every dispatch passes. */
     g_picks_total++;
+    g_starved_picks += g_pick_starves;
+    g_starved_picks_idle += g_pick_starves_idle;
+    g_pick_starves = g_pick_starves_idle = false;
     g_observed_picks_total += f->at->share == FLOW_SHARE_OBSERVED;
     /* And the subset that reached a member with an empty JavaScript execution context stack; see
        `g_unframed_picks_total` for why the census's gauge cannot answer this and why the increment is in the same
@@ -4241,6 +4272,7 @@ static void flow_record_scalars_restart(Flow *f) {
                         .orphan_seated = f->orphan_seated, .orphan_seen = f->orphan_seen };
 
 #define FLOW_SCALAR_RESTART(type, name, least, greatest) f->name = (type)0;
+    flow_dispatch_due_set(f, 0);
     FLOW_RECORD_SCALARS(FLOW_SCALAR_RESTART)
 #undef FLOW_SCALAR_RESTART
     f->timers_at_step_end = -1;   /* flow_new's: no step has ended */
@@ -4520,9 +4552,10 @@ void flow_orphan_walk_end(JSContext *ctx, Flow *f) {
     JS_OrphanWalkFree(rt, f->orphan_kept);
     JS_OrphanTakerFree(rt, f->orphan_taker);
     JS_OrphanListFree(rt, f->orphan_list);
+    JS_OrphanListFree(rt, f->orphan_fresh);
     f->orphan_walk = f->orphan_kept = NULL;
     f->orphan_taker = NULL;
-    f->orphan_list = NULL;
+    f->orphan_list = f->orphan_fresh = NULL;
 }
 
 void flow_release_bulk(JSContext *ctx, Flow *f) {
@@ -8552,8 +8585,8 @@ static void flow_count_plateau(FlowShare share, const Flow *seed, const FlowIxAn
     never_tie = never > 0 && (starving || (asked && best == seed)) && flow_ix_never_at(share, a->bw, entries);
     /* Starvation, counted at the line that decides; the census's gauges say a tied tail exists, not that a pick
        passed over it. It counts the dispatch pick returning a member dispatched before while a never-dispatched one
-       stood at the same weight, only where the pick displaces the incumbent (`best != seed`): engine.c credits a
-       dispatch inside `if (best != cur)`, so this and `picksLifetime` count one event and `starvedPicks <=
+       stood at the same weight, only where the pick displaces the incumbent (`best != seed`), and is raised where the
+       pick becomes a dispatch (flow_credit_pick; a waiting drive is ranked again instead), so `starvedPicks <=
        picksLifetime` holds (result.c asserts it). Counted, not asserted: one such pick is legitimate (ties go to the
        incumbent), and starvation is a rate. It does not separate a framed flow finishing its program while an arm
        born at its weight stands tied from a pass over a member with nothing in front of it; `g_starved_picks_idle`,
@@ -8562,10 +8595,8 @@ static void flow_count_plateau(FlowShare share, const Flow *seed, const FlowIxAn
        exactly. The complement, the incumbent keeping the thread level with a never-run member, is the plateau rows
        below. Exact `==`: two members at one weight read one value twice. Lifetime counters off the flows, reset by
        nothing; both raised under one condition, so `idle <= starved` by construction. */
-    if (starving && never_tie) {
-        g_starved_picks++;
-        if (flow_between_units(best) && !flow_holds_park(best)) g_starved_picks_idle++;
-    }
+    g_pick_starves = starving && never_tie;
+    g_pick_starves_idle = g_pick_starves && flow_between_units(best) && !flow_holds_park(best);
     /* And the complement, in one evaluation, so the identities hold by construction: `held` is decided by the same
        `best`, `seed` and `never_tie`, and every subset is raised inside its population's `if`, so
        `runs <= held <= asked` and `held_idle <= held` (asserted in result.c) fail only for a second writer. "A
@@ -8636,6 +8667,7 @@ static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, b
            waits on the host is out of the order, and its turn with it. */
         if (turn && seed && seed->ix_in && a.best != seed && !flow_turn_yields(seed, a.best)) {
             g_plateau_open = 0;
+            g_pick_starves = g_pick_starves_idle = false;
             return (Flow *)seed;
         }
         flow_count_plateau(share, seed, &a, &g_ix_entries);
@@ -10046,7 +10078,7 @@ Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why) {
 }
 
 bool flow_turn_yields(const Flow *held, const Flow *rival) {
-    return flow_weight(rival) - flow_weight(held) > FLOW_TURN_MARGIN;
+    return held->row || flow_weight(rival) - flow_weight(held) > FLOW_TURN_MARGIN;
 }
 
 /* Who the incumbent defends against: its own share's order with the incumbent taken out rather than seeded in, since
@@ -10112,6 +10144,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
                !f->sx_in[SX_SHED] && !f->cx_wait.filed,
            "a flow was removed still filed in the written stubs' record index or the pager's index — its entries "
            "would dangle");
+    flow_dispatch_due_set(f, 0);
     DCHECK(f->delta == NULL && f->dom == NULL && f->dom_base == NULL,
            "a flow was removed with its COW state still attached — flow_finish unapplies the heap delta and the DOM "
            "head before they can be freed");
