@@ -390,7 +390,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       [,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]]
                       [,"pinnedSources":[..]],"inputClass":[..]}`
      unfired search `{"sink":..,"source":..,"search":"parked"|"over"[,"why":".."],"writes":Q,"tried":N,"resumed":R,"resumedWithdrawn":RW,
-                      "reached":M,"turns":T,
+                      "attackerRoute":"tried"|"none"|"open","reached":M,"turns":T,
                       "substituted":D,"sinkStrings":X,"runwayPerMille":R2,"survived":S,
                       "survivedOf":L[,"survivedAt":A,"survivedTo":O],"escaped":E[,"fires":F][,"witnessed":W]
                       [,"deliveryProbed":B],"probes":P,"payloads":[..],

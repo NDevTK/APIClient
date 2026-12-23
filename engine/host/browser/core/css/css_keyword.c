@@ -419,10 +419,8 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     /* css-transforms-2 §7 "The transform-style Property": `flat | preserve-3d`. */
     case CSS_KEYWORDS_TRANSFORM_STYLE:
         return k == CSS_KEYWORD_FLAT || k == CSS_KEYWORD_PRESERVE_3D;
-    /* css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property": `auto | thin | none`. No reader: this
-       user agent renders no scrollbar (core/dom/element_view.c's clientWidth step 3), as Chrome 155's overlay
-       scrollbars render none in the oracle's profile (measured: a 100x50 `overflow: scroll` box reads clientWidth
-       100 under each keyword), so no thickness reaches layout or paint. */
+    /* css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property": `auto | thin | none`, whose
+       lengths are core/paint/scrollbar_theme.h's. */
     case CSS_KEYWORDS_SCROLLBAR_WIDTH:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_THIN || k == CSS_KEYWORD_NONE;
     /* css-ui-4 §4.1 "Resizing Boxes: the resize property": `none | both | horizontal | vertical | block | inline`,

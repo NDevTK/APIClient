@@ -337,10 +337,10 @@ static int g_dom_capturing;
            "a DOM write was made while a layout job's activation holds the thread — layout reads the tree " \
            "and the cascade and writes neither, and the job's memo is valid only while neither moves; find " \
            "the mutator called from inside layout and take it out of the walk")
-/* …and of one that may move any style. */
-#define DOM_WRITE_OUTSIDE_LAYOUT() do { \
+/* …and of one that may move any style, where `n`, the node whose child list or data is written, is in a document that is shown. */
+#define DOM_WRITE_OUTSIDE_LAYOUT(n) do { \
     DOM_WRITE_CHECK(); \
-    css_cascade_input_written(); \
+    css_cascade_tree_written(n); \
 } while (0)
 
 static void dom_capture_begin(void) {
@@ -1767,6 +1767,9 @@ static void dom_release_created_owned(DomUndo *e, int n)
     }
 }
 
+/* Depth of a delta entry being restored (unapply or apply) or a document released: the tree writes it makes are the
+   scheduler's, not any flow's act, so work they cause is charged to no flow. */
+static int g_dom_restoring;
 static void dom_release_created_all(DomUndo *e, int n)
 {
     int i;
@@ -1784,7 +1787,9 @@ static void dom_release_created_all(DomUndo *e, int n)
     for (i = 0; i < n; i++) {
         if (e[i].kind != 5 || !e[i].doc)
             continue;
+        g_dom_restoring++;   /* a tree a finished flow made comes apart in no path's act */
         dom_cow_destroy_document(e[i].doc);
+        g_dom_restoring--;
         e[i].doc = NULL;   /* the entry has spent its claim; nothing may act on it twice */
     }
 }
@@ -2316,7 +2321,7 @@ void lxb_dom_capture_character_data(lxb_dom_character_data_t *cd) {
     DomUndo u;
 
     if (dom_cow_restoring()) return;
-    DOM_WRITE_OUTSIDE_LAYOUT();
+    DOM_WRITE_OUTSIDE_LAYOUT(lxb_dom_interface_node(cd));
     if (!g_dom_capture) return;
     if (dom_node_is_flows(lxb_dom_interface_node(cd))) {
         DOM_KEYED_ARM(DOM_KEYED_TEXT, g_dom_keyed_own);
@@ -2348,7 +2353,7 @@ void lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node) {
     DomUndo u;
 
     if (dom_cow_restoring()) return;
-    DOM_WRITE_OUTSIDE_LAYOUT();
+    DOM_WRITE_OUTSIDE_LAYOUT(parent);
     DCHECK(parent != NULL && node != NULL,
            "lexbor linked a node under no parent, or linked nothing — there is no position beside a tree's root");
     DCHECKF(!dom_is_attached(node) && node->prev == NULL && node->next == NULL,
@@ -2372,7 +2377,7 @@ void lxb_dom_capture_remove(lxb_dom_node_t *node) {
     DomUndo u;
 
     if (dom_cow_restoring()) return;
-    DOM_WRITE_OUTSIDE_LAYOUT();
+    DOM_WRITE_OUTSIDE_LAYOUT(node);
     DCHECK(node != NULL, "lexbor unlinked no node");
     if (!dom_is_attached(node)) {
         DCHECK(node->prev == NULL && node->next == NULL,
@@ -2600,7 +2605,7 @@ void lxb_html_tree_text_replacing(lxb_html_tree_t *tree, lxb_dom_character_data_
 
 void dom_cow_parse_discard(lxb_dom_node_t *node, DomParseRootKind kind)
 {
-    DOM_WRITE_OUTSIDE_LAYOUT();
+    DOM_WRITE_OUTSIDE_LAYOUT(node);
     DCHECK(node != NULL && dom_is_attached(node) && node->first_child == NULL,
            "a parse's discard was asked for no node, a node in no tree, or a node that still has children");
     if (kind == DOM_PARSE_ROOT_SHARED && g_dom_capture) {
@@ -2724,9 +2729,6 @@ void dom_cow_discard_baseline(lxb_dom_node_t *node) {
  * which walks the document down to the deepest segment that actually survives. ONE path, exercised by every
  * flow that finishes rather than only by an eviction no test reaches. */
 /* per-entry UNAPPLY (flow -> parked): stash the flow's value into cur, restore the baseline. */
-/* Depth of a delta entry being restored (unapply or apply): the tree writes it makes are the scheduler's switch,
-   not any flow's act, so work they cause is charged to no flow. */
-static int g_dom_restoring;
 bool dom_cow_restoring(void) { return g_dom_restoring > 0; }
 
 /* A restore links an entry's node where the delta's order leaves it in no tree, beside a reference child of the

@@ -34,6 +34,8 @@ typedef struct {
     const DocumentPaintFrame *frame;
     const double            (*scroll)[2];
     uint64_t                  serial;
+    double                    window_at;   /* where the window is scrolled down to in it, or where the person's act took it since */
+    uint32_t                  wheels;      /* how many of the person's wheels that is after (core/input/person_scroll.h) */
 } PaintedFrame;
 bool painted_frame_shown(JSContext *docctx, PaintedFrame *out);
 

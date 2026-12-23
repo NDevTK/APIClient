@@ -64,6 +64,8 @@ int tf_doc_is(const char *name);
 int tf_exploring(void);
 /* Whether this run's session is a resume, of either build (SESS_RESUME_SAME or SESS_RESUME_OTHER). */
 int tf_resuming(void);
+/* Whether that residue is read as another build's, which its recipes alone rebuild. */
+int tf_resuming_other_build(void);
 /* The result document flattened for a fixture's string reads, owned by the caller; NULL when the composition at
    rest was refused. */
 char *tf_result_text(JSContext *ctx);

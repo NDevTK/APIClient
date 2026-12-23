@@ -402,6 +402,13 @@ lxb_dom_element_t *table_ref_key(TableRef table)
     return table.element != NULL ? table.element : lxb_dom_interface_element(table.first);
 }
 
+lxb_dom_element_t *table_ref_key_holder(lxb_dom_element_t *key)
+{
+    BoxTreeChild run = { .node = lxb_dom_interface_node(key), .kind = BOX_TREE_TABLE };
+
+    return table_box_kind_generates_table_box(table_box_kind(css_computed_display(key))) ? key : box_tree_parent(run);
+}
+
 TableRef table_ref_of_key(lxb_dom_element_t *key)
 {
     BoxTreeChild run;

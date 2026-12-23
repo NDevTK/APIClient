@@ -35,6 +35,9 @@ DisplayState paint_property_tree_plane_leave(PaintPropertyTreeBuilder *b, lxb_do
 /* The coordinates marks are being laid in: the innermost plane's, or NULL for the client's. Good until the next enter. */
 const ElementViewFrame *paint_property_tree_frame(const PaintPropertyTreeBuilder *b);
 
+/* The number of scroll container `el` in the list. */
+uint32_t paint_property_tree_scroller(PaintPropertyTreeBuilder *b, lxb_dom_element_t *el, const char *asker);
+
 /* The page's place, which the window's scroll position moves. */
 uint32_t paint_property_tree_page(const PaintPropertyTreeBuilder *b);
 

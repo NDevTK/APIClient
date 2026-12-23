@@ -277,6 +277,11 @@ CssPx used_value_content_px(lxb_dom_element_t *el, bool vertical);
    content and padding extents are one derivation over one surround): false ("not yet") with `*out` unwritten
    when an operand was deferred. */
 bool used_value_content_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
+/* The content extent query container `el` answers container queries and units by: less the bars and gutters its style has whatever
+   its content is, and not a bar `overflow: auto` turned out to need, as Chrome 159.0.8154.112 styles what is in it before it
+   lays it out. */
+bool used_value_queried_extent_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
+CssPx used_value_queried_extent_px(lxb_dom_element_t *el, bool vertical);
 
 /* The content height of a box whose height does not behave as auto (css-sizing-3 §3.2.1), read without the
    content question: it reads the declared height and its containing block's extents, never the box's own

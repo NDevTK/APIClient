@@ -153,4 +153,21 @@ bool document_paint_raster(const DocumentPaintFrame *f, const double (*scroll)[2
 bool document_paint_raster_layers(const DocumentPaintFrame *f, const double (*scroll)[2], DisplayLayers *out,
                                   DocumentPaintCount *count);
 
+/* How far down the window is scrolled where `f` is shown, in CSS pixels. */
+double document_paint_window_at(const DocumentPaintFrame *f, const double (*scroll)[2]);
+int document_paint_window_device_at(const DocumentPaintFrame *f, const double (*scroll)[2]);
+/* The device pixels a CSS one is in `f`. */
+double document_paint_ratio(const DocumentPaintFrame *f);
+/* What a frame has to say of the window's scroll, in device pixels: where it is shown at and how far the person's input
+   scrolls it, 0 where it does not. */
+typedef struct { int at, end; } DocumentPaintScroll;
+/* `f` as whoever shows it scrolls it before the page is painted again (core/paint/display_list_raster.h's ahead), with `margin`
+   device pixels of the page past the window's edges, as far as it has them. `out` is empty on entry and the caller's to free
+   with display_ahead_free. False where there is nothing to scroll or layers cannot stand for the page. */
+bool document_paint_raster_ahead(const DocumentPaintFrame *f, const double (*scroll)[2], int margin, DisplayAhead *out,
+                                 DocumentPaintScroll *window);
+/* A number that is the same for two shown frames only where they differ by the window's scroll alone, those of the child
+   navigables of this instance with them. */
+uint64_t document_paint_content(const DocumentPaintFrame *f, const double (*scroll)[2]);
+
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_DOCUMENT_PAINT_H */

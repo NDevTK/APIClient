@@ -931,14 +931,15 @@ static JSValue JS_ReadArrayBufferSpans(BCReaderState *s)
 
         if (bc_get_u8(s, &kind) || bc_get_leb128(s, &off) || bc_get_leb128(s, &ext) || bc_get_u8(s, &mask))
             goto fail;
-        if (kind > JS_AB_SPAN_IMAGE || mask > 7 || ext == 0 || (uint64_t)off + ext > (uint64_t)abuf->byte_length ||
-            (kind == JS_AB_SPAN_AT && ext > 8)) {
+        if (kind > JS_AB_SPAN_IMAGE || mask > 15 || ext == 0 || ((uint64_t)off + ext > (uint64_t)abuf->byte_length && kind != JS_AB_SPAN_AT) ||
+            (kind == JS_AB_SPAN_AT && ext > 8) || ((mask & BC_AB_SPAN_STORED) && kind != JS_AB_SPAN_ANY)) {
             JS_ThrowSyntaxError(ctx, "invalid array buffer span");
             goto fail;
         }
         sp = js_ab_span_push(ctx->rt, abuf);
         memset(sp, 0, sizeof *sp);
         sp->kind = kind;
+        sp->stored = (mask & BC_AB_SPAN_STORED) != 0;
         sp->offset = off;
         sp->extent = ext;
         sp->unknown = (mask & BC_AB_SPAN_HAS_UNKNOWN) ? JS_UNDEFINED : JS_UNINITIALIZED;

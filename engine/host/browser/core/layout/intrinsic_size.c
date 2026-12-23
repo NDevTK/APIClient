@@ -27,6 +27,7 @@
 #include "core/layout/layout_theme.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
@@ -518,6 +519,8 @@ typedef struct {
     bool answered;
     bool rederive;               /* a paid key's answer, not yet re-derived (intrinsic_size_record_shed) */
     LayoutCostNode cost;         /* its node (core/layout/layout_cost.h); a flex container's walk has its own two */
+    bool again;                  /* it had an answer a write moved, `was` its digest */
+    uint64_t was;
     SizingReads reads;           /* what its own activations asked of the sizing context (core/layout/sizing_context.h) */
     IsMeasure *meas;             /* a run's or a label's measurement while begun and not released; owned */
     IntrinsicInlineSizes sizes;  /* a run's answer, once `answered` */
@@ -537,6 +540,7 @@ typedef struct IsEntry {
     IsHeld *held;                   /* owned */
     LayoutCostNode paid_cost;
     SizingReads paid_reads;
+    uint64_t paid_was;
 } IsEntry;
 
 static size_t is_key_slot(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run, unsigned v, size_t cap)
@@ -680,6 +684,7 @@ void intrinsic_size_record_shed(IntrinsicSizeRecord *r)
                "an answered run or label entry still holds the state that computed it — its answer is two numbers");
         e->paid_reads = e->held->reads;
         e->paid_cost = e->held->cost;
+        e->paid_was = intrinsic_sizes_digest(e->held->sizes);
         free(e->held);
         e->held = NULL;
         METRIC_ADD(answers_shed, 1);
@@ -707,6 +712,7 @@ static IsHeld *is_paid_held(IntrinsicSizeRecord *r, size_t i)
 /* Runs one activation of `h`'s ask, `steps`, and answers the entry when it is done. Only the activation's own context
    reads are the entry's: another question's between two activations decide nothing about it. */
 #define IS_ACTIVATION(h, done, steps) do {                    \
+    const uint32_t since_ = layout_cost_changed((h)->cost);   \
     SizingFrame frame_;                                       \
                                                               \
     layout_cost_open((h)->cost);                              \
@@ -716,16 +722,71 @@ static IsHeld *is_paid_held(IntrinsicSizeRecord *r, size_t i)
     layout_cost_close((h)->cost, (done));                     \
     if (done) {                                               \
         (h)->answered = true;                                 \
+        if ((h)->again && intrinsic_sizes_digest((h)->sizes) == (h)->was) layout_cost_same((h)->cost, since_); \
+        (h)->again = false;                                   \
         layout_cost_read((h)->cost);                          \
     }                                                         \
 } while (0)
 
+/* What `h` or, where a shed released it, the paid entry `e` holds, after a write that moved it: nothing but its nodes, begun
+   again, and what a run's or a label's answer was. A walk's own answer is nothing: what it asked is read by its asker. */
+static IsHeld *is_held_begin_again(IntrinsicSizeRecord *r, size_t i)
+{
+    IsHeld *h = r->tab[i].held;
+    LayoutCostNode cost, ask, sized;
+    LayoutJobCommit commit;
+    bool again;
+    uint64_t was;
+
+    if (h == NULL) {
+        h = is_paid_held(r, i);
+        h->was = r->tab[i].paid_was;
+        h->again = true;
+    } else if (h->answered) {
+        h->was = intrinsic_sizes_digest(h->sizes);
+        h->again = true;
+    }
+    if (h->walk.sized) {
+        h->was = intrinsic_sizes_digest(h->walk.sizes);
+        h->again = true;
+    }
+    layout_job_commit_begin(&commit, NULL, NULL);
+    is_held_restart(h);
+    layout_job_commit_end(&commit);
+    cost = h->cost;
+    ask = h->walk.ask_cost;
+    sized = h->walk.sized_cost;
+    again = h->again;
+    was = h->was;
+    *h = (IsHeld){ .cost = cost, .again = again, .was = was };
+    h->walk = (IntrinsicSizeWalk){ .ask_cost = ask, .sized_cost = sized, .again = again, .was = was };
+    if (cost != 0) layout_cost_restart(cost);
+    if (ask != 0) layout_cost_restart(ask);
+    if (sized != 0) layout_cost_restart(sized);
+    return h;
+}
+
+/* Whether what `h` holds, or a paid key's `cost` where it is NULL, stands after the writes since it was read last. */
+static LayoutCostStanding is_held_stands(const IsHeld *h, LayoutCostNode cost)
+{
+    const LayoutCostNode node[3] = { h != NULL ? h->cost : cost, h != NULL ? h->walk.ask_cost : 0, h != NULL ? h->walk.sized_cost : 0 };
+
+    for (unsigned i = 0; i < 3; i++) {
+        const LayoutCostStanding is = node[i] != 0 ? layout_cost_stands(node[i], true) : LAYOUT_COST_STANDS;
+
+        if (is != LAYOUT_COST_STANDS) return is;
+    }
+    return LAYOUT_COST_STANDS;
+}
+
 /* The entry for the key as the current sizing context finds it, created on its first ask. A measurement begun in another
-   context goes on here where this one answers what it has asked alike. */
+   context goes on here where this one answers what it has asked alike. NULL ("not yet") when a question that decides whether it
+   stands after a write was deferred. */
 static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
 {
     IntrinsicSizeRecord *r = layout_job_intrinsic_sizes();
     LayoutJobCommit commit;
+    LayoutCostStanding is;
     unsigned v = 0;
     IsHeld *h;
     size_t i;
@@ -741,7 +802,14 @@ static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
         if (r->tab[i].el == NULL) break;
         h = r->tab[i].held;
         if (!sizing_reads_hold(h == NULL ? r->tab[i].paid_reads : kind == IS_ENTRY_FLEX ? h->walk.reads : h->reads)) continue;
-        if (h == NULL) h = is_paid_held(r, i);
+        is = is_held_stands(h, r->tab[i].paid_cost);
+        if (is == LAYOUT_COST_NOT_YET) {
+            r->resumed++;
+            return NULL;
+        }
+        i = is_key_probe(r->tab, r->cap, el, kind, run, v);   /* what was asked to tell may have grown the table */
+        if (is == LAYOUT_COST_STALE) h = is_held_begin_again(r, i);
+        else if (h == NULL) h = is_paid_held(r, i);
         if (h->answered || h->rederive) {
             r->served++;
             sizing_reads_read(h->reads);
@@ -835,6 +903,7 @@ bool intrinsic_label_width_ask(lxb_dom_element_t *el, const lxb_char_t *text, si
     none.after = NULL;
     none.end = NULL;
     h = is_held_of(el, IS_ENTRY_LABEL, none);
+    if (h == NULL) return false;
     if (h->rederive) {
         LayoutJobDrive d;
 
@@ -994,6 +1063,7 @@ bool intrinsic_menu_list_label_width_ask(lxb_dom_element_t *select, CssPx *out)
     none.after = NULL;
     none.end = NULL;
     h = is_held_of(select, IS_ENTRY_MENU_LIST, none);
+    if (h == NULL) return false;
     if (!h->answered) IS_ACTIVATION(h, done, is_menu_list_steps(select, h));
     if (done) *out = h->sizes.max_content;
     return done;
@@ -1010,10 +1080,12 @@ CssPx intrinsic_menu_list_label_width(lxb_dom_element_t *select)
 IntrinsicSizeWalk *intrinsic_size_walk_of(lxb_dom_element_t *el)
 {
     BlockFlowRun none;
+    IsHeld *h;
 
     none.after = NULL;
     none.end = NULL;
-    return &is_held_of(el, IS_ENTRY_FLEX, none)->walk;
+    h = is_held_of(el, IS_ENTRY_FLEX, none);
+    return h != NULL ? &h->walk : NULL;
 }
 
 /* One step of a run's collection: a character of the text node it is in, one child, or the end of a box. It
@@ -1157,6 +1229,7 @@ bool intrinsic_inline_run_sizes_ask(lxb_dom_element_t *el, BlockFlowRun run)
     IsHeld *h = is_held_of(el, IS_ENTRY_RUN, run);
     bool done;
 
+    if (h == NULL) return false;
     if (h->rederive) {
         LayoutJobDrive d;
 
@@ -1705,6 +1778,7 @@ static bool is_block_context_ask(lxb_dom_element_t *el)
     none.after = NULL;
     none.end = NULL;
     h = is_held_of(el, IS_ENTRY_STACK, none);
+    if (h == NULL) return false;
     if (h->answered) return true;
     IS_ACTIVATION(h, done, is_block_context_steps(el, h));
     return done;
@@ -1756,6 +1830,7 @@ static bool is_table_ask(TableRef table)
     key.after = table.element != NULL ? NULL : table.first;
     key.end = NULL;
     h = is_held_of(table.element != NULL ? table.element : table.container, IS_ENTRY_TABLE, key);
+    if (h == NULL) return false;
     if (h->answered) return true;
     IS_ACTIVATION(h, done, is_table_steps(table, h));
     return done;
@@ -1893,6 +1968,19 @@ bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     return is_question_ask(el, &a);
 }
 
+/* `in` with the room of the bar `overflow-y: scroll` gives `el` whatever it holds (css-overflow-3 §5.1 "Scrollbar Contributions
+   to Sizing"). A control's default size has it already. */
+static IntrinsicInlineSizes is_with_bar(lxb_dom_element_t *el, IntrinsicInlineSizes in)
+{
+    CssPx bar, w, h;
+
+    if (!scroll_container_is(el) || layout_text_control_default_size(el, &w, &h)) return in;
+    bar = scroll_bars_forced_px(el, false);
+    in.min_content = css_px_add(in.min_content, bar);
+    in.max_content = css_px_add(in.max_content, bar);
+    return in;
+}
+
 /* The memoized answer, so a container's body reads each child's sizes as its asks left them and the read nests
    no frame per level. A reader that did not ask first computes the question on a drive of its own. */
 IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
@@ -1903,11 +1991,11 @@ IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
     /* A replaced box's natural sizes and a box sized as if empty read no operand, so they are no question: a
        container's dispatch asks neither, and its read takes them here. */
     if (rep.replaced) return is_replaced_sizes(el, &rep);
-    if (is_contained_as_empty(el, &a.intrinsic)) return a.intrinsic;
+    if (is_contained_as_empty(el, &a.intrinsic)) return is_with_bar(el, a.intrinsic);
     LAYOUT_READ(is_question_ask(el, &a));
     /* A box no arm sizes was answered unread, as zero, and its read is the refusal naming it. */
     if (!is_sized(el)) is_refuse_unsized(el);
-    return a.intrinsic;
+    return is_with_bar(el, a.intrinsic);
 }
 
 /* css-sizing-3 §5.1's pair from the operands the question's body asked, each child's read from the memo. */

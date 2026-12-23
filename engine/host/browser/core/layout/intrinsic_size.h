@@ -159,11 +159,18 @@ CssPx intrinsic_menu_list_label_width(lxb_dom_element_t *select);
 typedef struct {
     bool begun, answered, sized;
     LayoutCostNode ask_cost, sized_cost;   /* the walk's and the pair's nodes */
+    bool again;                  /* it had a pair a write moved, `was` its digest */
+    uint64_t was;
     SizingReads reads;           /* what both asked of the sizing context (core/layout/sizing_context.h) */
     lxb_dom_node_t *at;
     IntrinsicInlineSizes sizes;
 } IntrinsicSizeWalk;
+/* NULL ("not yet") when a question that decides whether it stands after a write was deferred. */
 IntrinsicSizeWalk *intrinsic_size_walk_of(lxb_dom_element_t *el);
+static inline uint64_t intrinsic_sizes_digest(IntrinsicInlineSizes s)
+{
+    return layout_digest_px(layout_digest_px(1, s.min_content), s.max_content);
+}
 
 /* A layout job's intrinsic size record: one held measurement per run of a container and one held walk per
    container's §9.4.1 stack, owned by the job and released with its memo, whose lifetime sees no DOM write.

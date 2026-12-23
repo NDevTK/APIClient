@@ -14,6 +14,10 @@ struct Flow;
 /* Whether `f`'s path is one an attacker reaches: no function driven that no act calls, no state taken as present or
    environment unknown against its example (the priced slots, an order of events excepted), and nothing else supposed (`path_supposed`). */
 int attack_reaches(struct Flow *f);
+/* How many things `f`'s path rests on that no attacker does, as attack_missing would list them of a fire on it, and into
+   `*inputs` how many arms it took over an attacker's source that no value it pinned decides, each of which a candidate
+   may leave undelivered. attack_reaches is no question of these inputs. */
+int attack_rests(const struct Flow *f, int *inputs);
 /* One thing a fire rests on that no attacker's page does. `kind`, owned, is
      `state`     browser or application state the world put in place, which no code of this path wrote; `by` is then
                  who else could, CookieSetter bits (core/loader/cookie_jar.h), 0 for nobody known;

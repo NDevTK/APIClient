@@ -222,6 +222,49 @@ int attack_reaches(Flow *f)
     return act_list_drivable(f) && !f->path_supposed && flow_assumed(f) == 0 && !flow_against_env_chosen(f);
 }
 
+/* A priced decision (flow_priced_set's text, split at its separator) that a world delivers, or that is an order of events. */
+static bool priced_is_no_ones(const char *kind, const char *name)
+{
+    static const char ABSENT[] = "absent-arm";
+
+    return strcmp(kind, ABSENT) ? !strncmp(name, FLOW_ORDER_NAME, sizeof FLOW_ORDER_NAME - 1)
+                                : concolic_absent_state_delivered(name);
+}
+
+typedef struct { int rests, inputs; } RestsCount;
+static void rests_condition(void *ud, const char *kind, const char *name)
+{
+    RestsCount *c = ud;
+
+    (void)name;
+    if (!strcmp(kind, "input-arm")) c->inputs++;
+    else c->rests++;
+}
+
+int attack_rests(const Flow *f, int *inputs)
+{
+    RestsCount c = { 0, 0 };
+    int npriced = 0;
+    char **priced;
+
+    DCHECK(f != NULL && f == flow_running(), "what a path rests on was asked of one that is not switched in");
+    for (int k = 0; k < flow_drives_called(f); k++) c.rests += !f->orphan_acts[k];
+    priced = flow_priced_set(f, &npriced);
+    for (int i = 0; i < npriced; i++) {
+        char *sep = strchr(priced[i], '\x1f');
+
+        CHECK(sep, "attack: a priced decision has no kind");
+        *sep = 0;
+        c.rests += !priced_is_no_ones(priced[i], sep + 1);
+        free(priced[i]);
+    }
+    free(priced);
+    concolic_conditions_each(rests_condition, &c);
+    c.rests += (f->path_supposed & FLOW_SUPPOSED_PEER) != 0;
+    *inputs = c.inputs;
+    return c.rests;
+}
+
 /* Whether a message act of the world is posted to the page by a frame's route, so that the attacker's page frames it. */
 static void attack_frames(void *ud, int after, const char *route, const char *origin, const char *owned,
                           const char *data, const char *frames, const char *windows)
@@ -266,7 +309,6 @@ static void missing_state(void *ud, const char *src, const char *kind, const cha
 
 AttackMissing *attack_missing(JSContext *ctx, Flow *f, const char *root, int *n)
 {
-    static const char ABSENT[] = "absent-arm";
     const char *answered = attack_opened_address(ctx);
     UrlRecord opened;
     MissingList l = { NULL, 0, &opened, ctx };
@@ -292,9 +334,7 @@ AttackMissing *attack_missing(JSContext *ctx, Flow *f, const char *root, int *n)
 
         CHECK(sep, "attack: a priced decision has no kind");
         *sep = 0;
-        if (strcmp(priced[i], ABSENT) ? strncmp(sep + 1, FLOW_ORDER_NAME, sizeof FLOW_ORDER_NAME - 1) != 0
-                                      : !concolic_absent_state_delivered(sep + 1))
-            (void)missing_push(&l, priced[i], sep + 1);
+        if (!priced_is_no_ones(priced[i], sep + 1)) (void)missing_push(&l, priced[i], sep + 1);
         free(priced[i]);
     }
     free(priced);

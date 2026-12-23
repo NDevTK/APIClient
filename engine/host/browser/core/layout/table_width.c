@@ -339,7 +339,7 @@ static CssPx tw_available_content_width(TableRef ref, CssPx edges)
                     : used_value_content_px(ref.container, false);
         return css_px_max(css_px_sub(avail, edges), css_px(0.0));
     }
-    if (flow_placement_float_avoid_peek(table, &band)) avail = band.width;
+    if (flow_placement_float_avoid_read(table, &band)) avail = band.width;
     else
         avail = css_px_sub(css_px_sub(used_value_containing_block_width(table),
                                       block_flow_band_margin_px(table, "margin-left")),
@@ -674,6 +674,15 @@ bool table_widths_question_run(LayoutQuestion q, LayoutAnswer *a)
     table_widths_release(&w);
     a->table_widths = stored;
     return true;
+}
+
+uint64_t table_widths_digest(uint64_t h, const TableUsedWidths *a)
+{
+    size_t i;
+
+    h = layout_digest_px(layout_digest_px(layout_digest_u64(h, a->ncols), a->content), a->spacing);
+    for (i = 0; i < a->ncols; i++) h = layout_digest_px(h, a->columns[i]);
+    return h;
 }
 
 /* A read of LAYOUT_Q_TABLE_WIDTHS into the caller's `out`. */

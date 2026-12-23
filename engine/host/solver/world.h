@@ -173,8 +173,10 @@ const char *world_doc_name(uint32_t doc);
    identified by the history that created it, never by how many documents the instance minted before it. The
    baseline's history is one no flow's can begin with, and its ordinal counts its own creations in order. The
    parent is named rather than assumed to be the instance root, since a same-origin child is a realm of this
-   instance and creates children of its own. */
-uint32_t world_mint_doc(uint32_t parent);
+   instance and creates children of its own. `next` is whether the document replaces its parent in a navigable, and not one
+   of a navigable its parent contains: a candidate's delivered bytes may create a frame where the recorded path, at the same
+   history, navigates, and the zone's record of one is not the other's. */
+uint32_t world_mint_doc(uint32_t parent, bool next);
 /* `doc`'s name below the seed it descends from: the host names a seed with no '.', and every other name is minted
    from a parent, so the text after the seed's name is the creation history from the seed, "" for the seed itself.
    A recipe names a document by it, because a session loaded afresh is a seed its host names anew. Borrowed. */

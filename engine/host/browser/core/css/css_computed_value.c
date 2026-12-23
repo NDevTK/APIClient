@@ -81,6 +81,7 @@
 #include "core/layout/grid_track_listing.h"
 #include "core/layout/layout_theme.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -5362,6 +5363,16 @@ static bool css_resolved_margin(lxb_dom_element_t *el, const char *name, CssPx *
 }
 
 /* §9's resolved value of a longhand, inside the caller's hold. */
+/* `el`'s used `width` or `height` as the resolved value has it: css-sizing-3 §3.3's border box, or the content box, which holds
+   no scroll bar. */
+static CssPx css_resolved_less_bars(lxb_dom_element_t *el, CssPx used, bool vertical)
+{
+    CssPx bars = scroll_bars_px(el, vertical);
+
+    if (bars.px == 0.0 || css_computed_keyword_is(el, "box-sizing", CSS_KEYWORD_BORDER_BOX)) return used;
+    return css_px_max(css_px_sub(used, bars), css_px(0.0));
+}
+
 static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el, const char *name)
 {
     JSValue out;
@@ -5387,8 +5398,10 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         if (strcmp(name, "transform-origin") == 0 || strcmp(name, "perspective-origin") == 0)
             return css_resolved_origin(ctx, el, name);
         if (strcmp(name, "height") == 0)
-            return css_resolved_px(ctx, css_px_add(used_value_px(el, name), block_flow_table_captions_height(el)));
+            return css_resolved_px(ctx, css_px_add(css_resolved_less_bars(el, used_value_px(el, name), true),
+                                                   block_flow_table_captions_height(el)));
         if (strncmp(name, "margin-", 7) == 0 && css_resolved_margin(el, name, &margin)) return css_resolved_px(ctx, margin);
+        if (strcmp(name, "width") == 0) return css_resolved_px(ctx, css_resolved_less_bars(el, used_value_px(el, name), false));
         return css_resolved_px(ctx, used_value_px(el, name));
     case CSS_RESOLVED_TRACK_LISTING:
         return css_resolved_track_listing(ctx, el, name,
@@ -5543,6 +5556,7 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
 {
     CssPx px;
     FlowPoint o;
+    bool bar;
 
     name = css_resolved_physical(el, name);
     switch (css_resolved_kind(name)) {
@@ -5551,6 +5565,8 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;
         if (strcmp(name, "transform-origin") == 0) return css_transform_origin_used_ask(el);
         if (strcmp(name, "perspective-origin") == 0) return css_perspective_origin_used_ask(el);
+        if ((strcmp(name, "width") == 0 || strcmp(name, "height") == 0) && !scroll_bar_ask(el, strcmp(name, "width") == 0, &bar))
+            return false;
         return used_value_px_ask(el, name, &px) &&
                (strcmp(name, "height") != 0 || block_flow_table_captions_height_ask(el, &px));
     case CSS_RESOLVED_USED_IF_POSITIONED:

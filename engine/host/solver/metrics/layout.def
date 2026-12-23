@@ -65,6 +65,11 @@ METRIC(paint_decode_rests,  "_layoutPaintDecodeRests",   LIFETIME, "rest",  AGEN
 METRIC(image_decodes_rederived, "_imageDecodesRederived", LIFETIME, "decoder", AGENT, "core/image/image_decoder.c", INT)
 METRIC(run_measures,        "_layoutRunMeasures",        LIFETIME, "measurement", AGENT, "core/layout/intrinsic_size.c", INT)
 METRIC(run_measured_again,  "_layoutRunMeasuredAgain",   LIFETIME, "measurement", AGENT, "core/layout/intrinsic_size.c", INT)
+/* After a write a job was kept over (core/layout/layout_cost.h): the answers found to stand, the questions asked again because
+   theirs did not, and those of them that came out as they were. */
+METRIC(answers_stood,       "_layoutAnswersStood",       LIFETIME, "answer", AGENT, "core/layout/layout_cost.c", INT)
+METRIC(asked_again,         "_layoutAskedAgain",         LIFETIME, "ask", AGENT, "core/layout/layout_job.c", INT)
+METRIC(asked_again_same,    "_layoutAskedAgainSame",     LIFETIME, "ask", AGENT, "core/layout/layout_job.c", INT)
 METRIC(css_parse_units_replayed, "_cssParseUnitsReplayed", LIFETIME, "unit", AGENT,
        "core/css/css_author_sheets.c", INT)
 IDENTITY_LE(stacked_served,     stacked_asks)
@@ -84,3 +89,4 @@ IDENTITY_LE(mouse_offset_rests, job_rests)
 IDENTITY_LE(scroll_area_rests, job_rests)
 IDENTITY_LE(paint_rests, job_rests)
 IDENTITY_LE(run_measured_again, run_measures)
+IDENTITY_LE(asked_again_same, asked_again)

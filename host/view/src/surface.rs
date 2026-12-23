@@ -720,9 +720,22 @@ pub struct SenderPin {
     pub subject: Option<String>,
 }
 
+/// What became of the paths to a search's sink that an attacker reaches (solver/solve.h's `attackerRoute`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AttackerRoute {
+    /// Some came, and the search tried each.
+    Tried,
+    /// The exploration ended and none came.
+    None,
+    /// One is still to try or may still come, so nothing says that no attacker reaches the sink.
+    Open,
+}
+
 /// One instance's parked search (solve.h's parked shape): how far it got and the source's declared delivery.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ParkedSearch {
+    /// What became of the paths to the sink that rest on nothing an attacker does not do.
+    pub route: AttackerRoute,
     /// The candidate runs it seeded (`tried`), and the breakouts whose own bytes arrived at the sink
     /// (`reached`).
     pub tried: u64,

@@ -1,5 +1,6 @@
 /* See core/paint/document_paint.h for why this is a component and not a line at each caller. */
 #include <stdbool.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -18,19 +19,23 @@
 #include "core/css/css_system_color.h"
 #include "core/dom/document.h"
 #include "core/dom/element_scroll_position.h"
+#include "core/dom/element_scrolling.h"
 #include "core/dom/node.h"
 #include "core/encoding/encoding.h"
 #include "core/frame/viewport.h"
 #include "core/frame/window_proxy.h"
 #include "core/graphics/raster_surface.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/scroll_container.h"
 #include "core/paint/box_paint.h"
 #include "core/paint/display_list.h"
 #include "core/paint/display_list_places.h"
 #include "core/paint/display_list_raster.h"
 #include "core/paint/document_paint.h"
+#include "core/paint/paint_layer_scrollable_area.h"
 #include "core/paint/kept_paint.h"
 #include "core/paint/painted_frame.h"
+#include "core/paint/scrollable_area_painter.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 #include "core/layout/box_tree.h"
 #include "quickjs.h"
@@ -72,6 +77,13 @@ struct DocumentPaintFrame {
     uint32_t       title_n;
     uint64_t       serial;     /* document_paint_serial */
     JSValue       *scroller;   /* the elements of the scroll containers `dl` numbers, from `finish` */
+    /* How far down the person's input scrolls the window, then each of those containers, in CSS pixels, from `finish`; `scroll_n`
+       of them. */
+    double        *scroll_end;
+    double         window_at;  /* how far down the window was scrolled as it was painted */
+    uint32_t       scroll_n;
+    uint32_t       embed_n;
+    uint32_t      *embed;      /* the child navigables its picture shows, from `finish` */
     /* A frame made from another takes the marks that stand from `whole`, the object of a frame painted whole, and has its own in
        `dl`: the picture is `piece`'s marks in order, of list 0, `whole`'s, and list 1, `dl`. */
     JSValue        whole;      /* JS_UNDEFINED for a frame that is all of `dl` */
@@ -84,6 +96,7 @@ struct DocumentPaintFrame {
     BoxPaintWalk      *walk;
     KeptPaint         *kept;
     size_t             placed;
+    ElementScrollingMeasure *measure;   /* of the box `scroll_end[scroll_n]` is of, while it is measured (owned) */
     JSContext         *ctx;
     lxb_dom_element_t *root;
 };
@@ -143,13 +156,14 @@ static void dp_place_standing(DocumentPaintFrame *f, size_t to)
     for (; f->placed < to; f->placed++) dp_place(f, 0, f->kept->v[f->placed].from, f->kept->v[f->placed].to);
 }
 
-static DocumentPaintFrame *dp_frame_new(void)
+static DocumentPaintFrame *dp_frame_new(JSContext *ctx)
 {
     DocumentPaintFrame *f = lexbor_calloc(1, sizeof *f);
 
     CHECK(f != NULL, "update the rendering step 22 could not allocate its frame");
     f->serial = document_paint_serial_next();
     f->whole = JS_UNDEFINED;
+    f->window_at = viewport_window_scroll(ctx, true);
     display_list_init(&f->dl);
     return f;
 }
@@ -188,7 +202,7 @@ DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx)
         viewport_device_pixel_ratio(ctx) == whole->dpr && kept_paint_order_stands(kept, flow_running_ink_writes()) &&
         (scroll = document_paint_scroll_ask(whole, ctx, &n)) != NULL &&
         display_list_lays_beside(&whole->dl, (const double (*)[2])scroll)) {
-        f = dp_frame_new();
+        f = dp_frame_new(ctx);
         f->region = f->walked = true;
         memcpy(f->rect, whole->rect, sizeof f->rect);
         f->dpr = whole->dpr;
@@ -229,7 +243,7 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
     DCHECK(layout_job_holds_thread(),
            "a document was painted with no layout job holding the thread — step 22's caller enters the job "
            "the walk's layout questions and computed values are asked on");
-    f = dp_frame_new();
+    f = dp_frame_new(ctx);
     {
         size_t raw_n, n;
         char *raw = document_title(lxb_dom_interface_node(doc), &raw_n);
@@ -293,6 +307,39 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
     return f;
 }
 
+/* Measures how far the person's input scrolls the next box the walk found, the window first: false when the activation rests. */
+static bool dp_measure_scroll(DocumentPaintFrame *f)
+{
+    size_t n;
+    lxb_dom_element_t *const *scroller = box_paint_scrollers(f->walk, &n);
+    lxb_dom_node_t *doc = lxb_dom_interface_node(document_associated(f->ctx));
+    lxb_dom_element_t *el = f->scroll_n == 0 ? NULL : scroller[f->scroll_n - 1];
+
+    if (f->scroll_end == NULL) {
+        f->scroll_end = calloc(n + 1, sizeof *f->scroll_end);
+        CHECK(f->scroll_end != NULL, "out of memory measuring a frame's scroll containers");
+    }
+    if (!(el != NULL ? scroll_container_user_scrolls(el, true) : scroll_container_viewport_user_scrolls(doc, true))) return true;
+    if (f->measure == NULL) {
+        ElementScrollingMeasure m;
+
+        if (!element_scrolling_measure_open(&m, el, doc)) return false;
+        f->measure = malloc(sizeof *f->measure);
+        CHECK(f->measure != NULL, "out of memory measuring a frame's scroll containers");
+        *f->measure = m;
+    }
+    while (f->measure->axis <= 1) {
+        const int axis = f->measure->axis;
+
+        (void)element_scrolling_measure_next(f->measure);
+        if (f->measure->axis == axis) return false;
+    }
+    f->scroll_end[f->scroll_n] = fmax(0.0, element_scrolling_measured_clamp(f->measure, true, f->measure->box.area[1].px));
+    free(f->measure);
+    f->measure = NULL;
+    return true;
+}
+
 bool document_paint_step(DocumentPaintFrame *f)
 {
     DCHECK(f != NULL, "a paint was stepped through nothing");
@@ -301,7 +348,14 @@ bool document_paint_step(DocumentPaintFrame *f)
        element census at the end is one walk. Next: each such producer asked in document_paint_ready under the
        same resting drive. How its absence shows: a flow's slice overrun inside step 22 with `_layoutJobRests`
        flat across one offer whose element's rectangles were already answered. */
-    if (f->walk == NULL || !box_paint_step(f->walk)) return false;
+    if (f->walk == NULL) return false;
+    if (box_paint_ended(f->walk)) {
+        size_t n;
+
+        (void)box_paint_scrollers(f->walk, &n);
+        return f->scroll_n <= n && f->scroll_n++ < n;
+    }
+    if (!box_paint_step(f->walk)) return false;
     {
         size_t at;
         const KeptOffer offer = box_paint_offer(f->walk, &at);
@@ -320,7 +374,25 @@ bool document_paint_step(DocumentPaintFrame *f)
 bool document_paint_ready(DocumentPaintFrame *f)
 {
     DCHECK(f != NULL, "a paint's next offer was asked about through nothing");
-    return f->walk == NULL || box_paint_ready(f->walk);
+    if (f->walk == NULL) return true;
+    return box_paint_ready(f->walk) && (!box_paint_ended(f->walk) || dp_measure_scroll(f));
+}
+
+/* The window's scroll bars, over the page, which nothing of it reaches: Chrome clips it to what is beside them. They are no offer
+   of the walk, so a frame made from another lays its own. */
+static void dp_window_bars(DocumentPaintFrame *f)
+{
+    lxb_dom_node_t *doc = lxb_dom_interface_node(document_associated(f->ctx)), *root = document_document_element_of(doc);
+    CssPx window[4] = { css_px(0.0), css_px(0.0), viewport_icb_width(f->ctx), viewport_icb_height(f->ctx) };
+    const double scroll[2] = { viewport_window_scroll(f->ctx, false), viewport_window_scroll(f->ctx, true) };
+    const uint32_t from = (uint32_t)f->dl.n;
+    ScrollbarSet bars;
+
+    DCHECK(root != NULL, "a frame was walked over a document with no element");
+    LAYOUT_READ(paint_layer_scrollbars_ask(NULL, doc, window, false, &bars));
+    scrollable_area_paint(&f->dl, &bars, (DisplayState){ 0, 0 }, 0, scroll,
+                          css_element_color_scheme(lxb_dom_interface_element(root)) == CSS_COLOR_SCHEME_DARK);
+    if (document_paint_is_patched(f)) dp_place(f, 1, from, (uint32_t)f->dl.n);
 }
 
 void document_paint_finish(DocumentPaintFrame *f)
@@ -334,15 +406,19 @@ void document_paint_finish(DocumentPaintFrame *f)
         f->scroller = n ? lexbor_malloc(n * sizeof *f->scroller) : NULL;
         CHECK(f->scroller != NULL || n == 0, "update the rendering step 22 could not hold its frame's scroll containers");
         for (size_t i = 0; i < n; i++) f->scroller[i] = node_wrap(f->ctx, lxb_dom_interface_node(el[i]));
+        free(f->measure);
+        f->measure = NULL;
         /* A false answer is a painter that met an operand it could not compute and stopped; every mark it laid
            stays in the list, so the frame is a partial picture rather than none. */
         f->complete = box_paint_end(f->walk);
         f->walk = NULL;
         if (document_paint_is_patched(f)) {
             dp_place_standing(f, f->kept->n);
+            if (f->complete) dp_window_bars(f);
             f->piece = f->piece_n ? realloc(f->piece, f->piece_n * sizeof *f->piece) : f->piece;
             f->piece_cap = f->piece_n;
         } else {
+            if (f->complete) dp_window_bars(f);
             f->elements = dp_element_count(f->root);
         }
         if (f->complete) {
@@ -367,9 +443,13 @@ void document_paint_finish(DocumentPaintFrame *f)
         for (const DisplayMark *m; (m = display_sequence_next(&w)) != NULL;) {
             const CssColor *c = &m->color;
 
+            if (m->kind == DISPLAY_MARK_SURFACE) {
+                f->embed = realloc(f->embed, (f->embed_n + 1) * sizeof *f->embed);
+                CHECK(f->embed != NULL, "out of memory listing a frame's child navigables");
+                f->embed[f->embed_n++] = m->surface;
+            }
             if (m->kind != DISPLAY_MARK_FILL_CANVAS) continue;
             for (int k = 0; k < 3; k++) f->canvas[k] = c->c[k] * c->a + f->canvas[k] * (1.0 - c->a);
-            break;
         }
     }
 }
@@ -527,6 +607,13 @@ static uint32_t dp_sticky(const void *r)
     DCHECK(f->dl.sticky_cap == f->dl.sticky_n, "a published frame's sticky rules hold spare capacity — document_paint_finish seals them");
     return (uint32_t)f->dl.sticky_n;
 }
+static uint32_t dp_thumbs(const void *r)
+{
+    const DocumentPaintFrame *f = r;
+    DCHECK(f->dl.thumb_cap == f->dl.thumb_n,
+           "a published frame's thumbs hold spare capacity — document_paint_finish seals them");
+    return (uint32_t)f->dl.thumb_n;
+}
 static uint32_t dp_clips(const void *r)
 {
     const DocumentPaintFrame *f = r;
@@ -539,9 +626,9 @@ static uint32_t dp_scrollers(const void *r)
 
     return f->scroller != NULL ? f->dl.scroller_n : 0;
 }
-/* A display list's arrays are the eleven the fields below name; one more owes a field and a shrink in display_list_seal, or a
+/* A display list's arrays are the twelve the fields below name; one more owes a field and a shrink in display_list_seal, or a
    copied frame keeps the original's. */
-_Static_assert(offsetof(DisplayList, on_plane) == 11 * 3 * sizeof(size_t) + sizeof(size_t),
+_Static_assert(offsetof(DisplayList, on_plane) == 12 * 3 * sizeof(size_t) + sizeof(size_t),
                "DisplayList's arrays changed and DP_FRAME_FIELDS did not");
 static uint32_t dp_pieces(const void *r)
 {
@@ -549,6 +636,14 @@ static uint32_t dp_pieces(const void *r)
 
     DCHECK(f->piece_cap == f->piece_n, "a published frame's pieces hold spare capacity — document_paint_finish shrinks them");
     return f->piece_n;
+}
+static uint32_t dp_scroll_ends(const void *r)
+{
+    return ((const DocumentPaintFrame *)r)->scroll_n;
+}
+static uint32_t dp_embeds(const void *r)
+{
+    return ((const DocumentPaintFrame *)r)->embed_n;
 }
 static uint32_t dp_title_bytes(const void *r)
 {
@@ -576,9 +671,14 @@ static const JSRecordField DP_FRAME_FIELDS[] = {
       NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, sticky), JS_REC_POD_ARRAY, sizeof(DisplaySticky), dp_sticky,
       NULL },
+    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, thumb), JS_REC_POD_ARRAY, sizeof(DisplayThumb), dp_thumbs,
+      NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, clip), JS_REC_POD_ARRAY, sizeof(DisplayClip), dp_clips,
       NULL },
     { offsetof(DocumentPaintFrame, scroller), JS_REC_VALUE_ARRAY, 0, dp_scrollers, NULL },
+    { offsetof(DocumentPaintFrame, scroll_end), JS_REC_POD_ARRAY, sizeof(double), dp_scroll_ends, NULL },
+    { offsetof(DocumentPaintFrame, embed), JS_REC_POD_ARRAY, sizeof(uint32_t), dp_embeds, NULL },
+    { offsetof(DocumentPaintFrame, measure), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, piece), JS_REC_POD_ARRAY, sizeof(DisplayPiece), dp_pieces, NULL },
     { offsetof(DocumentPaintFrame, walk), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, kept), JS_REC_NULL, 0, NULL, NULL },
@@ -608,6 +708,9 @@ void document_paint_frame_free(JSContext *ctx, DocumentPaintFrame *f)
     free(f->piece);
     for (uint32_t i = 0; i < dp_scrollers(f); i++) JS_FreeValue(ctx, f->scroller[i]);
     lexbor_free(f->scroller);
+    free(f->scroll_end);
+    free(f->embed);
+    free(f->measure);
     display_list_free(&f->dl);
     free(f->title);
     free(f);
@@ -623,12 +726,8 @@ const char *document_paint_title(const DocumentPaintFrame *f, size_t *n)
 
 bool document_paint_embeds(const DocumentPaintFrame *f)
 {
-    DpSequence s;
-    DisplaySequenceWalk w = { .seq = dp_sequence(f, &s) };
-
-    for (const DisplayMark *m; (m = display_sequence_next(&w)) != NULL;)
-        if (m->kind == DISPLAY_MARK_SURFACE) return true;
-    return false;
+    DCHECK(f->walk == NULL, "a frame was asked what it embeds while its paint is still walking");
+    return f->embed_n > 0;
 }
 
 const DisplayList *document_paint_list(const DocumentPaintFrame *f)
@@ -730,4 +829,88 @@ bool document_paint_raster_layers(const DocumentPaintFrame *f, const double (*sc
     count->spans = rc.spans;
     count->pixels = rc.pixels;
     return true;
+}
+
+double document_paint_window_at(const DocumentPaintFrame *f, const double (*scroll)[2])
+{
+    return scroll != NULL ? scroll[0][1] : f->window_at;
+}
+
+int document_paint_window_device_at(const DocumentPaintFrame *f, const double (*scroll)[2])
+{
+    return (int)lround(document_paint_window_at(f, scroll) * f->dpr);
+}
+
+double document_paint_ratio(const DocumentPaintFrame *f) { return f->dpr; }
+
+bool document_paint_raster_ahead(const DocumentPaintFrame *f, const double (*scroll)[2], int margin, DisplayAhead *out,
+                                 DocumentPaintScroll *window)
+{
+    DisplayListRasterCount rc;
+    DpSequence s;
+    const DisplaySequence *seq;
+    double *end;
+    bool drew;
+
+    DCHECK(f->walk == NULL && margin >= 0, "a frame was scrolled ahead while its paint is still walking, or by less than nothing");
+    *window = (DocumentPaintScroll){ 0, 0 };
+    if (!f->region || !f->walked || !f->complete) {
+        out->why = "no whole picture";
+        return false;
+    }
+    seq = dp_sequence(f, &s);
+    end = malloc(document_paint_scroll_n(f) * sizeof *end);
+    CHECK(end != NULL, "out of memory scrolling a frame ahead");
+    for (size_t l = 0; l < seq->list_n; l++) {
+        const DocumentPaintFrame *of = l == 0 && document_paint_is_patched(f) ? painted_frame_of(f->whole) : f;
+
+        DCHECKF(of->scroll_n == of->dl.scroller_n + 1, "a frame of %u scroll containers holds how far %u boxes scroll",
+                of->dl.scroller_n, of->scroll_n);
+        end[0] = of->scroll_end[0];
+        memcpy(end + 1 + seq->list[l].scroller_from, of->scroll_end + 1, of->dl.scroller_n * sizeof *end);
+    }
+    window->at = document_paint_window_device_at(f, scroll);
+    window->end = (int)lround(end[0] * f->dpr);
+    if (window->end == 0 || window->at < 0 || window->at > window->end) out->why = "nowhere to scroll";
+    drew = window->end > 0 && window->at >= 0 && window->at <= window->end &&
+           display_list_raster_ahead(seq, f->dpr, scroll, end, &DP_SURFACES, f->w, f->h, margin < window->at ? margin : window->at,
+                                     margin < window->end - window->at ? margin : window->end - window->at, out, &rc);
+    free(end);
+    return drew;
+}
+
+/* FNV-1a over the bytes of `v`. */
+static uint64_t dp_mix(uint64_t h, const void *v, size_t n)
+{
+    for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t *)v)[i]) * 0x100000001b3ull;
+    return h;
+}
+
+uint64_t document_paint_content(const DocumentPaintFrame *f, const double (*scroll)[2])
+{
+    DpSequence s;
+    const DisplaySequence *seq = dp_sequence(f, &s);
+    uint64_t h = dp_mix(0xcbf29ce484222325ull, &f->serial, sizeof f->serial);
+
+    for (size_t l = 0; l < seq->list_n; l++) {
+        const DisplayList *dl = seq->list[l].dl;
+
+        for (size_t i = 0; i < dl->place_n; i++) {
+            const DisplayPlace *p = &dl->place[i];
+            const double *at = scroll != NULL ? scroll[p->scroller == 0 ? 0 : seq->list[l].scroller_from + p->scroller] : p->at;
+
+            if (p->matrix == 0 && p->sticky == 0) h = dp_mix(h, at, (p->scroller == 0 ? 1 : 2) * sizeof *at);
+        }
+    }
+    for (uint32_t i = 0; i < f->embed_n; i++) {
+        PaintedFrame shown;
+        const uint32_t doc = window_proxy_active_document_of_navigable(f->embed[i]);
+
+        h = dp_mix(h, &doc, sizeof doc);
+        if (doc == 0 || window_proxy_document_state(doc) != WP_DOC_ACTIVE ||
+            !painted_frame_shown(window_proxy_realm_of_document(doc), &shown))
+            continue;
+        h = dp_mix(h, &shown.serial, sizeof shown.serial);
+    }
+    return h;
 }

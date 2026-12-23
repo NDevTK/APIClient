@@ -443,6 +443,8 @@ fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) 
             Some(Encoding::Form) => "Body, form fields",
             Some(Encoding::Multipart) => "Body, multipart form",
             Some(Encoding::Text) => "Body, text",
+            Some(Encoding::Protobuf) => "Body, Protocol Buffers message",
+            Some(Encoding::Grpc | Encoding::GrpcText) => "Body, gRPC messages",
             Some(Encoding::Bytes) | None => "Body, bytes",
         });
         for line in &r.body_lines {
@@ -1097,7 +1099,11 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
     if record_row::forced_on(p).is_some() {
         l.field(
             "means",
-            "a payload ran only with that in place, which an attacker's page cannot bring about",
+            if forced {
+                "a payload ran only with that in place, which an attacker's page cannot bring about"
+            } else {
+                "a payload ran with that in place, and a way to it without that is not ruled out"
+            },
         );
     }
     let n = p.searches.len();

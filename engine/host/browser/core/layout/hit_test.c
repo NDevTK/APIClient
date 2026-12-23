@@ -13,8 +13,10 @@
 #include "core/layout/box_tree.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/list_marker.h"
+#include "core/layout/block_flow.h"
 #include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/used_value.h"
 #include "core/paint/clip_chain.h"
@@ -202,6 +204,19 @@ static bool ht_generated_asks(const lxb_dom_node_t *n)
 /* The walk on from its next node, counting in `*boxes` those it read. */
 static bool hit_test_walk(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d, uint64_t *boxes)
 {
+    if (!h->bounded && !h->anywhere) {
+        lxb_dom_node_t *doc = lxb_dom_interface_node(h->root->owner_document);
+        CssPx w, v;
+
+        while (block_flow_drive_deferred(d)) {
+            if (!scroll_bars_window_extent_ask(doc, false, &w) || !scroll_bars_window_extent_ask(doc, true, &v)) continue;
+            h->bounded = true;
+            break;
+        }
+        if (!h->bounded) return false;
+        h->on_bar = h->x > w.px || h->y > v.px;
+        if (h->on_bar) h->at = NULL;
+    }
     h->plane_of = h->plane = NULL;   /* read again: a style may have been written since the walk last rested */
     while (h->at) {
         const lxb_dom_node_t *n = h->at;

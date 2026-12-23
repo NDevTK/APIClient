@@ -2524,9 +2524,12 @@ void  flow_running_cascade_written(void);
 /* The same of an input that moves the styles of the `reached` elements and of what is below them, which inherits, and no other:
    those are let go, and the layout the flow keeps stays with the others, its answers let go where `layout` reads them. */
 void  flow_running_cascade_reach_written(const ElementTable *reached, bool layout);
-/* A value of `el`'s effect stack that no answer of layout's reads was written: a layout input, which starts no style change
-   event. The layout the flow keeps stays, and the styles of `el` and of what is below it in the flat tree are let go. */
-void  flow_running_effect_ink_written(lxb_dom_element_t *el);
+/* A value of `el`'s effect stack was written, one layout reads where `layout`: a layout input, which starts no style change
+   event. The layout the flow keeps stays, its answers let go where it is one, and the styles of `el` and of what is below it in
+   the flat tree are let go. */
+void  flow_running_effect_written(lxb_dom_element_t *el, bool layout);
+/* `el`'s box is otherwise than it was, by no style of it: the picture it shows arrived. */
+void  flow_running_box_written(lxb_dom_element_t *el);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
 /* The ink of `el` and of what is below it, or of anything where it is NULL, was written (core/rendering/visual_update.h): the
    paint kept with the running flow's layout is told. The second is the path's count of them, 0 with no flow running. */

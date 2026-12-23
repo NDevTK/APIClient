@@ -835,6 +835,80 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     return JS_NewString(ctx, hex);
 }
 
+/* `paintedFrameAhead(margin)`: holds the calling document's last frame as the zone scrolls it before the next one
+   (document_paint_raster_ahead), and answers how many boxes in it hold a wheel; null where it cannot be scrolled so.
+   `paintedFrameAheadDiffers()`: where the frame the document has now, scrolled to by the window alone, differs from those layers
+   moved there by more than the rounding of two blends, as "x.y.got.want" with each colour in hex; null where nowhere. */
+static DisplayAhead        g_tf_ahead;
+static DocumentPaintScroll g_tf_ahead_window;
+
+/* How far down what moves with `m` stands from `at` once the window is scrolled to `to`. */
+static int tf_ahead_moved(const DisplayMover *m, int at, int to)
+{
+    if (m->kind == DISPLAY_MOVER_STILL) return 0;
+    if (m->kind == DISPLAY_MOVER_THUMB) return scrollbar_thumb_offset(&m->thumb, to) - scrollbar_thumb_offset(&m->thumb, at);
+    return at - to + (m->kind == DISPLAY_MOVER_STICKS
+                          ? (int)lround(sticky_axis_shift(&m->rule, to, 0.0) - sticky_axis_shift(&m->rule, at, 0.0)) : 0);
+}
+
+static JSValue js_painted_frame_ahead(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    PaintedFrame shown;
+    int margin;
+
+    if (argc < 1 || JS_ToInt32(ctx, &margin, argv[0]) < 0) return JS_ThrowTypeError(ctx, "paintedFrameAhead takes a margin");
+    display_ahead_free(&g_tf_ahead);
+    if (!painted_frame_shown(ctx, &shown) ||
+        !document_paint_raster_ahead(shown.frame, shown.scroll, margin, &g_tf_ahead, &g_tf_ahead_window))
+        return JS_NULL;
+    return JS_NewUint32(ctx, (uint32_t)g_tf_ahead.held_n);
+}
+
+static JSValue js_painted_frame_ahead_differs(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    PaintedFrame shown;
+    DocumentPaintCount count;
+    RasterSurface want, got;
+    char line[96] = "";
+    int at, to;
+
+    if (!painted_frame_shown(ctx, &shown)) return JS_NewString(ctx, "no frame");
+    document_paint_raster(shown.frame, shown.scroll, &want, &count);
+    raster_surface_init(&got, want.width, want.height);
+    at = g_tf_ahead_window.at;
+    to = document_paint_window_device_at(shown.frame, shown.scroll);
+    for (size_t i = 0; i < g_tf_ahead.layers.n; i++) {
+        const DisplayLayer *l = &g_tf_ahead.layers.v[i];
+        RasterSurface moved = l->picture;
+
+        DCHECK(l->kind == DISPLAY_LAYER_PICTURE, "a page of one instance was cut around a child another paints");
+        moved.y += tf_ahead_moved(&l->mover, at, to);
+        for (int y = moved.y < 0 ? 0 : moved.y; y < got.height && y < moved.y + moved.height; y++)
+            for (int x = moved.x < 0 ? 0 : moved.x; x < got.width && x < moved.x + moved.width; x++) {
+                const uint8_t *s = raster_surface_at(&moved, x, y);
+                uint8_t *d = raster_surface_at(&got, x, y);
+                bool cut = false;
+
+                for (size_t c = 0; c < l->apart_n; c++) {
+                    const double *r = l->apart[c].rect, down = y - tf_ahead_moved(&l->apart[c].mover, at, to);
+
+                    cut = cut || x < r[0] || x >= r[2] || down < r[1] || down >= r[3];
+                }
+                if (cut) continue;
+                for (int k = 0; k < 4; k++) d[k] = (uint8_t)((s[k] * (k == 3 ? 255 : s[3]) + d[k] * (255 - s[3]) + 127) / 255);
+            }
+    }
+    for (int y = 0; y < got.height && line[0] == '\0'; y++)
+        for (int x = 0; x < got.width && line[0] == '\0'; x++) {
+            const uint8_t *g = raster_surface_at(&got, x, y), *w = raster_surface_at(&want, x, y);
+
+            for (int k = 0; k < 4; k++)
+                if (abs(g[k] - w[k]) > 2)
+                    snprintf(line, sizeof line, "%d.%d.%02x%02x%02x.%02x%02x%02x", x, y, g[0], g[1], g[2], w[0], w[1], w[2]);
+        }
+    raster_surface_free(&want);
+    raster_surface_free(&got);
+    return line[0] == '\0' ? JS_NULL : JS_NewString(ctx, line);
+}
+
 /* `paintedFrameCanvas()`: the canvas colour of the calling document's last published frame, as "rrggbb" hex; null where
    no rendering opportunity has painted it. A fixture's own surface. */
 static JSValue js_painted_frame_canvas(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -1453,6 +1527,9 @@ static const TfServed TF_SERVED[] = {
     /* HTML_COWKEYORDER's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/cowkeyorder", "application/json", "{\"v\":1}" },
     { "https://x.test/api/cowkeyordersale", "application/json", "{\"v\":1}" },
+    /* HTML_ARRSTORE's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
+    { "https://x.test/api/arrstore", "application/json", "{\"v\":1}" },
+    { "https://x.test/api/arrstoresale", "application/json", "{\"v\":1}" },
     /* HTML_DOMUNDO's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/domundo", "application/json", "{\"v\":1}" },
     { "https://x.test/api/domundosale", "application/json", "{\"v\":1}" },
@@ -2406,6 +2483,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framestands.h"
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
+#include "fixture/scrollahead.h"
 #include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
@@ -2560,6 +2638,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/secondpage.h"
 #include "fixture/framesink.h"
 #include "fixture/triggered.h"
+#include "fixture/routeorders.h"
+#include "fixture/routehash.h"
+#include "fixture/routerequest.h"
+#include "fixture/routeclean.h"
+#include "fixture/routemessage.h"
+#include "fixture/routekinds.h"
 #include "fixture/stateattack.h"
 #include "fixture/firecond.h"
 #include "fixture/xhrsink.h"
@@ -2660,9 +2744,13 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/transformpaint.h"
 #include "fixture/sticky.h"
 #include "fixture/scrollextent.h"
+#include "fixture/scrollbars.h"
+#include "fixture/scrollbarkept.h"
+#include "fixture/containertransition.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
+#include "fixture/gridrowmin.h"
 #include "fixture/varrollback.h"
 #include "fixture/mathnumber.h"
 #include "fixture/gridlisting.h"
@@ -2679,6 +2767,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
+#include "fixture/personscroll.h"
 #include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -2959,6 +3048,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/forkenum.h"
 #include "fixture/forkenumq.h"
 #include "fixture/cowkeyorder.h"
+#include "fixture/arrstore.h"
 #include "fixture/domundo.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
@@ -2980,6 +3070,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/msglang.h"
 #include "fixture/msglist.h"
 #include "fixture/clockbytes.h"
+#include "fixture/tacount.h"
+#include "fixture/wirebody.h"
 #include "fixture/fpaselect.h"
 #include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
@@ -3352,6 +3444,7 @@ TF_DOCS[] = {
     { "framestands", HTML_FRAMESTANDS },
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
+    { "scrollahead", HTML_SCROLLAHEAD },
     { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
@@ -3359,6 +3452,7 @@ TF_DOCS[] = {
     { "keptanim", HTML_KEPTANIM },
     { "keptclass", HTML_KEPTCLASS },
     { "keptcontain", HTML_KEPTCONTAIN },
+    { "keptbox", HTML_KEPTBOX },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
@@ -3614,9 +3708,13 @@ TF_DOCS[] = {
     { "transformpaint", HTML_TRANSFORMPAINT },
     { "sticky", HTML_STICKY },
     { "scrollextent", HTML_SCROLLEXTENT },
+    { "scrollbars", HTML_SCROLLBARS },
+    { "scrollbarkept", HTML_SCROLLBARKEPT },
+    { "containertransition", HTML_CONTAINERTRANSITION },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
+    { "gridrowmin", HTML_GRIDROWMIN },
     { "varrollback", HTML_VARROLLBACK },
     { "mathnumber", HTML_MATHNUMBER },
     { "gridlisting", HTML_GRIDLISTING },
@@ -3634,6 +3732,7 @@ TF_DOCS[] = {
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
+    { "personscroll", HTML_PERSONSCROLL },
     { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
@@ -3939,6 +4038,8 @@ TF_DOCS[] = {
     /* the same document at the smallest RAM share, so its worlds are sold and rebuilt from their written heads:
        the round trip this fixture can force in place of a cold park (fixture/cowkeyorder.h) */
     { "cowkeyordersale", HTML_COWKEYORDERSALE, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "arrstore", HTML_ARRSTORE },
+    { "arrstoresale", HTML_ARRSTORESALE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -3960,6 +4061,8 @@ TF_DOCS[] = {
     { "msglang", HTML_MSGLANG },
     { "msglist", HTML_MSGLIST },
     { "clockbytes", HTML_CLOCKBYTES },
+    { "tacount", HTML_TACOUNT },
+    { "wirebody", HTML_WIREBODY },
     { "fpaselect", HTML_FPASELECT },
     { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },
@@ -4006,6 +4109,12 @@ TF_DOCS[] = {
     { "secondpage", HTML_SECONDPAGE },
     { "framesink", HTML_FRAMESINK },
     { "triggered", HTML_TRIGGERED },
+    { "routeorders", HTML_ROUTEORDERS },
+    { "routehash", HTML_ROUTEHASH },
+    { "routerequest", HTML_ROUTEREQUEST },
+    { "routeclean", HTML_ROUTECLEAN },
+    { "routemessage", HTML_ROUTEMESSAGE },
+    { "routekinds", HTML_ROUTEKINDS },
     { "stateattack", HTML_STATEATTACK },
     { "firecond", HTML_FIRECOND },
     { "xhrsink", HTML_XHRSINK },
@@ -4108,7 +4217,6 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" },
     { "fontvariant", "font-variant-emoji" },
-    { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
 
@@ -9133,6 +9241,9 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
                      JS_NewCFunction(ctx, js_svg_resource_state, "svgResourceState", 1));
     tf_global_define(ctx, g, "paintedFramePixel",
                      JS_NewCFunction(ctx, js_painted_frame_pixel, "paintedFramePixel", 2));
+    tf_global_define(ctx, g, "paintedFrameAhead", JS_NewCFunction(ctx, js_painted_frame_ahead, "paintedFrameAhead", 1));
+    tf_global_define(ctx, g, "paintedFrameAheadDiffers",
+                     JS_NewCFunction(ctx, js_painted_frame_ahead_differs, "paintedFrameAheadDiffers", 0));
     tf_global_define(ctx, g, "paintedFrameCanvas",
                      JS_NewCFunction(ctx, js_painted_frame_canvas, "paintedFrameCanvas", 0));
     tf_global_define(ctx, g, "gapSite", JS_NewCFunction(ctx, js_gap_site, "gapSite", 1));   /* a DFAIL crossing */
@@ -11444,6 +11555,8 @@ int g_sess = SESS_EXPLORE;
 int tf_exploring(void) { return g_sess == SESS_EXPLORE; }
 
 int tf_resuming(void) { return g_sess == SESS_RESUME_SAME || g_sess == SESS_RESUME_OTHER; }
+
+int tf_resuming_other_build(void) { return g_sess == SESS_RESUME_OTHER; }
 
 /* The zone's held sends of the cold page's in-flight request (fixture/cold.c holds and pays them): the park
    session keeps what it still holds at its end beside the store (`<path>.zone`), and a resume answers each await
@@ -21998,10 +22111,11 @@ int main(int argc, char **argv) {
         /* AND AN EMPTY §7.1.5 CREATION SANDBOXING FLAG SET, from the same fact one link along: a top-level
            traversable has no embedder element, so §7.1.5 answers from its POPUP sandboxing flag set, which
            begins empty and which only §7.3.1.7's rules for choosing a navigable ever fill. */
-        /* The instance's share: the spawning party's `--ram-share`, or the document's TF_DOCS row. One source per
-           run, so a document that states its own share is not given a second. */
-        DCHECK(tf_ram_share_arg(argc, argv) == 0 || tf_doc_share(doc_name) == 0,
-               "`--ram-share` was given for a document whose TF_DOCS row states its own share");
+        /* The instance's share: the spawning party's `--ram-share`, or the document's TF_DOCS row, and one share where
+           both state it, as the replay gate's ram run of a document that is always run at the smallest one does. */
+        DCHECK(tf_ram_share_arg(argc, argv) == 0 || tf_doc_share(doc_name) == 0 ||
+                   tf_ram_share_arg(argc, argv) == tf_doc_share(doc_name),
+               "`--ram-share` was given for a document whose TF_DOCS row states another share");
         if (tf_ram_share_arg(argc, argv) != 0) engine_set_ram_share(tf_ram_share_arg(argc, argv));
         else if (tf_doc_share(doc_name) != 0) engine_set_ram_share(tf_doc_share(doc_name));
         if (tf_doc_shed(doc_name) && !g_tf_pressure_none) engine_force_layout_shed();
