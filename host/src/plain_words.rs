@@ -2,8 +2,8 @@
 //! every tab. The engine's own spelling of a value stands wherever this table does not know it.
 
 use apiclient_view::surface::{
-    Assumed, Assumption, HeaderDiffers, InputClass, Missing, Over, ParkedSearch, Provenance,
-    RequestPart,
+    Assumed, Assumption, Delivery, HeaderDiffers, InputClass, Missing, Over, ParkedSearch,
+    Provenance, RequestPart,
 };
 
 /// How the solver came to know a record.
@@ -104,15 +104,21 @@ pub fn missing(m: &Missing, origin: &str) -> String {
     let what = source(&m.of.name, origin);
     match m.of.kind.as_str() {
         "state" => {
-            let by: Vec<&str> = m
+            let by: Vec<String> = m
                 .by
                 .iter()
-                .map(|w| match w.as_str() {
-                    "sibling-subdomain" => "a page of another subdomain of the site could set it",
-                    "plain-http" => {
-                        "whoever controls the network and answers the site's plain HTTP could set it"
+                .map(|w| match (w.as_str(), w.strip_prefix("page:")) {
+                    (_, Some(page)) => format!(
+                        "{page} stores an attacker's text there, and no run has taken it from that page to this one"
+                    ),
+                    ("sibling-subdomain", _) => {
+                        "a page of another subdomain of the site could set it".to_owned()
                     }
-                    word => word,
+                    ("plain-http", _) => {
+                        "whoever controls the network and answers the site's plain HTTP could set it"
+                            .to_owned()
+                    }
+                    (word, _) => word.to_owned(),
                 })
                 .collect();
             let who = if by.is_empty() {
@@ -193,6 +199,28 @@ fn header_differs(d: &HeaderDiffers) -> String {
         Some(v) => format!("with {} {v}", d.name),
         None => format!("without {}", d.name),
     }
+}
+
+/// What one of the ways an attacker makes the page send a request takes, a line each, in a record of `origin`.
+pub fn trigger(d: &Delivery, origin: &str) -> Vec<String> {
+    let sources: serde_json::Value =
+        serde_json::from_str(&d.sources).expect("the zone read the sources as JSON");
+    let sources = sources.as_array().expect("the engine lists the sources");
+    let mut takes: Vec<String> = sources
+        .iter()
+        .map(|s| match s["delivery"].as_str() {
+            Some("cross-document-message") => "a message from the attacker's page".to_owned(),
+            _ => {
+                let name = s["source"].as_str().expect("a source has a name");
+                format!("a value the attacker puts in {}", source(name, origin))
+            }
+        })
+        .collect();
+    takes.dedup();
+    if d.victim_act {
+        takes.push("an act of the person's on the page".to_owned());
+    }
+    takes
 }
 
 /// A state a path assumed that this visit did not have, in a record of `origin`.

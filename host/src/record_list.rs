@@ -867,9 +867,10 @@ mod tests {
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, ApiRow, Assumption, AttackerRoots, Domain, Example, FindingDelivery,
-        FindingRow, LeftRequest, Missing, Param, ParkedRow, ParkedSearch, Provenance, RecordClass,
-        RequestPart, Root, Search, Segment, UrlAuthority, Verification, Witness,
+        AddressRoot, ApiRow, Assumption, AttackerPart, AttackerRoots, Delivery, Domain, Example,
+        FindingDelivery, FindingRow, LeftRequest, Missing, Param, ParkedRow, ParkedSearch,
+        PartKind, Provenance, RecordClass, RequestPart, Root, Search, Segment, UrlAuthority,
+        Verification, Witness,
     };
 
     fn api(digest: u128, address: &str) -> Row {
@@ -1149,7 +1150,7 @@ mod tests {
         assert!(!v.rows[3].sub.contains("webdriver"));
     }
 
-    /// The attacker's filter leaves the requests an attacker chooses a part of, under what the person typed, and gives the
+    /// The attacker's filter leaves the requests an attacker chooses a part of or makes the page send, under what the person typed, and gives the
     /// rest back.
     #[test]
     fn what_an_attacker_has_a_part_in_is_a_filter() {
@@ -1164,16 +1165,60 @@ mod tests {
             body: vec![],
             victim_act: false,
         });
+        a.part.part = PartKind::Shaped;
+        put(&mut feed, Row::Api(a));
+        let Row::Api(mut a) = api(3, "/sent") else {
+            unreachable!()
+        };
+        a.part = AttackerPart {
+            part: PartKind::Triggered,
+            victim_act: None,
+            triggers: vec![Delivery {
+                victim_act: true,
+                sources: r#"[{"source":"message.data","delivery":"cross-document-message"}]"#
+                    .to_owned(),
+            }],
+        };
+        a.safe_method = false;
+        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false, None, 200)
+            .iter()
+            .map(|l| format!("{} {}", l.label, l.value))
+            .collect();
+        for line in [
+            " an attacker can make the page send this",
+            "method GET may change something on the server",
+            "takes a message from the attacker's page",
+            "and an act of the person's on the page",
+        ] {
+            assert!(said.iter().any(|s| s == line), "{line} in {said:?}");
+        }
+        // One no run fed that alone has sent is a learned request like any other.
+        let mut unproven = a.clone();
+        unproven.identity.digest = 4;
+        unproven.part.part = PartKind::Unproven;
+        let unproven = Row::Api(unproven);
+        let lines = record_detail::lines(&unproven, false, None, 200);
+        assert!(!lines.iter().any(|l| l.value.contains("attacker")));
+        assert_eq!(
+            record_detail::copy(&unproven, crate::record_detail::CopyForm::Page, &[]),
+            None
+        );
+        put(&mut feed, unproven);
         put(&mut feed, Row::Api(a));
         assert!(l.fold(&feed));
         let v = l.view(room(10), &feed, &[]);
-        assert_eq!((v.attacker, v.rows.len()), (Some(false), 3));
+        assert_eq!((v.attacker, v.rows.len()), (Some(false), 5));
         l.act(PanelIntent::Attacker, &v).unwrap();
         let v = l.view(room(10), &feed, &[]);
-        assert_eq!((v.attacker, v.rows.len()), (Some(true), 2));
+        assert_eq!((v.attacker, v.rows.len()), (Some(true), 3));
         assert!(v.rows[1].main.contains("/chosen"));
+        assert!(
+            v.rows[2]
+                .sub
+                .starts_with("an attacker can make the page send this")
+        );
         l.act(PanelIntent::Attacker, &v).unwrap();
-        assert_eq!(l.view(room(10), &feed, &[]).rows.len(), 3);
+        assert_eq!(l.view(room(10), &feed, &[]).rows.len(), 5);
     }
 
     /// Rows sort by address, or in the order learned; a replaced row keeps its place in that order, and a removed one
