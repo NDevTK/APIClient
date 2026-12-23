@@ -76,8 +76,10 @@ void sizing_context_enter_as(const SizingContexts *from, SizingContext at);
 /* Whether `container` is being sized in the current context: a question the computation asks. */
 bool sizing_context_has(const lxb_dom_element_t *container);
 
-/* Adds that `of` is tried with bars `x` and `y`, `measured` to tell its content's height, the context around it, which
-   `sizing_context_try_end` goes back to; nothing where it is tried with those already. */
+/* Enters the trial of `of` with bars `x` and `y`, `measured` to tell its content's height; nothing where it is tried with those
+   already. What is in its box is laid out anew in it, so of the containers of the context around it those are left out, and the
+   answers found in a trial are the same whichever of them were being sized. Answers that context, which `_try_end` goes back
+   to. */
 SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y, bool measured);
 void sizing_context_try_end(SizingContext outer);
 /* Whether `of` is tried in the current context, a question the computation asks, and with which bars where it is, which is not

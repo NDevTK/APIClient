@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "check.h"
+#include "core/dom/flat_tree.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/scroll_bars.h"
 #include "core/layout/sizing_context.h"
@@ -14,7 +15,8 @@
 
 /* The containers of context `parent` and one more. None is in a context twice for its sizing, and a trial of one is entered
    inside a trial of it only to measure it, and none inside that (core/layout/scroll_bars.h), so a job's contexts are finite by
-   construction, and a cycle through a sizing or a trial meets its own question. */
+   construction, and a cycle through a sizing or a trial meets its own question. Around a trial are only the containers its box
+   is not around (sizing_context_try). */
 struct ScContext {
     SizingContext parent;
     uint64_t      key;           /* a question whose answer is yes in it */
@@ -105,6 +107,29 @@ static int sc_trial(const SizingContexts *c, SizingContext at, SizingContext bas
     return -1;
 }
 
+/* Whether the container of `key` is in what trial `trial` lays out, whose box holds it: its content, and its own rows and lines
+   but where it is they that ask for the content's height. What is around a trial decides nothing about these. */
+static bool sc_inside(uint64_t trial, uint64_t key)
+{
+    const lxb_dom_node_t *of = sc_of(trial), *n = sc_of(key);
+
+    if (n == of) return sc_kind(trial) < SIZING_TRIAL + 4;
+    if (of->type == LXB_DOM_NODE_TYPE_DOCUMENT) return true;
+    for (n = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? NULL : flat_tree_parent(n); n != NULL && n != of;)
+        n = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? NULL : flat_tree_parent(n);
+    return n == of;
+}
+
+/* Whether a trial between contexts `at` and `base`, entered from there, has `key`'s container inside it. */
+static bool sc_enclosed(const SizingContexts *c, SizingContext at, SizingContext base, uint64_t key)
+{
+    for (; at != 0 && at != base; at = c->ctx[at - 1].parent)
+        if (sc_kind(c->ctx[at - 1].key) >= SIZING_TRIAL && sc_inside(c->ctx[at - 1].key, key) &&
+            !sc_in(c, base, c->ctx[at - 1].key))
+            return true;
+    return false;
+}
+
 static uint32_t sc_context_slot(const SizingContexts *c, SizingContext parent, uint64_t key)
 {
     uint32_t i = (uint32_t)sc_mix(sc_mix(parent, key), 1) & (c->ctx_tab_cap - 1);
@@ -142,18 +167,37 @@ SizingContext sizing_context_enter(const lxb_dom_element_t *container) { return 
 
 SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y, bool measured)
 {
-    return sc_enter(sc_key(of, SIZING_TRIAL + (x ? 1u : 0u) + (y ? 2u : 0u) + (measured ? 4u : 0u)));
+    SizingContexts *c = sc_held();
+    const SizingContext outer = c->current;
+    const uint64_t key = sc_key(of, SIZING_TRIAL + (x ? 1u : 0u) + (y ? 2u : 0u) + (measured ? 4u : 0u));
+
+    if (sc_trial(c, outer, 0, of) == (int)(sc_kind(key) - SIZING_TRIAL)) return outer;
+    /* The contexts around it of the containers around it, outermost first. */
+    for (SizingContext at = outer; at != 0; at = c->ctx[at - 1].parent) {
+        uint32_t n = 0;
+
+        if (!sc_inside(key, c->ctx[at - 1].key)) continue;
+        for (SizingContext s = outer; s != 0; s = c->ctx[s - 1].parent) n++;
+        c->current = 0;
+        for (; n > 0; n--) {
+            SizingContext s = outer;
+
+            for (uint32_t i = 1; i < n; i++) s = c->ctx[s - 1].parent;
+            if (!sc_inside(key, c->ctx[s - 1].key)) (void)sc_enter(c->ctx[s - 1].key);
+        }
+        break;
+    }
+    (void)sc_enter(key);
+    return outer;
 }
 
 void sizing_context_try_end(SizingContext outer)
 {
     SizingContexts *c = sc_held();
 
-    DCHECKF(c->current == outer || (c->current != 0 && sc_kind(c->ctx[c->current - 1].key) >= SIZING_TRIAL &&
-                                    c->ctx[c->current - 1].parent == outer),
-            "a trial of a container's bars ended in sizing context %u, which is not the one it entered from %u",
-            (unsigned)c->current,
-            (unsigned)outer);
+    DCHECKF(c->current == outer || (c->current != 0 && sc_kind(c->ctx[c->current - 1].key) >= SIZING_TRIAL),
+            "a trial of a container's bars, entered from sizing context %u, ended in %u, which is no trial's", (unsigned)outer,
+            (unsigned)c->current);
     c->current = outer;
 }
 
@@ -239,10 +283,11 @@ static bool sc_muted(void)
     return (APICLIENT_UNPRICED_OPEN() && !layout_job_is_checking()) || thread_work_residency_open();
 }
 
-/* Whether the answer to `key` is one context `at` gives and context `base` around it does not: what a trial, or a sizing, entered
-   between the two decides. */
+/* Whether the current context answers `key` and context `base`, which the computation began in, has no say: what a trial, or a
+   sizing, entered since then decides. */
 static bool sc_own(const SizingContexts *c, SizingContext base, uint64_t key)
 {
+    if (sc_enclosed(c, c->current, base, key)) return true;
     if (sc_kind(key) != SIZING_SIZED) return sc_trial(c, c->current, base, sc_of(key)) >= 0;
     return sc_in(c, c->current, key) && !sc_in(c, base, key);
 }
