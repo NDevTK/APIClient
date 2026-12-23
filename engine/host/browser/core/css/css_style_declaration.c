@@ -914,7 +914,7 @@ bool css_property_value_is_color(const char *name)
 {
     static const char *const COLOR_LONGHANDS[] = {
         "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
-        "border-left-color", "text-decoration-color", "stop-color", "outline-color",
+        "border-left-color", "text-decoration-color", "stop-color", "outline-color", "-webkit-text-fill-color",
     };
     size_t i;
 
@@ -3363,6 +3363,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        cannot lay out, it is a box CSS 2 §9.2 says exists nowhere in a table. */
     { "table", "display", "table" }, { "caption", "display", "table-caption" },
     { "table", "box-sizing", "border-box" }, { "table", "border-spacing", "2px" }, { "table", "border-collapse", "separate" },
+    { "table", "text-indent", "initial" },
     /* Chrome 159.0.8154.112's -webkit-center for the section's `caption` rule, and its `th`, which core/css/
        css_computed_value.c computes. */
     { "caption", "text-align", "-webkit-center" }, { "th", "text-align", "-internal-center" },
@@ -3456,11 +3457,13 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        `input, button { line-height: initial }`, `input, select, textarea { text-align: initial }`, and the
        `select` and `button` members of its `box-sizing:
        border-box` and `text-align: center` rules. Its `input` rules with attribute selectors, and Chrome's
-       rules over the four controls, are `cssd_ua_form_control`'s. The rules over `text-indent`, `overflow-clip-margin` and
-       `field-sizing` are not here: core/css/css_property_id.h computes none of the three. */
+       rules over the four controls, are `cssd_ua_form_control`'s. The rules over `overflow-clip-margin` and
+       `field-sizing` are not here: core/css/css_property_id.h computes neither. */
     { "input", "line-height", "initial" },     { "button", "line-height", "initial" },
     { "input", "text-align", "initial" },      { "select", "text-align", "initial" },
     { "textarea", "text-align", "initial" },   { "button", "text-align", "center" },
+    { "input", "text-indent", "initial" },     { "select", "text-indent", "initial" },
+    { "textarea", "text-indent", "initial" },  { "button", "text-indent", "initial" },
     { "select", "box-sizing", "border-box" },  { "button", "box-sizing", "border-box" },
     { "fieldset", "display", "block" },
     { "details", "display", "block" }, { "summary", "display", "block" },
@@ -3520,6 +3523,16 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "fieldset", "padding-block-start", "0.35em" },  { "fieldset", "padding-block-end", "0.625em" },
     { "fieldset", "padding-inline-start", "0.75em" }, { "fieldset", "padding-inline-end", "0.75em" },
     { "legend", "padding-inline-start", "2px" },      { "legend", "padding-inline-end", "2px" },
+    /* HTML §15.3.4 "Phrasing content"'s decorations, slants, colours and shifts, with §15.3.3's `address`. Its
+       `line-height: normal` for `sub` and `sup` is absent, as from Chrome 159.0.8154.112's sheet: in a 40px line both
+       compute 40px there. `abbr[title]` is cssd_ua_abbreviation's. */
+    { "address", "font-style", "italic" }, { "cite", "font-style", "italic" }, { "dfn", "font-style", "italic" },
+    { "em", "font-style", "italic" },      { "i", "font-style", "italic" },    { "var", "font-style", "italic" },
+    { "ins", "text-decoration-line", "underline" },    { "u", "text-decoration-line", "underline" },
+    { "del", "text-decoration-line", "line-through" }, { "s", "text-decoration-line", "line-through" },
+    { "strike", "text-decoration-line", "line-through" },
+    { "mark", "background-color", "yellow" }, { "mark", "color", "black" },
+    { "sub", "baseline-shift", "sub" },       { "sup", "baseline-shift", "super" },
     /* HTML §15.3.1's FIRST RULE, entire: `area, base, basefont, datalist, head, link, meta, noembed, noframes,
        param, rp, script, style, template, title { display: none }`. Seven of the fourteen used to be here and
        seven were not, which is not a smaller stylesheet — it is a `<datalist>` this engine says generates a
@@ -3548,8 +3561,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        and which are TYPE selectors, so unlike §15.3.6's they are rows. Each value is css-fonts-4 §2.5 (Font size:
        the font-size property)'s `<relative-size>`, whose arm core/css/css_computed_value.c already carries —
        `css_relative_size_px` off the PARENT's computed size, which is what makes `smaller` inside `smaller`
-       compound the way a browser's does. The `line-height` half of the third rule is not here; the reason is
-       with the six heading rules below, beside the other declarations of §15.3.4 this table does not carry.
+       compound the way a browser's does.
        WITHOUT THESE THREE `<big>`, `<small>`, `<sub>` AND `<sup>` WERE LAID AND PAINTED AT BODY SIZE, which is
        the same defect as the headings' and is visible in the same picture. */
     { "big", "font-size", "larger" },   { "small", "font-size", "smaller" },
@@ -3609,6 +3621,14 @@ static bool cssd_ua_any_link(lxb_dom_element_t *el, const lxb_char_t *tag, size_
     if (lxb_dom_interface_node(el)->ns != LXB_NS_HTML) return false;
     if (!((taglen == 1 && tag[0] == 'a') || (taglen == 4 && memcmp(tag, "area", 4) == 0))) return false;
     return lxb_dom_element_has_attribute(el, (const lxb_char_t *)"href", 4);
+}
+
+/* HTML §15.3.4's `abbr[title], acronym[title] { text-decoration: dotted underline; }`. */
+static bool cssd_ua_abbreviation(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
+{
+    return lxb_dom_interface_node(el)->ns == LXB_NS_HTML &&
+           ((taglen == 4 && memcmp(tag, "abbr", 4) == 0) || (taglen == 7 && memcmp(tag, "acronym", 7) == 0)) &&
+           lxb_dom_element_has_attribute(el, (const lxb_char_t *)"title", 5);
 }
 
 /* Whether `el`'s `attr` attribute is present and an ASCII case-insensitive match for `want`, as an `[attr=want i]`
@@ -4156,37 +4176,9 @@ static unsigned cssd_ua_heading_level(lxb_dom_element_t *el, const lxb_char_t *t
            "offsets)'s level range have come apart — a computed heading level selected past the last row "   \
            "transcribed here, or selected one with no value in it")
 
-/* HTML §15.3.6 Sections and headings' SIX FONT-SIZE RULES, whose selector is `:heading(n)` — a pseudo-class and
- * therefore not a row of the type-name table, and NOT a selector this layer has to evaluate either, because
- * the LEVEL it selects on is an algorithm over the element alone. That is the same reason `[hidden]` and
- * `dialog:not([open])` are functions above rather than rows: what a `{tag, prop}` key cannot express and a
- * matcher is not needed for is a question asked of one element, which is exactly what these are.
- *
- * WHY THESE SIX AND NOT THE REST OF §15.3.6 AND §15.3.4, which is the whole of the judgement here and is the
- * test this file's own lead-in states — "The question to ask of a rendering-section declaration is therefore
- * not whether it is missing but whether anything READS the property, and where something does, the row is owed
- * rather than excused". `font-size` is read all the way to the rasterizer: core/css/css_computed_value.c's
- * `css_font_size_px` is what css-values-4 §6.1.1's advance measure scales a glyph's width by
- * (core/layout/text_run.c), what core/layout/line_box.c's used line height is derived from, and what
- * core/paint/box_paint.c writes into a glyph mark's `em` for core/paint/display_list_raster.c to size the
- * outline with. So a missing `font-size` row is not an absent declaration, it is every heading on every page
- * laid out and PAINTED at body size — which is what this engine did.
- *   §15.3.4's `cite, dfn, em, i, var { font-style: italic }` is DELIBERATELY ABSENT by that same test:
- *   `font-style` is carried by the cascade and read by nothing, since no installed family has an italic face
- *   (core/fonts/font_matching.h's residual). `font-weight` is read by face selection, so §15.3.6's
- *   `:heading { font-weight: bold }` is added beside the heading sizes and §15.3.4's and §15.3.8's are rows.
- *   `font-family` has its reader in core/fonts/font_matching.h, and §15.3.4's `code, kbd, samp, tt` rows are in
- *   the type table above.
- *   §15.3.4's `sub, sup { line-height: normal }` IS read (core/layout/line_box.c takes
- *   `css_used_line_height_px`) and is left for the next diff rather than excused: `normal` is that property's
- *   own initial value, so the row's whole effect is to STOP an inherited non-normal line height reaching a
- *   `<sub>`, which is a second property with a second value arm to verify and not a rider on this one.
- *   §15.3.3's MARGINS ARE NO LONGER ON THIS LIST — they are rows of the table above, and §15.3.6's own
- *   `margin-block` rules are the function directly below this one, which is what `margin-block` and
- *   `font-size` sharing a level and a selector makes possible. §15.3.7's are still absent and the reason is
- *   a different one, stated at the table.
- *
- */
+/* HTML §15.3.6 "Sections and headings"' font-size rules, whose selector is `:heading(n)`: a level is an algorithm over the
+   element alone, so it is asked here as `[hidden]` is and is no row of the type table. Its `margin-block` rules are the
+   function below. */
 static const char *cssd_ua_heading_font_size(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
 {
     /* §15.3.6, transcribed in the spec's own spelling. The index is the LEVEL minus one, so the table is a
@@ -4523,6 +4515,12 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
         css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? link : "LinkText");
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     "underline");
+    }
+    if (cssd_ua_abbreviation(el, tag, n)) {
+        css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
+                                    "underline");
+        css_cascaded_style_add_held(s, "text-decoration-style", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
+                                    "dotted");
     }
     cursor = cssd_ua_cursor(el, tag, n);
     if (cursor != NULL) css_cascaded_style_add_held(s, "cursor", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, cursor);
@@ -5212,6 +5210,107 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     css_cascade_pass_cascaded_hold(s);
     css_cascaded_style_resolve(s);
     return s;
+}
+
+/* Whether a declaration of `name` reaches ink alone: no layout question (core/layout/layout_question.h) and nothing a
+   layout job records reads its computed value. */
+static bool cssd_ink_property(const char *name)
+{
+    static const char *const INK[] = {
+        "accent-color", "background-attachment", "background-clip", "background-color", "background-image",
+        "background-origin", "background-position", "background-repeat", "background-size", "border-bottom-color",
+        "border-bottom-left-radius", "border-bottom-right-radius", "border-left-color", "border-right-color",
+        "border-top-color", "border-top-left-radius", "border-top-right-radius", "box-shadow", "caret-color", "color",
+        "cursor", "fill", "fill-opacity", "fill-rule", "image-rendering", "mask-clip", "mask-composite", "mask-image",
+        "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "opacity", "outline-color", "outline-offset",
+        "outline-style", "outline-width", "pointer-events", "stop-color", "stop-opacity", "stroke-linecap",
+        "stroke-linejoin", "stroke-opacity", "text-decoration-color", "text-decoration-line", "text-decoration-style",
+        "text-shadow", "transition-behavior", "transition-delay", "transition-duration", "transition-property",
+        "transition-timing-function", "user-select",
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof INK / sizeof INK[0]; i++)
+        if (strcmp(INK[i], name) == 0) return true;
+    return false;
+}
+
+/* What the declarations of rule `rule` of `view`, parsed as `p`, reach. */
+static CssomStateEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, uint32_t rule)
+{
+    const CssomExactDeclarations *sd = view->decls != NULL ? view->decls[rule] : NULL;
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    CssdBlock *k;
+    unsigned j;
+
+    if (sd != NULL) {
+        for (j = 0; j < sd->n; j++) {
+            if (sd->value[j] == NULL) continue;
+            if (!cssd_ink_property(sd->name[j])) return CSSOM_STATE_LAYOUT;
+            effect = CSSOM_STATE_INK;
+        }
+        return effect;
+    }
+    k = cssd_block_new(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len);
+    for (j = 0; j < k->d.n && effect != CSSOM_STATE_LAYOUT; j++)
+        effect = cssd_ink_property(k->d.v[j].name) ? CSSOM_STATE_INK : CSSOM_STATE_LAYOUT;
+    css_matched_block_unref(&k->shared);
+    return effect;
+}
+
+/* The same for one sheet. A sheet the flow's path never paid to parse was asked by no match, so nothing was resolved
+   against it; its rules are unread and may reach anything. */
+static CssomStateEffect cssd_sheet_state_effect(const CssAuthorSheets *sheets, const CssAuthorSheet *sheet,
+                                                RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+{
+    CssdSheetParse scratch = { 0 };
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    const RuleFeature *f;
+    const CssdSheetParse *p;
+    uint32_t nf, i;
+    bool parked;
+    size_t j;
+
+    if (sheet->len == 0) return CSSOM_STATE_NONE;
+    if (flow_running_paid(FLOW_PAID_SHEET_UNITS, css_sheet_content_short(&sheet->digest), sheet->len) == 0)
+        return CSSOM_STATE_LAYOUT;
+    p = cssd_sheet_parsed(css_author_sheets_count(sheets), sheet->view.text, sheet->len, &sheet->digest, false, &parked,
+                          &scratch);
+    if (p->rules != NULL) {
+        f = rule_set_features(p->set, state, &nf);
+        for (i = 0; i < nf && effect != CSSOM_STATE_LAYOUT; i++) {
+            CssomStateEffect reached;
+
+            for (j = 0; j < n && !rule_feature_admits(&f[i], el[j]); j++) {}
+            if (j == n || f[i].rule >= sheet->view.n) continue;
+            reached = cssd_rule_effect(p, &sheet->view, f[i].rule);
+            if (reached > effect) effect = reached;
+        }
+    }
+    if (p == &scratch) cssd_sheet_parse_drop(&scratch);
+    return effect;
+}
+
+CssomStateEffect cssom_state_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+{
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    const lxb_dom_node_t *root;
+    size_t r;
+    uint32_t i;
+
+    css_computed_style_require_record();
+    thread_work_residency_begin();
+    for (r = 0; effect != CSSOM_STATE_LAYOUT && (root = css_cascade_pass_author_paid_at(r)) != NULL; r++) {
+        const CssAuthorSheets *sheets = cssd_author_sheets((lxb_dom_node_t *)root, false);
+
+        for (i = 0; i < css_author_sheets_count(sheets) && effect != CSSOM_STATE_LAYOUT; i++) {
+            CssomStateEffect reached = cssd_sheet_state_effect(sheets, css_author_sheets_at(sheets, i), state, el, n);
+
+            if (reached > effect) effect = reached;
+        }
+    }
+    thread_work_residency_end();
+    return effect;
 }
 
 CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)
@@ -7652,22 +7751,13 @@ static JSValue js_cssd_set_css_text(JSContext *ctx, JSValueConst this_val, JSVal
     return JS_UNDEFINED;
 }
 
-/* CSSOM §7.2's DECLARATIONS OF A COMPUTED BLOCK, which are not stored anywhere and are not the owner element's
-   inline ones: "a list of CSS declarations ... with the following properties: ... declarations: the resolved
-   value of every LONGHAND property that is a supported CSS property, in LEXICOGRAPHICAL ORDER, plus every
-   custom property whose computed value is not the guaranteed-invalid value."
- *
- * THE SUPPORTED SET IS THE ONE THIS ENGINE CAN ANSWER FOR, and that is a real answer rather than a smaller
- * one: `item(i)` names a property, `getPropertyValue` of that name must return its resolved value, and a name
- * whose resolved value this build does not derive would crash the very read the enumeration invites. So the
- * set is `css_computed_models`' — core/css/css_computed_value.h's own list, which is where the `Computed
- * value:` lines live — minus anything css_shorthand.c records as a shorthand, since CSSOM §7.2 says LONGHAND.
- * THE NAMESPACE IS THE UNION OF TWO PLACES and both are asked, because neither alone is the engine's property
- * list: lexbor's registry, and the longhands css_shorthand.c owns the grammar of (the four `border-*-width`
- * and four `border-*-style`, which the registry does not carry at all).
- * NO CUSTOM PROPERTY IS ENUMERATED, and that is a positive statement rather than a gap: a custom property's
- * computed value comes from CSS Cascade §7's defaulting over a registration, and this engine registers none,
- * so every one of them holds the guaranteed-invalid value that CSSOM §7.2's own clause excludes. */
+/* A computed block's declarations are derived per read and stored nowhere: CSSOM §7.2's "resolved value of every longhand
+   property that is a supported CSS property, in lexicographical order". The supported set is css_computed_models', the
+   properties this engine derives a value for, from lexbor's registry and the longhands css_shorthand.c holds the grammar of.
+   Named residual. Not covered: "every custom property whose computed value is not the guaranteed-invalid value", which
+   Chrome 159 lists too. Next diff builds: this list as a job's ask of the element, over the names its registrations and
+   the cascaded styles of it and its ancestors hold. Absence shows as: a copy of an element's style by index without its
+   custom properties. */
 static void cssd_computed_name(CssDecls *d, const char *name)
 {
     if (!css_computed_models(name) || css_shorthand_is_shorthand(name)) return;

@@ -71,6 +71,15 @@ static bool fd_width_one(const char *s, double *out)
     return fd_number(s, "%", out) && *out >= 0.0;
 }
 
+const char *css_font_face_width_keyword(double percentage)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof FD_WIDTH / sizeof FD_WIDTH[0]; i++)
+        if (FD_WIDTH[i].pct == percentage) return FD_WIDTH[i].kw;
+    return NULL;
+}
+
 static void fd_order(CssFontRange *r)
 {
     if (r->lo > r->hi) { double t = r->lo; r->lo = r->hi; r->hi = t; }

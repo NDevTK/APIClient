@@ -29,6 +29,7 @@ typedef struct {
 typedef struct {
     const lxb_css_selector_t *subject;
     bool                      ancestor;   /* its subject is an ancestor of the rule's */
+    const lxb_css_selector_t *outer;      /* rs_collect_features': the compound its subject compound is a part of, or NULL */
 } RulePending;
 
 struct RuleSet {
@@ -39,6 +40,7 @@ struct RuleSet {
     uint32_t    hashes_n, hashes_cap;
     RulePending *pending;   /* rs_collect_ancestors' own list */
     uint32_t    pending_cap;
+    struct { RuleFeature *v; uint32_t n, cap; } feature[RULE_FEATURE_STATES];
     bool        sealed;
     /* Sealed: the table (open addressing, `mask` + 1 slots) and the indices of `v` by bucket and by kind. */
     RuleBucket *table;
@@ -70,6 +72,7 @@ void rule_set_free(RuleSet *s)
     lexbor_free(s->key);
     lexbor_free(s->hashes);
     lexbor_free(s->pending);
+    for (RuleFeatureState f = 0; f < RULE_FEATURE_STATES; f++) lexbor_free(s->feature[f].v);
     lexbor_free(s->table);
     lexbor_free(s->bucketed);
     lexbor_free(s->kinded);
@@ -213,7 +216,7 @@ static void rs_pend(RuleSet *s, uint32_t *n, const lxb_css_selector_t *subject, 
         s->pending_cap = s->pending_cap ? s->pending_cap * 2 : 8;
         s->pending = rs_grown(s->pending, s->pending_cap, sizeof *s->pending);
     }
-    s->pending[(*n)++] = (RulePending){ subject, ancestor };
+    s->pending[(*n)++] = (RulePending){ subject, ancestor, NULL };
 }
 
 /* Appends the identifiers the ancestors of a match must hold (Blink's CollectDescendantCompoundSelectorIdentifierHashes):
@@ -245,6 +248,157 @@ static void rs_collect_ancestors(RuleSet *s, const lxb_css_selector_t *subject)
     }
 }
 
+/* Which changing state a pseudo-class names, or RULE_FEATURE_STATES. */
+static RuleFeatureState rs_feature_state(const lxb_css_selector_t *sel)
+{
+    if (sel->type != LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS) return RULE_FEATURE_STATES;
+    switch (sel->u.pseudo.type) {
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER:         return RULE_FEATURE_HOVER;
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_ACTIVE:        return RULE_FEATURE_ACTIVE;
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS:         return RULE_FEATURE_FOCUS;
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE: return RULE_FEATURE_FOCUS_VISIBLE;
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_WITHIN:  return RULE_FEATURE_FOCUS_WITHIN;
+    default:                                          return RULE_FEATURE_STATES;
+    }
+}
+
+/* The selector list a functional pseudo-class or pseudo-element holds, or NULL for one whose argument is none; `*same` is
+   whether the element that matches a member's subject is the one its own compound is asked of. */
+static const lxb_css_selector_list_t *rs_nested(const lxb_css_selector_t *sel, bool *same)
+{
+    const lxb_css_selector_anb_of_t *anb;
+
+    *same = false;
+    if (sel->u.pseudo.data == NULL) return NULL;
+    if (sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION)
+        return sel->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_SLOTTED ? sel->u.pseudo.data : NULL;
+    if (sel->type != LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS_FUNCTION) return NULL;
+    switch (sel->u.pseudo.type) {
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_IS:
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_WHERE:
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NOT:
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION__WEBKIT_ANY:
+        *same = true;
+        return sel->u.pseudo.data;
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_CURRENT:
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HAS:
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST:
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST_CONTEXT:
+        return sel->u.pseudo.data;
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_CHILD:
+    case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_LAST_CHILD:
+        anb = sel->u.pseudo.data;
+        return anb->of;
+    default:
+        return NULL;
+    }
+}
+
+/* Files each place the complex selector ending at `subject` names a changing state, in every list nested in it. */
+static void rs_collect_features(RuleSet *s, uint32_t rule, const lxb_css_selector_t *subject)
+{
+    uint32_t n = 0;
+
+    rs_pend(s, &n, subject, false);
+    while (n > 0) {
+        const RulePending p = s->pending[--n];
+        const lxb_css_selector_t *compound = p.subject, *outer = p.outer;
+
+        for (const lxb_css_selector_t *sel = p.subject; sel != NULL; sel = sel->prev) {
+            const RuleFeatureState state = rs_feature_state(sel);
+            bool same;
+            const lxb_css_selector_list_t *l = rs_nested(sel, &same);
+
+            if (state != RULE_FEATURE_STATES) {
+                if (s->feature[state].n == s->feature[state].cap) {
+                    s->feature[state].cap = s->feature[state].cap ? s->feature[state].cap * 2 : 16;
+                    s->feature[state].v = rs_grown(s->feature[state].v, s->feature[state].cap, sizeof(RuleFeature));
+                }
+                s->feature[state].v[s->feature[state].n++] = (RuleFeature){ rule, compound, outer };
+            }
+            for (; l != NULL; l = l->next) {
+                if (l->last == NULL) continue;
+                rs_pend(s, &n, l->last, false);
+                if (same) s->pending[n - 1].outer = compound;
+            }
+            if (sel->combinator == LXB_CSS_SELECTOR_COMBINATOR_CLOSE) continue;
+            compound = sel->prev;
+            outer = NULL;
+        }
+    }
+}
+
+const RuleFeature *rule_set_features(const RuleSet *s, RuleFeatureState state, uint32_t *n)
+{
+    DCHECK(s != NULL && s->sealed && state < RULE_FEATURE_STATES && n != NULL,
+           "a rule set's features were asked of no sealed set or no state");
+    *n = s->feature[state].n;
+    return s->feature[state].v;
+}
+
+/* Whether `value`'s ASCII white space separated tokens hold `name`, in any case. */
+static bool rs_has_token(const lxb_char_t *value, size_t len, const lexbor_str_t *name)
+{
+    size_t i = 0, from;
+
+    while (i < len) {
+        while (i < len && strchr(" \t\n\f\r", value[i]) != NULL && value[i] != '\0') i++;
+        for (from = i; i < len && (value[i] == '\0' || strchr(" \t\n\f\r", value[i]) == NULL); i++) {}
+        if (i > from && rs_same_name(value + from, i - from, name->data, name->length)) return true;
+    }
+    return false;
+}
+
+/* Whether `el` may match the compound whose last simple selector is `last`: every id, class, attribute and type it names,
+   the names compared in any case. A compound that names an element of another tree says nothing of `el`. */
+static bool rs_compound_admits(const lxb_css_selector_t *last, lxb_dom_element_t *el)
+{
+    for (const lxb_css_selector_t *sel = last; sel != NULL; sel = sel->prev) {
+        if (rs_shadow_kind(sel) != RULE_KEY_KINDS) return true;
+        if (sel->combinator != LXB_CSS_SELECTOR_COMBINATOR_CLOSE) break;
+    }
+    for (const lxb_css_selector_t *sel = last; sel != NULL; sel = sel->prev) {
+        const lxb_char_t *v;
+        size_t len = 0;
+
+        switch (sel->type) {
+        case LXB_CSS_SELECTOR_TYPE_ID:
+            v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"id", 2, &len);
+            if (v == NULL || !rs_same_name(v, len, sel->name.data, sel->name.length)) return false;
+            break;
+        case LXB_CSS_SELECTOR_TYPE_CLASS:
+            v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"class", 5, &len);
+            if (v == NULL || !rs_has_token(v, len, &sel->name)) return false;
+            break;
+        case LXB_CSS_SELECTOR_TYPE_ELEMENT:
+            v = lxb_dom_element_local_name(el, &len);
+            if (!rs_same_name(v, len, sel->name.data, sel->name.length)) return false;
+            break;
+        case LXB_CSS_SELECTOR_TYPE_ATTRIBUTE: {
+            lxb_dom_attr_t *a;
+            bool has = false;
+
+            for (a = el->first_attr; a != NULL && !has; a = a->next) {
+                v = lxb_dom_attr_local_name(a, &len);
+                has = v != NULL && rs_same_name(v, len, sel->name.data, sel->name.length);
+            }
+            if (!has) return false;
+            break;
+        }
+        default:
+            break;
+        }
+        if (sel->combinator != LXB_CSS_SELECTOR_COMBINATOR_CLOSE) break;
+    }
+    return true;
+}
+
+bool rule_feature_admits(const RuleFeature *f, lxb_dom_element_t *el)
+{
+    DCHECK(f != NULL && el != NULL, "a selector's compound was weighed against no element");
+    return rs_compound_admits(f->compound, el) && (f->outer == NULL || rs_compound_admits(f->outer, el));
+}
+
 void rule_set_add(RuleSet *s, uint32_t rule, lxb_css_selector_list_t *list)
 {
     lxb_css_selector_list_t *next;
@@ -270,6 +424,7 @@ void rule_set_add(RuleSet *s, uint32_t rule, lxb_css_selector_list_t *list)
         d->hashes_at = s->hashes_n;
         rs_collect_ancestors(s, list->last);
         d->hashes = s->hashes_n - d->hashes_at;
+        rs_collect_features(s, rule, list->last);
         s->key[s->n++] = rs_key_of(list->last);
     }
 }

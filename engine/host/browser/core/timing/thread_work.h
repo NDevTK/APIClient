@@ -194,7 +194,8 @@ uint64_t thread_work_residency_units(void);
    entries), whose amount reads solver state other flows wrote, such as which searches and candidates are open.
    That amount is no function of the flow's path, so while a span is open a charge retires nothing on the flow's
    clock and counts in no census row, and an object the bookkeeping births retires no collection share
-   (quickjs.h's JS_FlowAnalysisBegin); it still offers the host its turn. Spans nest. The outermost `end` asserts
+   (quickjs.h's JS_FlowAnalysisBegin); it still offers the host its turn. A URL's parse (core/url/url.c) runs in
+   one too, since residency decides how often a derived value parses its URL again. Spans nest. The outermost `end` asserts
    that nothing else retired on the clock inside it (opcodes, compile work), since the span runs no page code.
    `begin` fills the caller's record, which `end` reads. */
 typedef struct {

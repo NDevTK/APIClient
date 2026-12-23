@@ -18,8 +18,14 @@ static void probes_keptlayout(const char *js, Probe *tab, int *n) {
     static const TfNestWant STEP[] = {
         { "/api/keptstep", "s", "3000", "CSSOM View §6: a box below sixty 5px rows is not at 300px in each of ten tasks" }
     };
-    const char *rwhy = NULL, *wwhy = NULL, *swhy = NULL;
-    int rt = 1, wt = 1, st = 1;
+    static const TfNestWant STATE[] = {
+        { "/api/keptstate", "s", "12000", "CSSOM View §6: a box no `:focus` rule moves is not at 300px after each focus move" },
+        { "/api/keptstate", "c", "40", "Selectors 4 §9.3: a `:focus` rule's colour is not the focused element's, or stayed on it" },
+        { "/api/keptstate", "t", "310", "Selectors 4 §9.3: a `:focus` rule's margin on a later sibling did not move its box" },
+        { "/api/keptstate", "u", "300", "Selectors 4 §9.3: the box a `:focus` rule moved did not move back" }
+    };
+    const char *twhy = NULL, *rwhy = NULL, *wwhy = NULL, *swhy = NULL;
+    int rt = 1, wt = 1, st = 1, tt = 1;
 
     tf_nest_fold(js, READ, COUNTOF(READ), &rt, &rwhy);
     fold_row(&rt, &rwhy, tf_result_long(js, "_layoutJobsKept") >= 99,
@@ -32,9 +38,13 @@ static void probes_keptlayout(const char *js, Probe *tab, int *n) {
     tf_nest_fold(js, STEP, COUNTOF(STEP), &st, &swhy);
     fold_row(&st, &swhy, tf_result_long(js, "_layoutJobsKept") >= 9,
              "ten reads in ten tasks of a world that forks nothing did not each find the last one's layout");
+    tf_nest_fold(js, STATE, COUNTOF(STATE), &tt, &twhy);
+    fold_row(&tt, &twhy, tf_result_long(js, "_layoutStackedDeferred") < KL_READ_BODIES * 3,
+             "forty focus moves whose rules declare ink alone laid the page out again");
     const Probe rows[] = {
         { "layout-kept-read", rt, READ[0].addr, SESS_EXPLORE, rwhy },
         { "layout-kept-write", wt, WRITE[0].addr, SESS_EXPLORE, wwhy },
+        { "layout-kept-state", tt, STATE[0].addr, SESS_EXPLORE, twhy },
         { "layout-kept-step", st, STEP[0].addr, SESS_EXPLORE, swhy },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

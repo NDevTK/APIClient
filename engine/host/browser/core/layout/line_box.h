@@ -134,7 +134,7 @@ void line_box_record_shed(LineBoxRecord *r);
        line box in the cell"; reading the last there makes a row too short when a taller cell's first line
        sits above its last.
    Both baselines are distances only when `*any_line_box` is true. */
-/* `line_box_glyphs` takes the same width argument; `line_box_inline_fragments` finds its context itself and
+/* `line_box_text` takes the same width argument; `line_box_inline_fragments` finds its context itself and
    fills it at that context's own width, stated for CSS 2.1 §17.2.1's anonymous cell, whose rectangle is not
    `style`'s content box. */
 CssPx line_box_content_height(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
@@ -188,8 +188,8 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
    2.1 §E.2 paints an atomic inline through its own item). `text_run_measure_item_cp` refuses the last two. A
    line §9.4.2 treats as zero-height holds no text, so it contributes no character and the stack still
    advances past it.
-   Answers the count and stores a newly allocated array at `*out`, which the caller owns and frees; a count of
-   zero (an empty inline box, or text §4.1.1 collapsed away) stores NULL and is a positive answer. `style` must
+   The caller owns `*out` and frees it with `line_box_text_free`; no glyph at all (an empty inline box, or text §4.1.1
+   collapsed away) is a positive answer. `style` must
    be `horizontal-tb`, asserted, because `origin_x` and `baseline_y` are physical left and top. `style`,
    `run` and `avail` mean what they mean for `line_box_content_height`. */
 /* A character's cluster draws its HarfBuzz glyphs (core/layout/text_run.h), each at the cluster's offset plus
@@ -202,22 +202,43 @@ typedef struct {
     CssPx font_size;            /* the size it is set at, its box's `font-size` but for a synthesized small capital */
     CssPx origin_x;             /* the pen position, from the content box's left edge (horizontal-tb, asserted) */
     CssPx baseline_y;           /* its baseline, from the content box's top edge (horizontal-tb, asserted) */
+    CssPx left, right;          /* its cluster's edges, letter spacing in, as `origin_x` is measured */
+    size_t line;                /* the line box it is on */
+    bool line_skips_ink;        /* `text-decoration-skip-ink: auto` cuts a line at its ink: not in a script written in squares */
 } LineBoxGlyph;
 
-size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxGlyph **out);
-/* What `line_box_glyphs` reads, asked under the caller's resting drive: the fill's atomic inlines and its §10.8
-   extents at `avail` (`line_box_atomics_ask`, then `line_box_extents_ask`). False ("not yet") when one stopped;
+/* css-overflow-3 §6.1 "Overflow Ellipsis: the text-overflow property": a line wider than its line box, of a block
+   container that clips its inline axis, shows an ellipsis or the property's string after the last character or atomic
+   inline that leaves room for it, and nothing past it. It is ink alone, as in Chrome 159.0.8154.112: no place, hit test,
+   caret or box changes. The cut is taken in visual order from the line's start, whose first character always shows. The
+   last line a line clamp container shows (core/layout/line_clamp.h) is cut the same way, whether it overflows or not. */
+typedef struct {
+    LineBoxGlyph *glyphs;            /* the characters that show, in content order */
+    size_t        n;
+    LineBoxGlyph *ellipses;          /* each cut line's ellipsis, in the establishing box's own style */
+    size_t        ellipses_n;
+    lxb_dom_element_t **hidden;      /* the atomic inlines that do not show */
+    size_t        hidden_n;
+} LineBoxText;
+void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxText *out);
+void line_box_text_free(LineBoxText *t);
+/* The baseline of `el` on line box `line`, from the content box's top edge: its own where it is an inline box there, and else
+   the line's, which an ancestor of the content decorates it at. Read after `line_box_text_ask`. */
+CssPx line_box_text_baseline(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t line,
+                             lxb_dom_element_t *el);
+/* What `line_box_text` reads, asked under the caller's resting drive: the fill's atomic inlines and its §10.8
+   extents at `avail` (`line_box_atomics_ask`, then `line_box_extents_ask`), and the width a line is cut at. False ("not yet") when one stopped;
    asking again continues, and the read then finds both answered. */
-bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail);
+bool line_box_text_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail);
 
 /* Where a caret stands before the character `at` (counted in code points, the forced breaks included) of the text sequence
    that is the whole content of `style`: `*x` and `*baseline` from its content box origin, as a LineBoxGlyph's. Past the last
    character it stands after it, and where a line wraps at `at` it is on the line before it for `upstream`. False where the
-   content places no character. Read after `line_box_glyphs_ask`. */
+   content places no character. Read after `line_box_text_ask`. */
 bool line_box_sequence_caret(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t at,
                              bool upstream, CssPx *x, CssPx *baseline);
 /* The line boxes of the same sequence: `[from, to)` its characters, the forced break that ends it left out and `broken` true,
-   and its box from `top` to `bottom`. `*out` is a job scratch (layout_job_scratch_free). Read after `line_box_glyphs_ask`. */
+   and its box from `top` to `bottom`. `*out` is a job scratch (layout_job_scratch_free). Read after `line_box_text_ask`. */
 typedef struct {
     size_t from, to;
     bool   broken;
@@ -336,6 +357,11 @@ bool line_box_run_has_line_box_ask(lxb_dom_element_t *style, BlockFlowRun run, L
    items: false ("not yet") when those were spent, with the extents held part-taken. Asked after
    `line_box_atomics_ask` answered true for the same key, which it asserts. */
 bool line_box_extents_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail);
+/* The line boxes of the same key that exist (CSS 2.2 §9.4.2's zero-height ones do not), counted at `*n`; where `nth` is
+   below that, the fill's line box that is the `nth` of them at `*line` and its bottom edge, from the first line's top, at
+   `*bottom`. Asks what the two entries above do; false ("not yet") as they are. */
+bool line_box_nth_line_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t nth,
+                           size_t *n, size_t *line, CssPx *bottom);
 
 bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **establishing,
                                    LineBoxFragment **out, size_t *count);
@@ -376,7 +402,7 @@ typedef struct {
 } LineBoxCharacter;
 bool line_box_characters_ask(const lxb_dom_node_t *subject, lxb_dom_element_t **establishing, LineBoxCharacter **out,
                              size_t *count);
-/* The same of the context of `run` in `style`, from its own content origin, read after `line_box_glyphs_ask`: the count. */
+/* The same of the context of `run` in `style`, from its own content origin, read after `line_box_text_ask`: the count. */
 size_t line_box_run_characters(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                                LineBoxCharacter **out);
 

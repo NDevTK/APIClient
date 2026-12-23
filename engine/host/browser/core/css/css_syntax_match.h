@@ -61,4 +61,11 @@
    component grammars a question the universal definition does not pose. It is asserted, not tolerated. */
 bool css_property_syntax_matches(const CssSyntaxDefinition *d, const char *value, size_t len);
 
+/* The same, and the value's computed form (§2.4 "Computed Value Definition"): `part` answers one component value's, `type`
+   the supported name or the ident it matched, and a list's are joined by its multiplier's separator. `*out` is owned, and
+   written on true alone. */
+typedef char *(*CssSyntaxPart)(void *ud, const char *type, const char *span, size_t len);
+bool css_property_syntax_compute(const CssSyntaxDefinition *d, const char *value, size_t len, CssSyntaxPart part, void *ud,
+                                 char **out);
+
 #endif
