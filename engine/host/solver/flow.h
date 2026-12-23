@@ -260,7 +260,7 @@ enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_N
        FLOW_ROW_ALL = 31 };
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
-    X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, agent_rest, 0, 1) X(int, in_compile, 0, 1) \
+    X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, agent_rest, 0, 1) X(int, land_wait, 0, 1) X(int, in_compile, 0, 1) \
     X(int, reporting, 0, FLOW_REPORTING_JAVASCRIPT_NAV) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, handler_compile, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
@@ -1124,6 +1124,9 @@ typedef struct Flow {
        Not parked: it describes a step this session took. */
     StepUnit step_unit;
     int cur_agent;
+    /* A task of the path asked for an answer whose due point the path has reached and the host still owes
+       (engine_parser_script_take): the flow rests mid-task until it has landed. */
+    int land_wait;
     int agent_rest;   /* the path has given the selected agent a quantum inside its unit, so the next step's start may
                          select another (flow_agent_next) */
     /* Whether this flow stands inside the compile of the row at `script_i`: a stint of it ran in this flow and
