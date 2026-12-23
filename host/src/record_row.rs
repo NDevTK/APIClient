@@ -8,8 +8,8 @@ use apiclient_view::endpoint::{
     GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
 };
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, EntryRow, Feed, FindingRow, Param, ParkedRow, Performer, Provenance,
-    RecordClass, Row, RowKey,
+    ApiRow, Body, BodyContent, EntryRow, Feed, FindingRow, Param, ParkedRow, PartKind, Performer,
+    Provenance, RecordClass, Row, RowKey,
 };
 
 use crate::panel_document::{RowRef, RowTone, RowView, Section};
@@ -66,8 +66,11 @@ fn fields_sent(b: &Body) -> Option<String> {
     (!names.is_empty()).then(|| format!("sends {}", names.join(", ")))
 }
 
-/// The parts of `a` an attacker chooses.
-fn attacker_part(a: &ApiRow) -> Option<String> {
+/// What an attacker can do with `a`: choose parts of it, or make the page send it.
+pub fn attacker_part(a: &ApiRow) -> Option<String> {
+    if a.part.part == PartKind::Triggered {
+        return Some("an attacker can make the page send this".to_owned());
+    }
     let r = a.attacker.as_ref()?;
     let mut parts: Vec<String> = r.address.iter().map(|_| "address".to_owned()).collect();
     parts.extend(r.headers.iter().map(|(name, _)| format!("header {name}")));
@@ -246,7 +249,7 @@ pub fn api(a: &ApiRow) -> Record {
         said,
         learned: 0,
         not_asked: false,
-        attacker: a.attacker.is_some(),
+        attacker: attacker_part(a).is_some(),
         text,
         members: Vec::new(),
     }

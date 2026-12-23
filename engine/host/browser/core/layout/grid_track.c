@@ -453,6 +453,8 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
             g->constraint = GRID_SIZING_MAX_CONTENT;
             g->min_definite = gt_inner_limit(container, "min-height", &g->min_avail) && g->min_avail.px > 0.0;
             g->max_definite = gt_inner_limit(container, "max-height", &g->max_avail);
+            /* CSS 2.1 §10.7: a minimum height over the maximum one is the one that holds. */
+            if (g->min_definite) g->max_avail = css_px_max(g->max_avail, g->min_avail);
         } else {
             g->avail = ratio_first ? used_value_ratio_height_px(container) : used_value_content_px(container, vertical);
         }
@@ -904,7 +906,9 @@ static void gt_base_substeps(GridAxisSizing *g, size_t span)
 {
     gt_distribute(g, span, GT_AFFECT_MIN_INTRINSIC, GT_BASE, GT_MINIMUM, false);
     gt_distribute(g, span, GT_AFFECT_MIN_CONTENT_BASED, GT_BASE, GT_MIN_CONTENT, false);
-    if (g->constraint == GRID_SIZING_MAX_CONTENT)
+    /* Rows have no such constraint in Chrome 159.0.8154.112: an automatic height leaves the free space indefinite and no more
+       (fixture/gridrowmin.h r16). */
+    if (g->constraint == GRID_SIZING_MAX_CONTENT && !g->vertical)
         gt_distribute(g, span, GT_AFFECT_MIN_AUTO_OR_MAX_CONTENT, GT_BASE, GT_LIMITED_MAX_CONTENT, false);
     gt_distribute(g, span, GT_AFFECT_MIN_MAX_CONTENT, GT_BASE, GT_MAX_CONTENT, false);
     gt_growth_floor(g);
@@ -1513,43 +1517,47 @@ bool grid_item_track_min_is_auto(lxb_dom_element_t *container, lxb_dom_element_t
     return autoish && !(span > 1 && flex);
 }
 
-/* `gt_area_fixed_max` for `item`'s columns at layout, read from the track lists: a percentage max or gutter
-   resolves against the container's content width, which a column layout has determined. */
-static bool gt_item_area_fixed_max_inline(lxb_dom_element_t *container, lxb_dom_element_t *item, CssPx *out)
+/* `len`, of a track's maximum or a gutter, against the container's size on the axis at layout; false for a percentage of
+   an indefinite height, which "must be treated as auto" (§7.2.1). */
+static bool gt_length_at_layout(lxb_dom_element_t *container, bool vertical, CssLength len, CssPx *out)
+{
+    if (len.kind == CSS_LENGTH_ABSOLUTE) {
+        *out = len.px;
+        return true;
+    }
+    if (vertical && grid_explicit_tracks_height_is_indefinite(container)) return false;
+    *out = css_px_max(css_length_resolve_pct(len, used_value_content_px(container, vertical)), css_px(0.0));
+    return true;
+}
+
+bool grid_item_area_fixed_max(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical, CssPx *out)
 {
     GridExplicitTracks ex;
     CssGridTrackList auto_list;
     GridPlacement p;
     CssLength gap;
-    CssPx width = used_value_content_px(container, false), sum = css_px(0.0);
+    CssPx sum = css_px(0.0), px;
     size_t k = gt_item_index(container, item), start, span, t;
     bool fixed = true;
 
     grid_track_placement(container, &p);
     DCHECK(k < p.n, "a grid item's tracks were asked for an item its container's placement did not place");
-    start = p.cells[k].col;
-    span = p.cells[k].cols;
+    start = vertical ? p.cells[k].row : p.cells[k].col;
+    span = vertical ? p.cells[k].rows : p.cells[k].cols;
     grid_placement_free(&p);
-    (void)grid_explicit_tracks(container, false, false, &ex);
-    css_computed_grid_auto_tracks(container, "grid-auto-columns", &auto_list);
+    (void)grid_explicit_tracks(container, vertical, false, &ex);
+    css_computed_grid_auto_tracks(container, vertical ? "grid-auto-rows" : "grid-auto-columns", &auto_list);
     for (t = start; fixed && t < start + span; t++) {
         const CssGridTrackSize *size = gt_track_size_of(&ex, &auto_list, t);
 
-        fixed = size->max.kind == CSS_GRID_BREADTH_LENGTH;
-        if (fixed) sum = css_px_add(sum, size->max.length.kind == CSS_LENGTH_ABSOLUTE
-                                             ? size->max.length.px
-                                             : css_px_max(css_length_resolve_pct(size->max.length, width),
-                                                          css_px(0.0)));
+        fixed = size->max.kind == CSS_GRID_BREADTH_LENGTH && gt_length_at_layout(container, vertical, size->max.length, &px);
+        if (fixed) sum = css_px_add(sum, px);
     }
     grid_explicit_tracks_free(&ex);
     css_grid_track_list_free(&auto_list);
     if (!fixed) return false;
-    if (span > 1 && css_computed_gap(container, false, &gap)) {
-        CssPx g = gap.kind == CSS_LENGTH_ABSOLUTE ? gap.px
-                                                  : css_px_max(css_length_resolve_pct(gap, width), css_px(0.0));
-
-        sum = css_px_add(sum, css_px_scale(g, (double)(span - 1)));
-    }
+    if (span > 1 && css_computed_gap(container, vertical, &gap) && gt_length_at_layout(container, vertical, gap, &px))
+        sum = css_px_add(sum, css_px_scale(px, (double)(span - 1)));
     *out = sum;
     return true;
 }
@@ -1562,6 +1570,5 @@ CssPx grid_item_content_size_suggestion_inline(lxb_dom_element_t *container, lxb
            "a content size suggestion was asked for an element that is not a box-tree child of the grid "
            "container named");
     DCHECK(!scroll_container_is(item), "css-grid-1 §6.6 gives a scroll container no content-based minimum");
-    return gt_content_size_suggestion(item, gt_item_area_fixed_max_inline(container, item, &area_max) ? &area_max
-                                                                                                   : NULL);
+    return gt_content_size_suggestion(item, grid_item_area_fixed_max(container, item, false, &area_max) ? &area_max : NULL);
 }

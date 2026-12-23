@@ -988,6 +988,12 @@ impl EngineProcess {
         self.unit_call(Call::WatchProof(marker.as_bytes().to_vec()))
     }
 
+    /// How the server was `seen` to tell the root document's load from an attack's open of it (solver/attack.h's
+    /// attack_set_seen). After `qjs_init` and before `qjs_begin`.
+    pub fn qjs_set_seen(&mut self, seen: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetSeen(seen.as_bytes().to_vec()))
+    }
+
     /// The `data-intent` the person's newest act hit, empty for none: the element of the zone's chrome document
     /// the person acted on. The instance states it, so the caller checks it against the intents it wrote.
     pub fn qjs_person_hit_intent(&mut self) -> Result<Vec<u8>, EngineFailure> {

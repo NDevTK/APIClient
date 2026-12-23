@@ -74,9 +74,27 @@ static char *act_with_message(const char *act, const char *data, const char *ori
     return json_buf_take(&b);
 }
 
-/* One delivery appended to `*dl` in flow_deliveries_text's format. */
+/* Whether `dl` delivers at `src`. */
+static int dl_holds(const char *dl, const char *src)
+{
+    const size_t n = strlen(src);
+
+    for (int field = 0; dl && *dl; field++) {
+        char *at;
+        const size_t len = strtoul(dl, &at, 10);
+
+        CHECK(at != dl && *at == ':' && strlen(at + 1) >= len, "act list: a composition's text is none this file spelled");
+        if (field % 2 == 0 && len == n && !memcmp(at + 1, src, n)) return 1;
+        dl = at + 1 + len;
+    }
+    return 0;
+}
+
+/* One delivery appended to `*dl` in flow_deliveries_text's format, unless it holds the source: the messages of one chain
+   are posted from one document, so they share their origin's (engine_orphan_message_sources). */
 static void dl_append(char **dl, const char *src, const char *val)
 {
+    if (dl_holds(*dl, src)) return;
     size_t o = *dl ? strlen(*dl) : 0, n = o + strlen(src) + strlen(val) + 44;
     char *grown = realloc(*dl, n);
 

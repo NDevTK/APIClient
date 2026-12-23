@@ -5,12 +5,14 @@
  * the engine proved, posts the messages it delivered, and composes nothing of its own.
  *
  * A finding is a proof only where these steps and the person's acts alone perform it (attack_missing). */
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
 #include "core/dom/document.h"
 #include "core/frame/location.h"
+#include "core/frame/window_proxy.h"
 #include "core/json_buf.h"
 #include "core/loader/cookie_jar.h"
 #include "core/url/url.h"
@@ -122,23 +124,93 @@ static bool attack_part_differs(char *a, char *b, const char *marker)
     return differs;
 }
 
+/* attack_set_seen's statement, or NULL. Owned, written once before a flow runs. */
+static char *g_seen;
+
+void attack_set_seen(const char *seen)
+{
+    DCHECK(g_seen == NULL, "how the server tells the root document's load from an attack's was stated twice");
+    g_seen = strdup(seen);
+    CHECK(g_seen != NULL, "attack: OOM keeping how the server tells a load from an attack's");
+}
+
+void attack_free(void)
+{
+    free(g_seen);
+    g_seen = NULL;
+}
+
+/* The tab-separated field `k` of the line at `line`, its length in `*n`. */
+static const char *seen_field(const char *line, int k, size_t *n)
+{
+    for (; k > 0; k--) {
+        line += strcspn(line, "\t\n");
+        CHECK(*line == '\t', "attack: the zone's line of a header has too few fields");
+        line++;
+    }
+    *n = strcspn(line, "\t\n");
+    return line;
+}
+
+/* `key`, a member's key with the comma before it, and its value `v` of `n` bytes, null for none. */
+static void seen_member(JsonBuf *b, const char *key, const char *v, size_t n)
+{
+    char *s = reclaim_strndup(v, n);
+
+    CHECK(s, "attack: OOM reading a header");
+    json_buf_raw(b, key);
+    if (n) json_buf_str(b, s); else json_buf_raw(b, "null");
+    free(s);
+}
+
+/* The headers of g_seen the attacker's page sends otherwise than the load had them, framing the page where `framed` and
+   opening it where not, as objects appended to `rows`; answers how many. */
+static int attack_headers_differ(bool framed, JsonBuf *rows)
+{
+    int n = 0;
+
+    for (const char *l = g_seen ? g_seen : ""; *l; l += strcspn(l, "\n"), l += *l == '\n') {
+        size_t nn, ns, na;
+        const char *name = seen_field(l, 0, &nn), *sent = seen_field(l, 1, &ns);
+        const char *attack = seen_field(l, framed ? 3 : 2, &na);
+
+        CHECK(nn > 0, "attack: the zone stated a header with no name");
+        if (ns == na && !memcmp(sent, attack, ns)) continue;
+        json_buf_raw(rows, n++ ? ",{" : "{");
+        seen_member(rows, "\"name\":", name, nn);
+        seen_member(rows, ",\"sent\":", sent, ns);
+        seen_member(rows, ",\"opened\":", attack, na);
+        json_buf_raw(rows, "}");
+    }
+    return n;
+}
+
 /* `,"notAsked":[...]` where the request for `to`, the address an attack whose candidate carries `payload` opens,
-   differs from the one that fetched the document at `from`. Answers whether it does. */
-static bool attack_not_asked(JsonBuf *b, const char *from, const char *to, const char *payload)
+   differs from the one that fetched the document at `from`, the page being framed where `framed`. Answers whether it
+   does. */
+static bool attack_not_asked(JsonBuf *b, const char *from, const char *to, const char *payload, bool framed)
 {
     const char *marker = strstr(payload, WITNESS_HEAD);
     const char *what[2];
-    int n = 0;
+    JsonBuf headers = { 0 };
+    int n = 0, nh = attack_headers_differ(framed, &headers);
 
     if (marker) marker += sizeof WITNESS_HEAD - 1;
     if (attack_part_differs(location_address_path(from), location_address_path(to), marker)) what[n++] = "path";
     if (attack_part_differs(location_address_query(from), location_address_query(to), marker)) what[n++] = "query";
-    if (!n) return false;
+    if (!n && !nh) return false;
     json_buf_raw(b, ","); json_buf_key(b, "notAsked"); json_buf_raw(b, "[");
     for (int i = 0; i < n; i++) {
         json_buf_raw(b, i ? ",{" : "{");
         json_buf_key(b, "what"); json_buf_str(b, what[i]);
         json_buf_raw(b, "}");
+    }
+    if (nh) {
+        json_buf_raw(b, n ? ",{" : "{");
+        json_buf_key(b, "what"); json_buf_str(b, "headers");
+        json_buf_raw(b, ","); json_buf_key(b, "headers"); json_buf_raw(b, "[");
+        json_buf_splice(b, &headers);
+        json_buf_raw(b, "]}");
     }
     json_buf_raw(b, "]");
     return true;
@@ -148,6 +220,24 @@ int attack_reaches(Flow *f)
 {
     DCHECK(f != NULL, "whether an attacker reaches a path was asked of no flow");
     return act_list_drivable(f) && !f->path_supposed && flow_assumed(f) == 0 && !flow_against_env_chosen(f);
+}
+
+/* Whether a message act of the world is posted to the page by a frame's route, so that the attacker's page frames it. */
+static void attack_frames(void *ud, int after, const char *route, const char *origin, const char *owned,
+                          const char *data, const char *frames, const char *windows)
+{
+    (void)after; (void)origin; (void)owned; (void)data; (void)frames; (void)windows;
+    if (!strcmp(route, "frame")) *(bool *)ud = true;
+}
+
+/* The address the attacker opens to reach `ctx`'s document: the one the traversable was opened at, not that of a document
+   the run navigated it to, which the recorded acts reach. Borrowed. */
+static const char *attack_opened_address(JSContext *ctx)
+{
+    JSContext *window = attacker_window_opened(ctx);
+    const char *opened = window_proxy_opened_address(document_window_proxy(window));
+
+    return opened ? opened : document_creation_url(window);
 }
 
 typedef struct { AttackMissing *e; int n; const UrlRecord *opened; JSContext *ctx; } MissingList;
@@ -177,7 +267,7 @@ static void missing_state(void *ud, const char *src, const char *kind, const cha
 AttackMissing *attack_missing(JSContext *ctx, Flow *f, const char *root, int *n)
 {
     static const char ABSENT[] = "absent-arm";
-    const char *answered = document_creation_url(attacker_window_opened(ctx));
+    const char *answered = attack_opened_address(ctx);
     UrlRecord opened;
     MissingList l = { NULL, 0, &opened, ctx };
     char **priced;
@@ -249,9 +339,8 @@ void attack_missing_json(JsonBuf *b, const AttackMissing *m, int n)
 char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
 {
     JsonBuf b = { 0 };
-    /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
-       answered, and a page that rewrote its URL before the fire rewrote it after that open. */
-    const char *answered = document_creation_url(attacker_window_opened(ctx));
+    bool framed = false;
+    const char *answered = attack_opened_address(ctx);
     AttackOpen o = { .address = reclaim_strdup(answered) };
     char *out;
 
@@ -265,7 +354,8 @@ char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
     json_buf_raw(&b, "{");
     json_buf_key(&b, "step"); json_buf_str(&b, "open");
     json_buf_raw(&b, ","); json_buf_key(&b, "address"); json_buf_str(&b, o.address);
-    if (attack_not_asked(&b, answered, o.address, f->cand_payload) && claimed) {
+    act_list_each_post(f, attack_frames, &framed);
+    if (attack_not_asked(&b, answered, o.address, f->cand_payload, framed) && claimed) {
         *claimed = reclaim_strdup(o.address);
         CHECK(*claimed != NULL, "attack: OOM keeping the address a PoC claims the server answers");
     }

@@ -741,6 +741,12 @@ const char *concolic_input_token(ConcolicInputClass cls);
 int         concolic_path_proposals(const char *root,
                                     void (*cb)(void *ud, const char *src, const char *equals, int composable),
                                     void *ud);
+/* The running path took an arm over a value of root `root` that its own run did not: each attacker's source among the
+   root's members then has a value the path needs. */
+void        concolic_note_needed(const char *root);
+/* Each such source, handed to `cb` (NULL to count alone); answers how many. None is a path an attacker who opens the page as
+   this run did stands on. */
+int         concolic_needs_each(void (*cb)(void *ud, const char *src), void *ud);
 /* The class of the declared source `src` (asserted declared), its base's for a getter row. */
 ConcolicInputClass concolic_input_class(const char *src);
 /* The class of source path `src`, declared or not (an act's source a drive names without declaring it): a declared

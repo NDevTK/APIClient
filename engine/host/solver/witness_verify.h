@@ -46,6 +46,13 @@ void  witness_verify_queue(const char *key, const char *src, const char *payload
 void  witness_verify_queue_composed(const char *key, const char *observe, const char *src, ConcolicCompose *whole,
                                     ConcolicCompose *head, const WitnessVerifyGate *gates, ConcolicCompose **gheads,
                                     int ngate);
+/* What a verification of a request an attacker only triggers performs beside its values, all borrowed: the messages the
+   path took as flow_deliveries_text spells them (NULL for none), and the `n` drives it called in order, as
+   engine_orphan_wait_seat takes them. */
+typedef struct { const char *dl; const uint64_t *hash; const uint32_t *doc; const unsigned char *again; int n; }
+    WitnessVerifyActs;
+/* Hands `key`'s verification `acts`, copied; nothing where its flow is minted already. Asserts the key is queued. */
+void  witness_verify_perform(const char *key, const WitnessVerifyActs *acts);
 /* The switched-in verification flow `f` has composed its delivery (Flow `compose`, delivery_compose_step): the
    payload becomes `f`'s and the heads its queue entry's, each taken from the composition, which the caller frees.
    An entry whose composed delivery and observed piece are an earlier composed entry's of the same request is that

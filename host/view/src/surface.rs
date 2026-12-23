@@ -116,8 +116,8 @@ pub enum UrlAuthority {
     Unknown,
 }
 
-/// One marking sighting's delivery: whether a victim act stands on its path, and its declared sources as the
-/// engine's JSON text (endpoint.h's `attackerNeeds`).
+/// One sighting's delivery: whether a victim act stands on its path, and its declared sources as the
+/// engine's JSON text (endpoint.h's `attackerNeeds` and `attackerPart`).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Delivery {
     pub victim_act: bool,
@@ -130,6 +130,30 @@ pub struct Needs {
     /// Whether some marking sighting was rooted in address components alone.
     pub common: bool,
     pub deliveries: Vec<Delivery>,
+}
+
+/// An attacker's part in a request (endpoint.h's `attackerPart`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PartKind {
+    /// A piece of the request is the attacker's (`ApiRow::attacker`).
+    Shaped,
+    /// The request is sent only where an attacker brings something about: `triggers`.
+    Triggered,
+    /// Sent only for a message or a value of the attacker's, which no run handed only that has shown it can bring.
+    Unproven,
+    /// The open page sends it, by itself or after a person's act.
+    Opened,
+    /// No sighting is on a path an attacker reaches.
+    None,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct AttackerPart {
+    pub part: PartKind,
+    /// Whether the open page sends it only after a person's act; None where it does not send it by being open.
+    pub victim_act: Option<bool>,
+    /// What each kind of sighting needed of an attacker, empty where some sighting needed nothing.
+    pub triggers: Vec<Delivery>,
 }
 
 /// The weakest constraint a record's sightings needed of one attacker source (concolic.h's ConcolicInputClass),
@@ -165,11 +189,22 @@ pub struct SourceInput {
     pub class: InputClass,
 }
 
-/// A part of a document's request.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+/// A part of a document's request in which an attack's differs from the one that fetched the document.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum RequestPart {
     Path,
     Query,
+    /// A header the server was seen to answer by.
+    Header(HeaderDiffers),
+}
+
+/// A request header as the document's load `sent` it and as the attacker's page's has it when it is `opened`; None for one
+/// not sent. `Cookie`'s value is the cookies' names.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct HeaderDiffers {
+    pub name: String,
+    pub sent: Option<String>,
+    pub opened: Option<String>,
 }
 
 /// One priced decision a sighting's path rested on (solver/flow.h's flow_priced_each): `absent-arm`
@@ -405,6 +440,9 @@ pub struct ApiRow {
     pub destinations: Vec<String>,
     pub url_authority: UrlAuthority,
     pub needs: Option<Needs>,
+    pub part: AttackerPart,
+    /// Whether the method is safe (RFC 9110 §9.2.1 Safe Methods), so that its request asks for no change.
+    pub safe_method: bool,
     /// The minimal assumption sets; None where no flow composed a sighting.
     pub assumes: Option<Vec<Assumptions>>,
     /// The minimal input class per attacker source, sorted by source bytewise; None where no flow composed a

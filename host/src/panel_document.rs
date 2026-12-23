@@ -309,7 +309,7 @@ pub enum PanelIntent {
     FilterClear,
     /// The list sorted by the other of its two orders.
     Sort,
-    /// Only what an attacker chooses a part of, or everything again.
+    /// Only what an attacker chooses a part of or makes the page send, or everything again.
     Attacker,
     /// The row in a slot, by the slot's number: its detail opened, or a section folded or unfolded.
     Row(usize),

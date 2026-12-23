@@ -210,6 +210,12 @@ typedef struct { char *method; char *path; Param *params; int np, pcap;
                  int atk_common, asm_asked;
                  char **atk_deliveries; int natk_deliveries;
                  struct EpAssumeSet *asets; int nasm;
+                 /* What an attacker must bring about for the request (endpoint.h's `attackerPart`), of the sightings on a
+                    path an attacker reaches: `opened` once one needed no value of an attacker's source and no message,
+                    `opened_unacted` once one of those needed no act of the person's either; and of the others, each
+                    distinct `{victimAct, sources}` it needed (owned JSON), in the order they came. */
+                 int opened, opened_unacted;
+                 char **triggers; int ntriggers;
                  /* The minimal input class (endpoint.h's `inputClass`): per attacker source some asked sighting
                     depended on, sorted by source, the weakest class any asked sighting's path needed of it (one
                     that did not depend on it needed `any`), over `inp_asked` asked sightings. */
@@ -610,8 +616,13 @@ static char *witness_payload(const Witness *w, const char **src) {
    observes (`vpiece`, `vheader` naming a header) through `vroot`, its root, and the roots of every piece that
    marks the sighting (`roots`, `nroots` of them), whose declared sources are its `attackerNeeds` delivery.
    `vroot` is NULL for a sighting no attacker source marked. */
-typedef struct { const char *vroot; WitPiece vpiece; const char *vheader; const char *const *roots; int nroots; }
-    WitMarked;
+#define SIGHT_MESSAGE "cross-document-message"   /* concolic_source_delivery's word for a message */
+static int sight_posted(const Flow *f, int k);   /* with the sighting's needs, below */
+static int request_opened(const Endpoint *e, int *unacted);
+
+/* `triggered` is a sighting whose path an attacker reaches and that needs something of one (sight_needs). */
+typedef struct { const char *vroot; WitPiece vpiece; const char *vheader; const char *const *roots; int nroots;
+                 int triggered; } WitMarked;
 
 /* A marked sighting's delivery as one verification sets it: `own`, the declared member of the observed piece's
    root the value is substituted at, and `g`, the delivery's every other source as a gate beside it, each value
@@ -662,6 +673,109 @@ static int witness_marked_delivery(const WitMarked *m, MarkedDelivery *d) {
     concolic_root_declared_each(m->vroot, marked_delivery_visit, d);
     for (int r = 0; d->ok && r < m->nroots; r++) concolic_root_declared_each(m->roots[r], marked_delivery_visit, d);
     return d->ok && d->own != NULL;
+}
+
+/* A triggered sighting's delivery: the address sources its path needs (concolic_needs_each), each at the value the path
+   pinned it to, else a marker behind its facets' head; `d->own` is one no pin decides where there is one, since the
+   head is composed at the substitution's own source. `pin` is `own`'s value where the path pinned it. */
+typedef struct { MarkedDelivery d; char *pin; } TriggerDelivery;
+typedef struct { const char *src; int tuple; } TriggerTuple;
+static void trigger_tuple_visit(void *ud, const char *src) {
+    TriggerTuple *t = ud;
+
+    t->tuple |= concolic_source_delivery_key(src) && !strcmp(concolic_delivery_base(src), concolic_delivery_base(t->src));
+}
+static void trigger_source_visit(void *ud, const char *src) {
+    TriggerDelivery *t = ud;
+    TriggerTuple of = { src, 0 };
+    const char *kind;
+    char prefix = 0;
+
+    if (concolic_source_delivery(src, &kind, &prefix) && !strcmp(kind, SIGHT_MESSAGE)) return;   /* its message act's */
+    /* A component is asked for its tuples before a tuple's value is: the tuple delivered answers both. */
+    if (!concolic_source_delivery_key(src)) concolic_needs_each(trigger_tuple_visit, &of);
+    if (of.tuple) return;
+    marked_delivery_visit(&t->d, src, strlen(src));
+}
+static void trigger_own_visit(void *ud, const char *src, const char *equals, int composable) {
+    TriggerDelivery *t = ud;
+    const char *kind;
+    char prefix = 0;
+
+    (void)composable;   /* of a gate beside another source; this is the substitution's own */
+    if (!t->d.own || strcmp(t->d.own, src)) return;
+    concolic_source_delivery(src, &kind, &prefix);
+    t->pin = reclaim_strdup(prefix && equals[0] == prefix ? equals + 1 : equals);
+    CHECK(t->pin, "endpoint: OOM reading a verification's pinned source");
+}
+static void trigger_gate_visit(void *ud, const char *src, const char *equals, int composable) {
+    TriggerDelivery *t = ud;
+
+    for (int i = 0; i < t->d.n; i++) {
+        if (strcmp(t->d.g[i].src, src)) continue;
+        t->d.ok &= composable;
+        free((char *)t->d.g[i].val);
+        t->d.g[i].val = reclaim_strdup(equals);
+        CHECK(t->d.g[i].val, "endpoint: OOM reading a verification's pinned source");
+    }
+}
+
+/* Queue the verification of `w`, a triggered sighting's witness: a run handed only what the attacker does, the values of the
+   address sources the path needs and the messages it took, each composed from its domain, with the person's acts of
+   its chain. That run reaching the request is the proof that an attacker brings it about; that none does without them
+   is the record's own `opened`, which every sighting of the request raises.
+   Named residual. Not covered: a needed window name or referrer, and an address source beside one the path pinned whose
+   own facets state no value. Next diff builds: those sources as gates of the run (concolic_gate_beside) with their
+   values composed as the substitution's is. Absence shows as: a `triggered` record whose trigger names a window name
+   and whose witnesses stay `no-candidate`. */
+static void trigger_queue(const Endpoint *e, Witness *w) {
+    const Flow *f = flow_running();
+    TriggerDelivery t = { .d = { .ok = 1 } };
+    int no_act, unsolved, n = flow_drives_called(f);
+    char *refused, *dl, *acts = act_list_json(f, &no_act, &unsolved, &refused, &dl);
+    JsonBuf id = { 0 };
+    char first[96], origin[96], *key;
+
+    concolic_needs_each(trigger_source_visit, &t);
+    concolic_path_gates(NULL, trigger_own_visit, &t);
+    if (t.d.own) concolic_path_gates(t.d.own, trigger_gate_visit, &t);
+    first[0] = 0;
+    for (int k = 0; !first[0] && k < n; k++)
+        if (sight_posted(f, k)) engine_orphan_message_sources(f, k, first, origin, sizeof first);
+    if (!no_act && !refused && t.d.ok && (t.d.own || first[0])) {
+        const char *own = t.d.own ? t.d.own : first;
+        ConcolicCompose *head = t.d.own && !t.pin ? concolic_compose_head(own, NULL) : NULL;
+        ConcolicCompose *whole = t.d.own && !t.pin ? concolic_compose_value(own) : NULL;
+        char *hid = concolic_compose_ident(head), *wid = concolic_compose_ident(whole);
+        const char *part[3];
+
+        CHECK(hid && wid, "endpoint: OOM spelling a verification's key");
+        json_buf_raw(&id, "[");
+        json_buf_str(&id, own); json_buf_raw(&id, ","); json_buf_str(&id, t.pin ? t.pin : "");
+        for (int i = 0; i < t.d.n; i++) {
+            json_buf_raw(&id, ","); json_buf_str(&id, t.d.g[i].src); json_buf_raw(&id, ","); json_buf_str(&id, t.d.g[i].val);
+        }
+        for (int k = 0; k < n; k++) json_buf_printf(&id, ",\"%016llx\"", (unsigned long long)f->orphan_chain[k]);
+        json_buf_raw(&id, ","); json_buf_str(&id, dl ? dl : ""); json_buf_raw(&id, "]");
+        part[0] = json_buf_take(&id); part[1] = hid; part[2] = wid;
+        CHECK(part[0], "endpoint: OOM spelling a verification's key");
+        w->vpiece = WIT_VPIECE_PATH;
+        w->vcanon = concolic_ident_compose("trigger", part, 3);
+        CHECK(w->vcanon, "endpoint: OOM spelling a verification's key");
+        key = witness_verify_key(e->method, e->path, w->vcanon);
+        if (head || whole) {
+            ConcolicCompose **none = reclaim_calloc((size_t)(t.d.n ? t.d.n : 1), sizeof *none);
+
+            CHECK(none, "endpoint: OOM queueing a verification");
+            witness_verify_queue_composed(key, "path", own, whole, head, t.d.g, none, t.d.n);
+            free(none);
+        } else witness_verify_queue(key, own, t.pin && *t.pin ? t.pin : WITNESS_VERIFY_MARKER, NULL, t.d.g, t.d.n);
+        witness_verify_perform(key, &(WitnessVerifyActs){ dl, f->orphan_chain, f->orphan_chain_doc, f->orphan_again, n });
+        w->verify = verified_key(key) ? WIT_VERIFY_VERIFIED : WIT_VERIFY_CANDIDATE;
+        free(key); free((char *)part[0]); free(hid); free(wid);
+    }
+    free(acts); free(refused); free(dl); free(t.pin);
+    marked_delivery_free(&t.d);
 }
 
 /* Queue `w`'s verification, a pin witness's (witness_payload) or else, where `m` names the piece an attacker
@@ -817,9 +931,12 @@ static void endpoint_witness_file(int ep, Witness *w, const WitMarked *m) {
 
         w->shows |= shown && shown->asked && witness_within(w, shown) && !witness_within(shown, w);
         pinned = witness_payload(w, &src);
-        if (pinned || m->vroot) {
+        if (pinned || m->vroot || (m->triggered && least && !request_opened(e, NULL))) {
             witness_spell(w);
-            if (!witness_checked(e, w)) witness_queue(e, w, m);
+            if (!witness_checked(e, w)) {
+                witness_queue(e, w, m);
+                if (!w->vcanon && !m->vroot) trigger_queue(e, w);
+            }
         }
         free(pinned);
         if (!least && !w->shows && !w->vcanon) { witness_free(w); return; }
@@ -2551,6 +2668,7 @@ void endpoint_verify_alias(const char *key, const char *of) {
                 g_eps[i].wit[j].verify != WIT_VERIFY_VERIFIED) {
                 g_eps[i].wit[j].verify = WIT_VERIFY_VERIFIED;
                 endpoint_witness_touch(i, j);
+                endpoint_touch(i);   /* whose part of an attacker rests on it (endpoint_part_proven) */
             }
     }
     if (g_verified_n >= g_verified_cap) {
@@ -2615,7 +2733,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
             if (strcmp(path, vp) ||
                 (w->vpiece != WIT_VPIECE_PATH && !verify_piece_rooted(w, concolic_root_c(url), hdrs, nhdrs, body)))
                 continue;
-            if (w->verify != WIT_VERIFY_VERIFIED) endpoint_witness_touch(i, j);
+            if (w->verify != WIT_VERIFY_VERIFIED) { endpoint_witness_touch(i, j); endpoint_touch(i); }
             w->verify = WIT_VERIFY_VERIFIED;
             raised = 1;
         }
@@ -2779,7 +2897,9 @@ typedef struct EpInput { char *src; int cls; } EpInput;
 /* `delivery` is a marking sighting's `{victimAct, sources}` as owned JSON, NULL for one that marks nothing. `in`
    is an asked sighting's input classes, sorted by source: every source rooting a marking piece and every
    attacker source its path constrained. `priced` is its path's assumption set in the log (flow_priced_log). */
-typedef struct { int creds, dest, common, asked; char *delivery; int priced; EpInput *in; int nin; } EpSight;
+/* `reached` is whether an attacker reaches the sighting's path (the mark's rule) and `acted` whether a person's act stands on
+   it. */
+typedef struct { int creds, dest, common, asked, reached, acted; char *delivery; int priced; EpInput *in; int nin; } EpSight;
 
 static void assume_set_free(EpAssumeSet *a) {
     free(a->e);
@@ -2890,34 +3010,26 @@ static int address_destination(JSContext *ctx, JSValueConst url) {
    own source vocabulary) and, for a message, the routes this document's policies leave the attacker page
    (document_message_routes, the answer solve.c's `messageRoutes` states). */
 typedef struct { JSContext *ctx; int all_address; JsonBuf out; int nout; char **seen; int nseen; } SightSources;
-static void sight_source_visit(void *ud, const char *p, size_t n) {
-    SightSources *st = ud;
-    char *m = malloc(n + 1);
-    const char *kind = NULL;
-    char prefix = 0;
-
-    CHECK(m, "endpoint: OOM reading a sighting's source");
-    memcpy(m, p, n); m[n] = 0;
-    if (!concolic_source_delivery(m, &kind, &prefix)) { free(m); return; }   /* a precondition or principal */
+static void sight_source_put(SightSources *st, const char *src, const char *kind, char prefix) {
     for (int i = 0; i < st->nseen; i++)   /* one source rooting two pieces is one source */
-        if (!strcmp(st->seen[i], m)) { free(m); return; }
+        if (!strcmp(st->seen[i], src)) return;
     {
         char **g = realloc(st->seen, (size_t)(st->nseen + 1) * sizeof *g);
         CHECK(g, "endpoint: OOM reading a sighting's source");
         st->seen = g;
-        st->seen[st->nseen] = reclaim_strdup(m);
+        st->seen[st->nseen] = reclaim_strdup(src);
         CHECK(st->seen[st->nseen], "endpoint: OOM reading a sighting's source");
         st->nseen++;
     }
     DCHECK(kind != NULL, "a declared delivery answered no mechanism token");
     if (strcmp(kind, "address")) st->all_address = 0;
     if (st->nout++) json_buf_raw(&st->out, ",");
-    json_buf_raw(&st->out, "{"); json_buf_key(&st->out, "source"); json_buf_str(&st->out, m);
+    json_buf_raw(&st->out, "{"); json_buf_key(&st->out, "source"); json_buf_str(&st->out, src);
     json_buf_raw(&st->out, ","); json_buf_key(&st->out, "delivery"); json_buf_str(&st->out, kind);
     json_buf_raw(&st->out, ","); json_buf_key(&st->out, "deliveryPrefix");
     if (prefix) { char pfx[2] = { prefix, 0 }; json_buf_str(&st->out, pfx); }
     else json_buf_raw(&st->out, "null");
-    if (!strcmp(kind, "cross-document-message")) {
+    if (!strcmp(kind, SIGHT_MESSAGE)) {
         bool frame, opener;
         attacker_window_routes(st->ctx, &frame, &opener);
         json_buf_raw(&st->out, ","); json_buf_key(&st->out, "messageRoutes"); json_buf_raw(&st->out, "[");
@@ -2926,7 +3038,59 @@ static void sight_source_visit(void *ud, const char *p, size_t n) {
         json_buf_raw(&st->out, "]");
     }
     json_buf_raw(&st->out, "}");
+}
+
+static void sight_source_visit(void *ud, const char *p, size_t n) {
+    const char *kind = NULL;
+    char prefix = 0, *m = malloc(n + 1);
+
+    CHECK(m, "endpoint: OOM reading a sighting's source");
+    memcpy(m, p, n); m[n] = 0;
+    if (concolic_source_delivery(m, &kind, &prefix)) sight_source_put(ud, m, kind, prefix);   /* else a precondition or principal */
     free(m);
+}
+
+static void sight_sources_begin(SightSources *st, int victim_act) {
+    json_buf_raw(&st->out, "{"); json_buf_key(&st->out, "victimAct"); json_buf_raw(&st->out, victim_act ? "true" : "false");
+    json_buf_raw(&st->out, ","); json_buf_key(&st->out, "sources"); json_buf_raw(&st->out, "[");
+}
+
+static void sight_need_visit(void *ud, const char *src) { sight_source_visit(ud, src, strlen(src)); }
+
+/* Whether member `k` of `f`'s chain, one it has called, is a message the attacker's page posts. */
+static int sight_posted(const Flow *f, int k) {
+    return f->orphan_acts[k] && strstr(f->orphan_acts[k], "\"kind\":\"message\"") != NULL;
+}
+
+/* Whether `f`'s path needs anything of an attacker but that the page is open as this run opened it: a message among its acts,
+   or a value of a source, for an arm the run's own value did not take (concolic_needs_each). */
+static int sight_needs(const Flow *f) {
+    for (int k = 0, n = act_list_n(f) - f->user_acts_n; k < n; k++)
+        if (sight_posted(f, k)) return 1;
+    return concolic_needs_each(NULL, NULL) > 0;
+}
+
+/* What it needs, as one of the record's `triggers`. Owned. */
+static char *endpoint_sight_trigger(JSContext *ctx, const Flow *f, int acted) {
+    SightSources st = { ctx, 1, { 0 }, 0, NULL, 0 };
+    char *out;
+
+    sight_sources_begin(&st, acted);
+    for (int k = 0, n = act_list_n(f) - f->user_acts_n; k < n; k++) {
+        char data[96], origin[96];
+
+        if (!sight_posted(f, k)) continue;
+        engine_orphan_message_sources(f, k, data, origin, sizeof data);
+        sight_source_put(&st, data, SIGHT_MESSAGE, 0);
+    }
+    concolic_needs_each(sight_need_visit, &st);
+    json_buf_raw(&st.out, "]}");
+    out = json_buf_take(&st.out);
+    CHECK(out, "endpoint: OOM spelling what a sighting needs of an attacker");
+    for (int i = 0; i < st.nseen; i++) free(st.seen[i]);
+    free(st.seen);
+    DCHECK(st.nout > 0, "a path that needs something of an attacker names no source of it");
+    return out;
 }
 
 static void sight_input_add(EpSight *sg, const char *src, int cls) {
@@ -2957,9 +3121,7 @@ static void endpoint_sight_now(JSContext *ctx, EpSight *sg, int dest, const char
     sg->dest = dest;
     if (n > 0) {
         SightSources st = { ctx, 1, { 0 }, 0, NULL, 0 };
-        json_buf_raw(&st.out, "{"); json_buf_key(&st.out, "victimAct");
-        json_buf_raw(&st.out, asked && flow_path_victim_act(flow_running()) ? "true" : "false");
-        json_buf_raw(&st.out, ","); json_buf_key(&st.out, "sources"); json_buf_raw(&st.out, "[");
+        sight_sources_begin(&st, asked && flow_path_victim_act(flow_running()));
         for (int r = 0; r < n; r++) concolic_root_declared_each(roots[r], sight_source_visit, &st);
         json_buf_raw(&st.out, "]}");
         DCHECK(st.nout > 0, "a marking sighting's roots have no declared delivery — the mark asks "
@@ -3016,6 +3178,75 @@ static int endpoint_input_merge(Endpoint *e, EpSight *sg) {
     changed |= e->inp_asked == 0;
     e->inp_asked++;
     return changed;
+}
+
+/* Whether `a` and `b` are one request at two grades: `same_identity`'s fields without the provenance and the drive. */
+static int same_request(const Endpoint *a, const Endpoint *b) {
+    if (strcmp(a->method, b->method) || strcmp(a->path, b->path) || a->np != b->np || a->ops.n != b->ops.n) return 0;
+    for (int i = 0; i < a->np; i++)
+        if (a->params[i].loc != b->params[i].loc || strcmp(a->params[i].name, b->params[i].name)) return 0;
+    for (int i = 0; i < a->ops.n; i++)
+        if (strcmp(a->ops.op[i].member, b->ops.op[i].member) || strcmp(a->ops.op[i].value, b->ops.op[i].value)) return 0;
+    return 1;
+}
+
+/* Whether some record of `e`'s request has a sighting that needed nothing of an attacker but the open page, and into
+   `*unacted`, where it is not NULL, whether one of those needed no act of the person's. */
+static int request_opened(const Endpoint *e, int *unacted) {
+    int opened = 0;
+
+    if (unacted) *unacted = 0;
+    for (int i = endpoint_of_path(e->method, e->path, -1); i >= 0; i = endpoint_of_path(e->method, e->path, i)) {
+        if (!g_eps[i].opened || !same_request(e, &g_eps[i])) continue;
+        opened = 1;
+        if (unacted) *unacted |= g_eps[i].opened_unacted;
+    }
+    return opened;
+}
+
+/* Merges into record `ep` a sighting that needed nothing of an attacker but the open page, where one reaches it (see the
+   struct). Every record of the request states what it changes. */
+static void endpoint_part_opened(int ep, const EpSight *sg) {
+    Endpoint *e = &g_eps[ep];
+
+    if (!sg->reached || (e->opened && (e->opened_unacted || sg->acted))) return;
+    e->opened = 1;
+    e->opened_unacted = !sg->acted;
+    for (int i = endpoint_of_path(e->method, e->path, -1); i >= 0; i = endpoint_of_path(e->method, e->path, i))
+        if (same_request(e, &g_eps[i])) endpoint_touch(i);
+}
+
+/* And one that needed `trigger` of one (endpoint_sight_trigger's, taken). */
+static void endpoint_part_triggered(Endpoint *e, char *trigger) {
+    for (int k = 0; k < e->ntriggers; k++)
+        if (!strcmp(e->triggers[k], trigger)) { free(trigger); return; }
+    e->triggers = realloc(e->triggers, (size_t)(e->ntriggers + 1) * sizeof *e->triggers);
+    CHECK(e->triggers, "endpoint: OOM merging what a sighting needs of an attacker");
+    e->triggers[e->ntriggers++] = trigger;
+    endpoint_touch((int)(e - g_eps));
+}
+
+/* Whether a run handed only what an attacker does sent `e`'s request. */
+static int endpoint_part_proven(const Endpoint *e) {
+    for (int i = 0; i < e->nwit; i++) if (!e->wit[i].gone && e->wit[i].verify == WIT_VERIFY_VERIFIED) return 1;
+    return 0;
+}
+
+/* The part of an attacker in `e`'s request (endpoint.h's `attackerPart`). */
+static void endpoint_part_json(JsonBuf *b, const Endpoint *e) {
+    int unacted;
+    const int opened = request_opened(e, &unacted), shaped = endpoint_marked(e);
+
+    json_buf_raw(b, "{"); json_buf_key(b, "part");
+    json_buf_str(b, shaped ? "shaped" : opened ? "opened" : !e->ntriggers ? "none"
+                    : endpoint_part_proven(e) ? "triggered" : "unproven");
+    json_buf_raw(b, ","); json_buf_key(b, "victimAct"); json_buf_raw(b, opened ? unacted ? "false" : "true" : "null");
+    json_buf_raw(b, ","); json_buf_key(b, "triggers"); json_buf_raw(b, "[");
+    for (int k = 0; !shaped && !opened && k < e->ntriggers; k++) {
+        if (k) json_buf_raw(b, ",");
+        json_buf_raw(b, e->triggers[k]);
+    }
+    json_buf_raw(b, "]}");
 }
 
 /* Merges a sighting into record `ep` (see the struct for each rule); takes the sighting's owned fields. Answers whether
@@ -3350,7 +3581,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     for (int i = 0; i < nhdrs; i++) if (hdr_atk[i]) mroots[nm++] = hdrs[i].root;
     for (int k = 0; atk_body && k < nbody; k++) mroots[nm++] = body_roots[k];
     DCHECK((nm > 0) == !!atk, "a sighting's marking pieces and its mark disagree");
-    const WitMarked marked = { vroot, vpiece, vheader, mroots, nm };
+    const WitMarked marked = { vroot, vpiece, vheader, mroots, nm, gf && !off_park && !atk && reached && sight_needs(gf) };
     DCHECK(!atk_addr || acls != EPA_CONCRETE,
            "an address whose root names a declared attacker source was classed concrete — the root is read off "
            "the same concolic value address_class_of classes, so one of the two misread it");
@@ -3466,6 +3697,12 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     if (atk) changed |= endpoint_mark_attacker_rooted(e, atk_addr ? aroot : NULL, hdrs, nhdrs, hdr_atk, body_roots,
                                                       atk_body ? nbody : 0, victim_act);
     changed |= endpoint_sight_merge(at_ep, &sight);
+    /* A path no flow stands on states no arm but by its grade. */
+    sight.reached = reached && (sight.asked || prov != PROV_FORCED);
+    sight.acted = victim_act;
+    if (!sight.asked || !sight_needs(gf)) endpoint_part_opened(at_ep, &sight);
+    else if (sight.reached && !request_opened(e, NULL))
+        endpoint_part_triggered(e, endpoint_sight_trigger(ctx, gf, victim_act));
     /* The record-level merge of the address class, the only field on the record with one (`door` and `pre_program` are
        properties of the mint; see the struct). A max over the ordered list, the union's sentence for a list longer than
        two, so the whose fact needed no field or merge rule of its own: a sighting that proved more is not taken back by
@@ -4250,6 +4487,7 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e, int whole) {
     if (e->addr_class == EPA_CONCRETE)   json_buf_raw(b, "null");
     else if (!e->addr_root)              json_buf_raw(b, "false");
     else                                 json_buf_str(b, e->addr_root);
+    json_buf_raw(b, ","); json_buf_key(b, "attackerPart"); endpoint_part_json(b, e);
     json_buf_raw(b, ","); json_buf_key(b, "attackerRooted");
     if (!endpoint_marked(e)) json_buf_raw(b, "false");
     else {
@@ -4576,6 +4814,8 @@ void endpoint_free(void) {
         }
         free(g_eps[i].atk_hdrs);
         for (int k = 0; k < g_eps[i].natk_deliveries; k++) free(g_eps[i].atk_deliveries[k]);
+        for (int k = 0; k < g_eps[i].ntriggers; k++) free(g_eps[i].triggers[k]);
+        free(g_eps[i].triggers);
         free(g_eps[i].atk_deliveries);
         for (int k = 0; k < g_eps[i].nasm; k++) assume_set_free(&g_eps[i].asets[k]);
         free(g_eps[i].asets);

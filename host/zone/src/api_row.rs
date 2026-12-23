@@ -11,11 +11,14 @@ use apiclient_view::body::{Composed, NodeValue};
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
-    AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyContent, Bound, Delivery,
-    Domain, Example, Header, InputClass, LooseEq, Needs, Over, Param, Predicate, Proof, Provenance,
-    RecordClass, Root, Segment, SentHere, SourceInput, UrlAuthority, Verification, Witness,
+    AddressRoot, ApiRow, Assumed, Assumption, AttackerPart, AttackerRoots, Body, BodyContent,
+    Bound, Delivery, Domain, Example, Header, InputClass, LooseEq, Needs, Over, Param, PartKind,
+    Predicate, Proof, Provenance, RecordClass, Root, Segment, SentHere, SourceInput, UrlAuthority,
+    Verification, Witness,
 };
 use serde_json::{Map, Value};
+
+use crate::egress_policy::method_is_safe;
 
 use crate::egress_url::EgressUrl;
 use crate::row_json::{
@@ -75,20 +78,50 @@ fn needs(v: &Value) -> Read<Option<Needs>> {
         return Ok(None);
     }
     let o = object(v, "attackerNeeds")?;
-    let deliveries = array(member(o, "deliveries")?, "attackerNeeds.deliveries")?
+    Ok(Some(Needs {
+        common: bool_of(o, "common")?,
+        deliveries: deliveries(member(o, "deliveries")?, "attackerNeeds.deliveries")?,
+    }))
+}
+
+fn deliveries(v: &Value, name: &str) -> Read<Vec<Delivery>> {
+    array(v, name)?
         .iter()
         .map(|d| {
-            let d = object(d, "attackerNeeds.deliveries")?;
+            let d = object(d, name)?;
             Ok(Delivery {
                 victim_act: bool_of(d, "victimAct")?,
                 sources: member(d, "sources")?.to_string(),
             })
         })
-        .collect::<Read<_>>()?;
-    Ok(Some(Needs {
-        common: bool_of(o, "common")?,
-        deliveries,
-    }))
+        .collect()
+}
+
+fn part(v: &Value, attacker: bool) -> Read<AttackerPart> {
+    let o = object(v, "attackerPart")?;
+    let row = AttackerPart {
+        part: match str_of(o, "part")?.as_str() {
+            "shaped" => PartKind::Shaped,
+            "triggered" => PartKind::Triggered,
+            "unproven" => PartKind::Unproven,
+            "opened" => PartKind::Opened,
+            "none" => PartKind::None,
+            word => return Err(format!("`attackerPart.part` `{word}` is no part")),
+        },
+        victim_act: match member(o, "victimAct")? {
+            Value::Null => None,
+            Value::Bool(b) => Some(*b),
+            _ => return Err("`attackerPart.victimAct` is not null, true or false".to_owned()),
+        },
+        triggers: deliveries(member(o, "triggers")?, "attackerPart.triggers")?,
+    };
+    if (row.part == PartKind::Shaped) != attacker {
+        return Err("`attackerPart` and `attackerRooted` disagree".to_owned());
+    }
+    if matches!(row.part, PartKind::Triggered | PartKind::Unproven) && row.triggers.is_empty() {
+        return Err("`attackerPart` states a trigger and none is named".to_owned());
+    }
+    Ok(row)
 }
 
 /// The kinds of a priced decision (solver/flow.h's flow_priced_token).
@@ -506,10 +539,12 @@ pub fn read(
     } else {
         stated.clone()
     };
+    let part = part(member(o, "attackerPart")?, attacker.is_some())?;
+    let safe_method = method_is_safe(&str_of(o, "method")?);
     Ok(ApiRow {
         partition: partition.to_owned(),
         identity,
-        class: if attacker.is_some() {
+        class: if attacker.is_some() || (part.part == PartKind::Triggered && !safe_method) {
             RecordClass::SecurityApi
         } else {
             RecordClass::PlainApi
@@ -536,6 +571,8 @@ pub fn read(
         credentials,
         destinations: texts(member(o, "destinations")?, "destinations")?,
         needs: needs(member(o, "attackerNeeds")?)?,
+        part,
+        safe_method,
         assumes: assumes(member(o, "assumes")?, log)?,
         input_class: input_class(member(o, "inputClass")?)?,
         params: array(member(o, "params")?, "params")?

@@ -231,6 +231,8 @@ pub enum Call {
     WatchProof(Vec<u8>),
     /// qjs_seat_history_entry: the session history entry the zone seats the root document at.
     SeatHistoryEntry(Vec<u8>),
+    /// qjs_set_seen: how the server was seen to tell the root document's load from an attack's open; after Init, before Begin.
+    SetSeen(Vec<u8>),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
     PersonKey(PersonKey),
     /// qjs_person_leave: the person navigated the presented traversable to another instance's document, or
@@ -393,6 +395,7 @@ impl Call {
             | Call::PersonCommand(_)
             | Call::WatchProof(_)
             | Call::SeatHistoryEntry(_)
+            | Call::SetSeen(_)
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
             | Call::PersonNavigate
@@ -658,6 +661,7 @@ const PERSON_MOVE_WAITING: u8 = 69;
 const PARK_ROOM: u8 = 70;
 const PERSON_COMMAND: u8 = 71;
 const SEAT_HISTORY_ENTRY: u8 = 72;
+const SET_SEEN: u8 = 73;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -958,6 +962,7 @@ impl Call {
             Call::PersonCommand(b) => one(PERSON_COMMAND, b),
             Call::WatchProof(b) => one(WATCH_PROOF, b),
             Call::SeatHistoryEntry(b) => one(SEAT_HISTORY_ENTRY, b),
+            Call::SetSeen(b) => one(SET_SEEN, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
             Call::ParkBlob(i) => {
                 let mut w = Writer::new(PARK_BLOB);
@@ -1306,6 +1311,7 @@ impl Call {
             PERSON_COMMAND => Call::PersonCommand(r.bytes()?),
             WATCH_PROOF => Call::WatchProof(r.bytes()?),
             SEAT_HISTORY_ENTRY => Call::SeatHistoryEntry(r.bytes()?),
+            SET_SEEN => Call::SetSeen(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
             PARK_BLOB => Call::ParkBlob(
                 u32::try_from(r.u64()?)
@@ -1800,6 +1806,7 @@ mod tests {
             Call::PersonCommand(b"Copy".to_vec()),
             Call::WatchProof(b"123456789012345".to_vec()),
             Call::SeatHistoryEntry(b"3\t1\tauto\t0\t700\tAA==".to_vec()),
+            Call::SetSeen(b"[{}]".to_vec()),
             Call::PaceClock,
             Call::PacedWait,
             Call::PacedReached(16.5),
