@@ -2,7 +2,8 @@
    reaches it, and another sink's path pins a stored value. The first PoC must state the fragment and the second
    query tuple, each through its own transform: the fragment `#/r&d` is placed raw, while the tuple `mode` must
    carry `r&d` serialized as `r%26d`, or its `&` would end the tuple. The second sink is reached only where
-   this origin's own storage holds `beta`, which no attacker writes, so its finding is a precondition.
+   this origin's own storage holds `beta`, which no attacker writes, so its attack states that value as a state step and
+   its finding is a precondition.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_POCGATES_H

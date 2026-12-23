@@ -210,6 +210,7 @@ static const struct { const char *kind, *fields; } ACT_DETAIL[] = {
     { "leave", "closed:b" },
     { "view-state", "records:s" },
     { "scroll", "" },
+    { "click", "" },
     { "close-request", "" },
     { "activation", "" },
     { "open", "" },

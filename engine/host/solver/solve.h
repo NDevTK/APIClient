@@ -17,6 +17,7 @@
 
 #include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include "quickjs.h"
+#include <lexbor/dom/interfaces/element.h>
 #include "core/fetch/fetch.h"   /* the request a request-class fire reads */
 #include "core/url/url.h"       /* the records a URL parse the solver observes reads and returns */
 struct Flow;
@@ -157,6 +158,12 @@ bool solve_url_sink(JSContext *ctx, JSValueConst arg);
 typedef struct { int frames; uint64_t path; } SolveWriteSite;
 /* The write the page's code stands at now. */
 SolveWriteSite solve_write_site_here(JSContext *ctx);
+/* The write of attribute `attr` of `el` (NULL for the Window) where its text runs or its address is navigated to: the
+   page's call path where page code did it (`a.click()`), and at host time, where a person's act did, the attribute
+   itself, by the element's creation name. The sinks below are announced at it. */
+SolveWriteSite solve_write_site_of(JSContext *ctx, const lxb_dom_element_t *el, const char *attr);
+void solve_eval_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at);
+bool solve_url_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at);
 /* The JS-context sink at a program's compile: the text of a classic script the attacker's server writes
    (HTML §8.1.4.3 Creating scripts' create a classic script compiles it whole, so its context is a Script's
    start), announced at `at`, the page write that parked the program's request, since the compile runs at host
@@ -181,6 +188,15 @@ void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const 
    it, which a door whose request is made in a later task or microtask carries from where it was started:
    detected on an exploring flow, and read for the context probe on a candidate run of the request class. */
 void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at);
+/* The payload the running flow delivers as an @S candidate (borrowed), NULL for any other flow. */
+const char *solve_candidate_payload(void);
+/* The running candidate's click found no point of its target a person could click (no box with an area, or none that is
+   visible, unclipped and takes the pointer): the search keeps it as its `why`, and the candidate ends at its caller's
+   next yield. */
+void solve_click_unreachable(void);
+/* Whether the running world proves a record by the acts it performs, an @S candidate's or a witness verification's, so
+   that a click in it is one a person can perform. */
+bool solve_click_proves(void);
 /* URL §4.4 URL parsing: the basic URL parser ran over `input` (`len` bytes) against `base` (NULL for none) and
    returned `out` (NULL for failure). Kept on the running candidate when its input holds the candidate's payload, so
    a URL-context sink's witness is read at the earliest parse those bytes entered, and learned as a request search's
@@ -373,7 +389,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       [,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"][,"deliveryKey":".."]
                       [,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]]
                       [,"pinnedSources":[..]],"assumes":[..],"inputClass":[..]}`
-     parked search  `{"sink":..,"source":..,"search":"parked","writes":Q,"tried":N,"resumed":R,"resumedWithdrawn":RW,
+     unfired search `{"sink":..,"source":..,"search":"parked"|"over"[,"why":".."],"writes":Q,"tried":N,"resumed":R,"resumedWithdrawn":RW,
                       "reached":M,"turns":T,
                       "substituted":D,"sinkStrings":X,"runwayPerMille":R2,"survived":S,
                       "survivedOf":L[,"survivedAt":A,"survivedTo":O],"escaped":E[,"fires":F][,"witnessed":W]
@@ -382,7 +398,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       [,"sourceEncodes":".."][,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"]
                       [,"deliveryKey":".."][,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]]
                       [,"originCandidates":[..]][,"policyBlocks":[{"directive":..,"policy":..,"poc":..},..]]
-                      [,"senderDemand":[[..]..]][,"firedUnderUndeliveredSource":U]}`
+                      [,"senderDemand":[[..]..]][,"firedUnderUndeliveredSource":U][,"firedUnstated":U,"missing":".."]}`
    The parked shape exists because absence is never a "safe" verdict: a sink an attacker source REACHES is
    reported whether or not its breakout has been solved, and it carries how far the search got plus the source's
    own declaration. There is deliberately no "verified":false — the entry states what was searched, never that

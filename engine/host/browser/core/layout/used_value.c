@@ -2160,8 +2160,7 @@ static bool uv_has_ratio(lxb_dom_element_t *el)
 static bool uv_grid_item_stretched_by_area(lxb_dom_element_t *el, UvBox box)
 {
     if (box != UV_BOX_ITEM || uv_grid_item_container(el) == NULL || !uv_item_stretches(el, box, true)) return false;
-    layout_job_context_taint();
-    return !layout_job_grid_rows_sizing(uv_grid_item_container(el));
+    return !sizing_context_has(uv_grid_item_container(el));
 }
 
 /* §4.2's ratio-dependent axis of `el`: the block axis where its height behaves as auto (css-sizing-3 §3.2.1), and
@@ -2285,8 +2284,7 @@ bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
        height is what they compute, and css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized
        Boxes" has a percentage cyclic through it "behave as auto". */
     if (cb.box == UV_CB_GRID_AREA) {
-        layout_job_context_taint();
-        return layout_job_grid_rows_sizing(cb.element);
+        return sizing_context_has(cb.element);
     }
     /* §17.4's WRAPPER ANSWERS TRUE OUTRIGHT AND THE RECURSION STOPS AT IT, which is the section's own
        parenthesis rather than an assumption about tables: `height` is a non-inheritable property §17.4 does
@@ -2342,8 +2340,7 @@ static bool uv_height_is_given(lxb_dom_element_t *el)
     if (flex == NULL) {
         grid = uv_grid_item_container(el);
         if (grid == NULL || uv_grid_item_fits_content(el, grid, true)) return false;
-        layout_job_context_taint();
-        return !layout_job_grid_rows_sizing(grid);
+        return !sizing_context_has(grid);
     }
     if (uv_column_container(el, box) != NULL) {
         if (!uv_height_is_definite(flex) && !uv_item_is_inflexible(el)) return false;
@@ -2351,8 +2348,7 @@ static bool uv_height_is_given(lxb_dom_element_t *el)
         if (!uv_item_stretches(el, box, true)) return false;
         if (uv_definite_stretching_container(el) != NULL) return true;
     }
-    layout_job_context_taint();
-    return !layout_job_flex_lines_sizing(flex);
+    return !sizing_context_has(flex);
 }
 
 /* css-sizing-3 §2.1's "definite" of `el`'s height, which a percentage of its content resolves against: a declared one, one
@@ -2410,8 +2406,7 @@ static bool uv_cb_height_compute(lxb_dom_element_t *el, CssPx *out)
     /* css-grid-1 §3.3's grid area, whose height is its rows' (core/layout/grid_track.h): definite once they are
        sized, and no basis while they are, as the predicate above states. */
     if (cb.box == UV_CB_GRID_AREA) {
-        layout_job_context_taint();
-        if (layout_job_grid_rows_sizing(cb.element)) return false;
+        if (sizing_context_has(cb.element)) return false;
         *out = grid_item_area_block_size(cb.element, lxb_dom_interface_node(el));
         return true;
     }
@@ -2608,7 +2603,7 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
 
     /* css-grid-1 §6.6: "If the item's preferred size in the relevant axis is definite, then the specified size
        suggestion is that size. It is otherwise undefined." A percentage height has no basis while the area's
-       rows are being sized (core/layout/layout_job.h's grid row context), so the content size suggestion
+       rows are being sized (core/layout/sizing_context.h), so the content size suggestion
        answers there, as for `auto`. */
     if (pct && !vertical) basis = used_value_containing_block_width(el);
     if (pct && vertical) pct = used_value_containing_block_height(el, &basis);
@@ -2636,10 +2631,10 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
             }
             else if (vertical) {
                 /* The size the item had for its rows, whose percentages its stretched height is no basis of. */
-                unsigned outer = layout_job_grid_rows_enter(grid);
+                SizingContext outer = sizing_context_enter(grid);
 
                 m = used_value_block_level_content_px(el, true);
-                layout_job_grid_rows_leave(grid, outer);
+                sizing_context_leave(grid, outer);
             }
             else m = grid_item_content_size_suggestion_inline(grid, el);
         }
@@ -3040,8 +3035,7 @@ bool used_value_height_is_definite_for_ratio(lxb_dom_element_t *el)
     lxb_dom_element_t *column = uv_column_container(el, uv_box_kind(el));
 
     if (column != NULL) {
-        layout_job_context_taint();
-        return !layout_job_flex_lines_sizing(column);
+        return !sizing_context_has(column);
     }
     return !used_value_height_behaves_as_auto(el) || uv_definite_stretching_container(el) != NULL ||
            uv_grid_item_stretched_by_area(el, uv_box_kind(el));
@@ -3103,8 +3097,7 @@ bool used_value_height_is_container_sized(lxb_dom_element_t *el)
     lxb_dom_element_t *grid = box == UV_BOX_ITEM ? uv_grid_item_container(el) : NULL;
 
     if (grid != NULL) {
-        layout_job_context_taint();
-        return !layout_job_grid_rows_sizing(grid) && !uv_grid_item_fits_content(el, grid, true);
+        return !sizing_context_has(grid) && !uv_grid_item_fits_content(el, grid, true);
     }
     return uv_ratio_height_is_fixed(el) ||
            (uv_flex_item_container(el, box) != NULL && uv_item_stretches(el, box, true));
@@ -3361,7 +3354,7 @@ static CssPx uv_grid_item_auto_margin(lxb_dom_element_t *el, bool vertical, CssL
     DCHECK(name != NULL && opposite != NULL, "a grid item's auto margin was resolved without its pair's names");
     if (vertical) {
         if (!used_value_containing_block_height(el, &area)) {
-            DCHECK(layout_job_grid_rows_sizing(uv_grid_item_container(el)),
+            DCHECK(sizing_context_has(uv_grid_item_container(el)),
                    "a grid area's height came back indefinite outside its rows' sizing; css-grid-1 §11 makes "
                    "it definite once they are sized");
             return css_px(0.0);
@@ -4221,8 +4214,7 @@ static bool uv_flex_item_main_size(lxb_dom_element_t *el, UvBox box, bool vertic
     if (vertical && !used_value_height_behaves_as_auto(el)) {
         /* While the lines are sized a percentage of the item's content resolves against the declared size, which the
            measurement is of. */
-        layout_job_context_taint();
-        if (layout_job_flex_lines_sizing(container)) {
+        if (sizing_context_has(container)) {
             content = used_value_block_level_content_px(el, true);
             *out = uv_is_border_box(el) ? css_px_add(content, uv_surround_total(uv_surround(el, true))) : content;
             return true;

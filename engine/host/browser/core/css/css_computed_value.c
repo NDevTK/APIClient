@@ -4780,11 +4780,14 @@ static CssComputedValue cv_value(lxb_dom_element_t *el, CssPropertyId id)
     css_computed_style_require_record();
     if (css_computed_style_find(el, id, &v)) return v;
     cv_chain(el, id, &c);
+    /* What a value is derived with (a glyph measured for `ch`) is no answer's cost, as a cascaded style's collection is. */
+    layout_cost_open_none();
     for (i = 0; i < c.n; i++)
         if (!css_computed_style_ask(c.v[i], id, &v)) {
             v = cv_derive(c.v[i], id);
             css_computed_style_answer(c.v[i], id, &v);
         }
+    layout_cost_close_none();
     cv_chain_free(&c);
     return css_computed_style_held(el, id);
 }

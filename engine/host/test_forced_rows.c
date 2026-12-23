@@ -1216,19 +1216,21 @@ int s_num(const char *js, const char *sink, const char *src, const char *key) {
  * emitted no entry for one still emitted entries — the assert is that the array this is reading is an @S
  * array at all. */
 int s_stage(const char *js, const char *sink, const char *src) {
-    static const char PARKED[] = ",\"search\":\"parked\",\"tried\":";
+    static const char *const UNFIRED[] = { ",\"search\":\"parked\",\"tried\":", ",\"search\":\"over\",\"tried\":" };
+    size_t shape = 0;
     const char *e;
 
     if (!s_entry(js, NULL, sink, src, 1, &e)) return S_UNSEEN;
     e += strlen("\"sink\":\"\",\"source\":\"\"") + strlen(sink) + strlen(src);
     if (!strncmp(e, ",\"poc\":", 7)) return S_FIRED;
-    DCHECK(!strncmp(e, PARKED, sizeof PARKED - 1),
-           "an @S entry is neither of the two shapes solve.h declares — it carries no `poc` and no parked "
+    while (shape < COUNTOF(UNFIRED) && strncmp(e, UNFIRED[shape], strlen(UNFIRED[shape]))) shape++;
+    DCHECK(shape < COUNTOF(UNFIRED),
+           "an @S entry is neither of the two shapes solve.h declares — it carries no `poc` and no unfired "
            "search, so the report has a third state this row would silently score as never having run");
     if (s_num(js, sink, src, "escaped") > 0) return S_ESCAPED;
     if (s_num(js, sink, src, "reached") > 0) return S_ARRIVED;
     if (s_num(js, sink, src, "turns")   > 0) return S_RAN;
-    return atoi(e + sizeof PARKED - 1) > 0 ? S_SEEDED : S_SEEN;
+    return atoi(e + strlen(UNFIRED[shape])) > 0 ? S_SEEDED : S_SEEN;
 }
 
 

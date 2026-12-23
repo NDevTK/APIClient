@@ -2548,6 +2548,11 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/requestsink.h"
 #include "fixture/scriptsrc.h"
 #include "fixture/hostappend.h"
+#include "fixture/attrsink.h"
+#include "fixture/framesink.h"
+#include "fixture/stateattack.h"
+#include "fixture/firecond.h"
+#include "fixture/xhrsink.h"
 #include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
@@ -3952,6 +3957,11 @@ TF_DOCS[] = {
     { "requestsink", HTML_REQUESTSINK },
     { "scriptsrc", HTML_SCRIPTSRC },
     { "hostappend", HTML_HOSTAPPEND },
+    { "attrsink", HTML_ATTRSINK },
+    { "framesink", HTML_FRAMESINK },
+    { "stateattack", HTML_STATEATTACK },
+    { "firecond", HTML_FIRECOND },
+    { "xhrsink", HTML_XHRSINK },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },
     { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },

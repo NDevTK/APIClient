@@ -18,6 +18,7 @@
 #include "core/frame/csp_directive_list.h"
 #include "core/frame/policy_container.h"
 #include "core/html/event_handler_attribute.h"
+#include "solver/dom_cow.h"
 
 /* §8.1.8.2's THIRD table is "exposed on all body and frameset elements", so the membership question needs the
    element's TYPE. It is the same test core/html/html_element.c makes for §8.1.8.1's determine the target of an
@@ -84,7 +85,8 @@ static void eha_apply(JSContext *ctx, lxb_dom_element_t *el, lxb_dom_node_t *n, 
         /* Steps 5.2, 5.3, 5.5 and 5.6. Step 5.4's location, the script position that set the attribute, is not
            carried: only the report of a handler that does not parse reads it, which is the named residual in
            core/events/event_target.c's handler_current_run. */
-        event_target_set_uncompiled_handler(ctx, target, index, value, value_len);
+        event_target_set_uncompiled_handler(ctx, target, index, value, value_len,
+                                            dom_cow_attr_taint(el, event_target_handler_attribute_name(index)));
     }
     JS_FreeValue(ctx, target);
 }

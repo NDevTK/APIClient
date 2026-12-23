@@ -791,6 +791,57 @@ static void cj_receive(JSContext *ctx, const UrlRecord *uri, const char *s, size
     cj_store(ctx, uri, name, name_len, value, value_len, value_js, &a, http_api);
 }
 
+/* The next cookie of cookie-string `*p`, its name `*name`/`*nlen` and whole length answered, `*p` left after its
+   separator (NULL at the end). */
+static size_t cj_string_next(const char **p, const char **name, size_t *nlen)
+{
+    const char *at = *p, *end = strstr(at, "; "), *eq;
+    size_t n = end ? (size_t)(end - at) : strlen(at);
+
+    eq = memchr(at, '=', n);
+    *name = at;
+    *nlen = eq ? (size_t)(eq - at) : 0;
+    *p = end ? end + 2 : NULL;
+    return n;
+}
+
+bool cookie_jar_string_holds(const char *s)
+{
+    while (s) {
+        const char *name, *value, *t;
+        size_t nlen, vlen, n = cj_string_next(&s, &name, &nlen), tn;
+
+        if (n == 0) return false;
+        value = nlen ? name + nlen + 1 : name;
+        vlen = nlen ? n - nlen - 1 : n;
+        if (!nlen && *name == '=') return false;   /* the retrieval spells an empty name with no "=" */
+        for (size_t i = 0; i < n; i++)
+            if (name[i] == ';' || (unsigned char)name[i] < 0x20 || name[i] == 0x7F) return false;
+        t = name; tn = nlen; cj_trim(&t, &tn);
+        if (tn != nlen) return false;
+        t = value; tn = vlen; cj_trim(&t, &tn);
+        if (tn != vlen || nlen + vlen > 4096) return false;
+    }
+    return true;
+}
+
+unsigned cookie_jar_string_setters(const UrlHost *host, const char *s)
+{
+    const char *suffix = public_suffix_of(host);
+    unsigned by = COOKIE_SET_BY_PLAIN_HTTP;
+
+    if (suffix && !host_is_public_suffix(host)) by |= COOKIE_SET_BY_SUBDOMAIN;
+    while (s) {
+        const char *name;
+        size_t nlen;
+
+        (void)cj_string_next(&s, &name, &nlen);
+        if (nlen >= 7 && cj_ci_eq(name, 7, "__host-")) by = 0;
+        if (nlen >= 9 && cj_ci_eq(name, 9, "__secure-")) by &= ~(unsigned)COOKIE_SET_BY_PLAIN_HTTP;
+    }
+    return by;
+}
+
 void cookie_jar_receive(JSContext *ctx, const UrlRecord *uri, JSValueConst set_cookie)
 {
     JSValue ex = JS_UNDEFINED;
