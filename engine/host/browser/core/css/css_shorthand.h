@@ -43,6 +43,8 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
    types (its parser is the grammar) and for a CSS custom property (`--brand`, whose value is by definition
    whatever the author wrote). */
 bool css_shorthand_validates_longhand(const char *longhand);
+/* Whether `value` is a keyword of `longhand`, one whose values are keywords this component owns where lexbor's grammar has fewer. */
+bool css_shorthand_is_own_keyword(const char *longhand, const char *value);
 
 /* The SPECIFIED value the declaration `longhand: value` gives `longhand` itself, put through that grammar:
    canonicalized where the grammar is a keyword, verbatim where it is a length. NULL when the value does not
