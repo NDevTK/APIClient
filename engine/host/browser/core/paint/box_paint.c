@@ -1947,12 +1947,20 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
     }
     /* An outermost `svg` (SVG 2 §8.12): its content is SVG's own rendering model, core/paint/svg_paint.h's. */
     if (n->ns == LXB_NS_SVG) {
-        CssPx box[4];
+        const double own[2] = { used_value_content_px(el, false).px, used_value_content_px(el, true).px };
+        const DisplayState prior = st->out->state;
+        DisplayRRect edge;
+        CssPx box[4], unused[4];
 
         bp_content_box_origin(st, el, &box[0], &box[1]);
         box[2] = used_value_content_px(el, false);
         box[3] = used_value_content_px(el, true);
+        if (scroll_container_content_clip_is(el)) {
+            bp_object_box(st, el, own, unused, &edge);
+            display_list_narrow_clip(st->out, &edge);
+        }
         if (svg_paint_outermost(el, box, st->out) == 0) bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
+        (void)display_list_set_state(st->out, prior);
         return true;
     }
     DFAIL("CSS 2.1 §E.2 \"Painting order\"'s \"the replaced content, atomically\" was offered for an element "

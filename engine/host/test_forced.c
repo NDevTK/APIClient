@@ -2766,6 +2766,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gridrowmin.h"
 #include "fixture/subgrid.h"
 #include "fixture/svgtext.h"
+#include "fixture/inlinesvg.h"
 #include "fixture/svgclientrects.h"
 #include "fixture/varrollback.h"
 #include "fixture/mathnumber.h"
@@ -3743,6 +3744,7 @@ TF_DOCS[] = {
     { "gridrowmin", HTML_GRIDROWMIN },
     { "subgrid", HTML_SUBGRID },
     { "svgtext", HTML_SVGTEXT },
+    { "inlinesvg", HTML_INLINESVG },
     { "svgclientrects", HTML_SVGCLIENTRECTS },
     { "varrollback", HTML_VARROLLBACK },
     { "mathnumber", HTML_MATHNUMBER },
