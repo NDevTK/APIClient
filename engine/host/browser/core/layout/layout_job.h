@@ -371,6 +371,9 @@ void layout_job_line_metrics_charge(size_t n);
 /* True with `*out` written when the current job's memo holds stacked question `q`'s answer in the current sizing
    context; it pushes nothing and re-derives nothing, so a dev check may call it inside an unpriced span. */
 bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out);
+/* The bars container `of`, an element or a document's node, had as the job first asked, which `read` then tells: one pair for all
+   the job computes, whatever scroll_bars_keep has written since. */
+int layout_job_last_bars(const lxb_dom_node_t *of, int (*read)(const lxb_dom_node_t *of));
 /* What the job has answered LAYOUT_Q_SCROLL_BARS question `q` in the current sizing context, for the context's own answers, which
    no computation has asked; false where it has not. It outlives a shed of the answers, since which of them hold turns on it.
    Two containers' answers may hold on each other's, one's found while the other was tried: they do where each has the bars the

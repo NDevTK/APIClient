@@ -31,6 +31,7 @@
 #include "core/html/nonce_attribute.h"
 #include "core/dom/aria_mixin.h"
 #include "core/dom/element_scroll_position.h"
+#include "core/layout/scroll_bars.h"
 #include "core/dom/name_intern.h"   /* stores an element's three names as given */
 #include "core/dom/node_interface.h" /* the C struct of an element's interface */
 #include "core/dom/element_view.h"
@@ -2720,6 +2721,7 @@ void element_init(JSContext *ctx)
     /* WAI-ARIA's ARIAMixin. */
     aria_mixin_init(ctx);
     element_scroll_position_init(ctx);   /* CSSOM View §6's scroll position */
+    scroll_bars_init(ctx);
 
     idl_indexed_init(ctx);      /* the class indexed interfaces are built on */
     attr_init(ctx);             /* §4.9.2 Attr, for node type 2 */
@@ -2908,6 +2910,7 @@ void element_free(JSRuntime *rt)
     idl_indexed_free(rt);
     aria_mixin_free(rt);   /* its reflections go with the registry below */
     element_scroll_position_free(rt);
+    scroll_bars_free(rt);
     /* the prototypes are released with their realms */
     g_reflect_n = 0;
     /* Last of the components: it empties the table of wrappers, which those above still ask. */
