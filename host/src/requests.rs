@@ -132,6 +132,14 @@ impl Rendezvous {
     pub fn req(&self) -> u32 {
         self.req
     }
+
+    /// The Document a navigation's fetch is for, by the name the instance gave it.
+    pub fn document(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Document(d) => Some(d),
+            Kind::Xhr => None,
+        }
+    }
 }
 
 enum Kind {
@@ -508,6 +516,7 @@ pub fn answer(
             cache_mode: CacheMode::Default,
             not_before,
             client: Some(doc.clone()),
+            again: false,
             asker: role.into(),
             asks_redirects: true,
         },
@@ -762,6 +771,7 @@ fn answer_xhr_send(
             cache_mode: CacheMode::Default,
             not_before,
             client: Some(doc.clone()),
+            again: false,
             asker: role.into(),
             asks_redirects: false,
         },

@@ -1,7 +1,7 @@
-/* core/frame/open_again.h — the attacker opening its attack's address again in a new window.
+/* core/frame/open_again.h — the attacker opening this page's address again in a new window.
  *
- * HTML §7.2.2.1's window open steps, run by an attacker page with the address it opened this traversable at
- * (window_proxy_opened_address) as `url` and no handle on the page's own window: a fresh top-level traversable whose document is a second load of the same address. It
+ * HTML §7.2.2.1's window open steps, run by an attacker page with this page's address as `url` and no handle on
+ * the page's own window: a fresh top-level traversable whose document is a second load of the same address. It
  * needs no handle and survives COOP, so it is the attacker's most general way to load the page again, and it is
  * how a value the first load stored reaches code the second load runs.
  *
@@ -16,7 +16,8 @@
 #include <stdbool.h>
 #include "quickjs.h"
 
-/* Whether an attack opens this realm's traversable, at an HTTP(S) URL, which another site's window.open can load. */
+/* Can an attacker open this realm's page again: its document is the top-level page of this instance and its
+   address is an HTTP(S) URL, which another site's window.open can load. */
 bool open_again_available(JSContext *ctx);
 
 /* A frame performing the open on the running flow: the second document is enqueued as a document-load job of

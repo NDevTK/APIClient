@@ -6151,7 +6151,6 @@ int solve_count(void) { return g_sinks_n; }
 
 void solve_free(void) {
     g_proof_marker = 0;
-    attack_free();
     /* The eval seam is given back first: the engine announces every evaluation while a hook is installed, and
        everything below frees the store add_pending writes into, so a later eval would detect into freed memory.
        NULL is the registration's word for "no host is listening". */

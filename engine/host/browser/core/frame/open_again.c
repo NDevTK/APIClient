@@ -9,6 +9,7 @@
 #include "core/dom/document.h"
 #include "core/frame/navigable.h"
 #include "core/frame/open_again.h"
+#include "core/frame/session_history.h"
 #include "core/frame/window_proxy.h"
 #include "core/storage/storage_shed.h"
 
@@ -22,30 +23,46 @@ typedef struct {
     JSStepHdr hdr;   /* first — the driver writes the def and the operand bounds through it */
 } OpenAgainFlow;
 
-/* The address the attacker opened this realm's traversable at, borrowed, or NULL for a navigable it did not open. */
-static const char *opened_address(JSContext *ctx)
+/* The active entry's address, owned, or NULL when the realm has no top-level page to open again. */
+static char *page_address(JSContext *ctx)
 {
     JSValueConst proxy = document_window_proxy(ctx);
-    const char *a;
+    JSValue url;
+    const char *s;
+    char *out = NULL;
 
     if (!window_proxy_is(proxy) || window_proxy_is_remote(proxy)) return NULL;
-    a = window_proxy_opened_address(proxy);
-    return a && (!strncmp(a, "https:", 6) || !strncmp(a, "http:", 5)) ? a : NULL;
+    url = session_history_active_entry_url(ctx);
+    s = document_address_example(ctx, url);
+    if (!strncmp(s, "https:", 6) || !strncmp(s, "http:", 5)) {
+        out = strdup(s);
+        CHECK(out != NULL, "open again: OOM copying the page's address");
+    }
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, url);
+    return out;
 }
 
-bool open_again_available(JSContext *ctx) { return opened_address(ctx) != NULL; }
+bool open_again_available(JSContext *ctx)
+{
+    char *addr = page_address(ctx);
+    bool ok = addr != NULL;
+
+    free(addr);
+    return ok;
+}
 
 static int open_again_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     OpenAgainFlow *s = st;
-    const char *addr;
+    char *addr;
 
     (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     STEP_DISPATCH(OAG_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(OAG_OPEN);
-    addr = opened_address(ctx);
+    addr = page_address(ctx);
     DCHECK(addr != NULL, "the page was opened again in a realm open_again_available refuses");
     if (!addr) return JS_STEP_DONE;
     /* The new traversable's own state before its document exists: an empty session shed and a name the
@@ -53,6 +70,7 @@ static int open_again_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
     storage_shed_session_forget(ctx);
     window_proxy_name_forget(ctx, document_window_proxy(ctx));
     navigable_open_again_load(ctx, addr);
+    free(addr);
     return JS_STEP_DONE;
 }
 

@@ -11,6 +11,7 @@
 #include "core/agent_state.h"
 #include "core/animation/animation.h"
 #include "core/animation/animation_timeline.h"
+#include "core/animation/animation_holder.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_interpolation.h"
 #include "core/animation/css_transition_events.h"
@@ -180,18 +181,24 @@ static int ct_matching(const CtLists *l, const char *prop)
     return -1;
 }
 
+/* Whether a listed property is a longhand of CSSOM §2 "Terminology"'s supported set here (`vertical-align` is a shorthand). */
+static bool ct_supported(const char *prop)
+{
+    return cssom_supported_css_property_named(prop) != NULL && !css_shorthand_is_shorthand(prop);
+}
+
 /* `prop`'s computed value on `el` as the text Level 1 §3 compares, a length's being its example, which is what C
    compares. OWNED. */
 static char *ct_value(lxb_dom_element_t *el, const char *prop)
 {
-    return css_computed_serialize(el, css_property_id_of(prop));
+    return css_computed_text(el, prop);
 }
 
 /* ---- the before-change style ------------------------------------------------------------------------------- */
 
 /* Level 1 §3's before-change style is "the computed values of all properties on the element as of the previous style
    change event". Only an interpolable longhand starts a transition, so an element the event found rendered holds, on its
-   wrapper, one text of the longhands css_interpolation_property_at lists that this engine computes: in that order, a field
+   wrapper, one text of the longhands css_interpolation_property_at lists that this engine supports: in that order, a field
    per property whose value its declarations and its inheritance decide. A property with no field is one that is not
    inherited and that nothing on the element declares, whose value is the initial one computed
    (css_cascade_pass_initial_box).
@@ -281,7 +288,8 @@ static void ct_declared(lxb_dom_element_t *el, CtSet *own)
         const char *reader = ct_reader_of(name);
         int k = css_interpolation_property_index(name);
 
-        if (k >= 0 && css_computed_models(name)) ct_set_add(own, (size_t)k);
+        /* `border` resets `border-image-*`, longhands outside the supported set. */
+        if (k >= 0 && ct_supported(name)) ct_set_add(own, (size_t)k);
         if (reader != NULL) ct_set_add(own, (size_t)css_interpolation_property_index(reader));
     }
 }
@@ -298,7 +306,7 @@ static char *ct_style_text(lxb_dom_element_t *el, const char *parent)
 
     ct_declared(el, &own);
     for (f.at = 0; parent == NULL && (name = css_interpolation_property_at(f.at)) != NULL; f.at++)
-        if (css_computed_models(name) && css_property_id_inherited(css_property_id_of(name))) ct_set_add(&own, f.at);
+        if (ct_supported(name) && css_property_inherited(name)) ct_set_add(&own, f.at);
     p = parent != NULL ? parent : "";
     more = ct_field_next(&p, &up);
     ct_text_put(&t, "", 0);
@@ -312,7 +320,7 @@ static char *ct_style_text(lxb_dom_element_t *el, const char *parent)
             DCHECKF(strchr(v, CT_FIELD) == NULL, "`%s` computed to a value holding the field separator", name);
             ct_field_put(&t, &f);
             free(v);
-        } else if (more && up.at == f.at && css_property_id_inherited(css_property_id_of(name))) {
+        } else if (more && up.at == f.at && css_property_inherited(name)) {
             ct_field_put(&t, &up);
         }
     }
@@ -332,7 +340,7 @@ static char *ct_style_value(lxb_dom_element_t *el, const char *style, size_t k)
         CHECK(v != NULL, "CSS Transitions: OOM reading a before-change value");
         return v;
     }
-    DCHECKF(!css_property_id_inherited(css_property_id_of(name)), "a before-change style holds no value of `%s`, which is "
+    DCHECKF(!css_property_inherited(name), "a before-change style holds no value of `%s`, which is "
             "inherited", name);
     return ct_value(css_cascade_pass_initial_box(el), name);
 }
@@ -367,7 +375,7 @@ static void ct_style_check(lxb_dom_element_t *el, const char *style)
         for (k = 0; (name = css_interpolation_property_at(k)) != NULL; k++) {
             char *now, *held;
 
-            if (!css_computed_models(name)) continue;
+            if (!ct_supported(name)) continue;
             now = ct_value(el, name);
             held = ct_style_value(el, style, k);
             DCHECKF(strcmp(now, held) == 0, "a before-change style says `%s: %s` where the element computes `%s`: name what "
@@ -422,11 +430,11 @@ static void ct_style_hold(JSContext *ctx, JSValueConst wrap, const char *style)
 
 /* ---- starting, completing and canceling --------------------------------------------------------------------- */
 
-/* Level 1 §3's start a transition of `prop` from `start` to `end` on the element `wrap`, its timing item `i`'s,
+/* Level 1 §3's start a transition of `prop` from `start` to `end` on `el`, its timing item `i`'s,
    with Level 2 §3.2's `generation`, the reversing-adjusted start value `reversing` and the reversing shortening
    factor `factor` (§3.1 "Faster reversing of interrupted transitions"), which scales the duration and a negative
    delay. OWNED: the CSSTransition. */
-static JSValue ct_start(JSContext *ctx, JSValueConst wrap, const CtLists *l, int i, const char *prop,
+static JSValue ct_start(JSContext *ctx, lxb_dom_element_t *el, const CtLists *l, int i, const char *prop,
                         const char *start, const char *end, int32_t generation, const char *reversing,
                         double factor)
 {
@@ -449,7 +457,6 @@ static JSValue ct_start(JSContext *ctx, JSValueConst wrap, const CtLists *l, int
     JS_SetPropertyStr(ctx, fx, "iterationStart", JS_NewFloat64(ctx, 0));
     JS_SetPropertyStr(ctx, fx, "direction", JS_NewString(ctx, "normal"));
     JS_SetPropertyStr(ctx, fx, "fill", JS_NewString(ctx, "backwards"));
-    JS_SetPropertyStr(ctx, fx, "target", JS_DupValue(ctx, wrap));
     keyframe_declare(keyframe_list_add(&frames, 0, "linear", KEYFRAME_COMPOSITE_AUTO), prop, start);
     keyframe_declare(keyframe_list_add(&frames, 1, "linear", KEYFRAME_COMPOSITE_AUTO), prop, end);
     text = keyframe_list_text(&frames);
@@ -460,7 +467,7 @@ static JSValue ct_start(JSContext *ctx, JSValueConst wrap, const CtLists *l, int
     /* CSS Transitions Level 2 §4.1: "not added to the global animation list when they are created". */
     a = animation_create(ctx, proto, tl, fx, false);
     slots = animation_slots(ctx, a);
-    JS_SetPropertyStr(ctx, slots, "owner", JS_DupValue(ctx, wrap));
+    animation_holder_own(ctx, a, el);
     JS_SetPropertyStr(ctx, slots, "cssTransitionProperty", JS_NewString(ctx, prop));
     JS_SetPropertyStr(ctx, slots, "cssTransitionEnd", JS_NewString(ctx, end));
     JS_SetPropertyStr(ctx, slots, "cssTransitionReversingStart", JS_NewString(ctx, reversing));
@@ -520,7 +527,7 @@ static double ct_slot_number(JSContext *ctx, JSValueConst animation, const char 
 /* Level 1 §3's arms for a running transition `run` of `prop` whose end value is not `after`, with matching item
    `idx`: cancel it, and start a reversed (§3.1) or a new transition from its current value where that value and
    `after` are transitionable and differ. */
-static void ct_interrupt(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb_dom_element_t *el,
+static void ct_interrupt(JSContext *ctx, JSValueConst rec, lxb_dom_element_t *el,
                          const CtLists *l, const char *prop, const char *after, int idx, JSValueConst run)
 {
     JSValue running = ct_get(ctx, rec, "running"), rs = ct_slot(ctx, run, "cssTransitionReversingStart");
@@ -543,9 +550,9 @@ static void ct_interrupt(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lx
                `after`, so the arm above has already cancelled it. */
             DCHECK(factor > 0, "a reversal reached a shortening factor of 0 with the current value unequal to the "
                                "after-change value");
-            ct_run(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, end, factor));
+            ct_run(ctx, running, prop, ct_start(ctx, el, l, idx, prop, current, after, gen, end, factor));
         } else {
-            ct_run(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, current, 1));
+            ct_run(ctx, running, prop, ct_start(ctx, el, l, idx, prop, current, after, gen, current, 1));
         }
     }
     free(current);
@@ -560,7 +567,7 @@ static void ct_interrupt(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lx
 /* Level 1 §3's steps for one property `prop` of `el` whose before-change value is `b` (NULL where the element
    has no before-change style) and after-change value is `after`, both borrowed, with matching item `idx` (-1
    for none). */
-static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb_dom_element_t *el,
+static void ct_property(JSContext *ctx, JSValueConst rec, lxb_dom_element_t *el,
                         const CtLists *l, const char *prop, const char *b, const char *after, int idx)
 {
     JSValue running = ct_get(ctx, rec, "running"), completed = ct_get(ctx, rec, "completed");
@@ -589,7 +596,7 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb
             JS_ToInt32(ctx, &gen, g);
             JS_FreeValue(ctx, g);
             ct_delete(ctx, completed, prop);
-            ct_run(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, b, after, gen, b, 1));
+            ct_run(ctx, running, prop, ct_start(ctx, el, l, idx, prop, b, after, gen, b, 1));
         } else if (c != NULL && strcmp(c, after) != 0) {
             ct_delete(ctx, completed, prop);
         }
@@ -597,7 +604,7 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb
     if (JS_IsObject(run) && idx < 0) {
         ct_cancel(ctx, running, prop);
     } else if (JS_IsObject(run) && !ct_slot_is(ctx, run, "cssTransitionEnd", after)) {
-        ct_interrupt(ctx, wrap, rec, el, l, prop, after, idx, run);
+        ct_interrupt(ctx, rec, el, l, prop, after, idx, run);
     }
     if (c != NULL && idx < 0) ct_delete(ctx, completed, prop);
     JS_FreeCString(ctx, c);
@@ -632,13 +639,14 @@ static void ct_set_add_keys(JSContext *ctx, CtSet *into, JSValueConst set)
 
 JSValue css_transitions_running(JSContext *ctx, lxb_dom_element_t *el)
 {
-    JSValueConst wrap = node_wrap_peek(lxb_dom_interface_node(el));
+    JSValue holder = animation_holder_peek(ctx, el);
     JSValue out = JS_NewArrayInternal(ctx), rec, running, keys, len;
     uint32_t n = 0, i;
 
-    /* Only an element the style change event updated holds a record, and it wrapped the element to hold it. */
-    if (!JS_IsObject(wrap)) return out;
-    rec = ct_record(ctx, wrap, false);
+    /* Only an element the style change event updated holds a record. */
+    if (!JS_IsObject(holder)) return out;
+    rec = ct_record(ctx, holder, false);
+    JS_FreeValue(ctx, holder);
     if (!JS_IsObject(rec)) return out;
     running = ct_get(ctx, rec, "running");
     keys = ct_keys(ctx, running);
@@ -662,15 +670,14 @@ JSValue css_transitions_running(JSContext *ctx, lxb_dom_element_t *el)
 /* Level 2 §3: an element not rendered runs no transition and has no before-change style for the next event. */
 void css_transitions_update_unrendered(lxb_dom_element_t *el)
 {
-    JSValueConst wrap = node_wrap_peek(lxb_dom_interface_node(el));
-    JSContext *ctx;
-    JSValue rec, running, keys, len;
+    JSContext *ctx = ct_realm(el);
+    JSValue holder = animation_holder_peek(ctx, el), rec, running, keys, len;
     uint32_t n = 0, i;
 
-    if (!JS_IsObject(wrap)) return;
-    ctx = ct_realm(el);
-    ct_style_hold(ctx, wrap, NULL);
-    rec = ct_record(ctx, wrap, false);
+    if (!JS_IsObject(holder)) return;
+    ct_style_hold(ctx, holder, NULL);
+    rec = ct_record(ctx, holder, false);
+    JS_FreeValue(ctx, holder);
     if (!JS_IsObject(rec)) return;
     running = ct_get(ctx, rec, "running");
     keys = ct_keys(ctx, running);
@@ -697,9 +704,8 @@ void css_transitions_update_unrendered(lxb_dom_element_t *el)
 void css_transitions_update(lxb_dom_element_t *el)
 {
     JSContext *ctx = ct_realm(el);
-    JSValue wrap, rec;
+    JSValue holder, rec, up;
     lxb_dom_element_t *parent;
-    JSValueConst up;
     const char *held, *inherited = NULL;
     char *style;
     CtSet asked = { { 0 } };
@@ -713,11 +719,12 @@ void css_transitions_update(lxb_dom_element_t *el)
     }
     /* The parent was updated before `el` in tree order; one the event does not walk (a slot) holds no style. */
     parent = css_parent_element(el);
-    up = parent != NULL ? node_wrap_peek(lxb_dom_interface_node(parent)) : JS_UNDEFINED;
+    up = parent != NULL ? animation_holder_peek(ctx, parent) : JS_UNDEFINED;
     if (JS_IsObject(up)) inherited = ct_style_held(ctx, up);
-    wrap = node_wrap(ctx, lxb_dom_interface_node(el));
-    rec = ct_record(ctx, wrap, false);
-    held = ct_style_held(ctx, wrap);
+    JS_FreeValue(ctx, up);
+    holder = animation_holder(ctx, el);
+    rec = ct_record(ctx, holder, false);
+    held = ct_style_held(ctx, holder);
     style = ct_style_text(el, inherited);
     ct_style_check(el, style);
     if (held != NULL) ct_style_differs(held, style, &asked);
@@ -750,12 +757,12 @@ void css_transitions_update(lxb_dom_element_t *el)
             idx = ct_matching(&l, p);
             if (!JS_IsObject(rec)) {
                 if (idx < 0) continue;
-                rec = ct_record(ctx, wrap, true);
+                rec = ct_record(ctx, holder, true);
                 ct_generation_next(ctx, rec);
             }
             before = held != NULL ? ct_style_value(el, held, k) : NULL;
             after = ct_value(el, p);
-            ct_property(ctx, wrap, rec, el, &l, p, before, after, idx);
+            ct_property(ctx, rec, el, &l, p, before, after, idx);
             free(before);
             free(after);
         }
@@ -765,18 +772,36 @@ void css_transitions_update(lxb_dom_element_t *el)
         css_computed_list_free(&l.delay);
     }
     /* The after-change style is the next event's before-change style. */
-    if (held == NULL || strcmp(held, style) != 0) ct_style_hold(ctx, wrap, style);
+    if (held == NULL || strcmp(held, style) != 0) ct_style_hold(ctx, holder, style);
     free(style);
     JS_FreeCString(ctx, held);
     JS_FreeCString(ctx, inherited);
     JS_FreeValue(ctx, rec);
-    JS_FreeValue(ctx, wrap);
+    JS_FreeValue(ctx, holder);
+}
+
+bool css_transitions_found_rendered(JSContext *ctx, JSValueConst holder)
+{
+    const char *style = ct_style_held(ctx, holder);
+    const bool found = style != NULL;
+
+    JS_FreeCString(ctx, style);
+    return found;
 }
 
 void css_transitions_removing_steps(JSContext *ctx, JSValueConst element)
 {
+    static const char *const PSEUDO[] = { "::before", "::after" };
+
     DCHECK(g_rt != NULL, "an element's removing steps reached CSS transitions before CSSTransition was declared");
     ct_style_hold(ctx, element, NULL);
+    for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++) {
+        JSValue name = JS_NewString(ctx, PSEUDO[i]), holder = animation_holder_for(ctx, element, name, false);
+
+        if (JS_IsObject(holder)) ct_style_hold(ctx, holder, NULL);
+        JS_FreeValue(ctx, holder);
+        JS_FreeValue(ctx, name);
+    }
 }
 
 /* ---- CSS Transitions Level 2 §4.1 composite order -------------------------------------------------------------- */
@@ -841,6 +866,7 @@ int css_transitions_order(JSContext *ctx, JSValueConst a, JSValueConst b)
 
     DCHECK(JS_IsObject(oa) && JS_IsObject(ob), "CSS Transitions §4.1 ordered a transition with no owning element");
     r = css_animations_tree_order(node_of(oa), node_of(ob));
+    if (r == 0) r = css_animations_pseudo_order(ctx, a, b);
     if (r == 0) {
         JSValue ga = ct_slot(ctx, a, "cssTransitionGeneration"), gb = ct_slot(ctx, b, "cssTransitionGeneration");
         int32_t xa = 0, xb = 0;

@@ -364,12 +364,12 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_command(&command);
             Event::Unit
         }
-        Call::SetSeen(seen) => {
-            inst.qjs_set_seen(&seen);
-            Event::Unit
-        }
         Call::WatchProof(marker) => {
             inst.qjs_watch_proof(&marker);
+            Event::Unit
+        }
+        Call::SeatHistoryEntry(record) => {
+            inst.qjs_seat_history_entry(&record);
             Event::Unit
         }
         Call::AdoptEnvironment(lines) => Event::Bytes(inst.qjs_adopt_environment(&lines)),

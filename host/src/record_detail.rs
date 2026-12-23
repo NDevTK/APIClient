@@ -1102,20 +1102,10 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
     if let Some((said, tone)) = run.map(proof_run) {
         l.toned("in your page", said, tone);
     }
-    let attack: serde_json::Value = serde_json::from_str(&f.attack).unwrap_or_default();
-    let opens = || attack.as_array().into_iter().flatten();
     if f.server_claim {
         l.field(
             "only if",
             "the server sends this page at the address the proof opens",
-        );
-        for d in opens().filter_map(|s| s["answeredTo"].as_array()).flatten() {
-            l.field("", &plain_words::answered_to(d));
-        }
-    } else if opens().any(|s| s["opening"] == "untried") {
-        l.field(
-            "seen",
-            "only as you opened it; an opening from another site was not tried",
         );
     }
     l.toned("payload", &f.poc, Tone::Plain);

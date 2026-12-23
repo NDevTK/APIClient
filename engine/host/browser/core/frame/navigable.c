@@ -59,7 +59,6 @@
 #include "solver/world.h"
 #include "solver/paged.h"
 #include "solver/endpoint.h"
-#include "solver/route_seed.h"   /* a page the run navigated to is one of the application's */
 #include "solver/solve.h"
 #include "solver/concolic.h"
 #include "core/dom/node_interface.h"
@@ -924,15 +923,10 @@ enum {
     NAV_LOAD_ARG_REDIRECT,                     /* the zone's token of the redirect that led to it, or JS_NULL */
     NAV_LOAD_ARG_INCOMING_DOCUMENT,            /* the incoming Document's world name, minted when the fetch is
                                                   asked and stated on it; JS_NULL until then */
-    NAV_LOAD_ARG_ATTACKERS,                    /* what of the new Document the attacker's open of it decides: 0 for a
-                                                  navigation, else NAV_LOAD_OPENED and document_url_nav's bits */
     NAV_LOAD_ARG_SCRIPT_RESULT,                /* the String a javascript: URL's program completed with (or the unknown),
                                                   whose job carries this and the proxy alone; JS_NULL for a load */
     NAV_LOAD_ARG_COUNT
 };
-
-/* The load makes the document an attack opens again (document_attacker_opened): a reload of it, or the second open. */
-#define NAV_LOAD_OPENED 8u
 
 /* The job's operand `i`, borrowed. Both entries of the machine are closures over the same captures: the job
    task, called with nothing, and the response task, called with the trusted zone's answer. */
@@ -1484,34 +1478,6 @@ static bool nav_load_refused(JSContext *ctx, const NavLoadState *s, JSValueConst
     return r;
 }
 
-/* The address of the Document of `cctx` that the load `s` of `addr` made at `dest_url`: the value the page computed it from
-   and what of it is the attacker's, while it is still that address, since a redirect gives it the responding server's. A
-   page the run navigated the attack's traversable to is one an attack can open too, by an address of its own, so it is
-   declared as a page of the application (route_seed.h) and is searched from there with its own address as the source.
-   Named residual. Not covered: a page a POST answered, which a load of its address alone does not make. Next diff builds:
-   an attack whose open step submits a form. Absence shows as: a page only a form's POST reaches, whose use of its own
-   address gives no finding. */
-static void nav_load_state_address(JSContext *cctx, const NavLoadState *s, JSValueConst proxy, const char *dest_url,
-                                   const char *addr)
-{
-    JSValueConst url = nav_load_arg(s, NAV_LOAD_ARG_URL);
-    const bool same = !strcmp(dest_url, addr), computed = same && concolic_is(url);
-    const char *opened = window_proxy_opened_address(proxy);
-    uint32_t attackers = 0, bits;
-
-    CHECK(JS_ToUint32(cctx, &attackers, nav_load_arg(s, NAV_LOAD_ARG_ATTACKERS)) == 0,
-          "navigable: a document load does not say what of it is the attacker's");
-    bits = same ? attackers & DOCUMENT_URL_NAV_ALL : 0;
-    if (attackers) document_state_attacker_opened(cctx);
-    if (computed || bits) {
-        document_set_url(cctx, computed ? JS_DupValue(cctx, url) : document_url_value(cctx), bits);
-        session_history_set_active_entry_address(cctx);
-    }
-    if (!attackers && opened && !JS_IsArray(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE)) &&
-        (!strncmp(dest_url, "https:", 6) || !strncmp(dest_url, "http:", 5)))
-        route_seed_declare(cctx, opened, dest_url);
-}
-
 /* The load `s` of `addr` stopped at the redirect that the zone's `answer` states, to `targetv`: it goes on to the target,
    ends with the navigable keeping its document, or gives a frame the error document.
    Named residual. Not covered: a load the zone makes for a peer's Document (a cross-origin child's create, a provision
@@ -1617,10 +1583,6 @@ static void nav_load_script_result(JSContext *ctx, NavLoadState *s, JSValueConst
                       document_is_iframe_srcdoc(ctx), proxy, JS_UNDEFINED, &dom, &load, &s->entity);
     /* The tree the parse builds is one world of an unknown String (core/dom/unknown_markup.h). */
     if (concolic_is(result)) unknown_markup_note(cctx, lxb_dom_interface_node(document_associated(cctx)), result);
-    /* It has the address of the Document it replaces, whose value and provenance stay. */
-    document_set_url(cctx, document_url_value(ctx), document_url_nav(ctx));
-    session_history_set_active_entry_address(cctx);
-    if (document_attacker_opened(document_associated(ctx))) document_state_attacker_opened(cctx);
     session_history_document_navigated(cctx, "replace");   /* §7.4.2.3.2 step 1's historyHandling */
     if (load) document_parse_task_open(ctx, &s->parse, dom, load);
     JS_FreeCString(ctx, body);
@@ -2224,7 +2186,12 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                                      /*is_iframe_srcdoc*/ resource != NULL, proxy, JS_UNDEFINED,
                                      &created_dom, &created_load, &s->entity);
 
-        nav_load_state_address(cctx, s, proxy, dest_url, addr);
+        /* The Document's address as the value the page computed it from, while it is still that value's: a redirect
+           gives it the responding server's. */
+        if (concolic_is(nav_load_arg(s, NAV_LOAD_ARG_URL)) && !strcmp(dest_url, addr)) {
+            document_set_url(cctx, JS_DupValue(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL)), document_url_nav(cctx));
+            session_history_set_active_entry_address(cctx);
+        }
         document_state_referrer(cctx, referrer ? referrer : "");
         session_history_document_navigated(cctx, handling);
         JS_FreeCString(ctx, handling);
@@ -2434,7 +2401,7 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
                                      const char *document_resource, JSValueConst computed_resource,
                                      const PostResource *post, const char *request_referrer_policy,
                                      SandboxFlags target_sandbox_flags, bool form_submission,
-                                     const char *history_handling, unsigned attackers)
+                                     const char *history_handling)
 {
     /* Sized by the slot list's last member, and every slot is assigned by name (NAV_LOAD_ARG_COUNT). */
     JSValueConst argv[NAV_LOAD_ARG_COUNT];
@@ -2580,7 +2547,6 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
     argv[NAV_LOAD_ARG_FIRST_URL] = JS_NULL;
     argv[NAV_LOAD_ARG_REDIRECT] = JS_NULL;
     argv[NAV_LOAD_ARG_INCOMING_DOCUMENT] = JS_NULL;
-    argv[NAV_LOAD_ARG_ATTACKERS] = JS_NewUint32(ctx, attackers);
     argv[NAV_LOAD_ARG_SCRIPT_RESULT] = JS_NULL;
     fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 0, COUNTOF(argv), argv);
     CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
@@ -2609,7 +2575,7 @@ static void navigable_load_enqueue_computed(JSContext *ctx, JSValueConst proxy, 
                                             SerializedPolicyContainer inherit_policy, const char *about_base,
                                             const char *document_resource, const PostResource *post,
                                             const char *request_referrer_policy, SandboxFlags target_sandbox_flags,
-                                            bool form_submission, const char *history_handling, unsigned attackers)
+                                            bool form_submission, const char *history_handling)
 {
     JSValue address = concolic_is(computed->url) ? JS_DupValue(ctx, computed->url) : JS_NewString(ctx, addr);
     uint64_t planned = window_proxy_planned_form_navigation(proxy);
@@ -2626,7 +2592,7 @@ static void navigable_load_enqueue_computed(JSContext *ctx, JSValueConst proxy, 
     }
     nav_load_enqueue_address(ctx, proxy, address, origin, inherit_policy, about_base, document_resource,
                              computed->resource, post, request_referrer_policy, target_sandbox_flags, form_submission,
-                             history_handling, attackers);
+                             history_handling);
     JS_FreeValue(ctx, address);
 }
 
@@ -2634,13 +2600,13 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
                                    SerializedPolicyContainer inherit_policy, const char *about_base,
                                    const char *document_resource, const PostResource *post,
                                    const char *request_referrer_policy, SandboxFlags target_sandbox_flags,
-                                   const char *history_handling, unsigned attackers)
+                                   const char *history_handling)
 {
     static const NavigationComputed NONE = NAVIGATION_COMPUTED_NONE;
 
     navigable_load_enqueue_computed(ctx, proxy, addr, &NONE, origin, inherit_policy, about_base, document_resource,
                                     post, request_referrer_policy, target_sandbox_flags, /*form_submission*/ false,
-                                    history_handling, attackers);
+                                    history_handling);
 }
 
 /* The serialized destination `addr` as the value the page computed it from: `computed` where its example is that
@@ -2846,7 +2812,7 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
                                            srcdoc arm is the only one that states it and every other navigation
                                            states null. */
                                         document_resource, post, referrer_policy, target_flags, form_submission,
-                                        handling, /*attackers*/ 0);
+                                        handling);
         JS_FreeValue(ctx, address);
     }
     free(addr);
@@ -2969,7 +2935,7 @@ void navigable_navigate_unknown(JSContext *ctx, JSValueConst proxy, JSValueConst
                              serialized_policy_container_of(document_policy(ctx)), /*about_base*/ NULL,
                              /*document_resource*/ NULL, JS_UNDEFINED, /*post*/ NULL, referrer_policy,
                              nav_snapshot_sandbox_flags(ctx, proxy), /*form_submission*/ false,
-                             /* An address with no example is no document's own. */ "push", /*attackers*/ 0);
+                             /* An address with no example is no document's own. */ "push");
 }
 
 #define NAV_NAVIGATE_STAGES(X)                                                                                  \
@@ -3486,9 +3452,7 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
                                    serialized_policy_container_of(document_policy(ctx)),
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
                                    resource, post.content_type && !refused ? &post : NULL, entry_policy,
-                                   nav_snapshot_sandbox_flags(ctx, proxy), "reload",
-                                   document_attacker_opened(document_associated(ctx))
-                                       ? NAV_LOAD_OPENED | document_url_nav(ctx) : 0);
+                                   nav_snapshot_sandbox_flags(ctx, proxy), "reload");
         free(entry_policy);
         if (resource) JS_FreeCString(ctx, resource);
         if (post.content_type) JS_FreeCString(ctx, post.content_type);
@@ -3514,7 +3478,7 @@ void navigable_open_again_load(JSContext *ctx, const char *addr)
            "a fresh open of the page was enqueued for a realm with no local navigable, or for no fetchable address");
     navigable_load_enqueue(ctx, proxy, addr, origin_agent(), serialized_policy_container_of(document_policy(ctx)),
                            NULL, NULL, /*post*/ NULL, REFERRER_ATTACKER_POLICY, nav_snapshot_sandbox_flags(ctx, proxy),
-                           "replace", NAV_LOAD_OPENED | DOCUMENT_URL_NAV_ALL);
+                           "replace");
 }
 
 int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSValue **out_cb, int *out_argc)
@@ -4036,7 +4000,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                `about:srcdoc` cannot be a base. */
             navigable_load_enqueue(ctx, proxy, addr, origin, creator_policy,
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                                   document_resource, post, referrer_policy, creation_flags, "replace", /*attackers*/ 0);
+                                   document_resource, post, referrer_policy, creation_flags, "replace");
     } else {
         /* A srcdoc frame reaches this arm only when `sandbox` makes its origin opaque: §7.3.2.1 step 1 comes
            before the step that gives about:srcdoc its creator's origin, and an opaque origin is its own agent

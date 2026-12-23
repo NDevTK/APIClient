@@ -138,12 +138,9 @@ bool css_perspective_origin_used_ask(lxb_dom_element_t *el);
 bool css_transform_matrix_resolved(lxb_dom_element_t *el, CssTransformMatrix3d *out);
 
 /* css-transforms-2 §2.1's serialization of a resolved 4x4: matrix() when it "is a 2D matrix", matrix3d() in
-   column-major order otherwise, each number as CSSOM §6.7.2 writes a <number>. Every entry is concrete
-   (asserted). OWNED. */
+   column-major order otherwise, each number as CSSOM §6.7.2 writes a <number>: the examples alone,
+   whose facts are the caller's to carry (core/frame/viewport.h's viewport_env_derived_joint). OWNED. */
 char *css_transform_matrix3d_serialize(const CssTransformMatrix3d *m);
-
-/* Whether any entry of `m` derives from an environment fact. */
-bool css_transform_matrix3d_derived(const CssTransformMatrix3d *m);
 
 /* The layout the entry above reads, asked under a resting drive: false ("not yet") when it was deferred. */
 bool css_transform_matrix_resolved_ask(lxb_dom_element_t *el);

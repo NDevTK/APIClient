@@ -22,6 +22,7 @@ use fetch_metadata::Mode;
 use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Outcome, UNASKED_REDIRECT, ZoneFetch, isomorphic,
 };
+use crate::navigation_controller::Source;
 use crate::registry::{InstanceId, Registry};
 use crate::requests::Owed;
 
@@ -64,10 +65,10 @@ pub struct SeedDocument {
     pub header_block: Vec<u8>,
     pub body: Vec<u8>,
     pub record: DocumentRecord,
-    /// The referrer of a document another document navigated to (HTML §7.5.1), empty for none.
+    /// The document's referrer (HTML §7.5.1), where a document led to it.
     pub referrer: Option<String>,
-    /// It was asked for as an attack opens its address (`outside_request`).
-    pub outside: bool,
+    /// The session history entry it stands at, as the person's traversable has it.
+    pub history: Option<String>,
 }
 
 /// The root document's name, `d1`, the first of the session's document names: the solving instance's.
@@ -77,17 +78,21 @@ pub const ROOT_NAME: &str = "d1";
 pub const PERSON_ROOT_NAME: &str = "p1";
 
 /// The navigation to the address a person typed, reloaded or traversed to, under `cache_mode` (a reload's): a GET
-/// whose destination is `document`, mode `navigate`, credentials `include`, with no initiator; the egress
-/// decision's tool arm admits it.
-pub fn seed_request(seed: &str, cache_mode: CacheMode) -> FetchRequest {
+/// whose destination is `document`, mode `navigate`, credentials `include`, from the initiator and with the referrer of
+/// its history entry's `source`, which has neither for an address they typed; the egress decision's tool arm admits it.
+pub fn seed_request(seed: &str, cache_mode: CacheMode, source: Source) -> FetchRequest {
     FetchRequest {
         method: "GET".to_owned(),
         url: seed.to_owned(),
         destination: "document".to_owned(),
         mode: Mode::Navigate,
         credentials: "include".to_owned(),
-        referrer: "no-referrer".to_owned(),
-        referrer_policy: ReferrerPolicy::StrictOriginWhenCrossOrigin,
+        // Referrer Policy left this one when it was first sent, so it goes as it is.
+        referrer: match source.referrer {
+            r if r.is_empty() => "no-referrer".to_owned(),
+            r => r,
+        },
+        referrer_policy: ReferrerPolicy::UnsafeUrl,
         page_headers: Vec::new(),
         body: None,
         body_class: apiclient_zone::egress_policy::Body::None,
@@ -100,72 +105,25 @@ pub fn seed_request(seed: &str, cache_mode: CacheMode) -> FetchRequest {
         use_cors_preflight: false,
         cache_mode,
         not_before: Instant::now(),
-        client: None,
+        again: source.initiator.is_some(),
+        client: source.initiator,
         asker: Role::Person.into(),
         asks_redirects: false,
     }
 }
 
-/// The site the attacker's page is of: RFC 2606's `attacker.test`, which no victim lists and no server answers.
-pub const ATTACKER_SITE: &str = "attacker.test";
-/// The attacker's page, as the client of the requests it makes.
-const ATTACKER_PAGE: &str = "attacker page";
-
-/// The request the attacker's page makes for `address`, opening it (`document`) or framing it (`iframe`), without a
-/// referrer: cross-site, so no `SameSite=Strict` cookie goes with it. The tool's act.
-pub fn outside_request(address: &str, destination: &str) -> FetchRequest {
-    let page =
-        Url::parse(&format!("https://{ATTACKER_SITE}/")).expect("the attacker's page is a URL");
-    FetchRequest {
-        destination: destination.to_owned(),
-        client: Some(DocumentRecord {
-            name: ATTACKER_PAGE.to_owned(),
-            url: page.to_string(),
-            origin: crate::fetch::origin_of_url(&page),
-            record: DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
-        }),
-        provenance: Reach::Derived,
-        driven: Driven::Driven,
-        asker: Role::Solving.into(),
-        ..seed_request(address, CacheMode::Default)
-    }
-}
-
-/// Whether `r` is the attacker's page's own (`outside_request`).
-pub fn from_outside(r: &FetchRequest) -> bool {
-    r.client.as_ref().is_some_and(|c| c.name == ATTACKER_PAGE)
-}
-
-/// What the server showed of how it tells a load from an attack's own open, as solver/attack.h's attack_set_seen takes it:
-/// one `H<TAB>name<TAB>sent<TAB>opened<TAB>framed` line for each header, a field not sent empty, and `O` where the attack's
-/// open is asked of the server.
-pub fn seen_text(outside: &[crate::fetch::OutsideHeader], asked: bool) -> String {
-    let field = |v: &Option<String>| v.as_deref().unwrap_or_default().replace(['\t', '\n'], " ");
-    let mut text: String = outside
-        .iter()
-        .map(|h| {
-            let (sent, opened, framed) = (field(&h.sent), field(&h.opened), field(&h.framed));
-            format!("H\t{}\t{sent}\t{opened}\t{framed}\n", h.name)
-        })
-        .collect();
-    if asked {
-        text.push_str("O\n");
-    }
-    text
-}
-
-/// The seed's document, from the outcome of its navigation (`seed_request`); Err says why there is none.
-pub fn seed_document(seed: &str, outcome: Outcome) -> Result<SeedDocument, String> {
+/// The seed's document, from the outcome of its navigation (`seed_request`), which a document `led` to or the person
+/// alone; Err says why there is none.
+pub fn seed_document(seed: &str, led: bool, outcome: Outcome) -> Result<SeedDocument, String> {
     let observed = DocRecord {
         reach: Reach::Observed,
         driven: false,
         pinned: false,
     };
-    let doc = loaded_document(seed, ROOT_NAME, observed, outcome)?;
+    let mut doc = loaded_document(seed, ROOT_NAME, observed, outcome)?;
+    if !led {
+        doc.referrer = None;
+    }
     eprintln!(
         "[host] @SEED {}",
         serde_json::json!({"seed": seed, "url": doc.url, "status": doc.status, "computedType": doc.computed_type,
@@ -209,9 +167,9 @@ pub fn loaded_document(
         status: r.status,
         computed_type: r.computed_type,
         body: r.body,
+        referrer: Some(r.referrer),
+        history: None,
         record: doc_record,
-        referrer: None,
-        outside: false,
     })
 }
 
@@ -382,6 +340,7 @@ pub fn pay_line(
             cache_mode: CacheMode::Default,
             not_before,
             client: Some(doc.clone()),
+            again: false,
             asker: role.into(),
             asks_redirects: false,
         },

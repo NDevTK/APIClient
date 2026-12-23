@@ -31,6 +31,8 @@ an act a line, listed in `host/window/src/scripted.rs`. `-` reads the acts from 
 makes each one after it saw what the last led to, as `testing/page_navigation_native.mjs` does. The acts enter where a platform's window hands its own, so they
 are judged as a person's, and the window writes each cursor it would show, which `testing/page_cursor_native.mjs` compares
 with Chrome's; `testing/element_resize_native.mjs` drags the corners that resize a box and compares each size with Chrome's.
+`testing/page_loading_native.mjs` presses Reload, Stop, Back and Forward and compares each request with Chrome's.
+`testing/page_visits_native.mjs` visits thirty pages and states the engine processes and their memory after each.
 `testing/two_sessions_native.mjs` uses it to open the panel, resize and close over sessions
 that share a profile:
 

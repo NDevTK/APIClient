@@ -6,8 +6,8 @@
 struct Flow;
 
 /* The running candidate world `f`'s attack as a JSON array, malloc'd. Its first step is `{"step":"open",
-   "address":A,"name":N,"referrer":R}`: A is the address of the document the attacker opens to reach `ctx`'s
-   (attacker_window_opened, window_proxy_opened_address), with every declared address source the world delivered placed in its component, N the window name of a window-name delivery, and R the
+   "address":A,"name":N,"referrer":R}`: A is the address that the navigation of the document the attacker opens to
+   reach `ctx`'s (attacker_window_opened) answered, with every declared address source the world delivered placed in its component, N the window name of a window-name delivery, and R the
    attacker document's address of a referrer delivery, each from the bytes those reads answered. A step without R opens
    the page with no referrer (`no-referrer`), which is what the world's reads of it answered. An open step whose
    address has another path than the document's, the witness marker apart, also carries `"serverClaim":"same-document"`, since no fire here
@@ -36,14 +36,6 @@ struct Flow;
    can: `state-not-stated`, a state the payload stands in at a value no step sets whole, or that its store cannot hold;
    `input-not-stated`, an attacker's source the path asks something of that no step sets; and `address-not-openable`, an opened document whose address no attacker opens. `*what` names the state or the address,
    malloc'd. */
-/* The root document's load was not an attack's own open of its address, which every open step then says (`"opening":"untried"`).
-   `seen` is how the server was seen to tell the two apart, in the zone's lines: `H<TAB>name<TAB>sent<TAB>opened<TAB>framed`,
-   a header the load had as `sent` and the attacker's page sends as `opened` when it opens the address and as `framed` when it
-   frames it, each empty for none; and `O` where the zone asks the server for the attack's open. An attack that sends such a
-   header otherwise, or that the zone asks for, claims that the server sends the document there too, with those headers as
-   `answeredTo`. Stated before the frontier is seeded; attack_free drops it. */
-void attack_set_seen(const char *seen);
-void attack_free(void);
 const char *attack_unstated(JSContext *ctx, const struct Flow *f, const char *root, char **what);
 /* The record is also a resume recipe across builds: a step names what it delivers by source, component and bytes, and
    an act by a spec-level anchor, never by a task ordinal, a code position or an ordinal over a mutable set. */

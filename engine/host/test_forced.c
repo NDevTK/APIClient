@@ -1963,11 +1963,6 @@ void tf_notices_drain(void)
                 plen == strlen(PENDING_PROVENANCE_DERIVED) &&
                 !memcmp(tab + 1, PENDING_PROVENANCE_DERIVED, plen))
                 g_seed_route_derived = 1;
-            {
-                static const char SECOND[] = "https://x.test/secondpage-b";
-
-                if (alen >= sizeof SECOND - 1 && !memcmp(addr, SECOND, sizeof SECOND - 1)) g_seed_second_page = 1;
-            }
         }
         if (g_tf_host && g_tf_host->notice) g_tf_host->notice(nz, len);
         if (!end) break;
@@ -2554,7 +2549,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/scriptsrc.h"
 #include "fixture/hostappend.h"
 #include "fixture/attrsink.h"
-#include "fixture/secondpage.h"
 #include "fixture/framesink.h"
 #include "fixture/stateattack.h"
 #include "fixture/firecond.h"
@@ -2589,6 +2583,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/personslow.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
@@ -2637,11 +2632,23 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/percentheight.h"
 #include "fixture/cqpercent.h"
 #include "fixture/keyframes.h"
+#include "fixture/shapevalue.h"
+#include "fixture/interpolation.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
 #include "fixture/resolvedmargin.h"
+#include "fixture/commitstyles.h"
+#include "fixture/animclock.h"
+#include "fixture/pseudoanim.h"
+#include "fixture/keyframeeffect.h"
+#include "fixture/gridtight.h"
+#include "fixture/varspace.h"
+#include "fixture/gridlisting.h"
+#include "fixture/escapedname.h"
+#include "fixture/tightvalues.h"
+#include "fixture/mathcolor.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -2809,6 +2816,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/uasheet.h"
 #include "fixture/floatcaption.h"
 #include "fixture/captionrects.h"
+#include "fixture/stoploading.h"
 #include "fixture/textwrap.h"
 #include "fixture/textjustify.h"
 #include "fixture/xlocfork.h"
@@ -3508,6 +3516,8 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "personslow", HTML_PERSONSLOW },
+    { "personslowrelay", HTML_PERSONSLOWRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
@@ -3556,11 +3566,23 @@ TF_DOCS[] = {
     { "percentheight", HTML_PERCENTHEIGHT },
     { "cqpercent", HTML_CQPERCENT },
     { "keyframes", HTML_KEYFRAMES },
+    { "shapevalue", HTML_SHAPEVALUE },
+    { "interpolation", HTML_INTERPOLATION },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
+    { "commitstyles", HTML_COMMITSTYLES },
+    { "animclock", HTML_ANIMCLOCK },
+    { "pseudoanim", HTML_PSEUDOANIM },
+    { "keyframeeffect", HTML_KEYFRAMEEFFECT },
+    { "gridtight", HTML_GRIDTIGHT },
+    { "varspace", HTML_VARSPACE },
+    { "gridlisting", HTML_GRIDLISTING },
+    { "escapedname", HTML_ESCAPEDNAME },
+    { "tightvalues", HTML_TIGHTVALUES },
+    { "mathcolor", HTML_MATHCOLOR },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
@@ -3736,6 +3758,7 @@ TF_DOCS[] = {
     { "uasheet", HTML_UASHEET },
     { "floatcaption", HTML_FLOATCAPTION },
     { "captionrects", HTML_CAPTIONRECTS },
+    { "stoploading", HTML_STOPLOADING },
     { "textwrap", HTML_TEXTWRAP },
     { "textjustify", HTML_TEXTJUSTIFY },
     { "nrfork", HTML_NRFORK },
@@ -3935,7 +3958,6 @@ TF_DOCS[] = {
     { "scriptsrc", HTML_SCRIPTSRC },
     { "hostappend", HTML_HOSTAPPEND },
     { "attrsink", HTML_ATTRSINK },
-    { "secondpage", HTML_SECONDPAGE },
     { "framesink", HTML_FRAMESINK },
     { "stateattack", HTML_STATEATTACK },
     { "firecond", HTML_FIRECOND },
@@ -8421,7 +8443,6 @@ static const IdlStepDecl HOSTREQ_DECL = { hostreq_step, sizeof(HostReqState), ho
    computed route and stated `derived`" is the fact the row is about; "the last one did" would be a fact about
    the interleaving. */
 int g_seed_route_derived;
-int g_seed_second_page;
 int g_seed_declarations;
 /* Document loads this host was asked to perform for a cross-site address. A navigable created at another
    agent's address is announced on a `navigable.create` notice and its load is the peer's, so the navigation
@@ -8639,7 +8660,7 @@ static int hostreq_answer_all(JSContext *ctx)
                     CHECK(framing.n > 0, "a framing document was asked for by a name no row states");
                 }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
-                bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false, second = false;
+                bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false;
                 size_t ask_len = (size_t)(end - asked), ak;
                 bool own_doc = tf_own_document_at(asked, ask_len);
                 for (ak = 0; ak + 11 <= ask_len && !cookie_doc; ak++)
@@ -8656,7 +8677,6 @@ static int hostreq_answer_all(JSContext *ctx)
                     fpaint_b = !memcmp(asked + ak, "/framepaint-b", 13);
                 }
                 for (ak = 0; ak + 8 <= ask_len && !ifrunk; ak++) ifrunk = !memcmp(asked + ak, "/ifrunk/", 8);
-                for (ak = 0; ak + 13 <= ask_len && !second; ak++) second = !memcmp(asked + ak, "/secondpage-b", 13);
                 for (ak = 0; ak + 8 <= ask_len && !locenc; ak++) locenc = !memcmp(asked + ak, "/locenc/", 8);
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
                    status 200, no headers but a framing row's (the bytes come out of a string literal), the document's
@@ -8665,13 +8685,13 @@ static int hostreq_answer_all(JSContext *ctx)
                     const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
                                      : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
                                      : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B
-                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B
+                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD
                                      : framing_doc ? FRAMING_BODY : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
                                 : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
                                 : fpaint_b ? sizeof FRAMEPAINT_B - 1 : ifrunk ? sizeof IFRUNK_CHILD - 1
-                                : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1
+                                : locenc ? sizeof LOCENC_CHILD - 1
                                 : framing_doc ? sizeof FRAMING_BODY - 1 : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
 
@@ -21538,7 +21558,8 @@ int main(int argc, char **argv) {
     /* The native host's engine process (engine_process.c), a return for the `--abi` arm's reason, taken before
        the attacker's site is stated: the zone states it, as it does to a WASM instance. */
 #if !defined(__EMSCRIPTEN__)
-    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH)) return engine_process_main();
+    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH) || arg_has(argc, argv, ENGINE_PROCESS_CHROME_SWITCH))
+        return engine_process_main();
 #endif
     /* The attacker's site (solver/concolic.h's concolic_set_attacker_site): the host the person verifying
        controls, stated by the party that spawned this process, for the ABI arm and a `--doc` run alike; a
@@ -21671,6 +21692,7 @@ int main(int argc, char **argv) {
                               typing directly and had never executed. The table below had already written that
                               down as a prediction. */
     tf_selftest_run("css_property_grammar_selftest");
+    tf_selftest_run("css_component_value_selftest");
     tf_selftest_run("css_numeric_type_selftest");   /* CSS Typed OM 1 §4.3.2's nine create-a-type branches and css-values-4
                                       §5.4.1's conversion ratio — AFTER the math fixture, because seven of the
                                       nine ARE §10.9's terminal rule over the same tables and the type map they

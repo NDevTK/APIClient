@@ -255,10 +255,11 @@ bool document_load_parser_standing(JSContext *ctx);
 /* HTML §8.4.1's "active parser was aborted" boolean, initially false, which §8.4.1 step 7 and §8.4.3 step 8
    read. */
 bool document_active_parser_was_aborted(JSContext *ctx);
-/* §7.5.11 step 4.1, and §13.2.7 "The end"'s abort a parser steps 7 and 9, as a sub-sequence of the caller's machine,
+/* §7.5.11 step 4.1, and §13.2.7 "The end"'s abort a parser step 9, as a sub-sequence of the caller's machine,
    which owns `*step` (0 on the first leg), `fphase`, `cb` and `*ev` (JS_UNDEFINED on the first leg): the flag
-   rises, the load parser no longer stands, and the readiness becomes "interactive" then "complete", each
-   `readystatechange` dispatched in place. The caller has performed, or its load's task will perform, steps 3 and
+   rises, the load parser no longer stands, and the readiness becomes "complete", its `readystatechange` dispatched in
+   place. Step 7's "interactive" before it is not run: Chrome 159.0.8154.112 fires one event for a `stop()` while the
+   parser stands. The caller has performed, or its load's task will perform, steps 3 and
    8 over the parser itself. Returns the step code to return while parked (> 0), 0 when done, -1 having thrown;
    `in` is consumed. */
 int document_active_parser_abort_run(JSContext *realm, uint8_t *step, uint8_t *fphase, JSValue *cb, int cb_cap,
@@ -424,10 +425,6 @@ void document_state_x_frame_options(JSContext *ctx, char *const *values, size_t 
 void document_state_referrer(JSContext *ctx, const char *referrer);
 /* The referrer of `dom`, which has a record, as stated. Borrowed from the record. */
 const char *document_referrer(const lxb_dom_document_t *dom);
-/* Whether an attack opens `dom` itself (window_proxy_attacker_opens): the traversable's first document, and one a reload or
-   the attacker's second open made of the same address. The setter is that load's. */
-bool document_attacker_opened(const lxb_dom_document_t *dom);
-void document_state_attacker_opened(JSContext *ctx);
 /* Whether a container document at `ancestor`, an origin this Document is not same origin with, may present this
    Document in a child navigable: CSP §6.4.2.1 "frame-ancestors Navigation Response Check" for every enforced
    policy stating `frame-ancestors`, and when none does, HTML §7.7's check a navigation response's adherence to
@@ -453,9 +450,9 @@ void document_message_routes(JSContext *ctx, bool *frame, bool *opener);
    and clears it for one it wrote, and a traversal installs the bits its session history entry holds. */
 void document_set_url(JSContext *ctx, JSValue address, unsigned nav);
 
-/* The components of this realm's active document's address that are the attacker's: URL §4.1's path, query and fragment, as
-   the address an attack opens gave them and the page has not written since. That document (window_proxy_attacker_opens) is
-   born with all three, and one the run navigates to with none; HTML §7.2.4's setters, §7.2.5's push/replace state and a fragment navigation clear the component they write
+/* The components of this realm's active document's address that still hold the bytes of the navigation that created the
+   Document: URL §4.1's path, query and fragment, which the page has not written since. A Document is born with all
+   three; HTML §7.2.4's setters, §7.2.5's push/replace state and a fragment navigation clear the component they write
    and keep the one they copy, so a read after a page's write answers the page's value and not the navigation's. */
 #define DOCUMENT_URL_NAV_QUERY    1u
 #define DOCUMENT_URL_NAV_FRAGMENT 2u

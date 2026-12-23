@@ -310,7 +310,7 @@ impl EngineProcess {
         } else {
             format!("{why} (the engine process ended: {exit:?})")
         });
-        self.spill.clear();
+        self.spill.end();
         self.broken = Some(f.clone());
         f
     }
@@ -370,7 +370,7 @@ impl EngineProcess {
                     self.record_end(exit);
                     let f = EngineFailure(format!("{why} (the engine process ended: {exit:?})"));
                     drop(self.peer.take());
-                    self.spill.clear();
+                    self.spill.end();
                     self.broken = Some(f.clone());
                     return Err(f);
                 }
@@ -963,16 +963,16 @@ impl EngineProcess {
         self.unit_call(Call::PersonCommand(command.as_bytes().to_vec()))
     }
 
+    /// The session history entry the zone seats the root document at, as core/frame/session_history.h's record: after
+    /// `qjs_init` and before the document's first script.
+    pub fn qjs_seat_history_entry(&mut self, record: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SeatHistoryEntry(record.as_bytes().to_vec()))
+    }
+
     /// The person opened a finding's proof, whose witness carries `marker`, in this instance: it states `proof.ran` when
     /// the page receives it. After `qjs_init` and before `qjs_begin`.
     pub fn qjs_watch_proof(&mut self, marker: &str) -> Result<(), EngineFailure> {
         self.unit_call(Call::WatchProof(marker.as_bytes().to_vec()))
-    }
-
-    /// How the server was `seen` to tell the root document's load from an attack's open of it (solver/attack.h's
-    /// attack_set_seen). After `qjs_init` and before `qjs_begin`.
-    pub fn qjs_set_seen(&mut self, seen: &str) -> Result<(), EngineFailure> {
-        self.unit_call(Call::SetSeen(seen.as_bytes().to_vec()))
     }
 
     /// The `data-intent` the person's newest act hit, empty for none: the element of the zone's chrome document
@@ -1115,7 +1115,7 @@ impl EngineProcess {
     }
 
     /// qjs_teardown, then the process's own end, which must be a clean exit within the pump's grace.
-    pub fn qjs_teardown(mut self) -> Result<(), EngineFailure> {
+    pub fn qjs_teardown(&mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::Teardown)?;
         let exit = self
             .peer
@@ -1123,6 +1123,8 @@ impl EngineProcess {
             .expect("a live process has its peer")
             .end_and_reap(END_GRACE);
         self.record_end(exit);
+        self.spill.end();
+        self.broken = Some(EngineFailure("the engine process was torn down".to_owned()));
         match exit {
             Exit::Code(0) => Ok(()),
             e => Err(EngineFailure(format!(

@@ -1,7 +1,8 @@
-/* HTML §7.5.11 "Aborting a document load": abort a Document, and abort a document and its descendants. See
- * document_abort.c. Both run in the running flow and act on its timeline only, since an abort is a fact in the
- * timeline whose task performed it. Both are sub-sequences of the caller's machine, because step 4's abort a
- * parser fires `readystatechange` twice in place (core/dom/document.h's document_active_parser_abort_run). */
+/* HTML §7.5.11 "Aborting a document load": abort a Document, abort a document and its descendants, and stop loading a
+ * navigable, with its two callers, §7.2.2.1's window.stop() and the browser's stop button. See document_abort.c. They run
+ * in the running flow and act on its timeline only, since an abort is a fact in the timeline whose task performed it, and
+ * are sub-sequences of the caller's machine, because step 4's abort a parser fires `readystatechange` in place
+ * (core/dom/document.h's document_active_parser_abort_run). */
 #ifndef ENGINE_HOST_BROWSER_CORE_FRAME_DOCUMENT_ABORT_H
 #define ENGINE_HOST_BROWSER_CORE_FRAME_DOCUMENT_ABORT_H
 
@@ -9,7 +10,8 @@
 
 #include "quickjs.h"
 #include "quickjs-step.h"
-#include "core/events/event_target.h"   /* EventFireCb: abort a parser's two `readystatechange` dispatches */
+#include "core/events/event_target.h"   /* EventFireCb: abort a parser's `readystatechange` dispatch */
+#include "core/idl_args.h"
 
 /* The caller's state for either algorithm: zeroed before the first leg, and visited by document_abort_visit. */
 typedef struct {
@@ -37,7 +39,13 @@ int document_abort_run(JSContext *realm, uint32_t doc, DocumentAbortRun *a, JSVa
 int document_abort_and_descendants_run(JSContext *ctx, JSValueConst proxy, DocumentAbortRun *a, JSValue in,
                                        JSValue **out_cb, int *out_argc);
 
-/* Registers the descendant abort task's machine, and forgets it with the runtime; from core/frame/navigable.c's
+/* window.stop()'s member body, declared by core/frame/window.c. */
+extern const IdlStepDecl DOCUMENT_ABORT_STOP_DECL;
+/* The frame that runs stop loading for the navigable of `ctx`'s Document, as the person's stop button asks. Owned, never
+   NULL. */
+JSValue *document_abort_stop_flow(JSContext *ctx);
+
+/* Registers the descendant abort task's machine and the stop button's, and forgets it with the runtime; from core/frame/navigable.c's
    init and free. */
 void document_abort_init_agent(JSContext *ctx);
 void document_abort_agent_free(void);

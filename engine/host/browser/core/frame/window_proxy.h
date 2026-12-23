@@ -1027,6 +1027,9 @@ bool window_proxy_ever_navigated(JSValueConst proxy);
    is answered. Per flow. */
 uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy);
 
+/* The same, set to null: the navigation is given up, and a child navigable stops delaying its parent's `load`. Per flow. */
+void window_proxy_clear_ongoing_navigation(JSValueConst proxy);
+
 /* The navigable's ongoing navigation as the running flow sees it: the ID of the navigation last begun on it, or 0
    for none. Per flow. */
 uint32_t window_proxy_ongoing_navigation(JSValueConst proxy);
@@ -1067,11 +1070,5 @@ bool window_proxy_created_by_web_content(JSValueConst proxy);
    top-level traversable a peer created, made once while rooting it (navigable_root_opener). */
 bool window_proxy_opened_by_page(JSValueConst proxy);
 void window_proxy_set_opened_by_page(JSValueConst proxy);
-/* States that a document at `url` is made in `proxy`, and answers whether it is the one an attack opens: the first of this
-   agent's one top-level traversable that no page opened. One attack opens one address, so a document the run navigates to
-   later, there or in another traversable, is never it. */
-bool window_proxy_attacker_opens(JSValueConst proxy, const char *url);
-/* The address an attack opens `proxy` at, or NULL for a navigable it does not open. Borrowed for the agent's life. */
-const char *window_proxy_opened_address(JSValueConst proxy);
 
 #endif

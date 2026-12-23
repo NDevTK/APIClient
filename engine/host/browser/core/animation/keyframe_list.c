@@ -25,7 +25,6 @@ Keyframe *keyframe_list_add(KeyframeList *l, double offset, const char *easing, 
 {
     Keyframe *k;
 
-    DCHECK(offset >= 0 && offset <= 1, "a keyframe was added with an offset outside [0, 1]");
     if (l->n == l->cap) {
         l->cap = l->cap ? l->cap * 2 : 4;
         l->v = kl_checked(realloc(l->v, l->cap * sizeof *l->v));
@@ -79,7 +78,7 @@ void keyframe_list_sort(KeyframeList *l)
 }
 
 /* The text is a run of fields, each its length in decimal, a colon and its bytes: the flags, the generated keyframe's easing,
-   and for each keyframe its offset, composite, easing, count of strings and strings. No value needs an escape. */
+   and for each keyframe its offset, composite, whether that offset is automatic, easing, count of strings and strings. No value needs an escape. */
 typedef struct { char *v; size_t n, cap; } KlText;
 
 static void kl_put(KlText *t, const char *s)
@@ -113,6 +112,7 @@ char *keyframe_list_text(const KeyframeList *l)
     for (i = 0; i < l->n; i++) {
         kl_put_number(&t, l->v[i].offset);
         kl_put_number(&t, l->v[i].composite);
+        kl_put(&t, l->v[i].automatic ? "automatic" : "");
         kl_put(&t, l->v[i].easing);
         kl_put_number(&t, (double)l->v[i].n);
         for (j = 0; j < l->v[i].n; j++) kl_put(&t, l->v[i].decl[j]);
@@ -152,9 +152,11 @@ void keyframe_list_parse(const char *text, KeyframeList *out)
     out->easing = kl_take(&p);
     while (*p != '\0') {
         const double offset = kl_take_number(&p), composite = kl_take_number(&p);
-        char *easing = kl_take(&p);
+        char *automatic = kl_take(&p), *easing = kl_take(&p);
         Keyframe *k = keyframe_list_add(out, offset, easing, (KeyframeComposite)composite);
 
+        k->automatic = automatic[0] != '\0';
+        free(automatic);
         free(easing);
         k->n = k->cap = (size_t)kl_take_number(&p);
         k->decl = k->n ? kl_checked(malloc(k->n * sizeof *k->decl)) : NULL;

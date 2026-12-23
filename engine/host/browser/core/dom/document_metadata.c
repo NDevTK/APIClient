@@ -46,10 +46,12 @@
 #include "quickjs.h"
 #include "solver/concolic.h"
 #include "solver/flow.h"
+#include "solver/source_cut.h"
 #include "core/idl_lang_types.h"
 #include "core/dom/document.h"
 #include "core/dom/document_metadata.h"
 #include "core/dom/node.h"
+#include "core/frame/window_proxy.h"
 #include "core/idl_args.h"
 #include "core/loader/cookie_jar.h"
 #include "core/timing/hr_time.h"
@@ -160,11 +162,31 @@ static JSValue dm_last_modified(JSContext *ctx)
     return JS_NewString(ctx, buf);
 }
 
-/* Whether `dom`'s referrer is what the attacker makes it: of a document no document navigated to, and of the one an attack
-   opens (document_attacker_opened). Any other's is its own navigation's. */
+/* The slot of a document whose referrer this path read as the attacker's. */
+#define DM_REFERRER_READ "referrerIsAttackers"
+
+/* Whether `dom`'s referrer is what the attacker makes it: of a document no document of the run navigated to, and of a
+   top-level one the run did navigate to, which the attacker can open too. One attack opens one document, so on one path it is
+   the first whose referrer is read; a later one's is its own navigation's, as a frame's and a popup's always is.
+   Named residual. Not covered: a finding from a document's referrer on a path that read an earlier document's. Next diff
+   builds: that document opened as a solving root of its own. Absence shows as: a page reached by a link, from one that reads
+   its referrer too, whose use of its own gives no finding. */
 static bool dm_referrer_is_attackers(lxb_dom_document_t *dom)
 {
-    return document_referrer(dom) == NULL || document_attacker_opened(dom);
+    lxb_dom_node_t *n = lxb_dom_interface_node(dom);
+    JSContext *realm = document_active_realm_of(n);
+    JSValueConst proxy;
+    JSValue read;
+    bool mine;
+
+    if (document_referrer(dom) == NULL) return true;
+    if (realm == NULL) return false;
+    proxy = document_window_proxy(realm);
+    if (!window_proxy_is_top_level(proxy) || window_proxy_opened_by_page(proxy)) return false;
+    read = node_internal_slot(n, DM_REFERRER_READ);
+    mine = !JS_IsUninitialized(read);
+    JS_FreeValue(realm, read);
+    return mine || flow_running() == NULL || !source_read_has(flow_running(), DM_REFERRER_SRC);
 }
 
 static JSValue dm_referrer(JSContext *ctx, lxb_dom_document_t *dom)
@@ -174,6 +196,8 @@ static JSValue dm_referrer(JSContext *ctx, lxb_dom_document_t *dom)
 
     CHECK(!JS_IsException(v), "document metadata: OOM answering a referrer");
     if (!dm_referrer_is_attackers(dom)) return v;
+    if (stated != NULL && concolic_is_exploring())
+        node_internal_slot_set(ctx, lxb_dom_interface_node(dom), DM_REFERRER_READ, JS_TRUE);
     return concolic_source_wrap(ctx, DM_REFERRER_SHAPE, DM_REFERRER_SRC, idl_member_types("Document", "referrer"), v);
 }
 

@@ -234,8 +234,6 @@ typedef struct Document {
     /* HTML §3.1.4's referrer, one of the interned texts, written once by the creator: "" for none, and NULL for a document
        that no document navigated to, whose referrer is whoever's will. */
     const char          *referrer;
-    /* document_attacker_opened. Written by the creator. */
-    bool                 attacker_opened;
     /* HTML §7.7's split `X-Frame-Options` header, NULL when there was none; `xfo_stated` once the creator has
        said which. Owned, set once. */
     char               **xfo;
@@ -1932,16 +1930,6 @@ const char *document_referrer(const lxb_dom_document_t *dom)
     return d->referrer;
 }
 
-bool document_attacker_opened(const lxb_dom_document_t *dom)
-{
-    const Document *d = doc_rec(dom);
-
-    DCHECK(d != NULL, "a document with no record was asked whether the attacker opened it");
-    return d->attacker_opened;
-}
-
-void document_state_attacker_opened(JSContext *ctx) { doc_here(ctx)->attacker_opened = true; }
-
 bool document_embeddable_cross_origin(JSContext *ctx, const UrlRecord *ancestor)
 {
     Document *d = doc_here(ctx);
@@ -2410,12 +2398,10 @@ bool document_active_parser_was_aborted(JSContext *ctx)
     return ready_flag(ctx, "aborted");
 }
 
-/* See document.h. Abort a parser's steps 7 and 9 update the readiness; steps 3 and 8 are the parser's own. */
+/* See document.h. Abort a parser's steps 3 and 8 are the parser's own. */
 int document_active_parser_abort_run(JSContext *realm, uint8_t *step, uint8_t *fphase, JSValue *cb, int cb_cap,
                                      JSValue *ev, JSValue in, JSValue **out_cb, int *out_argc)
 {
-    int r;
-
     if (*step == 0) {
         DCHECK(!ready_flag(realm, "aborted"),
                "abort a parser step 1: the parser's aborted is false — this Document's active parser was aborted "
@@ -2423,15 +2409,9 @@ int document_active_parser_abort_run(JSContext *realm, uint8_t *step, uint8_t *f
         ready_flag_set(realm, "aborted", true);   /* §7.5.11 step 4.1 */
         ready_flag_set(realm, "parser", false);
         script_blocking_parser_aborted(realm);
-        *step = 7;
-    }
-    if (*step == 7) {
-        r = doc_ready_update_run(realm, fphase, cb, cb_cap, ev, 1, in, out_cb, out_argc);   /* abort a parser step 7 */
-        if (r != 0) return r;
-        in = JS_UNDEFINED;
         *step = 9;
     }
-    DCHECK(*step == 9, "abort a parser's readiness updates were resumed at a step they do not have");
+    DCHECK(*step == 9, "abort a parser's readiness update was resumed at a step it does not have");
     return doc_ready_update_run(realm, fphase, cb, cb_cap, ev, 2, in, out_cb, out_argc);        /* step 9 */
 }
 
@@ -4694,7 +4674,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
     d->addr->bytes = doc_addr_intern(d, url ? url : "");
     d->addr->value = JS_NewString(ctx, url ? url : "");
     CHECK(!JS_IsException(d->addr->value), "document: OOM naming a document's address");
-    d->addr->nav = 0;
+    d->addr->nav = DOCUMENT_URL_NAV_ALL;
     doc_addr_assert_agrees(ctx, d);
     /* §7.4's about base URL, which has no setter: the parse asks for a base URL at the first `<base>` or
        `<iframe>` it inserts. No flow can read it yet, so nothing is captured. */
@@ -5132,10 +5112,6 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     doc = node_wrap(ctx, lxb_dom_interface_node(dom));
     CHECK(JS_IsObject(doc), "the Document wrapper allocation failed");
     d->impl = dom_implementation_new(ctx, doc);
-    if (window_proxy_attacker_opens(nav_proxy, url)) {
-        d->attacker_opened = true;
-        d->addr->nav = DOCUMENT_URL_NAV_ALL;   /* before the first session history entry, which copies it */
-    }
     /* At the install, so it is baseline and not some flow's. */
     d->selection = selection_new(ctx, doc);
 
