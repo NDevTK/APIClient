@@ -2720,6 +2720,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flexanonbase.h"
 #include "fixture/flexitembase.h"
 #include "fixture/flexratio.h"
+#include "fixture/flexshorthand.h"
+#include "fixture/flexcolumn.h"
 #include "fixture/rangetext.h"
 #include "fixture/willchange.h"
 #include "fixture/csstextderived.h"
@@ -3659,6 +3661,8 @@ TF_DOCS[] = {
     { "flexanonbase", HTML_FLEXANONBASE },
     { "flexitembase", HTML_FLEXITEMBASE },
     { "flexratio", HTML_FLEXRATIO },
+    { "flexshorthand", HTML_FLEXSHORTHAND },
+    { "flexcolumn", HTML_FLEXCOLUMN },
     { "rangetext", HTML_RANGETEXT },
     { "willchange", HTML_WILLCHANGE },
     { "csstextderived", HTML_CSSTEXTDERIVED },
