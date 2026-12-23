@@ -128,17 +128,15 @@ static int ca_int_slot(JSContext *ctx, JSValueConst slots, const char *k, int df
     return n;
 }
 
-/* Queue one AnimationEvent of `type` for `animation` at `owner`, `elapsed_ms` after the animation's start (the
-   table's elapsed time, which places the event on the timeline for §4.4 step 5's sort). */
-static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner, const char *type, double elapsed_ms)
+void css_animations_queue_event(JSContext *ctx, JSValueConst animation, JSValueConst owner, JSValue ev, double elapsed_ms)
 {
-    JSValue slots = animation_slots(ctx, animation), name = JS_GetPropertyStr(ctx, slots, "cssName");
-    JSValue tl = JS_GetPropertyStr(ctx, slots, "timeline"), start = JS_GetPropertyStr(ctx, slots, "start");
-    JSValue rate = JS_GetPropertyStr(ctx, slots, "rate"), ev, record, when = JS_NULL;
+    JSValue slots = animation_slots(ctx, animation), tl = JS_GetPropertyStr(ctx, slots, "timeline");
+    JSValue start = JS_GetPropertyStr(ctx, slots, "start"), rate = JS_GetPropertyStr(ctx, slots, "rate");
+    JSValue record, when = JS_NULL;
     double r = 0, s0 = 0;
 
-    DCHECK(animation_timeline_is(ctx, tl), "a CSS animation event was queued for an animation with no timeline — "
-                                           "its document for timing holds the pending animation event queue");
+    DCHECK(animation_timeline_is(ctx, tl), "an animation event was queued for an animation with no timeline — its "
+                                           "document for timing holds the pending animation event queue");
     if (JS_IsNumber(start) && JS_IsNumber(rate)) {
         JS_ToFloat64(ctx, &s0, start);
         JS_ToFloat64(ctx, &r, rate);
@@ -149,8 +147,6 @@ static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner,
             when = animation_timeline_to_origin_relative(ctx, tl, t);
         }
     }
-    /* "it must be divided by 1,000 to produce a value in seconds before being assigned to the elapsedTime". */
-    ev = animation_event_new(ctx, type, animation, name, elapsed_ms / 1000.0);
     record = animation_timeline_document_record(ctx, tl);
     document_animations_append_event(ctx, record, ev, owner, when, animation);
     JS_FreeValue(ctx, record);
@@ -158,6 +154,17 @@ static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner,
     JS_FreeValue(ctx, rate);
     JS_FreeValue(ctx, start);
     JS_FreeValue(ctx, tl);
+    JS_FreeValue(ctx, slots);
+}
+
+/* Queue one AnimationEvent of `type` for `animation` at `owner`, `elapsed_ms` after the animation's start. */
+static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner, const char *type, double elapsed_ms)
+{
+    JSValue slots = animation_slots(ctx, animation), name = JS_GetPropertyStr(ctx, slots, "cssName");
+
+    /* "it must be divided by 1,000 to produce a value in seconds before being assigned to the elapsedTime". */
+    css_animations_queue_event(ctx, animation, owner, animation_event_new(ctx, type, animation, name, elapsed_ms / 1000.0),
+                               elapsed_ms);
     JS_FreeValue(ctx, name);
     JS_FreeValue(ctx, slots);
 }
