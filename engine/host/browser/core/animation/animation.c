@@ -10,6 +10,7 @@
 #include "core/animation/animatable.h"
 #include "core/animation/animation.h"
 #include "core/animation/animation_event.h"
+#include "core/animation/animation_holder.h"
 #include "core/animation/animation_playback_event.h"
 #include "core/animation/animation_time.h"
 #include "core/animation/animation_timeline.h"
@@ -1884,6 +1885,7 @@ void animation_init(JSContext *ctx)
     agent_state_id("animation", &g_id_persist, "§6.4 Animation's `persist()` declaration");
     realm_declare_intrinsic(animation_install_realm);
     keyframe_effect_init(ctx);
+    animation_holder_init(ctx);
     element_animations_init(ctx);
     animation_playback_event_init(ctx);
     css_animations_init(ctx);
@@ -1904,6 +1906,7 @@ void animation_free(JSRuntime *rt)
     css_animations_free(rt);
     animation_playback_event_free(rt);
     element_animations_free(rt);
+    animation_holder_free(rt);
     keyframe_effect_free(rt);
     animation_timeline_free(rt);
     document_animations_free(rt);

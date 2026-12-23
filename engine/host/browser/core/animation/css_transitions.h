@@ -39,6 +39,8 @@ JSValue css_transitions_running(JSContext *ctx, lxb_dom_element_t *el);
 
 /* Does `v` implement CSSTransition? */
 bool css_transitions_is(JSContext *ctx, JSValueConst v);
+/* Whether the last style change event found what `holder` (core/animation/animation_holder.h) holds the animations of rendered. */
+bool css_transitions_found_rendered(JSContext *ctx, JSValueConst holder);
 /* Level 2 §3: does `animation` have an owning element now? */
 bool css_transitions_has_owning_element(JSContext *ctx, JSValueConst animation);
 /* Level 2 §4.1: is `animation` ordered as a CSS transition with an owning element (or, canceled and not since
