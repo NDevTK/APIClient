@@ -15048,15 +15048,16 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
         nu.arm = NEXT_DRIVE_ROW;
         return nu;
     }
+    /* A path that is over ends whichever of its agents holds the turn. */
+    if (!task_done && (f->delivery_contradicted || f->cand_measured || flow_answer_exhausted(f))) {
+        nu.arm = NEXT_RETIRE;
+        return nu;
+    }
     if (entry ? f->n_agents > 1 && (f->cur_agent != 0 || flow_agent_next(ctx, f) != 0) : f->cur_agent != 0) {
         DCHECK(entry, "a continued pass of the window agent's step found another agent selected — only the entry "
                       "selects one");
         nu.arm = NEXT_AGENT;
         nu.due = HOOK_UNDECIDED;
-        return nu;
-    }
-    if (!task_done && (f->delivery_contradicted || f->cand_measured || flow_answer_exhausted(f))) {
-        nu.arm = NEXT_RETIRE;
         return nu;
     }
     if (f->compose || concolic_propose_pending()) {
