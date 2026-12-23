@@ -295,6 +295,25 @@ void css_property_id_init(void);
 /* The row `name` names, or CSS_PROPERTY_INVALID. One hash probe and one string compare. */
 CssPropertyId css_property_id_of(const char *name);
 
+/* The row of a name a caller asks a computed value of: `name` must have one, which is always checked, since the id indexes
+   the rows. */
+CssPropertyId css_property_id_asked(const char *name);
+
+/* The row a string literal names, found by the compiler: each comparison folds, so a call site costs a constant. A literal
+   no row has does not compile. */
+CssPropertyId css_property_literal_has_no_row(void)
+    __attribute__((error("this property has no row in core/css/css_property_id.h: build its computed value there")));
+static inline __attribute__((always_inline)) CssPropertyId css_property_id_literal(const char *name)
+{
+#define CSS_PROPERTY_LITERAL_ROW(id, row, lxb, shape, range, keywords) \
+    if (__builtin_strcmp(name, row) == 0) return CSS_PROPERTY_##id;
+    CSS_PROPERTY_LIST(CSS_PROPERTY_LITERAL_ROW)
+#undef CSS_PROPERTY_LITERAL_ROW
+    return css_property_literal_has_no_row();
+}
+#define CSS_PROPERTY_ID_OF(name) \
+    __builtin_choose_expr(__builtin_constant_p(name), css_property_id_literal(name), css_property_id_asked(name))
+
 /* A row's name, shape, range and keyword set. `id` must be a row. */
 const char *css_property_name(CssPropertyId id);
 CssComputedShape css_property_shape(CssPropertyId id);
