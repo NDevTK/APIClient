@@ -428,8 +428,8 @@ void engine_person_traverse(int32_t delta);
    (asserted). `url` is copied. */
 void engine_person_fragment(const char *url);
 /* The person chose the editing command `command`, one of core/editing/editing_behavior.h's names, in the window's own
-   menu: queued for the document's next task boundary, where its timeline performs it as the command's key would. Host
-   time, between steps; only for a presented instance (asserted). `command` is copied. */
+   menu, or its stop button, "Stop": queued for the document's next task boundary, where its timeline performs it as the
+   command's key would, or stops the navigable's loading (core/frame/document_abort.h). Host time, between steps; only for a presented instance (asserted). `command` is copied. */
 void engine_person_command(const char *command);
 /* The person resized the window presenting this instance to display reading `display_call` (solver/env_record.h),
    which the record holds: queued for the document's next task boundary, where its timeline's top-level traversable

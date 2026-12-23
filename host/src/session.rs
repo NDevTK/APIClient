@@ -806,6 +806,13 @@ struct Arriving {
     resizes: Vec<PersonAct>,
 }
 
+/// The page the person's navigation leaves: its instance, and the name of its document, which is the page again if the
+/// navigation is stopped.
+struct LeftPage {
+    at: InstanceId,
+    page: Option<String>,
+}
+
 /// Where the person's world is shown: the window's sink for its pictures, and the instance holding the
 /// person's top-level document once one is seated.
 struct PageView {
@@ -822,11 +829,16 @@ struct PageView {
     /// The document the person's top-level traversable shows, by name: the root's first, or the one a navigation of the
     /// page's own made since.
     page: Option<String>,
+    /// The page's title, empty while its document has stated none, and whether that document loads still.
+    title: String,
+    page_loads: bool,
+    /// The fetch of a navigation of the page's own, until it is answered.
+    navigates: Option<FetchId>,
     arriving: Option<Arriving>,
     /// The instance whose document the person navigated away from, until the navigation's document is seated:
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
     /// applied leaves it in place.
-    leaving: Option<InstanceId>,
+    leaving: Option<LeftPage>,
     /// The proof the person opened, until its page is left.
     proof: Option<OpenedProof>,
     /// The address the person entered last that the presented instance was handed as a fragment navigation.
@@ -999,6 +1011,8 @@ struct UnloadCheck {
     answered: bool,
     /// The navigation's fetch has begun.
     begun: bool,
+    /// The person stopped the navigation before the fetch began: it goes nowhere, and the instance's answer is taken.
+    stopped: bool,
     /// An unload prompt was shown before the fetch began, which stops the timeout as Chrome's dialog stops its
     /// unload timer: the check then ends only with its answer.
     prompted: bool,
@@ -1568,6 +1582,36 @@ impl PageView {
         self.show_state();
     }
 
+    /// Whether the page with a root loads, or a navigation away from it goes on.
+    fn still_loads(&self) -> bool {
+        self.page_loads
+            || self.navigates.is_some()
+            || self.check.as_ref().is_some_and(|c| !c.stopped)
+    }
+
+    /// The fetch of a navigation of the page's own is `out`, or was answered: the tab shows that it loads, as Chrome's
+    /// does from the click on a link.
+    fn page_navigates(&mut self, out: Option<FetchId>) {
+        self.navigates = out;
+        let loads = self.still_loads();
+        if self.shown.loading != loads {
+            self.shown.loading = loads;
+            self.show_state();
+        }
+    }
+
+    /// The page shown is the one there was before a navigation that ended without a document: its address, its title and
+    /// whether it loads.
+    fn resumes(&mut self) {
+        let current = self.history.current_url().map(str::to_owned);
+        let address = current.unwrap_or_else(|| self.shown.address.clone());
+        self.state(&address, self.still_loads());
+        if !self.title.is_empty() {
+            self.shown.title.clone_from(&self.title);
+            self.show_state();
+        }
+    }
+
     /// The person's instance is gone: the tab shows it crashed and the page's area no picture, until the person
     /// reloads or navigates (Chromium's sad tab); the address, an edit and the root stand, so the session keeps
     /// presenting it.
@@ -1575,6 +1619,8 @@ impl PageView {
         self.panel.findings.proof_is(ProofRun::NoPage);
         self.history.document_gone();
         self.owed.clear();
+        self.page_loads = false;
+        self.navigates = None;
         self.shown.loading = false;
         self.shown.crashed = true;
         (self.show)(None);
@@ -1604,6 +1650,8 @@ impl PageView {
     /// `document` at `url` is the page from now on, and loads.
     fn shows(&mut self, document: String, url: &str) {
         self.page = Some(document);
+        self.title.clear();
+        self.page_loads = true;
         self.shown.address = url.to_owned();
         self.shown.can_back = self.history.can_go_back();
         self.shown.can_forward = self.history.can_go_forward();
@@ -2563,6 +2611,9 @@ impl Session {
             dressed: ARROW,
             root: None,
             page: None,
+            title: String::new(),
+            page_loads: false,
+            navigates: None,
             arriving: None,
             leaving: None,
             check: None,
@@ -2767,7 +2818,9 @@ impl Session {
             v.mouse.grab = None;
             // Seated in the turn that spawned it, under the session's environment as it stood.
             v.root_call = v.display_call;
-            left = v.leaving.take();
+            v.title.clear();
+            v.page_loads = true;
+            left = v.leaving.take().map(|l| l.at);
         }
         if let Some((_, root)) = &mut self.web_test {
             assert!(
@@ -2946,7 +2999,7 @@ impl Session {
             }
             let at = x.id;
             let v = self.view.as_mut().expect("tested above");
-            if v.root == Some(at) || v.leaving == Some(at) {
+            if v.root == Some(at) || v.leaving.as_ref().is_some_and(|l| l.at == at) {
                 v.root = None;
                 v.page = None;
                 v.leaving = None;
@@ -3794,6 +3847,8 @@ impl Session {
             }
             Intent::Panel => v.toggle_panel(self.store.feed(), &self.zone, &self.speakers),
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
+            Intent::Stop if !v.shown.loading => refused("nothing is loading"),
+            Intent::Stop => self.stop_loading(),
             // Chromium's reload button reloads bypassing the cache when Shift or Control is held
             // (chrome/browser/ui/views/toolbar/reload_button.cc, 159.0.8154.112), and validates otherwise.
             Intent::Reload => {
@@ -3806,6 +3861,48 @@ impl Session {
                 };
                 self.navigate_person(&a, mode, id);
             }
+        }
+    }
+
+    /// The person's stop button: their navigation away from the page is aborted and the page is theirs again, and a page
+    /// that loads still stops loading, as Chromium's FrameTreeNode::StopLoading has it.
+    fn stop_loading(&mut self) {
+        let v = self
+            .view
+            .as_mut()
+            .expect("the person stops a page a window shows");
+        let mut aborted = None;
+        match &mut v.check {
+            Some(c) if !c.begun => {
+                c.stopped = true;
+                aborted = Some(c.address.clone());
+            }
+            _ if v.root.is_none() => aborted = Some(v.shown.address.clone()),
+            _ => {}
+        }
+        if let Some(address) = aborted {
+            eprintln!(
+                "[host] @NAVIGATIONABORTED {}",
+                serde_json::json!({"url": address, "why": "stopped"})
+            );
+            v.history.stop();
+            if v.proof.take_if(|p| !p.seated).is_some() {
+                v.panel.findings.proof_is(ProofRun::NoPage);
+                v.panel.show(self.store.feed(), &self.zone, &self.speakers);
+            }
+        }
+        if let Some(l) = v.leaving.take() {
+            v.root = Some(l.at);
+            v.page = l.page;
+        }
+        let loads = std::mem::take(&mut v.page_loads) | v.navigates.take().is_some();
+        v.resumes();
+        let Some(at) = v.root else { return };
+        let gone = self.instances[self.index_of(at)].state == State::Gone;
+        if gone {
+            self.view.as_mut().expect("tested above").crashed();
+        } else if loads {
+            self.deliver(at, Delivery::PersonCommand("Stop"));
         }
     }
 
@@ -3908,7 +4005,8 @@ impl Session {
             .expect("the person enters an address in a window");
         let root = v
             .root
-            .filter(|_| !v.shown.crashed && v.check.is_none() && v.history.is_fragment(&address));
+            .filter(|_| !v.shown.crashed && v.check.as_ref().is_none_or(|c| c.stopped))
+            .filter(|_| v.history.is_fragment(&address));
         if let Some(at) = root.filter(|r| !self.instances[self.index_of(*r)].state.ended()) {
             let v = self.view.as_mut().expect("tested above");
             v.shown.editing = None;
@@ -3979,6 +4077,7 @@ impl Session {
         let v = self.view.as_mut().expect("tested above");
         match (&mut v.check, live) {
             (Some(c), _) if !c.begun => {
+                c.stopped = false;
                 c.address = address.to_owned();
                 c.cache_mode = cache_mode;
                 c.id = id;
@@ -3993,6 +4092,7 @@ impl Session {
                     asked: None,
                     answered: false,
                     begun: false,
+                    stopped: false,
                     prompted: false,
                     held: Vec::new(),
                 });
@@ -4010,12 +4110,13 @@ impl Session {
             .view
             .as_mut()
             .expect("the person navigates a traversable a window shows");
-        if let Some(root) = v.root.take() {
-            v.page = None;
-            v.leaving = Some(root);
+        if let Some(at) = v.root.take() {
+            let page = v.page.take();
+            v.leaving = Some(LeftPage { at, page });
         }
         v.owed.clear();
-        v.history.document_gone();
+        v.navigates = None;
+        v.history.document_left();
         self.discard_arriving();
         self.navigate(address, cache_mode, Some(id));
     }
@@ -4066,12 +4167,8 @@ impl Session {
         c.answered = true;
         if canceled && !c.begun {
             v.check = None;
-            let current = v
-                .history
-                .current_url()
-                .expect("a presented document is a current entry's")
-                .to_owned();
-            v.state(&current, false);
+            v.history.stop();
+            v.resumes();
             eprintln!(
                 "[host] @NAVIGATIONABORTED {}",
                 serde_json::json!({"why": "canceled-by-beforeunload"})
@@ -4243,6 +4340,12 @@ impl Session {
         let Some(c) = self.view.as_mut().and_then(|v| v.check.as_mut()) else {
             return Ok(());
         };
+        if c.stopped {
+            if c.answered {
+                self.view.as_mut().expect("tested above").check = None;
+            }
+            return Ok(());
+        }
         let timed_out = !c.prompted && c.asked.is_some_and(|t| t.elapsed() >= UNLOAD_TIMEOUT);
         if !c.begun && (c.answered || timed_out) {
             c.begun = true;
@@ -4568,6 +4671,11 @@ impl Session {
                         self.owe(at, owed, Clears::Line(key));
                     }
                     Then::Rendezvous { at, r } => {
+                        if let Some(v) = &mut self.view
+                            && v.navigates == Some(id)
+                        {
+                            v.page_navigates(None);
+                        }
                         let req = r.req();
                         let owed =
                             requests::answered(r, outcome, &mut self.reg, &mut self.held, at);
@@ -5414,8 +5522,9 @@ impl Session {
             let (serial, loaded) = me.process.qjs_paint_serial(None)?;
             // The tab loads from the person's navigation until their document is completely loaded (HTML §7.5.8
             // Finishing the loading process, after §13.2.7 The end's load event), as Chromium's spinner does.
-            if v.shown.loading && loaded {
-                v.shown.loading = false;
+            if v.page_loads && loaded {
+                v.page_loads = false;
+                v.shown.loading = v.still_loads();
                 if v.proof.as_ref().is_some_and(|p| p.seated) {
                     v.panel.findings.proof_is(ProofRun::NotRun);
                     v.panel.show(self.store.feed(), &self.zone, &self.speakers);
@@ -5467,7 +5576,11 @@ impl Session {
                         recompose = true;
                     }
                     // The tab shows the document's title, or its address where it has none.
-                    let title = title.unwrap_or_else(|| v.shown.address.clone());
+                    v.title = title.unwrap_or_default();
+                    let title = match &v.title {
+                        t if t.is_empty() => v.shown.address.clone(),
+                        t => t.clone(),
+                    };
                     if v.shown.title != title {
                         v.shown.title = title;
                         v.show_state();
@@ -5599,6 +5712,15 @@ impl Session {
                 }
                 Asked::Fetching(id, r) => {
                     self.owed_reqs.insert((at, asked.req));
+                    let page = r.document().is_some_and(|d| {
+                        matches!(
+                            self.reg.navigable_of(at, d),
+                            Some(Navigable::TopLevel(None))
+                        )
+                    });
+                    if page && let Some(v) = self.view.as_mut().filter(|v| v.root == Some(at)) {
+                        v.page_navigates(Some(id));
+                    }
                     self.waiting.insert(id, Then::Rendezvous { at, r });
                 }
             }

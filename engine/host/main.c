@@ -1491,15 +1491,15 @@ QJS_EXPORT void qjs_person_fragment(const char *url)
     engine_person_fragment(url);
 }
 
-/* The person chose the editing command of that name in the window's own menu: queued for the presented document's next
+/* The person chose the editing command of that name in the window's own menu, or its stop button, "Stop": queued for the presented document's next
    task boundary (engine_person_command). Host time, between steps, after qjs_begin. */
 QJS_EXPORT void qjs_person_command(const char *command)
 {
     DCHECK_TAKES_ARRIVALS();
     DCHECK(g_begun && g_observed_world, "the person's command was handed to an instance that does not run the person's "
                                         "world, or before its frontier was seeded");
-    CHECK(command != NULL && editing_behavior_command_named(command) != EDITOR_NONE,
-          "the zone handed a command the editor does not have");
+    CHECK(command != NULL && (!strcmp(command, "Stop") || editing_behavior_command_named(command) != EDITOR_NONE),
+          "the zone handed a command the window does not have");
     engine_person_command(command);
 }
 
