@@ -1,7 +1,7 @@
 //! The native host: the person's top-level document seated in a sandboxed engine process of the shipped WASM
 //! build, every agent cluster its navigables reach in one of its own (session.rs), each stepped until done, every
 //! request paid through the zone; the top-level result printed as `@RESULT <json>`. The same binary is the engine
-//! process when started with `--type=engine`.
+//! process when started with `--type=engine`, and the font process with `--type=fonts`.
 //!
 //!   apiclient-host --engine <qjs.cwasm | qjs.wasm --store <object store>> --user-data-dir <profile root>
 //!                  --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] (--seed <url> | < one `document` record)
@@ -66,6 +66,7 @@ mod wire_body;
 
 use std::io::BufRead;
 use std::path::Path;
+use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -74,6 +75,9 @@ use apiclient_engine::abi::InitFacts;
 use apiclient_engine::engine_process;
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::spill_store::DiskTier;
+use apiclient_fonts::FontTable;
+#[cfg(target_os = "linux")]
+use apiclient_fonts::font_process;
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
@@ -338,6 +342,10 @@ fn main() {
         .and_then(|a| engine_process::role_of(&a))
     {
         engine_process::main(role);
+    }
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some(font_process::SWITCH) {
+        font_process::main(&std::env::args().collect::<Vec<_>>());
     }
     apiclient_check::install();
     if std::env::args().any(|a| a == "--sandbox-selftest") {
@@ -646,8 +654,8 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
 
 /// `apiclient-host --sandbox-selftest [--net-process <apiclient-net-process>]`: the network process named
 /// refused its own socket and name lookup under its sealed sandbox (`network_selftest`), then this binary's own
-/// engine role started, sealed and ended under its sandbox (engine_process::SELFTEST), so what the real binaries
-/// load at startup meets each role's policy.
+/// engine role started, sealed and ended under its sandbox (engine_process::SELFTEST), and its fonts role as a visit
+/// starts it, so what the real binaries load at startup meets each role's policy.
 fn sandbox_selftest() -> ! {
     apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
     let me = std::env::current_exe().expect("this binary's path");
@@ -656,6 +664,24 @@ fn sandbox_selftest() -> ! {
         && !network_selftest(Path::new(&net[1]))
     {
         std::process::exit(1);
+    }
+    #[cfg(target_os = "linux")]
+    match FontTable::of_the_machine(None) {
+        Ok(f) if f.made.refused.is_empty() => println!(
+            "sandbox selftest: the fonts role started, sealed and read {} fonts of the machine's",
+            f.made.fonts
+        ),
+        Err(why) if why == apiclient_fonts::NO_FONTS => {
+            println!("sandbox selftest: this machine has no fonts, and the fonts role did not run");
+        }
+        Ok(f) => {
+            println!("sandbox selftest: {}", f.made.refused.join("; "));
+            std::process::exit(1);
+        }
+        Err(why) => {
+            println!("sandbox selftest: {why}");
+            std::process::exit(1);
+        }
     }
     let pump = Pump::new();
     let mut inst = EngineProcess::spawn_program_for_test(
@@ -785,6 +811,25 @@ struct Window {
     waker: std::sync::mpsc::Sender<apiclient_sandbox::pump::Waker>,
 }
 
+/// The visit's font table, stated in the run's record; None, with why, where the engine's own fonts are used instead. What is in the
+/// font files is kept at `kept`.
+fn the_machines_fonts(kept: &Path) -> Option<Arc<FontTable>> {
+    let (name, fonts) = match FontTable::of_the_machine(Some(kept)) {
+        #[cfg(target_os = "linux")]
+        Ok(f) => {
+            let of = &f.made;
+            let record = serde_json::json!({"name": f.name(), "files": of.files, "read": of.read,
+                "skipped": of.skipped, "fonts": of.fonts, "unread": of.unread, "refused": of.refused});
+            (record, Some(Arc::new(f)))
+        }
+        #[cfg(not(target_os = "linux"))]
+        Ok(f) => match f {},
+        Err(why) => (serde_json::json!({"name": "built-in", "why": why}), None),
+    };
+    apiclient_check::emit(&format!("@FONTTABLE {name}\n"));
+    fonts
+}
+
 const USAGE: &str = "usage: apiclient-host (--engine <qjs.cwasm | qjs.wasm --store <object store>> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --scripted-window <script | -> | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
 
 /// What the window says until the person closes it where the engine's file is no engine this host runs.
@@ -845,6 +890,13 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
     let limits = Limits {
         ram_ceiling: number("--room-cap"),
         tier: DiskTier::new(number("--disk-tier-size"), std::env::temp_dir()),
+        // The person's pages are laid out in the person's fonts. A run no window shows, and a corpus's, is laid out in the
+        // engine's own, the same on every machine.
+        fonts: if window.is_some() && !args.iter().any(|a| a == "--run-web-tests") {
+            the_machines_fonts(&profile.font_list())
+        } else {
+            None
+        },
     };
     if let Some(cap) = limits.ram_ceiling {
         apiclient_check::emit(&format!("@ROOMCAP {{\"bytes\":{cap}}}\n"));
