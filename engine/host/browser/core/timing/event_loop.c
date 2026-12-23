@@ -839,11 +839,19 @@ bool event_loop_paced_wait(JSContext *ctx)
     JSValue best = JS_UNDEFINED, now;
     EventLoopDeadlineName name;
     bool holds = false;
+    int src;
 
     if (!engine_clock_paced()) return false;
-    if (el_earliest_deadline(ctx, &best, &name) >= 0) {
+    if ((src = el_earliest_deadline(ctx, &best, &name)) >= 0) {
         now = event_loop_now(ctx);
-        holds = event_loop_before(ctx, now, best) && !el_arrival_at_hand_before(ctx, best) && el_paced_holds(ctx, best);
+        holds = event_loop_before(ctx, now, best);
+        /* An arrival at hand is due first by its example, and the path may be the one whose arm puts the deadline
+           first: the race the source's step would ask is asked here, so that arm waits too. */
+        if (holds && el_arrival_at_hand_before(ctx, best))
+            holds = event_loop_race_commutes(ctx, (EventLoopDeadline)src)
+                  ? event_loop_deadline_first_commuting(ctx, best, name.s)
+                  : event_loop_deadline_first(ctx, (EventLoopDeadline)src, best, name.s);
+        holds = holds && el_paced_holds(ctx, best);
         JS_FreeValue(ctx, now);
     }
     JS_FreeValue(ctx, best);
