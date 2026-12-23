@@ -1752,7 +1752,7 @@ typedef struct {
        stubs' bytes and frozen segments moved to the disk tier. */
     long park_moved_stubs, park_moved_segs;
     long park_given_back;    /* members a park wrote and made stubs of (engine_park_give_back) */
-    long host_owed;          /* members resting on the host, as they stood before a park wrote them */
+    long host_owed;          /* members resting on the host (flow_host_owed_count) */
     long park_shed_stubs;     /* written stubs whose snapshot the stop's park shed before its walk, in `snaps_shed` */
     long sale_unfunded;       /* sales that found no reserve held and ran without their census */
     /* Each sale's one outcome (engine.c), summing to `sold`: written for an in-session restore, or waiting for

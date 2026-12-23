@@ -22600,7 +22600,7 @@ int main(int argc, char **argv) {
     for (int i = 0; resumed_doc && flow_at(i); i++) {
         const Flow *f = flow_at(i);
 
-        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_stood_owed(f);
     }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&
