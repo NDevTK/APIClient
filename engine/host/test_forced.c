@@ -2653,6 +2653,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/transformpaint.h"
 #include "fixture/sticky.h"
 #include "fixture/scrollextent.h"
+#include "fixture/scrollbars.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
@@ -3601,6 +3602,7 @@ TF_DOCS[] = {
     { "transformpaint", HTML_TRANSFORMPAINT },
     { "sticky", HTML_STICKY },
     { "scrollextent", HTML_SCROLLEXTENT },
+    { "scrollbars", HTML_SCROLLBARS },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
