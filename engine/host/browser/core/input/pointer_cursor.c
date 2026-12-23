@@ -259,7 +259,7 @@ int pointer_cursor_run(JSContext *ctx, JSStepHdr *hdr, PointerCursorRun *r, JSVa
         !node_is_connected(node_of(target)))
         return 0;
     if (JS_IsUndefined(r->keyword)) {
-        if (r->job == NULL) r->job = layout_job_new();
+        if (r->job == NULL) r->job = layout_job_take();
         if ((rc = layout_job_fork(ctx, hdr, r->job))) return rc;
         /* What a declined activation chose is chosen again. */
         JS_FreeValue(ctx, r->image);
@@ -281,7 +281,7 @@ int pointer_cursor_run(JSContext *ctx, JSStepHdr *hdr, PointerCursorRun *r, JSVa
             layout_job_rested(r->job);
             return JS_STEP_YIELD;
         }
-        layout_job_free(r->job);
+        layout_job_release(r->job);
         r->job = NULL;
     }
     if (!JS_IsUndefined(r->bitmap) && !bitmap_image_decode_step(ctx, r->bitmap, &r->decoder)) return JS_STEP_YIELD;
