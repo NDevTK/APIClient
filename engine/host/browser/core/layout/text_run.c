@@ -2124,6 +2124,8 @@ static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, Css
     f->out[f->n].hyphenated = h != NULL;
     f->out[f->n].forced = forced;
     f->out[f->n].emergency = emergency;
+    f->out[f->n].opportunities = 0;
+    f->out[f->n].room = css_px(0.0);
     f->out[f->n].size = h != NULL ? css_px_add(size, h->text.width) : size;
     f->n++;
     f->start = to;
@@ -2425,6 +2427,129 @@ static bool tr_edge_closes(const TextRunMeasure *m, size_t i)
     return el == NULL;
 }
 
+/* The opportunities beside item `i`, an atomic inline or the character that begins a grapheme cluster. The collapsible spaces
+   css-text-4 §4.1.2 removes from the line's beginning have none. */
+static JustificationOpportunity tr_justify_item(TextRunJustifyWalk *w, const TextRunMeasure *m, size_t i)
+{
+    const TextRunItem *it = &m->items[i];
+    const JustificationOpportunity none = { false, false };
+
+    if (it->kind != TEXT_RUN_ITEM_CHAR && it->kind != TEXT_RUN_ITEM_ATOMIC) return none;
+    if (!w->content && !tr_item_is_kept(it)) return none;
+    w->content = true;
+    if (it->kind == TEXT_RUN_ITEM_CHAR && u_hasBinaryProperty((UChar32)it->cp, UCHAR_GRAPHEME_EXTEND)) return none;
+    if (it->style != w->of) {
+        w->of = it->style;
+        w->method = css_computed_keyword(it->style, "text-justify");
+    }
+    return justification_opportunity(&w->context, w->method, it->kind == TEXT_RUN_ITEM_CHAR ? it->cp : JUSTIFICATION_ATOMIC);
+}
+
+void text_run_justify_begin(TextRunJustifyWalk *w, const TextRunMeasure *m, const TextRunLine *line)
+{
+    tr_require_answers(m);
+    DCHECK(line->from < line->to && line->to <= m->count, "a line outside the run's items was justified");
+    /* css-text-4 §4.1.2's hanging spaces are past the line's end, which the expansion does not move. */
+    *w = (TextRunJustifyWalk){ .context = JUSTIFICATION_LINE_START, .i = line->from,
+                               .end = tr_line_trailing_space(m, line->from, line->to) };
+}
+
+bool text_run_justify_step(TextRunJustifyWalk *w, const TextRunMeasure *m, TextRunLine *line, CssPx room)
+{
+    if (w->i < w->end) {
+        JustificationOpportunity o = tr_justify_item(w, m, w->i++);
+
+        w->count += (size_t)o.before + (size_t)o.after;
+        return false;
+    }
+    if (line->hyphenated && w->of != NULL) {
+        JustificationOpportunity o = justification_opportunity(&w->context, w->method, 0x2010);
+
+        w->count += (size_t)o.before + (size_t)o.after;
+    }
+    /* The line's end is not expanded, nor a place that would push nothing. */
+    if (w->context.after && w->count > 0) w->count--;
+    if (w->count == 0 || room.px <= 0.0) return true;
+    line->opportunities = w->count;
+    line->room = room;
+    return true;
+}
+
+CssPx text_run_line_extent(TextRunLine line)
+{
+    return line.opportunities > 0 ? css_px_add(line.size, line.room) : line.size;
+}
+
+/* The first `taken` places' share of a justified line's room: Blink's ShapeResultSpacing::NextExpansion gives each a whole
+   number of 1/65536 px and the last what is left. */
+static CssPx tr_expansion(const TextRunLine *line, size_t taken)
+{
+    const double each = floor(line->room.px * 65536.0 / (double)line->opportunities) / 65536.0;
+    const double px = taken == line->opportunities ? line->room.px : each * (double)taken;
+
+    DCHECK(taken <= line->opportunities, "a justified line was expanded at more places than were counted");
+    if (line->room.env == CSS_ENV_NONE || taken == 0) return css_px(px);
+    return css_px_atom_enclosed("Blink ShapeResultSpacing::NextExpansion",
+                                css_px_scale(line->room, (double)taken / (double)line->opportunities),
+                                -((double)taken + 1.0) / 65536.0, 1.0 / 65536.0, px);
+}
+
+/* Moves the offsets of `line`'s items (`off`, and `raw` unsnapped) by its expansion, and writes each one's share before its
+   ink to `lead`. A shape run's width is snapped after it is expanded, and a preserved tab is one by itself. A place inside a
+   ligature, and the one beside a hyphen, were counted and are not taken, as in Chrome 159.0.8154.112. */
+static void tr_justify(const TextRunMeasure *m, const TextRunLine *line, CssPx *off, CssPx *raw, CssPx *lead)
+{
+    const size_t n = line->to - line->from;
+    TextRunJustifyWalk w;
+    CssPx start = off[0];   /* where item `k` began, before and after */
+    CssPx moved = off[0];
+    size_t taken = 0, k = 0;
+
+    text_run_justify_begin(&w, m, line);
+    while (k < n) {
+        const TextRunItem *first = &m->items[line->from + k];
+        const size_t at = taken, trail = w.end - line->from;
+        size_t e = k;
+        CssPx end, before = tr_expansion(line, at);
+
+        do {
+            const size_t i = line->from + e;
+
+            off[e] = css_px_add(moved, css_px_add(css_px_sub(off[e], start), css_px_sub(tr_expansion(line, taken), before)));
+            if (e > k) raw[e] = off[e];   /* `raw[k]` is the end of the run before this one */
+            lead[e] = css_px(0.0);
+            if (i < w.end) {
+                JustificationOpportunity o = tr_justify_item(&w, m, i);
+
+                if (m->items[i].kind == TEXT_RUN_ITEM_CHAR && m->items[i].cp != 0x0009 && m->items[i].glyph_n == 0)
+                    o.before = o.after = false;
+                if (o.before && taken < line->opportunities) {
+                    lead[e] = css_px_sub(tr_expansion(line, taken + 1), tr_expansion(line, taken));
+                    taken++;
+                }
+                if (o.after && taken < line->opportunities) taken++;
+            }
+            e++;
+        } while (e < n && e != trail && first->kind == TEXT_RUN_ITEM_CHAR &&
+                 m->items[line->from + e].kind == TEXT_RUN_ITEM_CHAR && m->items[line->from + e].seg == first->seg &&
+                 first->cp != 0x0009 && m->items[line->from + e].cp != 0x0009);
+        end = off[e];
+        if (taken == at) {
+            moved = css_px_add(moved, css_px_sub(end, start));
+            raw[e] = css_px_add(moved, css_px_sub(raw[e], end));
+        } else {
+            CssPx size = css_px_add(css_px_sub(first->kind == TEXT_RUN_ITEM_CHAR ? raw[e] : end, start),
+                                    css_px_sub(tr_expansion(line, taken), before));
+
+            raw[e] = css_px_add(moved, size);
+            moved = first->kind == TEXT_RUN_ITEM_CHAR ? css_px_add(moved, tr_snapped_width(size)) : raw[e];
+        }
+        start = end;
+        off[e] = e < n ? end : moved;
+        k = e;
+    }
+}
+
 void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, TextRunLine line)
 {
     size_t n = line.to - line.from, np = 0, k, i, trail, keep_hi;
@@ -2459,6 +2584,12 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     for (k = 0; k <= n; k++) {
         tr_line_sum_to(m, &s, line.from + k, TEXT_RUN_SIZE_MAX_CONTENT);
         off[k] = tr_line_prefix_of(m, &s, keep_hi, line.to, &raw[k]);
+    }
+    v->lead = NULL;
+    if (line.opportunities > 0) {
+        v->lead = layout_job_scratch_alloc((n + 1) * sizeof *v->lead);
+        CHECK(v->lead != NULL, "out of memory expanding one justified line");
+        tr_justify(m, &line, off, raw, v->lead);
     }
     if (line.hyphenated) {
         /* The hyphen is an item run of its own at the U+00AD, which has no advance, so the run before it ends there. */
@@ -2520,6 +2651,9 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
         x = css_px_add(x, w);
     }
     v->left[n] = v->right[n] = reordered ? x : off[n];
+    /* An atomic inline's box stands after the expansion before it, where a character's ink alone does. */
+    for (i = 0; v->lead != NULL && i < n; i++)
+        if (m->items[line.from + i].kind == TEXT_RUN_ITEM_ATOMIC) v->left[i] = css_px_add(v->left[i], v->lead[i]);
     v->reordered = reordered;
     v->rtl[n] = false;
     layout_job_scratch_free(off);
@@ -2552,12 +2686,20 @@ bool text_run_visual_line_rtl(const TextRunVisualLine *v, size_t i)
     return v->rtl[tr_visual_index(v, i)];
 }
 
+CssPx text_run_visual_line_lead(const TextRunVisualLine *v, size_t i)
+{
+    const size_t k = tr_visual_index(v, i);
+
+    return v->lead != NULL && i < v->line.to ? v->lead[k] : css_px(0.0);
+}
+
 void text_run_visual_line_release(TextRunVisualLine *v)
 {
     DCHECK(v != NULL && v->left != NULL, "a reordered line was released twice, or never placed");
     layout_job_scratch_free(v->left);
     layout_job_scratch_free(v->right);
     layout_job_scratch_free(v->rtl);
-    v->left = v->right = NULL;
+    layout_job_scratch_free(v->lead);
+    v->left = v->right = v->lead = NULL;
     v->rtl = NULL;
 }

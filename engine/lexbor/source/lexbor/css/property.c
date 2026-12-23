@@ -2915,31 +2915,6 @@ lxb_css_property_columns_compose(lxb_css_memory_t *memory, const void *const *va
     return LXB_STATUS_OK;
 }
 
-/* Text-justify. */
-
-LXB_API void *
-lxb_css_property_text_justify_create(lxb_css_memory_t *memory)
-{
-    return lexbor_mraw_calloc(memory->mraw,
-                              sizeof(lxb_css_property_text_justify_t));
-}
-
-LXB_API void *
-lxb_css_property_text_justify_destroy(lxb_css_memory_t *memory,
-                                      void *style, bool self_destroy)
-{
-    return lxb_css_property__undef_destroy(memory, style, self_destroy);
-}
-
-LXB_API lxb_status_t
-lxb_css_property_text_justify_serialize(const void *style,
-                                        lexbor_serialize_cb_f cb, void *ctx)
-{
-    const lxb_css_property_text_justify_t *tj = style;
-
-    return lxb_css_value_serialize(tj->type, cb, ctx);
-}
-
 /* Text-indent. */
 
 LXB_API void *

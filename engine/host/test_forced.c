@@ -2788,6 +2788,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/floatcaption.h"
 #include "fixture/captionrects.h"
 #include "fixture/textwrap.h"
+#include "fixture/textjustify.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3702,6 +3703,7 @@ TF_DOCS[] = {
     { "floatcaption", HTML_FLOATCAPTION },
     { "captionrects", HTML_CAPTIONRECTS },
     { "textwrap", HTML_TEXTWRAP },
+    { "textjustify", HTML_TEXTJUSTIFY },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },

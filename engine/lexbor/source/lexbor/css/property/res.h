@@ -427,6 +427,13 @@ static const uintptr_t lxb_css_property_text_decoration_skip_ink_keywords[3] = {
     LXB_CSS_VALUE_ALL
 };
 
+static const uintptr_t lxb_css_property_text_justify_keywords[4] = {
+    LXB_CSS_VALUE_AUTO,
+    LXB_CSS_VALUE_NONE,
+    LXB_CSS_VALUE_INTER_WORD,
+    LXB_CSS_VALUE_INTER_CHARACTER
+};
+
 static const uintptr_t lxb_css_property_text_rendering_keywords[4] = {
     LXB_CSS_VALUE_AUTO,
     LXB_CSS_VALUE_OPTIMIZESPEED,
@@ -1073,9 +1080,10 @@ static const lxb_css_entry_data_t lxb_css_property_data[LXB_CSS_PROPERTY__LAST_E
     {(lxb_char_t *) "text-indent", 11, LXB_CSS_PROPERTY_TEXT_INDENT, lxb_css_property_state_text_indent,
      lxb_css_property_text_indent_create, lxb_css_property_text_indent_destroy, lxb_css_property_text_indent_serialize,
      &(lxb_css_property_text_indent_t) {.type = LXB_CSS_VALUE__LENGTH, .length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}}, NULL, 0, NULL, NULL, NULL, 0},
-    {(lxb_char_t *) "text-justify", 12, LXB_CSS_PROPERTY_TEXT_JUSTIFY, lxb_css_property_state_text_justify,
-     lxb_css_property_text_justify_create, lxb_css_property_text_justify_destroy, lxb_css_property_text_justify_serialize,
-     &(lxb_css_property_text_justify_t) {.type = LXB_CSS_TEXT_JUSTIFY_AUTO}, NULL, 0, NULL, NULL, NULL, 0},
+    {(lxb_char_t *) "text-justify", 12, LXB_CSS_PROPERTY_TEXT_JUSTIFY, lxb_css_property_state__keyword,
+     lxb_css_property__keyword_create, lxb_css_property__keyword_destroy, lxb_css_property__keyword_serialize,
+     &(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}, NULL, 0, NULL, NULL,
+     lxb_css_property_text_justify_keywords, 4},
     {(lxb_char_t *) "text-orientation", 16, LXB_CSS_PROPERTY_TEXT_ORIENTATION, lxb_css_property_state_text_orientation,
      lxb_css_property_text_orientation_create, lxb_css_property_text_orientation_destroy, lxb_css_property_text_orientation_serialize,
      &(lxb_css_property_text_orientation_t) {.type = LXB_CSS_TEXT_ORIENTATION_MIXED}, NULL, 0, NULL, NULL, NULL, 0},

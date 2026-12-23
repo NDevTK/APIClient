@@ -185,6 +185,8 @@
     X(ALL,                "all") \
     X(BALANCE,            "balance") \
     X(PRETTY,             "pretty") \
+    X(INTER_WORD,         "inter-word") \
+    X(INTER_CHARACTER,    "inter-character") \
     X(STABLE,             "stable") \
     X(PRESERVE,           "preserve") \
     X(PRESERVE_BREAKS,    "preserve-breaks") \
@@ -254,6 +256,7 @@ typedef enum {
     CSS_KEYWORDS_WHITE_SPACE_COLLAPSE,
     CSS_KEYWORDS_TEXT_WRAP_MODE,
     CSS_KEYWORDS_TEXT_WRAP_STYLE,
+    CSS_KEYWORDS_TEXT_JUSTIFY,
     CSS_KEYWORDS_WORD_BREAK,
     CSS_KEYWORDS_LINE_BREAK,
     CSS_KEYWORDS_HYPHENS,

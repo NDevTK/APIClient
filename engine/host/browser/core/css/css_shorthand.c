@@ -2941,6 +2941,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "tab-size",
         /* css-text-4 §3's `white-space` and §5.5's `text-wrap`, registry rows, are the only shorthands over these. */
         "white-space-collapse", "text-wrap-mode", "text-wrap-style",
+        /* `text-justify` — css-text-4 §7.5 declares it standalone and no shorthand sets it. */
+        "text-justify",
         "direction", "writing-mode", "transform", "visibility",
         /* `unicode-bidi` — css-writing-modes-4 §2.2 declares it standalone and no shorthand sets it. */
         "unicode-bidi",
