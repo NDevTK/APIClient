@@ -785,7 +785,7 @@ static void sh_apply_free(JSContext *ctx, SessionHistoryApply *a)
         a->fire_cb[k] = JS_UNDEFINED;
     }
     navigation_update_work_release(ctx, &a->nav);
-    if (a->restore_job) layout_job_free(a->restore_job);
+    if (a->restore_job) layout_job_release(a->restore_job);
     a->restore_job = NULL;
 }
 
@@ -850,7 +850,7 @@ static bool sh_restore_persisted_state_begin(JSContext *ctx, SessionHistoryApply
         JS_ToFloat64(ctx, &a->restore_x, x);
         JS_ToFloat64(ctx, &a->restore_y, y);
         DCHECK(a->restore_job == NULL, "§7.4.6.5's restore began with a layout job still held from another");
-        a->restore_job = layout_job_new();
+        a->restore_job = layout_job_take();
     }
     JS_FreeCString(ctx, m);
     JS_FreeValue(ctx, mode);
@@ -1083,7 +1083,7 @@ static int sh_update_document_for_history_step(JSContext *ctx, JSStepHdr *hdr, S
         layout_job_rested(a->restore_job);
         return JS_STEP_YIELD;
     }
-    layout_job_free(a->restore_job);
+    layout_job_release(a->restore_job);
     a->restore_job = NULL;
 hashchange:
     /* STEP 6.4.5: "if oldURL's fragment is not equal to entry's URL's fragment, then QUEUE A GLOBAL TASK on the

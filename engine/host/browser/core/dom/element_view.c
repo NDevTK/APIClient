@@ -765,7 +765,7 @@ static int js_ev_scroll_to_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
 
         DCHECK(el != NULL, "a CSSOM VIEW §6 scroll member reached its body on a receiver that is not an Element "
                            "— the member states element_is at its declaration");
-        if (s->job == NULL) s->job = layout_job_new();
+        if (s->job == NULL) s->job = layout_job_take();
         /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
         rc = layout_job_fork(ctx, hdr, s->job);
         if (rc) return rc;
@@ -1008,7 +1008,7 @@ static int js_ev_scroll_into_view_step(JSContext *ctx, JSStepHdr *hdr, void *st,
         s->block = block;
         s->inline_pos = inline_pos;
         s->container = container;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
         hdr->stage = EV_SIV_TARGET;
     }
 
@@ -1220,7 +1220,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     if (s->job == NULL) {
         rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
         if (rc) return rc;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
@@ -2072,7 +2072,7 @@ static int js_ev_rects_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                                                          "receiver that is not an Element");
         rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(element_of_value(hdr->this_val)));
         if (rc) return rc;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
         METRIC_ADD(client_rects_asks, 1);
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
@@ -2190,7 +2190,7 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     if (s->job == NULL) {
         rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
         if (rc) return rc;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);

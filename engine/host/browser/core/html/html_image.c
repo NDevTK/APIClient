@@ -1353,10 +1353,10 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     if (image_source_set_allows_auto_sizes(el)) {
         ImgAutoSize a = { .el = el };
 
-        if (s->job == NULL) s->job = layout_job_new();
+        if (s->job == NULL) s->job = layout_job_take();
         rc = layout_job_activate(ctx, &s->hdr, s->job, img_auto_size_run, &a);
         if (rc) return rc;
-        layout_job_free(s->job);
+        layout_job_release(s->job);
         s->job = NULL;
         auto_sized = a.rendered;
         px = a.width;
@@ -1687,7 +1687,7 @@ static int js_img_dimension_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     STEP_ARM(IMG_DIMENSION_MEASURE);
     DCHECK(img_is(hdr->this_val), "§4.8.3's determine the dimensions reached its body on a receiver that is not an "
                                   "img element — the member states img_is at its declaration");
-    if (s->job == NULL) s->job = layout_job_new();
+    if (s->job == NULL) s->job = layout_job_take();
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;

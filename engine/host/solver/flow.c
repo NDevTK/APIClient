@@ -25,6 +25,7 @@
 #include "solver/paged.h"     /* the registry's pages */
 #include "solver/delivery_compose.h" /* the delivery a member composes, its census and teardown */
 #include "core/events/listener_act.h" /* a listener act walk released at teardown */
+#include "core/layout/layout_job.h"   /* a kept layout freed at a write and at teardown */
 #include "check.h"
 #include <stdlib.h>
 #include <math.h>      /* INFINITY: the `nmax` of a treap subtree holding no never-dispatched member */
@@ -1793,7 +1794,33 @@ void flow_running_cascade_written(void)
 {
     FlowPathCounters *pc = flow_written_counters();
 
-    if (pc != NULL) pc->cascade_inputs++;
+    if (pc == NULL) return;
+    pc->cascade_inputs++;
+    flow_running_layout_drop();
+}
+
+static void flow_layout_drop(Flow *f)
+{
+    LayoutJob *job = f->layout;
+
+    f->layout = NULL;
+    if (job != NULL) layout_job_discard(job);
+}
+
+struct LayoutJob **flow_running_layout(void) { return g_running != NULL ? &g_running->layout : NULL; }
+
+void flow_running_layout_drop(void)
+{
+    if (g_running != NULL) flow_layout_drop(g_running);
+}
+
+void flow_running_layout_written(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc == NULL) return;
+    pc->layout_inputs++;
+    flow_running_layout_drop();
 }
 
 const Flow *flow_running_cascade_writes(uint64_t *gen)
@@ -4536,6 +4563,7 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     else if (f->ix_in)  flow_ix_remove(f);
     else if (!f->held)  flow_owed_unlink(f);
     flow_orphan_walk_end(ctx, f);
+    flow_layout_drop(f);
     /* And the parked continuations are released here, because the flow owns them: every park takes a reference that
        only the resume gives back. Each park's disposer rides the park (quickjs.h's JSFlowParkFreeFn), so this calls one
        function over the set. `paged` does not excuse it: flow_release's work-item assert is about a dropped item, while
