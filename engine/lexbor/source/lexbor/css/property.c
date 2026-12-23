@@ -3016,9 +3016,168 @@ LXB_API lxb_status_t
 lxb_css_property_white_space_serialize(const void *style,
                                        lexbor_serialize_cb_f cb, void *ctx)
 {
+    lxb_status_t status;
+    lxb_css_value_type_t type;
     const lxb_css_property_white_space_t *ws = style;
 
-    return lxb_css_value_serialize(ws->type, cb, ctx);
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    if (lxb_css_property_value_is_wide(ws->collapse)) {
+        return lxb_css_value_serialize(ws->collapse, cb, ctx);
+    }
+
+    if (ws->wrap == LXB_CSS_VALUE_NOWRAP) {
+        type = ws->collapse == LXB_CSS_VALUE_COLLAPSE ? LXB_CSS_WHITE_SPACE_NOWRAP
+             : ws->collapse == LXB_CSS_VALUE_PRESERVE ? LXB_CSS_WHITE_SPACE_PRE
+                                                      : LXB_CSS_VALUE__UNDEF;
+    }
+    else {
+        type = ws->collapse == LXB_CSS_VALUE_COLLAPSE ? LXB_CSS_WHITE_SPACE_NORMAL
+             : ws->collapse == LXB_CSS_VALUE_PRESERVE ? LXB_CSS_WHITE_SPACE_PRE_WRAP
+             : ws->collapse == LXB_CSS_VALUE_PRESERVE_BREAKS ? LXB_CSS_WHITE_SPACE_PRE_LINE
+                                                             : LXB_CSS_WHITE_SPACE_BREAK_SPACES;
+    }
+
+    if (type != LXB_CSS_VALUE__UNDEF) {
+        return lxb_css_value_serialize(type, cb, ctx);
+    }
+
+    status = lxb_css_value_serialize(ws->collapse, cb, ctx);
+    if (status != LXB_STATUS_OK) {
+        return status;
+    }
+
+    lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+
+    return lxb_css_value_serialize(ws->wrap, cb, ctx);
+}
+
+/* A keyword row's value holding `type`. */
+static void *
+lxb_css_property_keyword_of(lxb_css_memory_t *memory, lxb_css_value_type_t type)
+{
+    lxb_css_property__keyword_t *k = lxb_css_property__keyword_create(memory);
+
+    if (k != NULL) {
+        k->type = type;
+    }
+
+    return k;
+}
+
+LXB_API void *
+lxb_css_property_white_space_longhand(lxb_css_memory_t *memory,
+                                      const void *style, size_t index)
+{
+    const lxb_css_property_white_space_t *ws = style;
+
+    return lxb_css_property_keyword_of(memory, index == 0 ? ws->collapse
+                                                          : ws->wrap);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_white_space_compose(lxb_css_memory_t *memory,
+                                     const void *const *values, void **out)
+{
+    const lxb_css_property__keyword_t *collapse = values[0];
+    const lxb_css_property__keyword_t *wrap = values[1];
+    lxb_css_property_white_space_t *ws;
+
+    *out = NULL;
+
+    if (!lxb_css_property_values_compose(collapse->type, wrap->type)) {
+        return LXB_STATUS_OK;
+    }
+
+    ws = lxb_css_property_white_space_create(memory);
+    if (ws == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    ws->collapse = collapse->type;
+    ws->wrap = wrap->type;
+    *out = ws;
+
+    return LXB_STATUS_OK;
+}
+
+/* Text-wrap. */
+
+LXB_API void *
+lxb_css_property_text_wrap_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw,
+                              sizeof(lxb_css_property_text_wrap_t));
+}
+
+LXB_API void *
+lxb_css_property_text_wrap_destroy(lxb_css_memory_t *memory,
+                                   void *style, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, style, self_destroy);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_text_wrap_serialize(const void *style,
+                                     lexbor_serialize_cb_f cb, void *ctx)
+{
+    lxb_status_t status;
+    const lxb_css_property_text_wrap_t *tw = style;
+
+    static const lexbor_str_t str_ws = lexbor_str(" ");
+
+    if (lxb_css_property_value_is_wide(tw->mode)
+        || tw->style == LXB_CSS_VALUE_AUTO)
+    {
+        return lxb_css_value_serialize(tw->mode, cb, ctx);
+    }
+
+    if (tw->mode != LXB_CSS_VALUE_WRAP) {
+        status = lxb_css_value_serialize(tw->mode, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
+
+        lexbor_serialize_write(cb, str_ws.data, str_ws.length, ctx, status);
+    }
+
+    return lxb_css_value_serialize(tw->style, cb, ctx);
+}
+
+LXB_API void *
+lxb_css_property_text_wrap_longhand(lxb_css_memory_t *memory,
+                                    const void *style, size_t index)
+{
+    const lxb_css_property_text_wrap_t *tw = style;
+
+    return lxb_css_property_keyword_of(memory, index == 0 ? tw->mode
+                                                          : tw->style);
+}
+
+LXB_API lxb_status_t
+lxb_css_property_text_wrap_compose(lxb_css_memory_t *memory,
+                                   const void *const *values, void **out)
+{
+    const lxb_css_property__keyword_t *mode = values[0];
+    const lxb_css_property__keyword_t *wrap_style = values[1];
+    lxb_css_property_text_wrap_t *tw;
+
+    *out = NULL;
+
+    if (!lxb_css_property_values_compose(mode->type, wrap_style->type)) {
+        return LXB_STATUS_OK;
+    }
+
+    tw = lxb_css_property_text_wrap_create(memory);
+    if (tw == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    tw->mode = mode->type;
+    tw->style = wrap_style->type;
+    *out = tw;
+
+    return LXB_STATUS_OK;
 }
 
 /* Tab-size. */

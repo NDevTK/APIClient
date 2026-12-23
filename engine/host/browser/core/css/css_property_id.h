@@ -153,6 +153,9 @@ typedef enum {
     X(LINE_BREAK,          "line-break",          LXB_CSS_PROPERTY_LINE_BREAK,     KEYWORD, ALL, LINE_BREAK)      \
     X(HYPHENS,             "hyphens",             LXB_CSS_PROPERTY_HYPHENS,        KEYWORD, ALL, HYPHENS)         \
     X(OVERFLOW_WRAP,       "overflow-wrap",       LXB_CSS_PROPERTY_OVERFLOW_WRAP,  KEYWORD, ALL, OVERFLOW_WRAP)   \
+    X(WHITE_SPACE_COLLAPSE, "white-space-collapse", LXB_CSS_PROPERTY_WHITE_SPACE_COLLAPSE, KEYWORD, ALL, WHITE_SPACE_COLLAPSE) \
+    X(TEXT_WRAP_MODE,      "text-wrap-mode",      LXB_CSS_PROPERTY_TEXT_WRAP_MODE, KEYWORD, ALL, TEXT_WRAP_MODE)  \
+    X(TEXT_WRAP_STYLE,     "text-wrap-style",     LXB_CSS_PROPERTY_TEXT_WRAP_STYLE, KEYWORD, ALL, TEXT_WRAP_STYLE) \
     X(TEXT_DECORATION_SKIP_INK, "text-decoration-skip-ink", LXB_CSS_PROPERTY_TEXT_DECORATION_SKIP_INK, KEYWORD, ALL, \
       TEXT_DECORATION_SKIP_INK) \
     X(WEBKIT_BOX_ORIENT,   "-webkit-box-orient",  LXB_CSS_PROPERTY__WEBKIT_BOX_ORIENT, KEYWORD, ALL, WEBKIT_BOX_ORIENT) \
@@ -195,7 +198,6 @@ typedef enum {
  * its arm of css_computed_value.c's derivation. */
 #define CSS_PROPERTY_TEXT_LIST(X)                                                                     \
     X(FLOAT,               "float",               LXB_CSS_PROPERTY_FLOAT,          TEXT, ALL, UNTYPED)            \
-    X(WHITE_SPACE,         "white-space",         LXB_CSS_PROPERTY_WHITE_SPACE,    TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN,          "text-align",          LXB_CSS_PROPERTY_TEXT_ALIGN,     TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN_LAST,     "text-align-last",     LXB_CSS_PROPERTY_TEXT_ALIGN_LAST, TEXT, ALL, UNTYPED)            \
     X(WEBKIT_LINE_CLAMP,   "-webkit-line-clamp",  LXB_CSS_PROPERTY__WEBKIT_LINE_CLAMP, TEXT, ALL, UNTYPED)         \

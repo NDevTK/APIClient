@@ -1,43 +1,37 @@
 /* See core/layout/white_space.h. */
-#include <stdlib.h>
-#include <string.h>
-
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/layout/control_text.h"
 #include "core/layout/white_space.h"
 
-/* §3's value on `el`, as those three answers. `normal` collapses and wraps; `nowrap` "collapses white space;
-   but like pre, it does not allow wrapping"; `pre-line` collapses spaces and tabs while §4.1.3 preserves its
-   segment breaks, and wraps; `pre` "prevents user agents from collapsing sequences of white space", preserves
-   segment breaks "as forced line breaks", and "lines only break at forced line breaks"; `pre-wrap` "preserves
-   white space; but like normal, it allows wrapping"; `break-spaces` is pre-wrap except that preserved white
-   space "always takes up space, including at the end of the line" and a "soft wrap opportunity exists after
-   every preserved white space character". */
+/* css-text-4 §4.3 "White Space Collapsing: the white-space-collapse property" and §5.1 "Deciding Whether to Wrap: the
+   text-wrap-mode property" on `el`, as those three answers. */
 WhiteSpaceRules white_space_rules(lxb_dom_element_t *el)
 {
-    char *ws;
     WhiteSpaceRules w = { TEXT_RUN_SPACE_COLLAPSIBLE, false, true };
-    bool known = true;
 
     /* The one text of a field or a drop-down box is its inner element's, which Chrome's sheet makes `white-space: pre`. */
     if (control_text_kind(el) == CONTROL_TEXT_FIELD || control_text_kind(el) == CONTROL_TEXT_MENU_LIST)
         return (WhiteSpaceRules){ TEXT_RUN_SPACE_PRESERVED, true, false };
-    ws = css_computed_value(el, "white-space");
-
-    if (strcmp(ws, "nowrap") == 0) w.wraps = false;
-    else if (strcmp(ws, "pre-line") == 0) w.preserve_breaks = true;
-    else if (strcmp(ws, "pre") == 0) { w.space = TEXT_RUN_SPACE_PRESERVED; w.preserve_breaks = true; w.wraps = false; }
-    else if (strcmp(ws, "pre-wrap") == 0) { w.space = TEXT_RUN_SPACE_HANGS; w.preserve_breaks = true; }
-    else if (strcmp(ws, "break-spaces") == 0) { w.space = TEXT_RUN_SPACE_BREAKS; w.preserve_breaks = true; }
-    else if (strcmp(ws, "normal") != 0) known = false;
-    /* Freed before the crash, not inside it: a DFAIL is compiled out in release and control falls through it,
-       so a `free` on each side would be a double free only a release build reaches. */
-    free(ws);
-    if (!known)
-        DFAIL("a computed `white-space` is none of css-text-3 §3's six values. The cascade computes this "
-              "property to a keyword of its own row, so a seventh spelling is a value that row gained and "
-              "this component must give its three answers for");
+    w.wraps = css_computed_keyword_is(el, "text-wrap-mode", CSS_KEYWORD_WRAP);
+    switch (css_computed_keyword(el, "white-space-collapse")) {
+    case CSS_KEYWORD_COLLAPSE:
+        break;
+    case CSS_KEYWORD_PRESERVE_BREAKS:
+        w.preserve_breaks = true;
+        break;
+    case CSS_KEYWORD_PRESERVE:
+        /* Preserved spaces hang at the end of a line that may wrap (css-text-4 §4.1.2). */
+        w.space = w.wraps ? TEXT_RUN_SPACE_HANGS : TEXT_RUN_SPACE_PRESERVED;
+        w.preserve_breaks = true;
+        break;
+    case CSS_KEYWORD_BREAK_SPACES:
+        w.space = w.wraps ? TEXT_RUN_SPACE_BREAKS : TEXT_RUN_SPACE_PRESERVED;
+        w.preserve_breaks = true;
+        break;
+    default:
+        DFAIL("a computed `white-space-collapse` is none of the four values its row admits");
+    }
     return w;
 }
 

@@ -186,6 +186,7 @@ struct lxb_css_rule_declaration {
         lxb_css_property_text_justify_t          *text_justify;
         lxb_css_property_text_indent_t           *text_indent;
         lxb_css_property_white_space_t           *white_space;
+        lxb_css_property_text_wrap_t             *text_wrap;
         lxb_css_property_tab_size_t              *tab_size;
         lxb_css_property_word_break_t            *word_break;
         lxb_css_property_line_break_t            *line_break;

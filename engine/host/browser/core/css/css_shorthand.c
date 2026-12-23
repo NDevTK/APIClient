@@ -2789,9 +2789,6 @@ bool css_shorthand_complete_for(const char *longhand)
        css_shorthand_init asserts that every longhand the table names is in this list or in
        SH_INCOMPLETE_BY_DESIGN and never in both, so a row added with no decision about its longhands crashes
        at init rather than reaching here and answering FALSE.
-       `white-space` is a LONGHAND here on CSS 2.1 §16.6's statement of it, and no shorthand in this table sets
-       it; css-text-4's decomposition into `white-space-collapse`/`text-wrap-mode` names two properties lexbor's
-       registry does not carry, so there is no expansion for this file to take apart.
        `direction` and `writing-mode` — NO shorthand in CSS sets either. css-writing-modes-4 declares both as
        standalone properties (§2.1 "Specifying Directionality: the direction property", §3.2 "Block Flow
        Direction: the writing-mode property"), each with its own `Value:` line and its own `Computed value:`
@@ -2941,7 +2938,9 @@ bool css_shorthand_complete_for(const char *longhand)
        while the same border declared physically is honoured. */
     static const char *const RECORDED[] = {
         "overflow-x", "overflow-y", "display", "float", "clear", "position", "box-sizing", "color",
-        "white-space", "tab-size",
+        "tab-size",
+        /* css-text-4 §3's `white-space` and §5.5's `text-wrap`, registry rows, are the only shorthands over these. */
+        "white-space-collapse", "text-wrap-mode", "text-wrap-style",
         "direction", "writing-mode", "transform", "visibility",
         /* `unicode-bidi` — css-writing-modes-4 §2.2 declares it standalone and no shorthand sets it. */
         "unicode-bidi",

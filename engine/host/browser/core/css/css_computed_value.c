@@ -12,6 +12,7 @@
 #include <lexbor/html/html.h>
 
 #include "check.h"
+#include "core/html/global_attributes.h"
 #include "core/html/html_form.h"   /* html_form_input_state, for a control's box */
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_color.h"
@@ -2111,6 +2112,13 @@ static CssKeyword cv_keyword(lxb_dom_element_t *el, CssPropertyId id)
        resizer area, writing the box's `width`/`height` as Chrome's ResizeObserver-visible inline style. Its
        absence shows, once a drag act exists, as a drag on a `resize: both` box's corner leaving its size. */
     if (id == CSS_PROPERTY_RESIZE && k == CSS_KEYWORD_AUTO) return CSS_KEYWORD_BOTH;
+    /* Chrome 159.0.8154.112 keeps the spaces typed into a `contenteditable=plaintext-only` host whatever its sheet says.
+       Named residual. Not covered: a descendant that declares a collapsing value of its own, which Chrome keeps too. Next
+       diff builds: `-webkit-user-modify` as an inherited property. Absence shows as: two spaces typed into
+       `<div contenteditable=plaintext-only><p style="white-space:normal">` drawn as one. */
+    if (id == CSS_PROPERTY_WHITE_SPACE_COLLAPSE && (k == CSS_KEYWORD_COLLAPSE || k == CSS_KEYWORD_PRESERVE_BREAKS) &&
+        html_editing_host_is_plain(el))
+        return CSS_KEYWORD_PRESERVE;
     if (id == CSS_PROPERTY_WEBKIT_BOX_ORIENT && k == CSS_KEYWORD_INLINE_AXIS) return CSS_KEYWORD_HORIZONTAL;
     if (id == CSS_PROPERTY_WEBKIT_BOX_ORIENT && k == CSS_KEYWORD_BLOCK_AXIS) return CSS_KEYWORD_VERTICAL;
     return k;
@@ -4242,12 +4250,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_COUNTER_SET:
         return computed_counter_list(el, id, spec);
     /* `float` (CSS2 §9.5.1) states "Computed value: as specified", and a keyword has no absolutization to do —
-       so the specified value IS the answer here rather than a stand-in for one. css-text-3's `white-space`
-       carries the same line ("Computed value: specified keyword") and is asked for by CSS 2.1 §9.2.2.1's
-       question about which inter-element white space is collapsed away — the one the block-flow walk asks of a
-       text child. css-text-4
-       redefines it as a shorthand of `white-space-collapse`/`text-wrap-mode`, neither of which lexbor's property
-       registry carries, so §16.6's longhand is the one this engine can answer.
+       so the specified value IS the answer here rather than a stand-in for one.
        css-flexbox-1 §7.2.1 "The flex-grow property" and §7.2.2 "The flex-shrink property" say `Computed value:
        specified number` and `Computed value: specified value` over a `Value:` line of `<number [0,∞]>`, which is the
        as-specified rule under two spellings — a `<number>` has no unit, no percentage and no environment fact,
@@ -4266,7 +4269,6 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        the box FORMS a context and an `<integer>` decides both that and WHERE it sits, so a caller that could
        not tell them apart could place neither. */
     case CSS_PROPERTY_FLOAT:
-    case CSS_PROPERTY_WHITE_SPACE:
         return spec;
     case CSS_PROPERTY_Z_INDEX:
         return css_cv_number(el, name, spec, true, -INFINITY);
