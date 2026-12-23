@@ -345,8 +345,7 @@ static int js_re_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
            the source. `new RegExp(userInput)` is how a bundle builds a filter out of a parameter, and it ended
            the document at the coercion below. */
         {
-            JSValue c = js_concolic_derive(ctx, step_arg(&s->hdr, 0), "RegExp",
-                                           JS_EXAMPLE_STATED(JS_EXAMPLE_OBJECT));
+            JSValue c = js_concolic_derive(ctx, step_arg(&s->hdr, 0), "RegExp", JS_UNDEFINED);
             if (!JS_IsUninitialized(c)) { s->result = c; return 0; }
         }
         /* A non-object is never a RegExp and reads nothing; anything else asks. The read is its OWN stage
@@ -999,18 +998,6 @@ static JSValue js_regexp_escape(JSContext *ctx, JSValueConst this_val,
     int idx;
     char s[16];
 
-    /* Named residual. Not covered: step 1's TypeError over an unknown that may be no String. Next diff builds: the
-       throw arm forked beside the success one, as JSON.parse's is. Absence shows as: a `catch` around the escape of
-       an unknown that no world enters. */
-    if (js_value_is_concolic(argv[0]) && (g_concolic.lang_types(argv[0]) & JS_LANG_TYPE_STRING)) {
-        JSValue ex = js_concolic_operand(ctx, argv[0]), real = JS_UNDEFINED;
-
-        if (js_concolic_held(argv[0])) { JSValueConst a[1] = { ex }; real = js_regexp_escape(ctx, this_val, 1, a); }
-        JS_FreeValue(ctx, ex);
-        ret = js_concolic_derive(ctx, argv[0], "RegExp.escape", real);
-        if (js_value_is_concolic(ret)) g_concolic.result_types(ctx, ret, JS_LANG_TYPE_STRING);
-        return ret;
-    }
     if (!JS_IsString(argv[0]))
         return JS_ThrowTypeError(ctx, "not a string");
     if (JS_VALUE_GET_TAG(argv[0]) == JS_TAG_STRING_ROPE) {

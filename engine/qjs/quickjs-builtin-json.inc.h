@@ -1526,9 +1526,6 @@ static JSValue js_json_isRawJSON(JSContext *ctx, JSValueConst this_val,
                                  int argc, JSValueConst *argv)
 {
     JSValueConst obj = argv[0];
-    JSValue u = js_concolic_predicate(ctx, js_json_isRawJSON, "JSON.isRawJSON", JS_LANG_TYPE_OBJECT, 1, argv);
-
-    if (!JS_IsUninitialized(u)) return u;
     if (js_tag_is_object_cell(JS_VALUE_GET_TAG(obj))) {
         JSObject *p = JS_VALUE_GET_OBJ(obj);
         return js_bool(p->class_id == JS_CLASS_RAWJSON);

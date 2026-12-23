@@ -1297,12 +1297,28 @@ const char *flow_agent_atomic(JSContext *ctx, const Flow *f)
     return why ? why : JS_ParkedFlowsUnforkable(ctx);
 }
 
+/* Whether the selected agent stands inside a unit it can go on with: a frame, a continuation that can resume, a
+   checkpoint its task owes or a compile it has begun. */
+static int flow_agent_mid_unit(JSContext *ctx, const Flow *f)
+{
+    const FlowAgent *a = &f->agents[f->cur_agent];
+
+    return a->frame != NULL || JS_HasRunnableParkedFlow(JS_GetRuntime(ctx)) || flow_job_microtask(f) ||
+           a->program_compile != NULL;
+}
+
+/* The agent whose turn is next. A step ends where the schedule ends it, which a replay does not repeat, so the thread
+   passes to another agent only at a point of the path: between two units, or inside one where the path has given a
+   quantum of framed work (`agent_rest`, engine.c's engine_stand_rest).
+   Named residual. Not covered: a window agent's engine pass (a parse, a layout) that rests between two of its steps
+   while a worker can run, which reads as between units. Next diff builds: the pass's own completion as the unit's end.
+   Absence shows as: a member with a worker made while its page parses leaving its parked stand series on a rebuild. */
 int flow_agent_next(JSContext *ctx, const Flow *f)
 {
     int best = 0;
 
     DCHECK(f->n_agents >= 1, "a flow with no agent was asked which agent runs next");
-    if (flow_agent_atomic(ctx, f)) return f->cur_agent;
+    if (flow_agent_atomic(ctx, f) || (!f->agent_rest && flow_agent_mid_unit(ctx, f))) return f->cur_agent;
     /* ECMA-262 §9.6 Agents executes each agent's steps independently of the others, so which runnable agent goes
        next is this scheduler's decision, charged in work: the runnable agent that has retired the least work while
        selected. The window agent is always a candidate, since its ladder decides for itself whether it has work;
@@ -1443,6 +1459,7 @@ void flow_agents_fork(JSContext *ctx, Flow *sib, const Flow *parent)
         sa->parked = JS_CloneParkedFlowsOf(ctx, pa->parked);
     }
     sib->cur_agent = parent->cur_agent;
+    sib->agent_rest = parent->agent_rest;
 }
 
 Flow *flow_at(int i) { return (i >= 0 && i < g_flows_n) ? FLOW_AT(i) : NULL; }
@@ -3291,8 +3308,6 @@ static void flow_share_charge(int64_t us, int replay) {
     if (!replay) g_share_new_work += us;
     if (g_share_own.contended || (s != FLOW_SHARE_OBSERVED && g_share_rest.contended)) g_share_contended_work[s] += us;
 }
-
-int64_t flow_share_work(FlowShare s) { return g_share_work[s]; }
 
 int64_t flow_share_new_work(void) { return g_share_new_work; }
 

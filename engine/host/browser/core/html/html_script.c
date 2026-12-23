@@ -13,7 +13,6 @@
 #include "solver/dom_cow.h"
 #include "solver/endpoint.h"
 #include "solver/engine.h"
-#include "solver/observed_scripts.h"
 #include "core/dom/node.h"
 #include "core/dom/text_content.h"   /* §4.12.1.1's "el's child text content" is DOM §4.11's, over DOM's own Text test */
 #include "core/dom/element.h"    /* §4.12.1.1's children changed steps are RECORDED for the ONE drain that can run them */
@@ -1692,15 +1691,6 @@ static void script_exec_idle(JSContext *ctx, ScriptExec *x)
     x->stage = SX_IDLE;
 }
 
-/* The classic script ran to its end or to the report of its throw: a row of the page's own run's progress. */
-static void script_exec_ended(JSContext *ctx, const ScriptExec *x)
-{
-    const char *src = JS_IsString(x->url) ? JS_ToCString(ctx, x->url) : NULL;
-
-    if (x->type == SCRIPT_TYPE_CLASSIC) observed_scripts_ended(ctx, src);
-    if (src != NULL) JS_FreeCString(ctx, src);
-}
-
 static void script_exec_finish(JSContext *ctx, ScriptExec *x)
 {
     /* Only the classic arm opened the bracket. */
@@ -2001,7 +1991,6 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue 
                 /* A `<script>`'s completion value is not observable to the page — only an eval API surfaces
                    one — so it is taken and released here rather than discarded by the engine. */
                 JS_FreeValue(ctx, out);
-                script_exec_ended(ctx, x);
                 x->stage = SX_CLEANUP;
                 goto cleanup;
             }
@@ -2044,7 +2033,6 @@ report:
     if (r) return r;
     JS_FreeValue(ctx, x->exc);
     x->exc = JS_UNDEFINED;
-    script_exec_ended(ctx, x);
     x->stage = SX_CLEANUP;
 cleanup:
     /* HTML §8.1.4.4 run a classic script's clean up after running script (its step 9, or step 8's third bullet

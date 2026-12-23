@@ -314,7 +314,7 @@ static int js_ta_window_at_unknown_offset(JSContext *ctx, const JSTypedArray *ta
     g = js_realloc(ctx, pieces, sizeof(*pieces));
     CHECK(g != NULL, "OOM listing the window of a buffer source at an unknown byteOffset");
     g[0].unknown = g_concolic.derived(ctx, "the bytes of a buffer source at an unknown byteOffset", ops, n + 2,
-                                      JS_EXAMPLE_STATED(JS_EXAMPLE_IN_BUFFER));
+                                      JS_UNDEFINED);
     DCHECK(!JS_IsUninitialized(g[0].unknown), "a window at an unknown byteOffset derived no unknown");
     for (i = 0; i < n + 2; i++)
         JS_FreeValue(ctx, ops[i]);
@@ -377,7 +377,7 @@ int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **p
     pieces[n].codec = NULL;
     pieces[n].image_pos = 0;
     pieces[n].unknown = g_concolic.derived(ctx, "the bytes of a buffer source past its example", ops, 3,
-                                           JS_EXAMPLE_STATED(JS_EXAMPLE_IN_BUFFER));
+                                           JS_UNDEFINED);
     DCHECK(!JS_IsUninitialized(pieces[n].unknown), "a buffer source's unknown tail derived no unknown");
     JS_FreeValue(ctx, ops[1]);
     ex = js_concolic_operand(ctx, extent);

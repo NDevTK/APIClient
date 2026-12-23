@@ -1661,8 +1661,7 @@ static int js_import_opts_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         if (arm == 1) {
             /* Step 1, 6.b.i or the rejected evaluatePromise: what the load, the link or the module's own body
                threw is unknown, so the reason is derived from the specifier. */
-            JSValue reason = js_concolic_derive(ctx, spec, "import.reject",
-                                                JS_EXAMPLE_STATED(JS_EXAMPLE_UNASKED));
+            JSValue reason = js_concolic_derive(ctx, spec, "import.reject", JS_UNDEFINED);
 
             DCHECK(!JS_IsUninitialized(reason), "import()'s reject arm derived from a specifier that is not unknown");
             return js_import_opts_reject(ctx, s, reason);

@@ -148,27 +148,12 @@ static JSValue js_domexception_getfield(JSContext *ctx, JSValueConst this_val,
     return js_dup(*valp);
 }
 
-/* Web IDL §4.4 DOMException's legacy code for the name `s`, a String: 0 for a name with none; -1 with an exception
-   pending. */
-static int js_domexception_code_of(JSContext *ctx, JSValueConst s)
-{
-    size_t len;
-    const char *name = JS_ToCStringLen(ctx, &len, s), *it;
-    int i, code = 0;
-
-    if (!name)
-        return -1;
-    for (i = 0; i < countof(js_dom_exception_names_table) && !code; i++) {
-        it = js_dom_exception_names_table[i].name;
-        if (it && !strcmp(it, name) && len == strlen(it)) code = i + 1;
-    }
-    JS_FreeCString(ctx, name);
-    return code;
-}
-
 static JSValue js_domexception_get_code(JSContext *ctx, JSValueConst this_val)
 {
     JSDOMExceptionData *s;
+    const char *name, *it;
+    int i;
+    size_t len;
 
     s = JS_GetOpaque2(ctx, this_val, JS_CLASS_DOM_EXCEPTION);
     if (!s)
@@ -179,19 +164,23 @@ static JSValue js_domexception_get_code(JSContext *ctx, JSValueConst this_val)
        answer belongs to the value, not to this object's `-1` sentinel, and a cached 0 would say "no legacy
        code" about a name that may well have one. */
     {
-        JSValue ex = js_concolic_operand(ctx, s->name), c;
-        int code = JS_IsString(ex) ? js_domexception_code_of(ctx, ex) : -1;
-
-        c = js_concolic_derive(ctx, s->name, "DOMException.code",
-                               code >= 0 ? js_int32(code) : JS_IsString(ex) ? JS_EXCEPTION : JS_UNDEFINED);
-        JS_FreeValue(ctx, ex);
+        JSValue c = js_concolic_derive(ctx, s->name, "DOMException.code", JS_UNDEFINED);
         if (!JS_IsUninitialized(c))
             return c;
     }
     if (s->code == -1) {
-        s->code = js_domexception_code_of(ctx, s->name);
-        if (s->code < 0)
+        name = JS_ToCStringLen(ctx, &len, s->name);
+        if (!name)
             return JS_EXCEPTION;
+        for (i = 0; i < countof(js_dom_exception_names_table); i++) {
+            it = js_dom_exception_names_table[i].name;
+            if (it && !strcmp(it, name) && len == strlen(it)) {
+                s->code = i;
+                break;
+            }
+        }
+        s->code++;
+        JS_FreeCString(ctx, name);
     }
     return js_int32(s->code);
 }

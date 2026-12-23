@@ -127,7 +127,7 @@ static JSValue js_str_ctor_unknown(JSContext *ctx, JSValueConst nt, JSValueConst
     if (JS_IsUndefined(nt)) {
         c = g_concolic.to_str(ctx, v);
     } else {
-        c = js_concolic_derive(ctx, v, "new String", JS_EXAMPLE_STATED(JS_EXAMPLE_OBJECT));
+        c = js_concolic_derive(ctx, v, "new String", JS_UNDEFINED);
     }
     DCHECK(!JS_IsUninitialized(c),
            "String(unknown external input) declined an operand this engine had already recognised as unknown — "

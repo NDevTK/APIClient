@@ -253,8 +253,7 @@ static int js_dynfunc_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         /* sourceString was unknown input with no text for an example, so the sub-sequence handed the source
            back unevaluated (the sink was still told of it). F is then an unknown derived from that source, whose
            prototype is its own, so step 25 sets none. */
-        s->result = js_concolic_derive(ctx, s->func, "20.2.1.1.1 CreateDynamicFunction F",
-                                       JS_EXAMPLE_STATED(JS_EXAMPLE_OBJECT));
+        s->result = js_concolic_derive(ctx, s->func, "20.2.1.1.1 CreateDynamicFunction F", JS_UNDEFINED);
         JS_FreeValue(ctx, s->func);
         s->func = JS_UNDEFINED;
         DCHECK(!JS_IsUninitialized(s->result), "an unknown dynamic-function source derived no unknown");
@@ -608,11 +607,8 @@ static int primargs_over_examples(JSContext *ctx, JSPrimArgs *s)
         s->ran = 1;
         if (js_value_is_concolic(res)) {
             /* the body derived its completion from an unknown receiver; the driver derives it from every operand */
-            const bool held = js_concolic_held(res);
-
-            s->result = js_concolic_operand(ctx, res);
             JS_FreeValue(ctx, res);
-            return held ? 0 : JS_STEP_UNKNOWN;
+            return JS_STEP_UNKNOWN;
         }
         if (!JS_IsException(res)) {
             s->result = res;
@@ -633,7 +629,6 @@ static int primargs_over_examples(JSContext *ctx, JSPrimArgs *s)
     }
     JS_FreeValue(ctx, s->thrown);
     s->thrown = JS_UNINITIALIZED;
-    s->result = JS_EXAMPLE_STATED(s->ex_holds ? JS_EXAMPLE_THREW : JS_EXAMPLE_OUTSIDE);
     return JS_STEP_UNKNOWN;
 }
 

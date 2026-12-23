@@ -10129,40 +10129,13 @@ JSValue concolic_tobool_hook(JSContext *ctx, JSValueConst v, int negate) {
    n == 1 case. The shape records which operation produced the value, so an @H shape reads as the expression
    the page wrote. It derives from the operands and attaches whatever example the caller hands it, JS_UNDEFINED
    included; it never computes one. */
-/* A derivation's example as its mint takes it, from what the caller handed over: a value, or a statement
-   (JS_EXAMPLE_STATEMENTS), which leaves none. Answers whether the example is `undefined`, held. */
-static int derived_example_take(const char *op, const JSValueConst *operands, int n, JSValue *example)
-{
-    int undefined_held = 0;
-
-    if (JS_IsUninitialized(*example)) {
-        undefined_held = JS_VALUE_GET_INT(*example) == JS_EXAMPLE_IS_UNDEFINED;
-        *example = JS_UNDEFINED;
-    } else if (APICLIENT_DEV && JS_IsUndefined(*example)) {
-        int unknown = 0, held = 0;
-
-        for (int i = 0; i < n; i++) {
-            const Concolic *c = JS_GetConcolicRecord(operands[i]);
-
-            if (!c) continue;
-            unknown++;
-            held += record_example_held(c) && !(c->ex_tyf & (CONCOLIC_TYF_OBJECT | CONCOLIC_TYF_SYMBOL));
-        }
-        DCHECKF(held < unknown,
-                "\"%s\" over %d unknown operands that each hold an example answered an unknown with none, so a branch "
-                "over it has no arm the examples take — run the operation on the examples, or state why it cannot "
-                "(quickjs.h's JS_EXAMPLE_STATEMENTS)", op, unknown);
-    }
-    return undefined_held;
-}
-
 JSValue concolic_new_derived(JSContext *ctx, const char *op, const JSValueConst *operands, int n,
                              JSValue example)
 {
     const char *src, **fields;
     char **parts, *shape, *args = NULL, *ident, *root;
     JSValue r;
-    int i, first = -1, undefined_held;
+    int i, first = -1;
 
     DCHECK(op != NULL,
            "a component derived an unknown result without naming the OPERATION it was performing — the "
@@ -10220,10 +10193,8 @@ JSValue concolic_new_derived(JSContext *ctx, const char *op, const JSValueConst 
         shape = shape_cat(op, "(", args, ")");
     }
     /* `example` is what the caller got by running the real operation on the operands' own examples. */
-    undefined_held = derived_example_take(op, operands, n, &example);
     r = concolic_derived(ctx, shape, src ? src : shape, root ? root : shape,
                          root_whose_or_unstated(derived_root_whose(operands, n)), ident, example);
-    if (undefined_held && concolic_is(r)) concolic_hold_undefined(r);
     free(root);
     for (i = 0; i < n; i++) { free(parts[i]); free((char *)fields[i]); }
     free(parts);
@@ -10459,7 +10430,7 @@ JSValue concolic_new_named_access(JSContext *ctx, JSValueConst markup, JSValueCo
 
     DCHECK(concolic_is(markup) && name_c && *name_c, "a named access over markup was minted with no markup or name");
     if (row < 0 || g_srcs[row].path || !g_markup_component)
-        return concolic_new_derived(ctx, "HTML §7.2.2.3 named access", ops, 2, JS_EXAMPLE_STATED(JS_EXAMPLE_OUTSIDE));
+        return concolic_new_derived(ctx, "HTML §7.2.2.3 named access", ops, 2, JS_UNDEFINED);
     seg = row_segment(name_c);
     src = shape_cat(g_srcs[row].src, ".named(", seg, ")");
     concolic_declare_named_source(src, g_srcs[row].src, name_c);
@@ -11662,7 +11633,7 @@ static int concolic_member_get_never_throws(JSContext *ctx, JSValueConst v, JSAt
 /* JSConcolicHooks.import_namespace: ECMAScript §13.3.10.3 ContinueDynamicImport's GetModuleNamespace(module) for
    an import() of the unknown `specifier`, derived from it as the operation "import". */
 static JSValue concolic_import_namespace(JSContext *ctx, JSValueConst specifier) {
-    JSValue r = concolic_builtin_hook(ctx, specifier, "import", JS_EXAMPLE_STATED(JS_EXAMPLE_UNASKED));
+    JSValue r = concolic_builtin_hook(ctx, specifier, "import", JS_UNDEFINED);
     Concolic *c = JS_GetConcolicRecord(r);
 
     DCHECK(c != NULL, "an import() namespace was asked of a specifier that is not unknown, or its derivation "

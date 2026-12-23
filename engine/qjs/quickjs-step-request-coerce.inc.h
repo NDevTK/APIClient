@@ -56,14 +56,12 @@ enum { STR_PH_START = 0, STR_PH_PRIM };
    real page, and a crashed instance's findings are discarded. */
 static int step_coerce_unknown(JSContext *ctx, JSStepHdr *h, JSValueConst v, uint8_t *phase, JSValue *ex)
 {
-    const bool held = !h->def->answers_unknown && js_concolic_held(v);
+    JSValue e = h->def->answers_unknown ? JS_UNDEFINED : js_concolic_operand(ctx, v);
 
     *phase = 0;                    /* STR_PH_START / NUM_PH_START — this coercion of `v` is over either way */
     *ex = JS_UNDEFINED;
-    DCHECK(js_value_is_concolic(v), "a coercion reported unknown input for an operand that is not unknown");
-    if (held) {
-        JSValue e = js_concolic_operand(ctx, v);
-
+    DCHECK(!JS_IsUninitialized(e), "a coercion reported unknown input for an operand that is not unknown");
+    if (!JS_IsUndefined(e)) {
         DCHECK(!(js_value_is_concolic(e)),
                "an unknown's example is itself unknown input — an example rides the concrete value the "
                "interpreter produced, so a producer attached a derivation where a datum belongs");

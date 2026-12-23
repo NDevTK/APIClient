@@ -794,9 +794,7 @@ static JSValue js_array_buffer_isView(JSContext *ctx,
                                       int argc, JSValueConst *argv)
 {
     JSObject *p;
-    JSValue u = js_concolic_predicate(ctx, js_array_buffer_isView, "ArrayBuffer.isView", JS_LANG_TYPE_OBJECT, 1, argv);
 
-    if (!JS_IsUninitialized(u)) return u;
     if (js_tag_is_object_cell(JS_VALUE_GET_TAG(argv[0]))) {
         p = JS_VALUE_GET_OBJ(argv[0]);
         return js_bool(is_typed_array(p->class_id) ||

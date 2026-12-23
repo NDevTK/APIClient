@@ -132,7 +132,7 @@ static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
            or empty answer past the viewport. Next diff builds: a fork over the boxes the coordinate's domain
            reaches. Absence shows as: `if (!document.elementFromPoint(x, y))` over an unknown `x` running one arm. */
         if (!idl_number_of(ctx, IDL_DOUBLE, argv[0], &x) || !idl_number_of(ctx, IDL_DOUBLE, argv[1], &y)) {
-            *presult = concolic_new_derived(ctx, DV_NAME[member], argv, 2, JS_EXAMPLE_STATED(JS_EXAMPLE_THREW));
+            *presult = concolic_new_derived(ctx, DV_NAME[member], argv, 2, JS_UNDEFINED);
             return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
         }
         if (member == DV_EVERY) {

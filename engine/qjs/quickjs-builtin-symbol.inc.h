@@ -30,7 +30,7 @@ static JSValue js_symbol_constructor(JSContext *ctx, JSValueConst new_target,
            produce. The operator answers with the derived unknown instead: what a page does with a Symbol is
            use it as a property key, and an unknown key already denotes its own shape through the key_name
            hook, so the write and the later read still land in the same slot. */
-        JSValue c = js_concolic_derive(ctx, argv[0], "Symbol", JS_EXAMPLE_STATED(JS_EXAMPLE_OBJECT));
+        JSValue c = js_concolic_derive(ctx, argv[0], "Symbol", JS_UNDEFINED);
         if (!JS_IsUninitialized(c))
             return c;
         str = JS_ToString(ctx, argv[0]);
