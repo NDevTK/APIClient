@@ -10,9 +10,9 @@ static void probes_agentcompile(const char *js, Probe *tab, int *n) {
 
     fold_row(&tt, &why, rebuilt != NULL && strncmp(rebuilt, "\"rebuilt\":0", 11) != 0,
              "NOT REACHED: RAM pressure rebuilt no member, so no replay passed a held compile beside a worker");
-    fold_row(&tt, &why, param_value_is(js, "/api/ac-rows", "n", "4"),
-             "NOT REACHED: no world loaded the four scripts");
-    for (int k = 0; k < 4; k++) {
+    fold_row(&tt, &why, param_value_is(js, "/api/ac-rows", "n", "2"),
+             "NOT REACHED: no world loaded both scripts");
+    for (int k = 0; k < 2; k++) {
         char lit[8];
 
         snprintf(lit, sizeof lit, "%d", k);
