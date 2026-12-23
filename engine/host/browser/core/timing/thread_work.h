@@ -121,6 +121,9 @@
    39.9 us a box over 0.222 us an opcode, from 176 boxes of one fixture document in the dev build. A placeholder: what sets
    it is twBoxReadUs over twBoxReadInput on real sites. */
 #define THREAD_WORK_UNITS_PER_KI_BOXES_READ (180 * 1024)
+/* A pair of a page's header list read (core/fetch/headers.c's pairs_at): a property read twice and a String's bytes copied.
+   A placeholder, not a value: what sets it is a profile's share of these reads over twHeaderReadInput on real sites. */
+#define THREAD_WORK_UNITS_PER_KI_HEADERS_READ (4 * 1024)
 /* What a path pays for an answer of layout's, in units already. */
 #define THREAD_WORK_UNITS_PER_KI_LAYOUT_UNITS 1024
 /* A canvas's painting, per Ki pixels a stage of an operation passes over. A placeholder, not a value: 20 ns a pixel over
@@ -157,6 +160,7 @@ typedef enum {
                                    (core/layout/layout_cost.h); the kinds above that compute one count their input alone */
     THREAD_WORK_BOX_READ,       /* boxes the hit test and a scrolling area read (core/layout/hit_test.c,
                                    core/layout/scrolling_area.c) */
+    THREAD_WORK_HEADER_READ,    /* pairs of a header list read (core/fetch/headers.c) */
     THREAD_WORK_SHEET_EMIT,     /* rules of a tree's sheets emitted for the cascade (core/css/css_author_sheets.c) */
     THREAD_WORK_N
 } ThreadWorkKind;
