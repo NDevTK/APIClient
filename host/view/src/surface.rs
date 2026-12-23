@@ -676,6 +676,8 @@ pub struct ParkedSearch {
     pub over: bool,
     /// What stopped its payloads (`why`), the engine's word, where it says.
     pub why: Option<String>,
+    /// The state or address that ran a payload and that no step of an attack sets, where `why` says so.
+    pub missing: Option<String>,
     /// The senders the search waits on behind unforgeable checks (`senderDemand`): each inner list is one path's, whose
     /// senders are needed together, and any one list is enough. Empty where no path pinned a sender.
     pub sender_demand: Vec<Vec<SenderPin>>,
