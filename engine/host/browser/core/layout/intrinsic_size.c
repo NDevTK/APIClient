@@ -729,7 +729,6 @@ static IsHeld *is_shared_run(lxb_dom_element_t *el, IsKind kind, BlockFlowRun ru
 #define IS_ACTIVATION(h, done, steps) do {                    \
     LayoutJobReads reads_;                                    \
                                                               \
-    if ((h)->cost == 0) (h)->cost = layout_cost_new();        \
     layout_cost_open((h)->cost);                              \
     layout_job_reads_begin(&reads_, &(h)->reads);             \
     (done) = (steps);                                         \
@@ -813,6 +812,7 @@ static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
     CHECK(h != NULL, "out of memory holding one intrinsic inline size measurement");
     if (r->used * 2 >= r->cap) is_record_grow(r);
     layout_job_commit_end(&commit);
+    if (kind != IS_ENTRY_FLEX) h->cost = layout_cost_new(el);
     i = is_key_probe(r->tab, r->cap, el, kind, run);
     r->tab[i].el = el;
     r->tab[i].kind = kind;
@@ -1208,6 +1208,7 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
         IS_COMMIT(h, text_run_measure_finish_step(&k->m));
         layout_job_line_items_charge(1);
     }
+    text_run_measure_cost_styles(&k->m);
     h->sizes.min_content = css_px_max(text_run_measure_min_content(&k->m), k->floats.min);
     h->sizes.max_content = css_px_max(text_run_measure_max_content(&k->m), k->floats.rows);
     /* §5.1's answer is two numbers, so the measurement is freed once they are read. */

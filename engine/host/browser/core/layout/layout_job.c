@@ -371,7 +371,7 @@ static void lj_push_stacked(LayoutJob *job, LayoutQuestion q, unsigned key)
 
     DCHECK(!s->open && s->a == NULL, "a stacked layout question was pushed that is on the stack or answered already");
     s->open = true;
-    if (s->cost == 0) s->cost = layout_cost_new();
+    if (s->cost == 0) s->cost = layout_cost_new((lxb_dom_element_t *)q.element);
     lj_entry_push(job, q, key);
 }
 

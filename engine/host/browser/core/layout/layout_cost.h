@@ -1,13 +1,18 @@
 /* What the answers of a layout job cost, and what of it a path has paid. The work a job does once (a stacked question's body,
- * an element's author match, a phase of a line box fill, an intrinsic measurement, a tree's sheets) is a node: the units
- * charged while it was computed, and the nodes it read. Computing charges no path. A path pays when an answer reaches it:
- * the units of every node under that answer it has not paid for, a sum over a set, so it does not depend on who computed the
- * answer, in what order, or where the computation rested.
+ * a part of a line box fill, an intrinsic measurement) is a node: the units charged while it was computed, and the nodes its
+ * answer was computed from. An element's style is an account beside them, which the cascade's record keeps
+ * (core/css/css_cascade_pass.h). Computing charges no path. A path pays when an answer reaches it: the units of every node
+ * under that answer, and of the styles those are computed from, that it has not paid for. That is a sum over a set, so it does
+ * not depend on who computed the answer, in what order, or where the computation rested.
  *
- * The scope is the node being computed: a charge (core/timing/thread_work.h) goes to it, and a read made in it is one of its
- * edges. A read made in no scope is the path's own. Scopes nest where a read computes what it asks in place; a body's run
- * that a miss unwinds closes the ones it left open (layout_job.c). A node that was answered once and whose answer was
- * released is computed again in a residency span, which adds nothing to it. */
+ * The scope is what is being computed: a charge (core/timing/thread_work.h) goes to it, and an answer read in it is one it was
+ * computed from. An answer read in no scope is the path's own. Scopes nest where a read computes what it asks in place; a
+ * body's run that a miss unwinds closes the ones it left open (layout_job.c). What was whole once and is computed again,
+ * because a shed released it, adds nothing.
+ *
+ * The styles an answer is computed from are stated by its computation and not read off it: caches (a box's children asked, a
+ * search for floats) answer a second reader with no style read, so the reads would make a cost depend on who came first. A
+ * question is computed from the style of its element, and a run's measurement from those of its characters. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_LAYOUT_COST_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_LAYOUT_COST_H
 
@@ -15,18 +20,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <lexbor/dom/dom.h>
+
 /* A node of the entered job's graph; 0 is none. */
 typedef uint32_t LayoutCostNode;
 
 /* A layout job's nodes, owned by it. A zeroed one is empty. */
 struct LcNode;
 struct LcEdge;
+struct LcScope;
 typedef struct {
     struct LcNode  *node;
     uint32_t        n, cap;
     struct LcEdge  *edge;
     uint32_t        nedge, edge_cap;
-    LayoutCostNode *scope;      /* the open scopes, innermost last */
+    struct LcScope *scope;      /* the open scopes, innermost last */
     uint32_t        nscope, scope_cap;
     LayoutCostNode *walk;       /* what a payment has still to visit */
     uint32_t        walk_cap;
@@ -34,32 +42,40 @@ typedef struct {
 } LayoutCosts;
 void layout_costs_release(LayoutCosts *c);
 
-/* Work whose payment is not the job's alone: `pay` charges the running flow what its path owes for `what`, once a job. */
-typedef void (*LayoutCostPay)(void *what);
+/* A new node of the entered job, not whole; `el`, where it is not NULL, is an element whose style it is computed from. */
+LayoutCostNode layout_cost_new(lxb_dom_element_t *el);
 
-/* A new node of the entered job, unanswered. */
-LayoutCostNode layout_cost_new(void);
-LayoutCostNode layout_cost_new_paid_by(LayoutCostPay pay, void *what);
-
-/* Opens `k` as the scope, and closes it: `answered` when what it stands for is whole. Closed unanswered, it is opened again
-   where the computation goes on. */
+/* Opens `k` as the scope, and closes it: `whole` when its answer is. Closed before that, it is opened again where the
+   computation goes on. */
 void layout_cost_open(LayoutCostNode k);
-void layout_cost_close(LayoutCostNode k, bool answered);
-/* The scopes open now, and closing every one past `n`, unanswered: a body's run that a miss unwound. */
+void layout_cost_close(LayoutCostNode k, bool whole);
+/* The same where `el`'s style is computed, `again` when its account was whole before; and where the work is another account's
+   (NULL), which the path settles apart (core/css/css_author_sheets.h). */
+void layout_cost_open_style(lxb_dom_element_t *el, bool again);
+void layout_cost_close_style(lxb_dom_element_t *el);
+/* The scopes open now, and closing every one past `n`: a body's run that a miss unwound. */
 uint32_t layout_cost_scopes(void);
 void layout_cost_unwind(uint32_t n);
 
-/* An answer of `k` is read: an edge of the open scope, or, in none, what the running path pays. */
+/* The answer of `k` is read: the open scope is computed from it, or, in none, the running path pays. */
 void layout_cost_read(LayoutCostNode k);
+/* The open scope, a node's, is computed from `el`'s style. */
+void layout_cost_from_style(lxb_dom_element_t *el);
+/* `el`'s style, which is whole, is read. In no scope the running path pays for it. */
+void layout_cost_read_style(lxb_dom_element_t *el);
+/* The sheet set `sheets` is read for more than an element's style; the same. */
+struct CssAuthorSheets;
+void layout_cost_read_sheets(struct CssAuthorSheets *sheets);
 
 /* thread_work_charge's question: takes `units` for the open scope, and answers whether it did. */
 bool layout_cost_take(uint64_t units);
 
-/* The units computed for scopes less the units paid, over this thread's lifetime. Added to the work a flow retired it is the
+/* The units computed in scopes less the units paid, over this thread's lifetime. Added to the work a flow retired it is the
    work the thread did, which a rest is measured by. */
 int64_t layout_cost_ahead(void);
 
-/* The units under `k`, each node once, whatever was paid. For a dev build's comparison of two jobs. */
+/* The units under `k` in `c`, each node once, whatever was paid, without the styles'. For a dev build's comparison of two
+   jobs. */
 uint64_t layout_cost_under(LayoutCosts *c, LayoutCostNode k);
 
 #endif

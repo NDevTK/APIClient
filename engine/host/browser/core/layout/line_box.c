@@ -1997,7 +1997,7 @@ static bool lb_part_pull(LbFill *f, LbCost part, bool whole, bool (*steps)(LbFil
 
     if (!whole) {
         if (f->second) return steps(f);
-        if (f->cost[part] == 0) f->cost[part] = layout_cost_new();
+        if (f->cost[part] == 0) f->cost[part] = layout_cost_new(f->style);
         layout_cost_open(f->cost[part]);
         done = steps(f);
         layout_cost_close(f->cost[part], done);
@@ -2035,6 +2035,7 @@ static bool lb_fill_measure_steps(LbFill *f)
             LB_FILL_COMMIT(f, text_run_measure_finish_step(&f->m));
             layout_job_line_items_charge(1);
         }
+        if (!f->second) text_run_measure_cost_styles(&f->m);
     }
     return true;
 }

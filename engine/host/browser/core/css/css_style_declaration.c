@@ -133,6 +133,7 @@
 #include "core/html/html_select.h"
 #include "core/layout/layout_theme.h"
 #include "core/layout/block_flow.h"   /* the drive a resolved used value's deferred layout is computed under */
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the resting drive a build takes its rules from */
 #include "core/css/css_pending_substitution.h"
 #include "core/css/css_math.h"
@@ -167,7 +168,6 @@
 #include "solver/concolic.h"   /* §6.6.1's `item` takes an index unknown external input crosses AS ITSELF */
 #include "solver/dom_cow.h"
 #include "solver/flow.h"   /* the parse units the running flow's path paid for */
-#include "solver/metrics.h"   /* `_cssParseUnitsReplayed`, `_cssParseRederived` */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 #include "solver/rest_unit.h"
@@ -1818,8 +1818,8 @@ typedef struct CssdSheetParse {
     RuleSet              *set;   /* OWNED: the style rules' selectors by what their subjects must be */
     uint32_t              nrules;
     CssSheetParse        *run;   /* OWNED while the parse of `text` into `sst` is under way, else NULL */
-    uint64_t             *unit_bytes;   /* OWNED: what each work unit run so far charged, `units` of them */
-    uint32_t              units, units_cap;
+    uint32_t              units;   /* the work units run so far */
+    uint64_t              price;   /* what they cost, in the opcode unit */
     bool                  parsed;   /* the run ended: `sst` holds the rules and `rules` indexes them, or it failed */
     struct CssdSheetParse *next;    /* its bucket's, or NULL */
     uint64_t              asked;    /* g_sheet_parse_asks at its last ask */
@@ -1830,9 +1830,9 @@ typedef struct CssdSheetParse {
    compared by the whole of it, a SHA-256. The one asked longest ago goes when there are more than twice the sheets of the set being matched, so a
    set's own sheets are all held while it is.
    A registry whose members are the same in every world: an entry is the parse of its own copied text, every read
-   compares that text's digest, and a flow is charged its paid units (flow_running_paid), never what the table happens to
-   hold, so another flow's asks turn a hit into a re-parse at the same charge. cssparsetwin's
-   css-parse-twin-equal row fails when the charge leaks across arms. */
+   compares that text's digest, and a parse is no path's work: a path pays for a sheet's at its first read of a style matched
+   under it (css_author_sheets_owed), whatever the table holds. cssparsetwin's css-parse-twin-equal row fails when the charge
+   leaks across arms. */
 #define CSSD_PARSE_BUCKETS 256
 #define CSSD_PARSES_LEAST 128
 STATIC_REGISTRY static CssdSheetParse *g_sheet_parse[CSSD_PARSE_BUCKETS];
@@ -1855,7 +1855,6 @@ static void cssd_sheet_parse_drop(CssdSheetParse *e)
     lexbor_free(e->decls);
     rule_set_free(e->set);
     free(e->rules);
-    free(e->unit_bytes);
     e->text = NULL;
     e->len = 0;
     e->mem = NULL;
@@ -1865,8 +1864,8 @@ static void cssd_sheet_parse_drop(CssdSheetParse *e)
     e->set = NULL;
     e->digest = CSS_SHEET_CONTENT_NONE;
     e->nrules = 0;
-    e->unit_bytes = NULL;
-    e->units = e->units_cap = 0;
+    e->units = 0;
+    e->price = 0;
     e->parsed = false;
 }
 
@@ -1899,7 +1898,7 @@ static void cssd_sheet_parse_evict(void)
     g_sheet_parse_n--;
 }
 
-/* Runs `e`'s next work unit, charged to whatever span is open, and records what it charged. The span counts
+/* Runs `e`'s next work unit and adds what it charged to `e`'s price. The span counts
    the sheet's bytes once, at the unit that ends the run.
    Named residual. Not covered: that unit files every rule of the sheet in `set` without a rest. Next diff: the filing taken
    rule by rule in units of its own. Absence shows as one unit of a sheet of many rules longer than a rest's. */
@@ -1911,14 +1910,6 @@ static void cssd_sheet_unit_run(CssdSheetParse *e)
 
     DCHECK(!e->parsed && (e->run == NULL) == (e->units == 0),
            "a sheet parse unit was run on an ended parse, or the slot's run and its recorded units disagree");
-    if (e->units == e->units_cap) {
-        uint32_t cap = e->units_cap ? e->units_cap * 2 : 8;
-        uint64_t *grown = lexbor_realloc(e->unit_bytes, (size_t)cap * sizeof *grown);
-
-        CHECK(grown != NULL, "cssom: OOM recording a sheet parse's work units");
-        e->unit_bytes = grown;
-        e->units_cap = cap;
-    }
     thread_work_begin(&tw);
     if (e->run == NULL) {
         e->run = css_sheet_parse_begin(e->sst, e->text, e->len);
@@ -1932,7 +1923,8 @@ static void cssd_sheet_unit_run(CssdSheetParse *e)
     if (!css_sheet_parse_ended(e->run)) {
         DCHECKF(calls == 1, "a sheet parse unit that suspended made %u charges; a run suspends at its one charge",
                 calls);
-        e->unit_bytes[e->units++] = after - before;
+        e->units++;
+        e->price += thread_work_price(THREAD_WORK_CSS_PARSE, after - before);
         thread_work_end(&tw, THREAD_WORK_CSS_PARSE, 0);
         return;
     }
@@ -1940,7 +1932,8 @@ static void cssd_sheet_unit_run(CssdSheetParse *e)
     e->parsed = true;
     css_sheet_parse_finish(e->run, &last);
     e->run = NULL;
-    e->unit_bytes[e->units++] = last;
+    e->units++;
+    e->price += thread_work_price(THREAD_WORK_CSS_PARSE, last);
     thread_work_end(&tw, THREAD_WORK_CSS_PARSE, e->len);
     if (e->sst->root != NULL && e->sst->root->type == LXB_CSS_RULE_LIST) {
         lxb_css_rule_t *r;
@@ -1964,57 +1957,39 @@ static void cssd_sheet_unit_run(CssdSheetParse *e)
     }
 }
 
-/* THE PARSE OF `text` (`len` bytes, `digest` its emission's), held in the table or, inside a residency span
-   when it does not hold these bytes parsed, in `scratch`, the caller's private entry, which it drops after
-   the sheet: a residency span reads the table and writes nothing into it, so the parses a later build finds are
-   the no-pressure twin's. `sheets` is how many the set has it is one of. The entry is BORROWED and valid until the next ask,
-   which the author walk's non-re-entrance keeps from happening while a caller holds one. The
-   running flow pays each unit as the table's banner says. With `rests`, each unit is first asked of the resting
-   drive (layout_job_parse_take), and `*parked` answers NULL for a parse the drive stopped.
+/* The parse of sheet `i` of `sheets`, held in the table, borrowed and valid until the next ask, which the author walk's
+   non-re-entrance keeps from happening while a caller holds one. With `rests`, each unit is first asked of the resting
+   drive (layout_job_parse_take), and NULL answers a parse the drive stopped.
    Named residual. Not covered: without `rests` the parse runs to its end for a reader that cannot rest. Next
    diff: that reader answers "not yet" under a resting drive and the parse rests between steps. Its absence
    shows as a single sheet's parse charging several rest units of bytes inside one REST_UNIT_LAYOUT_WORK
    bracket. */
-static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text, size_t len, const CssSheetContent *digest,
-                                               bool rests, bool *parked, CssdSheetParse *scratch)
+static const CssdSheetParse *cssd_sheet_parsed(const CssAuthorSheets *sheets, uint32_t i, bool rests)
 {
-    bool residency = thread_work_residency_open();
-    const uint64_t paid_key = css_sheet_content_short(digest);
-    CssdSheetParse **bucket = &g_sheet_parse[paid_key % CSSD_PARSE_BUCKETS], *e;
-    uint32_t paid, at;
-    bool same;
+    const CssAuthorSheet *sheet = css_author_sheets_at(sheets, i);
+    const uint32_t n = css_author_sheets_count(sheets);
+    CssdSheetParse **bucket = &g_sheet_parse[css_sheet_content_short(&sheet->digest) % CSSD_PARSE_BUCKETS], *e;
 
-    DCHECK(text != NULL && len > 0,
+    DCHECK(sheet->len > 0,
            "a sheet was handed to the parse table with no emission to be a parse OF — the walk tests for an "
            "empty emission before it gets here, because a sheet that declares only `@layer` names emits no "
            "text and has nothing to match against");
-    *parked = false;
-    for (e = *bucket; e != NULL && !css_sheet_content_same(&e->digest, digest); e = e->next) {}
-    same = e != NULL;
-    if (residency && !(same && e->parsed)) {
-        DCHECK(!rests && scratch != NULL && scratch->text == NULL,
-               "a residency span's sheet parse was asked to rest, or with no private entry or one still held");
-        e = scratch;
-        same = false;
-    }
-    if (!same) {
-        if (!residency) {
-            while (g_sheet_parse_n >= CSSD_PARSES_LEAST && g_sheet_parse_n >= 2 * sheets) cssd_sheet_parse_evict();
-            e = lexbor_calloc(1, sizeof *e);
-            CHECK(e != NULL, "cssom: the per-sheet parse table allocation failed");
-            e->next = *bucket;
-            *bucket = e;
-            g_sheet_parse_n++;
-        }
-        /* THE KEY IS THIS TABLE'S OWN COPY AND NEVER THE CALLER'S POINTER: the caller frees its emission at
-           the end of every sheet iteration, and the run's tokenizer reads the text it was begun on until it
-           ends, across rests. */
-        e->text = lexbor_malloc(len + 1);
+    for (e = *bucket; e != NULL && !css_sheet_content_same(&e->digest, &sheet->digest); e = e->next) {}
+    if (e == NULL) {
+        while (g_sheet_parse_n >= CSSD_PARSES_LEAST && g_sheet_parse_n >= 2 * n) cssd_sheet_parse_evict();
+        e = lexbor_calloc(1, sizeof *e);
+        CHECK(e != NULL, "cssom: the per-sheet parse table allocation failed");
+        e->next = *bucket;
+        *bucket = e;
+        g_sheet_parse_n++;
+        /* The entry reads its own copy: an emission goes with the last set that holds it, and the run's tokenizer reads the
+           text it was begun on until it ends, across rests. */
+        e->text = lexbor_malloc(sheet->len + 1);
         CHECK(e->text != NULL, "cssom: the per-sheet parse key allocation failed");
-        memcpy(e->text, text, len);
-        e->text[len] = '\0';
-        e->len = len;
-        e->digest = *digest;
+        memcpy(e->text, sheet->view.text, sheet->len);
+        e->text[sheet->len] = '\0';
+        e->len = sheet->len;
+        e->digest = sheet->digest;
         e->mem = lxb_css_memory_create();
         CHECK(e->mem != NULL && lxb_css_memory_init(e->mem, 128) == LXB_STATUS_OK,
               "cssom: the per-sheet parse arena could not be allocated");
@@ -2023,38 +1998,13 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
         CHECK(e->sst != NULL, "cssom: the per-sheet parse's stylesheet could not be allocated");
     }
     e->asked = ++g_sheet_parse_asks;
-    DCHECK(e->text != text,
-           "the per-sheet parse table is keyed on a pointer its caller owns rather than on a copy of its own — "
-           "the emission is freed at the end of each sheet iteration, so every later comparison would read "
-           "freed memory. Copy the bytes at the store");
-    /* With no flow running nobody pays, and a charge is discarded: what the slot holds is served. */
-    paid = flow_running() != NULL ? (uint32_t)flow_running_paid(FLOW_PAID_SHEET_UNITS, paid_key, len) : e->units;
-    DCHECKF(!e->parsed || paid <= e->units, "the running flow paid %u units of a sheet parse that ended in %u",
-            paid, e->units);
-    /* The units the path paid that the slot no longer holds: another flow's build replaced it in between. */
-    if (e->units < paid) {
-        thread_work_residency_begin();
-        while (e->units < paid) cssd_sheet_unit_run(e);
-        thread_work_residency_end();
-        METRIC_ADD(css_parse_rederived, 1);
+    while (!e->parsed) {
+        if (rests && !layout_job_parse_take()) return NULL;
+        layout_cost_open_style(NULL, false);
+        cssd_sheet_unit_run(e);
+        layout_cost_close_style(NULL);
     }
-    for (at = paid; !(e->parsed && at == e->units); at++) {
-        DCHECK(!residency,
-               "a residency span asked for a sheet parse the running flow's path never paid for whole, so the "
-               "re-derivation did work its no-pressure twin charged elsewhere");
-        if (rests && !layout_job_parse_take()) {
-            flow_running_pay(FLOW_PAID_SHEET_UNITS, paid_key, len, at);
-            *parked = true;
-            return NULL;
-        }
-        if (at < e->units) {
-            thread_work_charge(THREAD_WORK_CSS_PARSE, e->unit_bytes[at]);
-            METRIC_ADD(css_parse_units_replayed, 1);
-        } else {
-            cssd_sheet_unit_run(e);
-        }
-    }
-    if (!residency && at != paid) flow_running_pay(FLOW_PAID_SHEET_UNITS, paid_key, len, at);
+    css_author_sheets_parse_cost(sheets, i, e->units, e->price);
     return e;
 }
 
@@ -2227,10 +2177,12 @@ static void cssd_collected_check(ElementRuleCollector *c, const CssMatchScope *o
 /* Builds `m`, an open author match result (core/css/css_match_result.h), from its position on: every longhand
    declaration of every style rule whose selector matches its element, with the rule's position in the set's
    emission counted across sheets and the declaration's index in its rule's collapsed block, closed at the set's
-   end. Only the rules the sheet's rule set collects for the element are tested. With `rests`, each of those and each step of
+   end. What it charges is the element's style's (core/layout/layout_cost.h): the element, each sheet opened and each
+   selector tested. The declarations taken are the thread's alone, since an ink state's restyle leaves the price as it was and
+   may take others. Only the rules the sheet's rule set collects for the element are tested. With `rests`, each of those and each step of
    a sheet's parse is asked of the resting drive (layout_job_rule_take, layout_job_parse_take) and the build stops where one
-   is refused, its position left in `m`; the sheet's parse is found again by its text when it continues, because another
-   flow's build may have replaced the slot in between. True when closed. */
+   is refused, its position left in `m`; the sheet's parse is found again when it continues, because another flow's asks may
+   have dropped it in between. True when closed. */
 static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 {
     lxb_dom_element_t *subject = css_match_result_element(m);
@@ -2243,12 +2195,13 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     const uint32_t matched = pseudo_element_anonymous(subject) != NULL ? 0 : nscopes;
     CssMatchPosition *at = css_match_result_position(m);
     uint64_t tested = 0, declared = 0, steps = at->begun ? 0 : THREAD_WORK_SELECTOR_STEPS_PER_ELEMENT;
-    bool closed = false, collecting = false, parked;
+    bool closed = false, collecting = false;
     ThreadWorkSpan tw;
     ElementRuleCollector c;
-    CssdSheetParse scratch = { 0 };   /* a residency span's parse of a sheet the table does not hold (cssd_sheet_parsed) */
 
+    layout_cost_open_style(subject, css_cascade_pass_style_priced(subject));
     thread_work_begin(&tw);
+    if (!at->begun) thread_work_charge(THREAD_WORK_STYLE_ASK, 1);
     at->begun = true;
     for (; at->scope < matched; at->scope++, at->sheet = 0) {
     const CssMatchScope *on = &scopes[at->scope];
@@ -2256,18 +2209,17 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 
     element_rule_collector_begin(&c, on->node, &on->in);
     collecting = true;
-    for (; at->sheet < css_author_sheets_count(sheets); at->sheet++, at->rule = 0) {
+    for (; at->sheet < css_author_sheets_count(sheets); at->sheet++, at->rule = 0, at->opened = false) {
         const CssAuthorSheet *sheet = css_author_sheets_at(sheets, at->sheet);
         const CssRuleCascadeSheet *view = &sheet->view;
         const CssdSheetParse *p;
         const RuleData *d;
 
-        /* The selector lists and declaration blocks this emission parses back to; a parse only when this sheet
-           position's emission has changed since the last build (the parse table above). The table's arena owns
+        /* The selector lists and declaration blocks this emission parses back to. The table's arena owns
            the stylesheet, and nothing kept here points into it: the result holds the block it borrows strings
            from, and a parked build keeps only indices. */
-        p = cssd_sheet_parsed(css_author_sheets_count(sheets), view->text, sheet->len, &sheet->digest, rests, &parked, &scratch);
-        if (parked) goto out;
+        p = cssd_sheet_parsed(sheets, at->sheet, rests);
+        if (p == NULL) goto out;
         if (p->rules != NULL) {
             /* The round trip: each emitted rule parses back as exactly one rule at the same index, because the index names
                its cascade layer. The layer entry is NULL for exactly the non-style rules the emission writes (an
@@ -2278,7 +2230,8 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     "for it, so find which rule's text does not re-parse to itself and fix the serializer that "
                     "wrote it", p->nrules, view->n);
             element_rule_collector_open(&c, p->set, at->rule);
-            steps += c.keys;
+            if (!at->opened) steps += c.keys;
+            at->opened = true;
             for (d = element_rule_collector_next(&c); d != NULL && d->rule < view->n;) {
                 const uint32_t rule = d->rule;
                 const CssLayerNode *layer = view->layer[rule];
@@ -2354,7 +2307,6 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
         /* css-cascade-5 §6.1's Order of Appearance across sheets: "declarations from style sheets independently
            linked by the originating document are treated as if they were concatenated in linking order". */
         at->seq += view->n;
-        cssd_sheet_parse_drop(&scratch);
     }
     element_rule_collector_end(&c);
     collecting = false;
@@ -2364,13 +2316,13 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     closed = true;
 out:
     if (collecting) element_rule_collector_end(&c);
-    cssd_sheet_parse_drop(&scratch);
-    /* Charged by the match's input (core/timing/thread_work.h's steps), the element itself once; a sheet re-parsed for it
-       charges its bytes inside. */
-    steps += tested * THREAD_WORK_SELECTOR_STEPS_PER_TEST +
-             declared * THREAD_WORK_SELECTOR_STEPS_PER_DECLARATION;
+    steps += tested * THREAD_WORK_SELECTOR_STEPS_PER_TEST;
     thread_work_end(&tw, THREAD_WORK_SELECTOR_MATCH, tested);
     thread_work_charge(THREAD_WORK_SELECTOR_MATCH, steps);
+    layout_cost_open_style(NULL, false);
+    thread_work_charge(THREAD_WORK_SELECTOR_MATCH, declared * THREAD_WORK_SELECTOR_STEPS_PER_DECLARATION);
+    layout_cost_close_style(NULL);
+    layout_cost_close_style(subject);
     return closed;
 }
 
@@ -4901,32 +4853,16 @@ static void cssd_hint_add(void *ud, const char *longhand, const char *value)
 }
 
 /* The author origin's sheet set for `root`, held by the record and built at its first ask. With `rests`, the
-   emission takes each rule from the resting drive's allowance and NULL answers that it parked in the record;
-   without, a parked build is finished here. */
+   emission takes each rule from the resting drive's allowance and NULL answers that it stopped; without, a build is
+   finished here. */
 static CssAuthorSheets *cssd_author_sheets(lxb_dom_node_t *root, bool rests)
 {
-    CssAuthorSheets *sheets;
+    CssAuthorSheets *sheets = css_cascade_pass_author(root);
 
-    if (css_cascade_pass_author_ask(root, &sheets)) return sheets;
-    if (sheets == NULL && css_cascade_pass_author_paid(root)) {
-        /* A set a shed released: re-derived whole in a residency span, so the asker sees the hit. */
-        thread_work_residency_begin();
-        sheets = css_author_sheets_open(root);
-        if (!css_author_sheets_run(sheets, false))
-            DFAIL("an author origin emission re-derived with no resting drive stopped before the last sheet");
-        css_cascade_pass_author_hold(sheets);
-        thread_work_residency_end();
-        return sheets;
-    }
-    if (sheets == NULL) sheets = css_author_sheets_open(root);
-    if (!css_author_sheets_run(sheets, rests)) {
-        DCHECK(rests, "an author origin emission built with no resting drive stopped before the last sheet — "
-                      "only a resting build takes rules from an allowance");
-        css_cascade_pass_author_park(sheets);
-        return NULL;
-    }
-    css_cascade_pass_author_hold(sheets);
-    return sheets;
+    if (css_author_sheets_sealed(sheets) || css_author_sheets_run(sheets, rests)) return sheets;
+    DCHECK(rests, "an author origin emission built with no resting drive stopped before the last sheet — only a resting build "
+                  "takes rules from an allowance");
+    return NULL;
 }
 
 /* The root whose sheet set styles `el`: its own, or its originating element's for a pseudo-element, which is in
@@ -4947,9 +4883,10 @@ static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
    diff builds: a scope of the own tree with the host as its node, and a fork on the names. Absence shows as
    `:host::part(a) { }` styling nothing. */
 typedef struct {
-    CssMatchScope *v;   /* `held`, or owned once there are more */
-    uint32_t       n, cap;
-    CssMatchScope  held[4];
+    lxb_dom_element_t *el;
+    CssMatchScope     *v;   /* `held`, or owned once there are more */
+    uint32_t           n, cap;
+    CssMatchScope      held[4];
 } CssdScopes;
 
 static void cssd_scopes_free(CssdScopes *s)
@@ -4958,6 +4895,15 @@ static void cssd_scopes_free(CssdScopes *s)
     if (s->v != s->held) lexbor_free(s->v);
     s->v = s->held;
     s->n = 0;
+}
+
+/* The sheet set of one of the trees, which the element's style is stated to be of; NULL where it parked. */
+static CssAuthorSheets *cssd_scopes_sheets(const CssdScopes *s, lxb_dom_node_t *root, bool rests)
+{
+    CssAuthorSheets *sheets = cssd_author_sheets(root, rests);
+
+    if (sheets != NULL) css_cascade_pass_style_sheets(s->el, sheets);
+    return sheets;
 }
 
 static void cssd_scopes_add(CssdScopes *s, const CssAuthorSheets *sheets, lxb_dom_node_t *node, SelectorTree in)
@@ -5049,7 +4995,7 @@ static bool cssd_part_scopes_ask(CssdScopes *s, lxb_dom_node_t *node, bool rests
 
     while (names != NULL) {
         lxb_dom_node_t *host = lxb_dom_interface_node(shadow_root_host(root));
-        CssAuthorSheets *sheets = host != NULL ? cssd_author_sheets(node_root(host), rests) : NULL;
+        CssAuthorSheets *sheets = host != NULL ? cssd_scopes_sheets(s, node_root(host), rests) : NULL;
         char *map;
 
         if (sheets == NULL) {
@@ -5083,22 +5029,23 @@ static bool cssd_scopes_ask(CssdScopes *s, lxb_dom_element_t *el, bool rests)
     JSContext *ctx = document_realm_of(node);
     CssAuthorSheets *sheets;
 
+    s->el = el;
     s->v = s->held;
     s->n = 0;
     s->cap = sizeof s->held / sizeof s->held[0];
-    sheets = cssd_author_sheets(cssd_subject_root(el), rests);
+    sheets = cssd_scopes_sheets(s, cssd_subject_root(el), rests);
     if (sheets == NULL) return false;
     cssd_scopes_add(s, sheets, node, (SelectorTree){ .tree_root = tree_root });
     if (tree_root != NULL || ctx == NULL) return true;
     /* A shadow tree's slot is no flattened slottable: DOM §4.2.2.3's find flattened slottables puts its own in its place. */
     slot = slot_is(node) && shadow_root_is(node_root(node)) ? NULL : slot_assigned_slot(ctx, node);
     for (; slot != NULL; slot = slot_assigned_slot(ctx, slot)) {
-        if ((sheets = cssd_author_sheets(node_root(slot), rests)) == NULL) goto parked;
+        if ((sheets = cssd_scopes_sheets(s, node_root(slot), rests)) == NULL) goto parked;
         if (css_author_sheets_count(sheets) > 0) cssd_scopes_add(s, sheets, slot, (SelectorTree){ .slotted = node });
     }
     shadow = shadow_root_of_element(ctx, origin);
     if (shadow != NULL) {
-        if ((sheets = cssd_author_sheets(shadow, rests)) == NULL) goto parked;
+        if ((sheets = cssd_scopes_sheets(s, shadow, rests)) == NULL) goto parked;
         if (css_author_sheets_count(sheets) > 0) cssd_scopes_add(s, sheets, node, (SelectorTree){ .as_host = true });
     }
     if (!cssd_part_scopes_ask(s, node, rests)) goto parked;
@@ -5122,6 +5069,69 @@ static void cssd_match_rederive(lxb_dom_element_t *el, const CssdScopes *scopes)
     thread_work_residency_end();
 }
 
+/* Builds `el`'s author match, which its ancestors' are built before, and holds it; false where `rests` and a sheet set or the
+   match parked. */
+static bool cssd_match_run(lxb_dom_element_t *el, bool rests)
+{
+    CssdScopes scopes;
+    CssMatchResult *match;
+    bool closed;
+
+    /* The build owns the per-sheet parse table, and an inner one could drop the entry the outer build reads its rules from:
+       nothing resolved for the conditions below is resolved inside the bracket. */
+    DCHECK(!g_collecting_sheets, "an author match was asked inside another element's collection");
+    g_collecting_sheets = true;
+    if (!cssd_scopes_ask(&scopes, el, rests)) {
+        g_collecting_sheets = false;
+        return false;
+    }
+    if (!rests && pseudo_element_anonymous(el) == NULL) {
+        bool queries = false;
+
+        /* CSS Conditional 5 §5.4's conditions read the query containers' styles and layout, which are other
+           elements' collections, so they are resolved before this one begins. A resting ask has asked them
+           (cssom_style_ask). */
+        for (uint32_t i = 0; i < scopes.n; i++)
+            queries = queries || css_author_sheets_container_queries(scopes.v[i].sheets);
+        g_collecting_sheets = false;
+        if (queries) container_selector_extents(el);
+        g_collecting_sheets = true;
+    }
+    closed = css_cascade_pass_match_ask(el, scopes.v[0].sheets, &match);
+    if (!closed) {
+        if (match == NULL) match = css_match_result_create(el, scopes.v, scopes.n);
+        closed = cssd_match_result_run(match, rests);
+        DCHECK(closed || rests, "an author match built with no resting drive stopped before the set's end — only a resting "
+                                "build takes rules from an allowance");
+        if (closed) css_cascade_pass_match_hold(match);
+        else css_cascade_pass_match_park(match);
+    }
+    cssd_scopes_free(&scopes);
+    g_collecting_sheets = false;
+    return closed;
+}
+
+/* The same for `el` and every ancestor whose match is not made, topmost first: an element's style is computed from its
+   parent's (css-cascade-5 §7.2 "Inheritance"), so a path that pays for it pays for theirs. */
+static bool cssd_matches_run(lxb_dom_element_t *el, bool rests)
+{
+    lxb_dom_element_t **chain = NULL, *e;
+    size_t n = 0, cap = 0;
+    bool made = true;
+
+    for (e = el; e != NULL && !css_cascade_pass_match_made(e); e = css_parent_element(e)) {
+        if (n == cap) {
+            cap = cap != 0 ? 2 * cap : 16;
+            chain = lexbor_realloc(chain, cap * sizeof *chain);
+            CHECK(chain != NULL, "cssom: OOM collecting the ancestors an element's style is computed from");
+        }
+        chain[n++] = e;
+    }
+    while (made && n > 0) made = cssd_match_run(chain[--n], rests);
+    free(chain);
+    return made;
+}
+
 /* `el`'s cascaded style: every origin's declarations collected into one list and resolved once, which
    css-cascade-5 §6.1 is — the sort decides between origins, so an origin is never asked in turn. In Order of
    Appearance: the author origin's style rules, its element-attached style attribute, css-cascade-5 §6.5's
@@ -5135,35 +5145,9 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     CssCascadedStyle *s;
     CssdHintCollect hints;
     CssLayerOrder *order;
-    bool queries = false;
     uint32_t seq;
 
-    /* The match-result build owns the per-sheet parse table, and an inner build whose sheet
-       emits different text for a slot the outer build is reading destroys that slot's arena under it. No
-       resolution nests inside the collection — the pairing that asks other values runs after it — and this
-       asserts it. */
-    DCHECK(!g_collecting_sheets,
-           "the author origin's match-result build was re-entered. It owns the per-sheet parse "
-           "table the arenas live in, so the outer build would go on reading its rules out of freed memory. "
-           "css-logical-1 §4's pairing is the one nested resolution an element's cascade makes, and it runs "
-           "after collection; a nested read added inside the collection is what this crash names");
-    g_collecting_sheets = true;
-    if (!cssd_scopes_ask(&scopes, el, false)) DFAIL("a sheet set asked with no resting drive parked");
-    /* CSS Conditional 5 §5.4's conditions read the query containers' styles and layout, which are other
-       elements' collections, so they are resolved before this one begins. No rule is matched for an anonymous box. */
-    for (uint32_t i = 0; i < scopes.n && pseudo_element_anonymous(el) == NULL; i++) queries = queries || css_author_sheets_container_queries(scopes.v[i].sheets);
-    if (queries) {
-        g_collecting_sheets = false;
-        container_selector_extents(el);
-        g_collecting_sheets = true;
-    }
-    order = css_author_sheets_order((CssAuthorSheets *)scopes.v[0].sheets);
-    if (!css_cascade_pass_match_ask(el, scopes.v[0].sheets, &match) && match == NULL && css_cascade_pass_match_paid(el)) {
-        cssd_match_rederive(el, &scopes);
-        if (!css_cascade_pass_match_ask(el, scopes.v[0].sheets, &match))
-            DFAIL("a paid match result re-derived in a residency span did not answer as the hit");
-    }
-    if (match == NULL || !css_match_result_closed(match)) {
+    if (!css_cascade_pass_match_made(el)) {
         /* Under a resting drive a step asks every style it reads (cssom_style_ask) and rests on "not yet", so its
            read finds the match closed; a match run whole here would be a step's work no allowance counts. Off a
            resting drive, and on a release DFAIL's arm, the read finishes it. */
@@ -5171,11 +5155,15 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
             DFAIL("an element's style was read under a resting drive without a cssom_style_ask that answered it, so "
                   "its author match runs whole inside one step. The reading step asks the style first (for a box "
                   "tree step, core/layout/box_tree.h's ask mode) and rests on \"not yet\"");
-        if (match == NULL) match = css_match_result_create(el, scopes.v, scopes.n);
-        if (!cssd_match_result_run(match, false))
-            DFAIL("an author match built with no resting drive stopped before the set's end — only a resting "
-                  "build takes rules from an allowance");
-        css_cascade_pass_match_hold(match);
+        (void)cssd_matches_run(el, false);
+    }
+    g_collecting_sheets = true;
+    if (!cssd_scopes_ask(&scopes, el, false)) DFAIL("a sheet set asked with no resting drive parked");
+    order = css_author_sheets_order((CssAuthorSheets *)scopes.v[0].sheets);
+    if (!css_cascade_pass_match_ask(el, scopes.v[0].sheets, &match)) {
+        cssd_match_rederive(el, &scopes);
+        if (!css_cascade_pass_match_ask(el, scopes.v[0].sheets, &match))
+            DFAIL("a match result re-derived in a residency span did not answer as the hit");
     }
     g_collecting_sheets = false;
     s = css_cascaded_style_create(el, scopes.v, scopes.n);
@@ -5259,24 +5247,22 @@ static CssomStateEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleC
     return effect;
 }
 
-/* The same for one sheet. A sheet the flow's path never paid to parse was asked by no match, so nothing was resolved
-   against it; its rules are unread and may reach anything. */
-static CssomStateEffect cssd_sheet_state_effect(const CssAuthorSheets *sheets, const CssAuthorSheet *sheet,
+/* The same for sheet `at` of a set. The path read no style matched under a sheet whose parse it never paid for; its rules
+   may reach anything. */
+static CssomStateEffect cssd_sheet_state_effect(const CssAuthorSheets *sheets, uint32_t at,
                                                 RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
 {
-    CssdSheetParse scratch = { 0 };
+    const CssAuthorSheet *sheet = css_author_sheets_at(sheets, at);
     CssomStateEffect effect = CSSOM_STATE_NONE;
     const RuleFeature *f;
     const CssdSheetParse *p;
     uint32_t nf, i;
-    bool parked;
     size_t j;
 
     if (sheet->len == 0) return CSSOM_STATE_NONE;
     if (flow_running_paid(FLOW_PAID_SHEET_UNITS, css_sheet_content_short(&sheet->digest), sheet->len) == 0)
         return CSSOM_STATE_LAYOUT;
-    p = cssd_sheet_parsed(css_author_sheets_count(sheets), sheet->view.text, sheet->len, &sheet->digest, false, &parked,
-                          &scratch);
+    p = cssd_sheet_parsed(sheets, at, false);
     if (p->rules != NULL) {
         f = rule_set_features(p->set, state, &nf);
         for (i = 0; i < nf && effect != CSSOM_STATE_LAYOUT; i++) {
@@ -5288,24 +5274,22 @@ static CssomStateEffect cssd_sheet_state_effect(const CssAuthorSheets *sheets, c
             if (reached > effect) effect = reached;
         }
     }
-    if (p == &scratch) cssd_sheet_parse_drop(&scratch);
     return effect;
 }
 
 CssomStateEffect cssom_state_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
 {
     CssomStateEffect effect = CSSOM_STATE_NONE;
-    const lxb_dom_node_t *root;
+    const CssAuthorSheets *sheets;
     size_t r;
     uint32_t i;
 
     css_computed_style_require_record();
     thread_work_residency_begin();
-    for (r = 0; effect != CSSOM_STATE_LAYOUT && (root = css_cascade_pass_author_paid_at(r)) != NULL; r++) {
-        const CssAuthorSheets *sheets = cssd_author_sheets((lxb_dom_node_t *)root, false);
-
+    for (r = 0; effect != CSSOM_STATE_LAYOUT && (sheets = css_cascade_pass_author_at(r)) != NULL; r++) {
+        if (!css_author_sheets_sealed(sheets)) continue;
         for (i = 0; i < css_author_sheets_count(sheets) && effect != CSSOM_STATE_LAYOUT; i++) {
-            CssomStateEffect reached = cssd_sheet_state_effect(sheets, css_author_sheets_at(sheets, i), state, el, n);
+            CssomStateEffect reached = cssd_sheet_state_effect(sheets, i, state, el, n);
 
             if (reached > effect) effect = reached;
         }
@@ -5323,41 +5307,8 @@ CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)
     g_collecting_sheets = true;
     sheets = cssd_author_sheets(root, false);
     g_collecting_sheets = false;
+    layout_cost_read_sheets(sheets);
     return sheets;
-}
-
-/* `el`'s author match over `scopes` under the resting drive, asked inside the collection bracket, which it
-   closes. */
-static bool cssd_match_ask(lxb_dom_element_t *el, const CssdScopes *scopes)
-{
-    CssMatchResult *match;
-    bool closed;
-
-    DCHECK(g_collecting_sheets, "a resting author match was asked outside the collection bracket");
-    closed = css_cascade_pass_match_ask(el, scopes->v[0].sheets, &match);
-    if (!closed && match == NULL && css_cascade_pass_match_paid(el)) {
-        cssd_match_rederive(el, scopes);
-        closed = css_cascade_pass_match_ask(el, scopes->v[0].sheets, &match);
-        DCHECK(closed, "a paid match result re-derived in a residency span did not answer as the hit");
-    }
-    if (!closed) {
-        if (match == NULL) match = css_match_result_create(el, scopes->v, scopes->n);
-        closed = cssd_match_result_run(match, true);
-        if (closed) css_cascade_pass_match_hold(match);
-        else css_cascade_pass_match_park(match);
-    }
-    g_collecting_sheets = false;
-    return closed;
-}
-
-/* `el`'s scopes, asked inside the collection bracket it opens; false, with the bracket closed, when an emission parked. */
-static bool cssd_scopes_collect(CssdScopes *scopes, lxb_dom_element_t *el)
-{
-    DCHECK(!g_collecting_sheets, "a resting author match was asked inside another element's collection");
-    g_collecting_sheets = true;
-    if (cssd_scopes_ask(scopes, el, true)) return true;
-    g_collecting_sheets = false;
-    return false;
 }
 
 /* A cascade build has no start to go back to: css-values-4's computed values are marked while they are derived. The
@@ -5371,15 +5322,13 @@ static void cssd_commit_restart(void *held)
 
 bool cssom_match_ask(lxb_dom_element_t *el)
 {
-    CssdScopes scopes;
     LayoutJobCommit commit;
     bool ready;
 
     DCHECK(el != NULL, "an element's author match was asked for no element");
-    if (!layout_job_rests_innermost()) return true;
+    if (!layout_job_rests_innermost() || css_cascade_pass_match_made(el)) return true;
     layout_job_commit_begin(&commit, cssd_commit_restart, NULL);
-    ready = cssd_scopes_collect(&scopes, el) && cssd_match_ask(el, &scopes);
-    cssd_scopes_free(&scopes);
+    ready = cssd_matches_run(el, true);
     layout_job_commit_end(&commit);
     return ready;
 }
@@ -5403,7 +5352,7 @@ void cssom_style_settle(lxb_dom_element_t *el)
 
     if (!layout_job_body_open()) return;
     parent = css_parent_element(el);
-    if (css_cascade_pass_match_paid(el) && (parent == NULL || css_cascade_pass_containers_held(parent))) return;
+    if (css_cascade_pass_match_made(el) && (parent == NULL || css_cascade_pass_containers_held(parent))) return;
     if (!cssom_style_ask(el)) layout_job_miss();
 }
 
@@ -5416,16 +5365,17 @@ static CssCascadedStyle *cssd_cascaded_style_of(lxb_dom_element_t *el)
     cssom_style_settle(el);
     s = css_cascade_pass_cascaded_ask(el);
     if (s == NULL) {
-        /* A style a shed released: its collection, and any match or sheet set it re-derives, is residency work. */
-        bool paid = css_cascade_pass_cascaded_paid(el);
+        /* A style a shed released: its collection, and any match it re-derives, is residency work. */
+        bool made = css_cascade_pass_cascaded_made(el);
         LayoutJobCommit commit;
 
         layout_job_commit_begin(&commit, cssd_commit_restart, NULL);
-        if (paid) thread_work_residency_begin();
+        if (made) thread_work_residency_begin();
         s = cssd_cascaded_style_build(el);
-        if (paid) thread_work_residency_end();
+        if (made) thread_work_residency_end();
         layout_job_commit_end(&commit);
     }
+    layout_cost_read_style(el);
     return s;
 }
 

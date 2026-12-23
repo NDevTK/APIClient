@@ -26,6 +26,9 @@
    its length and `digest` the name of its bytes, a flow's paid parse being recorded under its short form. */
 typedef struct {
     uint32_t            si;
+    uint32_t            parse_units;   /* how many work units its text's parse ran in, 0 until one ended */
+    uint64_t            parse_price;   /* what those cost, in the opcode unit */
+    bool                parse_paid;    /* for the census: a path has paid for them */
     CssRuleCascadeSheet view;
     size_t              len;
     CssSheetContent     digest;
@@ -42,10 +45,15 @@ typedef struct CssAuthorSheets CssAuthorSheets;
    A sheet that is disabled, whose media does not match, or whose stored text cannot be read back contributes
    nothing. `run` continues from where the last one stopped; with `rests` each rule emitted is taken from the
    resting drive's allowance and the run parks where one is refused, its walk held in the set. True when the
-   set is sealed, which the readers below require. The caller owns the set, open or sealed. */
+   set is sealed, which the readers below require. The caller owns the set, open or sealed.
+   A build is no path's work, since every flow shares what it makes: a path pays for it at its first read of the set. `owed`
+   answers what the sealed set costs the running path that it has not paid, and holds it as paid: the rules the build
+   visited, and, with `parsed`, the parse of each sheet's text, which `parse_cost` states when one has ended. */
 CssAuthorSheets *css_author_sheets_open(lxb_dom_node_t *root);
 bool css_author_sheets_run(CssAuthorSheets *s, bool rests);
 bool css_author_sheets_sealed(const CssAuthorSheets *s);
+uint64_t css_author_sheets_owed(CssAuthorSheets *s, bool parsed);
+void css_author_sheets_parse_cost(const CssAuthorSheets *s, uint32_t i, uint32_t units, uint64_t price);
 void css_author_sheets_free(CssAuthorSheets *s);
 /* Lets go of what is kept for later sets; at the agent's end, or under pressure, since an ask makes it again. */
 void css_author_sheets_drop_kept(void);

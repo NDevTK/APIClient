@@ -21,6 +21,7 @@
 #include "core/css/css_font_selector.h"
 #include "core/css/css_length.h"
 #include "core/fonts/font_features.h"
+#include "core/layout/layout_cost.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/line_break.h"
@@ -1875,6 +1876,11 @@ lxb_dom_element_t *text_run_measure_item_style(const TextRunMeasure *m, size_t i
            "a collected item carries no element. `tr_append_item` writes one on every path for both kinds, so "
            "a NULL here is a record that was reached before it was filled");
     return m->items[i].style;
+}
+
+void text_run_measure_cost_styles(const TextRunMeasure *m)
+{
+    for (size_t i = 0; i < m->count; i++) layout_cost_from_style(text_run_measure_item_style(m, i));
 }
 
 bool text_run_measure_item_is_text(const TextRunMeasure *m, size_t i)

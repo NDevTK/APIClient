@@ -74,10 +74,10 @@ bool css_match_result_closed(const CssMatchResult *m);
 
 /* An open result's build position, which a build that rests leaves here and continues from: the scope, the sheet and the
    rule index in it the next test reads, the Order of Appearance the sheets before it emitted, and whether the
-   build has begun (it charges the element's own cost once). Owned by the result; asserted open. */
+   build has begun and has opened that sheet (each charges its own cost once). Owned by the result; asserted open. */
 typedef struct {
     uint32_t scope, sheet, rule, seq;
-    bool     begun;
+    bool     begun, opened;
 } CssMatchPosition;
 CssMatchPosition *css_match_result_position(CssMatchResult *m);
 
@@ -89,10 +89,9 @@ void css_match_result_pseudo_styled_add(CssMatchResult *m, lxb_css_selector_pseu
 uint32_t css_match_result_pseudo_styled(const CssMatchResult *m);
 
 lxb_dom_element_t *css_match_result_element(const CssMatchResult *m);
-/* The set of the element's own tree, every scope, and whether `sheets` is one's. */
+/* The set of the element's own tree, and every scope. */
 const CssAuthorSheets *css_match_result_sheets(const CssMatchResult *m);
 const CssMatchScope *css_match_result_scopes(const CssMatchResult *m, uint32_t *n);
-bool css_match_result_borrows(const CssMatchResult *m, const CssAuthorSheets *sheets);
 uint32_t css_match_result_span(const CssMatchResult *m);
 uint32_t css_match_result_count(const CssMatchResult *m);
 const CssMatchedDeclaration *css_match_result_at(const CssMatchResult *m, uint32_t i);

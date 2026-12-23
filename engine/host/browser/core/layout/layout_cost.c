@@ -6,6 +6,8 @@
 #include <string.h>
 
 #include "check.h"
+#include "core/css/css_author_sheets.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
 #include "core/timing/thread_work.h"
@@ -13,19 +15,29 @@
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* `edges` is the first of the node's edges, one past its index, 0 for none. `last` is the scope that read the node last,
-   which a body that reads one answer again and again adds one edge for. */
+   which a body that reads one answer again and again adds one edge for, and `last_style` the element of the style edge added
+   last. */
 struct LcNode {
-    uint64_t       own;
-    uint32_t       edges;
-    LayoutCostNode last;
-    LayoutCostPay  pay;
-    void          *what;
-    bool           answered, paid;
-    uint32_t       seen;     /* layout_cost_under's walk that met it last */
+    uint64_t                 own;
+    uint32_t                 edges;
+    LayoutCostNode           last;
+    const lxb_dom_element_t *last_style;
+    bool                     whole, paid;
+    uint32_t                 seen;     /* layout_cost_under's walk that met it last */
 };
+
+/* An answer the node is computed from: a node, or, where `to` is 0, an element's style. */
 struct LcEdge {
-    LayoutCostNode to;
-    uint32_t       next;   /* as `edges` */
+    LayoutCostNode     to;
+    uint32_t           next;   /* as `edges` */
+    lxb_dom_element_t *style;
+};
+
+/* A node, or, where `k` is 0, `style`'s, and where that is NULL no account of the job's. `again` adds to neither. */
+struct LcScope {
+    LayoutCostNode     k;
+    lxb_dom_element_t *style;
+    bool               again;
 };
 
 STATIC_INSTRUMENT static int64_t g_ahead;
@@ -70,44 +82,66 @@ static struct LcNode *lc_node(LayoutCosts *c, LayoutCostNode k)
     return &c->node[k - 1];
 }
 
-LayoutCostNode layout_cost_new_paid_by(LayoutCostPay pay, void *what)
+static void lc_edge(LayoutCosts *c, LayoutCostNode from, LayoutCostNode to, lxb_dom_element_t *style)
+{
+    struct LcNode *v = lc_node(c, from);
+
+    c->edge = lc_grow(c->edge, c->nedge, &c->edge_cap, sizeof *c->edge);
+    c->edge[c->nedge] = (struct LcEdge){ to, v->edges, style };
+    v->edges = ++c->nedge;
+}
+
+LayoutCostNode layout_cost_new(lxb_dom_element_t *el)
 {
     LayoutCosts *c = lc_held();
 
     c->node = lc_grow(c->node, c->n, &c->cap, sizeof *c->node);
-    memset(&c->node[c->n], 0, sizeof *c->node);
-    c->node[c->n].pay = pay;
-    c->node[c->n].what = what;
-    return ++c->n;
+    memset(&c->node[c->n++], 0, sizeof *c->node);
+    if (el != NULL) lc_edge(c, c->n, 0, el);
+    return c->n;
 }
 
-LayoutCostNode layout_cost_new(void) { return layout_cost_new_paid_by(NULL, NULL); }
-
-/* Nothing is added to a node while work the path has paid for is computed again, or in a dev build's check. */
+/* Whether what is done now is no work of an account: a paid answer computed again in a residency span, or a dev build's
+   check. */
 static bool lc_muted(const LayoutCosts *c)
 {
     return thread_work_residency_open() || APICLIENT_UNPRICED_DEPTH() != c->unpriced;
 }
 
+static void lc_push(LayoutCosts *c, struct LcScope s)
+{
+    c->scope = lc_grow(c->scope, c->nscope, &c->scope_cap, sizeof *c->scope);
+    c->scope[c->nscope++] = s;
+}
+
 void layout_cost_open(LayoutCostNode k)
 {
     LayoutCosts *c = lc_held();
-    const bool again = lc_node(c, k)->answered, muted = lc_muted(c);
 
-    DCHECK(!again || muted, "a layout cost's scope was opened for an answer that is whole, outside a residency span; its "
-                            "asker serves it");
-    c->scope = lc_grow(c->scope, c->nscope, &c->scope_cap, sizeof *c->scope);
-    c->scope[c->nscope++] = k;
+    lc_push(c, (struct LcScope){ .k = k, .again = lc_node(c, k)->whole });
 }
 
-void layout_cost_close(LayoutCostNode k, bool answered)
+void layout_cost_open_style(lxb_dom_element_t *el, bool again)
+{
+    lc_push(lc_held(), (struct LcScope){ .style = el, .again = again });
+}
+
+static void lc_pop(LayoutCosts *c, LayoutCostNode k, const lxb_dom_element_t *style)
+{
+    DCHECK(c->nscope > 0 && c->scope[c->nscope - 1].k == k && c->scope[c->nscope - 1].style == style,
+           "a layout cost's scope was closed that is not the innermost");
+    c->nscope--;
+}
+
+void layout_cost_close(LayoutCostNode k, bool whole)
 {
     LayoutCosts *c = lc_held();
 
-    DCHECK(c->nscope > 0 && c->scope[c->nscope - 1] == k, "a layout cost's scope was closed that is not the innermost");
-    c->nscope--;
-    if (answered) lc_node(c, k)->answered = true;
+    lc_pop(c, k, NULL);
+    if (whole) lc_node(c, k)->whole = true;
 }
+
+void layout_cost_close_style(lxb_dom_element_t *el) { lc_pop(lc_held(), 0, el); }
 
 uint32_t layout_cost_scopes(void) { return lc_held()->nscope; }
 
@@ -119,7 +153,13 @@ void layout_cost_unwind(uint32_t n)
     c->nscope = n;
 }
 
-/* The path pays for `k` and every node under it that it has not. */
+static void lc_settle(uint64_t owed)
+{
+    g_ahead -= (int64_t)owed;
+    thread_work_pay(owed);
+}
+
+/* The path pays for `k` and all under it that it has not. */
 static void lc_pay(LayoutCosts *c, LayoutCostNode k)
 {
     uint64_t owed = 0;
@@ -131,49 +171,78 @@ static void lc_pay(LayoutCosts *c, LayoutCostNode k)
     while (n > 0) {
         struct LcNode *v = lc_node(c, c->walk[--n]);
 
-        DCHECK(v->answered, "a path pays for an answer that read one still being computed: the reader's scope was closed as "
-                            "answered with a question of its own open");
-        if (v->pay != NULL) v->pay(v->what);
-        else owed += v->own;
+        DCHECK(v->whole, "a path pays for an answer computed from one that is still being computed: its scope was closed as "
+                         "whole with a question of its own open");
+        owed += v->own;
         for (e = v->edges; e != 0; e = c->edge[e - 1].next) {
-            struct LcNode *to = lc_node(c, c->edge[e - 1].to);
+            const struct LcEdge *x = &c->edge[e - 1];
 
-            if (to->paid) continue;
-            to->paid = true;
+            if (x->to == 0) {
+                owed += css_cascade_pass_style_owed(x->style);
+                continue;
+            }
+            if (lc_node(c, x->to)->paid) continue;
+            lc_node(c, x->to)->paid = true;
             c->walk = lc_grow(c->walk, n, &c->walk_cap, sizeof *c->walk);
-            c->walk[n++] = c->edge[e - 1].to;
+            c->walk[n++] = x->to;
         }
     }
-    g_ahead -= (int64_t)owed;
-    thread_work_pay(owed);
+    lc_settle(owed);
 }
 
 void layout_cost_read(LayoutCostNode k)
 {
     LayoutCosts *c = lc_held();
-    struct LcNode *v = lc_node(c, k), *from;
-    LayoutCostNode scope;
+    struct LcNode *v = lc_node(c, k);
+    const struct LcScope *s;
 
     if (c->nscope == 0) {
         if (!v->paid && !lc_muted(c)) lc_pay(c, k);
         return;
     }
-    scope = c->scope[c->nscope - 1];
-    if (v->last == scope || scope == k || lc_muted(c)) return;
-    v->last = scope;
-    c->edge = lc_grow(c->edge, c->nedge, &c->edge_cap, sizeof *c->edge);
-    from = lc_node(c, scope);
-    c->edge[c->nedge].to = k;
-    c->edge[c->nedge].next = from->edges;
-    from->edges = ++c->nedge;
+    s = &c->scope[c->nscope - 1];
+    if (s->k == 0 || s->again || v->last == s->k || lc_muted(c)) return;
+    DCHECK(s->k != k, "a layout answer was read while it is computed, so it is computed from itself");
+    v->last = s->k;
+    lc_edge(c, s->k, k, NULL);
+}
+
+void layout_cost_from_style(lxb_dom_element_t *el)
+{
+    LayoutCosts *c = lc_held();
+    const struct LcScope *s;
+
+    DCHECK(c->nscope > 0 && c->scope[c->nscope - 1].k != 0, "a style was stated as what an answer is computed from with no "
+                                                            "node's scope open");
+    s = &c->scope[c->nscope - 1];
+    if (s->again || lc_muted(c) || lc_node(c, s->k)->last_style == el) return;
+    lc_node(c, s->k)->last_style = el;
+    lc_edge(c, s->k, 0, el);
+}
+
+void layout_cost_read_style(lxb_dom_element_t *el)
+{
+    LayoutCosts *c = lc_held();
+
+    if (c->nscope == 0 && !lc_muted(c)) lc_settle(css_cascade_pass_style_owed(el));
+}
+
+void layout_cost_read_sheets(struct CssAuthorSheets *sheets)
+{
+    LayoutCosts *c = lc_held();
+
+    if (c->nscope == 0 && !lc_muted(c)) lc_settle(css_author_sheets_owed(sheets, false));
 }
 
 bool layout_cost_take(uint64_t units)
 {
     LayoutCosts *c = layout_job_costs();
+    const struct LcScope *s;
 
     if (c == NULL || c->nscope == 0 || lc_muted(c)) return false;
-    lc_node(c, c->scope[c->nscope - 1])->own += units;
+    s = &c->scope[c->nscope - 1];
+    if (!s->again && s->k != 0) lc_node(c, s->k)->own += units;
+    else if (!s->again && s->style != NULL) css_cascade_pass_style_cost(s->style, units);
     if (c->unpriced == 0) g_ahead += (int64_t)units;
     return true;
 }
@@ -193,12 +262,12 @@ uint64_t layout_cost_under(LayoutCosts *c, LayoutCostNode k)
 
         sum += v->own;
         for (e = v->edges; e != 0; e = c->edge[e - 1].next) {
-            struct LcNode *to = lc_node(c, c->edge[e - 1].to);
+            const LayoutCostNode to = c->edge[e - 1].to;
 
-            if (to->seen == g_walk) continue;
-            to->seen = g_walk;
+            if (to == 0 || lc_node(c, to)->seen == g_walk) continue;
+            lc_node(c, to)->seen = g_walk;
             c->walk = lc_grow(c->walk, n, &c->walk_cap, sizeof *c->walk);
-            c->walk[n++] = c->edge[e - 1].to;
+            c->walk[n++] = to;
         }
     }
     return sum;
