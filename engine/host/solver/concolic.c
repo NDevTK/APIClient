@@ -7858,9 +7858,10 @@ static int example_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
 }
 
 /* Records that a define wrote the object example's member `atom` in place: a read of it is then the page's
-   value in every world, not the source's. The record has a null prototype, so its own defines reach no page
+   value in every world, not the source's. `was` is JS_TRUE, or for a `length` a write past the end raised the unknown length
+   that stood before (length_raised). The record has a null prototype, so its own defines reach no page
    code (core/idl_slots.h states the rule). */
-static void example_note_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
+static void example_note_written(JSContext *ctx, JSValueConst ex, JSAtom atom, JSValueConst was)
 {
     JSValue rec = example_written_record(ctx, ex);
 
@@ -7871,7 +7872,7 @@ static void example_note_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
                                      JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) == 1,
               "concolic: an example refused its in-place record, which a private key's define cannot do but on OOM");
     }
-    CHECK(JS_DefinePropertyValue(ctx, rec, atom, JS_TRUE, JS_PROP_C_W_E) == 1,
+    CHECK(JS_DefinePropertyValue(ctx, rec, atom, JS_DupValue(ctx, was), JS_PROP_C_W_E) == 1,
           "concolic: OOM noting a member written in place");
     JS_FreeValue(ctx, rec);
 }
@@ -8426,6 +8427,58 @@ static int primitive_chain_member(JSContext *ctx, JSValueConst v, JSAtom atom, J
     return 0;
 }
 
+/* Whether the running path decided that the unknown length `ident` is over `k - 1`: 1 it is, 0 it is not, -1 undecided. A walk
+   asks one position after the other (quickjs-step-request-length.inc.h), so its answers are 1s and then a 0. */
+static int length_reaches(const char *ident, uint32_t k)
+{
+    uint32_t lo = 0, hi = k;
+    ConcolicBound b;
+
+    while (lo < hi) {
+        const uint32_t at = hi == k ? k - 1 : lo + (hi - lo) / 2;
+        char op[48], *key;
+        int longer;
+
+        snprintf(op, sizeof op, "LengthOfArrayLike>%u", at);
+        key = solver_outcome_key_of(ident, op, 1);
+        longer = key ? concolic_branch_decided(key) : -1;
+        free(key);
+        if (longer == 0) return 0;
+        if (longer > 0 && at == k - 1) return 1;
+        if (longer > 0) lo = at + 1;
+        else hi = at;
+    }
+    if (!concolic_bound_read(ident, &b)) return -1;
+    if (b.has_lo && (b.lo_incl ? b.lo >= k : b.lo >= (double)k - 1)) return 1;
+    return b.has_hi && (b.hi_incl ? b.hi < k : b.hi <= k) ? 0 : -1;
+}
+
+/* A read of the unknown list `c`'s `length` once a define past the end raised it (ECMAScript §10.4.2.1 [[DefineOwnProperty]]
+   ( propertyKey, propertyDesc ) step 2.k): the larger of `was`, the unknown length before, and `k`, one past the highest such
+   define. What the path decided of `was` answers which, else the larger is an unknown of its own. */
+static JSValue length_raised(JSContext *ctx, const Concolic *c, JSValueConst was, uint32_t k)
+{
+    const Concolic *w = JS_GetConcolicRecord(was);
+    const int reaches = w->ident ? length_reaches(w->ident, k) : -1;
+    char num[16], *shape, *ident;
+    const char *f[2] = { w->ident, num };
+
+    DCHECK(k > 0, "a define past the end of a list left it empty");
+    if (reaches == 1) return JS_DupValue(ctx, was);
+    if (reaches == 0) return JS_NewUint32(ctx, k);
+    snprintf(num, sizeof num, "%u", k);
+    shape = shape_cat("Math.max(", w->shape, ", ", num, ")");
+    ident = concolic_ident_compose("length raised to", f, 2);
+    if (!w->ident) nameless_carry(w);
+    {
+        JSValue r = concolic_alloc(ctx, shape, shape, c->root, c->root_whose, ident, JS_NewUint32(ctx, k));
+
+        free(shape);
+        return r;
+    }
+}
+static int array_example_length(JSContext *ctx, JSValueConst ex, uint32_t *len);
+
 static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom, JSValueConst receiver) {
     (void)receiver;
     Concolic *c = JS_GetConcolicRecord(obj);
@@ -8446,6 +8499,18 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
             DCHECK(held && !(wflags & JS_PROP_GETSET),
                    "a member noted as written in place is not a data property of the example — the note is made "
                    "only after the example's own define accepted a value for it, and it is never deleted");
+            {
+                JSValue rec = example_written_record(ctx, wex), was = JS_GetProperty(ctx, rec, atom);
+                uint32_t k;
+
+                JS_FreeValue(ctx, rec);
+                if (concolic_is(was)) {
+                    JS_FreeValue(ctx, wv);
+                    (void)array_example_length(ctx, wex, &k);
+                    wv = length_raised(ctx, c, was, k);
+                }
+                JS_FreeValue(ctx, was);
+            }
             JS_FreeValue(ctx, wex);
             return wv;
         }
@@ -13091,7 +13156,7 @@ static int array_set_length_over_record(JSContext *ctx, JSValueConst obj, JSValu
         CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
         r = JS_DefineProperty(ctx, ex, length, JS_NewUint32(ctx, new_len), JS_UNDEFINED, JS_UNDEFINED, flags);
         if (r > 0)
-            example_note_written(ctx, ex, length);
+            example_note_written(ctx, ex, length, JS_TRUE);
         JS_FreeAtom(ctx, length);
         return r;
     }
@@ -13132,7 +13197,7 @@ static int array_set_length_over_record(JSContext *ctx, JSValueConst obj, JSValu
     array_example_length_put(ctx, ex, has_stop ? stop + 1 : new_len, !new_writable);
     length = JS_NewAtom(ctx, "length");
     CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
-    example_note_written(ctx, ex, length);
+    example_note_written(ctx, ex, length, JS_TRUE);
     JS_FreeAtom(ctx, length);
     return has_stop ? JS_RefuseOrThrowTypeError(ctx, flags, "array element is not configurable") : 1;
 }
@@ -13159,8 +13224,19 @@ static int define_absent_member(JSContext *ctx, const Concolic *c, JSValueConst 
         return JS_RefuseOrThrowTypeError(ctx, flags, "array length is not writable");
     }
     r = JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags | JS_PROP_NO_EXOTIC);     /* steps 2.i-j */
-    if (r > 0 && idx >= len)
-        array_example_length_put(ctx, ex, idx + 1, 0);                        /* step 2.k */
+    if (r > 0 && idx >= len) {                                                /* step 2.k */
+        JSAtom length = JS_NewAtom(ctx, "length");
+
+        CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
+        if (!example_written(ctx, ex, length)) {
+            JSValue was = concolic_exotic_get(ctx, obj, length, obj);
+
+            if (concolic_is(was)) example_note_written(ctx, ex, length, was);
+            JS_FreeValue(ctx, was);
+        }
+        JS_FreeAtom(ctx, length);
+        array_example_length_put(ctx, ex, idx + 1, 0);
+    }
     JS_FreeValue(ctx, ex);
     return r;
 }
@@ -13225,7 +13301,7 @@ static int concolic_exotic_define_own(JSContext *ctx, JSValueConst obj, JSAtom p
         JS_FreeValue(ctx, cur.value);
         ret = JS_DefineProperty(ctx, ex, prop, val, getter, setter, flags);
         if (ret > 0 && (flags & JS_PROP_HAS_VALUE))
-            example_note_written(ctx, ex, prop);
+            example_note_written(ctx, ex, prop, JS_TRUE);
         JS_FreeValue(ctx, ex);
         return ret;
     }
