@@ -2760,6 +2760,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/docreferrer.h"
+#include "fixture/tablehints.h"
+#include "fixture/flowhints.h"
+#include "fixture/embeddedhints.h"
+#include "fixture/quirkhints.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3641,6 +3645,10 @@ TF_DOCS[] = {
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
     { "docreferrer", HTML_DOCREFERRER },
+    { "tablehints", HTML_TABLEHINTS },
+    { "flowhints", HTML_FLOWHINTS },
+    { "embeddedhints", HTML_EMBEDDEDHINTS },
+    { "quirkhints", HTML_QUIRKHINTS },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
