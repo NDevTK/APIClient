@@ -71,6 +71,20 @@ bool css_grid_track_list_parse(JSContext *realm, const CssFontMetrics *font, con
                                CssGridTrackList *out);
 void css_grid_track_list_free(CssGridTrackList *list);
 
+/* A track listing as a page reads it. `text` is the listing; `form` is the same text with `<number>px` where one of the `n`
+   lengths at `sizes` stands, which is what it says beside them. All owned, released by css_grid_track_listing_free. */
+typedef struct {
+    char  *text, *form;
+    CssPx *sizes;
+    size_t n;
+} CssGridTrackListing;
+void css_grid_track_listing_free(CssGridTrackListing *listing);
+
+/* §7.2.5's computed value of `specified`, a specified list of `<track-size>`s, line names and `repeat()`s or `none`: each
+   length made absolute as css_grid_track_list_parse makes it, everything else as specified. */
+void css_grid_track_list_computed(JSContext *realm, const CssFontMetrics *font, const char *specified,
+                                  CssGridTrackListing *out);
+
 /* `text` against css-grid-1 §7.6 "Implicit Track Sizing: the grid-auto-rows and grid-auto-columns properties"'
    `<track-size>+`, lengths absolutized as above, into `out->tracks` with no line names and no `<auto-repeat>`.
    False for text outside the grammar, with `*out` empty. */

@@ -761,16 +761,6 @@ bool css_transform_matrix_resolved(lxb_dom_element_t *el, CssTransformMatrix3d *
     return true;
 }
 
-bool css_transform_matrix3d_derived(const CssTransformMatrix3d *m)
-{
-    int r, c;
-
-    for (r = 0; r < 4; r++)
-        for (c = 0; c < 4; c++)
-            if (m->m[r][c].env != CSS_ENV_NONE) return true;
-    return false;
-}
-
 char *css_transform_matrix3d_serialize(const CssTransformMatrix3d *m)
 {
     /* css-transforms-1 Terminology's 2D matrix: "a 4x4 matrix where the items m31, m32, m13, m23, m43, m14,
@@ -782,9 +772,7 @@ char *css_transform_matrix3d_serialize(const CssTransformMatrix3d *m)
     int i, k = 0;
     bool two_d = css_tm_is(m->m[2][2], 1.0) && css_tm_is(m->m[3][3], 1.0);
 
-    DCHECK(m != NULL && !css_transform_matrix3d_derived(m),
-           "css-transforms-2 §2.1's matrix was serialized with an entry an environment fact reaches; its caller "
-           "refuses that one first");
+    DCHECK(m != NULL, "css-transforms-2 §2.1's serialization was asked with no matrix");
     for (i = 0; i < 8; i++) two_d = two_d && css_tm_is(m->m[ZERO[i][0]][ZERO[i][1]], 0.0);
     /* A negative zero is written as zero. */
     if (two_d)

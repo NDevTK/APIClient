@@ -97,6 +97,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         cache_mode: CacheMode::Default,
         not_before: Instant::now(),
         client: Some(s.record.clone()),
+        again: false,
         asker: Asker::PersonSend,
         // A redirect's target is another request, which the person has not been shown.
         asks_redirects: true,

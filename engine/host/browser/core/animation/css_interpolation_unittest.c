@@ -8,8 +8,8 @@
 #include "quickjs.h"
 #include "test_forced_selftest.h"
 
-/* The rows of the individual transforms are of 159.0.8154.112's paused CSS animations
-   (fixture/keyframes.h), and a `transform`'s the list this engine computes, whose matrix Chrome shows.
+/* The rows of the individual transforms, shadows, filters, shapes and ratios are of 159.0.8154.112's paused CSS animations
+   (fixture/interpolation.h, fixture/keyframes.h), and a `transform`'s the list this engine computes, whose matrix Chrome shows.
    Each other row is a transition Chrome for Testing 155.0.8059.84 ran with a linear easing, paused at `p` (the
    commit that added css_interpolation.c has the page and its readings): the pair's computed values, and what
    getComputedStyle read, or NULL where Chrome started no CSSTransition. Values Chrome resolves past the
@@ -63,6 +63,10 @@ static void css_interpolation_selftest(JSContext *ctx)
         { "rotate", "none", "80deg", 0.25, "20deg" },
         { "scale", "none", "2 3", 0.25, "1.25 1.5" },
         { "translate", "none", "40px 20px", 0.25, "10px 5px" },
+        { "box-shadow", "none", "rgb(0, 0, 255) 4px 8px 16px 2px", 0.25, "rgba(0, 0, 255, 0.25) 1px 2px 4px 0.5px" },
+        { "filter", "grayscale(1)", "grayscale(0) brightness(2)", 0.25, "grayscale(0.75) brightness(1.25)" },
+        { "clip-path", "inset(0px)", "inset(40px 20px round 8px)", 0.25, "inset(10px 5px round 2px)" },
+        { "aspect-ratio", "1 / 1", "4 / 1", 0.25, "1.41421 / 1" },
         { "clip", "auto", "rect(10px, 30px, 20px, 4px)", 0.25, NULL },
     };
     size_t i, wrong = 0;

@@ -184,9 +184,13 @@ static void ccs_custom_hold(CssComputedStyle *s, CcsCustom *c)
 void css_computed_style_custom_answer(lxb_dom_element_t *from, lxb_dom_element_t *to, const char *name, const char *text)
 {
     size_t n = strlen(name) + 1, len = text != NULL ? strlen(text) + 1 : 1;
-    CcsCustom *c = lexbor_malloc(sizeof *c + n + len);
+    CcsCustom *c;
+    LayoutJobCommit commit;
     lxb_dom_element_t *e;
 
+    /* The record keeps the value, whichever layout body asks it first. */
+    layout_job_commit_begin(&commit, NULL, NULL);
+    c = lexbor_malloc(sizeof *c + n + len);
     CHECK(c != NULL, "css-computed-style-oom: a custom property's computed value could not be allocated");
     *c = (CcsCustom){ .refs = 1, .valid = text != NULL, .hash = ccs_hash(name), .value_at = n };
     memcpy(c->text, name, n);
@@ -200,6 +204,7 @@ void css_computed_style_custom_answer(lxb_dom_element_t *from, lxb_dom_element_t
         if (e == to) break;
     }
     if (--c->refs == 0) free(c);
+    layout_job_commit_end(&commit);
 }
 
 lxb_dom_element_t *css_computed_style_element(const CssComputedStyle *s)

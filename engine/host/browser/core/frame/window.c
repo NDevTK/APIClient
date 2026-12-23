@@ -15,6 +15,7 @@
 #include "core/frame/window.h"
 #include "core/frame/agent_cluster.h"
 #include "core/frame/secure_context.h"
+#include "core/frame/document_abort.h"
 #include "core/frame/document_lifecycle.h"
 #include "core/frame/window_proxy.h"
 #include "core/dom/document.h"
@@ -140,37 +141,6 @@ static const JSTrampStepDef js_win_report_error_def = {
     .algorithm = "HTML §8.1.4.6 Runtime script errors' reportError",
     .steps = WRE_STEPS
 };
-
-/* §7.2.2.1's stop(). Step 2 is not built and stops the run here, so that it is not mistaken for a member that
-   does nothing. It is §7.5.11's stop loading a navigable: set the ongoing navigation to null (window_proxy.h
-   holds it), then abort the document and its descendants (core/frame/document_abort.h). §8.4.1 step 8 in
-   core/html/document_open.c needs the same. */
-static JSValue js_win_stop(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
-{
-    JSValueConst nav = window_proxy_this_navigable(ctx, this_val);
-
-    (void)argv; (void)magic;
-    if (JS_IsUninitialized(nav)) return JS_EXCEPTION;   /* the TypeError is pending */
-    DCHECK(argc == 0,
-           "HTML §7.2.2.1 Opening and closing windows declares `undefined stop()` with no arguments and this "
-           "body was reached with one — the declaration in window_init and the IDL have come apart");
-    (void)argc;
-    /* Step 1. */
-    if (window_proxy_navigable_null(ctx, nav)) return JS_UNDEFINED;
-    /* Step 2. */
-    DFAIL("HTML §7.2.2.1 Opening and closing windows' `stop()` step 2 is STOP LOADING this's navigable, and "
-          "this engine has no entry for it. BUILD HTML §7.4.2.5 Aborting navigation's `ongoing navigation` on "
-          "the navigable (a navigation ID, \"traversal\", or null, initially null) and its `set the ongoing "
-          "navigation` operation in core/frame/navigable.c, then §7.5.11 Aborting a document load's `stop "
-          "loading a navigable` over it. That diff must land ALL THREE SITES TOGETHER, because the field's one "
-          "writer and its other reader are already written as absences waiting for it: "
-          "core/frame/session_history.c's §7.4.6.2 step 5.1 writes it, and core/html/document_open.c's §8.4.1 "
-          "step 8 reads it. Step 3 is core/frame/document_abort.h's document_abort_and_descendants_run. Until then "
-          "this member must CRASH rather than "
-          "share §6.6.6's `blur` no-effect body, which is what made an unbuilt capability read as the "
-          "standard's own do-nothing");
-    return JS_UNDEFINED;   /* release: nothing is stopped */
-}
 
 /* §7.2.2.2's `length`: the document-tree child navigables, counted at each read. */
 static JSValue js_win_length(JSContext *ctx, JSValueConst this_val, int magic)
@@ -997,7 +967,7 @@ void window_init(JSContext *ctx)
     concolic_set_markup_composer("window", win_named_markup);
     /* One machine for the Window's and the WindowProxy's `close` (core/frame/document_lifecycle.h). */
     g_id_close = idl_method_id_step(ctx, NULL, 0, NULL, 0, &DOCUMENT_LIFECYCLE_CLOSE_DECL, 0);
-    g_id_stop  = idl_method_id(ctx, NULL, 0, js_win_stop, 0);
+    g_id_stop  = idl_method_id_step(ctx, NULL, 0, NULL, 0, &DOCUMENT_ABORT_STOP_DECL, 0);
     /* reportError is a step machine of its own and no pool member; it too is registered once per agent. */
     DCHECK(g_report_error_stepid < 0,
            "window_init ran twice — §8.1.4.6's reportError machine is registered once per AGENT, and a second "

@@ -2578,6 +2578,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/personslow.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
@@ -2626,11 +2627,22 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/percentheight.h"
 #include "fixture/cqpercent.h"
 #include "fixture/keyframes.h"
+#include "fixture/shapevalue.h"
+#include "fixture/interpolation.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
 #include "fixture/resolvedmargin.h"
+#include "fixture/commitstyles.h"
+#include "fixture/animclock.h"
+#include "fixture/pseudoanim.h"
+#include "fixture/keyframeeffect.h"
+#include "fixture/gridtight.h"
+#include "fixture/gridlisting.h"
+#include "fixture/escapedname.h"
+#include "fixture/tightvalues.h"
+#include "fixture/mathcolor.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -2798,6 +2810,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/uasheet.h"
 #include "fixture/floatcaption.h"
 #include "fixture/captionrects.h"
+#include "fixture/stoploading.h"
 #include "fixture/textwrap.h"
 #include "fixture/textjustify.h"
 #include "fixture/xlocfork.h"
@@ -3497,6 +3510,8 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "personslow", HTML_PERSONSLOW },
+    { "personslowrelay", HTML_PERSONSLOWRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
@@ -3545,11 +3560,22 @@ TF_DOCS[] = {
     { "percentheight", HTML_PERCENTHEIGHT },
     { "cqpercent", HTML_CQPERCENT },
     { "keyframes", HTML_KEYFRAMES },
+    { "shapevalue", HTML_SHAPEVALUE },
+    { "interpolation", HTML_INTERPOLATION },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
+    { "commitstyles", HTML_COMMITSTYLES },
+    { "animclock", HTML_ANIMCLOCK },
+    { "pseudoanim", HTML_PSEUDOANIM },
+    { "keyframeeffect", HTML_KEYFRAMEEFFECT },
+    { "gridtight", HTML_GRIDTIGHT },
+    { "gridlisting", HTML_GRIDLISTING },
+    { "escapedname", HTML_ESCAPEDNAME },
+    { "tightvalues", HTML_TIGHTVALUES },
+    { "mathcolor", HTML_MATHCOLOR },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
@@ -3725,6 +3751,7 @@ TF_DOCS[] = {
     { "uasheet", HTML_UASHEET },
     { "floatcaption", HTML_FLOATCAPTION },
     { "captionrects", HTML_CAPTIONRECTS },
+    { "stoploading", HTML_STOPLOADING },
     { "textwrap", HTML_TEXTWRAP },
     { "textjustify", HTML_TEXTJUSTIFY },
     { "nrfork", HTML_NRFORK },
@@ -21519,7 +21546,8 @@ int main(int argc, char **argv) {
     /* The native host's engine process (engine_process.c), a return for the `--abi` arm's reason, taken before
        the attacker's site is stated: the zone states it, as it does to a WASM instance. */
 #if !defined(__EMSCRIPTEN__)
-    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH)) return engine_process_main();
+    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH) || arg_has(argc, argv, ENGINE_PROCESS_CHROME_SWITCH))
+        return engine_process_main();
 #endif
     /* The attacker's site (solver/concolic.h's concolic_set_attacker_site): the host the person verifying
        controls, stated by the party that spawned this process, for the ABI arm and a `--doc` run alike; a
@@ -21652,6 +21680,7 @@ int main(int argc, char **argv) {
                               typing directly and had never executed. The table below had already written that
                               down as a prediction. */
     tf_selftest_run("css_property_grammar_selftest");
+    tf_selftest_run("css_component_value_selftest");
     tf_selftest_run("css_numeric_type_selftest");   /* CSS Typed OM 1 §4.3.2's nine create-a-type branches and css-values-4
                                       §5.4.1's conversion ratio — AFTER the math fixture, because seven of the
                                       nine ARE §10.9's terminal rule over the same tables and the type map they

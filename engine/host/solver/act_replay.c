@@ -22,9 +22,9 @@ static int g_lists_n;
 /* Whether this instance re-executes the person's world, and whether that world still runs. */
 static bool g_replays, g_person_live;
 
-/* The points one path took its acts at. A path appends in place while its points are all of them, and takes a copy
-   where another path sharing them went on. */
-typedef struct { int64_t clock; int cursor; } ActPoint;
+/* The points one path took its acts at, each with its hold (flow.h). A path appends in place while its points are all of
+   them, and takes a copy where another path sharing them went on. */
+typedef struct { int64_t clock; int cursor; ActHold hold; } ActPoint;
 struct ActTakes { int refs, n, cap; ActPoint *at; };
 /* The boundary act `k` of path `f` was let through at (act_replay_point_reached), which its performance logs: the
    point the performance itself has reached by then holds the act's own work. */
@@ -195,6 +195,8 @@ void act_replay_took(Flow *f)
         p->done++;
         return;
     }
+    /* The points after this path's own are those of a path that shared them and has ended. */
+    if (t != NULL && t->refs == 1) t->n = p->n;
     if (t == NULL || t->n != p->n) {
         struct ActTakes *own_t = calloc(1, sizeof *own_t);
 
@@ -213,9 +215,51 @@ void act_replay_took(Flow *f)
         t->at = realloc(t->at, (size_t)t->cap * sizeof *t->at);
         CHECK(t->at != NULL, "act replay: OOM logging where a path performed an act");
     }
+    here.hold = p->hold;
+    p->hold = (ActHold){ 0 };
     t->at[t->n++] = here;
     p->n++;
     p->done++;
+}
+
+/* Whether a path that logged `h` holds answers back at its point `here`, `landed` of them being on it. */
+static bool hold_stands(const ActHold *h, uint32_t landed, ActPoint here)
+{
+    return h->landed != 0 && landed >= h->landed - 1 && here.clock >= h->from_clock && here.cursor >= h->from_cursor &&
+           (h->until_clock < 0 || here.clock < h->until_clock || here.cursor < h->until_cursor);
+}
+
+bool act_replay_holds_answers(JSContext *ctx, Flow *f)
+{
+    PersonPath *p = &f->person;
+    const int k = act_replay_next(f);
+    const ActPoint here = { engine_reply_clock(f), decide_cursor() };
+
+    if (k < 0 || p->yielded == k + 1) return false;
+    if (solve_refire_recipe(f)) return act_replay_input_consumed(ctx, f, k);
+    if (k < p->n) return hold_stands(&p->takes->at[k].hold, f->answers_landed, here);
+    if (flow_in_prefix(f) || (p->hold.landed != 0 && p->hold.until_clock >= 0))
+        return hold_stands(&p->hold, f->answers_landed, here);
+    if (!act_replay_input_consumed(ctx, f, k)) return false;
+    if (p->hold.landed == 0)
+        p->hold = (ActHold){ .landed = (int64_t)f->answers_landed + 1, .from_clock = here.clock,
+                             .from_cursor = here.cursor, .until_clock = -1 };
+    return true;
+}
+
+void act_replay_yield(Flow *f)
+{
+    PersonPath *p = &f->person;
+    const int k = act_replay_next(f);
+
+    DCHECKF(solve_refire_recipe(f) || !flow_in_prefix(f),
+            "a replay below its recorded coordinate rests holding answers back for act %d, which its recorded path "
+            "took, or gave the hold up for, before resting here", k);
+    if (!solve_refire_recipe(f) && k >= p->n) {
+        p->hold.until_clock = engine_reply_clock(f);
+        p->hold.until_cursor = decide_cursor();
+    }
+    p->yielded = k + 1;
 }
 
 bool act_replay_point_reached(const Flow *f, int k, bool resting)
@@ -238,6 +282,7 @@ void act_replay_path_share(PersonPath *dst, const PersonPath *src, int done)
            "a path took another's performed acts over ones it holds, or performed more than it took");
     *dst = *src;
     dst->done = done;
+    dst->yielded = 0;
     if (dst->takes) dst->takes->refs++;
 }
 
@@ -254,41 +299,44 @@ void act_replay_path_release(PersonPath *p)
 
 void act_replay_route_owed(Flow *f, const PersonPath *route)
 {
-    const int done = f->person.done;
+    const int done = f->person.done, yielded = f->person.yielded;
 
     DCHECKF(f->person.n <= route->n && (f->person.n == 0 || f->person.list == route->list),
             "a candidate's snapshot took %d of the person's acts where its route took %d of list %d", f->person.n,
             route->n, route->list);
     act_replay_path_release(&f->person);
     act_replay_path_share(&f->person, route, done);
+    f->person.yielded = yielded;
 }
 
 bool act_replay_parked(const Flow *f) { return !solve_refire_recipe(f) && act_replay_list_n(f->person.list) > 0; }
 
-void act_replay_point(const PersonPath *p, int i, int64_t *clock, int *cursor)
+void act_replay_point(const PersonPath *p, int i, int64_t *clock, int *cursor, ActHold *hold)
 {
     DCHECKF(i >= 0 && i < p->n, "point %d of the %d a path took was asked", i, p->n);
     *clock = p->takes->at[i].clock;
     *cursor = p->takes->at[i].cursor;
+    *hold = p->takes->at[i].hold;
 }
 
-void act_replay_path_resumed(Flow *f, int list)
+void act_replay_path_resumed(Flow *f, int list, ActHold hold)
 {
     DCHECK(f->person.takes == NULL && f->person.list == 0, "a resumed member's person path was stated twice");
     f->person.list = list;
+    f->person.hold = hold;
     f->person.takes = calloc(1, sizeof *f->person.takes);
     CHECK(f->person.takes != NULL, "act replay: OOM resuming where a path performed the person's acts");
     f->person.takes->refs = 1;
 }
 
-void act_replay_point_resumed(Flow *f, int64_t clock, int cursor)
+void act_replay_point_resumed(Flow *f, int64_t clock, int cursor, ActHold hold)
 {
     struct ActTakes *t = f->person.takes;
 
     DCHECK(t != NULL && t->refs == 1 && f->person.done == 0, "a resumed point was appended to a path not resumed");
     t->at = realloc(t->at, (size_t)(t->n + 1) * sizeof *t->at);
     CHECK(t->at != NULL, "act replay: OOM resuming where a path performed the person's acts");
-    t->at[t->n++] = (ActPoint){ clock, cursor };
+    t->at[t->n++] = (ActPoint){ clock, cursor, hold };
     t->cap = t->n;
     f->person.n = t->n;
 }
@@ -384,12 +432,13 @@ bool act_replay_input_consumed(JSContext *ctx, Flow *f, int k)
         modelled = !JS_IsNull(v) && fetch_reply_unobserved(ctx, v);
         JS_FreeValue(ctx, v);
         if (!modelled && reply_is(id, method, (size_t)(url - 1 - method), url,
-                                  body ? (size_t)(body - url) : strlen(url), body ? body + 1 : ""))
-            f->act_seen_n++;
+                                  body ? (size_t)(body - url) : strlen(url), body ? body + 1 : "") &&
+            f->act_seen_n++ == want)
+            f->act_seen_slot = reply_trail_slot(rows[i]);
     }
     if (n > 0) f->act_seen_row = f->trail;
     free(rows);
-    return f->act_seen_n > want;
+    return f->act_seen_n > want && !pending_slot_unlanded(f->pending, f->act_seen_slot);
 }
 
 bool act_replay_activation_due(JSContext *ctx, Flow *f)

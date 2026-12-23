@@ -1,4 +1,5 @@
 /* A Document's animation state and Web Animations Level 1 §4.4 "Animation Frames". See document_animations.h. */
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -12,9 +13,17 @@
 #include "core/animation/css_transition_events.h"
 #include "core/animation/css_transitions.h"
 #include "core/animation/document_animations.h"
+#include "core/animation/element_animations.h"
+#include "core/dom/document.h"
 #include "core/events/event.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/events/event_target.h"
+#include "core/layout/layout_job.h"   /* layout_input_written */
 #include "core/realm.h"
+#include "core/rendering/rendering.h"   /* RENDERING_FRAME_MS */
+#include "core/rendering/visual_update.h"
+#include "core/timing/event_loop.h"
+#include "core/timing/hr_time.h"
 #include "solver/flow.h"
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;
@@ -51,10 +60,79 @@ JSValue document_animations_record(JSContext *ctx)
     return r;
 }
 
+/* The running flow's task, as the reply clock it began at; -1 with no flow. */
+static double da_task(void)
+{
+    const Flow *f = flow_running();
+
+    return f != NULL ? (double)f->pc.task_at : -1;
+}
+
+static JSValue da_animations(JSContext *ctx, JSValueConst record);
+
+static double da_number(JSContext *ctx, JSValueConst record, const char *name)
+{
+    JSValue v = JS_GetPropertyStr(ctx, record, name);
+    double d = NAN;
+
+    if (JS_IsNumber(v)) JS_ToFloat64(ctx, &d, v);
+    JS_FreeValue(ctx, v);
+    return d;
+}
+
+/* Samples every animation of the record whose time goes on, and answers whether one shows another value. */
+static bool da_samples_moved(JSContext *ctx, JSValueConst record)
+{
+    JSValue as = da_animations(ctx, record);
+    uint32_t i, n = da_len(ctx, as);
+    bool moved = false;
+
+    for (i = 0; i < n; i++) {
+        JSValue a = JS_GetPropertyUint32(ctx, as, i);
+
+        if ((animation_moves_style(ctx, a) || animation_skips_frames(ctx, a)) && animation_sample(ctx, a)) moved = true;
+        JS_FreeValue(ctx, a);
+    }
+    JS_FreeValue(ctx, as);
+    return moved;
+}
+
+/* An unknown clock leaves the time where the last frame put it, and so does a read from another document's code. No answer a held cascade record gave may move under it, and its
+   task asked for the time before it was opened (style_change_event_run). */
+static void da_now_advance(JSContext *ctx, JSValueConst record)
+{
+    const double held = da_number(ctx, record, "now"), task = da_task();
+    JSValue own, clock, at;
+    double now = NAN;
+    bool mine;
+
+    if (isnan(held) || task < 0 || css_cascade_record_is_held() || da_number(ctx, record, "nowTask") == task) return;
+    own = document_animations_record(ctx);
+    mine = JS_VALUE_GET_PTR(own) == JS_VALUE_GET_PTR(record);
+    JS_FreeValue(ctx, own);
+    if (!mine) return;
+    clock = event_loop_now(ctx);
+    at = hr_time_relative(ctx, clock);
+    if (JS_IsNumber(at)) JS_ToFloat64(ctx, &now, at);
+    JS_FreeValue(ctx, at);
+    JS_FreeValue(ctx, clock);
+    if (isnan(now)) return;
+    JS_SetPropertyStr(ctx, record, "nowTask", JS_NewFloat64(ctx, task));
+    if (now - held < RENDERING_FRAME_MS) return;
+    JS_SetPropertyStr(ctx, record, "now",
+                      JS_NewFloat64(ctx, held + floor((now - held) / RENDERING_FRAME_MS) * RENDERING_FRAME_MS));
+    if (!da_samples_moved(ctx, record)) return;
+    /* A world whose frames nobody sees owes none for this. */
+    if (rendering_frames_shown()) visual_update_document_changed(document_associated(ctx));
+    else layout_input_written();
+}
+
 JSValue document_animations_now(JSContext *ctx, JSValueConst record)
 {
-    JSValue now = JS_GetPropertyStr(ctx, record, "now");
+    JSValue now;
 
+    da_now_advance(ctx, record);
+    now = JS_GetPropertyStr(ctx, record, "now");
     (void)animation_time_resolved(now);
     return now;
 }
@@ -177,44 +255,37 @@ bool document_animations_pending(JSContext *docctx)
     return any;
 }
 
-bool document_animations_move_style(JSContext *docctx)
+bool document_animations_skip_frames(JSContext *docctx)
 {
     JSValue record = document_animations_record(docctx), as = da_animations(docctx, record);
     uint32_t i, n = da_len(docctx, as);
-    bool moves = false;
+    bool skips = false;
 
-    for (i = 0; i < n && !moves; i++) {
+    for (i = 0; i < n && !skips; i++) {
         JSValue a = JS_GetPropertyUint32(docctx, as, i);
 
-        moves = animation_moves_style(docctx, a);
+        skips = animation_skips_frames(docctx, a);
         JS_FreeValue(docctx, a);
     }
     JS_FreeValue(docctx, as);
     JS_FreeValue(docctx, record);
-    return moves;
+    return skips;
 }
 
-/* A queued event runs the page's code where a listener for its type stands on its path. An event at the animation it
-   is about (a playback event, §4.4.18) has that animation alone on its path, which is asked; one at an element (CSS
-   Animations §4.2's) bubbles through the tree, whose listeners are not inspected. */
+/* A queued event runs the page's code where a listener for its type stands on its path. */
 static bool da_event_runs_page_code(JSContext *docctx, JSValueConst e)
 {
     JSValue ev = JS_GetPropertyUint32(docctx, e, DA_EVENT), target = JS_GetPropertyUint32(docctx, e, DA_TARGET);
-    JSValue animation = JS_GetPropertyUint32(docctx, e, DA_ANIMATION), type;
-    bool runs = true;
+    JSValue type = event_type(docctx, ev);
+    const char *t;
+    bool runs;
 
-    if (JS_IsStrictEqual(docctx, target, animation)) {
-        const char *t;
-
-        type = event_type(docctx, ev);
-        DCHECK(JS_IsString(type), "a queued animation event has no type — every producer mints it with one");
-        t = JS_ToCString(docctx, type);
-        CHECK(t != NULL, "OOM reading a queued animation event's type");
-        runs = event_target_has_listener_for(docctx, target, t, /*capture_only*/ false);
-        JS_FreeCString(docctx, t);
-        JS_FreeValue(docctx, type);
-    }
-    JS_FreeValue(docctx, animation);
+    DCHECK(JS_IsString(type), "a queued animation event has no type — every producer mints it with one");
+    t = JS_ToCString(docctx, type);
+    CHECK(t != NULL, "OOM reading a queued animation event's type");
+    runs = event_target_path_listens_any(docctx, target, ev, &t, 1);
+    JS_FreeCString(docctx, t);
+    JS_FreeValue(docctx, type);
     JS_FreeValue(docctx, target);
     JS_FreeValue(docctx, ev);
     return runs;
@@ -272,25 +343,51 @@ static bool da_before(JSContext *ctx, JSValueConst x, JSValueConst y)
     return before;
 }
 
+/* Moves the time of the document's timelines to the frame at `now`, which a task may have moved past already. */
+static void da_frame_time(JSContext *docctx, JSValueConst record, JSValueConst now, JSValueConst as, uint32_t n)
+{
+    const double held = da_number(docctx, record, "now");
+    double at = NAN;
+    uint32_t i;
+
+    JS_SetPropertyStr(docctx, record, "nowTask", JS_NewFloat64(docctx, da_task()));
+    if (JS_IsNumber(now)) JS_ToFloat64(docctx, &at, now);
+    if (at < held) return;
+    if (at - held > 1.5 * RENDERING_FRAME_MS) {
+        JS_SetPropertyStr(docctx, record, "now", JS_NewFloat64(docctx, at - RENDERING_FRAME_MS));
+        for (i = 0; i < n; i++) {
+            JSValue a = JS_GetPropertyUint32(docctx, as, i);
+
+            css_animations_frame_skipped(docctx, a);
+            JS_FreeValue(docctx, a);
+        }
+    }
+    JS_SetPropertyStr(docctx, record, "now", JS_DupValue(docctx, now));
+}
+
 uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
 {
     JSValue record = document_animations_record(docctx), as, q, copy;
     uint32_t i, j, n;
+    bool moved = false;
     int task0 = 0, micro0 = 0, task1 = 0, micro1 = 0;
     const Flow *f = flow_running();
 
     DCHECK(animation_time_resolved(now), "update animations and send events was given no now timestamp");
     if (f) flow_job_kinds(f, &task0, &micro0);
     /* Step 1: "Update the current time of all timelines associated with doc passing now as the timestamp" — each
-       document timeline derives its time from this one value — then the animations associated with them. */
-    JS_SetPropertyStr(docctx, record, "now", JS_DupValue(docctx, now));
+       document timeline derives its time from this one value — then the animations associated with them. The frames an
+       animation went without are answered for by the last of them. */
     as = da_animations(docctx, record);
     n = da_len(docctx, as);
+    da_frame_time(docctx, record, now, as, n);
     animation_hold_finish_notifications(record);
     for (i = 0; i < n; i++) {
         JSValue a = JS_GetPropertyUint32(docctx, as, i);
+        const bool moves = animation_moves_style(docctx, a);
 
         animation_frame_service(docctx, a);
+        if (moves && animation_sample(docctx, a)) moved = true;
         /* "Queueing animation events for any such animations": CSS Animations Level 2 §5.1's and CSS Transitions
            Level 2 §5.1's, compared across this new animation frame now that no pending task is left. */
         css_animations_frame_events(docctx, a);
@@ -298,14 +395,13 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
         JS_FreeValue(docctx, a);
     }
     animation_hold_finish_notifications(JS_UNDEFINED);
-    /* Step 2: remove replaced animations. §5.5.2's test asks for each target property of an effect, and no
-       effect here models its target properties. */
+    /* The time is an input of the document's styles only where an effect gives another value at it. */
+    if (moved) visual_update_document_changed(document_associated(docctx));
+    /* Step 2: remove replaced animations (§5.5.2). */
     for (i = 0; i < n; i++) {
         JSValue a = JS_GetPropertyUint32(docctx, as, i);
 
-        if (animation_replaceable(docctx, a))
-            DFAIL("Web Animations §5.5.2 Removing replaced animations reached a replaceable animation — build "
-                  "the target properties of a KeyframeEffect (§6.6) so the higher-composite-order test can be asked");
+        if (animation_replaceable(docctx, a) && element_animations_replaced(docctx, a)) animation_remove_replaced(docctx, a);
         JS_FreeValue(docctx, a);
     }
     JS_FreeValue(docctx, as);
@@ -371,6 +467,7 @@ static void da_install_record(JSContext *ctx)
     DCHECK(g_ready, "a realm asked for its Document animation record before Web Animations was declared");
     CHECK(!JS_IsException(r), "a Document's animation record could not be allocated");
     JS_SetPropertyStr(ctx, r, "now", JS_NULL);
+    JS_SetPropertyStr(ctx, r, "nowTask", JS_NULL);
     JS_SetPropertyStr(ctx, r, "timelines", JS_NewArray(ctx));
     JS_SetPropertyStr(ctx, r, "events", JS_NewArray(ctx));
     JS_SetPropertyStr(ctx, r, "dispatching", JS_NewArray(ctx));

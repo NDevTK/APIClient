@@ -32,6 +32,7 @@
 #include "core/css/css_length.h"
 #include "core/css/css_pending_substitution.h"
 #include "core/css/css_property_id.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_value_parse.h"
 #include "core/css/css_var.h"
@@ -70,81 +71,10 @@ static bool css_word_is(const char *w, size_t n, const char *kw)
     return kw[n] == '\0';
 }
 
-/* CSS Syntax §4 "Tokenization"'s COMPONENT VALUES of a shorthand's value — see css_shorthand.h for the
-   contract, for the three sentences the split is made of and for why it is exported.
-   THE STRING ARM USED TO BE ABSENT AND THE OMISSION WAS LATENT RATHER THAN HARMLESS, which is recorded here
-   because a reader who sees only the depth counter will re-derive the old comment's claim that a function token
-   is the whole of §4's difference from a whitespace split. No property this file validated admitted a
-   `<string>` until css-lists-3 §3.4 "Text-based Markers: the list-style-type property" did, so a split string
-   could not be observed: `margin: "a b"` reported two components and was dropped, and one component carrying
-   `"a b"` is refused by `sh_length_component` and is dropped too. §3.4's `<string>` arm is the first value for
-   which the two answers differ — `list-style-type: "Note: "` is ONE component value and reported as two is a
-   declaration this engine drops and a browser honours. */
 int css_shorthand_components(const char *v, const char **w, size_t *len, int max)
 {
-    int n = 0;
-
-    DCHECK(v != NULL && w != NULL && len != NULL && max > 0,
-           "CSS Syntax §4's component-value split was asked for with no value, nowhere to write the spans, or "
-           "no room at all — `max` is the grammar's own multiplier and a grammar admits at least one component");
-    while (*v) {
-        const char *s;
-        int depth = 0;
-
-        while (*v && isspace((unsigned char)*v)) v++;
-        if (!*v) break;
-        s = v;
-        while (*v && (depth > 0 || !isspace((unsigned char)*v))) {
-            /* §4.3.5 "Consume a string token": the delimiter is whatever quote opened it, an escape consumes
-               the code point after it, and an UNTERMINATED string runs to the end of the value — which makes
-               it one component value that `css_shorthand_string` then refuses, so the declaration is dropped
-               exactly as §4.3.5's `<bad-string-token>` requires rather than being split into two. */
-            if (*v == '"' || *v == '\'') {
-                char q = *v++;
-
-                while (*v && *v != q) v += (*v == '\\' && v[1] != '\0') ? 2 : 1;
-                if (*v == q) v++;
-                continue;
-            }
-            if (*v == '(') depth++;
-            else if (*v == ')' && depth > 0) depth--;
-            v++;
-        }
-        if (n == max) return -1;
-        w[n] = s;
-        len[n] = (size_t)(v - s);
-        n++;
-    }
-    return n;
-}
-
-bool css_comma_list_next(const char *text, size_t len, size_t *pos, const char **out, size_t *out_len)
-{
-    size_t i;
-    int depth = 0;
-    char quote = 0;
-
-    if (*pos > len) return false;
-    for (i = *pos; i < len; i++) {
-        char c = text[i];
-
-        if (quote) {
-            if (c == '\\' && i + 1 < len) i++;
-            else if (c == quote) quote = 0;
-        } else if (c == '"' || c == '\'') {
-            quote = c;
-        } else if (c == '(') {
-            depth++;
-        } else if (c == ')') {
-            if (depth > 0) depth--;
-        } else if (c == ',' && depth == 0) {
-            break;
-        }
-    }
-    *out = text + *pos;
-    *out_len = i - *pos;
-    *pos = i + 1;
-    return true;
+    DCHECK(v != NULL, "a shorthand's component values were asked for with no value");
+    return css_component_values(v, strlen(v), w, len, max);
 }
 
 int css_comma_list_items(const char *text, char ***items)
@@ -640,20 +570,15 @@ static int border_part_index(const char *longhand, int *pside)
     return -1;
 }
 
-/* WHICH TERM OF §3.4's `||` a component value is. The two keyword grammars are disjoint sets of idents and are
-   asked first; a component that begins a NUMBER token is the `<line-width>`; everything else is the `<color>`.
-   That last step is reading lexbor's answer rather than guessing at one — this branch is only ever reached for
-   `border` and `border-<side>`, which ARE in its registry, so the declaration has already been parsed into a
-   typed {width, style, color} and serialized back in this canonical order, and lexbor's own parser makes the
-   identical split (a DIMENSION or NUMBER token goes to the width, an ident it does not recognise as one of the
-   two keyword sets goes to the color). Re-implementing `<color>` here would be a second copy of a grammar
-   core/css/css_color.h owns. */
+/* Which term of §3.4's `||` a component value is, or -1 for one that is none of the three. */
 static int border_term_of(const char *w, size_t n)
 {
+    CssColor c;
+
     if (css_sh_keyword_in(CSS_KEYWORDS_LINE_WIDTH, w, n)) return 0;
     if (css_sh_keyword_in(CSS_KEYWORDS_LINE_STYLE, w, n)) return 1;
-    if (n > 0 && (isdigit((unsigned char)w[0]) || w[0] == '.' || w[0] == '+' || w[0] == '-')) return 0;
-    return 2;
+    if (n > 0 && w[0] != '-' && sh_length_component(w, n, false)) return 0;
+    return css_color_parse(w, n, &c) ? 2 : -1;
 }
 
 /* §3.4's expansion: the component values in ANY ORDER, each term at most once, omitted terms initial. */
@@ -668,6 +593,7 @@ static char *border_triple_component(const char *value, int part)
     for (i = 0; i < n; i++) {
         int term = border_term_of(w[i], wl[i]);
 
+        if (term < 0) return NULL;
         if (found[term] != NULL) return NULL;   /* `||` admits each term at most once: an invalid declaration */
         found[term] = w[i];
         flen[term] = wl[i];
@@ -1753,6 +1679,55 @@ static const CssShorthandRow *css_sh_row(const char *name)
     return NULL;
 }
 
+/* css-backgrounds-3 §4.1's `<length-percentage [0,∞]>`, whose math function is clamped where it is used. */
+static bool radius_component(const char *w, size_t n)
+{
+    return n > 0 && w[0] != '-' && sh_length_component(w, n, true);
+}
+
+bool css_shorthand_corner_radius_valid(const char *value)
+{
+    const char *w[2];
+    size_t wl[2];
+    int n = css_shorthand_components(value, w, wl, 2), i;
+
+    for (i = 0; i < n; i++)
+        if (!radius_component(w[i], wl[i])) return false;
+    return n > 0;
+}
+
+/* §4.1's `border-radius: <length-percentage>{1,4} [ / <length-percentage>{1,4} ]?` for corner `corner` of its longhands,
+   "given in the order top-left, top-right, bottom-right, bottom-left" and rotated as §8.3's four sides are, over a value
+   with a math function, which lexbor's row does not read. OWNED; NULL outside the grammar. */
+static char *border_radius_component(const char *value, int corner)
+{
+    const char *w[9], *h, *v;
+    size_t wl[9], hl, vl;
+    int n = css_shorthand_components(value, w, wl, 9), slash = n, i, down;
+    char *out;
+
+    for (i = 0; i < n; i++) {
+        if (wl[i] == 1 && w[i][0] == '/' && slash == n) slash = i;
+        else if (!radius_component(w[i], wl[i])) return NULL;
+    }
+    down = slash < n ? n - slash - 1 : 0;
+    if (slash < 1 || slash > 4 || down > 4 || (slash < n && down < 1)) return NULL;
+    i = SIDE_OF[slash][corner];
+    h = w[i];
+    hl = wl[i];
+    if (down > 0) i = slash + 1 + SIDE_OF[down][corner];
+    v = w[i];
+    vl = wl[i];
+    if (hl == vl && memcmp(h, v, hl) == 0) return css_sh_dupn(h, hl);
+    out = lexbor_malloc(hl + vl + 2);
+    CHECK(out != NULL, "cssom: OOM expanding a `border-radius`");
+    memcpy(out, h, hl);
+    out[hl] = ' ';
+    memcpy(out + hl + 1, v, vl);
+    out[hl + 1 + vl] = '\0';
+    return out;
+}
+
 /* css_shorthand_component for a CSS_SH_LEXBOR row: TRUE when `shorthand` is one, with `*out` the longhand's
    specified value, its numbers in `form`, or NULL for a longhand it does not set or a value its grammar does not
    admit. */
@@ -1784,6 +1759,8 @@ static bool css_sh_lexbor_expands(const char *shorthand, const char *value, cons
 
         CHECK(lv != NULL, "cssom: OOM expanding a lexbor shorthand into a longhand");
         *out = css_value_parse_serialize(&vp, lv, e->longhands[i], form);
+    } else if (strcmp(shorthand, "border-radius") == 0) {
+        *out = border_radius_component(value, (int)i);
     }
     css_value_parse_end(&vp);
     return true;

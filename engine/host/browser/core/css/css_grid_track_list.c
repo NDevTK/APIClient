@@ -5,22 +5,10 @@
 #include <strings.h>
 
 #include "check.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_grid_track_list.h"
+#include "core/json_buf.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
-
-/* The end of the component value starting at `s` and ending by `end`: a run outside parentheses and brackets,
-   ended by white space at depth zero. An unbalanced closer ends the value with an error, reported as NULL. */
-static const char *gtl_component_end(const char *s, const char *end)
-{
-    int depth = 0;
-
-    for (; s < end && *s != '\0'; s++) {
-        if (*s == '(' || *s == '[') depth++;
-        else if (*s == ')' || *s == ']') { if (--depth < 0) return NULL; }
-        else if (depth == 0 && isspace((unsigned char)*s)) break;
-    }
-    return depth == 0 ? s : NULL;
-}
 
 /* A `<flex>`: a CSS number, then the unit `fr` (ASCII case-insensitive). False when `t` is not one. The
    number's grammar is css-syntax-3 §4.3.13 "Consume a number": digits, an optional fraction and an optional
@@ -229,10 +217,9 @@ static bool gtl_track_sizes(JSContext *realm, const CssFontMetrics *font, const 
 
     while (s < end && isspace((unsigned char)*s)) s++;
     while (s < end) {
-        const char *e = gtl_component_end(s, end);
+        const char *e = css_component_value_end(s, end);
         CssGridTrackSize t;
 
-        if (e == NULL) return false;
         if (s[0] == '[') {
             if (autorep)
                 DFAILF("css-grid-1 §7.2.2's line names inside an `<auto-repeat>` in the track list `%s`, which "
@@ -322,12 +309,11 @@ bool css_grid_track_list_parse(JSContext *realm, const CssFontMetrics *font, con
     while (isspace((unsigned char)*s)) s++;
     if (strcasecmp(s, "none") == 0) return false;
     while (*s != '\0') {
-        const char *e = gtl_component_end(s, s + strlen(s));
+        const char *e = css_component_value_end(s, s + strlen(s));
         size_t n;
         CssGridTrackSize t;
         bool ok;
 
-        if (e == NULL) { css_grid_track_list_free(out); return false; }
         n = (size_t)(e - s);
         if (s[0] == '[') {
             ok = gtl_line_names(text, s, n, out, &ncap);
@@ -363,10 +349,10 @@ bool css_grid_track_sizes_parse(JSContext *realm, const CssFontMetrics *font, co
     memset(out, 0, sizeof *out);
     while (isspace((unsigned char)*s)) s++;
     while (*s != '\0') {
-        const char *e = gtl_component_end(s, s + strlen(s));
+        const char *e = css_component_value_end(s, s + strlen(s));
         CssGridTrackSize t;
 
-        if (e == NULL || !gtl_track_size(realm, font, s, (size_t)(e - s), &t)) {
+        if (!gtl_track_size(realm, font, s, (size_t)(e - s), &t)) {
             css_grid_track_list_free(out);
             return false;
         }
@@ -375,4 +361,64 @@ bool css_grid_track_sizes_parse(JSContext *realm, const CssFontMetrics *font, co
         while (isspace((unsigned char)*s)) s++;
     }
     return out->n > 0;
+}
+
+void css_grid_track_listing_free(CssGridTrackListing *listing)
+{
+    DCHECK(listing != NULL, "a track listing was released with no record");
+    free(listing->text);
+    free(listing->form);
+    free(listing->sizes);
+    memset(listing, 0, sizeof *listing);
+}
+
+/* Whether the component at `s` is one of the functions whose arguments are track sizes and line names of their own. */
+static bool gtl_nests(const char *s, size_t n)
+{
+    static const char *const NAMES[] = { "repeat(", "minmax(", "fit-content(" };
+    size_t i;
+
+    for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++)
+        if (n > strlen(NAMES[i]) && strncasecmp(s, NAMES[i], strlen(NAMES[i])) == 0) return true;
+    return false;
+}
+
+void css_grid_track_list_computed(JSContext *realm, const CssFontMetrics *font, const char *specified,
+                                  CssGridTrackListing *out)
+{
+    const char *p = specified, *const end = specified + strlen(specified), *e;
+    JsonBuf text = { 0 }, form = { 0 };
+
+    memset(out, 0, sizeof *out);
+    while (p < end) {
+        CssLength len;
+        char *one = NULL;
+
+        if (isspace((unsigned char)*p) || *p == ',' || *p == ')') {
+            json_buf_raw_n(&text, p, 1);
+            json_buf_raw_n(&form, p++, 1);
+            continue;
+        }
+        e = css_component_value_end(p, end);
+        if (gtl_nests(p, (size_t)(e - p))) e = (const char *)memchr(p, '(', (size_t)(e - p)) + 1;
+        else one = strndup(p, (size_t)(e - p));
+        if (one != NULL && one[0] != '[' && css_length_parse(realm, font, one, CSS_KEYWORDS_NONE, &len) &&
+            len.kind != CSS_LENGTH_PERCENTAGE) {
+            char *absolute = css_length_serialize(&len);
+
+            json_buf_raw(&text, absolute);
+            json_buf_raw(&form, len.kind == CSS_LENGTH_ABSOLUTE ? "<number>px" : one);
+            free(absolute);
+            out->sizes = lexbor_realloc(out->sizes, (out->n + 1) * sizeof *out->sizes);
+            CHECK(out->sizes != NULL, "css-grid-1 §7.2.5: out of memory holding a listing's lengths");
+            out->sizes[out->n++] = len.px;
+        } else {
+            json_buf_raw_n(&text, p, (size_t)(e - p));
+            json_buf_raw_n(&form, p, (size_t)(e - p));
+        }
+        free(one);
+        p = e;
+    }
+    out->text = json_buf_take(&text);
+    out->form = json_buf_take(&form);
 }

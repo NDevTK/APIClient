@@ -2534,10 +2534,14 @@ void flow_recipe_act_push(Flow *f, const char *by, const char *kind, uint32_t do
     FlowAct *grown = realloc(f->recipe_acts, (size_t)(f->recipe_acts_n + 1) * sizeof *grown), *a;
     uint64_t last = 0;
     int replies = 0;
+    bool landed = false;
 
     CHECK(grown != NULL, "flow: OOM recording an act of a path's recipe");
     f->recipe_acts = grown;
+    /* Up to the newest reply that has landed: one that is here with its due point ahead comes after the act. */
     for (const ReplyTrailRow *t = f->trail; t; t = reply_trail_up(t)) {
+        if (!landed && pending_slot_unlanded(f->pending, reply_trail_slot(t))) continue;
+        landed = true;
         if (replies && last == reply_trail_id(t)) continue;
         last = reply_trail_id(t);
         replies++;
@@ -4498,6 +4502,7 @@ void flow_rebuild_begin(Flow *f) {
     free(f->arrival_key); f->arrival_key = NULL;
     free(f->arrival_ex); f->arrival_ex = NULL; f->arrival_n = 0;
     f->join_done = 0;   /* and re-takes every join, where its path took it */
+    f->person.yielded = 0;
     f->person.done = 0;   /* and performs the person's acts, where its path did */
     f->spin_row = 0; f->last_compiled = -1;
     f->orphan_walk_gen = 0; f->orphan_walk_coord = 0;
@@ -4514,6 +4519,7 @@ void flow_rebuild_begin(Flow *f) {
     recipe_acts_release(f);
     f->act_seen_row = NULL;
     f->act_seen_last = 0;
+    f->act_seen_slot = 0;
     f->act_seen_n = f->act_seen_for = 0;
     source_cut_flow_rebuild(f);
     /* And it stands where a from-baseline member stands, at its family's keyless site, so its stand series is
@@ -5431,6 +5437,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->last_compiled = -1;   /* nothing compiled yet; see the no-replay DCHECK at the compile site */
     f->spin_row = 0;
     f->replies_landed = 0;
+    f->answers_landed = 0;
     f->timers_at_step_end = -1;
     f->world = w;
     f->history_floor = 0;
@@ -5871,6 +5878,21 @@ int flow_deliver_here(const Flow *f)
         if (at.came < now.came || (at.came == now.came && at.came_slot <= now.came_slot)) return i;
     }
     return -1;
+}
+
+bool flow_deliver_came(const Flow *f, int from, int to)
+{
+    const int64_t now = engine_reply_clock(f);
+    bool came = false;
+
+    for (int i = 0, n = flow_deliver_pending(f); i < n && !came; i++) {
+        JSValue e = flow_deliver_entry(f, i);
+        const FlowArrival at = flow_deliver_entry_at(e);
+
+        JS_FreeValue(pending_ctx(), e);
+        came = at.came == now && at.came_slot > from && at.came_slot <= to;
+    }
+    return came;
 }
 
 /* Take entry `i`: the earliest-due that has come, which is why this is a queue: HTML §9.3.3 "Posting messages" ends the window post
@@ -6366,7 +6388,8 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
 
     DCHECK(argc >= 0, "a job was queued with a negative argument count");
     DCHECK(argc == 0 || argv != NULL, "a job was queued claiming arguments it did not bring");
-    if (task && !seq && f == flow_running()) pending_order_due(f->pending, engine_loop_clock(), flow_work_seq_next);
+    if (task && !seq && f == flow_running() && !act_replay_holds_answers(ctx, f))
+        pending_order_due(f->pending, engine_loop_clock(), flow_work_seq_next);
     e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e),
           "flow: OOM allocating a queued job — a dropped reaction corrupts async exploration, and it is "
