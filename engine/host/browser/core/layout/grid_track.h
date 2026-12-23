@@ -27,6 +27,7 @@
 
 #include "core/css/css_grid_track_list.h"
 #include "core/css/css_length.h"
+#include "core/layout/sizing_context.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/grid_placement.h"
 #include "core/layout/layout_question.h"
@@ -66,7 +67,7 @@ typedef struct {
 /* One run of §11.3 over one axis of `container`. `placement` is §8.5's area for every item. `tracks` holds the
    explicit tracks then the implicit ones, `contribs` the items that span a track with an intrinsic or flexible
    sizing function. All three are owned and released by `grid_axis_sizing_end`. A row run holds the layout
-   job's grid row context for `container` (core/layout/layout_job.h) from begin to end; `outer_ctx` is the
+   job's sizing context of `container` (core/layout/sizing_context.h) from begin to end; `outer_ctx` is the
    context it restores. */
 typedef struct {
     lxb_dom_element_t   *container;
@@ -87,7 +88,7 @@ typedef struct {
     bool                 min_definite;
     CssPx                min_avail;
     CssPx                gap;   /* the used gutter between two adjacent tracks (css-grid-1 §10.1) */
-    unsigned             outer_ctx;
+    SizingContext        outer_ctx;
 } GridAxisSizing;
 
 /* Begin §11.3 over `container`'s columns (`vertical` false) or rows. `container` must generate a grid

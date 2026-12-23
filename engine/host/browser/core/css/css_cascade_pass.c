@@ -713,12 +713,12 @@ void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has)
 
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el)
 {
-    return cp_slot(cp_held(), el)->containers_asked == layout_job_context() + 1u;
+    return cp_slot(cp_held(), el)->containers_asked == layout_job_sizing_contexts()->current + 1u;
 }
 
 void css_cascade_pass_containers_hold(lxb_dom_element_t *el)
 {
-    cp_slot(cp_held(), el)->containers_asked = layout_job_context() + 1u;
+    cp_slot(cp_held(), el)->containers_asked = layout_job_sizing_contexts()->current + 1u;
 }
 
 void css_cascade_pass_census(CssCascadePassCensus *out)

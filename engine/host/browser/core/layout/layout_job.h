@@ -71,6 +71,7 @@
 #include "core/layout/control_text.h"
 #include "core/layout/counters_attachment_context.h"
 #include "core/layout/layout_cost.h"
+#include "core/layout/sizing_context.h"
 #include "core/dom/selector_match.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/layout_question.h"
@@ -253,12 +254,12 @@ LayoutJobResting *layout_job_resting(size_t *n);
 
 /* Releases a resting job's memoized answers, its cascade record's completed answers (css_cascade_record_shed), its
    line box records' complete fills (line_box_record_shed) and its intrinsic size records' answers
-   (intrinsic_size_record_shed, the shared one with them), the re-derivable state State isolation sheds, and keeps
-   what its path paid for: each answered question's key, its suspended questions with their staged walks, its grid
-   row contexts, the cascade's parked builds, the fills and walks in progress and its placement record. An ask of a paid key whose answer was released re-derives it in
+   (intrinsic_size_record_shed), the re-derivable state State isolation sheds, and keeps
+   what its path paid for: each answered question's key, its suspended questions with their staged walks, its sizing
+   contexts, the cascade's parked builds, the fills and walks in progress and its placement record. An ask of a paid key whose answer was released re-derives it in
    a residency span (core/timing/thread_work.h) and answers as the hit the job's no-pressure twin saw, so the
    job's control flow, allowances and rest points are the twin's. Asserts the job rests (not entered, no drive
-   open, every entry suspended, no grid row context) and holds no decline. Returns the C heap bytes the release
+   open, every entry suspended, no sizing context) and holds no decline. Returns the C heap bytes the release
    gave back, measured.
    Named residual. Not covered: the placement record is kept whole. Next: its entries a closed stack wrote
    released, and re-derived in a residency span by re-running that stack at the read that finds them paid.
@@ -280,56 +281,11 @@ ControlTextRecord *layout_job_control_texts(void);
 LineBoxRecord *layout_job_line_boxes(void);
 /* The same for css-sizing-3 §5.1's intrinsic size record (core/layout/intrinsic_size.h). */
 IntrinsicSizeRecord *layout_job_intrinsic_sizes(void);
-/* The held job's store of run answers that read nothing a grid row context decides, which every context
-   serves, or NULL with no job held (core/layout/intrinsic_size.c). */
-IntrinsicSizeRecord *layout_job_intrinsic_sizes_shared(void);
-/* The held job's intrinsic size records by index: its own for 0, its grid row contexts' for 1 to the number
-   entered, and NULL past them or with no job held. For the census of a run measured in two of them. */
-IntrinsicSizeRecord *layout_job_intrinsic_sizes_at(size_t i);
-
-/* A layout read whose answer a grid row context can decide: a grid area's block size or its definiteness, a
-   line box fill, a placement fact other than the box tree's own structure, or a stacked question's answer whose
-   body's activations made such a read, all of which each context holds apart. A write of one into a context's record is
-   counted with the reads, since a reader of the question reads the record after it. `taint` counts one on the held
-   job; `taints` reads the count, so a measurement whose span counted none touched nothing a context decides, and a
-   stacked question's answer whose body counted none is served in every context. Inside
-   an unpriced span `taint` counts nothing, as a charge does. */
-void layout_job_context_taint(void);
-uint64_t layout_job_context_taints(void);
-
-/* Grid row contexts. While `container`'s rows are being sized (core/layout/grid_track.h), its items' grid
-   areas have no block size yet: css-grid-1 §11 "Grid Layout Algorithm" makes an area definite for the layout
-   that follows track sizing, and css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes"
-   resolves a percentage cyclic through it specially in the item's contribution. A question asked inside the
-   context carries it: its answer is memoized under it, and its body runs in it wherever a drive computes it,
-   with the placement, line box and intrinsic size records that context owns. `enter` adds `container` to the
-   current context's containers and returns the context it was in, which `leave` restores; they pair in one frame. A
-   container already in it leaves it as it is. `sizing` answers whether `container`'s rows are being sized in the current context. */
-unsigned layout_job_grid_rows_enter(const lxb_dom_element_t *container);
-void layout_job_grid_rows_leave(const lxb_dom_element_t *container, unsigned outer);
-bool layout_job_grid_rows_sizing(const lxb_dom_element_t *container);
-/* Flex lines contexts, the same contexts keyed by a multi-line flex container while its lines are built
-   (core/layout/flex_line.h): css-flexbox-1 §9.8 "Definite and Indefinite Sizes" makes a stretched item's cross
-   size definite only in a single-line container, so §9.2 "Line Length Determination" step 3 item E sizes an
-   item whose main size needs its cross size at "fit-content as the flex item's cross size", and step 11 lays
-   it out again at its line's. `sizing` answers whether `container`'s lines are being built in the current
-   context. */
-unsigned layout_job_flex_lines_enter(const lxb_dom_element_t *container);
-void layout_job_flex_lines_leave(const lxb_dom_element_t *container, unsigned outer);
-bool layout_job_flex_lines_sizing(const lxb_dom_element_t *container);
-/* NAMED RESIDUAL, the context key. Not covered: an answer that read something a context decides is keyed by the whole
-   chain of contexts it was asked in, though it reads only the ones whose grid areas its percentages consult. A context is one per
-   (container, enclosing context), so nested grids, each sized inside every ancestor's row sizing and outside
-   it, make up to 2^depth contexts per job, and a question about an inner grid is answered once in each. Next:
-   record the contexts a body consults (`sizing`'s answers, served answers and record entries) and key both the
-   memo and the three records under the chain's projection onto them: an answered question vouches for the
-   record entries its body filled, so a memo shared across contexts over per-context records is read empty.
-   How its absence shows: in nested grids whose items' sizes are percentages, bodies per job growing geometrically with
-   the nesting while the questions asked grow linearly. */
-
-/* The current sizing context's number, 0 outside every one. A number names one context for the job's life, up to a
-   fork's restart. */
-unsigned layout_job_context(void);
+/* The held job's sizing contexts (core/layout/sizing_context.h), under which its memo and the records above are read, or NULL
+   where no job is entered. */
+SizingContexts *layout_job_sizing_contexts(void);
+/* Whether the held job is one a dev build computes an answer afresh in, to compare with a served one. */
+bool layout_job_is_checking(void);
 
 /* ---- the drive ------------------------------------------------------------------------------------------ */
 
@@ -475,16 +431,6 @@ void layout_job_commit_begin_at(LayoutJobCommit *c, void (*restart)(void *held),
 #define layout_job_commit_begin(c, restart, held) \
     layout_job_commit_begin_at((c), (restart), (held), __FILE__, __LINE__)
 void layout_job_commit_end(LayoutJobCommit *c);
-
-/* A held pass's activation: the context reads (layout_job_context_taint) made from `begin` to `end`, or to the miss
-   that ends the run first, are added to `*reads`, which outlives it. Ends in the frame that began it. */
-typedef struct LayoutJobReads {
-    struct LayoutJobReads *outer;
-    uint64_t              *reads;
-    uint64_t               at;
-} LayoutJobReads;
-void layout_job_reads_begin(LayoutJobReads *r, uint64_t *reads);
-void layout_job_reads_end(LayoutJobReads *r);
 
 /* `bytes` of storage for an answer's out-of-line parts, owned by the current job's memo and released when it
    is emptied, which no memoized answer outlives. */

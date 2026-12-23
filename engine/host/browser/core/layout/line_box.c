@@ -1342,6 +1342,7 @@ typedef enum { LB_COST_MEASURE = 0, LB_COST_LINES, LB_COST_ATOMICS, LB_COST_EXTE
 
 typedef struct LbFill {
     LayoutCostNode cost[LB_COST_N];
+    SizingReads    reads;      /* what its parts asked of the sizing context (core/layout/sizing_context.h) */
     TextRunMeasure m;
     LbCollect      col;        /* live while `phase` is LB_FILL_COLLECT */
     TextRunFill    dist;       /* live while `phase` is LB_FILL_DISTRIBUTE */
@@ -1398,11 +1399,13 @@ typedef struct LbFill {
    (line_box_record_shed). The `paid_` fields say how far its walks had gone, which its re-derivation retakes. */
 typedef struct LbEntry {
     lxb_dom_element_t *style;   /* NULL is empty; nothing is removed, so there are no tombstones */
+    unsigned           v;       /* a key has an entry, numbered from 0, for each way its fill found the sizing context */
     lxb_dom_node_t    *after, *end;
     bool               stated;
     double             px;      /* the stated width; 0 when not `stated` */
     LbFill            *fill;    /* owned, allocated apart so a consumer's pointer survives the table's growth */
     LayoutCostNode     paid_cost[LB_COST_N];
+    SizingReads        paid_reads;
     size_t             paid_atomics;
     bool               paid_extents, paid_span;
 } LbEntry;
@@ -1462,6 +1465,7 @@ static void lb_fill_init(LbFill *f, lxb_dom_element_t *style, BlockFlowRun run, 
     f->second = !checks;
     f->check = NULL;
     memset(f->cost, 0, sizeof f->cost);
+    f->reads = 0;
     lb_collect_begin(&f->col, &f->m, style, run);
     f->phase = LB_FILL_COLLECT;
 }
@@ -1506,12 +1510,14 @@ static void lb_fill_restart(void *held)
     LineBoxAvailableWidth avail = f->avail;
     bool checks = f->checks, second = f->second;
     LayoutCostNode cost[LB_COST_N];
+    SizingReads reads = f->reads;
 
     memcpy(cost, f->cost, sizeof cost);
     lb_fill_release(f);
     lb_fill_init(f, style, run, avail, checks);
     f->second = second;
     memcpy(f->cost, cost, sizeof cost);
+    f->reads = reads;
 }
 
 /* One step's writes to fill `f`, after the step's last read (core/layout/layout_job.h's commit). */
@@ -1553,30 +1559,30 @@ static CssPx lb_fill_align(LbFill *f, lxb_dom_element_t *style, size_t i)
     return f->align[i];
 }
 
-static size_t lb_key_slot(lxb_dom_element_t *style, BlockFlowRun run, double px, size_t cap)
+static size_t lb_key_slot(lxb_dom_element_t *style, BlockFlowRun run, double px, unsigned v, size_t cap)
 {
     uint64_t h = (uint64_t)(uintptr_t)style * 0x9E3779B97F4A7C15ull, bits;
 
     memcpy(&bits, &px, sizeof bits);
     h ^= (uint64_t)(uintptr_t)run.after * 0xC2B2AE3D27D4EB4Full;
     h ^= (uint64_t)(uintptr_t)run.end * 0x165667B19E3779F9ull;
-    h ^= bits * 0x27D4EB2F165667C5ull;
+    h ^= (bits + v) * 0x27D4EB2F165667C5ull;
     h ^= h >> 31;
     h *= 0xbf58476d1ce4e5b9ull;
     h ^= h >> 29;
     return (size_t)h & (cap - 1);
 }
 
-/* The slot `style`'s run at `avail` occupies, or the empty slot it would be inserted at. A stated width is
+/* The slot entry `v` of `style`'s run at `avail` occupies, or the empty slot it would be inserted at. A stated width is
    compared by its bits, so the key is the number the fill was handed. */
 static size_t lb_key_probe(const LbEntry *tab, size_t cap, lxb_dom_element_t *style, BlockFlowRun run,
-                           bool stated, double px)
+                           bool stated, double px, unsigned v)
 {
-    size_t i = lb_key_slot(style, run, px, cap);
+    size_t i = lb_key_slot(style, run, px, v, cap);
 
     while (tab[i].style != NULL &&
            (tab[i].style != style || tab[i].after != run.after || tab[i].end != run.end ||
-            tab[i].stated != stated || memcmp(&tab[i].px, &px, sizeof px) != 0))
+            tab[i].v != v || tab[i].stated != stated || memcmp(&tab[i].px, &px, sizeof px) != 0))
         i = (i + 1) & (cap - 1);
     return i;
 }
@@ -1593,7 +1599,7 @@ static void lb_record_grow(LineBoxRecord *r)
         if (r->tab[i].style == NULL) continue;
         run.after = r->tab[i].after;
         run.end = r->tab[i].end;
-        tab[lb_key_probe(tab, cap, r->tab[i].style, run, r->tab[i].stated, r->tab[i].px)] = r->tab[i];
+        tab[lb_key_probe(tab, cap, r->tab[i].style, run, r->tab[i].stated, r->tab[i].px, r->tab[i].v)] = r->tab[i];
     }
     free(r->tab);
     r->tab = tab;
@@ -1648,6 +1654,7 @@ void line_box_record_shed(LineBoxRecord *r)
         e->paid_extents = e->fill->facts != NULL && e->fill->check == NULL;
         e->paid_span = e->fill->span == LB_SPAN_DONE;
         memcpy(e->paid_cost, e->fill->cost, sizeof e->paid_cost);
+        e->paid_reads = e->fill->reads;
         lb_fill_release(e->fill);
         free(e->fill);
         e->fill = NULL;
@@ -2010,10 +2017,14 @@ static bool lb_part_pull(LbFill *f, LbCost part, bool whole, bool (*steps)(LbFil
     bool done = whole;
 
     if (!whole) {
+        SizingFrame frame;
+
         if (f->second) return steps(f);
         if (f->cost[part] == 0) f->cost[part] = layout_cost_new(f->style);
         layout_cost_open(f->cost[part]);
+        sizing_frame_begin(&frame, &f->reads, false);
         done = steps(f);
+        sizing_frame_end(&frame);
         layout_cost_close(f->cost[part], done);
     }
     if (done && f->cost[part] != 0) layout_cost_read(f->cost[part]);
@@ -2334,6 +2345,7 @@ static LbFill *lb_fill_rederive(LbEntry *e, lxb_dom_element_t *style, BlockFlowR
     CHECK(f != NULL, "out of memory re-deriving one inline formatting context's line boxes");
     lb_fill_init(f, style, run, avail, true);
     memcpy(f->cost, e->paid_cost, sizeof f->cost);
+    f->reads = e->paid_reads;
     layout_job_commit_end(&commit);
     e->fill = f;
     thread_work_residency_begin();
@@ -2356,6 +2368,7 @@ static LbFill *lb_fill_of(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
     LineBoxRecord *r = layout_job_line_boxes();
     double px = avail.stated ? avail.px.px : 0.0;
     LayoutJobCommit commit;
+    unsigned v = 0;
     LbFill *f;
     size_t i;
 
@@ -2363,16 +2376,18 @@ static LbFill *lb_fill_of(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
     DCHECK(r != NULL,
            "CSS 2.2 §9.4.2's line boxes were asked with no layout job holding a record — no drive is open and no "
            "job is entered, and every ask and every reader is made under one (core/layout/layout_job.h)");
-    layout_job_context_taint();
     r->asks++;
-    if (r->cap != 0) {
-        i = lb_key_probe(r->tab, r->cap, style, run, avail.stated, px);
-        if (r->tab[i].style != NULL) {
-            f = r->tab[i].fill != NULL ? r->tab[i].fill : lb_fill_rederive(&r->tab[i], style, run, avail);
-            if (f->phase == LB_FILL_LINES) r->served++;
-            else                           r->resumed++;
-            return f;
-        }
+    /* A fill begun in another context goes on here where this one answers what it has asked alike. */
+    for (; r->cap != 0; v++) {
+        LbEntry *e = &r->tab[lb_key_probe(r->tab, r->cap, style, run, avail.stated, px, v)];
+
+        if (e->style == NULL) break;
+        if (!sizing_reads_hold(e->fill != NULL ? e->fill->reads : e->paid_reads)) continue;
+        f = e->fill != NULL ? e->fill : lb_fill_rederive(e, style, run, avail);
+        if (f->phase == LB_FILL_LINES) r->served++;
+        else                           r->resumed++;
+        sizing_reads_read(f->reads);
+        return f;
     }
     if (!lb_left()) {
         r->deferred++;
@@ -2384,9 +2399,10 @@ static LbFill *lb_fill_of(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
     lb_fill_init(f, style, run, avail, true);
     /* Recorded before its collection is taken, so a later ask continues it. */
     if (r->used * 2 >= r->cap) lb_record_grow(r);
-    i = lb_key_probe(r->tab, r->cap, style, run, avail.stated, px);
+    i = lb_key_probe(r->tab, r->cap, style, run, avail.stated, px, v);
     DCHECK(r->tab[i].style == NULL, "a line box record found its own key empty and then occupied in one ask");
     r->tab[i].style = style;
+    r->tab[i].v = v;
     r->tab[i].after = run.after;
     r->tab[i].end = run.end;
     r->tab[i].stated = avail.stated;
