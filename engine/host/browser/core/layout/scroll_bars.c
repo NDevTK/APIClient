@@ -142,7 +142,7 @@ static LayoutQuestion sb_question(const lxb_dom_node_t *of, bool side)
 }
 
 bool scroll_bars_found(const lxb_dom_node_t *of, bool side, bool *has) { return layout_job_found_bar(sb_question(of, side), has); }
-void scroll_bars_owe(const lxb_dom_node_t *of, bool side) { layout_job_owe_bar(sb_question(of, side)); }
+void scroll_bars_rest_on(const lxb_dom_node_t *of, bool side) { layout_job_rest_on_bar(sb_question(of, side)); }
 
 /* ---- what is asked of them ---------------------------------------------------------------------------------- */
 
@@ -176,10 +176,12 @@ bool scroll_bar_ask(lxb_dom_element_t *el, bool side, bool *out)
 
 bool scroll_bar_window_ask(lxb_dom_node_t *doc, bool side, bool *out)
 {
-    lxb_dom_element_t *from = sb_window_from(doc);
+    lxb_dom_element_t *from;
     SbStyle style;
 
     *out = false;
+    if (!scrolling_area_viewport_ending_edge_ask(doc)) return false;
+    from = sb_window_from(doc);
     if (from == NULL) return true;
     style = sb_style(from, true);
     return sb_ask(doc, &style, side, out);

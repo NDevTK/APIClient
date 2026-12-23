@@ -54,8 +54,8 @@ void scroll_bars_measure_end(ScrollBarsMeasure *m);
 /* The body of LAYOUT_Q_SCROLL_BARS (core/layout/layout_job.h's LayoutBody). */
 bool scroll_bars_question_run(LayoutQuestion q, LayoutAnswer *a);
 /* What the job has found of one bar of `of`, an element or a document's node, in the current context; false where it has not. And
-   gives the finding's cost to who reads an answer that holds on it (core/layout/layout_job.h). */
+   what finding it took to who reads an answer that holds on it (core/layout/layout_job.h). */
 bool scroll_bars_found(const lxb_dom_node_t *of, bool side, bool *has);
-void scroll_bars_owe(const lxb_dom_node_t *of, bool side);
+void scroll_bars_rest_on(const lxb_dom_node_t *of, bool side);
 
 #endif

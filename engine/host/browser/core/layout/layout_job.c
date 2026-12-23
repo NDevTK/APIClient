@@ -1193,20 +1193,30 @@ bool layout_job_found_bar(LayoutQuestion q, bool *out)
     return true;
 }
 
-void layout_job_owe_bar(LayoutQuestion q)
+void layout_job_rest_on_bar(LayoutQuestion q)
 {
+    LayoutJob *job = lj_current();
+    const LjSlot *s;
     unsigned v;
-    const LjSlot *s = lj_find(lj_current(), q, &v);
 
+    for (const LjFinding *f = job->finding; f != NULL; f = f->outer)
+        if (f->slot->el == q.element && f->slot->code == q.code) return;
+    s = lj_find(job, q, &v);
     DCHECK(s != NULL && !s->open, "an answer that holds on a scroll bar was served where that is not found");
-    if (s != NULL) layout_cost_read_aside(s->cost);
+    if (s != NULL) {
+        LjFinding f = { .outer = job->finding, .slot = s };
+
+        job->finding = &f;
+        sizing_reads_read(s->reads);
+        job->finding = f.outer;
+        layout_cost_read_aside(s->cost);
+    }
 }
 
 /* `q`'s answer in slot `s`, which holds here, is read. */
 static void lj_read(LayoutQuestion q, const LjSlot *s)
 {
     sizing_reads_read(s->reads);
-    sizing_reads_owe_bars(s->reads);
     if (q.kind == LAYOUT_Q_SCROLL_BARS) layout_cost_read_aside(s->cost);
     else layout_cost_read(s->cost);
 }

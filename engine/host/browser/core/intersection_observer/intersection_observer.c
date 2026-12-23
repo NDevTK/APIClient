@@ -1093,15 +1093,18 @@ static bool io_update_ask(JSContext *ctx, IoUpdateWalk *w, int ask, int *holds)
 
 static const char IO_ASKER[] = "INTERSECTION OBSERVER §3.2.10 step 2.2's io_target_ask";
 
-/* The layout io_root_bounds reads of an Element root, asked under the walk's resting drive. */
+/* The layout io_root_bounds reads, asked under the walk's resting drive. */
 static bool io_root_ask(JSContext *ctx, JSValueConst state, LayoutJobDrive *d)
 {
     JSValue root = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT);
     lxb_dom_node_t *n = JS_IsNull(root) ? NULL : node_of(root);
+    CssPx unused;
 
     JS_FreeValue(ctx, root);
-    return n == NULL || n->type != LXB_DOM_NODE_TYPE_ELEMENT ||
-           element_view_client_rects_ask(lxb_dom_interface_element(n), d);
+    if (n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT) return element_view_client_rects_ask(lxb_dom_interface_element(n), d);
+    return !viewport_exists(ctx) ||
+           (scroll_bars_window_extent_ask(lxb_dom_interface_node(document_associated(ctx)), false, &unused) &&
+            scroll_bars_window_extent_ask(lxb_dom_interface_node(document_associated(ctx)), true, &unused));
 }
 
 /* The layout steps 2.2.6 to 2.2.8 read of target `tn` against the root `rootn` (NULL for the implicit one), asked

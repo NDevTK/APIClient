@@ -27,11 +27,11 @@ struct ScSet {
     uint64_t hash;
 };
 
-static uint64_t sc_key(const void *of, unsigned kind) { return (uint64_t)(uintptr_t)of << 3 | (uint64_t)kind; }
+static uint64_t sc_key(const void *of, unsigned kind) { return (uint64_t)(uintptr_t)of << 4 | (uint64_t)kind; }
 static uint64_t sc_item(uint64_t key, bool in) { return key << 1 | (uint64_t)in; }
 static uint64_t sc_key_of(uint64_t item) { return item >> 1; }
-static unsigned sc_kind(uint64_t key) { return (unsigned)(key & 7); }
-static const void *sc_of(uint64_t key) { return (const void *)(uintptr_t)(key >> 3); }
+static unsigned sc_kind(uint64_t key) { return (unsigned)(key & 15); }
+static const void *sc_of(uint64_t key) { return (const void *)(uintptr_t)(key >> 4); }
 
 static uint64_t sc_mix(uint64_t h, uint64_t v)
 {
@@ -256,7 +256,7 @@ static bool sc_answer(const SizingContexts *c, uint64_t key, bool *in)
     }
     bars = sc_trial(c, c->current, 0, sc_of(key));
     if (kind != SIZING_TRIED && bars < 0) return false;
-    *in = kind == SIZING_TRIED ? bars >= 0 : (bars >> (kind == SIZING_BAR_Y) & 1) != 0;
+    *in = kind == SIZING_TRIED ? bars >= 0 : (bars >> ((kind - SIZING_BAR_X) & 1) & 1) != 0;
     return true;
 }
 
@@ -293,31 +293,30 @@ bool sizing_context_tried(const lxb_dom_node_t *of, bool *x, bool *y)
 
 void sizing_context_bar_read(const lxb_dom_node_t *of, bool side, bool has)
 {
-    if (!sc_muted()) sc_note(sc_held(), sc_key(of, side ? SIZING_BAR_Y : SIZING_BAR_X), has);
+    SizingContexts *c = sc_held();
+    const bool tried = sc_trial(c, c->current, 0, of) >= 0;
+
+    if (!sc_muted()) sc_note(c, sc_key(of, (tried ? SIZING_BAR_X : SIZING_FOUND_X) + (side ? 1u : 0u)), has);
 }
 
 void sizing_reads_read(SizingReads reads)
 {
     SizingContexts *c = sc_held();
-
-    if (reads == 0 || c->frame == NULL || c->frame->reads == reads || sc_muted()) return;
-    /* A set is read by its index at each item, since a note may move the items. */
-    for (uint32_t i = 0; i < sc_size(c, reads); i++) {
-        const uint64_t item = c->item[c->set[reads - 1].at + i];
-
-        sc_note(c, sc_key_of(item), (item & 1) != 0);
-    }
-}
-
-void sizing_reads_owe_bars(SizingReads reads)
-{
-    const SizingContexts *c = sc_held();
     bool in;
 
+    if (reads == 0 || (c->frame != NULL && c->frame->reads == reads)) return;
+    /* A set is read by its index at each item, since a note may move the items. */
     for (uint32_t i = 0; i < sc_size(c, reads); i++) {
-        const uint64_t key = sc_key_of(c->item[c->set[reads - 1].at + i]);
+        const uint64_t item = c->item[c->set[reads - 1].at + i], key = sc_key_of(item);
+        const unsigned kind = sc_kind(key);
 
-        if (sc_kind(key) >= SIZING_BAR_X && !sc_answer(c, key, &in)) scroll_bars_owe(sc_of(key), sc_kind(key) == SIZING_BAR_Y);
+        if ((kind == SIZING_BAR_X || kind == SIZING_BAR_Y) && !sc_answer(c, key, &in)) {
+            /* It holds by what is found here, which its reader then rests on too. */
+            scroll_bars_rest_on(sc_of(key), kind == SIZING_BAR_Y);
+            if (!sc_muted()) sc_note(c, key + (SIZING_FOUND_X - SIZING_BAR_X), (item & 1) != 0);
+        } else if (!sc_muted()) {
+            sc_note(c, key, (item & 1) != 0);
+        }
     }
 }
 
@@ -327,7 +326,10 @@ static bool sc_holds(const SizingContexts *c, uint64_t item)
     const uint64_t key = sc_key_of(item);
     bool in;
 
-    if (!sc_answer(c, key, &in) && !scroll_bars_found(sc_of(key), sc_kind(key) == SIZING_BAR_Y, &in)) return false;
+    if (!sc_answer(c, key, &in)) {
+        if (sc_kind(key) >= SIZING_FOUND_X) return true;
+        if (!scroll_bars_found(sc_of(key), sc_kind(key) == SIZING_BAR_Y, &in)) return false;
+    }
     return in == ((item & 1) != 0);
 }
 
