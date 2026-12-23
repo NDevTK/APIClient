@@ -12,6 +12,7 @@
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/node.h"
 #include "core/layout/scroll_container.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/used_value.h"
 #include "core/rendering/visual_update.h"
 
@@ -99,12 +100,14 @@ static bool esp_containers(lxb_dom_element_t *c, double *dx, double *dy)
 bool element_scroll_position_displacement(lxb_dom_element_t *el, CssPx d[2])
 {
     double dx, dy;
+    CssPx shift[2];
     bool window;
 
     DCHECK(el != NULL && d != NULL, "a box's scroll displacement was asked of no element or into nowhere");
     window = esp_containers(el, &dx, &dy);
-    d[0] = css_px(dx);
-    d[1] = css_px(dy);
+    sticky_position_shift(el, shift);
+    d[0] = css_px_sub(css_px(dx), shift[0]);
+    d[1] = css_px_sub(css_px(dy), shift[1]);
     return window;
 }
 

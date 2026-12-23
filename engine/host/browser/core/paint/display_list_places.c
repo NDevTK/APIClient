@@ -28,25 +28,36 @@ static double dlp_scale(const DisplayList *dl, const DisplayPlace *p, double out
     return p->matrix == 0 ? outer : outer * display_matrix_even_scale(dl->matrix[p->matrix - 1].m);
 }
 
-/* How far place `p`'s own scroll container has moved it on axis `k`, in CSS pixels. */
-static double dlp_moved(const DisplayPlace *p, const double (*scroll)[2], int k)
+/* How far its own scroll container, or its own rule where it is sticky, has moved place `i` (an index) on axis `k`, in CSS pixels.
+   `stuck` holds how far each sticky place before it, by number, is shifted inside its scroll container, and takes `i`'s. */
+static double dlp_moved(const DisplayList *dl, size_t i, const double (*scroll)[2], double (*stuck)[2], int k)
 {
-    return scroll == NULL || p->matrix != 0 ? 0.0 : scroll[p->scroller][k] - p->at[k];
+    const DisplayPlace *p = &dl->place[i];
+    const DisplaySticky *s;
+    double base, own;
+
+    if (scroll == NULL || p->matrix != 0) return 0.0;
+    if (p->sticky == 0) return scroll[p->scroller][k] - p->at[k];
+    s = &dl->sticky[p->sticky - 1];
+    base = s->outer[k] != 0 ? stuck[s->outer[k]][k] : 0.0;
+    own = sticky_axis_shift(&s->axis[k], s->scroller[k] == DISPLAY_STICKY_UNMOVED ? 0.0 : scroll[s->scroller[k]][k], base);
+    stuck[i + 1][k] = base + own;
+    return -own - p->at[k];
 }
 
 bool display_list_draws_scroll(const DisplayList *dl, double s, const double (*scroll)[2])
 {
-    double *scale = malloc((dl->place_n + 1) * sizeof *scale);
+    double *scale = malloc((dl->place_n + 1) * sizeof *scale), (*stuck)[2] = calloc(dl->place_n + 1, sizeof *stuck);
     bool draws = true;
 
-    CHECK(scale != NULL, "out of memory placing a display list");
+    CHECK(scale != NULL && stuck != NULL, "out of memory placing a display list");
     scale[0] = s;
     for (size_t i = 0; i < dl->place_n && draws; i++) {
         const DisplayPlace *p = &dl->place[i];
 
         scale[i + 1] = dlp_scale(dl, p, scale[p->parent]);
         for (int k = 0; k < 2; k++) {
-            const double moved = dlp_moved(p, scroll, k), d = moved * scale[i + 1];
+            const double moved = dlp_moved(dl, i, scroll, stuck, k), d = moved * scale[i + 1];
 
             if (moved == 0.0) continue;
             /* Between pixels the ink is another: its edges and its glyphs are placed on them. */
@@ -54,14 +65,16 @@ bool display_list_draws_scroll(const DisplayList *dl, double s, const double (*s
         }
     }
     free(scale);
+    free(stuck);
     return draws;
 }
 
 DisplayStand *display_list_stands(const DisplayList *dl, double s, const double (*scroll)[2])
 {
     DisplayStand *stand = calloc(dl->place_n + 1, sizeof *stand);
+    double (*stuck)[2] = calloc(dl->place_n + 1, sizeof *stuck);
 
-    CHECK(stand != NULL, "out of memory placing a display list");
+    CHECK(stand != NULL && stuck != NULL, "out of memory placing a display list");
     stand[0].scale = s;
     for (size_t i = 0; i < dl->place_n; i++) {
         const DisplayPlace *p = &dl->place[i];
@@ -71,13 +84,16 @@ DisplayStand *display_list_stands(const DisplayList *dl, double s, const double 
         at->scale = dlp_scale(dl, p, in->scale);
         at->plane = p->matrix != 0 ? (uint32_t)i + 1 : in->plane;
         for (int k = 0; p->matrix == 0 && k < 2; k++) {
-            at->moved[k] = in->moved[k] + dlp_moved(p, scroll, k);
-            at->shift[k] = in->shift[k] + (int)lround(dlp_moved(p, scroll, k) * at->scale);
+            const double moved = dlp_moved(dl, i, scroll, stuck, k);
+
+            at->moved[k] = in->moved[k] + moved;
+            at->shift[k] = in->shift[k] + (int)lround(moved * at->scale);
             at->page[k] = in->page[k] + (int)lround(p->at[k] * at->scale);
         }
         /* What a plane's ink is aligned to is its box's corner, which every scroll moves it by. */
         for (int k = 0; p->matrix != 0 && k < 2; k++) at->page[k] = -(int)lround(p->at[k] * at->scale);
     }
+    free(stuck);
     return stand;
 }
 

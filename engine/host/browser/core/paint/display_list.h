@@ -227,6 +227,7 @@
 #include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/image/image_orientation.h"
+#include "core/layout/sticky_position.h"
 #include "core/paint/svg_paint_server.h"
 
 /* A length as a mark holds it: its example and the set of facts it is a function of, which is everything a list's
@@ -469,8 +470,9 @@ typedef struct {
 
 /* A place ink stands in, Blink's TransformPaintPropertyNode: what it moves with, or the plane a transform lays it on. A place's
    number is its index + 1, 0 for the window, which nothing moves.
-     - A scroll translation, where `matrix` is 0. Its ink's coordinates are `parent`'s as the list was painted, and at another
-       scroll position of `scroller` it stands elsewhere by the difference, and by what `parent` moves.
+     - A scroll translation, where `matrix` and `sticky` are 0. Its ink's coordinates are `parent`'s as the list was painted, and
+       at another scroll position of `scroller` it stands elsewhere by the difference, and by what `parent` moves.
+     - A sticky translation, where `sticky` names the box's rule: the same, by the difference its shift takes.
      - A plane, where `matrix` names the map from its own coordinates to `parent`'s. Its ink is drawn into the image of the
        GROUP_BEGIN whose `plane` it is, and the image moves with `parent`. */
 typedef struct {
@@ -478,8 +480,21 @@ typedef struct {
     uint32_t matrix;     /* a plane's index + 1 into the list's matrices */
     uint32_t scroller;   /* 0 for the window's scroll position, else the scroll container display_list_add_scroller numbered */
     uint32_t bound;      /* display_list_bind_scroll */
-    double   at[2];      /* the scroll position painted at, or where on a plane its box's corner is, in CSS pixels */
+    uint32_t sticky;     /* a sticky translation's index + 1 into the list's rules */
+    uint32_t unused;     /* 0: a published frame writes the record's bytes, so it has no padding */
+    double   at[2];      /* the scroll position painted at, the shift painted at, taken off, or where on a plane its box's corner
+                            is, in CSS pixels */
 } DisplayPlace;
+
+/* The rule of a sticky box (core/layout/sticky_position.h) on each axis, Blink's CompositorStickyConstraint: the scroll container
+   it is pushed by, 0 for the window's scroll position or DISPLAY_STICKY_UNMOVED for a box the window holds, and the number of the
+   nearest place around it that is a sticky translation inside the same container, 0 for none. */
+#define DISPLAY_STICKY_UNMOVED UINT32_MAX
+typedef struct {
+    StickyAxis axis[2];
+    uint32_t   scroller[2];
+    uint32_t   outer[2];
+} DisplaySticky;
 
 /* A clip: Blink's ClipPaintPropertyNode. Ink under it is cut to `edge` and to every clip above it, each standing in a place
    of its own. A clip's number is its index + 1, 0 for none. */
@@ -611,6 +626,9 @@ typedef struct {
     DisplayPlace  *place;
     size_t         place_n;
     size_t         place_cap;
+    DisplaySticky *sticky;
+    size_t         sticky_n;
+    size_t         sticky_cap;
     DisplayClip   *clip;
     size_t         clip_n;
     size_t         clip_cap;
@@ -649,6 +667,8 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark);
 uint32_t display_list_add_scroller(DisplayList *dl);
 uint32_t display_list_add_place(DisplayList *dl, const DisplayPlace *place);
 uint32_t display_list_add_clip(DisplayList *dl, const DisplayClip *clip);
+/* The rule of a sticky place, answering its number. */
+uint32_t display_list_add_sticky(DisplayList *dl, const DisplaySticky *sticky);
 /* Sets where every later append stands and the clip over it, the way Blink's paint controller gives each chunk its
    property tree state, and answers what stood. A producer's mark arrives with neither. */
 DisplayState display_list_set_state(DisplayList *dl, DisplayState state);

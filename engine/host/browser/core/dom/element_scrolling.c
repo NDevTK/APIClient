@@ -25,6 +25,7 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/used_value.h"
 #include "solver/rest_unit.h"
 
@@ -369,7 +370,7 @@ bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_e
 {
     JSContext *dctx;
     FlowPoint o;
-    CssPx px;
+    CssPx px, shift[2];
     int a;
 
     DCHECK(el != NULL, "§6.1's scrolling box of an element was opened with no element");
@@ -379,7 +380,7 @@ bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_e
            "ACTIVE document — §6's own steps 3 to 6 return before step 10 for exactly that document, so the "
            "caller's order has come apart");
     /* The box's layout, asked first, so the open below reads answered values. */
-    if (!flow_padding_box_origin_ask(el, &o)) return false;
+    if (!flow_padding_box_origin_ask(el, &o) || !sticky_position_shift_ask(el, shift)) return false;
     for (a = ES_X; a <= ES_Y; a++)
         if (!used_value_padding_edge_ask(el, a == ES_Y, &px)) return false;
     es_box_open_element(el, dctx, &m->box);
@@ -444,7 +445,7 @@ static bool es_box_layout_ask(lxb_dom_element_t *el)
 {
     LayoutJobDrive d;
     FlowPoint o;
-    CssPx px;
+    CssPx px, shift[2];
     bool ready = false;
 
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
@@ -452,7 +453,7 @@ static bool es_box_layout_ask(lxb_dom_element_t *el)
     /* Each pass computes the questions the last one suspended, up to the drive's allowances, then asks again. */
     while (!ready && block_flow_drive_deferred(&d)) {
         ready = flow_padding_box_origin_ask(el, &o) && used_value_padding_edge_ask(el, false, &px) &&
-                used_value_padding_edge_ask(el, true, &px);
+                used_value_padding_edge_ask(el, true, &px) && sticky_position_shift_ask(el, shift);
         DCHECK(ready || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
                "a scrolling box's own layout answered \"not yet\" with no question suspended and no allowance "
                "spent, so its next activation would ask the same thing for ever");
