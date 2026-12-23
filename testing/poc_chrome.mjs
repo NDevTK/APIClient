@@ -247,9 +247,10 @@ class Devtools {
       const own = (e) => e.params.type === 'Document' && !e.params.redirectResponse &&
         new URL(e.params.request.url).href.split('#')[0] === new URL(opened).href.split('#')[0] &&
         plain(e.params.request.urlFragment ?? '') === plain(new URL(opened).hash);
-      const asked = (e) => this.events.slice(0, this.events.indexOf(e)).some((a) => a.method === 'Page.frameRequestedNavigation' &&
-        a.sessionId === e.sessionId && !/^(reload|metaTagRefresh|httpHeaderRefresh)$/.test(a.params.reason) &&
-        a.params.url.split('#')[0] === e.params.request.url.split('#')[0]);
+      // The opening's own reason is `other`.
+      const asked = (e) => /^(scriptInitiated|anchorClick|formSubmissionGet|formSubmissionPost)$/.test(
+        this.events.slice(0, this.events.indexOf(e)).findLast((a) => a.method === 'Page.frameRequestedNavigation' &&
+          a.sessionId === e.sessionId && a.params.url.split('#')[0] === e.params.request.url.split('#')[0])?.params.reason);
       const hit = this.events.find((e) => e.method === 'Network.requestWillBeSent' && e.params.request.method === method &&
         (plain(e.params.request.url + (e.params.request.urlFragment ?? '')) + (e.params.request.postData ?? '')).includes(WITNESS) &&
         !(own(e) && !asked(e)));

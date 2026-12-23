@@ -16,7 +16,7 @@ static const char HTML_SELFNAVIGATE[] =
 /* A request the attacker shapes through the path alone, which is then its attack: it states that the server was not asked. */
 static const char HTML_PATHREQUEST[] =
     "<!doctype html><html><body><script>"
-    "fetch('/api/pathreq?at=' + location.pathname);"
+    "fetch('/api/navpath?at=' + location.pathname);"
     "</script>" TF_CANVAS_INK "</body></html>";
 
 #endif
