@@ -35,6 +35,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include <lexbor/dom/dom.h>
 
@@ -50,6 +51,13 @@ void style_sheet_list_install(JSContext *ctx, JSValueConst global);
    that owns that prototype, because which interface carries a member is that component's statement. */
 void style_sheet_list_install_mixin(JSContext *ctx, JSValueConst proto);
 void style_sheet_list_free(JSRuntime *rt);
+
+/* What the running path has paid for the author origin of `root` (core/css/css_author_sheets.h): the sheet writes it had
+   made (FlowPathCounters' `sheet_writes`) and the digest of the media answers it was made under. A slot on the root's
+   wrapper, so it forks, parks and resumes with the path. False where the path has paid for none; a root with no list has
+   nothing to pay for, and takes none. */
+bool style_sheet_list_paid(JSContext *ctx, lxb_dom_node_t *root, uint64_t *writes, uint64_t *answers);
+void style_sheet_list_pay(JSContext *ctx, lxb_dom_node_t *root, uint64_t writes, uint64_t answers);
 
 /* §6.2's "ADD A CSS STYLE SHEET" step 1 — "add the CSS style sheet to the list of document or shadow root CSS
    style sheets AT THE APPROPRIATE LOCATION", which is tree order over the owner nodes. Invoked by §6.2's

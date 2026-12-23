@@ -240,6 +240,12 @@ static inline DisplayPx display_px(CssPx l)
     return (DisplayPx){ l.px, l.env };
 }
 
+/* The same of `a + b`, which no reader asks of as a length again, so its sum takes no form (core/css/css_length.h). */
+static inline DisplayPx display_px_sum(CssPx a, CssPx b)
+{
+    return (DisplayPx){ a.px + b.px, a.env | b.env };
+}
+
 /* WHAT A MARK SAYS. The enum is a VOCABULARY and its order carries no meaning whatever — CSS 2.1 §E.2's order
    is the LIST's, and a reader who takes a kind's ordinal for a paint order has read the wrong component. */
 typedef enum {

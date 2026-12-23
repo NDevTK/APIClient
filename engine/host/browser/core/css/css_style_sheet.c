@@ -38,6 +38,7 @@
 #include "core/css/css_rule.h"
 #include "core/css/css_rule_list.h"
 #include "core/css/css_style_sheet.h"
+#include "core/crypto/secure_hash.h"
 #include "core/css/media_list.h"   /* §6.1's media state item IS a §4.4 MediaList object */
 #include "core/css/media_query.h"   /* …and HTML §4.2.4.1 asks that object whether it matches */
 #include "core/css/style_sheet_list.h"
@@ -77,6 +78,7 @@ typedef struct CssStyleSheetData {
        gives reduce to §4.4's create a MediaList object with a string — the creator hands over that string and
        the mint below is where the object is made. */
     JSValue media;               /* (OWNED) */
+    CssSheetContent content;     /* css_style_sheet_content's name of the rules */
     bool    disabled;            /* §6.1 "disabled flag" */
     /* §6.1 "constructed flag". A POD latch and NOT a JSValue, so it is not in SHEET_VALS — the layout names the
        record's owned JSValues, and this is the same kind of field `disabled` is. It is written once, by §6.1's
@@ -146,6 +148,38 @@ static CssStyleSheetData *sheet_for_write(JSValueConst v)
     return s;
 }
 
+CssSheetContent css_style_sheet_content(JSValueConst sheet)
+{
+    const CssStyleSheetData *s = sheet_of(sheet);
+
+    DCHECK(s != NULL, "the content of something that is not a CSS style sheet was asked");
+    return s->content;
+}
+
+void css_style_sheet_content_set(JSValueConst sheet, CssSheetContent content)
+{
+    const CssStyleSheetData *s = sheet_of(sheet);
+
+    DCHECK(s != NULL, "something that is not a CSS style sheet was given a content");
+    if (!css_sheet_content_same(&s->content, &content)) sheet_for_write(sheet)->content = content;
+}
+
+CssSheetContent css_style_sheet_content_digest(CssSheetContent before, const char *op, uint32_t index, const char *text,
+                                               size_t len)
+{
+    const uint64_t head[2] = { index, len };
+    CssSheetContent out;
+    SecureHash h;
+
+    secure_hash_init(&h, SECURE_HASH_SHA256);
+    secure_hash_update(&h, before.sha256, sizeof before.sha256);
+    secure_hash_update(&h, (const uint8_t *)op, strlen(op) + 1);
+    secure_hash_update(&h, (const uint8_t *)head, sizeof head);
+    if (len > 0) secure_hash_update(&h, (const uint8_t *)text, len);
+    secure_hash_finish(&h, out.sha256, sizeof out.sha256);
+    return out;
+}
+
 /* The document whose rendering this sheet takes part in: the node document of its outermost parent CSS style
    sheet's owner node, or NULL for a sheet no node owns (a constructed sheet, or one §6.2 removed). BORROWED. */
 static lxb_dom_document_t *sheet_rec_document(const CssStyleSheetData *s)
@@ -199,7 +233,7 @@ static void sheet_set_at(JSContext *ctx, JSValueConst owner, CssStyleSheetData *
             "Layout reads the cascade and writes none of its inputs: find the write reached from inside "
             "a layout job's activation (core/layout/layout_job.h) and take it out of the walk",
             file, line);
-    css_cascade_input_written();
+    css_cascade_sheets_written();
     visual_update_document_changed(sheet_rec_document(s));   /* resolved before the write moves an owner */
     cow_record_set_at(ctx, owner, s, &SHEET_REC, slot, v, file, line);
 }
@@ -315,12 +349,9 @@ static JSValue js_sheet_get(JSContext *ctx, JSValueConst this_val, int magic)
    disabled flag otherwise." The value arrives already converted — `boolean` is the declaration's work. */
 static JSValue js_sheet_set_disabled(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
-    CssStyleSheetData *s;
-
     (void)magic;
     if (!sheet_here(ctx, this_val)) return JS_EXCEPTION;
-    s = sheet_for_write(this_val);
-    s->disabled = JS_ToBool(ctx, val) != 0;
+    css_style_sheet_set_disabled(this_val, JS_ToBool(ctx, val) != 0);
     return JS_UNDEFINED;
 }
 
@@ -362,11 +393,10 @@ void css_style_sheet_media_attribute_changed(JSContext *ctx, JSValueConst sheet,
    `link_media_matches` makes over the same object and for a sharper reason here: §6.1.1 declares `media`
    `[SameObject, PutForwards=mediaText]`, so a page can rewrite this collection at any moment through the very
    object it holds, and a parse cached beside it would answer the text the sheet was created with for ever. */
-bool css_style_sheet_media_matches(JSContext *ctx, JSValueConst sheet)
+MediaQuerySet *css_style_sheet_media(JSContext *ctx, JSValueConst sheet)
 {
     const CssStyleSheetData *s = sheet_of(sheet);
     MediaQuerySet *set;
-    bool m;
 
     DCHECK(s != NULL,
            "HTML §4.2.4.1 \"Processing the media attribute\"'s prescriptive media was asked of something that "
@@ -381,9 +411,7 @@ bool css_style_sheet_media_matches(JSContext *ctx, JSValueConst sheet)
            "a CSS style sheet's media collection did not parse — Media Queries 4 §2.1 gives every string an "
            "answer (an unparseable query is `not all`, and the empty list matches everything), so a NULL here "
            "is the parser refusing input it defines an answer for rather than a media list with no verdict");
-    m = media_query_matches_now(ctx, set);
-    media_query_free(set);
-    return m;
+    return set;
 }
 
 void css_style_sheet_set_disabled(JSValueConst sheet, bool disabled)
@@ -401,7 +429,7 @@ void css_style_sheet_set_disabled(JSValueConst sheet, bool disabled)
            "for it. "
            "Layout reads the cascade and writes none of its inputs: find the write reached from inside "
            "a layout job's activation (core/layout/layout_job.h) and take it out of the walk");
-    css_cascade_input_written();
+    css_cascade_sheets_written();
     if (s->disabled != disabled) visual_update_document_changed(sheet_rec_document(s));
     s->disabled = disabled;
 }
@@ -625,6 +653,7 @@ static JSValue js_sheet_insert_rule(JSContext *ctx, JSValueConst this_val, int a
     const CssStyleSheetData *s = sheet_readable(ctx, this_val);
     const char *text;
     uint32_t index = 0;
+    CssSheetContent before;
     JSValue out;
 
     (void)magic;
@@ -640,7 +669,10 @@ static JSValue js_sheet_insert_rule(JSContext *ctx, JSValueConst this_val, int a
     text = JS_ToCString(ctx, argv[0]);
     if (!text) return JS_EXCEPTION;
     /* A rule at a SHEET's top level has no enclosing rule, which is §6.4.2's parent CSS rule being null. */
+    before = s->content;
     out = css_rule_list_insert(ctx, s->rules, this_val, JS_NULL, index, text, /*nested*/ false);
+    css_style_sheet_content_set(this_val, !css_sheet_content_named(&before) || JS_IsException(out)
+                                              ? before : css_style_sheet_content_digest(before, "insert", index, text, strlen(text)));
     JS_FreeCString(ctx, text);
     return out;
 }
@@ -678,6 +710,7 @@ static int js_sheet_delete_rule(JSContext *ctx, JSStepHdr *hdr, void *state, int
     IdlIndexChain *c = state;
     const CssStyleSheetData *s;
     uint32_t index = 0;
+    CssSheetContent before;
     JSValue out;
     int rc;
 
@@ -721,7 +754,10 @@ static int js_sheet_delete_rule(JSContext *ctx, JSStepHdr *hdr, void *state, int
            core/idl_index_arg.h's now, beside the chain that answers the unknown half. */
         index = idl_index_arg_known(ctx, argv[0], CSS_RULE_REMOVE_INDEX_ALGORITHM);
     }
-    out = css_rule_list_delete(ctx, s->rules, index);
+    before = s->content;
+    out = css_rule_list_delete(ctx, s->rules, hdr->this_val, index);
+    css_style_sheet_content_set(hdr->this_val, !css_sheet_content_named(&before) || JS_IsException(out)
+                                                   ? before : css_style_sheet_content_digest(before, "delete", index, NULL, 0));
     if (JS_IsException(out))
         return JS_STEP_ABRUPT;
     *presult = out;
@@ -802,6 +838,7 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
     size_t len = 0;
     JSValue rules;
     uint32_t i, n, removed = 0;
+    CssSheetContent content;
 
     (void)magic;
     if (!s) return JS_EXCEPTION;
@@ -828,6 +865,7 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
     rules = JS_NewArray(ctx);
     CHECK(!JS_IsException(rules), "cssom: §6.1.2's replaceSync could not allocate the list its parse fills");
     css_rule_build_sheet(ctx, rules, this_val, text, len);
+    content = css_style_sheet_content_digest(CSS_SHEET_CONTENT_NONE, "replace", 0, text, len);
     JS_FreeCString(ctx, text);
     /* STEP 3 — "If rules contains one or more @import rules, remove those rules from rules", whose "remove
        those rules" is §6.4's REMOVE A CSS RULE. Tail-first so an index is never invalidated under the walk.
@@ -842,7 +880,7 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
         JS_FreeValue(ctx, rule);
         if (!is_import) continue;
         removed++;
-        out = css_rule_list_delete(ctx, rules, i);
+        out = css_rule_list_delete(ctx, rules, this_val, i);
         if (JS_IsException(out)) {
             /* A DFAIL AND THEN THE THROW, never a swallow: in dev this names the arm that cannot be reached,
                and in release the DOMException §6.4 already put on `ctx` is the defined answer rather than a
@@ -871,6 +909,9 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
        the new list's members. Both are property writes on an Array, which is what makes this step ride the
        running flow's COW delta exactly as `insertRule`'s and `deleteRule`'s do. */
     n = rules_len(ctx, rules);
+    css_cascade_sheets_written();
+    css_style_sheet_content_set(this_val, content);
+    if (sheet_rec_document(s) != NULL) visual_update_document_changed(sheet_rec_document(s));
     JS_SetPropertyStr(ctx, s->rules, "length", JS_NewUint32(ctx, 0));
     for (i = 0; i < n; i++)
         JS_DefinePropertyValueUint32(ctx, s->rules, i, JS_GetPropertyUint32(ctx, rules, i), JS_PROP_C_W_E);

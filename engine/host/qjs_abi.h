@@ -64,6 +64,7 @@ QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client
                                  double screen_y, double delta_x, double delta_y, int modifiers);
 QJS_EXPORT void qjs_person_traverse(int delta);
 QJS_EXPORT void qjs_person_fragment(const char *url);
+QJS_EXPORT void qjs_person_command(const char *command);
 /* The person opened a finding's proof here; its marker is watched for (main.c). */
 QJS_EXPORT void qjs_watch_proof(const char *marker);
 /* The person pressed or released a key in the presenting window (main.c). */
@@ -270,6 +271,8 @@ QJS_EXPORT const char *qjs_paint_title(void);
 QJS_EXPORT unsigned qjs_paint_title_bytes(void);
 /* Whether that document was completely loaded (HTML §7.5.8) in the world the picture was read in. */
 QJS_EXPORT int qjs_paint_loaded(void);
+/* The colour of its canvas, 0xRRGGBB, for wherever the window has no pixel of the picture. */
+QJS_EXPORT unsigned qjs_paint_canvas_color(void);
 
 /* AND THE FACTS THAT MAKE THOSE BYTES AN IMAGE RATHER THAN A BAG OF PIXELS. `qjs_paint_width` and
    `qjs_paint_height` are the SHAPE, which the extent does not determine — `4 * w * h` has many factorisations,

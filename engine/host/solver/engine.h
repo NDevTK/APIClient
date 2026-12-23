@@ -421,6 +421,10 @@ void engine_person_traverse(int32_t delta);
    `navigation.restart` and the zone loads the address. Host time, between steps; only for a presented instance
    (asserted). `url` is copied. */
 void engine_person_fragment(const char *url);
+/* The person chose the editing command `command`, one of core/editing/editing_behavior.h's names, in the window's own
+   menu: queued for the document's next task boundary, where its timeline performs it as the command's key would. Host
+   time, between steps; only for a presented instance (asserted). `command` is copied. */
+void engine_person_command(const char *command);
 /* The person resized the window presenting this instance to display reading `display_call` (solver/env_record.h),
    which the record holds: queued for the document's next task boundary, where its timeline's top-level traversable
    moves to it. Host time, between steps; only for a presented instance (asserted). */
@@ -1044,6 +1048,7 @@ void engine_drive_restored(const struct Flow *f);
    records, or its body's (JS_OrphanHash), which a listener's act does, since a listener is found again by its target
    and its body and not by how many closures the path made. */
 bool engine_drive_named(JSContext *ctx, JSValueConst fn, uint64_t hash);
+void engine_nest_ran(JSContext *ctx);
 
 /* Inbound: a cross-agent operation (core/frame/remote_op.h) another instance's flow is parked on, routed here
    because this instance holds the document it names. It is attached to every live timeline, because one

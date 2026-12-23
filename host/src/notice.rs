@@ -30,6 +30,7 @@ use base64::engine::general_purpose::STANDARD;
 use fetch_metadata::Origin;
 use url::Url;
 
+use crate::context_menu::Place;
 use crate::fetch::DocumentRecord;
 use crate::navigation_controller::Applied;
 use crate::permissions_policy::InheritedPolicy;
@@ -389,6 +390,8 @@ pub enum Effect {
     /// `clipboard.write` or `selection.write`: the text a copy or a cut of the person's puts on their clipboard, or what
     /// they selected and X11's PRIMARY holds, which the zone writes for such an act alone (clipboard_access.rs).
     ClipboardWrite(Selection, String),
+    /// `contextmenu`: a right click the page left alone, whose menu the window opens for such an act alone.
+    ContextMenu(Place),
     /// `person.act`: an act of the person this instance's world states it performed, which the zone relays to the
     /// instance re-executing that world only as one it handed (attest_person_act).
     PersonAct(PersonActNotice),
@@ -916,8 +919,8 @@ fn is_pointer(kind: &str) -> bool {
 }
 
 /// An act of the person's the zone handed a person's instance: its `person.act` kind, the document it went to (a
-/// pointer act's, as the zone's hit test routed it; None for an act on the instance's active document, which the
-/// instance names), and its detail as the zone composes it from what it handed (a pointer act's point, a key's fields).
+/// pointer act's or a wheel's over a child frame, as the zone's hit test routed it; None for an act on the document the
+/// instance's own page shows once it performs the act, which the instance names), and its detail as the zone composes it from what it handed (a pointer act's point, a key's fields).
 #[derive(Debug)]
 pub struct HandedAct {
     pub kind: &'static str,
@@ -957,7 +960,7 @@ pub fn attest_person_act(
     };
     let word = match n.kind.as_str() {
         "move" | "press" | "release" | "wheel" => None,
-        "key" | "pointer-leave" => Some("document"),
+        "key" | "command" | "pointer-leave" => Some("document"),
         _ => Some("window"),
     };
     let targets_word = n.target == "document" || n.target == "window";
@@ -1285,10 +1288,14 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
     if verb == "field.value" {
         return Ok(Effect::None);
     }
-    // Named residual. Not covered: the menu a right click opens. Next diff builds: the menu the window draws from this
-    // record's place, link and commands. Absence shows as: a right click a page leaves alone opening nothing.
     if verb == "contextmenu" {
-        return Ok(Effect::None);
+        let place = f.get(1).filter(|_| f.len() == 2);
+        return place
+            .and_then(|r| Place::parse(r))
+            .map(Effect::ContextMenu)
+            .ok_or_else(|| {
+                EngineFailure(format!("a contextmenu notice is not one place: {line:?}"))
+            });
     }
     if verb == "unload.done" {
         if f.len() != 1 {
@@ -2126,6 +2133,21 @@ mod tests {
         let got = attest_person_act(&mut handed, "p", |_| false, &notice("move", "", "parse#4"));
         assert_eq!(got.unwrap(), "move\t\tparse#4\t{\"act\":2}\tnone\tcomplete");
         assert_eq!(handed.len(), 1, "the move before it was observed by nobody");
+    }
+
+    /// A move over the window's page is performed by the document a link followed there has shown since.
+    #[test]
+    fn a_move_over_the_page_is_its_next_documents() {
+        let mut handed = VecDeque::from([HandedAct {
+            kind: "move",
+            doc: None,
+            detail: "{}".to_owned(),
+            act: 2,
+        }]);
+        let n = notice("move", ".1-ab", "parse#4");
+        assert!(attest_person_act(&mut handed, "p", |_| false, &n).is_err());
+        let got = attest_person_act(&mut handed, "p", |d| d == "p.1-ab", &n);
+        assert_eq!(got.unwrap(), "move\t.1-ab\tparse#4\t{}\tnone\tcomplete");
     }
 
     #[test]

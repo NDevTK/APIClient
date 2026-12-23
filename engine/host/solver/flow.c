@@ -1803,6 +1803,37 @@ const Flow *flow_running_cascade_writes(uint64_t *gen)
     return g_running;
 }
 
+/* The last state named, and how many writes host time made to the baseline's, which every state includes: a name is both. */
+STATIC_TOKEN static uint64_t g_sheets_states;
+static uint32_t g_sheets_host_writes;
+
+void flow_sheets_state_own(Flow *f)
+{
+    f->sheets_state = ++g_sheets_states;
+}
+
+void flow_running_sheets_written(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    flow_running_cascade_written();
+    if (pc == NULL) {
+        g_sheets_host_writes++;
+        return;
+    }
+    pc->sheet_writes++;
+    flow_sheets_state_own(g_running);
+}
+
+bool flow_running_sheets(uint64_t *state, uint64_t *writes)
+{
+    if (g_running == NULL) return false;
+    DCHECK(g_sheets_states >> 40 == 0 && g_sheets_host_writes >> 24 == 0, "the names of the style sheets' states ran out");
+    *state = g_running->sheets_state << 24 | g_sheets_host_writes;
+    *writes = g_running->pc.sheet_writes;
+    return true;
+}
+
 void flow_running_tree_written(void)
 {
     FlowPathCounters *pc = flow_written_counters();
@@ -3118,8 +3149,8 @@ static void flow_share_charge(int64_t us, int replay) {
     if (g_share_own.contended || (s != FLOW_SHARE_OBSERVED && g_share_rest.contended)) g_share_contended_work[s] += us;
 }
 
-void flow_share_search(int64_t units) {
-    DCHECK(g_running != NULL && units >= 0, "a search was charged to no share, or for less than nothing");
+void flow_share_spent(int64_t units) {
+    DCHECK(g_running != NULL && units >= 0, "work of no path was charged to no share, or for less than nothing");
     flow_share_charge(units, 0);
 }
 
@@ -3820,6 +3851,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
                sib->trail_seen == 0,
            "a forked sibling ran, parked or took a reply before inheriting its parent's path");
     sib->pc = parent->pc;
+    sib->sheets_state = parent->sheets_state;
     sib->park_slots = parent->park_slots;
     sib->trail = reply_trail_share(parent->trail);
     sib->trail_seen = parent->trail_seen;
@@ -4239,6 +4271,7 @@ void flow_rebuild_begin(Flow *f) {
        are path state and restart as a class; the few that are not the path's are kept by name below. */
     flow_record_scalars_restart(f);
     f->n_agents = 1;
+    f->sheets_state = 0;
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
@@ -5147,6 +5180,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->val = 0.0; f->work = 0; f->work_gen = 0; f->visits = 0; f->orphan_seen = 0;
     f->park_slots = 0; f->trail = NULL; f->trail_seen = 0;
     f->serial = (uint64_t)g_flows_created;
+    f->sheets_state = 0;
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };

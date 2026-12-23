@@ -9122,6 +9122,13 @@ static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b, uint8_t 
     b->mark.entered = mark;
     b->mark.epoch = epoch;
 }
+/* Whether `b` declares a function. */
+static bool js_body_has_nested(const JSFunctionBytecode *b)
+{
+    for (int i = 0; i < b->cpool_count; i++)
+        if (JS_VALUE_GET_TAG(b->cpool[i]) == JS_TAG_FUNCTION_BYTECODE) return true;
+    return false;
+}
 /* Marks the closure `p` entered in the running timeline (`u.func.entered`), captured first as a body's mark is.
    Whether this is its first entry there. */
 static bool js_closure_mark_entered(JSContext *ctx, JSObject *p)
@@ -29783,7 +29790,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        label every entry into a bytecode body reaches before its first opcode — the C entry below, each of the
        trampoline's pushes (do_tramp_call, the construct push, the apply reshape), and the coroutine resume —
        so the mark cannot be missed by a call shape nobody thought of. See JSFunctionBytecode.mark. */
-    js_body_mark_entered(ctx, b, JS_BODY_RAN, 0);
+    if (b->mark.entered != JS_BODY_RAN) {
+        js_body_mark_entered(ctx, b, JS_BODY_RAN, 0);
+        if (g_time_travel.nest_ran && js_body_has_nested(b)) g_time_travel.nest_ran(ctx);
+    }
     bool first_entry = !b->is_program && js_closure_mark_entered(ctx, JS_VALUE_GET_OBJ(sf->cur_func));
     b->ran = 1;
     /* AND IT IS STANDING SOMEWHERE, from this instant. The frame is born with a NULL cur_pc — three separate
