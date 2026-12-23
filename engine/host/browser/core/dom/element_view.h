@@ -106,11 +106,10 @@
  *
  * THE CONCOLIC POLICY IS INHERITED, NOT RE-DECIDED. A member that reports the viewport's size reports a UA
  * CHOICE, so it carries the modelled geometry as the EXAMPLE of a concolic minted through viewport.h's one seam
- * (`viewport_env_value`) — `document.documentElement.clientWidth` is the most common way a bundle asks how wide
- * the viewport is, and a bare number there deletes a responsive bundle's mobile world exactly as a bare
- * `innerWidth` would. It is its OWN source rather than `innerWidth`'s, by 2dbe86d8's own test: `innerWidth`
- * INCLUDES a rendered scroll bar and `clientWidth` EXCLUDES it, so `innerWidth - documentElement.clientWidth` is
- * a bundle measuring the scroll bar, a question with two answers. A member whose answer the model DERIVES —
+ * — `document.documentElement.clientWidth` is the most common way a bundle asks how wide the viewport is, and a
+ * bare number there deletes a responsive bundle's mobile world exactly as a bare `innerWidth` would. It is a
+ * length less the scroll bars layout found (core/layout/scroll_bars.h), so it derives from the initial containing
+ * block's fact as every box in the window does. A member whose answer the model DERIVES otherwise —
  * every scroll position here — stays concrete, for the reason viewport.h gives: a fact with a writer is per-flow
  * state in the COW delta, not an environment source. Nothing in this file branches in C on a concolic.
  *
@@ -136,8 +135,7 @@
  * transforms that apply to the element and its ancestors", which has no computed `transform` to apply and
  * crashes naming the computed-value rule css_computed_value.c's own transform crash already asks for. A
  * rectangle reported without that last one would be a WRONG rectangle rather than an absent one — an author's
- * declaration silently dropped — which is why it is a crash and not the zero-scroll-bar reading every other
- * member here makes: no scroll bar is a UA CHOICE this model makes, a dropped `transform` is not.
+ * declaration silently dropped — which is why it is a crash.
  *
  * A BOX'S GEOMETRY IS NOT A UA CHOICE, so it is not the kind of thing a concolic answers, and the padding edge
  * is now the case that DEMONSTRATES that rather than the case that postponed it. viewport.h states the test: a

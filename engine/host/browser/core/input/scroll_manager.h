@@ -26,6 +26,7 @@ typedef struct {
     double                  dx, dy;
     uint8_t                 granularity;
     bool                    open;  /* `m` is a box being measured */
+    bool                    alone; /* the first box is the only one */
     ElementScrollingMeasure m;
 } ScrollManagerRun;
 
@@ -34,6 +35,9 @@ void scroll_manager_visit(JSContext *ctx, ScrollManagerRun *r, JSStepVisit *v);
 /* Begins a scroll of (`dx`, `dy`) `granularity` units, positive rightwards and downwards, from element `from`. */
 void scroll_manager_begin(ScrollManagerRun *r, lxb_dom_element_t *from, ScrollGranularity granularity, double dx,
                           double dy);
+/* The same of box `box` alone, or with NULL of the viewport of `doc`: a scroll bar's. */
+void scroll_manager_begin_box(ScrollManagerRun *r, lxb_dom_element_t *box, lxb_dom_node_t *doc, ScrollGranularity granularity,
+                              double dx, double dy);
 /* Walks the chain and scrolls its first box that moves: a step code to return while it rests or forks, 0 once done. */
 int scroll_manager_run(JSContext *ctx, JSStepHdr *hdr, ScrollManagerRun *r);
 

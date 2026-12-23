@@ -1,9 +1,8 @@
 /* The scrollbar-width document: css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property", read
    through the grammar (CSS.supports, the inline specified value) and getComputedStyle, with the property not
-   inherited and no `-webkit-` alias, and an `overflow: scroll` box whose client and offset sizes no keyword
-   changes (this user agent, like Chrome 155's overlay scrollbars in the oracle's profile, renders none). The
-   expected string is Chrome for Testing 155.0.8059.84's for this page's own bytes with fetch answered. The fork
-   paragraph runs first and branches on a storage read the page never stored: one world declares `thin`, one
+   inherited and no `-webkit-` alias, and the client and offset sizes of an `overflow: scroll` box under
+   each keyword. The expected string is Chrome for Testing 159.0.8154.112's for this page's own bytes with fetch answered.
+   The fork paragraph runs first and branches on a storage read the page never stored: one world declares `thin`, one
    `none`, and each reports W or A where its computed value is its own arm's, and BAD otherwise.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
@@ -29,7 +28,7 @@ static const char HTML_SCROLLBARWIDTH[] =
     "; fetch('/api/scrollbarwidth?v=' + (ov === 'auto;true;auto;auto|thin;true;thin;thin|none;true;none;none|THIN;t"
     "rue;thin;thin|thin none;false;;auto|auto thin;false;;auto|10px;false;;auto|;false;;auto|initial;true;initial;a"
     "uto|inherit;true;inherit;auto|unset;true;unset;auto|revert;true;revert;auto|var(--x);true;var(--x);auto|thin !"
-    "important;false;;auto|auto;true;false|auto:100x50:100|thin:100x50:100|none:100x50:100' ? 'SCROLLBARWIDTHOK' : "
+    "important;false;;auto|auto;true;false|auto:85x35:100|thin:90x40:100|none:100x50:100' ? 'SCROLLBARWIDTHOK' : "
     "'SCROLLBARWIDTHBAD:' + encodeURIComponent(ov)));</script>"
     TF_CANVAS_INK
     "</body></html>";

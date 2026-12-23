@@ -21,6 +21,7 @@
 #include "core/layout/scrolling_area.h"
 #include "core/layout/sticky_position.h"
 #include "core/layout/table_box.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/used_value.h"
 
 /* A box on the way up from the one asked about that a shift is worked out for, or against. */
@@ -146,13 +147,9 @@ static bool st_content_ask(lxb_dom_element_t *el, bool vertical, bool scrolled, 
 /* The rectangle the insets are measured from, where nothing is scrolled: `scroller`'s content box, or the viewport. */
 static bool st_view_ask(lxb_dom_element_t *el, lxb_dom_element_t *scroller, bool vertical, StickySpan *out)
 {
-    JSContext *dctx;
-
     if (scroller != NULL) return st_content_ask(scroller, vertical, false, out);
-    dctx = document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
     out->lo = css_px(0.0);
-    out->hi = vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
-    return true;
+    return scroll_bars_window_extent_ask(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), vertical, &out->hi);
 }
 
 /* The scroll position of that container, or of the window, which moves a box of a `fixed` chain against nothing. */
