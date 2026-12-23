@@ -1250,6 +1250,7 @@ typedef struct JSMapState {
     uint32_t hash_size; /* must be a power of two */
     uint32_t record_count_threshold; /* count at which a hash table
                                         resize is needed */
+    uint32_t unknown_keys;           /* records whose key is unknown external input, which hash by identity */
 } JSMapState;
 
 enum
@@ -2769,6 +2770,7 @@ enum {   /* the STEPDEF_* ids used at the registration sites */
     STEPDEF_SYMBOL_CTOR, STEPDEF_ERROR_TOSTRING, STEPDEF_ERROR_GET_STACK,
     STEPDEF_MAP_UPSERT, STEPDEF_MAP_UPSERT_COMPUTED,
     STEPDEF_WEAKMAP_UPSERT, STEPDEF_WEAKMAP_UPSERT_COMPUTED,
+    STEPDEF_MAP_GET, STEPDEF_MAP_HAS, STEPDEF_MAP_DELETE, STEPDEF_SET_HAS, STEPDEF_SET_DELETE,
     STEPDEF_DISPOSE_SYNC, STEPDEF_DISPOSE_ASYNC,
     STEPDEF_MAP_FOREACH, STEPDEF_SET_FOREACH,
     STEPDEF_DISPOSABLE_CTOR, STEPDEF_ASYNC_DISPOSABLE_CTOR,
@@ -83855,6 +83857,36 @@ static const JSTrampStepDef js_iter_dispose_def;
 static const JSTrampStepDef js_async_iter_dispose_def;
 static const JSTrampStepDef js_symbol_for_def;
 static const JSTrampStepDef js_regexp_compile_def;
+/* The search of a Map's or a Set's records by key, defined with them. */
+typedef struct JSMapSearch {
+    JSStepHdr hdr;
+    JSValue result;       /* DONE (owned) */
+    JSValue test;         /* SameValueZero over unknown input while its ToBoolean is asked (owned), else
+                             JS_UNINITIALIZED */
+    uint64_t ord;         /* the last record compared (JSMapRecord.ord), 0 before the first */
+} JSMapSearch;
+enum { MAPSEARCH_GET, MAPSEARCH_HAS, MAPSEARCH_DELETE };
+static int js_map_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
+static JSValue js_map_search_fini(JSContext *ctx, void *st, bool take_result);
+static void js_map_search_visit(JSContext *ctx, void *st, JSStepVisit *v);
+static const char *const js_map_get_steps[];
+static const char *const js_map_has_steps[];
+static const char *const js_map_delete_steps[];
+static const char *const js_set_has_steps[];
+static const char *const js_set_delete_steps[];
+#define MAP_SEARCH_DEF(class_id, op, alg, stagelist, ...) \
+    { sizeof(JSMapSearch), js_map_search_step, js_map_search_fini, (class_id) << 2 | (op), \
+      .visit = js_map_search_visit, .algorithm = (alg), .steps = (stagelist), .plain_rest = 1, __VA_ARGS__ }
+static const JSTrampStepDef js_map_get_def = MAP_SEARCH_DEF(JS_CLASS_MAP, MAPSEARCH_GET,
+    "24.1.3.6 Map.prototype.get ( key )", js_map_get_steps, .result_types = 0);
+static const JSTrampStepDef js_map_has_def = MAP_SEARCH_DEF(JS_CLASS_MAP, MAPSEARCH_HAS,
+    "24.1.3.9 Map.prototype.has ( key )", js_map_has_steps, .result_types = JS_LANG_TYPE_BOOLEAN);
+static const JSTrampStepDef js_map_delete_def = MAP_SEARCH_DEF(JS_CLASS_MAP, MAPSEARCH_DELETE,
+    "24.1.3.3 Map.prototype.delete ( key )", js_map_delete_steps, .result_types = JS_LANG_TYPE_BOOLEAN);
+static const JSTrampStepDef js_set_has_def = MAP_SEARCH_DEF(JS_CLASS_SET, MAPSEARCH_HAS,
+    "24.2.4.8 Set.prototype.has ( value )", js_set_has_steps, .result_types = JS_LANG_TYPE_BOOLEAN);
+static const JSTrampStepDef js_set_delete_def = MAP_SEARCH_DEF(JS_CLASS_SET, MAPSEARCH_DELETE,
+    "24.2.4.4 Set.prototype.delete ( value )", js_set_delete_steps, .result_types = JS_LANG_TYPE_BOOLEAN);
 /* likewise the Map upsert machine, defined with the map code it mutates. */
 static int js_map_upsert_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_map_upsert_fini(JSContext *ctx, void *st, bool take_result);
@@ -84192,6 +84224,11 @@ static const JSTrampStepDef *const js_tramp_step_defs[STEPDEF_COUNT] = {
     [STEPDEF_MAP_UPSERT_COMPUTED]   = &js_map_upsert_comp_def,
     [STEPDEF_WEAKMAP_UPSERT]        = &js_weakmap_upsert_def,
     [STEPDEF_WEAKMAP_UPSERT_COMPUTED] = &js_weakmap_upsert_comp_def,
+    [STEPDEF_MAP_GET]               = &js_map_get_def,
+    [STEPDEF_MAP_HAS]               = &js_map_has_def,
+    [STEPDEF_MAP_DELETE]            = &js_map_delete_def,
+    [STEPDEF_SET_HAS]               = &js_set_has_def,
+    [STEPDEF_SET_DELETE]            = &js_set_delete_def,
     [STEPDEF_PROMISE_REJECT]        = &js_promise_reject_def,
     [STEPDEF_ARRAY_FIND]            = &js_array_find_def,
     [STEPDEF_ARRAY_FIND_INDEX]      = &js_array_findIndex_def,

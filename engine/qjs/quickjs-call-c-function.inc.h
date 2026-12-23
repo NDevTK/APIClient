@@ -2,10 +2,9 @@
 /* A built-in handed an unknown among its `n` declared arguments answers no plain primitive: the answer rests on what
    the argument is, so it is derived from it (js_concolic_derive, js_concolic_predicate), and is plain only where the
    argument's domain decides it, which the built-in says by raising js_unknown_decided before it returns.
-   Named residual. Not covered: Map, Set and their weak forms, whose has and delete answer an unknown key by its
-   identity, and get beside them, which answers undefined. Next diff builds: the search of the records as a step
-   machine that asks each one §7.2.10 SameValueZero ( x, y ) of the key, as the Array searches do. Absence shows as:
-   `new Map([["/", f]]).get(location.pathname)` undefined on the path `/`. */
+   Named residual. Not covered: WeakMap and WeakSet, whose has and delete answer an unknown key by its identity. Next
+   diff builds: js_map_search_step over the weak records. Absence shows as: an unknown Object read back by another
+   spelling and not found under it. */
 static JSValue js_map_has(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic);
 static JSValue js_map_delete(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic);
 static void js_plain_answer_check(JSContext *ctx, JSValueConst func_obj, int n, JSValueConst *argv, JSValueConst answer)
