@@ -128,6 +128,11 @@ impl Pointer {
         self.at.filter(|_| self.inside)
     }
 
+    /// The area the pointer is over, or the one a press in progress keeps it in; `area_at` as `moved`'s.
+    pub fn area(&self, area_at: impl Fn((f64, f64)) -> Option<Area>) -> Option<Area> {
+        self.grab.unwrap_or_else(|| self.at().and_then(area_at))
+    }
+
     fn act(&mut self, area: Area, kind: PointerKind, modifiers: Modifiers, scale: f64) -> Routed {
         let at = self
             .at

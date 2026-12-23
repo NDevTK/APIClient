@@ -45,11 +45,21 @@ static bool tl_is_wide_affix(uint32_t cp, LineBreakClass c)
     return (c == LB_CLASS_PO || c == LB_CLASS_PR) && cp > 0x7F && tl_is_wide(cp);
 }
 
+/* The annex's class CJ, which line_break_class_of resolves to NS. */
+static bool tl_is_small_kana(uint32_t cp, LineBreakClass c)
+{
+    return c == LB_CLASS_NS &&
+           u_getIntPropertyValue((UChar32)cp, UCHAR_LINE_BREAK) == U_LB_CONDITIONAL_JAPANESE_STARTER;
+}
+
 bool line_break_reads_language(uint32_t cp)
 {
+    LineBreakClass c;
+
     if (cp < 0x80) return false;
-    return cp == 0x201C || tl_is_centered_punctuation(cp) || tl_is_cjk_hyphen(cp) || tl_is_hyphen(cp) ||
-           tl_is_wide_affix(cp, line_break_class_of(cp));
+    c = line_break_class_of(cp);
+    return cp == 0x201C || tl_is_small_kana(cp, c) || tl_is_centered_punctuation(cp) || tl_is_cjk_hyphen(cp) || tl_is_hyphen(cp) ||
+           tl_is_wide_affix(cp, c);
 }
 
 /* Whether §5.3's rules for a Chinese or Japanese text apply; Chrome applies them for Korean too, and reads `auto` as
@@ -84,8 +94,7 @@ LineBreakClass line_break_tailored_class(const LineBreakStyle *s, uint32_t cp)
 
     if (cp < 0x80) return c;
     /* Chrome's `strict` holds class CJ to a line's beginning but in a Korean text. */
-    if (c == LB_CLASS_NS && (s->strictness != LINE_BREAK_STRICT || s->language == LINE_BREAK_LANGUAGE_KO) &&
-        u_getIntPropertyValue((UChar32)cp, UCHAR_LINE_BREAK) == U_LB_CONDITIONAL_JAPANESE_STARTER)
+    if ((s->strictness != LINE_BREAK_STRICT || s->language == LINE_BREAK_LANGUAGE_KO) && tl_is_small_kana(cp, c))
         return LB_CLASS_ID;
     if (tl_is_freed(s, cp)) return LB_CLASS_ID;
     return cp == 0x201C && tl_reads_cjk(s) ? LB_CLASS_OP : c;

@@ -312,7 +312,7 @@ pub enum PanelIntent {
 
 /// A label stands beside its value by a negative margin of its own height: two blocks and no flex layout for each of the
 /// document's many lines.
-const STYLE: &str = "html, body { margin: 0; padding: 0; background: #ffffff; font-family: sans-serif; \
+const STYLE: &str = "html, body { cursor: default; margin: 0; padding: 0; background: #ffffff; font-family: sans-serif; \
 font-size: 12px; color: #202124; }\
 body { height: 100vh; border-left: 1px solid #dadce0; }\
 #head { height: 28px; display: flex; align-items: center; padding: 0 8px; background: #f1f3f4; \
