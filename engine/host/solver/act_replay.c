@@ -30,8 +30,11 @@ struct ActTakes { int refs, n, cap; ActPoint *at; };
    point the performance itself has reached by then holds the act's own work. */
 static struct { const Flow *f; int k; PathPoint at; } g_open;
 
+/* Where path `f` stands: an arm owing its re-ask stands at that ask (flow.h's FLOW_REASK_COUNTERS), since what its
+   clone re-dispatches in front of it is no work of its path. */
 static PathPoint point_here(const Flow *f)
 {
+    if (f->pc.reask_slot != 0) return (PathPoint){ f->pc.reask_path, f->pc.reask_clock, decide_cursor() };
     return (PathPoint){ engine_path_coord(f), engine_reply_clock(f), decide_cursor() };
 }
 
