@@ -914,7 +914,7 @@ bool css_property_value_is_color(const char *name)
 {
     static const char *const COLOR_LONGHANDS[] = {
         "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
-        "border-left-color", "text-decoration-color", "stop-color", "outline-color",
+        "border-left-color", "text-decoration-color", "stop-color", "outline-color", "-webkit-text-fill-color",
     };
     size_t i;
 

@@ -252,6 +252,9 @@ struct lxb_css_rule_declaration {
         lxb_css_property_text_decoration_line_t  *text_decoration_line;
         lxb_css_property_text_decoration_style_t *text_decoration_style;
         lxb_css_property_text_decoration_color_t *text_decoration_color;
+        lxb_css_property_text_decoration_thickness_t *text_decoration_thickness;
+        lxb_css_property_text_underline_offset_t *text_underline_offset;
+        lxb_css_property__webkit_text_fill_color_t *_webkit_text_fill_color;
         lxb_css_property_text_decoration_t       *text_decoration;
         lxb_css_property_fill_t                  *fill;
         lxb_css_property_fill_opacity_t          *fill_opacity;

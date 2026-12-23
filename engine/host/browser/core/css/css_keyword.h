@@ -197,6 +197,7 @@
     X(KEEP_ALL,           "keep-all") \
     X(BREAK_WORD,         "break-word") \
     X(AUTO_PHRASE,        "auto-phrase") \
+    X(FROM_FONT,          "from-font") \
     X(ANYWHERE,           "anywhere") \
     X(LOOSE,              "loose") \
     X(STRICT,             "strict") \
@@ -241,6 +242,9 @@ typedef enum {
     CSS_KEYWORDS_COLUMN_SPAN,
     CSS_KEYWORDS_COLUMN_FILL,
     CSS_KEYWORDS_TEXT_SPACING,
+    CSS_KEYWORDS_TEXT_DECORATION_THICKNESS,
+    CSS_KEYWORDS_TEXT_UNDERLINE_OFFSET,
+    CSS_KEYWORDS_TEXT_DECORATION_SKIP_INK,
     CSS_KEYWORDS_TEXT_TRANSFORM,
     CSS_KEYWORDS_WORD_BREAK,
     CSS_KEYWORDS_LINE_BREAK,

@@ -3038,8 +3038,9 @@ bool css_shorthand_complete_for(const char *longhand)
            physical corner radii; css-logical-1's flow-relative corner radii are longhands with no shorthand. */
         "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius",
-        /* css-text-decor-3 §2.4's `text-decoration`, a registry row, is the only shorthand over these three. */
-        "text-decoration-line", "text-decoration-style", "text-decoration-color",
+        /* css-text-decor-4 §2.5's `text-decoration`, a registry row, is the only shorthand over the first four. */
+        "text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color",
+        "text-underline-offset", "text-decoration-skip-ink", "-webkit-text-fill-color",
         /* SVG 2 §13.4's and §13.5's paint longhands; no shorthand sets them. */
         "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
         "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",

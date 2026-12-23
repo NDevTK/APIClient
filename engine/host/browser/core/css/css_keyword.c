@@ -183,6 +183,16 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        `normal | <length-percentage>`. */
     case CSS_KEYWORDS_TEXT_SPACING:
         return k == CSS_KEYWORD_NORMAL;
+    /* css-text-decor-4 §2.4 "Text Decoration Line Thickness: the text-decoration-thickness property": `auto | from-font |
+       <length-percentage>`. */
+    case CSS_KEYWORDS_TEXT_DECORATION_THICKNESS:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_FROM_FONT;
+    /* css-text-decor-4 §2.8 "Text Underline Offset: the text-underline-offset property": `auto | <length-percentage>`. */
+    case CSS_KEYWORDS_TEXT_UNDERLINE_OFFSET:
+        return k == CSS_KEYWORD_AUTO;
+    /* css-text-decor-4 §2.10.4's `text-decoration-skip-ink`: `auto | none | all`. */
+    case CSS_KEYWORDS_TEXT_DECORATION_SKIP_INK:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_ALL;
     /* css-text-4 §6.1 "Breaking Rules for Letters: the word-break property": `normal | break-all | keep-all | manual |
        auto-phrase | break-word`, of which Chrome 159.0.8154.112 refuses `manual`. */
     case CSS_KEYWORDS_WORD_BREAK:
