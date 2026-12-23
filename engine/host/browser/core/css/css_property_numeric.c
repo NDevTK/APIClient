@@ -106,6 +106,13 @@ typedef struct {
    `<'flex-direction'> || <'flex-wrap'>`, two keyword grammars; `text-decoration` is three keyword-and-colour
    longhands; and `border-style`/`border-color` are `{1,4}` repetitions of keyword and colour grammars. */
 static const CssNumericRow CSS_NUMERIC[] = {
+    { "-webkit-box-align",         S_NONE,      0 },
+    { "-webkit-box-direction",     S_NONE,      0 },
+    { "-webkit-box-flex",          S_WHOL,     N_(NUMBER) },
+    { "-webkit-box-ordinal-group", S_WHOL,     N_(INTEGER) },
+    { "-webkit-box-orient",        S_NONE,      0 },
+    { "-webkit-box-pack",          S_NONE,      0 },
+    { "-webkit-line-clamp",        S_WHOL,     N_(INTEGER) },
     { "align-content",             S_NONE,      0 },
     { "align-items",               S_NONE,      0 },
     { "align-self",                S_NONE,      0 },

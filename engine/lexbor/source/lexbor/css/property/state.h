@@ -333,6 +333,18 @@ lxb_css_property_state_place_items(lxb_css_parser_t *parser,
 LXB_API bool
 lxb_css_property_state_column_width(lxb_css_parser_t *parser,
                                        const lxb_css_syntax_token_t *token, void *ctx);
+bool
+lxb_css_property_state__webkit_box_flex(lxb_css_parser_t *parser,
+    const lxb_css_syntax_token_t *token, void *ctx);
+
+bool
+lxb_css_property_state__webkit_box_ordinal_group(lxb_css_parser_t *parser,
+    const lxb_css_syntax_token_t *token, void *ctx);
+
+bool
+lxb_css_property_state__webkit_line_clamp(lxb_css_parser_t *parser,
+    const lxb_css_syntax_token_t *token, void *ctx);
+
 LXB_API bool
 lxb_css_property_state_column_count(lxb_css_parser_t *parser,
                                        const lxb_css_syntax_token_t *token, void *ctx);

@@ -20,6 +20,13 @@ typedef struct {
 
 /* Sorted by byte, which bsearch relies on. */
 static const CssPropertyConsumerRow ROWS[] = {
+    { "-webkit-box-align", CSS_CONSUMER_LAYOUT, NULL, true },
+    { "-webkit-box-direction", CSS_CONSUMER_LAYOUT, NULL, true },
+    { "-webkit-box-flex", CSS_CONSUMER_LAYOUT, NULL, true },
+    { "-webkit-box-ordinal-group", CSS_CONSUMER_LAYOUT, NULL, true },
+    { "-webkit-box-orient", CSS_CONSUMER_LAYOUT, NULL, true },
+    { "-webkit-box-pack", CSS_CONSUMER_LAYOUT, NULL, true },
+    { "-webkit-line-clamp", CSS_CONSUMER_LAYOUT, NULL, true },
     { "align-content", CSS_CONSUMER_LAYOUT, NULL, true },
     { "align-items", CSS_CONSUMER_LAYOUT, NULL, true },
     { "align-self", CSS_CONSUMER_LAYOUT, NULL, true },
