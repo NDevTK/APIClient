@@ -1341,7 +1341,7 @@ typedef struct LbFill {
     bool           bands, bands_asked;
     bool           escape_resolved;   /* the bands resolved the margins escaping to this run (block_flow.h) */
     size_t         banded;     /* lines whose band is set: the open line's is set once the line before it closes */
-    size_t         line_bands; /* `bands_n` when the last line's band was set: a run float after it is beside it */
+    size_t         inner;      /* the open line's placed floats before the first one that follows content, or SIZE_MAX */
     FlowFloatBox  *bands_v;
     size_t         bands_n, bands_cap;
     /* The run's own floats: the next item to look at for one, and those waiting for the open line to close
@@ -1406,7 +1406,7 @@ static void lb_fill_init(LbFill *f, lxb_dom_element_t *style, BlockFlowRun run, 
     f->bands_asked = false;
     f->escape_resolved = false;
     f->banded = 0;
-    f->line_bands = 0;
+    f->inner = SIZE_MAX;
     f->bands_cap = 0;
     f->float_next = 0;
     f->waiting = NULL;
@@ -1783,18 +1783,25 @@ static CssPx lb_fill_band(LbFill *f, size_t line, CssPx y)
 
 /* CSS 2.2 §9.5: "If a shortened line box is too small to contain any content, then the line box is shifted
    downward (and its width recomputed) until either some content fits or there are no more floats present."
-   Line `k`, standing at `f->top` with content `size` wide, moves to each nearest float bottom in turn. A float of
-   the run itself already placed on the line would move with it, which this does not build (asserted). */
+   Line `k`, standing at `f->top` with content `size` wide, moves to each nearest float bottom in turn. A float of the run
+   before the content stays where it is. One inside its first piece narrows a line that is not moved for it, as in Chrome
+   159.0.8154.112, where the content before it was already on that line. */
 static void lb_fill_shift(LbFill *f, size_t k, CssPx size)
 {
     char sbuf[160];
     CssPx next;
 
     if (text_run_fits(size, f->line_w[k]) || f->line_w[k].px >= f->content_w.px) return;
-    DCHECKF(f->bands_n == f->line_bands,
-            "%s: a line box with one of its run's own floats beside it is too narrow for its first piece of "
-            "content. BUILD CSS 2.2 §9.5's shift of the line box with that float placed again at its new top",
-            box_subject(f->style, sbuf, sizeof sbuf));
+    if (f->inner != SIZE_MAX) {
+        CssPx left = f->origin_left, right = css_px_add(f->origin_left, f->content_w), unused = css_px(0.0);
+
+        if (!float_placement_band(f->bands_v, f->inner, css_px_add(f->origin_top, f->top), css_px(0.0), &left, &right,
+                                  &unused))
+            return;
+        DFAILF("%s: a line box beside a float is too narrow for its first piece of content, which holds another "
+               "float. BUILD CSS 2.2 §9.5's shift of the line box with the inner float placed again at its new top",
+               box_subject(f->style, sbuf, sizeof sbuf));
+    }
     for (next = lb_fill_band(f, k, f->top);
          !text_run_fits(size, f->line_w[k]) && f->line_w[k].px < f->content_w.px;
          next = lb_fill_band(f, k, f->top)) {
@@ -1834,6 +1841,7 @@ static bool lb_fill_floats_on_line(LbFill *f, size_t k, TextRunLine line, size_t
         if (!float_placement_margin_width_ask(fl, &w)) return false;
         before = text_run_measure_line_offset(&f->m, line, a);
         if (f->waiting_n == 0 && before.px + w.px <= f->line_w[k].px) {
+            if (before.px > 0.0 && f->inner == SIZE_MAX) f->inner = f->bands_n;
             if (!lb_fill_place_float(f, fl, f->top)) return false;
             (void)lb_fill_band(f, k, f->top);
             /* A line the fill closed before reaching the float keeps its content, which must still fit. */
@@ -1866,7 +1874,7 @@ static bool lb_fill_band_pull(LbFill *f)
             if (f->banded <= f->extents) {
                 (void)lb_fill_band(f, f->extents, f->top);
                 f->banded = f->extents + 1;
-                f->line_bands = f->bands_n;
+                f->inner = SIZE_MAX;
             }
             /* A line a forced break closed at its first piece is shifted once its content is known. */
             lb_fill_shift(f, f->extents, lines[f->extents].size);
@@ -1909,7 +1917,7 @@ static bool lb_fill_band_pull(LbFill *f)
     if (!text_run_fill_done(&f->dist) && f->banded == n) {
         (void)lb_fill_band(f, n, f->top);
         f->banded = n + 1;
-        f->line_bands = f->bands_n;
+        f->inner = SIZE_MAX;
         text_run_fill_set_available(&f->dist, f->line_w[n]);
     }
     if (!text_run_fill_done(&f->dist)) {
@@ -1979,7 +1987,7 @@ static bool lb_fill_lines_pull(LbFill *f)
         if (f->bands) {
             (void)lb_fill_band(f, 0, css_px(0.0));
             f->banded = 1;
-            f->line_bands = f->bands_n;
+            f->inner = SIZE_MAX;
             if (!text_run_fill_done(&f->dist)) text_run_fill_set_available(&f->dist, f->line_w[0]);
         }
         f->phase = LB_FILL_DISTRIBUTE;
