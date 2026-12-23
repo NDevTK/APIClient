@@ -5034,9 +5034,7 @@ const char *concolic_source_precondition(const char *root)
     int i, j;
 
     for (i = 0; root_member(root, i, &p, &n); i++)
-        for (j = 0; j < g_pres_n; j++)
-            if (!strncmp(g_pres[j].src, p, n) && g_pres[j].src[n] == '\0')
-                return precondition_token(g_pres[j].kind);
+        if ((j = pre_row(p, n)) >= 0) return precondition_token(g_pres[j].kind);
     return NULL;
 }
 

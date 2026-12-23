@@ -60,6 +60,10 @@ void animation_frame_service(JSContext *ctx, JSValueConst animation);
 bool animation_needs_frame(JSContext *ctx, JSValueConst animation);
 /* Does it owe that frame, and has its effect keyframes, so that the frame shows another style? */
 bool animation_moves_style(JSContext *ctx, JSValueConst animation);
+/* Records what the effect of `animation`, one with keyframes, gives at its time now. True where that is not what the last
+   record says, so the element shows something else: false through a delay, a plateau between two keyframes, a step of an
+   easing and a fill. */
+bool animation_sample(JSContext *ctx, JSValueConst animation);
 /* Can an update animations and send events that services this animation run the page's code: a listener on it, a
    reaction on a promise it would settle, or CSS animation events on its owning element's path? */
 bool animation_runs_page_code(JSContext *ctx, JSValueConst animation);

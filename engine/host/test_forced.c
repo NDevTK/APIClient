@@ -2629,6 +2629,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
 #include "fixture/percentheight.h"
+#include "fixture/cqpercent.h"
 #include "fixture/keyframes.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
@@ -3547,6 +3548,7 @@ TF_DOCS[] = {
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
     { "percentheight", HTML_PERCENTHEIGHT },
+    { "cqpercent", HTML_CQPERCENT },
     { "keyframes", HTML_KEYFRAMES },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },

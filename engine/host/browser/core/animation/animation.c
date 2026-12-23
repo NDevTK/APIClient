@@ -15,14 +15,16 @@
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_transitions.h"
-#include "core/layout/layout_job.h"   /* an effect's time is an input of the kept layout */
 #include "core/animation/document_animations.h"
 #include "core/animation/transition_event.h"
+#include "core/animation/effect_stack.h"
 #include "core/css/css_easing_function.h"
+#include "core/dom/document.h"
 #include "core/events/event_target.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/rendering/rendering.h"   /* rendering_frames_shown */
+#include "core/rendering/visual_update.h"
 #include "core/timing/task_source.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
@@ -87,13 +89,23 @@ static const char *const AN_TIME_SLOT[] = { "hold", "start", "rate", "timeline",
 
 static void sset(JSContext *ctx, JSValueConst slots, const char *k, JSValue v)
 {
-    CHECK(JS_SetPropertyStr(ctx, slots, k, v) >= 0, "an Animation's internal slot could not be written");
-    for (size_t i = 0; i < sizeof AN_TIME_SLOT / sizeof AN_TIME_SLOT[0]; i++) {
-        if (strcmp(k, AN_TIME_SLOT[i]) != 0) continue;
-        /* An effect's time is its properties' values, which layout read. */
-        if (an_has_frames(ctx, slots)) layout_input_written();
-        break;
+    bool time = false;
+
+    for (size_t i = 0; i < sizeof AN_TIME_SLOT / sizeof AN_TIME_SLOT[0] && !time; i++) time = strcmp(k, AN_TIME_SLOT[i]) == 0;
+    /* Each frame writes what it computed whether or not it moved. */
+    if (time) {
+        JSValue was = sget(ctx, slots, k);
+        const bool same = JS_IsStrictEqual(ctx, was, v);
+
+        JS_FreeValue(ctx, was);
+        if (same) {
+            JS_FreeValue(ctx, v);
+            return;
+        }
     }
+    CHECK(JS_SetPropertyStr(ctx, slots, k, v) >= 0, "an Animation's internal slot could not be written");
+    /* An effect's time is its properties' values, which the document shows and layout read. */
+    if (time && an_has_frames(ctx, slots)) visual_update_document_changed(document_associated(ctx));
 }
 static int sint(JSContext *ctx, JSValueConst slots, const char *k)
 {
@@ -990,6 +1002,23 @@ bool animation_moves_style(JSContext *ctx, JSValueConst animation)
 
     JS_FreeValue(ctx, slots);
     return moves && animation_needs_frame(ctx, animation);
+}
+
+bool animation_sample(JSContext *ctx, JSValueConst animation)
+{
+    JSValue slots = animation_slots(ctx, animation), was = sget(ctx, slots, "sample"), now;
+    char *text = effect_stack_sample(ctx, animation);
+    bool moved;
+
+    now = JS_NewString(ctx, text);
+    free(text);
+    CHECK(!JS_IsException(now), "an animation's sample could not be recorded");
+    moved = !JS_IsStrictEqual(ctx, was, now);
+    if (moved) sset(ctx, slots, "sample", now);
+    else JS_FreeValue(ctx, now);
+    JS_FreeValue(ctx, was);
+    JS_FreeValue(ctx, slots);
+    return moved;
 }
 
 /* A frame's update runs the page's code for this animation through its playback events (§4.4.18, dispatched at the

@@ -25,10 +25,12 @@ struct Flow;
    (whoever answers the site's plain HTTP) for a cookie, and nobody, an empty list, for any other.
    A payload a person hands the page is `{"step":"type","source":S,"text":V}` or `{"step":"file",…}`, after the open.
 
-   Named residual. Not covered: a storage item or a cookie the application itself writes from an attacker's value, which
-   an earlier visit's attack plants. Next diff builds: that visit's steps before the open, from the write whose value
-   carried a declared source. Absence shows as: a state step nobody sets on a site whose own code writes that item from
-   its address. */
+   State the page's own code writes from an attacker's value is no state step: that world delivers the attacker's source,
+   and the act of opening the page again (engine.c's engine_open_again) has the second load read what the first stored.
+
+   Named residual. Not covered: that chain where the write and the read stand in two pages of one origin. Next diff
+   builds: the open act at another address of the origin. Absence shows as: a state step nobody sets, for an item another
+   page of the site writes from its address. */
 /* A path that took a check another way than this visit is no such attack's fault: the finding states it as a condition
    (concolic_conditions_each). Why the attack of the running fire, whose delivery root is `root`, cannot be performed from its record alone, a token of search_why's, or NULL where it
    can: `state-not-stated`, a state the payload stands in at a value no step sets whole, or that its store cannot hold;

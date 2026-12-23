@@ -2729,11 +2729,8 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
        the report labels; the emission states which (emit_delivery). An attacker source the path pinned beside
        the root was delivered as a gate (fire_observed refuses a fire that pinned one undelivered), and a
        precondition source it pinned labels the finding (fired_precondition).
-       Named residual. Not covered: a stored value the application itself wrote from a declared source in an
-       earlier flow (visit with #x, its setItem stores it, a later load reads it). The next diff links a read of
-       a stored key to the write whose value carried a declared root, emitting the ordered steps. Its absence
-       shows as a finding labelled with a precondition on a page whose own code writes that key from its
-       address. */
+       A value the page itself stored from a declared source is that source's, read back after the act of opening
+       the page again (attack.h states what is not covered). */
     {
         const char *kind = NULL;
         char prefix = 0;

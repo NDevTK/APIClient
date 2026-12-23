@@ -99,7 +99,7 @@ function unperformable(f) {
   }
   for (const s of f.attack) if (s.step === 'type' || s.step === 'file') return `bytes a person hands the page (\`${s.step}\`)`;
   for (const a of personActs(f)) if (a.frames?.length) return `an act in the frame ${a.frames.join(' > ')}`;
-  for (const a of personActs(f)) if (a.kind !== 'click' && a.kind !== 'activation' && a.kind !== 'scroll') return `an act of kind \`${a.kind}\``;
+  for (const a of personActs(f)) if (!['click', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
   return null;
 }
 
@@ -115,7 +115,10 @@ function attackerPage(plan) {
 const plan = ${JSON.stringify(plan).replace(/</g, '\\u003c')};
 const tell = (what) => fetch('/__tell/' + plan.id, { method: 'POST', body: JSON.stringify(what) });
 addEventListener('message', (e) => tell({ message: String(e.data), origin: e.origin }));
+let opens = 0;
 document.getElementById('go').onclick = async () => {
+  // The act of opening the page again, whose second load reads what the first one stored.
+  if (opens++) { tell({ again: open(plan.address) !== null }); return; }
   const w = plan.name === undefined ? open(plan.address) : open(plan.address, plan.name);
   tell({ opened: w !== null });
   if (!w) return;
@@ -359,9 +362,21 @@ async function perform(o, attacker, serverPort, row, id) {
     await posted(0);
     if (person.length) {
       if (!posts.length) await sleep(3000);
-      const v = await devtools.attach(await victim());
+      let v = await devtools.attach(await victim()), first = await victim();
       if (did()) return { fired: true, performed: true, why: 'before the acts its record states' };
       for (const [n, a] of person.entries()) {
+        if (a.kind === 'open') {
+          await devtools.send('Target.activateTarget', { targetId: blank.targetId });
+          await devtools.mouse(session, 50, 50);
+          await sleep(3000);
+          const again = await devtools.page((t) => t.targetId !== blank.targetId && t.targetId !== first.targetId);
+          if (!again) { acts.push('the second open gave no window'); break; }
+          v = await devtools.attach(again);
+          acts.push('open again');
+          attacker.acted();
+          await posted(n + 1);
+          continue;
+        }
         const at = await devtools.reach(v, a.kind === 'activation' ? 'html' : a.target);
         if (at.why) { acts.push(at.why); break; }
         if (a.kind !== 'scroll') await devtools.mouse(v, at.x, at.y);
