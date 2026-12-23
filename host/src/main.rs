@@ -61,7 +61,6 @@ mod text_edit;
 mod text_filter;
 mod ui;
 mod web_test;
-mod wire_body;
 
 use std::io::BufRead;
 use std::path::Path;

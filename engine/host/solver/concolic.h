@@ -155,11 +155,6 @@ bool concolic_is_json_value(JSValueConst v);
 /* Predicates + accessors — the ONLY concolic test is this domain-carrying one (never a binary know-nothing). */
 int         concolic_is(JSValueConst v);              /* 1 iff v is a concolic value */
 const char *concolic_shape_c(JSValueConst v);         /* display shape (NULL if not concolic) */
-/* The name of the member read the unknown `v` is, or is computed from alone: `id` for `state.user.id`, for `String(m.id)`
-   and for a byte of its encoding. NULL where it is no member's, or an array's item's. Borrowed. */
-const char *concolic_read_name_c(JSValueConst v);
-/* The spelling of that read, up to its name; NULL for no member's. Borrowed. */
-const char *concolic_read_c(JSValueConst v);
 /* Why a value's identity is absent: the kind of the operand no name source named, recorded on the value at its
    mint and carried to every value composed from it. */
 typedef enum ConcolicNameless {
@@ -1142,6 +1137,9 @@ const char *concolic_source_encodes(const char *root);
 /* The declared base source a root's candidate is delivered at (concolic_set_candidate's walk), or NULL for a root
    no component declares. Borrowed from the registry. */
 const char *concolic_delivery_base(const char *root);
+/* Whether `a` and `b` name reads of one base whole, its own row or a getter's over it (`url.query` and
+   `location.search`): a value delivered at one is the other's too, so a delivery holds one of them. */
+int concolic_same_component(const char *a, const char *b);
 
 /* Comparison constraint domain: `x === 'admin'` on a concolic must FORK (not collapse to concrete false), and
    the taken arm pins/negates. An inequality is the negation of its equality (concolic_cmp_hook), so no

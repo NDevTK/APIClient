@@ -20,7 +20,6 @@ use crate::plain_words;
 use crate::record_detail::{Lines, Tone};
 use crate::request_text::{Payload, RequestText, fits, hole_source};
 use crate::text_edit::TextEdit;
-use crate::wire_body;
 
 /// Where a field's value stands in the record.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -185,7 +184,6 @@ fn body_fields(body: Option<&Body>, origin: &str, fixed: &str) -> Option<Vec<Fie
                 path.pop();
             }
             let own = n.name.as_ref().map(|m| m.text.clone());
-            let own = own.or_else(|| wire_body::label(n));
             let leaf = match &n.value {
                 NodeValue::Leaf(leaf) => leaf,
                 NodeValue::Bytes(spans)
@@ -392,18 +390,10 @@ impl SendForm {
                 }
             }
         }
-        // A number no record holds, or bytes no message is, cannot be sent.
-        let unsent = |b: &Body| match &b.content {
-            BodyContent::Composed(c) => {
-                let wire = [Encoding::Protobuf, Encoding::Grpc, Encoding::GrpcText];
-                wire.contains(&c.encoding) && wire_body::encode(c).is_none()
-            }
-            BodyContent::Sent(_) => false,
-        };
-        (!request.body_mut().is_some_and(|b| unsent(b))).then_some(request)
+        Some(request)
     }
 
-    /// The request the fields state, or None while one of them holds no value, or one its place in the body cannot hold.
+    /// The request the fields state, or None while one of them holds no value.
     pub fn filled(&self) -> Option<Filled> {
         let r = self.edited()?.text();
         debug_assert!(
@@ -864,10 +854,6 @@ mod tests {
                 text: n.to_owned(),
                 spans: Vec::new(),
             }),
-            wire: None,
-            member: None,
-            packed: Vec::new(),
-            may_be_text: None,
             value,
             submitter: false,
             filename: None,

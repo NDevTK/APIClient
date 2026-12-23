@@ -7,11 +7,7 @@ use apiclient_view::endpoint::Operation;
 
 fn members(n: &Node) -> usize {
     match n.value {
-        NodeValue::Object(k)
-        | NodeValue::Array(k)
-        | NodeValue::Fields(k)
-        | NodeValue::Message(k)
-        | NodeValue::Frames(k) => k,
+        NodeValue::Object(k) | NodeValue::Array(k) | NodeValue::Fields(k) => k,
         NodeValue::Leaf(_) | NodeValue::Bytes(_) => 0,
     }
 }

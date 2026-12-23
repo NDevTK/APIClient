@@ -223,24 +223,14 @@ static JSValueConst cow_map_cur(const CowEntry *e) {    /* what an APPLY writes 
 
 /* ONE STATE, DUPLICATED — a restore hands the slot write a descriptor it CONSUMES, and the entry must still
    hold its own for the next switch. Every owned half is dup'd; which halves are live is the flags' business
-   and not this function's, because an absent half is JS_UNDEFINED and a dup of that is free. An Array's element
-   storage is no attribute of its `length` slot, so it is left to cow_storage_put. */
+   and not this function's, because an absent half is JS_UNDEFINED and a dup of that is free. */
 static JSPropertyDescriptor cow_desc_dup(JSContext *ctx, const JSPropertyDescriptor *d) {
     JSPropertyDescriptor c;
-    c.flags = d->flags & ~JS_PROP_DENSE_STORAGE;
+    c.flags = d->flags;
     c.value = JS_DupValue(ctx, d->value);
     c.getter = JS_DupValue(ctx, d->getter);
     c.setter = JS_DupValue(ctx, d->setter);
     return c;
-}
-/* A slot just read off the heap, with the element storage of the Array whose `length` it is (JS_ArrayStorage). */
-static void cow_desc_note_storage(JSContext *ctx, const CowEntry *e, JSPropertyDescriptor *d) {
-    if (JS_ArrayStorage(ctx, e->obj, e->atom) > 0) d->flags |= JS_PROP_DENSE_STORAGE;
-}
-/* The element storage one side of a `length` entry holds, put on the heap. */
-static void cow_storage_put(JSContext *ctx, const CowEntry *e, const JSPropertyDescriptor *d) {
-    if (e->is_gendata || e->is_state || e->is_map || e->vref || JS_ArrayStorage(ctx, e->obj, e->atom) < 0) return;
-    JS_ArraySetStorage(ctx, e->obj, (d->flags & JS_PROP_DENSE_STORAGE) != 0);
 }
 static void cow_desc_free(JSContext *ctx, JSPropertyDescriptor *d) {
     JS_FreeValue(ctx, d->value);
@@ -1297,7 +1287,6 @@ void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     e->atom = JS_DupAtom(ctx, atom);
     e->existed = existed;
     e->base = base;
-    cow_desc_note_storage(ctx, e, &e->base);
     cow_hash_add_last(d);
     cow_capture_end();
 }
@@ -2212,7 +2201,6 @@ static void cow_save_cur(JSContext *ctx, CowEntry *e) {
            "property this flow deleted");
     if (e->cur_state != COW_CUR_UNRECORDED) cow_desc_free(ctx, &e->cur);
     e->cur = cur;
-    if (has > 0) cow_desc_note_storage(ctx, e, &e->cur);
     e->cur_state = has > 0 ? COW_CUR_PRESENT : COW_CUR_ABSENT;
 }
 
@@ -2306,12 +2294,10 @@ static void cow_unapply_entries(JSContext *ctx, const CowEntries *ents, int n, b
         CowEntry *e = CowEntries_at(ents, (size_t)i);
         if (!cow_entry_is_layout(e)) cow_restore_base(ctx, e);
     }
-    /* pass 3: the key orders, which permute the keys the slot entries have just put back, and the element storage
-       of an array the flow converted, whose baseline elements all stand again */
+    /* pass 3: the key orders, which permute the keys the slot entries have just put back */
     for (int i = 0; i < n; i++) {
         CowEntry *e = CowEntries_at(ents, (size_t)i);
         if (cow_entry_is_layout(e)) cow_restore_base(ctx, e);
-        else cow_storage_put(ctx, e, &e->base);
     }
 }
 
@@ -2342,12 +2328,6 @@ void cow_unapply(JSContext *ctx, CowDelta *d) {
    here stamps ONE file:line for all of them and its remedy — "find who applied a head that was never
    unapplied" — would name an action with no object. The operand is what addresses it. */
 static void cow_apply_entries(JSContext *ctx, const CowEntries *ents, int n, const char *who) {
-    uint32_t at;
-
-    for (int i = 0; i < n; i++) {   /* an array this flow converted, before the slots only the converted form holds */
-        CowEntry *e = CowEntries_at(ents, (size_t)i);
-        if (e->cur_state == COW_CUR_PRESENT) cow_storage_put(ctx, e, &e->cur);
-    }
     for (int i = 0; i < n; i++) {   /* forward: replay the writes over the chain below */
         CowEntry *e = CowEntries_at(ents, (size_t)i);
         if (e->is_gendata) { cow_gd_install(e, e->g1); continue; }   /* install this flow's own clone */
@@ -2421,9 +2401,6 @@ static void cow_apply_entries(JSContext *ctx, const CowEntries *ents, int n, con
                freeze it was rather than lost or refused. */
             JSPropertyDescriptor d = cow_desc_dup(ctx, &e->cur);
             JS_SetOwnSlotDesc(ctx, e->obj, e->atom, &d);
-        } else if (JS_IsArrayDenseSlot(e->obj, e->atom, &at)) {
-            /* The flow's array is dense without this element, so its dense part ended before it. */
-            JS_ArrayTruncateDense(ctx, e->obj, at);
         } else {
             /* THE FLOW'S OWN DELETE, REPLAYED AS A DELETE. The chain below has just put the slot back (it is
                baseline state, which is the only kind that gets captured), and writing `cur` over it would put

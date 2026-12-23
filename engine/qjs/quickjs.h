@@ -527,9 +527,6 @@ static inline bool JS_VALUE_IS_NAN(JSValue v)
    world and has not named yet (an unknown record's member, JSConcolicHooks.own_key_mint), so [[Extensible]]
    does not refuse it — a record made non-extensible before its first enumeration held the member already. */
 #define JS_PROP_MATERIALIZE      (1 << 20)
-/* internal use, only in a COW delta's descriptor of an Array's `length`: the elements stood dense
-   (JS_ArrayStorage). */
-#define JS_PROP_DENSE_STORAGE    (1 << 21)
 
 #ifndef JS_DEFAULT_STACK_SIZE
 #define JS_DEFAULT_STACK_SIZE (1024 * 1024)
@@ -2999,13 +2996,6 @@ JS_EXTERN int  JS_IsArrayDenseSlot(JSValueConst obj, JSAtom atom, uint32_t *idx)
 /* Remove the dense elements from `count` up — the COUNT and never the `length`, which is a slot with its own
    entry (arr_append captures it). A length write is a different operation and it removes these elements too. */
 JS_EXTERN void JS_ArrayTruncateDense(JSContext *ctx, JSValueConst obj, uint32_t count);
-/* How an Array holds its elements, asked and put back at its `length` slot, whose delta entry carries it: the
-   builtins' dense paths take other steps than the property paths, so the storage is part of the state a path's
-   work is counted over and each flow stands on its own. -1 where the slot is no Array's length, else whether the
-   elements are dense. The write is a swap's: to properties before the flow's slots are applied, and back to dense
-   once the baseline's are restored. Its cost is the array's elements, once per switch of a flow that converted it. */
-JS_EXTERN int  JS_ArrayStorage(JSContext *ctx, JSValueConst obj, JSAtom atom);
-JS_EXTERN void JS_ArraySetStorage(JSContext *ctx, JSValueConst obj, bool dense);
 JS_EXTERN void JS_SetTimeTravelHooks(const JSTimeTravelHooks *hooks);
 /* Per-flow generator-state COW: swap a shared generator object's execution-state pointer and own clones by
    refcount (see JSTimeTravelHooks.gen_fork). The clone is opaque to the host (JSGeneratorData is engine-internal). */

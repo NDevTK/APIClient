@@ -43,16 +43,14 @@ typedef enum {
 } EndpointBodyKind;
 
 /* A byte range of the body the page did not determine (ECMAScript §10.4.5.18 TypedArraySetElement's record of an unknown
-   written into a buffer): `known` where the bytes there are the unknown's example and not ones nobody wrote, `text` where
-   they are its whole UTF-8, `root` its delivery root, `ident` its identity, whose domain the record states, `read` the
-   member read it is computed from and `member` that member's name, each NULL for none, and `shape` its display spelling, never NULL. Sorted and
-   disjoint. */
-typedef struct { size_t off, len; bool known, text; const char *shape, *root, *ident, *read, *member; } EndpointBodySpan;
+   written into a buffer): `known` where the bytes there are the unknown's example and not ones nobody wrote, `root` its
+   delivery root and `ident` its identity, whose domain the record states, each NULL for none, and `shape` its display
+   spelling, never NULL. Sorted and disjoint. */
+typedef struct { size_t off, len; bool known; const char *shape, *root, *ident; } EndpointBodySpan;
 
 /* The request body the page composed. `mime` is the content type the request sends (the header list's, else the one
    Fetch §5.4 "Request class" step 37.4 extracts) and decides how the text is read: a JSON MIME type (MIME Sniffing §4.6
-   "MIME type groups"), `application/x-www-form-urlencoded`, `text/plain`, which is read as JSON where it is one, or a wire format
-   (solver/body_wire.h).
+   "MIME type groups"), `application/x-www-form-urlencoded`, or `text/plain`, which is read as JSON where it is one.
    `text` is the unknown an EPB_SHAPE body is, JS_UNDEFINED for every other kind; `node` the body as the structure the
    producer composed it from (solver/body_node.h) in `encoding`, NULL where it is left to be read off the text. Borrowed
    for the call. Every one is made by endpoint_body, which sets every field, and a producer then writes the ones it has

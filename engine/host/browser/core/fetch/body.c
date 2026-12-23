@@ -77,12 +77,17 @@ static int g_body_iface_n;
 
 /* …AND WHAT ONE SPAN OWNS, for the same reason: the element visit and the finalizer's loop walk this one list.
    Each is `char *` and none carries a length, which is why the visit reads one off the string. */
-#define BODY_SPAN_OWNED(STR) STR(shape) STR(root) STR(ident) STR(read) STR(member)
+#define BODY_SPAN_OWNED(STR) STR(shape) STR(root) STR(ident)
 
-/* One span's own strings, declared to whichever consumer `v->array` is driving. `v->buf` copies a block of a stated size
-   and a string carries none, so its length is read off it, before the operation runs: the clone's walk reads the
-   original's and every later walk the copy's, one number either way. A NULL string is declared with 0, which every
-   operation passes over. */
+/* ONE SPAN'S OWN TWO STRINGS, declared to whichever consumer `v->array` is driving.
+   THE LENGTH IS READ OFF THE STRING ITSELF, because `v->buf` copies a block of a STATED size and a span's
+   strings carry no length field. It is read before the operation runs, so the clone's walk reads the
+   ORIGINAL's length and every later walk reads the copy's — one number either way, since a block this walk
+   copies is copied whole.
+   `root` and `ident` may be NULL, and 0 is the size a null slot is declared with: the clone returns early on it, the teardown frees nothing,
+   and the fingerprint reads a null pointer beside a zero. `shape` is never NULL and is declared the same way
+   rather than through an unguarded strlen, because the two differ in a fact body.h asserts and not in how
+   they are owned. */
 static void body_span_elem_visit(JSContext *ctx, void *elem, JSStepVisit *v)
 {
     BodySpan *s = elem;
@@ -179,48 +184,19 @@ void body_state_visit(JSContext *ctx, BodyState *b, JSStepVisit *v)
 #undef A
 }
 
-/* Which bytes of the body the page did not determine, read off the buffer source's span record at the one moment the host
-   still holds the page's object: one row per unknown run (JS_BufferSourceExampleUnknowns). The runs are the examples'
-   world's, since the bytes are what the request sends in it: a part an encoder copied to an offset it computed stands
-   where that offset's example puts it, and a write at an offset with no example reads as one row over the body. Adjacent
-   rows spelling one shape are one row: a page writing a field byte by byte derives every byte from one operand through
-   one operation. */
-static char *span_text(JSContext *ctx, const char *s)
-{
-    char *own = s ? js_strdup(ctx, s) : NULL;
-
-    CHECK(!s || own, "body: OOM recording which bytes of a request body are unknown input");
-    return own;
-}
-
-/* Whether the run `u` of the window `bytes` is the whole UTF-8 encoding of the unknown's example. */
-static bool span_whole_text(JSContext *ctx, const JSUnknownPiece *u, const uint8_t *bytes)
-{
-    JSValue ex;
-    const char *s;
-    size_t n = 0;
-    bool whole;
-
-    if (!u->codec || strcmp(u->codec, "TextEncoder.encode") || u->image_pos) return false;
-    ex = concolic_example_string(ctx, u->unknown);
-    if (JS_IsUndefined(ex)) return false;
-    ex = JS_ToScalarValueString(ctx, ex);
-    s = JS_IsException(ex) ? NULL : JS_ToCStringLen(ctx, &n, ex);
-    CHECK(s, "body: OOM reading the text a run of a request body encodes");
-    whole = n == u->length && !memcmp(s, bytes + u->offset, n);
-    JS_FreeCString(ctx, s);
-    JS_FreeValue(ctx, ex);
-    return whole;
-}
-
+/* Which bytes of the body the page did not determine, read off the buffer source's span record at the one
+   moment the host still holds the page's object: one row per unknown run (JS_BufferSourceUnknowns, the
+   recency and witness rules the element read applies), so a codec image is one row over its range, and an
+   ArrayBuffer or DataView body is covered as a view is. An unknown-index write covers the whole buffer and so
+   reads as one row over the body. Adjacent rows spelling one shape are one row: a page writing a field byte
+   by byte derives every byte from one operand through one operation. */
 static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
 {
     JSUnknownPiece *u = NULL;
-    int n = JS_BufferSourceExampleUnknowns(ctx, src, &u), i;
+    int n = JS_BufferSourceUnknowns(ctx, src, &u), i;
 
     for (i = 0; i < n; i++) {
-        const bool text = span_whole_text(ctx, &u[i], (const uint8_t *)b->bytes);
-        JSValue el = text ? JS_DupValue(ctx, u[i].unknown) : concolic_buffer_run(ctx, &u[i], (const uint8_t *)b->bytes);
+        JSValue el = concolic_buffer_run(ctx, &u[i], (const uint8_t *)b->bytes);
         const char *shape = concolic_shape_c(el);
         size_t off = u[i].offset, len = u[i].length;
         const bool known = concolic_example_present(el);
@@ -231,7 +207,7 @@ static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
         CHECK(shape != NULL, "an unknown byte of a request body reached the surface with no display shape — "
                              "the shape is the whole of what the span says about where those bytes came from");
         if (b->nspan > 0 && b->span[b->nspan - 1].off + b->span[b->nspan - 1].len == off &&
-            !text && !b->span[b->nspan - 1].text && b->span[b->nspan - 1].known == known && !strcmp(b->span[b->nspan - 1].shape, shape)) {
+            b->span[b->nspan - 1].known == known && !strcmp(b->span[b->nspan - 1].shape, shape)) {
             b->span[b->nspan - 1].len += len;
             js_free(ctx, b->span[b->nspan - 1].ident);   /* a run of several values is no one value */
             b->span[b->nspan - 1].ident = NULL;
@@ -260,13 +236,21 @@ static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
             s = &b->span[b->nspan++];
             s->off = off;
             s->len = len;
+            s->shape = js_strdup(ctx, shape);
+            CHECK(s->shape != NULL, "body: OOM copying the provenance of an unknown byte of a request body");
             s->known = known;
-            s->text = text;
-            s->shape = span_text(ctx, shape);
-            s->root = span_text(ctx, concolic_root_c(el));
-            s->ident = span_text(ctx, concolic_ident_c(el));
-            s->read = span_text(ctx, concolic_read_c(el));
-            s->member = span_text(ctx, concolic_read_name_c(el));
+            {
+                const char *root = concolic_root_c(el);
+
+                s->root = root ? js_strdup(ctx, root) : NULL;
+                CHECK(!root || s->root, "body: OOM copying the root of an unknown byte of a request body");
+            }
+            {
+                const char *ident = concolic_ident_c(el);
+
+                s->ident = ident ? js_strdup(ctx, ident) : NULL;
+                CHECK(!ident || s->ident, "body: OOM copying the identity of an unknown byte of a request body");
+            }
         }
         JS_FreeValue(ctx, el);
     }

@@ -5,13 +5,11 @@
 
 use std::fmt::Write as _;
 
-use apiclient_view::body::{
-    ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Span, Wire,
-};
+use apiclient_view::body::{ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Span};
 use apiclient_view::endpoint::ObservedRequest;
 use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Header, Param, Provenance, Root};
 
-use crate::{plain_words, wire_body};
+use crate::plain_words;
 
 /// What a value of the request is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -277,8 +275,7 @@ impl RequestText {
             let container = match &n.value {
                 NodeValue::Object(k) | NodeValue::Fields(k) => Some((*k, '{', '}')),
                 NodeValue::Array(k) => Some((*k, '[', ']')),
-                // JSON text holds none of these, and their encodings are written elsewhere.
-                NodeValue::Bytes(_) | NodeValue::Message(_) | NodeValue::Frames(_) => None,
+                NodeValue::Bytes(_) => None,
                 NodeValue::Leaf(leaf) => {
                     let (s, m) = self.json_leaf(leaf, &wanted);
                     text.push_str(&s);
@@ -438,51 +435,6 @@ impl RequestText {
         }
     }
 
-    /// A message's records, one a line and two spaces a level, each by its field's number.
-    fn wire(&mut self, b: &Composed) -> Vec<Line> {
-        let mut lines = Vec::new();
-        for n in &b.nodes[1..] {
-            let label = wire_body::label(n).unwrap_or_else(|| "message".to_owned());
-            let wanted = match (&n.member, n.wire) {
-                (Some(m), _) => m.clone(),
-                (None, Some(Wire::Field { number, .. })) => format!("field-{number}"),
-                _ => "message".to_owned(),
-            };
-            let (value, mark) = match &n.value {
-                NodeValue::Leaf(leaf) => {
-                    let (s, m) = self.json_leaf(leaf, &wanted);
-                    (s, Some(m))
-                }
-                NodeValue::Bytes(spans) => {
-                    let known = wire_body::bytes_of(spans);
-                    let mark = match (&known, spans.iter().any(|s| s.unknown.is_some())) {
-                        (None, _) => Mark::Unknown,
-                        (Some(_), true) => Mark::Example,
-                        (Some(_), false) => self.known,
-                    };
-                    let hex =
-                        |v: Vec<u8>| v.iter().map(|x| format!(" {x:02x}")).collect::<String>();
-                    let mut s = known.map_or(format!(" <{wanted}>"), hex);
-                    if let Some(t) = &n.may_be_text {
-                        let _ = write!(s, " (as text: {})", quoted(t));
-                    }
-                    if !n.packed.is_empty() {
-                        let _ = write!(s, " (as a list of numbers: {})", n.packed.join(", "));
-                    }
-                    (format!("bytes{s}"), Some(mark))
-                }
-                _ => (String::new(), None),
-            };
-            lines.push(Line {
-                mark,
-                text: format!("{}{label}: {value}", "  ".repeat(n.depth - 1))
-                    .trim_end()
-                    .to_owned(),
-            });
-        }
-        lines
-    }
-
     fn compose_body(&mut self, b: &Composed, mime: Option<&str>) {
         let table = |entries: &[(String, String, Mark, &Node)]| -> Vec<Line> {
             entries
@@ -499,20 +451,6 @@ impl RequestText {
         let text = match (b.encoding, &b.nodes[0].value) {
             (_, NodeValue::Bytes(spans)) => {
                 self.body = Some(self.bytes(spans));
-                return;
-            }
-            (Encoding::Protobuf | Encoding::Grpc | Encoding::GrpcText, _) => {
-                use base64::Engine as _;
-                self.body_lines = self.wire(b);
-                let b64 = base64::engine::general_purpose::STANDARD;
-                self.body = Some(match (wire_body::encode(b), b.encoding) {
-                    (Some(v), Encoding::GrpcText) => Payload::Text(b64.encode(v)),
-                    (Some(v), _) => Payload::Bytes(b64.encode(v)),
-                    (None, _) => {
-                        let lines = self.body_lines.iter().map(|l| l.text.as_str());
-                        Payload::Text(lines.collect::<Vec<_>>().join("\n"))
-                    }
-                });
                 return;
             }
             (Encoding::Json, _) => {
@@ -942,10 +880,6 @@ mod tests {
                 text: n.to_owned(),
                 spans: Vec::new(),
             }),
-            wire: None,
-            member: None,
-            packed: Vec::new(),
-            may_be_text: None,
             value,
             submitter: false,
             filename: None,

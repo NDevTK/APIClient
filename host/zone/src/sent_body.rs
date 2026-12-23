@@ -29,10 +29,6 @@ fn node(depth: usize, name: Option<String>, value: NodeValue) -> Node {
             text,
             spans: Vec::new(),
         }),
-        wire: None,
-        member: None,
-        packed: Vec::new(),
-        may_be_text: None,
         value,
         submitter: false,
         filename: None,
@@ -325,7 +321,7 @@ mod tests {
                     NodeValue::Leaf(l) => {
                         format!("{:?} {}", l.kind, l.spans[0].text.as_deref().expect("text"))
                     }
-                    other => unreachable!("a sent body is read as no {other:?}"),
+                    NodeValue::Bytes(_) => "bytes".to_owned(),
                 };
                 let name = n.name.as_ref().map_or("", |m| m.text.as_str());
                 format!("{} {name}={v}", n.depth)

@@ -762,9 +762,13 @@ static int JS_SetPropertyValueAt(JSContext *ctx, JSValueConst this_obj,
        STORED — while every integer the unknown could actually be IS a canonical numeric index. The serializer's
        buffer was silently short, the request was still built, and solver/endpoint.c recorded it under EPB_SENT
        as bytes the page sent, which a reviewer REPLAYS.
-       The answer is a span with no offset (js_ab_span_set_any): every read inside its range then answers unknown, since
-       answering the block's stale byte is the one error that may never be made. The write is made at the index's example
-       too, where it has one, for a reader that asks what the buffer holds in the examples' world.
+       THE ANSWER IS A SPAN WITH NO OFFSET, AND IT NEEDS NO NEW MECHANISM. The record the VALUE arm keeps
+       already separates the BYTES from the FACT, so a write whose offset is unknown is a fact with no offset:
+       nothing is written to the block, because there is no offset to write at, and the span is the whole of
+       what the store leaves behind. Every read inside the span's range then answers UNKNOWN — see
+       js_ab_span_get for why answering the block's stale byte is the one error that may never be made, and why
+       forking over "does this span cover offset n" is refused for exactly the reason the write-side
+       per-position fork was.
        THE NAMED PROPERTY IS NOT WRITTEN EITHER, which is the half that makes this a fix rather than an
        addition: leaving it would keep the wrong arm alive beside the right one, and a `buf[x]` read would then
        find a slot whose value no byte-consumer can see. `prop` and `val` are consumed here exactly as the slow
@@ -782,24 +786,8 @@ static int JS_SetPropertyValueAt(JSContext *ctx, JSValueConst this_obj,
            later read with the VALUE's identity, because that is the source an @S candidate is injected at; a
            concrete `y` leaves nothing to carry, and the read derives from the unknown OFFSET instead, which is
            the honest statement that what is unknown about the element is WHICH BYTE IT IS. */
-        bool stored = false;
-        JSValue at = js_concolic_held(prop) ? js_concolic_operand(ctx, prop) : JS_UNDEFINED;
-        double d = 0;
-
-        /* An object's conversion is the page's code, which no C frame runs. */
-        if (JS_IsNumber(at) && JS_ToFloat64(ctx, &d, at) == 0 &&
-            (js_value_is_concolic(val) || !js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))) {
-            stored = true;
-            if (d >= 0 && d < tap->u.array.count && d == trunc(d) &&
-                JS_SetPropertyValue(ctx, this_obj, js_uint32((uint32_t)d), js_dup(val), flags) < 0) {
-                JS_FreeValue(ctx, prop);
-                JS_FreeValue(ctx, val);
-                return -1;
-            }
-        }
-        JS_FreeValue(ctx, at);
         js_ab_span_set_any(ctx, tap->u.typed_array->buffer, prop,
-                           js_value_is_concolic(val) ? val : JS_UNINITIALIZED, stored);
+                           js_value_is_concolic(val) ? val : JS_UNINITIALIZED);
         JS_FreeValue(ctx, prop);
         JS_FreeValue(ctx, val);
         /* 10.4.5.5 [[Set]] returns true and 10.4.5.3 step 1.g returns true: a store the spec skips still

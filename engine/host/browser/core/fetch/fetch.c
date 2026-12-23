@@ -28,7 +28,6 @@
 #include "core/fetch/headers.h"
 #include "core/fetch/port_blocking.h"
 #include "core/fetch/body.h"
-#include "core/fetch/body_endpoint.h"
 #include "core/byte_reader.h"   /* Infra's parse JSON from bytes */
 #include "core/fetch/response.h"
 #include "core/events/event_target.h"   /* §8.1.4.7's listener at the global */
@@ -2162,6 +2161,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         EndpointBody eb = endpoint_body(NULL, NULL, 0, EPB_UNSTATED);
         const EndpointBody *ebp = NULL;
         EndpointBodySpan *espan = NULL;
+        int nespan = 0;
         char *body_ct = NULL;
         const char *ext_mime = NULL;   /* step 37.4's type, used only where the list names none */
         if (hl.n) {
@@ -2177,7 +2177,38 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         if (body_kind == BODY_BYTES || body_kind == BODY_SHAPE) {
             body_ct = header_list_get(&hl, "content-type");
             if (!body_ct && !JS_IsUndefined(s->body_mime)) ext_mime = JS_ToCString(ctx, s->body_mime);
-            eb = body_state_endpoint(&s->body, body_ct ? body_ct : ext_mime, &espan);
+            const BodySpan *bs = body_state_spans(&s->body, &nespan);
+
+            eb.mime = body_ct ? body_ct : ext_mime;
+            eb.bytes = body_bytes;
+            eb.len = body_bytes_len;
+            if (nespan > 0) {
+                int k;
+
+                espan = js_malloc(ctx, sizeof(*espan) * (size_t)nespan);
+                if (!espan) {
+                    free(body_ct);
+                    if (ext_mime) JS_FreeCString(ctx, ext_mime);
+                    js_free(ctx, eh);
+                    header_list_free(&hl);
+                    return -1;
+                }
+                for (k = 0; k < nespan; k++) {
+                    espan[k].off = bs[k].off;
+                    espan[k].len = bs[k].len;
+                    espan[k].known = bs[k].known;
+                    espan[k].shape = bs[k].shape;
+                    espan[k].root = bs[k].root;
+                    espan[k].ident = bs[k].ident;
+                }
+            }
+            eb.span = espan;
+            eb.nspan = nespan;
+            /* What the bytes are: the shape of an unknown, a block with unknown parts, or what is sent. A block
+               with unknown parts is no payload, since the bytes of a part without an example are ones that
+               nobody wrote. A shape has no parts, which the surface asserts. */
+            eb.kind = body_kind == BODY_SHAPE ? EPB_SHAPE : (nespan > 0 ? EPB_EXAMPLE : EPB_SENT);
+            eb.text = s->body.unknown;
             ebp = &eb;
         }
         /* Counts the offer and not the record, which the surface may suppress. */
@@ -2204,7 +2235,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         }
         if (ext_mime) JS_FreeCString(ctx, ext_mime);
         free(body_ct);
-        free(espan);
+        js_free(ctx, espan);
         js_free(ctx, eh);
     }
     /* A batch request's body names requests that the page composed too (`multipart/mixed`), each recorded with
