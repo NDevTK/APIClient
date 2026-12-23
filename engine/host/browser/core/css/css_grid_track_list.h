@@ -63,7 +63,14 @@ typedef struct {
     bool              auto_fit;
     CssGridLineName  *names;    /* in line order, owned; `nnames` of them */
     size_t            nnames;
+    bool              subgrid;   /* css-grid-2 §7.2's `subgrid <line-name-list>?`: `n` counts its `<line-names>`, which `names`
+                                    are of, and the `<auto-repeat>` is one of names; there are no `tracks` */
 } CssGridTrackList;
+
+/* The names of line `line` of a subgrid of `lines` lines, by its `<line-name-list>` with the repetition of `auto-fill` counted
+   to fill them ("falling back to 0 if the span is already fulfilled"): those of the answered `<line-names>` in `list->names`;
+   SIZE_MAX where the list names no more lines. */
+size_t css_grid_subgrid_line(const CssGridTrackList *list, size_t lines, size_t line);
 
 /* `text` against §7.2's `<track-list>`, lengths absolutized with `font` and `realm` as css_length.h's parse
    does. False for `none` and for text outside the grammar, with `*out` empty either way. */
