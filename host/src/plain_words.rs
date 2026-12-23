@@ -33,6 +33,30 @@ fn over(o: &[Over]) -> String {
         .join(" and ")
 }
 
+/// What stopped a search's payloads, for the engine's word (solver/solve.c's search_why); a word this build does not
+/// know is shown as it stands.
+pub fn stopped(why: &str) -> &str {
+    match why {
+        "source-encodes" => "the browser encodes the characters a payload needs in this input",
+        "origin-not-ownable" => "the page only takes messages from a site the attacker cannot own",
+        "scheme-decided" => {
+            "the page writes the start of the address, so it cannot become a script"
+        }
+        "scheme-not-javascript" => {
+            "the page begins the address with another scheme than javascript:"
+        }
+        "script-no-escape" | "no-escape" => {
+            "nothing the input can hold leaves the text it is put in"
+        }
+        "policy" => "the page's own policy refused every payload",
+        "page-check" => "a check of the page turned every payload away",
+        "not-reached" => "no run carried the input as far as the sink",
+        "changed-on-the-way" => "the page changed every payload before the sink",
+        "did-not-run" => "payloads arrived whole and none of them ran",
+        word => word,
+    }
+}
+
 /// A state a path assumed that this visit did not have, in a record of `origin`.
 pub fn assumption(a: &Assumption, origin: &str) -> String {
     let what = source(&a.name, origin);
