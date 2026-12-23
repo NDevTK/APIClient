@@ -37,6 +37,8 @@ static void probes_triggered(const char *js, Probe *tab, int *n) {
           "no run handed only the attacker's address sent the request", 1 },
         { "tr-both-proven", "/api/tr-both", "triggered", "\"verification\":\"verified\"",
           "no run handed the message after the person's click sent the request", 1 },
+        { "tr-never", "/api/tr-never", "unproven", "\"verification\":\"",
+          "NOT REACHED, or a request no address of an attacker's sends reads triggered" },
     };
     Probe rows[COUNTOF(ROW)];
 

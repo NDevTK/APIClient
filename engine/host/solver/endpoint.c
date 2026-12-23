@@ -2668,6 +2668,7 @@ void endpoint_verify_alias(const char *key, const char *of) {
                 g_eps[i].wit[j].verify != WIT_VERIFY_VERIFIED) {
                 g_eps[i].wit[j].verify = WIT_VERIFY_VERIFIED;
                 endpoint_witness_touch(i, j);
+                endpoint_touch(i);   /* whose part of an attacker rests on it (endpoint_part_proven) */
             }
     }
     if (g_verified_n >= g_verified_cap) {
@@ -2732,7 +2733,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
             if (strcmp(path, vp) ||
                 (w->vpiece != WIT_VPIECE_PATH && !verify_piece_rooted(w, concolic_root_c(url), hdrs, nhdrs, body)))
                 continue;
-            if (w->verify != WIT_VERIFY_VERIFIED) endpoint_witness_touch(i, j);
+            if (w->verify != WIT_VERIFY_VERIFIED) { endpoint_witness_touch(i, j); endpoint_touch(i); }
             w->verify = WIT_VERIFY_VERIFIED;
             raised = 1;
         }
@@ -3225,13 +3226,20 @@ static void endpoint_part_triggered(Endpoint *e, char *trigger) {
     endpoint_touch((int)(e - g_eps));
 }
 
+/* Whether a run handed only what an attacker does sent `e`'s request. */
+static int endpoint_part_proven(const Endpoint *e) {
+    for (int i = 0; i < e->nwit; i++) if (!e->wit[i].gone && e->wit[i].verify == WIT_VERIFY_VERIFIED) return 1;
+    return 0;
+}
+
 /* The part of an attacker in `e`'s request (endpoint.h's `attackerPart`). */
 static void endpoint_part_json(JsonBuf *b, const Endpoint *e) {
     int unacted;
     const int opened = request_opened(e, &unacted), shaped = endpoint_marked(e);
 
     json_buf_raw(b, "{"); json_buf_key(b, "part");
-    json_buf_str(b, shaped ? "shaped" : opened ? "opened" : e->ntriggers ? "triggered" : "none");
+    json_buf_str(b, shaped ? "shaped" : opened ? "opened" : !e->ntriggers ? "none"
+                    : endpoint_part_proven(e) ? "triggered" : "unproven");
     json_buf_raw(b, ","); json_buf_key(b, "victimAct"); json_buf_raw(b, opened ? unacted ? "false" : "true" : "null");
     json_buf_raw(b, ","); json_buf_key(b, "triggers"); json_buf_raw(b, "[");
     for (int k = 0; !shaped && !opened && k < e->ntriggers; k++) {
