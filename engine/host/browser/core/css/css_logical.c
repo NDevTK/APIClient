@@ -220,12 +220,6 @@ static const struct { const char *name; CssLogicalGroup group; LgRole role; } LG
     { "overscroll-behavior-inline", CSS_LOGICAL_GROUP_OVERSCROLL, LG_INLINE_DIM },
     { "overscroll-behavior-block",  CSS_LOGICAL_GROUP_OVERSCROLL, LG_BLOCK_DIM  },
 
-    /* css-sizing-4 §5.1's `Logical property group: contain-intrinsic-size`. */
-    { "contain-intrinsic-width",       CSS_LOGICAL_GROUP_CONTAIN_INTRINSIC, LG_HORIZONTAL },
-    { "contain-intrinsic-height",      CSS_LOGICAL_GROUP_CONTAIN_INTRINSIC, LG_VERTICAL   },
-    { "contain-intrinsic-inline-size", CSS_LOGICAL_GROUP_CONTAIN_INTRINSIC, LG_INLINE_DIM },
-    { "contain-intrinsic-block-size",  CSS_LOGICAL_GROUP_CONTAIN_INTRINSIC, LG_BLOCK_DIM  },
-
     /* css-logical-1 §4.6 "Flow-Relative Corner Rounding" — `Logical property group: border-radius`. */
     { "border-top-left-radius",     CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_TOP_LEFT },
     { "border-top-right-radius",    CSS_LOGICAL_GROUP_BORDER_RADIUS, LG_TOP_RIGHT },

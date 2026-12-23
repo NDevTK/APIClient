@@ -9,7 +9,6 @@
 #include "core/canvas/image_data.h"
 #include "core/canvas/path_2d.h"
 #include "core/console/console.h"
-#include "core/display_lock/display_lock.h"
 #include "core/intl/intl.h"
 #include "core/intl/system_time_zone.h"
 #include "core/crypto/crypto.h"
@@ -352,7 +351,6 @@ static void d_dom_rect_list(JSContext *c, const PlatformAgent *a) { (void)a; dom
 static void d_dom_string_list(JSContext *c, const PlatformAgent *a) { (void)a; dom_string_list_init(c); }
 static void d_element(JSContext *c, const PlatformAgent *a) { (void)a; element_init(c); }
 static void d_intersection_observer(JSContext *c, const PlatformAgent *a) { (void)a; intersection_observer_init(c); }
-static void d_display_lock(JSContext *c, const PlatformAgent *a) { (void)a; display_lock_init(c); }
 static void d_resize_observer(JSContext *c, const PlatformAgent *a) { (void)a; resize_observer_init(c); }
 static void d_font_face(JSContext *c, const PlatformAgent *a) { (void)a; font_face_init(c); }
 static void d_css_font_selector(JSContext *c, const PlatformAgent *a) { (void)a; css_font_selector_init(c); }
@@ -606,7 +604,6 @@ static void r_rendering(JSRuntime *rt) { rendering_free(rt); }
 static void r_document(JSRuntime *rt) { document_agent_free(rt); }
 static void r_element(JSRuntime *rt) { element_free(rt); }
 static void r_intersection_observer(JSRuntime *rt) { intersection_observer_free(rt); }
-static void r_display_lock(JSRuntime *rt) { display_lock_free(rt); }
 static void r_resize_observer(JSRuntime *rt) { resize_observer_free(rt); }
 static void r_font_face(JSRuntime *rt) { font_face_free(rt); }
 static void r_css_font_selector(JSRuntime *rt) { css_font_selector_free(rt); }
@@ -717,7 +714,6 @@ static void i_animation(JSContext *c, JSValueConst g, const PlatformDocument *d)
 static void i_simple_dialogs(JSContext *c, JSValueConst g, const PlatformDocument *d) { (void)d; simple_dialogs_install(c, g); }
 static void i_dom_rect_list(JSContext *c, JSValueConst g, const PlatformDocument *d) { (void)d; dom_rect_list_install(c, g); }
 static void i_intersection_observer(JSContext *c, JSValueConst g, const PlatformDocument *d) { (void)d; intersection_observer_install(c, g); }
-static void i_display_lock(JSContext *c, JSValueConst g, const PlatformDocument *d) { (void)d; display_lock_install(c, g); }
 static void i_resize_observer(JSContext *c, JSValueConst g, const PlatformDocument *d) { (void)d; resize_observer_install(c, g); }
 static void i_document(JSContext *c, JSValueConst g, const PlatformDocument *d)
 {
@@ -1159,8 +1155,6 @@ static const PlatformComponent PLATFORM[] = {
        (through node_init), and every entry it queues carries three DOMRects minted in the observed element's realm.
        Its prototype chains to Object.prototype. */
     { "intersection_observer", d_intersection_observer, i_intersection_observer, r_intersection_observer },
-    /* css-contain-2 §4's content-visibility, after `event`: its own event's prototype chains to Event.prototype. */
-    { "display_lock",        d_display_lock,        i_display_lock, r_display_lock },
     /* Resize Observer, after `element`: its declaration brands `observe(Element target)` and `unobserve(Element
        target)` against the Node class and narrows both to `element_is`, so an earlier row would hand them a class
        id of zero. §3.4.4 step 6's DOMRectReadOnly and §3.4.6's ErrorEvent are minted at run time, so neither
@@ -1370,7 +1364,6 @@ static const struct { const char *name, *component; IdlExposure exposure; } PLAT
        declares and installs them. Real bundles construct both unguarded (`new FontFace(`, `new ResizeObserver(`),
        so a missing install is a ReferenceError that ends the script and every endpoint behind it. */
     { "FontFace",              "font_face" },
-    { "ContentVisibilityAutoStateChangeEvent", "display_lock" },
     { "ResizeObserver",        "resize_observer" },
     { "ResizeObserverEntry",   "resize_observer" },
     { "ResizeObserverSize",    "resize_observer" },

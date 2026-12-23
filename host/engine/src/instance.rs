@@ -55,12 +55,14 @@ pub(crate) const HOST_HEADROOM_BYTES: u64 = 128 << 20;
 /// instance's memory and the channel, so the process allocates nothing beside them however large the blob,
 /// since a write is a sale's at the RAM floor: `write` sends `parts` as one blob and answers its key, 0 where
 /// the zone refused; `read` hands `sink` the `len` bytes at `off` of blob `key` in order and answers false,
-/// having handed none, where the zone refused; `drop` is unanswered.
+/// having handed none, where the zone refused; `drop` is unanswered. The platform's room is asked for the same way.
 #[derive(Clone, Copy)]
 pub struct Storage {
     pub write: fn(parts: &[&[u8]]) -> u64,
     pub read: SpillRead,
     pub drop: fn(key: u64, len: u64),
+    /// Asks the zone for room for `bytes` more, waiting for it, and answers what the process may commit now.
+    pub room: fn(bytes: u64) -> u64,
 }
 
 pub type SpillRead = fn(key: u64, off: u64, len: u64, sink: &mut dyn FnMut(&[u8])) -> bool;
@@ -113,15 +115,24 @@ impl Host {
 /// browser's WebAssembly.Memory grow fails when the OS refuses the commit: memory.grow answers -1, which
 /// emscripten's resize reads as the refusal ram_limit.c's growth-refused edge records, so the engine meets its
 /// RAM floor there and not at the kernel's limit, which the process's own allocations meet too. The wall is the
-/// platform's, so the engine's own accounting of it is not trusted to keep under it.
+/// platform's, so the engine's own accounting of it is not trusted to keep under it. The zone is asked before a refusal, and the
+/// instance waits while it takes room from others of its own (session.rs's make_room). A sixteenth of the heap is asked beside the
+/// growth, so a heap that grows by single pages asks a few times over its life.
 impl ResourceLimiter for Host {
     fn memory_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        Ok(desired as u64 <= self.wall())
+        let (heap, desired) = (current as u64, desired as u64);
+        if self.room.is_some() && desired > self.wall() && desired <= self.ceiling {
+            self.room = Some(RoomGrant {
+                bytes: (self.storage.room)(desired - heap + heap / 16),
+                heap,
+            });
+        }
+        Ok(desired <= self.wall())
     }
 
     fn table_growing(
@@ -181,8 +192,11 @@ pub fn runtime_config() -> Config {
 }
 
 pub(crate) fn engine() -> Engine {
-    Engine::new(&runtime_config())
-        .unwrap_or_else(|e| panic!("wasmtime refused its configuration: {e:?}"))
+    #[cfg_attr(not(windows), expect(unused_mut, reason = "Windows alone changes it"))]
+    let mut config = runtime_config();
+    #[cfg(windows)]
+    config.with_custom_code_memory(Some(std::sync::Arc::new(MappedCode)));
+    Engine::new(&config).unwrap_or_else(|e| panic!("wasmtime refused its configuration: {e:?}"))
 }
 
 /// The compiler of the engine module: `runtime_config` for every machine of this host's platform, never for the CPU it
@@ -208,6 +222,51 @@ pub(crate) fn compile_bytes(wasm: &[u8]) -> Vec<u8> {
     compiler().precompile_module(wasm).unwrap_or_else(|e| {
         panic!("the engine module did not compile under this host's runtime configuration: {e:?}")
     })
+}
+
+/// The compiled module as the zone gives it to an engine process (apiclient_sandbox::CodeFile).
+pub enum Compiled {
+    Open(std::fs::File),
+    Sent(Vec<u8>),
+}
+
+/// The module `compiled` holds. An open one is mapped, so every engine process runs the same pages: privately on Linux, where
+/// wasmtime makes only the text executable and maps the linear memory's first content from the file too.
+///
+/// # Safety
+/// `Module::deserialize`'s: the bytes are `compile_bytes`'s, and nothing writes an open file.
+unsafe fn load(engine: &Engine, compiled: Compiled) -> wasmtime::Result<Module> {
+    match compiled {
+        // SAFETY: the caller's.
+        Compiled::Sent(bytes) => unsafe { Module::deserialize(engine, bytes) },
+        // SAFETY: the caller's.
+        #[cfg(not(windows))]
+        Compiled::Open(file) => unsafe { Module::deserialize_open_file(engine, file) },
+        // wasmtime maps a file on Windows writable and executable at first, so the sandbox maps it.
+        #[cfg(windows)]
+        Compiled::Open(file) => {
+            let code = apiclient_sandbox::map_code(file)?;
+            // SAFETY: the caller's, and the mapping stands for the life of the process.
+            unsafe { Module::deserialize_raw(engine, code) }
+        }
+    }
+}
+
+/// How the text of a module becomes executable where the sandbox mapped it (`load`).
+#[cfg(windows)]
+struct MappedCode;
+
+#[cfg(windows)]
+impl wasmtime::CustomCodeMemory for MappedCode {
+    fn required_alignment(&self) -> usize {
+        4096
+    }
+    fn publish_executable(&self, at: *const u8, len: usize) -> wasmtime::Result<()> {
+        Ok(apiclient_sandbox::make_code_executable(at, len)?)
+    }
+    fn unpublish_executable(&self, at: *const u8, len: usize) -> wasmtime::Result<()> {
+        Ok(apiclient_sandbox::make_code_readable(at, len)?)
+    }
 }
 
 /// The GC heap a store holds from its creation: one of its 64 KiB pages, room for over a thousand of the 40-byte
@@ -252,14 +311,15 @@ impl EngineInstance {
     /// its constructors. Only a locked-down engine process holds a `Locked`, so no instance runs outside one.
     pub fn new(
         _sandbox: &apiclient_sandbox::Locked,
-        compiled: &[u8],
+        compiled: Compiled,
         host: Host,
     ) -> EngineInstance {
         take_the_process_instance();
         let engine = engine();
-        // SAFETY: `compiled` is `compile_bytes`'s output in a binary identical to this one, sent by the zone, the
-        // trusted side of the channel; wasmtime checks its header against this engine's configuration.
-        let module = unsafe { Module::deserialize(&engine, compiled) }.unwrap_or_else(|e| {
+        // SAFETY: `compiled` is `compile_bytes`'s output in a binary identical to this one, from the zone, the trusted side of
+        // the channel, and as a file no process can write it (apiclient_sandbox::CodeFile); wasmtime checks its header against
+        // this engine's configuration.
+        let module = unsafe { load(&engine, compiled) }.unwrap_or_else(|e| {
             panic!("the zone's compiled engine module did not deserialize: {e:?}")
         });
         let mut store = store(&engine, host);
@@ -425,6 +485,7 @@ pub(crate) const NO_STORAGE: Storage = Storage {
     write: |_| 0,
     read: |_, _, _, _| false,
     drop: |_, _| {},
+    room: |_| 0,
 };
 
 /// Test only: a store limited as an instance's is, over a module whose memory grows when asked, for a stand-in

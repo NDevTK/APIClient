@@ -133,6 +133,32 @@ static void raster_bytes_selftest(void)
        that means NOT COMPILED IN, which no driver can tell from an engine that read nothing. */
     printf("@RASTER bytes w=%d h=%d extent=%zu nul=%zu zeros=%zu sum=%llu\n",
            s.width, s.height, n, nul_run, painted_nuls, (unsigned long long)sum_after);
+    /* A shape of more rows than a fill accumulates at once has the ink it has cut into regions of a few rows. */
+    {
+        RasterSurface once, cut;
+        RasterPath tall;
+        RasterEdges te;
+
+        raster_surface_init(&once, 300, 700);
+        raster_surface_init(&cut, 300, 700);
+        raster_path_init(&tall);
+        raster_path_move_to(&tall, 3.3, 1.7);
+        raster_path_line_to(&tall, 297.1, 340.2);
+        raster_path_line_to(&tall, 11.9, 698.6);
+        raster_path_line_to(&tall, 140.5, 351.4);
+        raster_edges_init(&te);
+        raster_path_flatten(&tall, RASTER_FLATTEN_TOLERANCE_PX, &te);
+        raster_paint_init(&paint, &once, 0.2, 0.4, 0.6, 1.0);
+        raster_fill(&te, RASTER_FILL_NONZERO, 0, 0, 300, 700, raster_paint_span, &paint);
+        raster_paint_init(&paint, &cut, 0.2, 0.4, 0.6, 1.0);
+        for (int y = 0; y < 700; y += 7) raster_fill(&te, RASTER_FILL_NONZERO, 0, y, 300, 7, raster_paint_span, &paint);
+        CHECK(raster_surface_checksum(&once) == raster_surface_checksum(&cut),
+              "a tall fill has other ink than the same fill cut into regions");
+        raster_edges_free(&te);
+        raster_path_free(&tall);
+        raster_surface_free(&once);
+        raster_surface_free(&cut);
+    }
     /* Opaque ink keeps nothing of a translucent backdrop, and a coverage just below one composites to the same
        bytes by the arithmetic of the pixels it keeps. */
     {

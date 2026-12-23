@@ -4,7 +4,6 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
-#include "core/css/css_transform.h"
 #include "core/dom/element_view.h"
 #include "core/paint/kept_paint.h"
 
@@ -38,25 +37,20 @@ void kept_paint_written(KeptPaint *k, lxb_dom_element_t *el, uint64_t writes)
 bool kept_paint_order_stands(const KeptPaint *k, uint64_t writes)
 {
     size_t groups = 0, grouped = 0;
-    ElementTable asked = { 0 };
-    bool stands = true;
 
     if (k->serial == 0 || k->all || k->writes != writes) return false;
-    /* What a written element is decides too whether the box of the 3D rendering context it is in is a group. */
-    for (size_t i = 0; i < k->written.cap; i++)
-        for (lxb_dom_element_t *el = k->written.v[i], *up; el != NULL && element_table_put(&asked, el); el = up) {
-            up = css_parent_element(el);
-            if (element_view_has_box(lxb_dom_interface_node(el)) && paint_order_groups(el)) groups++;
-            if (up != NULL && !css_transform_style_used_preserve_3d(up)) break;
-        }
+    for (size_t i = 0; i < k->written.cap; i++) {
+        lxb_dom_element_t *el = k->written.v[i];
+
+        if (el != NULL && element_view_has_box(lxb_dom_interface_node(el)) && paint_order_groups(el)) groups++;
+    }
     /* One that a member's blending made a group reads as one that stopped, and is painted whole. */
-    for (size_t o = 0; o < k->n && stands; o++)
-        if (k->v[o].step == PAINT_STEP_GROUP_BEGIN && element_table_has(&asked, k->v[o].el)) {
-            stands = paint_order_groups(k->v[o].el);
+    for (size_t o = 0; o < k->n; o++)
+        if (k->v[o].step == PAINT_STEP_GROUP_BEGIN && element_table_has(&k->written, k->v[o].el)) {
+            if (!paint_order_groups(k->v[o].el)) return false;
             grouped++;
         }
-    element_table_release(&asked);
-    return stands && groups == grouped;
+    return groups == grouped;
 }
 
 void kept_paint_index(KeptPaint *k)

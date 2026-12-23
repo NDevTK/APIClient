@@ -2014,13 +2014,6 @@ static void dlr_group_surface(const DisplayList *dl, const DisplayMark *m, doubl
     raster_surface_init_at(out, (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
 }
 
-/* A plane of a 3D rendering context as it is shown: its image where the context's outermost group is painted, what it is composited
-   at, and its depth at a pixel's centre (x, y), z[0] x + z[1] y + z[2]. */
-typedef struct {
-    RasterSurface image;
-    double        opacity, z[3];
-} DlrPlane;
-
 /* A surface marks are drawn onto: the picture itself, or an open group's image. Its pixels stand in the coordinates of one place
    at a time (dlr_stand). */
 typedef struct {
@@ -2034,12 +2027,6 @@ typedef struct {
        is sampled at. */
     double             map[9];
     int                grid;
-    /* In a 3D rendering context, the target of the context's outermost group, by its place among the open ones, else 0; the map from
-       the plane to what that one is painted onto; and of the outermost one itself, the planes shown so far, in painting order. */
-    size_t             context;
-    PlaneMap           plane;
-    DlrPlane          *shown;
-    size_t             shown_n, shown_cap;
 } DlrTarget;
 
 /* Stands `t` in the coordinates of a place `shift` up and left of the window's, or of its plane's (DisplayStand). */
@@ -2084,14 +2071,14 @@ static void dlr_map_scales(const double m[9], const double r[4], double *most, d
    more than half this is drawn from fewer points than it has pixels there. */
 #define DLR_MAP_GRID_MAX 16
 
-/* Opens group mark `m`, painted through `map` (NULL for a group on no plane) onto `target` at `s` pixels to the CSS pixel. A transformed group's image is drawn at the scale
+/* Opens group mark `m`, painted onto `target` at `s` pixels to the CSS pixel. A transformed group's image is drawn at the scale
    its map takes it to: under a map that takes whole pixels to whole pixels, a positive scale or a quarter turn with it, at
    that very scale, so its text and edges are drawn as untransformed ones are, and under any other at the whole multiple of `s`
    from twice it, which has the plane's whole pixels whole in the image. */
-static void dlr_group_open(const DisplayList *dl, const DisplayMark *m, const double *map, double s, const DisplayGroupBounds *b,
+static void dlr_group_open(const DisplayList *dl, const DisplayMark *m, double s, const DisplayGroupBounds *b,
                            const RasterSurface *target, DlrTarget *g)
 {
-    const double *own = b->rect;
+    const double *map = display_list_group_map(dl, m), *own = b->rect;
     double back[9], shown[4], most, least, area;
     RasterSurface bounds;
     double even;
@@ -2370,141 +2357,7 @@ static void dlr_backdrop(const DisplayList *dl, const DisplayMark *m, double s, 
     raster_surface_free(&image);
 }
 
-/* Takes the image of `g`, a plane of a 3D rendering context, to what is around the context, `under`, drawn at `s`, as the next of
-   the planes `of` shows, and leaves `g` an empty one for the marks that follow. A back face that is hidden is none of them. */
-static void dlr_plane_show(DlrTarget *of, DlrTarget *g, const RasterSurface *under, double s)
-{
-    RasterSurface next;
-    DlrPlane p = { .image = g->image, .opacity = floor(g->mark->opacity * 255.0 + 0.5) / 255.0 };
-
-    raster_surface_init_at(&next, g->image.x, g->image.y, g->image.width, g->image.height);
-    g->image = next;
-    if (p.image.width == 0 || p.image.height == 0 || !plane_map_depth(&g->plane, p.z) ||
-        (g->mark->one_sided && plane_map_faces_away(&g->plane))) {
-        raster_surface_free(&p.image);
-        return;
-    }
-    dlr_map_image(&p.image, g->map, g->grid, under);
-    p.z[2] += (p.z[0] + p.z[1]) * 0.5 / s;
-    p.z[0] /= s;
-    p.z[1] /= s;
-    if (of->shown_n == of->shown_cap) {
-        of->shown_cap = of->shown_cap ? of->shown_cap * 2 : 8;
-        of->shown = realloc(of->shown, of->shown_cap * sizeof *of->shown);
-        CHECK(of->shown != NULL, "out of memory for the planes of a 3D rendering context");
-    }
-    of->shown[of->shown_n++] = p;
-}
-
-static double dlr_plane_depth(const DlrPlane *p, double x, double y) { return p->z[0] * x + p->z[1] * y + p->z[2]; }
-
-/* Whether `a`, painted before `b`, is nearer than it wherever both are (1), nowhere (0), or in a part of that (-1), where the two
-   planes cut through each other. */
-static int dlr_plane_nearer(const DlrPlane *a, const DlrPlane *b)
-{
-    const double x0 = fmax(a->image.x, b->image.x), x1 = fmin(a->image.x + a->image.width, b->image.x + b->image.width) - 1.0;
-    const double y0 = fmax(a->image.y, b->image.y), y1 = fmin(a->image.y + a->image.height, b->image.y + b->image.height) - 1.0;
-    int over = 0, under = 0;
-
-    if (x1 < x0 || y1 < y0) return 0;
-    for (int k = 0; k < 4; k++) {
-        const double x = k & 1 ? x1 : x0, y = k & 2 ? y1 : y0;
-        const double d = dlr_plane_depth(a, x, y) - dlr_plane_depth(b, x, y);
-
-        if (d > PLANE_DEPTH_EPSILON) over++;
-        else if (d < -PLANE_DEPTH_EPSILON) under++;
-    }
-    return over == 0 ? 0 : under == 0 ? 1 : -1;
-}
-
-/* An order of the planes, farthest first, that holds over all of each: the first of those left that is nearer than none of the
-   others. False where there is none, since two planes cut through each other or several are each in front of the next. */
-static bool dlr_planes_order(const DlrPlane *v, size_t n, size_t *order)
-{
-    for (size_t i = 0; i < n; i++) order[i] = i;
-    for (size_t done = 0; done < n; done++) {
-        size_t at = done;
-
-        for (; at < n; at++) {
-            bool last = true;
-
-            for (size_t k = done; k < n && last; k++) {
-                const size_t a = order[at], b = order[k];
-
-                if (a == b) continue;
-                last = a < b ? dlr_plane_nearer(&v[a], &v[b]) == 0 : dlr_plane_nearer(&v[b], &v[a]) == 1;
-                /* Planes that share no pixel are in any order. */
-                if (!last && (v[a].image.x >= v[b].image.x + v[b].image.width || v[b].image.x >= v[a].image.x + v[a].image.width ||
-                              v[a].image.y >= v[b].image.y + v[b].image.height || v[b].image.y >= v[a].image.y + v[a].image.height))
-                    last = true;
-            }
-            if (last) break;
-        }
-        if (at == n) return false;
-        for (size_t first = order[at]; at > done; at--) order[at] = order[at - 1], order[at - 1] = first;
-    }
-    return true;
-}
-
-/* css-transforms-2 §4.1.2 "3D Rendering Contexts"' planes of `g` onto one image, its own, the farther before the nearer.
-   Chromium's BspTree cuts the planes that cross into parts and orders those; here each pixel orders the planes over it, so a line
-   two planes cross in has no edge pixels of both.
-   Named residual. Not covered: `mix-blend-mode` of a plane, which is composited over those behind it. Next diff builds: the blend of
-   such a plane with the planes already composited. Absence shows as: a `multiply` face of a cube drawn opaque. */
-static void dlr_planes_compose(DlrTarget *g)
-{
-    const size_t n = g->shown_n;
-    size_t *order = malloc((n ? n : 1) * sizeof *order);
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    RasterSurface out;
-
-    CHECK(order != NULL, "out of memory ordering the planes of a 3D rendering context");
-    for (size_t i = 0; i < n; i++) {
-        const RasterSurface *s = &g->shown[i].image;
-
-        x0 = i == 0 || s->x < x0 ? s->x : x0;
-        y0 = i == 0 || s->y < y0 ? s->y : y0;
-        x1 = i == 0 || s->x + s->width > x1 ? s->x + s->width : x1;
-        y1 = i == 0 || s->y + s->height > y1 ? s->y + s->height : y1;
-    }
-    raster_surface_init_at(&out, x0, y0, x1 - x0, y1 - y0);
-    if (dlr_planes_order(g->shown, n, order)) {
-        for (size_t i = 0; i < n; i++) raster_surface_composite(&out, &g->shown[order[i]].image, g->shown[order[i]].opacity);
-    } else {
-        for (int y = out.y; y < out.y + out.height; y++)
-            for (int x = out.x; x < out.x + out.width; x++) {
-                size_t over = 0;
-
-                for (size_t i = 0; i < n; i++) {
-                    const RasterSurface *s = &g->shown[i].image;
-                    const double z = dlr_plane_depth(&g->shown[i], x, y);
-                    size_t at = over;
-
-                    if (x < s->x || y < s->y || x >= s->x + s->width || y >= s->y + s->height || raster_surface_at(s, x, y)[3] == 0)
-                        continue;
-                    for (; at > 0 && dlr_plane_depth(&g->shown[order[at - 1]], x, y) > z + PLANE_DEPTH_EPSILON; at--) order[at] = order[at - 1];
-                    order[at] = i;
-                    over++;
-                }
-                for (size_t i = 0; i < over; i++) {
-                    const DlrPlane *p = &g->shown[order[i]];
-                    const RasterSurface one = { .px = raster_surface_at(&p->image, x, y), .x = x, .y = y, .width = 1, .height = 1 };
-
-                    raster_surface_composite(&out, &one, p->opacity);
-                }
-            }
-    }
-    for (size_t i = 0; i < n; i++) raster_surface_free(&g->shown[i].image);
-    free(g->shown);
-    g->shown = NULL;
-    g->shown_n = g->shown_cap = 0;
-    free(order);
-    raster_surface_free(&g->image);
-    g->image = out;
-}
-
-/* Closes `g`, which stands in the place of its marks: its image through its effects and its map, or its 3D rendering context's
-   planes, and what its mark's clip leaves of it, onto `under`, drawn at `s`. */
+/* Closes `g`, which stands in the place of its marks: its image through its effects and its map, and what its mark's clip leaves of it, onto `under`, drawn at `s`. */
 static void dlr_group_close(const DisplayList *dl, double s, const DisplayStand *stand, RasterSurface *under, DlrTarget *g,
                             DlrClipArea *area, bool layered)
 {
@@ -2516,16 +2369,7 @@ static void dlr_group_close(const DisplayList *dl, double s, const DisplayStand 
         filter_surface_apply(&g->image, dl->effect + m->effect, m->effect_n, g->s, false);
         if (m->plane == 0) dlr_crop(&g->image, under);
     }
-    if (g->context != 0) {
-        dlr_plane_show(g, g, under, s);
-        dlr_planes_compose(g);
-    } else if (m->plane != 0) {
-        if (m->one_sided && plane_map_faces_away(&g->plane)) {
-            raster_surface_free(&g->image);
-            return;
-        }
-        dlr_map_image(&g->image, g->map, g->grid, under);
-    }
+    if (m->plane != 0) dlr_map_image(&g->image, g->map, g->grid, under);
     if (m->clip == 0) {
         dlr_group_put(under, &g->image, m, layered);
         raster_surface_free(&g->image);
@@ -2629,7 +2473,24 @@ typedef struct {
     DisplayMover  **mover;
     DisplayStand  **stand;
     DlrLayerOf      now;   /* of the picture being drawn: the first's, then the last's */
+    bool            refused;   /* there was no room for the rest of it: the walk stopped, and nothing drawn stands */
 } DlrAhead;
+
+/* Whether there is room for `areas` images of `width` by `height`, so what is drawn ahead of the window is given up where memory
+   runs short and never the page. Asked before each mark and each layer: of the images a mark is drawn through, and of the next
+   layer.
+   Named residual. Not covered: a mark whose filters hold more images of its group's size at once than asked for. Next diff
+   builds: the refusal answered by raster_surface_init_at to its caller. Absence shows as: a page lost inside qjs_paint_ahead. */
+static bool dlr_ahead_room(DlrAhead *a, int width, int height, size_t areas)
+{
+    void *p;
+
+    if (width <= 0 || height <= 0) return true;
+    p = lexbor_malloc((size_t)width * 4 * areas * (size_t)height);
+    a->refused = p == NULL;
+    lexbor_free(p);
+    return !a->refused;
+}
 
 /* Of mark `m`, which `w` answered last. A group that is not itself clipped is of the clip over what it holds. */
 static DlrLayerOf dlr_layer_of(const DlrAhead *a, const DisplayMark *m, const DisplaySequenceWalk *w)
@@ -2833,12 +2694,12 @@ static bool dlr_seen_rect(const DisplayList *dl, const DisplayMark *m, const Dis
     const int *shift = stand[m->place].shift;
     const double *map = g != NULL ? display_list_group_map(dl, m) : NULL;
     double r[4];
-    bool unbounded = g != NULL && (g->context ? g->shown_unbounded : g->unbounded);
+    bool unbounded = g != NULL && g->unbounded;
     CssEnvSet env;
 
-    if (g == NULL ? !display_mark_visual_rect(m, r, &env, &unbounded) : !(g->context ? g->shown_any : g->any) && !unbounded) return false;
-    if (g != NULL) memcpy(r, g->context ? g->shown : g->rect, sizeof r);
-    if (map != NULL && !g->context && !unbounded) unbounded = !raster_warp_bounds(map, g->rect, r);
+    if (g == NULL ? !display_mark_visual_rect(m, r, &env, &unbounded) : !g->any && !unbounded) return false;
+    if (g != NULL) memcpy(r, g->rect, sizeof r);
+    if (map != NULL && !unbounded) unbounded = !raster_warp_bounds(map, g->rect, r);
     dlr_clip_area(dl, m, s, stand, area);
     out[0] = fmax(unbounded ? -HUGE_VAL : r[0] * s, m->clip ? area->x0 : -HUGE_VAL) - shift[0];
     out[1] = fmax(unbounded ? -HUGE_VAL : r[1] * s, m->clip ? area->y0 : -HUGE_VAL) - shift[1];
@@ -2939,8 +2800,8 @@ static const char *dlr_ahead_survey(const DisplaySequence *seq, double s, Displa
     return why;
 }
 
-/* Cuts `s` to the rows and columns that hold ink. */
-static void dlr_trim(RasterSurface *s)
+/* Cuts `s` to the rows and columns that hold ink, where there is room for the copy. */
+static void dlr_trim(DlrAhead *a, RasterSurface *s)
 {
     RasterSurface in;
     int x0 = s->width, y0 = -1, x1 = 0, y1 = 0;
@@ -2958,6 +2819,7 @@ static void dlr_trim(RasterSurface *s)
         x1 = b > x1 ? b : x1;
     }
     if (y0 == 0 && y1 == s->height && x0 == 0 && x1 == s->width) return;
+    if (y0 >= 0 && !dlr_ahead_room(a, x1 - x0, y1 - y0, 1)) return;
     raster_surface_init_at(&in, s->x + (y0 < 0 ? 0 : x0), s->y + (y0 < 0 ? 0 : y0), y0 < 0 ? 0 : x1 - x0, y0 < 0 ? 0 : y1 - y0);
     if (y0 >= 0) dlr_copy_rows(s, &in, false);
     raster_surface_free(s);
@@ -2977,7 +2839,7 @@ bool display_list_raster_ahead(const DisplaySequence *seq, double device_px_per_
 {
     static const DisplayMover STILL = { .kind = DISPLAY_MOVER_STILL };
     DlrAhead ahead = { width, height, above, below, device_px_per_css_px, calloc(seq->list_n, sizeof *ahead.mover),
-                       calloc(seq->list_n, sizeof *ahead.stand), { &STILL, NULL, 0, 0 } };
+                       calloc(seq->list_n, sizeof *ahead.stand), { &STILL, NULL, 0, 0 }, false };
     const char *why;
 
     DCHECK(out->layers.n == 0 && out->held_n == 0 && surfaces != NULL,
@@ -2991,19 +2853,23 @@ bool display_list_raster_ahead(const DisplaySequence *seq, double device_px_per_
         free(own);
     }
     why = dlr_ahead_survey(seq, device_px_per_css_px, ahead.stand, scroll_end, surfaces, &ahead, out);
-    if (why == NULL) {
+    if (why == NULL && dlr_ahead_room(&ahead, width, above + height + below, 1)) {
         RasterSurface seg;
-        size_t kept = 0;
 
         dlr_ahead_area(&ahead, ahead.now.mover, &seg);
         dlr_walk(seq, device_px_per_css_px, scroll, surfaces, &seg, &out->layers, &ahead, count);
-        dlr_cut(&out->layers, &seg, &ahead);
+        if (!ahead.refused && dlr_ahead_room(&ahead, seg.width, seg.height, 1)) dlr_cut(&out->layers, &seg, &ahead);
         raster_surface_free(&seg);
+    }
+    if (ahead.refused) why = "no room";
+    if (why == NULL) {
+        size_t kept = 0;
+
         for (size_t i = 0; i < out->layers.n; i++) {
             DisplayLayer *l = &out->layers.v[i];
 
             if (l->kind == DISPLAY_LAYER_PICTURE) {
-                dlr_trim(&l->picture);
+                dlr_trim(&ahead, &l->picture);
                 if (l->picture.width == 0) {
                     raster_surface_free(&l->picture);
                     free(l->apart);
@@ -3079,6 +2945,8 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
         RasterSurface *dst = &t[depth].image, *under = dst, clip;
         bool clipped = false;
 
+        /* A clipped mark is drawn through a copy and two coverages, a group closed through as many images. */
+        if (ahead != NULL && !dlr_ahead_room(ahead, t[depth].image.width, t[depth].image.height, 3)) break;
         if (ahead != NULL) {
             DlrLayerOf of = ahead->now;
 
@@ -3087,6 +2955,7 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
             if (!dlr_layer_is(&of, &ahead->now)) {
                 t[0].image.x = at[0];
                 t[0].image.y = at[1];
+                if (!dlr_ahead_room(ahead, ahead->width, ahead->above + ahead->height + ahead->below, 2)) break;
                 dlr_cut(layers, &t[0].image, ahead);
                 ahead->now = of;
                 raster_surface_free(&t[0].image);
@@ -3148,22 +3017,7 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
                 t = realloc(t, cap * sizeof *t);
                 CHECK(t != NULL, "out of memory growing the open paint groups");
             }
-            if (t[depth - 1].mark != NULL && t[depth - 1].list == walk.list && display_list_shares_3d(dl, m, t[depth - 1].mark)) {
-                DlrTarget *in = &t[depth - 1];
-                const size_t of = in->context != 0 ? in->context : depth - 1;
-                const PlaneMap map = plane_map_multiply(&in->plane, display_list_plane_map(dl, m));
-
-                in->context = of;
-                dlr_stand(&t[of - 1], stand[t[of].mark->place].shift);
-                /* What the plane around it holds up to here is behind it where the two coincide. */
-                dlr_plane_show(&t[of], in, &t[of - 1].image, t[of - 1].s);
-                dlr_group_open(dl, m, map.m, t[of - 1].s, &bounds[opened++], &t[of - 1].image, &t[depth]);
-                t[depth].context = of;
-                t[depth].plane = map;
-            } else {
-                dlr_group_open(dl, m, display_list_group_map(dl, m), s, &bounds[opened++], &t[depth - 1].image, &t[depth]);
-                if (m->plane != 0) t[depth].plane = *display_list_plane_map(dl, m);
-            }
+            dlr_group_open(dl, m, s, &bounds[opened++], &t[depth - 1].image, &t[depth]);
             t[depth].list = walk.list;
             for (int k = 0; k < 2; k++) {
                 const DisplayPlace *plane = m->plane != 0 ? &dl->place[m->plane - 1] : NULL;
@@ -3205,16 +3059,6 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
             DCHECKF(t[depth + 1].list == walk.list, "display mark %zu closes a group another list opened", walk.i);
             dlr_stand(&t[depth], shift);
             if (t[depth + 1].mark->plane != 0) dlr_stand(&t[depth + 1], stand[t[depth + 1].mark->plane].shift);
-            if (t[depth + 1].context != 0 && t[depth + 1].context != depth + 1) {
-                DlrTarget *g = &t[depth + 1], *of = &t[g->context];
-
-                if (g->mark->effect_n > 0) filter_surface_apply(&g->image, dl->effect + g->mark->effect, g->mark->effect_n, g->s, false);
-                dlr_stand(of - 1, stand[of->mark->place].shift);
-                dlr_plane_show(of, g, &of[-1].image, of[-1].s);
-                raster_surface_free(&g->image);
-                count->marks++;
-                break;
-            }
             dlr_group_close(dl, t[depth].s, stand, &t[depth].image, &t[depth + 1], &area, depth == 0 && layer_depth > 0);
             count->marks++;
             break;
@@ -3316,7 +3160,7 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
        this function may assert about ITSELF rather than a claim about its caller. A sixth kind added without
        its `marks++` therefore fires HERE, on the first list that carries one, instead of silently reporting a
        smaller number that no reader can tell from a page with less ink on it. */
-    DCHECKF(depth == 0 && layer_depth == 0, "a display list left %zu paint group(s) and %zu layer group(s) open",
+    DCHECKF((depth == 0 && layer_depth == 0) || (ahead != NULL && ahead->refused), "a display list left %zu paint group(s) and %zu layer group(s) open",
             depth, layer_depth);
     for (; depth > 0; depth--) raster_surface_free(&t[depth].image);
     t[0].image.x = at[0];
@@ -3329,7 +3173,7 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
     free(bounds);
     free(area.rounded);
     free(layer);
-    DCHECKF(count->marks == walk.taken,
+    DCHECKF(count->marks == walk.taken || (ahead != NULL && ahead->refused),
             "a display list of %zu mark(s) was rasterized and %zu of them were counted. `marks` is this "
             "rasterizer's count of marks it HAD AN ARM FOR AND PROCESSED, and core/paint/display_list.h "
             "makes an append the only way ink enters a list and asserts the kind at that door — so every "

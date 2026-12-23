@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "check.h"
 #include "core/graphics/raster_path.h"
@@ -112,58 +113,34 @@ static int raster_clamp_int(double d, int lo, int hi)
     return (int)d;
 }
 
-size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int left, int top, int width, int height,
-                   RasterSpanFn sink, void *user)
+/* The rows a fill accumulates at once, kept from one fill to the next: a band of at least one row of the shape and at most
+   RASTER_BAND_CELLS cells, so how much memory a fill holds is no function of how large the shape is. */
+#define RASTER_BAND_CELLS ((size_t)64 << 10)
+static double *g_band;
+static size_t  g_band_cells;
+
+static double *raster_band_of(size_t stride)
 {
-    double minx, maxx, miny, maxy, *acc, *rowmass;
-    int bx0, bx1, by0, by1, bw, rows, y, c;
-    size_t i, spans = 0, cells;
+    const size_t cells = stride > RASTER_BAND_CELLS ? stride : RASTER_BAND_CELLS;
 
-    DCHECK(width >= 0 && height >= 0,
-           "a fill was given a negative device dimension — a region comes from a surface this codebase "
-           "allocated, so a negative one is this codebase's own conversion and not a page's number");
-    DCHECK(sink != NULL, "a fill with no span sink computes a coverage nobody reads");
-    if (edges->n == 0 || width <= 0 || height <= 0) return 0;
-
-    minx = maxx = edges->v[0].x0;
-    miny = maxy = edges->v[0].y0;
-    for (i = 0; i < edges->n; i++) {
-        const RasterEdge *e = &edges->v[i];
-
-        if (e->x0 < minx) minx = e->x0;
-        if (e->x1 < minx) minx = e->x1;
-        if (e->x0 > maxx) maxx = e->x0;
-        if (e->x1 > maxx) maxx = e->x1;
-        if (e->y0 < miny) miny = e->y0;
-        if (e->y1 < miny) miny = e->y1;
-        if (e->y0 > maxy) maxy = e->y0;
-        if (e->y1 > maxy) maxy = e->y1;
+    if (cells > g_band_cells) {
+        CHECK(cells <= SIZE_MAX / sizeof(double), "a row of a fill is wider than an address can name");
+        lexbor_free(g_band);
+        g_band = lexbor_malloc(cells * sizeof(double));
+        CHECK(g_band != NULL, "out of memory allocating a fill's accumulation band");
+        g_band_cells = cells;
     }
+    return g_band;
+}
 
-    /* THE BUFFER IS THE INK'S BOUNDING BOX AND NOT THE SURFACE'S, so a small shape on a large surface costs
-       its own area. The column range is widened by one on each side because a column's slot holds a
-       difference of two neighbouring L's and the leftmost edge of the ink can therefore write one column to
-       its left; the extra column at the right end is the slot everything beyond the region folds into, which
-       is what keeps the mass conserved and the residual check below an identity. */
-    DCHECKF(left <= INT_MAX - width && top <= INT_MAX - height,
-            "a fill region at device (%d, %d) of %dx%d ends past an int's range", left, top, width, height);
-    bx0 = raster_clamp_int(floor(minx) - 1.0, left, left + width);
-    bx1 = raster_clamp_int(ceil(maxx) + 1.0, left, left + width);
-    by0 = raster_clamp_int(floor(miny), top, top + height);
-    by1 = raster_clamp_int(ceil(maxy), top, top + height);
-    if (bx1 < bx0) bx1 = bx0;
-    rows = by1 - by0;
-    bw = bx1 - bx0 + 1;
-    if (rows <= 0) return 0;
+/* The rows [by0, by1) of a fill, whose columns are bx0 up to bx1: raster_fill's, over one band. */
+static size_t raster_fill_band(const RasterEdges *edges, RasterFillRule rule, int bx0, int bx1, int by0, int by1, double *acc,
+                               size_t stride, RasterSpanFn sink, void *user)
+{
+    size_t i, spans = 0;
+    int y, c;
 
-    cells = (size_t)rows * (size_t)bw;
-    CHECK((size_t)rows <= SIZE_MAX / (size_t)bw && cells <= SIZE_MAX / sizeof(double),
-          "a fill's accumulation buffer is larger than an address can name");
-    acc = (double *)lexbor_calloc(cells, sizeof(double));
-    CHECK(acc != NULL, "out of memory allocating a fill's accumulation buffer");
-    rowmass = (double *)lexbor_calloc((size_t)rows, sizeof(double));
-    CHECK(rowmass != NULL, "out of memory allocating a fill's per-row mass");
-
+    memset(acc, 0, (size_t)(by1 - by0) * stride * sizeof *acc);
     /* THE EDGES ARE WALKED IN PATH ORDER AND NOTHING SORTS THEM, which is the determinism requirement stated
        in rasterizer.h made concrete: floating-point addition is not associative, so a sort with ties would
        make the rendered bytes a function of the sort's tie-breaking rather than of the path. */
@@ -205,8 +182,8 @@ size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int left, int 
             x1 = xA < xB ? xB : xA;
             d = (double)dir * (rb - rt);
 
-            row = acc + (size_t)(y - by0) * (size_t)bw;
-            rowmass[y - by0] += fabs(d);
+            row = acc + (size_t)(y - by0) * stride;
+            row[bx1 - bx0 + 1] += fabs(d);
 
             kA = raster_clamp_int(floor(x0) - 1.0, bx0, bx1);
             kB = raster_clamp_int(floor(x1) + 1.0, bx0, bx1);
@@ -229,7 +206,7 @@ size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int left, int 
 
     /* THE PREFIX SUM, THE FOLD AND THE RUNS. */
     for (y = by0; y < by1; y++) {
-        const double *row = acc + (size_t)(y - by0) * (size_t)bw;
+        const double *row = acc + (size_t)(y - by0) * stride;
         double prefix = 0.0, run_cov = 0.0, resid;
         int run_start = bx0, emitted = 0, skipped = 0;
 
@@ -269,13 +246,63 @@ size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int left, int 
            subpath, a dropped edge or a column fold that lost mass, and nothing else. */
         prefix += row[bx1 - bx0];
         resid = fabs(prefix);
-        DCHECKF(resid <= RASTER_ROW_RESIDUAL_REL * rowmass[y - by0] + 1e-12,
+        DCHECKF(resid <= RASTER_ROW_RESIDUAL_REL * row[bx1 - bx0 + 1] + 1e-12,
                 "a fill's row accumulation did not return to zero — residual %g against a row mass of %g, "
                 "which says the edge list handed to this fill is not a closed chain",
-                resid, rowmass[y - by0]);
+                resid, row[bx1 - bx0 + 1]);
+    }
+    return spans;
+}
+
+size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int left, int top, int width, int height,
+                   RasterSpanFn sink, void *user)
+{
+    double minx, maxx, miny, maxy, *acc;
+    int bx0, bx1, by0, by1, bw, rows, band, y;
+    size_t i, spans = 0, stride;
+
+    DCHECK(width >= 0 && height >= 0,
+           "a fill was given a negative device dimension — a region comes from a surface this codebase "
+           "allocated, so a negative one is this codebase's own conversion and not a page's number");
+    DCHECK(sink != NULL, "a fill with no span sink computes a coverage nobody reads");
+    if (edges->n == 0 || width <= 0 || height <= 0) return 0;
+
+    minx = maxx = edges->v[0].x0;
+    miny = maxy = edges->v[0].y0;
+    for (i = 0; i < edges->n; i++) {
+        const RasterEdge *e = &edges->v[i];
+
+        if (e->x0 < minx) minx = e->x0;
+        if (e->x1 < minx) minx = e->x1;
+        if (e->x0 > maxx) maxx = e->x0;
+        if (e->x1 > maxx) maxx = e->x1;
+        if (e->y0 < miny) miny = e->y0;
+        if (e->y1 < miny) miny = e->y1;
+        if (e->y0 > maxy) maxy = e->y0;
+        if (e->y1 > maxy) maxy = e->y1;
     }
 
-    free(rowmass);
-    free(acc);
+    /* THE BUFFER IS THE INK'S BOUNDING BOX AND NOT THE SURFACE'S, so a small shape on a large surface costs
+       its own area. The column range is widened by one on each side because a column's slot holds a
+       difference of two neighbouring L's and the leftmost edge of the ink can therefore write one column to
+       its left; the extra column at the right end is the slot everything beyond the region folds into, which
+       is what keeps the mass conserved and the residual check below an identity. */
+    DCHECKF(left <= INT_MAX - width && top <= INT_MAX - height,
+            "a fill region at device (%d, %d) of %dx%d ends past an int's range", left, top, width, height);
+    bx0 = raster_clamp_int(floor(minx) - 1.0, left, left + width);
+    bx1 = raster_clamp_int(ceil(maxx) + 1.0, left, left + width);
+    by0 = raster_clamp_int(floor(miny), top, top + height);
+    by1 = raster_clamp_int(ceil(maxy), top, top + height);
+    if (bx1 < bx0) bx1 = bx0;
+    rows = by1 - by0;
+    bw = bx1 - bx0 + 1;
+    if (rows <= 0) return 0;
+
+    stride = (size_t)bw + 1;   /* a row's cells, then its mass */
+    acc = raster_band_of(stride);
+    band = (int)(g_band_cells / stride < (size_t)rows ? g_band_cells / stride : (size_t)rows);
+    for (y = by0; by1 - y > band; y += band)
+        spans += raster_fill_band(edges, rule, bx0, bx1, y, y + band, acc, stride, sink, user);
+    spans += raster_fill_band(edges, rule, bx0, bx1, y, by1, acc, stride, sink, user);
     return spans;
 }

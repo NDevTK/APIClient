@@ -4483,10 +4483,6 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
             css_cascaded_style_add_held(s, "text-wrap-mode", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "nowrap");
         }
     }
-    /* HTML §15.3.1 "Hidden elements"' `[hidden=until-found i]:not(embed) { content-visibility: hidden; }`. */
-    if (!(n == 5 && memcmp(tag, "embed", 5) == 0) && lxb_dom_interface_node(el)->ns == LXB_NS_HTML &&
-        cssd_attr_eq_ci(el, "hidden", "until-found"))
-        css_cascaded_style_add_held(s, "content-visibility", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "hidden");
     /* The values below are the static tables' too. */
     /* The initial `inline` is declared only where no UA rule declares `display`: the table, the conditional
        rules, or the form-control rules (meter and progress, which have no table row). */
@@ -4646,8 +4642,6 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "perspective", "none" },
     /* css-transforms-2 §7 "The transform-style Property", `Initial: flat`; lexbor's registry carries none. */
     { "transform-style", "flat" },
-    /* css-transforms-2 §10 "The backface-visibility Property", `Initial: visible`; nor this one. */
-    { "backface-visibility", "visible" },
     /* filter-effects-1 §5 "Graphic filters: the filter property" and filter-effects-2 §2 "Backdrop filters: the
        backdrop-filter property", each `Initial: none`; lexbor's registry carries neither. */
     { "filter", "none" }, { "backdrop-filter", "none" },
@@ -4672,10 +4666,6 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     /* css-overscroll-1 §4.3 and §4.4, each `Initial: auto`; lexbor's registry has none. */
     { "overscroll-behavior-x", "auto" }, { "overscroll-behavior-y", "auto" },
     { "overscroll-behavior-inline", "auto" }, { "overscroll-behavior-block", "auto" },
-    /* css-contain-2 §4, `Initial: visible`, and css-sizing-4 §5.1's four, each `Initial: none`; lexbor's registry has none. */
-    { "content-visibility", "visible" },
-    { "contain-intrinsic-width", "none" }, { "contain-intrinsic-height", "none" },
-    { "contain-intrinsic-inline-size", "none" }, { "contain-intrinsic-block-size", "none" },
     /* css-viewport-1 §4 "The zoom property", `Initial: 1`; lexbor's registry has none. */
     { "zoom", "1" },
     /* SVG 2 §11.10.1.1 "Text alignment, the ‘text-anchor’ property", `Initial: start`; lexbor's registry has none. */

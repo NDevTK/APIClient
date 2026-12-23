@@ -223,7 +223,6 @@
 #include "core/css/css_length.h"
 #include "core/graphics/composite_operator.h"
 #include "core/graphics/filter_effect.h"
-#include "core/graphics/plane_map.h"
 #include "core/css/css_gradient.h"
 #include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
@@ -463,10 +462,10 @@ typedef struct {
     DisplayPx radii[4][2];
 } DisplayRRect;
 
-/* A map from a transformed box's plane to the coordinates the plane is laid in, in CSS pixels, and the facts it was read from: its
-   3x3 matrix `map.m` row by row (core/graphics/raster_warp.h) with the depth's row and column (core/graphics/plane_map.h). */
+/* A map from a transformed box's plane to the coordinates the plane is laid in, a 3x3 matrix row by row
+   (core/graphics/raster_warp.h) in CSS pixels, and the facts it was read from. */
 typedef struct {
-    PlaneMap  map;
+    double    m[9];
     CssEnvSet env;
 } DisplayMatrix;
 
@@ -477,8 +476,7 @@ typedef struct {
      - A sticky translation, where `sticky` names the box's rule: the same, by the difference its shift takes.
      - A thumb, where `thumb` names what moves it: the same, by the difference in how far it is along its track.
      - A plane, where `matrix` names the map from its own coordinates to `parent`'s. Its ink is drawn into the image of the
-       GROUP_BEGIN whose `plane` it is, and the image moves with `parent`. With `in_3d` that group and the one around it, whose
-       plane `parent` is, are in one 3D rendering context (css-transforms-2 §4.1.2): they are shown by their depths. */
+       GROUP_BEGIN whose `plane` it is, and the image moves with `parent`. */
 typedef struct {
     uint32_t parent;
     uint32_t matrix;     /* a plane's index + 1 into the list's matrices */
@@ -486,7 +484,6 @@ typedef struct {
     uint32_t bound;      /* display_list_bind_scroll */
     uint32_t sticky;     /* a sticky translation's index + 1 into the list's rules */
     uint32_t thumb;      /* a scroll bar's thumb's index + 1 into the list's thumbs */
-    uint32_t in_3d;
     double   at[2];      /* the scroll position painted at, the shift painted at, taken off, or where on a plane its box's corner
                             is, in CSS pixels */
 } DisplayPlace;
@@ -564,10 +561,8 @@ typedef struct {
     uint8_t           group_luminance;  /* a mask layer's luminance is its coverage (css-masking-1 §7.2) */
     uint8_t           blend;            /* a CompositeOperator, source-over but under `mix-blend-mode` */
     /* The GROUP_BEGIN kind's plane, a place's number: its marks, its clip paths and its effects are on it, and its finished
-       image is drawn through the plane's matrix. 0 for a group in the coordinates around it. With `one_sided` nothing is drawn
-       of it where the plane is seen from behind (css-transforms-2 §4.1.5 "Backface Visibility"). */
+       image is drawn through the plane's matrix. 0 for a group in the coordinates around it. */
     uint32_t          plane;
-    uint8_t           one_sided;
     /* The effects applied to a GROUP_BEGIN's finished image or to a BACKDROP's: `effect_n` of the list's from `effect`. */
     uint32_t          effect, effect_n;
     /* The number (index + 1) of the GROUP_BEGIN whose group encloses this one, 0 for none. */
