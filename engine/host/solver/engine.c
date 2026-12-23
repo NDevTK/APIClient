@@ -7734,6 +7734,46 @@ static void engine_arm_reask(Flow *f) {
     if (decide_cursor() == f->pc.reask_slot) f->pc.reask_slot = 0;
 }
 
+static EngineSwitchCensus g_switch_census;
+/* What a fork costs, in engine work, on the open slice and the share of the member that makes it (docs/scheduler-
+   policy.md states how it was read). On no path's clock: a path that replays the decision makes no world. */
+#define FORK_WORK 64
+/* The turn of the member holding the thread, from its dispatch: it lasts until its share was charged a quantum of new
+   work, forks and searches included, or the member asks again a question it forked at in this turn from the same call
+   path, which is a loop's next iteration and reaches nothing the last one did not. The order ranks a fork's arms
+   alike and dates both at the fork, so without a turn the thread leaves a world at each fork it makes and pays an
+   install to come back (docs/scheduler-policy.md). `g_turn_asked` is a table by call path whose entries stand while
+   `turn` is the current one; the forks a quantum pays for fill less than half of it. */
+#define TURN_ASKED_N 2048
+_Static_assert(ENGINE_QUANTUM_WORK / FORK_WORK < TURN_ASKED_N / 2, "a turn's forks fill less than half its table");
+static struct { uint64_t path; int64_t turn; } g_turn_asked[TURN_ASKED_N];
+static int64_t g_turn, g_turn_work0;
+static bool g_turn_repeats;
+static void engine_turn_begin(void) {
+    g_turn++;
+    g_turn_work0 = flow_share_new_work();
+    g_turn_repeats = false;
+}
+static bool engine_turn_lasts(void) {
+    return !g_turn_repeats &&
+           flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0 < ENGINE_QUANTUM_WORK;
+}
+/* The holder forked at the call path the page's code stands on. */
+static void engine_turn_ask(JSContext *ctx) {
+    uint64_t path;
+    size_t i;
+
+    if (!engine_turn_lasts() || !JS_RunningCallPathHash(ctx, &path)) return;
+    for (i = path % TURN_ASKED_N; g_turn_asked[i].turn == g_turn; i = (i + 1) % TURN_ASKED_N)
+        if (g_turn_asked[i].path == path) {
+            g_turn_repeats = true;
+            g_switch_census.turns_repeated++;
+            return;
+        }
+    g_turn_asked[i].path = path;
+    g_turn_asked[i].turn = g_turn;
+}
+
 void engine_stand_at_decision(JSContext *ctx, int forked) {
     Flow *f = flow_running();
     uint64_t site;
@@ -7742,6 +7782,7 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
            "a decision stood its member with no member stepping, with an earlier fork's stand unconsumed, or for a "
            "fork that prepared no arm");
     if (forked) {
+        engine_turn_ask(ctx);
         DCHECK(f->pc.reask_slot == 0, "a member forked before re-asking the question its own fork asked");
         g_fork_ask.armed = 1;
         g_fork_ask.slot = decide_cursor();
@@ -7767,9 +7808,6 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
 }
 
 static int64_t g_slice_walk;   /* the open slice's work that no path retires, defined beside `g_slice_work0` */
-/* What a fork costs, in engine work, on the open slice and the share of the member that makes it (docs/scheduler-
-   policy.md states how it was read). On no path's clock: a path that replays the decision makes no world. */
-#define FORK_WORK 64
 static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
                                              void *dec_blob, void *pin_blob, FlowPathMarks marks, int line);
 /* The arm's records are built inside a fork's assembly (JS_FlowAssembleBegin), so what they allocate draws no
@@ -13356,7 +13394,8 @@ static int preempt_hook(int kind) {
             "fall, so a credit to its family's reward (flow_credit_emit) or another writer lost its rank-change "
             "raise, or flow_order_key composes a term that moves without a write",
             g_rival_w, flow_weight(g_rival), (long long)g_rival_fam_coord_notch, (long long)flow_family_notch(g_rival));
-    if (cur && g_rival && flow_weight(g_rival) > flow_weight(cur)) {   /* value yield */
+    if (cur && g_rival && flow_weight(g_rival) > flow_weight(cur) &&   /* value yield */
+        !(engine_turn_lasts() && !flow_turn_yields(cur, g_rival))) {
         /* The value yield may fire only on a rank change: a flow picked to run, against which nothing has changed,
            must still be running ("a top-ranked flow runs on at ~zero switch cost"). What can change the answer is
            exactly what is snapshotted at switch-in: the frontier generation (a fork or finish, and an emission, bump
@@ -20255,7 +20294,7 @@ bool engine_paced_holds(double ms) {
    answer is "a member can convert a slice into work": flow_best would answer over members that have told the
    scheduler they cannot run, and a frontier whose every member is host-owed burns no CPU. */
 int engine_runnable(void) {
-    Flow *b = flow_next_to_run(NULL, FLOW_SCAN_OTHER);
+    Flow *b = flow_next_to_run(NULL, false, FLOW_SCAN_OTHER);
     /* Why the pick came back empty, asserted where the host is told. -inf from a non-empty frontier is a claim on
        the host ("I can convert no slice into work until you act"), so there must be something for the host to act
        on: an unanswered entry on some register, or a peer holding a reference into one of this agent's documents,
@@ -20311,7 +20350,6 @@ static void excerpt(char *out, size_t cap, const char *src, size_t n)
 #endif
 
 /* Why the thread left the member it was on (engine.h's EngineSwitchCensus), noted at each switch. */
-static EngineSwitchCensus g_switch_census;
 static int64_t g_switch_arrivals;   /* flow_arrivals at the last switch */
 #define SWITCH_TIE_SAMPLE 1024
 EngineSwitchCensus engine_switch_census(void) { return g_switch_census; }
@@ -20421,7 +20459,7 @@ static int engine_sched_slice(void) {
            schedule rather than a ranking: the incumbent is displaced only by a strictly better flow, the
            comparison the preempt hook makes, so the two ends of the decision cannot disagree and a field of
            equal-weight members (most frontiers) does not pay a COW delta swap per iteration. */
-        Flow *best = flow_next_to_run(incumbent, FLOW_SCAN_NEXT);
+        Flow *best = flow_next_to_run(incumbent, engine_turn_lasts(), FLOW_SCAN_NEXT);
         /* Nothing left to run: the frontier is empty, or every member is waiting on the host (the stall), decided
            by asking each member rather than by counting unproductive picks. */
         if (!best && solve_seeds_release()) continue;
@@ -20467,6 +20505,7 @@ static int engine_sched_slice(void) {
                whose job is making the flow's state live. */
             flow_credit_pick(best);
             cur = best;
+            engine_turn_begin();
             /* Counted, and reported in the result document: a scheduler that interleaves and one that runs flows
                FIFO produce the same endpoints on an easy page and diverge on every hard one, so whether it switches
                has to be reported. The host's WFQ reads it. Cumulative across steps. */
