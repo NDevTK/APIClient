@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use apiclient_sandbox::frame::FrameBuffer;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
-use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
+use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
 
 use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::switch_of;
@@ -120,6 +120,7 @@ impl EngineProcess {
     pub fn spawn(
         pump: &Pump,
         role: Role,
+        priority: Priority,
         compiled: &[u8],
         limits: Limits,
     ) -> Result<EngineProcess, Refused> {
@@ -129,6 +130,7 @@ impl EngineProcess {
         EngineProcess::start(
             pump,
             role,
+            priority,
             &me,
             &[OsStr::new("apiclient-engine"), OsStr::new(switch_of(role))],
             compiled,
@@ -144,6 +146,7 @@ impl EngineProcess {
     pub fn spawn_native_for_dev(
         pump: &Pump,
         role: Role,
+        priority: Priority,
         program: &Path,
         limits: Limits,
     ) -> EngineProcess {
@@ -159,6 +162,7 @@ impl EngineProcess {
             env: &[],
             read: &[],
             channel: child_end,
+            priority,
         });
         EngineProcess::serve(pump, role, child, chan, &[], limits)
     }
@@ -173,6 +177,7 @@ impl EngineProcess {
         EngineProcess::start(
             pump,
             Role::Engine,
+            Priority::UserBlocking,
             program,
             args,
             compiled,
@@ -196,6 +201,7 @@ impl EngineProcess {
             env: &[],
             read: &[],
             channel: child_end,
+            priority: Priority::UserBlocking,
         };
         let child = Sandboxed::spawn_within_for_test(spec, process_memory)?;
         Ok(EngineProcess::serve(
@@ -211,6 +217,7 @@ impl EngineProcess {
     fn start(
         pump: &Pump,
         role: Role,
+        priority: Priority,
         program: &Path,
         args: &[&OsStr],
         compiled: &[u8],
@@ -224,6 +231,7 @@ impl EngineProcess {
             env: &[],
             read: &[],
             channel: child_end,
+            priority,
         })?;
         Ok(EngineProcess::serve(
             pump, role, child, chan, compiled, limits,
