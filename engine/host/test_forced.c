@@ -2656,6 +2656,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
+#include "fixture/gridrowmin.h"
 #include "fixture/varrollback.h"
 #include "fixture/mathnumber.h"
 #include "fixture/gridlisting.h"
@@ -3610,6 +3611,7 @@ TF_DOCS[] = {
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
+    { "gridrowmin", HTML_GRIDROWMIN },
     { "varrollback", HTML_VARROLLBACK },
     { "mathnumber", HTML_MATHNUMBER },
     { "gridlisting", HTML_GRIDLISTING },
