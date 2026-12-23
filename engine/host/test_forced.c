@@ -2560,6 +2560,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/secondpage.h"
 #include "fixture/framesink.h"
 #include "fixture/triggered.h"
+#include "fixture/routeorders.h"
+#include "fixture/routehash.h"
+#include "fixture/routerequest.h"
+#include "fixture/routeclean.h"
+#include "fixture/routemessage.h"
+#include "fixture/routekinds.h"
 #include "fixture/stateattack.h"
 #include "fixture/firecond.h"
 #include "fixture/xhrsink.h"
@@ -4006,6 +4012,12 @@ TF_DOCS[] = {
     { "secondpage", HTML_SECONDPAGE },
     { "framesink", HTML_FRAMESINK },
     { "triggered", HTML_TRIGGERED },
+    { "routeorders", HTML_ROUTEORDERS },
+    { "routehash", HTML_ROUTEHASH },
+    { "routerequest", HTML_ROUTEREQUEST },
+    { "routeclean", HTML_ROUTECLEAN },
+    { "routemessage", HTML_ROUTEMESSAGE },
+    { "routekinds", HTML_ROUTEKINDS },
     { "stateattack", HTML_STATEATTACK },
     { "firecond", HTML_FIRECOND },
     { "xhrsink", HTML_XHRSINK },

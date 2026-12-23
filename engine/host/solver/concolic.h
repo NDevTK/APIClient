@@ -1748,6 +1748,9 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
                                    unsigned over, const char *open);
 /* …and on a request nobody sent, which the path went on over (engine.c): `request` its `METHOD address`. */
 void concolic_note_unsent(const char *request, int answered);
+/* The running path's decisions over attackers' sources, the arms it assumed of them and the values it pinned them to, as one
+   digest: equal for two paths that decided the same of them, in whatever order. */
+uint64_t    concolic_attacker_arms(void);
 /* The conditions a proof on the running flow's path holds under beside its priced decisions (flow_priced_each): every arm
    no observation of this visit picked, by the kind noted with it, and every value the path pinned on such an arm at a
    source no gate delivers. `name` is
