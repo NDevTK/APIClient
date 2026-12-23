@@ -85,6 +85,7 @@
 #include "core/frame/remote_object.h"    /* …and the grammar its completion crosses back in */
 #include "core/frame/navigable.h"   /* HTML §7.3.1 Navigables: tree order over this agent's navigables */
 #include "core/frame/window_proxy.h" /* which realm of this agent a document name is, in the asking timeline */
+#include "core/frame/document_abort.h"   /* the person's stop button */
 #include "core/frame/document_lifecycle.h"   /* HTML §7.4.6.1: what a navigation does to the Document it replaces */
 #include "core/realm.h"
 #include "core/timing/resource_timing.h"   /* a delivered fetch's entry */
@@ -11029,6 +11030,11 @@ static JSContext *engine_click_realm(uint32_t doc) {
     return window_proxy_document_state(doc) == WP_DOC_ACTIVE ? window_proxy_realm_of_document(doc) : NULL;
 }
 
+/* The frame of a command the person gave the window: the stop button's, or an editing one; NULL for neither. */
+static JSValue *person_command_flow(JSContext *doc, const char *command) {
+    return !strcmp(command, "Stop") ? document_abort_stop_flow(doc) : editor_person_command_flow(doc, command);
+}
+
 /* The detail of presented act `c` other than a hit-tested one, whose detail its machine states: its
    own fields as a JSON object, malloc'd. A view state's records are the zone's text, carried as one string. */
 static char *presented_act_detail(const PresentedAct *c) {
@@ -11164,7 +11170,7 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         free(c.records);
         break;
     case PRESENTED_COMMAND:
-        flow_install_base(f, doc, editor_person_command_flow(doc, c.records));
+        flow_install_base(f, doc, person_command_flow(doc, c.records));
         free(c.records);
         break;
     case PRESENTED_KEY:
@@ -11370,9 +11376,9 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     }
     if (!strcmp(a->kind, "command")) {
         char *command = replayed_string(doc, detail, "command");
-        JSValue *base = editor_person_command_flow(doc, command);
+        JSValue *base = person_command_flow(doc, command);
 
-        CHECKF(base != NULL, "a relayed act performs the command `%s`, which the editor does not have", command);
+        CHECKF(base != NULL, "a relayed act performs the command `%s`, which the window does not have", command);
         free(command);
         JS_FreeValue(doc, detail);
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
