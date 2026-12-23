@@ -1900,6 +1900,8 @@ pub struct Session {
     routes_declared: u64,
     /// The address each route's load ended at, where a redirect made it another: its document's.
     route_landed: BTreeMap<String, String>,
+    /// What each route document seated began from (`route_start`), as digests: the same start is the same run.
+    routes_seated: BTreeSet<[u8; 32]>,
     /// The findings' claims about a server that were put to the egress decision, by origin, each with whether it was
     /// refused. None is put to it twice, however its load ended, except a refused one after the person's next grant.
     claims: BTreeMap<(String, Identity), bool>,
@@ -2382,6 +2384,7 @@ impl Session {
             waiting_routes: BTreeMap::new(),
             routes_declared: 0,
             route_landed: BTreeMap::new(),
+            routes_seated: BTreeSet::new(),
             claims: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
@@ -6966,6 +6969,26 @@ impl Session {
         format!("r{hex}-{k}")
     }
 
+    /// The digest of everything a route's instance runs `doc` from: its address, marks, referrer and reply, how it was
+    /// asked for, and the cookies its script sees.
+    fn route_start(&mut self, doc: &pay::SeedDocument) -> [u8; 32] {
+        let cookies = self.zone.document_view_pairs(&doc.url, true);
+        let marks = format!("{:?} {}", doc.record.record, doc.outside);
+        let mut h = Sha256::new();
+        for part in [
+            doc.url.as_bytes(),
+            marks.as_bytes(),
+            doc.referrer.as_deref().unwrap_or_default().as_bytes(),
+            &doc.header_block,
+            &doc.body,
+            cookies.as_bytes(),
+        ] {
+            h.update((part.len() as u64).to_le_bytes());
+            h.update(part);
+        }
+        h.finalize().into()
+    }
+
     /// A route's load ended with `outcome`: its document seated as a new solving root, or the refusal recorded.
     fn seat_route(
         &mut self,
@@ -6990,6 +7013,11 @@ impl Session {
                 let r = doc.record.clone();
                 if r.url != address {
                     self.route_landed.insert(address.to_owned(), r.url.clone());
+                }
+                let start = self.route_start(&doc);
+                if !self.routes_seated.insert(start) {
+                    declined(&format!("document.seed {address}"), "seated-already");
+                    return Ok(());
                 }
                 self.seat_root(&doc, r, Role::Solving, false)
             }
