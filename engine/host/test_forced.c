@@ -2578,6 +2578,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/reopen.h"
 #include "fixture/personslow.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
@@ -3511,6 +3512,7 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "reopen", HTML_REOPEN },
     { "personslow", HTML_PERSONSLOW },
     { "personslowrelay", HTML_PERSONSLOWRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
