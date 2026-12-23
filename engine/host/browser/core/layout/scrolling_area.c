@@ -8,6 +8,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
+#include "core/display_lock/display_lock.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
@@ -610,7 +611,12 @@ static bool sa_seed_in_flow(ScrollingAreaWalk *w)
     if (none) return true;
     if (!sa_content_origin(w, w->root, at)) return false;
     lo = hi = at[w->vertical];
-    if (sa_is_grid_container(w->root)) {
+    if (display_lock_skips(w->root)) {
+        /* What is skipped is not in it.
+           Named residual. Not covered: a scroll bar that skipped contents bring once a page asks for a box among them, for which
+           Chrome lays them out and keeps the bar. Next diff builds: the bars of a container that skips its contents found with
+           them for a question from inside it. Absence shows as: a box in one wider than Chrome's by the bar. */
+    } else if (sa_is_grid_container(w->root)) {
         if (!grid_container_tracks_ask(w->root, w->vertical, &lo, &hi)) return false;
         lo = css_px_add(at[w->vertical], lo);
         hi = css_px_add(at[w->vertical], hi);
@@ -765,8 +771,8 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
             if (w->stage == SA_STAGE_EDGE) w->stage = SA_STAGE_CONTEXT;
             /* css-overflow-3 §3.3 "Calculating the Scrollable Overflow Area" takes a box's own scrollable overflow "clipped to
                their overflow clip edge if overflow is not visible": its lines and anonymous boxes are clipped content, and the
-               boxes in it are asked one by one for one placed outside the clip. */
-            if (replaced_element_is(d)) {
+               boxes in it are asked one by one for one placed outside the clip. What a box skips is no part of it. */
+            if (replaced_element_is(d) || display_lock_skips(d)) {
                 descend = false;
             } else if (!w->closed) {
                 if (w->stage == SA_STAGE_CONTEXT) {

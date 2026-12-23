@@ -8,6 +8,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_transform_matrix.h"
+#include "core/display_lock/display_lock.h"
 #include "core/dom/element_view.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/pseudo_element.h"
@@ -257,7 +258,7 @@ static bool hit_test_walk(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d, 
             thread_work_charge(THREAD_WORK_BOX_READ, 1);
             ++*boxes;
         }
-        h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
+        h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, !display_lock_skips(el));
     }
     return true;
 }
