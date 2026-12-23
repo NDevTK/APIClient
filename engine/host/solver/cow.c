@@ -990,20 +990,18 @@ void cow_state_kind_stats(int kind, long *asks, long *made) {
     if (made) *made = g_state_made[kind];
 }
 
-/* THE SCHEDULER'S OWN BOOKKEEPING — see cow.h. It is expressed as "there is no current delta", which is the
-   statement every hook here already understands (`!g_current` is how baseline setup drops its captures), so
-   nothing else has to learn about it and no hook can be added that forgets to ask. */
+/* The scheduler's own bookkeeping (cow.h), expressed as "there is no current delta", which every hook here already
+   understands: baseline setup drops its captures the same way. The static guard stays armed: a bookkeeping write is
+   to the heap or to the solver's own statics, neither of which it holds, and a protection change per bracket was
+   most of a fetching page's processor time in a dev build. */
 void cow_engine_write_begin(void) {
-    if (g_engine_write_depth++ == 0) { g_engine_write_saved = g_current; g_current = NULL; static_guard_route(0); }
+    if (g_engine_write_depth++ == 0) { g_engine_write_saved = g_current; g_current = NULL; }
 }
 void cow_engine_write_end(void) {
     DCHECK(g_engine_write_depth > 0,
            "cow_engine_write_end with no matching begin — an unbalanced bracket leaves the PAGE's writes "
            "uncaptured from here on, which is cross-flow leakage with nothing to report it");
-    if (--g_engine_write_depth == 0) {
-        g_current = g_engine_write_saved; g_engine_write_saved = NULL;
-        static_guard_route(g_current != NULL);
-    }
+    if (--g_engine_write_depth == 0) { g_current = g_engine_write_saved; g_engine_write_saved = NULL; }
 }
 
 /* The is_state entry's four operations, dispatched by TARGET KIND. One mechanism, three things it captures —
