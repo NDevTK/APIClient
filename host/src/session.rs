@@ -146,6 +146,11 @@ const LONG_TASK: Duration = Duration::from_millis(50);
 /// scheduler currency reads.
 const UNLOAD_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// How long the browser's exit goes on for a keepalive request not yet written, once the pages have closed: Chrome
+/// 159.0.8154.112 writes a beacon that waited for one of the page's six connections 0.15 s after the close, and is gone 0.2 to
+/// 0.45 s after it whatever a server holds.
+const EXIT_SENDS: Duration = Duration::from_millis(400);
+
 /// HTML §7.1.5's flags this file reads, as notice.rs's SANDBOX_FLAGS orders them.
 const SANDBOXED_AUXILIARY_NAVIGATION: u16 = 1 << 1;
 const SANDBOX_PROPAGATES_TO_AUXILIARY: u16 = 1 << 10;
@@ -415,6 +420,7 @@ fn navigation_request(
         again: false,
         asker: role.into(),
         asks_redirects: false,
+        keepalive: false,
     }
 }
 
@@ -1955,6 +1961,8 @@ pub struct Session {
     /// session has taken (platform::close_requests).
     quit: Quit,
     closes_taken: u64,
+    /// When the stop no longer waits for a keepalive request to be written (EXIT_SENDS); None before the pages have closed.
+    exit_sends: Option<Instant>,
     /// No instance ran and nothing was owed to one while one rested on what only a peer or the person could bring, so
     /// the session ended: every frontier is written down as at the person's stop.
     rested: bool,
@@ -2472,6 +2480,7 @@ impl Session {
             level1: Level1::default(),
             held: Held::default(),
             quit: Quit::Idle,
+            exit_sends: None,
             closes_taken: 0,
             rested: false,
             instances: Vec::new(),
@@ -3149,6 +3158,10 @@ impl Session {
     /// Each process of the person's world whose pages the person has left ends: its frontier is written down, as at the
     /// person's stop, and once it is its record is taken and the process torn down. What the page's unloading sent stays
     /// owed to the network process, as a keepalive request outlives its document (Fetch §2.2.5 Requests).
+    ///
+    /// Named residual. Not covered: Fetch §2.4 Fetch groups' termination of the left page's other requests, which go on so that
+    /// the solving run is answered from their replies. Next diff: ZoneFetch gives them up as `end_fetches` does, the acts kept
+    /// as ones the person's world was never answered. Its absence shows as a server's connections to a left page staying open.
     fn end_left(&mut self, stepping: impl Fn(usize) -> bool) {
         for i in 0..self.instances.len() {
             let x = &self.instances[i];
@@ -3562,6 +3575,14 @@ impl Session {
                 self.person_closed(&out);
                 self.note_rests();
                 self.wake_stalled();
+                if !self.person_closing() {
+                    self.exit_sends
+                        .get_or_insert_with(|| Instant::now() + EXIT_SENDS);
+                }
+                let late = self.exit_sends.is_some_and(|t| t <= Instant::now());
+                for id in self.zone.end_fetches(&mut self.net, !late) {
+                    self.waiting.remove(&id);
+                }
                 if let Some(s) = &mut self.singleton {
                     s.finishing();
                     self.starts.clear();
@@ -3737,6 +3758,7 @@ impl Session {
                 .chain(early_due)
                 .chain(quit_due)
                 .chain(self.close_due())
+                .chain(self.exit_sends.filter(|&t| t > Instant::now()))
                 .chain(self.busy_due())
                 .min();
             let next = self.pump.next_any(due).unwrap_or_else(|| {
@@ -5162,33 +5184,28 @@ impl Session {
     /// Whether a fetch that is out answers the seed, a load, an instance that has not finished, or a keepalive
     /// request: Fetch §2.4 Fetch groups terminates a record at its group's termination only when "keepalive is
     /// false", so a keepalive send stays owed after its instance ends, until the network process answers it. The
-    /// person's stop is the browser's exit, which waits on no server: Chrome 155.0.8059.84 exits within 0.4 s with
-    /// a pagehide beacon's TLS handshake or a navigation's response held by its server. So after the stop a
-    /// keepalive send is owed only until the network process states its request written, one whose asking moment real
-    /// time has not reached is owed nothing, and a load for the
-    /// person's world (the seed's, a navigation's, one its instances asked) is owed nothing.
-    /// Named residual. Not covered: a send whose request waits on its peer (a held handshake, a full window),
-    /// which Chrome's exit abandons. Next diff: the network process states a send that waits on its peer's bytes,
-    /// and the stop owes such a send nothing. Absence shows as: a stopped host staying up while a close beacon's
-    /// server holds its TLS handshake.
+    /// person's stop is the browser's exit, which waits on no server: from then on nothing is owed but the writing of a
+    /// keepalive request whose moment has come, for EXIT_SENDS at the most. An instance that waits for a reply is written down
+    /// with its request unanswered, and a session that resumes it asks again.
     fn owes(&self) -> bool {
-        let exiting = self.stopping();
-        if !exiting && !self.waiting_trunks.is_empty() {
-            return true;
+        if self.stopping() {
+            return self
+                .waiting
+                .keys()
+                .any(|&id| !self.zone.early(id) && !self.zone.written(&self.net, id));
         }
-        let person = |at: &InstanceId| self.instances[self.index_of(*at)].observed;
-        self.waiting.iter().any(|(&id, t)| match t {
-            Then::Seed { .. } | Then::PersonSend(_) => !exiting,
-            Then::Provision(p) => !(exiting && person(&p.at)),
-            Then::TopLevel(t) => !(exiting && person(&t.at)),
-            Then::Route { .. } => true,
-            Then::Pay { at, payment, .. } => {
-                (payment.keepalive()
-                    && !(exiting && (self.zone.early(id) || self.zone.written(&self.net, id))))
-                    || !self.instances[self.index_of(*at)].state.ended()
-            }
-            Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
-        })
+        !self.waiting_trunks.is_empty()
+            || self.waiting.values().any(|t| match t {
+                Then::Seed { .. }
+                | Then::PersonSend(_)
+                | Then::Provision(_)
+                | Then::TopLevel(_)
+                | Then::Route { .. } => true,
+                Then::Pay { at, payment, .. } => {
+                    payment.keepalive() || !self.instances[self.index_of(*at)].state.ended()
+                }
+                Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
+            })
     }
 
     /// What each instance rests on, kept before the stop wakes it.

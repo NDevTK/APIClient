@@ -115,6 +115,7 @@ pub fn seed_request(seed: &str, cache_mode: CacheMode, source: Source) -> FetchR
         client: source.initiator,
         asker: Role::Person.into(),
         asks_redirects: false,
+        keepalive: false,
     }
 }
 
@@ -396,6 +397,7 @@ pub fn pay_line(
             again: false,
             asker: role.into(),
             asks_redirects: false,
+            keepalive: p.keepalive,
         },
         Some(seated.top_level_site.clone()),
     );
