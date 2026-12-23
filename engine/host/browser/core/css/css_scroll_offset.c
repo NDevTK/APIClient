@@ -23,7 +23,7 @@ bool css_scroll_offset_is(const char *longhand)
     return false;
 }
 
-char *css_scroll_offset_component(const char *longhand, const char *w, size_t n)
+char *css_scroll_offset_component(const char *longhand, const char *w, size_t n, lxb_css_number_form_t form)
 {
     bool padding = strncmp(longhand, PADDING, sizeof PADDING - 1) == 0;
 
@@ -41,5 +41,5 @@ char *css_scroll_offset_component(const char *longhand, const char *w, size_t n)
 
         if (!css_shorthand_length(w, n, true, &k) || !css_shorthand_number(w, k, &v) || v < 0.0) return NULL;
     }
-    return css_shorthand_length_specified(w, n, padding);
+    return css_shorthand_length_specified(w, n, padding, form);
 }
