@@ -2630,6 +2630,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
 #include "fixture/resolvedmargin.h"
+#include "fixture/gridtight.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -3548,6 +3549,7 @@ TF_DOCS[] = {
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
+    { "gridtight", HTML_GRIDTIGHT },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
