@@ -15203,7 +15203,7 @@ TF_UNIT void display_list_gradient_selftest(void)
         { "linear-gradient(red, 30%, blue)", 30, 4,
           { 0x2600D8, 0x2700D9, 0x2600D8, 0x2700D9, 0x2600D8, 0x2700D9, 0x2600D8, 0x2600D8, 0x2700D9 } },
     };
-    CssFontMetrics font = { tf_grad_font, NULL, NULL };
+    CssFontMetrics font = { tf_grad_font, NULL, NULL, 1.0 };
     CssColor black = tf_dlr_srgb(0, 0, 0, 1);
     CssGradientContext ctx = { NULL, &font, &black, CSS_COLOR_SCHEME_LIGHT };
     size_t c, k;
