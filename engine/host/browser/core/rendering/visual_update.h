@@ -44,6 +44,8 @@ void visual_update_element_ink_changed(lxb_dom_element_t *el);
 
 /* Has this document changed since update the rendering last updated it? `docctx` is its own realm. */
 bool visual_update_pending(JSContext *docctx);
+/* A frame of this document found no visual update pending: how many have, on the running flow's path. */
+uint32_t visual_update_frame_unraised(JSContext *docctx);
 /* Update the rendering step 22 has updated this document: the pending update is taken. */
 void visual_update_taken(JSContext *docctx);
 

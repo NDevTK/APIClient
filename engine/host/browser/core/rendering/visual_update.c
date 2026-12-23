@@ -10,7 +10,7 @@
 #include "core/rendering/visual_update.h"
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;   /* the per-realm record (a baseline object) */
-static JSAtom    g_atom_pending = JS_ATOM_NULL;
+static JSAtom    g_atom_pending = JS_ATOM_NULL, g_atom_unraised = JS_ATOM_NULL;
 /* The runtime this component was declared in, and the only slot that says "declared". */
 static JSRuntime *g_rt;
 
@@ -43,6 +43,18 @@ bool visual_update_pending(JSContext *docctx)
     JS_FreeValue(docctx, v);
     JS_FreeValue(docctx, rec);
     return pending;
+}
+
+uint32_t visual_update_frame_unraised(JSContext *docctx)
+{
+    JSValue rec = vu_record(docctx), v = JS_GetProperty(docctx, rec, g_atom_unraised);
+    uint32_t n = 0;
+
+    JS_ToUint32(docctx, &n, v);
+    JS_FreeValue(docctx, v);
+    JS_SetProperty(docctx, rec, g_atom_unraised, JS_NewUint32(docctx, ++n));
+    JS_FreeValue(docctx, rec);
+    return n;
 }
 
 void visual_update_taken(JSContext *docctx)
@@ -97,12 +109,15 @@ void visual_update_init(JSContext *ctx)
     DCHECK(g_rt == NULL, "visual_update_init ran twice — one declaration per agent");
     g_rt = JS_GetRuntime(ctx);
     g_atom_pending = JS_NewAtom(ctx, "visualUpdatePending");
-    CHECK(g_atom_pending != JS_ATOM_NULL, "the pending-visual-update key could not be interned");
+    g_atom_unraised = JS_NewAtom(ctx, "framesUnraised");
+    CHECK(g_atom_pending != JS_ATOM_NULL && g_atom_unraised != JS_ATOM_NULL,
+          "the pending-visual-update keys could not be interned");
     g_slot = realm_value_declare(ctx, "§8.1.7.3 a document's pending visual update");
     node_add_children_changed_hook(vu_children_changed);
     agent_state_ptr("visual_update", &g_rt,
                     "the runtime the pending-visual-update realm-value slot was declared in");
     agent_state_atom("visual_update", &g_atom_pending, "the per-realm record's key");
+    agent_state_atom("visual_update", &g_atom_unraised, "the per-realm record's count of frames nothing was written for");
     agent_state_realm_slot("visual_update", &g_slot,
                            "the per-realm slot a document's pending visual update lives in");
     realm_declare_intrinsic(visual_update_install_proto);
@@ -118,6 +133,7 @@ void visual_update_install_proto(JSContext *ctx)
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "a document's pending-visual-update record could not be allocated");
     JS_SetProperty(ctx, rec, g_atom_pending, JS_FALSE);
+    JS_SetProperty(ctx, rec, g_atom_unraised, JS_NewUint32(ctx, 0));
     realm_value_set(ctx, g_slot, rec);
 }
 
@@ -128,7 +144,8 @@ void visual_update_free(JSRuntime *rt)
                        "declared in");
     /* The records are the realms' — each goes with its context. node.c gives the hook list back per agent. */
     JS_FreeAtomRT(rt, g_atom_pending);
-    g_atom_pending = JS_ATOM_NULL;
+    JS_FreeAtomRT(rt, g_atom_unraised);
+    g_atom_pending = g_atom_unraised = JS_ATOM_NULL;
     g_slot = JS_INVALID_CLASS_ID;
     g_rt = NULL;
 }
