@@ -326,11 +326,24 @@ bool close_watcher_manager_initial(JSContext *wctx)
     return initial;
 }
 
+static bool cw_get_enabled_state(JSContext *wctx, JSValueConst watcher);
 bool close_watcher_manager_acts(JSContext *wctx)
 {
     JSValue mgr = cw_manager(wctx), groups = cw_groups(wctx, mgr);
-    bool acts = cw_len(wctx, groups) > 0 || cw_allowed(wctx, mgr) > 1;
+    const uint32_t n = cw_len(wctx, groups);
+    bool acts = cw_allowed(wctx, mgr) > 1;                       /* step 3 */
 
+    if (!acts && n > 0) {                                        /* step 2: the last group alone */
+        JSValue last = JS_GetPropertyUint32(wctx, groups, n - 1);
+
+        for (uint32_t i = 0; i < cw_len(wctx, last) && !acts; i++) {
+            JSValue w = JS_GetPropertyUint32(wctx, last, i);
+
+            acts = cw_get_enabled_state(wctx, w);
+            JS_FreeValue(wctx, w);
+        }
+        JS_FreeValue(wctx, last);
+    }
     JS_FreeValue(wctx, groups);
     JS_FreeValue(wctx, mgr);
     return acts;
