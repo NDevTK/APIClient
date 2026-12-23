@@ -2225,7 +2225,9 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                                      &created_dom, &created_load, &s->entity);
 
         nav_load_state_address(cctx, s, proxy, dest_url, addr);
-        document_state_referrer(cctx, referrer ? referrer : "");
+        /* A reload keeps the referrer, and the attack that opens its page again opens it from where it did before. */
+        document_state_referrer(cctx, document_attacker_opened(document_associated(cctx))
+                                          ? document_referrer(document_associated(ctx)) : referrer ? referrer : "");
         session_history_document_navigated(cctx, handling);
         JS_FreeCString(ctx, handling);
         /* HTML §7.4.1.2 "Document state"'s resource onto the entry the realm builder has just minted, which
