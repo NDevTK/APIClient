@@ -603,7 +603,7 @@ again:
         if (r) return r;
         in = JS_UNDEFINED;
         PTR_NEXT(PTR_POINTER);
-        if (kind == ENGINE_POINTER_LEAVE) return JS_STEP_DONE;
+        if (kind == ENGINE_POINTER_LEAVE) PTR_LAST();
     }
     if (s->hdr.stage == PTR_POINTER) {
         const char *type = s->chorded || kind == ENGINE_POINTER_MOVE ? "pointermove"
@@ -845,6 +845,7 @@ again:
     }
     DCHECK(s->hdr.stage == PTR_CURSOR, "a pointer act resumed at a stage PTR_STAGES does not name");
     JS_FreeValue(ctx, in);
+    if (kind == ENGINE_POINTER_LEAVE) scrollbar_press_over(ctx, JS_NULL, 0);
     /* A corner being dragged keeps the cursor it was taken with. */
     if (s->listener || s->recorded || kind == ENGINE_POINTER_LEAVE || element_resize_running(ctx) || scrollbar_press_holding(ctx))
         return JS_STEP_DONE;

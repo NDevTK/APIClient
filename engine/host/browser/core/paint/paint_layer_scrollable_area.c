@@ -10,6 +10,7 @@
 #include "core/css/css_style_declaration.h"
 #include "core/dom/document.h"
 #include "core/frame/viewport.h"
+#include "core/input/scrollbar_press.h"
 #include "core/layout/box_resizer.h"
 #include "core/layout/scroll_bars.h"
 #include "core/layout/scrolling_area.h"
@@ -32,20 +33,32 @@ static CssColor pl_theme_color(uint32_t rgb)
                           0, true);
 }
 
+static uint32_t pl_rgb(const CssColor *c)
+{
+    uint32_t rgb = 0;
+
+    for (int k = 0; k < 3; k++) rgb = rgb << 8 | (uint32_t)pl_round(fmin(fmax(c->c[k], 0.0), 1.0) * 255.0);
+    return rgb;
+}
+
 /* css-scrollbars-1 §2 "Scrollbar Colors: the scrollbar-color property" of `of`, whose `auto` is the theme's under its colour
-   scheme. */
-static void pl_colors(lxb_dom_element_t *of, CssColor out[2])
+   scheme, and the theme's for a thumb of that colour under the pointer. */
+static void pl_colors(lxb_dom_element_t *of, CssColor out[3])
 {
     const bool dark = css_element_color_scheme(of) == CSS_COLOR_SCHEME_DARK;
     char *value = css_computed_value(of, "scrollbar-color");
     CssColor current;
 
-    out[0] = pl_theme_color(scrollbar_theme_thumb_color(dark));
+    out[0] = pl_theme_color(scrollbar_theme_thumb_color(dark, false));
     out[1] = pl_theme_color(scrollbar_theme_track_color(dark));
     DCHECK(value != NULL, "scrollbar-color came back as no value; css-scrollbars-1 §2 gives it an initial one");
-    if (strcmp(value, "auto") != 0 && css_used_color(of, "color", &current)) (void)css_scrollbar_color_used(value, &current, out);
+    out[2] = pl_theme_color(scrollbar_theme_thumb_color(dark, true));
+    if (strcmp(value, "auto") != 0 && css_used_color(of, "color", &current) &&
+        css_scrollbar_color_used(value, &current, out)) {
+        for (int k = 0; k < 2; k++) css_color_convert(&out[k], CSS_COLOR_SPACE_SRGB);
+        out[2] = out[0].a > 0.0 ? pl_theme_color(scrollbar_theme_contrasting_color(pl_rgb(&out[0]), pl_rgb(&out[1]))) : out[0];
+    }
     free(value);
-    for (int k = 0; k < 2; k++) css_color_convert(&out[k], CSS_COLOR_SPACE_SRGB);
 }
 
 bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const CssPx box[4], bool on_plane, ScrollbarSet *out)
@@ -115,12 +128,14 @@ bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, cons
         int length;
 
         if (!(k == 1 ? y : x)) continue;
+        scrollbar_press_parts(el, doc, k == 1, &b->over, &b->held);
         length = (k == 1 ? in[3] - in[1] : in[2] - in[0]) - (corner ? thick[1 - k] : 0);
         if (length <= 0 || thick[k] <= 0) continue;
         if (source != NULL) {
             CustomScrollbar *c = &out->drawn[k];
 
-            if (!custom_scrollbar_ask(source, k == 1, out->ratio, length, visible, total, corner, c)) return false;
+            if (!custom_scrollbar_ask(source, k == 1, out->ratio, length, visible, total, corner, b->over, b->held, c))
+                return false;
             b->parts = (ScrollbarParts){ length, thick[k], c->before, c->after, c->track_at, c->track, c->thumb, thick[k] };
         } else {
             b->parts = scrollbar_theme_parts(length, out->ratio, thin, visible, total);

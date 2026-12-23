@@ -100,4 +100,58 @@ void scrollbar_theme_arrow(int across, int along, bool forward, ScrollbarArrow *
 /* kColorWebNativeControlScrollbarTrack, its button and corner twins, and the thumb's and the arrows' colour, which has a
    contrast of 1.8 with it. */
 uint32_t scrollbar_theme_track_color(bool dark) { return dark ? 0x2c2c2c : 0xfcfcfc; }
-uint32_t scrollbar_theme_thumb_color(bool dark) { return dark ? 0x9f9f9f : 0x8b8b8b; }
+uint32_t scrollbar_theme_thumb_color(bool dark, bool active)
+{
+    return active ? (dark ? 0xd1d1d1 : 0x636363) : dark ? 0x9f9f9f : 0x8b8b8b;
+}
+
+/* color_utils::GetRelativeLuminance. */
+static double st_luminance(uint32_t rgb)
+{
+    static const double WEIGHT[3] = { 0.2126, 0.7152, 0.0722 };
+    double sum = 0.0;
+
+    for (int k = 0; k < 3; k++) {
+        const double c = (rgb >> (16 - 8 * k) & 0xff) / 255.0;
+
+        sum += WEIGHT[k] * (c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4));
+    }
+    return sum;
+}
+
+static double st_contrast(uint32_t a, uint32_t b)
+{
+    const double x = st_luminance(a) + 0.05, y = st_luminance(b) + 0.05;
+
+    return x > y ? x / y : y / x;
+}
+
+/* color_utils::BlendForMinContrast towards GetColorWithMaxContrast: the least 255th of white or of kGoogleGrey900, whichever
+   `ground` is further from, that `color` needs to have a contrast of `least` with it. */
+static uint32_t st_blend_for_min_contrast(uint32_t color, uint32_t ground, double least)
+{
+    const uint32_t target = st_luminance(ground) < 0.211692036 ? 0xffffff : 0x202124;
+    uint32_t best = target;
+
+    if (st_contrast(color, ground) >= least) return color;
+    for (int low = 0, high = 256; low < high;) {
+        const int alpha = (low + high) / 2;
+        uint32_t mixed = 0;
+
+        for (int k = 16; k >= 0; k -= 8)
+            mixed |= (uint32_t)floor(((target >> k & 0xff) * alpha + (color >> k & 0xff) * (255 - alpha)) / 255.0 + 0.5) << k;
+        if (st_contrast(mixed, ground) >= least) {
+            best = mixed;
+            high = alpha;
+        } else {
+            low = alpha + 1;
+        }
+    }
+    return best;
+}
+
+/* NativeThemeBase::GetContrastingColorForScrollbarPart with NativeThemeFluent's ratio, and kMinimumVisibleContrastRatio. */
+uint32_t scrollbar_theme_contrasting_color(uint32_t thumb, uint32_t track)
+{
+    return st_blend_for_min_contrast(st_blend_for_min_contrast(thumb, thumb, 1.8), track, 3.0);
+}

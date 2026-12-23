@@ -58,23 +58,29 @@ DisplayState scrollable_area_thumb_state(DisplayList *out, const ScrollbarSet *s
     return s;
 }
 
+static bool sp_active(const Scrollbar *b, ScrollbarPart part) { return b->over == part || b->held == part; }
+
 static void sp_bar(DisplayList *out, const ScrollbarSet *set, bool vertical, DisplayState s, uint32_t scroller,
                    double scroll)
 {
-    const CssColor ink = set->color[0], track = set->color[1];
+    const CssColor track = set->color[1];
     const Scrollbar *b = &set->bar[vertical];
     const ScrollbarParts *p = &b->parts;
+    const double from = scroll * b->thumb.ratio - b->thumb.start;
+    /* An arrow the box cannot scroll towards is disabled, which looks as one the pointer is not on. */
+    const bool back = from > 0.0 && sp_active(b, SCROLLBAR_PART_BACK_BUTTON_START),
+               forward = from < b->thumb.range && sp_active(b, SCROLLBAR_PART_FORWARD_BUTTON_END);
     DisplayState moved;
     int at;
 
     sp_part(out, set, b, vertical, 0, 0, p->length, p->thickness, 0.0, track);
-    sp_arrow(out, set, b, vertical, false, ink);
-    sp_arrow(out, set, b, vertical, true, ink);
+    sp_arrow(out, set, b, vertical, false, set->color[back ? 2 : 0]);
+    sp_arrow(out, set, b, vertical, true, set->color[forward ? 2 : 0]);
     if (p->thumb == 0) return;
     moved = scrollable_area_thumb_state(out, set, vertical, s, scroller, scroll, &at);
     (void)display_list_set_state(out, moved);
     sp_part(out, set, b, vertical, p->track_at + at, (p->thickness - p->thumb_thickness) / 2, p->thumb, p->thumb_thickness,
-            (p->thumb < p->thumb_thickness ? p->thumb : p->thumb_thickness) / 2.0, ink);
+            (p->thumb < p->thumb_thickness ? p->thumb : p->thumb_thickness) / 2.0, set->color[sp_active(b, SCROLLBAR_PART_THUMB) ? 2 : 0]);
     (void)display_list_set_state(out, s);
 }
 

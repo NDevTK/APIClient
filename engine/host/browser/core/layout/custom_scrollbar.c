@@ -12,7 +12,6 @@
 #include "core/css/css_length.h"
 #include "core/css/css_style_declaration.h"
 #include "core/layout/custom_scrollbar.h"
-#include "core/paint/scrollbar_theme.h"
 
 #define CS_ID(name) LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR##name
 #define CS_STATE(name) LXB_SELECTORS_SCROLLBAR_##name
@@ -36,6 +35,20 @@ lxb_dom_element_t *custom_scrollbar_source(lxb_dom_element_t *el, lxb_dom_elemen
     if (standard) return NULL;
     if (el == NULL && body != NULL && cs_is(body)) return body;
     return cs_is(of) ? of : NULL;
+}
+
+/* SelectorChecker::CheckScrollbarPseudoClass's `:hover` and `:active` of `part`, SCROLLBAR_PART_NONE for the track. */
+static uint32_t cs_pointed(ScrollbarPart part, ScrollbarPart over, ScrollbarPart held)
+{
+    const ScrollbarPart at[2] = { over, held };
+    static const uint32_t STATE[2] = { CS_STATE(HOVER), CS_STATE(ACTIVE) };
+    uint32_t state = 0;
+
+    for (int k = 0; k < 2; k++)
+        if (part == SCROLLBAR_PART_BAR ? at[k] != SCROLLBAR_PART_NONE
+            : part == SCROLLBAR_PART_NONE ? at[k] >= SCROLLBAR_PART_BACK_TRACK && at[k] <= SCROLLBAR_PART_THUMB : at[k] == part)
+            state |= STATE[k];
+    return state;
 }
 
 /* The part, and whether it is there. */
@@ -107,7 +120,7 @@ static void cs_add(CustomScrollbar *b, lxb_dom_element_t *style, int along, int 
 }
 
 bool custom_scrollbar_ask(lxb_dom_element_t *source, bool side, double ratio, int length, int visible, int total, bool corner,
-                          CustomScrollbar *out)
+                          ScrollbarPart over, ScrollbarPart held, CustomScrollbar *out)
 {
     const uint32_t state = cs_axis(side) | (total > visible ? CS_STATE(ENABLED) : CS_STATE(DISABLED)) |
                            (corner ? CS_STATE(CORNER_PRESENT) : 0);
@@ -119,18 +132,24 @@ bool custom_scrollbar_ask(lxb_dom_element_t *source, bool side, double ratio, in
     const char *const begin = side ? "margin-top" : "margin-left", *const end = side ? "margin-bottom" : "margin-right";
     const int thick = scrollbar_theme_thickness(ratio, false);
     lxb_dom_element_t *bar, *button[4], *track, *piece[2], *thumb;
-    int size[4];
+    int *const size = out->button;
 
     memset(out, 0, sizeof *out);
-    if (!cs_part_ask(source, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR, state, &bar) ||
-        !cs_part_ask(source, CS_ID(_TRACK), state, &track) || !cs_part_ask(source, CS_ID(_THUMB), state, &thumb))
+    if (!cs_part_ask(source, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR,
+                     state | cs_pointed(SCROLLBAR_PART_BAR, over, held), &bar) ||
+        !cs_part_ask(source, CS_ID(_TRACK), state | cs_pointed(SCROLLBAR_PART_NONE, over, held), &track) ||
+        !cs_part_ask(source, CS_ID(_THUMB), state | cs_pointed(SCROLLBAR_PART_THUMB, over, held), &thumb))
         return false;
     for (int k = 0; k < 4; k++) {
-        if (!cs_button_ask(source, state | BUTTON[k], k == 0 || k == 3, &button[k])) return false;
+        if (!cs_button_ask(source, state | BUTTON[k] | cs_pointed((ScrollbarPart)(SCROLLBAR_PART_BACK_BUTTON_START + k), over, held),
+                           k == 0 || k == 3, &button[k]))
+            return false;
         size[k] = button[k] == NULL ? 0 : cs_size(button[k], side, ratio, length, thick);
     }
     for (int k = 0; k < 2; k++)
-        if (!cs_part_ask(source, CS_ID(_TRACK_PIECE), state | PIECE[k], &piece[k])) return false;
+        if (!cs_part_ask(source, CS_ID(_TRACK_PIECE),
+                         state | PIECE[k] | cs_pointed((ScrollbarPart)(SCROLLBAR_PART_BACK_TRACK + k), over, held), &piece[k]))
+            return false;
     out->before = size[0] + size[1];
     out->after = size[2] + size[3];
     cs_add(out, bar, 0, length);
@@ -145,6 +164,7 @@ bool custom_scrollbar_ask(lxb_dom_element_t *source, bool side, double ratio, in
         out->track = length - out->track_at - out->after - (track != NULL ? cs_margin(track, end, ratio) : 0);
     } else {
         out->before = out->after = 0;
+        memset(out->button, 0, sizeof out->button);
     }
     cs_add(out, track, out->track_at, out->track);
     /* ConstrainTrackRectToTrackPieces. */
