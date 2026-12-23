@@ -3292,6 +3292,8 @@ static void flow_share_charge(int64_t us, int replay) {
     if (g_share_own.contended || (s != FLOW_SHARE_OBSERVED && g_share_rest.contended)) g_share_contended_work[s] += us;
 }
 
+int64_t flow_share_work(FlowShare s) { return g_share_work[s]; }
+
 int64_t flow_share_new_work(void) { return g_share_new_work; }
 
 void flow_share_spent(int64_t units) {

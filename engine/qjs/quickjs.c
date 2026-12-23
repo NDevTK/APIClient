@@ -1250,6 +1250,7 @@ typedef struct JSMapState {
     uint32_t hash_size; /* must be a power of two */
     uint32_t record_count_threshold; /* count at which a hash table
                                         resize is needed */
+    uint32_t unknown_keys;           /* records whose key is unknown external input, which hash by identity */
 } JSMapState;
 
 enum
@@ -2769,6 +2770,7 @@ enum {   /* the STEPDEF_* ids used at the registration sites */
     STEPDEF_SYMBOL_CTOR, STEPDEF_ERROR_TOSTRING, STEPDEF_ERROR_GET_STACK,
     STEPDEF_MAP_UPSERT, STEPDEF_MAP_UPSERT_COMPUTED,
     STEPDEF_WEAKMAP_UPSERT, STEPDEF_WEAKMAP_UPSERT_COMPUTED,
+    STEPDEF_MAP_GET, STEPDEF_MAP_HAS, STEPDEF_MAP_DELETE, STEPDEF_SET_HAS, STEPDEF_SET_DELETE,
     STEPDEF_DISPOSE_SYNC, STEPDEF_DISPOSE_ASYNC,
     STEPDEF_MAP_FOREACH, STEPDEF_SET_FOREACH,
     STEPDEF_DISPOSABLE_CTOR, STEPDEF_ASYNC_DISPOSABLE_CTOR,
@@ -16724,14 +16726,23 @@ static JSValue js_concolic_real(JSContext *ctx, JSValue real)
     DCHECK(JS_HasException(ctx), "a model run returned the exception marker with no exception pending — the "
                                  "throw it names is not in the context and cannot be taken out of it");
     JS_FreeValue(ctx, JS_GetException(ctx));
-    return JS_UNDEFINED;
+    return JS_EXAMPLE_STATED(JS_EXAMPLE_THREW);
 }
+
+/* `answer`, a built-in's over an unknown argument, derived from it or decided by its domain (js_plain_answer_check):
+   a candidate's run is answered the bytes delivered, plain, by every derivation. */
+#if APICLIENT_DEV
+JS_STATIC_ACTIVATION static bool js_unknown_decided;
+static JSValue js_unknown_decides(JSValue answer) { js_unknown_decided = true; return answer; }
+#else
+static JSValue js_unknown_decides(JSValue answer) { return answer; }
+#endif
 
 static JSValue js_concolic_derive(JSContext *ctx, JSValueConst v, const char *op, JSValue real)
 {
     real = js_concolic_real(ctx, real);
     if (!js_value_is_concolic(v)) { JS_FreeValue(ctx, real); return JS_UNINITIALIZED; }
-    return g_concolic.builtin(ctx, v, op, real);
+    return js_unknown_decides(g_concolic.builtin(ctx, v, op, real));
 }
 
 /* The operand's example when it is a STRING — what a builtin whose real operation takes a string needs. */
@@ -32863,7 +32874,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSValue *cargv;
                     /* take_result is TRUE above because this is a NORMAL completion, not an abrupt one: nothing
                        threw, so the definition's `onerror` (IfAbruptCloseIterator and its kin) must not run. */
-                    if (st == JS_STEP_UNKNOWN) { JS_FreeValue(ctx, r); r = JS_UNDEFINED; }
+                    if (st == JS_STEP_UNKNOWN) {
+                        /* a stated absence is the machine's own; anything else it built is partial */
+                        if (!JS_IsUninitialized(r)) { JS_FreeValue(ctx, r); r = JS_UNDEFINED; }
+                    } else if (JS_IsUndefined(r) && !JS_IsUninitialized(unk)) {
+                        r = JS_EXAMPLE_STATED(JS_EXAMPLE_IS_UNDEFINED);
+                    }
                     if (!JS_IsUninitialized(unk)) r = js_step_unknown_result(ctx, udef, ustage, unk, uops, uops_n, r);
                     /* The completion's type where the definition declares one. An operand returned as itself
                        is of that type on this path only (thisNumberValue returns its argument or throws), so
@@ -75020,6 +75036,43 @@ static JSValue js_global_queueMicrotask(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+/* A built-in's yes-or-no question over `n` values, one or more of them unknown: an unknown Boolean under the name
+   `op`, whose example is the question asked of the examples, so a branch over it forks. `may` is the set of types
+   (JS_LANG_TYPE_*) some value of which it answers true for, and an operand that can be of none of them decides it.
+   JS_UNINITIALIZED where no operand is unknown.
+   Named residual. Not covered: what an arm of that branch says of the operand (`Number.isInteger(x)` holding makes
+   `x` a Number). Next diff builds: the predicate's type set filed on the operand where its branch is taken
+   (JSConcolicHooks.type_facet). Absence shows as: a world that took the true arm forking again at
+   `typeof x === "number"`. */
+typedef JSValue JSPredicate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_concolic_predicate(JSContext *ctx, JSPredicate *test, const char *op, unsigned may, int n,
+                                     JSValueConst *argv)
+{
+    JSValue ex[2], real = JS_UNDEFINED, r;
+    int unknown = 0, held = 0;
+
+    DCHECK(n == 1 || n == 2, "a predicate over neither one value nor two");
+    for (int i = 0; i < n; i++) {
+        ex[i] = JS_UNDEFINED;
+        if (!js_value_is_concolic(argv[i])) continue;
+        unknown++;
+        if (!(g_concolic.lang_types(argv[i]) & may)) return js_unknown_decides(JS_FALSE);
+    }
+    if (!unknown) return JS_UNINITIALIZED;
+    for (int i = 0; i < n; i++) {
+        ex[i] = js_value_is_concolic(argv[i]) ? js_concolic_operand(ctx, argv[i]) : js_dup(argv[i]);
+        held += js_concolic_held(argv[i]);
+    }
+    if (held == unknown) {
+        real = js_concolic_real(ctx, test(ctx, JS_UNDEFINED, n, (JSValueConst *)ex));
+        DCHECK(JS_IsBool(real), "a predicate answered its examples with no Boolean");
+    }
+    for (int i = 0; i < n; i++) JS_FreeValue(ctx, ex[i]);
+    r = g_concolic.derived(ctx, op, argv, n, real);
+    if (js_value_is_concolic(r)) g_concolic.result_types(ctx, r, JS_LANG_TYPE_BOOLEAN);
+    return js_unknown_decides(r);
+}
+
 #include "quickjs-builtin-object.inc.h"
 #include "quickjs-builtin-function.inc.h"
 #include "quickjs-builtin-error.inc.h"
@@ -77260,7 +77313,7 @@ static JSValue js_array_isArray(JSContext *ctx, JSValueConst this_val,
 
     /* 23.1.2.2 step 1 over an unknown argument: IsArray is the solver's question (g_concolic.is_array). */
     if (js_value_is_concolic(argv[0]))
-        return g_concolic.is_array(ctx, argv[0]);
+        return js_unknown_decides(g_concolic.is_array(ctx, argv[0]));
     ret = js_is_array(ctx, argv[0]);
     if (ret < 0)
         return JS_EXCEPTION;
@@ -78631,7 +78684,7 @@ static JSValue js_ta_moved_value(JSContext *ctx, JSObject *p, JSValueConst index
     ops[0] = (JSValue)index;
     for (int i = 0; i < n; i++) ops[i + 1] = u[i].unknown;
     r = g_concolic.derived(ctx, "23.2.3.6 step 8.14.2 (value is GetValueFromBuffer(buffer, fromByteIndex))",
-                           (JSValueConst *)ops, n + 1, JS_UNDEFINED);
+                           (JSValueConst *)ops, n + 1, JS_EXAMPLE_STATED(JS_EXAMPLE_IN_BUFFER));
     DCHECK(!JS_IsUninitialized(r), "an unknown-index copy derived no unknown moved value");
     js_free(ctx, ops);
     JS_FreeBufferUnknowns(ctx, u, n);
@@ -83804,6 +83857,36 @@ static const JSTrampStepDef js_iter_dispose_def;
 static const JSTrampStepDef js_async_iter_dispose_def;
 static const JSTrampStepDef js_symbol_for_def;
 static const JSTrampStepDef js_regexp_compile_def;
+/* The search of a Map's or a Set's records by key, defined with them. */
+typedef struct JSMapSearch {
+    JSStepHdr hdr;
+    JSValue result;       /* DONE (owned) */
+    JSValue test;         /* SameValueZero over unknown input while its ToBoolean is asked (owned), else
+                             JS_UNINITIALIZED */
+    uint64_t ord;         /* the last record compared (JSMapRecord.ord), 0 before the first */
+} JSMapSearch;
+enum { MAPSEARCH_GET, MAPSEARCH_HAS, MAPSEARCH_DELETE };
+static int js_map_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
+static JSValue js_map_search_fini(JSContext *ctx, void *st, bool take_result);
+static void js_map_search_visit(JSContext *ctx, void *st, JSStepVisit *v);
+static const char *const js_map_get_steps[];
+static const char *const js_map_has_steps[];
+static const char *const js_map_delete_steps[];
+static const char *const js_set_has_steps[];
+static const char *const js_set_delete_steps[];
+#define MAP_SEARCH_DEF(class_id, op, alg, stagelist, ...) \
+    { sizeof(JSMapSearch), js_map_search_step, js_map_search_fini, (class_id) << 2 | (op), \
+      .visit = js_map_search_visit, .algorithm = (alg), .steps = (stagelist), .plain_rest = 1, __VA_ARGS__ }
+static const JSTrampStepDef js_map_get_def = MAP_SEARCH_DEF(JS_CLASS_MAP, MAPSEARCH_GET,
+    "24.1.3.6 Map.prototype.get ( key )", js_map_get_steps, .result_types = 0);
+static const JSTrampStepDef js_map_has_def = MAP_SEARCH_DEF(JS_CLASS_MAP, MAPSEARCH_HAS,
+    "24.1.3.9 Map.prototype.has ( key )", js_map_has_steps, .result_types = JS_LANG_TYPE_BOOLEAN);
+static const JSTrampStepDef js_map_delete_def = MAP_SEARCH_DEF(JS_CLASS_MAP, MAPSEARCH_DELETE,
+    "24.1.3.3 Map.prototype.delete ( key )", js_map_delete_steps, .result_types = JS_LANG_TYPE_BOOLEAN);
+static const JSTrampStepDef js_set_has_def = MAP_SEARCH_DEF(JS_CLASS_SET, MAPSEARCH_HAS,
+    "24.2.4.8 Set.prototype.has ( value )", js_set_has_steps, .result_types = JS_LANG_TYPE_BOOLEAN);
+static const JSTrampStepDef js_set_delete_def = MAP_SEARCH_DEF(JS_CLASS_SET, MAPSEARCH_DELETE,
+    "24.2.4.4 Set.prototype.delete ( value )", js_set_delete_steps, .result_types = JS_LANG_TYPE_BOOLEAN);
 /* likewise the Map upsert machine, defined with the map code it mutates. */
 static int js_map_upsert_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_map_upsert_fini(JSContext *ctx, void *st, bool take_result);
@@ -84141,6 +84224,11 @@ static const JSTrampStepDef *const js_tramp_step_defs[STEPDEF_COUNT] = {
     [STEPDEF_MAP_UPSERT_COMPUTED]   = &js_map_upsert_comp_def,
     [STEPDEF_WEAKMAP_UPSERT]        = &js_weakmap_upsert_def,
     [STEPDEF_WEAKMAP_UPSERT_COMPUTED] = &js_weakmap_upsert_comp_def,
+    [STEPDEF_MAP_GET]               = &js_map_get_def,
+    [STEPDEF_MAP_HAS]               = &js_map_has_def,
+    [STEPDEF_MAP_DELETE]            = &js_map_delete_def,
+    [STEPDEF_SET_HAS]               = &js_set_has_def,
+    [STEPDEF_SET_DELETE]            = &js_set_delete_def,
     [STEPDEF_PROMISE_REJECT]        = &js_promise_reject_def,
     [STEPDEF_ARRAY_FIND]            = &js_array_find_def,
     [STEPDEF_ARRAY_FIND_INDEX]      = &js_array_findIndex_def,
@@ -91659,6 +91747,8 @@ uint32_t JS_OrphanGen(JSRuntime *rt) { return rt->orphan_gen; }
    empty. It is the ORDER's own reachability witness and nothing branches on it. */
 uint64_t JS_OrphanPreferredTakes(JSRuntime *rt) { return rt->orphan_preferred_takes; }
 
+uint64_t JS_NetSitesHit(JSRuntime *rt) { return rt->net_sites_hit; }
+
 /* See quickjs.h. One walk of the bodies that hold sites, so every gauge is one instant. */
 void JS_NetSiteCensus(JSRuntime *rt, JSNetSiteCensus *out)
 {
@@ -94514,7 +94604,8 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
         if (arm == PRF_THENABLE_THROWS) {
             /* Step 2.g: the `then` read is abrupt, and RejectPromise takes its value now, with no job. What a
                getter or a Proxy trap threw is unknown, so the reason is derived from the resolution. */
-            JSValue reason = js_concolic_derive(ctx, resolution, "then.throw", JS_UNDEFINED);
+            JSValue reason = js_concolic_derive(ctx, resolution, "then.throw",
+                                                JS_EXAMPLE_STATED(JS_EXAMPLE_OUTSIDE));
 
             DCHECK(!JS_IsUninitialized(reason), "step 2.g's reason was derived from a resolution that is not unknown");
             r = js_promise_resolvefn_settle(ctx, s, reason, true);
@@ -94585,7 +94676,7 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
                    "one's name");
             v = js_concolic_derive(ctx, resolution,
                                    adopt == PRF_ADOPT_REJECT ? "thenable.reject" : "thenable.resolve",
-                                   JS_UNDEFINED);
+                                   JS_EXAMPLE_STATED(JS_EXAMPLE_OUTSIDE));
             kind = JS_NewBool(ctx, adopt == PRF_ADOPT_REJECT);
             args[0] = s->promise;
             args[1] = v;

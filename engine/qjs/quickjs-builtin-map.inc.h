@@ -311,6 +311,7 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
         mr->key = unsafe_unconst(key);
     } else {
         mr->key = js_dup(key);
+        s->unknown_keys += js_value_is_concolic(key);
     }
     h = map_hash_key(ctx, key) & (s->hash_size - 1);
     list_add_tail(&mr->hash_link, &s->hash_table[h]);
@@ -350,6 +351,7 @@ static void map_delete_record(JSRuntime *rt, JSMapState *s, JSMapRecord *mr)
     if (s->is_weak) {
         delete_map_weak_ref(rt, mr);
     } else {
+        s->unknown_keys -= js_value_is_concolic(mr->key);
         JS_FreeValueRT(rt, mr->key);
     }
     JS_FreeValueRT(rt, mr->value);
@@ -753,32 +755,114 @@ static JSValue js_map_has(JSContext *ctx, JSValueConst this_val,
     return js_bool(mr != NULL);
 }
 
+/* Takes `mr` out of `this_val`'s records `s`. The delete of a present record on a shared collection is captured with
+   its key, its value and its position, so a snapshot-forked sibling re-adds it where it was: iteration order is
+   insertion order and observable. A weak record carries no position, since no weak collection is iterated. */
+static void map_delete_captured(JSContext *ctx, JSValueConst this_val, JSMapState *s, JSMapRecord *mr)
+{
+    if (g_time_travel.map_mutate)
+        g_time_travel.map_mutate(ctx, this_val, mr->key, mr->value, JS_UNDEFINED, JS_MAP_MUTATE_DELETE,
+                                 s->is_weak ? JS_MAP_POS_TAIL : map_record_pos(s, mr));
+    map_delete_record(ctx->rt, s, mr);
+}
+
 static JSValue js_map_delete(JSContext *ctx, JSValueConst this_val,
                              int argc, JSValueConst *argv, int magic)
 {
     JSMapState *s = JS_GetOpaque2(ctx, this_val, JS_CLASS_MAP + magic);
     JSMapRecord *mr;
-    JSValueConst key;
 
     if (!s)
         return JS_EXCEPTION;
-    key = map_normalize_key_const(ctx, argv[0]);
-    mr = map_find_record(ctx, s, key);
+    mr = map_find_record(ctx, s, map_normalize_key_const(ctx, argv[0]));
     if (!mr)
         return JS_FALSE;
-    /* DELETE of a present record on a shared Set/Map: capture the key+old value AND ITS POSITION, so a
-       snapshot-forked sibling re-adds it where it was (a Set's value is UNDEFINED, harmless). Without the
-       position the unapply appended, and `m.delete('a')` on ['a','b','c'] came back as ['b','c','a'] — a
-       different collection, since iteration order is insertion order and observable. */
-    /* A WEAK record carries NO POSITION and must not be asked for one: map_record_pos walks the record list to
-       count what precedes it, and for a weak collection that number is unobservable (it is not iterable) and
-       the walk is O(records) for nothing. JS_MAP_POS_TAIL is the positive statement of that, and JS_MapAddRecord
-       asserts a weak restore never arrives carrying anything else. */
-    if (g_time_travel.map_mutate)
-        g_time_travel.map_mutate(ctx, this_val, key, mr->value, JS_UNDEFINED, JS_MAP_MUTATE_DELETE,
-                                 s->is_weak ? JS_MAP_POS_TAIL : map_record_pos(s, mr));
-    map_delete_record(ctx->rt, s, mr);
+    map_delete_captured(ctx, this_val, s, mr);
     return JS_TRUE;
+}
+
+/* §24.1.3.3, §24.1.3.6, §24.1.3.9, §24.2.4.4 and §24.2.4.8: the step over the collection's records, each of which
+   asks SameValueZero of the key and the record's. Two known keys are found through the hash. Where the key or a
+   record's is unknown external input the comparison is a question of its value: each such record is asked in
+   insertion order, as Array.prototype.includes asks its elements, so every record the key can name has a world that
+   stands on it, the page's own run on the one the key's example names, and the key is determined there.
+   Named residual. Not covered: set and add, which keep an unknown key as a record of its own beside one it may equal.
+   Next diff builds: this search before their append. Absence shows as: a Set that counts an unknown twice after
+   `add(x); add(y)` in a world where x is y. */
+#define MAP_SEARCH_STEPS(name, sect, coll) \
+    static const char *const name[] = { sect " steps 1-2 (" coll "; the canonicalized key)", \
+                                        sect " step 3 (the record whose [[Key]] is SameValueZero with it)", NULL };
+MAP_SEARCH_STEPS(js_map_get_steps, "24.1.3.6", "M has [[MapData]]")
+MAP_SEARCH_STEPS(js_map_has_steps, "24.1.3.9", "M has [[MapData]]")
+MAP_SEARCH_STEPS(js_map_delete_steps, "24.1.3.3", "M has [[MapData]]")
+MAP_SEARCH_STEPS(js_set_has_steps, "24.2.4.8", "S has [[SetData]]")
+MAP_SEARCH_STEPS(js_set_delete_steps, "24.2.4.4", "S has [[SetData]]")
+#undef MAP_SEARCH_STEPS
+#define MAPSEARCH_SVZ_OP "SameValueZero(key, record.[[Key]]) of a Map or Set"
+enum { MAPSEARCH_ENTRY, MAPSEARCH_WALK };
+#define MAPSEARCH_REST 256   /* records passed between two suspend points */
+
+static int js_map_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    JSMapSearch *s = st;
+    const int op = s->hdr.arg & 3;
+    /* Re-derived at every entry: a flow switched in between two asks may have moved the table. */
+    JSMapState *ms = JS_GetOpaque2(ctx, s->hdr.this_val, (JSClassID)(s->hdr.arg >> 2));
+    JSValueConst key = map_normalize_key_const(ctx, step_arg(&s->hdr, 0));
+    JSMapRecord *mr;
+    struct list_head *el;
+    int passed = 0;
+
+    JS_FreeValue(ctx, cb_result);   /* the asks deliver through step_tobool_run, and a rest delivers nothing */
+    if (!ms) return -1;
+    if (s->hdr.stage == MAPSEARCH_ENTRY) {
+        s->test = JS_UNINITIALIZED;
+        s->hdr.stage = MAPSEARCH_WALK;
+        mr = map_find_record(ctx, ms, key);
+        if (mr || !(js_value_is_concolic(key) || ms->unknown_keys)) goto done;
+    }
+    for (el = ms->records.next; (mr = map_next_record(ms, el, s->ord)) != NULL; el = mr->link.next) {
+        int hit, r;
+
+        /* `ord` moves past a record once its answer is in, so a rest or an ask re-enters at the record it is for. */
+        if (!js_value_is_concolic(key) && !js_value_is_concolic(mr->key)) { s->ord = mr->ord; continue; }
+        if (JS_IsUninitialized(s->test)) {
+            JSValue pair[2];
+
+            if (++passed > MAPSEARCH_REST) return JS_STEP_YIELD;
+            pair[0] = js_dup(key);
+            pair[1] = js_dup(mr->key);
+            g_concolic.cmp(ctx, pair + 2, false, JS_CONCOLIC_EQ_SAME_VALUE_ZERO);
+            s->test = pair[0];
+        }
+        r = step_tobool_run(ctx, &s->hdr, s->test, MAPSEARCH_SVZ_OP, &hit);
+        if (r) return r < 0 ? -1 : r;
+        JS_FreeValue(ctx, s->test);
+        s->test = JS_UNINITIALIZED;
+        if (hit) break;
+        s->ord = mr->ord;
+    }
+done:
+    s->result = op == MAPSEARCH_GET ? (mr ? js_dup(mr->value) : JS_UNDEFINED) : js_bool(mr != NULL);
+    if (op == MAPSEARCH_DELETE && mr) map_delete_captured(ctx, s->hdr.this_val, ms, mr);
+    return 0;
+}
+
+static void js_map_search_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    JSMapSearch *s = st;
+
+    v->val(ctx, &s->result);
+    v->val(ctx, &s->test);
+}
+
+static JSValue js_map_search_fini(JSContext *ctx, void *st, bool take_result)
+{
+    JSMapSearch *s = st;
+    JSValue r = take_result ? s->result : JS_UNDEFINED;
+
+    if (take_result) s->result = JS_UNDEFINED;
+    return r;
 }
 
 static JSValue js_map_clear(JSContext *ctx, JSValueConst this_val,
@@ -1254,11 +1338,11 @@ static const JSCFunctionListEntry js_set_funcs[] = {
 
 static const JSCFunctionListEntry js_map_proto_funcs[] = {
     JS_CFUNC_MAGIC_DEF("set", 2, js_map_set, 0 ),
-    JS_CFUNC_MAGIC_DEF("get", 1, js_map_get, 0 ),
+    JS_CFUNC_STEP_DEF("get", 1, STEPDEF_MAP_GET ),
     JS_CFUNC_STEP_DEF("getOrInsert", 2, STEPDEF_MAP_UPSERT ),
     JS_CFUNC_STEP_DEF("getOrInsertComputed", 2, STEPDEF_MAP_UPSERT_COMPUTED ),
-    JS_CFUNC_MAGIC_DEF("has", 1, js_map_has, 0 ),
-    JS_CFUNC_MAGIC_DEF("delete", 1, js_map_delete, 0 ),
+    JS_CFUNC_STEP_DEF("has", 1, STEPDEF_MAP_HAS ),
+    JS_CFUNC_STEP_DEF("delete", 1, STEPDEF_MAP_DELETE ),
     JS_CFUNC_MAGIC_DEF("clear", 0, js_map_clear, 0 ),
     JS_CGETSET_MAGIC_DEF("size", js_map_get_size, NULL, 0),
     JS_CFUNC_STEP_DEF("forEach", 1, STEPDEF_MAP_FOREACH ),
@@ -1276,8 +1360,8 @@ static const JSCFunctionListEntry js_map_iterator_proto_funcs[] = {
 
 static const JSCFunctionListEntry js_set_proto_funcs[] = {
     JS_CFUNC_MAGIC_DEF("add", 1, js_map_set, MAGIC_SET ),
-    JS_CFUNC_MAGIC_DEF("has", 1, js_map_has, MAGIC_SET ),
-    JS_CFUNC_MAGIC_DEF("delete", 1, js_map_delete, MAGIC_SET ),
+    JS_CFUNC_STEP_DEF("has", 1, STEPDEF_SET_HAS ),
+    JS_CFUNC_STEP_DEF("delete", 1, STEPDEF_SET_DELETE ),
     JS_CFUNC_MAGIC_DEF("clear", 0, js_map_clear, MAGIC_SET ),
     JS_CGETSET_MAGIC_DEF("size", js_map_get_size, NULL, MAGIC_SET ),
     JS_CFUNC_STEP_DEF("forEach", 1, STEPDEF_SET_FOREACH ),
