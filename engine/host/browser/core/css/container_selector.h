@@ -44,6 +44,10 @@ lxb_dom_element_t *container_selector_find(lxb_dom_element_t *el, unsigned axes,
    core/css/css_length.c's. */
 bool container_selector_unit_extent(lxb_dom_element_t *el, bool vertical, CssPx *out);
 
+/* The content extent of query container `c` on an axis it accepts: of the box laid out, or in an after-change record the one it
+   was given (core/css/css_cascade_pass.h). */
+CssPx container_selector_extent_px(lxb_dom_element_t *c, bool vertical);
+
 /* The same layout read now, for a reader that cannot rest: the author match of an element under a sheet with a
    CSS Conditional 5 §5.4 `@container` rule resolves its query containers before its collection begins, since
    the collection may not nest another element's (core/css/css_style_declaration.c). */
@@ -52,7 +56,7 @@ void container_selector_extents(lxb_dom_element_t *el);
 /* What every container query of `el` and of its ancestors can read, asked under a resting drive: each ancestor's
    author match (core/css/css_style_declaration.h's cssom_match_ask), whose computed values say whether it is a
    size query container, and the content box of each that is, on each axis it accepts. False ("not yet") when a
-   match parked or a layout question was suspended on the job. */
+   match parked, a layout question was suspended on the job, or an after-change record awaits an extent. */
 bool container_selector_extents_ask(lxb_dom_element_t *el);
 
 #endif

@@ -128,8 +128,8 @@ static int cq_condition(const CqCondition *c, lxb_dom_element_t *el)
     phys = axes & (CONTAINER_AXIS_HORIZONTAL | CONTAINER_AXIS_VERTICAL);
     if (axes & CONTAINER_AXIS_INLINE) phys |= container_selector_physical(k, true);
     if (axes & CONTAINER_AXIS_BLOCK) phys |= container_selector_physical(k, false);
-    env.width = (phys & CONTAINER_AXIS_HORIZONTAL) ? used_value_content_px(k, false).px : NAN;
-    env.height = (phys & CONTAINER_AXIS_VERTICAL) ? used_value_content_px(k, true).px : NAN;
+    env.width = (phys & CONTAINER_AXIS_HORIZONTAL) ? container_selector_extent_px(k, false).px : NAN;
+    env.height = (phys & CONTAINER_AXIS_VERTICAL) ? container_selector_extent_px(k, true).px : NAN;
     env.inline_size = container_selector_physical(k, true) == CONTAINER_AXIS_VERTICAL ? env.height : env.width;
     env.block_size = container_selector_physical(k, false) == CONTAINER_AXIS_VERTICAL ? env.height : env.width;
     env.length = cq_length;

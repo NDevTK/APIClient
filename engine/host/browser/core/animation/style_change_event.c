@@ -10,13 +10,16 @@
 #include "core/animation/css_transitions.h"
 #include "core/animation/style_change_event.h"
 #include "core/css/css_cascade_pass.h"   /* css_cascade_pass_element_shed */
+#include "core/css/container_selector.h"
 #include "core/css/css_computed_value.h"   /* css_parent_element, the chain the read walks */
 #include "core/css/css_font_selector.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/style_image.h"
 #include "core/dom/document.h"
+#include "core/dom/element_view.h"
 #include "core/dom/flat_tree.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/used_value.h"
 #include "core/rendering/visual_update.h"
 #include "core/timing/thread_work.h"
 #include "solver/flow.h"        /* the running flow's kept layout, which says what its writes reached */
@@ -25,6 +28,7 @@
 
 struct StyleChangeWalk {
     LayoutJob      *job;      /* owned */
+    LayoutJob      *laid;     /* owned: the flow's own layout while it answers a container's extent, NULL else */
     lxb_dom_node_t *root;     /* the Document; the running flow's nodes, shared by address */
     lxb_dom_node_t *cursor;   /* the element updated next; NULL once the walk is done */
     /* What the walk is over, in tree order, owned: the elements the writes since the last event reached (style_write_log.h), none
@@ -109,6 +113,7 @@ void style_change_walk_destroy(JSContext *ctx, void *walk)
 
     (void)ctx;
     layout_job_release(w->job);
+    if (w->laid != NULL) layout_job_release(w->laid);
     free(w->part);
     free(w);
 }
@@ -192,9 +197,47 @@ static void walk_pseudo_update(lxb_dom_element_t *el, lxb_css_selector_pseudo_el
     }
 }
 
-/* One activation for the machine `hdr`: 0 when every element is updated, otherwise the step code the machine
-   returns (a rest, or a fork's). */
-static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
+/* The extent of the query container the walk's styles wait for, by the flow's own layout, which the frame after the walk paints:
+   0 when they have it, otherwise a step code as below. */
+static int walk_extent_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
+{
+    CssCascadeRecord *styles = layout_job_cascade_of(w->job);
+    lxb_dom_element_t *c = styles->extent_wanted;
+    const unsigned axes = styles->axes_wanted;
+    LayoutJobDrive d;
+    CssPx px[2];
+    bool ready;
+    int rc;
+
+    if (w->laid == NULL) w->laid = layout_job_take();
+    if ((rc = layout_job_fork(ctx, hdr, w->laid))) return rc;
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+    layout_job_enter(w->laid);
+    ready = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(c)) &&
+            (!(axes & CONTAINER_AXIS_HORIZONTAL) || used_value_queried_extent_ask(c, false, &px[0])) &&
+            (!(axes & CONTAINER_AXIS_VERTICAL) || used_value_queried_extent_ask(c, true, &px[1]));
+    layout_job_drive_end(&d);
+    layout_job_leave(w->laid);
+    rest_unit_end();
+    if (layout_job_declined(w->laid)) {
+        rc = layout_job_fork(ctx, hdr, w->laid);
+        return rc ? rc : JS_STEP_YIELD;
+    }
+    if (!ready) {
+        layout_job_rested(w->laid);
+        g_rests++;
+        return JS_STEP_YIELD;
+    }
+    if (axes & CONTAINER_AXIS_HORIZONTAL) css_cascade_record_extent_give(styles, false, px[0]);
+    if (axes & CONTAINER_AXIS_VERTICAL) css_cascade_record_extent_give(styles, true, px[1]);
+    layout_job_release(w->laid);
+    w->laid = NULL;
+    return 0;
+}
+
+/* One activation for the machine `hdr`: 0 when every element is updated or a container's extent is awaited, otherwise the step
+   code the machine returns (a rest, or a fork's). */
+static int walk_styles_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
 {
     LayoutJobDrive d;
     bool ready, rested = false;
@@ -250,10 +293,20 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
         return rc ? rc : JS_STEP_YIELD;
     }
     if (rested) return JS_STEP_YIELD;
-    if (w->cursor == NULL) return 0;
+    if (w->cursor == NULL || layout_job_cascade_of(w->job)->extent_wanted != NULL) return 0;
     layout_job_rested(w->job);
     g_rests++;
     return JS_STEP_YIELD;
+}
+
+static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
+{
+    for (;;) {
+        int rc = layout_job_cascade_of(w->job)->extent_wanted != NULL ? walk_extent_run(ctx, hdr, w) : 0;
+
+        if (rc == 0) rc = walk_styles_run(ctx, hdr, w);
+        if (rc != 0 || w->cursor == NULL) return rc;
+    }
 }
 
 /* The elements of `doc` the writes since its last event reached, where the flow's kept layout says. */

@@ -543,6 +543,8 @@ LayoutJob *layout_job_take(void)
     return job;
 }
 
+CssCascadeRecord *layout_job_cascade_of(LayoutJob *job) { return &job->cascade; }
+
 LayoutJob *layout_job_take_after_change(void)
 {
     LayoutJob *job = lj_new();
