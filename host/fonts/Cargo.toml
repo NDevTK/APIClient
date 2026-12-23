@@ -1,0 +1,25 @@
+# The platform layer's fonts: the machine's own fonts, matched as the followed Chrome matches them on each OS. On Linux the choice is
+# this crate's own, by the settings files fontconfig reads, and the font files are read in the sandboxed font process; on an OS whose
+# fonts it does not list yet, pages are laid out in the engine's own.
+[package]
+name = "apiclient-fonts"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+build = "../build_revision.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+apiclient-check.workspace = true
+apiclient-sandbox.workspace = true
+libc.workspace = true
+sha2.workspace = true
+
+# The font process and its zone: the sandbox it keeps, the table, and the processes that break. fontconfig's own programs are asked
+# beside it in the library's tests (testing/native/font_oracle.rs).
+[[test]]
+name = "font_process"
+path = "../../testing/native/font_process.rs"
+harness = false
+
+[lints]
+workspace = true

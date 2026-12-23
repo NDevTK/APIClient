@@ -31,6 +31,7 @@
 #include "core/fonts/font_container.h"
 #include "core/fonts/font_data.h"
 #include "core/fonts/font_matching.h"
+#include "core/fonts/font_platform.h"
 #include "core/layout/button_label.h"
 #include "core/layout/control_text.h"
 #include "core/layout/generated_content.h"
@@ -74,7 +75,7 @@ typedef struct {
    the installed face a generic family or installed name resolves to. */
 typedef struct {
     bool web;
-    InstalledFont installed;
+    FontId installed;
     size_t first, n;            /* `faces[first .. first + n)` where `web` */
 } SelFamily;
 
@@ -437,11 +438,11 @@ static bool sel_item_supported(const CssFontSrcItem *it)
 static bool sel_item_local(const CssFontSrcItem *it, FontId *id)
 {
     CssFontFamilyList names = { 0 };
-    InstalledFont face;
+    FontId face = FONT_ID_NONE;
     bool found;
 
     found = css_font_family_list(it->local, &names) && names.n == 1 && names.v[0].name != NULL &&
-            font_matching_installed_face_named(names.v[0].name, &face);
+            font_platform_unique(names.v[0].name, &face);
     css_font_family_list_free(&names);
     if (found) *id = face;
     return found;
@@ -729,6 +730,16 @@ static double sel_slope(const CssFontFaceStyle *st)
     return st->slant == CSS_FONT_FACE_ITALIC ? FONT_ITALIC_SLOPE : st->slant == CSS_FONT_FACE_OBLIQUE ? st->angle.lo : 0.0;
 }
 
+double css_font_stretch_percent(const char *value)
+{
+    CssFontRange r;
+
+    if (css_font_face_width(value, &r)) return r.lo;
+    DFAILF("a computed font-stretch `%s` is no keyword and no percentage; build the missing form (a math function) in "
+           "core/css/css_font_face_descriptors.c's property-side read", value);
+    return 100.0;
+}
+
 double css_font_style_slope(const char *value)
 {
     CssFontFaceStyle st;
@@ -758,7 +769,9 @@ static CssFontSelectorWalk *sel_walk_open(lxb_dom_node_t *doc, const SelFont *fo
     parsed = css_font_family_list(font->family, &list);
     DCHECKF(parsed, "a computed `font-family` `%s` is outside css-fonts-4 §2.1's grammar", font->family);
     for (i = 0; i < list.n; i++) {
-        SelFamily fam = { false, INSTALLED_FONT_COUNT, w->nfaces, 0 };
+        const FontRequest want = { weight, css_font_stretch_percent(font->width), css_font_style_slope(font->style) };
+        SelFamily fam = { false, FONT_ID_NONE, w->nfaces, 0 };
+        FontFallbackFace installed;
 
         /* §5.2: a name is looked up "among fonts defined via @font-face rules and then among available
            installed fonts"; a generic family is never an `@font-face` family. */
@@ -771,8 +784,8 @@ static CssFontSelectorWalk *sel_walk_open(lxb_dom_node_t *doc, const SelFont *fo
             fam.web = true;
             any_web = true;
             sel_push_family(w, fam);
-        } else if (font_matching_installed_family(list.v[i].generic, list.v[i].name, font->lang, font->lang_len, weight,
-                                                  css_font_style_slope(font->style), &fam.installed)) {
+        } else if (font_matching_installed_family(list.v[i].generic, list.v[i].name, font->lang, font->lang_len, want, &installed)) {
+            fam.installed = installed.id;
             sel_push_family(w, fam);
         }
     }
@@ -867,8 +880,7 @@ static FontId sel_instance(const SelFont *font, const SelFace *f, double want, F
 
 static void sel_add_loaded_faces(CssFontSelectorWalk *w, const SelFont *font, FontFallbackList *out)
 {
-    InstalledFont seen[INSTALLED_FONT_COUNT];
-    unsigned before = 0, u;
+    unsigned before = 0;
     size_t i, k;
     const OpenTypeMetrics *file;
     FontSynthesis synthesis;
@@ -878,18 +890,18 @@ static void sel_add_loaded_faces(CssFontSelectorWalk *w, const SelFont *font, Fo
         const SelFamily *fam = &w->families[i];
 
         if (!fam->web) {
-            for (u = 0; u < before && seen[u] != fam->installed; u++) {}
-            if (u == before) seen[before++] = fam->installed;
+            /* The list holds each installed face once, in the order the families name them. */
+            if (before < out->n && out->face[before].id == fam->installed) before++;
             continue;
         }
         for (k = fam->first + fam->n; k-- > fam->first;) {
             SelFace *f = &w->faces[k];
 
             if (!f->matched || !sel_face_load(w, f, false) || f->id == FONT_ID_NONE) continue;
-            synthesis.bold = f->weight.hi < SEL_BOLD_THRESHOLD && out->weight >= SEL_BOLD_THRESHOLD;
+            synthesis.bold = f->weight.hi < SEL_BOLD_THRESHOLD && out->want.weight >= SEL_BOLD_THRESHOLD;
             synthesis.italic = f->style.slant != CSS_FONT_FACE_ITALIC && f->style.angle.hi < FONT_ITALIC_SLOPE &&
-                               out->slope >= FONT_ITALIC_SLOPE;
-            id = sel_instance(font, f, out->weight, &synthesis);
+                               out->want.slope >= FONT_ITALIC_SLOPE;
+            id = sel_instance(font, f, out->want.weight, &synthesis);
             /* A file that says it is bold or italic is drawn as it is, whatever its rule says. */
             file = font_data_metrics(f->id);
             if (file->has_os2) {
@@ -964,7 +976,7 @@ void css_font_selector_context_faces(JSContext *ctx, const char *family, const c
     size_t i;
 
     layout_job_enter(job);   /* the document's sheet set is read under a cascade record */
-    w = sel_walk_open(doc, &font, out->weight);
+    w = sel_walk_open(doc, &font, out->want.weight);
     if (w != NULL) {
         for (i = 0; i < n; i++) css_font_selector_walk_character(w, cps[i]);
         sel_add_loaded_faces(w, &font, out);
@@ -1005,7 +1017,7 @@ void css_font_selector_walk_character(CssFontSelectorWalk *w, uint32_t cp)
         if (!fam->web) {
             /* An installed family earlier in the list that has the character ends the walk: Chrome 153
                requests nothing for `font-family: 'Liberation Sans', W`. */
-            if (open_type_metrics_covers(installed_font_metrics(fam->installed), cp)) return;
+            if (open_type_metrics_covers(font_data_metrics(fam->installed), cp)) return;
             continue;
         }
         /* §5.2: the composite face's faces are taken "in reverse order of @font-face rule definition", and
