@@ -2228,13 +2228,15 @@ void flow_orphan_chain_copy(Flow *dst, const Flow *src, int n)
     dst->orphan_seat_n = n < src->orphan_seat_n ? n : src->orphan_seat_n;
 }
 
-/* The marks `f`'s own path raised (flow.h's FLOW_MARK_*), and their record beside the path's counters, which its
-   recipe carries. */
-static uint32_t flow_marks_raised(const Flow *f) {
-    return (f->path_forced ? FLOW_MARK_FORCED : 0) | (f->path_pinned || f->path_peer_pinned ? FLOW_MARK_PINNED : 0) |
-           (f->user_acts_n > 0 || f->path_peer_driven ? FLOW_MARK_DRIVEN : 0);
+/* Records beside `f`'s path counters, which its recipe carries, that it held each mark it holds by the path work `by`
+   stands at: its own, or at a fork its parent's. An arm that re-dispatches what precedes its ask stands at the ask. */
+static void flow_marks_counted(Flow *f, const Flow *by) {
+    const int64_t at = by->pc.reask_slot != 0 ? by->pc.reask_path : engine_path_coord(by);
+
+    if (f->path_forced && !f->pc.forced_at) f->pc.forced_at = at + 1;
+    if ((f->path_pinned || f->path_peer_pinned) && !f->pc.pinned_at) f->pc.pinned_at = at + 1;
+    if ((f->user_acts_n > 0 || f->path_peer_driven) && !f->pc.driven_at) f->pc.driven_at = at + 1;
 }
-static void flow_marks_counted(Flow *f) { f->pc.marks |= flow_marks_raised(f); }
 
 static void user_act_append(Flow *f, char *act, int at, int attacker)
 {
@@ -2256,7 +2258,7 @@ static void user_act_append(Flow *f, char *act, int at, int attacker)
     f->user_acts[f->user_acts_n] = act;
     f->user_act_attacker[f->user_acts_n] = (unsigned char)attacker;
     f->user_act_at[f->user_acts_n++] = at;
-    flow_marks_counted(f);
+    flow_marks_counted(f, f);
 }
 
 /* One (source, value) pair appended to the parallel lists `*srcs`/`*vals` of `*n` entries, both copied: a
@@ -2656,15 +2658,21 @@ int flow_in_prefix(const Flow *f) {
    coordinate alone does not say it stands there, since a drive row's rungs and their forks retire no work. */
 static int flow_sale_exempt(const Flow *f) { return f->cold || (f->resume_armed && f->resume_past < 2); }
 
-/* Whether `f`'s path holds the mark `bit` (`raised` by its own arms or not), as a request states it. A release build
-   whose replay lost a mark states it from the park on. */
-static int flow_mark_held(const Flow *f, uint32_t bit, int raised) {
-    if (raised || !f->resume_armed || !(f->resume_pc.marks & bit) || engine_below_coordinate(f)) return raised;
-    DCHECKF(engine_path_coord(f) == f->resume_pc.path_work,
-            "a rebuilt member's mark %x was read at path work %lld, past its parked %lld, and its replay had not raised "
-            "it — a decision, a pin, an act or a peer's delivery it met raised no mark", (unsigned)bit,
-            (long long)engine_path_coord(f), (long long)f->resume_pc.path_work);
-    return 1;
+/* Whether `f`'s path holds a mark (`raised` by its own arms or not), as a request states it. `at` is where its parked
+   path first held it (`forced_at` and its fellows of the parked counters): from there on a rebuilt path holds it,
+   below its parked coordinate too, where a request no reply or refusal of its recipe answers is asked again
+   (engine.c's reply_trail_recorded, decline_log_answer). A release build whose replay lost the mark states it. */
+static int flow_mark_held(const Flow *f, int64_t at, int raised) {
+    const int64_t held = at - 1 < f->resume_pc.path_work ? at - 1 : f->resume_pc.path_work;
+    int64_t now;
+
+    if (raised || !f->resume_armed || at == 0) return raised;
+    now = engine_path_coord(f);
+    DCHECKF(now <= held,
+            "a rebuilt member's mark was read at path work %lld, past %lld where its parked path held it, and its "
+            "replay had not raised it — a decision, a pin, an act or a peer's delivery it met raised no mark",
+            (long long)now, (long long)held);
+    return now >= held;
 }
 
 /* The running member's step closed: `resume_past` counts it where the member stands past its parked series, and the
@@ -2673,7 +2681,11 @@ static int flow_mark_held(const Flow *f, uint32_t bit, int raised) {
 static void flow_resume_step_closed(Flow *f) {
     if (!f->resume_armed) return;
     flow_observed_class_moved(f);
-    if (!flow_in_prefix(f)) f->pc.marks |= f->resume_pc.marks;
+    if (!flow_in_prefix(f)) {
+        if (!f->pc.forced_at) f->pc.forced_at = f->resume_pc.forced_at;
+        if (!f->pc.pinned_at) f->pc.pinned_at = f->resume_pc.pinned_at;
+        if (!f->pc.driven_at) f->pc.driven_at = f->resume_pc.driven_at;
+    }
     if (f->resume_met && f->resume_past < 2) f->resume_past++;
 }
 
@@ -3076,7 +3088,7 @@ void flow_mark_forced_arm(FlowForcedBy by) {
             "— that producer is reachable in a session that explores nothing; make it unreachable there", (int)by);
     if (!g_running->path_forced) g_running->forced_by = by;
     g_running->path_forced = 1;
-    flow_marks_counted(g_running);
+    flow_marks_counted(g_running, g_running);
     flow_observed_class_moved(g_running);
 }
 
@@ -3092,7 +3104,7 @@ void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     f->path_forced |= m.forced;
     f->path_peer_pinned |= m.pinned;
     f->path_peer_driven |= m.driven;
-    flow_marks_counted(f);
+    flow_marks_counted(f, f);
     flow_observed_class_moved(f);
 }
 
@@ -3108,7 +3120,7 @@ int flow_path_driven(const Flow *f) {
            "target disagrees with whether it is one");
     DCHECK(f->path_peer_driven == 0 || f->path_peer_driven == 1,
            "a flow's peer drive mark is neither set nor clear — flow_take_peer_marks writes it as a bit");
-    return flow_mark_held(f, FLOW_MARK_DRIVEN,
+    return flow_mark_held(f, f->resume_pc.driven_at,
                           f->orphan || f->user_acts_n > 0 || f->cand_src != NULL || f->path_peer_driven);
 }
 
@@ -3594,7 +3606,7 @@ int flow_path_forced(const Flow *f) {
     DCHECK(f->path_forced == 0 || f->path_forced == 1,
            "a flow's forced-path mark is neither set nor clear — it is written in exactly one place, as a "
            "constant, so any other value is memory this field does not own");
-    return flow_mark_held(f, FLOW_MARK_FORCED, f->path_forced);
+    return flow_mark_held(f, f->resume_pc.forced_at, f->path_forced);
 }
 
 /* flow.h's field says why it is recorded at the choice of a witness and not at the address that spends it. */
@@ -3603,7 +3615,7 @@ void flow_mark_pinned_value(void) {
            "a determined witness was recorded with no flow running — the determination is a fact about one flow's "
            "path");
     g_running->path_pinned = 1;
-    flow_marks_counted(g_running);
+    flow_marks_counted(g_running, g_running);
 }
 
 int flow_path_pinned(const Flow *f) {
@@ -3613,7 +3625,7 @@ int flow_path_pinned(const Flow *f) {
            "as a constant, so any other value is memory this field does not own");
     DCHECK(f->path_peer_pinned == 0 || f->path_peer_pinned == 1,
            "a flow's peer witness mark is neither set nor clear — flow_take_peer_marks writes it as a bit");
-    return flow_mark_held(f, FLOW_MARK_PINNED, f->path_pinned || f->path_peer_pinned);
+    return flow_mark_held(f, f->resume_pc.pinned_at, f->path_pinned || f->path_peer_pinned);
 }
 
 int flow_path_peer_pinned(const Flow *f) {
@@ -4070,7 +4082,11 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     sib->path_pinned = at_branch.pinned;
     sib->path_peer_driven = at_branch.peer_driven;
     sib->path_peer_pinned = at_branch.peer_pinned;
-    sib->pc.marks = flow_marks_raised(sib);   /* the parent's count holds what its own arm raised since */
+    /* The parent's counters hold what its own arm raised since the branch, and the sibling's arm raised its own there. */
+    if (!at_branch.forced) sib->pc.forced_at = 0;
+    if (!at_branch.pinned && !at_branch.peer_pinned) sib->pc.pinned_at = 0;
+    if (parent->user_acts_n == 0 && !at_branch.peer_driven) sib->pc.driven_at = 0;
+    flow_marks_counted(sib, parent);
     /* The scheduler's one WFQ, asserted at the fork: a fork is rank-neutral, so at birth the sibling is worth exactly
        what its parent is worth. It fires the moment anything enters flow_weight that a fork does not carry (a depth
        bonus, a script-index term, a separate visit counter, a "prefer flows that have run" tiebreak).
