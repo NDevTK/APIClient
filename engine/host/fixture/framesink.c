@@ -5,7 +5,7 @@ static void probes_framesink(const char *js, Probe *tab, int *n) {
     static const struct { const char *sink, *src, *want, *row, *why; } ROW[] = {
         { "location", "location.hash", "\"step\":\"open\",\"address\":\"https://x.test/p#javascript:", "fs-frame-address",
           "the attack on a frame's address does not open the page that frames it" },
-        { "eval", ".run", "\"step\":\"post\",\"frames\":[\"#fsIn\"]", "fs-frame-post",
+        { "eval", ".run", "\"step\":\"post\",\"frames\":[\"#fsIn\"],\"windows\":[0]", "fs-frame-post",
           "the message a frame's listener evaluates does not name the frame" },
         { "eval", "[c]", "\"target\":\"#fsGo\",\"type\":\"click\",\"frames\":[\"#fsIn\"]", "fs-frame-click",
           "the click on a frame's button does not name the frame" },
