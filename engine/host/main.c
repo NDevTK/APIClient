@@ -2203,7 +2203,7 @@ static const uint8_t *paint_document(JSContext *docctx)
                 "core/paint/document_paint.c's capture converts it to", n);
     }
     if (frame != NULL) {
-        region = document_paint_raster_layers(frame, shown.moved, &g_layers, &g_paint_count);
+        region = document_paint_raster_layers(frame, shown.scroll, &g_layers, &g_paint_count);
         DCHECK(!region || (g_layers.n > 0 && g_layers.v[0].kind == DISPLAY_LAYER_PICTURE),
                "a frame's layers do not open with a picture: a cut ends the picture before it, so the first is one");
         if (region) g_paint = g_layers.v[0].picture;

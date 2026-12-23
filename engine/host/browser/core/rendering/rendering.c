@@ -343,9 +343,8 @@ static void ur_paint_destroy(JSContext *ctx, void *p)
 {
     UrPaint *u = p;
 
-    (void)ctx;
     /* NULL while the root's style ask rests: document_paint_begin has not run yet. */
-    if (u->frame != NULL) document_paint_frame_free(u->frame);
+    if (u->frame != NULL) document_paint_frame_free(ctx, u->frame);
     layout_job_release(u->job);
     free(u);
 }
@@ -639,30 +638,39 @@ static void ur_assert_ink_raised(JSContext *docctx, const DocumentPaintFrame *f)
             (unsigned long long)document_paint_serial(f), (unsigned long long)document_paint_serial(last));
 }
 #define DCHECK_INK_RAISED(docctx, f) ur_assert_ink_raised(docctx, f)
-/* A document whose window alone was scrolled looks as its last frame does, moved: `f`, painted there, draws those pixels. */
-static void ur_assert_moved(JSContext *docctx, const DocumentPaintFrame *f)
+/* A document only whose scroll positions were written looks as its last frame does at them: `f`, painted there, draws those
+   pixels. */
+static void ur_assert_scrolled(JSContext *docctx, const DocumentPaintFrame *f)
 {
     const DocumentPaintFrame *last = painted_frame_last(docctx);
     RasterSurface a, b;
     DocumentPaintCount count;
-    double moved[2];
+    double (*scroll)[2];
+    size_t n;
 
     if (last == NULL || !visual_update_pending(docctx) || visual_update_repaints(docctx) ||
-        !document_paint_moves_ask(last, docctx, moved))
+        (scroll = document_paint_scroll_ask(last, docctx, &n)) == NULL)
         return;
-    (void)document_paint_raster(last, moved, &a, &count);
-    (void)document_paint_raster(f, (const double[2]){ 0.0, 0.0 }, &b, &count);
-    DCHECKF(raster_surface_bytes(&a) == raster_surface_bytes(&b) && raster_surface_checksum(&a) == raster_surface_checksum(&b),
-            "frame %llu, moved (%g, %g) by its window's scroll, does not draw what painting the document there does: a mark "
-            "of it reads the scroll position and neither moves with the window nor is held by it (display_list_set_held, "
-            "display_list_cut_to_window)", (unsigned long long)document_paint_serial(last), moved[0], moved[1]);
+    (void)document_paint_raster(last, scroll, &a, &count);
+    (void)document_paint_raster(f, NULL, &b, &count);
+    if (raster_surface_checksum(&a) != raster_surface_checksum(&b)) {
+        size_t at = 0, end = raster_surface_bytes(&a) < raster_surface_bytes(&b) ? raster_surface_bytes(&a) : raster_surface_bytes(&b);
+
+        while (at + 4 < end && memcmp(a.px + at, b.px + at, 4) == 0) at += 4;
+        DCHECKF(false, "frame %llu, its window at (%g, %g) and %zu scroll containers at theirs, does not draw what painting the "
+                "document there does, first at device pixel (%zu, %zu): a mark of it reads a scroll position its place "
+                "(core/paint/paint_property_tree_builder.h) does not move by and is not bound to it (display_list_bind_scroll)",
+                (unsigned long long)document_paint_serial(last), scroll[0][0], scroll[0][1], n - 1, at / 4 % (size_t)a.width,
+                at / 4 / (size_t)a.width);
+    }
+    free(scroll);
     raster_surface_free(&a);
     raster_surface_free(&b);
 }
-#define DCHECK_MOVED(docctx, f) ur_assert_moved(docctx, f)
+#define DCHECK_SCROLLED(docctx, f) ur_assert_scrolled(docctx, f)
 #else
 #define DCHECK_INK_RAISED(docctx, f) ((void)0)
-#define DCHECK_MOVED(docctx, f) ((void)0)
+#define DCHECK_SCROLLED(docctx, f) ((void)0)
 #endif
 
 /* Whether step 22 paints a frame it need not: a dev build paints the first, second, fourth and so on of a path's all the
@@ -680,11 +688,12 @@ static bool ur_paints_anyway(JSContext *docctx)
 }
 
 /* Whether doc looks as its last frame does, so step 22 leaves that one standing: no write since raised a visual update, or
-   its window's scroll alone, which the frame then stands moved by. */
+   its scroll positions' alone, which the frame then stands at. */
 static bool ur_shows_last(JSContext *docctx)
 {
     const DocumentPaintFrame *last = painted_frame_last(docctx);
-    double moved[2];
+    double (*scroll)[2];
+    size_t n;
 
     if (last == NULL || visual_update_repaints(docctx)) return false;
     if (!visual_update_pending(docctx)) {
@@ -692,8 +701,9 @@ static bool ur_shows_last(JSContext *docctx)
         METRIC_ADD(frames_standing, 1);
         return true;
     }
-    if (!document_paint_moves_ask(last, docctx, moved) || ur_paints_anyway(docctx)) return false;
-    painted_frame_move(docctx, moved);
+    if (ur_paints_anyway(docctx) || (scroll = document_paint_scroll_ask(last, docctx, &n)) == NULL) return false;
+    painted_frame_scroll(docctx, (const double (*)[2])scroll, n);
+    free(scroll);
     METRIC_ADD(frames_moved, 1);
     return true;
 }
@@ -1535,7 +1545,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                 return JS_STEP_YIELD;
             }
             DCHECK_INK_RAISED(docctx, u->frame);
-            DCHECK_MOVED(docctx, u->frame);
+            DCHECK_SCROLLED(docctx, u->frame);
             painted_frame_publish(docctx, u->frame);
             u->frame = NULL;
             u->painted = true;

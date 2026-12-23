@@ -1,7 +1,9 @@
 //! What the solver panel calls the engine's terms: the one table a person's words come from, so a word means one thing on
 //! every tab. The engine's own spelling of a value stands wherever this table does not know it.
 
-use apiclient_view::surface::{Assumed, Assumption, InputClass, Over, ParkedSearch, Provenance};
+use apiclient_view::surface::{
+    Assumed, Assumption, InputClass, Missing, Over, ParkedSearch, Provenance, RequestPart,
+};
 
 /// How the solver came to know a record.
 pub fn provenance(p: Provenance) -> &'static str {
@@ -53,9 +55,7 @@ pub fn stopped(why: &str) -> &str {
         "not-reached" => "no run carried the input as far as the sink",
         "changed-on-the-way" => "the page changed every payload before the sink",
         "did-not-run" => "payloads arrived whole and none of them ran",
-        "state-not-stated" => "it ran only with something set in the browser that no step sets",
-        "input-not-stated" => "it ran only with another input set in a way no step sets",
-        "address-not-openable" => "it ran in a page nobody can open by its address",
+        "forced" => "a payload ran, but not by what an attacker's page can do",
         word => word,
     }
 }
@@ -95,25 +95,64 @@ pub fn stopped_search(s: &ParkedSearch, sink: &str) -> Option<String> {
     ))
 }
 
-/// Who, but the site itself, can put a state step's value there (solver/attack.h's `by`).
-pub fn state_setters(by: &[&str]) -> String {
-    let who: Vec<&str> = by
+/// What a payload's run rested on that no attacker's page does (solver/attack.h's attack_missing), in a record of
+/// `origin`.
+pub fn missing(m: &Missing, origin: &str) -> String {
+    let what = source(&m.of.name, origin);
+    match m.of.kind.as_str() {
+        "state" => {
+            let by: Vec<&str> = m
+                .by
+                .iter()
+                .map(|w| match w.as_str() {
+                    "sibling-subdomain" => "a page of another subdomain of the site could set it",
+                    "plain-http" => {
+                        "whoever controls the network and answers the site's plain HTTP could set it"
+                    }
+                    word => word,
+                })
+                .collect();
+            let who = if by.is_empty() {
+                "no code seen puts an attacker's text there".to_owned()
+            } else {
+                by.join(", or ")
+            };
+            format!("{what} holding the payload already: {who}")
+        }
+        "caller" => "a call of a function of the page that nothing seen calls".to_owned(),
+        "peer" => "another page of the site doing by itself what the solver made it do".to_owned(),
+        "address" => format!("a page nobody can open by its address, {}", m.of.name),
+        "input-arm" => format!("{what}, which no step of the attack sets"),
+        _ => assumption(&m.of, origin),
+    }
+}
+
+/// The parts of a request by name, None for none.
+pub fn parts(parts: &[RequestPart]) -> Option<String> {
+    let names: Vec<&str> = parts
         .iter()
-        .map(|w| match *w {
-            "sibling-subdomain" => "a page of another subdomain of the site can set it",
-            "plain-http" => "whoever answers the site's plain HTTP can set it",
-            word => word,
+        .map(|p| match p {
+            RequestPart::Path => "path",
+            RequestPart::Query => "query",
         })
         .collect();
-    if who.is_empty() {
-        "nobody we know of but the site itself can set it".to_owned()
-    } else {
-        who.join(", or ")
-    }
+    (!names.is_empty()).then(|| names.join(" and "))
+}
+
+/// What no run asked the server, for a finding whose attack opens another address than the page's (solver/attack.h's
+/// `notAsked`); None where this visit fetched the page the attack opens.
+pub fn not_asked(differ: &[RequestPart]) -> Option<String> {
+    parts(differ).map(|p| {
+        format!("whether the server sends this page at the address the proof opens, which has another {p}")
+    })
 }
 
 /// A state a path assumed that this visit did not have, in a record of `origin`.
 pub fn assumption(a: &Assumption, origin: &str) -> String {
+    // flow.h's FLOW_ORDER_NAME.
+    if a.name.starts_with("the order of events: ") {
+        return "replies, timers and frames come in another order than on this visit".to_owned();
+    }
     let what = source(&a.name, origin);
     match a.kind.as_str() {
         "absent-arm" => format!("a check on {what} goes the other way than on this visit"),
@@ -365,6 +404,35 @@ mod tests {
         assert_eq!(
             branch(vec![Over::State, Over::Driven]),
             "the check on `state`, field admin does not hold: the app's state and the input of a function the page did not call"
+        );
+    }
+
+    /// What a fire rested on names who else could set a state, and nobody where the engine knows of none; a finding whose
+    /// page no run asked for says which part of the address differs.
+    #[test]
+    fn what_no_attacker_does_in_words() {
+        let state = |by: &[&str]| {
+            missing(
+                &Missing {
+                    of: Assumption {
+                        kind: "state".to_owned(),
+                        name: "document.cookie".to_owned(),
+                    },
+                    by: by.iter().map(|&w| w.to_owned()).collect(),
+                },
+                "",
+            )
+        };
+        assert!(state(&[]).ends_with("no code seen puts an attacker's text there"));
+        assert!(
+            state(&["sibling-subdomain", "plain-http"])
+                .ends_with("another subdomain of the site could set it, or whoever controls the network and answers the site's plain HTTP could set it")
+        );
+        assert_eq!(not_asked(&[]), None);
+        assert!(
+            not_asked(&[RequestPart::Path, RequestPart::Query])
+                .expect("two parts")
+                .ends_with("another path and query")
         );
     }
 

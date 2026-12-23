@@ -49,7 +49,7 @@ pub struct Host {
 /// those holdings within one grant.
 /// A placeholder no run chose: the census's engine-process sampler measures the process's private writable
 /// mappings outside the linear memory, and its rise within a run is what this must cover.
-const HOST_HEADROOM_BYTES: u64 = 128 << 20;
+pub(crate) const HOST_HEADROOM_BYTES: u64 = 128 << 20;
 
 /// The zone's disk tier as the engine process reaches it. A write and a read stream their bytes between the
 /// instance's memory and the channel, so the process allocates nothing beside them however large the blob,
@@ -186,26 +186,18 @@ pub(crate) fn engine() -> Engine {
 }
 
 /// The compiler of the engine module: `runtime_config` for every machine of this host's platform, never for the CPU it
-/// runs on, so one compiled module serves them all: on x86-64 one with SSE4.2 and POPCNT, which Windows 11 24H2
-/// asks for (the engine's bit sets are counted at every style lookup), and on AArch64 one with no extension. The engine
-/// process that loads the module checks its CPU against it (Module::deserialize).
+/// runs on, so one compiled module serves them all: on x86-64 one with SSE3, which every such CPU sold since 2005 has,
+/// and on AArch64 one with no extension. The engine process that loads the module checks its CPU against it
+/// (Module::deserialize).
 pub(crate) fn compiler() -> Engine {
     let mut config = runtime_config();
     config
         .target(env!("APICLIENT_TARGET"))
         .unwrap_or_else(|e| panic!("Cranelift does not compile for this host's platform: {e:?}"));
     #[cfg(target_arch = "x86_64")]
-    // SAFETY: each states a CPU feature, which the process that loads the module checks its CPU has.
+    // SAFETY: it states a CPU feature, which the process that loads the module checks its CPU has.
     unsafe {
-        for feature in [
-            "has_sse3",
-            "has_ssse3",
-            "has_sse41",
-            "has_sse42",
-            "has_popcnt",
-        ] {
-            config.cranelift_flag_enable(feature);
-        }
+        config.cranelift_flag_enable("has_sse3");
     }
     Engine::new(&config).unwrap_or_else(|e| panic!("wasmtime refused its configuration: {e:?}"))
 }

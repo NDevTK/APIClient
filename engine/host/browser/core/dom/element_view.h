@@ -298,19 +298,43 @@ void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4]);
    first, and read through the served entry below). Next diff builds: `element_view_client_rects_ask` above,
    asked by its step machine before it reads.
    Absence shows as: a REST_UNIT_LAYOUT_WORK unit over the quantum inside it. */
-/* The same read, for a caller whose `asker` asked `el`'s client rectangles first in this job: asserted served
+/* The plane an element's transform lays it and its content on, for the painter: the element, and what is added to a place in
+   the layout it is the root of, its own scroll position taken off, and where its border box's corner then is. NULL in place of
+   one is the client coordinates. The element is one css_transform_paints_apart answers for. */
+typedef struct {
+    lxb_dom_element_t *root;
+    CssPx x, y;
+    double corner[2];
+} ElementViewFrame;
+
+/* The frame of `root`, one css_transform_paints_apart answers for, into `out`, and where client point (x, y) is on its plane into
+   `at`, for a caller that tests the point against rectangles read in the frame. False where the plane has no such point: it is
+   seen edge on, or the point is past its horizon. The caller has asked element_view_layout_point_ask(root). */
+bool element_view_frame_point(lxb_dom_element_t *root, double x, double y, ElementViewFrame *out, double at[2]);
+/* element_view_client_rects_px in `frame`, NULL for the client coordinates. */
+size_t element_view_client_rects_in_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx (**out)[4]);
+
+/* The frame of `el` into `out`, and into `m`, row by row, the 3x3 matrix from a point of it to one of `outer`, the frame `el`
+   is painted in, with the facts it was read from in `*env`. The matrix of a scale by one factor, a mirroring or a quarter
+   turn has no translation, which is the frame's own offset: it then takes whole pixels to whole pixels. The corner under any
+   other affine map is at a whole device pixel, and its matrix has the rest. `asker` asked `el`'s client rectangles first in this
+   job. */
+void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *el, ElementViewFrame *out, double m[9],
+                              CssEnvSet *env, const char *asker);
+
+/* The same read in `frame`, for a caller whose `asker` asked `el`'s client rectangles first in this job: asserted served
    (core/layout/layout_job.h's LayoutJobServed). */
-void element_view_bounding_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker);
+void element_view_bounding_box_served_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx out[4], const char *asker);
 
 /* The rectangle `el`'s background and borders are painted in, served the same way: its bounding box, and for a table
    the table box alone, which CSS 2.1 §17.4 gives both and the bounding box holds with the captions. */
-void element_view_border_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker);
+void element_view_border_box_served_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx out[4], const char *asker);
 
 /* The client point (x, y) in the space `el` is laid out in, the initial containing block's with no scroll position and
    no transform: the inverse of what maps `el`'s client rectangles. It is the point itself where a transform on the way
-   has no inverse. `ask` asks the layout it reads, as element_view_client_rects_ask does. */
+   has no inverse, and the answer is false. `ask` asks the layout it reads, as element_view_client_rects_ask does. */
 bool element_view_layout_point_ask(lxb_dom_element_t *el);
-void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2]);
+bool element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2]);
 
 /* The rectangle `el`'s content clip clips to (CSSOM View's content clip, css-overflow-3 §3.1), in client
    coordinates as the entry above answers, x, y, width and height into `out`: the padding box, which
@@ -319,7 +343,8 @@ void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx
 void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4]);
 /* The same read, for a caller whose `asker` asked `el`'s client rectangles first in this job, as
    element_view_bounding_box_served_px is of the bounding box. */
-void element_view_overflow_clip_rect_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker);
+void element_view_overflow_clip_rect_served_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx out[4],
+                                               const char *asker);
 
 /* The smallest rectangle enclosing all `n` > 0 rectangles of `r` (each x, y, width, height), into `out` in the
    same order. Each rectangle's edges are Geometry Interfaces §3's derived ones, the minimum and maximum of its
