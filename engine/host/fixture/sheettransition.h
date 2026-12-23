@@ -12,13 +12,14 @@
 
 static const char HTML_SHEETTRANSITION[] =
     "<!doctype html><html><head><script>var o = [];"
-    "document.addEventListener('DOMContentLoaded', function () { o.push('D' + document.styleSheets.length); });"
+    "function c() { return [].filter.call(document.styleSheets, function (s) { return s.href; }).length; }"
+    "document.addEventListener('DOMContentLoaded', function () { o.push('D' + c()); });"
     "document.addEventListener('transitionrun', function (e) { o.push('R' + e.propertyName); });"
     "function r() { requestAnimationFrame(function () { requestAnimationFrame(function () {"
     " var p = document.getElementById('p');"
     " fetch('/api/sheettransition?seq=' + o.join('.') + '&n=' + document.getAnimations().length"
     " + '&o=' + getComputedStyle(p).opacity + '&w=' + p.offsetWidth); }); }); }"
-    "addEventListener('load', function () { o.push('L' + document.styleSheets.length); r(); });</script>"
+    "addEventListener('load', function () { o.push('L' + c()); r(); });</script>"
     "<link rel=stylesheet href=\"/sheet/st.css\"></head><body><p id=p class=t>x</p><p class=u>y</p>"
     TF_CANVAS_INK
     "</body></html>";
