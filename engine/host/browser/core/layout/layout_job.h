@@ -252,8 +252,10 @@ IntrinsicSizeRecord *layout_job_intrinsic_sizes_at(size_t i);
 
 /* A layout read whose answer a grid row context can decide: a grid area's block size or its definiteness, a
    line box fill, a placement fact other than the box tree's own structure, or a stacked question's answer whose
-   body's activations made such a read, all of which each context holds apart. `taint` counts one on the held
-   job; `taints` reads the count, so a measurement whose span counted none read nothing a context decides. Inside
+   body's activations made such a read, all of which each context holds apart. A write of one into a context's record is
+   counted with the reads, since a reader of the question reads the record after it. `taint` counts one on the held
+   job; `taints` reads the count, so a measurement whose span counted none touched nothing a context decides, and a
+   stacked question's answer whose body counted none is served in every context. Inside
    an unpriced span `taint` counts nothing, as a charge does. */
 void layout_job_context_taint(void);
 uint64_t layout_job_context_taints(void);
@@ -278,15 +280,15 @@ bool layout_job_grid_rows_sizing(const lxb_dom_element_t *container);
 unsigned layout_job_flex_lines_enter(const lxb_dom_element_t *container);
 void layout_job_flex_lines_leave(const lxb_dom_element_t *container, unsigned outer);
 bool layout_job_flex_lines_sizing(const lxb_dom_element_t *container);
-/* NAMED RESIDUAL, the context key. Not covered: an answer is keyed by the whole chain of row contexts it was
-   asked in, though it reads only the contexts whose grid areas its percentages consult. A context is one per
+/* NAMED RESIDUAL, the context key. Not covered: an answer that read something a context decides is keyed by the whole
+   chain of contexts it was asked in, though it reads only the ones whose grid areas its percentages consult. A context is one per
    (container, enclosing context), so nested grids, each sized inside every ancestor's row sizing and outside
    it, make up to 2^depth contexts per job, and a question about an inner grid is answered once in each. Next:
    record the contexts a body consults (`sizing`'s answers, served answers and record entries) and key both the
    memo and the three records under the chain's projection onto them: an answered question vouches for the
    record entries its body filled, so a memo shared across contexts over per-context records is read empty.
-   How its absence shows: in nested grids, grid axis bodies per job growing geometrically with the nesting
-   while the questions asked grow linearly. */
+   How its absence shows: in nested grids whose items' sizes are percentages, bodies per job growing geometrically with
+   the nesting while the questions asked grow linearly. */
 
 /* The current sizing context's number, 0 outside every one. A number names one context for the job's life, up to a
    fork's restart. */

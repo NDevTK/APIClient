@@ -3269,6 +3269,7 @@ TF_DOCS[] = {
     { "linecrossrest", HTML_LINECROSSREST },
     { "gridnest2", HTML_GRIDNEST2 },
     { "gridnest4", HTML_GRIDNEST4 },
+    { "gridnest8", HTML_GRIDNEST8 },
     { "gridrun", HTML_GRIDRUN },
     { "inlineboxstatic", HTML_INLINEBOXSTATIC },
     { "shadowfloats", HTML_SHADOWFLOATS },
