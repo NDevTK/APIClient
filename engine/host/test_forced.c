@@ -2572,6 +2572,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
 #include "fixture/personfragment.h"
@@ -3464,6 +3465,7 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
     { "personfragment", HTML_PERSONFRAGMENT },

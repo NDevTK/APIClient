@@ -214,11 +214,11 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    replies_taken: the replies taken (flow_deliver_one_reply), which name the arrival slots a replay takes them at.
    entries_pushed: register entries pushed (flow_entry_next); an ordinal names the arrival a deadline races.
    cascade_inputs: the cascade inputs written (core/css/css_cascade_pass.h), a layout record's stamp and a Document's
-     style change event's (document_animations_style_stale). layout_inputs: layout's others (core/layout/layout_job.h). */
+     style change event's (document_animations_style_stale). layout_inputs, viewport_scrolls: layout's (layout_job.h). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, viewport_scrolls) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -2442,6 +2442,8 @@ const Flow *flow_running_cascade_writes(uint64_t *gen);
 struct LayoutJob **flow_running_layout(void);
 void  flow_running_layout_drop(void);
 void  flow_running_layout_written(void);
+void  flow_running_viewport_scrolled(void);
+uint64_t flow_running_viewport_scrolls(void);   /* 0 with no flow running */
 /* The same of the style sheets: a write raises `sheet_writes` and `cascade_inputs`, and gives the path a new state. */
 void  flow_running_sheets_written(void);
 /* Which state of the style sheets the running flow reads, a name for sharing what is derived from them: two asks of one name
