@@ -32,6 +32,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/css/css_color.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/dom/attr_list.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
@@ -1273,6 +1274,7 @@ static JSValue js_cv_set_custom_validity(JSContext *ctx, JSValueConst this_val, 
        makes the second write a silent no-op. */
     JS_DefinePropertyValue(ctx, (JSValue)this_val, g_atom_custom, out,
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    css_cascade_element_state_written(node_of(this_val));   /* `:valid`, `:invalid` */
     return JS_UNDEFINED;
 }
 

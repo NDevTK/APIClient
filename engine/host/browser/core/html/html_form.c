@@ -66,6 +66,7 @@
 #include "core/html/submit_event.h"
 #include "core/html/text_control_selection.h"
 #include "core/html/user_activation.h"
+#include "core/css/css_cascade_pass.h"   /* a user validity is an element state */
 #include "core/rendering/visual_update.h"
 #include "core/url/url.h"
 #include "core/timing/thread_work.h"
@@ -866,14 +867,16 @@ JSValue html_form_submittable_controls(JSContext *ctx, JSValueConst form)
 void html_form_set_user_validity(JSContext *ctx, JSValueConst wrap)
 {
     node_internal_slot_set(ctx, node_of(wrap), SLOT_USER_VALIDITY, JS_TRUE);
+    css_cascade_element_state_written(node_of(wrap));   /* `:user-valid`, `:user-invalid` */
 }
 
 void html_form_clear_user_validity(JSContext *ctx, JSValueConst wrap)
 {
     lxb_dom_node_t *n = node_of(wrap);
 
-    if (!JS_IsUninitialized(node_internal_slot(n, SLOT_USER_VALIDITY)))
-        node_internal_slot_clear(ctx, n, SLOT_USER_VALIDITY);
+    if (JS_IsUninitialized(node_internal_slot(n, SLOT_USER_VALIDITY))) return;
+    node_internal_slot_clear(ctx, n, SLOT_USER_VALIDITY);
+    css_cascade_element_state_written(n);
 }
 
 bool html_form_user_validity(const lxb_dom_node_t *n)
@@ -2313,7 +2316,7 @@ static int js_submit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             JSValue el = JS_GetPropertyUint32(ctx, s->controls, s->i++);
             lxb_dom_element_t *e = form_elem_of(el);
 
-            if (e) node_internal_slot_set(ctx, lxb_dom_interface_node(e), SLOT_USER_VALIDITY, JS_TRUE);
+            if (e) html_form_set_user_validity(ctx, el);
             JS_FreeValue(ctx, el);
             return JS_STEP_YIELD;   /* a walk of the PAGE's size offers a suspend point per element */
         }

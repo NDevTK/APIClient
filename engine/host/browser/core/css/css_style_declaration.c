@@ -2057,6 +2057,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
    second build. The bracket asserting the two do not nest is at the call, in `cssom_cascaded_value`, where the
    ordering that keeps them apart is written. */
 STATIC_ACTIVATION static bool g_collecting_sheets = false;
+bool cssom_match_is_building(void) { return g_collecting_sheets; }
 
 /* The UA origin's pseudo-element rules: HTML §15.3.4 Phrasing content's `q::before { content: open-quote; }` and
    `q::after { content: close-quote; }`, which Chrome 155.0.8059.84's html.css also declares, and html.css's

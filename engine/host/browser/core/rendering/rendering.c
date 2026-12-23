@@ -645,11 +645,11 @@ static bool ur_shows_last(JSContext *docctx)
     {
         uint32_t n = visual_update_frame_unraised(docctx);
 
-        return (n & (n - 1)) != 0;
+        if ((n & (n - 1)) == 0) return false;
     }
-#else
-    return true;
 #endif
+    METRIC_ADD(frames_standing, 1);
+    return true;
 }
 
 /* Step 22's close and step 23: doc reflects its current state, so its pending visual update is taken. */

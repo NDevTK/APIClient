@@ -12,6 +12,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
+#include "core/css/css_style_declaration.h"
 #include "core/dom/pseudo_element.h"
 #include "core/layout/block_flow.h"   /* the drive loop a residency span computes paid questions on */
 #include "core/layout/layout_job.h"
@@ -1300,8 +1301,9 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
 
     if ((!elsewhere && !earlier) || job->checking || APICLIENT_UNPRICED_OPEN() || thread_work_residency_open()) return;
     /* An empty job cannot be asked these alone: a stack is asked after the walks above it wrote its place
-       (block_flow.c's bf_stack_ask), and a pseudo-element's record is the job's that holds it. */
-    if (q.kind == LAYOUT_Q_BF_WALK || pseudo_element_from(q.element) != NULL) return;
+       (block_flow.c's bf_stack_ask), and a pseudo-element's record is the job's that holds it. Nor may one resolve a
+       style while a match asks a container's extent. */
+    if (q.kind == LAYOUT_Q_BF_WALK || pseudo_element_from(q.element) != NULL || cssom_match_is_building()) return;
     n = elsewhere ? ++g_served_elsewhere : ++g_served_kept;
     if ((n & (n - 1)) != 0) return;
     DCHECKF(lj_answers_as_fresh(job, q, s->a),

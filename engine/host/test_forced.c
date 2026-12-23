@@ -2381,6 +2381,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintrest.h"
 #include "fixture/observerrest.h"
 #include "fixture/keptlayout.h"
+#include "fixture/framestands.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -3235,6 +3236,7 @@ TF_DOCS[] = {
     { "clientextent", HTML_CLIENTEXTENT },
     { "paintrest", HTML_PAINTREST },
     { "observerrest", HTML_OBSERVERREST },
+    { "framestands", HTML_FRAMESTANDS },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },

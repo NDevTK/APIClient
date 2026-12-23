@@ -47,6 +47,7 @@
 #include "quickjs-step.h"
 #include "core/agent_state.h"
 #include "core/css/media_query.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
@@ -226,9 +227,16 @@ bool media_element_flag(JSContext *ctx, JSValueConst el, MediaFlag flag)
     return is;
 }
 
+/* `:playing`, `:paused`, `:seeking` and `:muted` match on three of the slots (core/html/control_pseudo_class.c). */
+static void st_written(const char *name)
+{
+    if (!strcmp(name, "paused") || !strcmp(name, "seeking") || !strcmp(name, "muted")) css_cascade_input_written();
+}
+
 static void st_set_int(JSContext *ctx, JSValueConst st, const char *name, int32_t v)
 {
     JS_SetPropertyStr(ctx, (JSValue)st, name, JS_NewInt32(ctx, v));
+    st_written(name);
 }
 
 static void st_set_num(JSContext *ctx, JSValueConst st, const char *name, double v)
@@ -239,6 +247,7 @@ static void st_set_num(JSContext *ctx, JSValueConst st, const char *name, double
 static void st_set_bool(JSContext *ctx, JSValueConst st, const char *name, bool v)
 {
     JS_SetPropertyStr(ctx, (JSValue)st, name, JS_NewBool(ctx, v));
+    st_written(name);
 }
 
 /* The container types the modelled device plays. */
