@@ -1433,8 +1433,8 @@ static bool cssd_decl_take_in(const lxb_css_rule_declaration_t *d, const char *t
        `src`, so `lxb_css_declaration_create` falls to `LXB_CSS_PROPERTY__CUSTOM` — the same arm a `--x`
        takes — and the declaration reached the block with its RAW TEXT stored verbatim and nothing anywhere
        having judged it. Verbatim is a defensible answer for a descriptor nothing reads; it stops being one
-       the moment a consumer has to resolve urls out of it, which is what CSS Font Loading §2.2 "The load()
-       method" does with the `[[Urls]]` slot core/fonts/font_face.c fills, and it is why an `@font-face`
+       the moment a consumer has to resolve urls out of it, which is what
+       core/css/css_font_selector.h does to load a face, and it is why an `@font-face`
        carrying `src: url(should be quoted.ttf)` read back as a declaration where a browser drops it.
        THE SOURCE SLICE AND NOT `cssd_decl_value` IS WHAT IS ASKED, for the reason the `font-family` arm above
        gives at length: the page's own spelling lives at offsets into the text and nowhere else, and a url is
