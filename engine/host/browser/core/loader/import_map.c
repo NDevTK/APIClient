@@ -13,6 +13,7 @@
 #include "core/url/url.h"
 #include "core/loader/import_map.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include "solver/compose.h"
 #include "solver/reclaim.h"
 
 /* The per-realm record: a null-prototype object whose four properties are the global's import map's three items
@@ -412,11 +413,11 @@ static void im_resolved_free(ImRecord *r, int n)
 }
 
 /* HTML §8.1.3.3 "Realms, settings objects, and global objects": "A global object has an import map, initially
-   an empty import map", and a resolved module set, initially empty. Built at realm creation, so the record is
-   in the pre-boot baseline every flow forks from. */
+   an empty import map", and a resolved module set, initially empty: `resolved` in the order its records came, and `known`
+   naming each of them. Built at realm creation, so the record is in the pre-boot baseline every flow forks from. */
 static void import_map_install(JSContext *ctx)
 {
-    JSValue r = JS_NewObjectProto(ctx, JS_NULL);
+    JSValue r = JS_NewObjectProto(ctx, JS_NULL), known;
     static const char *const lists[] = { "imports", "scopes", "integrity", "resolved" };
 
     CHECK(!JS_IsException(r), "import map: OOM building a global's record");
@@ -425,6 +426,9 @@ static void import_map_install(JSContext *ctx)
         CHECK(!JS_IsException(a), "import map: OOM building a global's record");
         JS_SetPropertyStr(ctx, r, lists[i], a);
     }
+    known = JS_NewObjectProto(ctx, JS_NULL);
+    CHECK(!JS_IsException(known), "import map: OOM building a global's record");
+    JS_SetPropertyStr(ctx, r, "known", known);
     realm_value_set(ctx, g_slot, r);
 }
 
@@ -934,20 +938,28 @@ void import_map_add_resolved(JSContext *ctx, const char *serialized_base_url, co
                              const UrlRecord *as_url)
 {
     bool bare_or_special = as_url == NULL || url_scheme_is_special(as_url->scheme);
-    JSValue l, rec;
-    ImRecord *rs;
-    int nr;
+    JSValue l, rec, record, known, at;
+    char *key;
+    bool have;
 
     if (!im_global_is_window(ctx)) return;
-    /* A set: an equal record is already a member. */
-    rs = im_resolved_from_js(ctx, &nr);
-    for (int i = 0; i < nr; i++)
-        if (!strcmp(rs[i].base, serialized_base_url) && !strcmp(rs[i].specifier, normalized_specifier) &&
-            rs[i].bare_or_special == bare_or_special) {
-            im_resolved_free(rs, nr);
-            return;
-        }
-    im_resolved_free(rs, nr);
+    /* A set: an equal record is already a member. Its key is the record's three members, the base a serialized URL, which
+       holds no newline. */
+    key = composef("%d%s\n%s", bare_or_special ? 1 : 0, serialized_base_url, normalized_specifier);
+    CHECK(key != NULL, "import map: OOM naming a resolved specifier");
+    record = im_record(ctx);
+    known = JS_GetPropertyStr(ctx, record, "known");
+    JS_FreeValue(ctx, record);
+    DCHECK(JS_IsObject(known), "an import map's record names no resolved specifiers: import_map_install wrote none");
+    at = JS_GetPropertyStr(ctx, known, key);
+    have = !JS_IsUndefined(at);
+    JS_FreeValue(ctx, at);
+    if (!have)
+        CHECK(JS_DefinePropertyValueStr(ctx, known, key, JS_TRUE, JS_PROP_C_W_E) >= 0,
+              "import map: OOM recording a resolved specifier");
+    JS_FreeValue(ctx, known);
+    free(key);
+    if (have) return;
     l = im_record_list(ctx, "resolved");
     rec = JS_NewArray(ctx);
     CHECK(!JS_IsException(rec), "import map: OOM recording a resolved specifier");
