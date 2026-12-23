@@ -13945,13 +13945,11 @@ static long g_unit_checkpoint_owed;  /* …the flow still owed its microtask che
 static int64_t g_step_us;
 /* The split `step_us / steps` cannot make: when a turn is slice-bound, which half spent the time. A step
    overshooting the slice is the quantum lacking an asynchronous source to expire it (on single-threaded wasm nothing
-   raises the yield bit mid-call); a pick and swap that dominate are the ordering and the delta costing more than the
-   work. Two rows rather than a subtraction, so `slice + sched == step` is asserted where all three are read and a
-   third phase added later breaks it loudly. `sched_us` is everything in the turn that is not the step: the charge
-   telescopes (solver/engine.h), so it carries the previous iteration's tail (checkpoint, finish) with this one's
-   pick and swap. One extra clock read per turn (`quantum_thread_us` crosses into the embedder on the shipped host).
+   raises the yield bit mid-call). Two rows rather than a subtraction, so `slice + between == step` is asserted where
+   all three are read and a third phase added later breaks it loudly. What `between_steps_us` holds and does not
+   state is solver/engine.h's. One extra clock read per turn (`quantum_thread_us` crosses into the embedder on the shipped host).
    A report only. */
-static int64_t g_slice_us, g_sched_us;
+static int64_t g_slice_us, g_between_steps_us;
 /* What all three are a share of (solver/engine.h's `instance_us`): `g_instance_us0` is the first reading of the
    slice's measure this instance took, so `quantum_thread_us() - g_instance_us0` is the thread measure since the
    dispatch loop first ran. A separate flag rather than a sentinel, because 0 is a legitimate thread-clock reading.
@@ -16898,7 +16896,7 @@ void engine_step_unit_runs(EngineStepUnitRuns *out)
             "difference of the banked counter across one step, so a larger sum charged work nobody banked",
             (long long)g_step_work, (long long)g_service_work);
     out->slice_us = g_slice_us;
-    out->sched_us = g_sched_us;
+    out->between_steps_us = g_between_steps_us;
     out->slice_overruns = g_slice_over;
     /* The span those four are a share of, read here and nowhere else. The clock is read rather than accumulated,
        because the quantity is a span, not a sum of charges; `g_instance_us0` is its opening. Zero before the first
@@ -17110,12 +17108,12 @@ void engine_step_unit_runs(EngineStepUnitRuns *out)
             (unsigned long long)out->slice_overrun_asks, (unsigned long long)engine_preempt_asks());
     /* The turn's phases partition its cost (see g_slice_us). Both arms are added in the iteration the charge is
        taken in, from the same two readings, so a difference is a third phase with no arm. */
-    DCHECKF(g_slice_us + g_sched_us == g_step_us,
-            "the dispatch turn's phases do not partition its cost (%lld slice + %lld scheduler against %lld "
+    DCHECKF(g_slice_us + g_between_steps_us == g_step_us,
+            "the dispatch turn's phases do not partition its cost (%lld in steps + %lld between them against %lld "
             "step) — both arms are written inside the iteration the charge is taken in and from the same two "
             "clock readings, so a difference is a phase of the turn that has no arm and a reading that has "
             "stopped being about the whole turn",
-            (long long)g_slice_us, (long long)g_sched_us, (long long)g_step_us);
+            (long long)g_slice_us, (long long)g_between_steps_us, (long long)g_step_us);
     /* The orphan ask is a subset of the ladder descents. `g_orphan_asks` is raised inside engine_orphan_seed,
        which flow_step reaches only from inside the `if (!flow_frame(f))` block the descents are counted at, both per
        pass, so an ask with no descent is the seed reached from elsewhere (a second caller, or the rung hoisted out
@@ -20711,7 +20709,7 @@ static int engine_sched_slice(void) {
                behind this line and the flow has executed nothing, the boundary the stray check above is declared
                at. */
             int64_t t_slice0 = quantum_thread_us();
-            g_sched_us += t_slice0 - now;
+            g_between_steps_us += t_slice0 - now;
             /* The step's opening on the work counter: the switch-in discarded what stood in the interpreter, so
                everything banked from here to the step's close is this flow's, what the switch-in retired since
                included, its compile and frameless shares bracketed from where the count was zeroed. */

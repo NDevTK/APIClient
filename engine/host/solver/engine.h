@@ -1397,13 +1397,13 @@ typedef struct {
        the same on every host, while `step_us` prices it on this one. `step_work <= service_work` is asserted. */
     int64_t step_work;
     int64_t service_work;
-    /* The split of step_us: `slice_us` is the step's own bracket and `sched_us` everything else in the turn,
-     * which, because charges telescope, includes the previous turn's tail (checkpoint, finish). A step that
-     * overruns the slice points at the quantum's transport; a large pick and swap points at the frontier's
-     * shape. Two rows rather than a subtraction, so `slice_us + sched_us == step_us` (asserted) breaks when a
-     * phase is added. */
+    /* The split of step_us: `slice_us` is the step's own bracket and `between_steps_us` everything else in the
+     * turn: the pick, the swap and, because charges telescope, the previous turn's tail (checkpoint, finish). Where
+     * the clock is wall time (quantum_measure, the shipped wasm engine) it also holds every wait that falls there,
+     * so it bounds what the scheduler costs and does not state it; a sampled profile does. Two rows rather than a
+     * subtraction, so `slice_us + between_steps_us == step_us` (asserted) breaks when a phase is added. */
     int64_t slice_us;
-    int64_t sched_us;
+    int64_t between_steps_us;
     /* Thread measure since this instance's dispatch loop first ran, on the same clock as `step_us`, so
      * `step_us / instance_us` is the share of the engine's thread spent in turns; `step_us / steps` alone
      * cannot tell cheap turns from a loop barely entered. Taken in the same reading as `steps` and `step_us`;

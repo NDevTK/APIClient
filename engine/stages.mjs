@@ -2201,7 +2201,7 @@ function stepUnitOverrunReading(b, q) {
      overrun count averages a zero that is a definition in with the measurements and reads LOW by exactly the
      seamless share — the flattering direction, because a low density is what an engine whose consultations are
      cheap looks like.
-     WHAT IT DECIDES is the trap solver/engine.h names at its `sched_us` banner: a reader who takes a small
+     WHAT IT DECIDES is the trap solver/engine.h names at its `between_steps_us` banner: a reader who takes a small
      scheduler phase for `the ordering is not the cost` has bounded the PICK and said nothing about the HOOK,
      whose O(members) rival rescan is called from the interpreter and charged to the STEP phase. A density in
      the thousands over a 12 ms slice is that rescan being the slice; a density of one or two is a step that
@@ -2497,13 +2497,14 @@ function stepCostReading(a, b, q) {
      nothing can raise the yield bit mid-call, so a straight-line stretch never evaluates the budget at all —
      while the PICK and the SWAP dominating is the ordering and the COW delta costing more than the work they
      order. One sends a reader to solver/quantum.h's transport and the other to the frontier's shape.
-     `schedUs` IS EVERYTHING IN THE TURN THAT IS NOT THE STEP and carries the previous iteration's tail,
-     because the charge telescopes; it is rendered by that name and never as "the pick". */
+     `betweenStepsUs` is everything in the turn that is not the step and carries the previous iteration's tail,
+     because the charge telescopes, and on a wall clock every wait that falls there; it is rendered as the time
+     between steps and never as "the pick". */
   const phase =
     b.stepUs === 0
       ? ` — and the turns cost nothing at all in the scheduler's measure, so there is no share to split`
       : ` — of which ${(100 * b.sliceUs / b.stepUs).toFixed(0)}% is the STEP (${b.sliceUs}) and ` +
-        `${(100 * b.schedUs / b.stepUs).toFixed(0)}% is everything else in the turn (${b.schedUs}: the pick, ` +
+        `${(100 * b.betweenStepsUs / b.stepUs).toFixed(0)}% is the time between steps (${b.betweenStepsUs}: the pick, ` +
         `the two delta swaps, and the previous turn's tail, which the telescoping charge puts on this bill)`;
   /* AND WHETHER THE LOOP WAS ENTERED AT ALL, WHICH EVERY NUMBER ABOVE IS SILENT ABOUT BY CONSTRUCTION. The
      mean, the phase split and the overrun fraction are all counts over the turns the loop TOOK; none of them

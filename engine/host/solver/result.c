@@ -1980,7 +1980,7 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(stand_series, r.stand_series);
     METRIC_SET(stand_moves, r.stand_moves);
     METRIC_SET(slice_us, r.slice_us);
-    METRIC_SET(sched_us, r.sched_us);
+    METRIC_SET(between_steps_us, r.between_steps_us);
     METRIC_SET(slice_overruns, r.slice_overruns);
     METRIC_SET_OBJECT(step_unit_runs, runs);
     {
