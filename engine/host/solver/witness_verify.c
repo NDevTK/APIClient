@@ -210,9 +210,9 @@ void witness_verify_perform(const char *key, const WitnessVerifyActs *acts) {
 }
 
 /* What composed entry `v`'s run observes and delivers: the request's method and path and the piece it observes,
-   then every value its delivery sets at each source. A verification's observation is a function of its run, and
-   its run of these inputs alone (it re-runs the document from the baseline on no recorded path), so two entries
-   of one identity are one run, whatever their captures were. The request and the piece are in the identity
+   then every value its delivery sets at each source and the acts it performs. A verification's observation is a
+   function of its run, and its run of these inputs alone (it re-runs the document from the baseline on no recorded
+   path), so two entries of one identity are one run, whatever their captures were. The request and the piece are in the identity
    although the run does not read them: an alias is raised from the earlier entry's verdict
    (endpoint_verify_alias), which answers that entry's request and piece only. Owned. */
 static char *delivered_ident(const Verify *v, const char *payload) {
@@ -231,6 +231,13 @@ static char *delivered_ident(const Verify *v, const char *payload) {
         field_put(&out, &len, v->gsrc[i]);
         field_put(&out, &len, v->gval[i]);
         field_put(&out, &len, v->ghead[i] ? v->ghead[i] : "");
+    }
+    field_put(&out, &len, v->dl ? v->dl : "");
+    for (int i = 0; i < v->nact; i++) {
+        char act[48];
+
+        snprintf(act, sizeof act, "%016llx.%u.%u", (unsigned long long)v->hash[i], (unsigned)v->doc[i], (unsigned)v->again[i]);
+        field_put(&out, &len, act);
     }
     free(m); free(p); free(c);
     return out;
