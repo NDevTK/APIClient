@@ -271,6 +271,7 @@ typedef enum {
     X(ANIMATION_PLAY_STATE,      "animation-play-state",      LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_DELAY,           "animation-delay",           LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_FILL_MODE,       "animation-fill-mode",       LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
+    X(ANIMATION_COMPOSITION,     "animation-composition",     LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(TRANSITION_PROPERTY,        "transition-property",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(TRANSITION_DURATION,        "transition-duration",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(TRANSITION_TIMING_FUNCTION, "transition-timing-function", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
