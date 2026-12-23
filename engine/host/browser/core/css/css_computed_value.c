@@ -1835,6 +1835,21 @@ static char *computed_text_align(lxb_dom_element_t *el, const char *name, char *
     char *inherited;
     bool start, rtl;
 
+    /* A table lets none of the -webkit- values, which place blocks, into it, and a `th` is centred where its parent has
+       the initial value (Chrome 159.0.8154.112, fixture/tablehints.h). */
+    if (strncmp(spec, "-webkit-", 8) == 0 && lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_TABLE)) {
+        free(spec);
+        return css_cv_strdup("start");
+    }
+    if (css_cv_is(spec, "-internal-center")) {
+        const char *held;
+
+        free(spec);
+        parent = css_parent_element(el);
+        held = parent != NULL ? css_computed_style_held(parent, css_property_id_of(name)).text : "start";
+        DCHECK(held != NULL, "a `th` found no computed `text-align` on its parent element");
+        return css_cv_strdup(css_cv_is(held, "start") ? "center" : held);
+    }
     if (css_cv_is(spec, "-webkit-auto")) {
         free(spec);
         return css_cv_strdup("start");
