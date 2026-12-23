@@ -2012,14 +2012,21 @@ static unsigned dec_subject_over(JSValueConst v) {
     return over ? over : CONCOLIC_OVER_WORLD;
 }
 
-/* The condition a proof states an arm over `v` by (concolic_conditions_each), or NULL where the priced decisions state
-   it (dec_note_priced): `forced_arm` where the arm goes against the example, else none was read. */
+/* The condition a proof states an arm over `v` by (concolic_conditions_each), or NULL where the priced decisions
+   (dec_note_priced) or the path's acts (concolic_root_acts_only) state it: `forced_arm` where the arm goes against the example, else none was read. */
 static const char *dec_condition_of(JSValueConst v, int forced_arm) {
     const char *root = concolic_root_c(v);
 
     if (forced_arm && (dec_subject_assumed(v) || dec_subject_environment(v))) return NULL;
+    if (root && concolic_root_acts_only(root)) return NULL;
     if (root && concolic_root_delivered_any(root)) return "input-arm";
     return forced_arm ? "held-arm" : "unread-arm";
+}
+
+/* An arm no observation picked, by dec_condition_of's word: the attacker chooses an `input-arm`, and the path's priced
+   slots or its acts state a NULL one. */
+static void dec_note_supposed(const char *open) {
+    if (open && strcmp(open, "input-arm")) flow_mark_supposed();
 }
 
 /* Files the display of `subject` as a value the running flow's own run split over: its source is at the start and the
@@ -2635,9 +2642,13 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     /* What this flow assumed here, when no observation established the arm (its example contradicts it, or
        there is none) and the arm determined no value: the pin above states an arm that did, and an endpoint's
        witness reads both (solver/endpoint.c). */
-    if ((real == REAL_ARM_UNOBSERVED || arm != real) && !pinned && key)
-        concolic_note_assumed_branch(key, concolic_shape_c(cond), arm, neg, dec_subject_over(cond),
-                                     refined >= 0 ? NULL : dec_condition_of(cond, forced_arm));
+    if (real == REAL_ARM_UNOBSERVED || arm != real) {
+        const char *open = refined >= 0 ? NULL : dec_condition_of(cond, forced_arm);
+
+        dec_note_supposed(open);
+        if (!pinned && key)
+            concolic_note_assumed_branch(key, concolic_shape_c(cond), arm, neg, dec_subject_over(cond), open);
+    }
     free(key);
     /* Back into the value's terms: everything above recorded facts about the predicate, and the interpreter asked
        about the condition, which for a negation is the complement. The forked bit is about the branch, not its
@@ -2780,10 +2791,11 @@ int solver_outcome_settled(JSValueConst over, const char *op, int n) {
    answers for it. */
 static void outcome_note_assumed(JSValueConst over, const char *op, int c, int forced_arm) {
     char *key = solver_outcome_key(over, op, c);
+    const char *open = dec_condition_of(over, forced_arm);
 
+    dec_note_supposed(open);
     if (!key) return;
-    concolic_note_assumed_outcome(key, op, concolic_shape_c(over), c, dec_subject_over(over),
-                                  dec_condition_of(over, forced_arm));
+    concolic_note_assumed_outcome(key, op, concolic_shape_c(over), c, dec_subject_over(over), open);
     free(key);
 }
 

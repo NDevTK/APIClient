@@ -165,12 +165,28 @@ pub struct SourceInput {
     pub class: InputClass,
 }
 
+/// A part of a document's request.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum RequestPart {
+    Path,
+    Query,
+}
+
 /// One priced decision a sighting's path rested on (solver/flow.h's flow_priced_each): `absent-arm`
 /// or `environment-arm`, and the source or root it names.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Assumption {
     pub kind: String,
     pub name: String,
+}
+
+/// One thing a fire rested on that no attacker's page does (solver/attack.h's attack_missing): an Assumption, or a
+/// `state`, `caller`, `address` or `input-arm`. `by` is who else could put a `state` in place, `sibling-subdomain`
+/// or `plain-http`, empty where nobody is known to.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Missing {
+    pub of: Assumption,
+    pub by: Vec<String>,
 }
 
 /// An example value, at the provenance of the record it is on (a record's values share its grade).
@@ -453,7 +469,8 @@ pub struct FindingDelivery {
     pub message_routes: Option<Vec<String>>,
     /// For a referrer, the policy the attacker page is served under.
     pub attacker_policy: Option<String>,
-    /// State no attacker writes from outside that the finding rests on: a precondition, not an attacker PoC.
+    /// The state no attacker writes that a parked search's source is; None for a finding, whose source an attacker
+    /// writes.
     pub precondition: Option<String>,
     /// Whether the path pinned an attacker's principal (`none` or `unforgeable`), and its pins as JSON text.
     pub principal_demand: Option<String>,
@@ -503,13 +520,12 @@ pub struct FindingRow {
     pub pinned_sources: Option<String>,
     /// The person's acts the fire was verified under, as JSON text; None for a bare delivery.
     pub acts: Option<String>,
-    /// The state the fired path assumed: its priced decisions, empty for a path that assumed nothing.
-    pub assumes: Vec<Assumption>,
     /// The minimal input class per attacker source, sorted by source bytewise.
     pub input_class: Vec<SourceInput>,
-    /// Whether the attack's address has another path than the page's, so the finding holds only where the server
-    /// sends this page at that path (solver/attack.h's `serverClaim`).
-    pub server_claim: bool,
+    /// What differs between the request for the address the attack opens and the one that fetched this page
+    /// (solver/attack.h's `notAsked`): that the server answers it with this page is claimed and was not observed.
+    /// Empty where the attack opens what this visit fetched.
+    pub not_asked: Vec<RequestPart>,
     /// The attack (solver/attack.h's JSON text), and the recipe it fired from in hex with its SHA-256.
     pub attack: String,
     pub recipe_digest: String,
@@ -554,8 +570,8 @@ pub struct EntryPath {
 }
 
 /// A JavaScript entry point a page registers (solver/entry_point.h's row): a listener an act another party
-/// performs reaches, with the sources the act hands it. A SecurityApi row when a source is handed, else a
-/// PlainApi row.
+/// performs reaches, with the sources the act hands it. A SecurityApi row when a source is handed
+/// and an attacker reaches it, else a PlainApi row.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct EntryRow {
     pub partition: String,
@@ -578,7 +594,8 @@ pub struct EntryRow {
     pub route: Option<String>,
     pub route_refused: Option<String>,
     pub sources: Vec<EntrySource>,
-    /// Each distinct finished path that reached the entry point.
+    /// Whether some path an attacker reaches met it, and each distinct finished one of those.
+    pub reached: bool,
     pub paths: Vec<EntryPath>,
 }
 
@@ -676,8 +693,9 @@ pub struct ParkedSearch {
     pub over: bool,
     /// What stopped its payloads (`why`), the engine's word, where it says.
     pub why: Option<String>,
-    /// The state or address that ran a payload and that no step of an attack sets, where `why` says so.
-    pub missing: Option<String>,
+    /// What the least demanding run of a payload rested on that no attacker does (solver/attack.h's
+    /// attack_missing), where one ran; `why` is then `forced`.
+    pub missing: Vec<Missing>,
     /// The senders the search waits on behind unforgeable checks (`senderDemand`): each inner list is one path's, whose
     /// senders are needed together, and any one list is enough. Empty where no path pinned a sender.
     pub sender_demand: Vec<Vec<SenderPin>>,

@@ -7,7 +7,7 @@ use apiclient_view::surface::{
 };
 use serde_json::{Map, Value};
 
-use crate::row_json::{Read, array, member, object, str_of, text, text_if, texts};
+use crate::row_json::{Read, array, bool_of, member, object, str_of, text, text_if, texts};
 
 fn source(v: &Value) -> Read<EntrySource> {
     let o = object(v, "sources")?;
@@ -93,10 +93,14 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
     {
         return Err("`listener` is not 16 lower-case hex digits".to_owned());
     }
+    let reached = bool_of(o, "reached")?;
+    if !reached && !paths.is_empty() {
+        return Err("a path to an entry point no attacker reaches".to_owned());
+    }
     Ok(EntryRow {
         partition: partition.to_owned(),
         identity,
-        class: if sources.is_empty() {
+        class: if sources.is_empty() || !reached {
             RecordClass::PlainApi
         } else {
             RecordClass::SecurityApi
@@ -111,6 +115,7 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         route,
         route_refused,
         sources,
+        reached,
         paths,
     })
 }

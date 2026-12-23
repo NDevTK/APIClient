@@ -91,25 +91,8 @@ fn needs(v: &Value) -> Read<Option<Needs>> {
     }))
 }
 
-/// One assumption set (flow.c's flow_priced_set as endpoint_assume_set_json writes it), refused where an entry's
-/// `kind` is no word of CONDITIONS.
-pub fn assumption_set(set: &Value) -> Read<Vec<Assumption>> {
-    array(set, "assumes")?
-        .iter()
-        .map(|a| assumption(object(a, "assumes")?))
-        .collect()
-}
-
-/// The conditions a record's path rests on: a priced decision's kind (solver/flow.h's flow_priced_token), and what a
-/// proof states beside them (solver/concolic.h's concolic_conditions_each).
-const CONDITIONS: [&str; 6] = [
-    "absent-arm",
-    "environment-arm",
-    "held-arm",
-    "unread-arm",
-    "request-failed",
-    "request-answered",
-];
+/// The kinds of a priced decision (solver/flow.h's flow_priced_token).
+const CONDITIONS: [&str; 2] = ["absent-arm", "environment-arm"];
 
 fn assumption(a: &Map<String, Value>) -> Read<Assumption> {
     let kind = str_of(a, "kind")?;

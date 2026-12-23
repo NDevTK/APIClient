@@ -272,7 +272,6 @@ fn steps(l: &mut Lines, acts: Option<&str>, attack: Option<&str>) {
                 let who = match s.actor {
                     Actor::Person => "you",
                     Actor::Attacker => "attacker",
-                    Actor::State => "already",
                 };
                 l.field(&format!("{} {who}", k + 1), &s.text);
             }
@@ -848,6 +847,12 @@ fn entry(l: &mut Lines, e: &EntryRow) {
         let from = plain_words::source(&s.name, &e.partition);
         l.field("hands it", &format!("{from}: {v}"));
     }
+    if !e.reached {
+        l.field(
+            "reached",
+            "only where the page does something it did not do on this visit",
+        );
+    }
     // Each path that reached it: the acts that reached it as steps, and the class it held of each source.
     let n = e.paths.len();
     for (k, path) in e.paths.iter().enumerate() {
@@ -1064,7 +1069,10 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
         );
         let why = plain_words::stopped_search(s, &p.search.sink);
         l.opt("stopped by", &why);
-        l.opt("missing", &s.missing);
+        for (k, m) in s.missing.iter().enumerate() {
+            let label = if k == 0 { "it needs" } else { "and" };
+            l.field(label, &plain_words::missing(m, &p.partition));
+        }
         for (k, together) in s.sender_demand.iter().enumerate() {
             l.field(if k == 0 { "needs" } else { "or" }, &senders(together));
         }
@@ -1090,10 +1098,18 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
     }
 }
 
+/// What a finding is, with what no run asked the server.
+fn proven(f: &FindingRow) -> String {
+    match plain_words::parts(&f.not_asked) {
+        None => "Proven".to_owned(),
+        Some(parts) => format!("Proven, the server not asked for that {parts}"),
+    }
+}
+
 /// A finding as a person proves and repeats it: what it is, the address that proves it, who does what, and the way
 /// from the attacker's input to the sink. The engine's own record of it is last.
 fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
-    l.heading("Proven");
+    l.heading(&proven(f));
     l.toned("", &finding_sentence(f), Tone::Attacker);
     l.field(
         "how",
@@ -1102,12 +1118,7 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
     if let Some((said, tone)) = run.map(proof_run) {
         l.toned("in your page", said, tone);
     }
-    if f.server_claim {
-        l.field(
-            "only if",
-            "the server sends this page at the address the proof opens",
-        );
-    }
+    l.opt("not asked", &plain_words::not_asked(&f.not_asked));
     l.toned("payload", &f.poc, Tone::Plain);
     l.heading("Steps");
     steps(l, f.acts.as_deref(), Some(&f.attack));
@@ -1120,17 +1131,9 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
         let needs = plain_words::input(i.class);
         l.field("  must be", &format!("{}: {needs}", words(&i.source)));
     }
-    if f.assumes.is_empty() {
-        l.field("needs", "nothing this visit did not have");
-    }
-    for (k, x) in f.assumes.iter().enumerate() {
-        let label = if k == 0 { "needs" } else { "and" };
-        l.field(label, &plain_words::assumption(x, &f.partition));
-    }
     if let Some(r) = &f.request {
         left_request(l, r);
     }
-    l.opt("only where", &f.delivery.precondition);
     transform(l, &f.delivery);
     l.engine_record();
     l.field("class", class_name(f.class));
