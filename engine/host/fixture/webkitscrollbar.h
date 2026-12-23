@@ -1,9 +1,10 @@
 /* `::-webkit-scrollbar` (`webkitscrollbar`), which no specification states: the room Blink's CustomScrollbarTheme and
  * LayoutCustomScrollbarPart give bars of a page's own size, by the box's offset, client and scroll sizes, its used width and height
  * and its children's rectangles, in order the flow, percentages, limits, the properties that make no difference, the standard
- * ones that take the bars back, and the state pseudo-classes (r); the window's (w); the pseudo-elements' computed styles (g); and
- * their support (s). Chrome 159.0.8154.112's answers. One of test_forced.c's exploring documents (its TF_DOCS table). It ends
- * with TF_CANVAS_INK, which test_forced.c defines before including it. */
+ * ones that take the bars back, and the state pseudo-classes (r); the window's (w); the pseudo-elements' computed styles (g);
+ * their support (s); and which images of a scroll container's parts are fetched (button, thumb, corner). Chrome 159.0.8154.112's
+ * answers. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines
+ * before including it. */
 #ifndef ENGINE_HOST_FIXTURE_WEBKITSCROLLBAR_H
 #define ENGINE_HOST_FIXTURE_WEBKITSCROLLBAR_H
 #ifndef TF_CANVAS_INK
@@ -53,7 +54,11 @@ static const char HTML_WEBKITSCROLLBAR[] =
     "g?v='+encodeURIComponent(o));fetch('/api/wk/s?v='+encodeURIComponent(['::-webkit-scrollbar','::-webkit-scrollbar-thumb"
     ":hover','::-webkit-scrollbar-button:start:decrement','::-webkit-scrollbar-track-piece','::-webkit-scrollbar-corner',':"
     ":-webkit-resizer','::-webkit-scrollbar:horizontal','::-webkit-scrollbar-thumb:nope','::-webkit-scrollbar-nope'].map(fu"
-    "nction(p){return CSS.supports('selector('+p+')')})))"
+    "nction(p){return CSS.supports('selector('+p+')')})))Y.textContent='.s::-webkit-scrollbar{width:9px;height:9px}.s::-web"
+    "kit-scrollbar-button{height:9px;width:9px;background:url(/api/wk/button?v=1)}.s::-webkit-scrollbar-thumb:vertical{back"
+    "ground-image:url(/api/wk/thumb?v=1)}.s::-webkit-scrollbar-corner{background:url(/api/wk/corner?v=1)}p::-webkit-scrollb"
+    "ar{background:url(/api/wk/none?v=1)}.s::-webkit-scrollbar-thumb:hover{background-image:url(/api/wk/hover?v=1)}';D.inne"
+    "rHTML=s(h+w);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
