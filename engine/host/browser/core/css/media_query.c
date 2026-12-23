@@ -1341,7 +1341,7 @@ static double mq_unit_px(const char *u, double n, const MqEnv *e, bool *ok)
     }
     if (!strcmp(u, "em") || !strcmp(u, "rem")) return n * e->font_size;
     if (!strcmp(u, "ex") || !strcmp(u, "rex"))
-        return n * e->font_size * font_metrics_x_height_em(font_matching_first_available(&e->faces));
+        return n * e->font_size * font_metrics_x_height_em();
     /* §6.1.1's `ch`/`ic` ENTRY rather than the general advance measure: outside the context of an element the
        units still mean what the section says they mean, including its assumed values for a face that cannot
        supply the glyph. The direction is horizontal because there is no element to read `writing-mode` off, so

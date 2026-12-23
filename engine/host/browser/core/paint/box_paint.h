@@ -196,9 +196,6 @@ BoxPaintWalk *box_paint_begin_kept(JSContext *ctx, KeptPaint *kept, DisplayList 
 KeptOffer box_paint_offer(const BoxPaintWalk *w, size_t *at);
 bool box_paint_step(BoxPaintWalk *w);
 bool box_paint_end(BoxPaintWalk *w);
-/* The marks of `out` from `*from` to `*to` are the window's scroll bars, which the walk lays once no offer is left; none where it
-   stopped. */
-void box_paint_window_bars(const BoxPaintWalk *w, uint32_t *from, uint32_t *to);
 /* The scroll containers `out`'s places name, in the order of their numbers from 1, borrowed until `end`. */
 lxb_dom_element_t *const *box_paint_scrollers(const BoxPaintWalk *w, size_t *n);
 /* Whether the offer `step` paints next has its asks answered, under a resting drive this opens on the entered

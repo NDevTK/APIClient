@@ -14,7 +14,6 @@
 #include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_explicit_tracks.h"
 #include "core/layout/grid_placement.h"
-#include "core/layout/grid_subgrid.h"
 #include "core/layout/grid_track.h"
 #include "core/layout/item_edges.h"
 #include "core/layout/intrinsic_size.h"
@@ -24,6 +23,18 @@
 #include "core/layout/used_value.h"
 #include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+
+/* The sizing functions of track `t` of an axis whose track list `ex` sizes its first tracks, past which css-grid-1 §7.6's `auto_list` (`grid-auto-columns` or
+   `grid-auto-rows`) sizes it: "If multiple track sizes are given, the pattern is repeated as necessary to find
+   the size of the affected tracks. The first track after the last explicitly-sized track receives the first
+   specified size, and so on forwards". Placement adds no track before the explicit grid
+   (core/layout/grid_placement.h), so the backward half of that sentence has no track to size. */
+static const CssGridTrackSize *gt_track_size_of(const GridExplicitTracks *ex, const CssGridTrackList *auto_list,
+                                                size_t t)
+{
+    DCHECK(auto_list->n >= 1, "css-grid-1 §7.6's <track-size>+ reached track sizing with no size in it");
+    return t < ex->list.n ? &ex->list.tracks[t] : &auto_list->tracks[(t - ex->list.n) % auto_list->n];
+}
 
 /* `item`'s number among `container`'s grid items, as grid_item_next answers them. */
 static size_t gt_item_index(lxb_dom_element_t *container, lxb_dom_element_t *item)
@@ -318,7 +329,7 @@ static void gt_tracks_init(GridAxisSizing *g)
 
         gt_push(g, collapse ? &collapsed : &ex.list.tracks[i])->collapsed = collapse;
     }
-    while (g->ntracks < total) gt_push(g, grid_track_size_at(&ex, &auto_list, g->ntracks));
+    while (g->ntracks < total) gt_push(g, gt_track_size_of(&ex, &auto_list, g->ntracks));
     grid_explicit_tracks_free(&ex);
     css_grid_track_list_free(&auto_list);
 }
@@ -395,35 +406,6 @@ static bool gt_inner_limit(lxb_dom_element_t *container, const char *property, C
     return true;
 }
 
-static GridAxisFrame *gt_frame_push(GridAxisSizing *g, lxb_dom_element_t *container, size_t at, size_t span)
-{
-    GridAxisFrame *f;
-
-    if (g->nframes == g->frames_cap) {
-        g->frames_cap = g->frames_cap ? g->frames_cap * 2 : 2;
-        g->frames = layout_job_scratch_realloc(g->frames, g->frames_cap * sizeof *g->frames);
-        CHECK(g->frames != NULL, "css-grid-2 §9: out of memory entering a subgrid");
-    }
-    f = &g->frames[g->nframes++];
-    memset(f, 0, sizeof *f);
-    f->container = container;
-    f->cursor = flex_container_first_child(container);
-    f->at = at;
-    f->span = span;
-    f->edge[0] = f->edge[1] = f->inner = f->gap = css_px(0.0);
-    return f;
-}
-
-/* Leaves the innermost subgrid. */
-static void gt_frame_pop(GridAxisSizing *g)
-{
-    GridAxisFrame *f = &g->frames[--g->nframes];
-
-    DCHECK(g->nframes > 0, "a grid axis left its own container as if it were a subgrid");
-    if (g->vertical) sizing_context_leave(f->container, f->outer_ctx);
-    grid_placement_free(&f->placement);
-}
-
 void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, bool vertical,
                             GridSizingConstraint constraint, bool as_if_empty)
 {
@@ -451,10 +433,10 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
     g->as_if_empty = as_if_empty;
     /* css-contain-2 §3.1's empty box has no items, so its sequence is never read: under a resting drive nothing
        asked its styles (grid_track_question_run). */
+    g->cursor = as_if_empty ? NULL : flex_container_first_child(container);
     g->items_done = as_if_empty;
     g->sized = false;
-    g->frames = NULL;
-    g->nframes = g->frames_cap = 0;
+    g->items = 0;
     g->tracks = NULL;
     g->ntracks = g->capacity = 0;
     g->contribs = NULL;
@@ -480,57 +462,6 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
     g->gap = gt_used_gap(g, constraint == GRID_SIZING_AVAILABLE);
     gt_tracks_init(g);
     if (vertical) g->outer_ctx = sizing_context_enter(container);
-    if (!as_if_empty) {
-        GridAxisFrame *f = gt_frame_push(g, container, 0, g->ntracks);
-
-        f->placement = g->placement;
-        f->gap = g->gap;
-    }
-}
-
-/* A subgrid's gutter on the axis: its own, or with `normal` its parent's, which is `up`. */
-static CssPx gt_subgrid_gap(lxb_dom_element_t *subgrid, bool vertical, bool laid_out, CssPx up)
-{
-    CssLength gap;
-
-    if (!css_computed_gap(subgrid, vertical, &gap)) return up;
-    if (gap.kind == CSS_LENGTH_ABSOLUTE) return gap.px;
-    return css_px_max(css_length_resolve_pct(gap, laid_out ? used_value_content_px(subgrid, vertical) : css_px(0.0)), css_px(0.0));
-}
-
-/* What a subgrid's edge takes of the track beside it, where an item may not account for it: the least base size of a track with an
-   intrinsic min, before any item's contribution (Blink's AccommodateSubgridExtraMargins). */
-static void gt_edge_accommodate(GridTrack *t, CssPx px)
-{
-    if (!gt_min_intrinsic(t)) return;
-    t->base = css_px_max(t->base, px);
-    if (!t->growth_inf) t->growth = css_px_max(t->growth, t->base);
-}
-
-/* css-grid-2 §9: the subgrid `el`, on tracks `at` to `at + span`, "acts as if it was completely empty for track sizing purposes",
-   and its "own grid items participate in the sizing of its parent grid" with its edges around them, so the walk goes on in it. */
-static bool gt_subgrid_enter(GridAxisSizing *g, lxb_dom_element_t *el, size_t at, size_t span, CssPx before, CssPx after)
-{
-    const CssPx up = g->frames[g->nframes - 1].gap;
-    GridAxisFrame *f;
-    CssPx edge[2];
-
-    if (!box_tree_children_style_ask(el) || (g->vertical && (!item_edges_ask(el) || !grid_track_columns_ask(el)))) return false;
-    grid_subgrid_edges(el, g->vertical, !g->vertical, edge);
-    f = gt_frame_push(g, el, at, span);
-    f->edge[0] = css_px_add(before, edge[0]);
-    f->edge[1] = css_px_add(after, edge[1]);
-    f->gap = gt_subgrid_gap(el, g->vertical, false, up);
-    f->inner = css_px_scale(css_px_sub(f->gap, g->gap), 0.5);
-    grid_placement_run(el, g->constraint != GRID_SIZING_AVAILABLE, false, &f->placement);
-    if (g->vertical) f->outer_ctx = sizing_context_enter(el);
-    if (span == 1) {
-        gt_edge_accommodate(&g->tracks[at], css_px_add(f->edge[0], f->edge[1]));
-    } else {
-        gt_edge_accommodate(&g->tracks[at], f->edge[0]);
-        gt_edge_accommodate(&g->tracks[at + span - 1], f->edge[1]);
-    }
-    return true;
 }
 
 /* §6.6's track conditions over the item's spanned tracks `[start, start + span)`: "it spans at least one track
@@ -568,26 +499,26 @@ static bool gt_area_fixed_max(const GridAxisSizing *g, size_t start, size_t span
 
 /* One item's contributions on the axis. Columns: §11.5's minimum contribution and the min-content and max-content ones.
    Rows: the minimum one, and one size for both others. False is "not yet". */
-static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_element_t *container, lxb_dom_node_t *named, GridContribution *out)
+static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named, GridContribution *out)
 {
     IntrinsicInlineSizes c;
-    lxb_dom_element_t *item = grid_item_element(container, named);
+    lxb_dom_element_t *item = grid_item_element(g->container, named);
     CssPx area_max;
     char buf[160], cbuf[160];
 
-    DCHECKF(!g->vertical || sizing_context_has(container),
+    DCHECKF(!g->vertical || sizing_context_has(g->container),
             "%s's row contribution was asked outside %s's grid row context, so a percentage cyclic through its "
             "grid area would resolve against the rows being sized",
-            box_subject_node(named, buf, sizeof buf), box_subject(container, cbuf, sizeof cbuf));
+            box_subject_node(named, buf, sizeof buf), box_subject(g->container, cbuf, sizeof cbuf));
     if (item == NULL) {
         /* §6's anonymous item: no edges, `auto` sizes and visible overflow, so its contributions are its own sizes
            and §11.5's minimum one is §6.6's content size suggestion. */
         if (g->vertical) {
-            if (!grid_anonymous_item_height_ask(container, named, &out->minimum)) return false;
+            if (!grid_anonymous_item_height_ask(g->container, named, &out->minimum)) return false;
             out->min_content = out->max_content = out->minimum;
             return true;
         }
-        if (!grid_anonymous_item_inline_sizes_ask(container, named, &c)) return false;
+        if (!grid_anonymous_item_inline_sizes_ask(g->container, named, &c)) return false;
         out->min_content = out->minimum = c.min_content;
         out->max_content = c.max_content;
         if (!gt_auto_minimum_applies(g, out->start, out->span)) out->minimum = css_px(0.0);
@@ -1134,78 +1065,50 @@ static void gt_size(GridAxisSizing *g)
     g->sized = true;
 }
 
-static void gt_contrib_push(GridAxisSizing *g, GridContribution c)
-{
-    if (g->ncontribs == g->contribs_cap) {
-        size_t cap = g->contribs_cap ? 2 * g->contribs_cap : 8;
-        GridContribution *grown = layout_job_scratch_realloc(g->contribs, cap * sizeof *grown);
-
-        CHECK(grown != NULL, "css-grid-1 §11.5: out of memory recording item contributions");
-        g->contribs = grown;
-        g->contribs_cap = cap;
-    }
-    g->contribs[g->ncontribs++] = c;
-}
-
 bool grid_axis_sizing_step(GridAxisSizing *g)
 {
     lxb_dom_node_t *item, *next;
-    GridAxisFrame *f;
 
     DCHECK(g != NULL && g->container != NULL && !g->sized, "css-grid-1 §11.3 was stepped after it ended");
     if (g->items_done) {
         gt_size(g);
         return true;
     }
-    f = &g->frames[g->nframes - 1];
-    next = f->cursor;
-    item = grid_item_next(f->container, &next);
+    next = g->cursor;
+    item = grid_item_next(g->container, &next);
     if (item == NULL) {
-        if (g->nframes == 1) g->items_done = true;
-        else gt_frame_pop(g);
-        return true;
-    }
-    {
-        lxb_dom_element_t *el = grid_item_element(f->container, item);
+        g->items_done = true;
+    } else {
         GridCell cell;
         GridContribution rec;
-        CssPx before, after;
+        size_t t;
         bool sized_by_items = false;
 
-        DCHECK(f->items < f->placement.n, "a grid axis met more items than its placement placed");
-        cell = f->placement.cells[f->items];
-        rec.start = f->at + (g->vertical ? cell.row : cell.col);
+        DCHECK(g->items < g->placement.n, "a grid axis met more items than its placement placed");
+        cell = g->placement.cells[g->items];
+        rec.start = g->vertical ? cell.row : cell.col;
         rec.span = g->vertical ? cell.rows : cell.cols;
-        DCHECK(rec.span >= 1 && rec.start + rec.span <= f->at + f->span,
+        DCHECK(rec.span >= 1 && rec.start + rec.span <= g->ntracks,
                "a grid item was placed across tracks the axis does not have");
-        before = rec.start == f->at ? f->edge[0] : f->inner;
-        after = rec.start + rec.span == f->at + f->span ? f->edge[1] : f->inner;
-        if (el != NULL && grid_subgrid_parent(el, g->vertical) != NULL) {
-            const size_t at = g->nframes - 1;
-
-            if (!gt_subgrid_enter(g, el, rec.start, rec.span, before, after)) return false;
-            g->frames[at].items++;
-            g->frames[at].cursor = next;
-            return true;
-        }
-        for (size_t t = rec.start; t < rec.start + rec.span; t++)
+        for (t = rec.start; t < rec.start + rec.span; t++)
             if (!gt_fixed(&g->tracks[t])) sized_by_items = true;
         /* A fixed track takes nothing from its items, so an item spanning only fixed tracks is not measured. */
         if (sized_by_items) {
             /* The one step that can stop: the item's measurement under a resting drive. The cursor stays. */
-            if (!gt_contributions_ask(g, f->container, item, &rec)) return false;
-            if (g->nframes > 1) {
-                const CssPx around = css_px_add(before, after);
+            if (!gt_contributions_ask(g, item, &rec)) return false;
+            if (g->ncontribs == g->contribs_cap) {
+                size_t cap = g->contribs_cap ? 2 * g->contribs_cap : 8;
+                GridContribution *grown = layout_job_scratch_realloc(g->contribs, cap * sizeof *grown);
 
-                rec.minimum = css_px_add(rec.minimum, around);
-                rec.min_content = css_px_add(rec.min_content, around);
-                rec.max_content = css_px_add(rec.max_content, around);
+                CHECK(grown != NULL, "css-grid-1 §11.5: out of memory recording item contributions");
+                g->contribs = grown;
+                g->contribs_cap = cap;
             }
-            gt_contrib_push(g, rec);
+            g->contribs[g->ncontribs++] = rec;
         }
-        f->items++;
-        f->cursor = next;
+        g->items++;
     }
+    g->cursor = next;
     return true;
 }
 
@@ -1218,10 +1121,6 @@ bool grid_axis_sizing_done(const GridAxisSizing *g)
 void grid_axis_sizing_end(GridAxisSizing *g)
 {
     DCHECK(g != NULL, "css-grid-1 §11.3's tracks were released with no state");
-    while (g->nframes > 1) gt_frame_pop(g);
-    layout_job_scratch_free(g->frames);
-    g->frames = NULL;
-    g->nframes = g->frames_cap = 0;
     if (g->vertical) sizing_context_leave(g->container, g->outer_ctx);
     layout_job_scratch_free(g->tracks);
     g->tracks = NULL;
@@ -1307,7 +1206,7 @@ static void gt_alignment(const GridAxisSizing *g, CssPx *lead, CssPx *between)
    storage, laid out in the order the fields name. */
 struct GridAxisAnswer {
     size_t                    ntracks, nitems;
-    CssPx                     sum, gap;   /* `gap` the used gutter, a subgrid's own */
+    CssPx                     sum;
     const CssPx              *base, *offset;
     lxb_dom_node_t *const    *items;
     const size_t             *start, *span;
@@ -1342,100 +1241,50 @@ static unsigned gt_code(bool vertical, GridSizingConstraint constraint, bool as_
     return 1u + (as_if_empty ? 6u : 0u) + (vertical ? 3u : 0u) + (unsigned)constraint;
 }
 
-/* An answer of `ntracks` tracks, whose sizes the caller writes, and of `placement`'s items, in the current job's answer storage. */
-static struct GridAxisAnswer *gt_answer_new(lxb_dom_element_t *container, bool vertical, bool as_if_empty, size_t ntracks,
-                                            const GridPlacement *placement, CssPx **base, CssPx **offset)
-{
-    size_t bytes = sizeof(struct GridAxisAnswer) + 2 * ntracks * sizeof(CssPx) +
-                   placement->n * (sizeof(lxb_dom_node_t *) + 2 * sizeof(size_t));
-    struct GridAxisAnswer *a = layout_job_answer_storage(bytes);
-    lxb_dom_node_t **items, *it, *c;
-    size_t *start, *span, k = 0;
-
-    *base = (CssPx *)(a + 1);
-    *offset = *base + ntracks;
-    items = (lxb_dom_node_t **)(*offset + ntracks);
-    start = (size_t *)(items + placement->n);
-    span = start + placement->n;
-    /* The steps' own walk, so item `k` is placement cell `k`; an empty run placed none and reads no sequence. */
-    c = as_if_empty ? NULL : flex_container_first_child(container);
-    while ((it = grid_item_next(container, &c)) != NULL) {
-        const GridCell *cell;
-
-        DCHECKF(k < placement->n, "a grid axis met more items than its placement placed (%zu)", placement->n);
-        cell = &placement->cells[k];
-        items[k] = it;
-        start[k] = vertical ? cell->row : cell->col;
-        span[k] = vertical ? cell->rows : cell->cols;
-        DCHECK(span[k] >= 1 && start[k] + span[k] <= ntracks, "a grid item was placed across tracks the axis does not have");
-        k++;
-    }
-    DCHECKF(k == placement->n, "a grid axis placed %zu items and its walk met %zu", placement->n, k);
-    a->ntracks = ntracks;
-    a->nitems = k;
-    a->base = *base;
-    a->offset = *offset;
-    a->items = items;
-    a->start = start;
-    a->span = span;
-    return a;
-}
-
 /* The finished run `g`, copied into the current job's answer storage. */
 static const struct GridAxisAnswer *gt_answer_of(const GridAxisSizing *g)
 {
-    CssPx *base, *offset, lead, between, o;
-    struct GridAxisAnswer *a = gt_answer_new(g->container, g->vertical, g->as_if_empty, g->ntracks, &g->placement, &base, &offset);
+    size_t bytes = sizeof(struct GridAxisAnswer) + 2 * g->ntracks * sizeof(CssPx) +
+                   g->placement.n * (sizeof(lxb_dom_node_t *) + 2 * sizeof(size_t));
+    struct GridAxisAnswer *a = layout_job_answer_storage(bytes);
+    CssPx *base = (CssPx *)(a + 1), *offset = base + g->ntracks, lead, between, o;
+    lxb_dom_node_t **items = (lxb_dom_node_t **)(offset + g->ntracks), *it;
+    size_t *start = (size_t *)(items + g->placement.n), *span = start + g->placement.n, t, k = 0;
+    lxb_dom_node_t *c;
 
     DCHECK(g->sized, "a grid axis was memoized before its tracks were sized");
     gt_alignment(g, &lead, &between);
     o = lead;
-    for (size_t t = 0; t < g->ntracks; t++) {
+    for (t = 0; t < g->ntracks; t++) {
         base[t] = g->tracks[t].base;
         offset[t] = o;
         o = css_px_add(o, g->tracks[t].base);
         if (!g->tracks[t].collapsed) o = css_px_add(o, css_px_add(g->gap, between));
     }
-    a->sum = gt_sum(g);
-    a->gap = g->gap;
-    return a;
-}
+    /* The steps' own walk, so item `k` is placement cell `k`; an empty run placed none and reads no sequence. */
+    c = g->as_if_empty ? NULL : flex_container_first_child(g->container);
+    while ((it = grid_item_next(g->container, &c)) != NULL) {
+        const GridCell *cell;
 
-static bool gt_axis_ask(lxb_dom_element_t *container, bool vertical, GridSizingConstraint constraint, bool as_if_empty,
-                        const struct GridAxisAnswer **out);
-static size_t gt_answer_item(const struct GridAxisAnswer *a, const lxb_dom_node_t *item);
-
-/* css-grid-2 §9's tracks of `container`, a subgrid of `parent` on the axis: those of the parent's answer it spans, from its own
-   content box, with the difference of the two gutters taken from both sides of each. */
-static bool gt_subgrid_answer_ask(lxb_dom_element_t *container, lxb_dom_element_t *parent, bool vertical,
-                                  const struct GridAxisAnswer **out)
-{
-    const struct GridAxisAnswer *up;
-    struct GridAxisAnswer *a;
-    GridPlacement placement;
-    CssPx *base, *offset, edge[2], inner, gap;
-    size_t k, n, at;
-
-    if (!gt_axis_ask(parent, vertical, GRID_SIZING_AVAILABLE, false, &up) || !item_edges_ask(container)) return false;
-    k = gt_answer_item(up, lxb_dom_interface_node(container));
-    at = up->start[k];
-    n = up->span[k];
-    grid_subgrid_edges(container, vertical, false, edge);
-    gap = gt_subgrid_gap(container, vertical, true, up->gap);
-    inner = css_px_scale(css_px_sub(gap, up->gap), 0.5);
-    grid_placement_run(container, false, false, &placement);
-    a = gt_answer_new(container, vertical, false, n, &placement, &base, &offset);
-    for (size_t t = 0; t < n; t++) {
-        const CssPx before = t == 0 ? edge[0] : inner, after = t == n - 1 ? edge[1] : inner;
-
-        base[t] = css_px_max(css_px_sub(up->base[at + t], css_px_add(before, after)), css_px(0.0));
-        offset[t] = css_px_sub(css_px_add(css_px_sub(up->offset[at + t], up->offset[at]), before), edge[0]);
+        DCHECKF(k < g->placement.n, "a grid axis met more items than its placement placed (%zu)", g->placement.n);
+        cell = &g->placement.cells[k];
+        items[k] = it;
+        start[k] = g->vertical ? cell->row : cell->col;
+        span[k] = g->vertical ? cell->rows : cell->cols;
+        DCHECK(span[k] >= 1 && start[k] + span[k] <= g->ntracks,
+               "a grid item was placed across tracks the axis does not have");
+        k++;
     }
-    a->sum = css_px_add(offset[n - 1], base[n - 1]);
-    a->gap = gap;
-    grid_placement_free(&placement);
-    *out = a;
-    return true;
+    DCHECKF(k == g->placement.n, "a grid axis placed %zu items and its walk met %zu", g->placement.n, k);
+    a->ntracks = g->ntracks;
+    a->nitems = k;
+    a->sum = gt_sum(g);
+    a->base = base;
+    a->offset = offset;
+    a->items = items;
+    a->start = start;
+    a->span = span;
+    return a;
 }
 
 /* Named residual. Not covered: css-grid-1 §11.1 "Grid Sizing Algorithm" step 3, the columns resolved a second time where
@@ -1455,9 +1304,6 @@ bool grid_track_question_run(LayoutQuestion q, LayoutAnswer *a)
     as_if_empty = q.code > 6;
     vertical = (q.code - 1) % 6 >= 3;
     constraint = (GridSizingConstraint)((q.code - 1) % 3);
-    if (!as_if_empty && constraint == GRID_SIZING_AVAILABLE && grid_subgrid_parent(q.element, vertical) != NULL)
-        return box_tree_children_style_ask(q.element) &&
-               gt_subgrid_answer_ask(q.element, grid_subgrid_parent(q.element, vertical), vertical, &a->grid);
     /* css-grid-1 §8's placement, which the run begins with, reads every item's style, and §11.2's available
        grid space is the container's content box where it is definite (`grid_axis_sizing_begin`), whose width
        can be a shrink-to-fit over this grid's own intrinsic sizes; an indefinite height's percentage gap
@@ -1546,30 +1392,6 @@ void grid_track_placement(lxb_dom_element_t *container, GridPlacement *out)
 {
     DCHECK(container != NULL && out != NULL, "a grid's placement was asked for with no container or no out");
     grid_placement_run(container, false, false, out);
-}
-
-void grid_item_tracks(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical, bool *intrinsic, size_t *at,
-                      size_t *span)
-{
-    LayoutAnswer a;
-
-    if (layout_job_peek(layout_question(LAYOUT_Q_GRID_AXIS, container, gt_code(vertical, GRID_SIZING_AVAILABLE, false)), &a) &&
-        a.grid != NULL) {
-        const size_t k = gt_answer_item(a.grid, lxb_dom_interface_node(item));
-
-        *intrinsic = false;
-        *at = a.grid->start[k];
-        *span = a.grid->span[k];
-    } else {
-        const size_t k = gt_item_index(container, item);
-        GridPlacement p;
-
-        grid_placement_run(container, *intrinsic, false, &p);
-        DCHECK(k < p.n, "a grid item's tracks were asked for an item its container's placement did not place");
-        *at = vertical ? p.cells[k].row : p.cells[k].col;
-        *span = vertical ? p.cells[k].rows : p.cells[k].cols;
-        grid_placement_free(&p);
-    }
 }
 
 bool grid_track_columns_ask(lxb_dom_element_t *container)
@@ -1696,7 +1518,7 @@ bool grid_item_track_min_is_auto(lxb_dom_element_t *container, lxb_dom_element_t
     (void)grid_explicit_tracks(container, vertical, false, &ex);
     css_computed_grid_auto_tracks(container, vertical ? "grid-auto-rows" : "grid-auto-columns", &auto_list);
     for (t = start; t < start + span; t++) {
-        const CssGridTrackSize *size = grid_track_size_at(&ex, &auto_list, t);
+        const CssGridTrackSize *size = gt_track_size_of(&ex, &auto_list, t);
 
         if (size->min.kind == CSS_GRID_BREADTH_AUTO) autoish = true;
         if (size->max.kind == CSS_GRID_BREADTH_FLEX) flex = true;
@@ -1737,7 +1559,7 @@ bool grid_item_area_fixed_max(lxb_dom_element_t *container, lxb_dom_element_t *i
     (void)grid_explicit_tracks(container, vertical, false, &ex);
     css_computed_grid_auto_tracks(container, vertical ? "grid-auto-rows" : "grid-auto-columns", &auto_list);
     for (t = start; fixed && t < start + span; t++) {
-        const CssGridTrackSize *size = grid_track_size_at(&ex, &auto_list, t);
+        const CssGridTrackSize *size = gt_track_size_of(&ex, &auto_list, t);
 
         fixed = size->max.kind == CSS_GRID_BREADTH_LENGTH && gt_length_at_layout(container, vertical, size->max.length, &px);
         if (fixed) sum = css_px_add(sum, px);

@@ -477,7 +477,6 @@ bool open_type_metrics_read(OpenTypeMetrics *m, const unsigned char *sfnt, size_
         m->os2_typo_line_gap = (int16_t)ot_u16(m, os2.off + 72);
         m->os2_win_ascent = ot_u16(m, os2.off + 74);
         m->os2_win_descent = ot_u16(m, os2.off + 76);
-        if (ot_u16(m, os2.off) >= 2 && os2.len >= 88) m->os2_x_height = (int16_t)ot_u16(m, os2.off + 86);
     }
     post = ot_find(m, num_tables, OT_TAG('p', 'o', 's', 't'));
 

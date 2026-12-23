@@ -43,8 +43,6 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
    types (its parser is the grammar) and for a CSS custom property (`--brand`, whose value is by definition
    whatever the author wrote). */
 bool css_shorthand_validates_longhand(const char *longhand);
-/* Whether `value` is a keyword of `longhand`, one whose values are keywords this component owns where lexbor's grammar has fewer. */
-bool css_shorthand_is_own_keyword(const char *longhand, const char *value);
 
 /* The SPECIFIED value the declaration `longhand: value` gives `longhand` itself, put through that grammar:
    canonicalized where the grammar is a keyword, verbatim where it is a length. NULL when the value does not
@@ -71,10 +69,6 @@ bool css_shorthand_number(const char *w, size_t n, double *out);
    `<length-percentage>`): a literal dimension, a unitless zero, or a math function of that type. A literal's
    number is its first `*number_n` bytes and its unit the rest; `*number_n` is 0 for a math function. */
 bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *number_n);
-/* The same production as CSSOM §6.7.2 "Serializing CSS Values" writes a specified one, numbers in `form`: a math function
-   simplified, a unitless zero as `0px`, a literal as its number and lowercased unit. NULL where the span is not one. Owned
-   by the caller. */
-char *css_shorthand_length_specified(const char *w, size_t n, bool percentage_too, lxb_css_number_form_t form);
 
 /* Whether `value` is a corner's `<length-percentage [0,∞]>{1,2}` (css-backgrounds-3 §4.1 "Curve Radii: the border-radius
    properties"), math functions among them. */
@@ -164,9 +158,6 @@ const char *const *css_shorthand_longhands(const char *shorthand, unsigned *pn);
    and not for CSS: a reader who takes it as "is a CSS shorthand" gets a wrong answer for every shorthand
    outside it. */
 bool css_shorthand_is_shorthand(const char *name);
-/* The value a shorthand gives `longhand` where this engine does not support that property, which nothing else can then set:
-   `border` resets css-backgrounds-3 §6's border-image longhands. NULL for every other name. */
-const char *css_shorthand_unsupported_value(const char *longhand);
 
 /* THE SAME TABLE ASKED FOR A NAME RATHER THAN A YES, because CSSOM §2's "supported CSS property" is a SET whose
    members have a canonical spelling and a caller that matched one has to store it. It is the same row and the
@@ -285,5 +276,8 @@ unsigned css_shorthand_shorthands_of(const char *property, const char **out, uns
 char *css_shorthand_serialize_value(const char *shorthand, const char *const *values);
 /* The same, a lexbor registry row's numbers written in `form` (lexbor/css/value.h). */
 char *css_shorthand_serialize_value_in(const char *shorthand, const char *const *values, lxb_css_number_form_t form);
+/* The value a shorthand gives `longhand` where this engine does not support that property, which nothing else can then set:
+   `border` resets css-backgrounds-3 §6's border-image longhands. NULL for every other name. */
+const char *css_shorthand_unsupported_value(const char *longhand);
 
 #endif

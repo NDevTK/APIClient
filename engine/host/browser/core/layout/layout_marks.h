@@ -42,7 +42,7 @@ void layout_marks_write(LayoutMarks *m, lxb_dom_element_t *el);
 LayoutMarkOf layout_mark_of(const lxb_dom_element_t *el);
 /* The last write that reached `x`, something below it or something above it. */
 uint32_t layout_mark_written(LayoutMarkOf x);
-/* Whether `y` is `x` or below it. */
+/* Whether `y` is `x` or below it, in steps logarithmic in how deep it is. */
 bool layout_mark_holds(LayoutMarkOf x, LayoutMarkOf y);
 /* The number of the last write. */
 uint32_t layout_marks_now(void);

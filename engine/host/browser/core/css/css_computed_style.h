@@ -35,7 +35,6 @@ typedef union {
     CssGridLine      grid_line;       /* CSS_COMPUTED_SHAPE_GRID_LINE; the record owns its name */
     CssGridAutoFlow  grid_auto_flow;  /* CSS_COMPUTED_SHAPE_GRID_AUTO_FLOW */
     CssPerspective   perspective;     /* CSS_COMPUTED_SHAPE_PERSPECTIVE */
-    CssZoom          zoom;            /* CSS_COMPUTED_SHAPE_ZOOM */
     /* The record owns these three, whose size would be every value's; NULL is `none`, which an origin has not. */
     CssTransformList     *transform_list;      /* CSS_COMPUTED_SHAPE_TRANSFORM_LIST */
     CssTransformFunction *transform_function;  /* CSS_COMPUTED_SHAPE_TRANSFORM_FUNCTION */
@@ -92,13 +91,6 @@ void css_computed_style_custom_answer(lxb_dom_element_t *from, lxb_dom_element_t
    document's loaded faces, where `el`'s record holds it; and the answer it then holds. */
 bool css_computed_style_first_font(lxb_dom_element_t *el, FontId *out);
 void css_computed_style_first_font_answer(lxb_dom_element_t *el, FontId font);
-
-/* Whether `el`'s computed values are being derived as a page reads them, unscaled by its effective zoom (css-viewport-1 §4.1
-   "DOM and CSSOM interaction"). A derivation run under it is not the record's answer. */
-bool css_computed_style_unscaled(lxb_dom_element_t *el);
-void css_computed_style_set_unscaled(lxb_dom_element_t *el, bool on);
-/* Frees what a value of `id` owns, for a value no record holds. */
-void css_computed_value_free(CssPropertyId id, CssComputedValue *v);
 
 /* Lifetime counters of this agent: asks, those a record answered, and those derived. They close. */
 void css_computed_style_census(long long *asks, long long *served, long long *derived);

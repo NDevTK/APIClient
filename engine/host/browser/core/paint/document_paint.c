@@ -32,8 +32,10 @@
 #include "core/paint/display_list_places.h"
 #include "core/paint/display_list_raster.h"
 #include "core/paint/document_paint.h"
+#include "core/paint/paint_layer_scrollable_area.h"
 #include "core/paint/kept_paint.h"
 #include "core/paint/painted_frame.h"
+#include "core/paint/scrollable_area_painter.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 #include "core/layout/box_tree.h"
 #include "quickjs.h"
@@ -376,11 +378,27 @@ bool document_paint_ready(DocumentPaintFrame *f)
     return box_paint_ready(f->walk) && (!box_paint_ended(f->walk) || dp_measure_scroll(f));
 }
 
+/* The window's scroll bars, over the page, which nothing of it reaches: Chrome clips it to what is beside them. They are no offer
+   of the walk, so a frame made from another lays its own. */
+static void dp_window_bars(DocumentPaintFrame *f)
+{
+    lxb_dom_node_t *doc = lxb_dom_interface_node(document_associated(f->ctx)), *root = document_document_element_of(doc);
+    CssPx window[4] = { css_px(0.0), css_px(0.0), viewport_icb_width(f->ctx), viewport_icb_height(f->ctx) };
+    const double scroll[2] = { viewport_window_scroll(f->ctx, false), viewport_window_scroll(f->ctx, true) };
+    const uint32_t from = (uint32_t)f->dl.n;
+    ScrollbarSet bars;
+
+    DCHECK(root != NULL, "a frame was walked over a document with no element");
+    LAYOUT_READ(paint_layer_scrollbars_ask(NULL, doc, window, false, &bars));
+    scrollable_area_paint(&f->dl, &bars, (DisplayState){ 0, 0 }, 0, scroll,
+                          css_element_color_scheme(lxb_dom_interface_element(root)) == CSS_COLOR_SCHEME_DARK);
+    if (document_paint_is_patched(f)) dp_place(f, 1, from, (uint32_t)f->dl.n);
+}
+
 void document_paint_finish(DocumentPaintFrame *f)
 {
     DCHECK(f != NULL, "a paint was finished through nothing");
     if (f->walk != NULL) {
-        uint32_t bars[2];
         size_t n;
         lxb_dom_element_t *const *el = box_paint_scrollers(f->walk, &n);
 
@@ -392,15 +410,15 @@ void document_paint_finish(DocumentPaintFrame *f)
         f->measure = NULL;
         /* A false answer is a painter that met an operand it could not compute and stopped; every mark it laid
            stays in the list, so the frame is a partial picture rather than none. */
-        box_paint_window_bars(f->walk, &bars[0], &bars[1]);
         f->complete = box_paint_end(f->walk);
         f->walk = NULL;
         if (document_paint_is_patched(f)) {
             dp_place_standing(f, f->kept->n);
-            dp_place(f, 1, bars[0], bars[1]);
+            if (f->complete) dp_window_bars(f);
             f->piece = f->piece_n ? realloc(f->piece, f->piece_n * sizeof *f->piece) : f->piece;
             f->piece_cap = f->piece_n;
         } else {
+            if (f->complete) dp_window_bars(f);
             f->elements = dp_element_count(f->root);
         }
         if (f->complete) {

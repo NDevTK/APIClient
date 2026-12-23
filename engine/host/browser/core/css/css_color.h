@@ -195,8 +195,8 @@ size_t css_color_serialize_srgb(const CssColor *c, char out[CSS_COLOR_FUNCTION_M
 size_t css_color_serialize_computed(const CssColor *c, char out[CSS_COLOR_FUNCTION_MAX]);
 
 /* The specified `<color>` `text` as CSSOM writes it: rgb(), hsl() and hwb() as the sRGB colour they are (CSS Color 4 §16.2.2),
-   another function of plain components as it computes, its percentages numbers, and each math function of one simplified
-   (css-values-4 §10.13), numbers in `form`. OWNED; NULL where `text` is no colour or is written so already.
+   and each math function of another one simplified (css-values-4 §10.13), numbers in `form`. OWNED; NULL where `text` is no
+   colour or is written so already.
    Named residual. Not covered: a colour inside light-dark(), color-mix() or a relative colour's `from`, and a sum with a
    channel keyword, whose number Chrome 159.0.8154.112 writes first (`calc(-55 + r)`). Next diff builds: this walk over the
    parsed colour. Absence shows as: `el.style.color` reading `light-dark(rgb(1 2 3), red)` as the page wrote it.

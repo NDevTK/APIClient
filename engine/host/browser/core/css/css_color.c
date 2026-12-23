@@ -694,12 +694,6 @@ char *css_color_specified_serialize(const char *text, lxb_css_number_form_t form
             css_color_serialize_computed(&used, out);
             resolves = true;
             break;
-        case LXB_CSS_VALUE_LAB: case LXB_CSS_VALUE_LCH: case LXB_CSS_VALUE_OKLAB: case LXB_CSS_VALUE_OKLCH: case LXB_CSS_VALUE_COLOR:
-            if (strchr(strchr(text, '(') + 1, '(') != NULL) break;   /* a math function, which stays one */
-            used = css_color_function_used(c, NULL);
-            css_color_serialize_computed(&used, out);
-            resolves = true;
-            break;
         default:
             break;
         }

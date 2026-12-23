@@ -13,7 +13,6 @@
 #include "quickjs-step.h"
 #include "core/input/scroll_manager.h"
 #include "core/layout/layout_job.h"
-#include "core/paint/scrollbar_theme.h"
 #include "solver/engine.h"   /* EnginePointer */
 
 /* A part of its machine's state, zeroed outside a run. */
@@ -26,13 +25,9 @@ typedef struct {
 
 void scrollbar_press_visit(JSContext *ctx, ScrollbarPressRun *r, JSStepVisit *v);
 
-/* The scroll bar client point (`x`, `y`) is on, where the hit test answers `hit`, and its part: scrollbar_press.c's SP_*, 0 for
-   none. False ("not yet") when its layout was deferred. */
-bool scrollbar_press_at_ask(lxb_dom_element_t *hit, double x, double y, int *on);
-/* The pointer is on `on` now, over `target`, JS_NULL and 0 where it is over no element: a frame is due where it shows. */
-void scrollbar_press_over(JSContext *ctx, JSValueConst target, int on);
-/* The parts the pointer is over and holds of a bar of scroll container `el`, or with NULL of the window over `doc`. */
-void scrollbar_press_parts(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool side, ScrollbarPart *over, ScrollbarPart *held);
+/* Whether client point (`x`, `y`), where the hit test answers `hit`, is on a scroll bar. False ("not yet") when its layout was
+   deferred. */
+bool scrollbar_press_at_ask(lxb_dom_element_t *hit, double x, double y, bool *on_bar);
 
 /* Whether a scroll bar of this realm's document is held, and the element the acts are at until it is let go. Owned. */
 bool scrollbar_press_holding(JSContext *ctx);

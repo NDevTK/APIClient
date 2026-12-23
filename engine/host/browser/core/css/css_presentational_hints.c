@@ -316,29 +316,23 @@ static bool svg_lone_number(const char *value, double *n)
 
 /* SVG 2 §4.2 "Attribute syntax"'s parse of a presentation attribute for property `name`: the property's grammar
    with `[<length-percentage> | <number>]` in place of `<length-percentage>`, a unitless number being that many
-   px (§8.3 "The initial viewport": "assumed to be equivalent to the same number of "px" units"). NULL for a value that
-   fails to parse. OWNED. */
-static char *svg_presentation_parse(const char *name, const char *value)
+   px (§8.3 "The initial viewport": "assumed to be equivalent to the same number of "px" units"), and a value
+   that fails to parse "assumed to have been specified as the given initial value". OWNED. */
+static char *svg_presentation_value(const char *name, const char *value)
 {
     char *v = cssom_parse_a_css_value(name, value);
     double n;
 
-    if (v == NULL && svg_lone_number(value, &n) && n == n && !isinf(n)) {
+    if (v != NULL) return v;
+    if (svg_lone_number(value, &n) && n == n && !isinf(n)) {
         char *px = css_length_serialize_number(n, "px");
 
         /* The property's own range ("[0,∞]" for a size) applies to the number as to the length it stands for. */
         v = cssom_parse_a_css_value(name, px);
         free(px);
+        if (v != NULL) return v;
     }
-    return v;
-}
-
-/* The same for a size, whose value in error is "assumed to have been specified as the given initial value". OWNED. */
-static char *svg_presentation_value(const char *name, const char *value)
-{
-    char *v = svg_presentation_parse(name, value);
-
-    if (v == NULL) v = cssom_initial_value(name);
+    v = cssom_initial_value(name);
     DCHECKF(v != NULL, "SVG 2 §4.2 takes an unparsable `%s` presentation attribute as the property's initial "
                        "value, and the registry has none for it", name);
     return v;
@@ -382,19 +376,16 @@ static void hint_svg_size(lxb_dom_element_t *el, const char *tag, size_t taglen,
     }
 }
 
-/* SVG 2 §6.6 "Presentation attributes"' rows for the properties this engine computes of those on "Any element in the SVG
-   namespace"; `fill` excepts the animation elements, "which have a different ‘fill’ attribute". A value in error is no
-   declaration, where §4.2 says the initial value: Chrome 159.0.8154.112 leaves `fill=foo` its parent's fill. */
-static void hint_svg_any(lxb_dom_element_t *el, const char *tag, size_t taglen, CssHintSink sink, void *ud)
+/* SVG 2 §6.6 "Presentation attributes"' rows for the paint properties of §13.4 and §13.5 this engine types, for
+   §14.2.4.2's stop properties, for `color` and `visibility`, and for `opacity` (css-color-4 §3.3, the group core/paint/svg_paint.c composites),
+   on "Any element in the SVG namespace"; `fill` excepts the animation elements, "which have a different ‘fill’
+   attribute". */
+static void hint_svg_paint(lxb_dom_element_t *el, const char *tag, size_t taglen, CssHintSink sink, void *ud)
 {
     static const char *const NAMES[] = { "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width",
                                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
                                          "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "opacity",
-                                         "stop-color", "stop-opacity", "color", "visibility", "display", "cursor",
-                                         "pointer-events", "text-anchor", "dominant-baseline", "alignment-baseline",
-                                         "baseline-shift", "font-family", "font-size", "font-stretch", "font-style",
-                                         "font-weight", "letter-spacing", "word-spacing", "direction", "unicode-bidi",
-                                         "text-rendering", "image-rendering" };
+                                         "stop-color", "stop-opacity", "color", "visibility" };
     static const char *const ANIMATION[] = { "animate", "animateMotion", "animateTransform", "set", NULL };
     bool animation = false;
 
@@ -414,24 +405,11 @@ static void hint_svg_any(lxb_dom_element_t *el, const char *tag, size_t taglen, 
         CHECK(text != NULL, "css: OOM copying an SVG presentation attribute");
         if (vlen != 0) memcpy(text, v, vlen);
         text[vlen] = '\0';
-        value = svg_presentation_parse(NAMES[i], text);
-        if (value != NULL) sink(ud, NAMES[i], value);
+        value = svg_presentation_value(NAMES[i], text);
+        sink(ud, NAMES[i], value);
         free(value);
         free(text);
     }
-}
-
-/* SVG 2 §11.10.3.2 "Legacy white-space handling, the ‘xml:space’ property" as Chrome 159.0.8154.112 computes it: `preserve` is
-   `white-space: pre`, and any other value `nowrap`. */
-static void hint_svg_space(lxb_dom_element_t *el, CssHintSink sink, void *ud)
-{
-    static const char NAME[] = "xml:space";
-    size_t n = 0;
-    const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)NAME, sizeof NAME - 1, &n);
-
-    if (v == NULL) return;
-    sink(ud, "white-space-collapse", n == 8 && memcmp(v, "preserve", 8) == 0 ? "preserve" : "collapse");
-    sink(ud, "text-wrap-mode", "nowrap");
 }
 
 /* SVG 2 §6.6 "Presentation attributes"' `transform` row: "the transform property gets represented by different
@@ -500,8 +478,7 @@ void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, v
         DCHECK(tag != NULL, "an SVG element has no local name");
         hint_svg_size(el, (const char *)tag, taglen, sink, ud);
         hint_svg_transform(el, (const char *)tag, taglen, sink, ud);
-        hint_svg_any(el, (const char *)tag, taglen, sink, ud);
-        hint_svg_space(el, sink, ud);
+        hint_svg_paint(el, (const char *)tag, taglen, sink, ud);
         return;
     }
     if (node->ns != LXB_NS_HTML) return;

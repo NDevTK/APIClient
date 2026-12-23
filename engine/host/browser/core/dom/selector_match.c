@@ -789,12 +789,6 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
                                          out_undet);
 }
 
-void selector_match_scrollbar_state(uint32_t state)
-{
-    DCHECK(g_arena != NULL && !g_in_match, "a scroll bar part's state was set inside a match");
-    g_arena->scrollbar_state = state;
-}
-
 bool selector_match_in(lxb_dom_node_t *node, const SelectorTree *in, const lxb_css_selector_list_t *list,
                        lxb_css_selector_pseudo_element_id_t pseudo, lxb_css_selector_specificity_t *out_spec,
                        SelectorUndet *out_undet)

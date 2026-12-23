@@ -8,7 +8,6 @@
 
 #include "check.h"
 #include "quickjs.h"
-#include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/dom/document.h"
@@ -34,6 +33,7 @@ typedef struct {
 typedef struct {
     StickyLink *link;           /* innermost first */
     size_t      n, cap;
+    bool        any;            /* one of them is sticky */
     bool        fixed;          /* the way up ends at the viewport, which a scroll of the window does not move it against */
 } StickyChain;
 
@@ -55,23 +55,6 @@ static lxb_dom_element_t *st_mover(lxb_dom_element_t *el)
     return css_parent_element(el);
 }
 
-/* Whether `el` is sticky or is moved by a box that is, held for it and for every box up to one that holds it. */
-static bool st_moves(lxb_dom_element_t *el)
-{
-    lxb_dom_element_t *top;
-    bool moves = false;
-
-    for (top = el; top != NULL && !css_cascade_pass_sticky_held(top, &moves); top = st_mover(top)) {
-        moves = sticky_position_is(top);
-        if (moves || used_value_fixed_to_viewport(top)) {
-            css_cascade_pass_sticky_hold(top, moves);
-            break;
-        }
-    }
-    for (; el != top; el = st_mover(el)) css_cascade_pass_sticky_hold(el, moves);
-    return moves;
-}
-
 static void st_chain(lxb_dom_element_t *el, StickyChain *c)
 {
     memset(c, 0, sizeof *c);
@@ -86,6 +69,7 @@ static void st_chain(lxb_dom_element_t *el, StickyChain *c)
                 c->link = layout_job_scratch_realloc(c->link, c->cap * sizeof *c->link);
             }
             c->link[c->n++] = l;
+            c->any = c->any || l.sticky;
         }
         if (used_value_fixed_to_viewport(el)) {
             c->fixed = true;
@@ -163,13 +147,9 @@ static bool st_content_ask(lxb_dom_element_t *el, bool vertical, bool scrolled, 
 /* The rectangle the insets are measured from, where nothing is scrolled: `scroller`'s content box, or the viewport. */
 static bool st_view_ask(lxb_dom_element_t *el, lxb_dom_element_t *scroller, bool vertical, StickySpan *out)
 {
-    lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
-
     if (scroller != NULL) return st_content_ask(scroller, vertical, false, out);
-    if (!scroll_bars_window_extent_ask(doc, vertical, &out->hi)) return false;
-    out->lo = scroll_bars_window_leading_px(doc, vertical);
-    out->hi = css_px_add(out->hi, out->lo);
-    return true;
+    out->lo = css_px(0.0);
+    return scroll_bars_window_extent_ask(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), vertical, &out->hi);
 }
 
 /* The scroll position of that container, or of the window, which moves a box of a `fixed` chain against nothing. */
@@ -251,12 +231,8 @@ bool sticky_position_shift_ask(lxb_dom_element_t *el, CssPx out[2])
     bool ok = true;
 
     DCHECK(el != NULL && out != NULL, "the shift of a sticky box was asked of no element or into nowhere");
-    if (!st_moves(el)) {
-        out[0] = out[1] = css_px(0.0);
-        return true;
-    }
     st_chain(el, &c);
-    for (int a = 0; ok && a < 2; a++) {
+    for (int a = 0; c.any && ok && a < 2; a++) {
         lxb_dom_element_t *scroller = NULL;
         double base = 0.0;
 

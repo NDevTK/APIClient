@@ -18,7 +18,7 @@ static void probes_containertransition(const char *js, Probe *tab, int *n) {
           ".5%2C89" },
         { "f", "x%20color%7Cx%20margin-left" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
+    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {
@@ -27,11 +27,7 @@ static void probes_containertransition(const char *js, Probe *tab, int *n) {
 
         snprintf(name[i], sizeof name[i], "containertransition-%s", R[i][0]);
         snprintf(addr[i], sizeof addr[i], "/api/ct/%s", R[i][0]);
-        if (!param_value_only_undriven(js, addr[i], "v", R[i][1])) {
-            param_undriven_values(js, addr[i], "v", got, sizeof got);
-            snprintf(msg[i], sizeof msg[i], "is not Chrome's: `%s`", got);
-            fold_row(&t, &w, 0, msg[i]);
-        }
+        fold_row(&t, &w, param_value_only_undriven(js, addr[i], "v", R[i][1]), "is not Chrome's");
         rows[i] = (Probe){ name[i], t, "/api/ct/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));

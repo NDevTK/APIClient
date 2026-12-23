@@ -21,12 +21,11 @@
    client CSS pixels), and answers how many it appended. */
 size_t svg_paint_outermost(lxb_dom_element_t *el, const CssPx box[4], DisplayList *out);
 
-/* The same for `root`, the document element of an SVG document drawn as an image of natural dimensions `natural` into `box`
-   under the effective zoom `zoom` of the element that shows it: its canvas, then its content, as Blink's SVGImage::DrawForContainer lays the document out in the container.
+/* The same for `root`, the document element of an SVG document drawn as an image of natural dimensions `natural` into `box`:
+   its canvas, then its content, as Blink's SVGImage::DrawForContainer lays the document out in the container.
    Named residual. Not covered: of the root's own box, more than its background colour, `opacity` and `display`. Next diff
    builds: the root painted by core/paint/box_paint.c as a box of the container's size. Absence shows as: an SVG image whose
    root has a background image, a border or a transform drawn without it. */
-size_t svg_paint_image(lxb_dom_element_t *root, const ImageNaturalSize *natural, double zoom, const CssPx box[4],
-                       DisplayList *out);
+size_t svg_paint_image(lxb_dom_element_t *root, const ImageNaturalSize *natural, const CssPx box[4], DisplayList *out);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_SVG_PAINT_H */

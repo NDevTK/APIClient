@@ -423,65 +423,6 @@ static bool gt_track_list(const GtTok *t, int from, int to, GtListMode mode, GtB
     return autoreps == 0 || (autoreps == 1 && all_fixed);
 }
 
-/* css-grid-2 §7.2's `<name-repeat> = repeat( [ <integer [1,∞]> | auto-fill ] , <line-names>+ )`, `*fills` the second form. */
-static bool gt_name_repeat(const char *s, size_t n, GtBuf *out, bool *fills)
-{
-    const char *a = s + 7, *comma = gt_comma(s + 7, n - 8);
-    size_t an;
-    GtTok *t;
-    int k;
-    bool ok;
-
-    if (comma == NULL) return false;
-    an = (size_t)(comma - a);
-    a = gt_trim(a, &an);
-    *fills = gt_word_is(a, an, "auto-fill");
-    gt_puts(out, "repeat(");
-    if (*fills) {
-        gt_puts(out, "auto-fill");
-    } else {
-        if (an > 0 && a[0] == '+') a++, an--;
-        if (an == 0) return false;
-        for (size_t i = 0; i < an; i++)
-            if (!isdigit((unsigned char)a[i])) return false;
-        if (strtol(a, NULL, 10) < 1) return false;
-        gt_put(out, a, an);
-    }
-    gt_puts(out, ", ");
-    k = gt_tokens(comma + 1, (size_t)(s + n - 1 - (comma + 1)), &t);
-    ok = k > 0;
-    for (int i = 0; ok && i < k; i++) {
-        if (i > 0) gt_puts(out, " ");
-        ok = t[i].kind == GT_TOK_NAMES && gt_line_names(t[i].s, t[i].n, out, false);
-    }
-    free(t);
-    gt_puts(out, ")");
-    return ok;
-}
-
-/* css-grid-2 §7.2's `subgrid <line-name-list>?` over tokens `[from, to)`: names and their repetitions, one of them
-   `auto-fill` ("the auto-fill keyword is only valid once per <line-name-list>"). */
-static bool gt_subgrid(const GtTok *t, int from, int to, GtBuf *out)
-{
-    bool filled = false;
-
-    gt_puts(out, "subgrid");
-    for (int i = from + 1; i < to; i++) {
-        bool fills = false;
-
-        gt_puts(out, " ");
-        if (t[i].kind == GT_TOK_NAMES) {
-            if (!gt_line_names(t[i].s, t[i].n, out, false)) return false;
-            continue;
-        }
-        if (t[i].kind != GT_TOK_WORD || t[i].n <= 8 || strncasecmp(t[i].s, "repeat(", 7) != 0 || t[i].s[t[i].n - 1] != ')' ||
-            !gt_name_repeat(t[i].s, t[i].n, out, &fills) || (fills && filled))
-            return false;
-        filled = filled || fills;
-    }
-    return true;
-}
-
 /* A longhand's track list, or `none` where `none_ok`, from tokens `[from, to)`; OWNED, NULL when invalid. */
 static char *gt_track_list_value(const GtTok *t, int from, int to, GtListMode mode, bool none_ok)
 {
@@ -489,8 +430,7 @@ static char *gt_track_list_value(const GtTok *t, int from, int to, GtListMode mo
 
     if (none_ok && to - from == 1 && t[from].kind == GT_TOK_WORD && gt_word_is(t[from].s, t[from].n, "none"))
         return gt_dup("none");
-    if (mode == GT_LIST_TRACK && to > from && t[from].kind == GT_TOK_WORD && gt_word_is(t[from].s, t[from].n, "subgrid")
-            ? !gt_subgrid(t, from, to, &b) : !gt_track_list(t, from, to, mode, &b)) {
+    if (!gt_track_list(t, from, to, mode, &b)) {
         free(b.p);
         return NULL;
     }

@@ -2741,11 +2741,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/varspace.h"
-#include "fixture/zoom.h"
-#include "fixture/flowborder.h"
-#include "fixture/overscroll.h"
-#include "fixture/objectposition.h"
-#include "fixture/scrollmargin.h"
 #include "fixture/varpaint.h"
 #include "fixture/transformpaint.h"
 #include "fixture/sticky.h"
@@ -2753,16 +2748,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/scrollbars.h"
 #include "fixture/scrollbarkept.h"
 #include "fixture/containertransition.h"
-#include "fixture/scrollbargutter.h"
-#include "fixture/scrollbarcolor.h"
-#include "fixture/webkitscrollbar.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
 #include "fixture/gridrowmin.h"
-#include "fixture/subgrid.h"
-#include "fixture/svgtext.h"
-#include "fixture/svgclientrects.h"
 #include "fixture/varrollback.h"
 #include "fixture/mathnumber.h"
 #include "fixture/gridlisting.h"
@@ -2771,8 +2760,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mathcolor.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
-#include "fixture/cellpercent.h"
-#include "fixture/xheight.h"
 #include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
@@ -3718,11 +3705,6 @@ TF_DOCS[] = {
     { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "varspace", HTML_VARSPACE },
-    { "zoom", HTML_ZOOM },
-    { "flowborder", HTML_FLOWBORDER },
-    { "overscroll", HTML_OVERSCROLL },
-    { "objectposition", HTML_OBJECTPOSITION },
-    { "scrollmargin", HTML_SCROLLMARGIN },
     { "varpaint", HTML_VARPAINT },
     { "transformpaint", HTML_TRANSFORMPAINT },
     { "sticky", HTML_STICKY },
@@ -3730,16 +3712,10 @@ TF_DOCS[] = {
     { "scrollbars", HTML_SCROLLBARS },
     { "scrollbarkept", HTML_SCROLLBARKEPT },
     { "containertransition", HTML_CONTAINERTRANSITION },
-    { "scrollbargutter", HTML_SCROLLBARGUTTER },
-    { "scrollbarcolor", HTML_SCROLLBARCOLOR },
-    { "webkitscrollbar", HTML_WEBKITSCROLLBAR },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
     { "gridrowmin", HTML_GRIDROWMIN },
-    { "subgrid", HTML_SUBGRID },
-    { "svgtext", HTML_SVGTEXT },
-    { "svgclientrects", HTML_SVGCLIENTRECTS },
     { "varrollback", HTML_VARROLLBACK },
     { "mathnumber", HTML_MATHNUMBER },
     { "gridlisting", HTML_GRIDLISTING },
@@ -3748,8 +3724,6 @@ TF_DOCS[] = {
     { "mathcolor", HTML_MATHCOLOR },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
-    { "cellpercent", HTML_CELLPERCENT },
-    { "xheight", HTML_XHEIGHT },
     { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
@@ -15316,7 +15290,7 @@ TF_UNIT void display_list_gradient_selftest(void)
         { "linear-gradient(red, 30%, blue)", 30, 4,
           { 0x2600D8, 0x2700D9, 0x2600D8, 0x2700D9, 0x2600D8, 0x2700D9, 0x2600D8, 0x2600D8, 0x2700D9 } },
     };
-    CssFontMetrics font = { tf_grad_font, NULL, NULL, 1.0 };
+    CssFontMetrics font = { tf_grad_font, NULL, NULL };
     CssColor black = tf_dlr_srgb(0, 0, 0, 1);
     CssGradientContext ctx = { NULL, &font, &black, CSS_COLOR_SCHEME_LIGHT };
     size_t c, k;

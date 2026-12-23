@@ -39,8 +39,12 @@
  *   size and `html{font-size:2rem}` is 2 x the INITIAL one rather than a definition of itself, and that is a
  *   property of the ANSWERS the caller supplies rather than of the arithmetic here.
  *   SIX MORE RESOLVE OUT OF THOSE TWO, and the number they are multiplied by is SPLIT BETWEEN THE SPEC AND
- *   THE FACE. `ex` is a HEIGHT of the first available font, its own. `ch` and `ic` are ADVANCE MEASURES,
- *   measured whenever the face has the glyph, and take §6.1.1's assumed value only when it does not.
+ *   THE FACE — which is a distinction with a table behind it and not a shading. `ex` is a HEIGHT of the first
+ *   available font, and the metrics-only sfnt this engine ships carries no 'OS/2', so §6.1.1's "In the cases
+ *   where it is impossible or impractical to determine the x-height, a value of 0.5em must be assumed" is
+ *   still the answer. `ch` and `ic` are ADVANCE MEASURES, and 'hmtx' is one of the tables the face DOES carry,
+ *   so they are measured whenever the face has the glyph and take §6.1.1's assumed value only when it does not
+ *   (this user agent's face has "0" and not "水", so today `ch` is a measurement and `ic` is the assumption).
  *   core/css/font_metrics.h owns all three and says which is which. Each `r`-prefixed twin is "the value of
  *   the <unit> unit ON THE ROOT ELEMENT", so it is the same ratio over the `rem` base.
  *   THE LAST FOUR RESOLVE OUT OF THE PICKED FACE'S OWN TABLES, and that is the OTHER kind of multiplier:
@@ -404,7 +408,7 @@ static inline bool css_length_is_keyword(CssLength len, CssKeyword k)
    table; handing the two ANSWERS in would be worse still, for the reason below. */
 /* AND THE SAME SPLIT COVERS §6.1.1's FONT-METRIC UNITS, which is why they are rows of this enumeration rather
    than a second seam. Each of `ex`, `ch` and `ic` is core/css/font_metrics.h's ratio — measured off the face
-   for the x-height and the two advances — times one of the two font sizes above: the
+   for the two advances, §6.1.1's assumption for the x-height — times one of the two font sizes above: the
    LOCAL units against the element's, the `r`-prefixed twins against the root's,
    because §6.1.1 defines each twin as "the value of the <unit> unit ON THE ROOT ELEMENT" and so carries the
    whole computation there, including the orientation question. So the caller answering this callback answers
@@ -470,8 +474,6 @@ typedef struct {
     CssPx (*resolve)(void *ctx, CssFontMetric which);
     void  *ctx;
     bool  (*container)(void *ctx, CssContainerAxis which, bool *vertical, CssPx *out);
-    double zoom;   /* css-viewport-1 §4's effective zoom of the element, above 0: every length is that many times itself. The
-                      two callbacks answer already scaled for the element. */
 } CssFontMetrics;
 
 /* CLASSIFY AND ABSOLUTIZE a length-valued property's value, as the cascade serialized it — CSS 2.1 §4.3.2's
@@ -590,9 +592,6 @@ CssPx css_length_resolve_pct_at(CssLength len, CssPx basis, const char *file, in
 #define CSS_LENGTH_SITE           __FILE__, __LINE__
 #define CSS_LENGTH_SITE_INTERNAL  "core/css/css_length.c (an internal path with no caller site to carry)", -1
 #define css_length_resolve_pct(len, basis) css_length_resolve_pct_at((len), (basis), CSS_LENGTH_SITE)
-/* A computed `<length-percentage>`'s used value where its percentages are of `basis`. Not a keyword's. */
-#define css_length_against(len, basis) \
-    ((len).kind == CSS_LENGTH_ABSOLUTE ? (len).px : css_length_resolve_pct((len), (basis)))
 
 /* CSSOM §6.7.2 "Serializing CSS Values" for an absolute length and for a percentage: the number, then `px` or
    `%`. OWNED: the caller frees. */

@@ -23,7 +23,6 @@
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_width.h"
 #include "core/layout/table_grid.h"
-#include "core/layout/sizing_context.h"
 #include "core/layout/table_height.h"
 #include "core/layout/table_height_distribution.h"
 #include "core/layout/table_width.h"
@@ -304,7 +303,7 @@ static CssPx th_declared_content(lxb_dom_element_t *table, CssPx declared)
    The behaves-as-auto test above and the definiteness of that basis are complementary by construction (on
    §10.1's second case the definiteness gate is that predicate; elsewhere one tag decides both), so the assert
    below is a two-sided check. */
-static bool th_declared_height(TableRef ref, CssPx *out)
+static bool th_declared_minimum(TableRef ref, CssPx *out)
 {
     lxb_dom_element_t *table = ref.element;
     UsedAspectRatio ratio;
@@ -351,23 +350,6 @@ static bool th_declared_height(TableRef ref, CssPx *out)
     return true;
 }
 
-/* That minimum within the table's `min-height` and `max-height`, as Blink's ComputeBlockSizeForFragment has it over a table: a
-   `min-height` makes the rows of a table of automatic height share it too, and a `max-height` lowers no sum of rows. */
-static bool th_declared_minimum(TableRef ref, CssPx *out)
-{
-    bool has = th_declared_height(ref, out);
-    CssPx limit;
-
-    if (ref.element == NULL) return has;
-    if (has && used_value_table_height_limit_px(ref.element, true, &limit))
-        *out = css_px_min(*out, th_declared_content(ref.element, limit));
-    if (used_value_table_height_limit_px(ref.element, false, &limit)) {
-        *out = css_px_max(*out, th_declared_content(ref.element, limit));
-        has = true;
-    }
-    return has;
-}
-
 /* The walks `th_heights` reads over `table` and its `grid`, asked without a drive: each cell's content height
    and the cell baselines a row's MIN measures. False ("not yet") when one was deferred. */
 static bool th_operands_ask(TableRef table, const TableGrid *grid)
@@ -378,8 +360,8 @@ static bool th_operands_ask(TableRef table, const TableGrid *grid)
 
     DCHECK(grid != NULL && table_ref_same(grid->table, table),
            "CSS 2.1 §17.5.3's inputs were asked with no grid or another table's");
-    /* th_declared_content's paddings, and what a percentage of the table's limits is of. */
-    if (table.element != NULL && !used_value_limits_ask(table.element, true)) return false;
+    /* th_declared_content's paddings. */
+    if (table.element != NULL && !used_value_surround_ask(table.element, true)) return false;
     if (grid->ncells == 0) return true;
     bucket = layout_job_scratch_calloc(grid->ncells, sizeof(*bucket));
     CHECK(bucket != NULL, "out of memory collecting a row's cells for CSS 2.1 §17.5.3");
@@ -645,21 +627,17 @@ bool table_heights_question_run(LayoutQuestion q, LayoutAnswer *a)
     TableGrid grid;
     TableUsedHeights h;
     TableUsedHeights *stored;
-    SizingContext outer;
-    bool ready;
 
     DCHECKF(q.kind == LAYOUT_Q_TABLE_HEIGHTS && q.element != NULL && (q.code == 1 || q.code == 2),
             "a table's row heights body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     table = table_ref_of_key(q.element);
     table_grid_build(table, &grid);
-    /* css-tables-3 §3.10.5 "Distribution algorithm" lays the cells' content out again once the rows are sized; while they are,
-       a percentage of a cell's height behaves as `auto`. */
-    outer = sizing_context_enter(q.element);
-    ready = th_operands_ask(table, &grid);
-    if (ready) th_heights(table, &grid, q.code == 1, &h);
-    sizing_context_leave(q.element, outer);
+    if (!th_operands_ask(table, &grid)) {
+        table_grid_release(&grid);
+        return false;
+    }
+    th_heights(table, &grid, q.code == 1, &h);
     table_grid_release(&grid);
-    if (!ready) return false;
     /* The answer and its rows live in the job's storage, which no memoized answer outlives. */
     stored = layout_job_answer_storage(sizeof *stored + 2 * h.nrows * sizeof *h.rows);
     *stored = h;
@@ -714,27 +692,6 @@ void table_heights(TableRef table, const TableGrid *grid, TableUsedHeights *out)
 void table_heights_unassigned(TableRef table, const TableGrid *grid, TableUsedHeights *out)
 {
     th_read(table, grid, false, out);
-}
-
-bool table_cell_has_grown(lxb_dom_element_t *cell)
-{
-    const TableRef table = table_box_table_of(cell);
-    TableUsedHeights h;
-    SizingContext outer;
-    TableGrid grid;
-    CssPx own;
-    bool grown;
-
-    DCHECK(!sizing_context_has(table_ref_key(table)), "a cell's rows were read while they are being sized");
-    table_grid_build(table, &grid);
-    table_heights(table, &grid, &h);
-    outer = sizing_context_enter(table_ref_key(table));
-    own = th_cell_box_height(cell);
-    sizing_context_leave(table_ref_key(table), outer);
-    grown = table_cell_used_border_box_height(&h, table_grid_cell_of(&grid, cell)).px > own.px;
-    table_heights_release(&h);
-    table_grid_release(&grid);
-    return grown;
 }
 
 /* See table_height.h for the reading the N-1 spacings encode and for why this is a BORDER-box number. */

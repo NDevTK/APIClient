@@ -6,7 +6,6 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_keyword.h"
-#include "core/css/css_transform_origin.h"
 #include "core/layout/replaced_element.h"
 
 /* §4.3.2 "Cover and Contain Constraint Sizing" against the constraint rectangle `bw` x `bh`: the largest
@@ -50,7 +49,6 @@ void object_fit_rect(lxb_dom_element_t *el, const CssPx box[4], CssPx own_w, Css
 {
     ReplacedElement r = replaced_element_content_of(el);
     CssKeyword fit = css_computed_keyword(el, "object-fit");
-    const CssTransformOrigin *at;
     CssPx w, h;
 
     DCHECK(r.replaced, "css-images-3 §4.5's object rectangle was asked of an element HTML §15.4 does not make a "
@@ -88,10 +86,12 @@ void object_fit_rect(lxb_dom_element_t *el, const CssPx box[4], CssPx own_w, Css
         h = box[3];
         break;
     }
-    /* §4.6 "Positioning Objects: the object-position property", over the space the object leaves on each axis. */
-    at = css_computed_object_position(el);
-    out[0] = css_px_add(box[0], css_length_against(at->x, css_px_sub(box[2], w)));
-    out[1] = css_px_add(box[1], css_length_against(at->y, css_px_sub(box[3], h)));
+    /* §4.6: the object is placed in the content box by `object-position`, at its initial `50% 50%`.
+       Named residual. Not covered: a declared `object-position`. Next diff builds: the property (`<position>`,
+       computed as for background-position) and its offsets here, (box - object) times each percentage plus each
+       length. How its absence would show: an object with a declared object-position painted centred. */
+    out[0] = css_px_add(box[0], css_px_scale(css_px_sub(box[2], w), 0.5));
+    out[1] = css_px_add(box[1], css_px_scale(css_px_sub(box[3], h), 0.5));
     out[2] = w;
     out[3] = h;
 }

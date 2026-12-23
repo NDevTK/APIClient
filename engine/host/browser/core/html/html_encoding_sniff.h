@@ -41,11 +41,6 @@
    the operation already had, at a later time than the operation had it. */
 int html_encoding_sniff(const char *bytes, size_t n, const char *content_type_value, int parent_encoding);
 
-/* The encoding of an XML document's `n` bytes, which HTML §7.5.3 "Loading XML documents" leaves to RFC 7303 and XML: RFC 7303 §3.2
-   "XML MIME Consumers"' order, a byte order mark, then the charset parameter of `content_type_value` (NULL for none), then
-   what the XML entity states itself, and UTF-8 where it states nothing (XML 1.0 §4.3.3 "Character Encoding in Entities"). */
-int xml_encoding_sniff(const char *bytes, size_t n, const char *content_type_value);
-
 /* §13.2.3.2's "prescan a byte stream to determine its encoding", exported because it is a step of OTHER
    standards' algorithms too and not only of the one above: XHR §3.6.6 "set a document response" step 5 runs
    the final encoding, then this, then UTF-8 — a different order over a different metadata source, so a caller

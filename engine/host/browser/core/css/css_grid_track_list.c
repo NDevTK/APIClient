@@ -1,6 +1,5 @@
 /* css-grid-1 §7.2's `<track-list>`. See css_grid_track_list.h. */
 #include <ctype.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -114,7 +113,7 @@ void css_grid_track_list_free(CssGridTrackList *list)
     free(list->tracks);
     list->tracks = NULL;
     list->n = list->auto_at = list->auto_n = 0;
-    list->auto_fit = list->subgrid = false;
+    list->auto_fit = false;
 }
 
 /* A `<track-breadth>` (`inflexible` false) or an `<inflexible-breadth>` over the `n` bytes at `t`. False for
@@ -295,93 +294,6 @@ static bool gtl_repeat(JSContext *realm, const CssFontMetrics *font, const char 
     return true;
 }
 
-/* css-grid-2 §7.2's `<line-names>+` of the `n` bytes at `s`, each one more line of `out`. */
-static bool gtl_name_sets(const char *text, const char *s, size_t n, CssGridTrackList *out, size_t *ncap)
-{
-    const char *end = s + n;
-
-    while (s < end && isspace((unsigned char)*s)) s++;
-    if (s == end) return false;
-    while (s < end) {
-        const char *e = css_component_value_end(s, end);
-
-        if (s[0] != '[' || !gtl_line_names(text, s, (size_t)(e - s), out, ncap)) return false;
-        out->n++;
-        for (s = e; s < end && isspace((unsigned char)*s); s++) {}
-    }
-    return true;
-}
-
-/* css-grid-2 §7.2.3's `<name-repeat>`, `repeat( [ <integer [1,∞]> | auto-fill ], <line-names>+ )`, of the `n` bytes at `s`. */
-static bool gtl_name_repeat(const char *text, const char *s, size_t n, CssGridTrackList *out, size_t *ncap)
-{
-    const char *a = s + 7, *comma = memchr(a, ',', n - 8);
-    size_t an, first = out->n, nfirst = out->nnames, sets, named;
-    char num[32], *endp;
-    unsigned long long count;
-
-    if (comma == NULL) return false;
-    an = (size_t)(comma - a);
-    a = gtl_trim(a, &an);
-    if (!gtl_name_sets(text, comma + 1, (size_t)(s + n - 1 - (comma + 1)), out, ncap)) return false;
-    sets = out->n - first;
-    named = out->nnames - nfirst;
-    if (an == 9 && strncasecmp(a, "auto-fill", 9) == 0) {
-        if (out->auto_n != 0) return false;
-        out->auto_at = first;
-        out->auto_n = sets;
-        return true;
-    }
-    if (an == 0 || an >= sizeof num || !(isdigit((unsigned char)a[0]) || (a[0] == '+' && an > 1))) return false;
-    memcpy(num, a, an);
-    num[an] = '\0';
-    count = strtoull(num, &endp, 10);
-    if (*endp != '\0' || count < 1) return false;
-    for (unsigned long long k = 1; k < count; k++) {
-        for (size_t i = 0; i < named; i++) {
-            const CssGridLineName *b = &out->names[nfirst + i];
-            char *copy = lexbor_malloc(strlen(b->name) + 1);
-
-            CHECK(copy != NULL, "css-grid-2 §7.2.3: out of memory repeating a line name");
-            strcpy(copy, b->name);
-            gtl_name_push(out, ncap, b->line + (size_t)k * sets, copy);
-        }
-        out->n += sets;
-    }
-    return true;
-}
-
-/* `<line-name-list>`, `[ <line-names> | <name-repeat> ]+`, or nothing. */
-static bool gtl_line_name_list(const char *text, const char *s, CssGridTrackList *out)
-{
-    size_t ncap = 0;
-
-    while (isspace((unsigned char)*s)) s++;
-    while (*s != '\0') {
-        const char *e = css_component_value_end(s, s + strlen(s));
-        const size_t n = (size_t)(e - s);
-        const bool repeat = n > 8 && strncasecmp(s, "repeat(", 7) == 0 && s[n - 1] == ')';
-
-        if (!(repeat ? gtl_name_repeat(text, s, n, out, &ncap) : gtl_name_sets(text, s, n, out, &ncap))) return false;
-        for (s = e; isspace((unsigned char)*s); s++) {}
-    }
-    return true;
-}
-
-size_t css_grid_subgrid_line(const CssGridTrackList *list, size_t lines, size_t line)
-{
-    const size_t rest = list->n - list->auto_n;
-    size_t repeated;
-
-    DCHECK(list->subgrid && line < lines, "a subgrid's line was asked of a track list, or past its last");
-    if (list->auto_n == 0) return line < list->n ? line : SIZE_MAX;
-    repeated = lines > rest ? (lines - rest) / list->auto_n * list->auto_n : 0;
-    if (line < list->auto_at) return line;
-    if (line < list->auto_at + repeated) return list->auto_at + (line - list->auto_at) % list->auto_n;
-    line = line - repeated + list->auto_n;
-    return line < list->n ? line : SIZE_MAX;
-}
-
 bool css_grid_track_list_parse(JSContext *realm, const CssFontMetrics *font, const char *text,
                                CssGridTrackList *out)
 {
@@ -393,15 +305,9 @@ bool css_grid_track_list_parse(JSContext *realm, const CssFontMetrics *font, con
     out->nnames = 0;
     out->tracks = NULL;
     out->n = out->auto_at = out->auto_n = 0;
-    out->auto_fit = out->subgrid = false;
+    out->auto_fit = false;
     while (isspace((unsigned char)*s)) s++;
     if (strcasecmp(s, "none") == 0) return false;
-    if (strncasecmp(s, "subgrid", 7) == 0 && (s[7] == '\0' || s[7] == '[' || isspace((unsigned char)s[7]))) {
-        out->subgrid = true;
-        if (gtl_line_name_list(text, s + 7, out)) return true;
-        css_grid_track_list_free(out);
-        return false;
-    }
     while (*s != '\0') {
         const char *e = css_component_value_end(s, s + strlen(s));
         size_t n;

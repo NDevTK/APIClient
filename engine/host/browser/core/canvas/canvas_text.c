@@ -55,7 +55,7 @@ static CssPx cf_metric(void *ctx, CssFontMetric which)
     switch (which) {
     case CSS_FONT_METRIC_REM: return css_default_font_size(b->realm);
     case CSS_FONT_METRIC_EX:
-    case CSS_FONT_METRIC_REX: return css_px_scale(em, font_metrics_assumed_x_height_em());
+    case CSS_FONT_METRIC_REX: return css_px_scale(em, font_metrics_x_height_em());
     case CSS_FONT_METRIC_CH:
     case CSS_FONT_METRIC_RCH: return css_px_scale(em, 0.5);
     default: return em;
@@ -65,7 +65,7 @@ static CssPx cf_metric(void *ctx, CssFontMetric which)
 /* The size a `font-size` component computes to, or -1 for one outside the grammar. */
 static double cf_size(CanvasFontBase *b, const char *value)
 {
-    CssFontMetrics metrics = { cf_metric, b, NULL, 1.0 };
+    CssFontMetrics metrics = { cf_metric, b, NULL };
     CssLength len;
 
     if (!css_length_parse(b->realm, &metrics, value, CSS_KEYWORDS_FONT_SIZE, &len)) return -1;
@@ -213,7 +213,7 @@ static CssPx cf_filter_metric(void *ctx, CssFontMetric which)
     switch (which) {
     case CSS_FONT_METRIC_REM: return css_default_font_size(b->realm);
     case CSS_FONT_METRIC_EX:
-    case CSS_FONT_METRIC_REX: return css_px(b->size * font_metrics_assumed_x_height_em());
+    case CSS_FONT_METRIC_REX: return css_px(b->size * font_metrics_x_height_em());
     case CSS_FONT_METRIC_CH:
     case CSS_FONT_METRIC_RCH: return css_px(b->size * 0.5);
     default: return css_px(b->size);
@@ -223,7 +223,7 @@ static CssPx cf_filter_metric(void *ctx, CssFontMetric which)
 bool canvas_filter_effects(JSContext *realm, const char *value, const char *font, FilterEffect **out, uint32_t *n)
 {
     CanvasFontBase base = { realm, css_px(10.0), 10, false, false };
-    CssFontMetrics metrics = { cf_filter_metric, &base, NULL, 1.0 };
+    CssFontMetrics metrics = { cf_filter_metric, &base, NULL };
     char *specified = css_filter_specified(value), *size;
 
     if (specified == NULL) return false;
@@ -346,7 +346,7 @@ double canvas_text_spacing(const char *value, double size)
     if (strcasecmp(unit, "em") == 0) return n * size;
     if (strcasecmp(unit, "rem") == 0) return n * 16;
     if (strcasecmp(unit, "ch") == 0) return n * size / 2;
-    if (strcasecmp(unit, "ex") == 0) return n * size * font_metrics_assumed_x_height_em();
+    if (strcasecmp(unit, "ex") == 0) return n * size * font_metrics_x_height_em();
     return -INFINITY;
 }
 

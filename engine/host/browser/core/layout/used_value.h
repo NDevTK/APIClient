@@ -185,10 +185,6 @@ bool used_value_insets_ask(lxb_dom_element_t *el, bool vertical, bool resolved);
    surround, which §3.3's conversion reads, and the containing block's width or height a percentage resolves
    against. False ("not yet") when one was deferred. */
 bool used_value_limits_ask(lxb_dom_element_t *el, bool vertical);
-/* The length or percentage `table` has for `min-height` or `max-height`, which §10.7 leaves undefined on a table and its rows'
-   distribution takes in (core/layout/table_height.c), in the box its `box-sizing` names: false where it has a keyword or a
-   `max-height` with no basis. */
-bool used_value_table_height_limit_px(lxb_dom_element_t *table, bool is_max, CssPx *out);
 
 /* The operands of `el`'s used insets and margins on one axis — its own size's and its containing block's, which
    a percentage, §10.3.3's `auto` margins and §10.3.7/§10.6.4's constraint equation read — asked under a resting
@@ -345,12 +341,12 @@ CssPx used_value_table_unassigned_px(lxb_dom_element_t *el, bool vertical);
 bool used_value_table_unassigned_height_ask(lxb_dom_element_t *el, CssPx *out);
 
 /* CSS 2.1 §10.3.2's and §10.6.2's default replaced size: the 300 x 150 rectangle for a replaced element with
-   no natural dimensions, capped by the device; `vertical` false is the width, at `el`'s effective zoom. It takes no realm: the cap is
+   no natural dimensions, capped by the device; `vertical` false is the width. It takes no realm: the cap is
    against the output device (core/frame/screen.h), one answer for the agent, which is what lets
    core/frame/viewport.c call it (a child navigable's viewport is this rectangle when its container has no
    author size, so a viewport-dependent value would define itself). used_value.c asserts the answer's domain
    is a single point. */
-CssPx used_value_default_replaced_size(lxb_dom_element_t *el, bool vertical);
+CssPx used_value_default_replaced_size(bool vertical);
 
 /* CSS 2.1 §10.3.2 "Inline, replaced elements"' five arms, as a content-box width in CSS pixels, over the
    natural dimensions `rep` states. `rep` is the caller's own `replaced_element_of` answer because HTML
@@ -552,9 +548,6 @@ bool used_value_containing_block_height(lxb_dom_element_t *el, CssPx *out);
    intrinsic-ratio arms and §10.4's ratio table read the computed `auto` literally. It reads computed values
    and walks §10.1's chain, computing no size, so a caller can ask it before deciding to lay out. */
 bool used_value_height_behaves_as_auto(lxb_dom_element_t *el);
-/* Whether `el`, a scroller of a percentage height in a table cell whose percentages resolve once its row is sized, counts for no
-   content while it is, as Chrome 159.0.8154.112 lays out one whose content is taller than the cell's row. */
-bool used_value_height_is_none_in_sized_cell(lxb_dom_element_t *el);
 
 /* Whether `el`'s height is css-sizing-4 §4.2's ratio-dependent axis: it behaves as auto and `el` has a preferred
    aspect ratio. Such a height is its used width through the ratio rather than CSS 2.1 §10.6.3's height from its
