@@ -96,6 +96,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/paint/display_list.h"
+#include "core/paint/kept_paint.h"
 #include "quickjs.h"
 
 /* WHAT BECAME OF ONE OFFER — the four answers that PARTITION the offers a walk made, which is the split the
@@ -188,6 +189,11 @@ typedef struct {
 typedef struct BoxPaintWalk BoxPaintWalk;
 BoxPaintWalk *box_paint_begin(JSContext *ctx, lxb_dom_element_t *context_el, DisplayList *out,
                               BoxPaintCensus *census);
+/* The offers of `kept`, borrowed until `end`, in place of the order's: those that stand (kept_paint_stands) lay nothing, so `out`
+   takes what was written since that paint. box_paint_offer tells the caller which marks belong between which. */
+BoxPaintWalk *box_paint_begin_kept(JSContext *ctx, KeptPaint *kept, DisplayList *out, BoxPaintCensus *census);
+/* The offer the last `step` painted, as `from` and `to` in `out`, and in a walk of kept ones its number in `*at`. */
+KeptOffer box_paint_offer(const BoxPaintWalk *w, size_t *at);
 bool box_paint_step(BoxPaintWalk *w);
 bool box_paint_end(BoxPaintWalk *w);
 /* The scroll containers `out`'s places name, in the order of their numbers from 1, borrowed until `end`. */
