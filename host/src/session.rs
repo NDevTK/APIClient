@@ -1213,6 +1213,7 @@ struct PanelView {
     filter: TextFilter,
     /// Where the solving stood as the last turn saw it.
     solver: Solver,
+    behind: Option<(u64, u64)>,
     /// The state the panel was last handed; None before it first opened.
     shown: Option<PanelState>,
     /// Whether the panel has the person's keys: they clicked in it last, and not in the page or the toolbar.
@@ -1451,6 +1452,7 @@ impl PanelView {
             };
             state.typing = self.filter.editing.as_ref().map(halves);
             state.solver = self.solver;
+            state.behind = self.behind;
             let edge = match self.cursor {
                 Some(RowCursor::First) => state.rows.first(),
                 Some(RowCursor::Last) => state.rows.last(),
@@ -2812,6 +2814,7 @@ impl Session {
                 api: RecordList::new(Tab::Api),
                 filter: TextFilter::default(),
                 solver: Solver::Running,
+                behind: None,
                 shown: None,
                 focused: false,
                 cursor: None,
@@ -3324,6 +3327,18 @@ impl Session {
             self.instances[k].yielded |= self.reg.group(self.instances[k].id) == Some(group);
         }
         Yield::Waits
+    }
+
+    /// How many of the requests the page in view made the solver's own run of it has made again, and how many the page did,
+    /// while it is behind (solver/engine.h's engine_page_run_json).
+    fn behind_page(&self) -> Option<(u64, u64)> {
+        let root = self.view.as_ref()?.root?;
+        let made = |x: &Instance| x.page_run.get("requests")?.as_u64();
+        let page = made(&self.instances[self.index_of(root)])?;
+        let mut of = (0..self.instances.len())
+            .filter(|&i| !self.instances[i].observed && self.stage(i) != 2);
+        let solver = made(&self.instances[of.next()?])?;
+        (solver < page).then_some((solver, page))
     }
 
     /// The frontier of every solving instance of `group` is written down from its next step on, for its process to end.
@@ -3900,6 +3915,7 @@ impl Session {
     /// due point, which `relay_person_act` hands the solving instance re-executing that world.
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
         let solver = self.solver();
+        let behind = self.behind_page().filter(|_| solver == Solver::Running);
         let Some(v) = &mut self.view else {
             return;
         };
@@ -4119,7 +4135,9 @@ impl Session {
         let page = v.history.current_url();
         let moved = page.is_some_and(|url| v.panel.api.on_page(url));
         let api = v.panel.api.fold(feed) || moved;
-        let turned = std::mem::replace(&mut v.panel.solver, solver) != solver;
+        let stood = (v.panel.solver, v.panel.behind);
+        (v.panel.solver, v.panel.behind) = (solver, behind);
+        let turned = stood != (solver, behind);
         if api || refused || gaps || findings || turned {
             let findings = v.panel.findings.count(Section::Proven).0;
             let requests = v.panel.api.count(Section::Requests).0;
