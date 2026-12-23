@@ -21737,6 +21737,8 @@ int main(int argc, char **argv) {
             char *xfo = (char *)tf_doc_xfo(doc_name);
             document_state_x_frame_options(ctx, xfo ? &xfo : NULL, xfo ? 1 : 0);
         }
+        /* No document of the run navigated to it. */
+        document_state_referrer(ctx, NULL);
         JS_FreeValue(ctx, root_proxy);
     }
     selftest_tree = tf_selftest_tree_build(dom);
