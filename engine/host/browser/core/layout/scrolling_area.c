@@ -118,20 +118,31 @@ static bool sa_excluded(lxb_dom_element_t *el, lxb_dom_element_t *descendant)
    visible or contain applies paint". A clip edge lies inside the clipping box's own border box, which is folded
    already, so a clipped box adds nothing. The clips that apply are those on d's CSS 2.1 §10.1 containing block
    chain, so a positioned box whose containing block is above the clipping box escapes it. Every link is an
-   ancestor of d, so a link that is not below the root is the root or above it, and so is every later one. */
-static bool sa_clipped(lxb_dom_element_t *root, lxb_dom_element_t *d, bool vertical)
+   ancestor of d, so a link that is not below the root is the root or above it, and so is every later one. The walk keeps the answer
+   for what the last box it asked of is laid out against, which the boxes inside and beside that one share. */
+static bool sa_clipped(ScrollingAreaWalk *w, lxb_dom_element_t *d)
 {
-    const lxb_dom_node_t *rn = lxb_dom_interface_node(root), *a;
-    lxb_dom_element_t *c = d;
+    const lxb_dom_node_t *rn = lxb_dom_interface_node(w->root), *a;
+    lxb_dom_element_t *c = d, *first = NULL;
+    bool clipped = false, ends = false;
 
-    while (!used_value_fixed_to_viewport(c)) {
+    while (!ends && !clipped && !used_value_fixed_to_viewport(c)) {
         c = used_value_containing_block_link(c).element;
-        if (c == NULL || c == root) return false;
-        for (a = flat_tree_parent(rn); a != NULL; a = flat_tree_parent(a))
-            if (a == lxb_dom_interface_node(c)) return false;
-        if (scroll_container_content_clip_axis_is(c, vertical)) return true;
+        if (c != NULL && c == w->clip_of) {
+            clipped = w->clip;
+            break;
+        }
+        ends = c == NULL || c == w->root;
+        for (a = flat_tree_parent(rn); a != NULL && !ends; a = flat_tree_parent(a)) ends = a == lxb_dom_interface_node(c);
+        if (ends) break;
+        if (first == NULL) first = c;
+        clipped = scroll_container_content_clip_axis_is(c, w->vertical);
     }
-    return false;
+    if (first != NULL) {
+        w->clip_of = first;
+        w->clip = clipped;
+    }
+    return clipped;
 }
 
 /* Whether `el` is CSS 2.2 §10.3.1's and §10.6.1's non-replaced inline box, which has no width and height and is a set of border
@@ -267,6 +278,15 @@ static bool sa_content_origin(lxb_dom_element_t *b, CssPx out[2])
     return true;
 }
 
+/* Whether inline box `d` is not among those folded with the lines it is on (sa_fold_span): it is moved from its place there, or the
+   walk root is an inline box and the lines are another's. */
+static bool sa_inline_box_is_apart(const ScrollingAreaWalk *w, lxb_dom_element_t *d)
+{
+    for (; d != NULL && sa_is_non_replaced_inline(d); d = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(d))))
+        if (d == w->root || line_box_inline_is_moved(d)) return true;
+    return false;
+}
+
 /* One non-replaced inline descendant's border boxes, one on each line it is split across (CSS 2.2 §9.4.2). */
 static bool sa_inline_box_fold(ScrollingAreaWalk *w, lxb_dom_element_t *d)
 {
@@ -300,10 +320,13 @@ static bool sa_fold_span(ScrollingAreaWalk *w, lxb_dom_element_t *style, BlockFl
 {
     char sbuf[160], fbuf[160], ebuf[160];
     CssPx lo, hi;
+    bool any;
 
     /* The span reads every line's extent, which reads the atomic inlines' heights and baselines. */
     if (!line_box_atomics_ask(style, run, avail)) return false;
-    if (w->vertical && !line_box_extents_ask(style, run, avail)) return false;
+    if (!line_box_extents_ask(style, run, avail)) return false;
+    if (!line_box_inline_areas_ask(style, run, avail, w->vertical, &any, &lo, &hi)) return false;
+    if (any) sa_fold_edge(w, css_px_add(origin[w->vertical], lo), css_px_add(origin[w->vertical], hi), false);
     if (!line_box_content_span_ask(style, run, avail, w->vertical, &lo, &hi)) return false;
     DCHECKF(css_px_sub(hi, lo).px >= 0.0,
             "establishing box %s, run after %s and before %s, %s axis, span [%g, %g]: CSS 2.2 §9.4.2's line boxes reported a "
@@ -496,6 +519,8 @@ static void sa_walk_open(ScrollingAreaWalk *w, lxb_dom_element_t *root, lxb_dom_
     w->anon = 0;
     w->pads = false;
     w->overflow = false;
+    w->clip_of = NULL;
+    w->clip = false;
     w->inner = css_px(0.0);
 }
 
@@ -599,18 +624,19 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
                view. */
             descend = false;
         } else if (element_view_has_box(n) && n != root && sa_is_transformed(d)) {
-            if (!sa_clipped(w->root, d, w->vertical) && !sa_descendant_fold(w, d)) return false;
+            if (!sa_clipped(w, d) && !sa_descendant_fold(w, d)) return false;
             descend = false;
         } else if (element_view_has_box(n)) {
             bool last = false;
 
             /* The walk root's own margin edge is its caller's. */
             if (w->stage == SA_STAGE_EDGE && n != root) {
-                /* WHICH DERIVATION ANSWERS THIS BOX'S MARGIN EDGE is CSS 2.2 §9.2.2's own split between an
-                   inline box and everything else, asked here because §9.4.2 gives the first a SET of
-                   border areas and no `width` or `height` to size one with. */
-                if (!sa_clipped(w->root, d, w->vertical) &&
-                    !(sa_is_non_replaced_inline(d) ? sa_inline_box_fold(w, d) : sa_descendant_fold(w, d)))
+                const bool line = sa_is_non_replaced_inline(d);
+
+                /* An inline box is folded with the lines it is on. One that is not is a set of border areas (§9.4.2), and every
+                   other box one, placed by its own rule. */
+                if ((!line || sa_inline_box_is_apart(w, d)) && !sa_clipped(w, d) &&
+                    !(line ? sa_inline_box_fold(w, d) : sa_descendant_fold(w, d)))
                     return false;
                 w->stage = SA_STAGE_CONTEXT;
                 return true;
@@ -631,7 +657,7 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
             if (replaced_element_is(d) || (n != root && (containment_layout(d) || containment_paint(d)))) {
                 descend = false;
             } else if (n != root && (scroll_container_content_clip_axis_is(d, w->vertical) ||
-                                     sa_clipped(w->root, d, w->vertical))) {
+                                     sa_clipped(w, d))) {
                 /* Clipped content: nothing of d's own to fold, and the children are asked one by one. */
             } else {
                 if (w->stage == SA_STAGE_CONTEXT) {
