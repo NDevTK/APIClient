@@ -2684,11 +2684,12 @@ typedef struct { int forced, forced_by, pinned, peer_driven, peer_pinned, assume
     FlowPathMarks;
 /* The producer that first set a flow's `path_forced`, and for a branch its subject's root class (decide.c's
    decide_note_forced_arm): an attacker source alone, a root with a held precondition, an environment unknown, absent
-   application state, a root naming a served value or a minted hole, or no root. */
+   application state, a root naming a served value or a minted hole, or no root. FLOW_FORCED_PARKED is a rebuilt path's
+   whose recipe states the mark (flow.c's flow_mark_held) and which has not raised it again. */
 typedef enum {
     FLOW_FORCED_NONE, FLOW_FORCED_BRANCH_ATTACKER, FLOW_FORCED_BRANCH_HELD, FLOW_FORCED_BRANCH_ENV,
     FLOW_FORCED_BRANCH_ABSENT, FLOW_FORCED_BRANCH_SERVED, FLOW_FORCED_BRANCH_ROOTLESS, FLOW_FORCED_UNSENT_REPLY,
-    FLOW_FORCED_DECLINE, FLOW_FORCED_DELIVERY, FLOW_FORCED_PEER,
+    FLOW_FORCED_DECLINE, FLOW_FORCED_DELIVERY, FLOW_FORCED_PEER, FLOW_FORCED_PARKED,
     FLOW_FORCED_BY_N
 } FlowForcedBy;
 /* The running flow just took an arm its concrete example contradicts: `path_forced`'s one writer. Idempotent and
