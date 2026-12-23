@@ -11578,10 +11578,12 @@ static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate, bool rest)
         row->row = bits | (rest ? FLOW_ROW_ENDS : 0);
         row->row_since = since;
         flow_observed_class_moved(row);
-        /* Off the site of the world that left it, whose service is that world's own. */
+        /* Off the site of the world that left it, whose service is that world's own; so its replay stands too. */
         if (row != f)
             flow_stand_at(row, FLOW_SITE_ACT, STEP_UNIT_DRIVE_ROW, row->pc.framed_work, row->pc.path_work,
                           (uint32_t)row->pc.birth_share);
+        else if (!rest)
+            engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_DRIVE_ROW);
         flow_row_rank(row);
     }
     return true;
