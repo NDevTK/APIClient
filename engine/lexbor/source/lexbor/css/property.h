@@ -464,6 +464,7 @@ lxb_css_property_overflow_inline_t;
 
 typedef struct {
     lxb_css_text_overflow_type_t type;
+    lexbor_str_t                 string;   /* where `type` is LXB_CSS_VALUE__STRING */
 }
 lxb_css_property_text_overflow_t;
 

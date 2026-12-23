@@ -60,7 +60,7 @@ static bool point_ask(lxb_dom_element_t *el, const EnginePointer *act, const Edi
     if (!element_view_box_tests_ask(lxb_dom_interface_node(el))) return false;
     if (!element_view_has_box(lxb_dom_interface_node(el)) || t->n == 0) return true;
     if (!element_view_layout_point_ask(el) || !flow_content_origin_ask(el, &origin) ||
-        !block_flow_establishes_inline_context_ask(el, &context) || (context && !line_box_glyphs_ask(el, whole, avail)))
+        !block_flow_establishes_inline_context_ask(el, &context) || (context && !line_box_text_ask(el, whole, avail)))
         return false;
     if (!context) return true;
     element_view_layout_point_px(el, css_px(act->client_x), css_px(act->client_y), p);

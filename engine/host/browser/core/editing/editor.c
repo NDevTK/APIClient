@@ -447,7 +447,7 @@ static int ed_line_place_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, const
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(r->job);
     ready = layout_job_drive_begin_resting(&d) && block_flow_establishes_inline_context_ask(el, &context) &&
-            (!context || (line_box_glyphs_ask(el, whole, line_box_available_width_derived()) &&
+            (!context || (line_box_text_ask(el, whole, line_box_available_width_derived()) &&
                           used_value_content_ask(el, true, &height)));
     if (ready && context) *p = ed_line_place(el, t, ed_is_move(r->command) ? ed_move_of(r->command) : r->command);
     layout_job_drive_end(&d);

@@ -1245,9 +1245,7 @@ static bool tr_begins_cluster(const TextRunMeasure *m, size_t i)
     return it->kind != TEXT_RUN_ITEM_CHAR || it->cp == 0x0009 || it->glyph_n > 0;
 }
 
-/* The hyphen of the U+00AD at item `i`: U+2010, or U+002D where the first available font has none (css-text-4 §6.3.2
-   "Hyphens: the hyphenate-character property"'s `auto`, as Blink's ComputedStyle::HyphenString reads it), shaped alone
-   in its box's direction with no spacing. A run of them in one box shares its glyphs. */
+/* The hyphen of the U+00AD at item `i`. A run of them in one box shares its glyphs. */
 static void tr_add_hyphen(TextRunMeasure *m, size_t i)
 {
     lxb_dom_element_t *style = m->items[i].style;
@@ -1262,43 +1260,10 @@ static void tr_add_hyphen(TextRunMeasure *m, size_t i)
         m->hyphens_cap = cap;
     }
     h = &m->hyphens[m->nhyphens++];
-    if (m->nhyphens > 1 && m->items[h[-1].item].style == style) {
-        *h = h[-1];
-        h->item = i;
-        return;
-    }
-    {
-        FontFallbackList faces;
-        HarfBuzzShapeRequest q;
-        hb_feature_t features[FONT_FEATURES_MAX];
-        HarfBuzzGlyph *g;
-        CssPx size = css_font_size_px(style);
-        uint32_t cp = 0x2010;
-        int64_t units = 0;
-        size_t n, j;
-
-        css_font_fallback_list(style, &faces);
-        if (!open_type_metrics_covers(font_data_metrics(font_matching_first_available(&faces)), cp)) cp = 0x002D;
-        h->item = i;
-        h->face = font_matching_font_for_character(&faces, cp, &h->synthetic_bold);
-        font_fallback_list_free(&faces);
-        q.face = h->face;
-        q.font_size_px = size.px;
-        q.script = USCRIPT_COMMON;
-        q.rtl = css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL);
-        q.features = features;
-        q.feature_count = font_features_of(style, CSS_KEYWORD_NORMAL, features);
-        q.map = SMALL_CAPS_KEEP_CASE;
-        q.case_locale = "";
-        n = harfbuzz_shaper_shape(&q, &cp, 1, 0, 1, &g);
-        h->glyph_lo = (uint32_t)m->nglyphs;
-        h->glyph_n = (uint32_t)n;
-        tr_append_glyphs(m, g, n);
-        for (j = 0; j < n; j++) units += g[j].x_advance;
-        free(g);
-        h->width = size.px == 0.0 ? css_px(0.0)
-                                  : tr_snapped_width(css_px_scale(size, ((double)units / 65536.0) / size.px));
-    }
+    h->item = i;
+    h->owns = m->nhyphens == 1 || m->items[h[-1].item].style != style;
+    if (h->owns) shaped_string_hyphen(style, &h->text);
+    else h->text = h[-1].text;
 }
 
 /* Item `i`'s hyphen, or NULL where no line shows one after it. */
@@ -1734,7 +1699,7 @@ void text_run_measure_finish_step(TextRunMeasure *m)
         const TextRunHyphen *h = tr_hyphen_of(m, m->item_of_cp[i - 1]);
         CssPx size = tr_line_sum_size(m, &m->min_line);
 
-        m->min_content = css_px_max(m->min_content, h != NULL ? css_px_add(size, h->width) : size);
+        m->min_content = css_px_max(m->min_content, h != NULL ? css_px_add(size, h->text.width) : size);
         tr_line_sum_open(&m->min_line, at);
     }
     if (i < m->ncps) return;
@@ -1771,6 +1736,8 @@ void text_run_measure_release(TextRunMeasure *m)
     free(m->item_of_cp);
     free(m->cps);   /* held only while §2.1's walk is incomplete */
     free(m->classes);
+    for (size_t i = 0; i < m->nhyphens; i++)
+        if (m->hyphens[i].owns) free(m->hyphens[i].text.v);
     free(m->hyphens);
     free(m->scripts);
     free(m->levels);
@@ -1958,8 +1925,7 @@ bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_d
     return true;
 }
 
-const TextRunHyphen *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line,
-                                                  const HarfBuzzGlyph **glyphs)
+const ShapedString *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line)
 {
     const TextRunHyphen *h;
 
@@ -1967,8 +1933,7 @@ const TextRunHyphen *text_run_measure_line_hyphen(const TextRunMeasure *m, TextR
     DCHECK(line.hyphenated && line.to > line.from && line.to <= m->count, "a line that shows no hyphen was asked for it");
     h = tr_hyphen_of(m, line.to - 1);
     DCHECK(h != NULL, "a hyphenated line does not end after a U+00AD a line may end after");
-    *glyphs = m->glyphs + h->glyph_lo;
-    return h;
+    return &h->text;
 }
 
 size_t text_run_measure_item_glyphs(const TextRunMeasure *m, size_t i, const HarfBuzzGlyph **glyphs)
@@ -2098,7 +2063,7 @@ static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, Css
     f->out[f->n].from = f->start;
     f->out[f->n].to = to;
     f->out[f->n].hyphenated = h != NULL;
-    f->out[f->n].size = h != NULL ? css_px_add(size, h->width) : size;
+    f->out[f->n].size = h != NULL ? css_px_add(size, h->text.width) : size;
     f->n++;
     f->start = to;
 }
@@ -2110,7 +2075,7 @@ static bool tr_fill_takes(const TextRunFill *f, const TextRunMeasure *m, bool em
 {
     if (f->prev == f->start) return true;
     if (emergency) return f->prev_emergency;
-    return h == NULL || tr_fits_px(tr_end_size_px(m, &f->line.size, f->line.at) + h->width.px, f->available.px);
+    return h == NULL || tr_fits_px(tr_end_size_px(m, &f->line.size, f->line.at) + h->text.width.px, f->available.px);
 }
 
 void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
@@ -2281,7 +2246,7 @@ CssPx text_run_measure_line_offset(const TextRunMeasure *m, TextRunLine line, si
            "— and the answer would be a real distance measured along the wrong line. `line.to` itself IS "
            "admitted: it is where the line's last item ENDS, which is a fragment's far edge");
     at = tr_line_prefix(m, line.from, line.to, i, TEXT_RUN_SIZE_MAX_CONTENT);
-    return line.hyphenated && i == line.to ? css_px_add(at, tr_hyphen_of(m, i - 1)->width) : at;
+    return line.hyphenated && i == line.to ? css_px_add(at, tr_hyphen_of(m, i - 1)->text.width) : at;
 }
 
 /* Whether item `i` begins a new piece of a line being reordered: a piece is the characters of one item run, or
@@ -2364,7 +2329,7 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
         /* The hyphen is an item run of its own at the U+00AD, which has no advance, so the run before it ends there. */
         DCHECK(n >= 1, "a hyphenated line holds no U+00AD");
         off[n - 1] = raw[n - 1] = off[n];
-        off[n] = raw[n] = css_px_add(off[n], tr_hyphen_of(m, line.to - 1)->width);
+        off[n] = raw[n] = css_px_add(off[n], tr_hyphen_of(m, line.to - 1)->text.width);
     }
     trail = tr_line_trailing_space(m, line.from, line.to);
     for (i = line.from; i < line.to; i++) {

@@ -9,16 +9,19 @@
 #include <string.h>
 
 #include <lexbor/dom/dom.h>
+#include <lexbor/encoding/decode.h>
 
 #include "check.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_length.h"
+#include "core/css/css_value_parse.h"
 #include "core/css/font_metrics.h"   /* the parent's x-height `middle` aligns against */
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
+#include "core/layout/control_text.h"
 #include "core/layout/flex_container_baseline.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
@@ -38,6 +41,7 @@
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
+#include "core/layout/shaped_string.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_width.h"
@@ -1475,6 +1479,13 @@ static void lb_fill_restart(void *held)
 static CssPx lb_align_offset(lxb_dom_element_t *style, const TextRunMeasure *m, TextRunLine line,
                              size_t index, size_t n, const CssPx *band);
 
+/* §9.4.2's width of line box `i`: its band beside floats, the width its caller stated, or its box's content width. */
+static CssPx lb_line_width(const LbFill *f, size_t i)
+{
+    if (f->bands) return f->line_w[i];
+    return f->avail.stated ? f->avail.px : used_value_content_px(f->style, false);
+}
+
 /* css-text-4 §7.1's offset of line `i`, derived on first read: `lb_align_offset` reads a used width only where
    it is an operand, and a line no caller places never asks. */
 static CssPx lb_fill_align(LbFill *f, lxb_dom_element_t *style, size_t i)
@@ -1491,7 +1502,8 @@ static CssPx lb_fill_align(LbFill *f, lxb_dom_element_t *style, size_t i)
     if (!f->aligned[i]) {
         f->align[i] = f->bands ? css_px_add(f->line_left[i], lb_align_offset(style, &f->m, f->lines[i], i, f->n,
                                                                               &f->line_w[i]))
-                               : lb_align_offset(style, &f->m, f->lines[i], i, f->n, NULL);
+                               : lb_align_offset(style, &f->m, f->lines[i], i, f->n,
+                                                 f->avail.stated ? &f->avail.px : NULL);
         f->aligned[i] = true;
     }
     return f->align[i];
@@ -2614,7 +2626,7 @@ static bool lb_align_partition(lxb_dom_element_t *style, const TextRunMeasure *m
     }
     /* css-text-4 §7.1 "Text Alignment: the text-align shorthand"'s distributing values. `left` and `right` are
        line-relative ("in vertical writing modes, this can be either the physical top or bottom, depending on
-       writing-mode"), and both callers run `lb_require_horizontal_tb` before their fill: `line_box_glyphs` on
+       writing-mode"), and both callers run `lb_require_horizontal_tb` before their fill: `line_box_text` on
        the establishing container, `line_box_inline_fragments` on that container and on the box asked about
        (css-writing-modes-4 §7.3 "Orthogonal Flows"' pair). */
     /* Chrome's `-webkit-left`, `-webkit-right` and `-webkit-center` align a line's content as `left`, `right`
@@ -2703,7 +2715,7 @@ static bool lb_aligns_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
     CssPx width;
     size_t i;
 
-    if (f->bands) return true;
+    if (f->bands || avail.stated) return true;
     for (i = 0; i < f->n; i++)
         if (!(f->aligned != NULL && f->aligned[i]) && lb_align_reads_width(style, &f->m, f->lines[i], i, f->n))
             return used_value_content_ask(style, false, &width);
@@ -2756,10 +2768,31 @@ static void lb_visual_extent(const TextRunMeasure *m, TextRunLine line, size_t l
     text_run_visual_line_release(&vis);
 }
 
-bool line_box_glyphs_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail)
+/* Whether a line of `style` that overflows is cut (line_box.h). Blink reads the property of a box that is no element from
+   its parent, unless that is no block container, so the anonymous items of a flex or grid container and the anonymous
+   cells of a table are never cut; and a text field that has the focus shows its text whole. */
+static bool lb_cuts_overflow(lxb_dom_element_t *style, LineBoxAvailableWidth avail)
 {
+    char *v;
+    bool clip;
+
+    if (avail.stated) return false;
+    v = lb_computed(style, "text-overflow");
+    clip = strcmp(v, "clip") == 0;
+    free(v);
+    if (clip) return false;
+    if (control_text_kind(style) != CONTROL_TEXT_NONE) return !control_text_has_focus(style);
+    return !css_computed_keyword_is(style, "overflow-x", CSS_KEYWORD_VISIBLE);
+}
+
+bool line_box_text_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail)
+{
+    CssPx width;
+
     DCHECK(style != NULL, "CSS 2.1 §E.2's step 7.2.1 text was asked for with no establishing element");
-    return line_box_atomics_ask(style, run, avail) && line_box_extents_ask(style, run, avail);
+    if (!line_box_atomics_ask(style, run, avail) || !line_box_extents_ask(style, run, avail)) return false;
+    return !lb_cuts_overflow(style, avail) || lb_layout(style, run, avail)->bands ||
+           used_value_content_ask(style, false, &width);
 }
 
 /* Whether a caret counts item `j`: a character or a forced break. */
@@ -2777,7 +2810,7 @@ bool line_box_sequence_caret(lxb_dom_element_t *style, BlockFlowRun run, LineBox
     CssPx right;
     LbFill *f;
 
-    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
+    LAYOUT_READ(line_box_text_ask(style, run, avail));
     f = lb_layout(style, run, avail);
     facts = lb_fill_facts(f, style);
     for (i = 0; i < f->n && (wraps ? seen < at : seen <= at); i++) {
@@ -2813,7 +2846,7 @@ size_t line_box_sequence_lines(lxb_dom_element_t *style, BlockFlowRun run, LineB
     size_t i, j, seen = 0;
     LbFill *f;
 
-    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
+    LAYOUT_READ(line_box_text_ask(style, run, avail));
     f = lb_layout(style, run, avail);
     facts = lb_fill_facts(f, style);
     v = layout_job_scratch_calloc(f->n + 1, sizeof *v);
@@ -2845,7 +2878,7 @@ size_t line_box_sequence_at_x(lxb_dom_element_t *style, BlockFlowRun run, LineBo
     size_t i, j, seen = 0, at = 0;
     LbFill *f;
 
-    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
+    LAYOUT_READ(line_box_text_ask(style, run, avail));
     f = lb_layout(style, run, avail);
     for (i = 0; i < f->n && i < line; i++)
         for (j = f->lines[i].from; j < f->lines[i].to; j++) seen += lb_caret_counts(&f->m, j);
@@ -2871,15 +2904,113 @@ size_t line_box_sequence_at_x(lxb_dom_element_t *style, BlockFlowRun run, LineBo
     return at;
 }
 
-size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxGlyph **out)
+/* The property's ellipsis or string, shaped in `style`. */
+static void lb_overflow_string(lxb_dom_element_t *style, ShapedString *out)
+{
+    char *v = lb_computed(style, "text-overflow");
+    const lxb_css_rule_declaration_t *d;
+    CssValueParse vp;
+
+    css_value_parse_begin(&vp);
+    d = css_value_parse(&vp, LXB_CSS_PROPERTY_TEXT_OVERFLOW, v, strlen(v));
+    free(v);
+    if (d != NULL && d->u.text_overflow->type == LXB_CSS_VALUE__STRING) {
+        const lxb_char_t *p = d->u.text_overflow->string.data, *end = p + d->u.text_overflow->string.length;
+        uint32_t *cps = layout_job_scratch_alloc(((size_t)(end - p) + 1) * sizeof *cps);
+        size_t n = 0;
+
+        CHECK(cps != NULL, "out of memory decoding a `text-overflow` string");
+        while (p < end) cps[n++] = (uint32_t)lxb_encoding_decode_valid_utf_8_single(&p, end);
+        shaped_string(style, cps, n, out);
+        layout_job_scratch_free(cps);
+    } else {
+        shaped_string_ellipsis(style, out);
+    }
+    css_value_parse_end(&vp);
+}
+
+/* Where one line is cut: what shows ends within `end` of the line's start edge, in its box's inline direction. `at` is the
+   ellipsis's left edge from the line's left edge. */
+typedef struct {
+    bool cut, rtl;
+    double size, end;
+    CssPx at;
+} LbCut;
+
+/* Item `j`'s far edge from the line's start. */
+static double lb_cut_far(const LbCut *c, const TextRunVisualLine *vis, size_t j)
+{
+    return c->rtl ? c->size - text_run_visual_line_left(vis, j).px : text_run_visual_line_right(vis, j).px;
+}
+
+static bool lb_cut_hides(const LbCut *c, const TextRunVisualLine *vis, size_t j)
+{
+    return c->cut && lb_cut_far(c, vis, j) > c->end;
+}
+
+/* Blink's LineTruncator::TruncateLine over line `line`, `width` wide, for an ellipsis `mark` wide. */
+static LbCut lb_cut_line(const TextRunMeasure *m, const TextRunVisualLine *vis, TextRunLine line, bool rtl, CssPx width,
+                         CssPx mark)
+{
+    LbCut c = { .cut = true, .rtl = rtl, .size = line.size.px, .end = 0.0 };
+    double first = INFINITY, room = width.px - mark.px;
+    bool any = false;
+    size_t j;
+
+    for (j = line.from; j < line.to; j++) {
+        const HarfBuzzGlyph *g;
+        double far;
+
+        if (!text_run_measure_item_is_atomic(m, j) &&
+            !(text_run_measure_item_is_text(m, j) && text_run_measure_item_glyphs(m, j, &g) > 0))
+            continue;
+        far = lb_cut_far(&c, vis, j);
+        if (far < first) first = far;
+        if (far > room) continue;
+        any = true;
+        if (far > c.end) c.end = far;
+    }
+    if (!any && first != INFINITY) c.end = first;
+    c.at = css_px(rtl ? c.size - c.end - mark.px : c.end);
+    return c;
+}
+
+static void lb_push_glyph(LineBoxGlyph **v, size_t *n, size_t *cap, LineBoxGlyph g)
+{
+    *v = lb_glyphs_room(*v, *n, cap);
+    (*v)[(*n)++] = g;
+}
+
+/* The glyphs of `s`, a string `style` marks a line with, whose left end is at `x`. */
+static void lb_push_string(LineBoxGlyph **v, size_t *n, size_t *cap, const ShapedString *s, lxb_dom_element_t *style,
+                           CssPx x, CssPx baseline)
+{
+    for (size_t k = 0; k < s->n; k++)
+        lb_push_glyph(v, n, cap,
+                      (LineBoxGlyph){ .glyph = s->v[k].glyph, .style = style, .face = s->v[k].face,
+                                      .synthetic_bold = s->v[k].synthetic_bold, .font_size = css_font_size_px(style),
+                                      .origin_x = css_px_add(x, css_px(s->v[k].x)),
+                                      .baseline_y = css_px_sub(baseline, css_px(s->v[k].y)) });
+}
+
+void line_box_text_free(LineBoxText *t)
+{
+    free(t->glyphs);
+    free(t->ellipses);
+    free(t->hidden);
+    *t = (LineBoxText){ 0 };
+}
+
+void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxText *out)
 {
     LbFill *f;
     const LbLineFacts *facts;
-    LineBoxGlyph *v = NULL;
-    size_t i, j, ng = 0, cap = 0;
+    size_t i, j, cap = 0, ellipses_cap = 0;
     lxb_dom_element_t *shift_of = NULL;   /* the box `shift` was derived for, on line `shift_line` */
     size_t shift_line = 0;
     CssPx shift = css_px(0.0);
+    const bool cuts = lb_cuts_overflow(style, avail);
+    ShapedString mark = { 0 };
 
     DCHECK(style != NULL && out != NULL,
            "CSS 2.1 §E.2 \"Painting order\"'s step 7.2.1 text was asked for with no element whose properties "
@@ -2892,38 +3023,46 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvaila
        `line_box_inline_fragments`' two: this entry is handed the establishing container itself, so
        css-writing-modes-4 §7.3 "Orthogonal Flows" has no second element to compare here. */
     lb_require_horizontal_tb(style);
-    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
+    LAYOUT_READ(line_box_text_ask(style, run, avail));
     f = lb_layout(style, run, avail);
     facts = lb_fill_facts(f, style);
+    *out = (LineBoxText){ 0 };
     for (i = 0; i < f->n; i++) {
         /* The line's baseline, `e.above` (its maximum `A'`) below its top edge: the coordinate
            `line_box_inline_fragments` and `lb_reduce` use, read at a third point of the same stack. */
         CssPx baseline = css_px_add(facts[i].top, facts[i].e.above);
         TextRunVisualLine vis;
+        LbCut cut = { .cut = false };
 
         text_run_visual_line_begin(&vis, &f->m, f->lines[i]);
+        if (cuts && f->lines[i].size.px > lb_line_width(f, i).px) {
+            if (mark.n == 0) lb_overflow_string(style, &mark);
+            cut = lb_cut_line(&f->m, &vis, f->lines[i], css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL),
+                              lb_line_width(f, i), mark.width);
+            lb_push_string(&out->ellipses, &out->ellipses_n, &ellipses_cap, &mark, style,
+                           css_px_add(lb_fill_align(f, style, i), cut.at), baseline);
+        }
         for (j = f->lines[i].from; j < f->lines[i].to; j++) {
-            CssPx align, at;
+            CssPx align, at, y;
             const HarfBuzzGlyph *hb;
-            const TextRunHyphen *hyphen = NULL;
             size_t k, nh;
             double pen = 0.0;
             bool rtl;
 
             /* The other three kinds are refused by `text_run_measure_item_cp`, whose message says what a forced
                break's U+000A and an atomic's U+FFFC are for; this is the test every line walk makes. */
-            if (!text_run_measure_item_is_text(&f->m, j)) continue;
+            if (text_run_measure_item_is_atomic(&f->m, j) && lb_cut_hides(&cut, &vis, j)) {
+                out->hidden = lexbor_realloc(out->hidden, (out->hidden_n + 1) * sizeof *out->hidden);
+                CHECK(out->hidden != NULL, "out of memory listing the boxes a cut line leaves out");
+                out->hidden[out->hidden_n++] = text_run_measure_item_style(&f->m, j);
+            }
+            if (!text_run_measure_item_is_text(&f->m, j) || lb_cut_hides(&cut, &vis, j)) continue;
             /* css-text-3 §4.1.2 renders a preserved tab "as a horizontal shift", not as a glyph. */
             if (text_run_measure_item_cp(&f->m, j) == 0x0009) continue;
             /* css-text-4 §7.3's distribution, read only where a character is placed, so a context whose lines
                all collapsed away never asks `lb_align_offset` for a computed `direction` and `text-align` (a
                crash surface, as core/layout/scrolling_area.c's origin read is). */
-            if (f->lines[i].hyphenated && j + 1 == f->lines[i].to) {
-                hyphen = text_run_measure_line_hyphen(&f->m, f->lines[i], &hb);
-                nh = hyphen->glyph_n;
-            } else {
-                nh = text_run_measure_item_glyphs(&f->m, j, &hb);
-            }
+            nh = text_run_measure_item_glyphs(&f->m, j, &hb);
             if (nh == 0) continue;   /* a character inside a cluster: its cluster's first character draws it */
             align = lb_fill_align(f, style, i);
             /* The cluster's visual left edge on the reordered line (text_run.h's TextRunVisualLine), whose
@@ -2937,29 +3076,33 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvaila
                 shift_line = i;
                 shift = lb_line_shift(f, i, shift_of);
             }
+            y = css_px_sub(baseline, shift);
+            /* The hyphen of a line that ends after U+00AD is that character's ink. */
+            if (f->lines[i].hyphenated && j + 1 == f->lines[i].to) {
+                lb_push_string(&out->glyphs, &out->n, &cap, text_run_measure_line_hyphen(&f->m, f->lines[i]), shift_of, at,
+                               y);
+                continue;
+            }
             for (k = 0; k < nh; k++) {
                 const HarfBuzzGlyph *g = &hb[rtl ? nh - 1 - k : k];
 
-                v = lb_glyphs_room(v, ng, &cap);
-                v[ng].glyph = g->glyph;
-                v[ng].style = shift_of;
-                v[ng].face = hyphen != NULL ? hyphen->face : text_run_measure_item_face(&f->m, j);
-                v[ng].synthetic_bold = hyphen != NULL ? hyphen->synthetic_bold
-                                                      : text_run_measure_item_synthetic_bold(&f->m, j);
-                v[ng].font_size = text_run_measure_item_font_size(&f->m, j);
-                v[ng].origin_x = pen + g->x_offset == 0.0 ? at
-                                     : css_px_add(at, css_px((pen + g->x_offset) / 65536.0));
-                v[ng].baseline_y = css_px_sub(baseline, shift);
-                if (g->y_offset != 0)
-                    v[ng].baseline_y = css_px_sub(v[ng].baseline_y, css_px(g->y_offset / 65536.0));
+                lb_push_glyph(&out->glyphs, &out->n, &cap,
+                              (LineBoxGlyph){ .glyph = g->glyph, .style = shift_of,
+                                              .face = text_run_measure_item_face(&f->m, j),
+                                              .synthetic_bold = text_run_measure_item_synthetic_bold(&f->m, j),
+                                              .font_size = text_run_measure_item_font_size(&f->m, j),
+                                              .origin_x = pen + g->x_offset == 0.0
+                                                              ? at
+                                                              : css_px_add(at, css_px((pen + g->x_offset) / 65536.0)),
+                                              .baseline_y = g->y_offset == 0
+                                                                ? y
+                                                                : css_px_sub(y, css_px(g->y_offset / 65536.0)) });
                 pen += g->x_advance;
-                ng++;
             }
         }
         text_run_visual_line_release(&vis);
     }
-    *out = v;
-    return ng;
+    free(mark.v);
 }
 
 /* ---- CSSOM View §6's box fragments of one inline box -------------------------------------------------------
@@ -4074,7 +4217,7 @@ size_t line_box_run_characters(lxb_dom_element_t *style, BlockFlowRun run, LineB
 {
     size_t n = 0, cap = 0, lines = 0;
 
-    LAYOUT_READ(line_box_glyphs_ask(style, run, avail));
+    LAYOUT_READ(line_box_text_ask(style, run, avail));
     *out = lb_characters(style, run, avail, css_px(0), css_px(0), &lines, NULL, &n, &cap);
     return n;
 }
@@ -4116,7 +4259,7 @@ bool line_box_characters_ask(const lxb_dom_node_t *subject, lxb_dom_element_t **
     if (!lb_establishing_context((lxb_dom_node_t *)subject, &ctx)) return false;
     lb_require_horizontal_tb(ctx.style);
     for (b = 0; b < ctx.n; b++) {
-        if (!line_box_glyphs_ask(ctx.style, ctx.box[b].run, ctx.box[b].avail) ||
+        if (!line_box_text_ask(ctx.style, ctx.box[b].run, ctx.box[b].avail) ||
             !lb_aligns_ask(ctx.style, ctx.box[b].run, ctx.box[b].avail)) {
             layout_job_scratch_free(ctx.box);
             return false;
