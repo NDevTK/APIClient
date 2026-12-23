@@ -46,6 +46,7 @@
 #include "core/svg/svg_image.h"
 #include "core/image/image_decoder.h"     /* css-images-3 §4.1's natural dimensions of the reply */
 #include "core/rendering/visual_update.h"
+#include "solver/flow.h"   /* the kept layout is told of an arrived picture */
 
 /* §4.8.4.3 "Processing model": "An image request's state is one of the following" — and the two composite
    answers the spec gives names to are derived from it rather than stored, because a stored copy of a derived
@@ -240,7 +241,8 @@ static void img_forget_data(JSContext *ctx, JSValueConst st)
 static void img_state_set(JSContext *ctx, JSValueConst el, JSValueConst st, HtmlImageState state)
 {
     st_set_int(ctx, st, "state", state);
-    visual_update_element_changed(lxb_dom_interface_element(node_of(el)));
+    flow_running_box_written(lxb_dom_interface_element(node_of(el)));
+    visual_update_element_box_changed(lxb_dom_interface_element(node_of(el)));
 }
 
 /* §4.8.4.3's "upgrade the pending request to the current request": "Set the img element's current request to
