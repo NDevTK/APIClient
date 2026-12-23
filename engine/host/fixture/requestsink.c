@@ -72,9 +72,9 @@ static void probes_requestsink(const char *js, Probe *tab, int *n) {
              has_go && s_field(js, "request", go_src, "\"requestLeft\":{\"method\":\"POST\",\"url\":\"") &&
                  s_field(js, "request", go_src, "\"destination\":\"\",\"credentials\":\"omit\"}"),
              "the click-sent request's finding does not state it left as an uncredentialed POST fetch()");
-    /* The fragment's request, whose path reads no absent state, states that its fired path assumed none. */
-    fold_row(&ta_tt, &ta_why, to_src[0] && s_field(js, "request", to_src, "\"assumes\":[]"),
-             "the fragment-addressed request's finding states an assumption its path never made");
+    /* The fragment's request, whose path reads no absent state, is a finding. */
+    fold_row(&ta_tt, &ta_why, to_src[0] && s_stage(js, "request", to_src) == S_FIRED,
+             "the fragment-addressed request is no finding, so its path is counted as one it never took");
     /* Its one source is the fragment its address is, whose payload is a string domain. */
     fold_row(&ti_tt, &ti_why,
              to_src[0] && s_field(js, "request", to_src,

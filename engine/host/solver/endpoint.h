@@ -405,9 +405,6 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
        operand's ToString and its type, since `x == undefined` and `x == "undefined"` differ. A failed loose
        equality proves what a failed `===` does and is filed in `excludes`, so there is no `holds:false` here. */
 int     endpoint_json_array(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
-/* Writes assumption set `e` (`n` entries of flow_priced_set's form) as `[{"kind":..,"name":..},...]`, the grammar
-   of one `assumes` set. */
-void    endpoint_assume_set_json(JsonBuf *b, char *const *e, int n);
 /* What the records' paths assumed, as far as a row names it (solver/assumption_log.h), the surface document's `facts` and
    `sets`: a fact as `{fact, ...}`, its number and the members `witness` and `assumes` above state, and a set as `{set,
    from, fact}`, its number, the set it extends (null for none) and the fact it adds, each in the order of its numbers from 1.
