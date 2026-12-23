@@ -37,6 +37,7 @@ pub fn spell(ty: &FuncType) -> String {
 pub struct Host {
     pub output: fn(u8, &[u8]),
     pub storage: Storage,
+    pub fonts: Fonts,
     /// The zone's last grant of the platform's room and the heap size it was made at (`grant_room`).
     room: Option<RoomGrant>,
     /// The most the instance's linear memory may hold, as the zone last stated it.
@@ -63,6 +64,14 @@ pub struct Storage {
     pub drop: fn(key: u64, len: u64),
 }
 
+/// The machine's fonts as the engine process reaches them: the reply to a question (font_platform.h's forms), and the file a reply
+/// named.
+#[derive(Clone, Copy)]
+pub struct Fonts {
+    pub ask: fn(question: &[u8]) -> Vec<u8>,
+    pub read: fn(key: &[u8]) -> Vec<u8>,
+}
+
 pub type SpillRead = fn(key: u64, off: u64, len: u64, sink: &mut dyn FnMut(&[u8])) -> bool;
 
 /// The bytes of the platform's room the zone granted and the instance's linear memory size then.
@@ -75,10 +84,11 @@ pub(crate) struct RoomGrant {
 impl Host {
     /// `ceiling` is the zone's first statement of the most the instance's linear memory may hold, which
     /// bounds its instantiation as well.
-    pub fn new(output: fn(u8, &[u8]), storage: Storage, ceiling: u64) -> Host {
+    pub fn new(output: fn(u8, &[u8]), storage: Storage, fonts: Fonts, ceiling: u64) -> Host {
         Host {
             output,
             storage,
+            fonts,
             room: None,
             ceiling,
         }
@@ -427,6 +437,12 @@ pub(crate) const NO_STORAGE: Storage = Storage {
     drop: |_, _| {},
 };
 
+/// The machine's fonts for instances whose environment states no table.
+pub(crate) const NO_FONTS: Fonts = Fonts {
+    ask: |_| panic!("an instance with no font table asked for the machine's fonts"),
+    read: |_| panic!("an instance with no font table read a font of the machine's"),
+};
+
 /// Test only: a store limited as an instance's is, over a module whose memory grows when asked, for a stand-in
 /// engine process that meets the zone's grant with no engine module at hand.
 pub struct GrowingMemory {
@@ -439,7 +455,10 @@ impl GrowingMemory {
     pub fn compile() -> GrowingMemory {
         let engine = engine();
         let module = Module::new(&engine, GROW).expect("the grow module compiles");
-        let mut store = store(&engine, Host::new(|_, _| {}, NO_STORAGE, u64::MAX));
+        let mut store = store(
+            &engine,
+            Host::new(|_, _| {}, NO_STORAGE, NO_FONTS, u64::MAX),
+        );
         let instance =
             Instance::new(&mut store, &module, &[]).expect("the grow module instantiates");
         let grow = instance
@@ -492,7 +511,7 @@ pub(crate) mod tests {
     fn a_throw_at_the_floor_needs_no_growth() {
         let engine = engine();
         let module = Module::new(&engine, THROW_CATCH).expect("the throw module compiles");
-        let mut store = store(&engine, Host::new(|_, _| {}, NO_STORAGE, PAGE));
+        let mut store = store(&engine, Host::new(|_, _| {}, NO_STORAGE, NO_FONTS, PAGE));
         let instance =
             Instance::new(&mut store, &module, &[]).expect("the throw module instantiates");
         let f = instance
@@ -505,7 +524,7 @@ pub(crate) mod tests {
         assert_eq!(store.gc_heap_capacity() as u64, GC_HEAP_BYTES);
 
         // The control: a store whose GC heap was never taken meets the same floor and the throw fails.
-        let mut bare = Store::new(&engine, Host::new(|_, _| {}, NO_STORAGE, 0));
+        let mut bare = Store::new(&engine, Host::new(|_, _| {}, NO_STORAGE, NO_FONTS, 0));
         bare.limiter(|h| h as &mut dyn ResourceLimiter);
         let instance =
             Instance::new(&mut bare, &module, &[]).expect("the throw module instantiates");
@@ -523,7 +542,10 @@ pub(crate) mod tests {
     fn memory_grows_to_the_ceiling_and_no_further() {
         let engine = engine();
         let module = Module::new(&engine, GROW).expect("the grow module compiles");
-        let mut store = store(&engine, Host::new(|_, _| {}, NO_STORAGE, 3 * PAGE));
+        let mut store = store(
+            &engine,
+            Host::new(|_, _| {}, NO_STORAGE, NO_FONTS, 3 * PAGE),
+        );
         let instance =
             Instance::new(&mut store, &module, &[]).expect("the grow module instantiates");
         let grow = instance
@@ -544,7 +566,10 @@ pub(crate) mod tests {
     fn memory_grows_to_the_grant_less_the_headroom_and_no_further() {
         let engine = engine();
         let module = Module::new(&engine, GROW).expect("the grow module compiles");
-        let mut store = store(&engine, Host::new(|_, _| {}, NO_STORAGE, u64::MAX));
+        let mut store = store(
+            &engine,
+            Host::new(|_, _| {}, NO_STORAGE, NO_FONTS, u64::MAX),
+        );
         let instance =
             Instance::new(&mut store, &module, &[]).expect("the grow module instantiates");
         let grow = instance

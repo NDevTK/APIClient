@@ -1163,7 +1163,7 @@ double css_computed_font_weight(lxb_dom_element_t *el)
 
 void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
 {
-    char *family, *style;
+    char *family, *style, *width;
     const char *lang;
     size_t lang_len;
 
@@ -1171,7 +1171,10 @@ void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
     family = css_computed_value(el, "font-family");
     lang = element_style_locale(el, &lang_len);
     style = css_computed_value(el, "font-style");
-    font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), css_font_style_slope(style), out);
+    width = css_computed_value(el, "font-stretch");
+    font_matching_resolve(family, lang, lang_len,
+                          (FontRequest){ css_computed_font_weight(el), css_font_stretch_percent(width), css_font_style_slope(style) }, out);
+    free(width);
     free(style);
     free(family);
     css_font_selector_add_loaded_faces(el, out);
@@ -1195,8 +1198,8 @@ void css_initial_font_fallback_list(FontFallbackList *out)
 {
     char *family = cssom_initial_value("font-family");
 
-    /* css-fonts-4 §2.2's `Initial: normal`, "Same as 400", and §2.4's upright one. */
-    font_matching_resolve(family, NULL, 0, 400.0, 0.0, out);
+    /* css-fonts-4 §2.2's `Initial: normal`, "Same as 400", §2.3's normal width and §2.4's upright face. */
+    font_matching_resolve(family, NULL, 0, FONT_REQUEST_NORMAL, out);
     free(family);
 }
 

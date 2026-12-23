@@ -59,6 +59,20 @@ static char *wall_clock_draw(void) {
     return s;
 }
 
+static const char *font_table_form(const char *v)
+{
+    return strcmp(v, ENV_FONT_TABLE_BUILT_IN) == 0 || (strlen(v) == 64 && strspn(v, "0123456789abcdef") == 64)
+               ? NULL : "a font table that is neither `" ENV_FONT_TABLE_BUILT_IN "` nor a SHA-256 in lower-case hexadecimal";
+}
+
+static char *font_table_draw(void)
+{
+    char *s = reclaim_strdup(ENV_FONT_TABLE_BUILT_IN);
+
+    CHECK(s != NULL, "env_record: OOM recording the font table");
+    return s;
+}
+
 /* The APIs by name, in EnvApi order: the recipe's and the host document's spelling, its form, its draw, whether
    the draw reads host state (a modelled draw answers one value in every instance), and whether the zone states
    later readings of it (env_record.h). */
@@ -78,6 +92,7 @@ static const struct {
                                     display_draw_screen_available_rect, 0, 0 },
     [ENV_SCREEN_DEPTH] = { "screen-depth", display_depth_form, display_draw_screen_depth, 0, 0 },
     [ENV_PLATFORM] = { "platform", navigator_platform_form, navigator_platform_draw, 1, 0 },
+    [ENV_FONT_TABLE] = { "font-table", font_table_form, font_table_draw, 0, 0 },
 };
 
 /* The index of the first entry at or after (api, call) in (API, call) order. A binary search, since every resize
