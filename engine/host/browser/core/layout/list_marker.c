@@ -215,8 +215,8 @@ bool list_marker_image(lxb_dom_element_t *marker, ListMarkerImage *out)
             image_resource_natural_size(ctx, img, !css_computed_keyword_is(marker, "image-orientation", CSS_KEYWORD_NONE));
         double size[2];
 
-        n.width *= css_effective_zoom(marker) / dppx;
-        n.height *= css_effective_zoom(marker) / dppx;
+        n.width /= dppx;
+        n.height /= dppx;
         image_concrete_size(&n, none, dflt, dflt, size);
         out->width = css_px(size[0]);
         out->height = css_px(size[1]);

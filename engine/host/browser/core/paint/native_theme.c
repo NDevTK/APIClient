@@ -146,40 +146,29 @@ static void nt_rounded_mark(DisplayList *out, const CssPx rect[4], NtRect r, dou
     nt_mark(out, rect, &p, width, &color);
 }
 
-/* NativeTheme::AdjustBorderWidthByZoom, which AdjustBorderRadiusByZoom answers for a button and a text field. */
-static double nt_zoomed_border(double width, const NativeThemeState *s)
-{
-    return fmax(floor(width * s->zoom), 1.0);
-}
-
 /* ---- the parts ------------------------------------------------------------------------------------------------- */
 
 /* PaintCheckboxRadioCommon: the largest square in the box, its background and, where it is not a filled checkbox, its
-   border. False for a square too small to hold more than its colour. ThemePainterDefault::ApplyZoomToRect draws the box
-   without its zoom, in whole pixels, and enlarges the drawing. */
+   border. False for a square too small to hold more than its colour. */
 static bool nt_check_common(DisplayList *out, const CssPx rect[4], const NativeThemeState *s, bool checkbox, NtRect *r)
 {
     CssColor border = nt_color(s->checked ? NT_ACCENT : NT_BORDER, s);
-    double zoom = s->zoom, side, x, y, radius;
+    double side, x, y, radius;
 
-    DCHECK(zoom > 0, "a check was painted with no zoom");
     *r = nt_snapped(rect);
-    r->x1 = r->x0 + trunc((r->x1 - r->x0) / zoom) * zoom;
-    r->y1 = r->y0 + trunc((r->y1 - r->y0) / zoom) * zoom;
     side = fmin(r->x1 - r->x0, r->y1 - r->y0);
     if (side <= 0) return false;
     x = (r->x0 + r->x1 - side) / 2;
     y = (r->y0 + r->y1 - side) / 2;
     *r = (NtRect){ x, y, x + side, y + side };
-    radius = checkbox ? 2 * zoom : side / 2;
-    if (side <= 2 * zoom) {
+    radius = checkbox ? 2 : side / 2;
+    if (side <= 2) {
         nt_rounded_mark(out, rect, *r, 0, 0, border);
         return false;
     }
-    if (s->disabled) nt_rounded_mark(out, rect, nt_inset(*r, 0.2 * zoom), radius, 0, nt_color(NT_LIGHTEN_LAYER, s));
-    nt_rounded_mark(out, rect, nt_inset(*r, 0.2 * zoom), radius, 0, nt_color(NT_CHECKBOX_BACKGROUND, s));
-    if (!checkbox || (!s->checked && !s->indeterminate))
-        nt_rounded_mark(out, rect, nt_inset(*r, 0.5 * zoom), radius, zoom, border);
+    if (s->disabled) nt_rounded_mark(out, rect, nt_inset(*r, 0.2), radius, 0, nt_color(NT_LIGHTEN_LAYER, s));
+    nt_rounded_mark(out, rect, nt_inset(*r, 0.2), radius, 0, nt_color(NT_CHECKBOX_BACKGROUND, s));
+    if (!checkbox || (!s->checked && !s->indeterminate)) nt_rounded_mark(out, rect, nt_inset(*r, 0.5), radius, 1, border);
     return true;
 }
 
@@ -191,11 +180,11 @@ void native_theme_paint_checkbox(DisplayList *out, const CssPx rect[4], const Na
     NtRect r;
 
     if (!nt_check_common(out, rect, s, true, &r) || (!s->checked && !s->indeterminate)) return;
-    nt_rounded_mark(out, rect, r, 2 * s->zoom, 0, nt_color(NT_ACCENT, s));
+    nt_rounded_mark(out, rect, r, 2, 0, nt_color(NT_ACCENT, s));
     w = r.x1 - r.x0;
     if (s->indeterminate) {   /* an 8 by 2 dash in the 13 pixel box */
         r = (NtRect){ r.x0 + 2.5 / 13 * w, r.y0 + 5.5 / 13 * w, r.x1 - 2.5 / 13 * w, r.y1 - 5.5 / 13 * w };
-        nt_rounded_mark(out, rect, r, 2 * s->zoom, 0, mark);
+        nt_rounded_mark(out, rect, r, 2, 0, mark);
         return;
     }
     nt_op(&p, CANVAS_PATH_OP_MOVE, (const double[]){ r.x0 + w * 0.2, (r.y0 + r.y1) / 2 }, 2);
@@ -214,68 +203,65 @@ void native_theme_paint_radio(DisplayList *out, const CssPx rect[4], const Nativ
 
 void native_theme_paint_button(DisplayList *out, const CssPx rect[4], const NativeThemeState *s)
 {
-    double width = nt_zoomed_border(1, s), radius = nt_zoomed_border(2, s);
     NtRect r = nt_snapped(rect);
 
     if (r.x1 - r.x0 < 5 || r.y1 - r.y0 < 5) {
         nt_rounded_mark(out, rect, r, 0, 0, nt_color(NT_BUTTON_FILL, s));
         return;
     }
-    r = nt_inset(r, width / 2);
-    if (s->disabled) nt_rounded_mark(out, rect, r, radius, 0, nt_color(NT_LIGHTEN_LAYER, s));
-    nt_rounded_mark(out, rect, r, radius, 0, nt_color(NT_BUTTON_FILL, s));
-    nt_rounded_mark(out, rect, r, radius, width, nt_color(NT_BUTTON_BORDER, s));
+    r = nt_inset(r, 0.5);
+    if (s->disabled) nt_rounded_mark(out, rect, r, 2, 0, nt_color(NT_LIGHTEN_LAYER, s));
+    nt_rounded_mark(out, rect, r, 2, 0, nt_color(NT_BUTTON_FILL, s));
+    nt_rounded_mark(out, rect, r, 2, 1, nt_color(NT_BUTTON_BORDER, s));
 }
 
 void native_theme_paint_text_field(DisplayList *out, const CssPx rect[4], const NativeThemeState *s)
 {
-    double width = nt_zoomed_border(1, s), radius = nt_zoomed_border(2, s);
-    NtRect r = nt_inset(nt_snapped(rect), width / 2);
+    NtRect r = nt_inset(nt_snapped(rect), 0.5);
 
     if (r.x1 <= r.x0 || r.y1 <= r.y0) return;
-    if (s->disabled) nt_rounded_mark(out, rect, r, radius, 0, nt_color(NT_LIGHTEN_LAYER, s));
-    nt_rounded_mark(out, rect, r, radius, 0, nt_color(NT_CHECKBOX_BACKGROUND, s));
-    nt_rounded_mark(out, rect, r, radius, width, nt_color(NT_BORDER, s));
+    if (s->disabled) nt_rounded_mark(out, rect, r, 2, 0, nt_color(NT_LIGHTEN_LAYER, s));
+    nt_rounded_mark(out, rect, r, 2, 0, nt_color(NT_CHECKBOX_BACKGROUND, s));
+    nt_rounded_mark(out, rect, r, 2, 1, nt_color(NT_BORDER, s));
 }
 
 void native_theme_paint_slider(DisplayList *out, const CssPx rect[4], double position, bool rtl, const NativeThemeState *s)
 {
     /* kSliderTrackHeight (8) and kSliderThumbWidth (16). */
     NtRect box = nt_snapped(rect), track = box, thumb = box, value;
-    double w = box.x1 - box.x0, x, line = 8 * s->zoom, width = nt_zoomed_border(1, s);
+    double w = box.x1 - box.x0, x;
 
     DCHECK(position >= 0 && position <= 1, "a slider's thumb stands outside its track");
     if (w <= 0 || box.y1 <= box.y0) return;
-    track.y0 = box.y0 + floor((box.y1 - box.y0 - line) / 2);
-    track.y1 = track.y0 + line;
-    x = (w - 2 * line) * (rtl ? 1 - position : position);
+    track.y0 = box.y0 + floor((box.y1 - box.y0 - 8) / 2);
+    track.y1 = track.y0 + 8;
+    x = (w - 16) * (rtl ? 1 - position : position);
     thumb.x0 = box.x0 + x;
-    thumb.x1 = thumb.x0 + 2 * line;
-    thumb.y0 = track.y0 - line / 2;
-    thumb.y1 = thumb.y0 + 2 * line;
+    thumb.x1 = thumb.x0 + 16;
+    thumb.y0 = track.y0 - 4;
+    thumb.y1 = thumb.y0 + 16;
     value = track;
     if (rtl) value.x0 = thumb.x0; else value.x1 = thumb.x1;   /* its far end is under the thumb */
-    nt_rounded_mark(out, rect, track, line / 2, 0, nt_color(NT_SLIDER_FILL, s));
-    nt_rounded_mark(out, rect, value, line / 2, 0, nt_color(NT_SLIDER, s));
-    nt_rounded_mark(out, rect, nt_inset(track, width / 2), line / 2, width, nt_color(NT_SLIDER_BORDER, s));
-    nt_rounded_mark(out, rect, thumb, line, 0, nt_color(NT_SLIDER, s));
+    nt_rounded_mark(out, rect, track, 4, 0, nt_color(NT_SLIDER_FILL, s));
+    nt_rounded_mark(out, rect, value, 4, 0, nt_color(NT_SLIDER, s));
+    nt_rounded_mark(out, rect, nt_inset(track, 0.5), 4, 1, nt_color(NT_SLIDER_BORDER, s));
+    nt_rounded_mark(out, rect, thumb, 8, 0, nt_color(NT_SLIDER, s));
 }
 
 void native_theme_paint_menu_list_arrow(DisplayList *out, const CssPx rect[4], double border_left, double border_right,
-                                        bool rtl, double zoom, const CssColor *color)
+                                        bool rtl, const CssColor *color)
 {
-    /* SetupMenuListArrow: 8 pixels wide and centred in the 15 of the arrow's padding, both enlarged by the zoom, its origin
-       and its size truncated to whole pixels; half as tall, about the box's middle. */
+    /* SetupMenuListArrow: 8 pixels wide and centred in the 15 of the arrow's padding, its origin truncated to a whole
+       pixel; half as tall, about the box's middle. */
     NtRect r = nt_snapped(rect);
-    double x = rtl ? trunc(r.x0 + floor(border_left) + (15 - 8) * zoom / 2.0)
-                   : trunc(r.x1 - floor(border_right) - (15 + 8) * zoom / 2.0);
-    double w = trunc(8 * zoom), h = floor(w / 2), y = r.y0 + floor((r.y1 - r.y0) / 2) - floor(h / 2);
+    double x = rtl ? trunc(r.x0 + floor(border_left) + (15 - 8) / 2.0) : trunc(r.x1 - floor(border_right) - (15 + 8) / 2.0);
+    double y = r.y0 + floor((r.y1 - r.y0) / 2) - 2;
     NtPath p = { { 0 }, 0 };
 
-    if (r.x1 - r.x0 < w || r.y1 - r.y0 < h) return;
+    if (r.x1 - r.x0 < 8 || r.y1 - r.y0 < 4) return;
     nt_op(&p, CANVAS_PATH_OP_MOVE, (const double[]){ x, y }, 2);
-    nt_op(&p, CANVAS_PATH_OP_LINE, (const double[]){ x + floor(w / 2), y + h }, 2);
-    nt_op(&p, CANVAS_PATH_OP_LINE, (const double[]){ x + w, y }, 2);
+    nt_op(&p, CANVAS_PATH_OP_LINE, (const double[]){ x + 4, y + 4 }, 2);
+    nt_op(&p, CANVAS_PATH_OP_LINE, (const double[]){ x + 8, y }, 2);
     nt_mark(out, rect, &p, 2, color);
 }
 

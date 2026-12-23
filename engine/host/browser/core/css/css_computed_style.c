@@ -39,7 +39,6 @@ struct CssComputedStyle {
     unsigned           n, cap;
     FontId             first_font;       /* css-fonts-4 §5.2's first available font, where `first_font_held` */
     bool               first_font_held;
-    bool               unscaled;         /* css_computed_style_unscaled */
 };
 
 STATIC_INSTRUMENT static long long g_asks;
@@ -154,24 +153,6 @@ void css_computed_style_first_font_answer(lxb_dom_element_t *el, FontId font)
 
     s->first_font = font;
     s->first_font_held = true;
-}
-
-bool css_computed_style_unscaled(lxb_dom_element_t *el)
-{
-    return css_cascade_pass_style(el)->unscaled;
-}
-
-void css_computed_style_set_unscaled(lxb_dom_element_t *el, bool on)
-{
-    CssComputedStyle *s = css_cascade_pass_style(el);
-
-    DCHECK(s->unscaled != on, "an element's unscaled derivation began inside itself, or ended twice");
-    s->unscaled = on;
-}
-
-void css_computed_value_free(CssPropertyId id, CssComputedValue *v)
-{
-    ccs_value_release(css_property_shape(id), v);
 }
 
 static void ccs_custom_hold(CssComputedStyle *s, CcsCustom *c)

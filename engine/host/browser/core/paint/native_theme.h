@@ -21,17 +21,15 @@ typedef enum {
 /* NativeThemeBase::GetPartSize: `part`'s default physical size in CSS pixels at an effective zoom of 1. */
 void native_theme_part_size(NativeThemePart part, CssPx *width, CssPx *height);
 
-/* What a control's painting reads of it: its effective zoom, its state, its used colour scheme and, for a check, what it
-   shows. */
+/* What a control's painting reads of it: its state, its used colour scheme and, for a check, what it shows. */
 typedef struct {
-    double zoom;
     bool disabled, dark;
     bool checked, indeterminate;
 } NativeThemeState;
 
 /* NativeThemeBase's PaintCheckbox, PaintRadio, PaintButton and PaintTextField over the border box `rect` (x, y, width,
    height in client coordinates), whose edges are snapped to whole pixels as ThemePainter::SnapRectForPaint has them. A
-   text field is a text area, a search field and a drop-down box's box too. All are drawn at the control's effective zoom. */
+   text field is a text area, a search field and a drop-down box's box too. */
 void native_theme_paint_checkbox(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
 void native_theme_paint_radio(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
 void native_theme_paint_button(DisplayList *out, const CssPx rect[4], const NativeThemeState *s);
@@ -41,9 +39,9 @@ void native_theme_paint_text_field(DisplayList *out, const CssPx rect[4], const 
    right. */
 void native_theme_paint_slider(DisplayList *out, const CssPx rect[4], double position, bool rtl, const NativeThemeState *s);
 /* PaintMenuList's arrow in `color`, at the end of a drop-down box with borders of `border_left` and `border_right`; `rtl`
-   puts it at the left, and `zoom` is the control's effective zoom. */
+   puts it at the left. */
 void native_theme_paint_menu_list_arrow(DisplayList *out, const CssPx rect[4], double border_left, double border_right,
-                                        bool rtl, double zoom, const CssColor *color);
+                                        bool rtl, const CssColor *color);
 
 /* Blink's ScrollableAreaPainter::DrawPlatformResizerImage over a box's corner (core/layout/box_resizer.h) whose left and top
    edges are given: two slanted lines, dark with a light one below, towards the corner's bottom right, or its bottom left with

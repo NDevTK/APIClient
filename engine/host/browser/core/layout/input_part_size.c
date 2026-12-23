@@ -31,12 +31,6 @@ bool input_part_state(HtmlInputState state)
     }
 }
 
-/* A length of a control's own sheet or theme, at `el`'s effective zoom. */
-static CssPx ip_px(lxb_dom_element_t *el, double px)
-{
-    return css_px(px * css_effective_zoom(el));
-}
-
 /* ---- text ----------------------------------------------------------------------------------------------------- */
 
 /* The width of the code points `cp`, zero-terminated, shaped in `el`'s font as the control's text is: a run a face. */
@@ -99,12 +93,12 @@ static void ip_file_line(lxb_dom_element_t *el, CssPx *ascent, CssPx *descent)
     if (!font_matching_installed_family(NULL, "Arial", NULL, 0, 400.0, 0.0, &face))
         DCHECK(false, "the small control font's family, Arial, names no installed face");
     button_line = font_metrics_normal_line_height_px(realm, face, size);
-    button_ascent = css_px_add(ip_px(el, 3.0), ip_line_baseline(button_line, font_metrics_ascent_px(realm, face, size),
+    button_ascent = css_px_add(css_px(3.0), ip_line_baseline(button_line, font_metrics_ascent_px(realm, face, size),
                                                              font_metrics_descent_px(realm, face, size)));
     line = css_used_line_height_px(el);
     *ascent = ip_line_baseline(line, css_font_ascent_px(el), css_font_descent_px(el));
     *descent = css_px_max(css_px_sub(line, *ascent),
-                          css_px_sub(css_px_add(button_line, ip_px(el, 6.0)), button_ascent));
+                          css_px_sub(css_px_add(button_line, css_px(6.0)), button_ascent));
     *ascent = css_px_max(*ascent, button_ascent);
 }
 
@@ -113,7 +107,7 @@ static void ip_file_line(lxb_dom_element_t *el, CssPx *ascent, CssPx *descent)
 /* One field's width: 1px of padding on each side of the wider of its placeholder and its greatest value. */
 static CssPx ip_field(lxb_dom_element_t *el, const char *placeholder, const char *greatest)
 {
-    return css_px_add(css_px_max(ip_ascii(el, placeholder), ip_ascii(el, greatest)), ip_px(el, 2.0));
+    return css_px_add(css_px_max(ip_ascii(el, placeholder), ip_ascii(el, greatest)), css_px(2.0));
 }
 
 static const char *ip_attribute(lxb_dom_element_t *el, const char *name, size_t *len)
@@ -218,17 +212,17 @@ static void ip_indicator(lxb_dom_element_t *el, HtmlInputState state, CssPx *inl
     CssPx size = css_font_size_px(el);
 
     if (state == INPUT_STATE_TIME) {
-        *block_size = css_px_add(layout_unit_truncate(css_px_scale(size, 1.05)), ip_px(el, 6.0));
-        *inline_size = css_px_add(*block_size, ip_px(el, 8.0));
+        *block_size = css_px_add(layout_unit_truncate(css_px_scale(size, 1.05)), css_px(6.0));
+        *inline_size = css_px_add(*block_size, css_px(8.0));
     } else {
-        *inline_size = *block_size = css_px_add(layout_unit_truncate(size), ip_px(el, 4.0));
+        *inline_size = *block_size = css_px_add(layout_unit_truncate(size), css_px(4.0));
     }
 }
 
 /* The fields' line, 1px of padding above and below it. */
 static CssPx ip_fields_block(lxb_dom_element_t *el)
 {
-    return css_px_add(css_used_line_height_px(el), ip_px(el, 2.0));
+    return css_px_add(css_used_line_height_px(el), css_px(2.0));
 }
 
 static void ip_fields_size(lxb_dom_element_t *el, HtmlInputState state, CssPx *inline_size, CssPx *block_size)
@@ -263,13 +257,13 @@ void input_part_default_size(lxb_dom_element_t *el, HtmlInputState state, CssPx 
 
     switch (state) {
     case INPUT_STATE_RANGE:
-        *inline_size = ip_px(el, 129.0);
-        *block_size = ip_px(el, 16.0);
+        *inline_size = css_px(129.0);
+        *block_size = css_px(16.0);
         return;
     case INPUT_STATE_COLOR:
         /* The swatch's border inside its wrapper's 4px and 2px of padding; the sheet gives the control's own size. */
-        *inline_size = ip_px(el, 6.0);
-        *block_size = ip_px(el, 10.0);
+        *inline_size = css_px(6.0);
+        *block_size = css_px(10.0);
         return;
     case INPUT_STATE_FILE:
         zero = css_px_scale(ip_ascii(el, "0"), 34.0);
@@ -292,7 +286,7 @@ CssPx input_part_baseline(lxb_dom_element_t *el, HtmlInputState state, CssPx con
     case INPUT_STATE_RANGE:
         return border_end;
     case INPUT_STATE_COLOR:
-        return css_px_sub(content, ip_px(el, 4.0));
+        return css_px_sub(content, css_px(4.0));
     case INPUT_STATE_FILE:
         ip_file_line(el, &ascent, &descent);
         return ascent;
@@ -301,7 +295,7 @@ CssPx input_part_baseline(lxb_dom_element_t *el, HtmlInputState state, CssPx con
         block = ip_fields_block(el);
         offset = layout_unit_truncate(css_px_scale(css_px_max(css_px_sub(content, block), css_px(0.0)), 0.5));
         ascent = ip_line_baseline(css_used_line_height_px(el), css_font_ascent_px(el), css_font_descent_px(el));
-        return css_px_add(offset, css_px_add(ip_px(el, 1.0), ascent));
+        return css_px_add(offset, css_px_add(css_px(1.0), ascent));
     }
 }
 

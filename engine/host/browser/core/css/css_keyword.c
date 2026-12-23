@@ -127,14 +127,6 @@ static bool kw_display_legacy(CssKeyword k)
            k == CSS_KEYWORD_INLINE_GRID || k == CSS_KEYWORD_WEBKIT_BOX || k == CSS_KEYWORD_WEBKIT_INLINE_BOX;
 }
 
-/* The baselines both `dominant-baseline` and `alignment-baseline` name. */
-static bool kw_baseline(CssKeyword k)
-{
-    return k == CSS_KEYWORD_ALPHABETIC || k == CSS_KEYWORD_IDEOGRAPHIC || k == CSS_KEYWORD_MIDDLE ||
-           k == CSS_KEYWORD_CENTRAL || k == CSS_KEYWORD_MATHEMATICAL || k == CSS_KEYWORD_HANGING ||
-           k == CSS_KEYWORD_TEXT_BEFORE_EDGE || k == CSS_KEYWORD_TEXT_AFTER_EDGE;
-}
-
 /* Each set is the keyword arm of the `Computed value:` line of the properties core/css/css_property_id.h
    gives it, read off the `Value:` line beside it. */
 bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
@@ -375,27 +367,15 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     case CSS_KEYWORDS_FONT_VARIANT_EMOJI:
         return k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_TEXT || k == CSS_KEYWORD_EMOJI ||
                k == CSS_KEYWORD_UNICODE;
-    /* css-inline-3 §4.2.2 "Alignment Baseline Type: the alignment-baseline longhand"'s `baseline | <baseline-metric>`, which
-       are `vertical-align`'s too. */
-    case CSS_KEYWORDS_VERTICAL_ALIGN_BASELINE:
+    /* css-inline-3 §4.2.2 "Alignment Baseline Type: the alignment-baseline longhand": `baseline |
+       <baseline-metric>`, `<baseline-metric> = text-bottom | alphabetic | ideographic | middle | central |
+       mathematical | hanging | text-top`. NAMED RESIDUAL: lexbor's longhand parser has no `hanging`, so a
+       declared `alignment-baseline: hanging` is dropped; the next diff is that keyword in lexbor's state
+       machine; its absence shows as such a declaration computing to the cascade's next value. */
+    case CSS_KEYWORDS_ALIGNMENT_BASELINE:
         return k == CSS_KEYWORD_BASELINE || k == CSS_KEYWORD_TEXT_BOTTOM || k == CSS_KEYWORD_ALPHABETIC ||
                k == CSS_KEYWORD_IDEOGRAPHIC || k == CSS_KEYWORD_MIDDLE || k == CSS_KEYWORD_CENTRAL ||
                k == CSS_KEYWORD_MATHEMATICAL || k == CSS_KEYWORD_HANGING || k == CSS_KEYWORD_TEXT_TOP;
-    /* What Chrome 159.0.8154.112 takes of `alignment-baseline` itself: SVG 1.1's names of the edges for the last two. */
-    case CSS_KEYWORDS_ALIGNMENT_BASELINE:
-        if (k == CSS_KEYWORD_TEXT_TOP || k == CSS_KEYWORD_TEXT_BOTTOM) return true;
-        /* fallthrough */
-    case CSS_KEYWORDS_ALIGNMENT_BASELINE_DECLARED:
-        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_BASELINE || k == CSS_KEYWORD_BEFORE_EDGE ||
-               k == CSS_KEYWORD_AFTER_EDGE || kw_baseline(k);
-    /* css-inline-3 §4.1 "Dominant Baselines: the dominant-baseline property", as Chrome 159.0.8154.112 takes SVG 1.1's
-       values of it. */
-    case CSS_KEYWORDS_DOMINANT_BASELINE:
-        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_USE_SCRIPT || k == CSS_KEYWORD_NO_CHANGE ||
-               k == CSS_KEYWORD_RESET_SIZE || kw_baseline(k);
-    /* SVG 2 §11.10.1.1 "Text alignment, the ‘text-anchor’ property": `start | middle | end`. */
-    case CSS_KEYWORDS_TEXT_ANCHOR:
-        return k == CSS_KEYWORD_START || k == CSS_KEYWORD_MIDDLE || k == CSS_KEYWORD_END;
     /* css-overflow-3 §3.1 "Managing Overflow: the overflow-x, overflow-y, and overflow properties": `visible |
        hidden | clip | scroll | auto`. `overlay` is a legacy value alias of `auto`, converted at parse time
        (css-cascade-5 §4.1.1 "Value Aliasing"), so it is in no computed value and in no set. */
@@ -447,9 +427,6 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        the pair as core/css/css_scrollbar.h writes it. */
     case CSS_KEYWORDS_SCROLLBAR_GUTTER:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_STABLE || k == CSS_KEYWORD_STABLE_BOTH_EDGES;
-    /* css-overscroll-1 §4.3 "Physical Longhands for overscroll-behavior": `contain | none | auto | chain`. */
-    case CSS_KEYWORDS_OVERSCROLL_BEHAVIOR:
-        return k == CSS_KEYWORD_CONTAIN || k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_CHAIN;
     /* css-ui-4 §4.1 "Resizing Boxes: the resize property": `none | both | horizontal | vertical | block | inline`,
        and Chrome 155's `auto`, which core/css/css_computed_value.c's cv_keyword computes to `both`. */
     case CSS_KEYWORDS_RESIZE:

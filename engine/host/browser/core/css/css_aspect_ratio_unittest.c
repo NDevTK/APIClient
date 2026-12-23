@@ -43,7 +43,7 @@ static void css_aspect_ratio_selftest(JSContext *ctx)
         { "auto", false, true, 0.0 }, { "16 / 9", true, false, 16.0 / 9.0 }, { "auto 1 / 2", true, true, 0.5 },
         { "0 / 1", false, false, 0.0 }, { "1 / 0", false, false, 0.0 }, { "auto 0 / 0", false, true, 0.0 },
     };
-    CssFontMetrics font = { ar_test_no_font, NULL, NULL, 1.0 };
+    CssFontMetrics font = { ar_test_no_font, NULL, NULL };
     size_t i;
 
     for (i = 0; i < sizeof ROWS / sizeof ROWS[0]; i++) {

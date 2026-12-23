@@ -73,17 +73,17 @@ static ReplacedElement rep_sized(double w, double h)
 }
 
 /* A replaced element whose object has `n`, whose two dimensions make its ratio where it has both. */
-static ReplacedElement rep_natural(const ImageNaturalSize *n, double zoom)
+static ReplacedElement rep_natural(const ImageNaturalSize *n)
 {
     ReplacedElement r;
 
-    if (n->has_width && n->has_height) return rep_sized(n->width * zoom, n->height * zoom);
+    if (n->has_width && n->has_height) return rep_sized(n->width, n->height);
     r = rep_bare();
     r.has_width = n->has_width;
     r.has_height = n->has_height;
     r.has_ratio = n->has_ratio;
-    r.width = css_px(n->width * zoom);
-    r.height = css_px(n->height * zoom);
+    r.width = css_px(n->width);
+    r.height = css_px(n->height);
     r.ratio = n->ratio;
     return r;
 }
@@ -169,7 +169,7 @@ static ReplacedElement rep_img(JSContext *ctx, lxb_dom_element_t *el)
                "reports NO density-corrected natural width and height — §4.8.4.3 defines the two available "
                "states as having obtained \"at least the image dimensions\", so representing an image and "
                "having them are the same fact read through two components, and this is those two disagreeing");
-        return rep_natural(&natural, css_effective_zoom(el));
+        return rep_natural(&natural);
     }
 
     /* Rule 2: "If the element does not represent an image and either: the user agent has reason to believe the
@@ -264,7 +264,7 @@ static ReplacedElement rep_image_button(JSContext *ctx, lxb_dom_element_t *el)
     size_t len = 0;
 
     switch (rep_image_button_rule(ctx, el, &natural)) {
-    case REP_BUTTON_IMAGE: return rep_natural(&natural, css_effective_zoom(el));
+    case REP_BUTTON_IMAGE: return rep_natural(&natural);
     case REP_BUTTON_BARE:  return rep_bare();
     case REP_BUTTON_LABEL: break;
     }
@@ -496,8 +496,7 @@ static ReplacedElement rep_classify(lxb_dom_element_t *el)
        here. Absence would show as such a canvas reporting its content attributes as natural dimensions. */
     if (lxb_html_tree_node_is(n, LXB_TAG_CANVAS)) {
         if (rep_scripting_realm(n) == NULL) return rep_not();
-        return rep_sized(rep_canvas_dimension(el, "width", 300) * css_effective_zoom(el),
-                         rep_canvas_dimension(el, "height", 150) * css_effective_zoom(el));
+        return rep_sized(rep_canvas_dimension(el, "width", 300), rep_canvas_dimension(el, "height", 150));
     }
 
     /* An `object` represents its fallback content here, one of HTML §4.8.7 "The object element"'s own

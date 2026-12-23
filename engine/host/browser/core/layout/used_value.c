@@ -3384,7 +3384,7 @@ static CssPx uv_ratio_table(lxb_dom_element_t *el, const ReplacedElement *rep, U
 #define UV_DEFAULT_REPLACED_WIDTH  300.0
 #define UV_DEFAULT_REPLACED_HEIGHT 150.0
 
-CssPx used_value_default_replaced_size(lxb_dom_element_t *el, bool vertical)
+CssPx used_value_default_replaced_size(bool vertical)
 {
     /* The largest 2:1 rectangle that fits a `w` by `h` device is `min(w, 2h)` wide, so the clause binds
        exactly when the display is narrower than 300 or shorter than 150. */
@@ -3400,7 +3400,7 @@ CssPx used_value_default_replaced_size(lxb_dom_element_t *el, bool vertical)
            "twice. And core/frame/viewport.c derives a CHILD NAVIGABLE's viewport from this number, so the "
            "viewport would become a function of the device too. BUILD the fact, then this becomes "
            "`css_px_min` over it");
-    return css_px((vertical ? UV_DEFAULT_REPLACED_HEIGHT : UV_DEFAULT_REPLACED_WIDTH) * css_effective_zoom(el));
+    return css_px(vertical ? UV_DEFAULT_REPLACED_HEIGHT : UV_DEFAULT_REPLACED_WIDTH);
 }
 
 /* ---- the used value ------------------------------------------------------------------------------------- */
@@ -4024,7 +4024,7 @@ CssPx used_value_replaced_auto_width_px(lxb_dom_element_t *el, const ReplacedEle
        intrinsic width is the used value of 'width'." */
     if (rep->has_width) return rep->width;
     /* "Otherwise … the used value of 'width' becomes 300px." */
-    return used_value_default_replaced_size(el, false);
+    return used_value_default_replaced_size(false);
 }
 
 /* Whether replaced item `el`'s `auto` width is its container's stretch-fit one, which §10.6.2's first arm ("If
@@ -4067,7 +4067,7 @@ static CssPx uv_replaced_height(lxb_dom_element_t *el, const ReplacedElement *re
     if (rep->has_height) return rep->height;
     /* "Otherwise … the height of the largest rectangle that has a 2:1 ratio, has a height not greater than
        150px, and has a width not greater than the device width." */
-    return used_value_default_replaced_size(el, true);
+    return used_value_default_replaced_size(true);
 }
 
 CssPx used_value_replaced_auto_height_px(lxb_dom_element_t *el, const ReplacedElement *rep)
@@ -6410,7 +6410,7 @@ static CssPx uv_flex_replaced_hypothetical_cross(lxb_dom_element_t *el, const Re
 
     if (rep->has_ratio) h = uv_replaced_transfer(el, rep, w, true);
     else if (rep->has_height) h = rep->height;
-    else h = used_value_default_replaced_size(el, true);
+    else h = used_value_default_replaced_size(true);
     uv_limits_to_content(el, &lim, true);
     if (lim.has_max) h = css_px_min(h, lim.max);
     h = css_px_max(h, lim.min);

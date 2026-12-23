@@ -114,8 +114,6 @@ static const char *const CSS_INHERITED[] = {
     "text-indent", "text-justify", "text-rendering", "text-shadow", "text-size-adjust", "text-spacing-trim",
     "text-transform", "text-underline-offset", "text-underline-position", "text-wrap", "text-wrap-mode",
     "text-wrap-style", "white-space", "white-space-collapse", "word-break", "word-spacing",
-    /* css-inline-3 §4.1 */
-    "dominant-baseline",
     /* CSS Writing Modes 4 (`unicode-bidi` is NOT inherited) and CSS Ruby */
     "direction", "ruby-align", "ruby-merge", "ruby-position", "text-orientation", "writing-mode",
     /* CSS Lists 3, CSS Tables, CSS Fragmentation's widows/orphans, CSS Generated Content's quotes */

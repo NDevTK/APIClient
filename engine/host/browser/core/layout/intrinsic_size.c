@@ -1621,7 +1621,7 @@ static CssPx is_replaced_float_width(lxb_dom_element_t *el, const ReplacedElemen
     }
     if (rep->has_width) return rep->width;
     if (rep->has_ratio) return replaced_element_transfer(rep, rep->height, sv, sh, false);
-    return used_value_default_replaced_size(el, false);
+    return used_value_default_replaced_size(false);
 }
 
 /* §5.1's "if the box has a <length> as its computed value for min-width or min-height", as a content-box
@@ -1703,7 +1703,7 @@ static IntrinsicInlineSizes is_replaced_sizes(lxb_dom_element_t *el, const Repla
            ("if 300px is too wide to fit the device, UAs should use the width of the largest rectangle that has
            a 2:1 ratio and fits the device instead"), so intrinsic and used widths agree. */
         if (!is_replaced_min_length_px(el, INTRINSIC_AXIS_HORIZONTAL, &size))
-            size = used_value_default_replaced_size(el, false);
+            size = used_value_default_replaced_size(false);
     } else {
         size = is_replaced_float_width(el, rep);
     }

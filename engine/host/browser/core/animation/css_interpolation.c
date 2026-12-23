@@ -290,7 +290,7 @@ static bool ci_no_container(void *ctx, CssContainerAxis which, bool *vertical, C
    releases it. */
 static void ci_transform(JSContext *realm, const char *property, const char *s, CiType t, CssTransformList *out)
 {
-    static const CssFontMetrics NONE = { ci_no_metric, NULL, ci_no_container, 1.0 };
+    static const CssFontMetrics NONE = { ci_no_metric, NULL, ci_no_container };
     CssTransformFunction fn;
     bool ok = true;
 

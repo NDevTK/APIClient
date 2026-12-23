@@ -5,7 +5,6 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
-#include "core/css/css_computed_value.h"
 #include "core/css/css_serialize.h"
 #include "core/json_buf.h"
 #include "core/layout/grid_explicit_tracks.h"
@@ -96,11 +95,11 @@ void grid_track_listing(lxb_dom_element_t *container, bool vertical, CssGridTrac
     } else {
         out->sizes = lexbor_malloc(out->n * sizeof *out->sizes);
         CHECK(out->sizes != NULL, "css-grid-1 §7.2.6: out of memory holding a listing's track sizes");
-        for (t = 0; t < out->n; t++) out->sizes[t] = css_unscaled_px(container, sizes[t]);
+        memcpy(out->sizes, sizes, out->n * sizeof *sizes);
         (void)grid_explicit_tracks(container, vertical, false, &ex);
         DCHECK(ex.list.n <= out->n, "a grid was laid out with fewer tracks than its track list declares");
         for (t = 0; t < out->n; t++) {
-            char *px = css_length_serialize_px(out->sizes[t].px);
+            char *px = css_length_serialize_px(sizes[t].px);
 
             gtl_line(&text, &form, &ex.list, &at, t);
             json_buf_raw(&text, text.n > 0 ? " " : "");

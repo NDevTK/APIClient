@@ -65,7 +65,7 @@ static CssPx cf_metric(void *ctx, CssFontMetric which)
 /* The size a `font-size` component computes to, or -1 for one outside the grammar. */
 static double cf_size(CanvasFontBase *b, const char *value)
 {
-    CssFontMetrics metrics = { cf_metric, b, NULL, 1.0 };
+    CssFontMetrics metrics = { cf_metric, b, NULL };
     CssLength len;
 
     if (!css_length_parse(b->realm, &metrics, value, CSS_KEYWORDS_FONT_SIZE, &len)) return -1;
@@ -223,7 +223,7 @@ static CssPx cf_filter_metric(void *ctx, CssFontMetric which)
 bool canvas_filter_effects(JSContext *realm, const char *value, const char *font, FilterEffect **out, uint32_t *n)
 {
     CanvasFontBase base = { realm, css_px(10.0), 10, false, false };
-    CssFontMetrics metrics = { cf_filter_metric, &base, NULL, 1.0 };
+    CssFontMetrics metrics = { cf_filter_metric, &base, NULL };
     char *specified = css_filter_specified(value), *size;
 
     if (specified == NULL) return false;

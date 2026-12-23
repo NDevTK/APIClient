@@ -45,13 +45,10 @@ typedef enum {
     CSS_COMPUTED_SHAPE_TRANSFORM_LIST,
     /* css-transforms-2 §5's `none` or the one function translate, rotate or scale equals: a CssTransformFunction */
     CSS_COMPUTED_SHAPE_TRANSFORM_FUNCTION,
-    /* css-transforms-1 §4's and css-transforms-2 §9's position with a Z offset, and css-images-3 §4.6's position, whose
-       Z is 0: a CssTransformOrigin */
+    /* css-transforms-1 §4's and css-transforms-2 §9's position with a Z offset: a CssTransformOrigin */
     CSS_COMPUTED_SHAPE_ORIGIN,
     /* css-transforms-2 §8's "the keyword none or an absolute length": a CssPerspective */
-    CSS_COMPUTED_SHAPE_PERSPECTIVE,
-    /* css-viewport-1 §4's "as specified, but with <percentage> converted to the equivalent <number>": a CssZoom */
-    CSS_COMPUTED_SHAPE_ZOOM
+    CSS_COMPUTED_SHAPE_PERSPECTIVE
 } CssComputedShape;
 
 /* The range a property's grammar admits for its numeric values, which css-values-4 §9.1 "Numeric Functions"
@@ -101,17 +98,6 @@ typedef enum {
     X(BORDER_BOTTOM_WIDTH, "border-bottom-width", LXB_CSS_PROPERTY__UNDEF,         LENGTH, NON_NEGATIVE, LINE_WIDTH)\
     X(BORDER_LEFT_WIDTH,   "border-left-width",   LXB_CSS_PROPERTY__UNDEF,         LENGTH, NON_NEGATIVE, LINE_WIDTH)\
     X(OUTLINE_WIDTH,       "outline-width",       LXB_CSS_PROPERTY_OUTLINE_WIDTH,  LENGTH, NON_NEGATIVE, LINE_WIDTH)\
-    X(SCROLL_MARGIN_TOP,      "scroll-margin-top",    LXB_CSS_PROPERTY__UNDEF, LENGTH, ALL, NONE)                \
-    X(SCROLL_MARGIN_RIGHT,    "scroll-margin-right",  LXB_CSS_PROPERTY__UNDEF, LENGTH, ALL, NONE)                \
-    X(SCROLL_MARGIN_BOTTOM,   "scroll-margin-bottom", LXB_CSS_PROPERTY__UNDEF, LENGTH, ALL, NONE)                \
-    X(SCROLL_MARGIN_LEFT,     "scroll-margin-left",   LXB_CSS_PROPERTY__UNDEF, LENGTH, ALL, NONE)                \
-    X(SCROLL_PADDING_TOP,     "scroll-padding-top",   LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
-    X(SCROLL_PADDING_RIGHT,   "scroll-padding-right", LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
-    X(SCROLL_PADDING_BOTTOM,  "scroll-padding-bottom",LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
-    X(SCROLL_PADDING_LEFT,    "scroll-padding-left",  LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
-    X(OVERSCROLL_BEHAVIOR_X,   "overscroll-behavior-x", LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, OVERSCROLL_BEHAVIOR) \
-    X(OVERSCROLL_BEHAVIOR_Y,   "overscroll-behavior-y", LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, OVERSCROLL_BEHAVIOR) \
-    X(ZOOM,                "zoom",                LXB_CSS_PROPERTY__UNDEF, ZOOM, NON_NEGATIVE, UNTYPED)               \
     X(OUTLINE_OFFSET,      "outline-offset",      LXB_CSS_PROPERTY_OUTLINE_OFFSET, LENGTH, ALL, NONE)            \
     X(FONT_SIZE,           "font-size",           LXB_CSS_PROPERTY_FONT_SIZE,      LENGTH, NON_NEGATIVE, FONT_SIZE) \
     X(BASELINE_SHIFT,      "baseline-shift",      LXB_CSS_PROPERTY_BASELINE_SHIFT, LENGTH, ALL, BASELINE_SHIFT)   \
@@ -150,8 +136,6 @@ typedef enum {
     X(OUTLINE_STYLE,       "outline-style",       LXB_CSS_PROPERTY_OUTLINE_STYLE,  KEYWORD, ALL, OUTLINE_STYLE)  \
     X(POINTER_EVENTS,      "pointer-events",      LXB_CSS_PROPERTY_POINTER_EVENTS, KEYWORD, ALL, POINTER_EVENTS)  \
     X(LIST_STYLE_POSITION, "list-style-position", LXB_CSS_PROPERTY_LIST_STYLE_POSITION, KEYWORD, ALL, LIST_STYLE_POSITION) \
-    X(DOMINANT_BASELINE,   "dominant-baseline",   LXB_CSS_PROPERTY_DOMINANT_BASELINE, KEYWORD, ALL, DOMINANT_BASELINE) \
-    X(TEXT_ANCHOR,         "text-anchor",         LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, TEXT_ANCHOR)          \
     X(ALIGNMENT_BASELINE,  "alignment-baseline",  LXB_CSS_PROPERTY_ALIGNMENT_BASELINE, KEYWORD, ALL, ALIGNMENT_BASELINE)\
     X(BASELINE_SOURCE,     "baseline-source",     LXB_CSS_PROPERTY_BASELINE_SOURCE, KEYWORD, ALL, BASELINE_SOURCE) \
     X(FONT_KERNING,        "font-kerning",        LXB_CSS_PROPERTY_FONT_KERNING,   KEYWORD, ALL, FONT_KERNING)    \
@@ -191,7 +175,6 @@ typedef enum {
     X(ISOLATION,           "isolation",           LXB_CSS_PROPERTY_ISOLATION,      KEYWORD, ALL, ISOLATION)       \
     X(IMAGE_ORIENTATION,   "image-orientation",   LXB_CSS_PROPERTY_IMAGE_ORIENTATION, KEYWORD, ALL, IMAGE_ORIENTATION) \
     X(IMAGE_RENDERING,     "image-rendering",     LXB_CSS_PROPERTY_IMAGE_RENDERING, KEYWORD, ALL, IMAGE_RENDERING) \
-    X(OBJECT_POSITION,     "object-position",     LXB_CSS_PROPERTY__UNDEF,         ORIGIN, ALL, NONE)            \
     X(OBJECT_FIT,          "object-fit",          LXB_CSS_PROPERTY_OBJECT_FIT,     KEYWORD, ALL, OBJECT_FIT)      \
     X(SCROLLBAR_GUTTER,    "scrollbar-gutter",    LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, SCROLLBAR_GUTTER)       \
     X(SCROLLBAR_WIDTH,     "scrollbar-width",     LXB_CSS_PROPERTY_SCROLLBAR_WIDTH, KEYWORD, ALL, SCROLLBAR_WIDTH) \

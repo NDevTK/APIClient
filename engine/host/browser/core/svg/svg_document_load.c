@@ -23,8 +23,8 @@ DocumentLoad *svg_document_load_open(JSContext *ctx, const char *url, const Head
 
     DCHECK(url != NULL && doc != NULL && bytes != NULL && n > 0, "an SVG document load was opened over nothing");
     DCHECK(document_load_type_of(type) == DOC_LOAD_XML, "an SVG document's type is not one HTML §7.4.5 sends to §7.5.3");
-    /* The determination every Document built from a response asks; there is no container document. */
-    encoding = document_load_decode(&text, &text_n, headers, bytes, n, /*xml*/true, -1);
+    /* HTML §13.2.3.2's determination, as every Document built from a response asks it; there is no container document. */
+    encoding = document_load_decode(&text, &text_n, headers, bytes, n, -1);
     dom = dom_document_create();
     CHECK(dom != NULL, "svg: OOM creating a document");
     *doc = document_new(ctx, dom, url, DOCUMENT_IFACE_DOCUMENT, document_kind(/*is_xml*/true, essence));

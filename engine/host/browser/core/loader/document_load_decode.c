@@ -34,7 +34,7 @@
 int document_load_decode(char **out, size_t *out_len,
                          const HeaderList *response_headers,
                          const void *body, size_t body_len,
-                         bool xml, int parent_encoding)
+                         int parent_encoding)
 {
     char  *content_type;
     char  *decoded;
@@ -53,8 +53,7 @@ int document_load_decode(char **out, size_t *out_len,
        inside the component that runs it — see the header on why one read cannot serve both. NULL is a
        response that carried no Content-Type at all, which is a positive statement §13.2.3.2 branches on. */
     content_type = header_list_get(response_headers, "content-type");
-    encoding = xml ? xml_encoding_sniff((const char *)body, body_len, content_type)
-                   : html_encoding_sniff((const char *)body, body_len, content_type, parent_encoding);
+    encoding = html_encoding_sniff((const char *)body, body_len, content_type, parent_encoding);
     free(content_type);
     /* §13.2.3.2's LAST STEP IS A DEFAULT, so the algorithm cannot fail to answer, and an id that names no
        encoding is a component that stopped running the algorithm rather than an input this one may carry. */
