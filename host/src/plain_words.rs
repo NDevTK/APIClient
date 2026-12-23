@@ -39,6 +39,7 @@ pub fn stopped(why: &str) -> &str {
     match why {
         "source-encodes" => "the browser encodes the characters a payload needs in this input",
         "origin-not-ownable" => "the page only takes messages from a site the attacker cannot own",
+        "not-clickable" => "the element takes no room on the page, so nobody can click it",
         "scheme-decided" => {
             "the page writes the start of the address, so it cannot become a script"
         }
