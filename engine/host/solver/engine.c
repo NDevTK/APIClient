@@ -7512,13 +7512,15 @@ int64_t engine_reply_clock(const Flow *f) {
 }
 
 /* Lands the answers due at the running member's reply clock now, and answers whether one was due: landed, or owed
-   by the host at a point the clock has passed (flow_next_unit_pass's due rung then waits for it). */
-static int engine_land_due_now(Flow *f) {
+   by the host at a point the clock has passed (flow_next_unit_pass's due rung then waits for it). None is due on a
+   path whose next recorded act comes before them (act_replay_holds_answers). */
+static int engine_land_due_now(JSContext *ctx, Flow *f) {
     int64_t now = engine_reply_clock(f), due = pending_next_due(f->pending);
 
-    DCHECK(f == flow_running() && g_in_step > 0, "an answer was landed for a member not stepping");
-    if (due == 0 || due > now) return 0;
-    pending_land_due(f->pending, now, flow_work_seq_next);
+    DCHECK(f == flow_running(), "an answer was landed for a member not stepping");
+    if (due == 0 || due > now || act_replay_holds_answers(ctx, f)) return 0;
+    /* One at a time: the act may come between two of them. */
+    while (!act_replay_holds_answers(ctx, f) && pending_land_due(f->pending, now, flow_work_seq_next)) f->answers_landed++;
     return 1;
 }
 
@@ -8010,6 +8012,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     DCHECK(!sib->in_compile, "a freshly built sibling already stands inside a compile");
     sib->spin_row = parent->spin_row;
     sib->replies_landed = parent->replies_landed;
+    sib->answers_landed = parent->answers_landed;
     sib->timers_at_step_end = parent->timers_at_step_end;
     sib->unit_seq = parent->unit_seq;
     flow_delta_attach(sib, cow_delta_fork(ctx, (CowDelta *)parent->delta));   /* O(1) shared base, then diverges */
@@ -8148,6 +8151,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     decline_log_fork(sib, parent);
     /* And the person's acts the path performed. */
     act_replay_path_share(&sib->person, &parent->person, parent->person.done);
+    sib->person.yielded = parent->person.yielded;
     /* The arm now holds every question its parent held, queued or started, without engine_perform attaching it
        there; counted, so the park's holder count is bounded by attaches plus inheritances. Asked after both
        copies (the row tokens above, the queue on the line before). */
@@ -11274,9 +11278,11 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
 
     /* Named residual. Not covered: a due point holds from the first boundary after its `after` input, so an act
        the person's world took after more tasks of its own (its parse's fills, a timer) is performed before them,
-       or wherever this path stands when the zone relays it. Next diff builds: the person's world's reply clock at
-       the act carried in its `person.act` record, the act due once this path's clock reaches it. Absence shows
-       as: a relayed close of a loading document firing none of the listeners its first script registered.
+       or wherever this path stands when the zone relays it, a later answer landed included; and an act whose target
+       waits for a frame that joins past a held answer's due point is taken after that answer. Next diff builds: the
+       person's world's reply clock at the act carried in its `person.act` record, the act due once this path's clock
+       reaches it. Absence shows as: a relayed close of a loading document firing none of the listeners its first
+       script registered.
        Where a path took it is logged (act_replay_took), so a re-execution of the path takes it there. */
     if (k < 0 || !act_replay_point_reached(f, k, resting) || !act_replay_input_consumed(ctx, f, k)) return STEP_UNIT_NONE;
     a = act_replay_at(f, k);
@@ -14988,12 +14994,11 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     /* A network answer reaches the flow at its due point on the flow's own path (engine.h's engine_reply_clock),
        landed by flow_step in due order; past the point of one whose bytes the host has not produced, the flow runs
        nothing of its own until they arrive, so where it takes them does not depend on how fast the wire was. An
-       idle flow rests before such a point (flow_step's clock-move rung), so its own work brought it past.
-       Named residual. Not covered: an act the person performs while the flow waits here waits for the answer, as
-       though it came after it. Next diff builds: that act taken here, the answer's arrival placed after the act's
-       tasks, and a due point in the act's record behind which a replay holds that answer. Absence shows as: the
-       person's act on a page busy past a slow answer's due point taking effect only once the answer arrives. */
-    if (stack_empty && pending_due_owed(f->pending, engine_reply_clock(f))) {
+       idle flow rests before such a point (flow_step's clock-move rung), so its own work brought it past. The person's
+       world, paced to real time, never waits here (solver/pending.c's pend_awaited), and its re-execution does not
+       where an act that world took before the answer is next (act_replay_holds_answers). */
+    if (stack_empty && pending_due_owed(f->pending, engine_reply_clock(f)) &&
+        !act_replay_holds_answers(ctx, (Flow *)f)) {   /* which caches its reading of the path on it */
         nu.arm = NEXT_AWAIT_DUE_REPLY;
         return nu;
     }
@@ -15198,9 +15203,9 @@ static int engine_compose_delivery(JSContext *ctx, Flow *f) {
    the step asks nothing until the host has paid: it rests again, or moves the clock to the due point as the pass
    would have. A source the move would pass, due at or before that point and arrived since (a routed record, a
    peer's operation or a join), changes what the rungs answer, so the mark is dropped and the step runs the
-   ladder, which orders the source by its due point. The person's act carries no due point and arrived after the
-   rest, so it waits until after the move, as it does where the host paid early. -1 for the ladder, otherwise the
-   step's return. */
+   ladder, which orders the source by its due point; so is it for an act relayed since that the recorded path took
+   before the answer (act_replay_holds_answers). An act that path took after it waits until after the move. -1 for the
+   ladder, otherwise the step's return. */
 static int engine_owed_move_resume(JSContext *ctx, Flow *f) {
     int64_t due = f->pc.owed_move_due, now = engine_reply_clock(f);
 
@@ -15208,7 +15213,7 @@ static int engine_owed_move_resume(JSContext *ctx, Flow *f) {
             "a member resumes at the clock move into due point %lld at reply clock %lld, with %lld its register's next "
             "due point — nothing runs while it rests, so the move it rested before is still the next one",
             (long long)due, (long long)now, (long long)pending_next_due(f->pending));
-    if (routed_due(f) <= due || flow_perform_due(ctx, f) ||
+    if (act_replay_holds_answers(ctx, f) || routed_due(f) <= due || flow_perform_due(ctx, f) ||
         perform_head_due(f) <= due || flow_join_due(f) || (join_point(f) >= 0 && join_point(f) <= due)) {
         f->pc.owed_move_due = 0;
         return -1;
@@ -15281,7 +15286,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
         orphan_take_ended = true;
     }
     /* The answers whose due points this flow's path has reached arrive first, in due order. */
-    if (!act_walk_resumed) pending_land_due(f->pending, engine_reply_clock(f), flow_work_seq_next);
+    if (!act_walk_resumed) (void)engine_land_due_now(ctx, f);
     if (f->pc.owed_move_due != 0) {
         int r = engine_owed_move_resume(ctx, f);
 
@@ -15305,7 +15310,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
         }
         /* The rung this pass takes, read before it performs anything (flow_next_unit_pass); the entry's answer is
            the one read above unless the agent choice moved. Every arm below is guarded by it. */
-        if (pass > 0) pending_land_due(f->pending, engine_reply_clock(f), flow_work_seq_next);
+        if (pass > 0) (void)engine_land_due_now(ctx, f);
         if (pass > 0 || nu.arm == NEXT_AGENT) nu = flow_next_unit_pass(ctx, f, /*entry*/ 0, turn_task_done);
         /* A rung that begins a task begins a unit (Flow.unit_seq); a resumption or a fork continues the one the
            flow is in. A job mints its own at flow_run_one_job. */
@@ -15952,7 +15957,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                that point, before a clock-driven source below could run a task ahead of it: landed here, it is
                ordered against them by arrival at the next step's selection, or waited for there if the host owes
                it. */
-            else if (engine_land_due_now(f)) {
+            else if (engine_land_due_now(ctx, f)) {
                 g_step_unit = STEP_UNIT_LAND_DUE_NOW; return 0; }
             /* A paced instance waits for real time before its clock moves to the next timer or frame. */
             else if (event_loop_paced_wait(ctx)) {
@@ -16060,6 +16065,13 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_ROUTED_CLOCK_MOVE;
                 return 0;
             }
+            /* The answers held back for an act the path cannot take, with nothing left to run that could change that:
+               they arrive, and the act is taken after them or not at all. */
+            else if (pending_next_due(f->pending) > 0 && act_replay_holds_answers(ctx, f)) {
+                act_replay_yield(f);
+                g_step_unit = STEP_UNIT_HOLD_YIELDED;
+                return 0;
+            }
             else if (pending_next_due(f->pending) > 0 &&
                      (pending_next_due(f->pending) <= engine_reply_clock(f) || !pending_next_due_owed(f->pending))) {
                 int64_t due = pending_next_due(f->pending), now = engine_reply_clock(f);
@@ -16112,11 +16124,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    before. */
                 int64_t due = pending_next_due(f->pending);
 
-                DCHECKF(due == 0 ? !pending_host_outstanding(f->pending)
+                DCHECKF(due == 0 ? engine_clock_paced() || !pending_host_outstanding(f->pending)
                                  : due > engine_reply_clock(f) && pending_next_due_owed(f->pending),
                         "a flow rests at reply clock %lld with next due point %lld (owed %d, host outstanding %d) — "
-                        "every answer the host owes has a due point (engine_reply_owe), and the clock-move rung "
-                        "takes one reached or not owed", (long long)engine_reply_clock(f), (long long)due,
+                        "every answer the host owes an unpaced world has a due point (engine_reply_owe), and the "
+                        "clock-move rung takes one reached or not owed", (long long)engine_reply_clock(f), (long long)due,
                         pending_next_due_owed(f->pending), pending_host_outstanding(f->pending));
                 if (due > engine_reply_clock(f)) f->pc.owed_move_due = due;
                 return FLOW_STEP_OWED;
