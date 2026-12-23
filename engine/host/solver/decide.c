@@ -2159,7 +2159,9 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     *forked = engine_prepare_fork(ctx, dblob, pblob, key, restartable, site, assumed_slot, env_slot,
                                   assumed_slot >= 0 || env_slot >= 0 ? dec_priced_name(subject) : NULL,
                                   real_arm != REAL_ARM_UNOBSERVED ? (int)decide_forced_root(subject)
-                                                                  : (int)FLOW_FORCED_NONE);
+                                                                  : (int)FLOW_FORCED_NONE,
+                                  g_order_ask ? FLOW_BRANCH_ORDER
+                                  : real_arm != REAL_ARM_UNOBSERVED ? FLOW_BRANCH_EXAMPLE : FLOW_BRANCH_UNREAD);
     /* This flow's own arm, onto the head the freeze emptied, under the question both arms answer, so the sibling
        and every later replay of this path check the slot against what they ask and diverge on a mismatch. */
     dec_append(take, asked, dec_subject_sig(subject));
@@ -2384,6 +2386,10 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
        sibling's frozen constraint does not carry this flow's arm. */
     if (key) concolic_constrain_branch(key, arm, real_arm != REAL_ARM_UNOBSERVED && real_arm == arm);
     if (key && g_ans) dec_answer_met(key, asked, arm);
+    /* The arm a slot records beside the page's own run, whose own is the first (dec_fork_here). A refined arm takes no slot
+       and is no choice: what the path decided before entails it. */
+    if (g_c != c0 && arm == 0 && real_arm == REAL_ARM_UNOBSERVED && !g_order_ask && engine_session_forks())
+        flow_mark_beside();
     DCHECK(g_c <= dec_total(), "the decision cursor ran past the vector — a branch answered without consuming "
                                "its recorded slot, so the next one will read that slot as its own");
     /* A slot made or consumed (a candidate's replay may consume several, its delivery's among them) is where the
