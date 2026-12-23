@@ -62,13 +62,20 @@ static CssPx font_metrics_blink_round(const char *op, CssPx v)
     return css_px_atom(op, &v, 1, floor(v.px + 0.5));
 }
 
-/* §6.1.1's assumed x-height: "in the cases where it is impossible or impractical to determine the x-height, a
-   value of 0.5em must be assumed". It is not the "0" glyph's advance, which the face measures.
-   Named residual. Not covered: the face's own x-height, which Chrome's scaler takes from 'OS/2'.sxHeight or else
-   the 'x' glyph's bounding box (SkScalerContext_FreeType::generateFontMetrics). Next diff builds: that rule per
-   installed face, the bounding box from HarfBuzz's glyph extents. Absence shows as: `1ex` resolving to half the
-   em where Chrome 155 resolves the face's own x-height. */
-double font_metrics_x_height_em(void)
+double font_metrics_x_height_em(FontId font)
+{
+    const OpenTypeMetrics *face = font_data_metrics(font);
+    hb_glyph_extents_t extents;
+    hb_codepoint_t glyph;
+
+    if (face->has_os2 && face->os2_x_height != 0) return (double)face->os2_x_height / face->units_per_em;
+    if (hb_font_get_nominal_glyph(font_data_harfbuzz(font), 'x', &glyph) &&
+        hb_font_get_glyph_extents(font_data_harfbuzz(font), glyph, &extents) && extents.y_bearing > 0)
+        return (double)extents.y_bearing / face->units_per_em;
+    return font_metrics_ascent_em(font) * 0.56;
+}
+
+double font_metrics_assumed_x_height_em(void)
 {
     return 0.5;
 }
@@ -199,10 +206,7 @@ double font_metrics_avg_char_width_em(FontId font)
     }
     if (open_type_metrics_covers(face, 'x'))
         return font_metrics_advance_measure_em(font, 'x', FONT_METRICS_ADVANCE_HORIZONTAL);
-    DFAILF("installed face %s has no 'OS/2'.xAvgCharWidth and no 'x', where Blink's SimpleFontData answers the "
-           "face's x-height. Build the face's own x-height ('OS/2'.sxHeight, else the 'x' bounds)",
-           font_data_name(font));
-    return font_metrics_x_height_em();
+    return font_metrics_x_height_em(font);
 }
 
 double font_metrics_x_extent_em(FontId font)
@@ -294,9 +298,9 @@ CssPx font_metrics_ascent_px(JSContext *realm, FontId font, CssPx font_size)
               "css-values-4 §6.1.1 unit resolving on an element, and every element has a node document; one "
               "that is no navigable's ACTIVE document reaches this exactly as core/css/font_size_functions.c's "
               "`medium` does and takes the same answer");
-    DCHECK(!font_data_is_installed(font) || font_metrics_ascent_em(font) >= font_metrics_x_height_em(),
-           "an installed face's ascent is below the x-height css-values-4 §6.1.1 assumes for it, so a `1cap` "
-           "box (an undeterminable cap-height falls back to the ascent) would be shorter than a `1ex` one");
+    DCHECK(!font_data_is_installed(font) || font_metrics_ascent_em(font) >= font_metrics_x_height_em(font),
+           "an installed face's ascent is below its x-height, so a `1cap` box, whose cap-height is taken as the ascent, would be "
+           "shorter than a `1ex` one");
     /* THE PRODUCT IS FORMED HERE so the two facts are unioned by css_length.h's arithmetic rather than by
        whichever caller remembered to: the answer is a joint function of the reader's font size, which the
        operand already carries, and of this user agent's face. */

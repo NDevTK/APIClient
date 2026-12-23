@@ -89,6 +89,7 @@ typedef struct {
     int16_t  os2_typo_line_gap;
     uint16_t os2_win_ascent;
     uint16_t os2_win_descent;      /* positive below the baseline, unlike the two descenders */
+    int16_t  os2_x_height;         /* sxHeight, a version 2 field; 0 where the face states none */
 
     uint16_t cmap_format;          /* 4 (Segment mapping to delta values) or 12 (Segmented coverage) */
     size_t   cmap_sub;             /* the selected subtable */
