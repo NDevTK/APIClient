@@ -5,20 +5,7 @@
 //! another origin sees none of it. The page runs no code on the target's origin and performs no act of the victim's.
 //!
 //! The block: `target`, the origin its messages are posted to; `host`, where the page has to stand (`origin`, or the
-//! `address` whose own bytes are the payload); `look`, what tells that it worked; and `steps`, each with `by` (`attacker`,
-//! `person` or `server`) and `says`, its sentence. An attacker's step holds `open`, an address, with the window's `name` or
-//! `in`, `frame`, where it opens in this page's frame, or `post`, the message, with the path to the frame that takes it
-//! (`windows`) and that frame's origin (`to`) where the page opened does not; a server's its answer.
-//!
-//! A message is structured data (HTML §2.7.1 Serializable objects), which JSON does not hold whole. A value outside JSON is
-//! an object whose key `$` names what it is: `{"$":"undefined"}`; `{"$":"number","value":"NaN"}`, or `Infinity`,
-//! `-Infinity`, `-0`; `{"$":"bigint","value":"1"}`; `{"$":"date","value":<milliseconds>}`; `{"$":"bytes","type":
-//! "Uint8Array","value":<base64>}`, of any view's name or `ArrayBuffer`; and `{"$":"object","value":[[key, value],…]}` for
-//! an object that has a key `$` of its own. `tagged` writes it and the script's `decode` reads it.
-//! Named residual. Not covered: the engine states a message as JSON (solver/message_compose.c refuses any other value), so
-//! `tagged` writes the last form alone, and the order of an object's keys, which `Value` sorts. Next diff builds: the
-//! engine's statement of such a value in this form. Absence shows as: a page that checks a message for a Date stated as a
-//! refused composition, or one that reads its first key answering otherwise here.
+//! `address` whose own bytes are the payload); `look`, what tells that it worked; and `steps` (AttackPage::step).
 
 use serde_json::{Value, json};
 
@@ -96,7 +83,15 @@ fn block(v: &Value) -> String {
     out
 }
 
-/// A message's data as the block holds it.
+/// A message's data as the block holds it, which the script's `decode` reads. It is structured data (HTML §2.7.1
+/// Serializable objects), which JSON does not hold whole. A value outside JSON is an object whose key `$` names what it is:
+/// `{"$":"undefined"}`; `{"$":"number","value":"NaN"}`, or `Infinity`, `-Infinity`, `-0`; `{"$":"bigint","value":"1"}`;
+/// `{"$":"date","value":<milliseconds>}`; `{"$":"bytes","type":"Uint8Array","value":<base64>}`, of any view's name or
+/// `ArrayBuffer`; and `{"$":"object","value":[[key, value],…]}` for an object that has a key `$` of its own.
+/// Named residual. Not covered: the engine states a message as JSON (solver/message_compose.c refuses any other value), so
+/// the last form alone is written, and the order of an object's keys, which `Value` sorts. Next diff builds: the engine's
+/// statement of such a value in this form. Absence shows as: a page that checks a message for a Date stated as a refused
+/// composition, or one that reads its first key answering otherwise here.
 fn tagged(v: &Value) -> Value {
     match v {
         Value::Array(a) => a.iter().map(tagged).collect(),
@@ -130,7 +125,10 @@ impl AttackPage<'_> {
         }
     }
 
-    /// `part` as a step of the block, for a target opened at `address`, in a frame where one of its messages reaches it
+    /// `part` as a step of the block: `by` (`attacker`, `person` or `server`) and `says`, its sentence. An attacker's holds
+    /// `open`, an address, with the window's `name` or `in`, `frame`, where it opens in this page's frame, or `post`, the
+    /// message, with the path to the frame that takes it (`windows`) and that frame's origin (`to`) where the page opened
+    /// does not; a server's its answer. It is for a target opened at `address`, in a frame where one of its messages reaches it
     /// only framed. What this page or its server does is said as the end of a sentence about them; an act of the
     /// person's is the panel's own sentence.
     fn step(&self, part: &Part, address: &str, framed: bool) -> Value {
@@ -219,9 +217,13 @@ impl AttackPage<'_> {
         let mut top = Vec::new();
         match &self.unfired {
             Some(why) => top.push(format!("Nothing has fired: {why}.")),
-            None => top.push(
-                "The solver ran these steps in its browser and they worked there.".to_owned(),
-            ),
+            None => top.push(format!(
+                "The solver ran these steps in its browser and {}.",
+                match self.look {
+                    Look::Request(_) => "the page made the request",
+                    _ => "they worked there",
+                }
+            )),
         }
         if !self.needs.is_empty() {
             top.push(format!("Works if {}.", self.needs.join(", and ")));

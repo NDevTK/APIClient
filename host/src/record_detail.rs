@@ -584,8 +584,9 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         for (name, root) in &r.headers {
             l.toned(&format!("header {name}"), &words(root), Tone::Attacker);
         }
-        for root in &r.body {
-            l.toned("body", &words(root), Tone::Attacker);
+        // Sources the engine keeps apart, as each message a path takes, read alike are said once.
+        for said in r.body.iter().map(|x| words(x)).collect::<BTreeSet<_>>() {
+            l.toned("body", &said, Tone::Attacker);
         }
         l.field(
             "victim",
@@ -631,14 +632,24 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         l.field("and", &what);
     }
     if a.attacker.is_some() {
-        for i in a.input_class.iter().flatten() {
+        let inputs = a.input_class.iter().flatten().map(|i| {
             let from = plain_words::source(&i.source, &a.partition);
-            l.field("input", &format!("{from}: {}", plain_words::input(i.class)));
+            format!("{from}: {}", plain_words::input(i.class))
+        });
+        for said in inputs.collect::<BTreeSet<_>>() {
+            l.field("input", &said);
         }
     }
-    if let Some(acts) = shown.and_then(|w| w.acts.as_deref()) {
+    let shown = if a.attacker.is_some() {
+        attacked(a)
+    } else {
+        shown
+    };
+    if let Some(w) = shown
+        && let Some(acts) = w.acts.as_deref()
+    {
         l.heading("Steps");
-        steps(l, Some(acts), None);
+        steps(l, Some(acts), attack_of(w));
     }
 }
 
@@ -1270,6 +1281,21 @@ fn needed<'a>(states: impl Iterator<Item = &'a Assumption>, origin: &str) -> Vec
     conditions::said(states.map(|x| conditions::of_state(x, origin)).collect()).0
 }
 
+/// The witness whose steps show what an attacker does with `a`: one a run verified, or else the one with the fewest.
+fn attacked(a: &ApiRow) -> Option<&Witness> {
+    let proven = |w: &&Witness| matches!(w.proof, Some(Proof::Proven { .. }));
+    let mut all = a.witnesses.values().flatten().map(Arc::as_ref);
+    all.find(proven).or_else(|| a.simplest())
+}
+
+/// The attack a run verified `w` by.
+fn attack_of(w: &Witness) -> Option<&str> {
+    match &w.proof {
+        Some(Proof::Proven { attack, .. }) => Some(attack),
+        _ => None,
+    }
+}
+
 /// The request `a` as what to look for once its steps are done: what an attacker chooses of it, whether it takes the
 /// person's cookies along, and what no run has shown. `attack` is what a verifying run delivered.
 fn request_to_look_for(a: &ApiRow, attack: Option<&str>) -> String {
@@ -1279,32 +1305,26 @@ fn request_to_look_for(a: &ApiRow, attack: Option<&str>) -> String {
         "Look for the request {} {} from the target's page.",
         r.method, r.address
     );
-    if let Some(roots) = &a.attacker {
-        if let Some(root) = &roots.address {
-            let spans = a.address_spans.iter();
-            let holes: Vec<&str> = spans
-                .filter(|s| matches!(s.root, Root::Attacker(_)))
-                .map(|s| s.text.as_str())
-                .collect();
-            said.push_str(&format!(
-                " You choose {} of its address, by {}.",
-                holes.join(" and "),
-                words(root)
-            ));
-        }
-        for (name, root) in &roots.headers {
-            said.push_str(&format!(
-                " You choose its header {name}, by {}.",
-                words(root)
-            ));
-        }
-        for root in &roots.body {
-            said.push_str(&format!(
-                " You choose a part of its body, by {}.",
-                words(root)
-            ));
-        }
+    let mut chosen: BTreeSet<String> = r
+        .inputs
+        .iter()
+        .filter(|i| i.attacker)
+        .map(|i| format!("<{}>, from {}", i.name, i.from))
+        .collect();
+    if let Some(roots) = a.attacker.as_ref().filter(|_| chosen.is_empty()) {
+        let part = |what: String, root: &str| format!("{what}, from {}", words(root));
+        let address = roots.address.iter();
+        chosen.extend(address.map(|x| part("a part of its address".to_owned(), x)));
+        let headers = roots.headers.iter();
+        chosen.extend(headers.map(|(n, x)| part(format!("its header {n}"), x)));
+        let body = roots.body.iter();
+        chosen.extend(body.map(|x| part("a part of its body".to_owned(), x)));
     }
+    let chosen: Vec<String> = chosen.into_iter().collect();
+    said.push_str(&format!(
+        " What you choose of it: {}.",
+        chosen.join("; and ")
+    ));
     if attack.is_some_and(|x| x.contains(WITNESS_BYTES)) {
         said.push_str(&format!(
             " The steps carry {WITNESS_BYTES} in that place: put your own text there."
@@ -1365,18 +1385,12 @@ fn attack_page(row: &Row, speakers: &[Speaker]) -> Option<String> {
         .page(),
         Row::Api(a) => {
             a.attacker.as_ref()?;
-            let proven = |w: &&Witness| matches!(w.proof, Some(Proof::Proven { .. }));
-            let w = a
-                .witnesses
-                .values()
-                .flatten()
-                .map(Arc::as_ref)
-                .find(proven)
-                .or_else(|| a.simplest())?;
-            let (attack, unfired) = match &w.proof {
-                Some(Proof::Proven { attack, .. }) => (Some(attack.as_str()), None),
-                Some(Proof::Refused(why)) => (None, Some(plain_words::no_proof(why))),
-                None => (None, Some(plain_words::no_proof("candidate"))),
+            let w = attacked(a)?;
+            let attack = attack_of(w);
+            let unfired = match &w.proof {
+                Some(Proof::Proven { .. }) => None,
+                Some(Proof::Refused(why)) => Some(plain_words::no_proof(why)),
+                None => Some(plain_words::no_proof("candidate")),
             };
             AttackPage {
                 acts: Some(w.acts.as_deref()?),

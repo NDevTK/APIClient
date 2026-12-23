@@ -754,6 +754,13 @@ static char *cssd_math_specified(const char *name, char *value, lxb_css_number_f
     if (value == NULL || (name[0] == '-' && name[1] == '-') || css_pending_is(value) ||
         css_var_references(value))
         return value;
+    if (css_property_value_is_color(name)) {
+        char *color = css_color_specified_serialize(value, form);
+
+        if (color == NULL) return value;
+        free(value);
+        return color;
+    }
     value = cssd_counter_specified(name, value, form);
     value = cssd_dasharray_specified(name, value, form);
     if (!css_property_numeric_audited(name)) return value;
@@ -6003,6 +6010,11 @@ static char *cssd_parse_value_in(const char *name, const char *value, lxb_css_nu
 char *cssom_parse_a_css_value(const char *name, const char *value)
 {
     return cssd_parse_value_in(name, value, LXB_CSS_NUMBER_FORM_CSSOM);
+}
+
+char *cssom_parse_a_css_value_exact(const char *name, const char *value)
+{
+    return cssd_parse_value_in(name, value, LXB_CSS_NUMBER_FORM_EXACT);
 }
 
 /* §6.6.1's SET A CSS DECLARATION, over the block's declarations. Its constraints are the whole algorithm — the

@@ -374,28 +374,6 @@ lxb_css_value_angle_sr(const lxb_css_value_angle_t *angle,
     return cb(data->name, data->length, ctx);
 }
 
-lxb_status_t
-lxb_css_value_hue_sr(const lxb_css_value_hue_t *hue,
-                     lexbor_serialize_cb_f cb, void *ctx)
-{
-    switch (hue->type) {
-        case LXB_CSS_VALUE__NUMBER:
-            return lxb_css_value_number_sr(&hue->u.number, cb, ctx);
-
-        case LXB_CSS_VALUE__ANGLE:
-            return lxb_css_value_angle_sr(&hue->u.angle, cb, ctx);
-
-        case LXB_CSS_VALUE__UNDEF:
-            /* FIXME: ???? */
-            break;
-
-        default:
-            return lxb_css_value_serialize(hue->type, cb, ctx);
-    }
-
-    return LXB_STATUS_OK;
-}
-
 /* A hex colour's declared value is its sRGB colour (CSS Color 4 §15.1), serialized as §16.2 "Serializing sRGB
    values" writes one: `rgb(r, g, b)`, or `rgba(r, g, b, a)` where the alpha is not 1. The alpha is written as
    Chrome 155 writes an 8-bit one: to two decimals where those round-trip the byte, else three (`#f008` is
@@ -460,251 +438,118 @@ lxb_css_value_color_hex_sr(const lxb_css_value_color_hex_t *hex,
     return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
 }
 
-static lxb_status_t
-lxb_css_value_color_rgb_sr(const lxb_css_value_color_rgba_t *rgb,
-                           lexbor_serialize_cb_f cb, void *ctx,
-                           lxb_css_value_type_t type)
+bool
+lxb_css_value_color_is_function(const lxb_css_value_color_t *color)
 {
+    switch (color->type) {
+        case LXB_CSS_VALUE_RGB:   case LXB_CSS_VALUE_RGBA:
+        case LXB_CSS_VALUE_HSL:   case LXB_CSS_VALUE_HSLA: case LXB_CSS_VALUE_HWB:
+        case LXB_CSS_VALUE_LAB:   case LXB_CSS_VALUE_LCH:
+        case LXB_CSS_VALUE_OKLAB: case LXB_CSS_VALUE_OKLCH:
+        case LXB_CSS_VALUE_COLOR:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+static lxb_status_t
+lxb_css_value_color_component_sr(const lxb_css_value_color_component_t *c,
+                                 lexbor_serialize_cb_f cb, void *ctx)
+{
+    static const lexbor_str_t str_none = lexbor_str("none");
+    static const lexbor_str_t str_pct = lexbor_str("%");
+
     lxb_status_t status;
-    const lexbor_str_t *sep;
-    static const lexbor_str_t str_rgb = lexbor_str("rgb(");
-    static const lexbor_str_t str_rgba = lexbor_str("rgba(");
+    lxb_css_value_number_t num = {.num = c->num, .is_float = true};
+    lxb_css_value_angle_t angle = {.num = c->num, .is_float = true, .unit = c->unit};
 
-    if (type == LXB_CSS_COLOR_RGB) {
-        lexbor_serialize_write(cb, str_rgb.data, str_rgb.length, ctx, status);
+    switch (c->type) {
+        case LXB_CSS_VALUE_NONE:
+            return cb(str_none.data, str_none.length, ctx);
+
+        case LXB_CSS_VALUE__MATH:
+            return c->math->kind == LXB_CSS_MATH_NODE_CHANNEL
+                   ? cb((const lxb_char_t *) c->math->name, strlen(c->math->name), ctx)
+                   : lxb_css_math_serialize(c->math, cb, ctx);
+
+        case LXB_CSS_VALUE__ANGLE:
+            return lxb_css_value_angle_sr(&angle, cb, ctx);
+
+        case LXB_CSS_VALUE__PERCENTAGE:
+            status = lxb_css_value_number_sr(&num, cb, ctx);
+            return status != LXB_STATUS_OK ? status : cb(str_pct.data, str_pct.length, ctx);
+
+        default:
+            return lxb_css_value_number_sr(&num, cb, ctx);
     }
-    else {
-        lexbor_serialize_write(cb, str_rgba.data, str_rgba.length, ctx, status);
+}
+
+/* A colour function's components and closing parenthesis, after its name and a relative one's origin. color() writes a
+   percentage as the number it is and no alpha of 1 (CSS Color 4 §16.5), but in the relative form as specified. */
+static lxb_status_t
+lxb_css_value_color_components_sr(const lxb_css_value_color_t *color, lexbor_serialize_cb_f cb, void *ctx)
+{
+    const lxb_css_value_color_function_t *fn = &color->u.function;
+    const lexbor_str_t *sep = fn->legacy ? &lxb_str_comma : &lxb_css_value_str_ws;
+    const bool plain = color->type == LXB_CSS_VALUE_COLOR && fn->origin == NULL;
+    lxb_css_value_color_component_t c;
+    lxb_status_t status;
+
+    if (fn->space != LXB_CSS_VALUE__UNDEF) {
+        status = lxb_css_value_serialize(fn->space, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
     }
 
-    sep = (rgb->old) ? &lxb_str_comma : &lxb_css_value_str_ws;
+    for (unsigned i = 0; i < 4; i++) {
+        c = fn->c[i];
+        if (plain && c.type == LXB_CSS_VALUE__PERCENTAGE) {
+            c.type = LXB_CSS_VALUE__NUMBER;
+            c.num /= 100.0;
+        }
+        if (plain && i == 3 && c.type == LXB_CSS_VALUE__NUMBER) {
+            c.num = c.num < 0.0 ? 0.0 : (c.num > 1.0 ? 1.0 : c.num);
+        }
 
-    status = lxb_css_value_number_percentage_sr(&rgb->r, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
+        if (i == 3) {
+            if (c.type == LXB_CSS_VALUE__UNDEF || (plain && c.type == LXB_CSS_VALUE__NUMBER && c.num == 1.0)) {
+                break;
+            }
+            sep = fn->legacy ? &lxb_str_comma : &lxb_str_alpha;
+        }
 
-    lexbor_serialize_write(cb, sep->data, sep->length, ctx, status);
+        if (i > 0 || fn->space != LXB_CSS_VALUE__UNDEF) {
+            lexbor_serialize_write(cb, sep->data, sep->length, ctx, status);
+        }
 
-    status = lxb_css_value_number_percentage_sr(&rgb->g, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    lexbor_serialize_write(cb, sep->data, sep->length, ctx, status);
-
-    status = lxb_css_value_number_percentage_sr(&rgb->b, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    if (rgb->a.type == LXB_CSS_VALUE__UNDEF) {
-        return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
-    }
-
-    sep = (rgb->old) ? &lxb_str_comma : &lxb_str_alpha;
-
-    lexbor_serialize_write(cb, sep->data, sep->length, ctx, status);
-
-    status = lxb_css_value_number_percentage_sr(&rgb->a, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
+        status = lxb_css_value_color_component_sr(&c, cb, ctx);
+        if (status != LXB_STATUS_OK) {
+            return status;
+        }
     }
 
     return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
 }
 
+/* The name of a colour function and its parenthesis, with a relative one's `from `. */
 static lxb_status_t
-lxb_css_value_color_hsl_sr(const lxb_css_value_color_hsla_t *hsl,
-                           lexbor_serialize_cb_f cb, void *ctx,
-                           lxb_css_value_type_t type)
+lxb_css_value_color_function_open_sr(const lxb_css_value_color_t *color, lexbor_serialize_cb_f cb, void *ctx)
 {
-    lxb_status_t status;
-    const lexbor_str_t *sep;
-    static const lexbor_str_t str_hsl = lexbor_str("hsl(");
-    static const lexbor_str_t str_hsla = lexbor_str("hsla(");
-    static const lexbor_str_t str_hwb = lexbor_str("hwb(");
+    static const lexbor_str_t str_lp = lexbor_str("(");
+    static const lexbor_str_t str_from = lexbor_str("from ");
 
-    switch (type) {
-        case LXB_CSS_COLOR_HSL:
-            status = cb(str_hsl.data, str_hsl.length, ctx);
-            break;
-
-        case LXB_CSS_COLOR_HSLA:
-            status = cb(str_hsla.data, str_hsla.length, ctx);
-            break;
-
-        case LXB_CSS_COLOR_HWB:
-            status = cb(str_hwb.data, str_hwb.length, ctx);
-            break;
-
-        default:
-            return LXB_STATUS_ERROR_WRONG_ARGS;
-    }
+    lxb_status_t status = lxb_css_value_serialize(color->type, cb, ctx);
 
     if (status != LXB_STATUS_OK) {
         return status;
     }
 
-    sep = (hsl->old) ? &lxb_str_comma : &lxb_css_value_str_ws;
+    lexbor_serialize_write(cb, str_lp.data, str_lp.length, ctx, status);
 
-    status = lxb_css_value_hue_sr(&hsl->h, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    lexbor_serialize_write(cb, sep->data, sep->length, ctx, status);
-
-    status = lxb_css_value_percentage_type_sr(&hsl->s, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    lexbor_serialize_write(cb, sep->data, sep->length, ctx, status);
-
-    status = lxb_css_value_percentage_type_sr(&hsl->l, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    if (hsl->a.type == LXB_CSS_VALUE__UNDEF) {
-        return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
-    }
-
-    sep = (hsl->old) ? &lxb_str_comma : &lxb_str_alpha;
-
-    lexbor_serialize_write(cb, sep->data, sep->length, ctx, status);
-
-    status = lxb_css_value_number_percentage_sr(&hsl->a, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
-}
-
-static lxb_status_t
-lxb_css_value_color_lab_sr(const lxb_css_value_color_lab_t *lab,
-                           lexbor_serialize_cb_f cb, void *ctx,
-                           lxb_css_value_type_t type)
-{
-    lxb_status_t status;
-    static const lexbor_str_t str_lab = lexbor_str("lab(");
-    static const lexbor_str_t str_oklab = lexbor_str("oklab(");
-
-    switch (type) {
-        case LXB_CSS_COLOR_LAB:
-            status = cb(str_lab.data, str_lab.length, ctx);
-            break;
-
-        case LXB_CSS_COLOR_OKLAB:
-            status = cb(str_oklab.data, str_oklab.length, ctx);
-            break;
-
-        default:
-            return LXB_STATUS_ERROR_WRONG_ARGS;
-    }
-
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    status = lxb_css_value_number_percentage_sr(&lab->l, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    lexbor_serialize_write(cb, lxb_css_value_str_ws.data,
-                           lxb_css_value_str_ws.length, ctx, status);
-
-    status = lxb_css_value_number_percentage_sr(&lab->a, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    lexbor_serialize_write(cb, lxb_css_value_str_ws.data,
-                           lxb_css_value_str_ws.length, ctx, status);
-
-    status = lxb_css_value_number_percentage_sr(&lab->b, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    if (lab->alpha.type == LXB_CSS_VALUE__UNDEF) {
-        return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
-    }
-
-    lexbor_serialize_write(cb, lxb_str_alpha.data, lxb_str_alpha.length,
-                           ctx, status);
-
-    status = lxb_css_value_number_percentage_sr(&lab->alpha, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
-}
-
-static lxb_status_t
-lxb_css_value_color_lch_sr(const lxb_css_value_color_lch_t *lch,
-                           lexbor_serialize_cb_f cb, void *ctx,
-                           lxb_css_value_type_t type)
-{
-    lxb_status_t status;
-    static const lexbor_str_t str_lch = lexbor_str("lch(");
-    static const lexbor_str_t str_oklch = lexbor_str("oklch(");
-
-    switch (type) {
-        case LXB_CSS_COLOR_LCH:
-            status = cb(str_lch.data, str_lch.length, ctx);
-            break;
-
-        case LXB_CSS_COLOR_OKLCH:
-            status = cb(str_oklch.data, str_oklch.length, ctx);
-            break;
-
-        default:
-            return LXB_STATUS_ERROR_WRONG_ARGS;
-    }
-
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    status = lxb_css_value_number_percentage_sr(&lch->l, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    lexbor_serialize_write(cb, lxb_css_value_str_ws.data,
-                           lxb_css_value_str_ws.length, ctx, status);
-
-    status = lxb_css_value_number_percentage_sr(&lch->c, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    lexbor_serialize_write(cb, lxb_css_value_str_ws.data,
-                           lxb_css_value_str_ws.length, ctx, status);
-
-    status = lxb_css_value_hue_sr(&lch->h, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    if (lch->a.type == LXB_CSS_VALUE__UNDEF) {
-        return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
-    }
-
-    lexbor_serialize_write(cb, lxb_str_alpha.data, lxb_str_alpha.length,
-                           ctx, status);
-
-    status = lxb_css_value_number_percentage_sr(&lch->a, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
+    return color->u.function.origin != NULL ? cb(str_from.data, str_from.length, ctx) : LXB_STATUS_OK;
 }
 
 /* A heap stack of colours with a step each, so a walk over nested colours takes no C stack per level. */
@@ -748,7 +593,7 @@ static lxb_status_t
 lxb_css_value_color_leaf_sr(const lxb_css_value_color_t *color,
                             lexbor_serialize_cb_f cb, void *ctx);
 
-/* The colours `color` holds: light-dark()'s two, or color-mix()'s two, in argument order. */
+/* The colours `color` holds, in argument order: light-dark()'s two, color-mix()'s two, or a relative colour's origin. */
 static unsigned
 lxb_css_value_color_children(const lxb_css_value_color_t *color, lxb_css_value_color_t *kids[2])
 {
@@ -764,6 +609,10 @@ lxb_css_value_color_children(const lxb_css_value_color_t *color, lxb_css_value_c
             return 2;
 
         default:
+            if (lxb_css_value_color_is_function(color) && color->u.function.origin != NULL) {
+                kids[0] = color->u.function.origin;
+                return 1;
+            }
             return 0;
     }
 }
@@ -867,7 +716,8 @@ lxb_css_value_color_mix_pct_sr(const lxb_css_value_color_mix_t *mix, unsigned i,
     return cb(str_pct.data, str_pct.length, ctx);
 }
 
-/* css-color-5 §7's light-dark() serializes as `light-dark(a, b)` and §3's color-mix() as `color-mix(` its method,
+/* css-color-5 §4.1's relative colour serializes as its function, `from`, its origin and its components, §7's light-dark() as
+   `light-dark(a, b)` and §3's color-mix() as `color-mix(` its method,
    then each colour and its percentage `)`, as Chrome 155 writes them, by a heap-stack walk. */
 lxb_status_t
 lxb_css_value_color_serialize(const lxb_css_value_color_t *color,
@@ -881,7 +731,7 @@ lxb_css_value_color_serialize(const lxb_css_value_color_t *color,
     lxb_css_value_color_frame_t *f;
     lxb_css_value_color_t *kids[2];
     const lxb_css_value_color_t *c;
-    unsigned step;
+    unsigned step, n;
     bool mix;
 
     if (lxb_css_value_color_children(color, kids) == 0) {
@@ -896,8 +746,26 @@ lxb_css_value_color_serialize(const lxb_css_value_color_t *color,
         f = &s.v[s.n - 1];
         c = f->color;
 
-        if (lxb_css_value_color_children(c, kids) == 0) {
+        n = lxb_css_value_color_children(c, kids);
+        if (n == 0) {
             status = lxb_css_value_color_leaf_sr(c, cb, ctx);
+            s.n--;
+            continue;
+        }
+
+        if (n == 1) {
+            if (f->step++ == 0) {
+                status = lxb_css_value_color_function_open_sr(c, cb, ctx);
+                if (status == LXB_STATUS_OK && !lxb_css_value_color_push(&s, kids[0], NULL)) {
+                    status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+                }
+                continue;
+            }
+
+            status = cb(lxb_css_value_str_ws.data, lxb_css_value_str_ws.length, ctx);
+            if (status == LXB_STATUS_OK) {
+                status = lxb_css_value_color_components_sr(c, cb, ctx);
+            }
             s.n--;
             continue;
         }
@@ -1006,6 +874,9 @@ lxb_css_value_color_copy(lexbor_mraw_t *mraw, lxb_css_value_color_t *dst,
             to->u.mix.color[0] = copies[0];
             to->u.mix.color[1] = copies[1];
         }
+        else if (n == 1) {
+            to->u.function.origin = copies[0];
+        }
 
         /* A math percentage's tree is shared: trees live in mraw and are never freed one by one. What was
            copied so far is owned by `dst`; a calloc'd child is a colour of type _UNDEF. */
@@ -1021,93 +892,30 @@ lxb_css_value_color_copy(lexbor_mraw_t *mraw, lxb_css_value_color_t *dst,
     return status;
 }
 
-/* CSS Color 4 §16.5's `color(<space> c0 c1 c2 [ / alpha ])`, the alpha written only where it is not 1. */
-static lxb_status_t
-lxb_css_value_color_function_sr(const lxb_css_value_color_function_t *fn,
-                                lexbor_serialize_cb_f cb, void *ctx)
-{
-    static const lexbor_str_t str_color = lexbor_str("color(");
-    static const lexbor_str_t str_none = lexbor_str("none");
-
-    lxb_status_t status;
-    lxb_css_value_number_t num;
-
-    lexbor_serialize_write(cb, str_color.data, str_color.length, ctx, status);
-
-    status = lxb_css_value_serialize(fn->space, cb, ctx);
-    if (status != LXB_STATUS_OK) {
-        return status;
-    }
-
-    for (unsigned i = 0; i < 4; i++) {
-        if (i == 3 && !(fn->none & (1u << 3)) && fn->alpha == 1.0) {
-            break;
-        }
-
-        if (i == 3) {
-            lexbor_serialize_write(cb, lxb_str_alpha.data, lxb_str_alpha.length, ctx, status);
-        }
-        else {
-            lexbor_serialize_write(cb, lxb_css_value_str_ws.data, lxb_css_value_str_ws.length, ctx, status);
-        }
-
-        if (fn->none & (1u << i)) {
-            lexbor_serialize_write(cb, str_none.data, str_none.length, ctx, status);
-            continue;
-        }
-
-        num.num = i == 3 ? fn->alpha : fn->c[i];
-        num.is_float = true;
-
-        status = lxb_css_value_number_sr(&num, cb, ctx);
-        if (status != LXB_STATUS_OK) {
-            return status;
-        }
-    }
-
-    return cb(lxb_str_rp.data, lxb_str_rp.length, ctx);
-}
-
 static lxb_status_t
 lxb_css_value_color_leaf_sr(const lxb_css_value_color_t *color,
                             lexbor_serialize_cb_f cb, void *ctx)
 {
-    switch (color->type) {
-        case LXB_CSS_VALUE_COLOR:
-            return lxb_css_value_color_function_sr(&color->u.function, cb, ctx);
+    lxb_status_t status;
 
+    switch (color->type) {
         case LXB_CSS_COLOR_HEX:
             return lxb_css_value_color_hex_sr(&color->u.hex, cb, ctx);
 
-        case LXB_CSS_COLOR_RGB:
-        case LXB_CSS_COLOR_RGBA:
-            return lxb_css_value_color_rgb_sr(&color->u.rgb, cb, ctx,
-                                              color->type);
-
-        case LXB_CSS_COLOR_HSL:
-        case LXB_CSS_COLOR_HSLA:
-        case LXB_CSS_COLOR_HWB:
-            return lxb_css_value_color_hsl_sr(&color->u.hsl, cb, ctx,
-                                              color->type);
-
-        case LXB_CSS_COLOR_LAB:
-        case LXB_CSS_COLOR_OKLAB:
-            return lxb_css_value_color_lab_sr(&color->u.lab, cb, ctx,
-                                              color->type);
-
-        case LXB_CSS_COLOR_LCH:
-        case LXB_CSS_COLOR_OKLCH:
-            return lxb_css_value_color_lch_sr(&color->u.lch, cb, ctx,
-                                              color->type);
-
         case LXB_CSS_VALUE__UNDEF:
-            break;
+            return LXB_STATUS_OK;
 
         default:
-            return lxb_css_value_serialize(color->type, cb, ctx);
+            break;
     }
 
-    return LXB_STATUS_OK;
+    if (lxb_css_value_color_is_function(color)) {
+        status = lxb_css_value_color_function_open_sr(color, cb, ctx);
+
+        return status != LXB_STATUS_OK ? status : lxb_css_value_color_components_sr(color, cb, ctx);
+    }
+
+    return lxb_css_value_serialize(color->type, cb, ctx);
 }
 
 

@@ -105,6 +105,8 @@ const char *cssom_supported_css_property_named(const char *name);
  * `CSS.supports(property, value)`, whose closing clause — "and value successfully parses according to that
  * property's grammar" — is this question and whose second Note is §6.7.1's Note said again. */
 char *cssom_parse_a_css_value(const char *name, const char *value);
+/* The same with its numbers whole, as the cascade holds them (LXB_CSS_NUMBER_FORM_EXACT). */
+char *cssom_parse_a_css_value_exact(const char *name, const char *value);
 
 /* A declaration block's declarations, collapsed and in order, with their numbers exact: parallel arrays of `n`,
    a value NULL for a declaration with none. The strings are owned. */
