@@ -906,8 +906,8 @@ bool scrolling_area_viewport_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out)
     return sa_ask(lxb_dom_interface_element(root), sa_code(vertical, true), out);
 }
 
-/* Each step visits one node, charged as a tree walk's node (core/timing/thread_work.h) once its fold is whole: which
-   answers were held decides how often one is asked again. */
+/* Each step reads one node's box, charged as one read (core/timing/thread_work.h) once its fold is whole: which answers
+   were held decides how often one is asked again. */
 bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     const bool vertical = ((q.code - 1u) & 1u) != 0, viewport = ((q.code - 1u) & 2u) != 0;
@@ -932,7 +932,7 @@ bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
         if (!layout_job_walk_step() || !sa_walk_fold(&c.area)) return false;
         /* A box no fold asks a question of is still one whose style decides that. */
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) layout_cost_from_style(lxb_dom_interface_element(n));
-        thread_work_charge(THREAD_WORK_DOM_WALK, 1);
+        thread_work_charge(THREAD_WORK_BOX_READ, 1);
         layout_job_walk_stage(q.kind, q.element, &c);
     }
     a->px = sa_walk_extent(&c.area);

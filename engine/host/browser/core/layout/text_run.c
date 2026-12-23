@@ -2591,17 +2591,11 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     DCHECK(v != NULL && line.from <= line.to && line.to <= m->count,
            "a line was reordered with nowhere to hold it, or is not one of the fill's lines");
     v->line = line;
-    v->left = layout_job_scratch_alloc((n + 1) * sizeof *v->left);
-    v->right = layout_job_scratch_alloc((n + 1) * sizeof *v->right);
-    v->rtl = layout_job_scratch_alloc((n + 1) * sizeof *v->rtl);
-    off = layout_job_scratch_alloc((n + 1) * sizeof *off);
+    off = layout_job_scratch_alloc((n + 2) * sizeof *off);
     raw = layout_job_scratch_alloc((n + 1) * sizeof *raw);
     plo = layout_job_scratch_alloc((n + 1) * sizeof *plo);
     lv = layout_job_scratch_alloc((n + 1) * sizeof *lv);
     map = layout_job_scratch_alloc((n + 1) * sizeof *map);
-    CHECK(v->left != NULL && v->right != NULL && v->rtl != NULL && off != NULL && raw != NULL && plo != NULL &&
-              lv != NULL && map != NULL,
-          "out of memory reordering one line box, which holds one entry per item on the line");
     CHECKF(n <= INT32_MAX, "a line of %zu items is past what ICU's ubidi_reorderVisual indexes", n);
     /* Every logical offset of the line in one forward walk, each exactly `text_run_measure_line_offset`'s. */
     keep_hi = tr_line_keep_hi(m, line.from, line.to);
@@ -2613,7 +2607,6 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     v->lead = NULL;
     if (line.opportunities > 0) {
         v->lead = layout_job_scratch_alloc((n + 1) * sizeof *v->lead);
-        CHECK(v->lead != NULL, "out of memory expanding one justified line");
         tr_justify(m, &line, off, raw, v->lead);
     }
     if (line.hyphenated) {
@@ -2650,12 +2643,21 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     /* The indent is at the line's start, which is its right in a right to left paragraph, so every piece moves. */
     reordered = reordered || (rtl_para && indent.px != 0.0);
     if (!rtl_para) x = indent;
-    for (k = 0; k < np && !reordered; k++)
-        for (i = plo[k]; i < plo[k + 1]; i++) {
-            v->left[i - line.from] = off[i - line.from];
-            v->right[i - line.from] = off[i - line.from + 1];
-            v->rtl[i - line.from] = false;
+    v->reordered = reordered;
+    v->rtl = reordered ? layout_job_scratch_calloc(n + 1, sizeof *v->rtl) : NULL;
+    if (reordered || v->lead != NULL) {
+        v->left = layout_job_scratch_alloc((n + 1) * sizeof *v->left);
+        v->right = layout_job_scratch_alloc((n + 1) * sizeof *v->right);
+        for (i = 0; i < n && !reordered; i++) {
+            v->left[i] = off[i];
+            v->right[i] = off[i + 1];
         }
+        v->left[n] = v->right[n] = off[n];
+    } else {
+        off[n + 1] = off[n];
+        v->left = off;
+        v->right = off + 1;
+    }
     /* Each piece at its logical width, from the left: an even level's items keep their order inside it, an odd
        level's clusters are laid from its right end, each at the advances logically after it. */
     for (k = 0; k < np && reordered; k++) {
@@ -2675,13 +2677,11 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
         }
         x = css_px_add(x, w);
     }
-    v->left[n] = v->right[n] = reordered ? x : off[n];
+    if (reordered) v->left[n] = v->right[n] = x;
     /* An atomic inline's box stands after the expansion before it, where a character's ink alone does. */
     for (i = 0; v->lead != NULL && i < n; i++)
         if (m->items[line.from + i].kind == TEXT_RUN_ITEM_ATOMIC) v->left[i] = css_px_add(v->left[i], v->lead[i]);
-    v->reordered = reordered;
-    v->rtl[n] = false;
-    layout_job_scratch_free(off);
+    if (v->left != off) layout_job_scratch_free(off);
     layout_job_scratch_free(raw);
     layout_job_scratch_free(plo);
     layout_job_scratch_free(lv);
@@ -2708,7 +2708,9 @@ CssPx text_run_visual_line_right(const TextRunVisualLine *v, size_t i)
 
 bool text_run_visual_line_rtl(const TextRunVisualLine *v, size_t i)
 {
-    return v->rtl[tr_visual_index(v, i)];
+    size_t k = tr_visual_index(v, i);
+
+    return v->rtl != NULL && v->rtl[k];
 }
 
 CssPx text_run_visual_line_lead(const TextRunVisualLine *v, size_t i)
@@ -2721,8 +2723,8 @@ CssPx text_run_visual_line_lead(const TextRunVisualLine *v, size_t i)
 void text_run_visual_line_release(TextRunVisualLine *v)
 {
     DCHECK(v != NULL && v->left != NULL, "a reordered line was released twice, or never placed");
+    if (v->right != v->left + 1) layout_job_scratch_free(v->right);
     layout_job_scratch_free(v->left);
-    layout_job_scratch_free(v->right);
     layout_job_scratch_free(v->rtl);
     layout_job_scratch_free(v->lead);
     v->left = v->right = v->lead = NULL;

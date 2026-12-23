@@ -117,6 +117,10 @@
    3,694,100 words, 5.8 ns a word, over 0.222 us an opcode; one fixture's modular programs. What sets it is
    twStringDomainUs over twStringDomainWords on real sites' compositions. */
 #define THREAD_WORK_UNITS_PER_KI_DOMAIN_WORDS 27
+/* A box read off a layout that stands: its box tests, rectangles and clips, which are answers held and count nothing.
+   39.9 us a box over 0.222 us an opcode, from 176 boxes of one fixture document in the dev build. A placeholder: what sets
+   it is twBoxReadUs over twBoxReadInput on real sites. */
+#define THREAD_WORK_UNITS_PER_KI_BOXES_READ (180 * 1024)
 /* What a path pays for an answer of layout's, in units already. */
 #define THREAD_WORK_UNITS_PER_KI_LAYOUT_UNITS 1024
 /* A canvas's painting, per Ki pixels a stage of an operation passes over. A placeholder, not a value: 20 ns a pixel over
@@ -140,8 +144,7 @@ typedef enum {
     THREAD_WORK_LAYOUT_BOX,     /* a §9.4.1 question body run, charged per question answered (layout_job.c) */
     THREAD_WORK_LAYOUT_LINE,    /* a line box fill or intrinsic run's items taken (layout_job.c's spends) */
     THREAD_WORK_SELECTOR_MATCH, /* an author match's steps (css_style_declaration.c) */
-    THREAD_WORK_DOM_WALK,       /* nodes a tree walk visited (core/dom/named_walk.c, collections.c,
-                                   core/layout/scrolling_area.c); a listener act walk's
+    THREAD_WORK_DOM_WALK,       /* nodes a tree walk visited (core/dom/named_walk.c, collections.c); a listener act walk's
                                    (core/events/listener_act.c) runs in an analysis span */
     THREAD_WORK_CSSOM_BUILD,    /* rule text a style sheet's CSSOM build made objects of (core/css/css_rule.c) */
     THREAD_WORK_STYLE_ASK,      /* a match the cascade record held (core/css/css_cascade_pass.c) */
@@ -152,6 +155,8 @@ typedef enum {
                                    price of each, charged where it is recorded) */
     THREAD_WORK_LAYOUT,         /* the units a path paid for layout's and style's answers when they reached it
                                    (core/layout/layout_cost.h); the kinds above that compute one count their input alone */
+    THREAD_WORK_BOX_READ,       /* boxes the hit test and a scrolling area read (core/layout/hit_test.c,
+                                   core/layout/scrolling_area.c) */
     THREAD_WORK_SHEET_EMIT,     /* rules of a tree's sheets emitted for the cascade (core/css/css_author_sheets.c) */
     THREAD_WORK_N
 } ThreadWorkKind;
