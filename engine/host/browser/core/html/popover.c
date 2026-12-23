@@ -1321,12 +1321,12 @@ static int popover_focusing_steps(JSContext *ctx, PopoverState *s, JSStepHdr *hd
             s->control = JS_DupValue(ctx, s->el);
         } else {
             /* Step 4, on a layout job of its own, whose cascade record each candidate's box test reads. */
-            LayoutJob *job = layout_job_new();
+            LayoutJob *job = layout_job_take();
 
             layout_job_enter(job);
             s->control = focus_autofocus_delegate(ctx, s->el);
             layout_job_leave(job);
-            layout_job_free(job);
+            layout_job_release(job);
             if (JS_IsNull(s->control)) {                                                       /* step 5 */
                 s->control = JS_UNDEFINED;
                 return 0;

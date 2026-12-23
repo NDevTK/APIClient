@@ -1876,6 +1876,9 @@ uint32_t engine_host_request(JSContext *ctx, const char *op) {
     Flow *f = flow_running();
     uint32_t id = host_request_ask(ctx, op);
 
+    /* An answer's arms leave the path here (flow_answer_fork, flow_answer_standby), and an arm starts with no layout. */
+    flow_running_layout_drop();
+
     /* The request is what makes the flow blocked. Every caller returns JS_STEP_YIELD, which the driver re-enters
        immediately and asks nothing of (quickjs.c's arm for it), so the yield is a park only because
        preempt_hook's clause (0) sees this entry on the register. A pending kind without pending_blocked's
@@ -7272,6 +7275,7 @@ static int g_sess_forking;
    decision seam by symbol consults neither, so decide.c asks here, where the session's policy is written, rather
    than holding a second copy of the bit. It selects no implementation. */
 int engine_session_forks(void) { return g_sess_forking; }
+bool engine_page_code_on_stack(void) { return g_sess_ctx != NULL && JS_HasActivation(JS_GetRuntime(g_sess_ctx)); }
 /* engine_sibling_assemble is declared above the delivery fork, its first caller in this file. */
 /* The handoff is filled and emptied within one fork: the two pointers are a slot with one legal occupant. A second
    prepare with the first still there means the interpreter took the forked bit and never reached its fork hook,
@@ -7753,6 +7757,10 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
             "it early (hold it to the coordinate, as dec_arrival_ahead does) or its path diverged",
             line, (long long)(parent == flow_running() ? engine_clock_coord() : parent->pc.path_work),
             (long long)parent->resume_pc.path_work);
+    DCHECK(parent != flow_running() || !layout_job_kept(),
+           "an arm was assembled off a member that keeps a layout, and the arm starts with none, so the arm pays for "
+           "answers its replay is served: drop the layout (flow_running_layout_drop) at the question the arm leaves "
+           "at, which a replay asks too");
     DCHECK(dec_blob != NULL, "a sibling was assembled with no decision state — every branch its parent took would be "
                              "re-asked");
     DCHECK(!parent->dispatch_due,
@@ -16988,6 +16996,8 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
     /* The parked continuations travel with the flow, as the delta does: each resumes a suspended async activation
        of this flow under this flow's heap, and left in the runtime it would be resumed by whichever flow ran next,
        against the wrong delta. The whole set moves, since a step reaches as many bases as it reaches. */
+    /* A world that forks keeps a layout only while its task's page code stands (layout_job.c's lj_outlives_task). */
+    if (g_sess_forking && flow_frame(f) == NULL && !flow_task_parked(ctx)) flow_running_layout_drop();
     f->parked = JS_TakeParkedFlows(JS_GetRuntime(ctx));
     f->dec_blob = decide_suspend();
     f->pin_blob = concolic_pins_park();

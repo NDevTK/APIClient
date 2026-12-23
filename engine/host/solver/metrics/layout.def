@@ -35,6 +35,7 @@ METRIC(bf_served,          "_layoutBfServed",         LIFETIME, "ask",  AGENT, "
 METRIC(bf_deferred,        "_layoutBfDeferred",       LIFETIME, "ask",  AGENT, "core/layout/layout_job.c", INT)
 METRIC(bf_replays,         "_layoutBfReplays",        LIFETIME, "body", AGENT, "core/layout/layout_job.c", INT)
 METRIC(body_unwinds,       "_layoutBodyUnwinds",      LIFETIME, "body", AGENT, "core/layout/layout_job.c", INT)
+METRIC(jobs_kept,          "_layoutJobsKept",         LIFETIME, "job",  AGENT, "core/layout/layout_job.c", INT)
 METRIC(jobs_step,          "_layoutJobsStep",         LIFETIME, "job",  AGENT, "core/layout/layout_job.c", INT)
 METRIC(job_rests,          "_layoutJobRests",         LIFETIME, "rest", AGENT, "core/layout/layout_job.c", INT)
 METRIC(served_across_rest, "_layoutServedAcrossRest", LIFETIME, "ask",  AGENT, "core/layout/layout_job.c", INT)

@@ -6,6 +6,7 @@
 #include "core/realm.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
+#include "core/layout/layout_job.h"   /* the inputs of the kept layout */
 #include "core/rendering/visual_update.h"
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;   /* the per-realm record (a baseline object) */
@@ -49,7 +50,7 @@ void visual_update_taken(JSContext *docctx)
     if (visual_update_pending(docctx)) vu_set(docctx, false);
 }
 
-void visual_update_document_changed(lxb_dom_document_t *doc)
+void visual_update_document_ink_changed(lxb_dom_document_t *doc)
 {
     JSContext *docctx;
 
@@ -58,6 +59,20 @@ void visual_update_document_changed(lxb_dom_document_t *doc)
     if (docctx == NULL) return;
     /* Written only on the change from clear, so a flow's run of writes captures the record once. */
     if (!visual_update_pending(docctx)) vu_set(docctx, true);
+}
+
+void visual_update_document_changed(lxb_dom_document_t *doc)
+{
+    if (doc == NULL || document_active_realm_of(lxb_dom_interface_node(doc)) == NULL) return;
+    layout_input_written();
+    visual_update_document_ink_changed(doc);
+}
+
+void visual_update_element_ink_changed(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+
+    if (node_is_connected(n)) visual_update_document_ink_changed(n->owner_document);
 }
 
 void visual_update_element_changed(lxb_dom_element_t *el)

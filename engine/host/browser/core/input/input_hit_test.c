@@ -32,7 +32,7 @@ int input_hit_test_run(JSContext *ctx, JSStepHdr *hdr, InputHitTest *h, double x
             *target = JS_NULL;
             return 0;
         }
-        h->job = layout_job_new();
+        h->job = layout_job_take();
         hit_test_begin(&h->hit, root, x, y);
     }
     rc = layout_job_fork(ctx, hdr, h->job);
@@ -52,7 +52,7 @@ int input_hit_test_run(JSContext *ctx, JSStepHdr *hdr, InputHitTest *h, double x
         return JS_STEP_YIELD;
     }
     hit = hit_test_target(&h->hit);
-    layout_job_free(h->job);
+    layout_job_release(h->job);
     h->job = NULL;
     *target = node_wrap(ctx, hit ? lxb_dom_interface_node(hit) : root);
     CHECK(!JS_IsException(*target), "input hit test: OOM wrapping the element the pointer is over");

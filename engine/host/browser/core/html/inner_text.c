@@ -928,7 +928,7 @@ static int js_inner_text_get(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     if (s->job == NULL) {
         rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
         if (rc) return rc;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
         s->acc = JS_UNDEFINED;
     }
     rc = layout_job_fork(ctx, hdr, s->job);
@@ -981,7 +981,7 @@ int inner_text_selection_run(JSContext *ctx, JSStepHdr *hdr, InnerTextRun *s, co
         if (rc) return rc;
         s->bounded = true;
         s->range = *range;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
     }
     rc = layout_job_fork(ctx, hdr, s->job);
     if (rc) return rc;
@@ -1008,7 +1008,7 @@ int inner_text_selection_run(JSContext *ctx, JSStepHdr *hdr, InnerTextRun *s, co
         *text = concolic_string_concat(ctx, s->acc, *text);
         s->acc = JS_UNDEFINED;
     }
-    layout_job_free(s->job);
+    layout_job_release(s->job);
     if (s->walk != NULL) style_change_walk_destroy(ctx, s->walk);
     js_free(ctx, s->out);
     js_free(ctx, s->texts);
