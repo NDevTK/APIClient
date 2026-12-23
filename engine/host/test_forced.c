@@ -2398,6 +2398,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framestands.h"
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
+#include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -3340,10 +3341,12 @@ TF_DOCS[] = {
     { "framestands", HTML_FRAMESTANDS },
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
+    { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
     { "keptanim", HTML_KEPTANIM },
+    { "keptclass", HTML_KEPTCLASS },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },

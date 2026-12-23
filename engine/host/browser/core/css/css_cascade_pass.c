@@ -35,6 +35,7 @@ typedef struct CpElement {
     uint32_t                  pseudo_styled;   /* the closed match's css_match_result_pseudo_styled, kept by a shed */
     bool                      match_made, cascaded_made;   /* held closed or held once, whatever a shed released */
     bool                      priced, paid;   /* `units` stand; the path has paid for them and what is above and under them */
+    bool                      matched;        /* …and are of the match since the last restyle */
     uint32_t                  units;
     uint32_t                  sheets_n;       /* how many of the record's sheet sets its match asked: */
     uint32_t                  sheets_first;   /* the first's index */
@@ -179,7 +180,7 @@ void css_cascade_record_release(CssCascadeRecord *r)
     r->doc_n = r->doc_cap = 0;
     r->flow = NULL;
     r->writes = 0;
-    r->stamped = false;
+    r->stamped = r->contained = false;
 }
 
 /* Releases one element's completed answers. A cascaded style borrows its match result's declarations, so it goes
@@ -212,7 +213,7 @@ static void cp_element_restyle(CpElement *e)
            "a kept layout's styles were let go with an author match parked; a job is kept with no question open");
     cp_element_shed(e);
     e->pseudo_styled = 0;
-    e->match_made = e->cascaded_made = e->paid = false;
+    e->match_made = e->cascaded_made = e->paid = e->matched = false;
     e->subtree_boxes = 0;
     e->containers_asked = 0;
 }
@@ -245,21 +246,23 @@ static void cp_tree_restyle(CssCascadeRecord *r, const lxb_dom_element_t *el)
 
 void css_cascade_record_restyle(CssCascadeRecord *r, lxb_dom_element_t *el)
 {
-    size_t i;
+    lxb_dom_node_t *const root = lxb_dom_interface_node(el);
 
-    if (el == NULL) {
-        for (i = 0; i < r->elem_cap; i++)
-            if (r->elem[i].el != NULL) cp_element_restyle(&r->elem[i]);
-    } else {
-        lxb_dom_node_t *const root = lxb_dom_interface_node(el);
-
-        for (lxb_dom_node_t *n = root; n != NULL; n = flat_tree_next_in(n, root, false))
-            if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) cp_tree_restyle(r, lxb_dom_interface_element(n));
-    }
+    for (lxb_dom_node_t *n = root; n != NULL; n = flat_tree_next_in(n, root, false))
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) cp_tree_restyle(r, lxb_dom_interface_element(n));
     css_scope_frames_free(r->scopes);
     r->scopes = NULL;
     r->doc_n = 0;
-    r->stamped = false;
+}
+
+bool css_cascade_record_layout_moved(CssCascadeRecord *r)
+{
+    if (r->contained) return false;
+    for (size_t i = 0; i < r->elem_cap; i++) {
+        r->elem[i].subtree_boxes = 0;
+        r->elem[i].containers_asked = 0;
+    }
+    return true;
 }
 
 struct CssAuthorSheets *css_cascade_pass_author_at(size_t i)
@@ -326,17 +329,17 @@ void css_cascade_pass_style_price(lxb_dom_element_t *el, uint64_t units)
 {
     CpElement *slot = cp_slot(cp_held(), el);
 
-    DCHECK(!slot->priced, "a style was given a second price");
+    DCHECK(!slot->matched, "a match was given a second price");
     CHECK(units <= UINT32_MAX, "an element's author match cost more units than its record holds");
     slot->units = (uint32_t)units;
-    slot->priced = true;
+    slot->priced = slot->matched = true;
 }
 
 bool css_cascade_pass_style_priced(const lxb_dom_element_t *el)
 {
     const CpElement *slot = cp_slot_of(cp_held(), el);
 
-    return slot != NULL && slot->priced;
+    return slot != NULL && slot->matched;
 }
 
 uint64_t css_cascade_pass_style_owed(lxb_dom_element_t *el)
@@ -406,11 +409,14 @@ void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *f
     visual_update_document_changed(n->owner_document);
 }
 
-void css_cascade_element_ink_state_written_at(const lxb_dom_node_t *n, const char *file, int line)
+void css_cascade_element_reach_written_at(const lxb_dom_node_t *n, const ElementTable *reached, CssPropertyReach reach,
+                                          const char *file, int line)
 {
     cp_state_write_check(n, file, line);
-    flow_running_cascade_ink_written();
-    visual_update_document_ink_changed(n->owner_document);
+    flow_running_cascade_reach_written(reached, reach == CSS_REACH_LAYOUT);
+    if (reach == CSS_REACH_LAYOUT) visual_update_document_ink_changed(n->owner_document);
+    for (size_t i = 0; reach == CSS_REACH_INK && i < reached->cap; i++)
+        if (reached->v[i] != NULL) visual_update_element_ink_changed(reached->v[i]);
 }
 
 void css_cascade_effect_written(lxb_dom_element_t *el, CssPropertyReach reach)
@@ -780,8 +786,9 @@ bool css_cascade_pass_containers_held(lxb_dom_element_t *el)
     return cp_slot(cp_held(), el)->containers_asked == layout_job_sizing_contexts()->current + 1u;
 }
 
-void css_cascade_pass_containers_hold(lxb_dom_element_t *el)
+void css_cascade_pass_containers_hold(lxb_dom_element_t *el, bool contains)
 {
+    if (contains) cp_held()->contained = true;
     cp_slot(cp_held(), el)->containers_asked = layout_job_sizing_contexts()->current + 1u;
 }
 

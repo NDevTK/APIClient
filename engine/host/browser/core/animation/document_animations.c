@@ -205,20 +205,25 @@ static bool da_cascade_generation(uint64_t *gen)
     return flow_running_cascade_writes(gen) != NULL;
 }
 
-bool document_animations_style_stale(JSContext *docctx)
+bool document_animations_style_generation(JSContext *docctx, uint64_t *gen)
 {
     JSValue record = document_animations_record(docctx), v = JS_GetPropertyStr(docctx, record, "styledGen");
-    uint64_t gen;
     double at = 0;
-    bool stale = true;
+    const bool ran = da_cascade_generation(gen) && JS_IsNumber(v);
 
-    if (da_cascade_generation(&gen) && JS_IsNumber(v)) {
-        JS_ToFloat64(docctx, &at, v);
-        stale = at != (double)gen;
-    }
+    if (ran) JS_ToFloat64(docctx, &at, v);
+    *gen = (uint64_t)at;
     JS_FreeValue(docctx, v);
     JS_FreeValue(docctx, record);
-    return stale;
+    return ran;
+}
+
+bool document_animations_style_stale(JSContext *docctx)
+{
+    uint64_t now, gen;
+
+    (void)da_cascade_generation(&now);
+    return !document_animations_style_generation(docctx, &gen) || gen != now;
 }
 
 void document_animations_style_resolved(JSContext *docctx)
