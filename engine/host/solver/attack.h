@@ -43,8 +43,8 @@ void attack_missing_json(JsonBuf *b, const AttackMissing *m, int n);
      post   `{"step":"post","route":R,"origin":O,"originOwned":W,"data":D,"after":k}`, a message act (act_list_each_post)
             posted after the first k of the person's acts, with `"frames"` and `"windows"` (listener_act_frames,
             listener_act_windows) where the document that receives it is framed by the opened one. */
-/* The open step: A is the address that the navigation of the document the attacker opens to reach the fire's
-   (attacker_window_opened) answered, with every address source the world delivered placed in its component, N the window
+/* The open step: A is the address of the document the attacker opens to reach the fire's (attacker_window_opened,
+   window_proxy_opened_address), with every address source the world delivered placed in its component, N the window
    name of a window-name delivery, and R the attacker document's address of a referrer delivery; without R the page is
    opened with no referrer (`no-referrer`), as the world's reads answered. `notAsked` lists what differs between the
    request for A and the one that fetched this document, each `{"what":"path"}` or `{"what":"query"}`, the witness
