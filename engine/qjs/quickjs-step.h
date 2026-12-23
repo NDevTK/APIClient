@@ -189,9 +189,9 @@ typedef struct JSTrampStepDef {
     /* WHAT THIS MACHINE'S COMPLETION IS, and NOTHING ELSE — the teardown asks it that one question.
      *
      * It states the completion (take the result out of the state and hand it back, or hand a throw to the
-     * context) and performs what every exit owes: 25.5.2's frame unwind, a re-entrancy guard lowered. It is
-     * called with `take_result` false on an abrupt completion and on a release alike, so that branch performs
-     * no step owed only to an abrupt completion: those are `onerror`'s.
+     * context) and performs what every exit of the algorithm owes: 25.5.2's frame unwind, a re-entrancy guard or
+     * a page's flag lowered. `take_result` false is an abrupt completion, whose own steps are `onerror`'s. A flow
+     * torn down while it is not switched in leaves no algorithm, so it never comes here: see `dropped`.
      * It does NOT release what `visit` names and it does NOT free the state block. Both of those are the SAME
      * operation for every machine, so both live in tramp_step_state_free_1, which runs them AFTER this returns.
      * A fini that frees a declared value is therefore a double free, and the free-and-null spelling of the same
@@ -228,6 +228,11 @@ typedef struct JSTrampStepDef {
        before `fini` and before the receiver is released, and never on a release: a flow torn down while it is
        not switched in performs no step of any algorithm (tramp_step_state_release). NULL when nothing is owed. */
     void     (*onerror)(JSContext *ctx, void *st);
+    /* What a state holds outside the page's state and outside `visit`, given back when its flow is torn down while it
+       is not switched in (a request the host keeps, a census row); NULL for nearly every machine. It runs in place of
+       `fini` and `onerror`. A mark the algorithm made on the page's state is an entry of the released flow's own delta
+       and goes with it, and a write here would land in another flow's world, so there is none to make. */
+    void     (*dropped)(JSContext *ctx, void *st);
     /* This machine's algorithm CATCHES an abrupt request result instead of propagating it — 27.5.1.3 step 2.g
        rejects the promise when `Get(resolution, "then")` throws, so the throw is a VALUE to it, the way
        CONT_IMPORT's is to the interpreter. Declaring it is what lets the teardown hand the exception back to
@@ -957,10 +962,6 @@ typedef void (*JSStepVisitFn)(JSContext *ctx, void *state, JSStepVisit *v);
  * than a `void *`; there is one implementation, spelled two ways because C cannot cast the function type
  * without lying about it. */
 JS_EXTERN void JS_StepVisitFree(JSContext *ctx, JSStepVisitFn visit, void *state);
-/* Whether the `fini` or `release` running now is for a flow torn down while it is not switched in. The page's state it
-   would give back (a flag its algorithm raised) is then an entry of that flow's own delta and goes with it, and a write
-   would land in another flow's world; what it holds outside the page's state is given back as at every other end. */
-JS_EXTERN bool JS_StepReleased(void);
 JS_EXTERN JSStepVisit *JS_StepFreeVisitor(void);
 
 /* WHAT THE OTHER HALF OF A TEARDOWN MAY NOT TOUCH, AS A NUMBER.

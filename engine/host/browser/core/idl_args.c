@@ -5320,6 +5320,14 @@ static JSValue idl_args_result(JSContext *ctx, void *st, bool take_result)
     return r;
 }
 
+/* The state of a flow torn down while it is not switched in (JSTrampStepDef.dropped). */
+static void idl_args_dropped(JSContext *ctx, void *st)
+{
+    const IdlMember *m = idl_member(((JSIdlArgsState *)st)->hdr.arg);
+
+    if (m->step && m->step->dropped) m->step->dropped(ctx, idl_body_state(m, st));
+}
+
 JSValue idl_dict_get(JSContext *ctx, JSValueConst dict, const char *name)
 {
     if (!JS_IsObject(dict)) return JS_UNDEFINED;
@@ -5474,6 +5482,7 @@ static int idl_method_id_all(JSContext *ctx, const IdlArgType *types, int nargs,
     idl_def(idx)->size  = idl_off_body(nargs, idl_member(idx)->conv_depth);
     idl_def(idx)->step  = js_idl_args_step;
     idl_def(idx)->fini  = idl_args_result;
+    idl_def(idx)->dropped = idl_args_dropped;
     idl_def(idx)->arg   = idx;
     idl_def(idx)->visit = js_idl_args_visit;
     idl_def(idx)->unforkable = js_idl_args_unforkable;
