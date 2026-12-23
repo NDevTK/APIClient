@@ -25,11 +25,17 @@ function verdicts(dir) {
   const rows = new Map();
   for (const shard of readdirSync(dir).filter((d) => /^shard\d$/.test(d))) {
     for (const f of readdirSync(join(dir, shard)).filter((n) => n.endsWith('.result.json.gz'))) {
+      const id = f.slice(0, -'.result.json.gz'.length);
       const { securitySinks } = JSON.parse(gunzipSync(readFileSync(join(dir, shard, f))));
-      const texts = (p) => [...new Set(securitySinks.filter(p).map((s) => `${s.sink} <- ${s.source.split(':')[0].slice(0, 46)}` +
+      if (!securitySinks) {
+        const { terminal } = JSON.parse(readFileSync(join(dir, shard, `${id}.engine.json`), 'utf8'));
+        rows.set(id, `died ${terminal.file}: ${(terminal.message ?? terminal.kind).slice(0, 160)}`);
+        continue;
+      }
+      const texts = (p) => [...new Set(securitySinks.filter(p).map((s) => `${s.sink} <- ${s.source.split(':')[0].replace(/\)\.\d+/g, ').*').slice(0, 46)}` +
         ('poc' in s ? '' : ` [${s.why ?? s.search}]`)))].sort().join('; ');
       const proven = texts((s) => 'poc' in s), reached = texts((s) => !('poc' in s));
-      rows.set(f.slice(0, -'.result.json.gz'.length), proven ? `proven ${proven}` : reached ? `reached ${reached}` : 'none');
+      rows.set(id, proven ? `proven ${proven}` : reached ? `reached ${reached}` : 'none');
     }
   }
   const chrome = join(dir, 'chrome.json'), fired = new Map();
@@ -44,11 +50,12 @@ function verdicts(dir) {
 
 function report(dir, before) {
   const now = verdicts(dir), was = before && verdicts(before), count = {};
+  const alike = (a, b) => (/\| Chrome:/.test(a) === /\| Chrome:/.test(b) ? a === b : a.split(' | Chrome:')[0] === b.split(' | Chrome:')[0]);
   for (const [id, v] of now) {
     const key = v.split(' ')[0] + (/\| Chrome: (.*)$/.exec(v)?.[0].slice(1) ?? '');
     count[key] = (count[key] ?? 0) + 1;
     if (!was) console.log(`${id} | ${v}`);
-    else if (was.get(id) !== v) console.log(`${id}\n  before ${was.get(id)}\n  now    ${v}`);
+    else if (!alike(was.get(id), v)) console.log(`${id}\n  before ${was.get(id)}\n  now    ${v}`);
   }
   console.log(Object.entries(count).map(([k, n]) => `${n} ${k}`).join(', '));
 }
