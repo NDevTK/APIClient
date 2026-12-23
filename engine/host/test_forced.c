@@ -2750,10 +2750,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/varspace.h"
 #include "fixture/zoom.h"
 #include "fixture/flowborder.h"
-#include "fixture/displaylock.h"
-#include "fixture/displaylockauto.h"
-#include "fixture/displaylockpaint.h"
-#include "fixture/backface.h"
 #include "fixture/overscroll.h"
 #include "fixture/objectposition.h"
 #include "fixture/scrollmargin.h"
@@ -3742,10 +3738,6 @@ TF_DOCS[] = {
     { "varspace", HTML_VARSPACE },
     { "zoom", HTML_ZOOM },
     { "flowborder", HTML_FLOWBORDER },
-    { "displaylock", HTML_DISPLAYLOCK },
-    { "displaylockauto", HTML_DISPLAYLOCKAUTO },
-    { "displaylockpaint", HTML_DISPLAYLOCKPAINT },
-    { "backface", HTML_BACKFACE },
     { "overscroll", HTML_OVERSCROLL },
     { "objectposition", HTML_OBJECTPOSITION },
     { "scrollmargin", HTML_SCROLLMARGIN },

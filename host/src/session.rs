@@ -2838,6 +2838,10 @@ impl Session {
             mouse: Mouse::default(),
         });
         self.environment.push_str(&display.environment);
+        if let Some(fonts) = &self.limits.fonts {
+            self.environment
+                .push_str(&environment::font_table(fonts.name()));
+        }
     }
 
     /// A re-execution of a recorded run: every instance runs under `environment`, the `api call value` lines of
@@ -5666,20 +5670,8 @@ impl Session {
     /// performs, else refused.
     fn clipboard_write(&mut self, i: usize, on: Selection, text: &str) {
         let me = &mut self.instances[i];
-        let done = if me.clipboard.take_write(on) {
-            clipboard::write_text(on, text)
-        } else {
-            Err("no act of the person's writes it".to_owned())
-        };
-        let (verb, why) = match done {
-            Ok(()) => ("@CLIPBOARDWRITTEN", None),
-            Err(why) => ("@CLIPBOARDREFUSED", Some(why)),
-        };
-        eprintln!(
-            "[host] {verb} {}",
-            serde_json::json!({"instance": me.id.0, "of": "write", "on": format!("{on:?}"), "person": me.observed,
-                               "bytes": text.len(), "why": why})
-        );
+        let whose = serde_json::json!({"instance": me.id.0, "person": me.observed});
+        clipboard_access::write(&mut me.clipboard, on, text, whose);
     }
 
     /// The zone's record of the person's act it handed instance `i` (attest_person_act), which a window's person does.
@@ -5961,6 +5953,13 @@ impl Session {
     /// person's world runs its page once and resumes nothing.
     fn residue(&self, key: &str, solving: bool) -> Option<Residue> {
         let r = self.parks.as_ref().filter(|_| solving)?.residue(key)?;
+        if environment::fonts_of(&r.environment) != environment::fonts_of(&self.environment) {
+            // Named residual. Not covered: a park made on another font table, whose text may have been laid out in fonts the
+            // machine no longer has, so its document is explored anew. Next diff builds: the table's answers and the files they
+            // named kept with the park. Absence shows as: this record after the person installs a font.
+            eprintln!("[host] @RESIDUEFONTS {}", serde_json::json!({"key": key}));
+            return None;
+        }
         eprintln!(
             "[host] @RESIDUE {}",
             serde_json::json!({"key": key, "bytes": r.recipes.len(), "writer": r.writer,

@@ -85619,35 +85619,6 @@ static JSArrayJoin *js_join_enclosing(void)
     return NULL;
 }
 
-/* Appends the unknown `piece`, consumed, to R: the known text since the last one, then the piece, each through the + hook's
-   concatenation arm, so every known piece keeps its bytes exactly as `+` composes them. 0, or -1 where it threw. */
-static int js_join_put_unknown(JSContext *ctx, JSArrayJoin *s, JSValue piece)
-{
-    JSValue prefix = string_buffer_end(&s->b);
-
-    DCHECK(js_value_is_concolic(piece), "a join appends a known value as an unknown piece of its result");
-    string_buffer_init(ctx, &s->b, 0);
-    if (JS_IsException(prefix)) { JS_FreeValue(ctx, piece); return -1; }
-    if (JS_IsUndefined(s->acc)) {
-        s->acc = prefix;
-    } else if (js_string_cat_piece(ctx, &s->acc, prefix)) {
-        JS_FreeValue(ctx, piece);
-        return -1;
-    }
-    return js_string_cat_piece(ctx, &s->acc, piece) ? -1 : 0;
-}
-
-/* Steps 3-4 and 7.a: appends sep, which is "," where the machine holds none, to R. */
-static int js_join_put_separator(JSContext *ctx, JSArrayJoin *s)
-{
-    JSString *p;
-
-    if (JS_IsUndefined(s->sep)) return string_buffer_putc8(&s->b, ',');
-    if (js_value_is_concolic(s->sep)) return js_join_put_unknown(ctx, s, js_dup(s->sep));
-    p = JS_VALUE_GET_STRING(s->sep);
-    return string_buffer_concat(&s->b, p, 0, p->len);
-}
-
 static int js_array_join_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSArrayJoin *s = st;
@@ -85705,7 +85676,7 @@ static int js_array_join_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
     if (s->hdr.stage == JOIN_SEP) {
         /* toLocaleString takes no separator: its comma is not configurable. */
         if (!locale && s->hdr.argc > 0 && !JS_IsUndefined(s->hdr.argv[0])) {
-            r = step_tostring_carry_run(ctx, &s->hdr, s->hdr.argv[0], cb_result, &s->sep, out_cb, out_argc);
+            r = step_tostring_run(ctx, &s->hdr, s->hdr.argv[0], cb_result, &s->sep, out_cb, out_argc);
             cb_result = JS_UNDEFINED;
             if (r) return r < 0 ? -1 : r;
             if (is_ta) {
@@ -85728,7 +85699,14 @@ static int js_array_join_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
                would be emitted again on every resume — which under forced preemption is every element. */
             if (s->i >= s->len)
                 break;
-            if (s->i > 0 && js_join_put_separator(ctx, s)) return -1;
+            if (s->i > 0) {
+                if (JS_IsUndefined(s->sep)) {
+                    string_buffer_putc8(&s->b, ',');
+                } else {
+                    JSString *p = JS_VALUE_GET_STRING(s->sep);   /* re-derived: a C local would be gone */
+                    string_buffer_concat(&s->b, p, 0, p->len);
+                }
+            }
             s->hdr.stage = JOIN_GET;
         }
         if (s->hdr.stage == JOIN_GET) {
@@ -85765,28 +85743,46 @@ static int js_array_join_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
             s->hdr.stage = JOIN_STR;
         }
         DCHECK(s->hdr.stage == JOIN_STR, "Array.prototype.join: unknown stage");
-        /* An unknown element is one piece of R, and so is the unknown a known element's own ToString answers. Step 7.c
-           gives "" for a nullish element where `+` gives its name, so an element whose example is nullish is derived
-           with the empty String as its example. */
+        /* AN UNKNOWN ELEMENT IS ONE PIECE OF R. Steps 7.c-d append "the empty String if element is undefined or
+           null, otherwise ToString(element)"; R so far and that piece are concatenated through the + hook's
+           concatenation arm, so every known piece around it keeps its bytes, exactly as `+` composes them. Only
+           where the element's example is nullish do the two operators differ, and there the piece is derived
+           with the empty String, step 7.c's answer, as its example. */
         {
             JSValue ex = js_concolic_operand(ctx, s->el);
-
             if (!JS_IsUninitialized(ex)) {
+                JSValue prefix, piece;
+
                 if (js_concolic_held(s->el) && (JS_IsNull(ex) || JS_IsUndefined(ex)))
-                    str = js_concolic_derive(ctx, s->el, "23.1.3.18 Array.prototype.join step 7.c",
-                                             JS_AtomToString(ctx, JS_ATOM_empty_string));
+                    piece = js_concolic_derive(ctx, s->el, "23.1.3.18 Array.prototype.join step 7.c",
+                                               JS_AtomToString(ctx, JS_ATOM_empty_string));
                 else
-                    str = js_dup(s->el);
+                    piece = js_dup(s->el);
                 JS_FreeValue(ctx, ex);
-                JS_FreeValue(ctx, cb_result);
-            } else {
-                r = step_tostring_carry_run(ctx, &s->hdr, s->el, cb_result, &str, out_cb, out_argc);
-                if (r) return r < 0 ? -1 : r;
+                DCHECK(!JS_IsUninitialized(piece), "a join element that was unknown is not one now");
+                prefix = string_buffer_end(&s->b);
+                string_buffer_init(ctx, &s->b, 0);
+                if (JS_IsException(prefix)) { JS_FreeValue(ctx, piece); return -1; }
+                if (JS_IsUndefined(s->acc)) {
+                    s->acc = prefix;
+                } else if (js_string_cat_piece(ctx, &s->acc, prefix)) {
+                    JS_FreeValue(ctx, piece);
+                    return -1;
+                }
+                if (js_string_cat_piece(ctx, &s->acc, piece))
+                    return -1;
+                JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
+                JS_FreeValue(ctx, s->el); s->el = JS_UNDEFINED;
+                s->i++;
+                s->hdr.stage = JOIN_HEAD;
+                continue;
             }
-            cb_result = JS_UNDEFINED;
         }
+        r = step_tostring_run(ctx, &s->hdr, s->el, cb_result, &str, out_cb, out_argc);
+        cb_result = JS_UNDEFINED;
+        if (r) return r < 0 ? -1 : r;
         JS_FreeValue(ctx, s->el); s->el = JS_UNDEFINED;
-        if (js_value_is_concolic(str) ? js_join_put_unknown(ctx, s, str) : string_buffer_concat_value_free(&s->b, str))
+        if (string_buffer_concat_value_free(&s->b, str))
             return -1;
         s->i++;
         s->hdr.stage = JOIN_HEAD;
@@ -85796,7 +85792,12 @@ static int js_array_join_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
     if (is_ta) {
         /* the separators for the elements a resizing separator-coercion removed */
         for (s->i = s->len > 1 ? s->len : 1; s->i < s->oldlen; s->i++) {
-            if (js_join_put_separator(ctx, s)) return -1;
+            if (JS_IsUndefined(s->sep)) {
+                string_buffer_putc8(&s->b, ',');
+            } else {
+                JSString *p = JS_VALUE_GET_STRING(s->sep);
+                string_buffer_concat(&s->b, p, 0, p->len);
+            }
         }
     }
     /* string_buffer_end NULLs the buffer on every path that consumed it and leaves it intact on the error

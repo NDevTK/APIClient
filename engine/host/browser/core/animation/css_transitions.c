@@ -261,15 +261,22 @@ static void ct_field_put(CtText *t, const CtField *f)
     ct_text_put(t, f->v, f->n);
 }
 
-/* The listed properties whose computed value reads another property of their element, as { read, reader }:
-   css-backgrounds-3 §3.3's border widths are 0 under a style of `none`, a `font-size` a generic family sets reads
-   `font-family`, and css-sizing-4 §5.1's intrinsic sizes gain an `auto` beside `content-visibility: auto`. */
-static const char *const CT_READS[][2] = {
-    { "border-top-style", "border-top-width" },       { "border-right-style", "border-right-width" },
-    { "border-bottom-style", "border-bottom-width" }, { "border-left-style", "border-left-width" },
-    { "font-family", "font-size" },                   { "content-visibility", "contain-intrinsic-width" },
-    { "content-visibility", "contain-intrinsic-height" },
-};
+/* The listed property whose computed value reads the undeclared property's own neighbour `name`: css-backgrounds-3 §3.3's
+   border widths are 0 under a style of `none`, and a `font-size` a generic family sets reads `font-family`. NULL for a
+   property no other reads. */
+static const char *ct_reader_of(const char *name)
+{
+    static const char *const READS[][2] = {
+        { "border-top-style", "border-top-width" },       { "border-right-style", "border-right-width" },
+        { "border-bottom-style", "border-bottom-width" }, { "border-left-style", "border-left-width" },
+        { "font-family", "font-size" },
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof READS / sizeof READS[0]; i++)
+        if (strcmp(READS[i][0], name) == 0) return READS[i][1];
+    return NULL;
+}
 
 /* The listed properties whose value on `el` its own declarations decide. */
 static void ct_declared(lxb_dom_element_t *el, CtSet *own)
@@ -278,14 +285,12 @@ static void ct_declared(lxb_dom_element_t *el, CtSet *own)
     uint32_t at = 0;
 
     while (cssom_cascaded_next(el, &at, &name)) {
+        const char *reader = ct_reader_of(name);
         int k = css_interpolation_property_index(name);
-        size_t i;
 
         /* `border` resets `border-image-*`, longhands outside the supported set. */
         if (k >= 0 && ct_supported(name)) ct_set_add(own, (size_t)k);
-        for (i = 0; i < sizeof CT_READS / sizeof CT_READS[0]; i++)
-            if (strcmp(CT_READS[i][0], name) == 0)
-                ct_set_add(own, (size_t)css_interpolation_property_index(CT_READS[i][1]));
+        if (reader != NULL) ct_set_add(own, (size_t)css_interpolation_property_index(reader));
     }
 }
 
@@ -356,7 +361,7 @@ static void ct_style_differs(const char *a, const char *b, CtSet *out)
 }
 
 /* A dev build reads every listed property of the first, second, fourth, ... element an event updates and compares: a computed
-   value that depends on another property of its element, which CT_READS does not name, shows here. */
+   value that depends on another property of its element, which ct_reader_of does not name, shows here. */
 static void ct_style_check(lxb_dom_element_t *el, const char *style)
 {
 #if APICLIENT_DEV
@@ -374,7 +379,7 @@ static void ct_style_check(lxb_dom_element_t *el, const char *style)
             now = ct_value(el, name);
             held = ct_style_value(el, style, k);
             DCHECKF(strcmp(now, held) == 0, "a before-change style says `%s: %s` where the element computes `%s`: name what "
-                    "the value reads in CT_READS", name, held, now);
+                    "the value reads in ct_reader_of", name, held, now);
             free(now);
             free(held);
         }

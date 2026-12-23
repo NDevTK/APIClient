@@ -72,11 +72,4 @@ bool css_transform_creates_context(lxb_dom_element_t *el);
    children participate in it. */
 bool css_transform_style_used_preserve_3d(lxb_dom_element_t *el);
 
-/* css-transforms-2 §4.1.2 "3D Rendering Contexts": `el`, a box a transform applies to, "participates in a 3D rendering context",
-   its parent's used `transform-style` being `preserve-3d`. */
-bool css_transform_in_3d_context(lxb_dom_element_t *el);
-
-/* Whether §10 "The backface-visibility Property" hides `el`'s back face: a computed `hidden` on a transformable box. */
-bool css_transform_hides_backface(lxb_dom_element_t *el);
-
 #endif
