@@ -104,11 +104,11 @@ static StList st_list(lxb_dom_element_t *el, lxb_dom_element_t *style, const cha
 
 /* The ascent over the baseline `kind` names in a font of ascent `a` and descent `d` at `size`: Blink's
    FontMetrics::FloatAscentInternal, `auto` the alphabetic one. */
-static double st_ascent_over(CssKeyword kind, double a, double d, double size)
+static double st_ascent_over(CssKeyword kind, FontId font, double a, double d, double size)
 {
     switch (kind) {
     case CSS_KEYWORD_MIDDLE:
-        return a - font_metrics_x_height_em() * size / 2;
+        return a - font_metrics_x_height_em(font) * size / 2;
     case CSS_KEYWORD_CENTRAL:
         return (a + d) / 2;
     case CSS_KEYWORD_HANGING:
@@ -147,10 +147,10 @@ static void st_baselines(const StText *t, StBox *b)
     else if (shift.keyword == CSS_KEYWORD_SUPER) up = (b->above + b->below) / 2;
     if (b->parent != ST_NONE) up += t->box[b->parent].raised;
     b->raised = up;
-    over = st_ascent_over(dominant, b->above, b->below, size);
+    over = st_ascent_over(dominant, font, b->above, b->below, size);
     b->under = b->above - over;
     if (align != CSS_KEYWORD_AUTO && align != CSS_KEYWORD_BASELINE)
-        b->lowered = over - st_ascent_over(align, b->above, b->below, size);
+        b->lowered = over - st_ascent_over(align, font, b->above, b->below, size);
 }
 
 /* ---- the text ------------------------------------------------------------------------------------------------ */
