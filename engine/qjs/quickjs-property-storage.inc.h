@@ -52,11 +52,8 @@ static JSProperty *add_property(JSContext *ctx,
     return &p->prop[p->shape->prop_count - 1];
 }
 
-/* can be called on JS_CLASS_ARRAY, JS_CLASS_ARGUMENTS or
-   JS_CLASS_MAPPED_ARGUMENTS objects. return < 0 if memory alloc
-   error. */
-static no_inline __exception int convert_fast_array_to_array(JSContext *ctx,
-                                                             JSObject *p)
+/* The storage half of convert_fast_array_to_array, which a COW swap runs by itself. */
+static __exception int js_array_spill_elements(JSContext *ctx, JSObject *p)
 {
     JSProperty *pr;
     JSShape *sh;
@@ -98,6 +95,61 @@ static no_inline __exception int convert_fast_array_to_array(JSContext *ctx,
     p->u.array.u1.size = 0;
     p->fast_array = 0;
     return 0;
+}
+
+/* can be called on JS_CLASS_ARRAY, JS_CLASS_ARGUMENTS or
+   JS_CLASS_MAPPED_ARGUMENTS objects. return < 0 if memory alloc
+   error. An Array's `length` slot is captured first, since its entry holds the storage (JS_ArrayStorage). */
+static no_inline __exception int convert_fast_array_to_array(JSContext *ctx,
+                                                             JSObject *p)
+{
+    if (p->class_id == JS_CLASS_ARRAY)
+        cow_capture(ctx, js_object_value(p), JS_ATOM_length);
+    return js_array_spill_elements(ctx, p);
+}
+
+int JS_ArrayStorage(JSContext *ctx, JSValueConst obj, JSAtom atom)
+{
+    (void)ctx;
+    if (atom != JS_ATOM_length || !js_tag_is_object_cell(JS_VALUE_GET_TAG(obj)) ||
+        JS_VALUE_GET_OBJ(obj)->class_id != JS_CLASS_ARRAY)
+        return -1;
+    return JS_VALUE_GET_OBJ(obj)->fast_array;
+}
+
+void JS_ArraySetStorage(JSContext *ctx, JSValueConst obj, bool dense)
+{
+    JSObject *p = JS_VALUE_GET_OBJ(obj);
+    JSValue *tab;
+    uint32_t n = 0;
+
+    DCHECK(JS_ArrayStorage(ctx, obj, JS_ATOM_length) >= 0, "a COW swap set the element storage of no Array");
+    if (p->fast_array == dense)
+        return;
+    if (!dense) {
+        CHECK(js_array_spill_elements(ctx, p) == 0, "OOM giving a flow back the element storage it converted");
+        return;
+    }
+    for (int i = 0; i < p->shape->prop_count; i++)
+        n += __JS_AtomIsTaggedInt(get_shape_prop(p->shape)[i].atom);
+    tab = js_malloc(ctx, sizeof(*tab) * max_uint32(n, 1));
+    CHECK(tab, "OOM putting an array's elements back into the dense storage its siblings stand on");
+    for (uint32_t i = 0; i < n; i++) {
+        JSProperty *pr;
+        JSShapeProperty *prs = find_own_property(&pr, p, __JS_AtomFromUInt32(i));
+
+        CHECK(prs && (prs->flags & (JS_PROP_C_W_E | JS_PROP_TMASK)) == JS_PROP_C_W_E,
+              "an array whose baseline is dense was restored with an element that is a hole, an accessor or not "
+              "writable: a write to it was not captured");
+        tab[i] = js_dup(pr->u.value);
+    }
+    for (uint32_t i = 0; i < n; i++)
+        CHECK(delete_property(ctx, p, __JS_AtomFromUInt32(i), /*as_slot*/true) >= 0,
+              "OOM reshaping an array whose elements go back to dense storage");
+    p->u.array.u.values = tab;
+    p->u.array.count = n;
+    p->u.array.u1.size = max_uint32(n, 1);
+    p->fast_array = 1;
 }
 
 /* THE OPERATION AND THE STORAGE, ONE BODY, and `as_slot` says which of the two this call is.
@@ -188,6 +240,9 @@ static int delete_property(JSContext *ctx, JSObject *p, JSAtom atom, bool as_slo
             uint32_t idx;
             if (JS_AtomIsArrayIndex(ctx, &idx, atom) &&
                 idx < p->u.array.count) {
+                DCHECK(!as_slot || p->class_id != JS_CLASS_ARRAY,
+                       "a COW swap removed a dense element as a property: JS_ArrayTruncateDense removes one, and an "
+                       "array the flow converted is converted before its slots are applied (JS_ArraySetStorage)");
                 if (p->class_id == JS_CLASS_ARRAY ||
                     p->class_id == JS_CLASS_ARGUMENTS ||
                     p->class_id == JS_CLASS_MAPPED_ARGUMENTS) {
