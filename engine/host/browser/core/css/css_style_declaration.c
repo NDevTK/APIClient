@@ -6012,6 +6012,11 @@ char *cssom_parse_a_css_value(const char *name, const char *value)
     return cssd_parse_value_in(name, value, LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
+char *cssom_parse_a_css_value_exact(const char *name, const char *value)
+{
+    return cssd_parse_value_in(name, value, LXB_CSS_NUMBER_FORM_EXACT);
+}
+
 /* §6.6.1's SET A CSS DECLARATION, over the block's declarations. Its constraints are the whole algorithm — the
    spec states no steps at all, only what must hold afterwards — and this is the second of the two algorithms
    its own note offers, which is also what both shipping engines do: the target declaration keeps the POSITION

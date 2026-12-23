@@ -17894,6 +17894,8 @@ static void engine_park_shed_stub(JSContext *ctx, Flow *f)
  * reaches a member, since the step answers ENGINE_STEP_PARKING and the ABI's intake refuses until DONE. So the
  * registry the cursor stands in keeps its members and their order, which `members` asserts at every step. */
 typedef enum { PARK_IDLE = 0, PARK_RESTORES, PARK_CUTS, PARK_VISITS, PARK_WRITES } ParkPhase;
+/* The members resting on the host as the park began to write, since a stub made after its write rests on nobody. */
+static long g_park_stood_owed;
 static struct {
     ParkPhase phase;
     int next;       /* the registry position the phase resumes at */
@@ -17998,6 +18000,7 @@ static bool engine_park_step(JSContext *ctx)
         }
         engine_retract_operations(ctx);
         cold_park_begin();
+        g_park_stood_owed = flow_host_owed_count();
         g_park.phase = PARK_WRITES;
         return false;
     }
@@ -21980,6 +21983,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->park_moved_stubs   = g_park_moved_stubs;
     out->park_moved_segs    = g_park_moved_segs;
     out->park_given_back    = g_park_given_back;
+    out->host_owed          = g_park_given_back ? g_park_stood_owed : flow_host_owed_count();
     out->park_shed_stubs    = g_park_shed_stubs;
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;

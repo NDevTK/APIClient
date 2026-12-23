@@ -233,6 +233,19 @@ static void cv_chain_free(CvChain *c)
    one where there is one: a property this file models goes to `css_computed_value`, and a property it does not
    takes its computed value to BE its specified value (css_computed_value.h says why that is the majority of
    CSS's own `Computed value:` lines and what ends the assumption), which is this same entry one node up. */
+/* `s` less the white space around its value, which css-syntax-3 §5.4.1 "Parse something according to a CSS grammar" matches
+   without: a var() whose fallback is empty leaves it. Takes `s` and returns it. */
+static char *cv_trimmed(char *s)
+{
+    static const char SPACE[] = " \t\n\r\f";
+    size_t from = strspn(s, SPACE), n = strlen(s + from);
+
+    while (n > 0 && strchr(SPACE, s[from + n - 1]) != NULL) n--;
+    memmove(s, s + from, n);
+    s[n] = '\0';
+    return s;
+}
+
 /* CSS Cascade §6's cascaded value with css-variables-1 §3's SUBSTITUTION already performed — see the
    definition below for why every one of this file's four cascaded-value reads goes through it. */
 static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name);
@@ -386,15 +399,26 @@ static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
     if (!css_var_references(cascaded)) return cascaded;
     sub = css_custom_property_substitute(el, cascaded);
     free(cascaded);
-    /* css-values-5 "Invalid Substitution"'s "Parse result according to prop’s grammar" step, for a longhand
-       whose grammar core/css/css_shorthand.h owns: the parse let the `var()` through unjudged. A row typed by
-       its own computed-value rule (a length, a keyword) answers the same step in its parse. */
+    /* css-values-5 "Invalid Substitution"'s "Parse result according to prop’s grammar" step: the parse let the `var()`
+       through unjudged. A longhand of core/css/css_shorthand.h's grammars is asked there, and one computed as text is
+       parsed as its declaration would be, since its readers take the canonical serialization. A row typed by its own
+       computed-value rule (a length, a keyword) answers the step in that parse. */
     if (sub != NULL && css_shorthand_validates_longhand(name)) {
         out = css_shorthand_longhand_value(name, sub);
-        free(sub);
-        sub = out;
+    } else if (sub != NULL && css_computed_models(name) &&
+               css_property_shape(css_property_id_of(name)) == CSS_COMPUTED_SHAPE_TEXT) {
+        out = cssom_parse_a_css_value_exact(name, sub);
+    } else {
+        /* A literal below the property's range is outside its grammar, which only a declaration's own parse refuses. */
+        if (sub != NULL && cv_trimmed(sub)[0] == '-' && strtod(sub, NULL) < 0.0 && css_computed_models(name) &&
+            css_property_range(css_property_id_of(name)) == CSS_RANGE_NON_NEGATIVE) {
+            free(sub);
+            sub = NULL;
+        }
+        return sub != NULL ? sub : css_cv_strdup("unset");
     }
-    return sub != NULL ? sub : css_cv_strdup("unset");
+    free(sub);
+    return out != NULL ? out : css_cv_strdup("unset");
 }
 
 /* ---- CSS Display §2.7 and §2.8's computed value ----------------------------------------------------------- */
