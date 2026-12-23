@@ -1,5 +1,6 @@
 /* css-shapes-1 §3's `<basic-shape>` and css-masking-1 §5.1's clip-path grammar. See css_basic_shape.h. */
 #include <ctype.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,11 +10,13 @@
 
 #include "check.h"
 #include "core/css/css_basic_shape.h"
+#include "core/css/css_computed_value.h"
 #include "core/css/css_dimension.h"
 #include "core/css/css_length.h"
 #include "core/css/css_math.h"
 #include "core/css/css_position_value.h"
 #include "core/css/css_shorthand.h"
+#include "core/svg/svg_geometry.h"
 
 /* One component value of a function's arguments, with `,` and `/` each a token of their own. */
 typedef struct { const char *s; size_t n; } BsTok;
@@ -166,19 +169,17 @@ static bool bs_rect_family(const char *fn, const BsTok *t, int k)
     return true;
 }
 
-/* circle() and ellipse(): css-images-4's `<radial-size> = <radial-extent>{1,2} | <length-percentage
-   [0,∞]>{1,2}`, of which circle() admits one component, then `[ at <position> ]?`. */
+/* circle() and ellipse(): `<radial-size>? [ at <position> ]?`. Chrome 159.0.8154.112 admits of css-images-4's `<radial-size>` a
+   length or a side for a circle, two of either for an ellipse, and no corner. */
 static bool bs_radial(bool circle, const BsTok *t, int k)
 {
-    static const char *const EXTENT[] = { "closest-corner", "closest-side", "farthest-corner", "farthest-side" };
-    int a = bs_find(t, k, "at"), i, extents = 0;
+    static const char *const EXTENT[] = { "closest-side", "farthest-side" };
+    int a = bs_find(t, k, "at"), i;
 
-    if (a > (circle ? 1 : 2)) return false;
+    if (a != 0 && a != (circle ? 1 : 2)) return false;
     for (i = 0; i < a; i++) {
-        if (bs_is_any(t[i], EXTENT, COUNTOF(EXTENT))) extents++;
-        else if (!bs_length(t[i], true, true)) return false;
+        if (!bs_is_any(t[i], EXTENT, COUNTOF(EXTENT)) && !bs_length(t[i], true, true)) return false;
     }
-    if (extents != 0 && extents != a) return false;
     return a == k || bs_position(t + a + 1, k - a - 1);
 }
 
@@ -405,4 +406,205 @@ char *css_clip_path_specified(const char *value)
     memcpy(out + t[0].n + 1, t[1].s, t[1].n);
     out[len] = '\0';
     return out;
+}
+
+void css_clip_path_parts(const char *computed, CssClipPathParts *out)
+{
+    BsTok t[2];
+    int k = bs_tokens(computed, strlen(computed), t, 2);
+
+    DCHECKF(k == 1 || k == 2, "the computed `clip-path: %s` is not the one or two components its grammar admits", computed);
+    memset(out, 0, sizeof *out);
+    for (int i = 0; i < k; i++) {
+        if (bs_url(t[i])) out->url = true;
+        else if (bs_geometry_box(t[i])) { out->box = t[i].s; out->box_n = t[i].n; }
+        else if (css_basic_shape_is(t[i].s, t[i].n)) { out->shape = t[i].s; out->shape_n = t[i].n; }
+    }
+}
+
+/* ---- the used shape -------------------------------------------------------------------------------------------- */
+
+/* Length `t` declared on `el` in pixels, a percentage of `basis`. */
+static double bs_px(lxb_dom_element_t *el, BsTok t, double basis)
+{
+    char *text = bs_dup(t);
+    CssLength len;
+    bool ok = css_computed_length_text_on(el, text, &len);
+
+    DCHECKF(ok, "`%s` of a basic shape is not the <length-percentage> its grammar admitted", text);
+    free(text);
+    if (!ok) return 0.0;
+    return len.kind == CSS_LENGTH_ABSOLUTE ? len.px.px : css_length_resolve_pct(len, css_px(basis)).px;
+}
+
+/* `t`'s one to four values for the top, right, bottom and left, or a radius's four corners, as css-backgrounds-3 §4.1 expands
+   both. */
+static void bs_four(lxb_dom_element_t *el, const BsTok *t, int k, const double basis[4], double out[4])
+{
+    static const int FROM[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 1, 2, 1 }, { 0, 1, 2, 3 } };
+
+    for (int i = 0; i < 4; i++) out[i] = bs_px(el, t[FROM[k - 1][i]], basis[i]);
+}
+
+/* `round <'border-radius'>` over the shape's rectangle, its percentages of the reference box `w` by `h`, reduced where two
+   curves overlap (css-backgrounds-3 §4.5 "Overlapping Curves"). */
+static void bs_used_radii(lxb_dom_element_t *el, const BsTok *t, int k, double w, double h, CssBasicShapeUsed *out)
+{
+    int slash = bs_find(t, k, "/");
+    const double bw[4] = { w, w, w, w }, bh[4] = { h, h, h, h };
+    double rx[4], ry[4], f = 1.0;
+
+    bs_four(el, t, slash, bw, rx);
+    if (slash < k) bs_four(el, t + slash + 1, k - slash - 1, bh, ry);
+    else bs_four(el, t, slash, bh, ry);
+    for (int c = 0; c < 4; c++) {
+        rx[c] = fmax(0.0, rx[c]);
+        ry[c] = fmax(0.0, ry[c]);
+    }
+    for (int c = 0; c < 4; c += 2) {
+        double side = rx[c] + rx[c + 1], end = ry[c == 0 ? 0 : 1] + ry[c == 0 ? 3 : 2];
+
+        if (side > out->rect[2]) f = fmin(f, out->rect[2] / side);
+        if (end > out->rect[3]) f = fmin(f, out->rect[3] / end);
+    }
+    for (int c = 0; c < 4; c++) {
+        out->radii[c][0] = rx[c] * f;
+        out->radii[c][1] = ry[c] * f;
+    }
+}
+
+static void bs_used_rect(lxb_dom_element_t *el, const char *fn, const BsTok *t, int k, const double box[4],
+                         CssBasicShapeUsed *out)
+{
+    const double w = box[2], h = box[3], basis[4] = { h, w, h, w };
+    int r = bs_find(t, k, "round");
+    double e[4];   /* the top, right, bottom and left insets */
+
+    if (strcmp(fn, "inset") == 0) {
+        bs_four(el, t, r, basis, e);
+    } else if (strcmp(fn, "xywh") == 0) {
+        e[3] = bs_px(el, t[0], w);
+        e[0] = bs_px(el, t[1], h);
+        e[1] = w - e[3] - fmax(0.0, bs_px(el, t[2], w));
+        e[2] = h - e[0] - fmax(0.0, bs_px(el, t[3], h));
+    } else {
+        /* §3.1's rect(): edges from the box's top and left, `auto` the box's own; "The second (right) and third
+           (bottom) values are floored by the fourth (left) and second (top) values, respectively." */
+        for (int i = 0; i < 4; i++) e[i] = bs_is(t[i], "auto") ? (i == 1 ? w : i == 2 ? h : 0.0) : bs_px(el, t[i], basis[i]);
+        e[1] = w - fmax(e[1], e[3]);
+        e[2] = h - fmax(e[2], e[0]);
+    }
+    out->rect[0] = box[0] + e[3];
+    out->rect[1] = box[1] + e[0];
+    out->rect[2] = fmax(0.0, w - e[1] - e[3]);
+    out->rect[3] = fmax(0.0, h - e[0] - e[2]);
+    if (r < k) bs_used_radii(el, t + r + 1, k - r - 1, w, h, out);
+}
+
+/* css-images-3 §3.2.1's `<radial-size>` of a circle or an ellipse centred `at` in the box `w` by `h`, `closest-side` where
+   none is given. */
+static void bs_used_radius(lxb_dom_element_t *el, bool circle, const BsTok *t, int a, const double at[2], double w, double h,
+                           double r[2])
+{
+    const double near[2] = { fmin(fabs(at[0]), fabs(w - at[0])), fmin(fabs(at[1]), fabs(h - at[1])) };
+    const double far[2] = { fmax(fabs(at[0]), fabs(w - at[0])), fmax(fabs(at[1]), fabs(h - at[1])) };
+    const double diagonal = sqrt(w * w + h * h) / sqrt(2.0);
+
+    for (int k = 0; k < 2; k++) {
+        const BsTok *v = a > k ? &t[k] : a > 0 ? &t[0] : NULL;
+        bool farthest = v != NULL && bs_is(*v, "farthest-side");
+
+        if (v != NULL && !farthest && !bs_is(*v, "closest-side"))
+            r[k] = fmax(0.0, bs_px(el, *v, circle ? diagonal : k == 0 ? w : h));
+        else if (circle)
+            r[k] = farthest ? fmax(far[0], far[1]) : fmin(near[0], near[1]);
+        else
+            r[k] = farthest ? far[k] : near[k];
+    }
+}
+
+static void bs_used_radial(lxb_dom_element_t *el, bool circle, const BsTok *t, int k, const double box[4],
+                           CssBasicShapeUsed *out)
+{
+    int a = bs_find(t, k, "at");
+    double at[2] = { box[2] / 2.0, box[3] / 2.0 }, r[2];
+
+    if (a < k) {
+        const char *s = t[a + 1].s;
+        CssLength p[2];
+        bool ok = css_computed_position_text_on(el, s, (size_t)(t[k - 1].s + t[k - 1].n - s), p);
+
+        DCHECKF(ok, "`%.*s` of a basic shape is not the <position> its grammar admitted", (int)t[a + 1].n, s);
+        for (int i = 0; ok && i < 2; i++)
+            at[i] = p[i].kind == CSS_LENGTH_ABSOLUTE ? p[i].px.px : css_length_resolve_pct(p[i], css_px(box[2 + i])).px;
+    }
+    bs_used_radius(el, circle, t, a, at, box[2], box[3], r);
+    out->rect[0] = box[0] + at[0] - r[0];
+    out->rect[1] = box[1] + at[1] - r[1];
+    out->rect[2] = 2.0 * r[0];
+    out->rect[3] = 2.0 * r[1];
+    for (int c = 0; c < 4; c++) memcpy(out->radii[c], r, sizeof r);
+}
+
+static void bs_used_polygon(lxb_dom_element_t *el, const BsTok *t, int k, const double box[4], CssBasicShapeUsed *out)
+{
+    bool first = true;
+    int i = 0;
+
+    if (bs_fill_rule(t[0]) || bs_is(t[0], "round")) {
+        out->evenodd = bs_is(t[0], "evenodd");
+        i = bs_find(t, k, ",") + 1;
+    }
+    for (; i + 1 < k; i += 3) {
+        double x = box[0] + bs_px(el, t[i], box[2]), y = box[1] + bs_px(el, t[i + 1], box[3]);
+
+        if (first) raster_path_move_to(&out->path, x, y);
+        else raster_path_line_to(&out->path, x, y);
+        first = false;
+    }
+    raster_path_close_path(&out->path);
+}
+
+static void bs_used_path(const BsTok *t, int k, const double box[4], CssBasicShapeUsed *out)
+{
+    const double m[6] = { 1.0, 0.0, 0.0, 1.0, box[0], box[1] };
+    char *d = bs_dup((BsTok){ t[k - 1].s + 1, t[k - 1].n - 2 });
+    RasterPath p;
+
+    out->evenodd = k > 1 && bs_is(t[0], "evenodd");
+    raster_path_init(&p);
+    svg_geometry_path_data(d, &p);
+    raster_path_append_mapped(&out->path, p.v, p.n, m);
+    raster_path_free(&p);
+    free(d);
+}
+
+bool css_basic_shape_used(lxb_dom_element_t *el, const char *text, size_t n, const double box[4], CssBasicShapeUsed *out)
+{
+    const char *open = memchr(text, '(', n);
+    char name[8] = { 0 };
+    size_t name_n = (size_t)(open - text);
+    bool ok = true;
+    BsTok *t;
+    int k;
+
+    DCHECKF(css_basic_shape_is(text, n), "`%.*s` is not one <basic-shape>", (int)n, text);
+    for (size_t i = 0; i < name_n; i++) name[i] = (char)tolower((unsigned char)text[i]);
+    t = lexbor_malloc(sizeof *t * (n + 1));
+    CHECK(t != NULL, "css-shapes-1 §3.1: OOM splitting a basic shape's arguments");
+    k = bs_tokens(open + 1, n - name_n - 2, t, (int)n + 1);
+    memset(out, 0, sizeof *out);
+    raster_path_init(&out->path);
+    out->is_path = strcmp(name, "polygon") == 0 || strcmp(name, "path") == 0;
+    if (strcmp(name, "polygon") == 0) bs_used_polygon(el, t, k, box, out);
+    else if (strcmp(name, "path") == 0) bs_used_path(t, k, box, out);
+    else if (strcmp(name, "circle") == 0 || strcmp(name, "ellipse") == 0) bs_used_radial(el, name[0] == 'c', t, k, box, out);
+    else if (strcmp(name, "shape") != 0) bs_used_rect(el, name, t, k, box, out);
+    else {
+        DFAIL("css-shapes-1 §3.1.1's shape() has no used shape: BUILD its commands onto the path");
+        raster_path_free(&out->path);
+        ok = false;
+    }
+    free(t);
+    return ok;
 }

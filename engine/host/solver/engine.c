@@ -109,6 +109,7 @@
 #include "solver/novelty.h"     /* the identity set novelty_free gives back beside the @H surface */
 #include "solver/metrics.h"     /* the agent's metrics block, released with the agent */
 #include "solver/source_cut.h"  /* the snapshots a first read of an attacker source leaves */
+#include "solver/cow_audit.h"   /* a fixture run's check of each turn's writes to shared state */
 #include "check.h"
 #include "solver/pick_ledger.h"   /* the observer of every dispatch and its tenure */
 #include "solver/lineage.h"      /* the requests a tagged member's lineage parks */
@@ -697,6 +698,21 @@ static JSValue request_metadata_hold(JSContext *ctx, const CspRequestMetadata *m
     return out;
 }
 
+static void engine_reply_owe_sent(JSContext *ctx, Flow *f, JSValueConst e, int64_t sent);
+/* When the running flow `f`'s request was sent, on its reply clock: now, or at the beginning of the speculative
+   parser that found the element it is for. Of what the standing span's markup asks for, a speculative parser finds the
+   requests of script, link and img elements; an image button's, asked for in a task of its own, is not carried. */
+static int64_t engine_request_sent(const Flow *f, const FetchRequest *req)
+{
+    static const char *const found[] = { "script", "link", "img" };
+    int64_t at = engine_speculative_at();
+
+    if (at == ENGINE_NOT_SPECULATED || req->initiator_type == NULL) return engine_reply_clock(f);
+    for (size_t i = 0; i < sizeof found / sizeof *found; i++)
+        if (!strcmp(req->initiator_type, found[i])) return at;
+    return engine_reply_clock(f);
+}
+
 static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const FetchRequest *req)
 {
     JSValue reply = JS_UNDEFINED;
@@ -981,7 +997,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
                 break;
             }
         }
-        engine_reply_owe(ctx, f, e);
+        engine_reply_owe_sent(ctx, f, e, engine_request_sent(f, req));
         /* A park its trail answers waits for its record as for the zone's answer (engine_trail_land). Its due point
            is its ask's reply clock, path state, so the replay asks where its recording did; a replay that asks
            elsewhere has already left its path, and engine_trail_land would find it waiting where its record does
@@ -2409,6 +2425,14 @@ static char *send_record_str(JSContext *ctx, JSValueConst q, const char *k) {
     return out;
 }
 
+/* The field of an op that begins at `from` and ends at the next tab, owned. */
+static char *send_op_field(const char *from) {
+    char *out = reclaim_strndup(from, strcspn(from, "\t"));
+
+    CHECK(out != NULL, "engine: OOM reading a field of a document load's request");
+    return out;
+}
+
 /* The identity of the network send rendezvous `op` names, read off the op as the engine wrote it, into `k`, whose
    six strings are malloc'd and the caller's (host_send_key_free). */
 static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
@@ -2419,32 +2443,29 @@ static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
 
     if (!strncmp(op, "document.fetch\t", 15)) {
         /* HTML §7.4.5's request, named by the fields the load job's op states after the incoming Document's name,
-           which names no part of the request: `navigate` mode with credentials `include`, its referrer `client`,
-           the op's referrer policy (the fifth field), its method (the sixth), its body (the eighth: `-` for null,
-           else base64) and its address (the remainder past the ninth tab, navigable.c's grammar). The ninth, the token
-           of the redirect it follows, is one session's name and no part of the request. */
-        const char *f = strchr(op + 15, '\t'), *at[9];
+           which names no part of the request (navigable.c's nav_load_fetch_op): `navigate` mode with credentials
+           `include`, and the op's own below. The token of the redirect it follows is one session's name and no part of
+           the request. */
+        enum { REACH, DRIVEN, PINNED, DESTINATION, POLICY, REFERRER, METHOD, CONTENT_TYPE, BODY, REDIRECT, FIELDS };
+        const char *f = strchr(op + 15, '\t'), *at[FIELDS];
 
         CHECKF(f != NULL, "a document.fetch op carries nothing after the incoming Document's name: `%.80s`", op);
         f++;
-        for (int t = 0; t < 9; t++) {
+        for (int t = 0; t < FIELDS; t++) {
             at[t] = f;
             f = strchr(f, '\t');
-            CHECKF(f != NULL, "a document.fetch op carries fewer than ten fields: `%.80s`", op);
+            CHECKF(f != NULL, "a document.fetch op carries too few fields: `%.80s`", op);
             f++;
         }
         DCHECK(*f != '\0', "a document.fetch op names no address");
-        method = reclaim_malloc((size_t)(at[6] - at[5]));
-        policy = reclaim_malloc((size_t)(at[5] - at[4]));
-        mode = reclaim_strdup("navigate"); referrer = reclaim_strdup("client");
+        method = send_op_field(at[METHOD]);
+        policy = send_op_field(at[POLICY]);
+        referrer = send_op_field(at[REFERRER]);
+        mode = reclaim_strdup("navigate");
         cred = reclaim_strdup("include"); url = reclaim_strdup(f);
-        CHECK(method && mode && referrer && cred && url && policy, "engine: OOM naming a document load's request");
-        memcpy(method, at[5], (size_t)(at[6] - at[5]) - 1);
-        method[at[6] - at[5] - 1] = '\0';
-        memcpy(policy, at[4], (size_t)(at[5] - at[4]) - 1);
-        policy[at[5] - at[4] - 1] = '\0';
-        b64_n = (size_t)(at[8] - at[7]) - 1;
-        if (!(b64_n == 1 && at[7][0] == '-')) b64 = at[7];
+        CHECK(mode && cred && url, "engine: OOM naming a document load's request");
+        b64_n = (size_t)(at[REDIRECT] - at[BODY]) - 1;
+        if (!(b64_n == 1 && at[BODY][0] == '-')) b64 = at[BODY];
     } else {
         const char *rec = op + 9;
 
@@ -6780,7 +6801,7 @@ static void flow_report_timing(JSContext *ctx, const Flow *f, JSValueConst p, JS
     CHECK(t != NULL && (u != NULL || !JS_IsString(url)), "OOM reading what a resource timing entry names");
     if (concolic_is(url) || (u != NULL && (!strncmp(u, "http:", 5) || !strncmp(u, "https:", 6)))) {
         end = event_loop_moment_at(ctx, landed);
-        start = pending_get(p, PEND_ASKED_AT);
+        start = pending_get(p, PEND_SENT_AT);
         if (JS_IsUndefined(start)) start = JS_DupValue(ctx, end);   /* answered inside its park */
         resource_timing_mark(doc_realm((uint32_t)pending_get_int(p, PEND_DOC)),
                              &(ResourceTimingReport){ url, t, start, end, pv, false });
@@ -7488,10 +7509,41 @@ static int64_t engine_reply_clock_resumed(const Flow *f) {
     return f->resume_armed && parked > at ? parked : at;
 }
 
-void engine_reply_owe(JSContext *ctx, Flow *f, JSValueConst e) {
+/* The due point of an answer whose request was sent at `sent` on `f`'s reply clock and is asked for now: an answer
+   the network brought before the ask is taken at the ask. */
+static void engine_reply_owe_sent(JSContext *ctx, Flow *f, JSValueConst e, int64_t sent) {
+    int64_t now = engine_reply_clock(f), due = sent + ENGINE_REPLY_LATENCY_WORK;
+
     DCHECK(f != NULL && f == flow_running(), "an answer was owed a due point on a flow that is not running");
-    pending_set_int(e, PEND_DUE, engine_reply_due(f));
+    DCHECKF(sent >= 0 && sent <= now, "a request asked for at reply clock %lld was sent at %lld", (long long)now,
+            (long long)sent);
+    pending_set_int(e, PEND_DUE, due > now ? due : now);
     pending_set(e, PEND_ASKED_AT, event_loop_now(ctx));
+    pending_set(e, PEND_SENT_AT, event_loop_moment_at(ctx, sent));
+}
+
+void engine_reply_owe(JSContext *ctx, Flow *f, JSValueConst e) {
+    engine_reply_owe_sent(ctx, f, e, engine_reply_clock(f));
+}
+
+/* See engine.h. Where the speculative parser whose markup is being read began, on the running flow's reply clock. */
+static int64_t g_speculative_at = ENGINE_NOT_SPECULATED;
+
+void engine_speculative_begin(int64_t at) {
+    DCHECK(g_speculative_at == ENGINE_NOT_SPECULATED && flow_running() != NULL && g_in_step > 0,
+           "a speculative parser's markup was read inside another's, or outside a flow's step");
+    DCHECKF(at == ENGINE_NOT_SPECULATED || (at >= 0 && at <= engine_reply_clock(flow_running())),
+            "a speculative parser began at reply clock %lld, past the running flow's %lld", (long long)at,
+            (long long)engine_reply_clock(flow_running()));
+    g_speculative_at = at;
+}
+
+int64_t engine_speculative_at(void) {
+    return g_speculative_at;
+}
+
+void engine_speculative_end(void) {
+    g_speculative_at = ENGINE_NOT_SPECULATED;
 }
 
 void engine_notice_clock(char buf[ENGINE_CLOCK_TOKEN_CAP]) {
@@ -8554,9 +8606,13 @@ static int flow_fork_homes_open(JSContext *ctx, const Flow *f, int one_home) {
     return !f->in_compile && !(one_home && in_program && in_job);
 }
 
+/* The arrival slot of a not-ok reply's success arm (flow_reply_success_fork). */
+static const char REPLY_NOT_OK[] = "(a reply's status was not ok — the arm takes a reply no server sent)";
+
 /* The first reply whose success arm is owed (a `fetch()` answered, observed, not opaque, with a status that is not
-   ok, and neither arm taken yet), or -1 when there is none or the suspension cannot be cloned now. A read. A
-   session that does not fork owes none: it is the person's own world, which keeps the reply the server sent. */
+   ok, and neither arm taken yet), or -1 when there is none, the suspension cannot be cloned now, or a replay's record
+   takes the arm later: the zone may answer sooner than it did in the recording session. A session that does not
+   fork owes none: it is the person's own world, which keeps the reply the server sent. A read. */
 static int flow_reply_success_fork_at(JSContext *ctx, const Flow *f) {
     int n = pending_count(f->pending), i;
 
@@ -8571,7 +8627,7 @@ static int flow_reply_success_fork_at(JSContext *ctx, const Flow *f) {
               fetch_reply_type(ctx, v) != FETCH_REPLY_OPAQUE && !script_fetch_status_ok(fetch_reply_status(ctx, v));
         JS_FreeValue(ctx, v);
         JS_FreeValue(ctx, e);
-        if (ask) return i;
+        if (ask) return decide_completion_ahead(REPLY_NOT_OK, JS_UNDEFINED) ? -1 : i;
     }
     return -1;
 }
@@ -8587,9 +8643,7 @@ static void flow_reply_success_fork(JSContext *ctx, Flow *f, int i) {
                                    "or where its flow waits on a synchronous answer (flow_mid_task)");
     in_program = flow_frame(f) != NULL;
     in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
-    flow_success_arm(ctx, f, i, in_program, in_job,
-                     "(a reply's status was not ok — the arm takes a reply no server sent)", PEND_SUCCESS_TAKEN,
-                     /*cross*/ -1);
+    flow_success_arm(ctx, f, i, in_program, in_job, REPLY_NOT_OK, PEND_SUCCESS_TAKEN, /*cross*/ -1);
     /* This flow's own copy, so the register's arm is never forked twice, whichever arm this flow took. */
     pe = pending_unshare(f->pending, i);
     pending_set_int(pe, PEND_SUCCESS_TAKEN, 1);
@@ -10451,7 +10505,7 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
 }
 
 /* Notes on `f` that the act calling the member `key` (orphan_member_key) was asked at this boundary and not taken, and
-   whether it was (a dev build's); released with the acts asked, when page code runs. A replay asks an act once at a
+   whether it was; released with the acts asked, when page code runs. A replay asks an act once at a
    boundary, so a second answer a record holds there is one no replay reads. */
 static void act_passed_text(uint64_t key, char out[32]) { snprintf(out, 32, "passed %016llx", (unsigned long long)key); }
 static bool act_passed(const Flow *f, uint64_t key) {
@@ -10461,7 +10515,6 @@ static bool act_passed(const Flow *f, uint64_t key) {
     return flow_act_asked(f, text);
 }
 static void act_pass_note(Flow *f, uint64_t key) {
-#if APICLIENT_DEV
     char text[32], *own;
 
     if (act_passed(f, key)) return;   /* another act of the same body */
@@ -10469,10 +10522,6 @@ static void act_pass_note(Flow *f, uint64_t key) {
     own = reclaim_strdup(text);
     CHECK(own != NULL, "engine: OOM noting an act not taken");
     flow_act_asked_push(f, own);
-#else
-    (void)f;
-    (void)key;
-#endif
 }
 
 /* An act another party performs on a listener's target: the person's click, typing or drop, or the attacker's
@@ -10664,10 +10713,6 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
  * flow_path_driven reads before one opcode runs; arm 0 keeps this flow's work. Asked only where the steps would act
  * (close_request_would_act); `close_req_asked` stands both arms in the answer until page code runs, and the arm
  * whose task closed something is asked again (§6.10.2 takes the last group), so no counter or cap.
- * Named residual. Not covered: a world whose watchers stay but refuse (a disabled dialog watcher) is asked again
- * after any page code, not only after a write to what the steps read. Next diff builds: the latch released by a
- * write to the close watcher manager, a member's enabled state or the fullscreen element. Absence shows as:
- * `model-a-potential-close-request` growing with a timer's task count on a page holding such a watcher.
  * Returns 1 when the question was asked; 0 when nothing is due or no fully active document is there to target. */
 static int engine_close_request_fork(JSContext *ctx, Flow *f) {
     lxb_dom_node_t *document;
@@ -11511,6 +11556,22 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
            "a drive takes its act at a boundary where the act was asked and not taken — its record would hold two "
            "answers of one ask, and the act rung takes the act of the drive that waits for it (engine_listener_act)");
     return engine_orphan_resume(ctx, f, ORPHAN_CALL_AT_RECORD);
+}
+
+/* A drive of a listener act that is about to leave its record at a rest, its act asked at this boundary and declined
+   there as the record's path declined it: the ask is taken back, record and note, and the act rung builds the call
+   at the next step of the same boundary (engine_act_drive_resume), which writes the act in the declined slot's
+   place. False, and nothing moved, where the record does not end so. */
+static bool engine_act_drive_take_back(JSContext *ctx, Flow *f) {
+    char text[32];
+    uint64_t key;
+
+    if (!g_sess_forking || !engine_drive_is_act(ctx, f)) return false;
+    key = orphan_member_key(f->orphan_chain[f->orphan_claim_at], f->orphan_chain_doc[f->orphan_claim_at]);
+    if (!act_passed(f, key) || !decide_arrival_take_back(LISTENER_ACT_WHY, key)) return false;
+    act_passed_text(key, text);
+    flow_act_asked_drop(f, text);
+    return true;
 }
 
 /* HTML §4.12.1.1 Processing model step 33: an external script's fetch begins when the element is prepared, not when
@@ -14768,6 +14829,7 @@ static int flow_resume_parked(JSContext *ctx, Flow *f) {
    charged as a delivery is: a replay re-reaches its arm and composes it again at the same coordinate. */
 static int engine_compose_delivery(JSContext *ctx, Flow *f) {
     const int64_t at = g_service_work + (int64_t)JS_FlowPeekRetiredWork();
+    const uint32_t births = JS_FlowBirthShareRead();
     uint64_t left;
     int done;
 
@@ -14784,6 +14846,8 @@ static int engine_compose_delivery(JSContext *ctx, Flow *f) {
     }
     left = JS_FlowTakeRetiredWork();
     if (left != 0) engine_work_bank(ctx, left);
+    /* None of it is the path's work, its births' share of a unit included: a resumed member composes nothing. */
+    JS_FlowBirthShareLoad(births);
     g_composing = 0;
     g_compose_work += g_service_work - at;
     return done;
@@ -15691,6 +15755,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                             "but an arrival its record takes later — its recording ran on from here, so a step "
                             "before this one ran or was answered otherwise", (long long)f->pc.path_work,
                             (long long)f->resume_pc.path_work);
+                    if (engine_act_drive_take_back(ctx, f)) {
+                        g_step_unit = STEP_UNIT_HELD_ARRIVAL;
+                        return 0;
+                    }
                     decide_leave_path();
                 }
                 if (ready) pending_restamp_answered(f->pending, flow_work_seq_next);
@@ -16978,6 +17046,18 @@ long engine_sched_events(void) {
     return decide_fork_total() + flow_created_count() + g_jobs_run + g_switches;
 }
 
+static void engine_show_baseline(JSContext *ctx);
+/* The end of an audited turn (solver/cow_audit.h), with the flow's own writes off and its history too. */
+static void engine_turn_audited(JSContext *ctx) {
+#if APICLIENT_DEV
+    if (!cow_audit_on()) return;
+    engine_show_baseline(ctx);
+    cow_audit_close(ctx);
+#else
+    (void)ctx;
+#endif
+}
+
 static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot its solver state, restore baseline */
     /* The person's one timeline leaving the thread with its deltas applied, so the last switch-out or finish reads
        its last moment (solver/observed_world.h); a solving instance stated no document and reads nothing. */
@@ -17000,6 +17080,7 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
     f->dom = dom_buf_take(&f->dom_n, &f->dom_cap);  /* detach this flow's DOM head so the global is empty for the next flow */
     f->dom_base = dom_base_take();                  /* ...and its shared base chain (NULL until a DOM fork) */
     flow_set_running(NULL);
+    engine_turn_audited(ctx);
 }
 
 /* The heap and the document moved to the baseline. A switch-out leaves the flow's shared base chain applied
@@ -17029,6 +17110,12 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
     if (flow_cold(f) && f->restore) cold_restore_install(ctx, f);
     else if (flow_cold(f) && f->sold) engine_sale_restore(ctx, f);
     else if (flow_cold(f)) { engine_show_baseline(ctx); engine_sale_rebuild(ctx, f); }
+#if APICLIENT_DEV
+    if (cow_audit_on()) {
+        engine_show_baseline(ctx);
+        cow_audit_open(ctx, f->delta ? cow_delta_fork_gen(f->delta) : 0, f->serial);
+    }
+#endif
     JS_PutParkedFlows(JS_GetRuntime(ctx), f->parked);
     f->parked = NULL;
     /* Nothing the interpreter has counted so far is this flow's: the retired-opcode count moves the event loop's
@@ -17143,6 +17230,7 @@ static void flow_finish(JSContext *ctx, Flow *f) {   /* f completed: tear down i
     f->dom = dom_buf_take(&f->dom_n, &f->dom_cap);
     f->dom_base = dom_base_take();
     flow_set_running(NULL);
+    engine_turn_audited(ctx);
     flow_release(ctx, f);
 }
 

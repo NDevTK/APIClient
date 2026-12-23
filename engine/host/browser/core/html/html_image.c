@@ -42,6 +42,8 @@
                                                     credentials mode is HTML §2.5.1's over this attribute */
 #include "core/css/css_computed_value.h"  /* the element's image-orientation, which its layout size follows */
 #include "core/image/bitmap_image.h"      /* the reply's image data and its decoded frame */
+#include "core/image/image_resource.h"
+#include "core/svg/svg_image.h"
 #include "core/image/image_decoder.h"     /* css-images-3 §4.1's natural dimensions of the reply */
 #include "core/rendering/visual_update.h"
 
@@ -326,6 +328,21 @@ static bool img_is_complete(JSContext *ctx, lxb_dom_element_t *el, JSValueConst 
     return false;
 }
 
+/* The density-corrected natural dimensions of `st`'s image data where it is an SVG image; false where it is a bitmap. */
+static bool img_svg_natural(JSContext *ctx, JSValueConst st, double density, ImageNaturalSize *out)
+{
+    JSValue img = JS_GetPropertyStr(ctx, st, "bitmap");
+    bool svg = JS_IsObject(img) && svg_image_is(ctx, img);
+
+    if (svg) {
+        *out = svg_image_natural_size(ctx, img);
+        out->width /= density;
+        out->height /= density;
+    }
+    JS_FreeValue(ctx, img);
+    return svg;
+}
+
 /* §4.8.4.3's "To determine the DENSITY-CORRECTED NATURAL WIDTH AND HEIGHT of an img element img", which is the
    ONE derivation every reader of those two numbers goes through — §4.8.3's `naturalWidth`/`naturalHeight`,
    §4.8.3's determine the dimensions step 2, and HTML §15.4.2 "Images"' first rule in
@@ -347,6 +364,10 @@ static bool img_is_complete(JSContext *ctx, lxb_dom_element_t *el, JSValueConst 
    §15.4.2's rule ordering for the third — never a zero, which is a real answer §15.4.2's fourth rule gives. */
 static bool img_density_corrected(JSContext *ctx, JSValueConst st, bool respect, double *w, double *h)
 {
+    static const double DEFAULT[2] = { 300.0, 150.0 };
+    const bool none[2] = { false, false };
+    ImageNaturalSize svg;
+    double size[2];
     double density, t;
     JSValue pw, img;
 
@@ -359,6 +380,13 @@ static bool img_density_corrected(JSContext *ctx, JSValueConst st, bool respect,
            "§4.8.4.3's current pixel density is not positive — it is 1 initially by the standard's own words "
            "and is written nowhere else in this build, so a zero or negative here is this file's arithmetic "
            "and not a property of any image");
+    /* An SVG image's natural dimensions can be absent, and Chrome 159.0.8154.112 rounds what step 7 makes of them. */
+    if (img_svg_natural(ctx, st, density, &svg)) {
+        image_concrete_size(&svg, none, DEFAULT, DEFAULT, size);
+        *w = round(size[0]);
+        *h = round(size[1]);
+        return true;
+    }
     pw = JS_GetPropertyStr(ctx, st, "preferredWidth");
     if (!JS_IsNull(pw)) {
         *w = st_num(ctx, st, "preferredWidth") / density;
@@ -444,9 +472,20 @@ bool html_image_drawn_dimensions(JSContext *ctx, lxb_dom_element_t *el, bool res
 
 /* Layout draws the image in the orientation its `image-orientation` gives, where `naturalWidth` always
    answers the EXIF one (Blink's ImageLoader::DensityCorrectedNaturalSize; measured in Chrome 155). */
-bool html_image_natural_dimensions(JSContext *ctx, lxb_dom_element_t *el, double *w, double *h)
+bool html_image_natural_size(JSContext *ctx, lxb_dom_element_t *el, ImageNaturalSize *out)
 {
-    return html_image_drawn_dimensions(ctx, el, !css_computed_keyword_is(el, "image-orientation", CSS_KEYWORD_NONE), w, h);
+    JSValue wrapper = element_wrap(ctx, el), st = JS_UNDEFINED;
+    double w = 0.0, h = 0.0;
+    bool svg = JS_GetOwnSlot(ctx, &st, wrapper, g_atom_state) > 0 && img_state_available(st_int(ctx, st, "state")) &&
+               img_svg_natural(ctx, st, st_num(ctx, st, "pixelDensity"), out);
+
+    JS_FreeValue(ctx, st);
+    JS_FreeValue(ctx, wrapper);
+    if (svg) return true;
+    if (!html_image_drawn_dimensions(ctx, el, !css_computed_keyword_is(el, "image-orientation", CSS_KEYWORD_NONE), &w, &h))
+        return false;
+    *out = image_natural_size(w, h);
+    return true;
 }
 
 /* See html_image.h: the current request's image data. The state is asked before the data because
@@ -659,24 +698,15 @@ static const char *const img_deliver_steps[] = { IMG_DELIVER_STAGES(JS_STEP_STAG
 typedef struct {
     JSStepHdr     hdr;       /* FIRST — the driver writes the def and the operand bounds through it */
     bool          started;   /* the fields below are written; the state block is zeroed, and a zero is no value */
-    JSValue       body;      /* the reply's body (owned), whose bytes the header decode borrows */
-    size_t        revealed;  /* the header decode's coordinate */
-    ImageDecoder *decoder;   /* the decode at `revealed`, a re-derivable cache (image_decoder_at) */
+    ImageResourceLoad image; /* the reply becoming image data */
 } ImgDeliver;
-
-static void img_deliver_decoder_destroy(JSContext *ctx, void *p)
-{
-    (void)ctx;
-    image_decoder_free(p);
-}
 
 static void img_deliver_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
     ImgDeliver *s = stp;
 
     if (!s->started) return;
-    v->val(ctx, &s->body);
-    v->cache(ctx, (void **)&s->decoder, img_deliver_decoder_destroy);
+    image_resource_load_visit(ctx, &s->image, v);
 }
 
 static int img_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -689,20 +719,15 @@ static int img_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValu
     int32_t issued = 0;
     bool pending;
     const char *u;
-    const unsigned char *bytes;
-    size_t blen = 0;
+    JSValue img;
     uint32_t nat_w = 0, nat_h = 0, pref_w = 0, pref_h = 0;
     ImageHeader hdr;
-    ImageHeaderAnswer answer;
+    ImageResourceAnswer answer;
 
     (void)cb_result; (void)out_cb; (void)out_argc;
     STEP_DISPATCH(IMG_DELIVER_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(IMGD_REPLY);
-    s->started = true;
-    s->body = JS_UNDEFINED;
-    s->revealed = 0;
-    s->decoder = NULL;
     pending = JS_ToBool(ctx, JS_StepClosureData(&s->hdr, 3));
     DCHECK(s->hdr.argc >= 1, "an image reply was delivered with no response — the host calls this with the reply "
                              "record or with null for a network error, and never with nothing");
@@ -757,23 +782,20 @@ static int img_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValu
        flow's frame live, so §13.2.7 step 10 is not asked before the task ends. */
     img_req_set(ctx, st, false, 0);
     JS_FreeValue(ctx, st);
-    s->body = fetch_reply_body(ctx, reply);
+    image_resource_load_begin(ctx, &s->image, reply);
+    s->started = true;
     STEP_GOTO(s->hdr.stage, IMGD_HEADER, NULL);
     return JS_STEP_YIELD;
 
     STEP_ARM(IMGD_HEADER);
-    bytes = fetch_body_bytes(ctx, s->body, &blen);
-    answer = image_decoder_header_step(&s->decoder, bytes, blen, &s->revealed, &hdr);
-    if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
+    answer = image_resource_load_step(ctx, &s->image, reply, &img, &hdr);
+    if (answer == IMAGE_RESOURCE_RESTS) return JS_STEP_YIELD;
     st = img_state(ctx, el);
     /* "image request's image data", as core/image/bitmap_image.h's record: a JS value, so the bytes and their
        decode fork and park with the flow. A reply this engine could not measure goes to `broken` below, which
        holds no image data. */
-    if (answer == IMAGE_HEADER_SIZED)
-        JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, &hdr,
-                                                              fetch_reply_type(ctx, reply) != FETCH_REPLY_OPAQUE));
-
-    if (answer == IMAGE_HEADER_SIZED) {
+    if (answer == IMAGE_RESOURCE_LOADED) {
+        JS_SetPropertyStr(ctx, st, "bitmap", img);
         /* "If the resource type and data corresponds to a supported image format": THE NEXT TASK'S SECOND ARM
            — "Otherwise, if the user agent is able to determine image request's image's width and height, and
            image request is the CURRENT request, prepare image request for presentation given the img element
@@ -1286,7 +1308,8 @@ static void img_fetch_the_image(JSContext *ctx, JSValueConst elv, char *abs, int
    layout read (§4.8.4.3.11 step 3.3's concrete object size width, for an `img` that allows auto-sizes and is
    being rendered) is asked ahead of it on the job the state owns, so a wide box rests; no other `img` asks any
    layout. argv = [the element's wrapper, the
-   generation, the page write that started the instance as its frame count and its path as a BigInt]. */
+   generation, the page write that started the instance as its frame count and its path as a BigInt, the speculative
+   parser that found the element (engine_speculative_at)]. */
 #define IMG_UPDATE_STAGES(X) \
     X(IMGU_SELECT, "HTML §4.8.4.3.5 Updating the image data — the microtask's selection of an image source " \
                    "(§4.8.4.3.7), its layout asked under one resting drive per activation")
@@ -1333,6 +1356,7 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     ImageSourceSet ss;
     CssPx px;
     JSValue st;
+    int64_t speculative = ENGINE_NOT_SPECULATED;
     bool auto_sized = false;
     int rc;
 
@@ -1389,7 +1413,10 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     rc = JS_ToBigUint64(ctx, &at.path, step_arg(&s->hdr, 3));
     DCHECK(rc == 0 && at.frames >= 0, "§4.8.4.3.5's microtask carries no write site — html_image_update queues "
                                       "the element, the generation and the write, in that order");
+    JS_ToInt64(ctx, &speculative, step_arg(&s->hdr, 4));
+    engine_speculative_begin(speculative);
     img_update_rest_selected(ctx, elv, started, ss, at);
+    engine_speculative_end();
     return JS_STEP_DONE;
 }
 
@@ -1403,7 +1430,7 @@ static const JSTrampStepDef img_update_def = {
 void html_image_update(JSContext *ctx, lxb_dom_element_t *el)
 {
     JSValue wrap, st, fn, gv, fv, pv;
-    JSValueConst data[4];
+    JSValueConst data[5];
     SolveWriteSite at;
     int32_t gen;
     const char *selected;
@@ -1475,9 +1502,10 @@ void html_image_update(JSContext *ctx, lxb_dom_element_t *el)
     data[1] = gv;
     data[2] = fv;
     data[3] = pv;
-    fn = JS_NewCFunction2(ctx, NULL, "imageUpdateTheRest", 4, JS_CFUNC_step, g_update_stepid);
+    data[4] = JS_NewInt64(ctx, engine_speculative_at());   /* a Number, which holds no reference */
+    fn = JS_NewCFunction2(ctx, NULL, "imageUpdateTheRest", 5, JS_CFUNC_step, g_update_stepid);
     CHECK(!JS_IsException(fn), "§4.8.4.3.5: OOM allocating the microtask the rest of the algorithm runs in");
-    JS_EnqueueCallJob(ctx, fn, 4, data);   /* a MICROTASK, which is what the standard queues */
+    JS_EnqueueCallJob(ctx, fn, 5, data);   /* a MICROTASK, which is what the standard queues */
     JS_FreeValue(ctx, fn);
     JS_FreeValue(ctx, gv);
     JS_FreeValue(ctx, fv);

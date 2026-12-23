@@ -35,6 +35,7 @@ typedef struct {
     JSValue              psnap;
     uint64_t             pepoch;
     JSValue              kept;
+    int64_t              opened_at;    /* the parse's open on its flow's reply clock (engine_speculative_begin) */
     ScriptExec           exec;
     bool                 running;      /* `exec`'s wait has ended and its Document holds this arm's parser record */
     bool                 task_owed;    /* a script the parser waited for has run: it reads on in a task of its own */

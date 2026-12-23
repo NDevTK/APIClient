@@ -459,7 +459,6 @@ static void tr_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb
 void text_run_measure_text_begin(TextRunMeasure *m, const lxb_dom_node_t *text, TextRunText *t)
 {
     const lxb_dom_character_data_t *cd = (const lxb_dom_character_data_t *)text;
-    lxb_dom_node_t *parent;
 
     DCHECK(m != NULL && text != NULL && t != NULL,
            "a text run was measured with no accumulator, no node or nowhere to hold it");
@@ -472,11 +471,7 @@ void text_run_measure_text_begin(TextRunMeasure *m, const lxb_dom_node_t *text, 
        element tree". So the run's computed values are its flat-tree parent's: a shadow host for a shadow root's
        child, and a slot or a `contents` element where css-display-3 §2.5 splices that parent out of the box
        tree. */
-    parent = flat_tree_parent(text);
-    DCHECK(parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT,
-           "a text node in an inline formatting context has no flat-tree parent element, so the walk that "
-           "reached it left the flat tree (core/layout/box_tree.h walks only flat-tree children)");
-    tr_text_begin(m, lxb_dom_interface_element(parent), cd->data.data, cd->data.data == NULL ? 0 : cd->data.length,
+    tr_text_begin(m, box_tree_text_style(text), cd->data.data, cd->data.data == NULL ? 0 : cd->data.length,
                   t);
     t->src = text;
 }

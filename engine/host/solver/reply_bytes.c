@@ -69,6 +69,7 @@ JSValue reply_bytes_intern(JSContext *ctx, const uint8_t *bytes, size_t n)
     uint64_t fold;
     ReplyBytesEntry *e;
     JSValue v;
+    uint32_t running;
 
     DCHECK(bytes != NULL || n == 0, "a reply body was stored from a null pointer with a length");
     DCHECK(g_rt == NULL || g_rt == JS_GetRuntime(ctx),
@@ -97,9 +98,9 @@ JSValue reply_bytes_intern(JSContext *ctx, const uint8_t *bytes, size_t n)
     /* The buffer's birth is no flow's work: the first flow to hold these bytes (a `data:` URL §4.3 answers inside
        the engine) mints the buffer every later holder shares, so charging it would make a path's coordinate
        depend on which flow met the body first. */
-    JS_FlowRealizeBegin();
+    running = JS_FlowRealizeBegin(0);
     v = JS_NewArrayBufferCopy(ctx, bytes, n);
-    JS_FlowRealizeEnd();
+    JS_FlowRealizeEnd(0, running);
     if (JS_IsException(v)) { free(e); return v; }
     CHECK(JS_SetImmutableArrayBuffer(v, true) == 0, "engine: a reply body's new buffer is not an ArrayBuffer");
     e->fold = fold;

@@ -1128,8 +1128,8 @@ static void js_popover_hide_visit(JSContext *ctx, void *st, JSStepVisit *v)
         v->val(ctx, &s->cb[k]);
 }
 
-/* cleanupSteps for a flow abandoned inside a listener. A nesting count left raised would refuse every later
-   show in the document. */
+/* cleanupSteps for a run a throw abandoned inside a listener: a nesting count left raised would refuse every later show
+   in the document. */
 static JSValue js_popover_hide_fini(JSContext *ctx, void *st, bool take_result)
 {
     PopoverHideState *s = st;
@@ -1659,7 +1659,7 @@ static void popover_release(JSContext *ctx, void *state)
 {
     PopoverState *s = state;
 
-    if (JS_IsUndefined(s->doc) || JS_IsNull(s->doc) || JS_StepReleased()) return;
+    if (JS_IsUndefined(s->doc) || JS_IsNull(s->doc)) return;
     popover_cleanup_showing(ctx, s);
 }
 

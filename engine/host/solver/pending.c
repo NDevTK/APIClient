@@ -668,7 +668,8 @@ void pending_order_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
         }
         if (at < 0) return;
         /* The record is this engine's own, made where the flow happened to pass the point. */
-        JS_FlowRealizeBegin();
+        const uint32_t born = JS_ObjFlowGen(reg), running = JS_FlowRealizeBegin(born);
+
         cow_engine_write_begin();
         l = JS_NewArray(pend_ctx());
         CHECK(!JS_IsException(l), "engine: OOM ordering a register's arrivals");
@@ -683,7 +684,7 @@ void pending_order_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
         CHECK(JS_DefinePropertyValue(pend_ctx(), reg, g_arrival_order_atom, l, JS_PROP_C_W_E) >= 0,
               "engine: a register's arrival order could not be defined");
         cow_engine_write_end();
-        JS_FlowRealizeEnd();
+        JS_FlowRealizeEnd(born, running);
     }
 }
 
@@ -974,14 +975,16 @@ int pending_ready(JSValueConst reg)
    two cannot then be about different entries even in principle. MEASURED ABSENT with the command, so this
    condition is not born met: `grep -c 'pending_next_deliverable' engine/host/solver/engine.c` answers 0
    against `grep -c 'flow_pending_ready' engine/host/solver/engine.c` answering 3 as the armed control. */
-JSValue pending_ready_next_asked_at(JSValueConst reg)
+JSValue pending_ready_next_asked_at(JSValueConst reg, int64_t *landed)
 {
     int i = pending_next_deliverable(reg);
     JSValue e, at;
 
+    *landed = 0;
     if (i < 0) return JS_UNDEFINED;
     e = pending_entry(reg, i);
     at = pending_get(e, PEND_ASKED_AT);
+    *landed = pending_get_int(e, PEND_LANDED);
     JS_FreeValue(pend_ctx(), e);
     return at;
 }

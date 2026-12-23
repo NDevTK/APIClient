@@ -1111,6 +1111,76 @@ static void iss_set_from_el(JSContext *ctx, lxb_dom_element_t *el, bool is_img,
                           auto_width);
 }
 
+/* §4.8.4.3.9 steps 5.2 to 5.6 and 5.8 for one child of a `picture`: whether the walk passes it, takes it, with its image
+   sources in `*cand`, or stops at an attribute that is a concolic value, borrowed in `*taint`. `*cand` is the caller's to
+   clear where it is taken, and empty otherwise. */
+typedef enum { ISS_PASSED, ISS_TAKEN, ISS_UNDECIDED } IssCandidate;
+static IssCandidate iss_source_candidate(JSContext *ctx, lxb_dom_element_t *child, ImageSourceSet *cand, JSValue *taint)
+{
+    const char *srcset, *media, *type;
+    size_t srcset_n = 0, media_n = 0, type_n = 0;
+
+    memset(cand, 0, sizeof *cand);
+    cand->selected = -1;
+    cand->undecided_url = JS_UNDEFINED;
+    *taint = JS_UNDEFINED;
+    if (!iss_is_tag(child, LXB_TAG_SOURCE) || !iss_has_attr(child, "srcset")) return ISS_PASSED;
+    *taint = dom_cow_attr_taint(child, "srcset");
+    if (!JS_IsUndefined(*taint)) return ISS_UNDECIDED;
+    srcset = iss_attr(child, "srcset", &srcset_n);
+    iss_parse_srcset(srcset ? srcset : "", srcset_n, cand);
+    if (cand->n == 0) return ISS_PASSED;
+
+    /* Step 5.6's `media` is a valid media query list (§4.8.2), evaluated by the read that does not fork: the arm this
+       flow has committed to, or the modelled environment's. */
+    if (iss_has_attr(child, "media")) {
+        MediaQuerySet *set;
+        char *text;
+        bool matched;
+
+        *taint = dom_cow_attr_taint(child, "media");
+        if (!JS_IsUndefined(*taint)) { iss_clear_items(cand); return ISS_UNDECIDED; }
+        media = iss_attr(child, "media", &media_n);
+        text = iss_copy(media ? media : "", media_n);
+        set = media_query_parse(text);
+        free(text);
+        matched = media_query_matches_now(ctx, set);
+        media_query_free(set);
+        if (!matched) { iss_clear_items(cand); return ISS_PASSED; }
+    }
+    if (iss_has_attr(child, "type")) {
+        *taint = dom_cow_attr_taint(child, "type");
+        if (!JS_IsUndefined(*taint)) { iss_clear_items(cand); return ISS_UNDECIDED; }
+        type = iss_attr(child, "type", &type_n);
+        if (!type || !iss_type_supported(type, type_n)) { iss_clear_items(cand); return ISS_PASSED; }
+    }
+    return ISS_TAKEN;
+}
+
+lxb_dom_element_t *image_source_set_dimension_source(JSContext *ctx, lxb_dom_element_t *img)
+{
+    lxb_dom_node_t *parent = lxb_dom_interface_node(img)->parent;
+    lxb_dom_element_t *child;
+
+    DCHECK(iss_is_tag(img, LXB_TAG_IMG), "a dimension attribute source was asked of an element that is no `img`");
+    if (ctx == NULL || !parent || parent->type != LXB_DOM_NODE_TYPE_ELEMENT ||
+        !lxb_html_tree_node_is(parent, LXB_TAG_PICTURE))
+        return img;
+    for (child = iss_first_element_child(parent); child != img; child = iss_next_element_sibling(child)) {
+        ImageSourceSet cand;
+        JSValue taint;
+        IssCandidate answer;
+
+        DCHECK(child != NULL, "a `picture`'s children do not hold the `img` whose parent it is");
+        answer = iss_source_candidate(ctx, child, &cand, &taint);
+        if (answer == ISS_PASSED) continue;
+        if (answer == ISS_UNDECIDED) return img;
+        iss_clear_items(&cand);
+        return iss_has_attr(child, "width") || iss_has_attr(child, "height") ? child : img;
+    }
+    return img;
+}
+
 /* §4.8.4.3.9 "Updating the source set", which is written over "a given img or link element el". */
 static void iss_update_source_set(JSContext *ctx, lxb_dom_element_t *el, const CssPx *auto_width,
                                   ImageSourceSet *out)
@@ -1146,50 +1216,16 @@ static void iss_update_source_set(JSContext *ctx, lxb_dom_element_t *el, const C
        elements in the same picture element, or source elements that are FOLLOWING SIBLINGS." */
     for (child = iss_first_element_child(parent); child; child = iss_next_element_sibling(child)) {
         ImageSourceSet cand;
-        const char *srcset, *sizes, *media, *type;
-        size_t srcset_n = 0, sizes_n = 0, media_n = 0, type_n = 0;
+        const char *sizes;
+        size_t sizes_n = 0;
         JSValue taint;
 
         /* Step 5.1: "If child is el: … Set el's source set … Return." */
         if (child == el) { iss_set_from_el(ctx, el, is_img, auto_width, out); return; }
-        /* Step 5.2: "If child is not a source element, then continue." */
-        if (!iss_is_tag(child, LXB_TAG_SOURCE)) continue;
-        /* Step 5.3: "If child does not have a srcset attribute, continue to the next child." */
-        if (!iss_has_attr(child, "srcset")) continue;
-
-        /* Step 5.4: "PARSE CHILD'S SRCSET ATTRIBUTE and let source set be the returned source set." */
-        taint = dom_cow_attr_taint(child, "srcset");
-        if (!JS_IsUndefined(taint)) { iss_undecided(ctx, out, taint); return; }
-        memset(&cand, 0, sizeof cand);
-        cand.selected = -1;
-        cand.undecided_url = JS_UNDEFINED;
-        srcset = iss_attr(child, "srcset", &srcset_n);
-        iss_parse_srcset(srcset ? srcset : "", srcset_n, &cand);
-
-        /* Step 5.5: "If source set has ZERO IMAGE SOURCES, continue to the next child." */
-        if (cand.n == 0) { iss_clear_items(&cand); continue; }
-
-        /* Step 5.6: "If child has a MEDIA attribute, and its value DOES NOT MATCH THE ENVIRONMENT, continue to
-           the next child." §4.8.2's `media` attribute is a valid media query list, so it is the LIST grammar
-           and not the bare `<media-condition>` a sizes entry carries. The evaluation goes through
-           core/css/media_query.h's non-forking read: C cannot fork, so it takes the arm THIS FLOW has already
-           committed to and falls back to the modelled environment where the flow has committed to neither. */
-        if (iss_has_attr(child, "media")) {
-            MediaQuerySet *set;
-            bool matched;
-
-            taint = dom_cow_attr_taint(child, "media");
-            if (!JS_IsUndefined(taint)) { iss_clear_items(&cand); iss_undecided(ctx, out, taint); return; }
-            media = iss_attr(child, "media", &media_n);
-            {
-                char *text = iss_copy(media ? media : "", media_n);
-
-                set = media_query_parse(text);
-                free(text);
-            }
-            matched = media_query_matches_now(ctx, set);
-            media_query_free(set);
-            if (!matched) { iss_clear_items(&cand); continue; }
+        switch (iss_source_candidate(ctx, child, &cand, &taint)) {
+        case ISS_PASSED:    continue;
+        case ISS_UNDECIDED: iss_undecided(ctx, out, taint); return;
+        case ISS_TAKEN:     break;
         }
 
         /* Step 5.7: "PARSE CHILD'S SIZES ATTRIBUTE with img, and let source set's source size be the returned
@@ -1197,22 +1233,6 @@ static void iss_update_source_set(JSContext *ctx, lxb_dom_element_t *el, const C
         taint = dom_cow_attr_taint(child, "sizes");
         sizes = iss_attr(child, "sizes", &sizes_n);
         cand.source_size = iss_parse_sizes(ctx, sizes, sizes_n, auto_width);
-
-        /* Step 5.8: "If child has a TYPE attribute, and its value is an unknown or unsupported MIME type,
-           continue to the next child." */
-        if (iss_has_attr(child, "type")) {
-            JSValue ttaint = dom_cow_attr_taint(child, "type");
-
-            if (!JS_IsUndefined(ttaint)) { iss_clear_items(&cand); iss_undecided(ctx, out, ttaint); return; }
-            type = iss_attr(child, "type", &type_n);
-            if (!type || !iss_type_supported(type, type_n)) { iss_clear_items(&cand); continue; }
-        }
-
-        /* Step 5.9: "If child has WIDTH OR HEIGHT attributes, set el's DIMENSION ATTRIBUTE SOURCE to child.
-           Otherwise, set el's dimension attribute source to el."
-           NOT STORED, and image_source_set.h says why: it is a pure function of this walk, and its consumer is
-           HTML §15.4.3's presentational hints rather than §4.8.3's `width` and `height` — which are installed
-           and do not read it. Storing it before that mapping exists would be a field with no reader. */
 
         /* THE SOURCE SIZE'S ONE CONSUMER AGAIN — see the same test in create-a-source-set. */
         if (!JS_IsUndefined(taint)) {

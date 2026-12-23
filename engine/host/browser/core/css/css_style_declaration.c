@@ -139,6 +139,7 @@
 #include "core/css/css_value_parse.h"
 #include "core/css/css_page.h"
 #include "core/css/css_property_numeric.h"
+#include "core/css/css_flow_hints.h"
 #include "core/css/css_presentational_hints.h"
 #include "core/css/css_rule.h"
 #include "core/css/css_scope.h"
@@ -147,6 +148,7 @@
 #include "core/css/css_legacy_name_alias.h"
 #include "core/css/css_transition_shorthand.h"
 #include "core/css/css_background_shorthand.h"
+#include "core/css/css_mask_shorthand.h"
 #include "core/css/css_shipped_property.h"
 #include "core/css/css_property_consumer.h"
 #include "core/css/css_shorthand.h"
@@ -2140,12 +2142,14 @@ static bool cssd_pseudo_is_boxed(lxb_css_selector_pseudo_element_id_t id)
 
 /* The element whose rules style `subject`, the pseudo-element of it they name or __UNDEF, and for a use element's instance the
    root of the tree it is matched in: a pseudo-element's rules are matched on its originating element, and an instance's on the
-   element it copies, inside its tree. */
+   element it copies, inside its tree. No rule styles an anonymous cell, whose tree is its container's. */
 static lxb_dom_element_t *cssd_match_origin(lxb_dom_element_t *subject, lxb_css_selector_pseudo_element_id_t *pseudo,
                                             const lxb_dom_node_t **tree_root)
 {
-    const PseudoElement *pe = pseudo_element_from(subject);
+    const PseudoElement *pe = pseudo_element_anonymous_cell(subject);
 
+    if (pe != NULL) subject = pe->originating;
+    pe = pseudo_element_from(subject);
     *pseudo = pe != NULL ? pe->id : LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
     *tree_root = pe != NULL && pe->corresponding != NULL ? lxb_dom_interface_node(pe->tree_root) : NULL;
     return pe == NULL ? subject : pe->corresponding != NULL ? pe->corresponding : pe->originating;
@@ -2235,6 +2239,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     const bool element = pseudo_element_from(subject) == NULL;
     uint32_t nscopes;
     const CssMatchScope *scopes = css_match_result_scopes(m, &nscopes);
+    const uint32_t matched = pseudo_element_anonymous_cell(subject) != NULL ? 0 : nscopes;
     CssMatchPosition *at = css_match_result_position(m);
     uint64_t tested = 0, declared = 0, steps = at->begun ? 0 : THREAD_WORK_SELECTOR_STEPS_PER_ELEMENT;
     bool closed = false, collecting = false, parked;
@@ -2244,7 +2249,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 
     thread_work_begin(&tw);
     at->begun = true;
-    for (; at->scope < nscopes; at->scope++, at->sheet = 0) {
+    for (; at->scope < matched; at->scope++, at->sheet = 0) {
     const CssMatchScope *on = &scopes[at->scope];
     const CssAuthorSheets *sheets = on->sheets;
 
@@ -3256,6 +3261,8 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        the other attribute-conditional rules below. */
     { "address", "display", "block" }, { "blockquote", "display", "block" },
     { "center", "display", "block" }, { "dialog", "display", "block" },
+    /* "center text within themselves ... and to align descendants to the center", in Chrome's value for both. */
+    { "center", "text-align", "-webkit-center" },
     { "div", "display", "block" },   { "figure", "display", "block" },
     { "figcaption", "display", "block" }, { "footer", "display", "block" },
     { "form", "display", "block" },  { "header", "display", "block" },
@@ -3322,6 +3329,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "plaintext", "font-family", "monospace" }, { "plaintext", "white-space", "pre" },
     { "pre", "font-family", "monospace" },       { "pre", "white-space", "pre" },
     { "xmp", "font-family", "monospace" },       { "xmp", "white-space", "pre" },
+    { "nobr", "white-space", "nowrap" },
     /* HTML §15.3.4 Phrasing content's `code, kbd, samp, tt { font-family: monospace; }` */
     { "code", "font-family", "monospace" }, { "kbd", "font-family", "monospace" },
     { "samp", "font-family", "monospace" }, { "tt", "font-family", "monospace" },
@@ -3353,6 +3361,10 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     /* HTML §15.3.8 Tables — all nine box types, because a `<tbody>` reading `inline` is not a table this engine
        cannot lay out, it is a box CSS 2 §9.2 says exists nowhere in a table. */
     { "table", "display", "table" }, { "caption", "display", "table-caption" },
+    { "table", "box-sizing", "border-box" }, { "table", "border-spacing", "2px" }, { "table", "border-collapse", "separate" },
+    /* Chrome 159.0.8154.112's -webkit-center for the section's `caption` rule, and its `th`, which core/css/
+       css_computed_value.c computes. */
+    { "caption", "text-align", "-webkit-center" }, { "th", "text-align", "-internal-center" },
     { "colgroup", "display", "table-column-group" }, { "col", "display", "table-column" },
     { "thead", "display", "table-header-group" }, { "tbody", "display", "table-row-group" },
     { "tfoot", "display", "table-footer-group" }, { "tr", "display", "table-row" },
@@ -3405,6 +3417,15 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        reads the shift BEFORE the alignment baseline; a cell whose shift did not inherit would answer
        `baseline` for a row the markup aligned to its top.
        `table > tr` is a row of UA_RULE. */
+    /* The section's `thead, tbody, tfoot, tr { border-color: inherit; }`. */
+    { "thead", "border-top-color", "inherit" }, { "thead", "border-right-color", "inherit" },
+    { "thead", "border-bottom-color", "inherit" }, { "thead", "border-left-color", "inherit" },
+    { "tbody", "border-top-color", "inherit" }, { "tbody", "border-right-color", "inherit" },
+    { "tbody", "border-bottom-color", "inherit" }, { "tbody", "border-left-color", "inherit" },
+    { "tfoot", "border-top-color", "inherit" }, { "tfoot", "border-right-color", "inherit" },
+    { "tfoot", "border-bottom-color", "inherit" }, { "tfoot", "border-left-color", "inherit" },
+    { "tr", "border-top-color", "inherit" }, { "tr", "border-right-color", "inherit" },
+    { "tr", "border-bottom-color", "inherit" }, { "tr", "border-left-color", "inherit" },
     { "thead", "baseline-source", "auto" }, { "thead", "alignment-baseline", "middle" },
     { "thead", "baseline-shift", "0px" },
     { "tbody", "baseline-source", "auto" }, { "tbody", "alignment-baseline", "middle" },
@@ -3417,35 +3438,13 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "td", "baseline-shift", "inherit" },
     { "th", "baseline-source", "inherit" }, { "th", "alignment-baseline", "inherit" },
     { "th", "baseline-shift", "inherit" },
-    /* HTML §15.3.11 "The hr element"' MARGINS, two of the six declarations that section states over the bare
-       type selector `hr`:
-         hr {
-           color: gray;
-           border-style: inset;
-           border-width: 1px;
-           margin-block: 0.5em;
-           margin-inline: auto;
-           overflow: hidden;
-         }
-       `auto` SURVIVES core/layout/used_value.c BECAUSE OF THE ROW THAT IS NOT HERE, which is worth stating
-       because it looks like luck: an `<hr>` is `display: block` with no `width` row, so CSS 2.1 §10.3.3
-       "Block-level, non-replaced elements in normal flow"' rule 5 applies — "if 'width' is set to 'auto', any
-       other 'auto' values become '0'" — and both inline margins are 0, which is what a browser gives a
-       full-width rule too. The arm that would abort is §10.3.7's, and only an ABSOLUTELY POSITIONED box
-       reaches it.
-       WHAT IS NOT COVERED — the section's `border-style: inset` and `border-width: 1px`, which are what a
-       browser PAINTS an `<hr>` as, and they are held out by the RASTERIZER rather than by this table:
-       core/paint/display_list_raster.c DFAILs by name on it, in that file's own words — "a `groove`,
-       `ridge`, `inset` or `outset` border side reached the rasterizer, which draws only CSS 2.1 §8.5.3's
-       `solid`" — so these two rows would abort every document containing an `<hr>` rather than draw one.
-       WHAT THE NEXT DIFF BUILDS: a lightening and a darkening entry in core/css/css_color.h, which that
-       crash names as the
-       missing thing and which this file cannot supply. HOW ITS ABSENCE WOULD SHOW: an `<hr>` occupies the
-       right amount of vertical space in a rendered document and paints no line in it, so a page divided by
-       rules reads as one column of prose with gaps at the divisions.
-       THE SPACE IS NOT THE LINE AND LANDING IT TAKES NOTHING AWAY — an `<hr>` had `margin: 0` and a 0 content
-       height, so it occupied no space at all and separated nothing; it now separates its neighbours by the
-       1em a browser gives them, and is still invisible. */
+    /* HTML §15.3.11 "The hr element" */
+    { "hr", "color", "gray" },
+    { "hr", "border-top-style", "inset" }, { "hr", "border-top-width", "1px" },
+    { "hr", "border-right-style", "inset" }, { "hr", "border-right-width", "1px" },
+    { "hr", "border-bottom-style", "inset" }, { "hr", "border-bottom-width", "1px" },
+    { "hr", "border-left-style", "inset" }, { "hr", "border-left-width", "1px" },
+    { "hr", "overflow-x", "hidden" },         { "hr", "overflow-y", "hidden" },
     { "hr", "margin-block-start", "0.5em" },  { "hr", "margin-block-end", "0.5em" },
     { "hr", "margin-inline-start", "auto" },  { "hr", "margin-inline-end", "auto" },
     /* HTML §15.3.10 Form controls, HTML §15.3.12 The fieldset and legend elements, and HTML §15.5's widget sections. An
@@ -4301,6 +4300,9 @@ static const struct {
     /* HTML §15.3.8 Tables, whose `vertical-align: middle` is css-inline-3 §4.2's three longhands. */
     { "table > tr", false,
       { { "baseline-source", "auto" }, { "alignment-baseline", "middle" }, { "baseline-shift", "0px" } } },
+    { "table", true, { { "font-weight", "initial" }, { "font-style", "initial" }, { "font-variant-caps", "initial" } } },
+    { "table", true, { { "font-size", "initial" }, { "line-height", "initial" }, { "text-align", "initial" } } },
+    { "table", true, { { "white-space", "initial" } } },
     { "li", true, { { "list-style-position", "inside" } } },
     { "li dir,li menu,li ol,li ul", true, { { "list-style-position", "outside" } } },
     { UA_IN_ITEMS " dir," UA_IN_ITEMS " menu," UA_IN_ITEMS " ol," UA_IN_ITEMS " ul," UA_IN_ITEMS " li", true,
@@ -4396,6 +4398,7 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
 {
     size_t n = 0;
     const lxb_char_t *tag = lxb_dom_element_local_name(el, &n);
+    const lxb_dom_node_t *document = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
     const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi;
     bool display_important = false, table_display = false;
     CssdUaForm form;
@@ -4463,8 +4466,19 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     if (unicode_bidi != NULL)
         css_cascaded_style_add_held(s, "unicode-bidi", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     unicode_bidi);
+    /* HTML §15.3.8's quirks rule `table { color: initial; }` as Chrome 159.0.8154.112 computes it: the page's `text`. */
+    if (n == 5 && memcmp(tag, "table", 5) == 0 && lxb_dom_interface_node(el)->ns == LXB_NS_HTML &&
+        lxb_dom_interface_node(el)->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS) {
+        char text[HTML_LEGACY_COLOR_MAX];
+        const bool own = css_flow_hints_page_color(document, "text", text);
+
+        css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? text : "initial");
+    }
     if (cssd_ua_any_link(el, tag, n)) {
-        css_cascaded_style_add_held(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "LinkText");
+        char link[HTML_LEGACY_COLOR_MAX];
+        const bool own = css_flow_hints_page_color(document, "link", link);
+
+        css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? link : "LinkText");
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     "underline");
     }
@@ -4786,6 +4800,19 @@ char *cssom_initial_value(const char *name)
             return out;
         }
     }
+    /* css-masking-1's eight, whose `Initial:` lines core/css/css_mask_shorthand.c states. */
+    {
+        const char *mk = css_mask_shorthand_initial(name);
+
+        if (mk != NULL) {
+            char *out = reclaim_strdup(mk);
+
+            DCHECK(e == NULL, "a mask longhand is also in lexbor's property registry; delete the value from "
+                              "core/css/css_mask_shorthand.c's MK_INITIAL");
+            CHECK(out != NULL, "cssom: OOM copying an initial value");
+            return out;
+        }
+    }
     /* CSS Animations 1 §4's eight, whose `Initial:` lines core/css/css_animation_shorthand.c states. */
     {
         const char *an = css_animation_shorthand_initial(name);
@@ -4864,8 +4891,10 @@ static CssAuthorSheets *cssd_author_sheets(lxb_dom_node_t *root, bool rests)
    no tree, or that of the element an instance copies (core/dom/pseudo_element.h). */
 static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
 {
-    const PseudoElement *pe = pseudo_element_from(el);
+    const PseudoElement *pe = pseudo_element_anonymous_cell(el);
 
+    if (pe != NULL) el = pe->originating;
+    pe = pseudo_element_from(el);
     return node_root(lxb_dom_interface_node(pe == NULL ? el : pe->corresponding != NULL ? pe->corresponding : pe->originating));
 }
 
@@ -5119,7 +5148,9 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
        Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (::backdrop and
        ::placeholder). Next diff: their rows in UA_PSEUDO. Its
        absence shows as a pseudo-element's UA-declared property answering its inherited or initial value. */
-    if (pseudo_element_from(el) != NULL && pseudo_element_from(el)->corresponding == NULL) {
+    if (pseudo_element_anonymous_cell(el) != NULL) {
+        css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, ++seq, 0, "table-cell");
+    } else if (pseudo_element_from(el) != NULL && pseudo_element_from(el)->corresponding == NULL) {
         cssd_ua_pseudo_collect(el, s, ++seq);
     } else {
         const PseudoElement *pe = pseudo_element_from(el);
@@ -6985,6 +7016,8 @@ static void cssd_own_init(void)
         cssd_own_add(CSSD_INITIAL_UNREGISTERED[i].name);
     for (i = 0; i < CSS_BACKGROUND_SHORTHAND_N; i++)
         cssd_own_add(CSS_BACKGROUND_SHORTHAND_LONGHANDS[i]);
+    for (i = 0; i < CSS_MASK_SHORTHAND_N; i++)
+        cssd_own_add(CSS_MASK_SHORTHAND_LONGHANDS[i]);
     for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
         cssd_own_add(CSS_ANIMATION_SHORTHAND_LONGHANDS[i]);
     for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++)
@@ -7125,6 +7158,10 @@ const char *cssom_supported_css_property_named(const char *name)
     for (i = 0; i < CSS_BACKGROUND_SHORTHAND_N; i++)
         if (strcmp(CSS_BACKGROUND_SHORTHAND_LONGHANDS[i], name) == 0)
             return CSS_BACKGROUND_SHORTHAND_LONGHANDS[i];
+    /* css-masking-1's eight, asked of the component that owns their grammars. */
+    for (i = 0; i < CSS_MASK_SHORTHAND_N; i++)
+        if (strcmp(CSS_MASK_SHORTHAND_LONGHANDS[i], name) == 0)
+            return CSS_MASK_SHORTHAND_LONGHANDS[i];
     /* CSS Animations 1 §4's eight, asked of the component that owns their grammars. */
     for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
         if (strcmp(CSS_ANIMATION_SHORTHAND_LONGHANDS[i], name) == 0)

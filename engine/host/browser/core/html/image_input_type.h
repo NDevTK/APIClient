@@ -11,6 +11,8 @@
 
 #include "quickjs.h"
 
+#include "core/image/image_size.h"
+
 /* What §4.10.5.1.19 knows about the image of one element. `FETCHING` is §15.4.2's second rule's "reason to
    believe that the image will become available": a fetch whose processResponseEndOfBody has not run. */
 typedef enum {
@@ -21,9 +23,9 @@ typedef enum {
 } ImageInputImage;
 
 /* The image of Image Button `el`, read without creating the record (a layout read writes nothing into the
-   running flow's delta). For IMAGE_INPUT_AVAILABLE, `*w` and `*h` are the header's natural dimensions in
-   CSS pixels; otherwise they are untouched. `ctx` is the element's node document's realm. */
-ImageInputImage image_input_image(JSContext *ctx, lxb_dom_element_t *el, double *w, double *h);
+   running flow's delta). For IMAGE_INPUT_AVAILABLE, `*out` is its natural dimensions in CSS pixels;
+   otherwise it is untouched. `ctx` is the element's node document's realm. */
+ImageInputImage image_input_image(JSContext *ctx, lxb_dom_element_t *el, ImageNaturalSize *out);
 
 /* The available image's data, core/image/bitmap_image.h's record (owned); JS_UNDEFINED when the image is not
    available. */

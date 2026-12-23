@@ -151,6 +151,11 @@ fn base(name: &str, origin: &str) -> String {
     if let Some(at) = name.strip_prefix("user-input:") {
         return format!("what a person enters in the field {at}");
     }
+    // Each message a run delivers is a source of its own, `message.data:<id>`.
+    let name = match name.split_once(':') {
+        Some((known @ ("message.data" | "message.origin"), _)) => known,
+        _ => name,
+    };
     match name {
         "location.hash" => "the text after # in the page's address",
         "location.search" => "the query of the page's address",
@@ -160,7 +165,8 @@ fn base(name: &str, origin: &str) -> String {
         "document.cookie" => "the page's cookies",
         "window.name" => "the window's name",
         "localStorage" | "sessionStorage" => "what the page saved in the browser",
-        "message.data" | "event.data" => "a message another window sends",
+        "message.data" | "event.data" => "a message another site posts",
+        "message.origin" => "the site that posts a message",
         "Date.now" | "Date.now()" => "the current time",
         "Math.random" | "Math.random()" => "a random number",
         _ => return called(name).unwrap_or_else(|| format!("`{name}`")),
@@ -301,6 +307,10 @@ mod tests {
             (
                 "{o(ob@1f#1).method}.normalize a method()",
                 "computed from what the page's function `o` answers, field method",
+            ),
+            (
+                "{message.data:df8e4bc09b430302}.payload",
+                "a message another site posts, field payload",
             ),
             ("{torn", "{torn"),
             (

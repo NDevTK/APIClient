@@ -9,48 +9,21 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/css/css_presentational_hints.h"
+#include "core/css/css_table_hints.h"
 #include "core/css/css_transform_attribute.h"
 #include "core/css/css_length.h"     /* CSSOM §6.7.2's number, for an SVG presentation attribute's user units */
-#include "core/css/css_shorthand.h"   /* a hint declares the property HTML writes, which may be a shorthand */
+#include "core/css/css_embedded_hints.h"
+#include "core/css/css_flow_hints.h"
+#include "core/css/css_hint_value.h"
 #include "core/css/css_style_declaration.h"   /* a property's grammar and initial value */
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/frame/window_proxy.h"
 #include "core/html/global_attributes.h"
 #include "core/html/integer_microsyntax.h"
-#include "core/html/enumerated_attribute.h"   /* the ASCII match HTML §15.3.8's rules are stated over */
+#include "core/html/enumerated_attribute.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 #include <lexbor/css/syntax/tokenizer.h>
-
-/* THE DECLARATION `property: value`, handed to `sink` as the longhands it sets. The property is the one
-   HTML's rendering section writes, which is routinely a shorthand, and the cascade is over longhands only, so
-   the expansion is derived from the component that owns each shorthand's grammar (core/css/css_shorthand.h)
-   rather than restated here as longhand names: one fact, one source. Every value reaching here is one this
-   file typed out of a standard, so a longhand the grammar answers nothing for is a wrong row, and crashes. */
-static void hint_declaration(const char *property, const char *value, CssHintSink sink, void *ud)
-{
-    const char *const *longhands;
-    unsigned n = 0, i;
-
-    longhands = css_shorthand_longhands(property, &n);
-    if (longhands == NULL) {
-        sink(ud, property, value);
-        return;
-    }
-    for (i = 0; i < n; i++) {
-        char *out = css_shorthand_component(property, value, longhands[i], LXB_CSS_NUMBER_FORM_EXACT);
-
-        DCHECKF(out != NULL,
-                "a presentational hint row declares `%s: %s`, which is a shorthand of `%s`, and the shorthand's "
-                "own grammar rejects that value — so this origin declares NOTHING for a property HTML's "
-                "rendering section says it declares. The ROW is what is wrong: fix its value to one the "
-                "property's grammar admits",
-                property, value, longhands[i]);
-        if (out == NULL) continue;
-        sink(ud, longhands[i], out);
-        free(out);
-    }
-}
 
 /* HTML §2.3.4.2 "Non-negative integers"' rules, which §15.2's "maps to the pixel length property" is stated over, as the
    digit run: the property is a `<length>`, so the digits are written into it whatever their magnitude. */
@@ -62,66 +35,6 @@ static bool hint_integer_digits(const lxb_char_t *s, size_t n, const lxb_char_t 
     *pd = (const lxb_char_t *)v.digits;
     *plen = v.digits_len;
     return true;
-}
-
-/* HTML §2.3.4.4 "Percentages and lengths"' RULES FOR PARSING DIMENSION VALUES, which §15.2's "maps to the
-   dimension property" is stated over. It is a DIFFERENT algorithm from the integer rules above and not a
-   looser spelling of them: it takes NO SIGN (a `-` is simply not an ASCII digit, so `width="-5"` is failure
-   where `marginwidth="-5"` reaches the integer rules' own negative test), it accepts a FRACTIONAL part, and
-   it returns one of two CATEGORIES rather than a number — the current dimension value being "If the code
-   point at position within input is U+0025 (%), then return value as a percentage. Return value as a length."
-   WHAT COMES BACK IS THE CSS TEXT AND NOT A DOUBLE, for the reason the integer rules' digit run gives:
-   "interpret the resulting sequence as a base-ten integer" has no upper bound, so accumulating into a C
-   number would need a range check and a range check that rejects is a CAP on what a page may write. Writing
-   the DIGITS through also keeps the value exactly — CSS's own `<number>` admits the same digit syntax — so
-   there is no rounding here and none in the reader either.
-   NULL IS FAILURE AND FAILURE IS THE ABSENCE OF THE HINT, never a default. §15.2 conditions the whole mapping
-   on the parse: "if element has an attribute attribute set, and parsing that attribute's value using the
-   rules for parsing dimension values doesn't generate an error, THEN the user agent is expected to use the
-   parsed dimension". §15.3.2's 8px is that section's own sentence and belongs to no other row.
-   THE THREE RETURNING ARMS COLLAPSE TO ONE PASS, which is a rewriting rather than a shortcut: step 7.2's
-   "return the current dimension value" with no fraction digits consumed, step 7.4.4's "return value as a
-   length" at end of input, and step 8's "return the current dimension value" all end at the same two
-   questions — how many fraction digits were taken, and whether the code point at the final position is
-   U+0025. So `1.` is 1px, `1.%` is 1%, `18px` is 18px (TRAILING CONTENT IS NOT AN ERROR) and `50 %` is 50px
-   (the space ends the number and is not U+0025). */
-static char *html_parse_dimension_value(const lxb_char_t *s, size_t n)
-{
-    size_t i = 0, istart, iend, fstart, fend, o = 0, ulen;
-    const char *unit;
-    char *out;
-
-    while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\f' || s[i] == '\r')) i++;
-    if (i == n || s[i] < '0' || s[i] > '9') return NULL;   /* step 4: "return failure" */
-    istart = i;
-    while (i < n && s[i] >= '0' && s[i] <= '9') i++;
-    iend = i;
-    fstart = fend = i;
-    if (i < n && s[i] == '.') {
-        i++;
-        fstart = i;
-        while (i < n && s[i] >= '0' && s[i] <= '9') i++;
-        fend = i;
-    }
-    unit = (i < n && s[i] == '%') ? "%" : "px";
-    ulen = strlen(unit);
-    /* Leading zeros are dropped so the specified value serializes canonically, keeping at least one digit —
-       `0.5` keeps its `0` rather than becoming a `.5px` whose leading dot a reader would have to admit
-       separately, and `0` stays `0`. */
-    while (istart + 1 < iend && s[istart] == '0') istart++;
-    out = lexbor_malloc((iend - istart) + (fend > fstart ? 1 + (fend - fstart) : 0) + ulen + 1);
-    CHECK(out != NULL, "cssom: OOM building HTML §15.4.3's dimension hint — a dropped one reads as `width` "
-                       "being undeclared by this origin, which is the `auto` that sends a replaced box to "
-                       "CSS 2.1 §10.3.2's 300px default instead of to the number the attribute states");
-    memcpy(out + o, s + istart, iend - istart);
-    o += iend - istart;
-    if (fend > fstart) {
-        out[o++] = '.';
-        memcpy(out + o, s + fstart, fend - fstart);
-        o += fend - fstart;
-    }
-    memcpy(out + o, unit, ulen + 1);
-    return out;
 }
 
 /* §15.3.2's TABLE, entire. Its two rows each name a pair of properties and the attributes that source them, IN
@@ -283,186 +196,6 @@ bool css_frame_owner_margins_valid(const char *serialized)
         if (i + 1 < sizeof(PAGE_MARGIN) / sizeof(PAGE_MARGIN[0]) && *serialized++ != ',') return false;
     }
     return *serialized == '\0';
-}
-
-/* ---- HTML §15.3.8 Tables' `align` ATTRIBUTE ---------------------------------------------------------------
- *
- * HTML §15.3.8 Tables STATES THIS ONE MAPPING TWICE AND DIFFERENTLY, AND NEITHER HALF IS THE WHOLE OF IT.
- * Its hint block — "The following rules are also expected to apply, as presentational hints" — carries
- * `thead[align=absmiddle i], tbody[align=absmiddle i], … { text-align: center; }`, and `absmiddle` is the ONLY
- * value that block spells for a table part. The four prose paragraphs beneath it carry the other five, each in
- * the same shape: the six elements "are expected to center text within themselves, as if they had their
- * 'text-align' property set to 'center' in a presentational hint, and to align descendants to the center",
- * that paragraph being reached by "an align attribute whose value is an ASCII case-insensitive match for
- * either the string "center" or the string "middle"", and likewise "are expected to right-align text within
- * themselves, as if they had their 'text-align' property set to 'right' in a presentational hint" for `right`,
- * and the matching sentences for `left` and `justify`. Transcribing either half alone gives a page an answer
- * for some of the values it writes and the initial value for the rest, which is the same silent wrongness a
- * missing row is: `start`, with a real number to show for it.
- *
- * THE `p` AND `h1`–`h6` RULES ARE IN THIS SECTION AND NOT IN HTML §15.3.3 Flow content. That is surprising
- * and it is where the standard puts them — the same hint block states `p[align=left i], h1[align=left i], …`
- * beside the table ones, one rule per value — so they are transcribed here, from there. THEIR VALUE SET IS NOT THE
- * TABLE PARTS' and that is why there are two keyword tables rather than one list of tags: the block gives the
- * block-level elements `left`, `right`, `center` and `justify` and gives them no `middle` and no `absmiddle`,
- * while the table parts reach `center` by three spellings.
- *
- * THE NAMESPACE IS THE BLOCK'S OWN `@namespace "http://www.w3.org/1999/xhtml";`, so an element named `td` in
- * any other namespace takes no hint from here. It is asked because these rules are ATTRIBUTE-gated and a
- * foreign-namespace element can carry an `align` attribute — unlike the type-name rules of the UA sheet, where
- * a foreign element with a matching local name is the only way in.
- *
- * WHAT THIS DOES NOT COVER — a NAMED RESIDUAL, because the `text-align` half is right rather than unfinished:
- * each of those four paragraphs asks for a SECOND thing beside the hint, the centering one ending
- * "and to align descendants to the center" and the other three ending the same way naming their own side (the
- * `justify` paragraph's side is the left, not the justification). HTML §15.2 The CSS user agent style sheet and
- * presentational hints defines that second thing over USED VALUES, not as a declaration:
- * "When a user agent is to align descendants of a node, the user agent is expected
- * to align only those descendants that have both their 'margin-inline-start' and 'margin-inline-end'
- * properties computing to a value other than 'auto', that are over-constrained and that have one of those two
- * margins with a used value forced to a greater value, and that do not themselves have an applicable align
- * attribute", and "Aligned elements are expected to be aligned by having the used values of their margins on
- * the line-left and line-right sides be set accordingly". No cascade declaration can express that — the
- * condition is on a margin's USED value and the effect is on two other used values — so there is nothing here
- * to be wrong, only a rule that lives one layer down. AFTER THE NEXT DIFF the used-value margin resolution
- * must, for a block-level box whose two inline margins both compute to non-`auto` and whose over-constraint
- * was resolved by forcing one of them larger, take that pair from the nearest ancestor carrying an applicable
- * `align` attribute (the most deeply nested such ancestor winning) instead of from CSS 2.1 §10.3.3's own
- * over-constraint rule. ITS ABSENCE SHOWS as a fixed-width `<div>` with two zero margins inside a
- * `<td align=center>`: this hint centres the TEXT in that div and the div itself stays at the line-left edge,
- * where a browser centres the box too — so the cell renders with centred prose in a left-hung box.
- */
-typedef struct { const char *keyword; const char *value; } HintKeyword;
-
-/* HTML §15.3.8 Tables' SIX TABLE-PART ELEMENTS, which are the selector list of its `[align=absmiddle i]`
-   rule and the element list its four prose paragraphs repeat verbatim. `table`, `caption`, `col` and
-   `colgroup` are NOT among them — `table[align=…]` is a different rule in the same block, mapping to
-   `float` and `margin-inline` rather than to `text-align`, and no row here may answer for it. */
-static const char *const ALIGN_TABLE_PART_TAGS[] = { "thead", "tbody", "tfoot", "tr", "td", "th", NULL };
-
-/* HTML §15.3.8 Tables' BLOCK-LEVEL `align` ELEMENTS, the selector list its four `p[align=…], h1[align=…], …`
-   rules share. */
-static const char *const ALIGN_BLOCK_TAGS[] = { "p", "h1", "h2", "h3", "h4", "h5", "h6", NULL };
-
-/* THREE SPELLINGS REACH `center` FOR A TABLE PART and they come from two places, which is the whole reason
-   this table exists rather than a transcription of the CSS block: `absmiddle` is the block's, and `center` and
-   `middle` are the prose's "either the string "center" or the string "middle"". */
-static const HintKeyword ALIGN_TABLE_PART_VALUES[] = {
-    { "center", "center" }, { "middle", "center" }, { "absmiddle", "center" },
-    { "left", "left" }, { "right", "right" }, { "justify", "justify" },
-    { NULL, NULL }
-};
-
-static const HintKeyword ALIGN_BLOCK_VALUES[] = {
-    { "left", "left" }, { "right", "right" }, { "center", "center" }, { "justify", "justify" },
-    { NULL, NULL }
-};
-
-/* The two rule sets, each an element list crossed with a keyword table. `property` is the one HTML §15.3.8
-   writes, `text-align`. */
-static const struct {
-    const char *const *tags;
-    const HintKeyword *values;
-    const char *property;
-} ALIGN_HINT[] = {
-    { ALIGN_TABLE_PART_TAGS, ALIGN_TABLE_PART_VALUES, "text-align" },
-    { ALIGN_BLOCK_TAGS,      ALIGN_BLOCK_VALUES,      "text-align" },
-};
-
-/* ---- HTML §15.4.3 "Attributes for embedded content and images" MAPS `width` AND `height` -----------------
- *
- * TWO PARAGRAPHS, differing in WHICH ELEMENT'S ATTRIBUTES ARE READ rather than in what they declare. "The
- * width and height attributes on an img element's dimension attribute source map to the dimension properties
- * 'width' and 'height' on the img element respectively", and "The width and height attributes on embed,
- * iframe, object, and video elements, and input elements with a type attribute in the Image Button state and
- * that either represents an image or that the user expects will eventually represent an image, map to the
- * dimension properties 'width' and 'height' on the element respectively."
- *
- * `canvas` IS IN NEITHER LIST, which is the thing about this section most easily got wrong, because a
- * `<canvas width=300 height=150>` really is 300 by 150 in every browser — from §4.12.5's BITMAP, which is a
- * NATURAL dimension, and not from a hint. §15.4.3 gives `canvas` the aspect-ratio mapping alone. A row that
- * included it would make CSS 2.1 §10.4's "both 'width' and 'height' specified as 'auto'" false for every
- * sized canvas and take that section's constraint-violation table back out of reach; core/layout/used_value.c
- * predicts exactly that of this diff, and the element list above is what refutes it.
- *
- * `input` IS ABSENT — NAMED RESIDUAL. Its clause is conditioned on what the element REPRESENTS, which is
- * §4.10.5.1.19 "Image Button state (type=image)"'s two-case sentence over an IMAGE REQUEST this engine never
- * creates for an `input`. NOT COVERED: an `input` in the Image Button state carrying a `width` or `height`
- * attribute. THE NEXT DIFF builds §4.10.5.1.19's fetch and its request state — core/layout/replaced_element.c
- * already names that same gap at an always-fatal `CHECK_FAIL` — and this list then gains `input` gated on it.
- * ITS ABSENCE SHOWS as such an element laying out at CSS 2.1 §10.3.2's 300px rather than at its attribute's
- * number; it cannot be observed until that `CHECK_FAIL` retires, because that abort is reached first by any
- * read of the element's width.
- *
- * THE ASPECT-RATIO HALF IS A SEPARATE LANDING AND ITS ORDER IS FORCED. §15.4.3's other width/height paragraphs
- * map the pair to `aspect-ratio` (using dimension rules) on `img` and `video`, and to `aspect-ratio` on
- * `canvas`. NOT COVERED: any `aspect-ratio` hint. THE NEXT DIFF IS NOT THAT ROW BUT THE PROPERTY — `grep -ril
- * aspect engine/lexbor/source/lexbor/css/` answers nothing, so a row spelling it would be a declaration no
- * cascade read can reach, which is the write-with-no-reader shape this file's own header warns about. ITS
- * ABSENCE SHOWS as `<img width=800 height=600>` under a stylesheet's `img { height: auto }`: the author
- * declaration outranks this origin on the block axis, and with no ratio to reserve the box the height falls
- * to CSS 2.1 §10.6.2's 150px instead of scaling with the used width.
- */
-static const char *const DIM_ATTR_TAGS[] = { "embed", "iframe", "object", "video", NULL };
-
-/* HTML §4.8.3's DIMENSION ATTRIBUTE SOURCE — "An img element has a dimension attribute source, INITIALLY SET
-   TO THE ELEMENT ITSELF" — and the one step that moves it, §4.8.4.3.9 "Updating the source set" step 5.9: "If
-   child has width or height attributes, set el's dimension attribute source to child. Otherwise, set el's
-   dimension attribute source to el."
-   IT IS READ AS A PURE FUNCTION OF THE CURRENT TREE, which is what it is in this engine: core/html/
-   image_source_set.h records that step 5.9's assignment is not stored anywhere, so there is no slot holding a
-   value an earlier walk left behind and no state for this read to disagree with.
-   TWO SHAPES ANSWER `el` WITH CERTAINTY AND NEITHER NEEDS THE WALK. §4.8.4.3.9 step 3 replaces the walked list
-   only when "el is an img element whose PARENT NODE is a picture element", so an `img` anywhere else is the
-   first child considered, step 5.1 returns, and the slot keeps its initial value. And inside a `picture`,
-   step 5.9 can only name a `source` the walk REACHED, which the section's own note limits to the img's
-   previous siblings — "Each img element independently considers its previous sibling source elements plus the
-   img element itself" — so where no preceding `source` sibling carries either attribute, every child that
-   could win takes 5.9's "Otherwise" arm and the answer is `el` whichever one wins.
-   ANYTHING ELSE IS THE WALK, AND REFUSING IS THE POINT: reading the img's own attributes there would be a REAL
-   NUMBER for a page whose selected `<source>` states a different one, with nothing to say the wrong element
-   had been read.
-   THE RELEASE ARM IS `el` AND IS NAMED RATHER THAN LEFT TO FALL OUT, because a `DFAIL` is `((void)0)` at
-   `-DAPICLIENT_DEV=0` and this one returns rather than throwing. It is §4.8.4.3.9 step 5.9's own "Otherwise"
-   answer, so it is CORRECT for every walk the sized `source` does not win and wrong only for the ones it
-   does; the alternative — declaring nothing — is wrong for all of them, since it sends an `<img>` that
-   states its own size to §10.3.2's 300px. A hint is a pure read that leaves no state behind, so no sibling
-   component composes with this arm and the choice is local. */
-static lxb_dom_element_t *img_dimension_attribute_source(lxb_dom_element_t *el)
-{
-    /* The DOM parent: HTML states the source over "an img element whose parent node is a picture element", a
-       DOM relation and not a CSS tree. */
-    lxb_dom_node_t *n = lxb_dom_interface_node(el), *p = n->parent, *c;
-    const lxb_char_t *tag;
-    size_t taglen = 0;
-
-    if (p == NULL || p->type != LXB_DOM_NODE_TYPE_ELEMENT || p->ns != LXB_NS_HTML) return el;
-    tag = lxb_dom_element_local_name(lxb_dom_interface_element(p), &taglen);
-    if (tag == NULL || taglen != 7 || memcmp(tag, "picture", 7) != 0) return el;
-    for (c = p->first_child; c != NULL && c != n; c = c->next) {
-        if (c->type != LXB_DOM_NODE_TYPE_ELEMENT || c->ns != LXB_NS_HTML) continue;
-        tag = lxb_dom_element_local_name(lxb_dom_interface_element(c), &taglen);
-        if (tag == NULL || taglen != 6 || memcmp(tag, "source", 6) != 0) continue;
-        /* "If child has width or height ATTRIBUTES" is presence and not value, so `has_attribute` rather than
-           the value read below — a `<source width>` with no value still moves the slot. */
-        if (!lxb_dom_element_has_attribute(lxb_dom_interface_element(c), (const lxb_char_t *)"width", 5) &&
-            !lxb_dom_element_has_attribute(lxb_dom_interface_element(c), (const lxb_char_t *)"height", 6))
-            continue;
-        DFAIL("HTML §15.4.3 \"Attributes for embedded content and images\" reads an `img`'s dimension "
-              "attributes off its DIMENSION ATTRIBUTE SOURCE, this `img` is a child of a `picture` one of "
-              "whose PRECEDING `source` siblings carries `width` or `height`, and §4.8.4.3.9 \"Updating the "
-              "source set\" step 5.9 makes that `source` the answer WHEN IT WINS THE WALK — so which element "
-              "is read cannot be decided from the tag alone. WHICH CHILD WINS IS DECIDED BY STEPS 5.2-5.6 AND "
-              "5.8 ALONE: is it a `source`, does it have a `srcset`, does that `srcset` parse to at least one "
-              "image source, does its `media` match the environment, is its `type` supported. Step 5.7 parses "
-              "`sizes` and has NO `continue`, so it cannot reject a child — which is why this answer needs no "
-              "source-size resolution and therefore none of the computed-style re-entrancy that would make it "
-              "unaskable from inside the cascade. BUILD a dimension-attribute-source query over those five "
-              "steps in core/html/image_source_set.h, beside `image_source_set_select`, which already "
-              "implements every one of them, and call it here");
-        return el;
-    }
-    return el;
 }
 
 /* HTML §15.3.2's page margins for `el`, when it is its document's body element: each row's value to both of
@@ -709,11 +442,11 @@ static void hint_svg_transform(lxb_dom_element_t *el, const char *tag, size_t ta
    (`s`) and names nothing on a ul, a bullet's without it (`i`) and names nothing on an ol. */
 static void hint_list_type(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen, CssHintSink sink, void *ud)
 {
-    static const HintKeyword NUMBER[] = {
+    static const CssHintKeyword NUMBER[] = {
         { "1", "decimal" }, { "a", "lower-alpha" }, { "A", "upper-alpha" }, { "i", "lower-roman" }, { "I", "upper-roman" },
         { NULL, NULL }
     };
-    static const HintKeyword BULLET[] = {
+    static const CssHintKeyword BULLET[] = {
         { "none", "none" }, { "disc", "disc" }, { "circle", "circle" }, { "square", "square" }, { NULL, NULL }
     };
     bool ol = taglen == 2 && memcmp(tag, "ol", 2) == 0, ul = taglen == 2 && memcmp(tag, "ul", 2) == 0;
@@ -724,9 +457,9 @@ static void hint_list_type(lxb_dom_element_t *el, const lxb_char_t *tag, size_t 
     if (!ol && !ul && !li) return;
     v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"type", 4, &vlen);
     if (v == NULL) return;
-    for (const HintKeyword *k = NUMBER; !ul && k->keyword != NULL; k++)
+    for (const CssHintKeyword *k = NUMBER; !ul && k->keyword != NULL; k++)
         if (strlen(k->keyword) == vlen && memcmp(k->keyword, v, vlen) == 0) sink(ud, "list-style-type", k->value);
-    for (const HintKeyword *k = BULLET; !ol && k->keyword != NULL; k++)
+    for (const CssHintKeyword *k = BULLET; !ol && k->keyword != NULL; k++)
         if (enumerated_attribute_keyword_match(k->keyword, (const char *)v, vlen)) sink(ud, "list-style-type", k->value);
 }
 
@@ -735,16 +468,11 @@ void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, v
     lxb_dom_node_t *node = lxb_dom_interface_node(el);
     const lxb_char_t *tag;
     size_t taglen = 0;
-    unsigned i;
 
     DCHECK(el != NULL && sink != NULL, "the presentational hint origin was collected for no element or into "
                                        "no sink");
     hint_page_margins(el, sink, ud);
-    /* THE `@namespace "http://www.w3.org/1999/xhtml"` LINE THE ROWS BELOW SHARE, asked once because every one
-       of them is ATTRIBUTE-GATED: a `td` or an `img` in another namespace can carry an `align` or a `width`
-       attribute, where a foreign element only ever meets a type-name UA rule by its own local name. §15.4.3's
-       two dimension paragraphs name HTML elements outright ("an img element", "embed, iframe, object, and
-       video elements"), so the same line governs them. */
+    /* HTML's rules are in its own namespace: a `td` of another one can carry an `align` too. */
     if (node->ns == LXB_NS_SVG) {
         tag = lxb_dom_element_local_name(el, &taglen);
         DCHECK(tag != NULL, "an SVG element has no local name");
@@ -757,82 +485,12 @@ void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, v
     /* What Chrome 159.0.8154.112 gives an editing host, whose typed text has to stay in it and on its lines. */
     if (html_element_is_editing_host(el)) {
         sink(ud, "overflow-wrap", "break-word");
-        if (html_editing_host_is_plain(el)) hint_declaration("white-space", "pre-wrap", sink, ud);
+        if (html_editing_host_is_plain(el)) css_hint_declare("white-space", "pre-wrap", sink, ud);
     }
     tag = lxb_dom_element_local_name(el, &taglen);
     if (tag == NULL) return;
-    /* HTML §15.4.3 "Attributes for embedded content and images": an iframe's `frameborder` that is zero or no integer "when
-       parsed using the rules for parsing integers" sets its four border widths to zero. */
-    if (taglen == 6 && memcmp(tag, "iframe", 6) == 0) {
-        static const char *const WIDTHS[] = { "border-top-width", "border-right-width", "border-bottom-width",
-                                              "border-left-width" };
-        size_t vlen = 0;
-        const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"frameborder", 11, &vlen);
-        HtmlInteger n = { 0 };
-
-        if (lxb_dom_element_has_attribute(el, (const lxb_char_t *)"frameborder", 11) &&
-            (!html_parse_integer(v != NULL ? (const char *)v : "", vlen, &n) || (!n.overflow && n.value == 0)))
-            for (i = 0; i < 4; i++) sink(ud, WIDTHS[i], "0");
-    }
-    /* HTML §15.4.3's MAPPING OF THE TWO ATTRIBUTES HTML §4.8.17 "Dimension attributes" DEFINES. The CSS
-       property and the content attribute share a spelling, so `name` is read for both — a coincidence of this
-       one row rather than a rule, and a row whose two names differed would have to carry them separately. */
-    {
-        static const char *const DIMENSIONS[] = { "width", "height" };
-        lxb_dom_element_t *src = NULL;
-        const char *const *t;
-
-        if (taglen == 3 && memcmp(tag, "img", 3) == 0) src = img_dimension_attribute_source(el);
-        for (t = DIM_ATTR_TAGS; src == NULL && *t != NULL; t++)
-            if (strlen(*t) == taglen && memcmp(*t, tag, taglen) == 0) src = el;
-        for (i = 0; src != NULL && i < 2; i++) {
-            const char *name = DIMENSIONS[i];
-            const lxb_char_t *v;
-            size_t vlen = 0;
-            char *dim;
-
-            v = lxb_dom_element_get_attribute(src, (const lxb_char_t *)name, strlen(name), &vlen);
-            if (v == NULL) continue;   /* §15.2: "if element has an attribute attribute set" */
-            /* NULL is §15.2's own answer for a value that does not parse: the hint is simply not declared by
-               this origin, and the property keeps what the UA sheet or its initial value gives it. */
-            dim = html_parse_dimension_value(v, vlen);
-            if (dim != NULL) sink(ud, name, dim);
-            free(dim);
-        }
-    }
     hint_list_type(el, tag, taglen, sink, ud);
-    /* HTML §15.3.8 Tables' `align` HINT. */
-    {
-        const lxb_char_t *v;
-        size_t vlen = 0;
-
-        /* No keyword HTML §15.3.8 names is the empty string, so `align=""` takes no hint, as an absent `align`
-           does. */
-        v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"align", 5, &vlen);
-        if (v == NULL) return;
-        for (i = 0; i < sizeof(ALIGN_HINT) / sizeof(ALIGN_HINT[0]); i++) {
-            const char *const *t;
-            const HintKeyword *kw;
-
-            for (t = ALIGN_HINT[i].tags; *t != NULL; t++)
-                if (strlen(*t) == taglen && memcmp(*t, tag, taglen) == 0) break;
-            if (*t == NULL) continue;
-            for (kw = ALIGN_HINT[i].values; kw->keyword != NULL; kw++)
-                /* Infra's ASCII CASE-INSENSITIVE MATCH, which is what both halves of HTML §15.3.8 are stated
-                   over — the CSS block by Selectors' `i` flag and the prose by naming it outright. It is
-                   HTML §2.3.3 Keywords and enumerated attributes' comparison because that is where this engine
-                   writes it ONCE; a fold spelled out again here would be the hand-rolled `strcasecmp`-shaped
-                   loop that component's own header records itself as having replaced in four places. */
-                if (enumerated_attribute_keyword_match(kw->keyword, (const char *)v, vlen)) {
-                    hint_declaration(ALIGN_HINT[i].property, kw->value, sink, ud);
-                    return;
-                }
-            /* HTML §15.3.8 states one rule per value and no fallback, so an `align` whose value it does not
-               name is an element with no hint rather than one with a defaulted hint. The element cannot be
-               in the other rule set — the two tag lists are disjoint — so the search is over. */
-            return;
-        }
-    }
-    /* Every other hint HTML defines is a row this file does not have yet, and a property no row names is not
-       declared by this origin — which is a different statement from being declared with a default. */
+    css_flow_hints_collect(el, sink, ud);
+    css_table_hints_collect(el, sink, ud);
+    css_embedded_hints_collect(el, sink, ud);
 }

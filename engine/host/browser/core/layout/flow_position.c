@@ -31,6 +31,7 @@
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
+#include "core/layout/table_column_box.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_height.h"
 #include "core/timing/thread_work.h"
@@ -109,6 +110,26 @@ static CssPx fp_icb_width(lxb_dom_element_t *el)
     return viewport_icb_width(dctx);
 }
 
+/* The share of the room beside `el` that its containing block's `text-align` puts on its line-left side, or -1 for none:
+   HTML §15.2's "align descendants", which Chrome 159.0.8154.112 gives the -webkit- values alone, over a block neither of
+   whose margins is `auto` (fixture/flowhints.h). */
+static double fp_align_descendants_share(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *cb = used_value_containing_block_mode_element(el);
+    char *align;
+    double share = -1.0;
+
+    if (cb == el || css_computed_length_is(el, "margin-left", CSS_KEYWORD_AUTO) ||
+        css_computed_length_is(el, "margin-right", CSS_KEYWORD_AUTO))
+        return share;
+    align = css_computed_value(cb, "text-align");
+    if (strcmp(align, "-webkit-center") == 0) share = 0.5;
+    else if (strcmp(align, "-webkit-left") == 0) share = 0.0;
+    else if (strcmp(align, "-webkit-right") == 0) share = 1.0;
+    free(align);
+    return share;
+}
+
 /* §9.4.1's inline-axis rule, one rule with two answers: "each box's left outer edge touches the left edge of the
    containing block (for right-to-left formatting, right edges touch)", the containing block's inline-start side
    by css-writing-modes-4 §6.4 in the writing mode §7.4 names (`used_value_containing_block_ends_at_leading`).
@@ -121,6 +142,7 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
 {
     FlowFloatAvoid avoid;
     bool from_right;
+    double aligned;
     char nbuf[160], wbuf[64];
 
     if (css_logical_axis_is_vertical(used_value_containing_block_mode_element(el), CSS_LOGICAL_AXIS_INLINE))
@@ -132,6 +154,7 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
                box_subject_computed(used_value_containing_block_mode_element(el), "writing-mode", wbuf,
                                     sizeof wbuf));
     from_right = used_value_containing_block_ends_at_leading(el, false);
+    aligned = fp_align_descendants_share(el);
 
     /* CSS 2.2 §9.5: a box placed beside the floats of its block formatting context takes the band they leave
        it, as its parent's walk recorded. Chrome for Testing 155.0.8059.84 resolves CSS 2.1 §10.3.3 within that
@@ -143,11 +166,20 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
         bool auto_right = css_computed_length_is(el, "margin-right", CSS_KEYWORD_AUTO);
         double share;
 
-        if (auto_left && auto_right) share = 0.5;
+        if (aligned >= 0.0) share = aligned;
+        else if (auto_left && auto_right) share = 0.5;
         else if (auto_left || auto_right) share = auto_left ? 1.0 : 0.0;
         else share = from_right ? 1.0 : 0.0;
         return css_px_add(avoid.left, css_px_scale(css_px_sub(avoid.width, used_value_border_edge_px(el, false)),
                                                    share));
+    }
+    if (aligned >= 0.0) {
+        CssPx left = block_flow_band_margin_px(el, "margin-left");
+        CssPx room = css_px_sub(css_px_sub(css_px_sub(cb_width, left), block_flow_band_margin_px(el, "margin-right")),
+                                used_value_border_edge_px(el, false));
+
+        if (room.px > 0.0) return css_px_add(left, css_px_scale(room, aligned));
+        /* A box with no room starts at its containing block's start edge. */
     }
     if (!from_right) return used_value_px(el, "margin-left");
     return css_px_sub(css_px_sub(cb_width, used_value_px(el, "margin-right")),
@@ -391,18 +423,6 @@ static bool fp_table_cell_origin(lxb_dom_element_t *el, FlowPoint *out)
     return true;
 }
 
-bool flow_anonymous_cell_origin_ask(TableRef table, const TableGridCell *cell, FlowPoint *out)
-{
-    FpTableFrame f;
-
-    DCHECK(cell != NULL && cell->box.element == NULL && out != NULL,
-           "an anonymous cell's origin was asked of no cell, of an element cell, or with nowhere to put it");
-    if (!table_box_ask(table) || !fp_table_frame_of_ask(table, &f)) return false;
-    *out = fp_table_grid_origin(&f, cell->row, cell->col, cell->colspan);
-    fp_table_frame_release(&f);
-    return true;
-}
-
 /* §17.5's rule 2, "A row group occupies the same grid cells as the rows it contains": every column of the
  * group's run of grid rows. A group and a row share their inline extent and x (rule 1 gives a row every column),
  * which is why core/layout/used_value.c answers both widths from one function.
@@ -465,7 +485,7 @@ static bool fp_is_on_a_line_box(lxb_dom_element_t *el)
    The frame is the establishing box's content box: its origin (this function, one level up) plus CSS 2 §8.1's
    leading border and padding, as §10.1's second case composes it below. CSSOM View §6's `getClientRects` asks
    core/layout/line_box.h for the whole list via core/dom/element_view.c. */
-bool flow_inline_fragment_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *count)
+bool flow_inline_box_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *count)
 {
     lxb_dom_element_t *style = NULL;
     LineBoxFragment *frags = NULL;
@@ -476,7 +496,7 @@ bool flow_inline_fragment_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_
 
     DCHECK(el != NULL && out != NULL,
            "CSS 2 §9.4.2's fragment rectangles were asked for with no element or nowhere to report them");
-    if (!line_box_inline_fragments_ask(el, &style, &frags, &n)) return false;
+    if (!line_box_inline_boxes_ask(el, &style, &frags, &n)) return false;
     DCHECKF(n >= 1 && frags != NULL && style != NULL,
            "%s, establishing box %s, %zu fragment(s) reported%s: "
            "CSS 2 §9.4.2's fragments were reported as none for an inline-level box that generates one. That "
@@ -519,7 +539,7 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
     DCHECK(text != NULL && out != NULL && count != NULL,
            "CSSOM View §9's text rectangles were asked for with no Text node or nowhere to report them");
     if (!line_box_text_fragments_ask(text, start, end, &style, &frags, &n)) return false;
-    /* §10.1's second case over the establishing box, as `flow_inline_fragment_rects_ask` composes it. */
+    /* §10.1's second case over the establishing box, as `flow_inline_box_rects_ask` composes it. */
     if (!flow_content_origin_ask(style, &o)) {
         layout_job_scratch_free(frags);
         return false;
@@ -538,11 +558,11 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
     return true;
 }
 
-size_t flow_inline_fragment_rects(lxb_dom_element_t *el, FlowRect **out)
+size_t flow_inline_box_rects(lxb_dom_element_t *el, FlowRect **out)
 {
     size_t n = 0;
 
-    LAYOUT_READ(flow_inline_fragment_rects_ask(el, out, &n));
+    LAYOUT_READ(flow_inline_box_rects_ask(el, out, &n));
     return n;
 }
 
@@ -553,7 +573,7 @@ static bool fp_line_box_origin(lxb_dom_element_t *el, FlowPoint *out)
     FlowRect *rects = NULL;
     size_t n = 0;
 
-    if (!flow_inline_fragment_rects_ask(el, &rects, &n)) return false;
+    if (!flow_inline_box_rects_ask(el, &rects, &n)) return false;
     out->x = rects[0].x;
     out->y = rects[0].y;
     layout_job_scratch_free(rects);
@@ -635,18 +655,31 @@ static bool fp_caption_origin(lxb_dom_element_t *el, FlowPoint *out)
     return true;
 }
 
+/* CSS 2.1 §17.5's rules 3 and 4: a column or column group box over the grid columns it occupies, in every row. One past the grid's
+   columns stands at the table's end. */
+static bool fp_table_column_origin(lxb_dom_element_t *el, FlowPoint *out)
+{
+    size_t first = 0, span = 0;
+    TableColumnBoxMap boxes;
+    FpTableFrame f;
+
+    if (!fp_table_frame_build_ask(el, &f)) return false;
+    table_column_boxes_build(f.table, f.widths.ncols, &boxes);
+    while (first < f.widths.ncols && boxes.cols[first].column != el && boxes.cols[first].column_group != el) first++;
+    while (first + span < f.widths.ncols &&
+           (boxes.cols[first + span].column == el || boxes.cols[first + span].column_group == el))
+        span++;
+    table_column_boxes_release(&boxes);
+    *out = fp_table_grid_origin(&f, 0, first, span);
+    fp_table_frame_release(&f);
+    return true;
+}
+
 static void fp_require_placeable(lxb_dom_element_t *el)
 {
-    /* Rows, cells and row groups are placed by §17.5's rules 1, 2 and 5 above, and captions by §17.4's wrapper
-       stack (`fp_caption_origin`); none is listed. Left: column and column-group boxes (no mapping from element
-       to grid column). */
-    static const CssKeyword TABLE_INTERNAL[] = {
-        CSS_KEYWORD_TABLE_COLUMN_GROUP, CSS_KEYWORD_TABLE_COLUMN,
-    };
     CssDisplay d = css_computed_display(el);
     char nbuf[160];
-    bool table_internal = false, inline_level;
-    unsigned i;
+    bool inline_level;
 
     DCHECKF(d.kind != CSS_DISPLAY_BOX,
            "%s: "
@@ -657,58 +690,10 @@ static void fp_require_placeable(lxb_dom_element_t *el)
            "predicate reads exactly those two values. The caller's own step establishes the box exists before "
            "asking where it is, so this is that predicate and this test disagreeing",
            box_subject(el, nbuf, sizeof nbuf));
-    for (i = 0; i < sizeof(TABLE_INTERNAL) / sizeof(TABLE_INTERNAL[0]); i++)
-        if (css_display_spells(d, TABLE_INTERNAL[i])) table_internal = true;
     /* `inline` and `inline-block` are placed by §9.4.2 (`fp_line_box_origin`) before this is asked. What is left
        is atomic inline-level boxes (CSS 2.1 §9.2.2 "Inline-level elements and inline boxes") whose module
        outside CSS 2.1 §10 owns a number the line needs. */
     inline_level = css_display_spells(d, CSS_KEYWORD_INLINE_TABLE);
-    if (table_internal)
-        DFAILF("%s: "
-              "this box is TABLE-INTERNAL, and CSS 2.1 §17.5 'Visual layout of table contents' positions it "
-              "rather than §9.4.1: a row group, a column and a column group are laid out inside the TABLE's "
-              "own grid of rows and columns, so a row group's position is the accumulated heights of the "
-              "rows above its first, and a column's is the accumulated widths of the columns before it — "
-              "neither is a distance §9.4.1's two rules can produce. "
-              "A ROW, A CELL AND A ROW GROUP ARE NO LONGER AMONG THEM AND THAT IS THE SHAPE OF EVERY ANSWER "
-              "BELOW: §17.5's rules 1, 2 and 5 PLACE all three (\"Each row box occupies one row of grid "
-              "cells\", \"A row group occupies the same grid cells as the rows it contains\" and \"Each cell "
-              "is thus a rectangular box, one or more grid cells wide and high\"), core/layout/table_grid.h "
-              "reports each placement back per element, and `fp_table_grid_origin` above turns ONE RECTANGLE OF "
-              "GRID CELLS into this coordinate — the block-axis distance asked of "
-              "core/layout/table_height.h's `table_row_used_block_offset` and the inline-axis prefix sum over "
-              "`TableUsedWidths.columns` with §17.6.1 The separated borders model's spacing between and before "
-              "them, measured from the table box's content edge, with rules 3 and 5's `direction` deciding "
-              "which end logical column 0 is painted at. So the OPERANDS and the ARITHMETIC are both built and "
-              "what each box below still lacks is a NAME FOR ITS OWN RECTANGLE IN THE GRID, which is a "
-              "different missing thing per box and not one blocker. "
-              "THE CELL'S INSTRUCTION THAT STOOD HERE IS RETIRED WITH THE CODE IT GUARDED, and the reading is "
-              "kept rather than deleted because it named the answer's SHAPE wrongly and a reader re-deriving it "
-              "would build a second placement: it said a cell's PHYSICAL x is the prefix sum under `ltr` and "
-              "\"the table's content width less that sum and less the cell's own width\" under `rtl`. Those "
-              "two are the same point, and the second spelling makes every `rtl` coordinate depend on "
-              "core/layout/table_width.h's `content` agreeing with its `columns` — an identity that component "
-              "asserts only to within its own distribution's rounding and which legitimately FAILS for a "
-              "zero-column table. `fp_table_grid_origin` performs rule 5's interchange on the COLUMN INDEX "
-              "instead, so both arms read `columns` and `spacing` and neither reads `content`. "
-              "THE ROW GROUP'S INSTRUCTION THAT STOOD HERE IS RETIRED WITH THE CODE IT GUARDED, and its last "
-              "sentence was right about the size of the work and wrong about where the decision lived: it said "
-              "rule 2's EMPTY union had no reading for a POSITION \"because a zero-extent box still has to sit "
-              "somewhere and the grid names nowhere\", and the grid names it now — an empty `<tbody>` stands on "
-              "the grid LINE §17.2 The CSS table model's display order counts the rows before it to "
-              "(core/layout/table_grid.h's `table_grid_empty_row_group_line`, out of "
-              "core/layout/table_box.h's `table_box_row_groups`), and WHICH DISTANCE that line becomes is the "
-              "choice `fp_table_row_group_origin` above records with its alternative. A reader re-deriving the "
-              "retired sentence would build a second placement for a box that has one. "
-              "A COLUMN AND A COLUMN GROUP NEED A MAPPING THAT DOES NOT EXIST IN EITHER DIRECTION YET, and this "
-              "is the one place below where the operand is genuinely absent rather than merely unrouted. "
-              "core/layout/table_column_box.h answers §17.5's rules 3 and 4 from the GRID COLUMN's side — "
-              "`TableColumnBoxMap.cols[i]` names the column and column-group boxes occupying column `i` — and a "
-              "box holding an ELEMENT needs the reverse, which is that component's entry to add and not this "
-              "file's scan. Note its own `ncols` can EXCEED the grid's, since HTML §4.9.12.1 Forming a table "
-              "counts a `<colgroup span>` into the table's width, so the reverse answer can name a column no "
-              "cell occupies and the horizontal sum above has no width for it",
-              box_subject(el, nbuf, sizeof nbuf));
     if (inline_level)
         DFAILF("%s: an `inline-table`, an atomic inline-level box (CSS 2.1 §9.2.2 \"Inline-level elements and "
                "inline boxes\") that §9.4.2 places on a line once core/layout/line_box.c collects it. BUILD CSS 2.2 "
@@ -748,12 +733,13 @@ bool flow_padding_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
 
 bool flow_content_inset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
-    CssPx offset, text;
+    CssPx offset, text, cell;
 
     DCHECK(el != NULL && out != NULL, "an in-flow content inset was asked for with no element or no out");
-    if (!button_layout_content_offset_ask(el, vertical, &offset) || !control_text_offset_ask(el, vertical, &text))
+    if (!button_layout_content_offset_ask(el, vertical, &offset) || !control_text_offset_ask(el, vertical, &text) ||
+        !table_cell_content_offset_ask(el, vertical, &cell))
         return false;
-    *out = css_px_add(used_value_leading_edge_px(el, vertical), css_px_add(offset, text));
+    *out = css_px_add(used_value_leading_edge_px(el, vertical), css_px_add(css_px_add(offset, text), cell));
     return true;
 }
 
@@ -837,7 +823,7 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, bool for
     }
     case USED_VALUE_ABS_CB_INLINE: {
         /* The same case over an inline ancestor: its rectangle sits in the establishing block's content box,
-           placed as `flow_inline_fragment_rects_ask` places a fragment. */
+           placed as `flow_inline_box_rects_ask` places a fragment. */
         lxb_dom_element_t *est = NULL;
         UsedValueInlineCb r;
         FlowPoint o;
@@ -1023,8 +1009,11 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
     CssPx     top, x, y;
 
     if (cb == NULL) return true;
-    /* A button's content offset is an ask (core/layout/button_layout.h), which this peek may not make. */
-    if (button_layout_flow_root((lxb_dom_element_t *)cb)) return true;
+    /* A button's and a table cell's content offsets are asks (core/layout/button_layout.h, table_height.h), which this peek
+       may not make. */
+    if (button_layout_flow_root((lxb_dom_element_t *)cb) ||
+        table_box_kind(css_computed_display((lxb_dom_element_t *)cb)) == TABLE_BOX_CELL)
+        return true;
     if (!flow_placement_origin_peek(cb, &o, NULL)) return true;
     if (!flow_placement_peek(el, &top)) return true;
     /* The used lengths the composition reads are peeked, never asked: a check inside an assert takes no question,
@@ -1054,26 +1043,24 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
    root and the float move it too; the root's own is in its origin, and the float's is added by the caller. */
 static bool fp_float_origin(lxb_dom_element_t *el, FlowPoint *out)
 {
-    lxb_dom_node_t *n, *parent = flat_tree_parent(lxb_dom_interface_node(el));
-    lxb_dom_element_t *root;
+    lxb_dom_element_t *n, *parent = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el))), *root;
     FlowFloatBox b;
     FlowPoint o;
     CssPx ml, mt;
     char nbuf[160];
 
-    DCHECKF(parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT, "%s floats with no element parent",
-            box_subject(el, nbuf, sizeof nbuf));
-    root = block_flow_context_root(lxb_dom_interface_element(parent));
+    DCHECKF(parent != NULL, "%s floats with no element parent", box_subject(el, nbuf, sizeof nbuf));
+    root = block_flow_context_root(parent);
     if (!float_placement_ask(el, &b) || !flow_content_origin_ask(root, &o) ||
         !used_value_px_ask(el, "margin-left", &ml) || !used_value_px_ask(el, "margin-top", &mt))
         return false;
-    for (n = parent; n != lxb_dom_interface_node(root); n = flat_tree_parent(n))
-        if (!fp_relative_offset_ask(lxb_dom_interface_element(n))) return false;
+    for (n = parent; n != root; n = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(n))))
+        if (!fp_relative_offset_ask(n)) return false;
     out->x = css_px_add(o.x, css_px_add(b.left, ml));
     out->y = css_px_add(o.y, css_px_add(b.top, mt));
-    for (n = parent; n != lxb_dom_interface_node(root); n = flat_tree_parent(n)) {
-        out->x = css_px_add(out->x, fp_relative_offset(lxb_dom_interface_element(n), false));
-        out->y = css_px_add(out->y, fp_relative_offset(lxb_dom_interface_element(n), true));
+    for (n = parent; n != root; n = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(n)))) {
+        out->x = css_px_add(out->x, fp_relative_offset(n, false));
+        out->y = css_px_add(out->y, fp_relative_offset(n, true));
     }
     return true;
 }
@@ -1125,14 +1112,15 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
     if (fp_is_on_a_line_box(el)) return fp_line_box_origin(el, out);
     /* CSS 2.1 §17.5 Visual layout of table contents places row, cell and row group boxes, which must not fall
        through to §9.4.1's rules; all go through `fp_table_grid_origin`. The three row group displays are
-       tested as keywords rather than routed through `table_box_kind_is_row_group`'s enum. The other three
-       table-internal boxes are refused in `fp_require_placeable`. */
+       tested as keywords rather than routed through `table_box_kind_is_row_group`'s enum. */
     if (css_computed_display_is(el, CSS_KEYWORD_TABLE_ROW)) return fp_table_row_origin(el, out);
     if (css_computed_display_is(el, CSS_KEYWORD_TABLE_CELL)) return fp_table_cell_origin(el, out);
     if (css_computed_display_is(el, CSS_KEYWORD_TABLE_ROW_GROUP) ||
         css_computed_display_is(el, CSS_KEYWORD_TABLE_HEADER_GROUP) ||
         css_computed_display_is(el, CSS_KEYWORD_TABLE_FOOTER_GROUP))
         return fp_table_row_group_origin(el, out);
+    if (css_computed_display_is(el, CSS_KEYWORD_TABLE_COLUMN) || css_computed_display_is(el, CSS_KEYWORD_TABLE_COLUMN_GROUP))
+        return fp_table_column_origin(el, out);
     if (css_computed_display_is(el, CSS_KEYWORD_TABLE_CAPTION)) return fp_caption_origin(el, out);
     if (fp_is_flex_item(el)) return fp_flex_item_origin(el, out);
     if (fp_is_grid_item(el)) return fp_grid_item_origin(el, out);

@@ -177,17 +177,16 @@ static void get_place_from(lxb_dom_element_t *f, lxb_dom_element_t *cb, lxb_dom_
    then held. */
 static bool get_earlier_ask(lxb_dom_element_t *f, lxb_dom_element_t **root, size_t *k, FlowFloatBox **boxes)
 {
-    lxb_dom_node_t *parent;
-    lxb_dom_element_t **v;
+    lxb_dom_element_t *parent, **v;
     FlowFloatBox last;
     size_t n, i;
     char fbuf[160], ebuf[160];
 
-    parent = flat_tree_parent(lxb_dom_interface_node(f));
-    DCHECKF(parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT, "%s floats with no element parent",
+    parent = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(f)));
+    DCHECKF(parent != NULL, "%s floats with no element parent",
             box_subject(f, fbuf, sizeof fbuf));
-    *root = block_flow_context_root(lxb_dom_interface_element(parent));
-    if (!block_flow_context_floats_ask(lxb_dom_interface_element(parent), &v, &n)) return false;
+    *root = block_flow_context_root(parent);
+    if (!block_flow_context_floats_ask(parent, &v, &n)) return false;
     for (*k = 0; *k < n && v[*k] != f; (*k)++) {}
     CHECKF(*k < n, "%s floats and is not among its context's floats", box_subject(f, fbuf, sizeof fbuf));
     if (*k > 0 && !float_placement_ask(v[*k - 1], &last)) {

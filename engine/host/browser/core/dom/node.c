@@ -4333,17 +4333,10 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
             born = JS_ObjFlowGen(global);
             JS_FreeValue(ctx, global);
         }
-        gen = JS_FlowGen();
-        DCHECK(born <= gen, "a realm's global is younger than the live flow generation — the counter only rises");
-        JS_SetFlowGen(born);
         /* Its birth is charged to no flow, or a path's work would depend on which flow read the node first. */
-        JS_FlowRealizeBegin();
+        gen = JS_FlowRealizeBegin(born);
         obj = JS_NewObjectProtoClass(ctx, proto, node_wrap_class(n));
-        JS_FlowRealizeEnd();
-        DCHECK(JS_FlowGen() == born,
-               "the flow generation moved inside node_wrap's bracket — restoring the saved number would put back a "
-               "value below the live one, and every delta's fork_gen is compared against that counter");
-        JS_SetFlowGen(gen);
+        JS_FlowRealizeEnd(born, gen);
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj))
@@ -4398,13 +4391,9 @@ JSValueConst node_internal_slots(lxb_dom_node_t *n)
     w = node_wrap_record(n, document_realm_of(n));
     if (JS_IsUndefined(w->slots)) {
         /* Baseline and charged to no flow, for the wrapper's reasons in node_wrap. */
-        gen = JS_FlowGen();
-        JS_SetFlowGen(0);
-        JS_FlowRealizeBegin();
+        gen = JS_FlowRealizeBegin(0);
         w->slots = JS_NewObjectProto(w->realm, JS_NULL);
-        JS_FlowRealizeEnd();
-        DCHECK(JS_FlowGen() == 0, "the flow generation moved inside node_internal_slots' baseline bracket");
-        JS_SetFlowGen(gen);
+        JS_FlowRealizeEnd(0, gen);
         CHECK(!JS_IsException(w->slots), "a node's internal-slot record could not be allocated");
     }
     return w->slots;

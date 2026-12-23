@@ -2597,16 +2597,20 @@ JS_EXTERN void JS_FlowChargeCompileWork(uint64_t units);
    rather than runs: nonzero when the policy takes the thread. */
 JS_EXTERN int JS_FlowCompileOffer(void);
 /* A residency span (core/timing/thread_work.h's): while one is open a compile's work retires nothing and is
-   counted in JS_FlowResidencyWorkLife instead. Spans nest. */
+   counted in JS_FlowResidencyWorkLife instead, and a JS object's birth retires nothing and takes no creation ordinal.
+   Spans nest. */
 JS_EXTERN void JS_FlowResidencyBegin(void);
 JS_EXTERN void JS_FlowResidencyEnd(void);
 JS_EXTERN int JS_FlowResidencyOpen(void);
 /* A realization the embedder makes: an object as old as its holder, which the first flow to ask materializes for
-   every member (core/dom/node.c's node wrapper). Its births retire no running flow's work and its creations take no
-   creation ordinal, as a lazy intrinsic's do (JS_AutoInitProperty), since which flow asked first is no fact of any
-   path. Brackets nest. */
-JS_EXTERN void JS_FlowRealizeBegin(void);
-JS_EXTERN void JS_FlowRealizeEnd(void);
+   every member (core/dom/node.c's node wrapper), as a lazy intrinsic is (JS_AutoInitProperty). Its births retire no
+   running flow's work and its creations take no creation ordinal, since which flow asked first is no fact of any path.
+   What is made takes the fork generation `born`, its holder's (0 for a holder older than every flow): under the
+   running flow's it would read as private to that flow, and its writes to a thing every world holds would be captured
+   by none. `Begin` answers the running generation, which `End` puts back with the `born` it was given. Nothing inside
+   may fork. Brackets nest. */
+JS_EXTERN uint32_t JS_FlowRealizeBegin(uint32_t born);
+JS_EXTERN void JS_FlowRealizeEnd(uint32_t born, uint32_t running);
 /* A fork's assembly the embedder makes outside the fork hook (an arm a host act or a delivery forks): the records it
    builds for the arm are made only where the fork is taken live, so their births retire no work and their creations
    take no creation ordinal, as inside JSFlowControlHooks.fork. Brackets nest with the hook's. */
@@ -2649,6 +2653,29 @@ typedef struct JSFlowWorkLedger {
     uint64_t host, births;
 } JSFlowWorkLedger;
 JS_EXTERN void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out);
+
+#if APICLIENT_DEV
+/* The copy-on-write audit (solver/cow_audit.h). What a flow shares is every heap thing whose birth generation is at
+   or below its last fork's, `fork_gen`: the baseline, and what its path made before that fork, whose frozen chain its
+   siblings stand on too. What it made since is its own and is left out. JS_CowAuditTake fingerprints the shared
+   objects, closed closure cells and function body marks, with every delta off; two taken around one turn are equal
+   when each write that reached a shared thing was captured. JS_CowAuditCompare calls `diff` once per part that is
+   not: the thing, its class (0 for a cell or a body), the part, the property's name where it is one, and the object's creation
+   name, both empty where there is none. A thing freed or replaced in the turn is no difference.
+   Not covered, whatever a clean audit says: the DOM's nodes, a realm's own fields and modules' evaluation state, a
+   host component's records no object owns, and the objects of a class without a record layout (JS_CowAuditBare:
+   how many the fingerprint met, by class id). */
+typedef struct JSCowAudit JSCowAudit;
+typedef void JSCowAuditDiff(void *opaque, const void *thing, uint32_t class_id, const char *part, const char *prop,
+                            const char *name);
+JS_EXTERN JSCowAudit *JS_CowAuditTake(JSContext *ctx, uint32_t fork_gen);
+JS_EXTERN void JS_CowAuditCompare(JSContext *ctx, const JSCowAudit *before, const JSCowAudit *after,
+                                  JSCowAuditDiff *diff, void *opaque);
+JS_EXTERN void JS_CowAuditFree(JSCowAudit *a);
+JS_EXTERN uint32_t JS_CowAuditThings(const JSCowAudit *a);
+JS_EXTERN long JS_CowAuditBare(const JSCowAudit *a, uint32_t class_id);
+JS_EXTERN uint32_t JS_CowAuditBareClasses(const JSCowAudit *a);
+#endif
 
 /* APIClient TIME-TRAVEL (record/replay) hooks — the RECORD boundary of the COW time-travel executor.
    A flow's live state is (shared baseline ∘ its per-flow COW delta); rewinding a flow reverses that delta,
@@ -2731,7 +2758,7 @@ typedef struct JSTimeTravelHooks {
        it back after the slots (JS_ObjLayoutSave / Restore / Free). */
     void (*layout_state)(JSContext *ctx, JSValueConst obj);
     /* Before a flow ADVANCES a shared ITERATION RECORD — the engine's own class opaque behind an iterator
-       object (`p->u.for_in_iterator`, `p->u.array_iterator_data`, and the siblings that have no arm yet),
+       object (JS_IterStateSave's arms name the classes), or a disposable stack's list,
        whose cursor says how far through the walk this object is. `obj` is the ITERATOR object.
        IT IS NOT obj_state's UNIT AND NOT prop_write's, which is why it is a hook and not a widening: an
        iteration cursor is neither a property slot nor one of the three fields every object has, and
@@ -2999,8 +3026,13 @@ JS_EXTERN void    JS_VarRefSetValue(JSContext *ctx, void *cell, JSValue val);
    "obj is a Set/Map with live state" invariant is a DCHECK inside, and the re-add's allocation is a CHECK (an
    OOM here loses a baseline record inside a context switch and leaves an InternalError belonging to no flow). */
 #define JS_MAP_POS_TAIL (-1)
-JS_EXTERN void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val, int pos);
-JS_EXTERN void JS_MapDeleteRecord(JSContext *ctx, JSValueConst obj, JSValueConst key);
+/* `ord` is the ordinal a re-added record keeps, 0 for a record never put back: a walk suspended on the collection
+   knows by it what it has visited. JS_MapDeleteRecord answers the ordinal of the record it removed, and
+   JS_MapRecordOrd the one of the record standing for `key`, each 0 where there is none. */
+JS_EXTERN void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val, int pos,
+                               uint64_t ord);
+JS_EXTERN uint64_t JS_MapDeleteRecord(JSContext *ctx, JSValueConst obj, JSValueConst key);
+JS_EXTERN uint64_t JS_MapRecordOrd(JSContext *ctx, JSValueConst obj, JSValueConst key);
 
 /* A WEAK COLLECTION'S RECORD, HELD BY THE DELTA, WITHOUT KEEPING ITS KEY ALIVE.
  *

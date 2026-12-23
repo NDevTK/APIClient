@@ -48,6 +48,17 @@ PseudoElement *pseudo_element_create(lxb_dom_element_t *originating, lxb_css_sel
     return pe;
 }
 
+PseudoElement *pseudo_element_create_anonymous_cell(lxb_dom_element_t *container, lxb_dom_node_t *first, int kind)
+{
+    PseudoElement *pe;
+
+    DCHECK(container != NULL && first != NULL, "an anonymous cell was made in no box or around no content");
+    pe = pe_alloc(container);
+    pe->cell_first = first;
+    pe->cell_kind = kind;
+    return pe;
+}
+
 void pseudo_element_destroy(PseudoElement *pe)
 {
     if (pe == NULL) return;

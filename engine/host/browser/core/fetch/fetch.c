@@ -2286,7 +2286,8 @@ static const IdlStepDecl js_fetch_decl = {
     "Fetch §5.6 Fetch methods' fetch(input, init), performing §5.4 new Request(input, init) inline",
     js_fetch_steps,
     /* throws propagate to the caller */
-    0
+    0,
+    .dropped = js_fetch_release
 };
 
 

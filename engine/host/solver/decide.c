@@ -1554,7 +1554,7 @@ static int dec_arrival_fork(const char *why, uint32_t asked, int held, void **si
         /* A replaying flow takes a host arrival only where its record took it. The caller holds the arrival
            while that point is ahead of the cursor, so a recorded slot still standing here is one the hold let
            through, and dec_leave_path below would discard the record for the flow to re-explore. */
-        DCHECKF(!held || g_c == dec_total(),
+        DCHECKF(!held || !dec_arrival_ahead(asked, 0, -1),
                 "the held completion %s was taken at slot %d of a record of %d slot(s) that does not take it "
                 "there — its caller holds it while decide_completion_ahead answers 1, or leaves the path itself "
                 "(decide_leave_path) once nothing can reach the recorded slot", why, g_c, dec_total());
@@ -1599,7 +1599,9 @@ void decide_arrival_landed(const char *why, uint64_t what) {
     if (dec_owed_take(asked, -1) >= 0) return;
     if (g_c < dec_total()) {
         if (dec_replay(asked, 0) >= 0) return;
-        DCHECKF(g_c == dec_total(),
+        /* What the record still holds here are slots over sources this candidate delivers, which no question of
+           its asks: the path ends in front of them. */
+        DCHECKF(!dec_arrival_ahead(asked, 0, -1),
                 "the held arrival %s landed at slot %d of a record of %d slot(s) that does not take it there — "
                 "its caller holds it while decide_arrival_ahead answers 1, or leaves the path itself "
                 "(decide_leave_path) once nothing can reach the recorded slot", why, g_c, dec_total());
@@ -1651,6 +1653,22 @@ int decide_arrival_held(const char *why, uint64_t what) {
 void decide_leave_path(void) {
     DCHECK(g_running && g_c < dec_total(), "a flow was taken off its recorded path with no recorded slot at its cursor");
     dec_leave_path();
+}
+
+/* See decide.h. */
+bool decide_arrival_take_back(const char *why, uint64_t what) {
+    uint32_t asked = dec_arrival_hash(why, &what, sizeof what), k = 0, r;
+    int at = g_c;
+
+    DCHECK(g_running, "an arrival was taken back while no flow's decision state was loaded");
+    do {
+        if (--at < 0 || dec_at(at, &k, &r) != 0 || !dec_key_is_arrival(k)) return false;
+    } while (k != asked);
+    for (int i = 0; i < g_owed_n; i++)
+        DCHECK(g_owed[i] < at, "an arrival owed past the one taken back — the slots between are ones this flow answered");
+    g_c = at;
+    dec_leave_path();
+    return true;
 }
 
 /* See decide.h. */

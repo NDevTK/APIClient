@@ -20,12 +20,12 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("free", "(i64)"),
     (
         "qjs_init",
-        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
+        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
     ),
     ("qjs_load", "i32()"),
     (
         "qjs_join",
-        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
+        "i32(i64,i32,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64)",
     ),
     ("qjs_set_referenced", "(i32)"),
     ("qjs_set_arrival", "(i64)"),
@@ -187,6 +187,8 @@ pub struct InitFacts<'a> {
     pub creation_sandbox_flags: &'a [u8],
     /// HTML §7.4.5's about base URL of an iframe srcdoc document, empty for every other document.
     pub about_base_url: &'a [u8],
+    /// HTML §3.1.4's referrer of the document: a URL, empty for none, and `-` where no document navigated to it.
+    pub referrer: &'a [u8],
 }
 
 /// The identity a qjs_pending line names a request by, in the order qjs_request and qjs_provide take it.
@@ -266,6 +268,7 @@ impl EngineInstance {
             f.frame_owner,
             f.creation_sandbox_flags,
             f.about_base_url,
+            f.referrer,
         ];
         let strings: Vec<Val> = operands.iter().map(|s| self.str_arg(s)).collect();
         let mut args = vec![doc, Val::I32(len as i32)];
@@ -302,6 +305,7 @@ impl EngineInstance {
             f.frame_owner,
             f.creation_sandbox_flags,
             f.about_base_url,
+            f.referrer,
         ];
         let mut strings: Vec<Val> = operands.iter().map(|s| self.str_arg(s)).collect();
         strings.push(self.str_arg(arrival));

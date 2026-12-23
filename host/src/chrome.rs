@@ -12,8 +12,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use apiclient_engine::abi::{ENGINE_STEP_STALLED, ENGINE_STEP_YIELD};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::protocol::{Grade, Picture, PointerKind};
-use apiclient_sandbox::Role;
 use apiclient_sandbox::pump::{Pump, Waker};
+use apiclient_sandbox::{Priority, Role};
 
 use crate::bad_message::{self, World, received_bad_message};
 use apiclient_window::Modifiers;
@@ -293,12 +293,18 @@ fn changed(old: &str, new: &str) -> String {
 fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
     let limits = e.limits.clone();
     let mut p = match &e.engine {
-        EngineBinary::Wasm(compiled) => EngineProcess::spawn(pump, Role::Chrome, compiled, limits)
-            .unwrap_or_else(|r| crate::refused(&r)),
-        #[cfg(target_os = "linux")]
-        EngineBinary::Native(program) => {
-            EngineProcess::spawn_native_for_dev(pump, Role::Chrome, program, limits)
+        EngineBinary::Wasm(compiled) => {
+            EngineProcess::spawn(pump, Role::Chrome, Priority::UserBlocking, compiled, limits)
+                .unwrap_or_else(|r| crate::refused(&r))
         }
+        #[cfg(target_os = "linux")]
+        EngineBinary::Native(program) => EngineProcess::spawn_native_for_dev(
+            pump,
+            Role::Chrome,
+            Priority::UserBlocking,
+            program,
+            limits,
+        ),
     };
     match prepare(&mut p, e) {
         Ok(()) => Ok(p),
@@ -312,7 +318,7 @@ fn prepare(p: &mut EngineProcess, e: &ChromeEngine) -> Result<(), EngineFailure>
     p.qjs_set_observed_world()?;
     p.qjs_adopt_environment(e.environment.as_bytes())?;
     p.qjs_set_presented()?;
-    let facts = top_level_facts(ADDRESS, DOCUMENT.as_bytes(), HEADERS, b"N", b"none");
+    let facts = top_level_facts(ADDRESS, DOCUMENT.as_bytes(), HEADERS, b"N", b"none", b"-");
     seat_document(
         p,
         e.document.as_bytes(),

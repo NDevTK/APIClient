@@ -419,6 +419,11 @@ void document_set_encoding_of(JSContext *ctx, const lxb_dom_document_t *dom, int
    operation: the response's `X-Frame-Options` as Fetch §2.2.2's get, decode, and split answers it, or NULL for a
    response that carried none (and for a Document created from no response). Copied. */
 void document_state_x_frame_options(JSContext *ctx, char *const *values, size_t n);
+/* HTML §3.1.4's referrer of this realm's Document, stated once by the operation that created it: a URL, "" for none, or
+   NULL where no document navigated to it. Copied. A Document whose creator states none has "". */
+void document_state_referrer(JSContext *ctx, const char *referrer);
+/* The referrer of `dom`, which has a record, as stated. Borrowed from the record. */
+const char *document_referrer(const lxb_dom_document_t *dom);
 /* Whether a container document at `ancestor`, an origin this Document is not same origin with, may present this
    Document in a child navigable: CSP §6.4.2.1 "frame-ancestors Navigation Response Check" for every enforced
    policy stating `frame-ancestors`, and when none does, HTML §7.7's check a navigation response's adherence to
@@ -513,6 +518,14 @@ JSContext *document_realm_of(const lxb_dom_node_t *n);
    is the real answer for those, and it is what makes `implementation.createHTMLDocument("").hasFocus()` false.
    `doc` must be a DOCUMENT node; anything else answers NULL. */
 JSContext *document_active_realm_of(const lxb_dom_node_t *doc);
+
+/* States that `doc`, which no navigable presents, is drawn within its realm's active document: an SVG image's document, or an
+   SVG resource document a reference draws from (core/svg/svg_document_load.h). Asked once, at its creation. */
+void document_set_drawn(const lxb_dom_node_t *doc);
+bool document_is_drawn(const lxb_dom_node_t *doc);
+/* The realm whose viewport, fonts and preferences `doc`'s style is computed under: the one that presents it, or for a document
+   drawn in another that one's. NULL where neither, as for a DOMParser document. */
+JSContext *document_style_realm_of(const lxb_dom_node_t *doc);
 /* HTML's "the document's relevant global object" — what DOM §2.9's get the parent puts above a Document in the
    event path, and JS_NULL for a document with no browsing context. BORROWED: a realm owns its global. It is a
    fact about THAT DOCUMENT and not about whoever is running, which a caller reading the realm's global instead

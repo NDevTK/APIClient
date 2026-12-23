@@ -197,6 +197,7 @@
 #include "solver/witness_verify.h"   /* `strdomrest`'s act and rows: a composing verification sold and resumed */
 #include "solver/delivery_compose.h"  /* …and the compositions' census */
 #include "solver/fire_target.h"
+#include "solver/cow_audit.h"
 #include <lexbor/html/html.h>
 #include <lexbor/dom/dom.h>
 #include <math.h>     /* css-values-4 §10.9.2's signed zero and infinity, which only `signbit`/`isinf` can see */
@@ -2340,6 +2341,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/opensel.h"
 #include "fixture/tplowner.h"
 #include "fixture/fdfork.h"
+#include "fixture/resumeshapes.h"
+#include "fixture/writeshapes.h"
 #include "fixture/shadowattachrest.h"
 #include "fixture/htmlbytesrest.h"
 #include "fixture/compilestrrest.h"
@@ -2598,11 +2601,20 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ruleset.h"
 #include "fixture/selectoredge.h"
 #include "fixture/componentsite.h"
+#include "fixture/tableanon.h"
+#include "fixture/tablecolumns.h"
 #include "fixture/controlstate.h"
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
 #include "fixture/hiddenpaint.h"
 #include "fixture/namealias.h"
+#include "fixture/maskimage.h"
+#include "fixture/svgimage.h"
+#include "fixture/svgimagepaint.h"
+#include "fixture/clippath.h"
+#include "fixture/cssfilter.h"
+#include "fixture/cellalign.h"
+#include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -2703,6 +2715,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
 #include "fixture/gentext.h"
+#include "fixture/parsenum.h"
 #include "fixture/gridtext.h"
 #include "fixture/flextext.h"
 #include "fixture/pointerevents.h"
@@ -2754,6 +2767,11 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/operation.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
+#include "fixture/docreferrer.h"
+#include "fixture/tablehints.h"
+#include "fixture/flowhints.h"
+#include "fixture/embeddedhints.h"
+#include "fixture/quirkhints.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3198,6 +3216,9 @@ TF_DOCS[] = {
     { "opensel", HTML_OPENSEL },
     { "tplowner", HTML_TPLOWNER },
     { "fdfork", HTML_FDFORK },
+    { "resumeshapes", HTML_RESUMESHAPES },
+    { "writeshapes", HTML_WRITESHAPES },
+    { "writeshapesdom", HTML_WRITESHAPESDOM },
     { "shadowattachrest", HTML_SHADOWATTACHREST },
     { "htmlbytesrest", HTML_HTMLBYTESREST },
     { "compilestrrest", HTML_COMPILESTRREST },
@@ -3465,11 +3486,20 @@ TF_DOCS[] = {
     { "ruleset", HTML_RULESET },
     { "selectoredge", HTML_SELECTOREDGE },
     { "componentsite", HTML_COMPONENTSITE },
+    { "tableanon", HTML_TABLEANON },
+    { "tablecolumns", HTML_TABLECOLUMNS },
     { "controlstate", HTML_CONTROLSTATE },
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
     { "hiddenpaint", HTML_HIDDENPAINT },
     { "namealias", HTML_NAMEALIAS },
+    { "maskimage", HTML_MASKIMAGE },
+    { "svgimage", HTML_SVGIMAGE },
+    { "svgimagepaint", HTML_SVGIMAGEPAINT },
+    { "clippath", HTML_CLIPPATH },
+    { "cssfilter", HTML_CSSFILTER },
+    { "cellalign", HTML_CELLALIGN },
+    { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -3575,6 +3605,7 @@ TF_DOCS[] = {
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
     { "gentext", HTML_GENTEXT },
+    { "parsenum", HTML_PARSENUM },
     { "gridtext", HTML_GRIDTEXT },
     { "flextext", HTML_FLEXTEXT },
     { "pointerevents", HTML_POINTEREVENTS },
@@ -3629,6 +3660,11 @@ TF_DOCS[] = {
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
+    { "docreferrer", HTML_DOCREFERRER },
+    { "tablehints", HTML_TABLEHINTS },
+    { "flowhints", HTML_FLOWHINTS },
+    { "embeddedhints", HTML_EMBEDDEDHINTS },
+    { "quirkhints", HTML_QUIRKHINTS },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3913,20 +3949,12 @@ TF_DOCS[] = {
 /* The documents that read the grammar, the cascade or the CSSOM of a property nothing applies yet. A row goes with the diff that
    builds the property's effect. */
 static const char *const TF_UNAPPLIED[][2] = {
-    { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
+    { "csstransition", "transition-behavior" },
     { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
     { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
     { "scrollbarwidth", "scrollbar-width" },
 };
-
-/* The stacking contexts below are asked of these four, whose own effects are not painted. */
-static void tf_effects_excuse(bool on)
-{
-    static const char *const NAME[] = { "backdrop-filter", "clip-path", "filter", "mix-blend-mode" };
-
-    for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
-}
 #endif
 
 /* The member named `name`. Refuses a name that is no member, since the run would answer for no document. */
@@ -8446,8 +8474,8 @@ static int hostreq_answer_all(JSContext *ctx)
                     "Promise.reject(1); hostRead('rj');"
                     "</script></body></html>";
                 /* `document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB>
-                   <referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` — the
-                   address is the remainder, past the eleventh tab. This fixture reads the fields before it nowhere: it stands in
+                   <referrer policy><TAB><referrer><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` — the
+                   address is the remainder, past the twelfth tab. This fixture reads the fields before it nowhere: it stands in
                    for a trusted zone's network and has no session to spend. Skipping them is not optional —
                    the response-URL write below would make a glued token part of that Document's ORIGIN. */
                 const char *doc_end = memchr(tab + 1 + 15, '\t', (size_t)(end - (tab + 1 + 15)));
@@ -8461,7 +8489,8 @@ static int hostreq_answer_all(JSContext *ctx)
                                                : NULL;
                 const char *rp_end = dest_end ? memchr(dest_end + 1, '\t', (size_t)(end - (dest_end + 1)))
                                               : NULL;
-                const char *meth_end = rp_end ? memchr(rp_end + 1, '\t', (size_t)(end - (rp_end + 1))) : NULL;
+                const char *ref_end = rp_end ? memchr(rp_end + 1, '\t', (size_t)(end - (rp_end + 1))) : NULL;
+                const char *meth_end = ref_end ? memchr(ref_end + 1, '\t', (size_t)(end - (ref_end + 1))) : NULL;
                 const char *ct_end = meth_end ? memchr(meth_end + 1, '\t', (size_t)(end - (meth_end + 1))) : NULL;
                 const char *body_end = ct_end ? memchr(ct_end + 1, '\t', (size_t)(end - (ct_end + 1))) : NULL;
                 const char *redir_end = body_end ? memchr(body_end + 1, '\t', (size_t)(end - (body_end + 1))) : NULL;
@@ -8469,9 +8498,9 @@ static int hostreq_answer_all(JSContext *ctx)
 
                 DCHECK(redir_end != NULL && asked < end,
                        "a document.fetch request carried no address after its document, provenance, two marks, "
-                       "destination, referrer policy, method, content-type and body — the load job writes "
+                       "destination, referrer policy, referrer, method, content-type and body — the load job writes "
                        "`document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination>"
-                       "<TAB><referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` "
+                       "<TAB><referrer policy><TAB><referrer><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` "
                        "(core/frame/navigable.c), so a missing tab or an empty tail is that record's two ends "
                        "disagreeing rather than a page navigating to nothing");
                 if ((size_t)(end - asked) >= sizeof FIXTURE_CROSS_SITE - 1 &&
@@ -8566,6 +8595,10 @@ static int hostreq_answer_all(JSContext *ctx)
                 }
                 /* This fixture holds no response for a later provision record (`-`). */
                 JS_DefinePropertyValueStr(ctx, v, "held", JS_NewString(ctx, "-"), JS_PROP_C_W_E);
+                /* The referrer is the origin of the asker, and none under no-referrer. */
+                JS_DefinePropertyValueStr(ctx, v, "referrer",
+                                          JS_NewString(ctx, rp_end - (dest_end + 1) == 11 && !memcmp(dest_end + 1, "no-referrer", 11)
+                                                                ? "" : "https://x.test/"), JS_PROP_C_W_E);
                 /* The response's Set-Cookie fields, each beside the URL it answered: none, except the `flow-jar`
                    row's load, which sets one cookie a document can read and one HttpOnly cookie it cannot. */
                 {
@@ -17289,9 +17322,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
         off += (size_t)snprintf(doc + off, sizeof doc - off, "<div style=\"%s\"></div>", cs[i].style);
     if (off < sizeof doc) off += (size_t)snprintf(doc + off, sizeof doc - off, "</body></html>");
     CHECKF(off < sizeof doc, "the %s stacking document outgrew its buffer", label);
-#if APICLIENT_DEV
-    tf_effects_excuse(true);
-#endif
     root = lxb_dom_document_element(lxb_dom_interface_document(bp_scratch_document(ctx, doc)));
     CHECKF(root != NULL, "the %s stacking document parsed with no root element", label);
     job = tf_job_enter();
@@ -17307,9 +17337,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
     }
     CHECKF(i == n, "the %s stacking document has fewer body children than it was written with", label);
     tf_job_leave(job);
-#if APICLIENT_DEV
-    tf_effects_excuse(false);
-#endif
     printf("@STACK %s ok=1\n", label);
 }
 
@@ -19713,6 +19740,7 @@ static int abi_pay(void)
             const char *jframe_owner = abi_take(&p, "container frame element margins");
             const char *jsandbox = abi_take(&p, "creation sandboxing flags");
             const char *jabout_base_url = abi_take(&p, "about base URL");
+            const char *jreferrer = abi_take(&p, "referrer");
             /* How the zone reached this document, a provenance word qjs_join CHECKs. */
             const char *jarrival = abi_take(&p, "arrival grade");
             char **grown;
@@ -19733,7 +19761,7 @@ static int abi_pay(void)
                    "notice's child, which a peer holds a WindowProxy for, so this frontier may not drain");
             jr = qjs_join(jhtml, (unsigned)jb_n, jurl, jdoc, jheaders, jtlu, jcsp, jcsp_ro, jcsp_self, jcoep,
                           jcoep_ep, jcoep_ro, jcoep_ro_ep, jreferrer_policy, jparent, jopener, jcontainer,
-                          jancestors, jframe_owner, jsandbox, jabout_base_url, jarrival);
+                          jancestors, jframe_owner, jsandbox, jabout_base_url, jreferrer, jarrival);
             DCHECK(jr == 0, "qjs_join refused the document this zone routed here");
             free(jheaders);
             free(jcsp);
@@ -20491,7 +20519,7 @@ TF_UNIT int abi_main(int argc, char **argv)
     const char *verb, *url, *doc_id, *top_level_url, *csp_self, *coep, *coep_ep;
     const char *coep_ro, *coep_ro_ep, *referrer_policy, *parent, *opener, *container_policy, *ancestor_origins,
                 *frame_owner;
-    const char *creation_sandbox_flags, *about_base_url, *referenced_f, *arrival_f;
+    const char *creation_sandbox_flags, *about_base_url, *referrer, *referenced_f, *arrival_f;
     char *headers, *html, *csp, *csp_ro;
     size_t headers_n = 0, html_n = 0, csp_n = 0, csp_ro_n = 0;
     int r, referenced;
@@ -20648,6 +20676,7 @@ TF_UNIT int abi_main(int argc, char **argv)
           "`sandbox` attribute forbids");
     /* HTML §7.4.5's about base URL of an iframe srcdoc document, empty for any other. */
     about_base_url = abi_take(&p, "about base URL");
+    referrer = abi_take(&p, "referrer");
     /* AND THE NINETEENTH, WHICH IS NOT A DOCUMENT FACT AT ALL. The eighteen above are HTML §7.5.1's — they
        describe the Document this process builds — and this one describes the INSTANCE: whether some other
        agent created the navigable this document is the active document of, and therefore still holds a
@@ -20684,7 +20713,7 @@ TF_UNIT int abi_main(int argc, char **argv)
     r = qjs_init(html, (unsigned)html_n, url, doc_id, headers, top_level_url,
                  csp, csp_ro, csp_self, coep, coep_ep, coep_ro, coep_ro_ep, referrer_policy,
                  parent, opener, container_policy, ancestor_origins, frame_owner, creation_sandbox_flags,
-                 about_base_url);
+                 about_base_url, referrer);
     DCHECK(r == 0, "qjs_init refused the document this process was handed");
     /* The root document's load, which the entry began, a work quantum per call (the ABI's `Load`). */
     while ((r = qjs_load()) == 1) {}
@@ -21574,6 +21603,12 @@ int main(int argc, char **argv) {
        and the host's writer record both name another digest, so every member replays from its recipe. A residue
        another binary parked reads so without it. */
     int resume_other_build = arg_has(argc, argv, "--cold-resume-other-build");
+    /* Every flow's turn audited for a write to shared state no delta holds (solver/cow_audit.h). */
+    int audit_cow = arg_has(argc, argv, "--audit-cow");
+
+#if APICLIENT_DEV
+    if (audit_cow) cow_audit_enable();
+#endif
     int cold_doc = !doc_name && (cold_park_path || cold_resume_path || cold_whole_path);
     char *cold_residue = NULL;
     /* ONE OF THE TWO PER INVOCATION. The product's steady state is a session that resumes a residue AND
@@ -21709,6 +21744,8 @@ int main(int argc, char **argv) {
             char *xfo = (char *)tf_doc_xfo(doc_name);
             document_state_x_frame_options(ctx, xfo ? &xfo : NULL, xfo ? 1 : 0);
         }
+        /* No document of the run navigated to it. */
+        document_state_referrer(ctx, NULL);
         JS_FreeValue(ctx, root_proxy);
     }
     selftest_tree = tf_selftest_tree_build(dom);
@@ -22210,6 +22247,26 @@ int main(int argc, char **argv) {
         }
     }
 
+#if APICLIENT_DEV
+    long leaks = audit_cow ? cow_audit_report(ctx) : 0;
+#else
+    long leaks = 0;
+#endif
+    /* What the zone was shown of a named document's requests, each distinct address with the marks it is judged by
+       once: engine/replaygate.mjs holds a resumed session's to the uninterrupted one's. */
+    if (doc_name)
+        for (int i = 0; i < g_tf_seen_n; i++) {
+            JsonBuf b = JSON_BUF_AT_REST;
+            char *line;
+
+            json_buf_raw(&b, "{\"url\":");
+            json_buf_str(&b, g_tf_seen[i].url);
+            json_buf_raw(&b, "}");
+            line = json_buf_take(&b);
+            CHECK(line != NULL, "the fixture could not write an address the zone was shown");
+            printf("@SHOWN %s %s %s %s\n", g_tf_seen[i].prov, g_tf_seen[i].pinned, g_tf_seen[i].driven, line);
+            free(line);
+        }
     /* The lineages this session tagged (solver/lineage.h): the members at the park moment, or a resume's restored
        members, each as its identity and the requests its lineage parked after the tag. */
     /* The zone's in-flight request: lines shown, held at the session's end, answered after the moment, sent. */
@@ -22252,7 +22309,7 @@ int main(int argc, char **argv) {
        statement is that the residue was read, the members a pick rebuilt or restored were handed their parked
        counters, every one whose series reached the parked move count agreed with it, and the moment came. Those
        are the moment's counts; the park after it moves no series. */
-    long rs_armed = 0, rs_met = 0, rs_left = 0;
+    long rs_armed = 0, rs_met = 0, rs_left = 0, rs_rest = 0;
     int h_ok;
     /* A residue whose every member stands owed a request the zone refused (or held) is rebuilt and never picked: the
        pick passes host-owed members, so the session stalls at its first step and parks them again. Its stand series
@@ -22262,6 +22319,13 @@ int main(int argc, char **argv) {
        moment: each armed member met its series, so it answers as the moment would have. */
 
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
+    /* A member read back whole stands at its coordinate from the start; one that waits there for a request the zone
+       refused is never picked, and its series is not asked. */
+    for (int i = 0; resumed_doc && flow_at(i); i++) {
+        const Flow *f = flow_at(i);
+
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
+    }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&
                     rs_armed >= g_resumed_doc_stand.armed,
@@ -22276,15 +22340,15 @@ int main(int argc, char **argv) {
     h_ok = lifecycle ? 1
          : g_park_at_events ? engine_frontier_paged()
          : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 &&
-                                           (g_resumed_doc_moment || rs_met == rs_armed))
+                                           (g_resumed_doc_moment || rs_met + rs_rest == rs_armed))
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
     if (lifecycle || resumed_doc || g_park_at_events) unasked[0] = 0;
     if (g_park_at_events && !h_ok)
         snprintf(unanswered, sizeof unanswered, "park-at-events (the document drained at %ld events, before %ld)",
                  engine_sched_events(), g_park_at_events);
     if (resumed_doc && !h_ok)
-        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, moment %d)",
-                 g_cr.refused, rs_armed, rs_met, rs_left, g_resumed_doc_moment);
+        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, at rest %ld, moment %d)",
+                 g_cr.refused, rs_armed, rs_met, rs_left, rs_rest, g_resumed_doc_moment);
 
     /* The PASS sentence names what this invocation measured: a cold session runs none of the @H/@S rows. */
     /* Three outcomes. NOT ASKED: every row this host could put was answered and the named rows could not be put
@@ -22584,5 +22648,7 @@ int main(int argc, char **argv) {
        "to null"), so a parameter for one would be a fact this call could only state wrongly. */
     tf_selftest_run_str("second_agent_selftest", TF_ORIGIN);
     /* `h_ok` is the conjunction over the rows this run could ask, so an unaskable row still exits 1. */
-    return (h_ok && !unasked[0] && !rs_unrunnable) ? 0 : 1;
+    if (leaks)
+        printf("[test-forced] the copy-on-write audit met %ld kinds of write no delta holds (@COWLEAK above)\n", leaks);
+    return (h_ok && !unasked[0] && !rs_unrunnable && !leaks) ? 0 : 1;
 }

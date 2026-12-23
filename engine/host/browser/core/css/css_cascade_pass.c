@@ -531,7 +531,7 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
     PseudoElement *pe;
 
     for (pe = slot->pseudo; pe != NULL; pe = pe->next)
-        if (pe->corresponding == NULL && pe->id == id) return lxb_dom_interface_element(&pe->element);
+        if (pe->corresponding == NULL && pe->cell_first == NULL && pe->id == id) return lxb_dom_interface_element(&pe->element);
     layout_job_commit_begin(&commit, NULL, NULL);
     pe = pseudo_element_create(originating, id);
     layout_job_commit_end(&commit);
@@ -554,6 +554,33 @@ lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, l
     pe->next = slot->pseudo;
     slot->pseudo = pe;
     return lxb_dom_interface_element(&pe->element);
+}
+
+lxb_dom_element_t *css_cascade_pass_anonymous_cell(lxb_dom_element_t *container, lxb_dom_node_t *first, int kind)
+{
+    CpElement *slot = cp_slot(cp_held(), container);
+    LayoutJobCommit commit;
+    PseudoElement *pe;
+
+    for (pe = slot->pseudo; pe != NULL; pe = pe->next)
+        if (pe->cell_first == first && pe->cell_kind == kind) return lxb_dom_interface_element(&pe->element);
+    layout_job_commit_begin(&commit, NULL, NULL);
+    pe = pseudo_element_create_anonymous_cell(container, first, kind);
+    layout_job_commit_end(&commit);
+    pe->next = slot->pseudo;
+    slot->pseudo = pe;
+    return lxb_dom_interface_element(&pe->element);
+}
+
+PseudoElement *css_cascade_pass_anonymous_cell_known(lxb_dom_element_t *container, const lxb_dom_node_t *member, int kind)
+{
+    PseudoElement *pe;
+
+    for (pe = cp_slot(cp_held(), container)->pseudo; pe != NULL; pe = pe->next)
+        if (pe->cell_first != NULL && ((pe->cell_first == member && pe->cell_kind == kind) ||
+                                       (pe->cell_seen == member && pe->cell_seen_kind == kind)))
+            return pe;
+    return NULL;
 }
 
 struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)

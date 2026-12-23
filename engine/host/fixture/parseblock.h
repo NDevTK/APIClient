@@ -6,10 +6,12 @@
    `onerror` of a blocking script answered 404 (E, fired by "execute the script element" step 4); inline I4; and
    DOMContentLoaded (L). T and B record whether B has run and the markup after B is parsed; B also records
    `currentScript` and the readiness. I1 replaces the body's markup `onload` handler, which the load event then
-   calls. The iframe's document is served application/xhtml+xml at `/xmlparseblock`.
+   calls. `pbW` says whether a timer of one and a half round trips ran before the parse ended: HTML §13.2.8's
+   speculative parser sent for the three external scripts together, so it did not. The iframe's document is served application/xhtml+xml at `/xmlparseblock`.
    Chrome 153.0.8010.12 (Playwright), B answered 500 ms after the others: `I1.T.B.I2.F.I3.E.I4.D.L`,
    `g=undefined&after=absent`, `g=number&cs=/chunk/pbslow.js&rs=loading&after=absent`, `g=fast&cs=inline`, and
-   `g=number&after=absent`, and `w=idl` for the load handler. One of test_forced.c's exploring documents (its TF_DOCS table); it ends with
+   `g=number&after=absent`, and `w=idl` for the load handler. Chrome 158.0.8127.88, every answer at 400 ms and the
+   timer at 600 ms: `w=after`. One of test_forced.c's exploring documents (its TF_DOCS table); it ends with
    TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_PARSEBLOCK_H
 #define ENGINE_HOST_FIXTURE_PARSEBLOCK_H
@@ -22,8 +24,10 @@ static const char HTML_PARSEBLOCK[] =
     "<script>var pbo = ['I1']; document.body.onload = function () { fetch('/api/pbhandler?w=idl'); };"
     "setTimeout(function () { pbo.push('T'); fetch('/api/pbspin?g=' + typeof pbSlow + '&after=' +"
     " (document.getElementById('pbafter') === null ? 'absent' : 'present')); }, 0);"
+    "var pbW = 'after'; setTimeout(function () { pbW = 'before'; }, 75);"
     "document.addEventListener('DOMContentLoaded', function () {"
-    " pbo.push('L'); fetch('/api/pborder?seq=' + pbo.join('.')); });</script>"
+    " pbo.push('L'); fetch('/api/pborder?seq=' + pbo.join('.'));"
+    " fetch('/api/pblate?w=' + pbW); });</script>"
     "<script defer src=\"/chunk/pbdefer.js\"></script>"
     "<script src=\"/chunk/pbslow.js\"></script>"
     "<script>pbo.push('I2');"

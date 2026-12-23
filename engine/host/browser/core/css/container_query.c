@@ -135,7 +135,7 @@ static int cq_condition(const CqCondition *c, lxb_dom_element_t *el)
     env.length = cq_length;
     env.length_ctx = k;
     return media_query_container_matches(
-        document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document)), c->query,
+        document_style_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document)), c->query,
         &env);
 }
 
