@@ -2731,6 +2731,11 @@ int flow_in_prefix(const Flow *f) {
     return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
 }
 
+bool flow_short_of_park(const Flow *f) {
+    return f->resume_armed && !f->resume_met && f->pc.path_work <= f->resume_pc.path_work &&
+           f->pc.stand_moves < f->resume_pc.stand_moves;
+}
+
 bool flow_replays(const Flow *f) { return f->resume_armed && (!f->resume_met || flow_in_prefix(f)); }
 
 /* Whether the pager's tail may not sell `f`: a stub is sold already, and a rebuilt member that has run nothing new
@@ -10378,10 +10383,13 @@ Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why) {
     return flow_pick(share, incumbent && incumbent->at->share == share ? incumbent : NULL, NULL, turn, why);
 }
 
-double flow_turn_margin(const Flow *held) { return held->row ? 0.0 : FLOW_TURN_MARGIN; }
+double flow_turn_margin(const Flow *held)
+{
+    return flow_short_of_park(held) ? INFINITY : held->row ? 0.0 : FLOW_TURN_MARGIN;
+}
 
 bool flow_turn_yields(const Flow *held, const Flow *rival) {
-    return held->row || flow_weight(rival) - flow_weight(held) > FLOW_TURN_MARGIN;
+    return flow_weight(rival) - flow_weight(held) > flow_turn_margin(held) || (held->row && !flow_short_of_park(held));
 }
 
 /* Who the incumbent defends against: its own share's order with the incumbent taken out rather than seeded in, since

@@ -7827,8 +7827,9 @@ static void engine_turn_begin(void) {
     flow_pull_begin();
 }
 static bool engine_turn_lasts(void) {
-    return !g_turn_repeats &&
-           flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0 < ENGINE_QUANTUM_WORK;
+    return (flow_running() && flow_short_of_park(flow_running())) ||
+           (!g_turn_repeats &&
+            flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0 < ENGINE_QUANTUM_WORK);
 }
 /* The holder forked at the call path the page's code stands on. */
 static void engine_turn_ask(JSContext *ctx) {
