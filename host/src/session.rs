@@ -841,6 +841,8 @@ struct PageView {
     /// the last picture of each child document another of the person's
     /// instances paints, which the zone composes into it (`composed`).
     last: Option<Last>,
+    /// The document whose last frame was withheld, being blank and the document still loading.
+    withheld: Option<(InstanceId, String)>,
     surfaces: BTreeMap<String, Picture>,
     /// Device pixels per CSS pixel, the scale of every picture the zone composes (environment.rs).
     ratio: f64,
@@ -2558,6 +2560,7 @@ impl Session {
                 sends: Vec::new(),
             },
             last: None,
+            withheld: None,
             surfaces: BTreeMap::new(),
             ratio: display.ratio,
             menus: 0,
@@ -5322,7 +5325,12 @@ impl Session {
                 }
                 v.show_state();
             }
-            if me.painted.get("") != Some(&serial) {
+            if me.painted.get("") != Some(&serial)
+                || (loaded
+                    && v.withheld
+                        .as_ref()
+                        .is_some_and(|(w, d)| *w == at && v.page.as_ref() == Some(d)))
+            {
                 me.painted.insert(String::new(), serial);
                 // The person's own instance runs one world and forks nothing, so its picture is never of a forced
                 // path; it lives while the window is open, so its last frame is read with its timeline standing.
@@ -5338,12 +5346,20 @@ impl Session {
                 surfaces_of(&self.reg, &self.creating, at, &p, &page)?;
                 if p.framed && p.complete {
                     let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
+                    // The page left stays until the next one has something to show, as Chrome 159.0.8154.112 holds its last
+                    // frame, measured, to the first text and for 0.5 s at most. Here the end of the load bounds it and not
+                    // a time: a blank page has nothing to act on, and white is no truer of it than the page left.
+                    let replaces = v
+                        .last
+                        .as_ref()
+                        .is_some_and(|l| (l.at, &l.document) != (at, &page));
+                    v.withheld = (replaces && !loaded && p.blank()).then(|| (at, page.clone()));
                     let last = Some(Last {
                         at,
                         document: page,
                         picture: p,
                     });
-                    if v.last != last {
+                    if v.withheld.is_none() && v.last != last {
                         v.last = last;
                         recompose = true;
                     }
