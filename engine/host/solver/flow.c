@@ -3203,7 +3203,9 @@ int flow_path_victim_act(const Flow *f) {
 }
 
 FlowPathMarks flow_path_marks(const Flow *f) {
-    FlowPathMarks m = { flow_path_forced(f), f->forced_by, flow_path_pinned(f) && !f->path_peer_pinned,
+    const int forced = flow_path_forced(f);
+    FlowPathMarks m = { forced, forced && !f->path_forced ? FLOW_FORCED_PARKED : f->forced_by,
+                        flow_path_pinned(f) && !f->path_peer_pinned,
                         f->path_peer_driven, f->path_peer_pinned,
                         -1, -1, NULL, FLOW_FORCED_NONE };
     return m;
@@ -3253,7 +3255,7 @@ const char *flow_forced_by_name(FlowForcedBy by) {
         [FLOW_FORCED_BRANCH_ROOTLESS] = "an arm over a value with no root",
         [FLOW_FORCED_UNSENT_REPLY] = "a reply no server sent", [FLOW_FORCED_DECLINE] = "a declined request's failure",
         [FLOW_FORCED_DELIVERY] = "a delivery",
-        [FLOW_FORCED_PEER] = "a forced peer",
+        [FLOW_FORCED_PEER] = "a forced peer", [FLOW_FORCED_PARKED] = "a mark of the path it re-executes",
     };
 
     DCHECK((int)by >= 0 && by < FLOW_FORCED_BY_N && NAME[by], "a forced mark's producer has no name");
