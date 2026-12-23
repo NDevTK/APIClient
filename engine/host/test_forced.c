@@ -1697,7 +1697,7 @@ static int tf_provider_holds(const char *line) {
 }
 
 
-/* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
+/* `--pressure-act none`, or a resumed session: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
    schedule and work are the act's run's (engine/build.mjs's pressure parity stage compares the two). */
 int g_tf_pressure_none;
@@ -21603,6 +21603,9 @@ int main(int argc, char **argv) {
        write what it parks again (`--cold-repark`). Without `--doc` the round trip is HTML_COLD's. */
     int doc_round_trip = doc_name && (cold_park_path || cold_resume_path);
     int resumed_doc = doc_round_trip && cold_resume_path;
+    /* A resumed session states that the residue replays, so it performs no act: `sale`'s host owes a reply until its
+       act has sold, and an act whose moment the residue is past would hold a member's replay for good. */
+    g_tf_pressure_none |= resumed_doc;
     const char *park_at = arg_val(argc, argv, "--park-at-events");
     if (park_at) {
         char *end;
@@ -22337,8 +22340,7 @@ int main(int argc, char **argv) {
        is not asked, which is no verdict on the revision. */
     int rs_unrunnable = resumed_doc && !g_cr.refused && g_cr.flows + g_cr.cands > 0 && flow_picks_lifetime() == 0;
     /* A session that drains between two of the hook's samples has asked its question of every member without a
-       moment: each armed member met its series, or is a search retired with its question answered, so it answers as
-       the moment would have. */
+       moment: each armed member met its series, so it answers as the moment would have. */
 
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
     /* A member read back whole stands at its coordinate from the start; one that waits there for a request the zone
@@ -22362,16 +22364,15 @@ int main(int argc, char **argv) {
     h_ok = lifecycle ? 1
          : g_park_at_events ? engine_frontier_paged()
          : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 &&
-                                           (g_resumed_doc_moment || rs_met + rs_rest + flow_resume_ended() == rs_armed))
+                                           (g_resumed_doc_moment || rs_met + rs_rest == rs_armed))
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
     if (lifecycle || resumed_doc || g_park_at_events) unasked[0] = 0;
     if (g_park_at_events && !h_ok)
         snprintf(unanswered, sizeof unanswered, "park-at-events (the document drained at %ld events, before %ld)",
                  engine_sched_events(), g_park_at_events);
     if (resumed_doc && !h_ok)
-        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, at rest %ld, "
-                 "ended %ld, moment %d)", g_cr.refused, rs_armed, rs_met, rs_left, rs_rest, flow_resume_ended(),
-                 g_resumed_doc_moment);
+        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, at rest %ld, moment %d)",
+                 g_cr.refused, rs_armed, rs_met, rs_left, rs_rest, g_resumed_doc_moment);
 
     /* The PASS sentence names what this invocation measured: a cold session runs none of the @H/@S rows. */
     /* Three outcomes. NOT ASKED: every row this host could put was answered and the named rows could not be put
