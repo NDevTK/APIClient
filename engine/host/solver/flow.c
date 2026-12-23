@@ -3662,7 +3662,7 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
         g_running->pc.framed_work += ran - frameless;
         flow_prefix_charge(g_running->at->code, us - g_running->site_banked);
         g_running->site_banked = 0;
-        if (!flow_in_prefix(g_running)) flow_observed_class_moved(g_running);   /* its path says its share now */
+        flow_observed_class_moved(g_running);   /* its path says its share once it has left the prefix */
         flow_resume_reach(g_running);
         flow_resume_step_closed(g_running);
         flow_ix_rekey(g_running);
