@@ -12640,6 +12640,58 @@ void engine_join_route_owed(Flow *f, const Journal *route)
     journal_release(&own);
 }
 
+/* What `f`, resting on the host, waits for first: a request by its method and address, a synchronous operation by its name;
+   NULL where its register holds none, so it waits for time, an act or a message. malloc'd. */
+static char *page_run_waits(JSContext *ctx, const Flow *f)
+{
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        char *name = NULL;
+
+        if (pending_entry_host_owed(e)) {
+            if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ || host_entry_is_send(ctx, e)) {
+                name = refused_req_name(ctx, e);
+            } else {
+                JSValue ov = pending_get(e, PEND_OP);
+                const char *op = JS_ToCString(ctx, ov);
+
+                CHECK(op != NULL, "engine: OOM naming what the page's own run waits for");
+                name = reclaim_strdup(op);
+                CHECK(name != NULL, "engine: OOM naming what the page's own run waits for");
+                name[strcspn(name, "\t")] = '\0';
+                JS_FreeCString(ctx, op);
+                JS_FreeValue(ctx, ov);
+            }
+        }
+        JS_FreeValue(ctx, e);
+        if (name) return name;
+    }
+    return NULL;
+}
+
+/* See engine.h. */
+void engine_page_run_json(JsonBuf *b)
+{
+    const FlowPageRun r = flow_page_run();
+    const Flow *f = r.path;
+
+    json_buf_printf(b, "{\"paths\":%d,\"served\":%lld,\"of\":%lld,\"left\":", r.paths, (long long)r.served, (long long)r.of);
+    if (r.left) json_buf_str(b, r.left);
+    else json_buf_raw(b, "null");
+    if (f) {
+        char *waits = flow_host_owed(f) ? page_run_waits(pending_ctx(), f) : NULL;
+
+        json_buf_printf(b, ",\"work\":%lld,\"requests\":%lld,\"acts\":%d,\"actsGiven\":%d,\"doing\":\"%s\",\"waits\":",
+                        (long long)r.work, (long long)f->park_slots, f->person.done, act_replay_list_n(f->person.list),
+                        flow_host_owed(f) ? "waiting" : flow_in_prefix(f) || flow_cold(f) ? "stored"
+                        : f->in_compile ? "compiling" : "running");
+        if (waits) json_buf_str(b, waits);
+        else json_buf_raw(b, "null");
+        free(waits);
+    }
+    json_buf_raw(b, "}");
+}
+
 /* Whether unstarted row `k` of `f`, still owed its bytes, was filed by a parser. HTML §4.12.1.1 files a
    parser-inserted external script as the pending parsing-blocking script or in the list of scripts that will
    execute when the document has finished parsing, and a script-inserted one with a position in the list of
