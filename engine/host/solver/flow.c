@@ -1015,11 +1015,12 @@ static long share_sum(const long n[FLOW_SHARES_N]) {
     return s;
 }
 /* One division of the thread between two sides, 0 and 1 (flow_share_dispatch): the side served last, whether both
-   could run then, the work side 0 received beyond side 1, the largest step either was charged, what the side in
-   service ran since it took the thread, re-executions apart, and the re-executions with the most one turn ran. */
+   could run then, the work side 0 received beyond side 1, what was charged since that dispatch (a step, its forks and
+   its searches) with the most one dispatch was, what the side in service ran since it took the thread, re-executions
+   apart, and the re-executions with the most one turn ran. */
 typedef struct {
     int now, contended;
-    int64_t lead, step_max, turn_new, turn_replay, replay_max;
+    int64_t lead, step, step_max, turn_new, turn_replay, replay_max;
 } ShareClock;
 static ShareClock g_share_own, g_share_rest;   /* the page's own run and the rest; in the rest, proofs and worlds */
 static int64_t g_share_work[FLOW_SHARES_N], g_share_contended_work[FLOW_SHARES_N];   /* lifetime */
@@ -3277,6 +3278,7 @@ static int share_clock_dispatch(ShareClock *c, int first, int second) {
     if (!first && c->lead < 0) c->lead = 0;
     if (!second && c->lead > 0) c->lead = 0;
     c->contended = first && second;
+    c->step = 0;
     if (!c->contended) c->now = !first;
     else if (c->turn_new >= ENGINE_QUANTUM_WORK) {
         if (c->lead <= 0) c->now = 0;
@@ -3296,7 +3298,8 @@ static FlowShare flow_share_dispatch(void) {
 }
 
 static void share_clock_charge(ShareClock *c, int64_t us, int replay) {
-    if (us > c->step_max) c->step_max = us;
+    c->step += us;
+    if (c->step > c->step_max) c->step_max = c->step;
     if (replay) {
         c->turn_replay += us;
         if (c->turn_replay > c->replay_max) c->replay_max = c->turn_replay;
