@@ -17,6 +17,7 @@
 #include <stdint.h>   /* int64_t: lifetime counts are 64-bit because `long` is 32 bits in wasm */
 #include <lexbor/dom/dom.h>
 
+#include "core/dom/element_table.h"
 #include "quickjs.h"
 #include "solver/world.h"
 #include "solver/fire_target.h"   /* what a candidate flow's fire proves */
@@ -2524,8 +2525,9 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    read with the flow it belongs to. With no flow running (host time: a parse before the first flow, a paint) the write raises
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
-/* The same of an input no answer of layout's reads: the layout the flow keeps stays, its styles let go. */
-void  flow_running_cascade_ink_written(void);
+/* The same of an input that moves the styles of the `reached` elements and of what is below them, which inherits, and no other:
+   those are let go, and the layout the flow keeps stays with the others, its answers let go where `layout` reads them. */
+void  flow_running_cascade_reach_written(const ElementTable *reached, bool layout);
 /* A value of `el`'s effect stack that no answer of layout's reads was written: a layout input, which starts no style change
    event. The layout the flow keeps stays, and the styles of `el` and of what is below it in the flat tree are let go. */
 void  flow_running_effect_ink_written(lxb_dom_element_t *el);

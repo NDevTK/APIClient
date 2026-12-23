@@ -68,6 +68,7 @@
 #include "check.h"
 #include "core/css/css_length.h"
 #include "core/css/css_cascade_pass.h"
+#include "core/css/style_write_log.h"
 #include "core/layout/control_text.h"
 #include "core/layout/counters_attachment_context.h"
 #include "core/layout/layout_cost.h"
@@ -188,12 +189,18 @@ void layout_job_release(LayoutJob *job);
 LayoutJob *layout_job_take_after_change(void);
 /* An input of layout was written that is no cascade input. */
 void layout_input_written(void);
-/* A cascade input was written that no answer of layout's is a function of, and `job` is what the flow keeps: the styles it
-   reaches go, those of `el` and of what is below it or every one where `el` is NULL, and its layout stays (solver/flow.c's
-   flow_running_cascade_ink_written). */
+/* Inputs of the styles were written that no answer of layout's is a function of, and `job` is what the flow keeps: the styles of
+   `el` and of what is below it go, and its layout stays; and with those of each element the write reached let go, the job is of
+   the inputs as they are now (solver/flow.c's flow_running_cascade_reach_written). */
 void layout_job_restyled(LayoutJob *job, lxb_dom_element_t *el);
+void layout_job_inputs_moved(LayoutJob *job);
+/* What `job` answered of layout goes, with the paint of it, and its styles stay. False, with nothing gone, where a style may have
+   read an answer. */
+bool layout_job_layout_moved(LayoutJob *job);
 /* The paint kept with `job` (core/paint/kept_paint.h), of a document its answers are of. A shed keeps it. */
 KeptPaint *layout_job_kept_paint(LayoutJob *job);
+/* The log of the writes that kept `job` (core/css/style_write_log.h). */
+StyleWriteLog *layout_job_style_writes(LayoutJob *job);
 /* The same of the job whose activation holds the thread. */
 KeptPaint *layout_job_entered_paint(void);
 /* Whether the running flow keeps a layout the next step would take. */
