@@ -170,10 +170,14 @@ static bool dm_referrer_is_attackers(lxb_dom_document_t *dom)
 static JSValue dm_referrer(JSContext *ctx, lxb_dom_document_t *dom)
 {
     const char *stated = document_referrer(dom);
-    JSValue v = JS_NewString(ctx, stated != NULL ? stated : "");
+    const bool theirs = dm_referrer_is_attackers(dom);
+    /* An attack's open sends the referrer it delivers or none, so a world that delivers none reads none, and not the page
+       the person came from. */
+    const bool none = stated == NULL || (theirs && flow_running() != NULL && flow_running()->cand_src != NULL);
+    JSValue v = JS_NewString(ctx, none ? "" : stated);
 
     CHECK(!JS_IsException(v), "document metadata: OOM answering a referrer");
-    if (!dm_referrer_is_attackers(dom)) return v;
+    if (!theirs) return v;
     return concolic_source_wrap(ctx, DM_REFERRER_SHAPE, DM_REFERRER_SRC, idl_member_types("Document", "referrer"), v);
 }
 
