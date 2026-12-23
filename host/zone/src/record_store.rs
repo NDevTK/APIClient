@@ -47,7 +47,7 @@ const MAGIC: &str = "apiclient-record-store/1";
 /// SOLVE_TAKE_SPELLING for findings.
 const RECORD_SPELLING: &str = "endpoint-rows/6";
 const FINDING_SPELLING: &str = "finding-rows/1";
-const ENTRY_SPELLING: &str = "entry-rows/3";
+const ENTRY_SPELLING: &str = "entry-rows/4";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
 const SLACK_LINES: u64 = 64;
 /// The index file's name in the store's directory, and its first line.
@@ -717,10 +717,10 @@ impl RecordStore {
             sink: row.sink.clone(),
             source: row.source.clone(),
         };
-        // The finding that rests on no claim about the server stands for the one that does (solver/solve.c's
+        // The finding whose page a run fetched stands for the one whose page no run asked for (solver/solve.c's
         // finding_identity), whichever is told first.
         let key = (r.partition.clone(), search.clone());
-        if row.server_claim {
+        if !row.not_asked.is_empty() {
             if self.proven.contains(&key) {
                 return Ok(());
             }
@@ -1559,7 +1559,7 @@ mod tests {
         );
         let message = serde_json::json!({"identity": m, "act": {"kind": "message", "target": "window",
             "type": "message", "route": "opener", "handler": "onMsg"}, "listener": "00112233445566ff",
-            "origin": "https://a.test", "by": "attacker", "sources": [
+            "origin": "https://a.test", "by": "attacker", "reached": true, "sources": [
                 {"name": "message.data:0011223344556677", "value": "js", "types": ["string", "object"]},
                 {"name": "message.origin:8899aabbccddeeff", "value": "js", "types": ["string"]}],
             "paths": [{"classes": ["domain", "exact"], "acts": [{"kind": "message", "target": "window",
@@ -1567,7 +1567,7 @@ mod tests {
                 "originOwned": "attacker-site", "data": "{\"kind\":\"x\"}"}]},
                 {"classes": ["any", "any"], "acts": null, "composeRefused": "no value"}]});
         let click = serde_json::json!({"identity": c, "act": {"kind": "click", "target": "#go", "type": "click"},
-            "listener": "00112233445566ff", "origin": "https://a.test", "by": "victim", "sources": [],
+            "listener": "00112233445566ff", "origin": "https://a.test", "by": "victim", "reached": true, "sources": [],
             "paths": [{"classes": [], "acts": [{"kind": "click", "target": "#go", "type": "click"}]}]});
         let mut wrong = click.clone();
         wrong["by"] = "attacker".into();
@@ -1576,14 +1576,16 @@ mod tests {
             serde_json::json!([{"name": "file:drop-x.bin", "value": "bytes", "types": []}]);
         let mut short = message.clone();
         short["paths"] = serde_json::json!([{"classes": ["exact"], "acts": null}]);
+        let mut forced = message.clone();
+        forced["reached"] = false.into();
         let mut bare = message.clone();
         bare["paths"] = serde_json::json!([["domain", "exact"]]);
         let page = format!(
-            "{ENTRY_SPELLING}\n{message}\n{click}\n{wrong}\n{bytes}\n{short}\n{bare}\n{}\n",
+            "{ENTRY_SPELLING}\n{message}\n{click}\n{wrong}\n{bytes}\n{short}\n{bare}\n{forced}\n{}\n",
             serde_json::json!({"identity": A})
         );
         let got = s.records(&mut r, &page);
-        assert_eq!(got.len(), 5, "{got:?}");
+        assert_eq!(got.len(), 6, "{got:?}");
         let rows: Vec<EntryRow> = s
             .feed()
             .rows()
@@ -1638,18 +1640,18 @@ mod tests {
         );
     }
 
-    /// A finding whose attack states what the server answers gives way to the one its claimed page proved, whichever
+    /// A finding whose attack opens a page no run asked for gives way to the one proved in the page fetched there, whichever
     /// arrives first, and another search's stays.
     #[test]
     fn a_proven_finding_replaces_the_claimed_one() {
         let row = |id: u8, sink: &str, claims: bool| {
             let mut open = serde_json::json!({"step": "open", "address": "https://a.test/x"});
             if claims {
-                open["serverClaim"] = "same-document".into();
+                open["notAsked"] = serde_json::json!([{"what": "path"}]);
             }
             serde_json::json!({"identity": format!("finding {id:032x}"), "sink": sink, "source": "location.pathname",
                                "poc": "/<img src=x>", "firesOn": "script-run", "searched": 3,
-                               "delivery": "url-path", "deliveryPrefix": "/", "assumes": [], "attack": [open],
+                               "delivery": "url-path", "deliveryPrefix": "/", "attack": [open],
                                "recipeDigest": "ab", "recipe": "00", "inputClass": []})
             .to_string()
         };
@@ -1665,7 +1667,7 @@ mod tests {
                 .feed()
                 .rows()
                 .filter_map(|row| match row {
-                    Row::Finding(f) => Some((f.sink.clone(), f.server_claim)),
+                    Row::Finding(f) => Some((f.sink.clone(), !f.not_asked.is_empty())),
                     _ => None,
                 })
                 .collect();
@@ -1681,15 +1683,13 @@ mod tests {
     /// and the first told among equals; the kept recipe told again restates its row.
     #[test]
     fn a_finding_keeps_the_poc_that_relies_on_least() {
-        let row = |digest: &str, assumes: usize, acts: usize, searched: u32| {
-            let assumed: Vec<Value> = (0..assumes)
-                .map(
-                    |i| serde_json::json!({"kind": "absent-arm", "name": format!("window.__x{i}")}),
-                )
+        let row = |digest: &str, pins: usize, acts: usize, searched: u32| {
+            let pinned: Vec<Value> = (0..pins)
+                .map(|i| serde_json::json!({"source": format!("window.name{i}"), "equals": "x"}))
                 .collect();
             let mut v = serde_json::json!({"identity": "finding 0123456789abcdef0123456789abcdef", "sink": "eval",
                                            "source": "location.hash", "poc": "x", "firesOn": "script-run",
-                                           "searched": searched, "assumes": assumed, "attack": [],
+                                           "searched": searched, "pinnedSources": pinned, "attack": [],
                                            "recipeDigest": digest, "recipe": "00", "inputClass": []});
             if acts > 0 {
                 v["acts"] = vec![serde_json::json!({"kind": "click"}); acts].into();
@@ -1721,20 +1721,20 @@ mod tests {
         }
     }
 
-    /// Two documents of one page, one loaded from the attack's own long address, tell one finding with neither
-    /// claiming anything of the server: they tie, so the first told stands whichever address it states. Between two
-    /// that claim, the one with fewer claims stands.
+    /// Two documents of one page, one loaded from the attack's own long address, tell one finding with both
+    /// pages fetched: they tie, so the first told stands whichever address it states. Between two that open pages no
+    /// run asked for, the one with fewer stands.
     #[test]
     fn a_tie_between_two_addresses_keeps_the_first_told() {
         let row = |digest: &str, address: &str, claims: usize| {
             let mut steps =
                 vec![serde_json::json!({"step": "open", "address": address}); claims.max(1)];
             for s in steps.iter_mut().take(claims) {
-                s["serverClaim"] = "same-document".into();
+                s["notAsked"] = serde_json::json!([{"what": "path"}]);
             }
             serde_json::json!({"identity": "finding 0123456789abcdef0123456789abcdef", "sink": "innerHTML",
                                "source": "location.pathname", "poc": "/<img src=x>", "firesOn": "script-run",
-                               "searched": 3, "delivery": "url-path", "deliveryPrefix": "/", "assumes": [],
+                               "searched": 3, "delivery": "url-path", "deliveryPrefix": "/",
                                "attack": steps, "recipeDigest": digest, "recipe": "00", "inputClass": []})
             .to_string()
         };
@@ -1781,7 +1781,7 @@ mod tests {
             let mut v = serde_json::json!({"identity": id, "sink": sink, "source": "location.hash",
                                "poc": "<img src=x>", "firesOn": "script-run", "searched": 3,
                                "delivery": "url-fragment", "deliveryPrefix": "#",
-                               "assumes": [], "attack": [{"step": "open", "address": "https://a.test/#x"}], "recipeDigest": "ab",
+                               "attack": [{"step": "open", "address": "https://a.test/#x"}], "recipeDigest": "ab",
                                "recipe": "00", "inputClass": []});
             if sink == "request" {
                 v["requestLeft"] = serde_json::json!({"method": "GET", "url": "https://attacker.test/x",
@@ -2629,7 +2629,7 @@ mod tests {
         let finding = serde_json::json!({"identity": "finding 0123456789abcdef0123456789abcdef",
                                          "sink": "innerHTML", "source": "location.hash",
                                          "poc": "<img src=x>", "firesOn": "script-run", "searched": 3,
-                                         "assumes": [], "attack": [], "recipeDigest": "ab", "recipe": "00",
+                                         "attack": [], "recipeDigest": "ab", "recipe": "00",
                                          "inputClass": []});
         assert!(
             s.records(&mut one, &format!("{FINDING_SPELLING}\n{finding}\n"))

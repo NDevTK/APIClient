@@ -12,6 +12,8 @@ struct Flow;
    compositions are appended to `*dl` (flow_deliveries_text's format, malloc'd, NULL for none) and `*refused`
    takes the first data composition's refusal (malloc'd). */
 char *act_list_json(const struct Flow *f, int *no_act, int *unsolved, char **refused, char **dl);
+/* How many members of `f`'s chain it has called, the first of `orphan_chain`. */
+int act_list_called(const struct Flow *f);
 /* How many acts act_list_json states for `f`. */
 int act_list_n(const struct Flow *f);
 /* act_list_json's acts up to `f`'s member `upto` - 1, which `f` has called: the members before it and the user acts

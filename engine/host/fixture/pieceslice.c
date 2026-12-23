@@ -16,8 +16,6 @@ static void probes_pieceslice(const char *js, Probe *tab, int *n) {
     fold_row(&pp_tt, &pp_why, has && s_stage(js, "innerHTML", src) == S_FIRED, "the fragment's slice fired no PoC");
     fold_row(&pp_tt, &pp_why, has && s_field(js, "innerHTML", src, "\"deliveryPrefix\":\"#\""),
              "the fragment's slice does not state its delivery through `#`");
-    fold_row(&pp_tt, &pp_why, has && !s_field(js, "innerHTML", src, "\"precondition\""),
-             "the fragment's slice is labelled with a precondition, so the cookie's piece reached its root");
     /* `psSplit`: the split element inside the fragment's piece is the fragment's own derivation, `.slice(2)`. */
     char ssrc[1024];
     const char *sp_why = NULL;
@@ -30,11 +28,11 @@ static void probes_pieceslice(const char *js, Probe *tab, int *n) {
     fold_row(&sp_tt, &sp_why, shas && !strstr(ssrc, "split") && !strstr(ssrc, "document.cookie"),
              "the split element's source is a derivation over the whole jar string rather than the fragment's");
     fold_row(&sp_tt, &sp_why, shas && s_stage(js, "innerHTML", ssrc) == S_FIRED, "the split element fired no PoC");
-    fold_row(&sp_tt, &sp_why, shas && !s_field(js, "innerHTML", ssrc, "\"precondition\""),
-             "the split element is labelled with a precondition, so the cookie's piece reached its root");
     fold_row(&pc_tt, &pc_why, chas, "NOT REACHED: no innerHTML @S record's source is rooted in the cookie string");
-    fold_row(&pc_tt, &pc_why, chas && s_field(js, "innerHTML", csrc, "\"precondition\""),
-             "the slice across both pieces is not labelled with the cookie's precondition");
+    /* The cookies are what this visit holds, so the fragment's payload beside them is the page's own string. */
+    fold_row(&pc_tt, &pc_why, chas && s_stage(js, "innerHTML", csrc) == S_FIRED &&
+                                  s_field(js, "innerHTML", csrc, "\"deliveryPrefix\":\"#\""),
+             "the slice across both pieces fired no PoC through `#`");
     /* `cookieconst`: a constant-set cookie read back is the page's own bytes, so its write makes no @S record. */
     const char *cr_why = NULL, *cn_why = NULL;
     int cr_tt = 1, cn_tt = 1;
@@ -69,7 +67,7 @@ static void probes_pieceslice(const char *js, Probe *tab, int *n) {
         { "cc-bis-host-refused", bis_tt[2], "/api/cc-bis", SESS_EXPLORE, bis_why[2] },
         { "cc-bis-ctl-refused", bis_tt[3], "/api/cc-bis", SESS_EXPLORE, bis_why[3] },
         { "ps-piece-poc", pp_tt, "'psView'", SESS_EXPLORE, pp_why },
-        { "ps-cross-precondition", pc_tt, "'psCross'", SESS_EXPLORE, pc_why },
+        { "ps-cross-fired", pc_tt, "'psCross'", SESS_EXPLORE, pc_why },
         { "ps-split-poc", sp_tt, "'psSplit'", SESS_EXPLORE, sp_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

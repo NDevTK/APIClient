@@ -2,7 +2,7 @@
    string) and an attacker source (the fragment, decoded, since the fragment percent-encodes markup's bytes),
    then sliced back apart. A slice inside the fragment's piece
    is the fragment's own derivation, so its sink write is an attacker PoC delivered through `#`; a slice across
-   both pieces depends on both and stays labelled with the cookie's precondition. A slice from an indexOf to the
+   both pieces depends on both and is proven beside the cookies this visit holds. A slice from an indexOf to the
    end crosses the fragment's piece and the page's trailing bytes, and the first element of its split lies inside
    the fragment's piece again (a second read of the fragment, `.slice(2)`, so its record is its own). The
    document is opened at `#seed`, whose example places the piece; a fragment the page writes is no source.

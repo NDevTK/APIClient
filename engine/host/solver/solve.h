@@ -387,8 +387,8 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
      fire-verified  `{"sink":..,"source":..,"poc":..,"firesOn":..[,"requestLeft":{..}],"searched":N
                       [,"deliveryProbed":B][,"sourceEncodes":".."]
                       [,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"][,"deliveryKey":".."]
-                      [,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]]
-                      [,"pinnedSources":[..]],"assumes":[..],"inputClass":[..]}`
+                      [,"principalDemand":".."][,"principalPins":[..]][,"originCandidates":[..]]
+                      [,"pinnedSources":[..]],"inputClass":[..]}`
      unfired search `{"sink":..,"source":..,"search":"parked"|"over"[,"why":".."],"writes":Q,"tried":N,"resumed":R,"resumedWithdrawn":RW,
                       "reached":M,"turns":T,
                       "substituted":D,"sinkStrings":X,"runwayPerMille":R2,"survived":S,
@@ -398,7 +398,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       [,"sourceEncodes":".."][,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"]
                       [,"deliveryKey":".."][,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]]
                       [,"originCandidates":[..]][,"policyBlocks":[{"directive":..,"policy":..,"poc":..},..]]
-                      [,"senderDemand":[[..]..]][,"firedUnderUndeliveredSource":U][,"firedUnstated":U,"missing":".."]}`
+                      [,"senderDemand":[[..]..]][,"firedUnderUndeliveredSource":U][,"firedForced":U,"forcedPoc":"..","missing":[..]]}`
    The parked shape exists because absence is never a "safe" verdict: a sink an attacker source REACHES is
    reported whether or not its breakout has been solved, and it carries how far the search got plus the source's
    own declaration. There is deliberately no "verified":false — the entry states what was searched, never that
@@ -629,8 +629,8 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     finding: `{method, url, addressClass, destination, credentials}`, `addressClass` and
                     `credentials` in core/fetch/fetch.h's spellings and `destination` Fetch §2.2.5 Requests'
                     destination, the empty string included. The trusted zone computes the egress signals from it.
-     `assumes`      the application state the fired path assumed, always present: its priced decisions as one
-                    set in endpoint.h's `assumes` entry grammar, `[]` for a path that assumed nothing.
+     `missing`      what the least demanding of the search's `firedForced` fires rested on that no attacker does (attack.h),
+                    beside `forcedPoc`, its payload: a finding rests on nothing.
      `inputClass`   the minimal input class per attacker source in endpoint.h's grammar, always present: what the
                     route's path held over each source at the sink, the root's raised to `domain` (finding_inputs_of).
      `policyBlocks` each refusal of a breakout of this search by a policy of the document it was to run in, as its
@@ -665,7 +665,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     attacker's own URL, arrived from), "user-file", "user-input" (typed into the control the
                     typing act names), "cross-document-message" (HTML §9.3.3: posted to the running victim,
                     bytes untransformed), "navigable-name" (the attacker names the victim's navigable). ABSENT =
-                    none declared, and a consumer never guesses one; a fired entry then carries `precondition`.
+                    none declared, and a consumer never guesses one.
      `precondition` A root member no attacker writes: "same-origin" (the origin's own stores) or
                     "application-state" (cookies, server-injected state). Not an attacker PoC.
      `principalDemand` WHETHER AN ATTACKER CAN HOLD THE IDENTITY THIS DELIVERY NEEDS, and it is a different

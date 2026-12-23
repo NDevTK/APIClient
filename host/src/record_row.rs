@@ -28,7 +28,7 @@ pub struct Record {
     pub learned: u64,
     /// A finding whose attack holds only where the server sends this page at another path, which follows every one that
     /// states no such claim.
-    pub server_claim: bool,
+    pub not_asked: bool,
     /// What the text filter reads, in lower case: the row's own words and the engine's.
     pub text: String,
     /// An endpoint's requests, what the page itself sent first, by the store's rows they are; empty for any other row.
@@ -182,7 +182,7 @@ pub fn observed(o: &ObservedRow) -> Record {
         },
         said,
         learned: 0,
-        server_claim: false,
+        not_asked: false,
         text,
         members: Vec::new(),
     }
@@ -226,7 +226,7 @@ pub fn api(a: &ApiRow) -> Record {
         view,
         said,
         learned: 0,
-        server_claim: false,
+        not_asked: false,
         text,
         members: Vec::new(),
     }
@@ -234,6 +234,7 @@ pub fn api(a: &ApiRow) -> Record {
 
 pub fn entry(e: &EntryRow) -> Record {
     let by = match e.by {
+        _ if !e.reached => "no run reached it as the page is on this visit",
         Performer::Victim => "a person has to do it",
         Performer::Attacker => "another page can do it",
     };
@@ -263,7 +264,7 @@ pub fn entry(e: &EntryRow) -> Record {
         view,
         said,
         learned: 0,
-        server_claim: false,
+        not_asked: false,
         text,
         members: Vec::new(),
     }
@@ -271,8 +272,8 @@ pub fn entry(e: &EntryRow) -> Record {
 
 pub fn finding(f: &FindingRow) -> Record {
     let mut said = vec![];
-    if f.server_claim {
-        said.push("only if the server sends this page there".to_owned());
+    if !f.not_asked.is_empty() {
+        said.push("the server was not asked for that page".to_owned());
     }
     said.push(match &f.request {
         Some(r) => format!("{} {}", r.method, r.url),
@@ -283,9 +284,6 @@ pub fn finding(f: &FindingRow) -> Record {
     } else {
         "proven in several steps".to_owned()
     });
-    if !f.assumes.is_empty() {
-        said.push("needs a state this visit did not have".to_owned());
-    }
     let view = RowView {
         key: RowRef::Row(RowKey::Record(f.partition.clone(), f.identity)),
         lead: String::new(),
@@ -308,7 +306,7 @@ pub fn finding(f: &FindingRow) -> Record {
         view,
         said,
         learned: 0,
-        server_claim: f.server_claim,
+        not_asked: !f.not_asked.is_empty(),
         text,
         members: Vec::new(),
     }
@@ -322,14 +320,21 @@ pub fn counted(n: u64, thing: &str) -> String {
 pub fn parked(p: &ParkedRow) -> Record {
     let sums = |(t, r), s: &apiclient_view::surface::ParkedSearch| (t + s.tried, r + s.reached);
     let (tried, reached) = p.searches.iter().fold((0, 0), sums);
-    // What stopped a search that has nothing left to try, first and once however many instances ran it; a policy's
-    // refusal is named by its directive below.
-    let over = p.searches.iter().filter(|s| s.over);
+    // What stopped a search that has nothing left to try or whose payload ran forced, first and once however many
+    // instances ran it; a policy's refusal is named by its directive below.
+    let over = (p.searches.iter()).filter(|s| s.over || !s.missing.is_empty());
     let whys: BTreeSet<String> = over
         .filter(|s| s.why.as_deref() != Some("policy"))
         .filter_map(|s| plain_words::stopped_search(s, &p.search.sink))
         .collect();
     let mut said: Vec<String> = whys.into_iter().collect();
+    let forced = p.searches.iter().filter(|s| !s.missing.is_empty());
+    if let Some(s) = forced.min_by_key(|s| s.missing.len()) {
+        let list: Vec<String> = (s.missing.iter())
+            .map(|m| plain_words::missing(m, &p.partition))
+            .collect();
+        said.push(format!("it needs {}", list.join(", and ")));
+    }
     said.push(format!(
         "{} tried, {reached} arrived there",
         counted(tried, "payload")
@@ -365,7 +370,7 @@ pub fn parked(p: &ParkedRow) -> Record {
         view,
         said,
         learned: 0,
-        server_claim: false,
+        not_asked: false,
         text,
         members: Vec::new(),
     }
@@ -485,7 +490,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         },
         said,
         learned: 0,
-        server_claim: false,
+        not_asked: false,
         text: words.join("\n"),
         members: sent
             .into_iter()

@@ -1,6 +1,6 @@
 /* Sinks fed by the browser's own state: cookies picked out of `document.cookie` by a RegExp, a search and a loop, a whole storage
-   item, and a member of a storage item's JSON. Each proof states the whole value the state must hold, which every check of
-   the page's ran on, and who can put it there. */
+   item, and a member of a storage item's JSON. No code of the page writes them, so each fire is a search that states the
+   state it is missing, and who else than the site could write it. */
 #ifndef ENGINE_HOST_FIXTURE_STATEATTACK_H
 #define ENGINE_HOST_FIXTURE_STATEATTACK_H
 #ifndef TF_CANVAS_INK
