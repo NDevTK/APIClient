@@ -29,6 +29,7 @@ typedef union {
     CssDisplay       display;         /* CSS_COMPUTED_SHAPE_DISPLAY */
     CssAlign         align;           /* CSS_COMPUTED_SHAPE_ALIGN */
     CssTabSize       tab_size;        /* CSS_COMPUTED_SHAPE_TAB_SIZE */
+    CssTextIndent    text_indent;     /* CSS_COMPUTED_SHAPE_TEXT_INDENT */
     CssStyleColor    color;           /* CSS_COMPUTED_SHAPE_COLOR */
     CssGridLine      grid_line;       /* CSS_COMPUTED_SHAPE_GRID_LINE; the record owns its name */
     CssGridAutoFlow  grid_auto_flow;  /* CSS_COMPUTED_SHAPE_GRID_AUTO_FLOW */

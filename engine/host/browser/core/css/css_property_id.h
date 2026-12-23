@@ -32,6 +32,9 @@ typedef enum {
     CSS_COMPUTED_SHAPE_ALIGN,
     /* css-text-3 §4.2 "Tab Character Size: the tab-size property": "the specified number or absolute length" */
     CSS_COMPUTED_SHAPE_TAB_SIZE,
+    /* css-text-4 §9.1 "First Line Indentation: the text-indent property": "computed
+       <length-percentage> value, plus any specified keywords", a CssTextIndent */
+    CSS_COMPUTED_SHAPE_TEXT_INDENT,
     /* CSS Color 4 §15's computed `<color>`: a colour, or the keyword `currentcolor`, a `CssStyleColor` */
     CSS_COMPUTED_SHAPE_COLOR,
     /* css-grid-1 §8.3's "specified keyword, identifier, and/or integer": a CssGridLine (core/css/css_grid_placement.h) */
@@ -108,6 +111,7 @@ typedef enum {
     X(LINE_HEIGHT,         "line-height",         LXB_CSS_PROPERTY_LINE_HEIGHT,    LINE_HEIGHT, NON_NEGATIVE, NONE) \
     X(BORDER_SPACING,      "border-spacing",      LXB_CSS_PROPERTY__UNDEF,         BORDER_SPACING, NON_NEGATIVE, NONE) \
     X(TAB_SIZE,            "tab-size",            LXB_CSS_PROPERTY_TAB_SIZE,       TAB_SIZE, NON_NEGATIVE, NONE)  \
+    X(TEXT_INDENT,         "text-indent",         LXB_CSS_PROPERTY_TEXT_INDENT,    TEXT_INDENT, ALL, NONE)        \
     X(POSITION,            "position",            LXB_CSS_PROPERTY_POSITION,       KEYWORD, ALL, POSITION)        \
     X(DISPLAY,             "display",             LXB_CSS_PROPERTY_DISPLAY,        DISPLAY, ALL, DISPLAY)         \
     X(BOX_SIZING,          "box-sizing",          LXB_CSS_PROPERTY_BOX_SIZING,     KEYWORD, ALL, BOX_SIZING)      \

@@ -39,6 +39,7 @@ void text_run_measure_init(TextRunMeasure *m)
     m->capacity = 0;
     m->in_white_space_run = false;
     m->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
+    m->indent = (TextRunIndent){ .size = css_px(0.0) };
     m->actions = NULL;
     m->item_of_cp = NULL;
     m->ncps = 0;
@@ -926,14 +927,41 @@ static double tr_end_size_px(const TextRunMeasure *m, const TextRunLineEnd *e, s
     return e->closed.v.px + tr_snapped_px(e->run.v.px + tr_end_pending(m, e, cut).px);
 }
 
-static void tr_line_sum_open(TextRunLineSum *s, size_t lo)
+/* css-text-4 §9.1 "First Line Indentation: the text-indent property"'s space before the line that opens at item `lo`:
+   on "the first formatted line of a block container", with `each-line` also on "each line after a forced line break
+   (but not lines after a soft wrap break)", and `hanging` "Inverts which lines are affected". */
+static CssPx tr_line_indent(const TextRunMeasure *m, size_t lo)
 {
+    const TextRunIndent *t = &m->indent;
+    bool affected = lo == 0 && t->first;
+    size_t i = lo;
+
+    if (t->size.px == 0.0 && t->size.env == CSS_ENV_NONE) return t->size;
+    if (t->each_line && lo > 0) {
+        while (i > 0 && !tr_kind_has_code_point(m->items[i - 1].kind)) i--;
+        if (i > 0) {
+            const TextRunItem *last = &m->items[i - 1];
+            LineBreakClass c = line_break_class_of(last->cp);
+
+            affected = last->kind == TEXT_RUN_ITEM_FORCED_BREAK ||
+                       (last->kind == TEXT_RUN_ITEM_CHAR && (c == LB_CLASS_BK || c == LB_CLASS_NL));
+        }
+    }
+    return affected != t->hanging ? t->size : css_px(0.0);
+}
+
+/* The indent is "a margin applied to the start edge of the line box", so every size and position on the line has it. */
+static void tr_line_sum_open(const TextRunMeasure *m, TextRunLineSum *s, size_t lo)
+{
+    CssPx indent = tr_line_indent(m, lo);
+
     s->lo = lo;
     s->at = lo;
     s->content = false;
     tr_end_open(&s->sum, lo);
-    tr_end_open(&s->hung, lo);
-    tr_end_open(&s->size, lo);
+    css_px_sum_add(&s->sum.closed, indent);
+    s->hung = s->sum;
+    s->size = s->sum;
 }
 
 /* Add item `s->at` to the line. A sized item closes the open run and is summed wherever it lands; a forced
@@ -1046,7 +1074,7 @@ static CssPx tr_line_prefix(const TextRunMeasure *m, size_t lo, size_t hi, size_
            "css-text-3 §4.1.2's per-line sum was asked for a prefix that ends outside the line it is a prefix "
            "of. The trim range is the line's, so a bound past `hi` would sum items §4.1.2 never looked at and "
            "a bound before `lo` would sum a negative span");
-    tr_line_sum_open(&s, lo);
+    tr_line_sum_open(m, &s, lo);
     tr_line_sum_to(m, &s, upto, basis);
     return tr_line_prefix_of(m, &s, tr_line_keep_hi(m, lo, hi), hi, &raw);
 }
@@ -1058,7 +1086,7 @@ static CssPx tr_line_size(const TextRunMeasure *m, size_t lo, size_t hi, TextRun
     TextRunLineSum s;
 
     DCHECK(lo <= hi && hi <= m->count, "a line was measured over a range that is not inside the collected run");
-    tr_line_sum_open(&s, lo);
+    tr_line_sum_open(m, &s, lo);
     tr_line_sum_to(m, &s, hi, basis);
     return tr_line_sum_size(m, &s);
 }
@@ -1320,6 +1348,23 @@ typedef enum {
     TR_PREP_WALK         /* §2.1's walk */
 } TrPrep;
 
+void text_run_measure_set_indent(TextRunMeasure *m, CssTextIndent indent, bool first, CssPx basis)
+{
+    DCHECK(m != NULL && !m->released, "a line indent was set on no measurement, or on a released one");
+    DCHECK(m->indent.size.px == 0.0 && m->indent.size.env == CSS_ENV_NONE,
+           "a measurement's line indent was set twice, so its lines are summed at two different starts");
+    m->indent.size = indent.length.kind == CSS_LENGTH_ABSOLUTE ? indent.length.px
+                                                               : css_length_resolve_pct(indent.length, basis);
+    m->indent.first = first;
+    m->indent.hanging = indent.hanging;
+    m->indent.each_line = indent.each_line;
+}
+
+CssPx text_run_measure_line_content(const TextRunMeasure *m, TextRunLine line)
+{
+    return css_px_sub(line.size, tr_line_indent(m, line.from));
+}
+
 void text_run_measure_finish_begin(TextRunMeasure *m)
 {
     DCHECK(m != NULL, "a text run measurement was finished with nothing to finish");
@@ -1492,8 +1537,8 @@ static void tr_prep_step(TextRunMeasure *m)
                nowhere to break, so there is one line and both of css-sizing-3 §2.1's answers are its size,
                independent of any width. `splits` stays false, which tells the fill's caller it has no available
                width to derive. */
-            tr_line_sum_open(&m->max_line, 0);
-            tr_line_sum_open(&m->min_line, 0);
+            tr_line_sum_open(m, &m->max_line, 0);
+            tr_line_sum_open(m, &m->min_line, 0);
             m->prep = TR_PREP_EDGES;
             return;
         }
@@ -1599,8 +1644,8 @@ static void tr_prep_step(TextRunMeasure *m)
         }
         if (m->cursor < m->ncps) return;
         m->walk = 1;
-        tr_line_sum_open(&m->max_line, 0);
-        tr_line_sum_open(&m->min_line, 0);
+        tr_line_sum_open(m, &m->max_line, 0);
+        tr_line_sum_open(m, &m->min_line, 0);
         m->prep = TR_PREP_WALK;
         return;
     case TR_PREP_WALK:
@@ -1688,14 +1733,14 @@ void text_run_measure_finish_step(TextRunMeasure *m)
     }
     if (forced) {
         m->max_content = css_px_max(m->max_content, tr_line_sum_hung_size(m, &m->max_line));
-        tr_line_sum_open(&m->max_line, at);
+        tr_line_sum_open(m, &m->max_line, at);
     }
     if (forced || soft) {
         const TextRunHyphen *h = tr_hyphen_of(m, m->item_of_cp[i - 1]);
         CssPx size = tr_line_sum_size(m, &m->min_line);
 
         m->min_content = css_px_max(m->min_content, h != NULL ? css_px_add(size, h->text.width) : size);
-        tr_line_sum_open(&m->min_line, at);
+        tr_line_sum_open(m, &m->min_line, at);
     }
     if (i < m->ncps) return;
     DCHECK(m->max_line.lo == m->count && m->min_line.lo == m->count,
@@ -2014,9 +2059,9 @@ void text_run_fill_begin(TextRunFill *f, const TextRunMeasure *m, CssPx availabl
     f->prev = 0;
     f->prev_walk = 0;
     f->prev_emergency = f->passed = false;
-    tr_line_sum_open(&f->line, 0);
-    tr_line_sum_open(&f->at_prev, 0);
-    tr_line_sum_open(&f->seg, 0);
+    tr_line_sum_open(m, &f->line, 0);
+    tr_line_sum_open(m, &f->at_prev, 0);
+    tr_line_sum_open(m, &f->seg, 0);
     f->out = NULL;
     f->complete = false;
     if (m->count == 0) {
@@ -2117,7 +2162,7 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
                 /* A position the emitted line passed over may end the line it opened: the walk goes on from there. */
                 f->walk = f->prev_walk + 1;
                 f->passed = false;
-                tr_line_sum_open(&f->line, f->prev);
+                tr_line_sum_open(m, &f->line, f->prev);
                 f->at_prev = f->seg = f->line;
                 return;
             }
@@ -2136,14 +2181,14 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
                clamped to the larger of its size and the available width. Absence shows as a centred or
                end-aligned `pre-wrap` line that ends in spaces sitting further toward the end than a browser's. */
             tr_fill_emit(f, m, at, tr_line_sum_size(m, &f->line));
-            tr_line_sum_open(&f->line, at);
+            tr_line_sum_open(m, &f->line, at);
         }
         f->prev = at;
         f->prev_walk = i;
         f->prev_emergency = emergency;
         f->passed = false;
         f->at_prev = f->line;
-        tr_line_sum_open(&f->seg, at);
+        tr_line_sum_open(m, &f->seg, at);
     }
     if (!eot) return;
     DCHECK(f->start == m->count,
@@ -2294,7 +2339,8 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     UBiDiLevel *lv, next;
     int32_t *map;
     TextRunLineSum s;
-    bool reordered = false;
+    bool reordered = false, rtl_para = (m->para_level & 1) != 0;
+    const CssPx indent = tr_line_indent(m, line.from);
 
     tr_require_answers(m);
     tr_require_used_sizes(m);
@@ -2315,7 +2361,7 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     CHECKF(n <= INT32_MAX, "a line of %zu items is past what ICU's ubidi_reorderVisual indexes", n);
     /* Every logical offset of the line in one forward walk, each exactly `text_run_measure_line_offset`'s. */
     keep_hi = tr_line_keep_hi(m, line.from, line.to);
-    tr_line_sum_open(&s, line.from);
+    tr_line_sum_open(m, &s, line.from);
     for (k = 0; k <= n; k++) {
         tr_line_sum_to(m, &s, line.from + k, TEXT_RUN_SIZE_MAX_CONTENT);
         off[k] = tr_line_prefix_of(m, &s, keep_hi, line.to, &raw[k]);
@@ -2351,6 +2397,9 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     }
     if (np > 0) ubidi_reorderVisual(lv, (int32_t)np, map);
     for (k = 0; k < np; k++) reordered = reordered || map[k] != (int32_t)k || (lv[k] & 1) != 0;
+    /* The indent is at the line's start, which is its right in a right to left paragraph, so every piece moves. */
+    reordered = reordered || (rtl_para && indent.px != 0.0);
+    if (!rtl_para) x = indent;
     for (k = 0; k < np && !reordered; k++)
         for (i = plo[k]; i < plo[k + 1]; i++) {
             v->left[i - line.from] = off[i - line.from];

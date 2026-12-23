@@ -442,6 +442,17 @@ typedef struct {
 /* §4.2's computed value on `el`, with CSS Cascade §7's defaulting applied (the property is inherited). */
 CssTabSize css_computed_tab_size(lxb_dom_element_t *el);
 
+/* css-text-4 §9.1 "First Line Indentation: the text-indent property"'s `[ <length-percentage> ] && hanging? &&
+   each-line?` on `el`, with CSS Cascade §7's defaulting applied (the property is inherited). A percentage "refers
+   to block container's own inline-axis inner size", which its consumer knows. */
+typedef struct {
+    CssLength length;
+    bool      hanging, each_line;
+} CssTextIndent;
+CssTextIndent css_computed_text_indent(lxb_dom_element_t *el);
+/* The keywords of a text-indent as they follow its length in a serialization. */
+const char *css_text_indent_keywords(CssTextIndent t);
+
 /* THE THREE TERMS CSS 2.2 §10.8 "Line height calculations: the 'line-height' and 'vertical-align' properties"
  * AND §10.8.1 "Leading and half-leading" ARE ARITHMETIC OVER, each for ONE element.
  *

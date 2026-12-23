@@ -3363,6 +3363,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        cannot lay out, it is a box CSS 2 §9.2 says exists nowhere in a table. */
     { "table", "display", "table" }, { "caption", "display", "table-caption" },
     { "table", "box-sizing", "border-box" }, { "table", "border-spacing", "2px" }, { "table", "border-collapse", "separate" },
+    { "table", "text-indent", "initial" },
     /* Chrome 159.0.8154.112's -webkit-center for the section's `caption` rule, and its `th`, which core/css/
        css_computed_value.c computes. */
     { "caption", "text-align", "-webkit-center" }, { "th", "text-align", "-internal-center" },
@@ -3456,11 +3457,13 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        `input, button { line-height: initial }`, `input, select, textarea { text-align: initial }`, and the
        `select` and `button` members of its `box-sizing:
        border-box` and `text-align: center` rules. Its `input` rules with attribute selectors, and Chrome's
-       rules over the four controls, are `cssd_ua_form_control`'s. The rules over `text-indent`, `overflow-clip-margin` and
-       `field-sizing` are not here: core/css/css_property_id.h computes none of the three. */
+       rules over the four controls, are `cssd_ua_form_control`'s. The rules over `overflow-clip-margin` and
+       `field-sizing` are not here: core/css/css_property_id.h computes neither. */
     { "input", "line-height", "initial" },     { "button", "line-height", "initial" },
     { "input", "text-align", "initial" },      { "select", "text-align", "initial" },
     { "textarea", "text-align", "initial" },   { "button", "text-align", "center" },
+    { "input", "text-indent", "initial" },     { "select", "text-indent", "initial" },
+    { "textarea", "text-indent", "initial" },  { "button", "text-indent", "initial" },
     { "select", "box-sizing", "border-box" },  { "button", "box-sizing", "border-box" },
     { "fieldset", "display", "block" },
     { "details", "display", "block" }, { "summary", "display", "block" },
