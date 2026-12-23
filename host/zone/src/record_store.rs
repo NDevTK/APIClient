@@ -2570,7 +2570,7 @@ mod tests {
         let mut s = dir.open();
         let (mut one, mut two) = (s.reporter("https://a.test"), s.reporter("https://a.test"));
         let parked = |sink: &str, tried: u64, reached: u64| {
-            serde_json::json!({"sink": sink, "source": "location.hash", "search": "parked", "tried": tried,
+            serde_json::json!({"sink": sink, "source": "location.hash", "search": "parked", "attackerRoute": "tried", "tried": tried,
                                "resumed": 0, "reached": reached, "turns": 4, "payloads": ["<x>"],
                                "sourceEncodes": "C0 control", "delivery": "url-fragment", "deliveryPrefix": "#"})
         };

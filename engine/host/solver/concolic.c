@@ -7077,6 +7077,31 @@ static void conditions_each_one(const Cons *e, void *ud)
     }
 }
 
+/* FNV-1a 64 of `s` and its terminator, on `h`. */
+static uint64_t arm_hash(uint64_t h, const char *s)
+{
+    do h = (h ^ (unsigned char)*s) * 1099511628211ull; while (*s++);
+    return h;
+}
+static void attacker_arm_one(const Cons *e, void *ud)
+{
+    uint64_t *sum = ud;
+
+    /* A sum over the entries, since two paths may have come to the same decisions in another order. */
+    if (e->adec && e->adec_over & CONCOLIC_OVER_ATTACKER)
+        *sum += arm_hash(arm_hash(14695981039346656037ull, e->adec) ^ (uint64_t)(e->adec_arm ^ e->adec_neg), "arm");
+    if (e->val && pre_row(e->key, strlen(e->key)) < 0)
+        *sum += arm_hash(arm_hash(arm_hash(14695981039346656037ull, e->key), e->val) ^ (uint64_t)e->valkind, "pin");
+}
+
+uint64_t concolic_attacker_arms(void)
+{
+    uint64_t sum = 0;
+
+    cons_each(attacker_arm_one, &sum);
+    return sum;
+}
+
 void concolic_conditions_each(void (*cb)(void *ud, const char *kind, const char *name), void *ud)
 {
     ConditionsEach t = { cb, ud };
