@@ -171,6 +171,8 @@ typedef struct JSObjState {
     uint8_t has_data;      /* the class keeps an internal slot in u.object_data — never inferred from the value */
     JSObject *proto;       /* owned (NULL is a real prototype: Object.create(null)) */
     JSValue object_data;   /* owned; JS_UNDEFINED and unread when !has_data */
+    JSString *re_pattern, *re_bytecode;   /* a RegExp's [[OriginalSource]] and compiled matcher, which `compile` replaces;
+                                             owned, NULL for any other class */
 } JSObjState;
 
 void *JS_ObjStateSave(JSContext *ctx, JSValueConst obj)
@@ -192,6 +194,12 @@ void *JS_ObjStateSave(JSContext *ctx, JSValueConst obj)
         js_dup(js_object_value(st->proto));
     st->has_data = js_class_has_object_data(p->class_id);
     st->object_data = st->has_data ? js_dup(p->u.object_data) : JS_UNDEFINED;
+    st->re_pattern = p->class_id == JS_CLASS_REGEXP ? p->u.regexp.pattern : NULL;
+    st->re_bytecode = st->re_pattern ? p->u.regexp.bytecode : NULL;
+    if (st->re_pattern) {
+        js_dup(JS_MKPTR(JS_TAG_STRING, st->re_pattern));
+        js_dup(JS_MKPTR(JS_TAG_STRING, st->re_bytecode));
+    }
     return st;
 }
 
@@ -229,6 +237,16 @@ void JS_ObjStateRestore(JSContext *ctx, JSValueConst obj, void *blob)
                    "dropped baseline prototype leaves one flow's __proto__ write standing for every sibling");
     if (st->has_data)
         set_value(ctx, &p->u.object_data, js_dup(st->object_data));
+    if (st->re_pattern) {
+        JSString *const pattern = p->u.regexp.pattern, *const bytecode = p->u.regexp.bytecode;
+
+        js_dup(JS_MKPTR(JS_TAG_STRING, st->re_pattern));
+        js_dup(JS_MKPTR(JS_TAG_STRING, st->re_bytecode));
+        p->u.regexp.pattern = st->re_pattern;
+        p->u.regexp.bytecode = st->re_bytecode;
+        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_STRING, pattern));
+        JS_FreeValue(ctx, JS_MKPTR(JS_TAG_STRING, bytecode));
+    }
 }
 
 void JS_ObjStateFree(JSRuntime *rt, void *blob)
@@ -240,6 +258,10 @@ void JS_ObjStateFree(JSRuntime *rt, void *blob)
     if (st->proto)
         JS_FreeValueRT(rt, js_object_value(st->proto));
     JS_FreeValueRT(rt, st->object_data);
+    if (st->re_pattern) {
+        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_STRING, st->re_pattern));
+        JS_FreeValueRT(rt, JS_MKPTR(JS_TAG_STRING, st->re_bytecode));
+    }
     js_free_rt(rt, st);
 }
 
