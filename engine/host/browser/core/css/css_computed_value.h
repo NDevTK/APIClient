@@ -106,6 +106,7 @@ typedef struct {
     lxb_dom_element_t *el;
     bool affecting;      /* the property is font-affecting: `em` and its like are the parent's */
     bool lh_affecting;   /* or `line-height`, whose `lh` is the parent's too */
+    double zoom;   /* the effective zoom the lengths are derived at (CssFontMetrics) */
 } CssComputedFont;
 /* The metrics of `el` for a value of its property `name`; `slot` outlives them. */
 CssFontMetrics css_computed_font_metrics(CssComputedFont *slot, lxb_dom_element_t *el, const char *name);
@@ -178,9 +179,28 @@ typedef struct {
 } CssPerspective;
 CssPerspective css_computed_perspective(lxb_dom_element_t *el);
 
+/* css-viewport-1 §4 "The zoom property"'s computed value `own`, and the effective zoom, "the product of its computed value of
+   zoom and all flat tree ancestors' computed values of zoom", in two parts: `current` is that product, and `effective` is what
+   scales the element's lengths, 1 inside an outermost svg, whose content is scaled as a whole. All above 0. */
+typedef struct {
+    double own;
+    double current;
+    double effective;
+} CssZoom;
+/* The zoom every length core/layout and core/paint read of `el`'s style is scaled by, and §4.1's currentCSSZoom. */
+double css_effective_zoom(lxb_dom_element_t *el);
+double css_current_zoom(lxb_dom_element_t *el);
+/* §4's unscaled value of `px`, "the scaled value divided by the element's effective zoom": what a member of CSSOM or CSSOM
+   View other than a client rectangle gives a page. */
+CssPx css_unscaled_px(lxb_dom_element_t *el, CssPx px);
+
 /* css-transforms-2 §9 "The perspective-origin Property"'s computed value of `el`: two offsets from the reference box
    corner, percentages left unresolved, and a Z of 0. Borrowed from `el`'s computed style. */
 const CssTransformOrigin *css_computed_perspective_origin(lxb_dom_element_t *el);
+
+/* css-images-3 §4.6 "Positioning Objects: the object-position property"'s computed value of `el`, the same way: offsets
+   whose percentages are of the content box less the object. */
+const CssTransformOrigin *css_computed_object_position(lxb_dom_element_t *el);
 
 /* css-transforms-2 §5's computed `translate`, `rotate` or `scale` (`id`) of `el` as the one function §5 makes it
    equivalent to, borrowed from its computed style; NULL for `none`, which a value outside the grammar computes to. */
@@ -196,6 +216,8 @@ const CssTransformList *css_computed_transform_list(lxb_dom_element_t *el);
    releases `*out` with `css_grid_track_list_free`. The `grid-template` and `grid` shorthands are not expanded
    here; the caller refuses them. */
 bool css_computed_grid_track_list(lxb_dom_element_t *el, const char *name, CssGridTrackList *out);
+/* Whether `grid-template-rows`, or with `rows` false `grid-template-columns`, computes to css-grid-2 §7.2's `subgrid`. */
+bool css_computed_grid_is_subgrid(lxb_dom_element_t *el, bool rows);
 
 /* css-grid-1 §7.6's computed `<track-size>+` of `name` — `grid-auto-columns` or `grid-auto-rows` — on `el`, with
    lengths absolutized and percentages kept, as §7.2.5 computes a track listing. At least one track: the initial

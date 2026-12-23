@@ -794,7 +794,7 @@ static double bp_visible_tiles(double from, double extent, double *at, double si
 
 /* The layer `mark` (its clip area) of the SVG image `img` at `url`, whose first tile is `tile`, `step` apart: a lone tile is the
    document's own marks, and more of them repeat one drawing of it at the device's resolution. */
-static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValueConst img, const double tile[4],
+static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValueConst img, double zoom, const double tile[4],
                          const double step[2])
 {
     double at[2] = { tile[0], tile[1] };
@@ -811,7 +811,7 @@ static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValu
         memcpy(edge.rect, mark->rect, sizeof edge.rect);
         memcpy(edge.radii, mark->radii, sizeof edge.radii);
         display_list_narrow_clip(st->out, &edge);
-        svg_paint_image(svg_image_root(st->ctx, img), &natural, box, st->out);
+        svg_paint_image(svg_image_root(st->ctx, img), &natural, zoom, box, st->out);
         (void)display_list_set_state(st->out, prior);
         return;
     }
@@ -916,8 +916,8 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
         bitmap_image_size(st->ctx, img, &nw, &nh);
         orientation = bitmap_image_drawn_orientation(st->ctx, img, respect);
         nat = image_resource_natural_size(st->ctx, img, respect);
-        nat.width /= dppx;
-        nat.height /= dppx;
+        nat.width *= css_effective_zoom(src) / dppx;
+        nat.height *= css_effective_zoom(src) / dppx;
     }
     origin = bp_layer_value(src, p->origin, i);
     clip = bp_layer_value(src, p->clip, i);
@@ -982,7 +982,7 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
         bp_clip_to_area(box, rect, clip_kind, &mark);
     }
     if (paints && kind == CSS_IMAGE_URL && svg_image_is(st->ctx, img)) {
-        bp_layer_svg(st, &mark, url, img, tile, step);
+        bp_layer_svg(st, &mark, url, img, css_effective_zoom(src), tile, step);
     } else if (paints && kind == CSS_IMAGE_URL) {
         DisplayTile t;
 
@@ -1442,6 +1442,48 @@ static bool bp_scrolls(lxb_dom_element_t *el)
     return scroll_container_is(el) && !replaced_element_is(el) && pseudo_element_from(el) == NULL;
 }
 
+/* A part of a bar, or the corner, of a page's own drawing at `at` device pixels of `set`'s: the box ObjectPainter paints of a
+   LayoutCustomScrollbarPart. */
+static void bp_scrollbar_part(BpState *st, const ScrollbarSet *set, lxb_dom_element_t *part, const int at[4])
+{
+    CssPx rect[4];
+
+    if (at[2] <= 0 || at[3] <= 0 || !css_computed_keyword_is(part, "visibility", CSS_KEYWORD_VISIBLE)) return;
+    for (int k = 0; k < 4; k++) rect[k] = css_px((at[k] + (k < 2 ? set->at[k] : 0.0)) / set->ratio);
+    (void)(bp_shadows(st, part, rect, false) && bp_background_color_at(st, part, rect, true) &&
+           bp_background_images(st, part, part, rect, NULL) && bp_shadows(st, part, rect, true) && bp_border_at(st, part, rect));
+}
+
+/* The bars of `set` in state `s`, which stands after them (scrollable_area_paint). */
+static void bp_scrollbar_set(BpState *st, const ScrollbarSet *set, DisplayState s, uint32_t scroller, const double scroll[2])
+{
+    if (!set->custom) {
+        scrollable_area_paint(st->out, set, s, scroller, scroll);
+        return;
+    }
+    (void)display_list_set_state(st->out, s);
+    for (int k = 0; k < 2; k++) {
+        const Scrollbar *b = &set->bar[k];
+        const CustomScrollbar *c = &set->drawn[k];
+        int at[4], moved;
+
+        if (!b->shown) continue;
+        memcpy(at, b->frame, sizeof at);
+        for (int i = 0; i < c->n; i++) {
+            at[k] = b->frame[k] + c->part[i].along;
+            at[k + 2] = c->part[i].length;
+            bp_scrollbar_part(st, set, c->part[i].style, at);
+        }
+        if (c->thumb == 0 || c->thumb_style == NULL) continue;
+        (void)display_list_set_state(st->out, scrollable_area_thumb_state(st->out, set, k == 1, s, scroller, scroll[k], &moved));
+        at[k] = b->frame[k] + c->track_at + moved;
+        at[k + 2] = c->thumb;
+        bp_scrollbar_part(st, set, c->thumb_style, at);
+        (void)display_list_set_state(st->out, s);
+    }
+    if (set->corner_style != NULL) bp_scrollbar_part(st, set, set->corner_style, set->corner);
+}
+
 /* `el`'s scroll bars, over its background and border and beside its contents. */
 static void bp_scroll_bars(BpState *st, lxb_dom_element_t *el)
 {
@@ -1455,9 +1497,8 @@ static void bp_scroll_bars(BpState *st, lxb_dom_element_t *el)
                                            bp_frame(st) != NULL, &bars));
     if (!bars.bar[0].shown && !bars.bar[1].shown) return;
     for (int k = 0; k < 2; k++) scroll[k] = element_scroll_position(el, k == 1);
-    scrollable_area_paint(st->out, &bars, paint_property_tree_state(st->tree, el, CLIP_CHAIN_BOX, BP_ASKER),
-                          paint_property_tree_scroller(st->tree, el, BP_ASKER), scroll,
-                          css_element_color_scheme(el) == CSS_COLOR_SCHEME_DARK);
+    bp_scrollbar_set(st, &bars, paint_property_tree_state(st->tree, el, CLIP_CHAIN_BOX, BP_ASKER),
+                     paint_property_tree_scroller(st->tree, el, BP_ASKER), scroll);
 }
 
 static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
@@ -1599,6 +1640,8 @@ static ImageOrientation bp_image_orientation(JSContext *ctx, lxb_dom_element_t *
 static bool bp_svg_image(BpState *st, lxb_dom_element_t *el, JSValueConst img)
 {
     const ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
+    const double zoom = css_effective_zoom(el);
+    ImageNaturalSize scaled = natural;
     const DisplayState prior = st->out->state;
     const bool none[2] = { false, false };
     const double content[2] = { used_value_content_px(el, false).px, used_value_content_px(el, true).px };
@@ -1607,11 +1650,13 @@ static bool bp_svg_image(BpState *st, lxb_dom_element_t *el, JSValueConst img)
     CssPx obj[4];
     size_t marks;
 
-    image_concrete_size(&natural, none, content, content, own);
+    scaled.width *= zoom;
+    scaled.height *= zoom;
+    image_concrete_size(&scaled, none, content, content, own);
     bp_object_box(st, el, own, obj, &edge);
     if (!(obj[2].px > 0) || !(obj[3].px > 0)) return false;
     display_list_narrow_clip(st->out, &edge);
-    marks = svg_paint_image(svg_image_root(st->ctx, img), &natural, obj, st->out);
+    marks = svg_paint_image(svg_image_root(st->ctx, img), &natural, zoom, obj, st->out);
     (void)display_list_set_state(st->out, prior);
     return marks > 0;
 }
@@ -1732,7 +1777,7 @@ static void bp_marker_image(BpState *st, lxb_dom_element_t *marker, const ListMa
         const CssPx box[4] = { left, css_px_sub(baseline, image->height), image->width, image->height };
         ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
 
-        svg_paint_image(svg_image_root(st->ctx, img), &natural, box, st->out);
+        svg_paint_image(svg_image_root(st->ctx, img), &natural, css_effective_zoom(marker), box, st->out);
     } else {
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;
@@ -3714,6 +3759,8 @@ struct BoxPaintWalk {
     size_t            decoded;   /* how many of `st.pending` have been decoded and filled, in order */
     ImageDecoder      *decoder;  /* the decode of `st.pending[decoded]`, a re-derivable cache (bitmap_image.h) */
     CanvasFlush       *flush;    /* …and where it is a canvas's mark, the walk painting it (canvas_flush.h) */
+    bool              barred;    /* the window's scroll bars are laid, as the marks from `bars[0]` to `bars[1]` */
+    uint32_t          bars[2];
 };
 
 static BoxPaintWalk *bp_begin(JSContext *ctx, DisplayList *out, BoxPaintCensus *census)
@@ -3964,6 +4011,36 @@ static bool bp_decode_pending(BoxPaintWalk *w)
     return false;
 }
 
+/* The window's scroll bars, over the page, which nothing of it reaches: Chrome clips it to what is beside them. They are laid after
+   the last offer and are none, so a walk of kept offers lays its own. */
+static bool bp_window_bars(BoxPaintWalk *w)
+{
+    JSContext *ctx = w->st.ctx;
+    lxb_dom_node_t *doc = lxb_dom_interface_node(document_associated(ctx));
+    const CssPx window[4] = { css_px(0.0), css_px(0.0), viewport_icb_width(ctx), viewport_icb_height(ctx) };
+    const double scroll[2] = { viewport_window_scroll(ctx, false), viewport_window_scroll(ctx, true) };
+    LayoutJobDrive d;
+    ScrollbarSet bars;
+    bool ready;
+
+    if (w->barred) return true;
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+    ready = layout_job_drive_begin_resting(&d) && paint_layer_scrollbars_ask(NULL, doc, window, false, &bars);
+    layout_job_drive_end(&d);
+    rest_unit_end();
+    if (!ready) return false;
+    w->bars[0] = (uint32_t)w->st.out->n;
+    bp_scrollbar_set(&w->st, &bars, (DisplayState){ 0, 0 }, 0, scroll);
+    w->bars[1] = (uint32_t)w->st.out->n;
+    return w->barred = true;
+}
+
+void box_paint_window_bars(const BoxPaintWalk *w, uint32_t *from, uint32_t *to)
+{
+    *from = w->bars[0];
+    *to = w->bars[1];
+}
+
 bool box_paint_ready(BoxPaintWalk *w)
 {
     LayoutJobDrive d;
@@ -3974,7 +4051,7 @@ bool box_paint_ready(BoxPaintWalk *w)
            "CSS 2.1 §E.2's next offer was asked with no cascade record held — its caller asks inside the layout "
            "job the walk paints on");
     if (!bp_pass_standing(w)) return false;
-    if (!bp_hold_next(w)) return bp_decode_pending(w);
+    if (!bp_hold_next(w)) return bp_window_bars(w) && bp_decode_pending(w);
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     /* The offer's own reads: an outline that is not drawn reads no rectangle (bp_outline declines it first). */
     ready = layout_job_drive_begin_resting(&d) &&
@@ -4058,7 +4135,7 @@ bool box_paint_end(BoxPaintWalk *w)
        an inequality over the whole walk is off by one per composited inline image. The biconditional
        survives the nesting exactly — a mark inside a nested offer is a mark inside its parent — and it is
        the half that catches the state this census exists for. */
-    DCHECKF((w->st.out->n > w->before) == (w->st.census->outcome[BOX_PAINT_INKED] > 0u),
+    DCHECKF((w->st.out->n - (w->bars[1] - w->bars[0]) > w->before) == (w->st.census->outcome[BOX_PAINT_INKED] > 0u),
             "CSS 2.1 §E.2 \"Painting order\"'s walk laid %zu mark(s) and credited %u offer(s) with ink, and "
             "exactly one of those two is zero. Every append this component makes happens inside an offer, so "
             "ink with no inked offer is a mark laid outside the walk and an inked offer with no ink is an "

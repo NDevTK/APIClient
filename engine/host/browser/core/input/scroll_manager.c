@@ -2,11 +2,12 @@
  * Chromium's: the scroll chain runs from the node outwards over the scroll containers the person may scroll, then the
  * viewport, then the container's document, and the first box the distance would move takes all of it. The move is
  * §3.1's perform a scroll, so `scroll` and `scrollend` follow as for a script's. Distances as Chrome 159.0.8154.112
- * measured them: a line is 40 pixels, a page 0.875 of the box's extent, truncated.
- * Named residual. Not covered: css-overscroll-behavior-1's `contain` and `none`, which the cascade does not compute,
- * and Chrome's animated scroll, which fires `scroll` in each frame on the way. Next diff builds: the property and the
- * chain's stop at a box declaring it. Absence shows as: a modal's list, scrolled past its end, moving the page behind
- * it. */
+ * measured them: a line is 40 pixels, a page 0.875 of the box's optimal viewing region, truncated.
+ * A box that does not move ends the chain where its css-overscroll-1 `overscroll-behavior` on an axis of the distance is
+ * `contain` or `none`: Chrome ends it for both axes, where §4.3 has each "considered independently".
+ * Named residual. Not covered: Chrome's animated scroll, which fires `scroll` in each frame on the way. Next diff builds:
+ * the user scroll as an animation of the box's position. Absence shows as: a page counting `scroll` events reading one for
+ * a wheel notch. */
 #include <math.h>
 #include <string.h>
 
@@ -60,7 +61,8 @@ static double scroll_distance(const ScrollManagerRun *r, bool vertical)
     switch ((ScrollGranularity)r->granularity) {
     case SCROLL_BY_PIXEL:    return d;
     case SCROLL_BY_LINE:     return d * 40.0;
-    case SCROLL_BY_PAGE:     return d * fmax(1.0, trunc(b->extent[vertical].px * 0.875));
+    case SCROLL_BY_PAGE:
+        return d * fmax(1.0, trunc((b->view_hi[vertical].px - b->view_lo[vertical].px) * 0.875));
     case SCROLL_BY_DOCUMENT: return d * b->area[vertical].px;
     }
     DFAIL("a scroll's granularity is none of ScrollGranularity's");
@@ -95,6 +97,30 @@ static lxb_dom_element_t *scroll_container_element(const ScrollManagerRun *r)
     return el;
 }
 
+/* css-overscroll-1 §4 "Overscroll Behavior Properties": does the measured box, which did not move, let the scroll go on to the next one? The viewport's
+   values are the root element's, as Chrome 159.0.8154.112 takes them (a `body`'s apply to its own box). `chain`
+   differs from `auto` in overscroll affordances alone, which this user agent does not draw. */
+static bool scroll_chains(const ScrollManagerRun *r)
+{
+    lxb_dom_element_t *el = r->m.box.el;
+
+    if (el == NULL) {
+        lxb_dom_node_t *root = document_root_node(r->m.box.dctx);
+
+        if (root == NULL) return true;
+        el = lxb_dom_interface_element(root);
+        if (css_computed_keyword_is(el, "display", CSS_KEYWORD_NONE)) return true;
+    }
+    for (int a = 0; a < 2; a++) {
+        CssKeyword k;
+
+        if ((a == 0 ? r->dx : r->dy) == 0.0) continue;
+        k = css_computed_keyword(el, a == 0 ? "overscroll-behavior-x" : "overscroll-behavior-y");
+        if (k == CSS_KEYWORD_CONTAIN || k == CSS_KEYWORD_NONE) return false;
+    }
+    return true;
+}
+
 /* One rest unit of the walk; false once a box scrolled or the chain ended. */
 static bool scroll_next(ScrollManagerRun *r)
 {
@@ -103,7 +129,7 @@ static bool scroll_next(ScrollManagerRun *r)
     if (r->open) {
         if (r->m.axis < 2 && element_scrolling_measure_next(&r->m)) return true;
         r->open = false;
-        if (scroll_box(r) || r->alone) return false;
+        if (scroll_box(r) || r->alone || !scroll_chains(r)) return false;
         if (r->m.box.el) {
             r->at = css_parent_element(r->m.box.el);
             return true;

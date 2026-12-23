@@ -19,9 +19,14 @@
 #include "core/css/css_cursor.h"
 #include "core/css/css_aspect_ratio.h"
 #include "core/css/css_font_settings.h"
+#include "core/css/css_position_value.h"
+#include "core/css/css_scroll_offset.h"
+#include "core/css/css_style_declaration.h"
 #include "core/css/css_text_size_adjust.h"
+#include "core/css/css_zoom.h"
 #include "core/css/css_user_select.h"
 #include "core/css/css_touch_action.h"
+#include "core/css/css_scrollbar.h"
 #include "core/css/css_shadow.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_shorthand.h"
@@ -234,7 +239,6 @@ bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *
 {
     size_t k = 0;
     double v;
-    char probe[64];
 
     DCHECK(number_n != NULL, "a length component was split with nowhere to put its number's length");
     *number_n = 0;
@@ -242,12 +246,10 @@ bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *
     /* §5.4's other spelling. The `(` is CSS Syntax's own one-character difference between a FUNCTION and an
        IDENT, which is the same test core/css/css_length.c makes at the same fork and for the same reason. */
     if (memchr(w, '(', n) != NULL) {
-        bool ok;
+        char *probe = css_sh_dupn(w, n);
+        bool ok = percentage_too ? css_length_is_length_percentage(probe) : css_length_is_length(probe);
 
-        if (n >= sizeof probe) return false;
-        memcpy(probe, w, n);
-        probe[n] = '\0';
-        ok = percentage_too ? css_length_is_length_percentage(probe) : css_length_is_length(probe);
+        free(probe);
         return ok;
     }
     /* §5.4's split. The exponent's own `e` is why the scan does not simply stop at the first letter: `1e2px`
@@ -269,6 +271,26 @@ bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *
        it is admitted only where the caller's own grammar writes `<length-percentage>`. */
     if (percentage_too && n - k == 1 && w[k] == '%') return true;
     return css_length_is_length_unit(w + k, n - k);
+}
+
+char *css_shorthand_length_specified(const char *w, size_t n, bool percentage_too, lxb_css_number_form_t form)
+{
+    char unit[16];
+    size_t k, u;
+    double v;
+
+    if (!css_shorthand_length(w, n, percentage_too, &k)) return NULL;
+    if (k == 0)
+        return css_math_specified_serialize(w, n, percentage_too ? LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE
+                                                                 : LXB_CSS_MATH_PRODUCTION_LENGTH,
+                                            form);
+    if (k == n) return css_sh_strdup("0px");
+    if (!css_shorthand_number(w, k, &v)) DFAIL("a length the grammar admitted has a number that does not parse");
+    DCHECK(n - k < sizeof unit, "a CSS length unit is longer than every unit css-values-4 §6 names");
+    for (u = 0; u < n - k && u < sizeof unit - 1; u++)
+        unit[u] = (char)((w[k + u] >= 'A' && w[k + u] <= 'Z') ? w[k + u] - 'A' + 'a' : w[k + u]);
+    unit[u] = '\0';
+    return css_length_serialize_number_in(v, unit, form);
 }
 
 static bool sh_length_component(const char *w, size_t n, bool percentage_too)
@@ -297,6 +319,13 @@ static const int SIDE_OF[5][4] = {
    columns and the order `border-width: 1px 2px 3px 4px` assigns. */
 static const char *const SIDES[] = { "top", "right", "bottom", "left" };
 
+/* The sides a border longhand names: the four physical ones in SIDES' order, then css-logical-1 §4.5's flow-relative
+   ones, a block and an inline pair, each start then end. */
+#define BORDER_SIDE_PHYSICAL 4
+static const char *const BORDER_SIDES[] = {
+    "top", "right", "bottom", "left", "block-start", "block-end", "inline-start", "inline-end",
+};
+
 /* The border group names its longhands `border-<side>-<part>` — the side in the MIDDLE, which is why the
    function above does not answer for them and why `border-width`'s rotation and `border-top`'s triple are
    both indexed through this one. -1 when `longhand` is not `border-<side>-<part>` for this `part`. */
@@ -308,10 +337,10 @@ static int border_side_index(const char *longhand, const char *part)
 
     if (strncmp(p, PFX, sizeof PFX - 1) != 0) return -1;
     p += sizeof PFX - 1;
-    for (i = 0; i < 4; i++) {
-        size_t n = strlen(SIDES[i]);
+    for (i = 0; i < CSS_SH_N(BORDER_SIDES); i++) {
+        size_t n = strlen(BORDER_SIDES[i]);
 
-        if (strncmp(p, SIDES[i], n) == 0 && p[n] == '-' && strcmp(p + n + 1, part) == 0) return (int)i;
+        if (strncmp(p, BORDER_SIDES[i], n) == 0 && p[n] == '-' && strcmp(p + n + 1, part) == 0) return (int)i;
     }
     return -1;
 }
@@ -329,6 +358,61 @@ static const char *const LH_MARGIN_BLOCK[]   = { "margin-block-start",   "margin
 static const char *const LH_MARGIN_INLINE[]  = { "margin-inline-start",  "margin-inline-end"  };
 static const char *const LH_PADDING_BLOCK[]  = { "padding-block-start",  "padding-block-end"  };
 static const char *const LH_PADDING_INLINE[] = { "padding-inline-start", "padding-inline-end" };
+/* css-logical-1 §4.5's flow-relative border shorthands: a part of an axis's two sides, a side's three parts, and an axis's
+   six longhands by part. */
+static const char *const LH_BORDER_BLOCK_WIDTH[] = { "border-block-start-width", "border-block-end-width" };
+static const char *const LH_BORDER_BLOCK_STYLE[] = { "border-block-start-style", "border-block-end-style" };
+static const char *const LH_BORDER_BLOCK_COLOR[] = { "border-block-start-color", "border-block-end-color" };
+static const char *const LH_BORDER_BLOCK_START[] = {
+    "border-block-start-width", "border-block-start-style", "border-block-start-color",
+};
+static const char *const LH_BORDER_BLOCK_END[] = {
+    "border-block-end-width", "border-block-end-style", "border-block-end-color",
+};
+static const char *const LH_BORDER_BLOCK[] = {
+    "border-block-start-width", "border-block-end-width", "border-block-start-style", "border-block-end-style",
+    "border-block-start-color", "border-block-end-color",
+};
+static const char *const LH_BORDER_INLINE_WIDTH[] = { "border-inline-start-width", "border-inline-end-width" };
+static const char *const LH_BORDER_INLINE_STYLE[] = { "border-inline-start-style", "border-inline-end-style" };
+static const char *const LH_BORDER_INLINE_COLOR[] = { "border-inline-start-color", "border-inline-end-color" };
+static const char *const LH_BORDER_INLINE_START[] = {
+    "border-inline-start-width", "border-inline-start-style", "border-inline-start-color",
+};
+static const char *const LH_BORDER_INLINE_END[] = {
+    "border-inline-end-width", "border-inline-end-style", "border-inline-end-color",
+};
+static const char *const LH_BORDER_INLINE[] = {
+    "border-inline-start-width", "border-inline-end-width", "border-inline-start-style", "border-inline-end-style",
+    "border-inline-start-color", "border-inline-end-color",
+};
+/* css-scroll-snap-1 §4.2's and §5.1's six, each "exactly as the padding property does for its longhands"; the longhands are
+   core/css/css_scroll_offset.h's. */
+static const char *const LH_SCROLL_MARGIN[] = {
+    "scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
+};
+static const char *const LH_SCROLL_MARGIN_BLOCK[]  = { "scroll-margin-block-start",  "scroll-margin-block-end"  };
+static const char *const LH_SCROLL_MARGIN_INLINE[] = { "scroll-margin-inline-start", "scroll-margin-inline-end" };
+static const char *const LH_SCROLL_PADDING[] = {
+    "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
+};
+static const char *const LH_SCROLL_PADDING_BLOCK[]  = { "scroll-padding-block-start",  "scroll-padding-block-end"  };
+static const char *const LH_SCROLL_PADDING_INLINE[] = { "scroll-padding-inline-start", "scroll-padding-inline-end" };
+
+/* css-overscroll-1 §4.1's `overscroll-behavior`, "overscroll-behavior-x and overscroll-behavior-y in that order". */
+static const char *const LH_OVERSCROLL[] = { "overscroll-behavior-x", "overscroll-behavior-y" };
+
+/* The keyword set of a longhand whose whole value is one keyword and which lexbor's registry does not carry, or carries with
+   other keywords than Chrome's. */
+static bool css_sh_own_keyword_longhand(const char *longhand, CssKeywordSet *set)
+{
+    if (strncmp(longhand, "overscroll-behavior-", 20) == 0) *set = CSS_KEYWORDS_OVERSCROLL_BEHAVIOR;
+    else if (strcmp(longhand, "text-anchor") == 0) *set = CSS_KEYWORDS_TEXT_ANCHOR;
+    else if (strcmp(longhand, "dominant-baseline") == 0) *set = CSS_KEYWORDS_DOMINANT_BASELINE;
+    else if (strcmp(longhand, "alignment-baseline") == 0) *set = CSS_KEYWORDS_ALIGNMENT_BASELINE_DECLARED;
+    else return false;
+    return true;
+}
 
 /* Component `w` (`n` bytes) as registry longhand `longhand`'s specified value, numbers in `form`, or NULL where
    its grammar refuses it. A CSS-wide keyword is a whole value (css-cascade-5 §3 "Shorthand Properties") and
@@ -513,7 +597,7 @@ static int vertical_align_term_of(const char *w, size_t n, const char **canon)
 {
     *canon = css_sh_keyword(BASELINE_SOURCE_KEYWORDS, CSS_SH_N(BASELINE_SOURCE_KEYWORDS), w, n);
     if (*canon) return 0;
-    *canon = css_sh_keyword_in(CSS_KEYWORDS_ALIGNMENT_BASELINE, w, n);
+    *canon = css_sh_keyword_in(CSS_KEYWORDS_VERTICAL_ALIGN_BASELINE, w, n);
     if (*canon) return 1;
     *canon = css_sh_keyword_in(CSS_KEYWORDS_BASELINE_SHIFT, w, n);
     if (*canon) return 2;
@@ -589,8 +673,25 @@ static int border_term_of(const char *w, size_t n)
     return css_color_parse(w, n, &c) ? 2 : -1;
 }
 
-/* §3.4's expansion: the component values in ANY ORDER, each term at most once, omitted terms initial. */
-static char *border_triple_component(const char *value, int part)
+/* One component value of §3.4's term `part` as its longhand's specified value: §3.3's `<line-width>`, §3.2's
+   `<line-style>` or §3.1's `<color>`. NULL for one outside that grammar, which drops the declaration. OWNED. */
+static char *border_part_component(int part, const char *w, size_t n, lxb_css_number_form_t form)
+{
+    const char *kw;
+
+    if (part == 1) {
+        kw = css_sh_keyword_in(CSS_KEYWORDS_LINE_STYLE, w, n);
+        return kw != NULL ? css_sh_strdup(kw) : NULL;
+    }
+    if (part == 2) return registry_component("border-top-color", w, n, form);
+    kw = css_sh_keyword_in(CSS_KEYWORDS_LINE_WIDTH, w, n);
+    if (kw != NULL) return css_sh_strdup(kw);
+    if (n > 0 && w[0] == '-') return NULL;   /* §3.3: "Negative values are invalid" */
+    return css_shorthand_length_specified(w, n, false, form);
+}
+
+/* §3.4's expansion: the component values in ANY ORDER, each term at most once, omitted terms `omitted`'s. */
+static char *border_triple_component(const char *value, int part, const char *const *omitted, lxb_css_number_form_t form)
 {
     const char *w[3], *found[3] = { NULL, NULL, NULL };
     size_t wl[3], flen[3] = { 0, 0, 0 };
@@ -606,70 +707,41 @@ static char *border_triple_component(const char *value, int part)
         found[term] = w[i];
         flen[term] = wl[i];
     }
-    if (found[part] != NULL) return css_sh_dupn(found[part], flen[part]);
-    return css_sh_strdup(BORDER_PART_INITIAL[part]);
+    if (found[part] != NULL) return border_part_component(part, found[part], flen[part], form);
+    return css_sh_strdup(omitted[part]);
 }
 
-/* WHICH GRAMMAR a `border-<part>`'s four components are written in — css-backgrounds-3 §3.3's `<line-width>`,
-   §3.2's `<line-style>` and §3.1's `<color>`. The three rotations are one algorithm over three component
-   grammars, which is why this is an argument and not three functions. */
-typedef enum { CSS_BORDER_PART_WIDTH = 0, CSS_BORDER_PART_STYLE = 1, CSS_BORDER_PART_COLOR = 2 } CssBorderPart;
-
-/* Is `w` a valid component of that grammar? A component outside it drops the whole declaration, which is CSS
-   Syntax's invalid declaration and the reason this is a validation and not a split.
-   §3.1's `<color>` is asked of core/css/css_color.h, which is THE agent's `<color>` — the same parse HTML's
-   colour well and the canvas go through. Asking it here rather than reimplementing it is what the note this
-   replaces asked for: `border-color` was the one row this component recorded and did NOT expand, so
-   `border-color: red` set no longhand at all, reached the cascade as nothing, and made every `border-*-color`
-   answer FALSE to css_shorthand_complete_for. */
-static bool border_part_component_valid(CssBorderPart part, const char *w, size_t n)
+/* css-logical-1 §4.5.4 "Flow-Relative Border Shorthand": does `shorthand` set the triple of border side `side`? A name of
+   one side sets that one, `border` the four physical ones, and `border-block` and `border-inline` their pair. */
+static bool border_triple_sets(const char *shorthand, int side)
 {
-    if (part == CSS_BORDER_PART_STYLE)
-        return css_sh_keyword_in(CSS_KEYWORDS_LINE_STYLE, w, n) != NULL;
-    if (part == CSS_BORDER_PART_COLOR) {
-        CssColor c;
+    char name[32];
 
-        return css_color_parse(w, n, &c);
-    }
-    if (css_sh_keyword_in(CSS_KEYWORDS_LINE_WIDTH, w, n)) return true;
-    if (n > 0 && w[0] == '-') return false;   /* §3.3: "Negative values are invalid" */
-    /* §3.3's `<line-width>` through the entry that answers CSS's production — see `sh_length_component`.
-       THIS SITE IS WHY THAT ENTRY IS SHARED AND THE LESSON IS ABOUT THE REPAIR RATHER THAN THE DEFECT: the
-       same question was routed at `border_longhand_value` one commit earlier and this caller was missed, so
-       `border-top-width: 2` was refused while `border-width: 2` — the commoner spelling by far, and
-       `border: 2 solid red` with it — went on aborting the length parse. The two paths are NOT alternatives
-       that meet again: `border_four_side_component` validates here and then returns the component VERBATIM,
-       so nothing downstream re-asks, which is exactly what its own comment above says ("nothing has checked
-       these components"). A fix of the form "X is not how to ask Q" is not finished at one site. */
-    return sh_length_component(w, n, false);
+    if (strcmp(shorthand, "border") == 0) return side < BORDER_SIDE_PHYSICAL;
+    if (strcmp(shorthand, "border-block") == 0) return side == BORDER_SIDE_PHYSICAL || side == BORDER_SIDE_PHYSICAL + 1;
+    if (strcmp(shorthand, "border-inline") == 0) return side > BORDER_SIDE_PHYSICAL + 1;
+    snprintf(name, sizeof name, "border-%s", BORDER_SIDES[side]);
+    return strcmp(shorthand, name) == 0;
 }
 
-/* CSS 2.1 §8.3's four-side rotation applied to a shorthand whose components are `<line-width>`, `<line-style>`
-   or `<color>` — css-backgrounds-3 §3.3, §3.2 and §3.1 state the identical sentence for `border-width`,
-   `border-style` and `border-color`, which is why this is SIDE_OF again and not a second table. Nothing has
-   checked these components, so each is put through its grammar and a component outside it drops the whole declaration. */
-static char *border_four_side_component(const char *value, int side, CssBorderPart part)
+/* CSS 2.1 §8.3's four-side rotation over components of one of §3.4's terms (css-backgrounds-3 §3.1, §3.2 and §3.3): the
+   component side `side` takes, or NULL where any of them is outside the grammar, which drops the declaration. OWNED. */
+static char *border_four_side_component(const char *value, int side, int part, lxb_css_number_form_t form)
 {
-    const char *w[4], *kw;
+    const char *w[4];
+    char *c[4] = { NULL, NULL, NULL, NULL }, *out = NULL;
     size_t wl[4];
-    int n = css_shorthand_components(value, w, wl, 4), i, comp;
+    int n = css_shorthand_components(value, w, wl, 4), i;
 
     if (n < 1) return NULL;
+    for (i = 0; i < n; i++) {
+        c[i] = border_part_component(part, w[i], wl[i], form);
+        if (c[i] == NULL) break;
+    }
+    if (i == n) out = c[SIDE_OF[n][side]];
     for (i = 0; i < n; i++)
-        if (!border_part_component_valid(part, w[i], wl[i])) return NULL;
-    comp = SIDE_OF[n][side];
-    /* A KEYWORD component answers with its canonical lower-case spelling, which is what CSSOM serializes back —
-       which a keyword's grammar gives. A `<length>` is copied verbatim, the
-       way `margin`'s is: core/css/css_length.h owns the unit's case-folding and every other question about it.
-       A `<color>` is copied verbatim too, and for the same reason one property along: this is the SPECIFIED
-       value, and which of `red` / `#f00` / `rgb(255 0 0)` was written is what §6.7.2 "Serializing CSS Values"
-       serializes back. */
-    kw = (part == CSS_BORDER_PART_WIDTH)
-             ? css_sh_keyword_in(CSS_KEYWORDS_LINE_WIDTH, w[comp], wl[comp])
-             : (part == CSS_BORDER_PART_STYLE)
-                   ? css_sh_keyword_in(CSS_KEYWORDS_LINE_STYLE, w[comp], wl[comp])
-                   : NULL;
-    return kw ? css_sh_strdup(kw) : css_sh_dupn(w[comp], wl[comp]);
+        if (c[i] != out) free(c[i]);
+    return out;
 }
 
 /* css-flexbox-1 §7.1 "The flex Shorthand"'s longhands in its grammar's order, and the value each has where the shorthand
@@ -1007,7 +1079,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
 {
     const char *w[4];
     size_t wl[4];
-    int n, side = -1, part, sh_side;
+    int n, side = -1, part;
     char *lexbor_out;
 
     DCHECK(shorthand != NULL && value != NULL && longhand != NULL,
@@ -1105,7 +1177,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
             char *valid;
 
             if (css_wide_keyword(value)) return css_sh_strdup(value);
-            valid = border_triple_component(value, 0);
+            valid = border_triple_component(value, 0, BORDER_PART_INITIAL, form);
             if (!valid) return NULL;
             free(valid);
             return css_sh_strdup(BORDER_IMAGE_INITIAL[img]);
@@ -1113,39 +1185,26 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
     }
     part = border_part_index(longhand, &side);
     if (part >= 0) {
-        bool triple = strcmp(shorthand, "border") == 0;
+        if (border_triple_sets(shorthand, side)) {
+            /* A flow-relative side's shorthand leaves an omitted term at `initial`, as Chrome 159.0.8154.112 reads it back
+               (`border-inline-start: solid` gives its width `initial`); every other one writes the initial value. */
+            static const char *const INITIAL[] = { "initial", "initial", "initial" };
+            const bool one = side >= BORDER_SIDE_PHYSICAL && strcmp(shorthand, "border-block") != 0 &&
+                             strcmp(shorthand, "border-inline") != 0;
 
-        sh_side = -1;
-        if (!triple) {
-            unsigned i;
-
-            for (i = 0; i < 4; i++) {
-                char name[32];
-
-                snprintf(name, sizeof name, "border-%s", SIDES[i]);
-                if (strcmp(shorthand, name) == 0) { triple = true; sh_side = (int)i; break; }
-            }
-        }
-        /* `border-top` sets the TOP side's three longhands and no other side's; `border` sets all four. */
-        if (triple && (sh_side < 0 || sh_side == side)) {
-            /* CSS Cascade §Shorthand Properties: "If a shorthand is specified as one of the CSS-wide keywords,
-               it sets all of its sub-properties to that keyword". It is the ENTIRE value when present, so it
-               is answered before the shorthand's own grammar is tried — `border: initial` is not a
-               `<line-width> || <line-style> || <color>` at all, and lexbor parses it into the one slot it has
-               room for, which would otherwise read as a `<line-style>` on its way past. The keyword is handed
-               on so CSS Cascade §7's DEFAULTING step is what resolves it, which is where the engine's missing
-               inheritance crashes (css_computed_value.h). */
+            /* css-cascade-5 §3 "Shorthand Properties": a CSS-wide keyword is the entire value and every longhand's. */
             if (css_wide_keyword(value)) return css_sh_strdup(value);
-            return border_triple_component(value, part);
+            return border_triple_component(value, part, one ? INITIAL : BORDER_PART_INITIAL, form);
         }
         /* `border-width`, `border-style` and `border-color` each rotate over the FOUR SIDES of their own part
            and set no other part's longhand — which the part index says outright, so the three rows are one
            branch rather than three. */
-        if (strcmp(shorthand, BORDER_PART_SHORTHAND[part]) == 0) {
+        if (side < BORDER_SIDE_PHYSICAL && strcmp(shorthand, BORDER_PART_SHORTHAND[part]) == 0) {
             if (css_wide_keyword(value)) return css_sh_strdup(value);
-            return border_four_side_component(value, side, (CssBorderPart)part);
+            return border_four_side_component(value, side, part, form);
         }
-        return NULL;   /* a border shorthand this component does not expand, or one that does not set this side */
+        /* css-logical-1 §4.5.1 to §4.5.3's per-axis shorthands are the pairs below. */
+        if (side < BORDER_SIDE_PHYSICAL) return NULL;
     }
     /* ---- css-position-3 §3.2's `inset`, `inset-block`, `inset-inline`; css-logical-1 §4.2's `margin-block`,
        `margin-inline` and §4.4's `padding-block`, `padding-inline` ------------------------------------------
@@ -1156,10 +1215,21 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
        shorthand is dropped whole. */
     {
         static const struct { const char *name; const char *const *lh; int m; } ROWS[] = {
+            { "border-block-width", LH_BORDER_BLOCK_WIDTH, 2 },
+            { "border-block-style", LH_BORDER_BLOCK_STYLE, 2 },
+            { "border-block-color", LH_BORDER_BLOCK_COLOR, 2 },
+            { "border-inline-width", LH_BORDER_INLINE_WIDTH, 2 },
+            { "border-inline-style", LH_BORDER_INLINE_STYLE, 2 },
+            { "border-inline-color", LH_BORDER_INLINE_COLOR, 2 },
             { "inset", SIDES, 4 },
             { "inset-block", LH_INSET_BLOCK, 2 },         { "inset-inline", LH_INSET_INLINE, 2 },
             { "margin-block", LH_MARGIN_BLOCK, 2 },       { "margin-inline", LH_MARGIN_INLINE, 2 },
+            { "overscroll-behavior", LH_OVERSCROLL, 2 },
             { "padding-block", LH_PADDING_BLOCK, 2 },     { "padding-inline", LH_PADDING_INLINE, 2 },
+            { "scroll-margin", LH_SCROLL_MARGIN, 4 },     { "scroll-margin-block", LH_SCROLL_MARGIN_BLOCK, 2 },
+            { "scroll-margin-inline", LH_SCROLL_MARGIN_INLINE, 2 },
+            { "scroll-padding", LH_SCROLL_PADDING, 4 },   { "scroll-padding-block", LH_SCROLL_PADDING_BLOCK, 2 },
+            { "scroll-padding-inline", LH_SCROLL_PADDING_INLINE, 2 },
         };
         const char *const *lh = NULL;
         int m = 0, k, comp;
@@ -1180,7 +1250,19 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
             comp = (m == 4) ? SIDE_OF[n][side] : ((side == 1 && n > 1) ? 1 : 0);
             for (k = 0; k < n; k++) {
                 /* A row's longhands share one `Value:` line, so `lh[k]`'s grammar is component k's. */
-                c[k] = registry_component(lh[k], w[k], wl[k], form);
+                CssKeywordSet set;
+                const char *kw;
+
+                if (css_scroll_offset_is(lh[k])) {
+                    c[k] = css_scroll_offset_component(lh[k], w[k], wl[k], form);
+                } else if (part >= 0) {
+                    c[k] = border_part_component(part, w[k], wl[k], form);
+                } else if (css_sh_own_keyword_longhand(lh[k], &set)) {
+                    kw = css_sh_keyword_in(set, w[k], wl[k]);
+                    c[k] = kw != NULL ? css_sh_strdup(kw) : NULL;
+                } else {
+                    c[k] = registry_component(lh[k], w[k], wl[k], form);
+                }
                 if (c[k] == NULL) break;
             }
             out = (k == n) ? c[comp] : NULL;
@@ -1206,6 +1288,39 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
     }
 
     return NULL;
+}
+
+static char *css_sh_two_axis_value(const char *const *v);
+
+/* css-logical-1 §4.6 "Flow-Relative Corner Rounding"'s four, which lexbor's registry does not carry. */
+static bool corner_radius_is_flow_relative(const char *longhand)
+{
+    static const char *const NAMES[] = {
+        "border-start-start-radius", "border-start-end-radius", "border-end-start-radius", "border-end-end-radius",
+    };
+
+    for (unsigned i = 0; i < CSS_SH_N(NAMES); i++)
+        if (strcmp(longhand, NAMES[i]) == 0) return true;
+    return false;
+}
+
+/* css-backgrounds-3 §4.1's `<length-percentage [0,∞]>{1,2}`, the second written where it differs. OWNED. */
+static char *corner_radius_specified(const char *value)
+{
+    const char *w[2];
+    char *c[2] = { NULL, NULL }, *out = NULL;
+    size_t wl[2];
+    int n = css_shorthand_components(value, w, wl, 2), i;
+
+    for (i = 0; i < n; i++) {
+        if (wl[i] > 0 && w[i][0] == '-') break;
+        c[i] = css_shorthand_length_specified(w[i], wl[i], true, LXB_CSS_NUMBER_FORM_CSSOM);
+        if (c[i] == NULL) break;
+    }
+    if (n > 0 && i == n) out = n == 1 ? css_sh_strdup(c[0]) : css_sh_two_axis_value((const char *const *)c);
+    free(c[0]);
+    free(c[1]);
+    return out;
 }
 
 /* `border-spacing`'s own value grammar, the one table longhand that is no keyword row. The answer is the
@@ -1257,6 +1372,7 @@ static char *table_longhand_value(const char *longhand, const char *value)
 bool css_shorthand_validates_longhand(const char *longhand)
 {
     int side, part;
+    CssKeywordSet set;
     bool settings;
 
     DCHECK(longhand != NULL, "the longhand-grammar question was asked about a NULL property name");
@@ -1287,6 +1403,15 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "aspect-ratio") == 0) return true;
     /* Pointer Events 4 §7.1's `touch-action`; core/css/css_touch_action.h owns its grammar. */
     if (strcmp(longhand, "touch-action") == 0) return true;
+    /* css-scrollbars-1 §2's and css-overflow-3 §3.3's two; core/css/css_scrollbar.h owns their grammars. */
+    if (strcmp(longhand, "scrollbar-color") == 0 || strcmp(longhand, "scrollbar-gutter") == 0) return true;
+    /* css-images-3 §4.6's `object-position`, a `<position>`; core/css/css_position_value.h. */
+    if (strcmp(longhand, "object-position") == 0) return true;
+    /* css-scroll-snap-1's scroll-padding and scroll-margin; core/css/css_scroll_offset.h owns their grammar. */
+    if (css_scroll_offset_is(longhand)) return true;
+    /* css-viewport-1 §4's `zoom`; core/css/css_zoom.h owns its grammar. */
+    if (strcmp(longhand, "zoom") == 0) return true;
+    if (css_sh_own_keyword_longhand(longhand, &set)) return true;
     /* css-backgrounds-3 §6.1's `box-shadow` and css-text-decor-4 §4's `text-shadow`; core/css/css_shadow.h. */
     if (strcmp(longhand, "box-shadow") == 0 || strcmp(longhand, "text-shadow") == 0) return true;
     /* SEVEN OF css-backgrounds-3 §2.10's EIGHT, for the same reason and with the same split: lexbor's registry
@@ -1308,10 +1433,10 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (css_grid_template_validates_longhand(longhand)) return true;
     /* css-grid-1 §8.3's four line-based placement longhands, likewise; core/css/css_grid_placement.h. */
     if (css_grid_placement_validates_longhand(longhand)) return true;
+    if (corner_radius_is_flow_relative(longhand)) return true;
     part = border_part_index(longhand, &side);
-    (void)side;
-    /* The four widths. The `border-*-style` and `border-*-color` longhands are lexbor registry rows. */
-    return part == 0;
+    /* The widths and the flow-relative sides' styles and colours. The physical ones' are lexbor registry rows. */
+    return part == 0 || (part > 0 && side >= BORDER_SIDE_PHYSICAL);
 }
 
 char *css_shorthand_longhand_value(const char *longhand, const char *value)
@@ -1320,7 +1445,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     const char *w[1], *kw;
     size_t wl[1];
     int side, part = border_part_index(longhand, &side);
-    int n;
+    CssKeywordSet set;
 
     (void)side;
     DCHECK(value != NULL, "a longhand declaration was validated with no value");
@@ -1371,25 +1496,31 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     }
     if (strcmp(longhand, "aspect-ratio") == 0) return css_aspect_ratio_specified(value);
     if (strcmp(longhand, "touch-action") == 0) return css_touch_action_specified(value);
+    if (strcmp(longhand, "scrollbar-color") == 0) return css_scrollbar_color_specified(value);
+    if (strcmp(longhand, "scrollbar-gutter") == 0) {
+        kw = css_scrollbar_gutter_specified(value);
+        return kw != NULL ? css_sh_strdup(kw) : NULL;
+    }
+    if (strcmp(longhand, "zoom") == 0) return css_zoom_specified(value);
+    if (strcmp(longhand, "object-position") == 0) return css_position_specified(value, strlen(value), false);
+    if (css_sh_own_keyword_longhand(longhand, &set)) {
+        if (css_shorthand_components(value, w, wl, 1) != 1) return NULL;
+        kw = css_sh_keyword_in(set, w[0], wl[0]);
+        return kw != NULL ? css_sh_strdup(kw) : NULL;
+    }
+    if (css_scroll_offset_is(longhand))
+        return css_shorthand_components(value, w, wl, 1) == 1 ? css_scroll_offset_component(longhand, w[0], wl[0], LXB_CSS_NUMBER_FORM_CSSOM) : NULL;
     if (strcmp(longhand, "box-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_BOX);
     if (strcmp(longhand, "text-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_TEXT);
     /* css-lists-3 §3.3's grammar, AFTER §7.3's keywords, which its `Value:` line does not name. */
     if (list_style_host_owns(longhand)) return list_style_longhand_value(longhand, value);
     if (css_grid_template_validates_longhand(longhand)) return css_grid_template_longhand_value(longhand, value);
     if (css_grid_placement_validates_longhand(longhand)) return css_grid_placement_longhand_value(longhand, value);
-    /* `<line-width>` is ONE component value — no multiplier — so a second one is an invalid declaration, which
-       the split reports by refusing to write past `max`. */
-    DCHECK(part == 0, "a border longhand other than a `border-*-width` reached the `<line-width>` grammar");
-    n = css_shorthand_components(value, w, wl, 1);
-    if (n != 1) return NULL;
-    kw = css_sh_keyword_in(CSS_KEYWORDS_LINE_WIDTH, w[0], wl[0]);
-    if (kw) return css_sh_strdup(kw);
-    if (wl[0] > 0 && w[0][0] == '-') return NULL;   /* §3.3: "Negative values are invalid" */
-    /* §3.3's `<line-width>` is a `<length [0,∞]>`, asked through the entry that answers CSS's production —
-       `css_length_is_length` alone admitted `border-top-width: 2`, `Infinity` and `0x10`, each of which then
-       ABORTED the length parse from a stylesheet. See `sh_length_component`. */
-    if (!sh_length_component(w[0], wl[0], false)) return NULL;
-    return css_sh_dupn(w[0], wl[0]);
+    if (corner_radius_is_flow_relative(longhand)) return corner_radius_specified(value);
+    /* One component of §3.3's, §3.2's or §3.1's grammar. */
+    DCHECK(part >= 0, "a longhand outside every grammar this component owns reached its last one");
+    if (css_shorthand_components(value, w, wl, 1) != 1) return NULL;
+    return border_part_component(part, w[0], wl[0], LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
 /* ---- CSSOM §6.6's REVERSE DIRECTION -----------------------------------------------------------------------
@@ -1455,6 +1586,7 @@ typedef enum {
     CSS_SH_FLEX,        /* css-flexbox-1 §7.1's `flex`: an ordered factor pair inside a `||`, whose omitted
                            components take §7.1's own defaults rather than their longhands' `Initial:` lines */
     CSS_SH_BORDER,      /* §3.4's `border`: one triple common to all four sides, over an untouched border-image */
+    CSS_SH_BORDER_AXIS, /* css-logical-1 §4.5.4's `border-block` and `border-inline`: one triple common to two sides */
     CSS_SH_FONT,        /* css-fonts-4 §2.7's `font`, whose grammar is core/css/css_font_shorthand.h's */
     CSS_SH_LIST_STYLE,  /* css-lists-3 §3.6's `list-style`: CSS_SH_ALL_OF's `||` in the SERIALIZATION direction
                            — which is why its row still carries the per-longhand `initial` list that rule reads
@@ -1554,8 +1686,21 @@ static const CssShorthandRow SHORTHANDS[] = {
     { "background",    CSS_BACKGROUND_SHORTHAND_LONGHANDS, CSS_BACKGROUND_SHORTHAND_N, CSS_SH_BACKGROUND,
       "url(\"chess.png\") 40% 50% / 10em auto round fixed border-box gray", NULL, NULL },
     { "border",        LH_BORDER,        17, CSS_SH_BORDER,    "1px solid red", NULL, NULL },
+    /* css-logical-1 §4.5's, with a side's omitted terms as `initial`. */
+    { "border-block", LH_BORDER_BLOCK, 6, CSS_SH_BORDER_AXIS, "1px solid red", NULL, NULL },
+    { "border-block-color", LH_BORDER_BLOCK_COLOR, 2, CSS_SH_TWO_AXIS, "red green", NULL, NULL },
+    { "border-block-end", LH_BORDER_BLOCK_END, 3, CSS_SH_OUTLINE, "1px solid red", NULL, NULL },
+    { "border-block-start", LH_BORDER_BLOCK_START, 3, CSS_SH_OUTLINE, "1px solid red", NULL, NULL },
+    { "border-block-style", LH_BORDER_BLOCK_STYLE, 2, CSS_SH_TWO_AXIS, "solid dashed", NULL, NULL },
+    { "border-block-width", LH_BORDER_BLOCK_WIDTH, 2, CSS_SH_TWO_AXIS, "1px 2px", NULL, NULL },
     { "border-bottom", LH_BORDER_BOTTOM,  3, CSS_SH_ALL_OF,    "1px solid red", BORDER_PART_INITIAL, NULL },
     { "border-color",  LH_BORDER_COLOR,   4, CSS_SH_FOUR_SIDE, "red green", NULL, NULL },
+    { "border-inline", LH_BORDER_INLINE, 6, CSS_SH_BORDER_AXIS, "1px solid red", NULL, NULL },
+    { "border-inline-color", LH_BORDER_INLINE_COLOR, 2, CSS_SH_TWO_AXIS, "red green", NULL, NULL },
+    { "border-inline-end", LH_BORDER_INLINE_END, 3, CSS_SH_OUTLINE, "1px solid red", NULL, NULL },
+    { "border-inline-start", LH_BORDER_INLINE_START, 3, CSS_SH_OUTLINE, "1px solid red", NULL, NULL },
+    { "border-inline-style", LH_BORDER_INLINE_STYLE, 2, CSS_SH_TWO_AXIS, "solid dashed", NULL, NULL },
+    { "border-inline-width", LH_BORDER_INLINE_WIDTH, 2, CSS_SH_TWO_AXIS, "1px 2px", NULL, NULL },
     { "border-left",   LH_BORDER_LEFT,    3, CSS_SH_ALL_OF,    "1px solid red", BORDER_PART_INITIAL, NULL },
     { "border-right",  LH_BORDER_RIGHT,   3, CSS_SH_ALL_OF,    "1px solid red", BORDER_PART_INITIAL, NULL },
     { "border-style",  LH_BORDER_STYLE,   4, CSS_SH_FOUR_SIDE, "solid", NULL, NULL },
@@ -1617,9 +1762,18 @@ static const CssShorthandRow SHORTHANDS[] = {
       "url(\"m.png\") 40% 50% / 10em auto round fill-box no-clip exclude luminance", NULL, NULL },
     /* css-ui-4 §3.1. */
     { "outline",       LH_OUTLINE,        3, CSS_SH_OUTLINE,   "red solid 1px", NULL, NULL },
+    /* css-overscroll-1 §4.1. */
+    { "overscroll-behavior", LH_OVERSCROLL, 2, CSS_SH_TWO_AXIS, "none contain", NULL, NULL },
     /* css-logical-1 §4.4's two rows. */
     { "padding-block", LH_PADDING_BLOCK,  2, CSS_SH_TWO_AXIS,  "3% 4px",          NULL, NULL },
     { "padding-inline", LH_PADDING_INLINE, 2, CSS_SH_TWO_AXIS, "0px 2em",         NULL, NULL },
+    /* css-scroll-snap-1 §5.1's and §4.2's, a negative length being §5.1's alone and `auto` and a percentage §4.2's. */
+    { "scroll-margin", LH_SCROLL_MARGIN,  4, CSS_SH_FOUR_SIDE, "1px -2em 0px 3px", NULL, NULL },
+    { "scroll-margin-block",  LH_SCROLL_MARGIN_BLOCK,  2, CSS_SH_TWO_AXIS, "1px -2em", NULL, NULL },
+    { "scroll-margin-inline", LH_SCROLL_MARGIN_INLINE, 2, CSS_SH_TWO_AXIS, "0px 3px",  NULL, NULL },
+    { "scroll-padding", LH_SCROLL_PADDING, 4, CSS_SH_FOUR_SIDE, "auto 0px 10% 2px", NULL, NULL },
+    { "scroll-padding-block",  LH_SCROLL_PADDING_BLOCK,  2, CSS_SH_TWO_AXIS, "auto 4px", NULL, NULL },
+    { "scroll-padding-inline", LH_SCROLL_PADDING_INLINE, 2, CSS_SH_TWO_AXIS, "3% auto",  NULL, NULL },
     /* CSS Transitions 2 §2.6: every term of one `<single-transition>` away from its initial, in the order the
        specified serialization writes them. */
     { "transition",    CSS_TRANSITION_SHORTHAND_LONGHANDS, CSS_TRANSITION_SHORTHAND_N, CSS_SH_TRANSITION,
@@ -2077,6 +2231,15 @@ static char *css_sh_border_value(const char *const *v)
     }
 }
 
+/* css-logical-1 §4.5.4's `border-block` or `border-inline` over its two widths, two styles and two colours. */
+static char *css_sh_border_axis_value(const char *const *v)
+{
+    const char *const triple[3] = { v[0], v[2], v[4] };
+
+    if (strcmp(v[0], v[1]) != 0 || strcmp(v[2], v[3]) != 0 || strcmp(v[4], v[5]) != 0) return NULL;
+    return css_sh_all_of_value(triple, BORDER_PART_INITIAL, 3, NULL);
+}
+
 char *css_shorthand_serialize_value(const char *shorthand, const char *const *values)
 {
     return css_shorthand_serialize_value_in(shorthand, values, LXB_CSS_NUMBER_FORM_CSSOM);
@@ -2141,6 +2304,7 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
     switch (row->kind) {
     case CSS_SH_FOUR_SIDE: return css_sh_four_side_value(values);
     case CSS_SH_TWO_AXIS:  return css_sh_two_axis_value(values);
+    case CSS_SH_BORDER_AXIS: return css_sh_border_axis_value(values);
     case CSS_SH_LEXBOR:    return css_sh_lexbor_value(row, values, form);
     case CSS_SH_ALL_OF:
     case CSS_SH_LIST_STYLE:
@@ -2590,9 +2754,9 @@ void css_shorthand_init(void)
             const char *kw = css_keyword_name((CssKeyword)k), *canon = NULL;
             int want = css_sh_keyword(BASELINE_SOURCE_KEYWORDS, CSS_SH_N(BASELINE_SOURCE_KEYWORDS), kw,
                                       strlen(kw)) != NULL ? 0
-                       : css_keyword_set_has(CSS_KEYWORDS_ALIGNMENT_BASELINE, (CssKeyword)k) ? 1
+                       : css_keyword_set_has(CSS_KEYWORDS_VERTICAL_ALIGN_BASELINE, (CssKeyword)k) ? 1
                        : css_keyword_set_has(CSS_KEYWORDS_BASELINE_SHIFT, (CssKeyword)k) ? 2 : -1;
-            int in = (want == 0) + css_keyword_set_has(CSS_KEYWORDS_ALIGNMENT_BASELINE, (CssKeyword)k) +
+            int in = (want == 0) + css_keyword_set_has(CSS_KEYWORDS_VERTICAL_ALIGN_BASELINE, (CssKeyword)k) +
                      css_keyword_set_has(CSS_KEYWORDS_BASELINE_SHIFT, (CssKeyword)k);
             /* The partition is run HERE and not inside the assert: it writes through `canon`, and a DCHECK's
                condition must be side-effect-free (check.h) so that the compiled-out build runs the same
@@ -2862,15 +3026,7 @@ bool css_shorthand_complete_for(const char *longhand)
        The margin and padding groups are complete: `margin`/`padding` and css-logical-1 §4.2's `margin-block`/
        `margin-inline` and §4.4's `padding-block`/`padding-inline` are all in the table above, and the paired
        cascade makes each a declaration of both members of a pair, so the physical and the flow-relative
-       longhands of both groups are recorded below.
-       Named residual, what is not covered: the `border-width`, `border-style` and `border-color` groups.
-       Their twelve physical longhands are recorded under the dismissal that a flow-relative shorthand sets
-       different properties, which the paired cascade makes false: `border-top-width`'s partner is
-       `border-block-start-width`, which css-logical-1 §4.5.1's `border-block-width` sets. What the next diff
-       builds: css-logical-1 §4.5's flow-relative border longhands as registry rows (lexbor carries none) with
-       their shorthands, §4.5.4's `border-block`/`border-inline` included. How its absence would show: a
-       border declared flow-relatively draws nothing and reads back as the physical side's initial value,
-       while the same border declared physically is honoured. */
+       longhands of both groups are recorded below. */
     static const char *const RECORDED[] = {
         "overflow-x", "overflow-y", "display", "float", "clear", "position", "box-sizing", "color",
         "tab-size",
@@ -2902,14 +3058,16 @@ bool css_shorthand_complete_for(const char *longhand)
         /* css-color-4 §3.3, filter-effects-1 §5, filter-effects-2 §2 and compositing-2 §3.4.1 and §3.4.2, each
            declared standalone. */
         "opacity", "filter", "backdrop-filter", "mix-blend-mode", "isolation",
-        /* css-images-3 §4.5, §5.1 and §5.2, each declared standalone. */
-        "object-fit", "image-orientation", "image-rendering",
-        /* css-scrollbars-1 §3, declared standalone. */
-        "scrollbar-width",
+        /* css-scrollbars-1 §2 and §3 and css-overflow-3 §3.3, each declared standalone. */
+        "scrollbar-color", "scrollbar-width", "scrollbar-gutter",
+        /* css-images-3 §4.5, §4.6, §5.1 and §5.2, each declared standalone. */
+        "object-fit", "object-position", "image-orientation", "image-rendering",
         /* css-ui-4 §4.1 and SVG 2 §13.10.2, each declared standalone. */
         "resize", "text-rendering",
         /* css-masking-1 §5.1 and Appendix A, each declared standalone. */
         "clip-path", "clip",
+        /* css-viewport-1 §4, declared standalone. */
+        "zoom",
         /* css-ui-4 §5.1.1 and §6.1, each declared standalone. */
         "cursor", "user-select",
         /* css-size-adjust-1 §3, declared standalone. */
@@ -2918,6 +3076,16 @@ bool css_shorthand_complete_for(const char *longhand)
         "aspect-ratio",
         /* Pointer Events 4 §7.1, declared standalone. */
         "touch-action",
+        /* css-overscroll-1 §4.1's `overscroll-behavior`, in the table above, is the only shorthand over the first two. */
+        "overscroll-behavior-x", "overscroll-behavior-y", "overscroll-behavior-inline", "overscroll-behavior-block",
+        /* css-scroll-snap-1 §5.1's `scroll-margin`, `scroll-margin-block` and `scroll-margin-inline` and §4.2's three
+           of scroll-padding, in the table above, are the only shorthands over these. */
+        "scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
+        "scroll-margin-block-start", "scroll-margin-block-end",
+        "scroll-margin-inline-start", "scroll-margin-inline-end",
+        "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
+        "scroll-padding-block-start", "scroll-padding-block-end",
+        "scroll-padding-inline-start", "scroll-padding-inline-end",
         /* css-ui-4 §3.1's `outline`, in the table above, is the only shorthand over its three; §3.5's
            outline-offset is declared standalone (§3.1: "The shorthand purposefully omits the outline-offset
            property"). */
@@ -2971,9 +3139,17 @@ bool css_shorthand_complete_for(const char *longhand)
         "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
         "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
         "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+        /* css-logical-1 §4.5's flow-relative ones; its shorthands are in the table above. */
+        "border-block-start-width", "border-block-end-width",
+        "border-inline-start-width", "border-inline-end-width",
+        "border-block-start-style", "border-block-end-style",
+        "border-inline-start-style", "border-inline-end-style",
+        "border-block-start-color", "border-block-end-color",
+        "border-inline-start-color", "border-inline-end-color",
         "caption-side", "table-layout", "border-collapse", "border-spacing",
         /* css-backgrounds-3 §4.1's `border-radius`, a registry row, is the only shorthand over the four
            physical corner radii; css-logical-1's flow-relative corner radii are longhands with no shorthand. */
+        "border-start-start-radius", "border-start-end-radius", "border-end-start-radius", "border-end-end-radius",
         "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius",
         /* css-text-decor-4 §2.5's `text-decoration`, a registry row, is the only shorthand over the first four. */
@@ -2984,6 +3160,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",
         /* SVG 2 §14.2.4.2's stop properties; no shorthand sets them. */
         "stop-color", "stop-opacity",
+        /* SVG 2 §11.10.1.1's `text-anchor`; no shorthand sets it. */
+        "text-anchor",
         /* css-ui-4 §6.1's `appearance`; no shorthand sets it. */
         "appearance",
         /* css-color-adjust-1 §2.2's `color-scheme`; no shorthand sets it. */

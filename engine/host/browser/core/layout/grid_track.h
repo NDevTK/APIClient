@@ -64,9 +64,21 @@ typedef struct {
     CssPx  minimum, min_content, max_content;
 } GridContribution;
 
+/* A container whose items a run is folding: its own, or a subgrid's in it, which lies over the tracks from `at`. An item at the
+   subgrid's start or end edge has `edge` around it more, and `inner` elsewhere: half of what the subgrid's gutters are wider than
+   the run's (css-grid-2 §9). */
+typedef struct {
+    lxb_dom_element_t *container;
+    lxb_dom_node_t    *cursor;      /* the child asked next (flex_item.h); NULL past the last */
+    GridPlacement      placement;   /* a subgrid's; the run's own for the first */
+    size_t             items, at, span;
+    CssPx              edge[2], inner, gap;
+    SizingContext      outer_ctx;
+} GridAxisFrame;
+
 /* One run of §11.3 over one axis of `container`. `placement` is §8.5's area for every item. `tracks` holds the
    explicit tracks then the implicit ones, `contribs` the items that span a track with an intrinsic or flexible
-   sizing function. All three are owned and released by `grid_axis_sizing_end`. A row run holds the layout
+   sizing function, those of the subgrids on the axis among them. All three are owned and released by `grid_axis_sizing_end`. A row run holds the layout
    job's sizing context of `container` (core/layout/sizing_context.h) from begin to end; `outer_ctx` is the
    context it restores. */
 typedef struct {
@@ -74,10 +86,10 @@ typedef struct {
     bool                 vertical;
     GridSizingConstraint constraint;
     bool                 as_if_empty;   /* css-contain-2 §3.1's sizing as if empty: no item is placed */
-    lxb_dom_node_t      *cursor;        /* the child asked next (flex_item.h); NULL past the last */
     bool                 items_done, sized;
     GridPlacement        placement;
-    size_t               items;
+    GridAxisFrame       *frames;        /* the subgrids the walk is in, below the container's own; owned */
+    size_t               nframes, frames_cap;
     GridTrack           *tracks;
     size_t               ntracks, capacity;
     GridContribution    *contribs;
@@ -106,6 +118,11 @@ void grid_axis_sizing_end(GridAxisSizing *g);
 /* The body of LAYOUT_Q_GRID_AXIS (core/layout/layout_job.h's LayoutBody): every step of §11.3 from the first, its
    items' finished measurements served. */
 bool grid_track_question_run(LayoutQuestion q, LayoutAnswer *a);
+
+/* The tracks `item` of `container` spans on one axis: `*span` from `*at`. `*intrinsic` is the run's that asks
+   (grid_explicit_tracks), and false where the container's tracks were laid out before it. */
+void grid_item_tracks(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical, bool *intrinsic, size_t *at,
+                      size_t *span);
 
 /* §8.5's placement of `container`'s items over its explicit grid (core/layout/grid_placement.h), owned by the
    caller and released with `grid_placement_free`. */

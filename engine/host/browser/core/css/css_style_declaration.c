@@ -214,7 +214,7 @@ static int g_set_css_text_id = -1, g_get_prop_id = -1, g_remove_prop_id = -1, g_
 /* The bound on this engine's OWN supported properties — the half of the id space below that the vendored
    registry does not provide. Declared here because the setter-id array spans the whole space; the list itself
    and why it exists are at `cssd_own_init`. */
-#define CSSD_OWN_MAX 128
+#define CSSD_OWN_MAX 192
 static int g_property_set_id[LXB_CSS_PROPERTY__LAST_ENTRY + CSSD_OWN_MAX];
 static int g_property_get_id[LXB_CSS_PROPERTY__LAST_ENTRY + CSSD_OWN_MAX];
 /* CSSOM §6.6.1's id space resolved to ONE name — defined beside the list it reads, forward-declared here
@@ -2102,10 +2102,10 @@ static void cssd_ua_pseudo_collect(lxb_dom_element_t *el, CssCascadedStyle *s, u
 
 /* The pseudo-elements that generate boxes from their own style, whose rules css_match_result_pseudo_styled
    records on the originating element's match (css-pseudo-4 §4.1's ::before and ::after, css-lists-3 §3.1's
-   ::marker). */
+   ::marker), and Chrome's ::-webkit-scrollbar, which a bar of a page's own drawing needs a rule for that holds in any state. */
 static const lxb_css_selector_pseudo_element_id_t CSSD_BOXED_PSEUDO[] = {
     LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER,
-    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER,
+    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR,
 };
 
 static bool cssd_pseudo_is_boxed(lxb_css_selector_pseudo_element_id_t id)
@@ -2143,7 +2143,7 @@ typedef struct {
    core/css/css_scope.h's match over a SelectorTree. Absence shows as `@scope { :host { } }` of a shadow tree styling
    nothing. */
 static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sheet, const RuleData *d,
-                               lxb_css_selector_pseudo_element_id_t id, bool keeps, CssdRuleMatch *a)
+                               lxb_css_selector_pseudo_element_id_t id, uint32_t state, bool keeps, CssdRuleMatch *a)
 {
     const CssScope *scope = sheet->view.scope[d->rule];
     lxb_css_selector_specificity_t spec = 0;
@@ -2151,6 +2151,7 @@ static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sh
     SelectorUndet u = { 0 };
     bool hit;
 
+    selector_match_scrollbar_state(state);
     /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as `:scope`, and carries
        §3.1's Scope Proximity. */
     if (scope != NULL)
@@ -2159,6 +2160,7 @@ static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sh
                               sheet->implicit_scope_root, d->selector, &spec, &proximity, keeps ? &u : NULL) == CSS_SCOPE_HIT;
     else
         hit = selector_match_in(on->node, &on->in, d->selector, id, &spec, keeps ? &u : NULL);
+    selector_match_scrollbar_state(0);
     if (hit && (!a->hit || spec > a->specificity || (spec == a->specificity && proximity < a->proximity))) {
         a->hit = true;
         a->specificity = (uint32_t)spec;
@@ -2214,6 +2216,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     lxb_css_selector_pseudo_element_id_t pseudo;
     lxb_dom_element_t *origin = cssd_match_origin(subject, &pseudo, &tree_root);
     const bool element = pseudo_element_from(subject) == NULL;
+    const uint32_t state = element ? 0 : pseudo_element_from(subject)->scrollbar_state;
     uint32_t nscopes;
     const CssMatchScope *scopes = css_match_result_scopes(m, &nscopes);
     const uint32_t matched = pseudo_element_anonymous(subject) != NULL ? 0 : nscopes;
@@ -2279,11 +2282,11 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     if (d->pseudo != pseudo) {
                         CssdRuleMatch styled = { 0 };
 
-                        cssd_selector_test(on, sheet, d, d->pseudo, true, &styled);
+                        cssd_selector_test(on, sheet, d, d->pseudo, 0, true, &styled);
                         if (styled.hit || styled.undet.undetermined) css_match_result_pseudo_styled_add(m, d->pseudo);
                         continue;
                     }
-                    cssd_selector_test(on, sheet, d, pseudo, rests, &a);
+                    cssd_selector_test(on, sheet, d, pseudo, state, rests, &a);
                 }
                 /* A resting build keeps Kleene's third answer: the job's step machine forks on the predicate
                    (layout_job_decline) and the build parks at this rule, which the next run tests again with
@@ -2293,6 +2296,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     goto out;
                 }
                 if (!a.hit) continue;
+                if (!element && pseudo != LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF) css_match_result_pseudo_styled_add(m, pseudo);
                 /* CSS Conditional 5 §5.4: "Style declarations within the @container rule are filtered by its
                    condition to only match when the container query is true for their element's query
                    container." */
@@ -4520,6 +4524,17 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     }
     cursor = cssd_ua_cursor(el, tag, n);
     if (cursor != NULL) css_cascaded_style_add_held(s, "cursor", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, cursor);
+    /* Blink's svg.css: `text, foreignObject { display: block }` and `text { white-space: nowrap }`. */
+    if (lxb_dom_interface_node(el)->ns == LXB_NS_SVG) {
+        const bool text = n == 4 && memcmp(tag, "text", 4) == 0;
+
+        if (text || (n == 13 && memcmp(tag, "foreignObject", 13) == 0))
+            css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "block");
+        if (text) {
+            css_cascaded_style_add_held(s, "white-space-collapse", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "collapse");
+            css_cascaded_style_add_held(s, "text-wrap-mode", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "nowrap");
+        }
+    }
     svg_origin = cssd_ua_svg_transform_origin(el, tag, n);
     if (svg_origin != NULL)
         css_cascaded_style_add_held(s, "transform-origin", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
@@ -4571,6 +4586,15 @@ static void cssd_ua_table_check(void)
 static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNREGISTERED[] = {
     { "border-top-width", "medium" }, { "border-right-width", "medium" },
     { "border-bottom-width", "medium" }, { "border-left-width", "medium" },
+    /* css-logical-1 §4.5's and §4.6's, "Initial: Same as" the physical ones'. */
+    { "border-block-start-width", "medium" }, { "border-block-end-width", "medium" },
+    { "border-inline-start-width", "medium" }, { "border-inline-end-width", "medium" },
+    { "border-block-start-style", "none" }, { "border-block-end-style", "none" },
+    { "border-inline-start-style", "none" }, { "border-inline-end-style", "none" },
+    { "border-block-start-color", "currentcolor" }, { "border-block-end-color", "currentcolor" },
+    { "border-inline-start-color", "currentcolor" }, { "border-inline-end-color", "currentcolor" },
+    { "border-start-start-radius", "0px" }, { "border-start-end-radius", "0px" },
+    { "border-end-start-radius", "0px" }, { "border-end-end-radius", "0px" },
     /* css-fonts-4 §2.7 "Shorthand font property: the font property" resets these to their `Initial:` lines before
        a `font` declaration sets anything; lexbor's registry carries none of the five.
          css-fonts-4 §2.6  Relative sizing: the font-size-adjust property                    -> none
@@ -4631,6 +4655,29 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "aspect-ratio", "auto" },
     /* Pointer Events 4 §7.1 "The touch-action CSS property", `Initial: auto`; lexbor's registry has none. */
     { "touch-action", "auto" },
+    /* css-scrollbars-1 §2's scrollbar-color and css-overflow-3 §3.3's scrollbar-gutter, each `Initial: auto`; lexbor's registry
+       has neither. */
+    { "scrollbar-color", "auto" }, { "scrollbar-gutter", "auto" },
+    /* css-overscroll-1 §4.3 and §4.4, each `Initial: auto`; lexbor's registry has none. */
+    { "overscroll-behavior-x", "auto" }, { "overscroll-behavior-y", "auto" },
+    { "overscroll-behavior-inline", "auto" }, { "overscroll-behavior-block", "auto" },
+    /* css-viewport-1 §4 "The zoom property", `Initial: 1`; lexbor's registry has none. */
+    { "zoom", "1" },
+    /* SVG 2 §11.10.1.1 "Text alignment, the ‘text-anchor’ property", `Initial: start`; lexbor's registry has none. */
+    { "text-anchor", "start" },
+    /* css-images-3 §4.6 "Positioning Objects: the object-position property", `Initial: 50% 50%`; lexbor's registry has
+       none. */
+    { "object-position", "50% 50%" },
+    /* css-scroll-snap-1 §5.1 "Scroll Snapping Area: the scroll-margin property", `Initial: 0`, and §4.2 "Scroll Snapport:
+       the scroll-padding property", `Initial: auto`; lexbor's registry has neither. */
+    { "scroll-margin-top", "0px" }, { "scroll-margin-right", "0px" },
+    { "scroll-margin-bottom", "0px" }, { "scroll-margin-left", "0px" },
+    { "scroll-margin-block-start", "0px" }, { "scroll-margin-block-end", "0px" },
+    { "scroll-margin-inline-start", "0px" }, { "scroll-margin-inline-end", "0px" },
+    { "scroll-padding-top", "auto" }, { "scroll-padding-right", "auto" },
+    { "scroll-padding-bottom", "auto" }, { "scroll-padding-left", "auto" },
+    { "scroll-padding-block-start", "auto" }, { "scroll-padding-block-end", "auto" },
+    { "scroll-padding-inline-start", "auto" }, { "scroll-padding-inline-end", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the
        text-shadow property", each `Initial: none`; lexbor's registry carries neither. */
     { "box-shadow", "none" }, { "text-shadow", "none" },

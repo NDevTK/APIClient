@@ -1361,8 +1361,10 @@ static CssPx css_len_unit_px(JSContext *realm, const CssFontMetrics *font, uintp
     CssFontMetric metric;
     unsigned i;
 
+    DCHECK(font != NULL && font->zoom > 0.0, "a length was made absolute for metrics with no effective zoom; one of an element's "
+                                             "is css_effective_zoom's, any other's is 1");
     for (i = 0; i < CSS_LEN_N(CSS_ABSOLUTE); i++)
-        if (CSS_ABSOLUTE[i].unit == unit) return css_px(num * CSS_ABSOLUTE[i].px);
+        if (CSS_ABSOLUTE[i].unit == unit) return css_px(num * CSS_ABSOLUTE[i].px * font->zoom);
     /* §6.1.1's EIGHT RESOLVABLE FONT-RELATIVE UNITS, which are ONE arm because they are one multiplication.
        `em` is "the computed value of the font-size property of the element on which it is used" and `rem` is
        "the computed value of the em unit on the root element"; `ex`, `ch` and `ic` are a metric of the FIRST
@@ -1404,7 +1406,7 @@ static CssPx css_len_unit_px(JSContext *realm, const CssFontMetrics *font, uintp
     for (i = 0; i < CSS_LEN_N(CSS_VIEWPORT_RELATIVE); i++)
         if (CSS_VIEWPORT_RELATIVE[i].unit == unit)
             return css_len_viewport(realm, CSS_VIEWPORT_RELATIVE[i].size, CSS_VIEWPORT_RELATIVE[i].axis,
-                                    num / 100.0);
+                                    num / 100.0 * font->zoom);
     for (i = 0; i < CSS_LEN_N(CSS_CONTAINER_RELATIVE); i++)
         if (CSS_CONTAINER_RELATIVE[i].unit == unit)
             return css_len_container(realm, font, CSS_CONTAINER_RELATIVE[i].kind, CSS_CONTAINER_RELATIVE[i].axis,

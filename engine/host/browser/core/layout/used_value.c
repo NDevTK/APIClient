@@ -29,6 +29,7 @@
 #include "core/layout/flex_cross_size.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
+#include "core/layout/grid_subgrid.h"
 #include "core/layout/grid_track.h"
 #include "core/layout/flex_position.h"
 #include "core/layout/flow_placement.h"
@@ -1976,6 +1977,7 @@ static CssKeyword uv_grid_item_self(lxb_dom_element_t *el, lxb_dom_element_t *co
 {
     CssAlign self = css_computed_align(el, vertical ? "align-self" : "justify-self");
 
+    if (grid_subgrid_parent(el, vertical) != NULL) return CSS_KEYWORD_STRETCH;
     if (self.value == CSS_KEYWORD_AUTO) self = css_computed_align(container, vertical ? "align-items" : "justify-items");
     return self.value == CSS_KEYWORD_LEGACY && !self.legacy ? CSS_KEYWORD_NORMAL : self.value;
 }
@@ -1994,6 +1996,7 @@ static bool uv_grid_item_fits_content(lxb_dom_element_t *el, lxb_dom_element_t *
 {
     CssKeyword self = uv_grid_item_self(el, container, vertical);
 
+    if (grid_subgrid_parent(el, vertical) != NULL) return false;
     if (uv_grid_item_has_auto_margin(el, vertical)) return true;
     return !(self == CSS_KEYWORD_STRETCH || (self == CSS_KEYWORD_NORMAL && !(vertical && uv_has_ratio(el))));
 }
@@ -2207,6 +2210,7 @@ static bool uv_item_stretches(lxb_dom_element_t *el, UvBox box, bool vertical)
 
     if (box != UV_BOX_ITEM) return false;
     grid = uv_grid_item_container(el);
+    if (grid != NULL && grid_subgrid_parent(el, vertical) != NULL) return true;
     if (grid != NULL)
         return css_computed_length_is(el, vertical ? "height" : "width", CSS_KEYWORD_AUTO) &&
                !uv_grid_item_has_auto_margin(el, vertical) &&
@@ -3320,7 +3324,7 @@ static CssPx uv_ratio_table(lxb_dom_element_t *el, const ReplacedElement *rep, U
 #define UV_DEFAULT_REPLACED_WIDTH  300.0
 #define UV_DEFAULT_REPLACED_HEIGHT 150.0
 
-CssPx used_value_default_replaced_size(bool vertical)
+CssPx used_value_default_replaced_size(lxb_dom_element_t *el, bool vertical)
 {
     /* The largest 2:1 rectangle that fits a `w` by `h` device is `min(w, 2h)` wide, so the clause binds
        exactly when the display is narrower than 300 or shorter than 150. */
@@ -3336,7 +3340,7 @@ CssPx used_value_default_replaced_size(bool vertical)
            "twice. And core/frame/viewport.c derives a CHILD NAVIGABLE's viewport from this number, so the "
            "viewport would become a function of the device too. BUILD the fact, then this becomes "
            "`css_px_min` over it");
-    return css_px(vertical ? UV_DEFAULT_REPLACED_HEIGHT : UV_DEFAULT_REPLACED_WIDTH);
+    return css_px((vertical ? UV_DEFAULT_REPLACED_HEIGHT : UV_DEFAULT_REPLACED_WIDTH) * css_effective_zoom(el));
 }
 
 /* ---- the used value ------------------------------------------------------------------------------------- */
@@ -3960,7 +3964,7 @@ CssPx used_value_replaced_auto_width_px(lxb_dom_element_t *el, const ReplacedEle
        intrinsic width is the used value of 'width'." */
     if (rep->has_width) return rep->width;
     /* "Otherwise … the used value of 'width' becomes 300px." */
-    return used_value_default_replaced_size(false);
+    return used_value_default_replaced_size(el, false);
 }
 
 /* Whether replaced item `el`'s `auto` width is its container's stretch-fit one, which §10.6.2's first arm ("If
@@ -4003,7 +4007,7 @@ static CssPx uv_replaced_height(lxb_dom_element_t *el, const ReplacedElement *re
     if (rep->has_height) return rep->height;
     /* "Otherwise … the height of the largest rectangle that has a 2:1 ratio, has a height not greater than
        150px, and has a width not greater than the device width." */
-    return used_value_default_replaced_size(true);
+    return used_value_default_replaced_size(el, true);
 }
 
 CssPx used_value_replaced_auto_height_px(lxb_dom_element_t *el, const ReplacedElement *rep)
@@ -5340,6 +5344,31 @@ static void uv_sized_again(lxb_dom_element_t *el, UvBox box, bool vertical, CssP
     r->used = uv_pass_size(el, uv_len_px(px), box, vertical);
 }
 
+/* css-grid-2 §9: a subgrid "is always stretched in its subgridded dimension(s): the align-self/justify-self properties on it are
+   ignored, as are any specified width/height constraints". False for a box that is none on the axis. */
+static bool uv_subgrid_size(lxb_dom_element_t *el, UvBox box, bool vertical, CssPx *out)
+{
+    CssPx area, margins;
+    UvSurround s;
+
+    if (box != UV_BOX_ITEM || grid_subgrid_parent(el, vertical) == NULL || (vertical && sizing_context_has(uv_grid_item_container(el))))
+        return false;
+    s = uv_surround(el, vertical);
+    if (vertical) {
+        const bool definite = used_value_containing_block_height(el, &area);
+
+        DCHECK(definite, "a grid area's height came back indefinite; css-grid-1 §11 makes it definite");
+        margins = css_px_add(used_value_px(el, "margin-top"), used_value_px(el, "margin-bottom"));
+    } else {
+        area = used_value_containing_block_width(el);
+        margins = css_px_add(uv_grid_item_sizing_margin(el, "margin-left", "margin-right", box),
+                             uv_grid_item_sizing_margin(el, "margin-right", "margin-left", box));
+    }
+    *out = css_px_max(css_px_sub(css_px_sub(area, uv_surround_total(s)), margins), css_px(0.0));
+    if (uv_is_border_box(el)) *out = css_px_add(*out, uv_surround_total(s));
+    return true;
+}
+
 /* The body's algorithm. `len` is the computed size step 1 runs with (uv_sized_len), and `cyc` the pass whose cyclic
    percentages the limits resolve as (css-sizing-3 §5.2.1). */
 static LayoutSized uv_sized_compute(lxb_dom_element_t *el, UvBox box, bool vertical, CssLength len, UvCyclic cyc)
@@ -5366,7 +5395,7 @@ static LayoutSized uv_sized_compute(lxb_dom_element_t *el, UvBox box, bool verti
     {
         CssPx flexed;
 
-        if (uv_flex_item_main_size(el, box, vertical, &flexed)) {
+        if (uv_flex_item_main_size(el, box, vertical, &flexed) || uv_subgrid_size(el, box, vertical, &flexed)) {
             r.substituted = true;
             r.len = r.used = flexed;
             return r;
@@ -5842,7 +5871,7 @@ CssPx used_value_queried_extent_px(lxb_dom_element_t *el, bool vertical)
 bool used_value_content_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     const bool vertical = ((q.code - 1u) & UV_CONTENT_VERTICAL) != 0;
-    bool bar;
+    CssPx bars;
 
     DCHECKF(q.kind == LAYOUT_Q_CONTENT_BOX && q.element != NULL && q.code >= 1 && q.code <= 4,
             "a content extent body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
@@ -5851,7 +5880,7 @@ bool used_value_content_question_run(LayoutQuestion q, LayoutAnswer *a)
                                            scroll_bars_forced_px(q.element, vertical)), css_px(0.0));
         return true;
     }
-    if (!scroll_bar_ask(q.element, !vertical, &bar)) return false;
+    if (!scroll_bars_room_ask(q.element, vertical, &bars)) return false;
     a->content = uv_content_size(q.element, vertical, uv_surround(q.element, vertical));
     return true;
 }
@@ -5917,7 +5946,7 @@ static bool uv_cb_width_ask(lxb_dom_element_t *el)
 static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical, bool with_border)
 {
     LayoutAnswer a;
-    bool bar;
+    CssPx bars;
 
     if (vertical && uv_box_kind(el) == UV_BOX_TABLE && table_box_kind_is_row_group(uv_table_box_kind(el))) {
         const TableUsedHeights *heights;
@@ -5926,7 +5955,7 @@ static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical, bool with_border)
         return table_box_table_of_ask(el, &table) && table_heights_question_ask(table, true, &heights);
     }
     return uv_px_question_ask(el, vertical ? UV_PX_HEIGHT + 1u : UV_PX_WIDTH + 1u, &a) &&
-           used_value_surround_ask(el, vertical) && (with_border || scroll_bar_ask(el, !vertical, &bar));
+           used_value_surround_ask(el, vertical) && (with_border || scroll_bars_room_ask(el, vertical, &bars));
 }
 
 bool used_value_declared_margins_ask(lxb_dom_element_t *el, bool vertical, CssPx out[2])
@@ -6314,7 +6343,7 @@ static CssPx uv_flex_replaced_hypothetical_cross(lxb_dom_element_t *el, const Re
 
     if (rep->has_ratio) h = uv_replaced_transfer(el, rep, w, true);
     else if (rep->has_height) h = rep->height;
-    else h = used_value_default_replaced_size(true);
+    else h = used_value_default_replaced_size(el, true);
     uv_limits_to_content(el, &lim, true);
     if (lim.has_max) h = css_px_min(h, lim.max);
     h = css_px_max(h, lim.min);
