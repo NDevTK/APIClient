@@ -2780,6 +2780,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lineclamp.h"
 #include "fixture/textindent.h"
 #include "fixture/uasheet.h"
+#include "fixture/floatcaption.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3683,6 +3684,7 @@ TF_DOCS[] = {
     { "lineclamp", HTML_LINECLAMP },
     { "textindent", HTML_TEXTINDENT },
     { "uasheet", HTML_UASHEET },
+    { "floatcaption", HTML_FLOATCAPTION },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -16328,6 +16330,10 @@ TF_UNIT void box_paint_text_shadow_selftest(JSContext *ctx, lxb_html_document_t 
         "text-shadow:0 10px 4px #ff0000;text-decoration:underline wavy 3px|HE",
         "left:210px;top:160px;font:40px Arial;line-height:50px;white-space:pre;width:60px;overflow:hidden;"
         "text-overflow:ellipsis;text-shadow:0 5px 0 #ff0000;color:#0000ff|HEEEE",
+        "left:10px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 -6px 0 #ff0000;text-decoration:line-through|HE",
+        "left:300px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:transparent;"
+        "text-shadow:0 0 6px #ff0000;text-decoration:underline|HE",
     };
     static const TfPaintSample SAMPLE[] = {
         { 18, 54, 0xffffff, "a text's shadow" }, { 15, 44, 0x0000ff, "a text's shadow" }, { 52, 51, 0xff0000, "a text's shadow" },
@@ -16345,6 +16351,10 @@ TF_UNIT void box_paint_text_shadow_selftest(JSContext *ctx, lxb_html_document_t 
         { 152, 220, 0xfff4f4, "a text's shadow" }, { 162, 219, 0xffc4c4, "a text's shadow" }, { 130, 187, 0xffbcbc, "a text's shadow" },
         { 152, 190, 0xffe4e4, "a text's shadow" }, { 211, 187, 0xffffff, "a text's shadow" }, { 215, 174, 0x0000ff, "a text's shadow" },
         { 233, 200, 0xff0000, "a text's shadow" }, { 255, 197, 0xffffff, "a text's shadow" }, { 215, 194, 0x0000ff, "a text's shadow" },
+        { 37, 170, 0xffffff, "a text's shadow" }, { 23, 181, 0xff0000, "a text's shadow" }, { 55, 185, 0x0000ff, "a text's shadow" },
+        { 11, 167, 0xffffff, "a text's shadow" }, { 30, 181, 0xff0000, "a text's shadow" }, { 298, 196, 0xffebeb, "a text's shadow" },
+        { 353, 208, 0xffe6e6, "a text's shadow" }, { 335, 208, 0xffdddd, "a text's shadow" }, { 326, 176, 0xffacac, "a text's shadow" },
+        { 351, 197, 0xffa3a3, "a text's shadow" },
     };
     RasterSurface s;
 
