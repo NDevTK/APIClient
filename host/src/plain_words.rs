@@ -104,15 +104,21 @@ pub fn missing(m: &Missing, origin: &str) -> String {
     let what = source(&m.of.name, origin);
     match m.of.kind.as_str() {
         "state" => {
-            let by: Vec<&str> = m
+            let by: Vec<String> = m
                 .by
                 .iter()
-                .map(|w| match w.as_str() {
-                    "sibling-subdomain" => "a page of another subdomain of the site could set it",
-                    "plain-http" => {
-                        "whoever controls the network and answers the site's plain HTTP could set it"
+                .map(|w| match (w.as_str(), w.strip_prefix("page:")) {
+                    (_, Some(page)) => format!(
+                        "{page} stores an attacker's text there, and no run has taken it from that page to this one"
+                    ),
+                    ("sibling-subdomain", _) => {
+                        "a page of another subdomain of the site could set it".to_owned()
                     }
-                    word => word,
+                    ("plain-http", _) => {
+                        "whoever controls the network and answers the site's plain HTTP could set it"
+                            .to_owned()
+                    }
+                    (word, _) => word.to_owned(),
                 })
                 .collect();
             let who = if by.is_empty() {

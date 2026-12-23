@@ -2,6 +2,7 @@
    context, inject it at the source, re-run the page's own code as a candidate flow, and prove it by firing. */
 #include "solver/solve.h"
 #include "solver/attack.h"
+#include "solver/state_chain.h"
 #include "solver/attacker_window.h"
 #include "solver/route_seed.h"   /* a finding whose attack claims what the server answers asks for that page */
 #include "solver/solve_html.h"
@@ -6107,6 +6108,7 @@ int solve_count(void) { return g_sinks_n; }
 void solve_free(void) {
     g_proof_marker = 0;
     attack_free();
+    state_chain_free();
     /* The eval seam is given back first: the engine announces every evaluation while a hook is installed, and
        everything below frees the store add_pending writes into, so a later eval would detect into freed memory.
        NULL is the registration's word for "no host is listening". */

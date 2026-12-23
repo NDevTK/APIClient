@@ -3263,7 +3263,7 @@ static void park_rec_sources(const Flow *f)
    head's. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
-    if (f->user_acts_n || f->acts_asked_n) park_cross_kind(k, "record user acts");
+    if (f->user_acts_n || f->acts_asked_n || f->readers_owed_n) park_cross_kind(k, "record user acts");
     if (f->in_compile) park_cross_kind(k, "record compile");
     if (f->cand_src) park_cross_kind(k, "record candidate");
     if (f->layout) park_cross_kind(k, "record kept layout");
