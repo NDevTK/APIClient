@@ -2744,6 +2744,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintroot.h"
 #include "fixture/canvascolor.h"
 #include "fixture/gridnames.h"
+#include "fixture/typedstyle.h"
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
 #include "fixture/ttsink.h"
@@ -3628,6 +3629,7 @@ TF_DOCS[] = {
     { "paintroot", HTML_PAINTROOT },
     { "canvascolor", HTML_CANVASCOLOR },
     { "gridnames", HTML_GRIDNAMES },
+    { "typedstyle", HTML_TYPEDSTYLE },
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
     { "ttsink", HTML_TTSINK },

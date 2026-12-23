@@ -65,8 +65,7 @@ static int css_display_tokens(const char *text, CssKeyword *out)
     }
 }
 
-/* §2's `Value:` line over `n` keywords already identified, so the one-keyword comparison below runs the grammar
-   with no text to read. */
+/* §2's `Value:` line over `n` keywords already identified. */
 static bool css_display_parse_keywords(const CssKeyword *t, int n, CssDisplay *out)
 {
     CssKeyword outer = CSS_KEYWORD_INVALID, inner = CSS_KEYWORD_INVALID;
@@ -191,13 +190,19 @@ bool css_display_is_box(CssDisplay d, CssKeyword k)
 
 bool css_display_spells(CssDisplay d, CssKeyword k)
 {
-    CssDisplay v = css_display_keyword(CSS_DISPLAY_BOX, CSS_KEYWORD_INVALID);
-    bool ok = css_keyword_set_has(CSS_KEYWORDS_DISPLAY, k) && css_display_parse_keywords(&k, 1, &v);
+    unsigned i;
 
-    DCHECKF(ok, "keyword %u was asked of a display value, and it is not a one-keyword `display` value",
-            (unsigned)k);
-    return ok && v.kind == d.kind && v.outer == d.outer && v.inner == d.inner && v.list_item == d.list_item &&
-           v.keyword == d.keyword;
+    DCHECKF(css_keyword_set_has(CSS_KEYWORDS_DISPLAY, k),
+            "keyword %u was asked of a display value, and it is not a one-keyword `display` value", (unsigned)k);
+    /* A `<display-internal>` or a `<display-box>` is its keyword, and the two sets share none with each other or with
+       the pairs' spellings below. */
+    if (d.kind != CSS_DISPLAY_PAIR) return d.keyword == k;
+    /* §2.3's `list-item` alone is `block flow list-item`. */
+    if (d.list_item) return k == CSS_KEYWORD_LIST_ITEM && d.outer == CSS_KEYWORD_BLOCK && d.inner == CSS_KEYWORD_FLOW;
+    for (i = 0; i < CSS_DISPLAY_N(CSS_DISPLAY_SHORT); i++)
+        if (CSS_DISPLAY_SHORT[i].shortk == k)
+            return CSS_DISPLAY_SHORT[i].outer == d.outer && CSS_DISPLAY_SHORT[i].inner == d.inner;
+    return false;
 }
 
 const char *css_display_name(CssDisplay d, char *buf, size_t cap)

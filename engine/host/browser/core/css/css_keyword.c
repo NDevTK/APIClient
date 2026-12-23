@@ -1,6 +1,7 @@
 /* A CSS keyword as an ID — see core/css/css_keyword.h. */
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "check.h"
@@ -18,18 +19,58 @@ static char css_keyword_ascii_lower(char c)
     return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
 }
 
-CssKeyword css_keyword_of(const char *ident, size_t n)
+/* The spelling index: a power-of-two open-addressed table over the names, at most half full, built from the immutable
+   name table by the platform's declare column before any flow. A slot holds an id, CSS_KEYWORD_INVALID for none. */
+#define CSS_KEYWORD_INDEX_CAP 1024u
+_Static_assert(CSS_KEYWORD_COUNT * 2 <= CSS_KEYWORD_INDEX_CAP,
+               "the keyword index must stay at most half full; double CSS_KEYWORD_INDEX_CAP");
+static uint16_t g_index[CSS_KEYWORD_INDEX_CAP];
+static bool     g_index_built;
+
+static uint32_t css_keyword_hash(const char *ident, size_t n)
+{
+    uint32_t h = 0x811c9dc5u;
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        h ^= (unsigned char)css_keyword_ascii_lower(ident[i]);
+        h *= 0x01000193u;
+    }
+    return h;
+}
+
+void css_keyword_init(void)
 {
     unsigned k;
+
+    if (g_index_built) return;
+    for (k = CSS_KEYWORD_INVALID + 1; k < CSS_KEYWORD_COUNT; k++) {
+        const char *name = CSS_KEYWORD_NAMES[k];
+        uint32_t s = css_keyword_hash(name, strlen(name)) & (CSS_KEYWORD_INDEX_CAP - 1);
+
+        while (g_index[s] != CSS_KEYWORD_INVALID) {
+            DCHECKF(strcmp(CSS_KEYWORD_NAMES[g_index[s]], name) != 0, "core/css/css_keyword.h lists `%s` twice", name);
+            s = (s + 1) & (CSS_KEYWORD_INDEX_CAP - 1);
+        }
+        g_index[s] = (uint16_t)k;
+    }
+    g_index_built = true;
+}
+
+CssKeyword css_keyword_of(const char *ident, size_t n)
+{
+    uint32_t s;
     size_t i;
 
     DCHECK(ident != NULL, "a keyword was looked up with no identifier");
-    for (k = CSS_KEYWORD_INVALID + 1; k < CSS_KEYWORD_COUNT; k++) {
-        const char *name = CSS_KEYWORD_NAMES[k];
+    DCHECK(g_index_built, "a keyword was looked up before the platform's declare column built the spelling index");
+    for (s = css_keyword_hash(ident, n) & (CSS_KEYWORD_INDEX_CAP - 1); g_index[s] != CSS_KEYWORD_INVALID;
+         s = (s + 1) & (CSS_KEYWORD_INDEX_CAP - 1)) {
+        const char *name = CSS_KEYWORD_NAMES[g_index[s]];
 
         if (strlen(name) != n) continue;
         for (i = 0; i < n && css_keyword_ascii_lower(ident[i]) == name[i]; i++) {}
-        if (i == n) return (CssKeyword)k;
+        if (i == n) return (CssKeyword)g_index[s];
     }
     return CSS_KEYWORD_INVALID;
 }
@@ -319,6 +360,14 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     case CSS_KEYWORDS_OBJECT_FIT:
         return k == CSS_KEYWORD_FILL || k == CSS_KEYWORD_CONTAIN || k == CSS_KEYWORD_COVER || k == CSS_KEYWORD_NONE ||
                k == CSS_KEYWORD_SCALE_DOWN;
+    /* css-transforms-1 §5 "Transform reference box: the transform-box property": `content-box | border-box | fill-box |
+       stroke-box | view-box`. */
+    case CSS_KEYWORDS_TRANSFORM_BOX:
+        return k == CSS_KEYWORD_CONTENT_BOX || k == CSS_KEYWORD_BORDER_BOX || k == CSS_KEYWORD_FILL_BOX ||
+               k == CSS_KEYWORD_STROKE_BOX || k == CSS_KEYWORD_VIEW_BOX;
+    /* css-transforms-2 §7 "The transform-style Property": `flat | preserve-3d`. */
+    case CSS_KEYWORDS_TRANSFORM_STYLE:
+        return k == CSS_KEYWORD_FLAT || k == CSS_KEYWORD_PRESERVE_3D;
     /* css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property": `auto | thin | none`. No reader: this
        user agent renders no scrollbar (core/dom/element_view.c's clientWidth step 3), as Chrome 155's overlay
        scrollbars render none in the oracle's profile (measured: a 100x50 `overflow: scroll` box reads clientWidth

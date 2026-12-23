@@ -30,6 +30,7 @@ typedef struct CpElement {
     PseudoElement            *pseudo;     /* this element's pseudo-elements asked about, a list */
     uint32_t                  pseudo_styled;   /* the closed match's css_match_result_pseudo_styled, kept by a shed */
     bool                      match_paid, cascaded_paid;   /* held closed or held once, whatever a shed released */
+    uint8_t                   subtree_boxes;   /* css_cascade_pass_subtree_boxes_hold's answer plus one, 0 for none */
     unsigned                  containers_asked;   /* one more than the sizing context css_cascade_pass_containers_hold
                                                      was last called in, 0 for none */
 } CpElement;
@@ -572,6 +573,19 @@ struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)
         layout_job_commit_end(&commit);
     }
     return slot->style;
+}
+
+bool css_cascade_pass_subtree_boxes_held(lxb_dom_element_t *el, bool *out)
+{
+    const CpElement *slot = cp_slot(cp_held(), el);
+
+    *out = slot->subtree_boxes == 2;
+    return slot->subtree_boxes != 0;
+}
+
+void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has)
+{
+    cp_slot(cp_held(), el)->subtree_boxes = has ? 2 : 1;
 }
 
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el)

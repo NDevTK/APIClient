@@ -33,7 +33,19 @@ typedef enum {
     /* css-text-3 §4.2 "Tab Character Size: the tab-size property": "the specified number or absolute length" */
     CSS_COMPUTED_SHAPE_TAB_SIZE,
     /* CSS Color 4 §15's computed `<color>`: a colour, or the keyword `currentcolor`, a `CssStyleColor` */
-    CSS_COMPUTED_SHAPE_COLOR
+    CSS_COMPUTED_SHAPE_COLOR,
+    /* css-grid-1 §8.3's "specified keyword, identifier, and/or integer": a CssGridLine (core/css/css_grid_placement.h) */
+    CSS_COMPUTED_SHAPE_GRID_LINE,
+    /* css-grid-1 §7.7's "specified keyword(s)": a CssGridAutoFlow */
+    CSS_COMPUTED_SHAPE_GRID_AUTO_FLOW,
+    /* css-transforms-1 §3's `none` or `<transform-list>` with lengths absolute: a CssTransformList */
+    CSS_COMPUTED_SHAPE_TRANSFORM_LIST,
+    /* css-transforms-2 §5's `none` or the one function translate, rotate or scale equals: a CssTransformFunction */
+    CSS_COMPUTED_SHAPE_TRANSFORM_FUNCTION,
+    /* css-transforms-1 §4's and css-transforms-2 §9's position with a Z offset: a CssTransformOrigin */
+    CSS_COMPUTED_SHAPE_ORIGIN,
+    /* css-transforms-2 §8's "the keyword none or an absolute length": a CssPerspective */
+    CSS_COMPUTED_SHAPE_PERSPECTIVE
 } CssComputedShape;
 
 /* The range a property's grammar admits for its numeric values, which css-values-4 §9.1 "Numeric Functions"
@@ -145,6 +157,20 @@ typedef enum {
     X(SCROLLBAR_WIDTH,     "scrollbar-width",     LXB_CSS_PROPERTY_SCROLLBAR_WIDTH, KEYWORD, ALL, SCROLLBAR_WIDTH) \
     X(RESIZE,              "resize",              LXB_CSS_PROPERTY_RESIZE,         KEYWORD, ALL, RESIZE)          \
     X(TEXT_RENDERING,      "text-rendering",      LXB_CSS_PROPERTY_TEXT_RENDERING, KEYWORD, ALL, TEXT_RENDERING)  \
+    X(TRANSFORM_BOX,       "transform-box",       LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, TRANSFORM_BOX)       \
+    X(TRANSFORM_STYLE,     "transform-style",     LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, TRANSFORM_STYLE)     \
+    X(TRANSFORM,           "transform",           LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_LIST, ALL, NONE)         \
+    X(TRANSLATE,           "translate",           LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_FUNCTION, ALL, NONE)     \
+    X(ROTATE,              "rotate",              LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_FUNCTION, ALL, NONE)     \
+    X(SCALE,               "scale",               LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_FUNCTION, ALL, NONE)     \
+    X(TRANSFORM_ORIGIN,    "transform-origin",    LXB_CSS_PROPERTY__UNDEF,        ORIGIN, ALL, NONE)                 \
+    X(PERSPECTIVE_ORIGIN,  "perspective-origin",  LXB_CSS_PROPERTY_PERSPECTIVE_ORIGIN, ORIGIN, ALL, NONE)                 \
+    X(PERSPECTIVE,         "perspective",         LXB_CSS_PROPERTY__UNDEF,        PERSPECTIVE, NON_NEGATIVE, NONE)   \
+    X(GRID_ROW_START,      "grid-row-start",      LXB_CSS_PROPERTY__UNDEF,         GRID_LINE, ALL, NONE)          \
+    X(GRID_ROW_END,        "grid-row-end",        LXB_CSS_PROPERTY__UNDEF,         GRID_LINE, ALL, NONE)          \
+    X(GRID_COLUMN_START,   "grid-column-start",   LXB_CSS_PROPERTY__UNDEF,         GRID_LINE, ALL, NONE)          \
+    X(GRID_COLUMN_END,     "grid-column-end",     LXB_CSS_PROPERTY__UNDEF,         GRID_LINE, ALL, NONE)          \
+    X(GRID_AUTO_FLOW,      "grid-auto-flow",      LXB_CSS_PROPERTY__UNDEF,         GRID_AUTO_FLOW, ALL, NONE)     \
     CSS_PROPERTY_TEXT_LIST(X)
 
 /* The text-shaped rows. Which `Computed value:` line each derives, and which algorithm reads it, is stated at
@@ -154,19 +180,10 @@ typedef enum {
     X(WHITE_SPACE,         "white-space",         LXB_CSS_PROPERTY_WHITE_SPACE,    TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN,          "text-align",          LXB_CSS_PROPERTY_TEXT_ALIGN,     TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN_LAST,     "text-align-last",     LXB_CSS_PROPERTY_TEXT_ALIGN_LAST, TEXT, ALL, UNTYPED)            \
-    X(TRANSFORM,           "transform",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(CONTAIN,             "contain",             LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(WILL_CHANGE,         "will-change",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(CONTAINER_TYPE,      "container-type",      LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(CONTAINER_NAME,      "container-name",      LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(TRANSFORM_BOX,       "transform-box",       LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(TRANSFORM_ORIGIN,    "transform-origin",    LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(TRANSLATE,           "translate",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(ROTATE,              "rotate",              LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(SCALE,               "scale",               LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(PERSPECTIVE,         "perspective",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(PERSPECTIVE_ORIGIN,  "perspective-origin",  LXB_CSS_PROPERTY_PERSPECTIVE_ORIGIN, TEXT, ALL, UNTYPED)        \
-    X(TRANSFORM_STYLE,     "transform-style",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(OPACITY,             "opacity",             LXB_CSS_PROPERTY_OPACITY,        TEXT, ALL, UNTYPED)            \
     X(UNICODE_BIDI,        "unicode-bidi",        LXB_CSS_PROPERTY_UNICODE_BIDI,   TEXT, ALL, UNTYPED)            \
     X(TEXT_DECORATION_LINE, "text-decoration-line", LXB_CSS_PROPERTY_TEXT_DECORATION_LINE, TEXT, ALL, UNTYPED) \
@@ -268,6 +285,12 @@ const char *css_property_name(CssPropertyId id);
 CssComputedShape css_property_shape(CssPropertyId id);
 CssValueRange css_property_range(CssPropertyId id);
 CssKeywordSet css_property_keywords(CssPropertyId id);
+
+/* css-cascade-5 §7.2 "Inheritance"'s `Inherited:` line of the row. */
+bool css_property_id_inherited(CssPropertyId id);
+
+/* css-cascade-5 §7.1 "Initial Values"' value of a KEYWORD row. */
+CssKeyword css_property_initial_keyword(CssPropertyId id);
 
 /* Does lexbor's property registry parse the row's declarations? FALSE for a row whose registry column is
    __UNDEF, whose declarations reach the cascade as raw tokens for core/css/css_shorthand.c to validate. */

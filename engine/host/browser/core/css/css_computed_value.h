@@ -81,6 +81,7 @@
 #include "core/css/css_keyword.h"
 #include "core/css/css_gradient.h"
 #include "core/css/css_length.h"
+#include "core/css/css_property_id.h"
 #include "core/css/css_transform_function.h"
 #include "core/css/css_transform_origin.h"
 #include "core/css/font_metrics.h"
@@ -125,8 +126,8 @@ bool css_computed_will_change_names(lxb_dom_element_t *el, const char *property)
 bool css_computed_transform_box_is_content(lxb_dom_element_t *el);
 
 /* css-transforms-1 §4 "The transform-origin Property"'s computed value of `el`: two offsets from §5's reference
-   box corner, percentages left unresolved, and a Z offset. */
-CssTransformOrigin css_computed_transform_origin(lxb_dom_element_t *el);
+   box corner, percentages left unresolved, and a Z offset. Borrowed from `el`'s computed style. */
+const CssTransformOrigin *css_computed_transform_origin(lxb_dom_element_t *el);
 
 /* css-color-4 §3.3 "Transparency: the opacity property"'s computed value of `el`, a number in [0,1]. */
 double css_computed_opacity(lxb_dom_element_t *el);
@@ -145,34 +146,24 @@ bool css_computed_clip_region(lxb_dom_element_t *el, const CssPx box[4], CssPx o
 /* Whether css-transforms-2 §7 "The transform-style Property"'s computed value of `el` is `preserve-3d`. */
 bool css_computed_transform_style_is_preserve_3d(lxb_dom_element_t *el);
 
-/* css-transforms-2 §8 "The perspective Property"'s computed value of `el`, an absolute length; false for
-   `none`. */
-bool css_computed_perspective(lxb_dom_element_t *el, CssPx *out);
+/* css-transforms-2 §8 "The perspective Property"'s computed value: `none`, or an absolute length. */
+typedef struct {
+    bool  none;
+    CssPx depth;   /* zero under `none` */
+} CssPerspective;
+CssPerspective css_computed_perspective(lxb_dom_element_t *el);
 
-/* css-transforms-2 §9 "The perspective-origin Property"'s computed value of `el`: two offsets from the
-   reference box corner, percentages left unresolved, and a Z of 0. */
-CssTransformOrigin css_computed_perspective_origin(lxb_dom_element_t *el);
+/* css-transforms-2 §9 "The perspective-origin Property"'s computed value of `el`: two offsets from the reference box
+   corner, percentages left unresolved, and a Z of 0. Borrowed from `el`'s computed style. */
+const CssTransformOrigin *css_computed_perspective_origin(lxb_dom_element_t *el);
 
-/* css-transforms-2 §5's computed `translate`, `rotate` or `scale` (`name`) of `el` as the one function §5 makes
-   it equivalent to; false for `none`. */
-bool css_computed_individual_transform(lxb_dom_element_t *el, const char *name, CssTransformFunction *out);
+/* css-transforms-2 §5's computed `translate`, `rotate` or `scale` (`id`) of `el` as the one function §5 makes it
+   equivalent to, borrowed from its computed style; NULL for `none`, which a value outside the grammar computes to. */
+const CssTransformFunction *css_computed_individual_transform(lxb_dom_element_t *el, CssPropertyId id);
 
-/* css-transforms-1 §3 "The transform Property"'s COMPUTED VALUE AS THE PARSED LIST — the THIRD shape this
-   component answers, and it is an entry for the same reason `css_computed_line_height` and
-   `css_computed_border_spacing` are: text cannot carry it. §3's `Computed value:` line is "as specified, but
-   with lengths made absolute", and an absolutized length is a `CssPx` whose ENVIRONMENT SET (css_length.h) is
-   what `transform: translateX(10vw)` derives from — so handing a caller the SERIALIZATION and letting it
-   re-parse would drop the domain behind the number, which is the same fork `getComputedStyle(el).width < 768`
-   shares with `innerWidth < 768`. It is also the shape every consumer wants: §3.2 "Resolved value of
-   transform" post-multiplies the functions, §2 "The Transform Rendering Model" brackets that product with the
-   transform-origin, and INTERSECTION OBSERVER §3.2.9 "Calculate a target's Effective Transformation Matrix"
-   accumulates the result up a chain — none of the three wants a string.
-   FALSE IS §3's OTHER ARM AND A REAL ANSWER RATHER THAN A FAILURE: `none` is the `Initial:` value every
-   element no declaration reached computes, and it is also what CSS Syntax §2.2 "Error Handling" leaves behind
-   when a declaration does not match §7 "The Transform Functions"' grammar. The two are ONE answer here because
-   they are one computed value. TRUE with `*out` owned by the caller — release it with
-   `css_transform_list_free`. */
-bool css_computed_transform_list(lxb_dom_element_t *el, CssTransformList *out);
+/* css-transforms-1 §3 "The transform Property"'s computed value on `el`, "as specified, but with lengths made absolute",
+   borrowed from its computed style; NULL for `none`, which a value outside §7's grammar also computes to. */
+const CssTransformList *css_computed_transform_list(lxb_dom_element_t *el);
 
 /* css-grid-1 §7.2's computed track list of `name` — `grid-template-columns` or `grid-template-rows` — on `el`:
    lengths absolutized, percentages kept (§7.2.5 "Computed Value of a Track Listing"). False for `none`, its
@@ -200,10 +191,10 @@ typedef struct {
 } CssGridAutoFlow;
 CssGridAutoFlow css_computed_grid_auto_flow(lxb_dom_element_t *el);
 
-/* css-grid-1 §8.3's computed `name` — one of its four line-based placement properties — on `el`: "specified
+/* css-grid-1 §8.3's computed `id` — one of its four line-based placement properties — on `el`: "specified
    keyword, identifier, and/or integer", an `<integer>` math function resolved. The initial `auto`, which an
-   invalid declaration also computes to, is CSS_GRID_LINE_AUTO. `*out` owns its name: css_grid_line_free. */
-void css_computed_grid_line(lxb_dom_element_t *el, const char *name, CssGridLine *out);
+   invalid declaration also computes to, is CSS_GRID_LINE_AUTO. Its name is borrowed from `el`'s computed style. */
+CssGridLine css_computed_grid_line(lxb_dom_element_t *el, CssPropertyId id);
 
 /* The used letter and word spacing of `el`'s text: css-text-4 §8.2 "Tracking: the letter-spacing property" and §8.1
    "Word Spacing: the word-spacing property", zero for `normal`. */
@@ -219,6 +210,10 @@ bool css_computed_gap(lxb_dom_element_t *el, bool rows, CssLength *out);
    "pair of computed <length-percentage> values", the horizontal radius in out[0] and the vertical in out[1].
    `corner` is 0 to 3 in the shorthand's order: top-left, top-right, bottom-right, bottom-left. */
 void css_computed_border_radius(lxb_dom_element_t *el, int corner, CssLength out[2]);
+
+/* The computed value of any row's property as the text CSSOM §6.7.2 writes, from the typed value. A length is its
+   example, so the facts it derives from are the caller's to carry (CSSOM §9's resolved value does). OWNED. */
+char *css_computed_serialize(lxb_dom_element_t *el, CssPropertyId id);
 
 /* THE COMPUTED VALUE of a LENGTH-VALUED property on `el` — CSS 2.1 §8.3, §8.4, §10.2 and §10.5's one line,
    "the percentage as specified or the absolute length", plus css-backgrounds-3 §3.3's snapped border widths.
