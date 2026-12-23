@@ -1,13 +1,13 @@
 /* SVG 2's geometry of an element in its user coordinate system: its attributes in user units (§8.9 "Units"), a
  * basic shape's or path's equivalent path (§9 "Paths", §10 "Basic Shapes"), §8.6's viewBox, the nearest SVG
- * viewport's size, §8.10 "Bounding boxes"' object bounding box, and css-transforms-1 §5 "Transform reference box:
+ * viewport's size, and css-transforms-1 §5 "Transform reference box:
  * the transform-box property"'s reference box for an SVG element without associated CSS layout box. Read by the
  * painter (core/paint/svg_paint.c) and by the transform (core/css/css_transform_matrix.c), so a shape has one
  * geometry in both. Blink's LayoutSVGShape, SVGViewportResolver and TransformHelper::ComputeReferenceBox. */
-/* Named residual. Not covered: §8.10's stroke bounding box of a stroked element, the object bounding box of a
- * container other than `g` and `a`, and the viewport of an element inside a `symbol`, each refused by name. Next
- * diff builds: the stroke bounding box. How its absence would show: a page aborting at the refusal of a stroked
- * element whose transform-box is stroke-box or border-box. */
+/* Named residual. Not covered: §8.10's stroke bounding box of a stroked element and the viewport of an element inside a
+ * `symbol`, each refused by name; and §7 "Geometry Properties"' `x`, `y`, `cx`, `cy`, `r`, `rx` and `ry` in a style sheet, the
+ * attributes alone being read. Next diff builds: the stroke bounding box. How its absence would show: a page aborting at the
+ * refusal of a stroked element whose transform-box is stroke-box or border-box. */
 #ifndef ENGINE_HOST_BROWSER_CORE_SVG_SVG_GEOMETRY_H
 #define ENGINE_HOST_BROWSER_CORE_SVG_SVG_GEOMETRY_H
 
@@ -17,6 +17,7 @@
 
 #include "core/graphics/raster_path.h"
 #include "core/svg/svg_length.h"
+#include "core/svg/svg_matrix.h"
 
 /* Whether `el`'s local name is `name`. */
 bool svg_geometry_name_is(lxb_dom_element_t *el, const char *name);
@@ -32,6 +33,12 @@ double svg_geometry_size(lxb_dom_element_t *el, const char *name, double vw, dou
 /* SVG 2 §8.6 "The ‘viewBox’ attribute" of `el` into `vb` (min-x, min-y, width, height); false when absent or in
    error. */
 bool svg_geometry_viewbox(lxb_dom_element_t *el, double vb[4]);
+
+/* SVG 2 §8.2 "Computing the equivalent transform of an SVG viewport" for an element at (ex, ey) of size ew × eh
+   with `vb`, under its preserveAspectRatio (§8.7: `none | x(Min|Mid|Max)Y(Min|Mid|Max)` and `meet | slice`,
+   default `xMidYMid meet`; a value in error is the default). */
+SvgMatrix svg_geometry_viewport_transform(lxb_dom_element_t *el, double ex, double ey, double ew, double eh,
+                                          const double vb[4]);
 
 /* Whether SVG element `el` is one of SVG 2 §3.2.1's renderable elements (no other element is rendered), and whether
    it is one of §9's and §10's shapes. */
