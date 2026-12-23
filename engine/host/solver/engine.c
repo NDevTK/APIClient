@@ -20614,6 +20614,7 @@ int engine_runnable(void) {
 }
 
 int64_t engine_service_work(void) { return g_service_work; }
+void engine_slice_spend(uint64_t units) { g_slice_walk += (int64_t)units; }
 int64_t engine_work_retired(void) { return g_service_work + (int64_t)JS_FlowPeekRetiredWork(); }
 
 #if APICLIENT_DEV

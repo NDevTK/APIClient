@@ -861,6 +861,9 @@ int64_t engine_row_compile_work(void);
 /* The same counter plus the running flow's standing, unbanked count: the instance's whole retired work at this
    instant, so a bracket's two readings differ by exactly the work done between them. */
 int64_t engine_work_retired(void);
+/* `units` of work done inside a step that no clock moves for: they spend the open slice, so a step that rests on them hands the
+   thread over no later than one whose work its path retires. */
+void engine_slice_spend(uint64_t units);
 /* Issue a synchronous request only the host can answer (see engine.c) and return its id; the asking step
    machine returns JS_STEP_YIELD and the flow suspends until the answer lands while siblings run. The id is the
    rendezvous, never the request text: the answer is computed under the asking flow's world, so two identical

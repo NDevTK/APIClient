@@ -15,6 +15,7 @@
 #include "core/css/css_style_declaration.h"
 #include "core/dom/pseudo_element.h"
 #include "core/layout/block_flow.h"   /* the drive loop a residency span computes paid questions on */
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/layout_question.h"
 #include "core/timing/thread_work.h"
@@ -53,13 +54,14 @@ typedef struct {
    (layout_job_shed). `reads` is the context reads its
    body made, which a paid key keeps, since a re-derivation in a residency span counts none. `ctx` is the sizing context
    the answer holds in, or LJ_ANY_CTX for one whose body read and wrote nothing a context decides, and `at` the context
-   it was computed in. */
+   it was computed in. `cost` is its node (core/layout/layout_cost.h). */
 #define LJ_ANY_CTX UINT_MAX
 typedef struct {
     const lxb_dom_element_t *el;
     LayoutQuestionKind       kind;
     unsigned                 code;
     unsigned                 ctx, at;
+    LayoutCostNode           cost;
     uint64_t                 gen;
     uint64_t                 rest;
     uint64_t                 reads;
@@ -90,6 +92,7 @@ typedef struct LjRun {
     LayoutJobCommit *commit;
     LayoutJobReads  *reading;
     LayoutJobHold   *hold;
+    uint32_t      scopes;   /* the cost scopes open as it began, its question's not among them */
     int64_t       live, kept;
 } LjRun;
 
@@ -129,7 +132,7 @@ struct LayoutJob {
     unsigned  drives;    /* drives open on this job */
     size_t    rules;     /* style rules a resting drive's author matches may still test in this activation */
     size_t    emits;     /* rules its author origin's emission may still write in this activation */
-    int64_t   work_end;     /* the engine work count at which a resting drive's activation has spent its work */
+    int64_t   work_end;     /* the count of the thread's work (lj_work) at which a resting drive's activation has spent its own */
     bool      resting;   /* a resting drive is open, as the job's outermost */
     bool      undrained; /* …and its begin spent an allowance computing the last activation's questions */
     LjSlot   *memo;
@@ -157,6 +160,7 @@ struct LayoutJob {
     CssCascadeRecord    cascade;     /* core/css/css_cascade_pass.h's cascaded values, for this job */
     CountersAttachmentRecord counters; /* core/layout/counters_attachment_context.h's walks, for this job */
     ControlTextRecord   control_texts; /* core/layout/control_text.h's texts, for this job; a shed keeps them */
+    LayoutCosts         costs;       /* core/layout/layout_cost.h's nodes; a shed keeps them */
     LineBoxRecord       line_boxes;  /* core/layout/line_box.h's fills, for this job */
     IntrinsicSizeRecord intrinsic;   /* core/layout/intrinsic_size.h's measurements, for this job */
     IntrinsicSizeRecord shared;      /* the run answers no grid row context decided, which every context serves */
@@ -367,6 +371,7 @@ static void lj_push_stacked(LayoutJob *job, LayoutQuestion q, unsigned key)
 
     DCHECK(!s->open && s->a == NULL, "a stacked layout question was pushed that is on the stack or answered already");
     s->open = true;
+    if (s->cost == 0) s->cost = layout_cost_new();
     lj_entry_push(job, q, key);
 }
 
@@ -403,6 +408,7 @@ static void lj_release(LayoutJob *job)
     line_box_record_release(&job->line_boxes);
     intrinsic_size_record_release(&job->intrinsic);
     intrinsic_size_record_release(&job->shared);
+    layout_costs_release(&job->costs);
     free(job->stack);
     free(job->memo);
     lj_answers_free(job);
@@ -770,6 +776,11 @@ CountersAttachmentRecord *layout_job_counters(void)
     return g_entered != NULL ? &g_entered->counters : NULL;
 }
 
+LayoutCosts *layout_job_costs(void)
+{
+    return g_entered != NULL ? &g_entered->costs : NULL;
+}
+
 ControlTextRecord *layout_job_control_texts(void)
 {
     return g_entered != NULL ? &g_entered->control_texts : NULL;
@@ -911,6 +922,12 @@ bool layout_job_flex_lines_sizing(const lxb_dom_element_t *container)
 
 /* ---- the drive ------------------------------------------------------------------------------------------ */
 
+/* The work the thread has done: what paths retired, and what was computed for answers none has paid for. */
+static int64_t lj_work(void)
+{
+    return engine_work_retired() + layout_cost_ahead();
+}
+
 void layout_job_drive_begin_at(LayoutJobDrive *d, const char *file, int line, struct apiclient_gap_site *gap)
 {
     LayoutJob *job = lj_current();
@@ -957,7 +974,7 @@ bool layout_job_drive_begin_resting(LayoutJobDrive *d)
     job->drives++;
     job->rules = rest_unit_items(REST_UNIT_CASCADE_RULES);
     job->emits = rest_unit_items(REST_UNIT_CASCADE_EMITS);
-    job->work_end = engine_work_retired() + (int64_t)rest_unit_items(REST_UNIT_LAYOUT_WORK);
+    job->work_end = lj_work() + (int64_t)rest_unit_items(REST_UNIT_LAYOUT_WORK);
     job->resting = true;
     job->undrained = !block_flow_drive_deferred(d);
     return !job->undrained;
@@ -968,7 +985,7 @@ bool layout_job_drive_begin_resting(LayoutJobDrive *d)
    (core/timing/thread_work.h), so an activation rests at the first check after it has charged its allowance. */
 static bool lj_allowance_spent(const LayoutJob *job)
 {
-    return job->rules == 0 || job->emits == 0 || layout_job_declined(job) || engine_work_retired() >= job->work_end;
+    return job->rules == 0 || job->emits == 0 || layout_job_declined(job) || lj_work() >= job->work_end;
 }
 
 bool layout_job_drive_pending(const LayoutJobDrive *d)
@@ -1283,6 +1300,7 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
         fresh->checking = true;
         fresh->flow = job->flow;
         fresh->cascade.after_change = job->cascade.after_change;
+        fresh->costs.unpriced = APICLIENT_UNPRICED_DEPTH();
         g_entered = fresh;
         lj_contexts_enter_as(job, job->ctx);
         layout_job_drive_begin(&d);
@@ -1336,6 +1354,7 @@ bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out)
            "a layout question was peeked with no element, no parameter or nowhere to put the answer");
     s = lj_find(job, q);
     if (s == NULL || s->a == NULL) return false;
+    layout_cost_read(s->cost);
     *out = *s->a;
     return true;
 }
@@ -1363,6 +1382,7 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
         if (s->rest < job->rests) METRIC_ADD(served_across_rest, 1);
         if (s->reads != 0) layout_job_context_taint();
         lj_check_served(job, q, s);
+        layout_cost_read(s->cost);
         *out = *s->a;
         return true;
     }
@@ -1390,6 +1410,7 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
         METRIC_ADD(stacked_served, 1);
         if (bf) METRIC_ADD(bf_served, 1);
         if (s->reads != 0) layout_job_context_taint();
+        layout_cost_read(s->cost);
         *out = *s->a;
         return true;
     }
@@ -1449,8 +1470,11 @@ static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
                "ask when it was paid for");
         s->reads = e->reads + (job->taints - e->reads_at);
         if (s->reads == 0) {
+            const LayoutCostNode cost = s->cost;
+
             s->open = false;
             s = lj_slot_for_write(job, e->q, LJ_ANY_CTX);
+            if (s->cost == 0) s->cost = cost;
         }
         s->paid = true;
         s->at = e->ctx;
@@ -1466,7 +1490,6 @@ static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
     job->n--;
     job->nest--;
     job->ctx = e->outer;
-    thread_work_charge(THREAD_WORK_LAYOUT_BOX, 1);
 }
 
 /* The computing body at `at` answered "not yet" or read an unanswered question. */
@@ -1692,10 +1715,12 @@ void layout_job_body_run(LayoutQuestion q, size_t at, LayoutBody body)
     LjRun run;
     LayoutAnswer a;
     ThreadWorkSpan tw;
+    LayoutCostNode cost;
     bool done, missed = false;
 
     DCHECK(at + 1 == job->n && job->stack[at].state == LJ_COMPUTING, "a layout body was run that is not the computing "
                                                                      "question its drive took");
+    cost = lj_probe(job->memo, job->memo_cap, job->gen, q, job->stack[at].key)->cost;
     memset(&a, 0, sizeof a);
     job->stack[at].resumed = false;
     run.outer = job->run;
@@ -1705,7 +1730,9 @@ void layout_job_body_run(LayoutQuestion q, size_t at, LayoutBody body)
     run.commit = job->commit;
     run.reading = job->reading;
     run.hold = job->hold;
+    run.scopes = layout_cost_scopes();
     job->run = &run;
+    layout_cost_open(cost);
     thread_work_begin(&tw);
 #if APICLIENT_DEV
     run.live = lj_live(job);
@@ -1721,7 +1748,10 @@ void layout_job_body_run(LayoutQuestion q, size_t at, LayoutBody body)
             if (job->stack[i].state == LJ_SUSPENDED) job->stack[n++] = job->stack[i];
         job->n = n;
         job->ctx = job->stack[at].ctx;
+        layout_cost_unwind(run.scopes + 1);
     }
+    if (done) thread_work_charge(THREAD_WORK_LAYOUT_BOX, 1);
+    layout_cost_close(cost, done);
     DCHECK(job->run == &run && job->commit == run.commit && job->reading == run.reading && job->hold == run.hold,
            "a layout body ended with a commit, an activation or a hold open");
     DCHECKF(job->scratch == run.scratch, "a layout body ended holding the scratch block %s:%d asked for; its frame "

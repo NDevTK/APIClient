@@ -70,6 +70,7 @@
 #include "core/css/css_cascade_pass.h"
 #include "core/layout/control_text.h"
 #include "core/layout/counters_attachment_context.h"
+#include "core/layout/layout_cost.h"
 #include "core/dom/selector_match.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/layout_question.h"
@@ -160,8 +161,9 @@ union LayoutAnswer {
    where it may not be kept. Both are the one door in every world, and layout_job.c's lj_outlives_task the one place
    that says how long it is kept. A step that takes one while another of its flow holds it gets an empty job, and the
    last released is kept. `release` asserts the job is not entered, no drive is open and no question is computing.
-   What a path has paid for is in the job, so it is a function of the path: a replay charges the same, and a flow
-   holding one is re-executed and not written as a flow graph (solver/cold.c). */
+   Computing an answer moves no clock: the path pays for one, and for what it was computed from, when a step reads it
+   (core/layout/layout_cost.h). What it has paid for is in the job, so it is a function of the path: a replay pays the
+   same, and a flow holding one is re-executed and not written as a flow graph (solver/cold.c). */
 /* What the layout's answers read, beside the tree and the cascade: the initial containing block, an image's and a style image's
    natural size, a font's face, a control's value and an option's selectedness, a shadow root and a slot's assigned
    nodes, and an animation's effect at the timeline's time. Each write of one is a visual update
@@ -257,6 +259,8 @@ size_t layout_job_shed(LayoutJob *job);
 FlowPlacementRecord *layout_job_placement(void);
 /* The same for css-cascade-5 §4.2's cascaded-value record (core/css/css_cascade_pass.h). */
 CssCascadeRecord *layout_job_cascade(void);
+/* What the held job's answers cost (core/layout/layout_cost.h), or NULL where no job is entered. */
+LayoutCosts *layout_job_costs(void);
 /* The held job's counters walks (core/layout/counters_attachment_context.h), or NULL where no job is entered. */
 CountersAttachmentRecord *layout_job_counters(void);
 /* The texts the held job's form controls show (core/layout/control_text.h), or NULL where no job is entered. */

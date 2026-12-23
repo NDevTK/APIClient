@@ -4,6 +4,7 @@
 #include "solver/rest_unit.h"
 
 #include "solver/engine.h"     /* ENGINE_QUANTUM_WORK and the work counter: the ceiling is the scheduler's slice */
+#include "core/layout/layout_cost.h"
 #include "solver/quantum.h"    /* quantum_slice_work: the slice in force, which layout's unit is a share of */
 #include "check.h"
 #include "core/timing/thread_work.h"   /* the host work an overrun reports, by kind */
@@ -160,7 +161,7 @@ void rest_unit_begin(RestUnitKind kind)
            "and returns to the frontier");
     g_rest_open    = 1;
     g_rest_kind    = kind;
-    g_rest_mark_work = engine_work_retired();
+    g_rest_mark_work = engine_work_retired() + layout_cost_ahead();
     thread_work_census(&g_rest_mark_tw);
 #else
     (void)kind;
@@ -173,7 +174,8 @@ void rest_unit_begin(RestUnitKind kind)
    unit's input, so no load moves it. */
 static void ru_overrun_check(void)
 {
-    int64_t spent = engine_work_retired() - g_rest_mark_work;
+    /* What the path pays for an answer was done before it paid. */
+    int64_t spent = engine_work_retired() + layout_cost_ahead() - g_rest_mark_work;
     ThreadWorkCensus tw;
 
     if (spent < ENGINE_QUANTUM_WORK || rest_unit_items(g_rest_kind) <= 1)

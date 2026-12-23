@@ -681,26 +681,26 @@ IntrinsicInlineSizes flex_intrinsic_inline_sizes(lxb_dom_element_t *el)
     if (!w->sized) {
         uint64_t taints = layout_job_context_taints();
 
+        if (w->sized_cost == 0) w->sized_cost = layout_cost_new();
+        layout_cost_open(w->sized_cost);
         w->sizes = fis_inline_sizes(el);
         w->sized = true;
         w->pure = layout_job_context_taints() == taints;
         thread_work_charge(THREAD_WORK_LAYOUT_BOX, 1);
+        layout_cost_close(w->sized_cost, true);
     } else if (!w->pure) {
         /* A held pair a grid row context decided is a context read for its reader. */
         layout_job_context_taint();
     }
+    layout_cost_read(w->sized_cost);
     out = w->sizes;
     return out;
 }
 
-bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
+static bool fis_inline_sizes_steps(lxb_dom_element_t *el, IntrinsicSizeWalk *w)
 {
-    IntrinsicSizeWalk *w;
     bool column_lines;
 
-    DCHECK(el != NULL, "css-flexbox-1 §9.9's intrinsic sizes were asked for with no element");
-    w = intrinsic_size_walk_of(el);
-    if (w->answered) return true;
     /* §4's child list as both of the read's walks enumerate it (`fis_main_sizes`, `fis_cross_sizes`): each
        reads an element item's inline sizes and a text sequence's run, so one walk asks for both. A multi-line
        column container's lines also read every item's block size (`fis_line_items`), asked here too. */
@@ -743,8 +743,23 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
         w->at = next;
         layout_job_line_items_charge(1);
     }
-    w->answered = true;
     return true;
+}
+
+bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
+{
+    IntrinsicSizeWalk *w;
+
+    DCHECK(el != NULL, "css-flexbox-1 §9.9's intrinsic sizes were asked for with no element");
+    w = intrinsic_size_walk_of(el);
+    if (!w->answered) {
+        if (w->ask_cost == 0) w->ask_cost = layout_cost_new();
+        layout_cost_open(w->ask_cost);
+        w->answered = fis_inline_sizes_steps(el, w);
+        layout_cost_close(w->ask_cost, w->answered);
+    }
+    if (w->answered) layout_cost_read(w->ask_cost);
+    return w->answered;
 }
 
 /* Each in-flow item's block size asked (a non-replaced element's automatic height, a replaced one's ratio

@@ -4,6 +4,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/timing/event_loop.h"
+#include "core/layout/layout_cost.h"
 #include "core/timing/thread_work.h"
 #include "solver/quantum.h"
 #include "solver/rest_unit.h"
@@ -155,6 +156,7 @@ static const uint64_t PER_KIB[THREAD_WORK_N] = {
     [THREAD_WORK_TEXT_SHAPE] = THREAD_WORK_UNITS_PER_KI_TEXT_SHAPE,
     [THREAD_WORK_STRING_DOMAIN] = THREAD_WORK_UNITS_PER_KI_DOMAIN_WORDS,
     [THREAD_WORK_CANVAS_RASTER] = THREAD_WORK_UNITS_PER_KI_CANVAS_PIXELS,
+    [THREAD_WORK_LAYOUT] = THREAD_WORK_UNITS_PER_KI_LAYOUT_UNITS,
     [THREAD_WORK_SHEET_EMIT] = THREAD_WORK_UNITS_PER_KI_EMITTED_RULES,
 };
 
@@ -172,6 +174,16 @@ void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
     uint64_t units;
 
     units = thread_work_price(kind, bytes);
+    /* Work of an answer a layout job holds is that answer's, and a path pays for it when it reads one. It is the thread's all
+       the same: the slice spends it and the host is offered its turn. */
+    if (layout_cost_take(units)) {
+        if (APICLIENT_UNPRICED_OPEN()) return;
+        g_charged_input[kind] += bytes;
+        rest_unit_charged();
+        engine_slice_spend(units);
+        quantum_step_turn_point(QUANTUM_TURN_HOST_WORK, units);
+        return;
+    }
     if (APICLIENT_UNPRICED_OPEN()) return;
     /* Each charge offers the host its turn after the work it charges (solver/quantum.h): a residency span retires
        nothing on the flow's clock, so the slice's budget never ends it and only the turn hands the thread back. */
@@ -189,6 +201,17 @@ void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
     g_charged_units[kind] += units;
     if (units != 0) JS_FlowRetireWork(units);
     rest_unit_charged();
+    quantum_step_turn_point(QUANTUM_TURN_HOST_WORK, units);
+}
+
+void thread_work_pay(uint64_t units)
+{
+    DCHECK_PRICED("a path paid for a layout answer inside an assert's condition or a dev build's second derivation");
+    if (units == 0) return;
+    g_charged += units;
+    g_charged_input[THREAD_WORK_LAYOUT] += units;
+    g_charged_units[THREAD_WORK_LAYOUT] += units;
+    JS_FlowRetireWork(units);
     quantum_step_turn_point(QUANTUM_TURN_HOST_WORK, units);
 }
 
