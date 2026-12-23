@@ -63,7 +63,8 @@ typedef enum {
    against the token before it, which §12.10.1 answers from the previous token and from whether a
    LineTerminator separates them. Carried on the hole because the scan is the only thing that knows them and
    construct is the only thing that needs them. */
-typedef struct { HoleState st; int esc; int owed; int close; int prev; int sol; } Hole;
+/* `key` says the hole's token is where an object literal reads a property name. */
+typedef struct { HoleState st; int esc; int owed; int close; int prev; int sol; int key; } Hole;
 
 /* WHAT THE PREVIOUS INPUT ELEMENT DECIDES ABOUT A `/`. §12 opens with the reason this exists: "There are
    several situations where the identification of lexical input elements is sensitive to the syntactic grammar
@@ -74,30 +75,74 @@ typedef struct { HoleState st; int esc; int owed; int close; int prev; int sol; 
    is a lookahead heuristic for `js_parse_skip_parens_token`, not the real parse, which asks the parser.) */
 enum { PREV_NONE = 0, PREV_OPERAND, PREV_OPERATOR, PREV_AMBIG };
 
+/* What stands open around the hole: one entry a bracket, the program itself the first. The kind of a brace and of a
+   parenthesis follows from the token before it, and it decides what a token after the closing one may be, so a `/` after
+   `)` or `}` is told apart as the parser tells it. */
+typedef enum {
+    NEST_PROGRAM = 0,   /* no bracket */
+    NEST_PAREN,         /* a call, a group or a parameter list */
+    NEST_HEAD,          /* §14's `if`, `while`, `with`, `switch` or `catch` head */
+    NEST_FOR,           /* §14.7.4's `for` head */
+    NEST_BRACKET,
+    NEST_OBJECT,        /* §13.2.5 Object Initializer */
+    NEST_BLOCK,         /* §14.2 Block, also the body of a statement */
+    NEST_SWITCH,        /* §14.12's CaseBlock */
+    NEST_FUNCTION,      /* the body of a function, a method or an arrow function */
+    NEST_CLASS,
+    NEST_SUBST          /* §12.9.6 a template's substitution */
+} NestKind;
+typedef struct {
+    NestKind    kind;
+    const char *word;    /* the keyword the bracket belongs to, "" for none */
+    int         quest;   /* `?` with their `:` still owed */
+    int         label;   /* a `case` or `default` with its `:` still owed */
+    int         clas;    /* a class head whose body is still owed */
+    int         decl;    /* the function or class begun last in here began a statement */
+    const char *body;    /* the statement begun last in here is the body, without a block, of this keyword's; or NULL */
+    int         stands;  /* the bracket stands as its own statement: a declaration's body */
+} Nest;
+
 typedef struct {
     const char *s;
     size_t      n, at;
     int         prev;
     int         sol;      /* no token yet on this line — Annex B.1.1's `-->` is a comment only there */
-    int         brace;    /* §12.8 `{` depth inside the innermost template substitution (or at top level) */
-    int        *tpl;      /* the brace depth each open §12.9.6 substitution suspends — GROWABLE, never a fixed
-                             stack: a template's nesting depth is the PAGE's data, so a fixed one is a bound */
-    int         ntpl, tplcap;
+    int         stmt;     /* the next token begins a statement */
+    int         key;      /* the next token begins a property of the object literal */
+    int         member;   /* the last token was `.` or `?.`, after which any word is a name */
+    int         arrow;    /* the last token was `=>` */
+    const char *word;     /* the keyword the last token was, or "" */
+    const char *head;     /* where the last token closed a head, its keyword, or "" for another `)`; NULL otherwise */
+    Nest       *nest;     /* the open brackets, outermost first */
+    int         nn, ncap;
 } Scan;
 
-static void tpl_push(Scan *z, int brace) {
-    if (z->ntpl >= z->tplcap) {
-        z->tplcap = z->tplcap ? z->tplcap * 2 : 8;
-        z->tpl = realloc(z->tpl, (size_t)z->tplcap * sizeof(int));
-        CHECK(z->tpl, "solve_js: OOM recording a template substitution's suspended brace depth");
+static Nest *nest_top(const Scan *z) { return &z->nest[z->nn - 1]; }
+static void nest_open(Scan *z, NestKind kind, const char *word, int stands) {
+    if (z->nn >= z->ncap) {
+        z->ncap = z->ncap ? z->ncap * 2 : 8;
+        z->nest = realloc(z->nest, (size_t)z->ncap * sizeof *z->nest);
+        CHECK(z->nest, "solve_js: OOM recording a program's open brackets");
     }
-    z->tpl[z->ntpl++] = brace;
+    z->nest[z->nn++] = (Nest){ .kind = kind, .word = word, .stands = stands };
 }
-static int tpl_pop(Scan *z) {
-    DCHECK(z->ntpl > 0, "a §12.9.6 TemplateSubstitutionTail was closed with no substitution open — the caller "
-                        "tests the same stack before deciding this `}` is a tail, so an empty pop means the two "
-                        "tests disagree");
-    return z->tpl[--z->ntpl];
+static void scan_begin(Scan *z, const char *s, size_t n, size_t at) {
+    *z = (Scan){ .s = s, .n = n, .at = at, .prev = PREV_NONE, .sol = 1, .stmt = 1, .word = "" };
+    nest_open(z, NEST_PROGRAM, "", 0);
+}
+static void scan_end(Scan *z) { free(z->nest); }
+
+/* Whether statements stand directly inside `kind`, rather than an expression's parts. */
+static int nest_holds_statements(NestKind kind) {
+    return kind == NEST_PROGRAM || kind == NEST_BLOCK || kind == NEST_SWITCH || kind == NEST_FUNCTION;
+}
+
+/* A token has been read that leaves `prev` behind it. */
+static void token_read(Scan *z, int prev) {
+    z->prev = prev;
+    z->sol = z->stmt = z->key = z->member = z->arrow = 0;
+    z->word = "";
+    z->head = NULL;
 }
 
 /* §12.2 Table 31 (WhiteSpace) and §12.3 (LineTerminator), DECODED rather than assumed. U+2028 and U+2029 end a
@@ -423,13 +468,9 @@ static size_t punct_len(const char *s, size_t n, size_t i) {
     return 0;
 }
 
-/* WHAT A PUNCTUATOR LEAVES BEHIND for the next `/`. `)` is the classic undecidable one — `if (x) /re/.test(y)`
-   against `(a)/b/c` — so it is AMBIGUOUS and crashes rather than guessing. `]` and the update operators are
-   not: a RegularExpressionLiteral is not a valid assignment target, so `++` and `--` here can only be postfix
-   and a `/` after either can only be division. */
+/* What a punctuator leaves behind for the next `/`; the brackets are the caller's. A RegularExpressionLiteral is not a
+   valid assignment target, so `++` and `--` before one can only be postfix. */
 static int punct_prev(const char *p, size_t l) {
-    if (l == 1 && *p == ')') return PREV_AMBIG;
-    if (l == 1 && *p == ']') return PREV_OPERAND;
     if (l == 2 && (!memcmp(p, "++", 2) || !memcmp(p, "--", 2))) return PREV_OPERAND;
     return PREV_OPERATOR;
 }
@@ -458,6 +499,94 @@ static int word_prev(const char *p, size_t l) {
     return PREV_OPERAND;   /* an IdentifierReference; a `/` after one is §12.8's DivPunctuator */
 }
 
+/* The keywords a bracket after them, or a statement, is read by, as static strings; "" for any other word. */
+static const char *word_kept(const char *p, size_t l) {
+    static const char *const KEPT[] = { "if", "while", "with", "switch", "catch", "for", "do", "else", "try", "finally" };
+    int i;
+
+    for (i = 0; i < (int)(sizeof KEPT / sizeof KEPT[0]); i++)
+        if (strlen(KEPT[i]) == l && !memcmp(KEPT[i], p, l)) return KEPT[i];
+    return "";
+}
+static int word_is(const char *p, size_t l, const char *w) { return strlen(w) == l && !memcmp(p, w, l); }
+
+/* The bracket tokens. Each answers 0 where the bracket closes none that is open. */
+static void paren_open(Scan *z) {
+    const char *w = z->word;
+    NestKind kind = !strcmp(w, "for") ? NEST_FOR
+                  : !strcmp(w, "if") || !strcmp(w, "while") || !strcmp(w, "with") || !strcmp(w, "switch") ||
+                    !strcmp(w, "catch") ? NEST_HEAD : NEST_PAREN;
+
+    nest_open(z, kind, w, 0);
+    token_read(z, PREV_OPERATOR);
+}
+static int paren_close(Scan *z) {
+    Nest top = *nest_top(z);
+
+    if (top.kind != NEST_PAREN && top.kind != NEST_HEAD && top.kind != NEST_FOR) return 0;
+    z->nn--;
+    token_read(z, top.kind == NEST_PAREN ? PREV_OPERAND : PREV_OPERATOR);
+    z->stmt = top.kind != NEST_PAREN;
+    z->head = top.word;
+    return 1;
+}
+static void brace_open(Scan *z) {
+    Nest *top = nest_top(z);
+    const char *w = z->head ? z->head : z->word;
+    int stands = 0;
+    NestKind kind;
+
+    if (top->clas) { kind = NEST_CLASS; top->clas = 0; stands = top->decl; }
+    else if (z->head) {
+        kind = !strcmp(w, "switch") ? NEST_SWITCH : *w ? NEST_BLOCK : NEST_FUNCTION;
+        stands = kind != NEST_FUNCTION || top->decl;
+    } else if (z->arrow) kind = NEST_FUNCTION;
+    else if (z->stmt || !strcmp(w, "try") || !strcmp(w, "finally") || !strcmp(w, "catch")) { kind = NEST_BLOCK; stands = 1; }
+    else kind = NEST_OBJECT;
+    if (kind == NEST_FUNCTION || kind == NEST_CLASS) top->decl = 0;
+    nest_open(z, kind, kind == NEST_BLOCK ? w : "", stands);
+    token_read(z, PREV_OPERATOR);
+    z->stmt = nest_holds_statements(kind);
+    z->key = kind == NEST_OBJECT;
+}
+static int brace_close(Scan *z) {
+    Nest top = *nest_top(z);
+
+    if (top.kind != NEST_OBJECT && top.kind != NEST_CLASS && (top.kind == NEST_PROGRAM || !nest_holds_statements(top.kind)))
+        return 0;
+    z->nn--;
+    token_read(z, top.stands ? PREV_OPERATOR : PREV_OPERAND);
+    z->stmt = top.stands;
+    return 1;
+}
+/* A word, read as a name where one is expected. */
+static void word_read(Scan *z, const char *p, size_t l) {
+    const int stmt = z->stmt, name = z->member || z->key;
+    Nest *top = nest_top(z);
+
+    token_read(z, name ? PREV_OPERAND : word_prev(p, l));
+    if (name) return;
+    z->word = word_kept(p, l);
+    if (!strcmp(z->word, "else") || !strcmp(z->word, "do")) z->stmt = 1;
+    else if (word_is(p, l, "function")) top->decl = stmt;
+    else if (word_is(p, l, "class")) { top->clas = 1; top->decl = stmt; }
+    else if (word_is(p, l, "async")) z->stmt = stmt;   /* before `function`; as a name it is followed by an operator */
+    else if (word_is(p, l, "case") || word_is(p, l, "default")) top->label = 1;
+}
+static void punct_read(Scan *z, const char *p, size_t l) {
+    Nest *top = nest_top(z);
+
+    token_read(z, punct_prev(p, l));
+    if (word_is(p, l, ".") || word_is(p, l, "?.")) z->member = 1;
+    else if (word_is(p, l, "=>")) z->arrow = 1;
+    else if (word_is(p, l, ";")) { z->stmt = nest_holds_statements(top->kind); top->body = NULL; }
+    else if (word_is(p, l, ",")) z->key = top->kind == NEST_OBJECT;
+    else if (word_is(p, l, "?")) top->quest++;
+    else if (word_is(p, l, ":")) {
+        if (top->quest) top->quest--;
+        else if (top->kind != NEST_OBJECT) { top->label = 0; z->stmt = nest_holds_statements(top->kind); }
+    }
+}
 /* THE SCAN. §12: "The source text […] is first converted into a sequence of input elements […] scanned from
    left to right, repeatedly taking the longest possible sequence of code points as the next input element."
    So this consumes ONE input element per turn and answers with the state the moment the hole is inside one —
@@ -471,7 +600,7 @@ static Hole scan(Scan *z) {
     /* EVERY FIELD, at the one declaration, because this function returns from a dozen places and a state that
        does not care about the boundary fields would otherwise return whatever the stack held — which
        construct's JS_SOURCE arm would then read as a real answer. */
-    h.st = JS_NOT_A_SCRIPT; h.esc = 0; h.owed = 0; h.close = 0; h.prev = PREV_NONE; h.sol = 1;
+    h.st = JS_NOT_A_SCRIPT; h.esc = 0; h.owed = 0; h.close = 0; h.prev = PREV_NONE; h.sol = 1; h.key = 0;
     while (i < n) {
         size_t l = 0;
         uint32_t c;
@@ -481,11 +610,15 @@ static Hole scan(Scan *z) {
                "scanner here must answer when the hole falls inside its element, so an overshoot means one "
                "production consumed bytes it never examined and the state reported next belongs to the wrong "
                "element entirely");
-        if (i == z->at) { h.st = JS_SOURCE; h.esc = 0; h.prev = z->prev; h.sol = z->sol; return h; }
+        h.prev = z->prev; h.sol = z->sol; h.key = z->key;
+        if (i == z->at) { h.st = JS_SOURCE; h.esc = 0; return h; }
 
         c = cp_at(s, n, i, &l);
         if (is_ws(c)) { i += l; continue; }
         if (is_lt(c)) { i += l; z->sol = 1; continue; }
+        if (z->head && *z->head && c != '{' && c != '/' &&
+            (!nest_top(z)->body || !strcmp(nest_top(z)->body, "if")))   /* a loop around an `if` admits its `break` */
+            nest_top(z)->body = z->head;
 
         if (c == '/') {
             if (i + 1 < n && s[i + 1] == '*') {
@@ -502,41 +635,45 @@ static Hole scan(Scan *z) {
             if (z->prev == PREV_AMBIG) { h.st = JS_GOAL_AMBIGUOUS; h.esc = 0; return h; }
             if (z->prev == PREV_OPERAND) {                       /* §12.8 DivPunctuator :: `/` | `/=` */
                 i += (i + 1 < n && s[i + 1] == '=') ? 2 : 1;
-                z->prev = PREV_OPERATOR; z->sol = 0; continue;
+                token_read(z, PREV_OPERATOR); continue;
             }
             e = regexp_end(z, i, &h, &hit);
             if (hit) return h;
-            i = e; z->prev = PREV_OPERAND; z->sol = 0; continue;
+            i = e; token_read(z, PREV_OPERAND); continue;
         }
         if (c == '\'' || c == '"') {
             e = str_end(z, i, (char)c, &h, &hit);
             if (hit) return h;
-            i = e; z->prev = PREV_OPERAND; z->sol = 0; continue;
+            i = e; token_read(z, PREV_OPERAND); continue;
         }
         if (c == '`') {
             e = tmpl_chars(z, i + 1, &sub, &h, &hit);
             if (hit) return h;
-            if (sub) { tpl_push(z, z->brace); z->brace = 0; z->prev = PREV_OPERATOR; }
-            else       z->prev = PREV_OPERAND;
-            i = e; z->sol = 0; continue;
+            if (sub) nest_open(z, NEST_SUBST, "", 0);
+            token_read(z, sub ? PREV_OPERATOR : PREV_OPERAND);
+            i = e; continue;
         }
         if (c == '}') {
-            /* §12.9.6: a `}` closing the innermost substitution is scanned under the InputElementTemplateTail
-               goal and is a TemplateMiddle/TemplateTail, not §12.8's RightBracePunctuator. The template stack is
-               what tells the two apart, and it is exact — a `{` opened inside the substitution raises the depth
-               this compares against. */
-            if (z->ntpl > 0 && z->brace == 0) {
-                z->brace = tpl_pop(z);
+            /* §12.9.6: a `}` closing a substitution is scanned under the InputElementTemplateTail goal and is a
+               TemplateMiddle/TemplateTail, not §12.8's RightBracePunctuator. */
+            if (nest_top(z)->kind == NEST_SUBST) {
                 e = tmpl_chars(z, i + 1, &sub, &h, &hit);
                 if (hit) return h;
-                if (sub) { tpl_push(z, z->brace); z->brace = 0; z->prev = PREV_OPERATOR; }
-                else       z->prev = PREV_OPERAND;
-                i = e; z->sol = 0; continue;
+                if (!sub) z->nn--;
+                token_read(z, sub ? PREV_OPERATOR : PREV_OPERAND);
+                i = e; continue;
             }
-            if (z->brace == 0) { h.st = JS_NOT_A_SCRIPT; h.esc = 0; return h; }
-            z->brace--; z->prev = PREV_AMBIG; i++; z->sol = 0; continue;
+            if (!brace_close(z)) { h.st = JS_NOT_A_SCRIPT; h.esc = 0; return h; }
+            i++; continue;
         }
-        if (c == '{') { z->brace++; z->prev = PREV_OPERATOR; i++; z->sol = 0; continue; }
+        if (c == '{') { brace_open(z); i++; continue; }
+        if (c == '(') { paren_open(z); i++; continue; }
+        if (c == '[') { nest_open(z, NEST_BRACKET, "", 0); token_read(z, PREV_OPERATOR); i++; continue; }
+        if (c == ')' || c == ']') {
+            if (c == ')' ? !paren_close(z) : nest_top(z)->kind != NEST_BRACKET) { h.st = JS_NOT_A_SCRIPT; h.esc = 0; return h; }
+            if (c == ']') { z->nn--; token_read(z, PREV_OPERAND); }
+            i++; continue;
+        }
         if (c == '#') {
             if (i == 0 && n > 1 && s[1] == '!') {                /* §12.5 HashbangComment */
                 e = line_comment_end(z, i, 2, &h, &hit);
@@ -552,7 +689,7 @@ static Hole scan(Scan *z) {
                 h.esc = 0; h.sol = 0;
                 return h;
             }
-            i = e; z->prev = PREV_OPERAND; z->sol = 0; continue;
+            i = e; token_read(z, PREV_OPERAND); continue;
         }
         /* Annex B.1.1, which this engine's own tokenizer implements (`allow_html_comments`), so the derivation
            must agree with the parser that will actually run the payload: `<!--` opens a single-line comment
@@ -570,12 +707,12 @@ static Hole scan(Scan *z) {
         if (c >= '0' && c <= '9') {
             e = num_end(s, n, i);
             if (z->at < e) { h.st = JS_IN_NUMBER; h.esc = 0; return h; }
-            i = e; z->prev = PREV_OPERAND; z->sol = 0; continue;
+            i = e; token_read(z, PREV_OPERAND); continue;
         }
         if (c == '.' && i + 1 < n && s[i + 1] >= '0' && s[i + 1] <= '9') {
             e = num_end(s, n, i);
             if (z->at < e) { h.st = JS_IN_NUMBER; h.esc = 0; return h; }
-            i = e; z->prev = PREV_OPERAND; z->sol = 0; continue;
+            i = e; token_read(z, PREV_OPERAND); continue;
         }
         if (is_id_start(c) || c == '\\') {
             e = ident_end(s, n, i);
@@ -594,308 +731,232 @@ static Hole scan(Scan *z) {
                    and §12.3's LineTerminator would have ended it, so nothing separates the call from it and
                    §12.10.1 supplies no semicolon. */
                 h.st = JS_IN_IDENT; h.esc = 0;
-                h.prev = word_prev(s + i, z->at - i);
+                h.prev = z->member ? PREV_OPERAND : word_prev(s + i, z->at - i);
                 h.sol = 0;
                 return h;
             }
-            z->prev = word_prev(s + i, e - i);
-            i = e; z->sol = 0; continue;
+            word_read(z, s + i, e - i);
+            i = e; continue;
         }
         l = punct_len(s, n, i);
         if (l == 0) { h.st = JS_NOT_A_SCRIPT; h.esc = 0; return h; }
-        z->prev = punct_prev(s + i, l);
-        i += l; z->sol = 0;
+        punct_read(z, s + i, l);
+        i += l;
     }
+    /* Asked of the whole text (script_is_whole): it ends between input elements, with what is open left in `z`. */
+    if (z->at == n) { h.st = JS_SOURCE; h.esc = 0; return h; }
     DFAIL("the §12 scan reached the end of an eval sink's argument without ever covering the hole — the caller "
           "found the locator inside that same string, so the offset it asked about is one the scan skipped");
     h.st = JS_NOT_A_SCRIPT; h.esc = 0;
     return h;
 }
 
-/* AN ESCAPE THE SOURCE CANNOT CARRY IS NOT EMITTED — the same gate solve_html.c states at its own emitter,
-   and the one place this file decides it. Declining is not a swallowed condition: the candidate would
-   re-run the whole document to arrive percent-encoded at its own sink, which is a search state solve.h
-   already reports (`survivedBy` against `sourceEncodes`) and never a fire. */
-static int emit_one(SolveJsEmit emit, void *user, int *n, const SolveDelivered *d, const char *fmt, ...) {
-    char b[256];
-    va_list ap;
-    int k;
+/* A breakout being written. `ok` falls to 0 at a place no spelling is known for. */
+typedef struct { char *b; size_t n, cap; int ok; } Text;
+static void put(Text *x, const char *s) {
+    size_t l = strlen(s);
 
-    va_start(ap, fmt);
-    k = vsnprintf(b, sizeof b, fmt, ap);
-    va_end(ap);
-    CHECK(k > 0 && (size_t)k < sizeof b, "solve_js: a constructed breakout did not fit its buffer");
-    if (!solve_delivered_ok(d, b)) return 0;
-    emit(user, b);
-    (*n)++;
-    return 1;
+    if (x->n + l + 1 > x->cap) {
+        x->cap = (x->n + l + 1) * 2;
+        x->b = reclaim_realloc(x->b, x->cap);
+        CHECK(x->b != NULL, "solve_js: OOM writing a breakout");
+    }
+    memcpy(x->b + x->n, s, l + 1);
+    x->n += l;
 }
 
-/* THE ESCAPE IS THE STATE'S OWN EXIT. Nothing below is chosen; each is the byte sequence §12 defines as leaving
-   that state, then the fire, then whatever §12 itself makes necessary for the REST of the string to still be a
-   Script — because a Script that does not parse cannot fire, and §@S accepts nothing but firing as proof.
-   Three §12 rules do all of that work and no fourth is invented:
-     - §12.10 rule 1 inserts a semicolon before an offending token only when a LineTerminator separates it from
-       the previous one. So an exit that resumes on the SAME line writes its own `;`, and the one that exits by
-       ending a line does not — that asymmetry is the spec's, not a style.
-     - §12.4 makes a SingleLineComment run to the end of the line, which is exactly where a literal's ORIGINAL
-       terminator sits (§12.9.4 forbids a LineTerminator in a string, §12.9.5 in a regular expression), so `//`
-       discards precisely the orphaned terminator and nothing else.
-     - §12.4 also makes MultiLineComment non-nesting, so the page's own terminator, still ahead in the source,
-       would be an offending token: the exit re-opens a MultiLineComment and that same terminator closes it. */
-static int construct(Hole h, const SolveDelivered *d, SolveJsEmit emit, void *user) {
-    /* TWO SLOTS, AND THE SECOND IS NOT A SECOND GUESS — it is the one place where §12 hands the question to
-       the SYNTACTIC grammar and this component still has an answer worth firing. `if (a)` and `f()` end in
-       the SAME `)`, and the first accepts `W` juxtaposed against it while the second requires `;W`; no
-       classification recorded beside `prev` can separate them, because what differs is which production the
-       `)` closes. CLAUDE.md §@S already decides what to do with a question re-execution can settle: it says @S
-       searches freely for a firing input because emission is working-PoC-only and fire-verified, so a wrong
-       solve simply never fires and is discarded, and completeness beats purity. (Stated rather than quoted: a
-       quotation of THIS PROJECT's own prose standing under an ECMAScript citation is one engine/citegen.mjs
-       reads as a claim about ECMAScript and reports as fabricated, which is a wrong finding at a site nobody
-       can repair.) So both spellings are pushed as two candidates of ONE search and the fire picks. Every
-       other state fills one slot. */
-    /* Each spelling is the bytes before the witness and the bytes after it (solve.h's solve_witness, written W in
-       this file's comments). */
-    const char *escape[2] = { NULL, NULL }, *after[2] = { NULL, NULL };
-    char pend[8];
-    int n = 0, i, owed;
+/* An escape the source cannot carry is not emitted: its run would arrive with a byte changed. Answers whether it was. */
+static int emit_text(Text *x, const SolveDelivered *d, SolveJsEmit emit, void *user) {
+    int sent = x->ok && solve_delivered_ok(d, x->b);
+
+    if (sent) emit(user, x->b);
+    free(x->b);
+    return sent;
+}
+
+/* What ends each open bracket so that the program up to here is whole, innermost first: the `:` a conditional or a `case`
+   still owes, then the bracket's own closer. */
+static void put_closers(Text *x, const Scan *z) {
+    int i, k;
+
+    for (i = z->nn - 1; i >= 0; i--) {
+        const Nest *e = &z->nest[i];
+
+        for (k = 0; k < e->quest; k++) put(x, ":0");
+        if (e->label) put(x, ":");
+        switch (e->kind) {
+        case NEST_PROGRAM: break;
+        case NEST_PAREN:   put(x, ")"); break;
+        case NEST_HEAD:    /* a loop's test is made to end it */
+            put(x, !strcmp(e->word, "catch") || !strcmp(e->word, "switch") ? "){}" : !strcmp(e->word, "while") ? "&&0);" : ");");
+            break;
+        case NEST_FOR:     x->ok = 0; break;      /* a `for` head's own parts are not known here */
+        case NEST_BRACKET: put(x, "]"); break;
+        case NEST_SUBST:   put(x, "}`"); break;
+        case NEST_BLOCK:   put(x, !strcmp(e->word, "try") ? "}catch(e){}" : !strcmp(e->word, "do") ? "}while(0);" : "}"); break;
+        case NEST_OBJECT: case NEST_SWITCH: case NEST_FUNCTION: case NEST_CLASS: put(x, "}"); break;
+        }
+    }
+}
+
+/* What opens the same brackets again, outermost first, so that the rest of the page's program closes them. A body that
+   would run a second time does not run, where the grammar allows it. Without a space, which a URL does not carry.
+   Named residual. Not covered: a `for` head, and a rest that names what only the bracket's own surroundings define: a label,
+   or `super` of an extended class. Next diff builds: the page's own openers read off its text. Absence shows as: a parked
+   eval search whose hole stands in a labelled block that does not run. */
+static void put_openers(Text *x, const Scan *z, int key) {
+    int i, k;
+
+    for (i = 0; i < z->nn; i++) {
+        const Nest *e = &z->nest[i];
+        const int inner = i == z->nn - 1;
+
+        /* An object or a function expression would begin a statement of its own. */
+        if (i > 0 && nest_holds_statements(z->nest[i - 1].kind) &&
+            (e->kind == NEST_OBJECT || ((e->kind == NEST_FUNCTION || e->kind == NEST_CLASS) && !e->stands)))
+            put(x, "0,");
+        switch (e->kind) {
+        case NEST_PROGRAM:  break;
+        case NEST_PAREN:    put(x, "("); break;
+        case NEST_HEAD:     put(x, !strcmp(e->word, "catch") ? "try{}catch" : e->word); put(x, "("); break;
+        case NEST_FOR:      x->ok = 0; break;
+        case NEST_BRACKET:  put(x, "["); break;
+        case NEST_SUBST:    put(x, "`${"); break;
+        case NEST_OBJECT:   put(x, inner && key ? "{" : "{a:"); break;
+        case NEST_SWITCH:   put(x, e->label ? "switch(0){case/**/" : "switch(0){case/**/1:"); break;
+        case NEST_FUNCTION: put(x, i > 0 && z->nest[i - 1].kind == NEST_CLASS ? "async*a(){" : "async/**/function*a(){"); break;
+        case NEST_CLASS:    put(x, "class/**/a{"); break;
+        case NEST_BLOCK:
+            put(x, !strcmp(e->word, "if") || !strcmp(e->word, "else") ? "if(0){"
+                 : !strcmp(e->word, "for") || !strcmp(e->word, "while") ? "while(0){"
+                 : !strcmp(e->word, "do") ? "do{" : !strcmp(e->word, "try") ? "try{" : "{");
+            break;
+        }
+        if (e->body) put(x, !strcmp(e->body, "if") ? "if(0)" : !strcmp(e->body, "with") ? "with(0)" : "while(0)");
+        for (k = 0; k < e->quest; k++) put(x, "0?");
+    }
+}
+
+/* Whether the page's program is one with the locator in it: every literal ends and every bracket is closed.
+   Named residual. Not covered: a program that is none for another reason, as `f('x') g`, whose breakouts then all leave its
+   rest standing. Next diff builds: the engine's own compile of the text. Absence shows as: a parked eval search on a page
+   whose eval throws a SyntaxError in every run. */
+static int script_is_whole(const char *s, size_t n) {
+    Scan z;
+    Hole h;
+    int whole;
+
+    scan_begin(&z, s, n, n);
+    h = scan(&z);
+    whole = h.st == JS_SOURCE && z.nn == 1 && !z.nest[0].quest;
+    scan_end(&z);
+    return whole;
+}
+
+/* The breakouts of one hole, from its place in the program. `out` is the state's own exit and `in` what enters it again, so
+   that the rest of the page's program reads as before. Three facts decide what stands between them:
+     - where the hole's code runs, the witness is written into the expression or the statement the hole is part of;
+     - where it does not (a function nobody calls, an arm not taken), the breakout closes every open bracket, runs the
+       witness as a statement of the program and opens the same brackets again;
+     - where the page's program is none whatever stands in the hole, or the state cannot be entered again, it closes the
+       brackets and leaves the rest of the line in a comment.
+   The first two are both written, since whether the code runs is no fact of the text. */
+static int construct(Hole h, const Scan *z, const SolveDelivered *d, SolveJsEmit emit, void *user) {
+    const NestKind here = nest_top(z)->kind;
+    const int statements = nest_holds_statements(here);
+    const char *out = "", *in = "", *stay[2] = { NULL, NULL }, *after = "", *fin = "", *begin = "";
+    char pend[8], quote[2] = { 0, 0 };
+    Text x;
+    int n = 0, k = 0, whole, owed;
+
+    /* The bytes a pending escape sequence still owes, before the state's exit is read: `n` after a lone backslash, which is
+       a SingleEscapeCharacter and a ControlEscape, `0` for each digit, and `}`. */
+    if (h.esc) pend[k++] = 'n';
+    DCHECK(h.owed >= 0 && h.owed <= 4, "an escape sequence was reported owing more digits than any of §12.9.4's has");
+    for (owed = h.owed; owed > 0; owed--) pend[k++] = '0';
+    if (h.close) pend[k++] = '}';
+    pend[k] = 0;
 
     switch (h.st) {
-    case JS_SOURCE:
-        /* §12 ECMAScript Language: Lexical Grammar — the bytes BEGIN an input element, so there is no state to
-           leave, which is the same answer §13.2.5.1 data state gets in the markup half. What is NOT the same
-           is that a markup hole in the data state has no boundary to satisfy and this one does.
-           §12.10.1 Rules of Automatic Semicolon Insertion inserts a semicolon before an offending token only
-           when a LineTerminator separates it from the previous token, when the offending token is `}`, or at a
-           do-while's `)`. So a call juxtaposed against a preceding token that ENDS an expression, on the same
-           line, is not an ASI site at all — it is a SyntaxError. `eval("f()" + x)` with the derived escape was
-           `f()W`, which does not parse, so the candidate never compiled, never fired, and the search parked
-           reporting a breakout it had supposedly tried. The separator is written exactly where §12.10.1 does
-           not supply one, and nowhere else: after an operator (`cfg=`) a `;` would itself be the SyntaxError.
-           (This is the citation that was wrong rather than merely imprecise — it read §12.6 Tokens, and input
-            elements are §12. Checking it is what found the missing separator.) */
-        if (h.sol || h.prev == PREV_NONE || h.prev == PREV_OPERATOR) { escape[0] = ""; after[0] = ""; }
-        else if (h.prev == PREV_OPERAND) { escape[0] = ";"; after[0] = ""; }
-        else {
-            /* THE CRASH THAT STOOD HERE PRESCRIBED A REMEDY THAT CANNOT BE BUILT, AND THAT IS THE FINDING.
-               It said the five PREV_AMBIG tokens "split differently and each is decidable", and asked for "a
-               second classification recorded beside `prev` at each of the sites that sets it — one word of
-               spec per site". Its own worked example refutes it: `f()W` does not parse and `if (a)W`
-               does, and BOTH sites write a `)` — so the fact that decides the boundary is which production
-               that `)` closes, which is the syntactic grammar and not something the site setting `prev` can
-               know. Its reading of the other four was wrong in the same direction rather than merely
-               incomplete: `await` and `of` were said to FORBID the separator, and each is a plain
-               IdentifierReference outside an async body or a for-of head, where `await;W` parses and
-               `await W` does not.
-               WHAT IS TRUE OF ALL FIVE IS THAT EACH SPELLING PARSES IN SOME READING AND FIRES WHEN IT DOES:
-               `if(a)W` / `f();W`, `{}W` / `x={};W`, `for(x of W)`, `yield W` (which CALLS
-               W and yields its result) / `yield;W`, `await W` / `await;W`. So both are emitted and
-               re-execution decides, which is §@S's own rule for exactly this shape. */
-            escape[0] = ";"; after[0] = "";
-            escape[1] = ""; after[1] = "";
-        }
+    case JS_STR_SINGLE:
+    case JS_STR_DOUBLE:
+        quote[0] = h.st == JS_STR_SINGLE ? '\'' : '"';
+        out = in = quote;
+        /* The page writes a backslash before the quote: one of the attacker's own takes it, and the quote then ends the
+           literal. No quote enters it again. */
+        if (solve_delivered_escaped(d, quote[0])) { out = quote[0] == '\'' ? "\\'" : "\\\""; in = NULL; }
+        if (h.key) { stay[0] = ":"; after = ","; fin = ":0"; }
+        else       { stay[0] = after = "-"; }
         break;
-    case JS_STR_SINGLE:  escape[0] = "';"; after[0] = "//";  break;   /* §12.9.4 SingleStringCharacters end at `'` */
-    case JS_STR_DOUBLE:  escape[0] = "\";"; after[0] = "//"; break;   /* §12.9.4 DoubleStringCharacters end at `"` */
-    case JS_TEMPLATE:
-        /* §12.9.6 TemplateCharacters end at `${` into a substitution whose expression is EVALUATED, and `}`
-           returns to a TemplateMiddle/TemplateTail — so the template's own backtick still closes it and this
-           exit is strictly shorter than one that ends the literal. The deleted CANDS_JS could not express it:
-           its backtick closed a literal whose terminator was still ahead, which parses as a second template. */
-        escape[0] = "${"; after[0] = "}";
+    case JS_TEMPLATE:                       /* §12.9.6: `${` enters an expression and `}` returns */
+        out = in = "`"; stay[0] = "${"; after = "}";
         break;
+    case JS_RE_BODY:       out = "/";  in = "/a"; stay[0] = after = "-"; break;
+    case JS_RE_BODY_FIRST: out = "a/"; in = "/a"; stay[0] = after = "-"; break;   /* §12.9.5: the body is not empty */
+    case JS_RE_CLASS:      out = "]/"; in = "/["; stay[0] = after = "-"; break;
     case JS_COMMENT_LINE:
-        /* §12.4: "the LineTerminator at the end of the line is not considered to be part of the single-line
-           comment" — so one byte leaves the state, and §12.10 rule 1 supplies the semicolon across it. */
-        escape[0] = "\n"; after[0] = "";
+        out = "\n"; in = "//";
+        goto comment;
+    case JS_COMMENT_BLOCK:
+        out = "*/"; in = "/*";
+    comment:
+        /* Inside an expression the comment stands beside an operand, or for one. */
+        if (!statements && h.prev == PREV_OPERAND) in = h.st == JS_COMMENT_LINE ? "0//" : "0/*";
+        if (!statements && h.prev != PREV_OPERAND) begin = "0";
+        if (statements) { stay[0] = h.prev == PREV_OPERAND ? ";" : ""; after = h.st == JS_COMMENT_LINE ? "//" : ";"; }
         break;
-    case JS_COMMENT_BLOCK: escape[0] = "*/;"; after[0] = ";/*";  break;   /* §12.4 MultiLineComment, left then re-opened */
-    case JS_RE_BODY:       escape[0] = "/;"; after[0] = "//";    break;   /* §12.9.5 RegularExpressionBody ends at `/` */
-    case JS_RE_BODY_FIRST:
-        /* THE SAME EXIT, PLUS THE ONE CHARACTER §12.9.5 REQUIRES IT TO HAVE. Nothing of the body precedes the
-           hole, so closing immediately would write `//`, which Note 2 makes a §12.4 SingleLineComment and not
-           an empty literal — the fire would be inside the comment it wrote. `a` is a RegularExpressionChar and
-           a RegularExpressionFirstChar (that production excludes only `*`, `\`, `/` and `[`), so one character
-           is the whole of the difference. */
-        escape[0] = "a/;"; after[0] = "//";
-        break;
-    case JS_RE_CLASS:      escape[0] = "]/;"; after[0] = "//";   break;   /* §12.9.5 RegularExpressionClass ends at `]` */
-    case JS_RE_FLAGS:
-        /* §12.9.5 RegularExpressionFlags is an IdentifierPartChar run; `;` is not one, so the literal ends
-           there and there is no exit character to write at all. */
-        escape[0] = ";"; after[0] = "//";
-        break;
-
+    case JS_IN_NUMBER:     out = "0";  in = "0";  h.prev = PREV_OPERAND; goto boundary;   /* every radix has the digit 0 */
+    case JS_RE_FLAGS:      in = "a";   h.prev = PREV_OPERAND; goto boundary;
     case JS_IN_IDENT:
-        /* A TOKEN DOES HAVE AN EXIT, AND THE CRASH THAT STOOD HERE DENIED IT. It said "no §12 exit reaches out
-           of a token", and §12's own opening says the source text "is scanned from left to right, repeatedly
-           taking the longest possible sequence of code points as the next input element" — so a §12.7
-           IdentifierName ends at the first code point that is not an IdentifierPart, and writing one IS the
-           exit. What the crash was actually describing is the second half of its own sentence: the truncated
-           prefix is left standing where the syntactic grammar will read it, and if it is an undefined
-           IdentifierReference the program throws a ReferenceError before W runs. That is an ordinary parked
-           @S search — the candidate does not fire and is discarded — and never a reason to construct nothing,
-           because the prefix a page concatenates onto is usually a name that page has.
-           WHICH exit byte is §12.10.1's question asked of the token the truncation leaves BEHIND, which is why
-           `scan` classifies the prefix rather than the whole name. After an IdentifierReference, or one of the
-           five §12.7.2 words that are themselves primary expressions, the call stands against an operand on
-           the same line, §12.10.1 supplies no semicolon, and the exit writes one. After a ReservedWord in
-           operator position (`typeof`, `new`, `delete`) a `;` is itself the SyntaxError and the exit is §12.2
-           WhiteSpace, which ends the name just as well and leaves the word its operand. `of`, `yield` and
-           `await` are each of those in some reading and take both spellings, exactly as the boundary above.
-           NO TRAILING `//`, AND THAT IS THE DIFFERENCE BETWEEN A TOKEN INTERIOR AND A LITERAL. Every literal
-           arm writes one because §12 leaves it an ORPHANED TERMINATOR — the quote, the backtick, the closing
-           `/` the page still has ahead of it — and §12.4 makes a SingleLineComment run to the end of the line,
-           which is exactly where that terminator sits. A token has no terminator: it ends where a
-           non-IdentifierPart begins, so truncating it orphans NOTHING and a `//` here would discard the page's
-           own remaining bytes for no §12 reason. MEASURED, in a real engine over this file's own fixtures:
-           carrying one turned `class C{#p=1;m(){this.#p<HOLE>}}new C().m()` and
-           `function*g(){yield<HOLE>}g().next()` from FIRING into SyntaxErrors, because the `}` each needs was
-           on the same line as the hole. Where the page's suffix does not compose with the truncated token the
-           candidate simply does not fire, which is an ordinary parked @S search and is the syntactic grammar's
-           half of the question, not §12's.
-           NAMED RESIDUAL — a name spelled with §12.7's `\ UnicodeEscapeSequence` (the second alternative of
-           both IdentifierStart and IdentifierPart) whose hole lands inside that escape's digits is NOT
-           covered: ending the token there leaves a truncated `\u00` and the candidate cannot compile. The next
-           diff carries the debt the way the literals now do — ask esc_owed at the identifier branch of `scan`,
-           as str_end and tmpl_chars already do, and let `owed` reach this arm. Its absence shows as an eval
-           sink whose witness holds a backslash inside the identifier ahead of the locator and whose candidates
-           never once fire. */
-        if (h.prev == PREV_OPERATOR)     { escape[0] = " "; after[0] = ""; }
-        else if (h.prev == PREV_OPERAND) { escape[0] = ";"; after[0] = ""; }
-        else { escape[0] = ";"; after[0] = ""; escape[1] = " "; after[1] = ""; }
-        break;
-    case JS_IN_NUMBER:
-        /* NO DIGIT TERMINATES A NumericLiteral — a digit CONTINUES one, which is the opposite of what the
-           crash that stood here said ("the escape is a digit that terminates the literal … which digit is
-           legal depends on the radix"). §12.9.3 Numeric Literals ends with the rule that does terminate one:
-           "The SourceCharacter immediately following a NumericLiteral must not be an IdentifierStart or
-           DecimalDigit". A `;` ends the literal and satisfies that constraint in the same byte, and a literal
-           is an operand, so §12.10.1 supplies no semicolon on this line and the exit writes the one it needs.
-           THE DIGIT IS OWED FOR THE OPPOSITE REASON, and it is the JS_RE_BODY_FIRST shape one production over:
-           the hole is reachable with the literal still EMPTY, because `HexIntegerLiteral :: 0x HexDigits` and
-           its binary and octal siblings each need at least one digit of their own set — `0x;` is a
-           SyntaxError, and `0x` followed by the locator is exactly how this state is reached, since the
-           locator's first byte is ASCII alphanumeric and `HexDigit :: one of 0 1 2 3 4 5 6 7 8 9 a b c d e f
-           A B C D E F` swallows it.
-           `0` IS THE ONE FILLER THAT SERVES EVERY RADIX, which is why no radix branch is needed and no state
-           has to record whether the run was empty: `BinaryDigit :: one of 0 1`, `OctalDigit :: one of 0 1 2 3
-           4 5 6 7`, DecimalDigit and HexDigit all derive it, and where digits already stand it merely extends
-           a run every one of those productions is left-recursive in. It is the same argument the pending-`n`
-           filler below makes for §12.9.4's SingleEscapeCharacter — one byte, legal in every state that can
-           owe it. */
-        escape[0] = "0;"; after[0] = "";
-        break;
     case JS_IN_PRIVATE:
-        /* §12.7 `PrivateIdentifier :: # IdentifierName`, so the exit is the IdentifierName's exit and nothing
-           more — the same one JS_IN_IDENT takes. The crash that stood here said, in its own words and no
-           standard's, that `the escape is not a token exit but a choice of a declared name`: it IS a token
-           exit, and no name has to be chosen, because
-           the name the truncation leaves standing is the PAGE'S OWN and the page is what declared it. What
-           that crash was right about is confined to the case where no such prefix exists, which is now
-           JS_IN_PRIVATE_FIRST and is answered there.
-           `;` AND NOT A SPACE, and the split JS_IN_IDENT makes cannot arise: §12.7 derives PrivateIdentifier
-           through IdentifierName, and §12.7.2's ReservedWord is a subset of IdentifierName that a leading `#`
-           puts out of reach — so the token left behind is an operand in every reading a class body admits
-           (`this.#pre`), and §12.10.1 supplies no semicolon against it. NO TRAILING `//`, for the reason
-           JS_IN_IDENT gives above — a token orphans no terminator, and a real engine measured the comment
-           turning this very state's fixture into a SyntaxError by eating the `}` that closes the method. */
-        escape[0] = ";"; after[0] = "";
+        in = "a";
+        if (h.st == JS_IN_PRIVATE) h.prev = PREV_OPERAND;
+        goto boundary;
+    case JS_SOURCE:
+        in = "0";
+    boundary:
+        /* Between tokens the token before decides: §12.10 supplies no semicolon on one line. After `of`, `yield` and
+           `await`, a name or an operator as the syntactic grammar has it, both are written. */
+        if (h.key)                         { stay[0] = "a:"; after = ",a"; }
+        else if (h.prev == PREV_OPERATOR || h.prev == PREV_NONE || (h.sol && statements)) stay[0] = h.st == JS_IN_IDENT ? "/**/" : "";
+        else                               stay[0] = statements ? ";" : "-";
+        if (h.prev == PREV_AMBIG)          stay[1] = "/**/";
+        begin = h.key ? "a:0" : h.prev == PREV_OPERATOR && !z->stmt ? "/**/0" : "";
         break;
-    case JS_IN_PRIVATE_FIRST:
-        /* NO ESCAPE, AND THAT IS THE ANSWER RATHER THAN A GAP. §12.7 gives `#` no meaning alone —
-           `PrivateIdentifier :: # IdentifierName` — so an exit here would have to supply the whole name, and
-           a name this run never observed is one CLAUDE.md §RUN-DON'T-MATCH forbids inventing AND one the
-           grammar rejects outright: a PrivateIdentifier must be declared by the class body enclosing it, so
-           every name that could be written is an early error and no search over them can converge. The two
-           prohibitions agree, and that agreement is what makes this FINAL rather than merely unbuilt.
-           Zero, never a crash — the same answer solve_html.c's §13.2.5.5 PLAINTEXT arm gives, for the same
-           reason: the search is honestly parked with nothing tried. */
-        return 0;
-    case JS_GOAL_AMBIGUOUS:
-        /* THE LEXICAL GRAMMAR CANNOT DECIDE THIS AND SAYS SO ITSELF, so answering ZERO is the sound answer and
-           not a missing one. §12 opens: "There are several situations where the identification of lexical
-           input elements is sensitive to the syntactic grammar context that is consuming the input elements.
-           This requires multiple goal symbols for the lexical grammar." A `/` after `)`, `}`, `of`, `yield` or
-           `await` is exactly such a situation — it is §12.9.5's RegularExpressionLiteral under one goal symbol
-           and §12.8's DivPunctuator under another — so every state AFTER it, the hole's included, would be a
-           guess, and solve_js.h states the direction that must never be got wrong: an escape is never CLAIMED
-           on a scan that could not be made.
-           THIS USED TO ABORT, WHICH WAS THE WRONG COST. A page holding `(a+b)/2` anywhere ahead of an eval
-           hole is ordinary minified code, and the crash spent the WHOLE DOCUMENT — every finding of the run,
-           in both of the views §What-the-tool-produces names — to report that one sink was undecidable.
-           CLAUDE.md §Offensive programming lists an unsolved @S sink among the states that are explicitly NOT
-           a `@WHY`: it is the exploration surface, not a broken invariant of this file's own logic.
-           NAMED RESIDUAL — WHAT IS NOT COVERED is a witness carrying such a `/` before the locator; this file
-           constructs nothing for it, while an escape may well exist. WHAT THE NEXT DIFF BUILDS is the seam to
-           the parser that already answers it: `js_parse_regexp` in engine/qjs's quickjs.c, whose callers are
-           `js_parse_drive` (at the `parse_regexp` label its expression entry reaches from a `/` or a
-           `TOK_DIV_ASSIGN` token) and `js_parse_skip_parens_token` — TWO of them, and `next_token` is not one,
-           which is the whole reason a lexer cannot answer this. Both names were grepped in that file at the
-           revision this landed and both are present; `js_parse_primary_expr`, which an older spelling of this
-           site named and solve_js.h named until now, occurs there ZERO times, so grep them again before
-           building against them — nothing here is notified when the submodule moves. HOW ITS ABSENCE SHOWS is
-           a search parked at `probes == payloads`, which solve.h currently reads as the single positive
-           statement that the source's percent-encode set makes the escape unsatisfiable — the one record
-           spelling this answer and the JS_NOT_A_SCRIPT one below now also land in. */
-        return 0;
-    case JS_NOT_A_SCRIPT:
-        /* NO ESCAPE, BECAUSE THE PROGRAM NEVER RUNS. The witness is the whole text a code-execution sink was
-           handed — quickjs's js_eval_program_source announces it for §19.2.1.1 PerformEval's direct and
-           indirect spellings alike, and for §20.2.1.1.1 CreateDynamicFunction it announces the SYNTHESIZED
-           `(function anonymous(…){…})` source rather than the body, so every route delivers a complete
-           program text. A text that is not one — an unterminated §12.9.4 string literal, an unterminated
-           §12.4 MultiLineComment, a `}` closing a brace nothing opened, a code point §12 admits nowhere — is
-           a SyntaxError the sink throws BEFORE evaluating anything, so no bytes written at the hole can fire
-           and there is nothing for a search to converge on. §@S accepts nothing but firing as proof, and here
-           nothing can fire.
-           THE CRASH THAT STOOD HERE READ THIS AS A JOINING PROBLEM — its own closing words, no standard's,
-           were `the page built this string out of parts this derivation has not been shown how to join` —
-           which is a claim about a FRAGMENT. The witness is never a fragment, for the reason above, so the
-           sentence described a case that does not arrive.
-           SOUND IN THE DIRECTION THAT COSTS A CANDIDATE AND NEVER IN THE ONE THAT INVENTS ONE, which is what
-           makes zero safe here: where this scan reaches JS_NOT_A_SCRIPT on a text that IS a Script, the
-           search is left ordered where it was, and where it under-reads nothing is claimed. */
+    case JS_IN_PRIVATE_FIRST:   /* §12.7: a `#` begins a name the class body declares, and none is known */
+    case JS_GOAL_AMBIGUOUS:     /* §12's goal symbol after `of`, `yield` or `await` is the syntactic grammar's */
+    case JS_NOT_A_SCRIPT:       /* the program throws before it runs */
         return 0;
     }
-    /* A PENDING ESCAPE SEQUENCE IS PAID OFF BEFORE THE STATE IS LEFT, and the two spellings of that debt are
-       one fact — see the Hole declaration. A BACKSLASH the hole stands directly after is satisfied by exactly
-       one character, and `n` is the one that consumes nothing beyond itself: §12.9.4 `SingleEscapeCharacter ::
-       one of ' " \ b f n r t v` lists it, and it is neither `x`, `u`, nor a DecimalDigit, so no
-       Hex/Unicode/LegacyOctal sequence starts. Inside a §12.9.5 literal the same byte is §22.2.1's
-       ControlEscape, so one filler serves every state that admits a backslash. DIGITS the hole stands inside
-       are paid in `0`, a HexDigit under §12.9.3's own definition, and the `}` §12.9.4's `u{ CodePoint }` still
-       owes closes the sequence after them. */
-    DCHECK(!h.esc || h.st == JS_STR_SINGLE || h.st == JS_STR_DOUBLE || h.st == JS_TEMPLATE ||
-           h.st == JS_RE_BODY || h.st == JS_RE_CLASS,   /* never _FIRST: a backslash before it IS a first char */
-           "a pending escape sequence was reported for a §12 state that has no backslash production — only "
-           "12.9.4's string characters, 12.9.6's template characters and 12.9.5's body and class admit one, so "
-           "a comment or a bare source position claiming one means a scanner set the bit on the wrong hole");
-    DCHECK((!h.owed && !h.close) || h.st == JS_STR_SINGLE || h.st == JS_STR_DOUBLE || h.st == JS_TEMPLATE,
-           "a MULTI-character escape debt was reported for a §12 state that has no multi-character escape "
-           "sequence — §12.9.4's Hex/UnicodeEscapeSequence reaches only a StringLiteral and, through "
-           "§12.9.6's TemplateEscapeSequence, a Template, while §12.9.5's `RegularExpressionBackslashSequence "
-           ":: \\ RegularExpressionNonTerminator` is one code point and can hold no hole inside it");
-    DCHECK(h.owed >= 0 && h.owed <= 4,
-           "a §12.9.4 escape sequence was reported owing more HexDigits than any of them has — `Hex4Digits :: "
-           "HexDigit HexDigit HexDigit HexDigit` is the widest, `HexEscapeSequence :: x HexDigit HexDigit` is "
-           "two and `u{ CodePoint }` is asked for one, so a larger debt means esc_owed measured the span "
-           "against a different string than the hole was found in");
-    {
-        int k = 0;
-
-        if (h.esc) pend[k++] = 'n';
-        for (owed = h.owed; owed > 0; owed--) pend[k++] = '0';
-        if (h.close) pend[k++] = '}';
-        pend[k] = '\0';
+    whole = in != NULL && script_is_whole(z->s, z->n);
+    for (k = 0; k < 2 && whole; k++) {
+        if (!stay[k]) continue;
+        x = (Text){ .ok = 1 };
+        put(&x, pend);
+        if (h.st != JS_TEMPLATE) put(&x, out);
+        put(&x, stay[k]); put(&x, solve_witness()); put(&x, after);
+        if (h.st == JS_STR_SINGLE || h.st == JS_STR_DOUBLE || h.st == JS_RE_BODY || h.st == JS_RE_BODY_FIRST ||
+            h.st == JS_RE_CLASS || h.st == JS_COMMENT_BLOCK)
+            put(&x, in);
+        n += emit_text(&x, d, emit, user);
     }
-    DCHECK(escape[0] != NULL,
-           "a §12 state named by the scan reached the emitter with neither an escape nor a refusal — every arm "
-           "above either fills the first slot or returns, so an empty one means a state was added to HoleState "
-           "and given no answer, and the breakout emitted would be whatever the stack held");
-    for (i = 0; i < 2; i++)
-        if (escape[i]) emit_one(emit, user, &n, d, "%s%s%s%s", pend, escape[i], solve_witness(), after[i]);
+    /* A hole that is a statement of the program itself has nothing to leave. */
+    if (whole && !(z->nn == 1 && h.st == JS_SOURCE && !nest_top(z)->quest)) {
+        x = (Text){ .ok = 1 };
+        put(&x, pend); put(&x, out); put(&x, begin); put(&x, fin);
+        put_closers(&x, z);
+        put(&x, ";"); put(&x, solve_witness()); put(&x, ";");
+        put_openers(&x, z, h.key);
+        put(&x, in);
+        n += emit_text(&x, d, emit, user);
+    }
+    if (!whole) {
+        x = (Text){ .ok = 1 };
+        put(&x, pend); put(&x, out); put(&x, begin); put(&x, fin);
+        put_closers(&x, z);
+        put(&x, ";"); put(&x, solve_witness()); put(&x, SOLVE_JS_INERT_RESUME);
+        n += emit_text(&x, d, emit, user);
+    }
     return n;
 }
 
@@ -921,15 +982,14 @@ int solve_js_breakouts(const char *output, const SolveDelivered *d, SolveJsEmit 
            writes the source's value twice puts it in two §12 states, and one payload has to break out of
            whichever one it is read in, so each contributes its own candidate and the ONE that fires is the
            verified PoC. Nothing is renamed to do it (see solve_js.h): the scan is addressed by OFFSET. */
-        z.s = output; z.n = olen; z.at = (size_t)(p - output);
-        z.prev = PREV_NONE; z.sol = 1; z.brace = 0; z.tpl = NULL; z.ntpl = z.tplcap = 0;
+        scan_begin(&z, output, olen, (size_t)(p - output));
         DCHECK((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9'),
                "the @S JS context locator's first byte is not ASCII alphanumeric — every scanner here reads "
                "that byte as an ordinary character of whatever state it is in, so a locator that could open a "
                "string, a comment or an escape would change the very scan it is measuring");
         h = scan(&z);
-        free(z.tpl);
-        n += construct(h, d, emit, user);
+        n += construct(h, &z, d, emit, user);
+        scan_end(&z);
     }
     return n;
 }
@@ -943,8 +1003,7 @@ int solve_js_at_source(const char *output, size_t at) {
     Hole h;
 
     DCHECK(output != NULL, "the @S context-escape rung was asked about the lexical state of nothing");
-    z.s = output; z.n = strlen(output); z.at = at;
-    z.prev = PREV_NONE; z.sol = 1; z.brace = 0; z.tpl = NULL; z.ntpl = z.tplcap = 0;
+    scan_begin(&z, output, strlen(output), at);
     DCHECK(at < z.n,
            "the @S context-escape rung was asked about an offset past the end of the sink's own argument — the "
            "caller found its marker INSIDE that string, so an offset outside it is one computed against a "
@@ -957,7 +1016,7 @@ int solve_js_at_source(const char *output, size_t at) {
            "It is the same requirement SOLVE_JS_LOCATOR is built around; the fire marker satisfies it, and a "
            "caller passing anything else is addressing the scan with something that is not a marker");
     h = scan(&z);
-    free(z.tpl);
+    scan_end(&z);
     return h.st == JS_SOURCE;
 }
 
@@ -966,10 +1025,9 @@ static Hole state_at(const char *s, size_t mark) {
     Scan z;
     Hole h;
 
-    z.s = s; z.n = strlen(s); z.at = mark;
-    z.prev = PREV_NONE; z.sol = 1; z.brace = 0; z.tpl = NULL; z.ntpl = z.tplcap = 0;
+    scan_begin(&z, s, strlen(s), mark);
     h = scan(&z);
-    free(z.tpl);
+    scan_end(&z);
     return h;
 }
 

@@ -96,6 +96,7 @@ void solve_delivered_all(SolveDelivered *d)
                       "out of whatever the pending array's realloc last held");
     memset(d->ok, 1, sizeof d->ok);
     memset(d->awaiting, 0, sizeof d->awaiting);
+    memset(d->escaped, 0, sizeof d->escaped);
 }
 
 void solve_delivered_await(SolveDelivered *d, const char *encodes)
@@ -127,6 +128,29 @@ int solve_delivered_observe(SolveDelivered *d, char c, int arrived)
     return 0;
 }
 
+int solve_delivered_escape(SolveDelivered *d, char c)
+{
+    unsigned char b = (unsigned char)c;
+
+    DCHECK(d != NULL && c != '\\', "an escaped byte was recorded in no table, or is the backslash itself");
+    if (d->escaped[b]) return 0;
+    d->escaped[b] = 1;
+    d->ok[b] = d->awaiting[b] = 0;
+    return 1;
+}
+
+int solve_delivered_escaped(const SolveDelivered *d, char c)
+{
+    DCHECK(d != NULL, "an escaped byte was asked of no table");
+    return d->escaped[(unsigned char)c] && d->ok['\\'];
+}
+
+/* Whether the byte at `p` of `s` arrives where it stands. */
+static int delivered_at(const SolveDelivered *d, const unsigned char *s, const unsigned char *p)
+{
+    return d->ok[*p] || (p > s && p[-1] == '\\' && solve_delivered_escaped(d, (char)*p));
+}
+
 int solve_delivered_awaiting(const SolveDelivered *d)
 {
     DCHECK(d != NULL, "the awaiting question was asked of no table");
@@ -145,18 +169,19 @@ int solve_delivered_byte(const SolveDelivered *d, char c)
    escape. */
 int solve_delivered_ok(const SolveDelivered *d, const char *s)
 {
-    const unsigned char *p;
+    const unsigned char *const b = (const unsigned char *)s, *p;
 
     DCHECK(d != NULL && s != NULL,
            "a constructed escape was checked for deliverability with no table or no escape — the check is what "
            "stops a breakout being seeded for a whole document re-run it cannot survive");
-    for (p = (const unsigned char *)s; *p; p++) if (!d->ok[*p]) return 0;
+    for (p = b; *p; p++) if (!delivered_at(d, b, p)) return 0;
     return 1;
 }
 
 int solve_delivered_refuted(const SolveDelivered *d, const char *s)
 {
     DCHECK(d != NULL && s != NULL, "a refutation was asked with no table or no bytes");
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) if (!d->ok[*p] && !d->awaiting[*p]) return 1;
+    for (const unsigned char *b = (const unsigned char *)s, *p = b; *p; p++)
+        if (!delivered_at(d, b, p) && !d->awaiting[*p]) return 1;
     return 0;
 }

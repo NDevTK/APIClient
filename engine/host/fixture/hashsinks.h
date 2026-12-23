@@ -14,11 +14,11 @@ static const char HTML_HASHSINKS[] =
     /* THE SOURCE'S BROWSER TRANSFORM decides whether a breakout is real, and the SAME candidate through the
        SAME source answers differently per sink context. A fragment percent-encodes `<` but NOT the apostrophe,
        so:
-         - a JS-context sink fed from location.hash IS a real XSS (`';X9()//` arrives intact), and
+         - a JS-context sink fed from location.hash IS a real XSS (`'-W-'` arrives intact), and
          - an HTML-context sink fed from the same source is NOT (the `<` arrives as %3C and parses as text).
        Before the delivery transform existed the solver handed the payload over raw and would report BOTH as
        working, which is a false PoC — the thing this half of the engine must never produce.
-       The JS sink FIRES (through `'#';X9()//'` — the leading `#` included). The markup sink that cannot is in
+       The JS sink FIRES (through `'#'-W-''` — the leading `#` included). The markup sink that cannot is in
        its own document (fixture/hashpark.h): here, a raw-fragment markup write would share its search with
        `lhAttr` below and rightly fire there. */
     "eval(\"'\" + location.hash + \"'\");"

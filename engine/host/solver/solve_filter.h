@@ -93,6 +93,7 @@ void solve_filter_survival(const char *out, const char *cand, FilterObs *o);
 typedef struct SolveDelivered {
     unsigned char ok[256];        /* reaches the sink as itself */
     unsigned char awaiting[256];  /* declared by the source's transform, and no run has measured it yet */
+    unsigned char escaped[256];   /* the page writes a backslash before it */
 } SolveDelivered;
 
 /* Everything delivers: the table of a search whose source is not known yet. */
@@ -103,6 +104,10 @@ void solve_delivered_await(SolveDelivered *d, const char *encodes);
 /* A run's observation of byte `c`: `arrived` says the probe's run handed it to the sink as itself. Answers
    whether the table changed. */
 int  solve_delivered_observe(SolveDelivered *d, char c, int arrived);
+/* A run's observation that the page wrote a backslash before the quote `c`, which then arrives only behind a backslash of the
+   attacker's own. Answers whether the table changed. */
+int  solve_delivered_escape(SolveDelivered *d, char c);
+int  solve_delivered_escaped(const SolveDelivered *d, char c);
 /* Whether any declared byte still awaits its measurement. */
 int  solve_delivered_awaiting(const SolveDelivered *d);
 /* Does this one byte reach the sink as itself? Where a derivation chooses between two spellings of one exit. */
