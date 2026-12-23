@@ -29,6 +29,7 @@ pub fn read(o: &Map<String, Value>) -> Read<ParkedSearch> {
         tried: count(o, "tried")?,
         reached: count(o, "reached")?,
         why: text_if(o, "why")?,
+        missing: text_if(o, "missing")?,
         sender_demand: sender_demand(o)?,
         policy_blocks: policy_blocks(o)?,
         delivery: delivery(o)?,

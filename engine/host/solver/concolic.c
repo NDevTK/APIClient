@@ -6845,10 +6845,21 @@ const char *concolic_path_precondition(void)
     return NULL;
 }
 
+/* Whether the running candidate is delivered at a read of precondition row `j`'s state or of a member path of it: a
+   value the state holds, where an identity that spells a call is a derivation of one. */
+static int cand_at_state(int j)
+{
+    const char *src = g_pres[j].src;
+    size_t n = strlen(src);
+
+    return g_cand_at && g_cand_bytes && src_row(g_cand_at, strlen(g_cand_at)) < 0 &&
+           concolic_src_within(g_cand_at, src, n) && !strchr(g_cand_at + n, '(');
+}
+
 /* Whether precondition row `j`'s state stands in this world as bytes it delivers. */
 static int pre_delivered(int j)
 {
-    return g_pres[j].observed || concolic_src_delivering(g_pres[j].src);
+    return g_pres[j].observed || concolic_src_delivering(g_pres[j].src) || cand_at_state(j);
 }
 
 char *concolic_state_undelivered(const char *root)
@@ -7037,6 +7048,12 @@ int concolic_delivered_each(void (*cb)(void *ud, const char *src, const char *ki
         cb(ud, g_cand_at, deliver_token(g_srcs[row].deliver), read);
         free(read);
     }
+    for (int j = 0; j < g_pres_n; j++)
+        if (cand_at_state(j)) {
+            found++;
+            cb(ud, g_cand_at, deliver_token(SRC_DELIVER_STATE), g_cand_bytes);
+            break;
+        }
     for (int k = 0; k < g_gbase_n; k++) {
         int row = src_row(g_gbase_src[k], strlen(g_gbase_src[k]));
         char *read = gate_value(k, &n);

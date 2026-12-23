@@ -54,7 +54,26 @@ pub fn stopped(why: &str) -> &str {
         "not-reached" => "no run carried the input as far as the sink",
         "changed-on-the-way" => "the page changed every payload before the sink",
         "did-not-run" => "payloads arrived whole and none of them ran",
+        "state-not-stated" => "it ran only with something set in the browser that no step sets",
+        "address-not-openable" => "it ran in a page nobody can open by its address",
         word => word,
+    }
+}
+
+/// Who, but the site itself, can put a state step's value there (solver/attack.h's `by`).
+pub fn state_setters(by: &[&str]) -> String {
+    let who: Vec<&str> = by
+        .iter()
+        .map(|w| match *w {
+            "sibling-subdomain" => "a page of another subdomain of the site can set it",
+            "plain-http" => "whoever answers the site's plain HTTP can set it",
+            word => word,
+        })
+        .collect();
+    if who.is_empty() {
+        "nobody we know of but the site itself can set it".to_owned()
+    } else {
+        who.join(", or ")
     }
 }
 

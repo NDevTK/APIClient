@@ -81,14 +81,14 @@ function unperformable(f) {
   const open = f.attack.find((s) => s.step === 'open');
   if (!open) return 'the record has no open step';
   if (!/^https?:/.test(open.address)) return `the record opens ${open.address.slice(0, 40)}, which is no page of the victim's`;
-  if (f.precondition && !f.attack.some((s) => s.step === 'state'))
-    return `the record asks for state (${f.precondition}) and does not say which`;
   const posts = f.attack.filter((s) => s.step === 'post');
   for (const p of posts) {
     if (p.route !== 'opener') return `a message posted by the route \`${p.route}\``;
     if (p.origin && !(new URL(p.origin).hostname + '/').endsWith(ATTACKER_SITE + '/')) return `a message from ${p.origin}, which the attacker does not serve here`;
     if (p.origin !== posts[0].origin) return 'messages from two origins';
   }
+  for (const s of f.attack) if (s.step === 'type' || s.step === 'file') return `bytes a person hands the page (\`${s.step}\`)`;
+  for (const a of personActs(f)) if (a.frames?.length) return `an act in the frame ${a.frames.join(' > ')}`;
   for (const a of personActs(f)) if (a.kind !== 'click' && a.kind !== 'scroll') return `an act of kind \`${a.kind}\``;
   return null;
 }
@@ -111,7 +111,7 @@ document.getElementById('go').onclick = async () => {
   await new Promise((r) => setTimeout(r, ${LISTENERS_WAIT}));
   for (const p of plan.posts) {
     await fetch('/__acts/' + p.after);
-    w.postMessage(p.data, '*');
+    p.windows.reduce((at, i) => at[i], w).postMessage(p.data, '*');
     await new Promise((r) => setTimeout(r, 300));
     await tell({ posted: p.after });
   }
@@ -285,7 +285,7 @@ async function perform(o, attacker, serverPort, row, id) {
   if (no) return { fired: false, performed: false, why: no };
   const marker = markerOf(f.poc), posts = f.attack.filter((s) => s.step === 'post');
   const page = open.referrer ?? (posts.length && posts[0].origin ? posts[0].origin + '/' : `https://${ATTACKER_SITE}/start`);
-  const plan = { id, page: new URL(page).href, address: open.address, name: open.name, posts: posts.map(({ data, after }) => ({ data, after })),
+  const plan = { id, page: new URL(page).href, address: open.address, name: open.name, posts: posts.map(({ data, after, windows = [] }) => ({ data, after, windows })),
                  serves: f.attack.filter((s) => s.step === 'serve') };
   if (!marker && f.firesOn !== 'request-observed') throw new Error(`${row.page}: a payload with no marker: ${f.poc}`);
   attacker.start(plan);
@@ -299,7 +299,8 @@ async function perform(o, attacker, serverPort, row, id) {
     `--host-resolver-rules=MAP ${ATTACKER_SITE}:443 127.0.0.1:${serverPort},MAP *.${ATTACKER_SITE}:443 127.0.0.1:${serverPort}`]);
   try {
     const devtools = await Devtools.connect(port);
-    for (const s of f.attack.filter((a) => a.step === 'state')) {
+    const states = f.attack.filter((a) => a.step === 'state');
+    for (const s of states) {
       const why = await placeState(devtools, s, open.address);
       if (why) return { fired: false, performed: false, why };
     }
@@ -340,7 +341,7 @@ async function perform(o, attacker, serverPort, row, id) {
     }
     await wait(FIRE_WAIT);
     const hit = did();
-    if (hit) return { fired: true, performed: true, acts, origin: hit.origin, request: hit.url };
+    if (hit) return { fired: true, performed: true, acts, origin: hit.origin, request: hit.url, given: states.map((s) => `${s.source} set by ${s.by.join(' or ') || 'nobody we know of'}`) };
     const v = await victim();
     const log = v ? await victimLog(devtools, await devtools.attach(v)) : ['the victim window is gone'];
     return { fired: false, performed: true, acts, why: [person.length ? acts.join(', ') : 'its record states no act of the person', ...log].join(' | '), url: v?.url,
@@ -359,7 +360,7 @@ for (const [i, row] of list.entries()) {
   const { recipe, ...finding } = row.finding;
   rows.push({ page: row.page, more: row.more, ...r, finding });
   writeFileSync(o.out, JSON.stringify(rows, null, 1));
-  console.log(`${r.fired ? 'FIRED   ' : r.performed ? 'NOT     ' : 'NOT DONE'} ${row.page} | ${finding.sink} <- ${finding.source.slice(0, 60)}${row.more ? ` (+${row.more} like it)` : ''}${r.why ? ' | ' + r.why : ''}`);
+  console.log(`${r.fired ? 'FIRED   ' : r.performed ? 'NOT     ' : 'NOT DONE'} ${row.page} | ${finding.sink} <- ${finding.source.slice(0, 60)}${row.more ? ` (+${row.more} like it)` : ''}${r.given?.length ? ' | with ' + r.given.join(', ') : ''}${r.why ? ' | ' + r.why : ''}`);
 }
 attacker.close();
 const count = (p) => rows.filter(p).length;

@@ -18,10 +18,10 @@ struct Flow;
    open step as `{"step":"serve","method":M,"url":U,"body":B}`: the request M U under the attacker's site
    (solve_attacker_serve_url) answered with the bytes B the world's read of its body source answered. */
 /* Browser state the world delivered precedes those as `{"step":"state","source":S,"value":V,"by":[…]}`: S the state
-   as the engine names it (`document.cookie`, `localStorage["k"]`), V the whole value it must hold when the page opens
+   as the engine names it (`document.cookie`, `localStorage["k"]`, a member of the state the application puts in the page), V the whole value it must hold when the page opens
    (for `document.cookie` its cookies as the page reads them, joined by "; "), and `by` who but the site's own pages can
    put it there: `sibling-subdomain` (a page of another host under the site's registrable domain) and `plain-http`
-   (whoever answers the site's plain HTTP) for a cookie, and nobody, an empty list, for a storage item.
+   (whoever answers the site's plain HTTP) for a cookie, and nobody, an empty list, for any other.
    A payload a person hands the page is `{"step":"type","source":S,"text":V}` or `{"step":"file",…}`, after the open.
 
    Named residual. Not covered: a storage item or a cookie the application itself writes from an attacker's value, which
