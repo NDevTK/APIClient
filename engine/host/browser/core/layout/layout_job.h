@@ -177,9 +177,9 @@ union LayoutAnswer {
    Computing an answer moves no clock: the path pays for one, and for what it was computed from, when a step reads it
    (core/layout/layout_cost.h). What it has paid for is in the job, so it is a function of the path: a replay pays the
    same, and a flow holding one is re-executed and not written as a flow graph (solver/cold.c). */
-/* What the layout's answers read, beside the tree and the cascade: the initial containing block, an image's and a style image's
-   natural size, a font's face, a control's value and an option's selectedness, a shadow root and a slot's assigned
-   nodes, and an animation's effect at the timeline's time. Each write of one is a visual update
+/* What the layout's answers read, beside the tree and the cascade: the initial containing block, a style image's natural size, a
+   font's face, a control's value and an option's selectedness, a shadow root and a slot's assigned nodes; and an image's natural
+   size and an animation's effect at the timeline's time, whose writes mark the element they are of (layout_job_box_written). Each write of one is a visual update
    (core/rendering/visual_update.h) that is not `ink`, which calls layout_input_written.
    NAMED RESIDUAL. Not covered: any write of one, and one of the tree, drops the whole layout. Next: the boxes such a write
    reaches marked, as layout_job_boxes_written does for a style. How its absence shows: `_layoutStackedDeferred` rising by the
@@ -204,6 +204,8 @@ void layout_job_inputs_moved(LayoutJob *job);
    numbers. Next: that walk a node (core/layout/layout_cost.h) its readers' answers are computed from. How its absence shows:
    `_layoutJobsKept` standing for a layout write on a page with an ordered list. */
 bool layout_job_boxes_written(LayoutJob *job, const ElementTable *reached);
+/* The same of one element, whose box is otherwise than it was: a value of its effect stack, or the picture it shows. */
+bool layout_job_box_written(LayoutJob *job, lxb_dom_element_t *el);
 /* The paint kept with `job` (core/paint/kept_paint.h), of a document its answers are of. A shed keeps it. */
 KeptPaint *layout_job_kept_paint(LayoutJob *job);
 /* The log of the writes that kept `job` (core/css/style_write_log.h). */

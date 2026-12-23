@@ -645,9 +645,9 @@ static void marked_delivery_visit(void *ud, const char *p, size_t n) {
     memcpy(m, p, n); m[n] = 0;
     /* A precondition or principal member is no source the delivery sets (sight_source_visit's rule). */
     if (!d->ok || !concolic_source_delivery(m, &kind, &prefix)) { free(m); return; }
-    if (d->own && (!strcmp(d->own, m) || concolic_same_component(d->own, m))) { free(m); return; }
+    if (d->own && concolic_same_gate(d->own, m)) { free(m); return; }
     for (int i = 0; i < d->n; i++)
-        if (!strcmp(d->g[i].src, m) || concolic_same_component(d->g[i].src, m)) { free(m); return; }
+        if (concolic_same_gate(d->g[i].src, m)) { free(m); return; }
     if (strcmp(kind, "address")) { d->ok = 0; free(m); return; }
     if (!d->own) { d->own = m; return; }
     if (!(val = concolic_gate_beside(d->own, m, WITNESS_VERIFY_MARKER))) { d->ok = 0; free(m); return; }
@@ -709,7 +709,7 @@ static void trigger_own_visit(void *ud, const char *src, const char *equals, int
     char prefix = 0;
 
     (void)composable;   /* of a gate beside another source; this is the substitution's own */
-    if (!t->d.own || t->pin || (strcmp(t->d.own, src) && !concolic_same_component(t->d.own, src))) return;
+    if (!t->d.own || t->pin || !concolic_same_gate(t->d.own, src)) return;
     concolic_source_delivery(src, &kind, &prefix);
     t->pin = reclaim_strdup(prefix && equals[0] == prefix ? equals + 1 : equals);
     CHECK(t->pin, "endpoint: OOM reading a verification's pinned source");
@@ -718,7 +718,7 @@ static void trigger_gate_visit(void *ud, const char *src, const char *equals, in
     TriggerDelivery *t = ud;
 
     for (int i = 0; i < t->d.n; i++) {
-        if (strcmp(t->d.g[i].src, src) && !concolic_same_component(t->d.g[i].src, src)) continue;
+        if (!concolic_same_gate(t->d.g[i].src, src)) continue;
         t->d.ok &= composable;
         free((char *)t->d.g[i].src);
         free((char *)t->d.g[i].val);
@@ -3101,6 +3101,9 @@ static void sight_source_visit(void *ud, const char *p, size_t n) {
     free(m);
 }
 
+/* Whether an act of the person's stands on `f`'s path: one modelled for the victim, or one the person performed. */
+static int sight_acted(const Flow *f) { return flow_path_victim_act(f) || person_gestures_acted(&f->gestures); }
+
 static void sight_sources_begin(SightSources *st, int victim_act) {
     json_buf_raw(&st->out, "{"); json_buf_key(&st->out, "victimAct"); json_buf_raw(&st->out, victim_act ? "true" : "false");
     json_buf_raw(&st->out, ","); json_buf_key(&st->out, "sources"); json_buf_raw(&st->out, "[");
@@ -3116,7 +3119,7 @@ static int sight_posted(const Flow *f, int k) {
 /* Whether `f`'s path needs anything of an attacker but that the page is open as this run opened it: a message among its acts,
    or a value of a source, for an arm the run's own value did not take (concolic_needs_each). */
 static int sight_needs(const Flow *f) {
-    for (int k = 0, n = act_list_n(f) - f->user_acts_n; k < n; k++)
+    for (int k = 0, n = flow_drives_called(f); k < n; k++)
         if (sight_posted(f, k)) return 1;
     return concolic_needs_each(NULL, NULL) > 0;
 }
@@ -3127,7 +3130,7 @@ static char *endpoint_sight_trigger(JSContext *ctx, const Flow *f, int acted) {
     char *out;
 
     sight_sources_begin(&st, acted);
-    for (int k = 0, n = act_list_n(f) - f->user_acts_n; k < n; k++) {
+    for (int k = 0, n = flow_drives_called(f); k < n; k++) {
         char data[96], origin[96];
 
         if (!sight_posted(f, k)) continue;
@@ -3172,7 +3175,7 @@ static void endpoint_sight_now(JSContext *ctx, EpSight *sg, int dest, const char
     sg->dest = dest;
     if (n > 0) {
         SightSources st = { ctx, 1, { 0 }, 0, NULL, 0 };
-        sight_sources_begin(&st, asked && flow_path_victim_act(flow_running()));
+        sight_sources_begin(&st, asked && sight_acted(flow_running()));
         for (int r = 0; r < n; r++) concolic_root_declared_each(roots[r], sight_source_visit, &st);
         json_buf_raw(&st.out, "]}");
         DCHECK(st.nout > 0, "a marking sighting's roots have no declared delivery — the mark asks "
@@ -3750,7 +3753,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     changed |= endpoint_sight_merge(at_ep, &sight);
     /* A path no flow stands on states no arm but by its grade. */
     sight.reached = reached && (sight.asked || prov != PROV_FORCED);
-    sight.acted = victim_act;
+    sight.acted = victim_act || (gf && !off_park && person_gestures_acted(&gf->gestures));
     if (!sight.asked || !sight_needs(gf)) endpoint_part_opened(at_ep, &sight);
     else if (sight.reached && !request_opened(e, NULL))
         endpoint_part_triggered(e, endpoint_sight_trigger(ctx, gf, victim_act));

@@ -467,9 +467,9 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
 int navigable_navigate_call(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValueConst proxy,
                             JSValueConst url, const char *referrer_policy, UserNavigationInvolvement user_involvement,
                             JSValueConst source_element, JSValue in, JSValue **out_cb, int *out_argc);
-/* Enqueues the document-load job of a fresh open of this page at `addr`, on this realm's navigable (see
-   core/frame/open_again.h and the residual at the definition). */
-void navigable_open_again_load(JSContext *ctx, const char *addr);
+/* Enqueues the document-load job of a fresh open of this page at `addr`, or with `reader` of the page there that reads
+   its state, on this realm's navigable (see core/frame/open_again.h and the residual at the definition). */
+void navigable_open_again_load(JSContext *ctx, const char *addr, bool reader);
 
 /* HTML §7.3.1.7 "Navigable target names" — THE RULES FOR CHOOSING A NAVIGABLE'S **SECOND** RETURN VALUE.
  *

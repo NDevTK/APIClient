@@ -16,7 +16,9 @@
 #include "core/css/css_computed_value.h"   /* css_parent_element */
 #include "core/css/css_match_result.h"
 #include "core/css/css_scope.h"
+#include "core/dom/document.h"
 #include "core/dom/flat_tree.h"
+#include "core/dom/node.h"
 #include "core/dom/pseudo_element.h"
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
@@ -400,6 +402,17 @@ bool css_cascade_pass_animations_apply(void) { return !cp_held()->after_change; 
 
 void css_cascade_input_written(void) { flow_running_cascade_written(); }
 
+void css_cascade_tree_written(const lxb_dom_node_t *n)
+{
+    const ElementTable none = { 0 };
+    const lxb_dom_node_t *doc;
+
+    DCHECK(n != NULL, "a tree was written at no node");
+    doc = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? n : lxb_dom_interface_node(n->owner_document);
+    if (document_active_realm_of(doc) != NULL && node_is_connected(n)) css_cascade_input_written();
+    else flow_running_cascade_reach_written(&none, false);
+}
+
 void css_cascade_sheets_written(void) { flow_running_sheets_written(); }
 
 /* The assert both state writes make of their caller. */
@@ -437,8 +450,7 @@ void css_cascade_effect_written(lxb_dom_element_t *el, CssPropertyReach reach)
 
     DCHECK(!css_cascade_record_is_held() || !css_cascade_pass_animations_apply(),
            "an animated value was written while a layout job held the styles it is part of");
-    if (reach == CSS_REACH_LAYOUT) layout_input_written();
-    else flow_running_effect_ink_written(pe != NULL ? pe->originating : el);
+    flow_running_effect_written(pe != NULL ? pe->originating : el, reach == CSS_REACH_LAYOUT);
 }
 
 void css_cascade_effect_shown(lxb_dom_element_t *el, CssPropertyReach reach)
@@ -446,7 +458,7 @@ void css_cascade_effect_shown(lxb_dom_element_t *el, CssPropertyReach reach)
     PseudoElement *pe = pseudo_element_from(el);
 
     if (pe != NULL) el = pe->originating;
-    if (reach == CSS_REACH_LAYOUT) visual_update_element_changed(el);
+    if (reach == CSS_REACH_LAYOUT) visual_update_element_box_changed(el);
     else if (reach == CSS_REACH_INK) visual_update_element_ink_changed(el);
 }
 

@@ -2085,6 +2085,10 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(timer_holders_unread, c.timer_holders_unread);
     METRIC_SET(drives_undispatched, c.drives_undispatched);
     METRIC_SET(drives_undispatched_framed, c.drives_undispatched_framed);
+    METRIC_SET(journal_entries, c.journal_entries);
+    METRIC_SET(journal_entries_max, c.journal_entries_max);
+    METRIC_SET(journal_rows, c.journal_rows);
+    METRIC_SET(journal_bytes, c.journal_bytes);
     METRIC_SET(clock_deadline_arrival_race_asked_life, adv_raced_arrival);
     METRIC_SET(out_of_programs, c.out_of_programs);
     METRIC_SET(out_of_programs_unrun, c.out_of_programs_unrun);

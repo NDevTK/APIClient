@@ -45,6 +45,9 @@ typedef struct {
     long timer_holders_framed, timer_holders_unframed, timer_holders_unread;
     /* … minted as drives and not yet dispatched (flow.h's `dispatch_due`), and those of them holding a frame. */
     long drives_undispatched, drives_undispatched_framed;
+    /* … the entries of its members' journals (solver/journal.h), each member's counted, and the most one holds; the rows
+       behind them, each once however many members share it, and their bytes. */
+    long journal_entries, journal_entries_max, journal_rows, journal_bytes;
 
     /* WHY THE MEMBERS ARE NOT FINISHING — one count per arm of flow_step, over the whole frontier. It is the
        row `finished`/`live` could never carry: those two say work is being ADMITTED and not RETIRED, and this
@@ -620,7 +623,7 @@ void cold_census_release(ColdCensus *out);
 /* The park document's growth law: linear in what the frontier holds, with no term a product of the member count and
    an input's size.
      - Per member: its records ('i', the flow record, 'k', 'u', 'x', 'a', 'W', 'P', 'H', 't', 'T'), each one entry
-       per item its own path holds, and one row per event its path logged ('M', 'J'/'Q', 'D', 'm', 'r', 'o').
+       per item its own path holds, and one row per event its path logged ('M', 'J', 'D', 'm', 'r', 'o').
      - Per decision arm: nine characters in the frozen segment that first holds it ('s'), once per document.
      - Per recorded input: one blob ('B', cold.c's park_blob), its SHA-256 and length, once per document, that
        every record holding those bytes names by ordinal: a program's text ('y'), a decoding program's reply ('Y')
@@ -758,8 +761,8 @@ typedef struct {
     long trails;      /* 'T': its reply trail (park_rec_trail), after its 'P', one per member that holds one */
     long trail_rows;  /* 'V': the rows of the members' reply trails, each row once per document (park_trail_rows) */
     long performed;   /* 'M': each operation its path took (flow.h's `op_log`), after its 'm' records */
-    long joins;       /* 'J' and 'Q': each join its path took, then each it is owed (flow.h's `join_log`), after 'M' */
-    long declines;    /* 'D': each refusal its path took (flow.h's `decl_slot`), after its 'J' and 'Q' records */
+    long joins;       /* 'J': each document that joined its agent on its path (JOURNAL_JOIN), after 'M' */
+    long declines;    /* 'D': each refusal its path was handed (JOURNAL_REFUSAL), after its 'J' records */
     long acts;        /* 'L': each of the person's acts a member's path re-executes, once per document; 'A': where the
                          path of the member before it took them (act_replay.h's act_replay_took), after its 'D' */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
@@ -1103,7 +1106,7 @@ typedef struct {
     long trails, trail_rows, trails_identical, trails_differ;
     /* The 'M' records, each appended to the log of the flow before it. */
     long performed;
-    /* The 'J' and 'Q' records, each appended to the joins of the flow before it. */
+    /* The 'J' records, each appended to the joins of the flow before it. */
     long joins;
     /* The 'D' records, each appended to the refusals of the flow before it. */
     long declines;

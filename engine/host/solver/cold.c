@@ -89,10 +89,14 @@ bool cold_census(ColdCensus *out)
     memset(out, 0, sizeof *out);
 
     flow_shares_census_begin();   /* a table or paid list several members share is counted once */
+    journal_census(&out->journal_rows, &out->journal_bytes);
     for (i = 0; (f = flow_at(i)) != NULL; i++) {
-        long e = 0, b = 0;
+        long e = 0, b = 0, entries = 0;
 
         out->flows++;
+        for (int k = 0; k < JOURNAL_KINDS; k++) entries += journal_n(&f->journal, (JournalKind)k);
+        out->journal_entries += entries;
+        if (entries > out->journal_entries_max) out->journal_entries_max = entries;
         if (flow_frame(f)) out->framed++;
         if (flow_blocked(f)) out->blocked++;
         if (f->dispatch_due) {
@@ -1529,7 +1533,7 @@ static void park_act_taken(char *out, const PathPoint *at, const ActHold *h)
 }
 
 /* One flow's 'r' rows, sorted since their order carries nothing, then its 'm' rows in queue order, which the
-   reader keeps, then its 'M' and 'J' rows in take order, its 'Q' rows in queue order and its 'D' rows in take order.
+   reader keeps, then its 'M' rows in take order and its 'J' and 'D' rows in the order they came.
    malloc'd, the caller's. */
 static char *park_rows_text(const Flow *f)
 {
@@ -1587,24 +1591,20 @@ static char *park_rows_text(const Flow *f)
         park_rows_put(&out, &len, 'M', f->op_log[k], at);
     }
     for (k = 0; k < f->op_back_n; k++) park_rows_put(&out, &len, 'M', f->op_back[k], "back");
-    for (k = 0; k < f->join_log_n; k++) {
-        char at[24];
-
-        snprintf(at, sizeof at, "%lld", (long long)f->join_at[k]);
-        park_rows_put(&out, &len, 'J', world_doc_name(f->join_log[k]), at);
-    }
-    for (k = 0; k < f->join_q_n; k++) {
+    for (k = 0; k < journal_n(&f->journal, JOURNAL_JOIN); k++) {
+        const JournalEntry *e = journal_at(&f->journal, JOURNAL_JOIN, k);
         char due[24];
 
-        snprintf(due, sizeof due, "%lld", (long long)f->join_qdue[k]);
-        park_rows_put(&out, &len, 'Q', world_doc_name(f->join_q[k]), due);
+        snprintf(due, sizeof due, "%lld", (long long)e->due);
+        park_rows_put(&out, &len, 'J', world_doc_name((uint32_t)e->name), due);
     }
-    for (k = 0; k < f->decl_log_n; k++) {
-        char at[24];
+    for (k = 0; k < journal_n(&f->journal, JOURNAL_REFUSAL); k++) {
+        const JournalEntry *e = journal_at(&f->journal, JOURNAL_REFUSAL, k);
+        char at[48];
 
-        snprintf(at, sizeof at, "%lld", (long long)f->decl_slot[k]);
-        park_rows_put(&out, &len, 'D', at, f->decl_req[k]);
-        park_rows_put(&out, &len, 'D', at, f->decl_why[k]);
+        snprintf(at, sizeof at, "%lld,%lld", (long long)e->name, (long long)e->due);
+        park_rows_put(&out, &len, 'D', at, e->text[0]);
+        park_rows_put(&out, &len, 'D', at, e->text[1]);
     }
     for (k = 0; act_replay_parked(f) && k < f->person.n; k++) {
         char list[16], taken[PARK_ACT_MAX];
@@ -1618,7 +1618,7 @@ static char *park_rows_text(const Flow *f)
     return out;
 }
 
-/* Whether two parked flows write the same 'r', 'm', 'M', 'J', 'Q', 'D' and 'A' rows: the rest of what a recipe replays
+/* Whether two parked flows write the same 'r', 'm', 'M', 'J', 'D' and 'A' rows: the rest of what a recipe replays
    beside its path. */
 static int park_rows_equal(const Flow *a, const Flow *b)
 {
@@ -3263,7 +3263,7 @@ static void park_rec_sources(const Flow *f)
    head's. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
-    if (f->user_acts_n || f->acts_asked_n) park_cross_kind(k, "record user acts");
+    if (f->user_acts_n || f->acts_asked_n || f->readers_owed_n) park_cross_kind(k, "record user acts");
     if (f->in_compile) park_cross_kind(k, "record compile");
     if (f->cand_src) park_cross_kind(k, "record candidate");
     if (f->layout) park_cross_kind(k, "record kept layout");
@@ -4232,41 +4232,30 @@ static bool cold_park_flow(Flow *f, size_t bytes)
         park_hex(f->op_back[k]);
         g_parked_census.performed++;
     }
-    /* And the documents joined to its agent: each its path took, in take order, as `J<0|1><take clock>,<name hex>`
-       (whether this run had laid it, and the reply clock its take stood at), then each it is owed, as
-       `Q<due point>,<name hex>`.
-       A document is named by its world-registry name, which its join and a replay of its creating history mint
-       alike, never by its ordinal among the joins (flow.h's `join_log`, `join_q`). */
-    for (int k = 0; k < f->join_log_n; k++) {
-        char at[24];
-
-        park_open_rec();
-        park_str(k < f->join_done ? "J1" : "J0");
-        snprintf(at, sizeof at, "%lld,", (long long)f->join_at[k]);
-        park_str(at);
-        park_hex(world_doc_name(f->join_log[k]));
-        g_parked_census.joins++;
-    }
-    for (int k = 0; k < f->join_q_n; k++) {
+    /* And its journal: each document joined to its agent as `J<0|1><due>,<name hex>` (whether this run had taken it), named
+       by its world-registry name, which its join and a replay of its creating history mint alike, and each refusal
+       as `D<park slot>,<due>,<request hex>,<reason hex>`. */
+    for (int k = 0; k < journal_n(&f->journal, JOURNAL_JOIN); k++) {
+        const JournalEntry *e = journal_at(&f->journal, JOURNAL_JOIN, k);
         char due[24];
 
         park_open_rec();
-        snprintf(due, sizeof due, "Q%lld,", (long long)f->join_qdue[k]);
+        park_str(k < f->joins_taken ? "J1" : "J0");
+        snprintf(due, sizeof due, "%lld,", (long long)e->due);
         park_str(due);
-        park_hex(world_doc_name(f->join_q[k]));
+        park_hex(world_doc_name((uint32_t)e->name));
         g_parked_census.joins++;
     }
-    /* And the trusted zone's refusals its path took, in take order, as `D<park slot>,<request hex>,<reason hex>`
-       (flow.h's `decl_slot`): a replay answers the park at that slot with the reason. */
-    for (int k = 0; k < f->decl_log_n; k++) {
-        char at[24];
+    for (int k = 0; k < journal_n(&f->journal, JOURNAL_REFUSAL); k++) {
+        const JournalEntry *e = journal_at(&f->journal, JOURNAL_REFUSAL, k);
+        char at[48];
 
         park_open_rec();
-        snprintf(at, sizeof at, "D%lld,", (long long)f->decl_slot[k]);
+        snprintf(at, sizeof at, "D%lld,%lld,", (long long)e->name, (long long)e->due);
         park_str(at);
-        park_hex(f->decl_req[k]);
+        park_hex(e->text[0]);
         park_str(",");
-        park_hex(f->decl_why[k]);
+        park_hex(e->text[1]);
         g_parked_census.declines++;
     }
     park_rec_acts(f);
@@ -7224,46 +7213,45 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                                         m.restores && *q == '2');
             free(record);
             c->performed++;
-        } else if (kind == 'J' || kind == 'Q') {
-            /* A join the flow written before it took, which its replay takes again, and a restore too unless its
-               parked run had laid it; or one it is owed. */
-            const char *num = kind == 'J' ? q + 1 : q;
-            char *name, *ep;
-            long long at;
+        } else if (kind == 'J') {
+            /* A document that joined the agent on the path of the flow written before it, `1` where its parked run had
+               taken it, which a restore has too and a replay takes again. */
+            const char *num = q + 1;
+            char *name;
+            int64_t due;
 
             DCHECK(last_flow != NULL && m.f == last_flow,
-                   "a park document holds a join before any flow — a 'J' or 'Q' record belongs to the flow written "
-                   "immediately before it");
-            CHECK(kind == 'Q' || (q < end && (*q == '0' || *q == '1')),
-                  "cold: a 'J' record does not say whether it was laid");
-            at = strtoll(num, &ep, 10);
-            CHECK(ep > num && ep < end && *ep == ',' && at >= 0,
-                  "cold: a 'J' or 'Q' record does not state the reply clock its take stood at or is due at");
-            name = park_unhex(ep + 1, end);
-            engine_join_rebuilt(last_flow, name, (int64_t)at, kind == 'J' && m.restores && *q == '1', kind == 'Q');
+                   "a park document holds a join before any flow — a 'J' record belongs to the flow written immediately "
+                   "before it");
+            CHECK(q < end && (*q == '0' || *q == '1'), "cold: a 'J' record does not say whether it was taken");
+            due = park_field_i64(&num, end, 1, INT64_MAX);
+            CHECK(num < end && *num == ',', "cold: a 'J' record does not state the reply clock it is due at");
+            name = park_unhex(num + 1, end);
+            engine_join_rebuilt(last_flow, name, due, m.restores && *q == '1');
             free(name);
             c->joins++;
         } else if (kind == 'D') {
-            /* A refusal the flow written before it took, which its replay answers at the park it names.
-               Under another build the slot is checked against the request (decline_log_answer). */
-            const char *comma;
-            char *req, *why, *ep;
-            long long slot;
+            /* A refusal the path of the flow written before it was handed, which its replay answers at the park it
+               names. Under another build the slot is checked against the request (engine.c's refusal_answer). */
+            const char *at = q, *comma;
+            char *req, *why;
+            int64_t slot, due;
 
             DCHECK(last_flow != NULL && m.f == last_flow,
                    "a park document holds a refusal before any flow — a 'D' record belongs to the flow written "
                    "immediately before it");
-            slot = strtoll(q, &ep, 10);
-            CHECK(ep > q && ep < end && *ep == ',' && slot > 0, "cold: a 'D' record does not state its park slot");
-            for (comma = ep + 1; comma < end && *comma != ','; comma++)
+            slot = park_field_i64(&at, end, 1, INT64_MAX);
+            due = park_next_i64(&at, end, 0, INT64_MAX);
+            CHECK(at < end && *at == ',', "cold: a 'D' record does not state its park slot and its due point");
+            for (comma = ++at; comma < end && *comma != ','; comma++)
                 ;
             CHECK(comma < end, "cold: a 'D' record does not state the refusal's reason after its request");
-            c->declines++;
-            req = park_unhex(ep + 1, comma);
+            req = park_unhex(at, comma);
             why = park_unhex(comma + 1, end);
-            engine_decline_rebuilt(last_flow, (int64_t)slot, req, why, !c->same_build);
+            engine_refusal_rebuilt(last_flow, slot, due, req, why, !c->same_build);
             free(req);
             free(why);
+            c->declines++;
         } else if (kind == 'L') {
             park_act_read(p, end, &acts_in, c);
         } else if (kind == 'A') {

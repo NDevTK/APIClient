@@ -17,11 +17,13 @@
 #include <stdint.h>   /* int64_t: lifetime counts are 64-bit because `long` is 32 bits in wasm */
 #include <lexbor/dom/dom.h>
 
+#include "solver/person_gesture.h"
 #include "core/dom/element_table.h"
 #include "quickjs.h"
 #include "solver/world.h"
 #include "solver/fire_target.h"   /* what a candidate flow's fire proves */
 #include "solver/pending.h"   /* the replies the host still owes a flow (a JS Array, not a malloc'd list) */
+#include "solver/journal.h"
 #include "solver/dyn_body.h"  /* the program text a flow's sequence holds; shared, because no flow writes it */
 #include "solver/step_unit.h" /* the named arm of flow_step a flow last returned through */
 #include "solver/cow.h"       /* CowWait: a written stub set aside by the pager's chain index */
@@ -832,29 +834,8 @@ typedef struct Flow {
        and on no path that never held it. The park writes them as 'M3' records. Owned, copied at a fork. */
     char **op_back;
     int op_back_n;
-    /* The documents joined to this agent (engine.c's engine_join_document_parse) that this timeline is owed and has not
-       taken, oldest first, each as its world-registry handle, whose name the park writes, beside the point on its
-       reply clock it is due at (engine_reply_due at the join, or at the seed of a timeline minted after it), so a
-       take lands at the first boundary past it on the path whatever the slicing. Owned, copied at a fork. */
-    uint32_t *join_q;
-    int64_t *join_qdue;
-    int join_q_n;
-    /* The joins this path has taken, in take order, each by its document and the reply clock its take stood at: an
-       input of the path, whose take lands an arrival slot keyed by the document's name and the park writes as 'J'
-       records. Entries below `join_done` this run has laid; a rebuild by re-execution sets it to 0 and lays each
-       where its clock and slot stand again. Owned, copied at a fork. */
-    uint32_t *join_log;
-    int64_t *join_at;
-    int join_log_n, join_done;
-    /* The trusted zone's refusals this path took (engine.c's flow_decline_fork), in take order, each by the park
-       slot it answered, that park's request (`method url`) and the zone's reason: an input of the path. A park at a
-       logged slot is a replay's, answered with the logged reason (pending_park_request) and never shown to the zone.
-       The park writes them as 'D' records. Owned, copied at a fork, kept by a rebuild. */
-    int64_t *decl_slot;
-    char **decl_req, **decl_why;
-    int decl_log_n;
-    /* The log holds refusals another build's run took, whose slots count that build's parks (engine_decline_rebuilt). */
-    bool decl_foreign;
+    /* The inputs this path was handed (solver/journal.h), shared by the arms forked after each. */
+    Journal journal;
     };
     /* The bulk (flow_release_bulk). */
     struct {
@@ -1010,6 +991,8 @@ typedef struct Flow {
     /* The path, last in the record: flow.c's flow_path_restart empties it from `path_at` to the end. */
     struct {
     char path_at[0];
+    /* How many of the journal's joins this path has taken (engine.c's flow_join_take), the oldest first. */
+    int joins_taken;
     /* Units of work completed on this flow's prefix: an observation the census publishes (`visMin`/`visMax`,
        how deep a lineage has run), read by no weight term. flow_credit_visit, its only raiser, credits one when a
        step leaves the flow between units, holding neither a program nor a parked continuation (HTML §8.1.4.4
@@ -1085,6 +1068,7 @@ typedef struct Flow {
        rebuild drops them, since its replay records each again at the rung it re-reaches. */
     struct FlowAct *recipe_acts;
     int             recipe_acts_n;
+    PersonGestures  gestures;   /* the person's of them as an act list states them, in an exploring session; owned the same way */
     /* solver/act_replay.c's reading of this path's reply trail for relayed act `act_seen_for - 1` (0 for none): the
        trail head it read last, the record id it read last, and the observed replies matching the act's due input
        it counted, and the park the last one it needs answered. A cache over the path: zero in a new flow and reset by
@@ -1099,6 +1083,10 @@ typedef struct Flow {
        reaches is a function of the state that code writes. */
     char **acts_asked;
     int    acts_asked_n;
+    /* The pages the attacker's page may open next (solver/state_chain.h), by their numbers there: each uses a piece of
+       state this path stored an attacker's input in since it was last asked about that page. Copied by a fork, owned. */
+    int   *readers_owed;
+    int    readers_owed_n;
     /* How many times this flow's page code has begun to run on its path (a job, or a program's resume), copied by
        a fork: an orphan take marks the body it hands over at this epoch (quickjs.h's JS_OrphanWalkNew), so a body
        is handed over once per task boundary, and again at a later one once that code has written state the body
@@ -1185,8 +1173,8 @@ typedef struct Flow {
      * watchers takes one group at a time). Carried by a fork and by the cold record (FLOW_RECORD_SCALARS). */
     int   close_req_asked;
     /* Has this flow changed state that survives a load (engine_note_persistent_write) since the load-again act
-     * was last asked? The act's precondition, cleared on both of its arms when it is asked. Carried by a fork;
-     * not cold-tier state (a replay re-performs the writes). */
+     * was last asked? The act's precondition, cleared on both of its arms when it is asked. Carried by a fork
+     * and by the cold record (FLOW_RECORD_SCALARS). */
     int   persist_wrote;
     /* Has this flow's path rested on something nothing observed? It is the derived/forced discriminator a
      * request this flow builds must declare: the value's bytes are the same either way, so the fact is recorded
@@ -2535,9 +2523,12 @@ void  flow_running_cascade_written(void);
 /* The same of an input that moves the styles of the `reached` elements and of what is below them, which inherits, and no other:
    those are let go, and the layout the flow keeps stays with the others, its answers let go where `layout` reads them. */
 void  flow_running_cascade_reach_written(const ElementTable *reached, bool layout);
-/* A value of `el`'s effect stack that no answer of layout's reads was written: a layout input, which starts no style change
-   event. The layout the flow keeps stays, and the styles of `el` and of what is below it in the flat tree are let go. */
-void  flow_running_effect_ink_written(lxb_dom_element_t *el);
+/* A value of `el`'s effect stack was written, one layout reads where `layout`: a layout input, which starts no style change
+   event. The layout the flow keeps stays, its answers let go where it is one, and the styles of `el` and of what is below it in
+   the flat tree are let go. */
+void  flow_running_effect_written(lxb_dom_element_t *el, bool layout);
+/* `el`'s box is otherwise than it was, by no style of it: the picture it shows arrived. */
+void  flow_running_box_written(lxb_dom_element_t *el);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
 /* The ink of `el` and of what is below it, or of anything where it is NULL, was written (core/rendering/visual_update.h): the
    paint kept with the running flow's layout is told. The second is the path's count of them, 0 with no flow running. */
@@ -2691,6 +2682,9 @@ void  flow_act_asked_push(Flow *f, char *key);
 void  flow_act_asked_drop(Flow *f, const char *key);
 bool  flow_act_asked(const Flow *f, const char *key);
 void  flow_acts_asked_release(Flow *f);
+/* Reader `k` is owed to `f`, once however often its piece is written; and the first owed one, taken off, or -1. */
+void  flow_reader_owed(Flow *f, int k);
+int   flow_reader_take(Flow *f);
 /* Whether `f` re-executes below the coordinate its rebuild recorded (`resume_pc`): a replay of its own path. */
 int   flow_in_prefix(const Flow *f);
 /* Whether `f` has yet to stand where its parked path stood: below the parked coordinate, or at it with a move or a wait

@@ -85,7 +85,7 @@ static lxb_status_t html_parse_attr_appended(lxb_dom_element_t *element,
     DCHECK(element != NULL, "the DOM reported an attribute append onto no element");
     /* The parser's append is the one attribute write no entry of solver/dom_cow.c counts. A delta's restore reaches this
        step too, by putting an attribute back, and is a context switch's: it writes nothing of the running path's. */
-    if (!dom_cow_restoring()) css_cascade_input_written();
+    if (!dom_cow_restoring()) css_cascade_tree_written(lxb_dom_interface_node(element));
     DCHECK(old_value == NULL && old_len == 0,
            "an attribute APPEND reported a previous value — an append is §4.9's \"append an attribute\", which "
            "puts an attribute that was on no element onto one, so there is nothing it could replace; a "

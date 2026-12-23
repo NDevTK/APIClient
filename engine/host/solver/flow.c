@@ -1848,21 +1848,25 @@ void flow_running_cascade_reach_written(const ElementTable *reached, bool layout
     layout_job_inputs_moved(g_running->layout);
 }
 
-void flow_running_effect_ink_written(lxb_dom_element_t *el)
+/* A layout input of `el` alone was written, one its boxes are by where `box` and one its styles are by where `style`. */
+static void flow_element_input_written(lxb_dom_element_t *el, bool box, bool style)
 {
     FlowPathCounters *pc = flow_written_counters();
     bool kept;
 
     if (pc == NULL) return;
-    kept = layout_job_kept();
+    kept = layout_job_kept() && (!box || layout_job_box_written(g_running->layout, el));
     pc->layout_inputs++;
     if (!kept) {
         flow_running_layout_drop();
         return;
     }
-    layout_job_restyled(g_running->layout, el);
+    if (style) layout_job_restyled(g_running->layout, el);
     layout_job_inputs_moved(g_running->layout);
 }
+
+void flow_running_effect_written(lxb_dom_element_t *el, bool layout) { flow_element_input_written(el, layout, true); }
+void flow_running_box_written(lxb_dom_element_t *el) { flow_element_input_written(el, true, false); }
 
 void flow_running_ink_written(lxb_dom_element_t *el)
 {
@@ -2603,7 +2607,7 @@ void flow_recipe_act_entail(Flow *f, const char *key, int arm)
     a->entail_arm[a->entail_n++] = (unsigned char)arm;
 }
 
-/* Releases `f`'s recipe acts. */
+/* Releases `f`'s recipe acts, and the person's as gestures. */
 static void recipe_acts_release(Flow *f)
 {
     for (int i = 0; i < f->recipe_acts_n; i++) {
@@ -2617,6 +2621,7 @@ static void recipe_acts_release(Flow *f)
     free(f->recipe_acts);
     f->recipe_acts = NULL;
     f->recipe_acts_n = 0;
+    person_gestures_release(&f->gestures);
 }
 void flow_attacker_act_push(Flow *f, char *act, int at) {
     user_act_append(f, act, at, 1);
@@ -2668,6 +2673,25 @@ void flow_acts_asked_release(Flow *f)
     f->acts_asked_n = 0;
 }
 
+void flow_reader_owed(Flow *f, int k)
+{
+    for (int i = 0; i < f->readers_owed_n; i++) if (f->readers_owed[i] == k) return;
+    f->readers_owed = reclaim_realloc(f->readers_owed, (size_t)(f->readers_owed_n + 1) * sizeof *f->readers_owed);
+    CHECK(f->readers_owed, "engine: OOM keeping the pages that use what a path stored");
+    f->readers_owed[f->readers_owed_n++] = k;
+}
+
+int flow_reader_take(Flow *f)
+{
+    int k;
+
+    if (!f->readers_owed_n) return -1;
+    k = f->readers_owed[0];
+    f->readers_owed_n--;
+    memmove(f->readers_owed, f->readers_owed + 1, (size_t)f->readers_owed_n * sizeof *f->readers_owed);
+    return k;
+}
+
 void flow_user_acts_copy(Flow *dst, const Flow *src)
 {
     DCHECK(dst->user_acts_n == 0 && dst->acts_asked_n == 0,
@@ -2684,6 +2708,7 @@ void flow_user_acts_copy(Flow *dst, const Flow *src)
         CHECK(key, "engine: OOM copying an act question");
         flow_act_asked_push(dst, key);
     }
+    for (int i = 0; i < src->readers_owed_n; i++) flow_reader_owed(dst, src->readers_owed[i]);
     DCHECK(dst->recipe_acts_n == 0, "an arm's recipe acts were copied over ones it already had");
     for (int i = 0; i < src->recipe_acts_n; i++) {
         const FlowAct *a = &src->recipe_acts[i];
@@ -2692,6 +2717,7 @@ void flow_user_acts_copy(Flow *dst, const Flow *src)
         dst->recipe_acts[i].replies = a->replies;
         for (int e = 0; e < a->entail_n; e++) flow_recipe_act_entail(dst, a->entail_key[e], a->entail_arm[e]);
     }
+    person_gestures_copy(&dst->gestures, &src->gestures);
 }
 
 /* Move `f` to class `to` in its own family: off its old class's treap and onto the new one's. */
@@ -2748,7 +2774,7 @@ static int flow_sale_exempt(const Flow *f) { return f->cold || (f->resume_armed 
 /* Whether `f`'s path holds a mark (`raised` by its own arms or not), as a request states it. `at` is where its parked
    path first held it (`forced_at` and its fellows of the parked counters): from there on a rebuilt path holds it,
    below its parked coordinate too, where a request no reply or refusal of its recipe answers is asked again
-   (engine.c's reply_trail_recorded, decline_log_answer). A release build whose replay lost the mark states it. */
+   (engine.c's reply_trail_recorded, refusal_answer). A release build whose replay lost the mark states it. */
 static int flow_mark_held(const Flow *f, int64_t at, int raised) {
     const int64_t held = at - 1 < f->resume_pc.path_work ? at - 1 : f->resume_pc.path_work;
     int64_t now;
@@ -4512,6 +4538,7 @@ static void flow_path_release(Flow *f) {
     for (int k = 0; k < f->user_acts_n; k++) free(f->user_acts[k]);
     free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);
     flow_acts_asked_release(f);
+    free(f->readers_owed);
     recipe_acts_release(f);
     free(f->assumed_slots); free(f->assumed_slot_names);
     free(f->env_slots); free(f->env_slot_names);
@@ -4566,10 +4593,9 @@ void flow_rebuild_begin(Flow *f) {
     f->n_agents = 1;
     f->agents[0].work = 0;
     f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0; f->resume_moot = 0;
-    /* How far a replay of the recipe's logs has come: the operations it performs again, the joins it takes again and
-       the person's acts it performs, each where its path did. */
+    /* How far a replay of the recipe's logs has come: the operations it performs again and the person's acts it
+       performs, each where its path did. */
     f->op_done = 0;
-    f->join_done = 0;
     f->person.yielded = 0;
     f->person.done = 0;
     /* And it stands where a from-baseline member stands, at its family's keyless site, so its stand series is
@@ -4649,10 +4675,11 @@ long flow_restore_stub_count(void) { return g_restore_stubs; }
 long flow_restore_stub_installed_count(void) { return g_restore_stubs_installed; }
 
 void flow_rebuild_end(Flow *f) {
-    DCHECK(f != NULL && !f->cold && !f->ix_in && f->resume_armed && f->started == (f->dec_blob != NULL) &&
-               f != g_running,
-           "a rebuild ended on a member its begin did not make resident, or with no replay armed, or with a recorded "
-           "path and the start mark apart");
+    DCHECK(f != NULL && !f->cold && !f->ix_in && f->resume_armed && f != g_running,
+           "a rebuild ended on a member its begin did not make resident, or with no replay armed");
+    /* One that never ran holds at most its recipe's forced arms. */
+    DCHECK(f->started ? f->dec_blob != NULL : f->dec_blob == NULL || decide_blob_answers_only(f->dec_blob),
+           "a rebuild ended with a recorded path and the start mark apart");
     flow_ix_insert(f);
     frontier_rank_changed();
 }
@@ -4919,7 +4946,8 @@ void flow_release(JSContext *ctx, Flow *f) {
            the park fires this, naming the flows it threw away. */
         DCHECK(f->paged || f->retired || f->held || f->park_left ||
                    (!flow_holds_parks(f) && !flow_holds_frame(f) && flow_jobs_held(f) == 0 &&
-                            pending_count(f->pending) == 0 && flow_deliver_pending(f) == 0 && f->join_q_n == 0),
+                            pending_count(f->pending) == 0 && flow_deliver_pending(f) == 0 &&
+                            f->joins_taken == journal_n(&f->journal, JOURNAL_JOIN)),
                "a flow was released holding work (a parked continuation, a suspended frame, queued reactions, replies "
                "owed to it, a routed message or a joined document) without being written to the cold tier — nothing replays it, so the "
                "frontier just dropped those work items");
@@ -4940,18 +4968,8 @@ void flow_release(JSContext *ctx, Flow *f) {
     free(f->op_sent); f->op_sent = NULL;
     for (int i = 0; i < f->op_back_n; i++) free(f->op_back[i]);
     free(f->op_back); f->op_back = NULL; f->op_back_n = 0;
-    /* The joins it was owed and the ones its path took: handles into the world registry, which owns the names. */
-    free(f->join_q); f->join_q = NULL; f->join_q_n = 0;
-    free(f->join_qdue); f->join_qdue = NULL;
-    free(f->join_log); f->join_log = NULL;
-    free(f->join_at); f->join_at = NULL;
-    f->join_log_n = f->join_done = 0;
     act_replay_path_release(&f->person);
-    /* And the refusals its path took, which are its recipe's. */
-    for (int i = 0; i < f->decl_log_n; i++) { free(f->decl_req[i]); free(f->decl_why[i]); }
-    free(f->decl_slot); free(f->decl_req); free(f->decl_why);
-    f->decl_slot = NULL; f->decl_req = f->decl_why = NULL; f->decl_log_n = 0;
-    f->decl_foreign = false;
+    journal_release(&f->journal);
     /* And the routed deliveries, one release for the array and every [record, senderOrigin, due, sent] entry; that they
        are gone is asserted above and by the caller. */
     JS_FreeValue(ctx, f->deliver_q); f->deliver_q = JS_UNDEFINED;
@@ -5178,6 +5196,7 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
                   (f->orphan_acts ? flow_strv_blocks(f->orphan_acts, f->orphan_chain_n) : 0) +
                   flow_strv_blocks(f->user_acts, f->user_acts_n) + c_alloc_block(f->user_act_at) +
                   c_alloc_block(f->user_act_attacker) + flow_strv_blocks(f->acts_asked, f->acts_asked_n) +
+                  c_alloc_block(f->readers_owed) +
                   c_alloc_block(f->assumed_slots) + c_alloc_block(f->assumed_slot_names) +
                   c_alloc_block(f->env_slots) +
                   c_alloc_block(f->env_slot_names) + c_alloc_block(f->holds);

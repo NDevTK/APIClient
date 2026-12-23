@@ -8,8 +8,8 @@ use apiclient_view::endpoint::{
     GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
 };
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, EntryRow, Feed, FindingRow, Param, ParkedRow, PartKind, Performer,
-    Provenance, RecordClass, Row, RowKey,
+    ApiRow, AttackerRoute, Body, BodyContent, EntryRow, Feed, FindingRow, Param, ParkedRow,
+    ParkedSearch, PartKind, Performer, Provenance, RecordClass, Row, RowKey,
 };
 
 use crate::panel_document::{RowRef, RowTone, RowView, Section};
@@ -92,9 +92,10 @@ pub fn forced_on(p: &ParkedRow) -> Option<Vec<String>> {
     )
 }
 
-/// Whether every search of `p` ended with a payload that ran only forced.
+/// Whether every search of `p` ended with a payload that ran only forced, and with no path an attacker reaches still open.
 pub fn only_forced(p: &ParkedRow) -> bool {
-    !p.searches.is_empty() && p.searches.iter().all(|s| !s.missing.is_empty())
+    let ended = |s: &ParkedSearch| !s.missing.is_empty() && s.route != AttackerRoute::Open;
+    !p.searches.is_empty() && p.searches.iter().all(ended)
 }
 
 /// When the page sends `a`, what an attacker chooses of it, and whether it spends the person's session, each in a few
@@ -312,7 +313,7 @@ pub fn finding(f: &FindingRow) -> Record {
         Some(r) => format!("{} {}", r.method, r.url),
         None => format!("through {}", f.sink),
     });
-    said.push(if record_detail::opened_address(&f.attack).is_some() {
+    said.push(if record_detail::proof_address(f).is_some() {
         "one link proves it".to_owned()
     } else {
         "proven in several steps".to_owned()
@@ -352,7 +353,7 @@ pub fn counted(n: u64, thing: &str) -> String {
 }
 
 pub fn parked(p: &ParkedRow) -> Record {
-    let sums = |(t, r), s: &apiclient_view::surface::ParkedSearch| (t + s.tried, r + s.reached);
+    let sums = |(t, r), s: &ParkedSearch| (t + s.tried, r + s.reached);
     let (tried, reached) = p.searches.iter().fold((0, 0), sums);
     // What stopped a search that has nothing left to try, first and once however many instances ran it; a policy's
     // refusal is named by its directive below.
