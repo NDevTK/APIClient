@@ -830,6 +830,7 @@ void user_activation_init(JSContext *ctx)
     agent_state_realm_slot("element", &g_obj_slot,
                            "HTML §6.4.4's per-realm associated UserActivation slot");
     realm_declare_intrinsic(user_activation_install_realm);
+    concolic_declare_source_acts(UA_SRC "@");   /* an activated arm pushes its act (ua_push_act) */
 }
 
 void user_activation_install_document(JSContext *ctx, uint32_t doc)

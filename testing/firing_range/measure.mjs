@@ -1,9 +1,13 @@
-// The Firing Range measure: which of the range's client-side pages the release host proves, and which of those
-// proofs real Chrome fires.
+// The Firing Range measure: which of the range's client-side pages the release host proves, which of those proofs real
+// Chrome fires, and which claims are false.
 //
 // seeds.json lists the pages of https://public-firing-range.appspot.com whose sink or source the page's own script
 // holds (address, dom, urldom, the message, storage and remote-include tests); the server-reflected ones are not
-// in it. The host runs each page with nothing widened, in shards of the census driver; testing/poc_chrome.mjs then
+// in it. Each states what is true of it in Chrome 159, decided by reading its script and not from any verdict here:
+// `attackable` is `yes` where an attacker's page on another origin, or the victim's ordinary acts on it, run the
+// attacker's script in it; `no` with `why`; and `reflected` where the server writes the input into the page, so the page
+// to attack is another one than the seed. A proof on a page that is not attackable is a false claim, whatever ran, and
+// `none` there is the right answer. The host runs each page with nothing widened, in shards of the census driver; testing/poc_chrome.mjs then
 // opens every proven page's recorded attack.
 //
 // Usage: node testing/firing_range/measure.mjs <artifacts-dir> <out-dir> [--backstop-s 60] [--chrome <binary>]
@@ -16,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), SEEDS = join(HERE, 'seeds.json'), SHARDS = 3;
-const ids = JSON.parse(readFileSync(SEEDS, 'utf8')).seeds.map((s) => s.id);
+const seeds = JSON.parse(readFileSync(SEEDS, 'utf8')).seeds, ids = seeds.map((s) => s.id);
 
 const run = (args, out) => new Promise((r) => spawn(process.execPath, args, { stdio: ['ignore', out, out] }).on('exit', r));
 
@@ -34,8 +38,9 @@ function verdicts(dir) {
       }
       const texts = (p) => [...new Set(securitySinks.filter(p).map((s) => `${s.sink} <- ${s.source.split(':')[0].replace(/\)\.\d+/g, ').*').slice(0, 46)}` +
         ('poc' in s ? '' : ` [${s.why ?? s.search}]`)))].sort().join('; ');
-      const proven = texts((s) => 'poc' in s), reached = texts((s) => !('poc' in s));
-      rows.set(id, proven ? `proven ${proven}` : reached ? `reached ${reached}` : 'none');
+      const found = (s) => 'poc' in s, asked = (s) => found(s) && !s.attack.some((a) => a.notAsked);
+      const proven = texts(found), reached = texts((s) => !found(s));
+      rows.set(id, proven ? `proven${securitySinks.some(asked) ? '' : ' (server not asked)'} ${proven}` : reached ? `reached ${reached}` : 'none');
     }
   }
   const chrome = join(dir, 'chrome.json'), fired = new Map();
@@ -58,6 +63,15 @@ function report(dir, before) {
     else if (!alike(was.get(id), v)) console.log(`${id}\n  before ${was.get(id)}\n  now    ${v}`);
   }
   console.log(Object.entries(count).map(([k, n]) => `${n} ${k}`).join(', '));
+  const proven = ({ id }) => now.get(id).startsWith('proven'), of = (a) => seeds.filter((s) => s.attackable === a);
+  const yes = of('yes'), missed = yes.filter((s) => !proven(s)), wrong = of('no').filter(proven);
+  const unasked = yes.filter((s) => now.get(s.id).startsWith('proven (server not asked)')).length;
+  console.log(`${yes.length - missed.length} of ${yes.length} attackable pages proven (${unasked} with the server not asked), ` +
+    `${missed.length} missed, ${wrong.length} claims on the ${of('no').length} pages that are not attackable, ` +
+    `${of('reflected').filter(proven).length} of the ${of('reflected').length} the server writes the input into proven`);
+  for (const s of missed) console.log(`missed ${s.id} | ${now.get(s.id)}`);
+  for (const s of wrong) console.log(`FALSE CLAIM ${s.id} | ${now.get(s.id)}\n  not attackable: ${s.why}`);
+  if (wrong.length) process.exitCode = 1;
 }
 
 const args = process.argv.slice(2);

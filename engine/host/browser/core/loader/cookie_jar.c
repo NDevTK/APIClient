@@ -805,43 +805,6 @@ static size_t cj_string_next(const char **p, const char **name, size_t *nlen)
     return n;
 }
 
-bool cookie_jar_string_holds(const char *s)
-{
-    while (s) {
-        const char *name, *value, *t;
-        size_t nlen, vlen, n = cj_string_next(&s, &name, &nlen), tn;
-
-        if (n == 0) return false;
-        value = nlen ? name + nlen + 1 : name;
-        vlen = nlen ? n - nlen - 1 : n;
-        if (!nlen && *name == '=') return false;   /* the retrieval spells an empty name with no "=" */
-        for (size_t i = 0; i < n; i++)
-            if (name[i] == ';' || (unsigned char)name[i] < 0x20 || name[i] == 0x7F) return false;
-        t = name; tn = nlen; cj_trim(&t, &tn);
-        if (tn != nlen) return false;
-        t = value; tn = vlen; cj_trim(&t, &tn);
-        if (tn != vlen || nlen + vlen > 4096) return false;
-    }
-    return true;
-}
-
-unsigned cookie_jar_string_setters(const UrlHost *host, const char *s)
-{
-    const char *suffix = public_suffix_of(host);
-    unsigned by = COOKIE_SET_BY_PLAIN_HTTP;
-
-    if (suffix && !host_is_public_suffix(host)) by |= COOKIE_SET_BY_SUBDOMAIN;
-    while (s) {
-        const char *name;
-        size_t nlen;
-
-        (void)cj_string_next(&s, &name, &nlen);
-        if (nlen >= 7 && cj_ci_eq(name, 7, "__host-")) by = 0;
-        if (nlen >= 9 && cj_ci_eq(name, 9, "__secure-")) by &= ~(unsigned)COOKIE_SET_BY_PLAIN_HTTP;
-    }
-    return by;
-}
-
 void cookie_jar_receive(JSContext *ctx, const UrlRecord *uri, JSValueConst set_cookie)
 {
     JSValue ex = JS_UNDEFINED;
@@ -989,6 +952,54 @@ static bool cj_shadows_secure(JSContext *ctx, const char *name, size_t nlen, con
     JS_FreePropertyEnum(ctx, tab, n);
     return found;
 }
+
+/* Whether some store's cookie-string is exactly `s`: every piece between "; " is one a set-cookie-string stores and the
+   retrieval spells back (§5.6 The Set-Cookie Header Field, §5.8.3 Retrieval Algorithm). */
+static bool cj_string_holds(const char *s)
+{
+    while (s) {
+        const char *name, *value, *t;
+        size_t nlen, vlen, n = cj_string_next(&s, &name, &nlen), tn;
+
+        if (n == 0) return false;
+        value = nlen ? name + nlen + 1 : name;
+        vlen = nlen ? n - nlen - 1 : n;
+        if (!nlen && *name == '=') return false;   /* the retrieval spells an empty name with no "=" */
+        for (size_t i = 0; i < n; i++)
+            if (name[i] == ';' || (unsigned char)name[i] < 0x20 || name[i] == 0x7F) return false;
+        t = name; tn = nlen; cj_trim(&t, &tn);
+        if (tn != nlen) return false;
+        t = value; tn = vlen; cj_trim(&t, &tn);
+        if (tn != vlen || nlen + vlen > 4096) return false;
+    }
+    return true;
+}
+
+unsigned cookie_jar_string_setters(JSContext *ctx, const UrlRecord *uri, const char *s)
+{
+    const char *suffix = public_suffix_of(&uri->host);
+    unsigned by = cj_string_holds(s) ? COOKIE_SET_BY_PLAIN_HTTP : 0;
+    char *host = NULL, *path = cookie_jar_default_path(uri);
+
+    CHECK(path, "OOM reading a cookie's default path");
+    if (by && suffix && !host_is_public_suffix(&uri->host)) by |= COOKIE_SET_BY_SUBDOMAIN;
+    host = url_serialize_host(&uri->host);
+    CHECK(host, "OOM serializing a cookie's host");
+    while (s) {
+        const char *name;
+        size_t nlen;
+
+        (void)cj_string_next(&s, &name, &nlen);
+        if (nlen >= 7 && cj_ci_eq(name, 7, "__host-")) by = 0;
+        if ((nlen >= 9 && cj_ci_eq(name, 9, "__secure-")) ||
+            cj_shadows_secure(ctx, name, nlen, host, strlen(host), path, strlen(path)))
+            by &= ~(unsigned)COOKIE_SET_BY_PLAIN_HTTP;
+    }
+    free(host);
+    free(path);
+    return by;
+}
+
 
 static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *name, size_t name_len,
                             const char *value, size_t value_len, JSValueConst value_js,

@@ -2,12 +2,12 @@
 //! qjs_record_take) read into the solver panel's Findings row. A member of another shape refuses the row.
 
 use apiclient_view::identity::{Identity, Kind};
-use apiclient_view::surface::{FindingDelivery, FindingRow, LeftRequest, RecordClass};
+use apiclient_view::surface::{FindingDelivery, FindingRow, LeftRequest, RecordClass, RequestPart};
 use serde_json::{Map, Value};
 
-use crate::api_row::{assumption_set, input_rows, url_authority};
+use crate::api_row::{input_rows, url_authority};
 use crate::egress_policy::destination_signal;
-use crate::row_json::{Read, count, member, object, str_of, text_if, texts};
+use crate::row_json::{Read, array, count, member, object, str_of, text_if, texts};
 
 /// solve.c's SINKS name of the request class: a request an attacker source sends to an origin it chooses.
 const REQUEST_SINK: &str = "request";
@@ -72,32 +72,39 @@ fn request_left(class: RecordClass, o: &Map<String, Value>) -> Read<Option<LeftR
     }))
 }
 
-/// Whether an open step of `attack` states a `serverClaim`, whose one word is `same-document`.
-fn server_claim(attack: &Value) -> Read<bool> {
-    let Value::Array(steps) = attack else {
-        return Err("`attack` is no array".to_owned());
-    };
-    let mut claims = false;
-    for claim in steps.iter().filter_map(|s| s.get("serverClaim")) {
-        if claim != "same-document" {
-            return Err(format!("`attack` states the server claim {claim}"));
+/// What `attack`'s open steps state in `notAsked` (solver/attack.h), and a step that puts browser state in place, which
+/// no attack does, refused.
+fn not_asked(attack: &Value) -> Read<Vec<RequestPart>> {
+    let mut parts = vec![];
+    for step in array(attack, "attack")? {
+        let step = object(step, "attack")?;
+        if step.get("step").and_then(Value::as_str) == Some("state") {
+            return Err("`attack` puts browser state in place".to_owned());
         }
-        claims = true;
+        let Some(list) = step.get("notAsked") else {
+            continue;
+        };
+        for d in array(list, "notAsked")? {
+            parts.push(match str_of(object(d, "notAsked")?, "what")?.as_str() {
+                "path" => RequestPart::Path,
+                "query" => RequestPart::Query,
+                other => return Err(format!("`notAsked.what` `{other}` is no part of a request")),
+            });
+        }
     }
-    Ok(claims)
+    parts.sort_unstable();
+    parts.dedup();
+    Ok(parts)
 }
 
-/// How many things the PoC `o` states rests on besides the payload's delivery: the state its path assumed, the
-/// victim's acts, the source its delivery needs set beforehand, the sources it pins and each step that claims
-/// what the server answers.
+/// How many things the PoC `o` states rests on besides the payload's delivery: the victim's acts, the sources it pins
+/// and each step that opens a page no run asked the server for.
 pub fn relies_on(o: &Map<String, Value>) -> usize {
     let listed = |key: &str| o.get(key).and_then(Value::as_array).map_or(0, Vec::len);
-    listed("assumes")
-        + listed("acts")
+    listed("acts")
         + listed("pinnedSources")
-        + usize::from(o.contains_key("precondition"))
         + o.get("attack").and_then(Value::as_array).map_or(0, |s| {
-            s.iter().filter(|s| s.get("serverClaim").is_some()).count()
+            s.iter().filter(|s| s.get("notAsked").is_some()).count()
         })
 }
 
@@ -114,6 +121,13 @@ pub fn class_of(sink: &str) -> RecordClass {
 pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read<FindingRow> {
     if identity.kind != Kind::Finding {
         return Err("a Findings row whose identity is not a finding's".to_owned());
+    }
+    // A finding is performed by its attack and the person's acts alone; a fire that rests on more is its search's.
+    if let Some(rests) = ["assumes", "precondition", "missing"]
+        .iter()
+        .find(|k| o.contains_key(**k))
+    {
+        return Err(format!("a finding states `{rests}`"));
     }
     let sink = str_of(o, "sink")?;
     let class = class_of(&sink);
@@ -135,9 +149,8 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         delivery: delivery(o)?,
         pinned_sources: json_if("pinnedSources"),
         acts: json_if("acts"),
-        assumes: assumption_set(member(o, "assumes")?)?,
         input_class: input_rows(member(o, "inputClass")?)?,
-        server_claim: server_claim(member(o, "attack")?)?,
+        not_asked: not_asked(member(o, "attack")?)?,
         attack: member(o, "attack")?.to_string(),
         recipe_digest: str_of(o, "recipeDigest")?,
         recipe: str_of(o, "recipe")?,
@@ -151,7 +164,7 @@ mod tests {
 
     fn row(sink: &str, left: Option<Value>) -> Map<String, Value> {
         let mut v = serde_json::json!({"sink": sink, "source": "location.hash", "poc": "x", "firesOn": "request",
-                                       "searched": 1, "assumes": [], "attack": [], "recipeDigest": "ab",
+                                       "searched": 1, "attack": [], "recipeDigest": "ab",
                                        "recipe": "00",
                                        "inputClass": [{"source": "location.hash", "class": "domain"}]});
         if let Some(l) = left {
@@ -206,28 +219,44 @@ mod tests {
         assert_eq!(read_row(&row("html", None)).unwrap().request, None);
     }
 
-    /// A finding states the one assumption set its fired path rested on, each kind one of flow.c's three words,
-    /// and its input classes; a row with no `assumes`, a kind outside them, or no `inputClass` is refused.
+    /// A finding rests on nothing beside its attack and the acts: an assumption, a precondition or a state step refuses
+    /// the row, and so does one with no `inputClass`. What no run asked the server is stated by the part that differs.
     #[test]
-    fn a_finding_states_its_assumed_state() {
-        let mut o = row("html", None);
-        o["assumes"] = serde_json::json!([{"kind": "absent-arm", "name": "window.__x"}]);
-        let f = read_row(&o).expect("a finding with an assumption");
+    fn a_finding_rests_on_nothing_an_attacker_does_not_do() {
+        let with = |key: &str, v: Value| {
+            let mut o = row("html", None);
+            o.insert(key.to_owned(), v);
+            o
+        };
         assert_eq!(
-            f.assumes
-                .iter()
-                .map(|a| (a.kind.as_str(), a.name.as_str()))
-                .collect::<Vec<_>>(),
-            [("absent-arm", "window.__x")]
+            read_row(&row("html", None)).expect("a finding").not_asked,
+            []
         );
-        assert_eq!(f.input_class[0].class, InputClass::Domain);
-        o["assumes"] = serde_json::json!([{"kind": "guess", "name": "x"}]);
-        assert!(read_row(&o).expect_err("refused").contains("assumes.kind"));
-        o.remove("assumes");
-        assert!(read_row(&o).expect_err("refused").contains("assumes"));
+        let open =
+            |asked: Value| serde_json::json!([{"step": "open", "address": "u", "notAsked": asked}]);
+        let both = serde_json::json!([{"what": "query"}, {"what": "path"}]);
+        assert_eq!(
+            read_row(&with("attack", open(both)))
+                .expect("a finding")
+                .not_asked,
+            [RequestPart::Path, RequestPart::Query]
+        );
+        let refused = |o: Map<String, Value>| read_row(&o).expect_err("refused");
+        assert!(
+            refused(with("attack", open(serde_json::json!([{"what": "luck"}])))).contains("luck")
+        );
+        assert!(refused(with("assumes", serde_json::json!([]))).contains("assumes"));
+        assert!(refused(with("precondition", "same-origin".into())).contains("precondition"));
+        let state =
+            serde_json::json!([{"step": "state", "source": "document.cookie", "value": "x"}]);
+        assert!(refused(with("attack", state)).contains("browser state"));
         let mut o = row("html", None);
+        assert_eq!(
+            read_row(&o).expect("a finding").input_class[0].class,
+            InputClass::Domain
+        );
         o.remove("inputClass");
-        assert!(read_row(&o).expect_err("refused").contains("inputClass"));
+        assert!(refused(o).contains("inputClass"));
     }
 
     /// `requestLeft` is refused by name on the wrong class, absent on a request finding, or with a word the engine
