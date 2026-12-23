@@ -2706,6 +2706,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
 #include "fixture/gentext.h"
+#include "fixture/parsenum.h"
 #include "fixture/gridtext.h"
 #include "fixture/flextext.h"
 #include "fixture/pointerevents.h"
@@ -3586,6 +3587,7 @@ TF_DOCS[] = {
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
     { "gentext", HTML_GENTEXT },
+    { "parsenum", HTML_PARSENUM },
     { "gridtext", HTML_GRIDTEXT },
     { "flextext", HTML_FLEXTEXT },
     { "pointerevents", HTML_POINTEREVENTS },
