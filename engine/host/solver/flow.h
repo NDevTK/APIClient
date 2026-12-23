@@ -335,8 +335,9 @@ typedef struct PersonPath { struct ActTakes *takes; int n, list, done; } PersonP
 /* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
    there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
    the path's sink writes before the write its route was frozen at. The candidate reads every write of its search's
-   call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate. */
-typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search; } FlowCandWrite;
+   call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate, and
+   `taken` which of the paths the search has replayed is this one's (Cand's `taken`), 0 for a resumed one. */
+typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search, taken; } FlowCandWrite;
 
 typedef struct Flow {
     /* This flow's slot in the frontier's array, so locating a member is a load rather than a walk. It names a

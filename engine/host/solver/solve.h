@@ -303,6 +303,9 @@ void solve_flow_retired(const struct Flow *f);
    has not been met to its end. 0 for a flow that is no sink search's, and for a search whose write no page frame
    names. */
 int solve_candidate_short_of_write(const struct Flow *f);
+/* Candidate `f` left its recorded path (decide.c's dec_leave_path). Short of that write, its search takes the next path
+   that reaches the sink in this one's place. Ignores a flow that is no sink search's. */
+void solve_candidate_left(const struct Flow *f);
 
 /* THE DELIVERY ROOT OF THE SEARCH A LIVE CANDIDATE BELONGS TO — the PARK's half of what the call below is the
    RESUME's half of, asked at the moment cold.c writes that candidate's recipe.
