@@ -21,6 +21,7 @@
 #include "core/html/parse_url.h"
 #include "core/html/referrer_policy_attribute.h"
 #include "core/html/html_base_element.h"
+#include "core/svg/svg_uri_reference.h"
 #include "core/dom/element.h"
 #include "core/dom/document.h"
 #include "core/url/url.h"
@@ -28,6 +29,7 @@
 #include "core/dom/node.h"
 #include "core/events/event_target.h"
 #include "core/frame/navigable.h"
+#include "core/frame/navigation_url.h"
 #include "core/frame/session_history.h"
 #include "core/frame/user_navigation_involvement.h"
 #include "core/frame/window_proxy.h"
@@ -332,6 +334,13 @@ bool hyperlink_rel_supported(const char *token, size_t len)
     return false;
 }
 
+const char *hyperlink_href_name(const lxb_dom_node_t *n)
+{
+    const char *name = n->ns == LXB_NS_SVG ? svg_uri_reference_href_name(lxb_dom_interface_element((lxb_dom_node_t *)n)) : NULL;
+
+    return name != NULL ? name : "href";
+}
+
 bool hyperlink_has_activation(JSContext *ctx, JSValueConst el)
 {
     lxb_dom_node_t *n = node_of(el);
@@ -341,10 +350,10 @@ bool hyperlink_has_activation(JSContext *ctx, JSValueConst el)
     bool has;
 
     if (!n || n->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
-    /* §4.6.2: only `a` and `area`, and only with an `href`. */
+    /* §4.6.2: only `a` and `area`, SVG 2 §16.2's `a` among them, and only with an `href`. */
     q = lxb_dom_element_qualified_name((lxb_dom_element_t *)n, &qn);
     if (!q || !((qn == 1 && q[0] == 'a') || (qn == 4 && !memcmp(q, "area", 4)))) return false;
-    href = element_attr_get_value(ctx, el, "href");
+    href = element_attr_get_value(ctx, el, hyperlink_href_name(n));
     has = !JS_IsNull(href) && !JS_IsException(href);
     JS_FreeValue(ctx, href);
     return has;
@@ -428,7 +437,7 @@ int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSVa
     WindowType window_type = WINDOW_TYPE_EXISTING_OR_NONE;   /* §4.6.5 step 7 takes only the navigable */
     bool at_destination = false;   /* a noopener traversable, created at its destination (navigable.h) */
     bool create = false;           /* §7.3.1.7 step 8's third option is taken */
-    const char *href, *tv, *referrer_policy;
+    const char *href, *href_name, *tv, *referrer_policy;
     char *target = NULL, *url = NULL;
     size_t tlen = 0;
     JSValue hrefv, navigable = JS_UNDEFINED, address;
@@ -452,7 +461,8 @@ int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSVa
 
 enter:
     JS_FreeValue(ctx, in);
-    hrefv = element_attr_get_value(ctx, el, "href");
+    href_name = hyperlink_href_name(node_of(el));
+    hrefv = element_attr_get_value(ctx, el, href_name);
     if (*phase == LINK_CHOOSE) {
         /* §4.6.5 step 1. */
         if (link_cannot_navigate(ctx, el)) {
@@ -462,7 +472,7 @@ enter:
         /* An href holding no example has its holes' string domains propose first, and the behavior is entered again.
            Then its arrival at the solver's URL sink, whose vector is a `javascript:` URL: asked whatever the taint,
            since a candidate's href is concrete. */
-        if (document_address_propose(hrefv, proposed) || solve_url_sink_of(ctx, hrefv, solve_write_site_of(ctx, lxb_dom_interface_element(node_of(el)), "href"))) {
+        if (navigation_url_handed(ctx, hrefv, solve_write_site_of(ctx, lxb_dom_interface_element(node_of(el)), href_name), proposed)) {
             JS_FreeValue(ctx, hrefv);
             return JS_STEP_YIELD;
         }

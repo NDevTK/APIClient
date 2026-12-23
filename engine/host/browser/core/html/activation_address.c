@@ -68,10 +68,10 @@ bool activation_address_is_attackers(JSContext *ctx, lxb_dom_element_t *el)
     bool is;
 
     /* An attribute only script writes is unknown, and script writes it through the element's wrapper. */
-    if (lxb_html_tree_node_is(n, LXB_TAG_A) || lxb_html_tree_node_is(n, LXB_TAG_AREA)) {
+    if (n->local_name == LXB_TAG_A ? n->ns == LXB_NS_HTML || n->ns == LXB_NS_SVG : lxb_html_tree_node_is(n, LXB_TAG_AREA)) {
         JSValueConst w = node_wrap_peek(n);
 
-        return JS_IsObject(w) && hyperlink_has_activation(ctx, w) && address_is_attackers(el, "href");
+        return JS_IsObject(w) && hyperlink_has_activation(ctx, w) && address_is_attackers(el, hyperlink_href_name(n));
     }
     if (!lxb_html_tree_node_is(n, LXB_TAG_BUTTON) && !lxb_html_tree_node_is(n, LXB_TAG_INPUT)) return false;
     if (lxb_dom_element_has_attribute(el, (const lxb_char_t *)"formaction", 10)) {

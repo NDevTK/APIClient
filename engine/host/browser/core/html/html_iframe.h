@@ -12,6 +12,9 @@
 void iframe_init(JSContext *ctx);
 /* Whether the node is an `<iframe>`. By its name, without case, since createElement('IFRAME') makes one too. */
 bool iframe_element_is(const lxb_dom_node_t *n);
+/* Whether the node is one of the elements that hold a child navigable here: an `<iframe>`, or a `<frame>` (HTML §16.3.3
+   "Frames"), whose attributes are processed as an iframe's `src` is, with no `srcdoc`, `sandbox` or referrer policy. */
+bool frame_owner_element_is(const lxb_dom_node_t *n);
 /* §7.1.6 "iframe element referrer policy": the keyword of the element's `referrerpolicy` state, or "" for
    JS_NULL, JS_UNDEFINED and any other container. Borrowed and never NULL. Not the attribute's own bytes, which
    are matched without case and can be invalid. */
