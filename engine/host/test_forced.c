@@ -2379,6 +2379,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inlineflex.h"
 #include "fixture/clientextent.h"
 #include "fixture/paintrest.h"
+#include "fixture/observerrest.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -3225,6 +3226,7 @@ TF_DOCS[] = {
     { "inlineflex", HTML_INLINEFLEX },
     { "clientextent", HTML_CLIENTEXTENT },
     { "paintrest", HTML_PAINTREST },
+    { "observerrest", HTML_OBSERVERREST },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
