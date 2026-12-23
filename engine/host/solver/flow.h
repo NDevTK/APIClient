@@ -2658,6 +2658,9 @@ bool  flow_act_asked(const Flow *f, const char *key);
 void  flow_acts_asked_release(Flow *f);
 /* Whether `f` re-executes below the coordinate its rebuild recorded (`resume_pc`): a replay of its own path. */
 int   flow_in_prefix(const Flow *f);
+/* Whether `f` has yet to stand where its parked path stood: below the parked coordinate, or at it with a move or a wait
+   that path made there still to come. What its record does not hold (an act or an arrival after the park) waits for it. */
+bool  flow_replays(const Flow *f);
 /* A new @H/@S from the running flow: raise reward, reset aging. Answers 1 when an account was paid and 0 on the
    dropped arm (no flow holds the thread). */
 int   flow_credit_emit(double v);

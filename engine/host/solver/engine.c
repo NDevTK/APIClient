@@ -4891,7 +4891,7 @@ static int flow_perform_head_clock_owed(const Flow *f)
 {
     int64_t at = perform_head_due(f);
 
-    return at != INT64_MAX && at > engine_reply_clock(f) && !flow_in_prefix(f) &&
+    return at != INT64_MAX && at > engine_reply_clock(f) && !flow_replays(f) &&
            (f->op_done >= f->op_log_n || f->op_at[f->op_done] > at) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
            (f->hold_on || routed_due(f) > at) &&
