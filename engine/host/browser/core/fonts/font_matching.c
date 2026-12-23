@@ -159,22 +159,32 @@ static bool fm_fold_ascii(const char *name, char *out, size_t cap)
     return true;
 }
 
+/* Whether `folded`, a name fm_fold_ascii folded, is the name `installed`, whose full case folding is its ASCII one: every installed
+   name is ASCII. */
+static bool fm_is_name(const char *installed, const char *folded)
+{
+    size_t i;
+
+    for (i = 0; installed[i] != '\0'; i++) {
+        const char c = installed[i];
+
+        DCHECKF((unsigned char)c < 0x80, "the installed name `%s` is not ASCII, which §5.1's match here assumes", installed);
+        if ((c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c) != folded[i]) return false;
+    }
+    return folded[i] == '\0';
+}
+
 /* One family name of the list against the installed set by §5.1, its own family names first and then the
    aliases. False when it names no installed face, which §5.2 answers by moving to the next family. */
 static bool fm_match_name(const char *name, InstalledFont *out)
 {
-    char folded[64], installed[64];
+    char folded[64];
     size_t i;
     int f;
 
     if (!fm_fold_ascii(name, folded, sizeof folded)) return false;
-    for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
-        bool ascii = fm_fold_ascii(installed_font_family((InstalledFont)f), installed, sizeof installed);
-
-        DCHECKF(ascii, "installed font %s has a family name that is not ASCII, which §5.1's match here assumes",
-                installed_font_family((InstalledFont)f));
-        if (strcmp(folded, installed) == 0) { *out = (InstalledFont)f; return true; }
-    }
+    for (f = 0; f < INSTALLED_FONT_COUNT; f++)
+        if (fm_is_name(installed_font_family((InstalledFont)f), folded)) { *out = (InstalledFont)f; return true; }
     for (i = 0; i < sizeof(FONT_ALIAS) / sizeof(FONT_ALIAS[0]); i++)
         if (strcmp(folded, FONT_ALIAS[i].name) == 0) { *out = FONT_ALIAS[i].face; return true; }
     return false;
@@ -221,18 +231,13 @@ bool font_matching_installed_family(const char *generic, const char *name, const
 
 bool font_matching_installed_face_named(const char *name, InstalledFont *out)
 {
-    char folded[64], installed[64];
+    char folded[64];
     int f;
 
     DCHECK(name != NULL && out != NULL, "css-fonts-4 §4.3.3.1's local face was asked for no name");
     if (!fm_fold_ascii(name, folded, sizeof folded)) return false;
-    for (f = 0; f < INSTALLED_FONT_COUNT; f++) {
-        bool ascii = fm_fold_ascii(installed_font_full_name((InstalledFont)f), installed, sizeof installed);
-
-        DCHECKF(ascii, "installed font %s has a full name that is not ASCII",
-                installed_font_full_name((InstalledFont)f));
-        if (strcmp(folded, installed) == 0) { *out = (InstalledFont)f; return true; }
-    }
+    for (f = 0; f < INSTALLED_FONT_COUNT; f++)
+        if (fm_is_name(installed_font_full_name((InstalledFont)f), folded)) { *out = (InstalledFont)f; return true; }
     return false;
 }
 

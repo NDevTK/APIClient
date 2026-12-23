@@ -1083,9 +1083,12 @@ FontId css_first_available_font(lxb_dom_element_t *el)
     FontFallbackList l;
     FontId first;
 
+    css_computed_style_require_record();
+    if (css_computed_style_first_font(el, &first)) return first;
     css_font_fallback_list(el, &l);
     first = font_matching_first_available(&l);
     font_fallback_list_free(&l);
+    css_computed_style_first_font_answer(el, first);
     return first;
 }
 
