@@ -9,7 +9,8 @@
  * matches it by css-fonts-4 §5.1 "Localized name matching"), `full` its full name (the input face's 'name' ID 4,
  * which the subsets drop; css-fonts-4 §4.3.3.1's `local()` matches it), `fact` the suffix of the face's
  * environment facts (core/frame/viewport.c), `bytes` the embedded file and `index` the face's position in it (a
- * font collection's TTCHeader order; 0 for a single font). A family's faces differ by their 'OS/2' usWeightClass. */
+ * font collection's TTCHeader order; 0 for a single font). A family's faces differ by the weight and slant they
+ * state in 'OS/2'. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_INSTALLED_FONT_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_INSTALLED_FONT_H
 
@@ -44,6 +45,18 @@
     X(DEJAVU_SANS_MONO_BOLD, "DejaVu Sans Mono", "DejaVu Sans Mono Bold", "dejaVuSansMonoBold",                       \
       DEJAVU_SANS_MONO_BOLD_SFNT, 0)                                                                                  \
     X(DEJAVU_SANS_BOLD, "DejaVu Sans", "DejaVu Sans Bold", "dejaVuSansBold", DEJAVU_SANS_BOLD_SFNT, 0)                \
+    X(LIBERATION_SERIF_ITALIC, "Liberation Serif", "Liberation Serif Italic", "liberationSerifItalic",                \
+      LIBERATION_SERIF_ITALIC_SFNT, 0)                                                                                \
+    X(LIBERATION_SERIF_BOLD_ITALIC, "Liberation Serif", "Liberation Serif Bold Italic", "liberationSerifBoldItalic",  \
+      LIBERATION_SERIF_BOLD_ITALIC_SFNT, 0)                                                                           \
+    X(LIBERATION_SANS_ITALIC, "Liberation Sans", "Liberation Sans Italic", "liberationSansItalic",                    \
+      LIBERATION_SANS_ITALIC_SFNT, 0)                                                                                 \
+    X(LIBERATION_SANS_BOLD_ITALIC, "Liberation Sans", "Liberation Sans Bold Italic", "liberationSansBoldItalic",      \
+      LIBERATION_SANS_BOLD_ITALIC_SFNT, 0)                                                                            \
+    X(DEJAVU_SANS_MONO_OBLIQUE, "DejaVu Sans Mono", "DejaVu Sans Mono Oblique", "dejaVuSansMonoOblique",              \
+      DEJAVU_SANS_MONO_OBLIQUE_SFNT, 0)                                                                               \
+    X(DEJAVU_SANS_MONO_BOLD_OBLIQUE, "DejaVu Sans Mono", "DejaVu Sans Mono Bold Oblique",                             \
+      "dejaVuSansMonoBoldOblique", DEJAVU_SANS_MONO_BOLD_OBLIQUE_SFNT, 0)                                             \
     X(NOTO_SANS_CJK_JP_BOLD, "Noto Sans CJK JP", "Noto Sans CJK JP Bold", "notoSansCjkJpBold",                        \
       NOTO_SANS_CJK_BOLD_SFNT, 0)                                                                                     \
     X(NOTO_SANS_CJK_KR_BOLD, "Noto Sans CJK KR", "Noto Sans CJK KR Bold", "notoSansCjkKrBold",                        \
@@ -77,8 +90,9 @@ const char *installed_font_family(InstalledFont f);
 const char *installed_font_full_name(InstalledFont f);
 
 /* The face's weight: its 'OS/2' usWeightClass, which every installed face carries (installed_font_init
-   CHECKs it). */
+   CHECKs it), and whether it is an italic or oblique one: its 'OS/2' fsSelection's bit 0. */
 unsigned installed_font_weight(InstalledFont f);
+bool installed_font_italic(InstalledFont f);
 
 /* Reads every face's tables and makes its HarfBuzz font (core/fonts/harfbuzz_shaper.h), once per
    process: core/platform.c's declare column calls it before any flow, and a later runtime's finds them read.

@@ -28,14 +28,14 @@
  *     http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-liberation/fonts-liberation_2.1.5-3_all.deb
  *   # sha256 065c2ab1abc9108b17d401016dc594b79750904390f095845c93bb06e1153acc
  *   dpkg-deb -x fonts-liberation_2.1.5-3_all.deb fonts-liberation
- *   # fonts-liberation/usr/share/fonts/truetype/liberation/Liberation{Serif,Sans}-{Regular,Bold}.ttf
+ *   # fonts-liberation/usr/share/fonts/truetype/liberation/Liberation{Serif,Sans}-{Regular,Bold,Italic,BoldItalic}.ttf
  *   # fonts-liberation/usr/share/doc/fonts-liberation/copyright is core/fonts/LICENSE.liberation, verbatim
  *
  *   curl -sSLo fonts-dejavu-mono_2.37-8_all.deb \
  *     http://archive.ubuntu.com/ubuntu/pool/main/f/fonts-dejavu/fonts-dejavu-mono_2.37-8_all.deb
  *   # sha256 8a599d6553307db7ecb795d2f0e5a301e03234afc75c7358b0ba43466454c89a
  *   dpkg-deb -x fonts-dejavu-mono_2.37-8_all.deb fonts-dejavu-mono
- *   # fonts-dejavu-mono/usr/share/fonts/truetype/dejavu/DejaVuSansMono{,-Bold}.ttf
+ *   # fonts-dejavu-mono/usr/share/fonts/truetype/dejavu/DejaVuSansMono{,-Bold,-Oblique,-BoldOblique}.ttf
  *
  * The three family faces come from Ubuntu 24.04's packages rather than the upstream archives because those are
  * the bytes the reference browser on this project's hosts renders the generic families with, so a comparison
@@ -75,8 +75,8 @@
  * instructions that grid-fit a rasterized result at a particular size, which this engine does not do (HarfBuzz's
  * draw API, core/fonts/glyph_outline.h, reads outlines unhinted). And 'name'/'FFTM' (identification). 'post'
  * is kept for the underline position (css-text-decor-3 §2), and 'OS/2' for usWeightClass, the weight
- * core/fonts/font_matching.c selects a family's face by, and fsSelection's USE_TYPO_METRICS bit, which
- * core/css/font_metrics.c reads to choose a face's vertical metrics as Chrome's scaler does.
+ * core/fonts/font_matching.c selects a family's face by, and fsSelection's ITALIC bit, which it selects the slanted faces
+ * by, and USE_TYPO_METRICS, which core/css/font_metrics.c reads to choose a face's vertical metrics as Chrome's scaler does.
  *
  * WHAT THIS EDIT COSTS IS NOT STATED HERE, IT IS DERIVED. A size written into a comment is a number nobody
  * can re-run; the generator PRINTS the kept tables and their lengths on every run and the generated file's own
@@ -126,6 +126,42 @@ const FACES = {
     url: DEJAVU_MONO_DEB,
     sha256: "3a3c502eeff669a231549e80df9f7c49de109bafe303170409e905d0b31a38fe",
     out: "dejavu_sans_mono_bold.ttf",
+  },
+  "dejavu-sans-mono-oblique": {
+    name: "DejaVu Sans Mono Oblique 2.37 (Ubuntu fonts-dejavu-mono 2.37-8, DejaVuSansMono-Oblique.ttf)",
+    url: DEJAVU_MONO_DEB,
+    sha256: "3d7955616e69721f7edb8e1b7a580f8fbd7d737111c6b54266ddc1d9ef13202f",
+    out: "dejavu_sans_mono_oblique.ttf",
+  },
+  "dejavu-sans-mono-bold-oblique": {
+    name: "DejaVu Sans Mono Bold Oblique 2.37 (Ubuntu fonts-dejavu-mono 2.37-8, DejaVuSansMono-BoldOblique.ttf)",
+    url: DEJAVU_MONO_DEB,
+    sha256: "a5251173370e30760e6919711dcd33e149d216ca4814eb74332bda03fcc7e834",
+    out: "dejavu_sans_mono_bold_oblique.ttf",
+  },
+  "liberation-serif-italic": {
+    name: "Liberation Serif Italic 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSerif-Italic.ttf)",
+    url: LIBERATION_DEB,
+    sha256: "eaeaf7f2b12544ecde64290c1fa7ec403ff70fd58b313637b265400b20249242",
+    out: "liberation_serif_italic.ttf",
+  },
+  "liberation-serif-bold-italic": {
+    name: "Liberation Serif Bold Italic 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSerif-BoldItalic.ttf)",
+    url: LIBERATION_DEB,
+    sha256: "379010e87421a883f7bbfa7936d23dfe0257a54ce850819b74556e9f2c615a8a",
+    out: "liberation_serif_bold_italic.ttf",
+  },
+  "liberation-sans-italic": {
+    name: "Liberation Sans Italic 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSans-Italic.ttf)",
+    url: LIBERATION_DEB,
+    sha256: "830c5fa600505fb4c1a271b4271c53c44bae43f492b2a240d0e98a3a7a380121",
+    out: "liberation_sans_italic.ttf",
+  },
+  "liberation-sans-bold-italic": {
+    name: "Liberation Sans Bold Italic 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSans-BoldItalic.ttf)",
+    url: LIBERATION_DEB,
+    sha256: "c80fa7f2ffa0e01d4d8dcd6a6d1e43eda665222d1b4db597dde1174c456006cf",
+    out: "liberation_sans_bold_italic.ttf",
   },
   "liberation-serif": {
     name: "Liberation Serif 2.1.5 (Ubuntu fonts-liberation 1:2.1.5-3, LiberationSerif-Regular.ttf)",

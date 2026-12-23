@@ -34,9 +34,13 @@
  * step answers when the weight is 600 or more (font_cache_skia.cc FallbackOnStandardFontStyle,
  * font_cache_linux.cc). It thickens the outline and leaves every advance as the face's (Chrome 155 draws a
  * Noto Sans CJK run at weights 400 and 700 at one width). */
-/* NAMED RESIDUAL. Not covered: `font-style`/`font-width` selection, since no installed family has an italic,
- * oblique or width face. Next diff builds: the italic faces and Chrome's synthetic oblique. Absence shows as
- * italic text drawn upright at its regular face's advances where Chrome's are the italic face's. */
+/* A slope over 0 asks fontconfig for a slanted face, which counts ahead of the weight, so a family of upright and italic
+ * faces answers `oblique 1deg` with an italic one and an angle under 0 with an upright one. A family without one is slanted
+ * for the slope of `italic` alone (font_cache_skia.cc CreateFontPlatformData), and so is what either fallback step
+ * answers, whose first asks the family's upright regular face for that slope as for a bold weight. */
+/* Named residual. Not covered: `font-width` selection, since no installed family has a condensed or expanded face. Next
+ * diff builds: the width in the family's face choice with the first such face. Absence shows as: nothing today, and with
+ * such a face installed, text of `font-stretch: condensed` in the normal one. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 
@@ -52,7 +56,7 @@
 typedef struct {
     FontId id;
     unsigned before;             /* how many of the list's installed faces come ahead of it */
-    bool synthetic_bold;
+    FontSynthesis synthesis;
     bool all;                    /* the rule has no unicode-range: every character */
     CssUnicodeRangeSet range;    /* owned; unread where `all` */
 } FontFallbackWebFace;
@@ -71,30 +75,33 @@ typedef struct {
     InstalledFont cjk;
     bool cjk_language;
     /* The computed `font-weight` the families were narrowed by, and the regular face of the list's first
-       family, which a weight of at least 600 asks before character fallback (INSTALLED_FONT_COUNT when the
+       family, which a weight of at least 600 and the slope of `italic` ask before character fallback (INSTALLED_FONT_COUNT when the
        first item names no installed family). */
     double weight;
-    bool no_synthetic_bold;   /* css-fonts-4 §2.8.1's `font-synthesis-weight: none`, which the caller of the walk sets */
+    double slope;             /* the computed `font-style` as an angle (font_matching_resolve) */
+    FontSynthesis allowed;    /* css-fonts-4 §2.8's `font-synthesis-weight` and -style, which the caller of the walk sets */
     InstalledFont standard;
 } FontFallbackList;
 
 /* §5.2's family walk over `computed_family`, an element's computed `font-family` (css-fonts-4 §2.1, "as
    specified"), into `*out`, for content in language `lang[0, lang_len)` (NULL when unknown) at computed
-   `font-weight` `weight` (§2.2, [1, 1000], asserted). A value outside §2.1's grammar is this codebase's
+   `font-weight` `weight` (§2.2, [1, 1000], asserted) and `font-style` `slope`: 0 for `normal`, FONT_ITALIC_SLOPE for
+   `italic`, an `oblique`'s angle in degrees. A value outside §2.1's grammar is this codebase's
    computed value having gone wrong, and crashes. */
-void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, double weight,
+#define FONT_ITALIC_SLOPE 14.0   /* Blink's kItalicSlopeValue */
+void font_matching_resolve(const char *computed_family, const char *lang, size_t lang_len, double weight, double slope,
                            FontFallbackList *out);
 void font_fallback_list_free(FontFallbackList *l);
 /* Adds the web face `id` after those of `l` already added and after its first `before` installed ones; `range` is moved
    out of, or NULL for every character. */
-void font_matching_add_web_face(FontFallbackList *l, FontId id, unsigned before, bool synthetic_bold,
+void font_matching_add_web_face(FontFallbackList *l, FontId id, unsigned before, FontSynthesis synthesis,
                                 CssUnicodeRangeSet *range);
 
-/* §5.2's installed half for one item of the family list: the face, at `weight` (as font_matching_resolve's),
+/* §5.2's installed half for one item of the family list: the face, at `weight` and `slope` (as font_matching_resolve's),
    of the family a generic family resolves to or a family name or alias names by §5.1, for content in `lang`.
    Exactly one of `generic` and `name` is non-NULL (asserted). False when the item names no installed family. */
 bool font_matching_installed_family(const char *generic, const char *name, const char *lang, size_t lang_len,
-                                    double weight, InstalledFont *out);
+                                    double weight, double slope, InstalledFont *out);
 
 /* css-fonts-4 §4.3.3.1 "Local font fallback": the installed face a `local()` item names. A face's full name
    only, by §5.1's caseless match; an alias is a `font-family` substitution and names no face. */
@@ -107,10 +114,10 @@ bool font_matching_installed_face_named(const char *name, InstalledFont *out);
 FontId font_matching_first_available(const FontFallbackList *l);
 
 /* The face §5.2 renders `cp` with: the first face of `l` whose character map contains it, else at a weight of
-   600 or more `l`'s standard face if it does, else the installed font fallback, else the first available font,
-   whose .notdef is §5.2's "missing character glyph from a default font". `*synthetic_bold` receives whether
-   Chrome draws it with synthetic bold; NULL for a caller that reads only advances, which it leaves unchanged.
+   600 or more or the slope of `italic` `l`'s standard face if it does, else the installed font fallback, else the first available font,
+   whose .notdef is §5.2's "missing character glyph from a default font". `*synthesis` receives how
+   Chrome draws it; NULL for a caller that reads only advances, which it leaves unchanged.
    `cp` is a Unicode scalar value (asserted). */
-FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, bool *synthetic_bold);
+FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, FontSynthesis *synthesis);
 
 #endif
