@@ -368,6 +368,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_set_seen(&seen);
             Event::Unit
         }
+        Call::SetReaders(lines) => {
+            inst.qjs_set_readers(&lines);
+            Event::Unit
+        }
         Call::WatchProof(marker) => {
             inst.qjs_watch_proof(&marker);
             Event::Unit

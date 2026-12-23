@@ -54,6 +54,9 @@ void attack_missing_json(JsonBuf *b, const AttackMissing *m, int n);
    frontier is seeded, one line for each header: `name<TAB>sent<TAB>opened<TAB>framed`, what the load had and what the
    attacker's page sends when it opens the address and when it frames it, each empty for none. attack_free drops it. */
 void attack_set_seen(const char *seen);
+/* `,"notAsked":[..]` onto `b` where the headers `seen` (attack_set_seen's lines) names differ for another page the attacker
+   opens on the way, nothing where none does. */
+void attack_seen_not_asked(JsonBuf *b, const char *seen);
 void attack_free(void);
 /* The running candidate world `f`'s attack as a JSON array of those steps, malloc'd: what a finding is proven by, so
    the world's attack_missing is empty. `*claimed`, where given, is A where the open step has a `notAsked`, malloc'd,
