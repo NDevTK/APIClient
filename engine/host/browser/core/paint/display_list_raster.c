@@ -9,6 +9,7 @@
 #include "check.h"
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
+#include "core/graphics/filter_effect.h"
 #include "core/css/font_metrics.h"   /* the face each glyph mark names, the one its advance was measured in */
 #include "core/graphics/raster_path.h"
 #include "core/graphics/raster_stroke.h"
@@ -932,6 +933,97 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
  * multiplied in, or it does not arrive". An empty outline (U+0020's) fills nothing. */
 static bool dlr_ink_within(const double b[4], const RasterSurface *target, const RasterSurface *layer);
 
+/* A span clipped to a device rectangle: each pixel's coverage is scaled by the fraction of it inside, and the
+   clipped runs go to `sink`. */
+typedef struct {
+    RasterSpanFn sink;
+    void *user;
+    double x0, y0, x1, y1;
+} DlrClip;
+
+/* A coverage mask: one byte a pixel of the device box `w` by `h` at (`x`, `y`). */
+typedef struct {
+    uint8_t *px;
+    int x, y, w, h;
+    size_t spans, pixels;
+} DlrCoverage;
+
+static void dlr_coverage_span(void *user, int y, int x, int len, double coverage)
+{
+    DlrCoverage *k = user;
+
+    CHECKF(y >= k->y && y - k->y < k->h && x >= k->x && len >= 1 && x - k->x <= k->w - len,
+           "a mask span outside its mask: row %d, columns %d..%d of %dx%d at (%d, %d)", y, x, x + len - 1, k->w, k->h, k->x,
+           k->y);
+    k->spans++;
+    k->pixels += (size_t)len;
+    if (k->px != NULL)
+        memset(k->px + (size_t)(y - k->y) * (size_t)k->w + (size_t)(x - k->x), (int)floor(coverage * 255.0 + 0.5), (size_t)len);
+}
+
+static void dlr_clip_span(void *user, int y, int x, int len, double coverage);
+static void dlr_over_straight(uint8_t *q, const double c[3], double as);
+static float *dlr_mask_kernel(double sigma, int *radius);
+
+/* Whether a text's shadow is blurred at all: Skia blurs no mask whose Gaussian reaches a pixel or less. */
+static bool dlr_text_blurs(const DisplayMark *m, double s) { return 1.5 * m->blur.px * s > 1.0; }
+
+/* The shape `e` fills, cut by `clip` where there is one, with its coverage blurred by `m`'s radius and then painted: each
+   glyph and each line of a text's shadow is one, as Skia blurs a mask apiece, so two that overlap darken each other. */
+static void dlr_fill_blurred(const DisplayMark *m, double s, const RasterEdges *e, RasterFillRule rule, DlrClip *clip,
+                             RasterSurface *surface, DisplayListRasterCount *count)
+{
+    DlrCoverage k = { 0 };
+    int radius;
+    double b[4] = { INFINITY, INFINITY, -INFINITY, -INFINITY };
+    float *kernel = dlr_mask_kernel(m->blur.px * s * 0.5, &radius);
+    uint8_t *across;
+
+    for (size_t i = 0; i < e->n; i++) {
+        b[0] = fmin(b[0], fmin(e->v[i].x0, e->v[i].x1));
+        b[1] = fmin(b[1], fmin(e->v[i].y0, e->v[i].y1));
+        b[2] = fmax(b[2], fmax(e->v[i].x0, e->v[i].x1));
+        b[3] = fmax(b[3], fmax(e->v[i].y0, e->v[i].y1));
+    }
+    /* What can reach the surface: the shape and its blur, no further from the surface than the blur reaches. */
+    b[0] = fmax(floor(b[0]) - radius, (double)surface->x - radius);
+    b[1] = fmax(floor(b[1]) - radius, (double)surface->y - radius);
+    b[2] = fmin(ceil(b[2]) + radius, (double)surface->x + surface->width + radius);
+    b[3] = fmin(ceil(b[3]) + radius, (double)surface->y + surface->height + radius);
+    if (!(b[2] > b[0]) || !(b[3] > b[1])) {
+        lexbor_free(kernel);
+        return;
+    }
+    k.x = (int)b[0];
+    k.y = (int)b[1];
+    k.w = (int)(b[2] - b[0]);
+    k.h = (int)(b[3] - b[1]);
+    if (surface->px != NULL) {
+        k.px = lexbor_calloc((size_t)k.w * (size_t)k.h, 1);
+        CHECK(k.px != NULL, "out of memory blurring a text's shadow");
+    }
+    if (clip != NULL) {
+        clip->sink = dlr_coverage_span;
+        clip->user = &k;
+    }
+    raster_fill(e, rule, k.x, k.y, k.w, k.h, clip != NULL ? dlr_clip_span : dlr_coverage_span, clip != NULL ? (void *)clip : &k);
+    count->spans += k.spans;
+    count->pixels += k.pixels;
+    if (k.px != NULL && k.spans > 0) {
+        across = lexbor_malloc((size_t)k.w * (size_t)k.h);
+        CHECK(across != NULL, "out of memory blurring a text's shadow");
+        for (int y = 0; y < k.h; y++) filter_effect_blur_line(across, k.px, k.w, k.h, 1, kernel, radius, false, y);
+        for (int x = 0; x < k.w; x++) filter_effect_blur_line(k.px, across, k.w, k.h, 1, kernel, radius, true, x);
+        lexbor_free(across);
+        for (int y = surface->y > k.y ? surface->y : k.y; y < k.y + k.h && y < surface->y + surface->height; y++)
+            for (int x = surface->x > k.x ? surface->x : k.x; x < k.x + k.w && x < surface->x + surface->width; x++)
+                dlr_over_straight(raster_surface_at(surface, x, y), m->color.c,
+                                  m->color.a * k.px[(size_t)(y - k.y) * (size_t)k.w + (size_t)(x - k.x)] / 255.0);
+    }
+    lexbor_free(k.px);
+    lexbor_free(kernel);
+}
+
 static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface, const RasterSurface *target,
                       DisplayListRasterCount *count)
 {
@@ -947,7 +1039,16 @@ static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface, co
             "glyph %u's outline reaches outside the %dx%d group surface at (%d, %d) it is drawn into; the "
             "group's bounds are the list's union of its marks' visual rects", (unsigned)m->glyph.glyph,
             surface->width, surface->height, surface->x, surface->y);
-    dlr_fill(&p, &m->color, surface, count);
+    if (dlr_text_blurs(m, s)) {
+        RasterEdges e;
+
+        raster_edges_init(&e);
+        raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
+        dlr_fill_blurred(m, s, &e, RASTER_FILL_NONZERO, NULL, surface, count);
+        raster_edges_free(&e);
+    } else {
+        dlr_fill(&p, &m->color, surface, count);
+    }
     raster_path_free(&p);
 }
 
@@ -1111,14 +1212,6 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
    A ZERO-AREA DESTINATION LAYS NO INK AND IS NOT AN ERROR: a replaced element whose used width or height is
    zero is a legitimate box CSS 2.1 §10.3 admits, and `raster_fill` would emit no span for it anyway — the
    early return is what keeps the division in the sampler above from being asked about a zero extent. */
-/* A span clipped to a device rectangle: each pixel's coverage is scaled by the fraction of it inside, and the
-   clipped runs go to `sink`. */
-typedef struct {
-    RasterSpanFn sink;
-    void *user;
-    double x0, y0, x1, y1;
-} DlrClip;
-
 static double dlr_overlap(double a0, double a1, double b0, double b1)
 {
     double lo = a0 > b0 ? a0 : b0, hi = a1 < b1 ? a1 : b1;
@@ -1269,6 +1362,11 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
     clip.y0 = m->rect[1].px * s;
     clip.x1 = (m->rect[0].px + m->rect[2].px) * s;
     clip.y1 = (m->rect[1].px + m->rect[3].px) * s;
+    if (dlr_text_blurs(m, s)) {
+        dlr_fill_blurred(m, s, &e, p->stroke ? RASTER_FILL_NONZERO : (RasterFillRule)p->fill_rule, &clip, surface, count);
+        raster_edges_free(&e);
+        return;
+    }
     raster_fill(&e, p->stroke ? RASTER_FILL_NONZERO : (RasterFillRule)p->fill_rule, surface->x, surface->y,
                 surface->width, surface->height, dlr_clip_span, &clip);
     raster_edges_free(&e);
@@ -1529,6 +1627,21 @@ static DlrBlur dlr_blur_of(double sigma, bool plain)
         for (int k = 0; k < b.taps; k++) b.tap[k] /= sum;
     }
     return b;
+}
+
+/* The weights of a mask's blur from the middle one out, `*radius` + 1 of them, freed with lexbor_free. */
+static float *dlr_mask_kernel(double sigma, int *radius)
+{
+    DlrBlur b;
+    float *k;
+
+    if (sigma >= 2.0) return filter_effect_blur_kernel(sigma, radius);
+    b = dlr_blur_of(sigma, false);
+    k = lexbor_malloc((size_t)b.taps * sizeof *k);
+    CHECK(k != NULL, "a blur's kernel could not be allocated");
+    for (int i = 0; i < b.taps; i++) k[i] = (float)b.tap[i];
+    *radius = b.taps - 1;
+    return k;
 }
 
 /* How far from an edge the blur reaches. */

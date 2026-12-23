@@ -412,6 +412,18 @@ lxb_css_property_state_text_decoration_style(lxb_css_parser_t *parser,
 LXB_API bool
 lxb_css_property_state_text_decoration_color(lxb_css_parser_t *parser,
                                              const lxb_css_syntax_token_t *token, void *ctx);
+bool
+lxb_css_property_state_text_decoration_thickness(lxb_css_parser_t *parser,
+    const lxb_css_syntax_token_t *token, void *ctx);
+
+bool
+lxb_css_property_state_text_underline_offset(lxb_css_parser_t *parser,
+    const lxb_css_syntax_token_t *token, void *ctx);
+
+bool
+lxb_css_property_state__webkit_text_fill_color(lxb_css_parser_t *parser,
+    const lxb_css_syntax_token_t *token, void *ctx);
+
 LXB_API bool
 lxb_css_property_state_text_decoration(lxb_css_parser_t *parser,
                                        const lxb_css_syntax_token_t *token, void *ctx);

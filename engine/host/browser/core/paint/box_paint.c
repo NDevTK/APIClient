@@ -77,6 +77,7 @@
 #include "core/layout/used_value.h"   /* used_value_border_widths_px — CSS 2.1 §8.5's four USED widths, which
                                          the cascade does not hold for a table box under either border model */
 #include "core/paint/box_paint.h"
+#include "core/paint/text_decoration.h"
 #include "core/paint/clip_chain.h"
 #include "core/paint/display_list.h"
 #include "core/paint/svg_paint.h"
@@ -1513,7 +1514,7 @@ static bool bp_marker_symbol(BpState *st, lxb_dom_element_t *marker, CssPx left,
 
     if (bp_hidden(st, marker)) return true;
     memset(&m, 0, sizeof m);
-    if (!css_used_color(marker, "color", &m.color)) return false;
+    if (!css_used_color(marker, "-webkit-text-fill-color", &m.color)) return false;
     m.kind = symbol == LIST_MARKER_SYMBOL_SQUARE ? DISPLAY_MARK_FILL_RECT : DISPLAY_MARK_PATH;
     m.rect[0] = display_px(css_px(x - 1));
     m.rect[1] = display_px(css_px(y - 1));
@@ -1686,7 +1687,8 @@ static bool bp_offer_done(BpState *st, PaintStep step, size_t marks_before, bool
    context. CSS 2.1 §14.1 "Foreground color: the 'color' property" makes `color` "the foreground color of an
    element's text content" and it is an INHERITED property, so `<p>plain <b style="color:red">red</b></p>` is
    one formatting context whose characters have two colours. `LineBoxGlyph.style` is the inline box each character is in for precisely this reason. */
-static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx origin_y)
+/* One glyph, or one shadow of it. */
+static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx origin_y, const CssShadow *shadow)
 {
     DisplayMark mark;
 
@@ -1698,14 +1700,24 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
     mark.glyph.origin_x = display_px_sum(origin_x, g->origin_x);
     mark.glyph.origin_y = display_px_sum(origin_y, g->baseline_y);
     mark.glyph.em = display_px(g->font_size);
+    if (shadow != NULL) {
+        if (shadow->color.a == 0.0) return true;
+        mark.glyph.origin_x.px += shadow->x;
+        mark.glyph.origin_y.px += shadow->y;
+        mark.blur = (DisplayPx){ shadow->blur, mark.glyph.em.env };
+        mark.color = shadow->color;
+        display_list_append(st->out, &mark);
+        return true;
+    }
     /* CSSOM §9 puts `color` in its unconditional used-value list, so this is a question that entry answers
        rather than one it crashes on; a FALSE is this engine having no used colour for the property at all, and
        its own crash at the site says which absence that is. It is the same read `bp_border` makes for each of
        CSS 2.1 §8.5's four, one property over. */
-    if (control_text_is_placeholder(g->style))
+    if (!st->selected && control_text_is_placeholder(g->style) &&
+        css_computed_color(g->style, "-webkit-text-fill-color").currentcolor)
         mark.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0x75 / 255.0, 0x75 / 255.0, 0x75 / 255.0, 1, 0, true);
     else if (st->selected) mark.color = css_color_make(CSS_COLOR_SPACE_SRGB, 1, 1, 1, 1, 0, true);
-    else if (!css_used_color(g->style, "color", &mark.color)) return false;
+    else if (!css_used_color(g->style, "-webkit-text-fill-color", &mark.color)) return false;
     display_list_append(st->out, &mark);
     return true;
 }
@@ -1807,6 +1819,9 @@ typedef struct {
     lxb_dom_node_t *end;       /* §9.2.1.1's next in-flow block-level box: the run's EXCLUSIVE end */
     bool past_end;             /* whether the walk has met it, AT ANY DEPTH */
     CssPx origin_x, origin_y;  /* the CONTENT BOX ORIGIN of the box holding this context, in CLIENT coords */
+    lxb_dom_element_t *style;  /* the establishing box, its run and the width its lines were filled at */
+    BlockFlowRun run;
+    LineBoxAvailableWidth avail;
     lxb_dom_element_t *const *hidden;   /* the atomic inlines a cut line leaves out (line_box.h's LineBoxText) */
     size_t hidden_n;
 } BpRun;
@@ -1818,93 +1833,25 @@ static bool bp_cut_off(const BpRun *r, const lxb_dom_element_t *box)
     return false;
 }
 
-/* Whether the glyph after `a` stands on another line: a later line's pen starts no further right, or on another
-   baseline. */
-static bool bp_new_line(const LineBoxGlyph *a, const LineBoxGlyph *b)
+/* Decorating box `a`'s `line` over the run's glyphs [from, to), once for each line box they are on, or one shadow of it. */
+static bool bp_decoration(BpState *st, const BpRun *r, lxb_dom_element_t *a, size_t from, size_t to, TextDecorationLine line,
+                          const CssShadow *shadow)
 {
-    return b->baseline_y.px != a->baseline_y.px || b->origin_x.px <= a->origin_x.px;
-}
+    while (from < to) {
+        const LineBoxGlyph *g = &r->g[from];
+        TextDecorationSpan span = { .g = g, .x0 = g->left, .x1 = g->right, .origin_x = r->origin_x, .origin_y = r->origin_y };
 
-static bool bp_is_space_glyph(const LineBoxGlyph *g)
-{
-    return g->glyph == open_type_metrics_glyph_id(font_data_metrics(g->face), 0x20);
-}
-
-/* css-text-decor-3 §2 "Line Decoration: Underline, Overline, and Strike-Through": decorating box `a`'s underline
-   under glyphs [from, to) of the run, one rectangle per line, "drawn across all text ... except spacing ... at
-   the beginning and end of a line". Chrome for Testing 155.0.8059.84 places it at the face's 'post'
-   underlinePosition below the baseline, rounded to a whole pixel, and makes it floor(font-size / 10) thick, at
-   least one pixel (measured over DejaVu Sans at 16px and 32px: 1 pixel at offset 1, 3 pixels at offset 2).
-   The overline: Chrome places its top the face's 'hhea' ascent, rounded to a whole pixel, plus its thickness above
-   the baseline (DejaVu Sans at 16px: row 9 over a baseline at 25; at 32px: rows 68 to 70 over 101;
-   paint2-chrome/decor.html). The line-through: Blink's ComputeLineThroughLineData puts its top 2A/3 - T/2 below
-   the text's line-over edge (A the rounded ascent, T = max(1, font-size / 10) unrounded) and GraphicsContext's
-   GetRectForTextLine rounds that y to a whole pixel (lroundf); measured in Chrome 155 at DejaVu Sans 16px row 49 and
-   32px rows 149-151 (paint2-chrome/decor.html), Liberation Serif 32px rows 30-32 and 48px rows 159-162 (decor2). */
-typedef enum { BP_LINE_UNDER, BP_LINE_OVER, BP_LINE_THROUGH } BpLine;
-
-static bool bp_underline(BpState *st, const BpRun *r, lxb_dom_element_t *a, size_t from, size_t to, BpLine kind)
-{
-    FontId face = css_first_available_font(a);
-    double em = css_font_size_px(a).px, off, th;
-    CssColor color;
-    char *style;
-    size_t i = from;
-
-    if (!font_metrics_underline_em(face, &off, &th)) {
-        DFAIL("a decorating box's first available face has no 'post' table to place its underline by. BUILD "
-              "Blink's fallback for a face with no underline metrics");
-        return true;
-    }
-    style = css_computed_value(a, "text-decoration-style");
-    if (style != NULL && strcmp(style, "solid") != 0)
-        DFAILF("`text-decoration-style: %s`, of css-text-decor-3 §2.2, is drawn solid. BUILD its line pattern",
-               style);
-    free(style);
-    if (!css_used_color(a, "text-decoration-color", &color)) return false;
-    if (color.a == 0.0) return true;
-    th = em / 10.0 < 1.0 ? 1.0 : floor(em / 10.0);
-    if (kind == BP_LINE_OVER) off = -round(font_metrics_ascent_em(face) * em) - th;
-    else if (kind == BP_LINE_UNDER) off = round(off * em);
-    else off = 2.0 * round(font_metrics_ascent_em(face) * em) / 3.0 - fmax(1.0, em / 10.0) / 2.0;
-    while (i < to) {
-        size_t first = i, last = i, k;
-        DisplayMark mark;
-        CssPx x0, x1;
-
-        while (last + 1 < to && !bp_new_line(&r->g[last], &r->g[last + 1])) last++;
-        i = last + 1;
-        while (first <= last && bp_is_space_glyph(&r->g[first])) first++;
-        if (first > last) continue;
-        k = last;
-        while (k > first && bp_is_space_glyph(&r->g[k])) k--;
-        x0 = r->g[first].origin_x;
-        if (k + 1 < r->n && !bp_new_line(&r->g[k], &r->g[k + 1])) {
-            x1 = r->g[k + 1].origin_x;
-        } else {
-            const OpenTypeMetrics *m = font_data_metrics(r->g[k].face);
-            double adv = (double)open_type_metrics_advance_width(m, r->g[k].glyph) / m->units_per_em;
-
-            x1 = css_px_add(r->g[k].origin_x, css_px_scale(css_font_size_px(r->g[k].style), adv));
+        for (; from < to && r->g[from].line == g->line; from++, span.n++) {
+            if (r->g[from].left.px < span.x0.px) span.x0 = r->g[from].left;
+            if (r->g[from].right.px > span.x1.px) span.x1 = r->g[from].right;
         }
-        memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
-        mark.kind = DISPLAY_MARK_FILL_RECT;
-        mark.rect[0] = display_px(css_px_add(r->origin_x, x0));
-        if (kind == BP_LINE_THROUGH) {
-            /* From the line-over edge of the text, its own face's rounded ascent above its baseline. */
-            CssPx line_over = css_px_sub(css_px_add(r->origin_y, r->g[first].baseline_y),
-                                         css_px(round(font_metrics_ascent_em(r->g[first].face) *
-                                                      css_font_size_px(r->g[first].style).px)));
-            CssPx y = css_px_add(line_over, css_px(off));
-
-            mark.rect[1] = display_px(css_px_atom("lroundf", &y, 1, floor(y.px + 0.5)));
-        } else {
-            mark.rect[1] = display_px(css_px_add(css_px_add(r->origin_y, r->g[first].baseline_y), css_px(off)));
-        }
-        mark.rect[2] = display_px(css_px_max(css_px_sub(x1, x0), css_px(0.0)));
-        mark.rect[3] = display_px(css_px(th));
-        mark.color = color;
-        display_list_append(st->out, &mark);
+        span.x0 = css_px_add(r->origin_x, span.x0);
+        span.x1 = css_px_add(r->origin_x, span.x1);
+        span.baseline = css_px_add(r->origin_y, line_box_text_baseline(r->style, r->run, r->avail, g->line, a));
+        /* The text's line-over edge is its own face's rounded ascent above its baseline. */
+        span.line_over = css_px_sub(css_px_add(r->origin_y, g->baseline_y),
+                                    css_px(round(font_metrics_ascent_em(g->face) * css_font_size_px(g->style).px)));
+        if (!text_decoration_paint(st->out, a, line, &span, shadow)) return false;
     }
     return true;
 }
@@ -1922,11 +1869,11 @@ static bool bp_decorations_stop_at(lxb_dom_element_t *a)
            paint_order_inline_kind(a) == PAINT_INLINE_ATOMIC;
 }
 
-/* The decorations every decorating box of `el` lays on glyphs [from, to), its text: `el`'s own and those
-   propagated to it from its ancestors. CSS 2.1 §E.2's step 7.2.1 item 4 paints underlines and overlines before the
+/* The decorations every decorating box of `el` lays on glyphs [from, to), its text, or one shadow of them: `el`'s own and
+   those propagated to it from its ancestors. CSS 2.1 §E.2's step 7.2.1 item 4 paints underlines and overlines before the
    text and line-through after it, which `after_text` selects. */
 static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, size_t from, size_t to,
-                           bool after_text)
+                           bool after_text, const CssShadow *shadow)
 {
     lxb_dom_element_t *a;
 
@@ -1943,12 +1890,54 @@ static bool bp_decorations(BpState *st, const BpRun *r, lxb_dom_element_t *el, s
         bool through = line != NULL && strstr(line, "line-through") != NULL;
 
         free(line);
-        if (!after_text && under && !bp_underline(st, r, a, from, to, BP_LINE_UNDER)) return false;
-        if (!after_text && over && !bp_underline(st, r, a, from, to, BP_LINE_OVER)) return false;
-        if (after_text && through && !bp_underline(st, r, a, from, to, BP_LINE_THROUGH)) return false;
+        if (!after_text && under && !bp_decoration(st, r, a, from, to, TEXT_DECORATION_UNDERLINE, shadow)) return false;
+        if (!after_text && over && !bp_decoration(st, r, a, from, to, TEXT_DECORATION_OVERLINE, shadow)) return false;
+        if (after_text && through && !bp_decoration(st, r, a, from, to, TEXT_DECORATION_LINE_THROUGH, shadow)) return false;
         if (bp_decorations_stop_at(a)) break;
     }
     return true;
+}
+
+/* The text of `parent` on glyphs [from, to) with its decorations, or one shadow of both. */
+static bool bp_text_layer(BpState *st, const BpRun *r, lxb_dom_element_t *parent, size_t from, size_t to,
+                          const CssShadow *shadow)
+{
+    if (!bp_decorations(st, r, parent, from, to, false, shadow)) return false;
+    for (size_t i = from; i < to; i++)
+        if (!bp_glyph(st, &r->g[i], r->origin_x, r->origin_y, shadow)) return false;
+    return bp_decorations(st, r, parent, from, to, true, shadow);
+}
+
+/* The shadows of `style`'s text (css-text-decor-4 §4 "Text Shadows: the text-shadow property"), OWNED: "the first shadow is on
+   top", and every one lies under the text and its decorations. A selection's text has none. */
+static bool bp_text_shadows(BpState *st, lxb_dom_element_t *style, CssShadow **v, size_t *n)
+{
+    char *text;
+    CssColor current;
+    bool ok;
+
+    *v = NULL;
+    *n = 0;
+    if (st->selected) return true;
+    text = css_computed_value(style, "text-shadow");
+    DCHECK(text != NULL, "text-shadow came back as no value; css-text-decor-4 §4 gives it an initial one");
+    ok = css_shadow_is_none(text) || css_used_color(style, "color", &current);
+    if (ok && !css_shadow_is_none(text)) *n = css_shadow_used(text, CSS_SHADOW_TEXT, &current, v);
+    free(text);
+    return ok;
+}
+
+static bool bp_text(BpState *st, const BpRun *r, lxb_dom_element_t *parent, lxb_dom_element_t *own, size_t from, size_t to)
+{
+    CssShadow *shadow;
+    size_t n;
+    bool ok;
+
+    if (from == to) return true;
+    ok = bp_text_shadows(st, own, &shadow, &n);
+    while (ok && n > 0) ok = bp_text_layer(st, r, parent, from, to, &shadow[--n]);
+    free(shadow);
+    return ok && bp_text_layer(st, r, parent, from, to, NULL);
 }
 
 /* CSS 2.1 §E.2's STEP 7.2.1, OVER THE BOXES THAT ARE CHILDREN OF `parent` IN THIS FORMATTING CONTEXT — "For
@@ -2111,16 +2100,8 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             while (to < r->n && r->g[to].style == own) to++;
             size_t from = r->cursor;
 
-            if (to > from && bp_hidden(st, own)) {
-                r->cursor = to;
-                continue;
-            }
-            if (!bp_decorations(st, r, parent, from, to, false)) return false;
-            while (r->cursor < r->n && r->g[r->cursor].style == own) {
-                if (!bp_glyph(st, &r->g[r->cursor], r->origin_x, r->origin_y)) return false;
-                r->cursor++;
-            }
-            if (!bp_decorations(st, r, parent, from, to, true)) return false;
+            if (to > from && !bp_hidden(st, own) && !bp_text(st, r, parent, own, from, to)) return false;
+            r->cursor = to;
             continue;
         }
         if (child->type == LXB_DOM_NODE_TYPE_ELEMENT) {
@@ -2268,6 +2249,9 @@ static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun 
     line_box_text(style, run, avail, &text);
     n = text.n;
     r.g = text.glyphs;
+    r.style = style;
+    r.run = run;
+    r.avail = avail;
     r.hidden = text.hidden;
     r.hidden_n = text.hidden_n;
     r.n = n;
@@ -2318,8 +2302,16 @@ static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun 
            "line boxes, and the extra ones get their own offers as well. The run's end is a node "
            "core/layout/block_flow.h's own content order produced, so either that order and this walk descend "
            "differently or the tree changed under the walk");
-    if (text.ellipses_n > 0 && !bp_hidden(st, style))
-        for (size_t i = 0; ok && i < text.ellipses_n; i++) ok = bp_glyph(st, &text.ellipses[i], origin_x, origin_y);
+    if (ok && text.ellipses_n > 0 && !bp_hidden(st, style)) {
+        CssShadow *shadow;
+        size_t shadows;
+
+        ok = bp_text_shadows(st, style, &shadow, &shadows);
+        for (size_t k = shadows + 1; ok && k > 0; k--)
+            for (size_t i = 0; ok && i < text.ellipses_n; i++)
+                ok = bp_glyph(st, &text.ellipses[i], origin_x, origin_y, k > 1 ? &shadow[k - 2] : NULL);
+        free(shadow);
+    }
     line_box_text_free(&text);
     return ok;
 }
