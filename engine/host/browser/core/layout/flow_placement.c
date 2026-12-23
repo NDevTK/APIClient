@@ -127,19 +127,6 @@ static size_t fp_probe(FpSlot *tab, size_t cap, const lxb_dom_element_t *el)
     return i;
 }
 
-/* TWO RECORDED EXAMPLES, COMPARED FOR AN ASSERTION AND FOR NOTHING ELSE. It is deliberately NOT an entry of
-   core/css/css_length.h: a public equality over a `CssPx` is a predicate a caller can branch on, and
-   §Solver-half forbids a C branch on a concolic's EXAMPLE because it deletes the arm the other world takes.
-   Inside a `DCHECK` there is no arm to delete — the condition is side-effect-free and the only thing it can do
-   is abort a DEV build — which is why this lives here, private, and reads only the example.
-   NaN IS EQUAL TO ITSELF HERE, which ordinary `==` is not: a position that came out NaN twice is two runs of
-   one walk agreeing, and reporting that as a disagreement would fire this assert on the one input for which
-   both sides are in fact identical. */
-static bool fp_same_example(CssPx a, CssPx b)
-{
-    return a.px == b.px || (a.px != a.px && b.px != b.px);
-}
-
 static void fp_grow(FlowPlacementRecord *r)
 {
     size_t cap = r->cap ? r->cap * 2 : FP_CAP0, i;
@@ -192,6 +179,10 @@ static const void *fp_fact(const FpEntry *e, FpKind k)
     return fp_has(e, k) ? (const unsigned char *)e->v + fp_offset(e, k) : NULL;
 }
 
+/* The facts of the box tree's structure, which no sizing context decides. Every other fact is a position or an extent. */
+#define FP_STRUCTURE (UINT32_C(1) << FP_children_style | UINT32_C(1) << FP_inline_context | UINT32_C(1) << FP_inline_scan | \
+                      UINT32_C(1) << FP_floats | UINT32_C(1) << FP_float_scan)
+
 /* Fact `k` of `el`, zeroed when this write is its first (`*had` false); NULL when no record is held. The pointer is
    the caller's until the next fact written for the box, which moves the entry. */
 static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
@@ -202,6 +193,7 @@ static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
     size_t at, was;
 
     if (slot == NULL) return NULL;
+    if (!(FP_STRUCTURE >> k & 1)) layout_job_context_taint();
     *had = fp_has(slot->e, k);
     if (*had) return (unsigned char *)slot->e->v + fp_offset(slot->e, k);
     was = slot->e != NULL ? slot->e->bytes : 0;
@@ -229,8 +221,7 @@ static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
 FP_FACTS(X)
 #undef X
 
-/* The entry `el` holds, or NULL, for a fact of the box tree's structure (its floats, whether it establishes an
-   inline formatting context, a scan's place), which no grid row context decides. */
+/* The entry `el` holds, or NULL, for a fact of the box tree's structure (FP_STRUCTURE). */
 static const FpEntry *fp_entry_peek(const lxb_dom_element_t *el)
 {
     FlowPlacementRecord *r = layout_job_placement();
@@ -297,7 +288,7 @@ void flow_placement_record(const lxb_dom_element_t *el, CssPx top)
     /* The same box placed twice in one job is ordinary and must agree: a stack staged mid-step writes that
        step again, and the stack reads computed values and the child list and nothing else. A box may already
        hold an origin and no top: one key, facts written by two components in either order. */
-    DCHECKF(!had || fp_same_example(*was, top),
+    DCHECKF(!had || layout_example_same(*was, top),
             "CSS 2.1 §9.4.1's walk placed one box at two different tops inside ONE pass: %g then %g. The "
             "walk reads computed values and the child list and nothing else, so two runs of it over one "
             "document answer the same number — which makes this either a document that changed under the "
@@ -354,7 +345,7 @@ void flow_placement_origin_record(const lxb_dom_element_t *el, FlowPoint origin,
     /* One box's origin computed twice in one pass is unreachable: core/layout/flow_position.c asks this record
        before it computes, so a second computation is a read that missed where a write had landed. The numbers
        are compared rather than the state, because a disagreement is the finding. */
-    DCHECKF(!had || (fp_same_example(was->at.x, origin.x) && fp_same_example(was->at.y, origin.y)),
+    DCHECKF(!had || (layout_example_same(was->at.x, origin.x) && layout_example_same(was->at.y, origin.y)),
             "CSS 2 §8.1 \"Box dimensions\"' border-box origin was computed twice in one pass for one box and "
             "the two disagree: (%g, %g) then (%g, %g). core/layout/flow_position.c reads this record before it "
             "computes, so a second computation at all means a read missed a key a write had landed — and "
@@ -411,8 +402,8 @@ void flow_placement_anon_append(const lxb_dom_element_t *el, BlockFlowAnonBox bo
                "an anonymous block box was appended to a container whose stack already answered; the stack is "
                "asked once per job, and only a residency span re-derives an answer a shed released");
         DCHECKF(was != NULL && was->run.after == box.run.after && was->run.end == box.run.end &&
-                    fp_same_example(was->content_x, box.content_x) &&
-                    fp_same_example(was->content_y, box.content_y) && fp_same_example(was->height, box.height),
+                    layout_example_same(was->content_x, box.content_x) &&
+                    layout_example_same(was->content_y, box.content_y) && layout_example_same(was->height, box.height),
                 "a re-derived stack appended anonymous block box %zu of a container whose stack recorded %zu, "
                 "and the two differ; a re-derivation runs the paid body over the same inputs",
                 a->again, a->n);
@@ -455,8 +446,8 @@ void flow_placement_anon_close(const lxb_dom_element_t *el)
 
 static bool fp_same_run(FlowRunStart a, FlowRunStart b)
 {
-    return fp_same_example(a.pos, b.pos) && fp_same_example(a.run_pos, b.run_pos) &&
-           fp_same_example(a.run_neg, b.run_neg) && a.escaping == b.escaping;
+    return layout_example_same(a.pos, b.pos) && layout_example_same(a.run_pos, b.run_pos) &&
+           layout_example_same(a.run_neg, b.run_neg) && a.escaping == b.escaping;
 }
 
 void flow_placement_run_record(const lxb_dom_element_t *container, const lxb_dom_element_t *after,
@@ -497,7 +488,7 @@ void flow_placement_run_top_record(const lxb_dom_element_t *container, const lxb
     DCHECK(container != NULL, "a run's line box top was recorded for no container");
     was = after != NULL ? fp_run_top_after_for_write(after, &had) : fp_run_top_first_for_write(container, &had);
     if (was == NULL) return;
-    DCHECKF(!had || fp_same_example(*was, top),
+    DCHECKF(!had || layout_example_same(*was, top),
             "one run's line boxes were put at two tops in one job: %g then %g", was->px, top.px);
     *was = top;
 }
@@ -523,7 +514,7 @@ void flow_placement_table_box_record(const lxb_dom_element_t *table, CssPx top)
     DCHECK(table != NULL, "a table box position was recorded for no table");
     was = fp_table_box_for_write(table, &had);
     if (was == NULL) return;
-    DCHECKF(!had || fp_same_example(*was, top),
+    DCHECKF(!had || layout_example_same(*was, top),
             "a table box was placed at two tops on its wrapper's stack in one job: %g then %g",
             was->px, top.px);
     *was = top;
@@ -544,7 +535,7 @@ void flow_placement_anon_table_record(TableRef table, CssPx top)
     CssPx *was = fp_anon_table_for_write(fp_anon_table_key(table), &had);
 
     if (was == NULL) return;
-    DCHECKF(!had || fp_same_example(*was, top),
+    DCHECKF(!had || layout_example_same(*was, top),
             "an anonymous table was placed at two tops on its container's stack in one job: %g then %g",
             was->px, top.px);
     *was = top;
@@ -605,7 +596,7 @@ void flow_placement_float_box_record(const lxb_dom_element_t *f, FlowFloatBox b)
     DCHECK(f != NULL, "a float's placement was recorded for no float");
     was = fp_float_box_for_write(f, &had);
     if (was == NULL) return;
-    DCHECK(!had || (fp_same_example(was->left, b.left) && fp_same_example(was->top, b.top)),
+    DCHECK(!had || (layout_example_same(was->left, b.left) && layout_example_same(was->top, b.top)),
            "one float was placed at two positions in one job; §9.5.1 reads only earlier boxes");
     *was = b;
 }
@@ -629,8 +620,8 @@ void flow_placement_bfc_entry_record(const lxb_dom_element_t *el, FlowBfcEntry b
     DCHECK(el != NULL, "a box's place in its formatting context was recorded for no box");
     was = fp_bfc_entry_for_write(el, &had);
     if (was == NULL) return;
-    DCHECKF(!had || (fp_same_example(was->base, b.base) && fp_same_example(was->run_pos, b.run_pos) &&
-                      fp_same_example(was->run_neg, b.run_neg) && was->cleared == b.cleared),
+    DCHECKF(!had || (layout_example_same(was->base, b.base) && layout_example_same(was->run_pos, b.run_pos) &&
+                      layout_example_same(was->run_neg, b.run_neg) && was->cleared == b.cleared),
             "one box was put at two places in its formatting context in one job: base %g then %g",
             was->base.px, b.base.px);
     *was = b;
@@ -655,7 +646,7 @@ void flow_placement_bfc_frame_record(const lxb_dom_element_t *el, CssPx top)
     DCHECK(el != NULL, "a box's content edge in its formatting context was recorded for no box");
     was = fp_bfc_top_for_write(el, &had);
     if (was == NULL) return;
-    DCHECKF(!had || fp_same_example(*was, top),
+    DCHECKF(!had || layout_example_same(*was, top),
             "one box's top content edge was put at two places in its formatting context in one job: %g then %g",
             was->px, top.px);
     *was = top;
@@ -680,7 +671,7 @@ void flow_placement_float_avoid_record(const lxb_dom_element_t *el, FlowFloatAvo
     DCHECK(el != NULL, "a box's placement beside floats was recorded for no box");
     was = fp_float_avoid_for_write(el, &had);
     if (was == NULL) return;
-    DCHECKF(!had || (fp_same_example(was->left, a.left) && fp_same_example(was->width, a.width)),
+    DCHECKF(!had || (layout_example_same(was->left, a.left) && layout_example_same(was->width, a.width)),
             "one box was placed beside floats at two places in one job: left %g then %g", was->left.px,
             a.left.px);
     *was = a;

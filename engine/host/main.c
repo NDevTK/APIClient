@@ -42,6 +42,7 @@
 #include "browser/core/mime/mime_type.h"             /* §7.4.5's computed type is a MIME type record */
 #include "browser/core/frame/ancestor_throttle.h"   /* whether a response may be shown in its frame */
 #include "browser/core/frame/navigable.h"
+#include "browser/core/editing/editing_behavior.h"   /* the names qjs_person_command takes */
 #include "browser/core/input/mouse_event_manager.h"   /* the intent qjs_person_hit_intent reads off the hit */
 #include "browser/core/dom/creation_name.h"   /* the element an act names */
 #include "browser/core/dom/node.h"
@@ -190,6 +191,10 @@ static size_t               g_paint_title_n;
 /* Whether that document was completely loaded (HTML §7.5.8) in the world the image was read in, read at the render
  * from the same standing world. */
 static int                  g_paint_loaded;
+
+/* The canvas colour of the frame the image is of (core/paint/document_paint.h's document_paint_canvas_color), white
+ * where no frame was painted. */
+static uint32_t             g_paint_canvas_color;
 
 /* The documents that joined this agent after it was rooted (`qjs_join`'s realms and trees), held because this
  * host gives them back: `qjs_teardown` frees exactly what `qjs_*` allocated. It answers no question about the
@@ -1477,6 +1482,18 @@ QJS_EXPORT void qjs_person_fragment(const char *url)
     engine_person_fragment(url);
 }
 
+/* The person chose the editing command of that name in the window's own menu: queued for the presented document's next
+   task boundary (engine_person_command). Host time, between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_command(const char *command)
+{
+    DCHECK_TAKES_ARRIVALS();
+    DCHECK(g_begun && g_observed_world, "the person's command was handed to an instance that does not run the person's "
+                                        "world, or before its frontier was seeded");
+    CHECK(command != NULL && editing_behavior_command_named(command) != EDITOR_NONE,
+          "the zone handed a command the editor does not have");
+    engine_person_command(command);
+}
+
 /* The person opened a finding's proof, the address this instance's document is loaded from: its witness's marker is
    watched for (solver/solve.h's solve_watch_proof). Stated after qjs_init and before qjs_begin. */
 QJS_EXPORT void qjs_watch_proof(const char *marker)
@@ -1988,8 +2005,17 @@ static const char *paint_forced_word(Flow *f)
     return flow_path_forced(f) ? "forced" : "unforced";
 }
 
-/* An image of this instance's document: the frame HTML §8.1.7.3 update the rendering step 22 last painted in the
-   world the heap is standing in (core/paint/painted_frame.h), rasterized onto a surface the size CSS 2.1 §2.3.1
+/* The realm of the document the session page's traversable shows in the standing world, whichever navigation made it
+   active; NULL where a peer holds it, or none does. */
+static JSContext *paint_page_realm(void)
+{
+    JSValueConst page = document_window_proxy(g_ctx);
+
+    return window_proxy_is_remote(page) || window_proxy_destroyed(page) ? NULL : window_proxy_realm(g_ctx, page);
+}
+
+/* An image of the document this instance's page shows: the frame HTML §8.1.7.3 update the rendering step 22 last
+   painted in the world the heap is standing in (core/paint/painted_frame.h), rasterized onto a surface the size CSS 2.1 §2.3.1
    "The canvas" established at that paint, returned as the address of core/graphics/raster_surface.h's
    non-premultiplied RGBA8 run (four bytes per pixel, R G B A, row-major). It paints nothing: what a world looks
    like is what its own event loop last painted, so asking twice rasterizes one frame twice. It is an output
@@ -2008,7 +2034,7 @@ QJS_EXPORT const uint8_t *qjs_paint(void)
     DCHECK(g_ctx != NULL && g_dom != NULL,
            "an image was asked of an instance that was never initialised — there is no document to render and "
            "no realm holding the viewport whose region would size it");
-    return paint_document(g_ctx);
+    return paint_document(paint_page_realm());
 }
 
 /* The realm of the document of this instance named `doc` in the standing world, or NULL where this world holds no
@@ -2041,7 +2067,7 @@ QJS_EXPORT const char *qjs_paint_serial(const char *doc)
     const DocumentPaintFrame *frame;
 
     DCHECK(g_ctx != NULL && doc != NULL, "a frame's serial was asked of an uninitialised instance, or of no name");
-    docctx = *doc ? paint_realm(doc) : g_ctx;
+    docctx = *doc ? paint_realm(doc) : paint_page_realm();
     frame = docctx ? painted_frame_last(docctx) : NULL;
     snprintf(line, sizeof line, "%llu %d", (unsigned long long)(frame ? document_paint_serial(frame) : 0),
              docctx != NULL && document_completely_loaded(docctx));
@@ -2142,6 +2168,7 @@ static const uint8_t *paint_document(JSContext *docctx)
     frame = docctx != NULL ? painted_frame_last(docctx) : NULL;
     g_paint_framed = frame != NULL;
     g_paint_loaded = docctx != NULL && document_completely_loaded(docctx);
+    g_paint_canvas_color = frame != NULL ? document_paint_canvas_color(frame) : 0xffffffu;
     {
         size_t n = 0;
         const char *t = frame != NULL ? document_paint_title(frame, &n) : "";
@@ -2350,6 +2377,13 @@ QJS_EXPORT int qjs_paint_loaded(void)
 {
     DCHECK(g_painted, "whether a picture's document was loaded was asked before one was rendered");
     return g_paint_loaded;
+}
+
+/* The canvas colour of the frame that picture is of, 0xRRGGBB, which the window shows where it has no pixel. */
+QJS_EXPORT unsigned qjs_paint_canvas_color(void)
+{
+    DCHECK(g_painted, "a picture's canvas colour was asked before one was rendered");
+    return g_paint_canvas_color;
 }
 
 QJS_EXPORT unsigned qjs_paint_title_bytes(void)

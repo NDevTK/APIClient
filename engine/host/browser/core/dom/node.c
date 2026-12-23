@@ -63,6 +63,7 @@
 #include "core/html/input_checkedness.h"
 #include "core/html/input_value.h"
 #include "core/css/style_attribute.h"
+#include "core/css/style_sheet_list.h"   /* a shadow root that changes document adopts no sheet of the old one */
 #include "core/html/nonce_attribute.h"   /* HTML §3.2.6.6's cloning steps for a nonce */
 #include "solver/engine.h"
 #include "core/events/event.h"
@@ -657,6 +658,7 @@ bool node_adopt_step(JSContext *ctx, NodeAdoptState *s)
                  a = lxb_dom_element_next_attribute(a))
                 node_set_node_document(&a->node, doc);
         }
+        if (shadow_root_is(d)) style_sheet_list_root_adopted(ctx, d);
         custom_elements_node_adopted(ctx, d, doc, old);       /* steps 3.2, 3.3.2 and 3.3.3 */
         node_adopting_steps(ctx, s, d, doc);                  /* step 3.4 */
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
@@ -2691,6 +2693,7 @@ void node_clone_visit_state(JSContext *ctx, NodeCloneState *s, JSStepVisit *v)
 {
     /* The cursors are nodes and own nothing. A forked arm needs its own copy of the stack. */
     v->buf(ctx, (void **)&s->stack, sizeof(NodeCloneFrame) * (size_t)s->scap);
+    v->val(ctx, &s->fallback);
 }
 
 static void node_clone_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -2851,19 +2854,16 @@ static lxb_dom_node_t *clone_a_single_node(lxb_dom_document_t *doc, lxb_dom_node
 /* §4.4 clone a single node with step 2.4's custom element half for an element: the is value, the registry and
    create an element's upgrade reaction, which need the realm clone_a_single_node does not take. `copy` is
    dom_cow's before the wrapper is minted, so the caller notes or places it first.
-   Named residual. Not covered: step 2.2's fallbackRegistry, which only §4.5 importNode's step 5.2 supplies;
-   js_doc_import_node validates it and passes nothing. Next diff builds: NodeCloneState carrying that registry
-   from the import to this call. Absence shows as: importNode with a scoped customElementRegistry, of an element
-   whose own registry is null, producing a copy that resolves no definition in that registry. */
+   `fallback` is step 2.2's fallbackRegistry. */
 static void clone_custom_element_steps(JSContext *ctx, lxb_dom_document_t *doc, lxb_dom_node_t *n,
-                                       lxb_dom_node_t *copy)
+                                       lxb_dom_node_t *copy, JSValueConst fallback)
 {
     if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
-        custom_elements_cloned(ctx, lxb_dom_interface_element(n), lxb_dom_interface_element(copy), doc, JS_NULL);
+        custom_elements_cloned(ctx, lxb_dom_interface_element(n), lxb_dom_interface_element(copy), doc, fallback);
 }
 
 void node_clone_start(JSStepHdr *hdr, NodeCloneState *s, lxb_dom_node_t *node,
-                      lxb_dom_document_t *document, bool subtree, int base, int after)
+                      lxb_dom_document_t *document, bool subtree, JSValue fallback, int base, int after)
 {
     DCHECK(node != NULL, "`clone a node` was started on no node");
     DCHECK(s->src == NULL, "a second `clone a node` was started while one was still walking — the state holds "
@@ -2872,6 +2872,7 @@ void node_clone_start(JSStepHdr *hdr, NodeCloneState *s, lxb_dom_node_t *node,
     /* §4.4's `document` argument, whose default is the node's own document. */
     s->doc = document ? document : node->owner_document;
     s->deep = subtree;
+    s->fallback = fallback;
     s->after = after;
     hdr->stage = base + NODE_CLONE_PHASE_ROOT;
 }
@@ -2896,7 +2897,7 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
         } else {
             s->copy = clone_a_single_node(s->doc, n);
             dom_cow_note_created(s->copy);   /* covers the descendants too, which are reached through the root */
-            clone_custom_element_steps(ctx, s->doc, n, s->copy);
+            clone_custom_element_steps(ctx, s->doc, n, s->copy, s->fallback);
             pi_attrs_note_cloned(ctx, s->copy);
         }
         /* A shallow clone goes on too: step 6 clones a clonable shadow root whatever `subtree` is. */
@@ -2915,7 +2916,8 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
         pi_attrs_note_cloned(ctx, s->cnode);
         if (!dom_cow_link_is_flows(s->dst, s->cnode)) dom_cow_note_created(s->cnode);
         lxb_dom_node_insert_child(s->dst, s->cnode);
-        clone_custom_element_steps(ctx, doc, s->src, s->cnode);
+        /* Neither step 6.7 nor a template's cloning steps pass the fallback on, and each of those is a level of its own. */
+        clone_custom_element_steps(ctx, doc, s->src, s->cnode, s->sp == 0 ? s->fallback : JS_NULL);
         hdr->stage = base + NODE_CLONE_PHASE_TEMPLATE;
         return JS_STEP_YIELD;
     }
@@ -2996,6 +2998,8 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
            already had. */
         if (s->sp == 0) {
             s->src = NULL;              /* the state may be started again */
+            JS_FreeValue(ctx, s->fallback);
+            s->fallback = JS_NULL;
             hdr->stage = s->after;
             return JS_STEP_YIELD;
         }
@@ -3051,7 +3055,7 @@ static int js_node_clone(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
             return JS_STEP_ABRUPT;
         }
         /* Step 2, in the node's own document. */
-        node_clone_start(hdr, s, n, NULL, deep, CN_ROOT, CN_RETURN);
+        node_clone_start(hdr, s, n, NULL, deep, JS_NULL, CN_ROOT, CN_RETURN);
         return JS_STEP_YIELD;
     }
 
@@ -4329,17 +4333,10 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
             born = JS_ObjFlowGen(global);
             JS_FreeValue(ctx, global);
         }
-        gen = JS_FlowGen();
-        DCHECK(born <= gen, "a realm's global is younger than the live flow generation — the counter only rises");
-        JS_SetFlowGen(born);
         /* Its birth is charged to no flow, or a path's work would depend on which flow read the node first. */
-        JS_FlowRealizeBegin();
+        gen = JS_FlowRealizeBegin(born);
         obj = JS_NewObjectProtoClass(ctx, proto, node_wrap_class(n));
-        JS_FlowRealizeEnd();
-        DCHECK(JS_FlowGen() == born,
-               "the flow generation moved inside node_wrap's bracket — restoring the saved number would put back a "
-               "value below the live one, and every delta's fork_gen is compared against that counter");
-        JS_SetFlowGen(gen);
+        JS_FlowRealizeEnd(born, gen);
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj))
@@ -4394,13 +4391,9 @@ JSValueConst node_internal_slots(lxb_dom_node_t *n)
     w = node_wrap_record(n, document_realm_of(n));
     if (JS_IsUndefined(w->slots)) {
         /* Baseline and charged to no flow, for the wrapper's reasons in node_wrap. */
-        gen = JS_FlowGen();
-        JS_SetFlowGen(0);
-        JS_FlowRealizeBegin();
+        gen = JS_FlowRealizeBegin(0);
         w->slots = JS_NewObjectProto(w->realm, JS_NULL);
-        JS_FlowRealizeEnd();
-        DCHECK(JS_FlowGen() == 0, "the flow generation moved inside node_internal_slots' baseline bracket");
-        JS_SetFlowGen(gen);
+        JS_FlowRealizeEnd(0, gen);
         CHECK(!JS_IsException(w->slots), "a node's internal-slot record could not be allocated");
     }
     return w->slots;

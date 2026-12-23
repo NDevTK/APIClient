@@ -62,10 +62,9 @@ typedef struct CssCascade CssCascade;
 
 #define CSS_SCOPE_PROXIMITY_NONE UINT32_MAX
 
-/* A cascade over `layers`, which every declaration's layer node must belong to. The order need not be sealed
-   yet — it is walked and sealed while the declarations are collected — but it must be sealed before the value
-   is asked for. */
-CssCascade *css_cascade_create(CssLayerOrder *layers);
+/* A cascade over the declarations of `n` trees, the last `outer` of them outside the element's own. `layers` is the layer
+   order of each, borrowed: a declaration's layer node belongs to its tree's. An order need not be sealed yet, but it must be before the value is asked for. */
+CssCascade *css_cascade_create(CssLayerOrder *const *layers, uint32_t n, uint32_t outer);
 void css_cascade_free(CssCascade *c);
 
 /* ONE DECLARED VALUE for the property being resolved, with everything §6.1 sorts by.
@@ -88,9 +87,13 @@ void css_cascade_free(CssCascade *c);
    `value` is COPIED. */
 void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool element_attached,
                      const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
-                     uint32_t decl_order, const char *value, const char *base);
+                     uint32_t decl_order, const char *value, const char *base, uint32_t tree);
 /* `base` is what a relative URL in the value resolves against, css-values-4 §4.5.4 "URL Processing Model"'s style resource
-   base URL: the declaring sheet's location, or NULL for the document's base URL. BORROWED past the cascade. */
+   base URL: the declaring sheet's location, or NULL for the document's base URL. BORROWED past the cascade.
+   `tree` is which of the cascade's trees the declaration is from, css-cascade-5 §6.1's Context: "for normal rules the
+   declaration from the outer context wins, and for important rules the declaration from the inner context wins", the trees
+   being given from the element's own in, and then those outside it from the nearest out. A declaration of no style sheet is
+   the first tree's, the element's own. */
 
 /* §6's CASCADED VALUE: the declaration §6.1 sorts highest, with §7.3's roll-backs discharged. OWNED. NULL when
    no declaration was added, which is §7.1 and §7.2's "unless the cascade results in a value" and a real answer

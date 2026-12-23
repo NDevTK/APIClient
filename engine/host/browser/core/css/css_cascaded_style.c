@@ -25,6 +25,7 @@ typedef struct {
     uint32_t            decl_order;
     CssOrigin           origin;
     const char         *base;         /* borrowed from the sheet set, or NULL */
+    uint32_t            tree;         /* css_cascade_add's */
     bool                important;
     bool                element_attached;
     bool                owned;
@@ -54,7 +55,8 @@ typedef enum {
 
 struct CssCascadedStyle {
     lxb_dom_element_t *el;
-    CssLayerOrder     *layers;
+    CssLayerOrder    **layers;        /* owned array, a scope's order each */
+    uint32_t           trees, outer;  /* css_cascade_create's */
     CsdDecl           *v;
     uint32_t           n, cap;
     CsdRef            *by_name;       /* `n` long once collection closes */
@@ -63,15 +65,21 @@ struct CssCascadedStyle {
     CsdPhase           phase;
 };
 
-CssCascadedStyle *css_cascaded_style_create(lxb_dom_element_t *el, CssLayerOrder *layers)
+CssCascadedStyle *css_cascaded_style_create(lxb_dom_element_t *el, const CssMatchScope *scopes, uint32_t n)
 {
     CssCascadedStyle *s;
 
-    DCHECK(el != NULL && layers != NULL, "a cascaded style was opened for no element or under no layer order");
+    DCHECK(el != NULL && scopes != NULL && n > 0, "a cascaded style was opened for no element or under no layer order");
     s = lexbor_calloc(1, sizeof *s);
     CHECK(s != NULL, "css-cascaded-style-oom: an element's cascaded style could not be allocated");
     s->el = el;
-    s->layers = layers;
+    s->layers = lexbor_malloc(n * sizeof *s->layers);
+    CHECK(s->layers != NULL, "css-cascaded-style-oom: an element's layer orders could not be allocated");
+    for (uint32_t i = 0; i < n; i++) {
+        s->layers[i] = css_author_sheets_order((CssAuthorSheets *)scopes[i].sheets);
+        s->outer += scopes[i].in.part != NULL;
+    }
+    s->trees = n;
     return s;
 }
 
@@ -92,6 +100,7 @@ void css_cascaded_style_free(CssCascadedStyle *s)
     free(s->v);
     free(s->by_name);
     free(s->tab);
+    lexbor_free(s->layers);
     free(s);
 }
 
@@ -110,7 +119,7 @@ static char *csd_strdup(const char *t)
 
 static void csd_add(CssCascadedStyle *s, const char *name, CssOrigin origin, bool important, bool element_attached,
                     const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
-                    uint32_t decl_order, const char *value, const char *base, bool owned)
+                    uint32_t decl_order, const char *value, const char *base, uint32_t tree, bool owned)
 {
     CsdDecl *d;
 
@@ -135,6 +144,7 @@ static void csd_add(CssCascadedStyle *s, const char *name, CssOrigin origin, boo
     d->decl_order = decl_order;
     d->origin = origin;
     d->base = base;
+    d->tree = tree;
     d->important = important;
     d->element_attached = element_attached;
 }
@@ -144,7 +154,7 @@ void css_cascaded_style_add(CssCascadedStyle *s, const char *name, CssOrigin ori
                             uint32_t decl_order, const char *value)
 {
     csd_add(s, name, origin, important, element_attached, layer, specificity, CSS_SCOPE_PROXIMITY_NONE, seq,
-            decl_order, value, NULL, true);
+            decl_order, value, NULL, 0, true);
 }
 
 void css_cascaded_style_add_held(CssCascadedStyle *s, const char *name, CssOrigin origin, bool important,
@@ -152,14 +162,14 @@ void css_cascaded_style_add_held(CssCascadedStyle *s, const char *name, CssOrigi
                                  uint32_t seq, uint32_t decl_order, const char *value)
 {
     csd_add(s, name, origin, important, element_attached, layer, specificity, CSS_SCOPE_PROXIMITY_NONE, seq,
-            decl_order, value, NULL, false);
+            decl_order, value, NULL, 0, false);
 }
 
 void css_cascaded_style_add_matched(CssCascadedStyle *s, const CssMatchedDeclaration *d)
 {
     DCHECK(d != NULL, "an author match result's declaration was added through nothing");
     csd_add(s, d->name, CSS_ORIGIN_AUTHOR, d->important, false, d->layer, d->specificity, d->proximity, d->seq,
-            d->decl_order, d->value, d->base, false);
+            d->decl_order, d->value, d->base, d->tree, false);
 }
 
 static int csd_ref_cmp(const void *a, const void *b)
@@ -223,9 +233,8 @@ static uint32_t csd_run(const CssCascadedStyle *s, const char *name, uint32_t *l
     return start;
 }
 
-/* Add a run to `c`, asserting the hint and UA origins declare the property at most once. Answers how many of
-   the run's declarations are each of those two origins', so a pair's caller can assert the same across both
-   members. */
+/* Add a run to `c`. Answers how many of the run's declarations are the hint origin's, and how many the UA sheet's type rows',
+   which carry no specificity, so that a caller asserts each declares a property, or a pair's two, at most once. */
 static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start, uint32_t len,
                         unsigned *hints, unsigned *uas)
 {
@@ -235,9 +244,9 @@ static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start
         const CsdDecl *d = &s->v[s->by_name[k].at];
 
         if (d->origin == CSS_ORIGIN_PRESENTATIONAL_HINT) ++*hints;
-        if (d->origin == CSS_ORIGIN_UA) ++*uas;
+        if (d->origin == CSS_ORIGIN_UA && d->specificity == 0) ++*uas;
         css_cascade_add(c, d->origin, d->important, d->element_attached, d->layer, d->specificity, d->proximity,
-                        d->seq, d->decl_order, d->value, d->base);
+                        d->seq, d->decl_order, d->value, d->base, d->tree);
     }
 }
 
@@ -246,19 +255,20 @@ static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start
 static char *csd_cascade(const CssCascadedStyle *s, const char *name, uint32_t start, uint32_t len,
                          uint32_t pstart, uint32_t plen, CssOrigin *origin, const char **base)
 {
-    CssCascade *c = css_cascade_create(s->layers);
+    CssCascade *c = css_cascade_create(s->layers, s->trees, s->outer);
     unsigned hints = 0, uas = 0;
     char *out;
 
     csd_add_run(s, c, start, len, &hints, &uas);
     csd_add_run(s, c, pstart, plen, &hints, &uas);
-    /* The hint origin and the UA origin are each one position in css-cascade-5 §6.1's Order of Appearance,
-       and HTML §15 states each margin, padding and dimension in one spelling per element, so neither origin
-       declares both members of a pair; two would need an order between rows these tables do not record. */
+    /* The hint origin and the UA sheet's type rows are each one position in css-cascade-5 §6.1's Order of Appearance,
+       and HTML §15 states each margin, padding and dimension in one spelling per element, so neither
+       declares both members of a pair; two would need an order between rows these tables do not record. The UA sheet's
+       rules by selector stand above its type rows by their specificity. */
     DCHECKF(hints <= 1 && uas <= 1,
-            "`%s`: the presentational hint origin declares it %u times and the UA origin %u times across its "
-            "css-logical-1 §4 group pair on one element. Each origin is one Order of Appearance position, so "
-            "give the origin's table an order over its rows and pass it as the declaration position",
+            "`%s`: the presentational hint origin declares it %u times and the UA sheet's type rows %u times across its "
+            "css-logical-1 §4 group pair on one element. Each is one Order of Appearance position, so "
+            "give the table an order over its rows and pass it as the declaration position",
             name, hints, uas);
     out = css_cascade_value(c, origin, base);
     css_cascade_free(c);

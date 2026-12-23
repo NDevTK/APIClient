@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Assembles the package of one platform ($1: linux-x64, windows-x64 or macos-arm64) from its built binaries
-# (directory $2) and the WASM engine with its stamp (directory $3) into $4/apiclient-<platform>-<revision>, with
+# Assembles the package of one platform ($1: linux-x64, windows-x64 or macos-arm64) from its built binaries and the
+# engine module compiled for it (directory $2), with the engine's stamp (directory $3), into $4/apiclient-<platform>-<revision>, with
 # SHA256SUMS over its files, and prints the path to upload. A Linux or macOS package is uploaded as a .tar.gz,
 # since an artifact's zip keeps no file modes. Each holds the host, its network process (the followed Chrome's
 # root store compiled in) and a run script
@@ -13,7 +13,7 @@ name="apiclient-$platform-$(git -C "$root" rev-parse --short=12 HEAD)"
 pkg="$outdir/$name"
 rm -rf "$pkg"
 mkdir -p "$pkg"
-cp "$engine/qjs.wasm" "$engine/qjs.mjs.build.json" "$pkg/"
+cp "$built/qjs.cwasm" "$engine/qjs.mjs.build.json" "$pkg/"
 case "$platform" in
   linux-*)
     cp "$built/apiclient-host" "$built/apiclient-net-process" "$root/testing/ci/package/run.sh" "$pkg/"

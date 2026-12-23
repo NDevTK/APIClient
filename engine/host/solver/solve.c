@@ -289,6 +289,7 @@ typedef struct {
        Without it `tried:6` beside an empty `payloads` cannot be told from a producer that dropped a field, and
        `reached` cannot be read beside a list holding only probes. */
     int resumed;
+    uint8_t resumed_bytes_probe;   /* 1 where one of those runs is the delivery probe */
     /* How many parked candidates came back and were refused (solve_resume_candidate), because this build's
        carrier declaration (cand_learn_root) contradicts their payload. A withdrawn record never runs, so neither
        `tried` nor `resumed` moves; without this, "never parked", "parked and ran" and "parked and refused"
@@ -1562,11 +1563,15 @@ static int cand_probes(const Cand *e) {
    observe_delivery routes on, rather than by restating add_pending's rule for pushing one. It makes
    `deliveryProbed` absent rather than 0 for a search that has no such probe: a source that declares no
    percent-encode set. */
+static int bytes_are_delivery_probe(const char *bytes) {
+    return !strncmp(bytes, SOLVE_BYTES_LOCATOR, sizeof SOLVE_BYTES_LOCATOR - 1);
+}
+
 static int cand_has_delivery_probe(const Cand *e) {
     DCHECK(e != NULL, "the delivery-probe question was asked of no search");
+    if (e->resumed_bytes_probe) return 1;
     for (int i = 0; i < e->npl; i++)
-        if (e->pl[i].kind == CAND_PROBE && e->pl[i].bytes &&
-            !strncmp(e->pl[i].bytes, SOLVE_BYTES_LOCATOR, sizeof SOLVE_BYTES_LOCATOR - 1)) return 1;
+        if (e->pl[i].kind == CAND_PROBE && e->pl[i].bytes && bytes_are_delivery_probe(e->pl[i].bytes)) return 1;
     return 0;
 }
 
@@ -1577,10 +1582,6 @@ static int cand_has_escape(const Cand *e) {
     return 0;
 }
 
-/* The kind of these exact bytes in this search's record, or 0 for bytes it does not hold. The cold tier is the
-   one legitimate producer of 0: a resumed candidate's payload rides the flow rather than this record (solve.h,
-   on `payloads` being empty beside a non-zero `tried`), unless this session derived the same bytes, which is
-   then the same row. Callers read 0 against Flow.cand_resumed, never as "not found". */
 /* Whether `a` and `b` are one candidate's bytes: equal but for the markers in their witnesses' slots, since the
    marker is a slot of the witness's class (a re-fire carries the session's, solve_refire). */
 static int bytes_same_but_marker(const char *a, const char *b) {
@@ -1599,10 +1600,15 @@ static int bytes_same_but_marker(const char *a, const char *b) {
     return *a == *b;
 }
 
+/* The kind of these exact bytes in this search's record, or 0 for a breakout it does not hold. The cold tier is the
+   one legitimate producer of bytes with no row: a resumed candidate's payload rides the flow rather than this record
+   (solve.h, on `payloads` being empty beside a non-zero `tried`). A probe's bytes say themselves that they are one;
+   callers read 0 against Flow.cand_resumed, never as "not found". */
 static int cand_kind_of(const Cand *e, const char *bytes) {
     DCHECK(e != NULL && bytes != NULL, "a candidate's kind was asked of no search, or about no bytes");
     for (int i = 0; i < e->npl; i++) if (bytes_same_but_marker(e->pl[i].bytes, bytes)) return e->pl[i].kind;
-    return 0;
+    return bytes_are_delivery_probe(bytes) || !strcmp(bytes, derive_probe(sink_class(e->sink)->derive)) ? CAND_PROBE
+                                                                                                        : 0;
 }
 
 /* Can this search account for the bytes that just arrived at its sink? breakout_arrived's condition, as one
@@ -2396,7 +2402,8 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     /* The gates the fired candidate delivered, which its search may have outgrown since its seed. */
     for (int i = 0; i < f->cand_gn; i++) recipe_add_gate(r, f->cand_gsrc[i], f->cand_gval[i]);
     for (int i = 0; i < f->cand_con; i++) recipe_add_cosource(r, f->cand_co[i]);
-    if (e->serve_url) recipe_add_serve(r, e->serve_method, e->serve_url, concolic_delivery_base(e->root));
+    if (f->cand_serve_url)
+        recipe_add_serve(r, f->cand_serve_method, f->cand_serve_url, f->cand_serve_src);
     recipe_of_world(ctx, f, r);
     fd->recipe = recipe_write(r, &fd->recipe_len);
     recipe_digest_hex(fd->recipe, fd->recipe_len, fd->digest);
@@ -3185,7 +3192,7 @@ static int filter_survived(const char *out) {
 
     /* The delivery probe is read here, at the same point, because it observes which of the running flow's own
        bytes reach this search's sink. Its token is the partition; nothing else carries it. */
-    if (!strncmp(f->cand_payload, SOLVE_BYTES_LOCATOR, sizeof SOLVE_BYTES_LOCATOR - 1))
+    if (bytes_are_delivery_probe(f->cand_payload))
         observe_delivery(e, out);
 
     solve_filter_survival(out, f->cand_payload, &o);
@@ -3795,27 +3802,22 @@ static int search_link(Cand *e) {
 }
 
 /* The serve act the running world's candidate holds for `src`, a re-fire's from its recipe's `S` entries: the
-   index into `rf`'s entries, or for a search's own, -1 with `*e` its search; -2 for none. */
-static int serve_of(const Flow *f, const char *src, Cand **ep) {
+   index into its entries, or for the candidate's own (`cand_serve_url`), -1; -2 for none. */
+static int serve_of(const Flow *f, const char *src) {
     Refire *rf;
 
-    *ep = NULL;
     if (!f || !f->cand_src || f->fire.kind != FIRE_SINK) return -2;
     if ((rf = refire_of(f))) {
         for (int i = 0; i < rf->r->nserve; i++)
             if (!strcmp(rf->r->serve[i].src, src)) return i;
         return -2;
     }
-    *ep = flow_search(f);
-    CHECK(*ep != NULL, "solve: a candidate world names no search");
-    if (!(*ep)->serve_url || strcmp(concolic_delivery_base((*ep)->root), src)) return -2;
-    return -1;
+    return f->cand_serve_url && !strcmp(f->cand_serve_src, src) ? -1 : -2;
 }
 
 const char *solve_attacker_serve(const char *method, const char *url) {
     const Flow *f = flow_running();
     Refire *rf;
-    Cand *e;
 
     DCHECK(method && *method && url && *url, "the attacker's server was asked to answer a request with no method "
                                             "or no URL");
@@ -3826,16 +3828,13 @@ const char *solve_attacker_serve(const char *method, const char *url) {
                 return rf->r->serve[i].src;
         return NULL;
     }
-    e = flow_search(f);
-    CHECK(e != NULL, "solve: a candidate world names no search");
-    if (!e->serve_url || strcmp(e->serve_method, method) || strcmp(e->serve_url, url)) return NULL;
-    return concolic_delivery_base(e->root);
+    if (!f->cand_serve_url || strcmp(f->cand_serve_method, method) || strcmp(f->cand_serve_url, url)) return NULL;
+    return f->cand_serve_src;
 }
 
 const char *solve_attacker_serve_url(const char *src, const char **method) {
     const Flow *f = flow_running();
-    Cand *e;
-    int i = serve_of(f, src, &e);
+    int i = serve_of(f, src);
 
     if (i == -2) return NULL;
     if (i >= 0) {
@@ -3844,8 +3843,8 @@ const char *solve_attacker_serve_url(const char *src, const char **method) {
         *method = rf->r->serve[i].method;
         return rf->r->serve[i].url;
     }
-    *method = e->serve_method;
-    return e->serve_url;
+    *method = f->cand_serve_method;
+    return f->cand_serve_url;
 }
 
 /* The six sink entries, each run inside an analysis span (core/timing/thread_work.h): what a detection or a
@@ -4031,6 +4030,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
         e->tried++;
         /* And which of those runs this is: the term of solve.h's `tried` arithmetic that has no row in `pl`. */
         e->resumed++;
+        if (bytes_are_delivery_probe(payload)) e->resumed_bytes_probe = 1;
     }
     /* A resumed candidate re-runs the whole page as a fresh one does, so it counts as one. */
     g_cands_seeded++;
@@ -4481,7 +4481,7 @@ static const char *cut_refusal(const Cand *e, const char *dl, const DeliveryComp
 
 /* A sink candidate `f` of `e`, just seeded, takes the write its search's route ends at and the delivery its search
    holds now as its own for its life: the gates, the lead, the co-sources and the head (flow.h's `cand_write`,
-   `cand_gsrc`, `cand_lead`, `cand_co`, `cand_head`). */
+   `cand_gsrc`, `cand_lead`, `cand_co`, `cand_head`), with the request its server answers (`cand_serve_url`). */
 static void cand_delivery_fix(Flow *f, const Cand *e)
 {
     DCHECK(f->cand_gn == 0 && f->cand_con == 0 && f->cand_lead == 0 && !f->cand_head,
@@ -4494,6 +4494,7 @@ static void cand_delivery_fix(Flow *f, const Cand *e)
         f->cand_head = reclaim_strdup(e->url_head);
         CHECK(f->cand_head, "solve: OOM fixing a candidate's head");
     }
+    if (e->serve_url) flow_serve_set(f, e->serve_method, e->serve_url, concolic_delivery_base(e->root));
 }
 
 /* The tag of the last composition a candidate was handed (cand_compose_first): session-unique, never 0. */

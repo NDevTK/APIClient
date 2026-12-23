@@ -10,8 +10,11 @@
 
 #include "solver/static_guard.h"
 #include "check.h"
+#include "core/css/css_color.h"
+#include "core/css/css_color_scheme.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/css/css_system_color.h"
 #include "core/dom/document.h"
 #include "core/encoding/encoding.h"
 #include "core/frame/viewport.h"
@@ -63,6 +66,8 @@ struct DocumentPaintFrame {
     char          *title;
     uint32_t       title_n;
     uint64_t       serial;     /* document_paint_serial */
+    /* The canvas surface's sRGB colour from `begin`, and from `finish` CSS 2.1 §14.2's colour over it, opaque. */
+    double         canvas[3];
     /* While the walk is in progress: §E.2's painter and what the element census is taken over. */
     BoxPaintWalk      *walk;
     JSContext         *ctx;
@@ -125,6 +130,13 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
        performs it), so `none` is the one keyword that reaches this arm. It is not element_view_has_box, which
        also answers whether the document is presented, a fact that routes to the region arm above instead. */
     boxless = root == NULL;
+    {
+        CssColor surface = boxless ? css_system_color(CSS_SYSTEM_COLOR_CANVAS, CSS_COLOR_SCHEME_LIGHT)
+                                   : css_canvas_surface_color(root);
+
+        DCHECK(surface.a == 1.0, "the Canvas system colour is not opaque");
+        for (int i = 0; i < 3; i++) f->canvas[i] = surface.c[i];
+    }
     if (!boxless) {
         display = css_computed_display(root);
         DCHECKF(!css_display_spells(display, CSS_KEYWORD_CONTENTS),
@@ -180,6 +192,21 @@ void document_paint_finish(DocumentPaintFrame *f)
     f->ctx = NULL;
     f->root = NULL;
     display_list_seal(&f->dl);
+    /* CSS 2.1 §E.2 step 1 lays the canvas's colour once, for the root element. */
+    for (size_t i = 0; i < f->dl.n; i++) {
+        const CssColor *c = &f->dl.v[i].color;
+
+        if (f->dl.v[i].kind != DISPLAY_MARK_FILL_CANVAS) continue;
+        for (int k = 0; k < 3; k++) f->canvas[k] = c->c[k] * c->a + f->canvas[k] * (1.0 - c->a);
+        break;
+    }
+}
+
+uint32_t document_paint_canvas_color(const DocumentPaintFrame *f)
+{
+    DCHECK(f != NULL && f->walk == NULL, "a frame's canvas colour was asked for while its paint is still walking");
+    return (uint32_t)raster_surface_quantize(f->canvas[0]) << 16 |
+           (uint32_t)raster_surface_quantize(f->canvas[1]) << 8 | raster_surface_quantize(f->canvas[2]);
 }
 
 /* The layout of a finished frame (quickjs.h's JSRecordLayout), by which a published frame's object releases,

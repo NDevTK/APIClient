@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "solver/bookkeeping.h"   /* what a switch walks, in dev builds */
+#include "solver/cow_audit.h"   /* a write no delta takes, told to an audited turn */
 
 /* ONE CAPTURED SLOT IS TWO STATES OF IT, AND A STATE IS A PAIR: does the slot EXIST, and — only then — what
    DESCRIPTOR does it hold. The baseline's pair is (existed, base), read once at capture and restored by unapply;
@@ -164,6 +165,7 @@ enum { COW_STATE_KINDS(COW_STATE_KIND_ID) COW_STATE_KIND_N };
 typedef struct { JSValue obj; JSAtom atom; int existed; JSPropertyDescriptor base; JSPropertyDescriptor cur;
                  int cur_state; void *vref;
                  int is_gendata; void *g0; void *g1; int is_map; int map_op; int map_pos; JSValue map_old;
+                 uint64_t map_ord;   /* the ordinal its record keeps through every swap (JS_MapAddRecord), 0 until one */
                  JSCowWeakRef *map_weak;
                  int is_state; int state_kind; void *state_key;
                  void *target; size_t a_len; void *a_base; void *a_cur;
@@ -910,15 +912,11 @@ static CowDelta *cow_state_ask(int kind) {
     return g_current;
 }
 
-/* IS THIS TARGET GENUINELY NOT IN THE DELTA YET? The one question the entries make answerable that the index
-   cannot be trusted to answer about ITSELF — asked from the DCHECK below and nowhere else, so it reads and
-   decides nothing, which is what a DCHECK condition must be. A FUNCTION rather than a loop written inline at
-   the assert, because DCHECKF's release expansion is `sizeof` over its CONDITION: a loop around the macro
-   keeps its `for` in release with an empty body, and a loop inside the condition cannot be written at all. */
-static bool cow_state_undeduped(const CowDelta *d, int kind, const void *key) {
-    int i;
-    for (i = 0; i < d->n - 1; i++)   /* d->n - 1: the entry being constructed is the last and is not itself */
-        if (COW_E(d, i)->is_state && COW_E(d, i)->state_kind == kind && COW_E(d, i)->state_key == key) return false;
+/* Whether the index finds each state entry at that entry's own place: a row it lost, or a target recorded twice,
+   answers false. */
+static bool cow_state_index_whole(CowDelta *d) {
+    for (int i = 0; i < d->n; i++)
+        if (COW_E(d, i)->is_state && cow_hash_find(d, cow_key(COW_E(d, i))) != i) return false;
     return true;
 }
 
@@ -954,25 +952,9 @@ static void cow_state_entry_set(CowDelta *d, CowEntry *e, int kind, void *key) {
     DCHECK(key != NULL,
            "a COW state entry was constructed with no identity — every state capture dedups by one, so a NULL "
            "key files a row nothing can find and the unit records one entry per reach instead of one per flow");
-    /* AND THE INDEX DID NOT MISS ONE, WHICH IS THE HALF THE CONSTRUCTION ABOVE DOES NOT COVER. cow_key's match
-       makes a WRONG POSITIVE inexpressible — a find returns only an entry whose own key equals the one asked
-       for — and says nothing about a wrong NEGATIVE: an index that has somehow lost a row answers -1, the
-       caller records a SECOND entry for a target it already holds, and nothing anywhere says so. That
-       direction does not corrupt a timeline (unapply restores in reverse and apply replays forward, so two
-       entries over one target compose to the same state one does), which is exactly why it would never be
-       found by a run going wrong — it is slower and larger and right.
-       IT IS ASSERTED HERE BECAUSE HERE IS WHERE IT IS FREE. This is the MADE path, not the ASK path: a unit's
-       entries are its distinct targets, its asks are every reach of them, and the gap between the two is the
-       whole reason this file stopped scanning — measured on one page at ~90,000 asks per entry. So the dev
-       build keeps a FULL LINEAR CROSS-CHECK of the index at five orders of magnitude less than the scan this
-       change removed. The two sides can disagree: drop the cow_hash_add_last below, or file an entry under a
-       key it will not be looked up by, and the next capture of that target fires this. */
-    DCHECKF(cow_state_undeduped(d, kind, key),
-            "a COW state entry of kind `%s` is being recorded for a target this delta ALREADY holds — the "
-            "O(1) find said there was none, so the hash index has lost a row it was given. The duplicate "
-            "itself composes correctly; what it reports is that the index and the entries have come apart, "
-            "and that same index is what every slot and cell capture dedups by",
-            cow_state_kind_name(kind));
+    DCHECKF(cow_hash_find(d, cow_key_state(kind, key)) < 0,
+            "a COW state entry of kind `%s` is being recorded for a target this delta already holds: a capture did not "
+            "ask the index before it recorded", cow_state_kind_name(kind));
     e->is_state = 1;
     e->state_kind = kind;
     e->state_key = key;
@@ -982,6 +964,10 @@ static void cow_state_entry_set(CowDelta *d, CowEntry *e, int kind, void *key) {
             "as an ASK — its prologue does not go through cow_state_ask, so this unit's census reports entries "
             "against a denominator that never moved", cow_state_kind_name(kind));
     cow_hash_add_last(d);
+    /* At each power of two, so the walk costs a constant per entry; a delta of any size is walked whole. */
+    DCHECKF((d->n & (d->n - 1)) != 0 || cow_state_index_whole(d),
+            "the hash index of a delta of %d entries does not find each state entry at its own place: it lost a row it "
+            "was given, or two entries hold one target", d->n);
 }
 
 int cow_state_kind_count(void) { return COW_STATE_KIND_N; }
@@ -1235,9 +1221,30 @@ const char *cow_composing_capture_row(uint32_t i, long *n)
 
 uint32_t cow_composing_capture_rows(void) { return g_composing_cap; }
 
+/* A write inside cow_engine_write_begin's bracket is one every world shares by design, so an audited turn is told
+   which object it reached and reports no difference there. */
+static void cow_note_engine_write(JSValueConst obj)
+{
+#if APICLIENT_DEV
+    if (g_engine_write_depth && cow_audit_on() && !cow_hooks_off()) cow_audit_engine_wrote(JS_VALUE_GET_PTR(obj));
+#else
+    (void)obj;
+#endif
+}
+
+void cow_memo_filled(JSValueConst obj)
+{
+#if APICLIENT_DEV
+    if (cow_audit_on()) cow_audit_engine_wrote(JS_VALUE_GET_PTR(obj));
+#else
+    (void)obj;
+#endif
+}
+
 void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     COW_REFUSE_RELEASE_WRITE("a property slot");
     COW_CHECK_COMPILE_STINT(obj, "a property slot");
+    cow_note_engine_write(obj);
     /* The engine's cow_capture routes a typed array's index to the buffer's byte entry before this hook, so a
        slot entry here would name storage that entry owns. */
     DCHECK(!(JS_GetTypedArrayType(obj) >= 0 && JS_AtomIsIndexName(atom)),
@@ -1300,6 +1307,7 @@ void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
 void cow_capture_arr_append(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     COW_REFUSE_RELEASE_WRITE("an array element");
     COW_CHECK_COMPILE_STINT(obj, "an array element");
+    cow_note_engine_write(obj);
     if (cow_hooks_off() || !g_current) return;
     CowDelta *d = g_current;
     if (JS_ObjFlowGen(obj) > d->fork_gen) return;
@@ -1321,6 +1329,7 @@ void cow_capture_arr_append(JSContext *ctx, JSValueConst obj, JSAtom atom) {
    leaves both UNDEFINED, for the reason the CowEntry comment gives. Unapply deletes, apply re-adds. */
 void cow_capture_map_add(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val) {
     COW_CHECK_COMPILE_STINT(obj, "a collection entry");
+    cow_note_engine_write(obj);
     if (cow_hooks_off() || !g_current) return;
     CowDelta *d = g_current;
     if (JS_ObjFlowGen(obj) > d->fork_gen) return;   /* flow-private skip — the O(shared-state) invariant */
@@ -1352,6 +1361,7 @@ void cow_capture_map_add(JSContext *ctx, JSValueConst obj, JSValueConst key, JSV
    weak one holds them in a cell instead. Flow-private collections are skipped. */
 void cow_capture_map_mutate(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst old_val, JSValueConst val, int op, int pos) {
     COW_CHECK_COMPILE_STINT(obj, "a collection entry");
+    cow_note_engine_write(obj);
     if (cow_hooks_off() || !g_current) return;
     CowDelta *d = g_current;
     if (JS_ObjFlowGen(obj) > d->fork_gen) return;   /* flow-private skip */
@@ -1363,6 +1373,7 @@ void cow_capture_map_mutate(JSContext *ctx, JSValueConst obj, JSValueConst key, 
     e->is_map = 1;
     e->map_op = (op == JS_MAP_MUTATE_DELETE) ? COW_MAP_DELETE : COW_MAP_OVERWRITE;
     e->map_pos = pos;                         /* where the inverse must put the record back — see CowEntry */
+    e->map_ord = JS_MapRecordOrd(ctx, obj, key);
     if (JS_IsWeakCollection(obj)) {
         /* BOTH values go in the cell, not one: an OVERWRITE's before and after are each a value the page
            associated with this key, so each can reach it, and an ordinary dup of either is the immortality the
@@ -1930,7 +1941,7 @@ static void cow_host_rec_site_register(CowHostRecSite *s, const char *file, int 
 }
 
 /* WHAT THE ROWS ADD UP TO — asked from the DCHECK below and nowhere else, so it reads and decides nothing,
-   which is what a DCHECK condition must be. A FUNCTION for cow_state_undeduped's reason exactly: DCHECKF's
+   which is what a DCHECK condition must be. A FUNCTION, because DCHECKF's
    release expansion is `sizeof` over its CONDITION, and a loop cannot be written inside one. */
 static long cow_host_rec_site_sum(void) {
     const CowHostRecSite *s;
@@ -2201,12 +2212,12 @@ static void cow_restore_base(JSContext *ctx, CowEntry *e) {
            unreachable, so no arm can look the record up and neither re-adding it nor removing it is
            observable. A strong entry is always live. */
         if (!cow_map_live(e)) return;
-        if (e->map_op == COW_MAP_ADD) JS_MapDeleteRecord(ctx, e->obj, cow_map_key(e));
+        if (e->map_op == COW_MAP_ADD) e->map_ord = JS_MapDeleteRecord(ctx, e->obj, cow_map_key(e));
         /* AT ITS POSITION — a DELETE's inverse CREATES the record, and where it lands is observable. An
            OVERWRITE's carries JS_MAP_POS_TAIL and never reaches the placement: its record is still there.
            A WEAK entry always carries the tail: its collection is not iterable, so there is no order to put
            anything back into — the engine asserts that at JS_MapAddRecord. */
-        else JS_MapAddRecord(ctx, e->obj, cow_map_key(e), cow_map_base(e), e->map_pos);
+        else JS_MapAddRecord(ctx, e->obj, cow_map_key(e), cow_map_base(e), e->map_pos, e->map_ord);
         return;
     }
     if (e->vref) {
@@ -2339,11 +2350,11 @@ static void cow_apply_entries(JSContext *ctx, const CowEntries *ents, int n, con
         }
         if (e->is_map) {   /* replay the flow's record mutation: ADD/OVERWRITE->set new value, DELETE->delete */
             if (!cow_map_live(e)) continue;   /* the key is gone; see the unapply arm */
-            if (e->map_op == COW_MAP_DELETE) JS_MapDeleteRecord(ctx, e->obj, cow_map_key(e));
+            if (e->map_op == COW_MAP_DELETE) e->map_ord = JS_MapDeleteRecord(ctx, e->obj, cow_map_key(e));
             /* AT THE TAIL, and that is the OPERATION's position rather than the entry's: an add appended when
                it happened, and a forward replay runs the entries in the order they were captured over the state
                they were captured against, so appending reproduces it. */
-            else JS_MapAddRecord(ctx, e->obj, cow_map_key(e), cow_map_cur(e), JS_MAP_POS_TAIL);
+            else JS_MapAddRecord(ctx, e->obj, cow_map_key(e), cow_map_cur(e), JS_MAP_POS_TAIL, e->map_ord);
             continue;
         }
         /* NEVER SWITCHED OUT SINCE THE CAPTURE, WHICH IS A STATE NO APPLY MAY MEET. The skip itself is
@@ -3561,7 +3572,7 @@ void cow_install_time_travel_hooks(JSTimeTravelGenFork gen_fork, uint64_t (*time
         .layout_state = cow_capture_layout_state,
         .async_fork = cow_capture_async_fork, .gen_isolate = cow_capture_gen_isolate,
         .agen_isolate = cow_capture_agen_isolate,
-        .body_mark = cow_capture_body_mark, .closure_mark = cow_capture_closure_mark };
+        .body_mark = cow_capture_body_mark, .nest_ran = engine_nest_ran, .closure_mark = cow_capture_closure_mark };
     DCHECK(gen_fork != NULL,
            "the time-travel hooks were installed with no generator-fork handler — a concolic branch inside a "
            "generator body would fork a sibling that shares the parent's execution state");

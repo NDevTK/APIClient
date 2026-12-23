@@ -671,6 +671,15 @@ static CssDisplay display_blockified_if(lxb_dom_element_t *el, CssDisplay d, boo
     return blockify ? css_display_blockify(d) : d;
 }
 
+bool css_marker_is_outside(lxb_dom_element_t *list_item)
+{
+    CssDisplay d = css_computed_display(list_item);
+
+    /* css-lists-3 §3.5: "If the list item is an inline box: this value is equivalent to inside." */
+    return d.kind == CSS_DISPLAY_PAIR && d.outer == CSS_KEYWORD_BLOCK &&
+           !css_computed_keyword_is(list_item, "list-style-position", CSS_KEYWORD_INSIDE);
+}
+
 /* css-display-3 §2's value of `display` on `el` before §2.5's, §2.7's and §2.8's computed-value rules, with CSS
    Cascade §7's defaulting applied. A declaration outside §2's grammar — only a substitution can hand one — is
    invalid at computed-value time (css-values-5 "Resolving in Properties") and defaults as `unset`, which for this
@@ -678,10 +687,18 @@ static CssDisplay display_blockified_if(lxb_dom_element_t *el, CssDisplay d, boo
 static CssDisplay cv_display_specified(lxb_dom_element_t *el)
 {
     CssDisplay d = { CSS_DISPLAY_BOX, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false, CSS_KEYWORD_NONE };
+    const PseudoElement *pe = pseudo_element_from(el);
     CssDefaulting defaulting;
-    char *cascaded = css_cv_cascaded(el, "display");
+    char *cascaded;
     bool ok;
 
+    /* `display` does not apply to a ::marker (css-lists-3 §3.1.1), whose box Chrome 159 computes from its position. */
+    if (pe != NULL && pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER) {
+        ok = css_display_parse(css_marker_is_outside(pe->originating) ? "inline-block" : "inline", &d);
+        DCHECK(ok, "a ::marker's `display` does not parse");
+        return d;
+    }
+    cascaded = css_cv_cascaded(el, "display");
     defaulting = css_defaulting_of("display", cascaded);
     if (defaulting == CSS_DEFAULTING_DECLARED) {
         ok = css_display_parse(cascaded, &d);
@@ -2949,20 +2966,18 @@ void css_computed_border_radius(lxb_dom_element_t *el, int corner, CssLength out
    in engine/build.mjs does not suppress, both measured.
    OWNED: `spec` is this function's to return or to free. */
 /* css-fonts-4 §2.1 "Font family: the font-family property": `Computed value: list, each item a string and/or
-   <generic-font-family> keywords`, which is the specified list, so the specified text is the answer. A text
+   <generic-font-family> keywords`, which is the specified list, serialized again as a substitution may have written it. A text
    outside §2.1's grammar can reach here only through a substitution, and css-values-5 makes that invalid at
    computed-value time: the property behaves as `unset`, which for an inherited property is the parent's
    computed value, or the initial value at the root. Its reader is core/fonts/font_matching.h.
    OWNED: `spec` is this function's to return or to free. */
 static char *computed_font_family(lxb_dom_element_t *el, char *spec)
 {
-    CssFontFamilyList list = { 0 };
     lxb_dom_element_t *parent;
-    bool ok = css_font_family_list(spec, &list);
+    char *family = css_wide_keyword(spec) ? NULL : css_font_family_value(spec);
 
-    css_font_family_list_free(&list);
-    if (ok) return spec;
     free(spec);
+    if (family != NULL) return family;
     parent = css_parent_element(el);
     if (parent == NULL) return cssom_initial_value("font-family");
     /* Inside the derivation of `font-family`, whose fill derived the parent's first. */

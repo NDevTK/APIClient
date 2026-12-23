@@ -4,7 +4,8 @@
 //! Posting messages across instances), a `useractivation.notify` (HTML §6.4.2's activation notification for an
 //! ancestor another instance holds), a `world.gone` and the performing instance's `remoteop.*`. A load any of
 //! them needs is the zone's fetch, which asks the egress decision as every act does. A presented instance's
-//! `history.step` states a history step its document applied (core/frame/session_history.c's sh_notify_applied),
+//! `history.step` states a history step its document applied, its `history.load` and `history.leave` that a navigation of
+//! the page's own went on to another document, and its `history.go` a traversal to one (core/frame/session_history.c),
 //! its `unload.checked` that HTML §7.4.2.4's check if unloading is canceled ended for the person's navigation, an
 //! instance of the person's world's `quit.checked` that its checks for the person's request to close the browser
 //! ended, and the left instance's `unload.done` that the unload of the document the navigation replaced ended.
@@ -30,8 +31,9 @@ use base64::engine::general_purpose::STANDARD;
 use fetch_metadata::Origin;
 use url::Url;
 
+use crate::context_menu::Place;
 use crate::fetch::DocumentRecord;
-use crate::navigation_controller::Applied;
+use crate::navigation_controller::{Application, Applied};
 use crate::permissions_policy::InheritedPolicy;
 use crate::registry::{InstanceId, Registry};
 
@@ -389,6 +391,8 @@ pub enum Effect {
     /// `clipboard.write` or `selection.write`: the text a copy or a cut of the person's puts on their clipboard, or what
     /// they selected and X11's PRIMARY holds, which the zone writes for such an act alone (clipboard_access.rs).
     ClipboardWrite(Selection, String),
+    /// `contextmenu`: a right click the page left alone, whose menu the window opens for such an act alone.
+    ContextMenu(Place),
     /// `person.act`: an act of the person this instance's world states it performed, which the zone relays to the
     /// instance re-executing that world only as one it handed (attest_person_act).
     PersonAct(PersonActNotice),
@@ -413,6 +417,21 @@ pub enum Effect {
         step: Applied,
         delta: i64,
         url: String,
+    },
+    /// `history.load`: `document` became the presented traversable's active one by a navigation of the page's own
+    /// (core/frame/session_history.c's session_history_document_navigated).
+    HistoryLoad {
+        handling: Application,
+        document: String,
+        url: String,
+    },
+    /// `history.go`: the presented page traverses the history by that many steps, to an entry its document did not make.
+    HistoryGo(i32),
+    /// `history.leave`: a navigation of the presented page's own replaced its document by `document`, which the zone
+    /// seated in another instance.
+    HistoryLeave {
+        handling: Application,
+        document: String,
     },
     /// `navigation.restart`: the presented document's active entry is no longer one the address the person entered is a
     /// fragment of (Chromium's RestartCrossDocument).
@@ -916,8 +935,8 @@ fn is_pointer(kind: &str) -> bool {
 }
 
 /// An act of the person's the zone handed a person's instance: its `person.act` kind, the document it went to (a
-/// pointer act's, as the zone's hit test routed it; None for an act on the instance's active document, which the
-/// instance names), and its detail as the zone composes it from what it handed (a pointer act's point, a key's fields).
+/// pointer act's or a wheel's over a child frame, as the zone's hit test routed it; None for an act on the document the
+/// instance's own page shows once it performs the act, which the instance names), and its detail as the zone composes it from what it handed (a pointer act's point, a key's fields).
 #[derive(Debug)]
 pub struct HandedAct {
     pub kind: &'static str,
@@ -957,7 +976,7 @@ pub fn attest_person_act(
     };
     let word = match n.kind.as_str() {
         "move" | "press" | "release" | "wheel" => None,
-        "key" | "pointer-leave" => Some("document"),
+        "key" | "command" | "pointer-leave" => Some("document"),
         _ => Some("window"),
     };
     let targets_word = n.target == "document" || n.target == "window";
@@ -1238,6 +1257,54 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             url: (*url).to_owned(),
         });
     }
+    if verb == "history.go" {
+        let delta = f.get(1).and_then(|d| d.parse::<i32>().ok());
+        let (Some(delta @ (..=-1 | 1..)), 2) = (delta, f.len()) else {
+            return Err(EngineFailure(format!(
+                "a history.go notice is not a number of steps: {line:?}"
+            )));
+        };
+        return Ok(Effect::HistoryGo(delta));
+    }
+    if verb == "history.load" || verb == "history.leave" {
+        // `history.load <push|replace|reload> <document> <url>`, `history.leave <push|replace|reload> <document>`.
+        let handling = match f.get(1) {
+            Some(&"push") => Some(Application::Push),
+            Some(&"replace") => Some(Application::Replace),
+            Some(&"reload") => Some(Application::Reload),
+            _ => None,
+        };
+        if verb == "history.leave" {
+            let (Some(handling), 3) = (handling, f.len()) else {
+                return Err(EngineFailure(format!(
+                    "a history.leave notice is not a history handling and a document: {line:?}"
+                )));
+            };
+            return Ok(Effect::HistoryLeave {
+                handling,
+                document: f[2].to_owned(),
+            });
+        }
+        let url = f
+            .get(3)
+            .filter(|u| url::Url::parse(u).is_ok_and(|p| p.as_str() == **u));
+        let (Some(handling), Some(url), 4) = (handling, url, f.len()) else {
+            return Err(EngineFailure(format!(
+                "a history.load notice is not a history handling, a document and a serialized URL: {line:?}"
+            )));
+        };
+        // The document is one this instance made for a navigable it holds, by its name.
+        if reg.asker(at, f[2]).is_none() {
+            return Err(EngineFailure(format!(
+                "a history.load notice names a document its instance does not hold: {line:?}"
+            )));
+        }
+        return Ok(Effect::HistoryLoad {
+            handling,
+            document: f[2].to_owned(),
+            url: (*url).to_owned(),
+        });
+    }
     if verb == "navigation.restart" || verb == "proof.ran" {
         if f.len() != 1 {
             return Err(EngineFailure(format!(
@@ -1285,10 +1352,14 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
     if verb == "field.value" {
         return Ok(Effect::None);
     }
-    // Named residual. Not covered: the menu a right click opens. Next diff builds: the menu the window draws from this
-    // record's place, link and commands. Absence shows as: a right click a page leaves alone opening nothing.
     if verb == "contextmenu" {
-        return Ok(Effect::None);
+        let place = f.get(1).filter(|_| f.len() == 2);
+        return place
+            .and_then(|r| Place::parse(r))
+            .map(Effect::ContextMenu)
+            .ok_or_else(|| {
+                EngineFailure(format!("a contextmenu notice is not one place: {line:?}"))
+            });
     }
     if verb == "unload.done" {
         if f.len() != 1 {
@@ -2126,6 +2197,21 @@ mod tests {
         let got = attest_person_act(&mut handed, "p", |_| false, &notice("move", "", "parse#4"));
         assert_eq!(got.unwrap(), "move\t\tparse#4\t{\"act\":2}\tnone\tcomplete");
         assert_eq!(handed.len(), 1, "the move before it was observed by nobody");
+    }
+
+    /// A move over the window's page is performed by the document a link followed there has shown since.
+    #[test]
+    fn a_move_over_the_page_is_its_next_documents() {
+        let mut handed = VecDeque::from([HandedAct {
+            kind: "move",
+            doc: None,
+            detail: "{}".to_owned(),
+            act: 2,
+        }]);
+        let n = notice("move", ".1-ab", "parse#4");
+        assert!(attest_person_act(&mut handed, "p", |_| false, &n).is_err());
+        let got = attest_person_act(&mut handed, "p", |d| d == "p.1-ab", &n);
+        assert_eq!(got.unwrap(), "move\t.1-ab\tparse#4\t{}\tnone\tcomplete");
     }
 
     #[test]

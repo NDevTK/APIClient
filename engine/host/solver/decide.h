@@ -289,6 +289,14 @@ int  decide_cursor(void);
    reader can tell the page's own arms from orphan drives over the same predicate. */
 #define DECIDE_FORK_ORPHAN_FIELD "13:driven orphan"
 int decide_fork_json(JsonBuf *b);
+/* The `_observedSplits` object: the display of each value with no example that the page's own run forked over, with
+   the forks its row can prove. Both arms of such a fork stay in the observed class, so these are what divides it. */
+int decide_observed_splits_json(JsonBuf *b);
+/* The running member left the observed class for the reason `why`: filed with the value the decision being made is
+   about, where one is. `_observedLeft` publishes the rows as `_observedSplits` does. A fork's sibling is assembled
+   outside the class and files nothing, so a row is a place where the page's own run went on in no world of its own. */
+void decide_note_observed_left(const char *why);
+int decide_observed_left_json(JsonBuf *b);
 long  decide_fork_total(void);
 
 /* THE REPLAY LEDGER — WHAT A REPLAY DID WITH THE PATH IT WAS HANDED. §Time-travel-resume's claim is that a
@@ -475,6 +483,10 @@ int decide_arrival_held(const char *why, uint64_t what);
 /* The running flow is that fork's sibling here (a drive building the call its seed minted it for): consumes the
    recorded arm 1, or past its record writes arm 1 as its own slot. */
 void decide_arrival_taken(const char *why, uint64_t what);
+/* The arrival the running flow declined last, with nothing but declined arrivals answered since, is one it takes after
+   all: its record ends in front of that answer, for decide_arrival_taken to write the other. False, and nothing
+   moved, where the record behind the cursor does not end so. */
+bool decide_arrival_take_back(const char *why, uint64_t what);
 /* The running flow cannot follow its recorded path from the cursor on (its record holds an arrival arm this flow
    cannot take): it leaves the path there, counted as any divergence is. Requires a recorded slot at the cursor. */
 void decide_leave_path(void);

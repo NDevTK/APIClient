@@ -47,6 +47,7 @@
 #include "core/html/html_meta_default_style.h"
 #include "core/html/html_meta_referrer.h"  /* §4.2.5.1's `referrer`: the referrer policy one `<meta>` sets */
 #include "core/url/url.h"                  /* §2.4.3's fallback base URL asks whether an address matches about: */
+#include "core/frame/fragment_scroll.h"
 #include "core/frame/ancestor_throttle.h"
 #include "core/dom/dom_token_list.h"
 #include "core/dom/collections.h"
@@ -1582,16 +1583,22 @@ static void doc_import_visit(JSContext *ctx, void *st, JSStepVisit *v)
     node_clone_visit_state(ctx, st, v);
 }
 
-/* Steps 2 to 5: `subtree`, and the refusal of a registry. True to go on, false with an exception live. */
-static bool doc_import_options(JSContext *ctx, JSValueConst this_val, JSValueConst options, bool *psubtree)
+/* Steps 2 to 6: `subtree`, and the registry, the receiver's where the options name none. `*pregistry` is OWNED. True to go on,
+   false with an exception live. */
+static bool doc_import_options(JSContext *ctx, JSValueConst this_val, JSValueConst options, bool *psubtree, JSValue *pregistry)
 {
     JSValue reg_v, registry, doc_reg;
     bool same;
 
     *psubtree = false;                                                 /* step 2: "Let subtree be false" */
+    *pregistry = JS_NULL;
     /* Step 4. An omitted argument arrives here as false, so the import is shallow; a null is the dictionary
        arm, which is deep. */
-    if (JS_IsBool(options)) { *psubtree = JS_ToBool(ctx, options) != 0; return true; }
+    if (JS_IsBool(options)) {
+        *psubtree = JS_ToBool(ctx, options) != 0;
+        *pregistry = custom_elements_node_registry(ctx, this_val);     /* step 6 */
+        return true;
+    }
     if (concolic_is(options)) {
         DFAIL("DOM §4.5's importNode reached step 4 with UNKNOWN EXTERNAL INPUT that Web IDL §3.2.25 \"Union "
               "types\" placed on the BOOLEAN arm of `(boolean or ImportNodeOptions)`, and step 4 reads that "
@@ -1637,7 +1644,7 @@ static bool doc_import_options(JSContext *ctx, JSValueConst this_val, JSValueCon
             return false;
         }
     }
-    JS_FreeValue(ctx, registry);
+    *pregistry = JS_IsObject(registry) ? registry : custom_elements_node_registry(ctx, this_val);   /* step 6 */
     return true;
 }
 
@@ -1655,6 +1662,7 @@ static int js_doc_import_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     {
         Document *d = doc_receiver(ctx, hdr->this_val);
         lxb_dom_node_t *n;
+        JSValue registry;
         bool subtree;
 
         /* The receiver was branded before the arguments were converted. */
@@ -1674,15 +1682,10 @@ static int js_doc_import_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
                                      : "a shadow root cannot be imported");
             return JS_STEP_ABRUPT;
         }
-        if (!doc_import_options(ctx, hdr->this_val, argv[1], &subtree))   /* steps 2-5 */
+        if (!doc_import_options(ctx, hdr->this_val, argv[1], &subtree, &registry))   /* steps 2-6 */
             return JS_STEP_ABRUPT;
         /* Step 7. */
-
-        /* Named residual. Not covered: step 6 and the fallbackRegistry of step 7, since node.c's clone takes no
-           registry. Next diff builds: the registry as an argument of node_clone_start, used where
-           clone_element_into creates the element. Absence shows as: an element imported with a scoped registry
-           upgraded by the document's definition. */
-        node_clone_start(hdr, s, n, lxb_dom_interface_document(d->dom), subtree, DIN_ROOT, DIN_RETURN);
+        node_clone_start(hdr, s, n, lxb_dom_interface_document(d->dom), subtree, registry, DIN_ROOT, DIN_RETURN);
         return JS_STEP_YIELD;
     }
 
@@ -2750,6 +2753,7 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
     STEP_ARM(DOC_LOAD_FINISH);
         completely_finish_loading(ctx);                                          /* step 11.12 */
         navigation_timing_queue(ctx);                                            /* step 11.13 */
+        fragment_scroll_try(ctx, /*loaded*/ true);
         return JS_STEP_DONE;
 }
 
@@ -2833,7 +2837,9 @@ static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
     STEP_ARM(DOC_DCL_STYLE);
         JS_FreeValue(ctx, cb_result);
         r = style_change_event_run(ctx, &s->hdr, &s->walk, ctx);
-        return r ? r : JS_STEP_DONE;
+        if (r != 0) return r;
+        fragment_scroll_try(ctx, /*loaded*/ false);
+        return JS_STEP_DONE;
 }
 
 static const JSTrampStepDef doc_dcl_def = {
@@ -3123,16 +3129,6 @@ lxb_dom_node_t *document_body_of(const lxb_dom_node_t *doc)
     if (!doc || doc->type != LXB_DOM_NODE_TYPE_DOCUMENT)
         return NULL;
     return lxb_dom_interface_node(lxb_html_document_body_element(lxb_html_interface_document((lxb_dom_node_t *)doc)));
-}
-
-/* HTML §7.4.6.4 "Scrolling to a fragment"'s target element. See document.h for why it is always NULL. */
-lxb_dom_node_t *document_target_element(JSContext *ctx)
-{
-    DCHECK(ctx != NULL,
-           "HTML §7.4.6.4's TARGET ELEMENT was asked for with no realm — it is a field of ONE Document, and the "
-           "realm is which document is being asked about; a caller with no realm has no document either");
-    (void)ctx;
-    return NULL;
 }
 
 /* The three nodes of DOM §2.7's default passive value. The fourth target, the Window, is answered where the
@@ -3723,11 +3719,7 @@ static void document_install_members(JSContext *ctx, JSValueConst proto)
     document_domain_install(ctx, proto);
     /* HTML §8.4's `write`, `writeln` and `close`. */
     document_write_install(ctx, proto);
-    /* CSSOM §6.2.3's `styleSheets`, which ShadowRoot installs too. */
-
-    /* Named residual. Not covered: `adoptedStyleSheets`. Next diff builds: Web IDL's observable array type, and
-       the refusal of a sheet whose constructor document is another one. Absence shows as: a component library
-       that finds `document.adoptedStyleSheets` undefined. */
+    /* CSSOM §6.2.3's `styleSheets` and `adoptedStyleSheets`, which ShadowRoot installs too. */
     style_sheet_list_install_mixin(ctx, proto);
     /* DOM §4.2.5's `customElementRegistry`, which ShadowRoot has too. */
     custom_elements_install_document_or_shadow_root_member(ctx, proto);
@@ -4835,19 +4827,13 @@ static void doc_rec_inert(Document *d)
     global = JS_GetGlobalObject(d->realm);
     born = JS_ObjFlowGen(global);
     JS_FreeValue(d->realm, global);
-    gen = JS_FlowGen();
-    DCHECK(born <= gen, "a realm's global is younger than the live flow generation — the counter only rises");
-    JS_SetFlowGen(born);
-    JS_FlowRealizeBegin();
+    gen = JS_FlowRealizeBegin(born);
     inert = doc_rec_new(d->realm, lxb_html_interface_document(owner), "about:blank", DOCUMENT_IFACE_DOCUMENT,
                         document_kind(d->is_xml, d->is_xml ? "application/xml" : "text/html"),
                         /*about_base_url*/ NULL, /*is_iframe_srcdoc*/ false);
     /* The record holds the wrapper. */
     JS_FreeValue(d->realm, doc_finish(d->realm, inert));
-    JS_FlowRealizeEnd();
-    DCHECK(JS_FlowGen() == born, "the flow generation moved while the inert template document's record was built — "
-                                 "restoring the saved number would put back a value below the live one");
-    JS_SetFlowGen(gen);
+    JS_FlowRealizeEnd(born, gen);
 }
 
 /* HTML §4.12.3's appropriate template contents owner document. The inert document is made at the first ask and

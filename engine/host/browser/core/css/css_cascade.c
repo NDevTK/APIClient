@@ -31,6 +31,7 @@ typedef struct {
     uint32_t            decl_order;
     unsigned            origin;           /* a CssOrigin */
     const char         *base;             /* borrowed: what a relative URL in `value` resolves against, or NULL */
+    uint32_t            tree;             /* css-cascade-5 §6.1's Context, its place in shadow-including tree order */
     bool                important;
     bool                element_attached;
     /* Whether §7.3's roll-back has removed this declaration from the cascade being re-run. It starts true and
@@ -42,19 +43,25 @@ typedef struct {
 struct CssCascade {
     CssCascadeDecl *v;
     unsigned        n, cap;
-    CssLayerOrder  *layers;
+    CssLayerOrder *const *layers;   /* borrowed, `trees` long */
+    uint32_t        trees, outer;   /* the last `outer` trees are outside the element's own, the nearest first */
+    unsigned        levels;         /* the longest order's length */
 };
 
-CssCascade *css_cascade_create(CssLayerOrder *layers)
+CssCascade *css_cascade_create(CssLayerOrder *const *layers, uint32_t n, uint32_t outer)
 {
     CssCascade *c = lexbor_calloc(1, sizeof(*c));
 
-    DCHECK(layers != NULL,
+    DCHECK(layers != NULL && n > 0,
            "a cascade was built over no §6.4.3 layer order. Every declaration has a cascade layer — §6.1 puts "
            "the ones with no explicit layer in an implicit final one — so the order is not optional even for a "
            "document with no `@layer` rule in it");
     CHECK(c != NULL, "cssom: OOM building CSS Cascade §6's cascade");
     c->layers = layers;
+    c->trees = n;
+    c->outer = outer;
+    for (uint32_t i = 0; i < n; i++)
+        if (css_layer_order_count(layers[i]) > c->levels) c->levels = css_layer_order_count(layers[i]);
     return c;
 }
 
@@ -70,7 +77,7 @@ void css_cascade_free(CssCascade *c)
 
 void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool element_attached,
                      const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
-                     uint32_t decl_order, const char *value, const char *base)
+                     uint32_t decl_order, const char *value, const char *base, uint32_t tree)
 {
     CssCascadeDecl *d;
 
@@ -105,6 +112,7 @@ void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool eleme
     d->important = important;
     d->element_attached = element_attached;
     d->base = base;
+    d->tree = tree;
     d->live = true;
 }
 
@@ -158,25 +166,30 @@ static unsigned cascade_band(unsigned origin, bool important)
 /* The three criteria §6.1 states ABOVE Specificity, as one monotone number. See css_cascade.h for the shape and
    for why it has to be an ordered scalar rather than three compared fields: §7.3.5's roll-back is defined over
    a RANGE of it. */
-static uint64_t cascade_level(const CssCascade *c, unsigned origin, bool important, bool element_attached,
+static uint64_t cascade_level(const CssCascade *c, unsigned origin, bool important, uint32_t tree, bool element_attached,
                               const CssLayerNode *layer)
 {
-    unsigned nl = css_layer_order_count(c->layers);
+    unsigned nl = css_layer_order_count(c->layers[tree]);
     /* §6.1's Layers step: "any declaration not assigned to an explicit layer is added to an implicit final
        layer", which §6.4.3's order numbers LAST. */
-    unsigned li = layer ? css_layer_order_index(c->layers, layer) : nl - 1;
+    unsigned li = layer ? css_layer_order_index(c->layers[tree], layer) : nl - 1;
     unsigned key;
+    uint32_t context;
 
     DCHECK(li < nl, "a declaration's cascade layer is not in the §6.4.3 order this cascade sorts by");
     /* §6.1: "for normal rules the declaration whose cascade layer is LATEST in the layer order wins, and for
        important rules the declaration whose cascade layer is EARLIEST wins." One field, read from both ends. */
     key = important ? (nl - 1 - li) : li;
-    return ((uint64_t)cascade_band(origin, important) * 2u + (element_attached ? 1u : 0u)) * (uint64_t)nl + key;
+    /* §6.1's Context, above Element-Attached Styles: the earlier tree wins for normal rules and the later for important. */
+    context = tree < c->trees - c->outer ? tree + c->outer : c->trees - 1 - tree;   /* from the outermost in */
+    context = important ? context : c->trees - 1 - context;
+    return (((uint64_t)cascade_band(origin, important) * c->trees + context) * 2u + (element_attached ? 1u : 0u)) *
+               (uint64_t)c->levels + key;
 }
 
 static uint64_t cascade_decl_level(const CssCascade *c, const CssCascadeDecl *d)
 {
-    return cascade_level(c, d->origin, d->important, d->element_attached, d->layer);
+    return cascade_level(c, d->origin, d->important, d->tree, d->element_attached, d->layer);
 }
 
 /* §6.1 entire, over two declarations: the level above, then "the declaration with the highest specificity
@@ -252,8 +265,8 @@ static unsigned cascade_revert_layer(CssCascade *c, const CssCascadeDecl *w)
     uint64_t lo, hi;
     bool attached_only = w->important && w->element_attached;
 
-    lo = cascade_level(c, w->origin, false, w->element_attached, w->layer);
-    hi = cascade_level(c, w->origin, true, w->element_attached, w->layer);
+    lo = cascade_level(c, w->origin, false, w->tree, w->element_attached, w->layer);
+    hi = cascade_level(c, w->origin, true, w->tree, w->element_attached, w->layer);
     DCHECK(lo <= hi,
            "§7.3.5's normal level sorts ABOVE its important level. §6.3 inverts the order of precedence for an "
            "important declaration — that is what the annotation is for — so a band function that puts the "

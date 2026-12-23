@@ -274,10 +274,10 @@ void engine_set_checkpoint_hook(void (*fn)(JSContext *ctx));
  * JS_CFUNC_STEP_DEF, never to ask less. It does not stash unconditionally, because an unconsumed stash would
  * abort the next fork far from its cause. `asked` is the constraint key, or NULL. `assumed_slot` and `env_slot`
  * are the sibling's priced arm (solver/flow.h's FlowPathMarks) and `priced_name` its subject's root, non-NULL
- * exactly when one of them is a slot. Requires a running flow in a forking session
- * (asserted). */
+ * exactly when one of them is a slot; `against` is that arm's FlowForcedBy where its example contradicts it. Requires
+ * a running flow in a forking session (asserted). */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name);
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against);
 
 /* Whether this session forks at all (explore vs verify). The interpreter and step driver read the policy
  * through the flow-control hook table, whose absent `branch`/`outcome` already mean the ordinary arm (-1, or
@@ -421,6 +421,10 @@ void engine_person_traverse(int32_t delta);
    `navigation.restart` and the zone loads the address. Host time, between steps; only for a presented instance
    (asserted). `url` is copied. */
 void engine_person_fragment(const char *url);
+/* The person chose the editing command `command`, one of core/editing/editing_behavior.h's names, in the window's own
+   menu: queued for the document's next task boundary, where its timeline performs it as the command's key would. Host
+   time, between steps; only for a presented instance (asserted). `command` is copied. */
+void engine_person_command(const char *command);
 /* The person resized the window presenting this instance to display reading `display_call` (solver/env_record.h),
    which the record holds: queued for the document's next task boundary, where its timeline's top-level traversable
    moves to it. Host time, between steps; only for a presented instance (asserted). */
@@ -520,6 +524,9 @@ void engine_paced_reached(double ms);
 bool engine_paced_holds(double ms);
 /* Whether a window presents this instance's top-level traversable (engine_set_presented). */
 int  engine_presented(void);
+/* Whether the document of `ctx` is the one that window shows: the active document of the session page's traversable, and
+   not of an auxiliary one this agent also holds. */
+bool engine_presents(JSContext *ctx);
 struct SourceCutLog;
 /* An arm forked off held snapshot `standby` (solver/source_cut.h), standing on frozen path `path` (borrowed;
    decide_blob_on_path) at the snapshot's cursor, assembled while the standby is switched in and returned with no
@@ -745,8 +752,10 @@ int engine_runnable(void);
    document's novel value by. A lifetime counter, never reset at a session boundary. */
 int64_t engine_service_work(void);
 /* The modelled network latency in engine work: a network answer is due this far along its flow's reply clock past
-   the point that asked for it, whole, whatever its size. A placeholder heuristic with no evidence: 50 ms at
-   core/timing/event_loop.h's EVENT_LOOP_WORK_PER_MS. The evidence that would set it is the distribution of
+   the point its request was sent, whole, whatever its size. Requests share nothing: several sent together are due
+   together, as over one multiplexed connection of unlimited bandwidth, and one sent after another's answer is due a
+   whole latency later. A placeholder heuristic with no evidence: 50 ms at core/timing/event_loop.h's
+   EVENT_LOOP_WORK_PER_MS. The evidence that would set it is the distribution of
    request-to-response-end times in the Chromium captures of real target pages, converted at that rate. */
 #define ENGINE_REPLY_LATENCY_WORK 5000000
 struct Flow;
@@ -780,6 +789,21 @@ void engine_peer_arrival_hold(struct Flow *f, const char *name, double at);
    moment of the ask (solver/pending.h's PEND_DUE and PEND_ASKED_AT), which the deadline race reads as the earliest
    moment the answer can arrive. */
 void engine_reply_owe(JSContext *ctx, struct Flow *f, JSValueConst e);
+/* HTML §13.2.8 "Speculative HTML parsing": a document's speculative parser reads ahead of its parser over the same
+   response, so an element of that markup finds its request sent when the speculative parser began, however late the
+   parser reaches it. Between the two calls the running flow reads such markup, and a request the speculative parser
+   makes too (a script's, a link's, an image's) has its due point counted from `at`, that beginning on the flow's
+   reply clock. A script's own insertions, a module's imports and document.write's characters stand in no such span:
+   each is asked for where it runs. `engine_speculative_at` is the standing span's, for work the markup queues (HTML
+   §4.8.4.3.5's microtask), which takes it along.
+   Named residual. Not covered: the request reaches the host at the parser's ask, not at the speculative parser's.
+   Next diff builds: the speculative parser's requests, from core/html/html_preload_scanner.h's scan, stated to the
+   host when the parse opens. Absence shows as: a page of parsing-blocking scripts with no `<link rel=preload>`
+   sending each request only after the script before it has run. */
+#define ENGINE_NOT_SPECULATED ((int64_t)-1)
+void engine_speculative_begin(int64_t at);
+int64_t engine_speculative_at(void);
+void engine_speculative_end(void);
 void engine_reply_wait(struct Flow *f, int64_t work);
 /* The running flow `f`'s current unit begins at its reply clock now (flow.h's `task_at`), HTML §8.1.7.3 Processing
    model step 2.2's taskStartTime: asked where a rung begins a unit and where the event loop's jump to a deadline
@@ -1044,6 +1068,7 @@ void engine_drive_restored(const struct Flow *f);
    records, or its body's (JS_OrphanHash), which a listener's act does, since a listener is found again by its target
    and its body and not by how many closures the path made. */
 bool engine_drive_named(JSContext *ctx, JSValueConst fn, uint64_t hash);
+void engine_nest_ran(JSContext *ctx);
 
 /* Inbound: a cross-agent operation (core/frame/remote_op.h) another instance's flow is parked on, routed here
    because this instance holds the document it names. It is attached to every live timeline, because one

@@ -37,9 +37,9 @@
 #include "core/layout/grid_track.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/list_marker.h"
 #include "core/layout/line_box.h"
 #include "core/layout/list_box.h"
-#include "core/layout/list_marker.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/table_box.h"
@@ -783,25 +783,6 @@ static BlockFlowChildKind bf_element_child(lxb_dom_element_t *el)
     return BLOCK_FLOW_CHILD_NO_BOX;
 }
 
-/* css-lists-3 §3.1's marker member, classified by §3.5's position — see block_flow.h for both arms. */
-static BlockFlowChildKind bf_marker_child(lxb_dom_element_t *parent, BoxTreeChild c)
-{
-    char pbuf[160];
-
-    DCHECK(box_tree_child_is_marker(c), "CSS 2 §9.2's marker arm was asked about a member that is not ::marker");
-    if (list_marker_position(parent) == LIST_MARKER_POSITION_OUTSIDE) return BLOCK_FLOW_CHILD_OUTSIDE_MARKER;
-    DFAILF("%s has `list-style-position: inside`: css-lists-3 §3.5 makes its marker \"an inline element at the "
-           "start of the list item’s contents\", which is an in-flow inline box on this item's first line, and "
-           "§3.2's third arm fills it with \"a text sequence consisting of the specified marker string\". BUILD "
-           "that string — css-counter-styles-3 §3.1 \"Counter algorithms: the system descriptor\" over the "
-           "css-lists-3 §4.6 \"The Implicit list-item Counter\" value and the item's `<counter-style>` (lexbor's "
-           "`list-style-type` row) — and a core/layout/line_box.c text item whose characters are not a DOM Text "
-           "node's. The release arm lays the marker out as `outside`, contributing nothing in flow",
-           box_subject(parent, pbuf, sizeof pbuf));
-    (void) pbuf;
-    return BLOCK_FLOW_CHILD_OUTSIDE_MARKER;
-}
-
 static bool bf_generates_inline_box(lxb_dom_element_t *el);
 
 BlockFlowChildKind block_flow_child_kind(lxb_dom_element_t *parent, BoxTreeChild c)
@@ -830,7 +811,7 @@ BlockFlowChildKind block_flow_child_kind(lxb_dom_element_t *parent, BoxTreeChild
            "`n->parent` FOR THE ARGUMENT IS EXACTLY WHAT THIS NOW CATCHES — a `contents` element is not a box "
            "and cannot be the `parent` any classification is stated against. §9.2.2.1's collapsing used to be "
            "named here as a third answer stated over `parent`'s child list and is no longer one of them");
-    if (box_tree_child_is_marker(c)) return bf_marker_child(parent, c);
+    if (box_tree_child_is_marker(c)) return BLOCK_FLOW_CHILD_OUTSIDE_MARKER;
     /* CSS 2.1 §17.2.1's anonymous table: "If C's parent is an inline box, then T must be an inline-table box;
        otherwise it must be a table box", and §17.4 makes the wrapper of each inline-level or block-level. An
        anonymous box's `position` and `float` are their initial values (CSS 2 §9.2.1.1), so it is in flow. */
@@ -1506,13 +1487,15 @@ lxb_dom_node_t *block_flow_next_block_box(lxb_dom_element_t *el, lxb_dom_node_t 
     return bf_next_block_box(el, after, NULL);
 }
 
-/* A node's place among its flat-tree parent's content: 0 for a ::before, 2 for an ::after, 1 for a child. */
+/* A node's place among its flat-tree parent's content: -1 for a ::marker, 0 for a ::before, 2 for an ::after, 1 for a
+   child. */
 static int bf_generated_place(const lxb_dom_node_t *n)
 {
     const PseudoElement *pe = n->type == LXB_DOM_NODE_TYPE_ELEMENT ? pseudo_element_from((const lxb_dom_element_t *)n)
                                                                    : NULL;
 
     if (pe == NULL) return 1;
+    if (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER) return -1;
     return pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE ? 0 : 2;
 }
 
@@ -2432,7 +2415,8 @@ static bool bf_walk_edges_ask(lxb_dom_element_t *el)
 }
 
 /* Blink's `-internal-empty-line-height: fabricated` and LayoutBlockFlow::HasLineIfEmpty: `el`, an input button with an empty
-   label or an editing host without a line or a block, has the line it would have around a character. */
+   label, or an editing host or an item with an outside marker without a line or a block, has the line it would have around a
+   character. */
 static void bf_fabricate_line(lxb_dom_element_t *el, BfBox *out)
 {
     CssPx line = css_used_line_height_px(el), a = css_font_ascent_px(el), d = css_font_descent_px(el);
@@ -2442,6 +2426,19 @@ static void bf_fabricate_line(lxb_dom_element_t *el, BfBox *out)
     out->baseline = css_px_add(a, css_px_atom("Blink CalculateLeadingSpace: floor(leading / 2)", &lead, 1,
                                               floor(lead.px / 2.0)));
     out->content_h = line;
+}
+
+/* The least content height of `el`, a list item with an outside marker over block-level boxes that hold no line: the
+   marker's own line box (Blink's UnpositionedListMarker::AddToBoxWithoutLineBoxes). `out` is `el`'s under `pass`. */
+static bool bf_marker_height_ask(lxb_dom_element_t *el, BfBaseline pass, BfBox *out)
+{
+    CssPx line = css_used_line_height_px(list_marker_pseudo_element(el)), unused;
+    bool has = out->has_line_box;
+
+    if (out->content_h.px >= line.px) return true;
+    if (pass == BF_BASELINE_NONE && !block_flow_first_line_box_baseline_ask(el, &unused, &has)) return false;
+    if (!has) out->content_h = line;
+    return true;
 }
 
 static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
@@ -2478,7 +2475,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
     lxb_dom_element_t **wl = NULL;
     size_t wn = 0;
     BfBox out;
-    bool held = flow_placement_is_held(), has_frame = false, has_float_bottom = false;
+    bool held = flow_placement_is_held(), has_frame = false, has_float_bottom = false, marker;
     FlowBfcEntry entry = { css_px(0.0), css_px(0.0), css_px(0.0), false };
     CssPx frame_top = css_px(0.0), float_bottom = css_px(0.0);
     char nbuf[160];
@@ -2602,7 +2599,8 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
            so both of §9.4.2's ends are inside it and the pass is the whole of the choice. */
         out.baseline = pass == BF_BASELINE_FIRST ? first_baseline : last_baseline;
         out.has_line_box = any_line_box;
-        if (!any_line_box && (button_label_generated(el) || html_element_is_editing_host(el))) {
+        if (!any_line_box &&
+            (button_label_generated(el) || html_element_is_editing_host(el) || list_marker_is_outside(el))) {
             bf_fabricate_line(el, &out);
             *result = out;
             return true;
@@ -2939,6 +2937,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
        stops is staged at the loop's end and resumed there. A wrapper's members are the table box and captions,
        each a formatting context root, so no float is on its stack. */
     if (held && !has_frame) flow_placement_bfc_frame_record(el, bf_frame_top(el, &entry, w.run));
+    marker = !wrapper && content_h && list_marker_is_outside(el);
     if (!wrapper && content_h && bf_is_context_root(el) &&
         !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
         return false;
@@ -2967,6 +2966,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
            Calling this floor "§10.7's min-height running early" was true of the number and wrong about which
            section owns it, and it made the real clamp look already done. */
         out.content_h = css_px_max(w.pos, css_px(0.0));
+        if (marker && !bf_marker_height_ask(el, pass, &out)) return false;
         if (has_float_bottom) out.content_h = css_px_max(out.content_h, float_bottom);
         *result = out;
         return true;
@@ -2978,14 +2978,15 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
     {
         bool inline_seen = false;
 
-        if (!wrapper && html_element_is_editing_host(el) && bf_next_block_box(el, NULL, &inline_seen) == NULL) {
+        if (!wrapper && (marker || html_element_is_editing_host(el)) &&
+            bf_next_block_box(el, NULL, &inline_seen) == NULL) {
             bf_fabricate_line(el, &out);
             if (has_float_bottom) out.content_h = css_px_max(out.content_h, float_bottom);
             *result = out;
             return true;
         }
     }
-    if (through_ok) {
+    if (through_ok && !marker) {
         out.collapse_through = true;
         out.top = bf_run_merge(bf_run_merge(out.top, out.bottom), w.run);
         out.bottom = out.top;
@@ -2997,6 +2998,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
     else if (esc_bottom) out.bottom = bf_run_merge(out.bottom, w.run);
     else                 w.pos = bf_run_value(w.run);
     out.content_h = css_px_max(w.pos, css_px(0.0));
+    if (marker && !bf_marker_height_ask(el, pass, &out)) return false;
     if (has_float_bottom) out.content_h = css_px_max(out.content_h, float_bottom);
     *result = out;
     return true;
@@ -3290,10 +3292,13 @@ static bool bf_require_entry(lxb_dom_element_t *el)
         }
         if (top == NULL) return true;
         if (!bf_stack_ask(x, BF_BASELINE_NONE, &unused)) return false;
-        if (!flow_placement_bfc_entry_peek(top, &e))
+        if (!flow_placement_bfc_entry_peek(top, &e)) {
             DFAILF("%s: the walk of %s, its containing block, ended without writing where its formatting context "
                    "puts it, so it is on no stack of that box's", box_subject(top, nbuf, sizeof nbuf),
                    box_subject(x, cbuf, sizeof cbuf));
+            /* A release build puts it at the context's start, so each pass writes an entry and the loop ends. */
+            flow_placement_bfc_entry_record(top, (FlowBfcEntry){ css_px(0.0), css_px(0.0), css_px(0.0), false });
+        }
     }
 }
 

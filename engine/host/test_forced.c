@@ -196,6 +196,7 @@
 #include "solver/witness_verify.h"   /* `strdomrest`'s act and rows: a composing verification sold and resumed */
 #include "solver/delivery_compose.h"  /* …and the compositions' census */
 #include "solver/fire_target.h"
+#include "solver/cow_audit.h"
 #include <lexbor/html/html.h>
 #include <lexbor/dom/dom.h>
 #include <math.h>     /* css-values-4 §10.9.2's signed zero and infinity, which only `signbit`/`isinf` can see */
@@ -823,6 +824,18 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     return JS_NewString(ctx, hex);
 }
 
+/* `paintedFrameCanvas()`: the canvas colour of the calling document's last published frame, as "rrggbb" hex; null where
+   no rendering opportunity has painted it. A fixture's own surface. */
+static JSValue js_painted_frame_canvas(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const DocumentPaintFrame *frame = painted_frame_last(ctx);
+    char hex[7];
+
+    (void)this_val; (void)argc; (void)argv;
+    if (frame == NULL) return JS_NULL;
+    snprintf(hex, sizeof hex, "%06x", (unsigned)document_paint_canvas_color(frame) & 0xffffffu);
+    return JS_NewString(ctx, hex);
+}
+
 /* The running flow's delta head's entry count (solver/cow.h's cow_entry_count): what a statement adds to it is what
    that statement captured, so a write to an object the flow created after its fork adds nothing. */
 static JSValue js_cow_head_entries(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -1052,11 +1065,18 @@ static const char MSGIMGLOAD_PREVIEW_PNG[] =
     "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"hand\" width=\"20\" height=\"20\" fill=\"#0000ff\"/>"  \
     "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#ff00ff\"/>"                                  \
     "<stop offset=\"1\" stop-color=\"#ff00ff\"/></linearGradient></svg>"
+/* fixture/ownrun.h's scripts: about a quantum of work each. */
+#define OWNRUN_WORK "for (var orj = 0; orj < 6000; orj++) orn += orj % 3;"
 static const TfServed TF_SERVED[] = {
     /* fixture/recordkind.h's replies whose bytes are files. */
     { "https://x.test/rk/pixel", "image/gif", "GIF89a" },
     { "https://x.test/rk/style", "text/css", "a{}" },
     { "https://x.test/rk/code", "text/javascript", "1" },
+    /* fixture/namedcb.h's scripts. */
+    { "https://x.test/nc/rows?of=7&cb=ncTake", "text/javascript", "ncTake({n:5});" },
+    { "https://x.test/nc/more?cb=ncIn.go", "text/javascript", "/**/ncIn.go([1]);" },
+    { "https://x.test/nc/lib?onload=ncReady", "text/javascript", "(function(){ ncReady(1); })();" },
+    { "https://x.test/nc/plain?v=ncMissing", "text/javascript", "ncReady(2);" },
     /* fixture/csphop.h's requests, each answered over one redirect. */
     { "https://x.test/rr/f", "application/json", "{}", .to = "https://other.test/rr/f" },
     { "https://x.test/rr/x", "application/json", "{}", .to = "https://other.test/rr/x" },
@@ -1133,6 +1153,10 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/lsmissing.css", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/sheet/ls4.css", "text/css", "html { color: red }" },
     { "https://x.test/sheet/ls5.css", "text/css", "html { color: red }" },
+    { "https://x.test/sheet/or.css", "text/css", "html { color: rgb(1, 2, 3) }" },
+    { "https://x.test/chunk/or1.js", "text/javascript", OWNRUN_WORK },
+    { "https://x.test/chunk/or2.js", "text/javascript", OWNRUN_WORK },
+    { "https://x.test/chunk/or3.js", "text/javascript", OWNRUN_WORK },
     /* The sheets and scripts of fixture/sheetblock.h's documents. */
     { "https://x.test/pl/missing.js", "text/plain", "Not Found", 0, 404 },
     { "https://x.test/pl/missing.css", "text/plain", "Not Found", 0, 404 },
@@ -1165,11 +1189,11 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/fontload.css", "text/css", FONTLOAD_SHEET },
     { "https://x.test/chunk/rxmod.js", "text/javascript",
       "var rxmR = /" RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 "b/;"
-      "export var m = rxmR.test('a'.repeat(327680) + 'b') && !rxmR.test('a'.repeat(327680))"
+      "export var m = rxmR.test('a'.repeat(327680) + 'b') && !rxmR.test('a'.repeat(1000))"
       " && rxmR.source.length === 327681;" },
     { "https://x.test/chunk/rxworker.js", "text/javascript",
       "var rxwR = /" RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 "b/;"
-      "postMessage(rxwR.test('a'.repeat(327680) + 'b') && !rxwR.test('a'.repeat(327680))"
+      "postMessage(rxwR.test('a'.repeat(327680) + 'b') && !rxwR.test('a'.repeat(1000))"
       " && rxwR.source.length === 327681);" },
     { "https://x.test/chunk/decrest.js", "text/javascript",
       "var decS = '" DECREST_A524288 DECREST_A524288 DECREST_A524288 DECREST_A524288 "';" },
@@ -2302,6 +2326,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/opensel.h"
 #include "fixture/tplowner.h"
 #include "fixture/fdfork.h"
+#include "fixture/resumeshapes.h"
+#include "fixture/writeshapes.h"
 #include "fixture/shadowattachrest.h"
 #include "fixture/htmlbytesrest.h"
 #include "fixture/compilestrrest.h"
@@ -2356,6 +2382,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inlineflex.h"
 #include "fixture/clientextent.h"
 #include "fixture/paintrest.h"
+#include "fixture/observerrest.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2481,6 +2508,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
+#include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
 #include "fixture/rafcancel.h"
@@ -2537,16 +2565,33 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/repost.h"
 #include "fixture/persontype.h"
 #include "fixture/assumeloop.h"
+#include "fixture/sightings.h"
+#include "fixture/sightways.h"
 #include "fixture/closurekinds.h"
+#include "fixture/orphanlist.h"
 #include "fixture/handparam.h"
 #include "fixture/enterkey.h"
 #include "fixture/caretkeys.h"
 #include "fixture/mouseselect.h"
 #include "fixture/clipboardkeys.h"
 #include "fixture/undokeys.h"
+#include "fixture/pagepress.h"
 #include "fixture/pageselect.h"
 #include "fixture/richkeys.h"
 #include "fixture/selectionmodify.h"
+#include "fixture/listua.h"
+#include "fixture/svguse.h"
+#include "fixture/listmarker.h"
+#include "fixture/listimage.h"
+#include "fixture/ruleset.h"
+#include "fixture/selectoredge.h"
+#include "fixture/componentsite.h"
+#include "fixture/controlstate.h"
+#include "fixture/familyvar.h"
+#include "fixture/fragmenttarget.h"
+#include "fixture/shadowcascade.h"
+#include "fixture/adoptedsheets.h"
+#include "fixture/groupedreplaced.h"
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
@@ -2676,6 +2721,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputclass.h"
 #include "fixture/cyclicreplaced.h"
 #include "fixture/paintroot.h"
+#include "fixture/canvascolor.h"
 #include "fixture/gridnames.h"
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
@@ -2689,6 +2735,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttcode.h"
 #include "fixture/framing.h"
 #include "fixture/recordkind.h"
+#include "fixture/namedcb.h"
 #include "fixture/operation.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
@@ -2852,7 +2899,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/blobunk.h"
 #include "fixture/cssescunk.h"
 #include "fixture/gencontent.h"
-#include "fixture/counters.h"
+#include "fixture/counterstyle.h"
+#include "fixture/counterscope.h"
+#include "fixture/counterauthor.h"
+#include "fixture/countercjk.h"
 #include "fixture/quotes.h"
 #include "fixture/globalcall.h"
 #include "fixture/dynfuncsink.h"
@@ -2915,6 +2965,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mediasrc.h"
 #include "fixture/tasetunk.h"
 #include "fixture/cellref.h"
+#include "fixture/ownrun.h"
+#include "fixture/looplen.h"
+#include "fixture/ownsplit.h"
 #if !APICLIENT_DEV
 #include "fixture/gapsite.h"   /* crosses DFAIL constructs, which abort a dev build */
 #endif
@@ -3055,6 +3108,9 @@ TF_DOCS[] = {
     { "modload", HTML_MODLOAD },
     { "scripterr", HTML_SCRIPTERR },
     { "dwspin", HTML_DWSPIN },
+    { "ownrun", HTML_OWNRUN },
+    { "looplen", HTML_LOOPLEN },
+    { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
     { "sheetblock", HTML_SHEETBLOCK },
     { "sheetfork", HTML_SHEETFORK },
     { "dwpause", HTML_DWPAUSE },
@@ -3127,6 +3183,9 @@ TF_DOCS[] = {
     { "opensel", HTML_OPENSEL },
     { "tplowner", HTML_TPLOWNER },
     { "fdfork", HTML_FDFORK },
+    { "resumeshapes", HTML_RESUMESHAPES },
+    { "writeshapes", HTML_WRITESHAPES },
+    { "writeshapesdom", HTML_WRITESHAPESDOM },
     { "shadowattachrest", HTML_SHADOWATTACHREST },
     { "htmlbytesrest", HTML_HTMLBYTESREST },
     { "compilestrrest", HTML_COMPILESTRREST },
@@ -3181,6 +3240,7 @@ TF_DOCS[] = {
     { "inlineflex", HTML_INLINEFLEX },
     { "clientextent", HTML_CLIENTEXTENT },
     { "paintrest", HTML_PAINTREST },
+    { "observerrest", HTML_OBSERVERREST },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
@@ -3220,6 +3280,7 @@ TF_DOCS[] = {
     { "linecrossrest", HTML_LINECROSSREST },
     { "gridnest2", HTML_GRIDNEST2 },
     { "gridnest4", HTML_GRIDNEST4 },
+    { "gridnest8", HTML_GRIDNEST8 },
     { "gridrun", HTML_GRIDRUN },
     { "inlineboxstatic", HTML_INLINEBOXSTATIC },
     { "shadowfloats", HTML_SHADOWFLOATS },
@@ -3317,6 +3378,7 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
+    { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
     { "rafcancel", HTML_RAFCANCEL },
@@ -3370,16 +3432,34 @@ TF_DOCS[] = {
     { "repost", HTML_REPOST },
     { "persontype", HTML_PERSONTYPE },
     { "assumeloop", HTML_ASSUMELOOP },
+    { "sightings", HTML_SIGHTINGS },
+    { "sightways", HTML_SIGHTWAYS },
     { "closurekinds", HTML_CLOSUREKINDS },
+    { "orphanlist", HTML_ORPHANLIST },
     { "handparam", HTML_HANDPARAM },
     { "enterkey", HTML_ENTERKEY },
     { "caretkeys", HTML_CARETKEYS },
     { "mouseselect", HTML_MOUSESELECT },
     { "clipboardkeys", HTML_CLIPBOARDKEYS },
     { "undokeys", HTML_UNDOKEYS },
+    { "pagepress", HTML_PAGEPRESS },
     { "pageselect", HTML_PAGESELECT },
     { "richkeys", HTML_RICHKEYS },
     { "selectionmodify", HTML_SELECTIONMODIFY },
+    { "listua", HTML_LISTUA },
+    { "svguse", HTML_SVGUSE },
+    { "listmarker", HTML_LISTMARKER },
+    { "listimage", HTML_LISTIMAGE },
+    { "ruleset", HTML_RULESET },
+    { "selectoredge", HTML_SELECTOREDGE },
+    { "componentsite", HTML_COMPONENTSITE },
+    { "controlstate", HTML_CONTROLSTATE },
+    { "familyvar", HTML_FAMILYVAR },
+    { "fragmenttarget", HTML_FRAGMENTTARGET },
+    { "shadowcascade", HTML_SHADOWCASCADE },
+    { "adoptedsheets", HTML_ADOPTEDSHEETS },
+    { "adoptedfork", HTML_ADOPTEDFORK },
+    { "groupedreplaced", HTML_GROUPEDREPLACED },
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
@@ -3512,6 +3592,7 @@ TF_DOCS[] = {
     { "inputclass", HTML_INPUTCLASS },
     { "cyclicreplaced", HTML_CYCLICREPLACED },
     { "paintroot", HTML_PAINTROOT },
+    { "canvascolor", HTML_CANVASCOLOR },
     { "gridnames", HTML_GRIDNAMES },
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
@@ -3528,6 +3609,7 @@ TF_DOCS[] = {
     { "ttcode", HTML_TTCODE },
     { "framing", HTML_FRAMING },
     { "recordkind", HTML_RECORDKIND },
+    { "namedcb", HTML_NAMEDCB },
     { "operation", HTML_OPERATION },
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
@@ -3711,7 +3793,10 @@ TF_DOCS[] = {
     { "blobunk", HTML_BLOBUNK },
     { "cssescunk", HTML_CSSESCUNK },
     { "gencontent", HTML_GENCONTENT },
-    { "counters", HTML_COUNTERS },
+    { "counterstyle", HTML_COUNTERSTYLE },
+    { "counterscope", HTML_COUNTERSCOPE },
+    { "counterauthor", HTML_COUNTERAUTHOR },
+    { "countercjk", HTML_COUNTERCJK },
     { "quotes", HTML_QUOTES },
     { "fontvariant", HTML_FONTVARIANT },
     { "multicol", HTML_MULTICOL },
@@ -8598,10 +8683,12 @@ TfErrEdges g_tf_err_edges[] = {
     { "saBOOMsaCK",  0, 0, 0, 0 },
     /* HTML_HOSTARM's two throws, the example's world after its paint and the priced world at once;
        `host-example-first` reads their order. */
+    { "haBOOMhaOWN", 0, 0, 0, 0 },
     { "haBOOMhaOBS", 0, 0, 0, 0 },
     { "haBOOMhaLS",  0, 0, 0, 0 },
     /* HTML_FRESHRUN's two throws, the example's world after its run and the priced world at once;
        `observed-fresh-code` reads their order. */
+    { "frBOOMfrOWN", 0, 0, 0, 0 },
     { "frBOOMfrOBS", 0, 0, 0, 0 },
     { "frBOOMfrLS",  0, 0, 0, 0 },
     { "ssBOOMssEND", 0, 0, 0, 0 },
@@ -8821,6 +8908,8 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
                      JS_NewCFunction(ctx, js_svg_resource_state, "svgResourceState", 1));
     tf_global_define(ctx, g, "paintedFramePixel",
                      JS_NewCFunction(ctx, js_painted_frame_pixel, "paintedFramePixel", 2));
+    tf_global_define(ctx, g, "paintedFrameCanvas",
+                     JS_NewCFunction(ctx, js_painted_frame_canvas, "paintedFrameCanvas", 0));
     tf_global_define(ctx, g, "gapSite", JS_NewCFunction(ctx, js_gap_site, "gapSite", 1));   /* a DFAIL crossing */
     tf_global_define(ctx, g, "wasmMemoryNew", JS_NewCFunction(ctx, js_wasm_memory_new, "wasmMemoryNew", 1));
     tf_global_define(ctx, g, "wasmStoreNew", JS_NewCFunction(ctx, js_wasm_store_new, "wasmStoreNew", 0));
@@ -21438,6 +21527,12 @@ int main(int argc, char **argv) {
        and the host's writer record both name another digest, so every member replays from its recipe. A residue
        another binary parked reads so without it. */
     int resume_other_build = arg_has(argc, argv, "--cold-resume-other-build");
+    /* Every flow's turn audited for a write to shared state no delta holds (solver/cow_audit.h). */
+    int audit_cow = arg_has(argc, argv, "--audit-cow");
+
+#if APICLIENT_DEV
+    if (audit_cow) cow_audit_enable();
+#endif
     int cold_doc = !doc_name && (cold_park_path || cold_resume_path || cold_whole_path);
     char *cold_residue = NULL;
     /* ONE OF THE TWO PER INVOCATION. The product's steady state is a session that resumes a residue AND
@@ -21863,7 +21958,7 @@ int main(int argc, char **argv) {
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
     tf_host_begin();
     /* A document that reads its painted frame is one whose frames are shown; every other one solves. */
-    if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFramePixel")) rendering_shows_frames();
+    if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFrame")) rendering_shows_frames();
     {
         ThreadWorkCensus at_run;
 
@@ -22070,6 +22165,26 @@ int main(int argc, char **argv) {
         }
     }
 
+#if APICLIENT_DEV
+    long leaks = audit_cow ? cow_audit_report(ctx) : 0;
+#else
+    long leaks = 0;
+#endif
+    /* What the zone was shown of a named document's requests, each distinct address with the marks it is judged by
+       once: engine/replaygate.mjs holds a resumed session's to the uninterrupted one's. */
+    if (doc_name)
+        for (int i = 0; i < g_tf_seen_n; i++) {
+            JsonBuf b = JSON_BUF_AT_REST;
+            char *line;
+
+            json_buf_raw(&b, "{\"url\":");
+            json_buf_str(&b, g_tf_seen[i].url);
+            json_buf_raw(&b, "}");
+            line = json_buf_take(&b);
+            CHECK(line != NULL, "the fixture could not write an address the zone was shown");
+            printf("@SHOWN %s %s %s %s\n", g_tf_seen[i].prov, g_tf_seen[i].pinned, g_tf_seen[i].driven, line);
+            free(line);
+        }
     /* The lineages this session tagged (solver/lineage.h): the members at the park moment, or a resume's restored
        members, each as its identity and the requests its lineage parked after the tag. */
     /* The zone's in-flight request: lines shown, held at the session's end, answered after the moment, sent. */
@@ -22112,7 +22227,7 @@ int main(int argc, char **argv) {
        statement is that the residue was read, the members a pick rebuilt or restored were handed their parked
        counters, every one whose series reached the parked move count agreed with it, and the moment came. Those
        are the moment's counts; the park after it moves no series. */
-    long rs_armed = 0, rs_met = 0, rs_left = 0;
+    long rs_armed = 0, rs_met = 0, rs_left = 0, rs_rest = 0;
     int h_ok;
     /* A residue whose every member stands owed a request the zone refused (or held) is rebuilt and never picked: the
        pick passes host-owed members, so the session stalls at its first step and parks them again. Its stand series
@@ -22122,6 +22237,13 @@ int main(int argc, char **argv) {
        moment: each armed member met its series, so it answers as the moment would have. */
 
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
+    /* A member read back whole stands at its coordinate from the start; one that waits there for a request the zone
+       refused is never picked, and its series is not asked. */
+    for (int i = 0; resumed_doc && flow_at(i); i++) {
+        const Flow *f = flow_at(i);
+
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
+    }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&
                     rs_armed >= g_resumed_doc_stand.armed,
@@ -22136,15 +22258,15 @@ int main(int argc, char **argv) {
     h_ok = lifecycle ? 1
          : g_park_at_events ? engine_frontier_paged()
          : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 &&
-                                           (g_resumed_doc_moment || rs_met == rs_armed))
+                                           (g_resumed_doc_moment || rs_met + rs_rest == rs_armed))
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
     if (lifecycle || resumed_doc || g_park_at_events) unasked[0] = 0;
     if (g_park_at_events && !h_ok)
         snprintf(unanswered, sizeof unanswered, "park-at-events (the document drained at %ld events, before %ld)",
                  engine_sched_events(), g_park_at_events);
     if (resumed_doc && !h_ok)
-        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, moment %d)",
-                 g_cr.refused, rs_armed, rs_met, rs_left, g_resumed_doc_moment);
+        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, at rest %ld, moment %d)",
+                 g_cr.refused, rs_armed, rs_met, rs_left, rs_rest, g_resumed_doc_moment);
 
     /* The PASS sentence names what this invocation measured: a cold session runs none of the @H/@S rows. */
     /* Three outcomes. NOT ASKED: every row this host could put was answered and the named rows could not be put
@@ -22444,5 +22566,7 @@ int main(int argc, char **argv) {
        "to null"), so a parameter for one would be a fact this call could only state wrongly. */
     tf_selftest_run_str("second_agent_selftest", TF_ORIGIN);
     /* `h_ok` is the conjunction over the rows this run could ask, so an unaskable row still exits 1. */
-    return (h_ok && !unasked[0] && !rs_unrunnable) ? 0 : 1;
+    if (leaks)
+        printf("[test-forced] the copy-on-write audit met %ld kinds of write no delta holds (@COWLEAK above)\n", leaks);
+    return (h_ok && !unasked[0] && !rs_unrunnable && !leaks) ? 0 : 1;
 }

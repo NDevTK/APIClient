@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::assumptions::Assumptions;
-use crate::body::Composed;
+use crate::body::{Composed, Span};
 use crate::endpoint::{GroupKey, GroupRow, ObservedRow, Operation, RequestKind};
 use crate::identity::Identity;
 
@@ -165,8 +165,8 @@ pub struct SourceInput {
     pub class: InputClass,
 }
 
-/// One priced decision a sighting's path rested on (solver/flow.h's flow_priced_each): `absent-read`,
-/// `absent-arm` or `environment-arm`, and the source or root it names.
+/// One priced decision a sighting's path rested on (solver/flow.h's flow_priced_each): `absent-arm`
+/// or `environment-arm`, and the source or root it names.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Assumption {
     pub kind: String,
@@ -348,6 +348,8 @@ pub struct Witness {
     pub acts: Option<String>,
     pub assumed: Assumptions,
     pub proof: Option<Proof>,
+    /// How many things it relies on: its acts and what its path assumed, which a record's sightings are chosen by.
+    pub relies: usize,
 }
 
 /// A request the engine learned (endpoint.h's record keys): a PlainApi or SecurityApi record, since a request
@@ -370,6 +372,8 @@ pub struct ApiRow {
     pub resolved: Option<String>,
     /// The operations the request states.
     pub operations: Vec<Operation>,
+    /// Whether they are the ones its body's example states, where the page's own bytes determine none.
+    pub operations_by_example: bool,
     pub provenance: Provenance,
     /// Whether the sighting was minted in a drive of a function the page never called.
     pub driven: bool,
@@ -391,10 +395,47 @@ pub struct ApiRow {
     /// sighting, empty where some path reached the record depending on no attacker source.
     pub input_class: Option<Vec<SourceInput>>,
     pub params: Vec<Param>,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<Header>,
     pub body: Option<Body>,
-    /// One per distinct sighting witness; None for a sighting no flow stood at.
-    pub witnesses: Vec<Option<Arc<Witness>>>,
+    /// What the person's page itself sent to this address.
+    pub sent_here: SentHere,
+    /// How many times the runs asked for it, as of the row's last statement: at least so many.
+    pub sightings: u64,
+    /// The sightings that rely on the fewest things, by the engine's number for each in the order it was told; None for
+    /// one no flow stood at.
+    pub witnesses: BTreeMap<u64, Option<Arc<Witness>>>,
+}
+
+impl ApiRow {
+    /// The sighting a person follows: of those whose acts a person can perform, or else of all, the one that relies on
+    /// the fewest things, and among equals the first told.
+    pub fn simplest(&self) -> Option<&Witness> {
+        let sightings = self.witnesses.values().flatten().map(Arc::as_ref);
+        sightings.min_by_key(|w| (w.acts.is_none(), w.relies))
+    }
+}
+
+impl ApiRow {
+    /// Whether the page's code determines the method: an unknown one is the engine's spelling, which is no HTTP token
+    /// (RFC 9110 §5.6.2 Tokens).
+    pub fn method_known(&self) -> bool {
+        !self.method.contains(['{', '(', ' '])
+    }
+}
+
+/// A header of a recorded request, its value's unknowns apart from the page's bytes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Header {
+    pub name: String,
+    pub value: Vec<Span>,
+}
+
+/// What the person's page itself sent to one address: each header by the last value it was sent with, and the method where
+/// it used one alone. It is a reader's help where a record knows no value, and no part of the record.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct SentHere {
+    pub method: Option<String>,
+    pub headers: Vec<(String, String)>,
 }
 
 /// How an attacker puts the bytes of a finding's or a parked search's source in front of the victim (solve.c's

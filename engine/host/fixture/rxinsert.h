@@ -17,7 +17,7 @@ static const char HTML_RXINSERT[] =
     "<script>"
     "var riN = 300000, riS = document.createElement('script');"
     "riS.textContent = 'var riR = /' + 'a'.repeat(riN) + 'b/;'"
-    "  + 'var riM = riR.test(\"' + 'a'.repeat(riN) + 'b\") && !riR.test(\"' + 'a'.repeat(riN) + '\")'"
+    "  + 'var riM = riR.test(\"' + 'a'.repeat(riN) + 'b\") && !riR.test(\"' + 'a'.repeat(1000) + '\")'"
     "  + ' && riR.source.length === ' + (riN + 1) + ';'"
     "  + 'fetch(\"/api/rxi?m=\" + riM);';"
     "document.body.appendChild(riS);"

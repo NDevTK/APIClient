@@ -25,13 +25,14 @@ use apiclient_view::endpoint::GroupKey;
 use apiclient_view::identity::{Identity, Line};
 use apiclient_view::surface::{
     ApiRow, Construct, Feed, GapRow, ParkedRow, ParkedSearch, RefusedRow, Row, RowKey, Search,
-    Witness,
+    SentHere, Witness,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::api_row::Stated;
 use crate::document_name::name_parent;
-use crate::groups::{Groups, Moved};
+use crate::groups::{self, Groups, Moved};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
 use crate::{api_row, entry_row, finding_row, parked_row};
@@ -44,7 +45,7 @@ const RESTORED: ReporterId = 0;
 const MAGIC: &str = "apiclient-record-store/1";
 /// A take page's first line: solver/endpoint.h's ENDPOINT_TAKE_SPELLING for endpoint rows, solver/solve.h's
 /// SOLVE_TAKE_SPELLING for findings.
-const RECORD_SPELLING: &str = "endpoint-rows/5";
+const RECORD_SPELLING: &str = "endpoint-rows/6";
 const FINDING_SPELLING: &str = "finding-rows/1";
 const ENTRY_SPELLING: &str = "entry-rows/3";
 /// The change lines a partition file may hold beyond twice its identities before it is compacted.
@@ -657,7 +658,8 @@ impl RecordStore {
         Ok(())
     }
 
-    /// A witness line: the next witness of a record `r` stated, or one it stated already, whose verification rose.
+    /// A witness line: a further witness of a record `r` stated, one it holds, whose verification rose, or that another
+    /// took the place of one it holds.
     /// The record's row in the feed is the instance's that stated it last, so another instance's witness brings
     /// that instance's row back.
     fn witness(
@@ -670,15 +672,21 @@ impl RecordStore {
             .rows
             .get_mut(&of)
             .ok_or_else(|| format!("a witness of {of}, which no earlier line states"))?;
-        if at > row.witnesses.len() {
+        let held = row.witnesses.contains_key(&at);
+        let last = row.witnesses.keys().next_back();
+        if matches!(w, Stated::Superseded) && !held {
             return Err(format!(
-                "witness {at} of {of} was stated where witness {} is due",
-                row.witnesses.len()
+                "witness {at} of {of} was superseded, which it does not hold"
             ));
         }
-        let put = |v: &mut Vec<Option<Arc<Witness>>>, w| match v.get_mut(at) {
-            Some(was) => *was = w,
-            None => v.push(w),
+        if !held && last.is_some_and(|n| at < *n) {
+            return Err(format!("witness {at} of {of} was stated after a later one"));
+        }
+        let put = |v: &mut BTreeMap<u64, Option<Arc<Witness>>>, w| {
+            match w {
+                Stated::Is(w) => v.insert(at, w),
+                Stated::Superseded => v.remove(&at),
+            };
         };
         put(&mut row.witnesses, w.clone());
         let key = RowKey::Record(r.partition.clone(), of);
@@ -771,26 +779,73 @@ impl RecordStore {
 
     /// `sent` added to each endpoint it was sent to that `to` takes; those where it is the first of its shape.
     fn sent(&mut self, sent: &Kept, to: impl Fn(&GroupKey) -> bool) -> Vec<GroupKey> {
-        let (body, keys) = observed::read(&sent.exchange, &self.splits);
+        let parts = observed::read(&sent.exchange, &self.splits);
         let mut new = Vec::new();
-        for key in keys.into_iter().filter(to) {
+        for part in parts.into_iter().filter(|p| to(&p.key)) {
+            let key = part.key;
             let split = self.splits.of(&key);
             let e = self
                 .observed
                 .entry(key.clone())
                 .or_insert_with(|| Endpoint::new(key.clone(), split));
-            if e.add(sent, body.clone()) {
+            if e.add(sent, part.body, part.beside) {
                 new.push(key.clone());
             }
             self.feed.upsert(Row::Observed(Box::new(e.row.clone())));
             let moved = self.groups.observe(&key, &self.splits);
             self.regroup(moved);
+            self.tell_records(&key);
         }
         new
     }
 
+    /// What the page itself sent to the addresses of `key`'s template, by whatever method and for whatever operation: each
+    /// header by the value it was last sent with there.
+    fn sent_here(&self, key: &GroupKey) -> SentHere {
+        let mut here = SentHere::default();
+        let mut methods = BTreeSet::new();
+        let mut alike: Vec<&Endpoint> = self
+            .observed
+            .values()
+            .filter(|e| e.row.key.origin == key.origin && splits::alike(&e.row.key, key))
+            .collect();
+        alike.sort_by(|a, b| a.row.key.cmp(&b.row.key));
+        for e in alike {
+            methods.insert(&e.row.key.method);
+            for (name, value) in e.row.requests.iter().flat_map(|r| &r.headers) {
+                let same = |(n, _): &&mut (String, String)| n.eq_ignore_ascii_case(name);
+                match here.headers.iter_mut().find(same) {
+                    Some((_, v)) => v.clone_from(value),
+                    None => here.headers.push((name.clone(), value.clone())),
+                }
+            }
+        }
+        let mut methods = methods.into_iter();
+        here.method = methods.next().filter(|_| methods.next().is_none()).cloned();
+        here
+    }
+
+    /// The records of `key`'s template told what the page sent there.
+    fn tell_records(&mut self, key: &GroupKey) {
+        let here = self.sent_here(key);
+        for (partition, identity) in self.groups.alike(key) {
+            let at = RowKey::Record(partition, identity);
+            let Some(Row::Api(a)) = self.feed.get(&at) else {
+                panic!("a group holds a record the feed does not")
+            };
+            if a.sent_here != here {
+                self.feed.edit(&at, |row| {
+                    if let Row::Api(a) = row {
+                        a.sent_here = here.clone();
+                    }
+                });
+            }
+        }
+    }
+
     /// API record `a` as it stands now, in its endpoint's group and in the feed.
-    fn api_row(&mut self, a: ApiRow) {
+    fn api_row(&mut self, mut a: ApiRow) {
+        a.sent_here = self.sent_here(&groups::key_of(&a, &self.splits).0);
         let moved = self.groups.put(&a, &self.splits);
         self.regroup(moved);
         self.feed.upsert(Row::Api(Box::new(a)));
@@ -1807,7 +1862,7 @@ mod tests {
             "identity": id, "kind": "call", "method": "GET", "url": "https://a.test/u/{location.hash}",
             "resolved": "https://a.test/u/", "operations": [], "documents": ["1"], "addressSpans": [{"text": "https://a.test/u/"},
                              {"text": "{location.hash}", "root": "location.hash", "attackerSource": true}],
-            "provenance": "derived", "driven": false, "door": "fetch", "mintedAt": "post-program",
+            "provenance": "derived", "driven": false, "sightings": 2, "door": "fetch", "mintedAt": "post-program",
             "addressClass": "unknown", "witnessClass": "may-rest-on",
             "addressRoot": "location.hash", "attackerRooted": attacker, "credentials": ["include", null],
             "destinations": ["same-origin"], "attackerNeeds": false, "assumes": [null],
@@ -1876,8 +1931,8 @@ mod tests {
                 class: InputClass::Exact
             }])
         );
-        assert_eq!(row.witnesses[0], None);
-        let w = row.witnesses[1].as_ref().expect("an asked witness");
+        assert_eq!((row.witnesses[&0].clone(), row.sightings), (None, 2));
+        let w = row.witnesses[&1].as_ref().expect("an asked witness");
         assert_eq!((w.world.as_str(), w.work), ("1:0:3", 812));
         assert_eq!(
             w.assumed.assumed(),
@@ -1914,7 +1969,7 @@ mod tests {
         let changes = s.feed().changes_since(rev);
         assert!(
             matches!(&changes[..], [Change::Upsert(Row::Group(g)), Change::Upsert(Row::Api(a))] if g.security == 1 && a.class == RecordClass::SecurityApi
-                && matches!(a.witnesses[1].as_ref().and_then(|w| w.proof.as_ref()), Some(Proof::Refused(_)))),
+                && matches!(a.witnesses[&1].as_ref().and_then(|w| w.proof.as_ref()), Some(Proof::Refused(_)))),
             "{changes:?}"
         );
         let mut asset: Value = serde_json::from_str(&api_line(A, true)).expect("a row");
@@ -1986,7 +2041,7 @@ mod tests {
                 "number from 1",
             ),
             (
-                serde_json::json!({"fact": 9, "kind": "absent-read", "name": "k"}),
+                serde_json::json!({"fact": 9, "kind": "environment-arm", "name": "k"}),
                 "where fact 3 is due",
             ),
             (
@@ -1994,8 +2049,8 @@ mod tests {
                 "no earlier line states",
             ),
             (
-                serde_json::json!({"witness": 1, "of": A, "asked": false}),
-                "witness 0 is due",
+                serde_json::json!({"witness": 1, "of": A, "superseded": true}),
+                "does not hold",
             ),
             (
                 serde_json::json!({"witness": 0, "of": A, "asked": true}),
@@ -2036,7 +2091,7 @@ mod tests {
         let worlds = |s: &RecordStore| match s.feed().get(&record) {
             Some(Row::Api(a)) => a
                 .witnesses
-                .iter()
+                .values()
                 .map(|w| {
                     w.as_ref()
                         .map(|w| (w.world.clone(), w.assumed.assumed().len()))
@@ -2064,8 +2119,17 @@ mod tests {
                 Some(("1:0:4".to_owned(), 1))
             ]
         );
+        let gone = serde_json::json!({"witness": 1, "of": A, "superseded": true});
+        assert_eq!(s.records(&mut one, &record_page(&[gone.to_string()])), []);
+        assert_eq!(worlds(&s), [None, Some(("1:0:4".to_owned(), 1))]);
+        let late = serde_json::json!({"witness": 1, "of": A, "asked": false});
+        let got = s.records(&mut one, &record_page(&[late.to_string()]));
+        assert!(
+            matches!(&got[..], [r] if r.reason.contains("after a later one")),
+            "{got:?}"
+        );
         drop((one, two));
-        assert_eq!(worlds(&s).len(), 3, "the row outlives its instance");
+        assert_eq!(worlds(&s).len(), 2, "the row outlives its instance");
     }
 
     /// The page's requests stand beside the solver's records: neither row changes the other, and a poll adds none.
@@ -2188,6 +2252,80 @@ mod tests {
         );
     }
 
+    /// Two addresses no run determined are one endpoint where they come from one place, and two where they do not.
+    #[test]
+    fn an_unknown_address_is_its_source_s() {
+        let dir = Scratch::new("unknown-address");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        for (id, from) in [(A, "{f.arg0}"), (B, "{g.arg0}")] {
+            let mut v: Value =
+                serde_json::from_str(&shaped_line(id, &[from, "/token"])).expect("a row");
+            v["resolved"] = Value::Null;
+            assert!(s.records(&mut r, &record_page(&[v.to_string()])).is_empty());
+        }
+        let groups = |s: &RecordStore| -> Vec<(String, usize)> {
+            let rows = s.feed().rows().filter_map(|r| match r {
+                Row::Group(g) => Some((g.key.origin.clone(), g.records.len())),
+                _ => None,
+            });
+            let mut v: Vec<_> = rows.collect();
+            v.sort();
+            v
+        };
+        let two = [("{f.arg0}".to_owned(), 1), ("{g.arg0}".to_owned(), 1)];
+        assert_eq!(groups(&s), two);
+        let mut v: Value =
+            serde_json::from_str(&shaped_line(B, &["{f.arg0}", "/token"])).expect("a row");
+        v["resolved"] = Value::Null;
+        assert!(s.records(&mut r, &record_page(&[v.to_string()])).is_empty());
+        assert_eq!(groups(&s), [("{f.arg0}".to_owned(), 2)]);
+    }
+
+    /// A record is told what the page sent to its address, whichever came first and by whatever method, and an operation
+    /// that only its body's example states is marked as one.
+    #[test]
+    fn a_record_knows_what_the_page_sent_there() {
+        let dir = Scratch::new("sent-here");
+        let mut s = dir.open();
+        let mut r = s.reporter("https://a.test");
+        let u = "https://a.test/gql";
+        let mut v: Value = serde_json::from_str(&concrete_line(A, u)).expect("a row");
+        v["method"] = Value::from("{o(ob@1#1).method}.normalize a method()");
+        v["headers"] = serde_json::json!({"Client-ID": "{o(ob@1#1).id}", "Accept": "*/*"});
+        let text = r#"{"operationName":"Play","variables":{}}"#;
+        let span = serde_json::json!({"text": text, "root": "{b}", "attackerSource": false, "shape": "{b}"});
+        v["body"] = serde_json::json!({"encoding": "text", "mime": "text/plain",
+                                       "nodes": [{"type": "string", "spans": [span]}]});
+        let got = s.records(&mut r, &record_page(&[v.to_string()]));
+        assert!(got.is_empty(), "{got:?}");
+        let row = |s: &RecordStore| {
+            let at = RowKey::Record(
+                "https://a.test".to_owned(),
+                Identity::parse(A).expect("one"),
+            );
+            match s.feed().get(&at) {
+                Some(Row::Api(a)) => a.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        let a = row(&s);
+        assert_eq!(a.operations[0].value, "Play");
+        assert!(a.operations_by_example && !a.method_known());
+        assert_eq!(a.sent_here, SentHere::default());
+        let mut x = observed::tests::exchange("POST", u, "", "application/json");
+        x.headers = vec![("Client-Id".to_owned(), "k1".to_owned())];
+        s.observed(x.clone(), None);
+        let here = SentHere {
+            method: Some("POST".to_owned()),
+            headers: x.headers.clone(),
+        };
+        assert_eq!(row(&s).sent_here, here);
+        x.method = "PUT".to_owned();
+        s.observed(x, None);
+        assert_eq!(row(&s).sent_here.method, None, "two methods are none alone");
+    }
+
     /// A batch is of each operation it states, on both sides, and an operation the solver has no name for takes any.
     #[test]
     fn an_operation_is_an_endpoint() {
@@ -2233,6 +2371,34 @@ mod tests {
         assert_eq!(groups.count(), 3);
         assert!(s.records(&mut r, &line(B, &["C"])).is_empty());
         assert_eq!(taken(&s, &new[1]), Some("any".to_owned()));
+    }
+
+    /// A file's identifier before its extension: its param holds the identifier alone, and a split of it states the file's
+    /// own address.
+    #[test]
+    fn a_split_keeps_what_stands_around_the_identifier() {
+        let dir = Scratch::new("split-file");
+        let mut s = dir.open();
+        let file = "149e9513-01fa-4fb0-aad4-566afd725d1b.jpg.webp";
+        let url = format!("https://a.test/1024/live/{file}");
+        let x = observed::tests::exchange("GET", &url, "image", "image/webp");
+        s.observed(x.clone(), None);
+        let key = observed::tests::key_of(&x);
+        assert_eq!(
+            template_text(&key.template),
+            "/1024/live/{live id}.jpg.webp"
+        );
+        let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(key.clone())) else {
+            panic!("the exchange has a row")
+        };
+        let value = &o.requests[0].params[0].examples[0].text;
+        assert_eq!(value, "149e9513-01fa-4fb0-aad4-566afd725d1b");
+        assert!(s.split(&key, 2, true));
+        let rows = s.feed().rows().filter_map(|r| match r {
+            Row::Observed(o) => Some(template_text(&o.key.template)),
+            _ => None,
+        });
+        assert_eq!(rows.collect::<Vec<_>>(), [format!("/1024/live/{file}")]);
     }
 
     /// A split divides an endpoint's records and what the page sent there, with every count and document, for a later

@@ -1,5 +1,6 @@
 /* solver/witness_verify.c — the session's witness verification queue (see witness_verify.h). */
 #include "solver/witness_verify.h"
+#include "solver/hash_index.h"
 #include "solver/delivery_compose.h"
 #include "solver/concolic.h"
 #include "solver/fire_target.h"
@@ -28,7 +29,7 @@ enum { VFY_WHOLE, VFY_HEAD, VFY_GATE };
 typedef struct {
     char *key; char *src; char *payload; char *head;
     char **gsrc, **gval, **ghead; int ng, gcap;
-    int seeded, composed;
+    int seeded, composed, observed;   /* `observed`: witness_verify_observed was told */
     DeliveryCompose *vc;
     char *observe, *dident;
     int alias;
@@ -96,8 +97,13 @@ void witness_verify_key_split(const char *key, char **method, char **path, char 
     CHECKF(*p == 0, "witness_verify: `%s` has bytes past its three fields", key);
 }
 
+static HashIndex g_vfy_index = HASH_INDEX_INIT;   /* by key */
+
 static Verify *find(const char *key) {
-    for (int i = 0; i < g_vfy_n; i++) if (!strcmp(g_vfy[i].key, key)) return &g_vfy[i];
+    const uint64_t h = hash_mix_text(HASH_SEED, key);
+
+    for (int i = hash_index_first(&g_vfy_index, h); i; i = hash_index_next(&g_vfy_index, i))
+        if (!strcmp(g_vfy[i - 1].key, key)) return &g_vfy[i - 1];
     return NULL;
 }
 
@@ -111,13 +117,14 @@ static Verify *append(const char *key, const char *src, const char *payload, con
         g_vfy = nv; g_vfy_cap = nc;
     }
     v = &g_vfy[g_vfy_n++];
+    hash_index_add(&g_vfy_index, hash_mix_text(HASH_SEED, key));
     v->key = reclaim_strdup(key);
     v->src = src ? reclaim_strdup(src) : NULL;
     v->payload = payload ? reclaim_strdup(payload) : NULL;
     v->head = head ? reclaim_strdup(head) : NULL;
     v->gsrc = v->gval = v->ghead = NULL;
     v->ng = v->gcap = 0;
-    v->seeded = 0;
+    v->seeded = v->observed = 0;
     v->composed = 1;
     v->vc = NULL;
     v->observe = v->dident = NULL;
@@ -246,6 +253,24 @@ void witness_verify_composed(Flow *f) {
             endpoint_verify_alias(g_vfy[self].key, g_vfy[g_vfy[self].alias].key);
         }
     }
+}
+
+void witness_verify_observed(const char *key) {
+    Verify *v = find(key);
+    Flow *f = flow_running();
+
+    DCHECK(v != NULL && f != NULL && f->fire.kind == FIRE_REQUEST && !strcmp(g_vfy[f->fire.vfy1 - 1].key, key),
+           "a verification was observed by a flow that is not one of its runs");
+    v->observed = 1;
+    if (f->cand_measured) return;
+    f->cand_measured = 1;
+    JS_RequestFlowYield();
+}
+
+bool witness_verify_over(const Flow *f) {
+    if (f->fire.kind != FIRE_REQUEST) return false;
+    DCHECK(f->fire.vfy1 >= 1 && f->fire.vfy1 <= g_vfy_n, "a verification's run names no entry of the session's queue");
+    return g_vfy[f->fire.vfy1 - 1].observed != 0;
 }
 
 int witness_verify_aliases_each(const char *key, void (*cb)(void *ud, const char *alias), void *ud) {
@@ -386,4 +411,5 @@ void witness_verify_free(void) {
     }
     free(g_vfy);
     g_vfy = NULL; g_vfy_n = g_vfy_cap = 0;
+    hash_index_free(&g_vfy_index);
 }

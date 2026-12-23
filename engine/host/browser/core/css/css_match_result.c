@@ -15,24 +15,35 @@
 
 struct CssMatchResult {
     lxb_dom_element_t     *el;
-    const CssAuthorSheets *sheets;
+    CssMatchScope         *scopes;   /* owned, `nscopes` long */
+    uint32_t               nscopes;
     CssMatchedDeclaration *v;        /* owned, `n` long, in the set's emission order */
     uint32_t               n, cap;
+    CssMatchedBlock      **blocks;   /* owned: one name each */
+    uint32_t               nblocks, blocks_cap;
     uint32_t               span;
     uint32_t               pseudo_styled;   /* css_match_result_pseudo_styled's bits */
     bool                   finished;
     CssMatchPosition       at;         /* the build's position while open */
 };
 
-CssMatchResult *css_match_result_create(lxb_dom_element_t *el, const CssAuthorSheets *sheets)
+CssMatchResult *css_match_result_create(lxb_dom_element_t *el, const CssMatchScope *scopes, uint32_t n)
 {
     CssMatchResult *m;
 
-    DCHECK(el != NULL && sheets != NULL, "a match result was opened for no element or under no sheet set");
+    DCHECK(el != NULL && scopes != NULL && n > 0, "a match result was opened for no element or under no sheet set");
     m = lexbor_calloc(1, sizeof *m);
     CHECK(m != NULL, "css-match-result-oom: an element's match result could not be allocated");
     m->el = el;
-    m->sheets = sheets;
+    m->scopes = lexbor_malloc(n * sizeof *m->scopes);
+    CHECK(m->scopes != NULL, "css-match-result-oom: an element's scopes could not be allocated");
+    memcpy(m->scopes, scopes, n * sizeof *m->scopes);
+    for (uint32_t i = 0; i < n; i++)
+        if (scopes[i].in.part_names != NULL) {
+            m->scopes[i].in.part_names = reclaim_strdup(scopes[i].in.part_names);
+            CHECK(m->scopes[i].in.part_names != NULL, "css-match-result-oom: a part's names could not be copied");
+        }
+    m->nscopes = n;
     return m;
 }
 
@@ -41,17 +52,38 @@ void css_match_result_free(CssMatchResult *m)
     uint32_t i;
 
     DCHECK(m != NULL, "a match result was freed through nothing");
-    for (i = 0; i < m->n; i++) {
-        free(m->v[i].name);
-        free(m->v[i].value);
-    }
+    for (i = 0; i < m->nblocks; i++) css_matched_block_unref(m->blocks[i]);
+    lexbor_free(m->blocks);
+    for (i = 0; i < m->nscopes; i++) free((char *)m->scopes[i].in.part_names);
+    lexbor_free(m->scopes);
     free(m->v);
     free(m);
 }
 
+void css_matched_block_unref(CssMatchedBlock *b)
+{
+    DCHECK(b->refs > 0, "a declaration block was let go by more than named it");
+    if (--b->refs == 0) b->destroy(b);
+}
+
+void css_match_result_hold(CssMatchResult *m, CssMatchedBlock *b)
+{
+    DCHECK(m != NULL && !m->finished, "a match result that is closed or absent was given a block to hold");
+    if (m->nblocks == m->blocks_cap) {
+        uint32_t cap = m->blocks_cap ? m->blocks_cap * 2 : 8;
+        CssMatchedBlock **grown = lexbor_realloc(m->blocks, (size_t)cap * sizeof *grown);
+
+        CHECK(grown != NULL, "css-match-result-oom: an element's matched blocks could not be grown");
+        m->blocks = grown;
+        m->blocks_cap = cap;
+    }
+    b->refs++;
+    m->blocks[m->nblocks++] = b;
+}
+
 void css_match_result_add(CssMatchResult *m, const char *name, const char *value, bool important,
                           const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
-                          uint32_t decl_order, const char *base)
+                          uint32_t decl_order, const char *base, uint32_t tree)
 {
     CssMatchedDeclaration *d;
 
@@ -70,10 +102,8 @@ void css_match_result_add(CssMatchResult *m, const char *name, const char *value
         m->cap = cap;
     }
     d = &m->v[m->n];
-    d->name = reclaim_strdup(name);
-    d->value = reclaim_strdup(value);
-    CHECK(d->name != NULL && d->value != NULL,
-          "css-match-result-oom: a matched declaration could not be copied into the element's result");
+    d->name = name;
+    d->value = value;
     d->important = important;
     d->layer = layer;
     d->specificity = specificity;
@@ -81,6 +111,7 @@ void css_match_result_add(CssMatchResult *m, const char *name, const char *value
     d->seq = seq;
     d->decl_order = decl_order;
     d->base = base;
+    d->tree = tree;
     m->n++;
 }
 
@@ -129,7 +160,20 @@ lxb_dom_element_t *css_match_result_element(const CssMatchResult *m)
 const CssAuthorSheets *css_match_result_sheets(const CssMatchResult *m)
 {
     DCHECK(m != NULL, "a match result's sheet set was read through nothing");
-    return m->sheets;
+    return m->scopes[0].sheets;
+}
+
+const CssMatchScope *css_match_result_scopes(const CssMatchResult *m, uint32_t *n)
+{
+    *n = m->nscopes;
+    return m->scopes;
+}
+
+bool css_match_result_borrows(const CssMatchResult *m, const CssAuthorSheets *sheets)
+{
+    for (uint32_t i = 0; i < m->nscopes; i++)
+        if (m->scopes[i].sheets == sheets) return true;
+    return false;
 }
 
 uint32_t css_match_result_span(const CssMatchResult *m)

@@ -11,8 +11,10 @@
 #include <lexbor/css/syntax/tokenizer.h>
 
 #include "check.h"
+#include "core/css/css_font_selector.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_supports.h"
+#include "core/dom/selector_match.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* ONE CONDITION BEING READ. `base`/`len` are the span the offsets below index — every token lexbor hands back
@@ -188,6 +190,34 @@ typedef struct {
     size_t   b, e;
 } SupFrame;
 
+/* The test a feature function's name asks for, or NULL for a name that is none of css-conditional-5 §2's.
+   Named residual. Not covered: `at-rule()`, which Chrome 159.0.8154.112 answers, and `named-feature()`. Next diff: at-rule
+   names out of core/css/css_rule.c's parser. Absence shows as: `@supports at-rule(@scope)` applying nothing. */
+static bool (*sup_function(lxb_css_syntax_token_t *t))(const char *)
+{
+    if (sup_name_is(t, "selector")) return selector_supported;
+    if (sup_name_is(t, "font-tech")) return css_font_selector_tech_supported;
+    if (sup_name_is(t, "font-format")) return css_font_selector_format_supported;
+    return NULL;
+}
+
+/* `test` of the function's argument, with the white space around it taken off. */
+static bool sup_test(bool (*test)(const char *), const char *text, size_t len)
+{
+    char *arg;
+    bool is;
+
+    while (len > 0 && strchr(" \t\r\n\f", text[len - 1]) != NULL) len--;
+    while (len > 0 && strchr(" \t\r\n\f", *text) != NULL) { text++; len--; }
+    arg = lexbor_malloc(len + 1);
+    CHECK(arg != NULL, "cssom: OOM reading a feature function's argument");
+    memcpy(arg, text, len);
+    arg[len] = '\0';
+    is = test(arg);
+    lexbor_free(arg);
+    return is;
+}
+
 typedef enum { SUP_STEP_NEST, SUP_STEP_MATCHED, SUP_STEP_REFUSED } SupStep;
 
 /* Runs frame `f` forward until it ends (MATCHED, with its boolean in `acc`, or REFUSED: not this production)
@@ -215,13 +245,13 @@ static SupStep sup_frame_step(SupFrame *f, const char *text, size_t len)
         case SUP_WANT:
             t = sup_peek_ws(&f->p);
             if (!t) return SUP_STEP_REFUSED;
-            /* A function token can only be `<general-enclosed>` here. §6's other two arms both begin with a
-               `(`, and `supports(` inside a `@supports` prelude is not one of them — it is the
-               forward-compatibility production, whose result §6's table states as false. The block is still
-               consumed and still has to be balanced: an unclosed one makes the whole rule invalid. */
+            /* A function token is css-conditional-5 §2 "Extensions to the @supports rule"'s feature test of its name,
+               or `<general-enclosed>`, whose result is false. An unclosed block makes the whole rule invalid. */
             if (t->type == LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
+                bool (*test)(const char *) = sup_function(t);
+
                 if (!sup_block(&f->p, &b, &e)) return SUP_STEP_REFUSED;
-                f->term = false;
+                f->term = test != NULL && sup_test(test, f->p.base + b, e - b);
                 f->state = SUP_GOT;
                 break;
             }

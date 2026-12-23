@@ -32,6 +32,7 @@
 #include "core/layout/button_label.h"
 #include "core/layout/control_text.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/list_marker.h"
 #include "core/layout/layout_job.h"
 #include "core/frame/policy_container.h"
 #include "core/loader/script_fetch.h"   /* Fetch §2.2.3 "Statuses"' ok status */
@@ -341,22 +342,34 @@ static bool sel_word_in(const char *word, const char *const *set, size_t n)
     return false;
 }
 
-/* §4.3.3: "Conformant user agents must skip downloading a font resource if the format hint indicates an
-   unsupported or unknown font format, or if any of the font technologies are unsupported by the user agent.
-   If no format hint is supplied, the user agent should download the font resource." The two sets are the
-   ones Chrome 153 answers true for through `CSS.supports("font-format(...)")` and `font-tech(...)` on Linux,
-   since which resource is requested is what a server observes. */
-static bool sel_item_supported(const CssFontSrcItem *it)
+/* The formats and technologies Chrome 159.0.8154.112 answers true for through `CSS.supports("font-format(...)")` and
+   `font-tech(...)` on Linux, since which resource is requested is what a server observes. */
+bool css_font_selector_format_supported(const char *format)
 {
     static const char *const FORMATS[] = { "collection", "opentype", "truetype", "woff", "woff2" };
+
+    return sel_word_in(format, FORMATS, sizeof FORMATS / sizeof FORMATS[0]);
+}
+
+bool css_font_selector_tech_supported(const char *tech)
+{
     static const char *const TECHS[] = { "features-opentype", "features-aat", "color-colrv0", "color-colrv1",
                                          "color-sbix", "color-cbdt", "variations", "palettes" };
+
+    return sel_word_in(tech, TECHS, sizeof TECHS / sizeof TECHS[0]);
+}
+
+/* §4.3.3: "Conformant user agents must skip downloading a font resource if the format hint indicates an
+   unsupported or unknown font format, or if any of the font technologies are unsupported by the user agent.
+   If no format hint is supplied, the user agent should download the font resource." */
+static bool sel_item_supported(const CssFontSrcItem *it)
+{
     const char *format = it->format_kw != NULL ? it->format_kw : it->format_str;
     size_t i;
 
-    if (format != NULL && !sel_word_in(format, FORMATS, sizeof FORMATS / sizeof FORMATS[0])) return false;
+    if (format != NULL && !css_font_selector_format_supported(format)) return false;
     for (i = 0; i < it->ntech; i++)
-        if (!sel_word_in(it->tech[i], TECHS, sizeof TECHS / sizeof TECHS[0])) return false;
+        if (!css_font_selector_tech_supported(it->tech[i])) return false;
     return true;
 }
 
@@ -872,6 +885,7 @@ bool css_font_selector_load_text(lxb_dom_element_t *el, CssFontTextPlace *place)
     static const lxb_css_selector_pseudo_element_id_t PSEUDO[] = { LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE,
                                                                    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER };
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    lxb_dom_element_t *marker;
     size_t len = 0;
 
     DCHECK(place != NULL, "an element's text was walked with nowhere to rest");
@@ -884,12 +898,20 @@ bool css_font_selector_load_text(lxb_dom_element_t *el, CssFontTextPlace *place)
         box = generated_content_box(el, PSEUDO[i]);
         if (box != NULL && !generated_content_text_ask(box)) return false;
     }
+    if (!list_marker_ask(el)) return false;
+    marker = list_marker_box_generated(el) ? list_marker_pseudo_element(el) : NULL;
+    if (marker != NULL && !generated_content_text_ask(marker)) return false;
     if (place->text == NULL) {
         for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++) {
             lxb_dom_element_t *box = generated_content_box(el, PSEUDO[i]);
             const lxb_char_t *text = box != NULL ? generated_content_text(box, &len) : NULL;
 
             if (text != NULL) sel_load_value(box, text, len);
+        }
+        if (marker != NULL) {
+            const lxb_char_t *text = generated_content_text(marker, &len);
+
+            sel_load_value(marker, text, len);
         }
         if (control_text_kind(el) != CONTROL_TEXT_NONE || button_label_generated(el)) {
             const lxb_char_t *text = button_label_generated(el) ? button_label_text(el, &len) : control_text(el, &len);

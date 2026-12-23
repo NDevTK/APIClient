@@ -10,16 +10,9 @@
  * so a filter that throws, or a removal that happens WHILE the filter is running, has something well-defined to
  * act on. That is exactly a step machine's state, written into the standard before this engine existed.
  *
- * THE LIVE-ITERATOR REGISTRY IS A LIST OF BORROWED OBJECTS WHOSE FINALIZER REMOVES ITS OWN ENTRY. §4.2.3's
- * remove runs §6.1's pre-remove steps "for each NodeIterator whose root's node document is node's node
- * document", so the agent has to be able to enumerate them — and enumerating them out of a JS Array would make
- * every iterator a page ever created immortal for the life of the document, which is a ceiling with no bound on
- * it. A borrowed pointer plus a finalizer that unregisters is Blink's own design (Document::AttachNodeIterator
- * and the NodeIterator destructor), and it is sound HERE for a reason worth stating: the registry is not
- * per-flow data. What a pre-remove WRITES is the iterator's record, and that record is captured into the running
- * flow's COW delta by iter_of_for_write — so a flow that removes a node adjusts every iterator's pointers on its
- * OWN timeline and a sibling flow's iterator is untouched. A registry entry that outlives its flow therefore costs
- * a visit, never a wrong answer, and the entry itself dies with the object. */
+ * §4.2.3's remove runs §6.1's pre-remove steps for each iterator of the removed node's document, so the agent keeps the
+ * set of them (core/dom/live_set.h). What the steps write is the iterator's record, captured into the running flow's
+ * delta by iter_of_for_write. */
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
@@ -29,13 +22,14 @@
 #include "quickjs-step.h"
 #include "core/agent_state.h"
 #include "core/dom/node.h"
+#include "core/dom/live_set.h"
 #include "core/dom/node_filter.h"
 #include "core/dom/node_iterator.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "solver/c_alloc.h"
 #include "solver/cow.h"
-#include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include "solver/static_guard.h"   /* STATIC_REGISTRY */
 
 /* §6.1's own state: §6's shared traverser, the REFERENCE node pointer, and the CANDIDATE one. A node pointer is
    "a node and a `pointer before` boolean"; the candidate is nullable, which `JS_UNDEFINED` in its node slot is
@@ -55,43 +49,14 @@ static const uint16_t ITER_VALS[] = { TRAVERSER_VALS(IterData), (uint16_t)offset
                                       (uint16_t)offsetof(IterData, cand_node) };
 static const CowRecord ITER_REC = { sizeof(IterData), ITER_VALS, 4 };
 
-/* The agent's live iterators (see the file header). Entries are borrowed: the finalizer removes its own, and
-   the walk passes over a row a standing collection's verdict frees (JS_GCCondemned), whose record may name
-   objects already torn down. */
-static JSValueConst *g_live;
-static int g_live_n, g_live_cap, g_live_closed;
-
-static void iter_register(JSValueConst obj)
-{
-    if (g_live_n == g_live_cap) {
-        int want = g_live_cap ? g_live_cap * 2 : 8;
-        JSValueConst *a = lexbor_realloc(g_live, sizeof(*a) * (size_t)want);
-        CHECK(a != NULL, "the live-NodeIterator list could not grow — dropping an entry means §4.2.3's remove "
-                         "silently stops adjusting that iterator");
-        g_live = a;
-        g_live_cap = want;
-    }
-    g_live[g_live_n++] = obj;
-}
-
-static void iter_unregister(JSValueConst obj)
-{
-    int i;
-    for (i = 0; i < g_live_n; i++)
-        if (JS_VALUE_GET_PTR(g_live[i]) == JS_VALUE_GET_PTR(obj)) {
-            g_live[i] = g_live[--g_live_n];
-            return;
-        }
-    DFAIL("a NodeIterator was finalized without being in the live list — the registry and the objects' "
-          "lifetimes have come apart, so a later removal would walk a freed entry");
-}
+/* The agent's live iterators. The `cowrange` document fails on a removal that moves a sibling's iterator. */
+STATIC_REGISTRY static LiveSet g_live;
+static int g_live_closed;
 
 static void iter_live_drop(void)
 {
-    if (g_live_n || !g_live_closed) return;
-    free(g_live);
-    g_live = NULL;
-    g_live_cap = 0;
+    if (g_live.n || !g_live_closed) return;
+    live_set_drop(&g_live);
 }
 
 static const IterData *iter_of(JSValueConst v)
@@ -199,7 +164,7 @@ static void iter_finalizer(JSRuntime *rt, JSValue val)
 
     (void)id;
     if (!it) return;
-    iter_unregister(val);
+    live_set_remove(&g_live, val);
     iter_live_drop();
     traverser_release(rt, &it->t);
     JS_FreeValueRT(rt, it->ref_node);
@@ -239,7 +204,7 @@ JSValue node_iterator_new(JSContext *ctx, JSValueConst root, uint32_t what, JSVa
     it->ref_before = 1;
     it->cand_node = JS_UNDEFINED;   /* the candidate reference is initially null */
     JS_SetOpaque(obj, it);
-    iter_register(obj);
+    live_set_add(&g_live, obj);
     return obj;
 }
 
@@ -297,10 +262,10 @@ void node_iterator_pre_remove(JSContext *ctx, lxb_dom_node_t *to_be_removed)
 {
     int i;
 
-    if (!g_live_n || !to_be_removed) return;
-    for (i = 0; i < g_live_n; i++) {
-        if (JS_GCCondemned(JS_GetRuntime(ctx), g_live[i])) continue;
-        const IterData *it = iter_of(g_live[i]);
+    if (!g_live.n || !to_be_removed) return;
+    for (i = 0; i < g_live.n; i++) {
+        if (!live_set_here(ctx, &g_live, i)) continue;
+        const IterData *it = iter_of(g_live.rows[i].obj);
         lxb_dom_node_t *root;
 
         DCHECK(it != NULL, "the live-NodeIterator list holds something that is not a NodeIterator");
@@ -308,9 +273,9 @@ void node_iterator_pre_remove(JSContext *ctx, lxb_dom_node_t *to_be_removed)
         DCHECK(root != NULL, "a live NodeIterator's root is not a node");
         /* §4.2.3: only the iterators of the removed node's NODE DOCUMENT. */
         if (root->owner_document != to_be_removed->owner_document) continue;
-        iter_adjust(ctx, g_live[i], false, to_be_removed);                    /* STEP 1 */
+        iter_adjust(ctx, g_live.rows[i].obj, false, to_be_removed);                    /* STEP 1 */
         if (!JS_IsUndefined(it->cand_node))                                    /* STEP 2 */
-            iter_adjust(ctx, g_live[i], true, to_be_removed);
+            iter_adjust(ctx, g_live.rows[i].obj, true, to_be_removed);
     }
 }
 
@@ -341,7 +306,7 @@ static void ni_visit(JSContext *ctx, void *st, JSStepVisit *v)
 static void ni_release(JSContext *ctx, void *st)
 {
     (void)ctx;
-    if (!JS_StepReleased()) node_filter_call_unlock(&((NodeIterState *)st)->f);
+    node_filter_call_unlock(&((NodeIterState *)st)->f);
 }
 
 /* Step 4's "set iterator's candidate reference to null", which is also step 3.4's abrupt exit. */
@@ -474,7 +439,7 @@ void node_iterator_init(JSContext *ctx)
        legitimately non-pre-init at the release and core/agent_state.h's closing paragraph puts its assert
        at the next `_init` rather than declaring it. This is that moment: the previous agent's runtime is
        gone, so every iterator of it has been finalized. */
-    DCHECK(g_live == NULL && g_live_n == 0,
+    DCHECK(g_live.rows == NULL && g_live.n == 0,
            "node_iterator_init ran with a previous agent's live-NodeIterator list still allocated — that "
            "agent's last finalizer was what frees it, so either an iterator outlived its runtime or the "
            "list was never closed");

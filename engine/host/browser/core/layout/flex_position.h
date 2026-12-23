@@ -54,4 +54,8 @@ CssPx flex_position_item_margin(lxb_dom_element_t *container, lxb_dom_element_t 
 void flex_position_anonymous_box(lxb_dom_element_t *container, const lxb_dom_node_t *first,
                                  CssPx *x, CssPx *y, CssPx *w, CssPx *h);
 
+struct FlexPlaceAnswer;
+/* Whether two answers of LAYOUT_Q_FLEX_PLACE are one (core/layout/layout_question.h's layout_answer_same). */
+bool flex_place_answer_same(const struct FlexPlaceAnswer *a, const struct FlexPlaceAnswer *b);
+
 #endif

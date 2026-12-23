@@ -54,11 +54,10 @@ static long g_world_commit_rows;
    one lifetime to a lifetime that restarted is about no run. Cross-checkable: flow_credit_pick has one caller and
    engine.c raises `g_switches` beside it, so this equals the result document's `_switches`. */
 static int64_t g_picks_total = 0;
-/* Dispatches of a priced member made while an indexed observed-class member of its family weighed strictly less:
-   lifetime, raised in flow_credit_pick beside `g_picks_total`. */
-static int64_t g_priced_over_observed = 0;
 /* Members first dispatched while resting on a priced decision, and while resting on an assumption: lifetime. */
 static int64_t g_priced_first_picks = 0, g_assumed_first_picks = 0;
+/* Dispatches of an observed-class member: lifetime, raised beside `g_picks_total`. */
+static int64_t g_observed_picks_total = 0;
 /* The half of that total the frontier no longer holds, which makes the total a partition: the members' gauge sum
    plus this equals `g_picks_total`, asserted at the end of flow_wfq_census and published as `picksDeparted`
    (`WfqCensus.picks_departed`), so flow.h's reading `(picks_lifetime - picks_live) / departures` is checked rather
@@ -209,7 +208,7 @@ typedef struct FamNode {
     struct FamNode *l, *r, *up;
     int s;                    /* the null-path length */
 } FamNode;
-#define FAM_K 6               /* the heaps a family can stand in; the fam_* banner names them */
+#define FAM_K (3 * FLOW_SHARES_N + 3)               /* the heaps a family can stand in; the fam_* banner names them */
 
 typedef struct FlowAcct {
     Flow *owner;              /* the flow this node accounts for; NULL once it has left the frontier */
@@ -268,7 +267,7 @@ typedef struct FlowAcct {
     double base;
     double earned;
     /* Whether the account has held the thread. While it has not, or while it is owed its first turn
-       (`first_turn`), `base` is not read and the coordinate is the frontier's virtual time (`g_vt`), re-read at
+       (`first_turn`), the coordinate is the frontier's virtual time (`g_vt`) or a larger `base`, re-read at
        every pick: this order takes the maximum and an emission raises the served account's tag, so v(t) runs away
        from waiting members, and a coordinate stamped at creation or at a first dispatch would be passed by
        whatever the incumbent earns while the account waits (stranding every arrival whose turn a fork or a park
@@ -279,7 +278,7 @@ typedef struct FlowAcct {
        cleared where it has received one quantum of service (flow_age_running). Level 2's terms are the account's
        emitted value, the fitness, the UCB bonus and the aging; the placement is none of them, so it buys the turn
        that tries the account and no standing after it. `base` is 0 throughout; a cold-tier restore writes a parked
-       coordinate into it and leaves this clear. */
+       total into it and sets this, so a resumed account is tried too. */
     unsigned char first_turn;
     /* Which silence window this account is in, bumped by every emission credited here and read only against
        `Flow.work_gen`. A member's turn is read over the family's window: `Flow.work` is written only for the flow
@@ -362,24 +361,18 @@ typedef struct FlowAcct {
     FlowSiteBuckets sites;
     size_t sites_n;
     /* The order's index (the flow_ix_* banner), meaningful only on a root: the roots of its three site heaps (the
-       tail heap `ix_msites` orders sites by their smallest member). */
-    FlowIxNode *ix_sites, *ix_nsites, *ix_msites;
+       tail heap `ix_msites` orders sites by their smallest member). One of each heap per share (FlowShare), since
+       each share is ordered by itself. */
+    FlowIxNode *ix_sites[FLOW_SHARES_N], *ix_nsites[FLOW_SHARES_N], *ix_msites[FLOW_SHARES_N];
     /* The pager's indexes (the flow_sx_* banner), meaningful only on a root: in each, the heap of its sites
        holding a stub of that index, lowest first. */
     FlowIxNode *sx_sites[3];
-    /* Its node in the heap over families of each of those six (the fam_* banner), and the group it is filed in
+    /* Its node in the heap over families of each of those (the fam_* banner), and the group it is filed in
        there, plus one; zero while that site heap is empty. */
     FamNode fam_n[FAM_K];
     unsigned char fam_in[FAM_K];
     /* The head of its away list (the members `away_n` counts). */
     Flow *away_head;
-    /* The family's indexed observed-class members (flow_observed_class) and their count, meaningful only on a
-       root: linked where a member enters the index, unlinked where it leaves or stops being of the class. The
-       two heaps hold the classes holding one, by their largest and (negated) smallest optimism, so the class's
-       extremes over the family are read off their roots (flow_family_observed). */
-    Flow *obs_head;
-    long obs_n;
-    FlowIxNode *ix_osites, *ix_omsites;
     /* The birth sequence of the flow this node was minted for: on a root, the family's name in the pick ledger
        (flow_pick_terms). Written once at flow_new; nothing ranks by it. */
     uint64_t founder;
@@ -419,7 +412,8 @@ struct FlowCodeSite {
    denominator agree, so that the order's index files the class as one entry and its members' treap orders them by
    their fitness, the one operand of a member's optimism left (site_key). The operands are `seen` (the members'
    `orphan_seen`: drives of the same body known elsewhere) and `priced` (flow_priced: the decisions the member rests
-   on that a world the page runs in would not take), each added to the code site's pulls. A class holds nothing that
+   on that a world the page runs in would not take), each added to the code site's pulls; and `share` is the share
+   of the thread the members draw on (flow_share_of), so a class is in one share's heaps. A class holds nothing that
    outlives its members: the service is the code site's, so the class is minted at its first member and freed at its
    last member's leaving. */
 struct FlowSite {
@@ -429,6 +423,7 @@ struct FlowSite {
     struct FlowSite *cnext, *cprev;   /* its links in `code->classes` */
     int64_t seen;
     int64_t priced;
+    FlowShare share;
     long members;               /* live members whose `at` names it */
     /* The census generation that last reached it over any member and over its never-dispatched ones, and how many
        of those that census counted here. Written only by flow_site_census. */
@@ -440,12 +435,6 @@ struct FlowSite {
     FlowIxNode ix_b, ix_bn, ix_bm, ix_q;
     FlowIxTreap *ix_members;
     unsigned char ix_bin, ix_bmin, ix_bnin;
-    /* Its observed-class members (flow_obs_link) in two heaps by fitness, the largest and the negated smallest at
-       the roots, their count, and its nodes in its family's two observed heaps, set under `ix_obin`. */
-    FlowIxNode *obs_max, *obs_min;
-    long obs_n;
-    FlowIxNode ix_ob, ix_obm;
-    unsigned char ix_obin;
     /* In each of the pager's indexes (the flow_sx_* banner), the stubs of that index standing here, lowest in the
        order at the root, and this site's node in its family's heap of such sites, set under `sx_bin`. */
     FlowIxNode *sx_members[3];
@@ -497,8 +486,11 @@ static int64_t g_branch_retired_work = 0;
    first, which is a tier. W is the price of one finding in silence (FLOW_SILENCE_WORK, asserted equal where it is
    defined): the observed world may spend at a code site what one finding is worth before a priced world competes
    there. A floor of one pull buys nothing, since the running flow keeps the thread for its quantum and the aging
-   step separates the two at the next one. Whole work units keep flow_optimism_den an exact integer. */
+   step separates the two at the next one. Whole work units keep flow_optimism_den an exact integer.
+   A code site's own service raises the floor by one part in FLOW_PRICED_LEVEL of itself, so priced members at two
+   sites are not level: the site served less is first, as it is among unpriced ones. */
 #define FLOW_PRICED_WORK ((int64_t)4500000)
+#define FLOW_PRICED_LEVEL 1024
 
 /* A member's optimism from its operands: `1/(1 + max(served/(1+fit), W*priced)/Q + seen)`, the one expression the
    order, its index and the census operands compose. `fit` is the member's @S fitness (flow_distance, in [0, 1]), the
@@ -509,7 +501,8 @@ static int64_t g_branch_retired_work = 0;
    unweighted count to the bit. Non-decreasing in `fit`, which is what lets the index bound a treap by its largest
    key. */
 static double site_optimism(int64_t served, int64_t seen, int64_t priced, double fit) {
-    double v = (double)served / (1.0 + fit), least = (double)(priced * FLOW_PRICED_WORK);
+    double v = (double)served / (1.0 + fit);
+    double least = priced ? (double)(priced * FLOW_PRICED_WORK + served / FLOW_PRICED_LEVEL) : 0.0;
     return 1.0 / (1.0 + (v > least ? v : least) / (double)ENGINE_PULL_WORK + (double)seen);
 }
 
@@ -521,8 +514,8 @@ static double site_key(const FlowSite *st, double fit) {
     return site_optimism(st->code->served, st->seen, st->priced, fit);
 }
 
-static size_t site_slot(int kind, uint64_t key, int64_t seen, int64_t priced, size_t cap) {
-    uint64_t z = key ^ ((uint64_t)kind << 56) ^ ((uint64_t)seen * 0x9e3779b97f4a7c15ull)
+static size_t site_slot(int kind, uint64_t key, int64_t seen, int64_t priced, FlowShare share, size_t cap) {
+    uint64_t z = key ^ ((uint64_t)kind << 56) ^ ((uint64_t)share << 48) ^ ((uint64_t)seen * 0x9e3779b97f4a7c15ull)
                  ^ ((uint64_t)priced * 0xc2b2ae3d27d4eb4full);
     z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
     z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
@@ -534,7 +527,7 @@ static const FlowCodeSite *flow_code_find(const FlowAcct *fam, int kind, uint64_
     const FlowCodeSite *c;
 
     if (!fam || !fam->codes.cap) return NULL;
-    for (c = *FlowCodeBuckets_at(&fam->codes, site_slot(kind, key, 0, 0, fam->codes.cap)); c; c = c->hnext)
+    for (c = *FlowCodeBuckets_at(&fam->codes, site_slot(kind, key, 0, 0, 0, fam->codes.cap)); c; c = c->hnext)
         if (c->kind == kind && c->key == key) return c;
     return NULL;
 }
@@ -546,7 +539,7 @@ static FlowCodeId *flow_code_id_of(int kind, uint64_t key) {
     size_t i;
 
     if (g_code_ids.cap)
-        for (d = *FlowCodeIdBuckets_at(&g_code_ids, site_slot(kind, key, 0, 0, g_code_ids.cap)); d; d = d->hnext)
+        for (d = *FlowCodeIdBuckets_at(&g_code_ids, site_slot(kind, key, 0, 0, 0, g_code_ids.cap)); d; d = d->hnext)
             if (d->kind == kind && d->key == key) return d;
     if (g_code_ids_n + 1 > g_code_ids.cap) {
         FlowCodeIdBuckets t = { NULL, 0 };
@@ -556,7 +549,7 @@ static FlowCodeId *flow_code_id_of(int kind, uint64_t key) {
         for (size_t j = 0; j < g_code_ids.cap; j++) {
             FlowCodeId *n = *FlowCodeIdBuckets_at(&g_code_ids, j);
             while (n) {
-                FlowCodeId *next = n->hnext, **head = FlowCodeIdBuckets_at(&t, site_slot(n->kind, n->key, 0, 0, t.cap));
+                FlowCodeId *next = n->hnext, **head = FlowCodeIdBuckets_at(&t, site_slot(n->kind, n->key, 0, 0, 0, t.cap));
                 n->hnext = *head; *head = n;
                 n = next;
             }
@@ -567,7 +560,7 @@ static FlowCodeId *flow_code_id_of(int kind, uint64_t key) {
     d = reclaim_calloc(1, sizeof *d);
     CHECK(d, "flow: OOM minting a code identity");
     d->kind = kind; d->key = key;
-    i = site_slot(kind, key, 0, 0, g_code_ids.cap);
+    i = site_slot(kind, key, 0, 0, 0, g_code_ids.cap);
     d->hnext = *FlowCodeIdBuckets_at(&g_code_ids, i); *FlowCodeIdBuckets_at(&g_code_ids, i) = d;
     g_code_ids_n++;
     return d;
@@ -580,7 +573,7 @@ static void flow_code_id_drop(FlowCodeId *d) {
     DCHECK(d->sites > 0, "a code identity lost a code site it does not count");
     if (--d->sites > 0) return;
     DCHECK(d->classes == 0, "a code identity lost its last code site with a standing class still over it");
-    for (pp = FlowCodeIdBuckets_at(&g_code_ids, site_slot(d->kind, d->key, 0, 0, g_code_ids.cap)); *pp != d;
+    for (pp = FlowCodeIdBuckets_at(&g_code_ids, site_slot(d->kind, d->key, 0, 0, 0, g_code_ids.cap)); *pp != d;
          pp = &(*pp)->hnext)
         DCHECK(*pp != NULL, "a code identity is missing from its chain");
     *pp = d->hnext;
@@ -603,7 +596,7 @@ static FlowCodeSite *flow_code_of(FlowAcct *fam, int kind, uint64_t key) {
         for (size_t j = 0; j < fam->codes.cap; j++) {
             FlowCodeSite *n = *FlowCodeBuckets_at(&fam->codes, j);
             while (n) {
-                FlowCodeSite *next = n->hnext, **head = FlowCodeBuckets_at(&t, site_slot(n->kind, n->key, 0, 0, t.cap));
+                FlowCodeSite *next = n->hnext, **head = FlowCodeBuckets_at(&t, site_slot(n->kind, n->key, 0, 0, 0, t.cap));
                 n->hnext = *head; *head = n;
                 n = next;
             }
@@ -616,15 +609,15 @@ static FlowCodeSite *flow_code_of(FlowAcct *fam, int kind, uint64_t key) {
     c->fam = fam; c->kind = kind; c->key = key;
     c->id = flow_code_id_of(kind, key);
     c->id->sites++;
-    i = site_slot(kind, key, 0, 0, fam->codes.cap);
+    i = site_slot(kind, key, 0, 0, 0, fam->codes.cap);
     c->hnext = *FlowCodeBuckets_at(&fam->codes, i); *FlowCodeBuckets_at(&fam->codes, i) = c;
     fam->codes_n++;
     return c;
 }
 
-/* The standing class (`kind`, `key`, `seen`, `priced`) in `fam`, minted on first use with no member; the caller
+/* The standing class (`kind`, `key`, `seen`, `priced`, `share`) in `fam`, minted on first use with no member; the caller
    stands a member in it at once (flow_site_join), since a class is freed at its last member's leaving. */
-static FlowSite *flow_site_of(FlowAcct *fam, int kind, uint64_t key, int64_t seen, int64_t priced) {
+static FlowSite *flow_site_of(FlowAcct *fam, int kind, uint64_t key, int64_t seen, int64_t priced, FlowShare share) {
     FlowCodeSite *code;
     FlowSite *st;
     size_t i;
@@ -633,9 +626,10 @@ static FlowSite *flow_site_of(FlowAcct *fam, int kind, uint64_t key, int64_t see
            "a code site was asked of a node that is not a family root, with a negative drive or priced count, or "
            "with a kind this ledger does not name — sites are the family's, and kind 0 is the one keyless site");
     if (fam->sites.cap) {
-        for (st = *FlowSiteBuckets_at(&fam->sites, site_slot(kind, key, seen, priced, fam->sites.cap)); st;
+        for (st = *FlowSiteBuckets_at(&fam->sites, site_slot(kind, key, seen, priced, share, fam->sites.cap)); st;
              st = st->hnext)
-            if (st->code->kind == kind && st->code->key == key && st->seen == seen && st->priced == priced)
+            if (st->code->kind == kind && st->code->key == key && st->seen == seen && st->priced == priced &&
+                st->share == share)
                 return st;
     }
     code = flow_code_of(fam, kind, key);
@@ -649,7 +643,7 @@ static FlowSite *flow_site_of(FlowAcct *fam, int kind, uint64_t key, int64_t see
             while (n) {
                 FlowSite *next = n->hnext;
                 FlowSite **head = FlowSiteBuckets_at(&t, site_slot(n->code->kind, n->code->key, n->seen, n->priced,
-                                                                    t.cap));
+                                                                    n->share, t.cap));
                 n->hnext = *head; *head = n;
                 n = next;
             }
@@ -659,8 +653,8 @@ static FlowSite *flow_site_of(FlowAcct *fam, int kind, uint64_t key, int64_t see
     }
     st = reclaim_calloc(1, sizeof *st);
     CHECK(st, "flow: OOM minting a standing class in a family's ledger");
-    st->fam = fam; st->code = code; st->seen = seen; st->priced = priced;
-    i = site_slot(kind, key, seen, priced, fam->sites.cap);
+    st->fam = fam; st->code = code; st->seen = seen; st->priced = priced; st->share = share;
+    i = site_slot(kind, key, seen, priced, share, fam->sites.cap);
     st->hnext = *FlowSiteBuckets_at(&fam->sites, i); *FlowSiteBuckets_at(&fam->sites, i) = st;
     fam->sites_n++;
     st->cnext = code->classes; st->cprev = NULL;
@@ -686,13 +680,13 @@ static void flow_site_leave(Flow *f) {
     DCHECK(st != NULL && st->members > 0, "a member left a class it does not stand in, or one counting no member");
     f->at = NULL;
     if (--st->members > 0) return;
-    DCHECK(!st->ix_bin && !st->ix_bmin && !st->ix_bnin && !st->ix_members && !st->ix_obin && !st->obs_max && !st->obs_min &&
-               st->obs_n == 0 && !st->sx_members[0] && !st->sx_bin[0] && !st->sx_members[1] && !st->sx_bin[1] &&
+    DCHECK(!st->ix_bin && !st->ix_bmin && !st->ix_bnin && !st->ix_members && !st->sx_members[0] && !st->sx_bin[0] && !st->sx_members[1] && !st->sx_bin[1] &&
                !st->sx_members[2] && !st->sx_bin[2],
            "a class lost its last member while still filed in the order's index — every member leaves the index "
            "before it leaves its class");
     for (pp = FlowSiteBuckets_at(&st->fam->sites,
-                                 site_slot(st->code->kind, st->code->key, st->seen, st->priced, st->fam->sites.cap));
+                                 site_slot(st->code->kind, st->code->key, st->seen, st->priced, st->share,
+                                           st->fam->sites.cap));
          *pp != st; pp = &(*pp)->hnext)
         DCHECK(*pp != NULL, "a class is missing from its family's chain");
     *pp = st->hnext;
@@ -729,6 +723,13 @@ static void acct_free_sites(FlowAcct *a) {
 /* Drop a reference: refcount--, free at zero, continue into `up`. A loop, not recursion: the ancestry is as deep as
    the fork tree, which an unknown-length walk makes as deep as the walk, and the C stack cannot be parked. The twin
    of cow_seg_unref / dec_seg_unref / cons_seg_unref. */
+/* Whether any of the order's heaps of this family holds a class. */
+static int acct_ix_filed(const FlowAcct *a) {
+    for (int s = 0; s < FLOW_SHARES_N; s++)
+        if (a->ix_sites[s] || a->ix_nsites[s] || a->ix_msites[s]) return 1;
+    return 0;
+}
+
 static void acct_unref(FlowAcct *a) {
     while (a && --a->refcount <= 0) {
         FlowAcct *up = a->up;
@@ -746,10 +747,7 @@ static void acct_unref(FlowAcct *a) {
         /* And the index holds nothing through it: a site leaves its family's heap with its last indexed member,
            and a family leaves the heaps over families with its last site, both before the departure that drops
            the last reference. */
-        DCHECK(!a->ix_sites && !a->ix_nsites && !a->ix_msites && !a->away_head && !a->obs_head && a->obs_n == 0 &&
-                   !a->ix_osites && !a->ix_omsites && !a->sx_sites[0] && !a->sx_sites[1] && !a->sx_sites[2] &&
-                   !a->fam_in[0] && !a->fam_in[1] && !a->fam_in[2] && !a->fam_in[3] && !a->fam_in[4] &&
-                   !a->fam_in[5],
+        DCHECK(!acct_ix_filed(a) && !a->away_head && !a->sx_sites[0] && !a->sx_sites[1] && !a->sx_sites[2],
                "a fork-tree node was freed while the order's index still links it — flow_remove takes a member out "
                "of the index before acct_depart, so a node reaching its free is no member's family");
         /* A root a search holds as a route stays for the candidate that may join it (flow_route_drop frees it). */
@@ -980,10 +978,8 @@ static void flow_ix_rekey(Flow *f);
 static void flow_ix_first_pick(Flow *f);
 static void flow_ix_site_sync(FlowSite *st);
 static int flow_priced(const Flow *f);
-static void flow_obs_unlink(Flow *f);
-static void flow_obs_site_sync(FlowSite *st);
-static int flow_outweighs_observed(const Flow *f);
-static void ix_set(FlowIxNode *n, double key, double x, double ikey, int64_t turn, uint64_t seq);
+static FlowShare flow_share_of(const Flow *f);
+static void ix_set(FlowIxNode *n, double key, double x, double ikey, int64_t turn, FlowBirth seq);
 static void ix_push(FlowIxNode **root, FlowIxNode *x);
 static void ix_unlink(FlowIxNode **root, FlowIxNode *x);
 /* The pager's indexes of written stubs (the flow_sx_* banner), forward-declared likewise: SX_BYTES holds those
@@ -995,19 +991,34 @@ static void flow_sx_insert(Flow *f, int k);
 static void flow_sx_remove(Flow *f, int k);
 static void flow_sx_site_sync(FlowSite *st, int k);
 static void flow_sx_leave(Flow *f);
-/* The heaps over families (the fam_* banner): FAM_MAX orders the families by their largest member, FAM_NEVER by
+/* The heaps over families (the fam_* banner): FAM_MAX + a share orders the families by their largest member in it, FAM_NEVER + a share by
    their heaviest never-dispatched one, FAM_TAIL by their least resident one, and FAM_SX + k by the lowest stub of
    the pager's index k. fam_refile re-files a family in each after its coordinate moved; fam_refile_clock re-files
    the families whose own ledger is added to the frontier's clock after the clock moved. */
-enum { FAM_MAX, FAM_NEVER, FAM_TAIL, FAM_SX };
+enum { FAM_MAX, FAM_NEVER = FLOW_SHARES_N, FAM_TAIL = 2 * FLOW_SHARES_N, FAM_SX = 3 * FLOW_SHARES_N };
 _Static_assert(FAM_SX + SX_N == FAM_K, "FlowAcct's per-heap arrays are sized for every heap over families");
 static double acct_family_coord(const FlowAcct *fam);
 static void fam_refile(FlowAcct *a);
 static void fam_refile_clock(void);
 static long g_fam_n[FAM_K];         /* the families each holds */
 static long g_sx_n[SX_N];           /* the stubs each holds */
-static long g_ix_n;           /* members in the index: the runnable order (flow_in_order) */
-static long g_ix_never_n;     /* …of those, the ones never dispatched (`picks == 0`) */
+static long g_ix_n[FLOW_SHARES_N];        /* members in the index, by share: the runnable order (flow_in_order) */
+static long g_ix_never_n[FLOW_SHARES_N];  /* …of those, the ones never dispatched (`picks == 0`) */
+static long share_sum(const long n[FLOW_SHARES_N]) {
+    long s = 0;
+
+    for (int k = 0; k < FLOW_SHARES_N; k++) s += n[k];
+    return s;
+}
+/* One division of the thread between two sides, 0 and 1 (flow_share_dispatch): the side served last, whether both
+   could run then, the work side 0 received beyond side 1, the largest step either was charged, what the side in
+   service ran since it took the thread, re-executions apart, and the re-executions with the most one turn ran. */
+typedef struct {
+    int now, contended;
+    int64_t lead, step_max, turn_new, turn_replay, replay_max;
+} ShareClock;
+static ShareClock g_share_own, g_share_rest;   /* the page's own run and the rest; in the rest, proofs and worlds */
+static int64_t g_share_work[FLOW_SHARES_N], g_share_contended_work[FLOW_SHARES_N];   /* lifetime */
 static uint64_t g_ix_seq;     /* the last treap sequence number flow_new gave a member; never reused */
 static Flow *g_owed_head;     /* the host-owed members, out of the index; see flow_owed_link */
 
@@ -1019,22 +1030,15 @@ static double flow_index_key(const Flow *f);
 /* The weight with the assumption term left out, for flow_fork_inherit's equality; defined beside flow_order_key. */
 static double flow_weight_observed(const Flow *f);
 
-/* The frontier's virtual time: SFQ's v(t), stored as a scalar because it must be readable when nothing is in service
- * (the frontier persists across slices and sessions).
- *
- * It is the largest `earned` ledger of an account standing on its own ledger (acct_on_ledger), raised where such an
- * account emits and where an account's first turn ends; between those events it is constant, so a newcomer's
- * placement is a fact rather than a race with its creation instant. An account owed its first turn reads the clock,
- * so its own ledger is not a term of it. It reads ledgers and not coordinates (`base + earned`): a clock following
- * coordinates would hand each newcomer every earlier newcomer's placement, compounding into a lead no account
- * produced. A dispatch does not write it: moving it to the winner's coordinate would lift every account the pick
- * compared against above the winner (see flow_set_running). It does not follow the aging down: a member given nothing
- * owes nothing for the work of the one being served.
- *
- * Every write raises the frontier generation, since the clock is a term of every account that reads it and the
- * preempt hook's rival cache is correct only if such a move arrives through the generation. Its origin is zero, and
- * it is read-only and O(1) at every reader, because acct_family_val is called once per member per pick and inside
- * DCHECK conditions. */
+/* The frontier's virtual time: SFQ's v(t), a scalar because it must be readable when nothing is in service (the
+ * frontier persists across slices and sessions). It is the largest coordinate (`base + earned`) of an account on its
+ * own ledger (acct_on_ledger), raised where such an account emits and where a first turn ends, and constant between,
+ * so a newcomer's placement is a fact rather than a race with its creation instant. `base` is a parked total on a
+ * restored account and 0 on every other, so no newcomer's placement compounds into the clock. A dispatch does not
+ * write it (see flow_set_running), and it does not follow the aging down: a member given nothing owes nothing for the
+ * work of the one being served. Every write raises the frontier generation, since the clock is a term of every account
+ * that reads it and the preempt hook's rival cache is correct only if such a move arrives through the generation. Its
+ * origin is zero, and it is read-only and O(1) at every reader, inside DCHECK conditions included. */
 static double g_vt;
 
 static double frontier_vt(void) {
@@ -1058,7 +1062,8 @@ static int acct_on_ledger(const FlowAcct *fam) { return fam->placed && !fam->fir
 static int acct_vt_leads(void) {
     int i;
     for (i = 0; i < g_flows_n; i++)
-        if (FLOW_AT(i)->family && acct_on_ledger(FLOW_AT(i)->family) && FLOW_AT(i)->family->earned > g_vt) return 0;
+        if (FLOW_AT(i)->family && acct_on_ledger(FLOW_AT(i)->family) &&
+            FLOW_AT(i)->family->base + FLOW_AT(i)->family->earned > g_vt) return 0;
     return 1;
 }
 
@@ -1070,20 +1075,18 @@ static void frontier_vt_serve(const Flow *f) {
     DCHECK(acct_on_ledger(f->family),
            "the frontier's clock was asked to follow an account that still reads the clock — an account stands on its "
            "ledger only once its first turn is served (flow_age_running) or a park restored it");
-    /* The account's own ledger, neither the queue weight (which carries the server's aging, so a newcomer would be
-       charged for the leader's debt, and a member given nothing owes nothing) nor its coordinate (whose `base` is a
-       placement, see the banner). */
-    v = f->family->earned;
+    /* The account's coordinate and not its queue weight, which carries the server's aging: a newcomer would be charged
+       for the leader's debt. */
+    v = f->family->base + f->family->earned;
     /* And the maximum over accounts, taken incrementally: SFQ's `max(v(t), F)` computed here rather than at every
-       arrival. `earned` is a ledger nothing decreases and an emission is its only writer, which calls this, so the
-       incremental maximum is exact; a cold-tier restore writes `base` and leaves it. */
+       arrival. Nothing decreases a coordinate on its ledger, and it is written by an emission and by the end of a first
+       turn, which both call this, so the incremental maximum is exact. */
     if (v > g_vt) { g_vt = v; fam_refile_clock(); }
-    /* The definition, asserted: `g_vt` is the largest ledger any account holds. It catches a second writer of
+    /* The definition, asserted: `g_vt` is the largest coordinate on a ledger. It catches a second writer of
        `earned` that does not serve the clock. O(members) and dev-only, as flow_is_min_weight, and paid once per
        emission rather than per pick. */
-    DCHECK(acct_vt_leads(), "an account holds an `earned` ledger above the frontier's clock — the clock must be "
-                            "the largest ledger any account holds, so a site credited an account without serving "
-                            "the clock");
+    DCHECK(acct_vt_leads(), "an account on its ledger stands above the frontier's clock — the clock must be the largest "
+                            "coordinate any such account holds, so a site credited an account without serving it");
     /* And moving the clock is a rank change, raised at the writer: this value is a term of every unplaced account's
        weight, and the preempt hook's rival cache is correct only if every such move arrives through the frontier
        generation (engine.c: "the eligible set the hook ranks against is the same one the pick used"). Raised on
@@ -1110,13 +1113,11 @@ static double acct_root_val(const FlowAcct *fam) {
            "an account that has never held the thread was credited an emission — only the running flow is credited "
            "and a dispatch places its account, so a detector credited a flow not in service or an account was "
            "un-placed");
-    /* An account owed its first turn holds no stored tag: a tag frozen at its first dispatch would be passed by
-       every finding the frontier makes while the account waits out the rest of a turn a fork or a park
-       interrupted, and the turn it was placed for would never be served. */
-    DCHECK(!fam->first_turn || fam->base == 0.0,
-           "an account owed its first turn holds a stored coordinate — it reads the frontier's clock until one quantum "
-           "of service ends the turn, so a stamp here is a placement the clock can run away from");
-    return (acct_on_ledger(fam) ? fam->base : frontier_vt()) + fam->earned;
+    /* An account owed its first turn reads the clock, or its parked total where that is larger: a tag frozen at its
+       first dispatch would be passed by every finding the frontier makes while the account waits out the rest of a
+       turn a fork or a park interrupted, and the turn it was placed for would never be served. */
+    if (acct_on_ledger(fam)) return fam->base + fam->earned;
+    return (fam->base > frontier_vt() ? fam->base : frontier_vt()) + fam->earned;
 }
 
 static double acct_family_val(const Flow *f) {
@@ -1147,24 +1148,18 @@ void flow_restore_reward(Flow *f, double val) {
            "directions, so the resumed frontier's order would fall back on registry position");
     /* A resume restores a coordinate, not earnings: the parked number is where this recipe stood when its session
        ended, and crediting it as `earned` would report last session's findings on the `self_emit` row and break the
-       census's emission identity; `base + earned` is unchanged. And it is a tag, placed by the statement that
-       writes it: `base` is read only once the account is placed, so writing the parked number without placing it
-       would rank the recipe at this session's clock.
-       Named residual. Not covered: a recipe parked before its first turn was served comes back placed and should come
-       back reading: cold.c parks such an account as `%.17g` of flow_reward (this session's clock reading), and it is
-       restored here as a frozen tag, so it re-enters at a foreign clock rather than tracking the one it now belongs to.
-       Correct for a member coming back that has earned. Next diff builds: a park record carrying `base`, `earned`, the
-       placement bit and the first-turn bit apart (cold.c's format and writer), so a rebuild restores a served account
-       at its tag and one still owed its turn reading the clock. Absence shows as: a resumed session reporting
-       `valUnplaced: 0` at its first census while rebuilt recipes stand, with `valMin` pinned at a coordinate no member
-       of this session was served at. */
-    f->family->base   = val;
-    f->family->placed = 1;
+       census's emission identity. It comes back owed a first turn like any arrival, read at the clock or at its parked
+       total, whichever is larger: so the most productive resumes first, and every other resumed member is dispatched
+       once the clock has reached that one, however far behind it was parked. After its turn it stands on its total.
+       Named residual. Not covered: a recipe parked before its first turn was served comes back with this clock's
+       reading as its total: cold.c parks such an account as `%.17g` of flow_reward. Next diff builds: a park record
+       carrying `base`, `earned` and the first-turn bit apart (cold.c's format and writer). Absence shows as: a resumed
+       member that never emitted standing beside the leader after its first turn. */
+    f->family->base       = val;
+    f->family->placed     = 1;
+    f->family->first_turn = 1;
     fam_refile(f->family);
-    /* The clock reads ledgers and this writes a coordinate, so the serve leaves the clock where it is; it is
-       called for the frontier generation, which a rebuild owes, since a member coming back at its own tag changes
-       the order. */
-    frontier_vt_serve(f);
+    frontier_rank_changed();
 }
 
 /* The ranking changed, so the running flow's claim on the thread may have: the value yield fires "the moment a
@@ -1497,10 +1492,9 @@ void flow_registry_init(const char *doc_name) {
            "registry without taking the first one down");
     /* And the order's index drained with it: every departure takes its member out (flow_remove), so a drained
        frontier leaves no family filed, no member counted and no host-owed member waiting to be re-admitted. */
-    DCHECK(g_ix_n == 0 && g_ix_never_n == 0 && g_owed_head == NULL && g_holds_n == 0 && g_sx_n[SX_BYTES] == 0 &&
-               g_sx_n[SX_CHAIN] == 0 && g_sx_n[SX_SHED] == 0 && g_fam_n[FAM_MAX] == 0 && g_fam_n[FAM_NEVER] == 0 &&
-               g_fam_n[FAM_TAIL] == 0 && g_fam_n[FAM_SX] == 0 && g_fam_n[FAM_SX + 1] == 0 &&
-               g_fam_n[FAM_SX + 2] == 0,
+    for (int k = 0; k < FAM_K; k++) DCHECK(g_fam_n[k] == 0, "the flow registry is coming up over a heap of families");
+    DCHECK(share_sum(g_ix_n) == 0 && share_sum(g_ix_never_n) == 0 && g_owed_head == NULL &&
+               g_holds_n == 0 && g_sx_n[SX_BYTES] == 0 && g_sx_n[SX_CHAIN] == 0 && g_sx_n[SX_SHED] == 0,
            "the flow registry is coming up over an order's index or a record index that still holds members — a "
            "departure that skipped flow_ix_remove or flow_holds_drop, whose nodes are about to be freed under it");
     DCHECK(g_flow_reg.n == 0, "the flow registry is coming up over pages its last frontier never freed");
@@ -1509,6 +1503,9 @@ void flow_registry_init(const char *doc_name) {
        first from-baseline flows at the coordinate another document's leader reached: a lifetime quantity read as
        an instant. */
     g_vt = 0.0;
+    g_share_own.now = g_share_rest.now = 0;
+    g_share_own.lead = g_share_own.turn_new = g_share_own.turn_replay = 0;
+    g_share_rest.lead = g_share_rest.turn_new = g_share_rest.turn_replay = 0;
     /* The world namespace comes up with the frontier: every flow added below is minted a world named by this
        document, and an unnamed world could not be reached from another instance. */
     world_registry_init(doc_name);
@@ -1804,6 +1801,37 @@ const Flow *flow_running_cascade_writes(uint64_t *gen)
     DCHECK(gen != NULL, "the running flow's cascade input generation was asked with nowhere to put it");
     *gen = g_running != NULL ? g_running->pc.cascade_inputs : 0;
     return g_running;
+}
+
+/* The last state named, and how many writes host time made to the baseline's, which every state includes: a name is both. */
+STATIC_TOKEN static uint64_t g_sheets_states;
+static uint32_t g_sheets_host_writes;
+
+void flow_sheets_state_own(Flow *f)
+{
+    f->sheets_state = ++g_sheets_states;
+}
+
+void flow_running_sheets_written(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    flow_running_cascade_written();
+    if (pc == NULL) {
+        g_sheets_host_writes++;
+        return;
+    }
+    pc->sheet_writes++;
+    flow_sheets_state_own(g_running);
+}
+
+bool flow_running_sheets(uint64_t *state, uint64_t *writes)
+{
+    if (g_running == NULL) return false;
+    DCHECK(g_sheets_states >> 40 == 0 && g_sheets_host_writes >> 24 == 0, "the names of the style sheets' states ran out");
+    *state = g_running->sheets_state << 24 | g_sheets_host_writes;
+    *writes = g_running->pc.sheet_writes;
+    return true;
 }
 
 void flow_running_tree_written(void)
@@ -2318,6 +2346,16 @@ void flow_cosource_add(Flow *f, const char *src)
     f->cand_con++;
 }
 
+void flow_serve_set(Flow *f, const char *method, const char *url, const char *src)
+{
+    DCHECK(f->cand_serve_url == NULL && method && *method && url && *url && src && *src,
+           "a candidate was given a second request its server answers, or one with no method, URL or source");
+    f->cand_serve_method = reclaim_strdup(method);
+    f->cand_serve_url = reclaim_strdup(url);
+    f->cand_serve_src = reclaim_strdup(src);
+    CHECK(f->cand_serve_method && f->cand_serve_url && f->cand_serve_src, "flow: OOM giving a candidate the request its server answers");
+}
+
 void flow_cosources_copy(Flow *dst, const Flow *src)
 {
     DCHECK(dst->cand_con == 0, "a candidate's co-sources were copied over ones it already had");
@@ -2328,6 +2366,7 @@ void flow_cosources_copy(Flow *dst, const Flow *src)
         dst->cand_head = reclaim_strdup(src->cand_head);
         CHECK(dst->cand_head, "flow: OOM copying a candidate's head");
     }
+    if (src->cand_serve_url) flow_serve_set(dst, src->cand_serve_method, src->cand_serve_url, src->cand_serve_src);
 }
 
 void flow_parse_add(Flow *f, char *base, char *input, char *out)
@@ -2384,7 +2423,10 @@ void flow_cosources_parse(Flow *f, const char *text)
     }
 }
 
-void flow_user_act_push(Flow *f, char *act, int at) { user_act_append(f, act, at, 0); }
+void flow_user_act_push(Flow *f, char *act, int at) {
+    user_act_append(f, act, at, 0);
+    flow_observed_class_moved(f);
+}
 
 void flow_recipe_act_push(Flow *f, const char *by, const char *kind, uint32_t doc, const char *target,
                           const char *detail, const char *readiness)
@@ -2446,7 +2488,10 @@ static void recipe_acts_release(Flow *f)
     f->recipe_acts = NULL;
     f->recipe_acts_n = 0;
 }
-void flow_attacker_act_push(Flow *f, char *act, int at) { user_act_append(f, act, at, 1); }
+void flow_attacker_act_push(Flow *f, char *act, int at) {
+    user_act_append(f, act, at, 1);
+    flow_observed_class_moved(f);
+}
 
 /* How many of the flow's acts a victim performs. */
 static int victim_acts(const Flow *f)
@@ -2472,6 +2517,17 @@ bool flow_act_asked(const Flow *f, const char *key)
 {
     for (int i = 0; i < f->acts_asked_n; i++) if (!strcmp(f->acts_asked[i], key)) return true;
     return false;
+}
+
+void flow_act_asked_drop(Flow *f, const char *key)
+{
+    int i = 0;
+
+    while (i < f->acts_asked_n && strcmp(f->acts_asked[i], key)) i++;
+    DCHECK(i < f->acts_asked_n, "an act question was taken back that the flow was not asked");
+    if (i == f->acts_asked_n) return;
+    free(f->acts_asked[i]);
+    f->acts_asked[i] = f->acts_asked[--f->acts_asked_n];
 }
 
 void flow_acts_asked_release(Flow *f)
@@ -2568,7 +2624,7 @@ void flow_site_bank_running(int64_t us) {
 
 /* The class `f` belongs in at code site (`kind`, `key`): its own drive count and priced decisions beside it. */
 static FlowSite *flow_site_for(Flow *f, int kind, uint64_t key) {
-    return flow_site_of(f->family, kind, key, f->orphan_seen, flow_priced(f));
+    return flow_site_of(f->family, kind, key, f->orphan_seen, flow_priced(f), flow_share_of(f));
 }
 
 /* The stand series of the members that have departed (flow.h's flow_stand_series), folded at flow_remove. */
@@ -2893,10 +2949,9 @@ void flow_retire_fitness(Flow *f) {
  * the flow builds afterwards declares itself forced rather than derived (a request carries the provenance of its
  * values; see `path_forced` in flow.h for why no value can answer it).
  *
- * It does not touch the frontier generation. A fork is rank-neutral, so both arms of a forced branch are worth
- * what their parent is worth at the branch; re-ranking here would price a property of the arm, the
- * reset-by-splitting this file forbids, and flow_fork_inherit's rank-neutrality equality would not catch it because
- * the quantity is not in the weight. Idempotent by the assignment: a path cannot un-take an arm. */
+ * It decides which share of the thread the flow draws on (flow_share_of) and is no term of the weight: a fork is
+ * rank-neutral, so both arms of a forced branch are worth what their parent is worth at the branch. Idempotent by
+ * the assignment: a path cannot un-take an arm. */
 void flow_mark_forced_arm(FlowForcedBy by) {
     /* No `if (g_running)` guard, for flow_age_running's reason: every caller marks a flow it stands in. decide.c's
        two decision seams (a bytecode branch, and a native operation's outcome fork over a machine's stated real
@@ -2918,7 +2973,7 @@ void flow_mark_forced_arm(FlowForcedBy by) {
             "— that producer is reachable in a session that explores nothing; make it unreachable there", (int)by);
     if (!g_running->path_forced) g_running->forced_by = by;
     g_running->path_forced = 1;
-    if (g_running->obs_in) flow_obs_unlink(g_running);
+    flow_observed_class_moved(g_running);
 }
 
 void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
@@ -2931,9 +2986,9 @@ void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
            "delivery or operation reached a timeline of the world the window shows");
     if (m.forced && !f->path_forced) f->forced_by = FLOW_FORCED_PEER;
     f->path_forced |= m.forced;
-    if (f->obs_in && f->path_forced) flow_obs_unlink(f);
     f->path_peer_pinned |= m.pinned;
     f->path_peer_driven |= m.driven;
+    flow_observed_class_moved(f);
 }
 
 int flow_path_driven(const Flow *f) {
@@ -2976,16 +3031,15 @@ int flow_path_victim_act(const Flow *f) {
 
 FlowPathMarks flow_path_marks(const Flow *f) {
     FlowPathMarks m = { flow_path_forced(f), f->forced_by, f->path_pinned, f->path_peer_driven, f->path_peer_pinned,
-                        -1, -1, NULL };
+                        -1, -1, NULL, FLOW_FORCED_NONE };
     return m;
 }
 
 int flow_assumed(const Flow *f) {
-    DCHECK(f->assumed_reads >= 0 && f->assumed_slots_n >= 0 && (f->assumed_slots_n == 0) == !f->assumed_slots &&
-           (f->assumed_slots_n == 0) == !f->assumed_slot_names && (f->assumed_reads == 0) == !f->assumed_read_names &&
-           (f->assumed_reads == 0) == !f->assumed_read_at,
-           "a flow's assumption count is negative, or a slot, name or cursor list and its length disagree");
-    return f->assumed_reads + f->assumed_slots_n;
+    DCHECK(f->assumed_slots_n >= 0 && (f->assumed_slots_n == 0) == !f->assumed_slots &&
+           (f->assumed_slots_n == 0) == !f->assumed_slot_names,
+           "a flow's assumption count is negative, or its slot or name list and its length disagree");
+    return f->assumed_slots_n;
 }
 
 int flow_against_env(const Flow *f) {
@@ -2998,68 +3052,128 @@ int flow_against_env(const Flow *f) {
    environment unknown's example. */
 static int flow_priced(const Flow *f) { return flow_assumed(f) + flow_against_env(f); }
 
-/* The observed class: a member whose path took no arm against its example, rests on no priced decision, and is
-   neither a drive nor an @S candidate, so its path is one the page's own run takes. The one predicate the census,
-   the pick ledger and the family's list below ask. */
+/* The observed class: a member whose path took no arm against its example, rests on no priced decision, carries no act
+   this tool performed, and is neither a drive nor an @S candidate, so its path is one the page's own run takes. The
+   one predicate the census, the pick ledger and the shares below ask. A member re-executing below its recorded
+   coordinate has not re-reached the arms that would say, so it is what it was when its rebuild began.
+   Named residual. Not covered: a parked recipe replayed under another build does not state the class its path had, so
+   it is not of the class until its replay ends. Next diff builds: the class in the recipe's record. Absence shows as:
+   a resumed page's own run waiting among the explored worlds. */
 static int flow_observed_class(const Flow *f) {
-    return !flow_path_forced(f) && flow_priced(f) == 0 && !f->orphan && f->cand_src == NULL;
+    if (flow_in_prefix(f)) return f->resume_observed;
+    return !flow_path_forced(f) && flow_priced(f) == 0 && !f->orphan && f->cand_src == NULL && f->user_acts_n == 0 &&
+           !f->path_peer_driven && !f->resume_stub;
 }
 
-/* A family's list of indexed observed-class members. flow_ix_insert links a member of the class and flow_ix_remove
-   unlinks it; a priced count that moves re-files the member through both, and a forced mark written on an indexed
-   member unlinks it here. The other two facts are written only on a member outside the index, which
-   flow_family_observed_walk asserts of every member it walks at a census. */
-static void flow_obs_link(Flow *f) {
-    FlowSite *st = f->at;
-    DCHECK(!f->obs_in && f->ix_in && f->family != NULL && flow_observed_class(f) && st != NULL &&
-               st->fam == f->family,
-           "a member was listed as observed-class twice, outside the index, without being of the class, or at a "
-           "class of another family");
-    f->obs_prev = NULL;
-    f->obs_next = f->family->obs_head;
-    if (f->obs_next) f->obs_next->obs_prev = f;
-    f->family->obs_head = f;
-    f->family->obs_n++;
-    f->obs_in = 1;
-    /* And in its class's two heaps by the fitness its index key holds, which flow_ix_rekey keeps fresh: a move of
-       the key re-files the member through flow_ix_remove and flow_ix_insert, which unlink and link it here. */
-    ix_set(&f->ix_ox, f->ix_t.key, f->ix_t.key, f->ix_t.key, 0, f->ix_t.seq);
-    ix_push(&st->obs_max, &f->ix_ox);
-    ix_set(&f->ix_on, -f->ix_t.key, -f->ix_t.key, -f->ix_t.key, 0, f->ix_t.seq);
-    ix_push(&st->obs_min, &f->ix_on);
-    st->obs_n++;
-    flow_obs_site_sync(st);
+int flow_observed(const Flow *f) { return flow_observed_class(f); }
+
+static FlowShare flow_share_of(const Flow *f) {
+    return flow_observed_class(f) ? FLOW_SHARE_OBSERVED : f->cand_src != NULL ? FLOW_SHARE_PROOF : FLOW_SHARE_EXPLORED;
 }
 
-static void flow_obs_unlink(Flow *f) {
-    DCHECK(f->obs_in && f->family != NULL && f->family->obs_n > 0 &&
-               (f->obs_prev != NULL || f->family->obs_head == f),
-           "a member left its family's observed-class list without standing on it");
-    if (f->obs_prev) f->obs_prev->obs_next = f->obs_next;
-    else f->family->obs_head = f->obs_next;
-    if (f->obs_next) f->obs_next->obs_prev = f->obs_prev;
-    f->obs_prev = f->obs_next = NULL;
-    f->family->obs_n--;
-    f->obs_in = 0;
-    /* Its class is the one it was linked at: every move of `at` takes the member out of the index first
-       (flow_site_move), which unlinks it here. */
-    {
-        FlowSite *st = f->at;
-        DCHECK(st != NULL && st->obs_n > 0 && st->obs_max != NULL && st->obs_min != NULL,
-               "an observed-class member left a class whose observed heaps do not hold it");
-        ix_unlink(&st->obs_max, &f->ix_ox);
-        ix_unlink(&st->obs_min, &f->ix_on);
-        st->obs_n--;
-        flow_obs_site_sync(st);
-    }
+const char *flow_forced_by_name(FlowForcedBy by) {
+    static const char *const NAME[FLOW_FORCED_BY_N] = {
+        [FLOW_FORCED_NONE] = "none", [FLOW_FORCED_BRANCH_ATTACKER] = "an arm over an attacker source",
+        [FLOW_FORCED_BRANCH_HELD] = "an arm over held state", [FLOW_FORCED_BRANCH_ENV] = "an arm over an environment value",
+        [FLOW_FORCED_BRANCH_ABSENT] = "an arm over absent state", [FLOW_FORCED_BRANCH_SERVED] = "an arm over a served value",
+        [FLOW_FORCED_BRANCH_ROOTLESS] = "an arm over a value with no root",
+        [FLOW_FORCED_UNSENT_REPLY] = "a reply no server sent", [FLOW_FORCED_DECLINE] = "a declined request's failure",
+        [FLOW_FORCED_DELIVERY] = "a delivery",
+        [FLOW_FORCED_PEER] = "a forced peer",
+    };
+
+    DCHECK((int)by >= 0 && by < FLOW_FORCED_BY_N && NAME[by], "a forced mark's producer has no name");
+    return NAME[by];
+}
+
+/* Why the running member is no longer of the observed class: the first of flow_observed_class's facts that says so. */
+static const char *flow_observed_left_why(const Flow *f) {
+    if (flow_path_forced(f)) return flow_forced_by_name((FlowForcedBy)f->forced_by);
+    if (flow_priced(f)) return "a priced decision";
+    if (f->orphan) return "a drive";
+    if (f->cand_src) return "an @S candidate";
+    if (f->user_acts_n) return "an act this tool performs";
+    if (f->path_peer_driven) return "a peer's drive";
+    return "a resume";
 }
 
 void flow_observed_class_moved(Flow *f) {
-    int want;
+    const FlowShare to = flow_share_of(f);
+
     DCHECK(f != NULL && flow_is_member(f), "a class fact was reported written on a flow outside the frontier");
-    want = f->ix_in && flow_observed_class(f);
-    if (want && !f->obs_in) flow_obs_link(f);
-    else if (!want && f->obs_in) flow_obs_unlink(f);
+    if (f->at->share == to) return;
+    if (f->at->share == FLOW_SHARE_OBSERVED && f == g_running) decide_note_observed_left(flow_observed_left_why(f));
+    flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
+}
+
+/* The shares' clock. While the page's own run and the rest both hold a member that can run, each receives half of the
+   work the instance does, whatever either holds and whatever it is worth: so the page's own run is never slower than
+   half of running alone, and the rest never loses more than half. In the rest, while proof searches and explored
+   worlds both hold one, each receives half of what the rest does. These are shares and not terms of the weight because
+   every arm of an attacker source is worth what the page's own run is (docs/spec/scheduler.md), so no weight tells one
+   from many: a page forks worlds faster than any one of them is served, and a sink already reached would wait for its
+   proof behind all of them.
+   `lead` is the work side 0 received beyond side 1. The side in service keeps the thread until it leads by a quantum
+   (side 0) or the lead is paid back (side 1), so the two alternate at the granularity the thread is handed out in and
+   one switch serves a quantum. A side that holds nobody runnable is owed nothing for that time: a lead against it ends
+   at the next dispatch, so a wake finds it due within one quantum. */
+
+/* Every step counts, a re-execution's too, because the thread is what is shared. But a turn ends only once it ran a
+   quantum past what it re-executed: memory pressure sells the member a turn ends on, and one whose whole turn was its
+   replay would be sold where the replay began, for ever. So the lead stays under a quantum, one step and one turn's
+   replay (share_clock_charge asserts it), and a park drops it. */
+static int share_clock_dispatch(ShareClock *c, int first, int second) {
+    const int was = c->now;
+
+    if (!first && c->lead < 0) c->lead = 0;
+    if (!second && c->lead > 0) c->lead = 0;
+    c->contended = first && second;
+    if (!c->contended) c->now = !first;
+    else if (c->turn_new >= ENGINE_QUANTUM_WORK) {
+        if (c->lead <= 0) c->now = 0;
+        else if (c->lead >= ENGINE_QUANTUM_WORK) c->now = 1;
+    }
+    if (c->now != was) c->turn_new = c->turn_replay = 0;
+    return c->now;
+}
+
+/* The share the next dispatch serves. */
+static FlowShare flow_share_dispatch(void) {
+    const int proof = g_ix_n[FLOW_SHARE_PROOF] > 0, explored = g_ix_n[FLOW_SHARE_EXPLORED] > 0;
+
+    if (share_clock_dispatch(&g_share_own, g_ix_n[FLOW_SHARE_OBSERVED] > 0, proof || explored) == 0)
+        return FLOW_SHARE_OBSERVED;
+    return share_clock_dispatch(&g_share_rest, proof, explored) == 0 ? FLOW_SHARE_PROOF : FLOW_SHARE_EXPLORED;
+}
+
+static void share_clock_charge(ShareClock *c, int64_t us, int replay) {
+    if (us > c->step_max) c->step_max = us;
+    if (replay) {
+        c->turn_replay += us;
+        if (c->turn_replay > c->replay_max) c->replay_max = c->turn_replay;
+    } else c->turn_new += us;
+    c->lead += c->now == 0 ? us : -us;
+    DCHECKF(!c->contended || llabs(c->lead) < ENGINE_QUANTUM_WORK + c->step_max + c->replay_max,
+            "a share of the thread leads the other by %lld units (of the %s), past a quantum, the largest step (%lld) "
+            "and the largest replay of one turn (%lld) — a step ran that flow_share_dispatch did not choose the share of",
+            (long long)c->lead, c == &g_share_own ? "page's own run and the rest" : "proof searches and the worlds",
+            (long long)c->step_max, (long long)c->replay_max);
+}
+
+/* `us` units the step just run did, against the share it was dispatched for; `replay` for a re-execution's. */
+static void flow_share_charge(int64_t us, int replay) {
+    const FlowShare s = g_share_own.now == 0 ? FLOW_SHARE_OBSERVED
+                        : g_share_rest.now == 0 ? FLOW_SHARE_PROOF : FLOW_SHARE_EXPLORED;
+
+    share_clock_charge(&g_share_own, us, replay);
+    if (s != FLOW_SHARE_OBSERVED) share_clock_charge(&g_share_rest, us, replay);
+    g_share_work[s] += us;
+    if (g_share_own.contended || (s != FLOW_SHARE_OBSERVED && g_share_rest.contended)) g_share_contended_work[s] += us;
+}
+
+void flow_share_spent(int64_t units) {
+    DCHECK(g_running != NULL && units >= 0, "work of no path was charged to no share, or for less than nothing");
+    flow_share_charge(units, 0);
 }
 
 /* The interned names of priced decisions (flow_priced_name), owned here and released by flow_registry_free. */
@@ -3093,17 +3207,6 @@ static void flow_name_push(const char ***names, int n, const char *name) {
     (*names)[n] = name;
 }
 
-/* Appends a priced read of `name` (interned) taken at decision cursor `at` to `f`'s reads. */
-static void flow_read_push(Flow *f, const char *name, int at) {
-    int *g;
-    DCHECK(at >= 0, "a priced read was taken at a negative decision cursor");
-    flow_name_push(&f->assumed_read_names, f->assumed_reads, name);
-    g = realloc(f->assumed_read_at, (size_t)(f->assumed_reads + 1) * sizeof *g);
-    CHECK(g, "flow: OOM recording a priced read's cursor");
-    f->assumed_read_at = g;
-    g[f->assumed_reads++] = at;
-}
-
 /* Appends `slot` and its interned `name` to one of a flow's priced slot lists (`*v`, `*names`, `*n`), which stay
    ascending because a flow's decisions are consumed in cursor order and a fork's sibling arm is the slot past
    every one its parent holds. */
@@ -3125,27 +3228,9 @@ static void flow_env_slot_push(Flow *f, int slot, const char *name) {
     flow_slot_push(&f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name);
 }
 
-/* The route's reads awaiting `f`'s replay lie among its reads. The cold tier restores the bounds with the record's
-   scalars ahead of the reads, so this is asked where the reads are installed or consumed, not of every count. */
-#define DCHECK_ROUTE_READS(f)                                                                                    \
-    DCHECKF((f)->route_reads_lo <= (f)->route_reads_hi && (f)->route_reads_hi <= (f)->assumed_reads,            \
-            "a flow's route reads awaiting its replay span %d to %d of its %d reads", (f)->route_reads_lo,       \
-            (f)->route_reads_hi, (f)->assumed_reads)
-
-/* Copies `src`'s priced reads into `sib`, which holds none: a fork and an arrival on a snapshot inherit them, with
-   the route's decisions still awaiting their replay, since the arm resumes where `src` stands and re-meets them. */
-static void flow_reads_inherit(Flow *sib, const Flow *src) {
-    DCHECK(sib->assumed_reads == 0 && !sib->assumed_read_names, "a flow inherited priced reads twice");
-    for (int i = 0; i < src->assumed_reads; i++) flow_read_push(sib, src->assumed_read_names[i], src->assumed_read_at[i]);
-    sib->route_reads_lo = src->route_reads_lo;
-    sib->route_reads_hi = src->route_reads_hi;
-    sib->route_slots_end = src->route_slots_end;
-}
-
 int flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud) {
     int i;
     DCHECK(f != NULL && visit != NULL, "a flow's priced decisions were enumerated of no flow or with no visitor");
-    for (i = 0; i < f->assumed_reads; i++) visit(FLOW_PRICED_READ, f->assumed_read_names[i], ud);
     for (i = 0; i < f->assumed_slots_n; i++) visit(FLOW_PRICED_ASSUMED_ARM, f->assumed_slot_names[i], ud);
     for (i = 0; i < f->env_slots_n; i++) visit(FLOW_PRICED_ENV_ARM, f->env_slot_names[i], ud);
     return flow_priced(f);
@@ -3153,7 +3238,6 @@ int flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const cha
 
 const char *flow_priced_token(FlowPricedKind kind) {
     switch (kind) {
-    case FLOW_PRICED_READ:        return "absent-read";
     case FLOW_PRICED_ASSUMED_ARM: return "absent-arm";
     case FLOW_PRICED_ENV_ARM:     return "environment-arm";
     }
@@ -3194,24 +3278,28 @@ char **flow_priced_set(const Flow *f, int *n) {
     return a.e;
 }
 
-int flow_priced_log(const Flow *f) {
-    int r = 0, a = 0, v = 0, set = 0;
+int flow_priced_log(Flow *f) {
+    int a = f->priced_log.slots, v = f->priced_log.env, set = f->priced_log.set;
 
-    /* A read stands at the cursor of the next decision, so it precedes the slot of its own number. */
-    while (r < f->assumed_reads || a < f->assumed_slots_n || v < f->env_slots_n) {
-        const int rat = r < f->assumed_reads ? f->assumed_read_at[r] : INT_MAX;
+    DCHECKF(a <= f->assumed_slots_n && v <= f->env_slots_n, "a path's assumption set covers %d and %d slots of its %d "
+            "and %d", a, v, f->assumed_slots_n, f->env_slots_n);
+    while (a < f->assumed_slots_n || v < f->env_slots_n) {
         const int aat = a < f->assumed_slots_n ? f->assumed_slots[a] : INT_MAX;
         const int vat = v < f->env_slots_n ? f->env_slots[v] : INT_MAX;
-        const FlowPricedKind kind = rat <= aat && rat <= vat ? FLOW_PRICED_READ
-                                  : aat <= vat ? FLOW_PRICED_ASSUMED_ARM : FLOW_PRICED_ENV_ARM;
-        const char *name = kind == FLOW_PRICED_READ ? f->assumed_read_names[r++]
-                         : kind == FLOW_PRICED_ASSUMED_ARM ? f->assumed_slot_names[a++] : f->env_slot_names[v++];
+        const FlowPricedKind kind = aat <= vat ? FLOW_PRICED_ASSUMED_ARM : FLOW_PRICED_ENV_ARM;
+        const char *name = kind == FLOW_PRICED_ASSUMED_ARM ? f->assumed_slot_names[a++] : f->env_slot_names[v++];
 
         set = assumption_log_extend(set, &(WitEntry){ .what = WIT_PRICED, .subject = (char *)name,
                                                       .value = (char *)flow_priced_token(kind) });
     }
+    f->priced_log.set = set;
+    f->priced_log.slots = a;
+    f->priced_log.env = v;
     return set;
 }
+
+/* `f`'s priced lists lost a decision, or took one under those its assumption set covers. */
+static void flow_priced_log_drop(Flow *f) { memset(&f->priced_log, 0, sizeof f->priced_log); }
 
 /* A priced count moved: the member stands in the class of its new count at the same code site, which moves no
    service, since the service is the code site's. */
@@ -3219,14 +3307,12 @@ static void flow_priced_moved(Flow *f) {
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 
-void flow_priced_restore(Flow *f, int nr, const char *const *rn, const int *ra, int ns, const int *sl,
-                         const char *const *sn, int ne, const int *el, const char *const *en) {
-    DCHECK(f->assumed_reads == 0 && f->assumed_slots_n == 0 && f->env_slots_n == 0,
+void flow_priced_restore(Flow *f, int ns, const int *sl, const char *const *sn, int ne, const int *el,
+                         const char *const *en) {
+    DCHECK(f->assumed_slots_n == 0 && f->env_slots_n == 0,
            "a restored member's priced decisions were installed over ones it holds");
-    for (int i = 0; i < nr; i++) flow_read_push(f, flow_priced_name(rn[i]), ra[i]);
     for (int i = 0; i < ns; i++) flow_assumed_slot_push(f, sl[i], flow_priced_name(sn[i]));
     for (int i = 0; i < ne; i++) flow_env_slot_push(f, el[i], flow_priced_name(en[i]));
-    DCHECK_ROUTE_READS(f);
     flow_priced_moved(f);
 }
 
@@ -3277,62 +3363,36 @@ static int flow_slot_truncate(int **v, const char ***names, int *n, int c) {
     return 1;
 }
 
-void flow_note_assumed_read(const char *name) {
-    Flow *f = g_running;
-    const char *in;
-    DCHECK(f != NULL, "an assumed read was recorded with no flow running");
-    in = flow_priced_name(name);
-    DCHECK_ROUTE_READS(f);
-    /* The replay re-runs the route's reads in the order the route ran them, so the next one awaiting it is the
-       only one this read can be. */
-    if (f->route_reads_lo < f->route_reads_hi && f->assumed_read_names[f->route_reads_lo] == in) {
-        f->route_reads_lo++;
-        return;
-    }
-    flow_read_push(f, in, decide_cursor());
-    flow_priced_moved(f);
-}
-
 void flow_note_assumed_slot(int slot, const char *name) {
     Flow *f = g_running;
     DCHECK(f != NULL, "an assumed decision slot was recorded with no flow running");
     if (flow_slot_note(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, slot, name,
-                       f->route_slots_end))
+                       f->route_slots_end)) {
+        if (f->assumed_slots[f->assumed_slots_n - 1] != slot) flow_priced_log_drop(f);
         flow_priced_moved(f);
+    }
 }
 
 void flow_note_env_slot(int slot, const char *name) {
     Flow *f = g_running;
     DCHECK(f != NULL, "an env decision slot was recorded with no flow running");
-    if (flow_slot_note(&f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name, f->route_slots_end))
+    if (flow_slot_note(&f->env_slots, &f->env_slot_names, &f->env_slots_n, slot, name, f->route_slots_end)) {
+        if (f->env_slots[f->env_slots_n - 1] != slot) flow_priced_log_drop(f);
         flow_priced_moved(f);
+    }
 }
 
 void flow_priced_truncate(int c) {
     Flow *f = g_running;
-    int a, e, k, w;
+    int a, e;
     DCHECK(f != NULL && c >= 0, "a priced-slot truncation was asked with no flow running or below slot 0");
-    DCHECK_ROUTE_READS(f);
     a = flow_slot_truncate(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, c);
     e = flow_slot_truncate(&f->env_slots, &f->env_slot_names, &f->env_slots_n, c);
     if (f->route_slots_end > c) f->route_slots_end = c;
-    /* The route's reads still awaiting the replay that the route took past slot `c` go; the rest keep their
-       order, which is the order the replay re-meets them in, and the reads this run appended after them stay. */
-    for (k = w = f->route_reads_lo; k < f->assumed_reads; k++) {
-        if (k < f->route_reads_hi && f->assumed_read_at[k] > c) continue;
-        f->assumed_read_names[w] = f->assumed_read_names[k];
-        f->assumed_read_at[w++] = f->assumed_read_at[k];
+    if (a || e) {
+        flow_priced_log_drop(f);
+        flow_priced_moved(f);
     }
-    if (w < k) {
-        f->route_reads_hi -= k - w;
-        f->assumed_reads = w;
-        if (!w) {
-            free(f->assumed_read_names); f->assumed_read_names = NULL;
-            free(f->assumed_read_at); f->assumed_read_at = NULL;
-        }
-        DCHECK_ROUTE_READS(f);
-    }
-    if (a || e || w < k) flow_priced_moved(f);
 }
 
 void flow_born_cut(int c) {
@@ -3346,7 +3406,6 @@ void flow_born_cut(int c) {
 }
 
 struct FlowPricedRoute {
-    const char **rn; int *ra; int nr;
     int *sl; const char **sn; int ns;
     int *el; const char **en; int ne;
 };
@@ -3365,14 +3424,6 @@ FlowPricedRoute *flow_priced_freeze(const Flow *f) {
     FlowPricedRoute *r = calloc(1, sizeof *r);
     CHECK(r, "flow: OOM freezing a route's priced decisions");
     DCHECK(flow_assumed(f) >= 0 && flow_against_env(f) >= 0, "a route was frozen off a flow whose priced lists disagree");
-    if (f->assumed_reads) {
-        r->rn = malloc((size_t)f->assumed_reads * sizeof *r->rn);
-        r->ra = malloc((size_t)f->assumed_reads * sizeof *r->ra);
-        CHECK(r->rn && r->ra, "flow: OOM freezing a route's priced decisions");
-        memcpy(r->rn, f->assumed_read_names, (size_t)f->assumed_reads * sizeof *r->rn);
-        memcpy(r->ra, f->assumed_read_at, (size_t)f->assumed_reads * sizeof *r->ra);
-    }
-    r->nr = f->assumed_reads;
     flow_priced_copy(&r->sl, &r->sn, f->assumed_slots, f->assumed_slot_names, f->assumed_slots_n);
     r->ns = f->assumed_slots_n;
     flow_priced_copy(&r->el, &r->en, f->env_slots, f->env_slot_names, f->env_slots_n);
@@ -3382,11 +3433,11 @@ FlowPricedRoute *flow_priced_freeze(const Flow *f) {
 
 void flow_priced_route_free(FlowPricedRoute *r) {
     if (!r) return;
-    free(r->rn); free(r->ra); free(r->sl); free(r->sn); free(r->el); free(r->en);
+    free(r->sl); free(r->sn); free(r->el); free(r->en);
     free(r);
 }
 
-int flow_priced_route_assumed(const FlowPricedRoute *r) { return r->nr + r->ns; }
+int flow_priced_route_assumed(const FlowPricedRoute *r) { return r->ns; }
 int flow_priced_route_env(const FlowPricedRoute *r) { return r->ne; }
 
 /* Takes the slots of `v`/`n` (`k` of them, ascending) into one of `f`'s slot lists, which holds a subset of them: an
@@ -3414,18 +3465,7 @@ static void flow_priced_take_slots(int **fv, const char ***fn, int *fk, const in
 }
 
 void flow_priced_take_route(Flow *f, const FlowPricedRoute *r) {
-    int held = f->assumed_reads;
-    DCHECK(r != NULL && f->cand_payload != NULL && f->route_reads_lo == f->route_reads_hi,
-           "a route's priced decisions were given to no candidate, or to one already awaiting a route's reads");
-    DCHECKF(held <= r->nr, "an arm born on a route holds %d priced reads where the route held %d — the snapshot it "
-                           "resumes is the route's earlier instant, whose reads are a prefix of the route's", held, r->nr);
-    for (int i = 0; i < held; i++)
-        DCHECK(f->assumed_read_names[i] == r->rn[i] && f->assumed_read_at[i] == r->ra[i],
-               "an arm born on a route holds a priced read the route's own reads do not hold at that position");
-    for (int i = held; i < r->nr; i++) flow_read_push(f, r->rn[i], r->ra[i]);
-    f->route_reads_lo = held;
-    f->route_reads_hi = r->nr;
-    DCHECK_ROUTE_READS(f);
+    DCHECK(r != NULL && f->cand_payload != NULL, "a route's priced decisions were given to no candidate");
     flow_priced_take_slots(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, r->sl, r->sn, r->ns);
     flow_priced_take_slots(&f->env_slots, &f->env_slot_names, &f->env_slots_n, r->el, r->en, r->ne);
     {
@@ -3434,6 +3474,7 @@ void flow_priced_take_route(Flow *f, const FlowPricedRoute *r) {
         if (r->ne && r->el[r->ne - 1] + 1 > end) end = r->el[r->ne - 1] + 1;
         f->route_slots_end = end;
     }
+    flow_priced_log_drop(f);
     flow_priced_moved(f);
 }
 
@@ -3495,7 +3536,7 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
        at the call site produces one. */
     DCHECK(us >= 0, "a negative thread-time charge reached the WFQ — the aging clock must be monotonic, and a "
                     "negative charge would raise the flow's weight");
-    /* Re-execution below the recorded coordinate moves the path's counters and is charged to nothing: the work is
+    /* Re-execution below the recorded coordinate moves the path's counters and is charged to no account: the work is
        the recipe's, charged when the path first ran it. A step that opens below the coordinate is uncharged whole.
        Named residual. Not covered: the part of such a step past the coordinate. Next diff builds: the step's charge
        split at the coordinate. Absence shows as: a rebuilt member's charged work short of its departure's
@@ -3504,16 +3545,21 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
         DCHECKF(g_running->site_banked >= 0 && g_running->site_banked <= us,
                 "a re-execution step banked %lld units to sites of the %lld it ran",
                 (long long)g_running->site_banked, (long long)us);
+        flow_share_charge(us, 1);
         g_running->pc.path_work += ran;
         if (g_running->pc.rereach_path != 0 && g_running->pc.path_work >= g_running->pc.rereach_path)
             g_running->pc.rereach_path = 0;   /* the re-reaching arm has climbed back to its ask */
         g_running->pc.framed_work += ran - frameless;
         flow_prefix_charge(g_running->at->code, us - g_running->site_banked);
         g_running->site_banked = 0;
-        if (!flow_in_prefix(g_running)) flow_ix_rekey(g_running);   /* its sale exemption ended */
+        if (!flow_in_prefix(g_running)) {   /* its sale exemption ended, and its path says which share it draws on */
+            flow_observed_class_moved(g_running);
+            flow_ix_rekey(g_running);
+        }
         flow_resume_reach(g_running);
         return 0;
     }
+    flow_share_charge(us, 0);
     /* The account both halves land on, asserted before either reads it: the own half is read over the account's
        silence window (FlowAcct's `emit_gen`), so the first statement dereferences the family pointer. */
     DCHECK(g_running->family != NULL && g_running->family->up == NULL,
@@ -3555,7 +3601,6 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
     /* The first turn ends at one quantum of the family's service, Level 1's unit of a pull: the placement
        is forgiven and the account stands on what it emitted. A rank change, so the order is told. */
     if (g_running->family->first_turn && g_running->family->fam_work >= ENGINE_QUANTUM_WORK) {
-        DCHECK(g_running->family->base == 0.0, "an account ended its first turn holding a stored coordinate");
         g_running->family->first_turn = 0;
         fam_refile(g_running->family);
         /* It now stands on its ledger, which the clock's maximum reads from here on; the serve raises the rank
@@ -3694,11 +3739,11 @@ void flow_credit_pick(Flow *f) {
         g_assumed_first_picks += flow_assumed(f) > 0;
     }
     f->picks++;
-    if (flow_outweighs_observed(f)) g_priced_over_observed++;
     /* And the same event counted for the life of the instance: a member that departs takes its share of the
        per-member total with it, so the sum over standing members is a gauge and a difference of two gauges is not
        a number of dispatches. Counted on the one line every dispatch passes. */
     g_picks_total++;
+    g_observed_picks_total += f->at->share == FLOW_SHARE_OBSERVED;
     /* And the subset that reached a member with an empty JavaScript execution context stack; see
        `g_unframed_picks_total` for why the census's gauge cannot answer this and why the increment is in the same
        block as its total. The predicate is the one flow_checkpoint_due and the census's job and delivery arms
@@ -3788,7 +3833,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
            sib->cand_replay == 0.0 && sib->cand_replay_of == 0 && sib->cand_replay_arms == 0 &&
            sib->cand_surv == 0.0 && sib->cand_rung == 0 && sib->path_forced == 0 && sib->forced_by == 0 &&
            sib->path_pinned == 0 && sib->path_peer_driven == 0 && sib->path_peer_pinned == 0 &&
-           sib->assumed_reads == 0 && sib->assumed_slots_n == 0 && sib->env_slots_n == 0,
+           sib->assumed_slots_n == 0 && sib->env_slots_n == 0,
            "a forked sibling was credited, charged, dispatched or decided before inheriting its parent's account — "
            "the inheritance assigns every one of these fields, and `picks` must still be zero because no dispatch "
            "may precede it");
@@ -3828,6 +3873,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
                sib->trail_seen == 0,
            "a forked sibling ran, parked or took a reply before inheriting its parent's path");
     sib->pc = parent->pc;
+    sib->sheets_state = parent->sheets_state;
     sib->park_slots = parent->park_slots;
     sib->trail = reply_trail_share(parent->trail);
     sib->trail_seen = parent->trail_seen;
@@ -3877,13 +3923,14 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     DCHECK((at_branch.assumed_slot >= 0 || at_branch.env_slot >= 0) == (at_branch.priced_name != NULL),
            "a fork's priced arm and its name disagree — engine_prepare_fork interns the name exactly when decide.c "
            "prices the sibling's arm");
-    flow_reads_inherit(sib, parent);
+    sib->route_slots_end = parent->route_slots_end;   /* the arm resumes where `parent` stands and re-meets them */
     for (int i = 0; i < parent->assumed_slots_n; i++)
         flow_assumed_slot_push(sib, parent->assumed_slots[i], parent->assumed_slot_names[i]);
     if (at_branch.assumed_slot >= 0) flow_assumed_slot_push(sib, at_branch.assumed_slot, at_branch.priced_name);
     for (int i = 0; i < parent->env_slots_n; i++)
         flow_env_slot_push(sib, parent->env_slots[i], parent->env_slot_names[i]);
     if (at_branch.env_slot >= 0) flow_env_slot_push(sib, at_branch.env_slot, at_branch.priced_name);
+    sib->priced_log = parent->priced_log;   /* over a prefix of the lists the two share */
     /* And the site, the optimism term's operand: the arm stands at its parent's code site, in the family it just
        joined, so both read one service count and the fork moves nothing; in its parent's class unless its own arm
        is priced. The keyless class flow_new stood it in is freed as the arm leaves it, if it was the last there. */
@@ -3895,15 +3942,14 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
        forcing is what makes most siblings. It is not in the equality below, since `path_forced` is not a weight
        term; the precondition (the sibling has decided nothing yet) and the equality (nothing entered the weight
        unnoticed) are what bracket it. engine.c grades every request built past it PROV_FORCED rather than
-       PROV_DERIVED, so the engine carries per flow the bit separating the arm a real browser would take from an arm
-       this solver forced, and uses it to label, never to order. A weight term reading it would differ across the two
-       arms of a forced branch (the arm taken against the example is marked, its sibling is not) and fire the
-       equality below, so ordering by it is a decision about what fork-neutrality covers, every arm or every arm the
-       run did not contradict, to be made in the scheduler's rule and not inside a weight term.
+       PROV_DERIVED. It decides the share the arm draws on (flow_share_of), which is taken once the assembly is
+       complete (flow_assembly_end); a weight term reading it would differ across the two arms of a forced branch and
+       fire the equality below.
        Read at the branch (`at_branch`), not off the parent now: a snapshot fork is assembled after the parent's
-       branch has marked its own arm. */
-    sib->path_forced = at_branch.forced;
-    sib->forced_by = at_branch.forced_by;
+       branch has marked its own arm. The sibling's own arm is stated with it (`against`), so an arm its example
+       contradicts never draws on the page's own run's share, not even for the step that re-executes the branch. */
+    sib->path_forced = at_branch.forced || at_branch.against != FLOW_FORCED_NONE;
+    sib->forced_by = at_branch.forced ? at_branch.forced_by : at_branch.against;
     /* And the witness mark with it, for the same reason: a witness the parent had chosen is one the arm computes
        from too, and a sibling born clean of it would claim its addresses rest on the document's own bytes. Not in
        the equality, for `path_forced`'s reason. */
@@ -3949,13 +3995,28 @@ void flow_assembly_begin(Flow *f) {
     g_flows_assembling++;
 }
 
-void flow_assembly_end(Flow *f) {
+/* The member's date (FlowBirth) becomes `path`, its path's work at the fork it just made. */
+static void flow_redate(Flow *f, int64_t path) {
+    const int in = f->ix_in;
+
+    DCHECKF((FlowBirth)path << 64 >= (f->ix_t.seq >> 64) << 64,
+            "a member forked at path work %lld, behind the fork it was last dated at", (long long)path);
+    if (in) flow_ix_remove(f);
+    f->ix_t.seq = (FlowBirth)path << 64 | (uint64_t)f->ix_t.seq;
+    if (in) flow_ix_insert(f);
+}
+
+void flow_assembly_end(Flow *f, Flow *parent) {
     DCHECK(f != NULL && f->assembling && !f->ix_in && !flow_host_owed(f),
            "a sibling's assembly ended on a flow that was not being assembled, or one something indexed or marked "
            "host-owed mid-assembly");
     f->assembling = 0;
     g_flows_assembling--;
+    DCHECK(f->ix_t.seq >> 64 == 0 && f->pc.path_work >= 0, "a member's birth was dated twice");
+    f->ix_t.seq |= (FlowBirth)f->pc.path_work << 64;
+    flow_observed_class_moved(f);   /* what the assembly copied after the site: the marks, a drive, a payload, the acts */
     flow_ix_insert(f);
+    flow_redate(parent, f->pc.path_work);
 }
 
 int flow_assembling(void) { return g_flows_assembling; }
@@ -4189,12 +4250,11 @@ static long g_rebuilt, g_resume_stubs, g_resume_stubs_rebuilt;
 
 /* `f`'s flow-record scalars (FLOW_RECORD_SCALARS) at a fresh member's value, for a rebuild whose replay re-derives
    them from its recipe: each counts or marks what the member's path did. Kept: `owed` (asserted clear by the
-   caller), `paint_owed` (the host's ask for a picture, not the path's), the recipe route's read and slot marks
-   (`route_reads_lo`, `route_reads_hi`, `route_slots_end`), the drive's wait (`orphan_claim_at`, `orphan_want`,
+   caller), `paint_owed` (the host's ask for a picture, not the path's), the recipe route's slot mark
+   (`route_slots_end`), the drive's wait (`orphan_claim_at`, `orphan_want`,
    `orphan_seated`; flow_drive_waits_again and the seat write it), and `orphan_seen`, a count of the product. */
 static void flow_record_scalars_restart(Flow *f) {
-    const Flow kept = { .owed = f->owed, .paint_owed = f->paint_owed, .route_reads_lo = f->route_reads_lo,
-                        .route_reads_hi = f->route_reads_hi, .route_slots_end = f->route_slots_end,
+    const Flow kept = { .owed = f->owed, .paint_owed = f->paint_owed, .route_slots_end = f->route_slots_end,
                         .orphan_claim_at = f->orphan_claim_at, .orphan_want = f->orphan_want,
                         .orphan_seated = f->orphan_seated, .orphan_seen = f->orphan_seen };
 
@@ -4203,7 +4263,6 @@ static void flow_record_scalars_restart(Flow *f) {
 #undef FLOW_SCALAR_RESTART
     f->timers_at_step_end = -1;   /* flow_new's: no step has ended */
     f->owed = kept.owed; f->paint_owed = kept.paint_owed;
-    f->route_reads_lo = kept.route_reads_lo; f->route_reads_hi = kept.route_reads_hi;
     f->route_slots_end = kept.route_slots_end;
     f->orphan_claim_at = kept.orphan_claim_at; f->orphan_want = kept.orphan_want;
     f->orphan_seated = kept.orphan_seated; f->orphan_seen = kept.orphan_seen;
@@ -4225,6 +4284,7 @@ void flow_rebuild_begin(Flow *f) {
                    (i == 0 || (f->agents[i].realm == NULL && JS_IsUndefined(f->agents[i].program))),
                "an unwritten stub's agent holds a frame, parks, jobs, or a realm or program the bulk gives back");
     flow_ix_remove(f);
+    f->resume_observed = (unsigned char)flow_observed_class(f);
     reached = flow_in_prefix(f) ? f->resume_pc : f->pc;
     f->cold = 0;
     f->bulk_released = 0;
@@ -4233,6 +4293,7 @@ void flow_rebuild_begin(Flow *f) {
        are path state and restart as a class; the few that are not the path's are kept by name below. */
     flow_record_scalars_restart(f);
     f->n_agents = 1;
+    f->sheets_state = 0;
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
@@ -4247,11 +4308,11 @@ void flow_rebuild_begin(Flow *f) {
     f->person.done = 0;   /* and performs the person's acts, where its path did */
     f->spin_row = 0; f->last_compiled = -1;
     f->orphan_walk_gen = 0; f->orphan_walk_coord = 0;
-    free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
+    free(f->assumed_slots); free(f->assumed_slot_names);
     free(f->env_slots); free(f->env_slot_names);
-    f->assumed_reads = 0; f->assumed_read_names = NULL; f->assumed_read_at = NULL;
     f->assumed_slots = NULL; f->assumed_slot_names = NULL; f->assumed_slots_n = 0;
     f->env_slots = NULL; f->env_slot_names = NULL; f->env_slots_n = 0;
+    flow_priced_log_drop(f);
     flow_paid_unref(f);
     for (int k = 0; k < f->user_acts_n; k++) free(f->user_acts[k]);
     free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);
@@ -4275,6 +4336,7 @@ void flow_rebuild_begin(Flow *f) {
     f->history_floor = ++g_history_epoch;
     if (f->resume_stub) { f->resume_stub = 0; g_resume_stubs_rebuilt++; }
     else { f->rebuilt = 1; g_rebuilt++; }
+    flow_observed_class_moved(f);
 }
 
 void flow_resume_stub(Flow *f) {
@@ -4289,6 +4351,7 @@ void flow_resume_stub(Flow *f) {
     f->resume_stub = 1;
     g_cold_n++;
     g_resume_stubs++;
+    flow_observed_class_moved(f);
     flow_ix_insert(f);
     frontier_rank_changed();
 }
@@ -4377,6 +4440,7 @@ static FlowParkReads flow_park_reads(const Flow *f) {
     r.cand_con = f->cand_con;
     r.cand_lead = f->cand_lead;
     r.cand_head = f->cand_head;
+    r.cand_serve_url = f->cand_serve_url;
     r.orphan_chain = f->orphan_chain;
     r.orphan_chain_n = f->orphan_chain_n;
     r.family = f->family;
@@ -4391,7 +4455,7 @@ int flow_park_reads_unchanged(const Flow *f) {
 #endif
 
 #if APICLIENT_DEV
-static struct { double w, x, ikey; int64_t turn; uint64_t seq; } g_sale_key;
+static struct { double w, x, ikey; int64_t turn; FlowBirth seq; } g_sale_key;
 static void flow_sale_key_read(const Flow *f, __typeof__(g_sale_key) *k);
 #endif
 
@@ -4469,8 +4533,15 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
 /* The part of a release a park record does not read (flow.h): the compile, the continuations and frames, the
    other agents' realms, the owed replies, the heap delta and the DOM head and base, and the pin blob. */
 void flow_orphan_walk_end(JSContext *ctx, Flow *f) {
-    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
-    f->orphan_walk = NULL;
+    JSRuntime *rt = JS_GetRuntime(ctx);
+
+    JS_OrphanWalkFree(rt, f->orphan_walk);
+    JS_OrphanWalkFree(rt, f->orphan_kept);
+    JS_OrphanTakerFree(rt, f->orphan_taker);
+    JS_OrphanListFree(rt, f->orphan_list);
+    f->orphan_walk = f->orphan_kept = NULL;
+    f->orphan_taker = NULL;
+    f->orphan_list = NULL;
 }
 
 void flow_release_bulk(JSContext *ctx, Flow *f) {
@@ -4823,6 +4894,8 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
     }
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
                  delivery_compose_bytes(f->compose) + c_alloc_block(f->cand_head) +
+                 c_alloc_block(f->cand_serve_method) + c_alloc_block(f->cand_serve_url) +
+                 c_alloc_block(f->cand_serve_src) +
                  flow_strv_blocks(f->cand_dsrc, f->cand_dn) +
                  flow_strv_blocks(f->cand_dval, f->cand_dn) +
                  flow_strv_blocks(f->cand_gsrc, f->cand_gn) + flow_strv_blocks(f->cand_gval, f->cand_gn) +
@@ -4848,7 +4921,6 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
                   flow_strv_blocks(f->user_acts, f->user_acts_n) + c_alloc_block(f->user_act_at) +
                   c_alloc_block(f->user_act_attacker) + flow_strv_blocks(f->acts_asked, f->acts_asked_n) +
                   c_alloc_block(f->assumed_slots) + c_alloc_block(f->assumed_slot_names) +
-                  c_alloc_block(f->assumed_read_names) + c_alloc_block(f->assumed_read_at) +
                   c_alloc_block(f->env_slots) +
                   c_alloc_block(f->env_slot_names) + c_alloc_block(f->holds);
 }
@@ -4947,10 +5019,7 @@ void flow_registry_free(JSContext *ctx) {
 #endif
     /* Every take a survivor rests inside ends unfinished before any survivor is released: a release frees the DOM
        nodes its flow created, whose wrappers another survivor's resting reach can hold marks on. */
-    for (int i = 0; i < g_flows_n; i++) {
-        JS_OrphanWalkFree(JS_GetRuntime(ctx), FLOW_AT(i)->orphan_walk);
-        FLOW_AT(i)->orphan_walk = NULL;
-    }
+    for (int i = 0; i < g_flows_n; i++) flow_orphan_walk_end(ctx, FLOW_AT(i));
     while (g_flows_n) {
         /* And which arm of `g_departures` this one is, raised on the line that performs it and above the
            dev/release split because the departure happens in both. See g_departures_teardown. */
@@ -5136,6 +5205,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->val = 0.0; f->work = 0; f->work_gen = 0; f->visits = 0; f->orphan_seen = 0;
     f->park_slots = 0; f->trail = NULL; f->trail_seen = 0;
     f->serial = (uint64_t)g_flows_created;
+    f->sheets_state = 0;
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
@@ -5180,9 +5250,9 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     member_put(&g_members, f);
     g_flows_n++;
     f->ix_t.seq = ++g_ix_seq;   /* the treap's search tie-break, unique for the instance's life */
-    if (under == NULL) f->acct->founder = f->ix_t.seq;
+    if (under == NULL) f->acct->founder = g_ix_seq;
     /* And it stands at its family's keyless site: it has decided nothing yet. */
-    flow_site_join(f, flow_site_of(f->family, 0, 0, 0, 0));
+    flow_site_join(f, flow_site_of(f->family, 0, 0, 0, 0, FLOW_SHARE_OBSERVED));
     /* And into the order's index under the family and site above: a newcomer is runnable (calloc leaves no
        host-owed mark), and a fork's assembly re-indexes it at its parent's site once flow_fork_inherit is done. */
     flow_ix_insert(f);
@@ -6640,6 +6710,8 @@ static double flow_optimism_unpriced(const Flow *f) {
 int64_t flow_optimism_den(const Flow *f) {
     int64_t least = FLOW_PRICED_WORK * f->at->priced;
 
+    if (least) least += f->at->code->served / FLOW_PRICED_LEVEL;
+
     return ENGINE_PULL_WORK * (1 + f->at->seen) + (f->at->code->served > least ? f->at->code->served : least);
 }
 
@@ -6707,7 +6779,7 @@ double flow_distance(const Flow *f) {
    precondition. */
 uint64_t flow_birth_seq(const Flow *f) {
     DCHECK(f != NULL && f->ix_t.seq != 0, "a birth sequence was asked of no member, or of one flow_new never stamped");
-    return f->ix_t.seq;
+    return (uint64_t)f->ix_t.seq;
 }
 
 
@@ -6819,12 +6891,13 @@ static double flow_family_coord(const Flow *f) {
 /* The order's key. The weight is composed in the order the index bounds it: the family's coordinate plus `x`, the
    site's optimism weighted by the member's key (site_key). The partial values are kept, because rounding can make
    two members with unequal operands weigh one double: a tie in the weight goes to the larger site-relative `x`, then
-   the larger key, then the lesser turn (flow_service_notch), and only an exact tie in all four goes to the older
-   member by birth sequence, the queue's oldest-arm-first order. */
+   the larger key, then the lesser turn (flow_service_notch), and only an exact tie in all four goes to the member of
+   the earlier date (FlowBirth), the shortest path first. */
 typedef struct {
     double w, x, ikey;
     int64_t turn;
-    uint64_t seq;
+    FlowBirth seq;
+    FlowShare share;   /* no part of the order inside a share; residency reads it (flow_residency_cmp) */
 } FlowOrderKey;
 
 static FlowOrderKey flow_order_key(const Flow *f) {
@@ -6834,6 +6907,7 @@ static FlowOrderKey flow_order_key(const Flow *f) {
     o.w = flow_family_coord(f) + o.x;
     o.turn = flow_service_notch(f);
     o.seq = f->ix_t.seq;
+    o.share = f->at->share;
     return o;
 }
 
@@ -6870,6 +6944,13 @@ static int flow_order_cmp(const FlowOrderKey *a, const FlowOrderKey *b) {
     return 0;
 }
 
+/* The order memory is kept in, over the shares: the observed class above the proof searches above the explored
+   worlds, since the fewer a share's members are the sooner it hands each the thread, and each share in its own order. */
+static int flow_residency_cmp(const FlowOrderKey *a, const FlowOrderKey *b) {
+    if (a->share != b->share) return a->share < b->share ? 1 : -1;
+    return flow_order_cmp(a, b);
+}
+
 static int flow_order_above(const Flow *a, const Flow *b) {
     FlowOrderKey ka = flow_order_key(a), kb = flow_order_key(b);
     return flow_order_cmp(&ka, &kb) > 0;
@@ -6896,59 +6977,6 @@ double flow_weight(const Flow *f) {
     return flow_order_key(f).w;
 }
 
-/* Lifetime: the asks of flow_family_observed, the heap roots they read, and the most observed members one ask
-   was answered over, published as `observedAsks`, `observedReads` and `observedAskMembersMax`. */
-static int64_t g_obs_asks, g_obs_reads, g_obs_ask_members_max;
-int64_t flow_observed_asks(void) { return g_obs_asks; }
-int64_t flow_observed_reads(void) { return g_obs_reads; }
-int64_t flow_observed_ask_members_max(void) { return g_obs_ask_members_max; }
-
-/* The largest optimism and the least weight among `fam`'s indexed observed-class members, through whichever of
-   `x_max` and `w_min` is not NULL; answers how many stand. Read off the roots of the family's two observed heaps:
-   a member's weight is the family's coordinate plus its optimism, and a sum with one operand fixed is monotone
-   under rounding to nearest, so the least weight is the coordinate plus the least optimism to the bit.
-   flow_ix_check asserts both against a walk of the list. */
-static long flow_family_observed(const FlowAcct *fam, double *x_max, double *w_min) {
-    DCHECK(fam != NULL && fam->up == NULL, "the observed class was asked of a node that is not a family root");
-    DCHECK((fam->obs_n > 0) == (fam->ix_osites != NULL) && (fam->ix_osites != NULL) == (fam->ix_omsites != NULL),
-           "a family's observed-class count and its two observed heaps disagree — a class is filed in both exactly "
-           "while it holds an observed member");
-    g_obs_asks++;
-    if (fam->obs_n > g_obs_ask_members_max) g_obs_ask_members_max = fam->obs_n;
-    if (fam->obs_n == 0) return 0;
-    if (x_max) { *x_max = fam->ix_osites->key; g_obs_reads++; }
-    if (w_min) { *w_min = acct_family_coord(fam) + -fam->ix_omsites->key; g_obs_reads++; }
-    return fam->obs_n;
-}
-
-#if APICLIENT_DEV
-/* flow_family_observed's oracle, a walk of the family's list with flow_order_key and nothing else: what
-   flow_ix_check compares the heaps' answer with at every census. */
-static long flow_family_observed_walk(const FlowAcct *fam, double *x_max, double *w_min) {
-    long n = 0;
-
-    for (const Flow *o = fam->obs_head; o; o = o->obs_next, n++) {
-        FlowOrderKey k = flow_order_key(o);
-
-        DCHECK(o->ix_in && o->obs_in && o->family == fam && flow_observed_class(o),
-               "a family's observed-class list holds a member outside the index, of another family, or no longer "
-               "of the class — a writer of the drive mark or the candidate payload did not report it "
-               "(flow_observed_class_moved)");
-        if (n == 0 || k.x > *x_max) *x_max = k.x;
-        if (n == 0 || k.w < *w_min) *w_min = k.w;
-    }
-    DCHECK(n == fam->obs_n, "a family's observed-class count and its list's length disagree");
-    return n;
-}
-#endif
-
-/* Whether `f` is a priced member weighing strictly more than an indexed observed-class member of its family. */
-static int flow_outweighs_observed(const Flow *f) {
-    double w_min = 0.0;
-
-    return flow_priced(f) > 0 && flow_family_observed(f->family, NULL, &w_min) > 0 && w_min < flow_order_key(f).w;
-}
-
 void flow_pick_terms(const Flow *f, FlowPickTerms *t) {
     const long rank_changes = g_rank_changes;
     FlowOrderKey k;
@@ -6957,7 +6985,7 @@ void flow_pick_terms(const Flow *f, FlowPickTerms *t) {
                f->at != NULL,
            "the pick ledger asked for the terms of a flow that is not a member standing at a site in a family");
     k = flow_order_key(f);
-    t->w = k.w; t->x = k.x; t->ikey = k.ikey; t->turn = k.turn; t->seq = k.seq;
+    t->w = k.w; t->x = k.x; t->ikey = k.ikey; t->turn = k.turn; t->seq = (uint64_t)k.seq;
     t->coord = flow_family_coord(f);
     t->reward = acct_family_val(f);
     t->fam_notch = flow_family_notch(f);
@@ -6985,8 +7013,8 @@ void flow_pick_terms(const Flow *f, FlowPickTerms *t) {
     if (flow_path_forced(f)) t->cls |= FLOW_PICK_CLS_FORCED;
     t->forced_by = f->forced_by;
     if (flow_observed_class(f)) t->cls |= FLOW_PICK_CLS_OBSERVED;
-    t->obs_x = 0.0;
-    t->obs_present = flow_family_observed(f->family, &t->obs_x, NULL) > 0;
+    t->obs_present = f->family->ix_sites[FLOW_SHARE_OBSERVED] != NULL;
+    t->obs_x = t->obs_present ? f->family->ix_sites[FLOW_SHARE_OBSERVED]->key : 0.0;
     /* The order's own composition, so a term added to flow_order_key and not read here fires. */
     DCHECKF(t->coord + t->x == t->w && t->w == flow_weight(f),
             "a member's pick-ledger terms do not recompose its weight (coord %.17g + x %.17g, weight %.17g) — "
@@ -7028,7 +7056,7 @@ static int ix_above(const FlowIxNode *a, const FlowIxNode *b) {
     return a->seq < b->seq;
 }
 
-static void ix_set(FlowIxNode *n, double key, double x, double ikey, int64_t turn, uint64_t seq) {
+static void ix_set(FlowIxNode *n, double key, double x, double ikey, int64_t turn, FlowBirth seq) {
     DCHECK(key == key && x == x && ikey == ikey && turn >= 0,
            "a key entered the order's index as NaN or with a negative turn — NaN compares false both ways, so the "
            "heap order and every bound read through it would be undefined, and a turn is a count of quanta");
@@ -7170,12 +7198,13 @@ static void ix_t_remove(FlowIxTreap **root, FlowIxTreap *x) {
    the families that could answer it. A family's coordinate is its own once it stands on its ledger (acct_on_ledger)
    and moves only where fam_refile is called. Before that it is the frontier's clock plus what the family has
    earned, and the clock moves for all of them at once. So each heap has three groups: families on their ledger;
-   families at the clock with nothing earned, whose coordinate is one number, a common addend that leaves their
-   order alone when it moves; and families at the clock with something earned, whose different sums can round
-   together, re-filed when the clock moves (fam_refile_clock). */
+   families whose coordinate is the clock itself, a common addend that leaves their order alone when it moves; and
+   families before their ledger with something earned, whose different sums can round together, or parked above the
+   clock (flow_restore_reward), re-filed when the clock moves (fam_refile_clock). */
 enum { FG_LEDGER, FG_CLOCK, FG_EARNED, FG_N };
 static FamNode *g_fam[FAM_K][FG_N];
 
+#define SX_SITE(n, k) ((FlowSite *)((char *)(n) - offsetof(FlowSite, ix_sxb) - (size_t)(k) * sizeof(FlowIxNode)))
 static FlowAcct *fam_of(FamNode *n, int k) {
     return (FlowAcct *)((char *)n - offsetof(FlowAcct, fam_n) - (size_t)k * sizeof(FamNode));
 }
@@ -7184,12 +7213,12 @@ static int fam_group(const FlowAcct *a) {
     if (acct_on_ledger(a)) return FG_LEDGER;
     DCHECK(a->fam_work < FLOW_SERVICE_WORK, "a family that reads the frontier's clock has aged a notch — its first "
                                             "turn ends at the quantum the notch is counted in");
-    return a->earned == 0.0 ? FG_CLOCK : FG_EARNED;
+    return a->earned == 0.0 && a->base <= g_vt ? FG_CLOCK : FG_EARNED;
 }
 
 static FlowIxNode *fam_top(const FlowAcct *a, int k) {
-    return k == FAM_MAX ? a->ix_sites : k == FAM_NEVER ? a->ix_nsites : k == FAM_TAIL ? a->ix_msites
-                                                                                    : a->sx_sites[k - FAM_SX];
+    return k < FAM_NEVER ? a->ix_sites[k - FAM_MAX] : k < FAM_TAIL ? a->ix_nsites[k - FAM_NEVER]
+         : k < FAM_SX ? a->ix_msites[k - FAM_TAIL] : a->sx_sites[k - FAM_SX];
 }
 
 /* The key family `a` stands at in heap `k`: its site heap's root composed at its coordinate, as the queries compose
@@ -7199,8 +7228,10 @@ static FlowOrderKey fam_key(const FlowAcct *a, int k) {
     double c = acct_family_coord(a);
     FlowOrderKey o = { 0 };
     DCHECK(t != NULL, "a family is compared in a heap over families whose question it holds no site for");
-    if (k == FAM_TAIL) { o.w = t->key - c; o.x = t->key; }
-    else if (k == FAM_NEVER) { o.w = c + t->key; o.x = t->key; }
+    if (k >= FAM_SX) { o.w = c + t->key; o.x = t->key; o.ikey = t->ikey; o.turn = t->turn; o.seq = t->seq;
+                       o.share = SX_SITE(t, k - FAM_SX)->share; }
+    else if (k >= FAM_TAIL) { o.w = t->key - c; o.x = t->key; }
+    else if (k >= FAM_NEVER) { o.w = c + t->key; o.x = t->key; }
     else { o.w = c + t->x; o.x = t->x; o.ikey = t->ikey; o.turn = t->turn; o.seq = t->seq; }
     return o;
 }
@@ -7208,8 +7239,7 @@ static FlowOrderKey fam_key(const FlowAcct *a, int k) {
 /* Whether `a` stands nearer the root of heap `k` than `b`: the larger key, and for the pager's the lesser. */
 static int fam_first(const FamNode *a, const FamNode *b, int k) {
     FlowOrderKey x = fam_key(fam_of((FamNode *)a, k), k), y = fam_key(fam_of((FamNode *)b, k), k);
-    int c = flow_order_cmp(&x, &y);
-    return k >= FAM_SX ? c < 0 : c > 0;
+    return k >= FAM_SX ? flow_residency_cmp(&x, &y) < 0 : flow_order_cmp(&x, &y) > 0;
 }
 
 /* Meld two of heap `k`'s, as ix_meld_by does; its depth is the two right spines', logarithmic in the heap. */
@@ -7281,58 +7311,37 @@ static void fam_refile_clock(void) {
    with that class's turn and age), so it bounds every member standing there. */
 static void flow_ix_site_sync(FlowSite *st) {
     FlowAcct *fam = st->fam;
+    const FlowShare s = st->share;
     const FlowIxNode *own[3] = { &st->ix_b, &st->ix_bn, &st->ix_bm };
-    const FlowIxNode *was[3] = { fam->ix_sites, fam->ix_nsites, fam->ix_msites };
-    if (st->ix_bin) { ix_unlink(&fam->ix_sites, &st->ix_b); st->ix_bin = 0; }
-    if (st->ix_bmin) { ix_unlink(&fam->ix_msites, &st->ix_bm); st->ix_bmin = 0; }
-    if (st->ix_bnin) { ix_unlink(&fam->ix_nsites, &st->ix_bn); st->ix_bnin = 0; }
+    const int heap[3] = { FAM_MAX + (int)s, FAM_NEVER + (int)s, FAM_TAIL + (int)s };
+    const FlowIxNode *was[3] = { fam->ix_sites[s], fam->ix_nsites[s], fam->ix_msites[s] };
+    if (st->ix_bin) { ix_unlink(&fam->ix_sites[s], &st->ix_b); st->ix_bin = 0; }
+    if (st->ix_bmin) { ix_unlink(&fam->ix_msites[s], &st->ix_bm); st->ix_bmin = 0; }
+    if (st->ix_bnin) { ix_unlink(&fam->ix_nsites[s], &st->ix_bn); st->ix_bnin = 0; }
     if (st->ix_members) {
         const FlowIxTreap *t = st->ix_members;
         double x = site_key(st, t->max);
         ix_set(&st->ix_b, x, x, t->max, t->maxturn, t->floor);
-        ix_push(&fam->ix_sites, &st->ix_b); st->ix_bin = 1;
+        ix_push(&fam->ix_sites[s], &st->ix_b); st->ix_bin = 1;
         /* And in the tail heap, keyed on the negated site-relative half over the treap's smallest resident key,
            so the max-heap's order is the ascending order of the site's least resident member. */
         if (t->min < INFINITY) {
             ix_set(&st->ix_bm, -site_key(st, t->min), -site_key(st, t->min), -site_key(st, t->min), 0, 0);
-            ix_push(&fam->ix_msites, &st->ix_bm); st->ix_bmin = 1;
+            ix_push(&fam->ix_msites[s], &st->ix_bm); st->ix_bmin = 1;
         }
         if (t->nmax > -INFINITY) {
             ix_set(&st->ix_bn, site_key(st, t->nmax), 0.0, 0.0, 0, 0);
-            ix_push(&fam->ix_nsites, &st->ix_bn); st->ix_bnin = 1;
+            ix_push(&fam->ix_nsites[s], &st->ix_bn); st->ix_bnin = 1;
         }
     }
-    for (int k = FAM_MAX; k <= FAM_TAIL; k++)
-        if (fam_top(fam, k) != was[k] || was[k] == own[k]) fam_file(fam, k);
-    /* A move of the site's service moves its observed members' optimism with every other member's. */
-    flow_obs_site_sync(st);
-}
-
-/* Re-file a class in its family's two observed heaps after its observed members or its code site's service moved:
-   keyed on the optimism at its largest fitness, and on the negated optimism at its smallest, which bound its
-   observed members from above and below since site_key is non-decreasing in the fitness. */
-static void flow_obs_site_sync(FlowSite *st) {
-    FlowAcct *fam = st->fam;
-    if (st->ix_obin) {
-        ix_unlink(&fam->ix_osites, &st->ix_ob); ix_unlink(&fam->ix_omsites, &st->ix_obm); st->ix_obin = 0;
-    }
-    DCHECK((st->obs_n > 0) == (st->obs_max != NULL) && (st->obs_max != NULL) == (st->obs_min != NULL),
-           "a class's observed count and its two observed heaps disagree — the three move together in flow_obs_link "
-           "and flow_obs_unlink");
-    if (st->obs_max) {
-        double hi = site_key(st, st->obs_max->key), lo = site_key(st, -st->obs_min->key);
-        ix_set(&st->ix_ob, hi, hi, hi, 0, 0);
-        ix_push(&fam->ix_osites, &st->ix_ob);
-        ix_set(&st->ix_obm, -lo, -lo, -lo, 0, 0);
-        ix_push(&fam->ix_omsites, &st->ix_obm);
-        st->ix_obin = 1;
-    }
+    for (int k = 0; k < 3; k++)
+        if (fam_top(fam, heap[k]) != was[k] || was[k] == own[k]) fam_file(fam, heap[k]);
 }
 
 /* splitmix64's finaliser: a class node's treap priority from its first member's sequence number, so the treap's
    shape is a function of which members it holds. A representative that hands its node on hands its priority. */
-static uint64_t ix_t_prio(uint64_t seq) {
-    uint64_t z = seq + 0x9e3779b97f4a7c15ull;
+static uint64_t ix_t_prio(FlowBirth seq) {
+    uint64_t z = (uint64_t)seq + 0x9e3779b97f4a7c15ull;
     z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
     z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
     return z ^ (z >> 31);
@@ -7398,6 +7407,9 @@ static void flow_ix_insert(Flow *f) {
     DCHECK(st->fam == f->family,
            "a member stands at a site in another family's ledger — flow_stand_at and the fork resolve a site in the "
            "member's own family, so the index would file this member's bound under another family's coordinate");
+    DCHECK(st->share == flow_share_of(f),
+           "a member enters the order's index standing in the other share's class — a writer of a fact "
+           "flow_observed_class reads did not report it (flow_observed_class_moved)");
     ix_t_stamp(f);
     c = ix_t_find(st->ix_members, &f->ix_t);
     if (!c) {
@@ -7412,10 +7424,9 @@ static void flow_ix_insert(Flow *f) {
     if (f->picks == 0) c->nnever++;
     ix_class_crown(&st->ix_members, IX_TREAP_FLOW(c));
     f->ix_in = 1;
-    g_ix_n++;
-    if (f->picks == 0) g_ix_never_n++;
+    g_ix_n[st->share]++;
+    if (f->picks == 0) g_ix_never_n[st->share]++;
     flow_ix_site_sync(st);
-    if (flow_observed_class(f)) flow_obs_link(f);
 }
 
 static void flow_ix_remove(Flow *f) {
@@ -7424,7 +7435,6 @@ static void flow_ix_remove(Flow *f) {
     DCHECK(f != NULL && f->ix_in && f->family != NULL && (f->acct || f->acct_up) && f->at != NULL,
            "a member left the order's index without standing in it — the index holds the members not host-owed, so "
            "this member's mark and its index state came apart");
-    if (f->obs_in) flow_obs_unlink(f);
     st = f->at;
     c = ix_t_find(st->ix_members, &f->ix_t);
     DCHECK(c != NULL, "an indexed member's class is not in its site's treap — its stored tuple moved without a "
@@ -7435,8 +7445,8 @@ static void flow_ix_remove(Flow *f) {
     if (c->ncls == 0) ix_t_remove(&st->ix_members, c);
     else ix_class_crown(&st->ix_members, IX_TREAP_FLOW(c));
     f->ix_in = 0;
-    g_ix_n--;
-    if (f->picks == 0) g_ix_never_n--;
+    g_ix_n[st->share]--;
+    if (f->picks == 0) g_ix_never_n[st->share]--;
     flow_ix_site_sync(st);
 }
 
@@ -7465,7 +7475,7 @@ static void flow_ix_first_pick(Flow *f) {
     c = ix_t_find(f->at->ix_members, &f->ix_t);
     DCHECK(c != NULL && c->nnever > 0, "a member's first dispatch reached a class counting none undispatched");
     c->nnever--;
-    g_ix_never_n--;
+    g_ix_never_n[f->at->share]--;
     ix_t_fix_up(c);
     flow_ix_site_sync(f->at);
 }
@@ -7480,16 +7490,19 @@ static void flow_ix_first_pick(Flow *f) {
    families in heaps over families (the fam_* banner). A site's optimism moves with its code site's
    service (flow_code_charge re-files it); a member's key and turn with flow_ix_rekey's writers. The nodes are
    embedded, so no step allocates. */
-#define SX_SITE(n, k) ((FlowSite *)((char *)(n) - offsetof(FlowSite, ix_sxb) - (size_t)(k) * sizeof(FlowIxNode)))
 #define SX_FLOW(n, k) ((Flow *)((char *)(n) - offsetof(Flow, ix_sx) - (size_t)sx_node(k) * sizeof(FlowIxNode)))
+
+/* A node's share as a number, greater for the share kept in memory longer (flow_residency_cmp). */
+static double sx_share(const FlowSite *st) { return (double)(FLOW_SHARES_N - 1 - (int)st->share); }
 
 /* Index `k`'s node in a member: SX_SHED's populations and SX_BYTES's are disjoint, so they share the first. */
 static int sx_node(int k) { return k == SX_SHED ? SX_BYTES : k; }
 
-/* Whether `a` ranks strictly below `b` in the order, over a node's copy of the key: the optimism (`key`, for a
-   member its fitness key, whose optimism is monotone in it), the fitness key, the greater turn, the younger
-   member. */
+/* Whether `a` ranks strictly below `b` in the residency order, over a node's copy of the key: the share (`x`,
+   sx_share), the optimism (`key`, for a member its fitness key, whose optimism is monotone in it), the fitness key,
+   the greater turn, the younger member. */
 static int sx_first(const FlowIxNode *a, const FlowIxNode *b) {
+    if (a->x != b->x) return a->x < b->x;
     if (a->key != b->key) return a->key < b->key;
     if (a->ikey != b->ikey) return a->ikey < b->ikey;
     if (a->turn != b->turn) return a->turn > b->turn;
@@ -7507,7 +7520,7 @@ static void flow_sx_site_sync(FlowSite *st, int k) {
         const FlowIxNode *r = st->sx_members[k];
         double x = site_key(st, r->ikey);
 
-        ix_set(&st->ix_sxb[k], x, x, r->ikey, r->turn, r->seq);
+        ix_set(&st->ix_sxb[k], x, sx_share(st), r->ikey, r->turn, r->seq);
         ix_push_by(&fam->sx_sites[k], &st->ix_sxb[k], sx_first);
         st->sx_bin[k] = 1;
     }
@@ -7530,7 +7543,7 @@ static void flow_sx_insert(Flow *f, int k) {
            "a member entered one of the pager's indexes twice, or is not of its population, or stands at no site "
            "of its own family, or its first node is filed in the index it shares it with");
     key = flow_index_key(f);
-    ix_set(&f->ix_sx[sx_node(k)], key, key, key, flow_service_notch(f), f->ix_t.seq);
+    ix_set(&f->ix_sx[sx_node(k)], key, sx_share(f->at), key, flow_service_notch(f), f->ix_t.seq);
     ix_push_by(&f->at->sx_members[k], &f->ix_sx[sx_node(k)], sx_first);
     f->sx_in[k] = 1;
     g_sx_n[k]++;
@@ -7590,14 +7603,14 @@ int flow_ranks_below(const Flow *a, const Flow *b) {
                                             "are one member");
     ka = flow_order_key(a);
     kb = flow_order_key(b);
-    return flow_order_cmp(&ka, &kb) < 0;
+    return flow_residency_cmp(&ka, &kb) < 0;
 }
 
 static void sx_weigh(Flow *m, Flow **least, FlowOrderKey *lk, int64_t *reads) {
     FlowOrderKey key = flow_order_key(m);
 
     (*reads)++;
-    if (!*least || flow_order_cmp(&key, lk) < 0) { *least = m; *lk = key; }
+    if (!*least || flow_residency_cmp(&key, lk) < 0) { *least = m; *lk = key; }
 }
 
 /* The stub of index `k` lowest in family `n`. */
@@ -7657,7 +7670,7 @@ static void flow_sx_oracle(int k, const Flow *keep, const Flow *least, bool (*ok
         n += m->sx_in[k];
         if (m == keep || !ok(m)) continue;
         key = flow_order_key(m);
-        if (!walk || flow_order_cmp(&key, &wk) < 0) { walk = m; wk = key; }
+        if (!walk || flow_residency_cmp(&key, &wk) < 0) { walk = m; wk = key; }
     }
     DCHECKF(walk == least && n == g_sx_n[k],
             "the pager's index %d answered the stub of birth sequence %llu where a walk of the written list answers "
@@ -7741,7 +7754,7 @@ typedef struct {
 } FlowIxAnswer;
 
 /* Push a query entry: `n`'s key over the family coordinate `fc`, kept in `off` for the entries below it. */
-static void ix_q_push(FlowIxNode **q, FlowIxNode *n, double fc, double x, double ikey, int64_t turn, uint64_t seq,
+static void ix_q_push(FlowIxNode **q, FlowIxNode *n, double fc, double x, double ikey, int64_t turn, FlowBirth seq,
                       unsigned char kind) {
     ix_set(n, fc + x, x, ikey, turn, seq);
     n->off = fc; n->kind = kind;
@@ -7764,31 +7777,32 @@ static void ix_q_push_fam(FlowIxNode **q, const FlowIxNode *parent, FamNode *n, 
     FlowAcct *a;
     if (!n) return;
     a = fam_of(n, k); t = fam_top(a, k);
-    e = k == FAM_MAX ? &IX_SITE(t)->ix_q : &IX_NSITE(t)->ix_q;
-    if (k == FAM_MAX) ix_q_push(q, e, acct_family_coord(a), t->x, t->ikey, t->turn, t->seq, IX_Q_FAM);
+    e = k < FAM_NEVER ? &IX_SITE(t)->ix_q : &IX_NSITE(t)->ix_q;
+    if (k < FAM_NEVER) ix_q_push(q, e, acct_family_coord(a), t->x, t->ikey, t->turn, t->seq, IX_Q_FAM);
     else ix_q_push(q, e, acct_family_coord(a), t->key, 0.0, 0, 0, IX_Q_FAM);
     DCHECK(!parent || !ix_above(e, parent), "a heap over families lost its order — a family's coordinate or its site "
                                             "heap's root moved without fam_refile or fam_file");
 }
 
-/* The runnable maximum, best-first. `seed`, when given, is a live member and the incumbent: weighed first, it keeps
+/* The runnable maximum of one share, best-first. `seed`, when given, is a live member and the incumbent: weighed first, it keeps
    the thread unless a member ranks strictly above it birth order aside (flow_order_unseats), so an entry bounded at
    or under it ends the ask. `exclude` is skipped. Since every entry's key is an upper bound in the order's own order
    on every member below it, and a member's own entry is its key exactly, the first member entry taken is the
    maximum of the members the ask admits. Pure: it writes only the queue nodes, which nothing reads outside one
    query. */
-static FlowIxAnswer flow_ix_query(const Flow *seed, const Flow *exclude) {
+static FlowIxAnswer flow_ix_query(FlowShare share, const Flow *seed, const Flow *exclude) {
     FlowIxAnswer a = { NULL, 0.0, 0, 0, 0 };
     FlowIxNode *q = NULL, sk;
     double sw = 0.0;
     DCHECK(!(seed && exclude), "the runnable ask was given both an incumbent and a member to skip — the dispatch ask "
                                "seeds and the rival ask excludes, so a class needs at most one member passed over");
+    DCHECK(!seed || seed->at->share == share, "the runnable ask of one share was seeded with a member of the other");
     if (seed && seed->ix_in) {
         FlowOrderKey o = flow_order_key(seed);
         sw = o.w; a.seeded = 1; a.weighed++;
         ix_set(&sk, o.w, o.x, o.ikey, o.turn, o.seq);
     }
-    for (int g = 0; g < FG_N; g++) ix_q_push_fam(&q, NULL, g_fam[FAM_MAX][g], FAM_MAX);
+    for (int g = 0; g < FG_N; g++) ix_q_push_fam(&q, NULL, g_fam[FAM_MAX + share][g], FAM_MAX + share);
     while (q) {
         FlowIxNode *e = q;
         if (a.seeded && !ix_above_level(e, &sk)) break;
@@ -7809,8 +7823,8 @@ static FlowIxAnswer flow_ix_query(const Flow *seed, const Flow *exclude) {
         if (e->kind == IX_Q_SITE || e->kind == IX_Q_FAM) {
             FlowSite *st = (FlowSite *)((char *)e - offsetof(FlowSite, ix_q));
             if (e->kind == IX_Q_FAM) {
-                ix_q_push_fam(&q, e, st->fam->fam_n[FAM_MAX].l, FAM_MAX);
-                ix_q_push_fam(&q, e, st->fam->fam_n[FAM_MAX].r, FAM_MAX);
+                ix_q_push_fam(&q, e, st->fam->fam_n[FAM_MAX + share].l, FAM_MAX + share);
+                ix_q_push_fam(&q, e, st->fam->fam_n[FAM_MAX + share].r, FAM_MAX + share);
             }
             DCHECK(st->ix_bin && st->ix_members != NULL && st->ix_b.key == site_key(st, st->ix_members->max) &&
                        st->ix_b.turn == st->ix_members->maxturn && st->ix_b.seq == st->ix_members->floor,
@@ -7851,13 +7865,13 @@ static FlowIxAnswer flow_ix_query(const Flow *seed, const Flow *exclude) {
     return a;
 }
 
-/* Whether a never-dispatched member weighs exactly `bw`, the weight of the answer an ask just returned, so no
+/* Whether a never-dispatched member of `share` weighs exactly `bw`, the weight of the answer an ask just returned, so no
    never-dispatched member weighs more: the plateau and starvation rows' question (flow_count_plateau). Asked of the
    never-dispatched heaps and `nmax`, best-first by weight alone, so the first member entry taken is the heaviest
    never-dispatched member. Its work is the index's, counted into `entries`. */
-static int flow_ix_never_at(double bw, int64_t *entries) {
+static int flow_ix_never_at(FlowShare share, double bw, int64_t *entries) {
     FlowIxNode *q = NULL;
-    for (int g = 0; g < FG_N; g++) ix_q_push_fam(&q, NULL, g_fam[FAM_NEVER][g], FAM_NEVER);
+    for (int g = 0; g < FG_N; g++) ix_q_push_fam(&q, NULL, g_fam[FAM_NEVER + share][g], FAM_NEVER + share);
     while (q) {
         FlowIxNode *e = q;
         if (e->key < bw) return 0;
@@ -7875,8 +7889,8 @@ static int flow_ix_never_at(double bw, int64_t *entries) {
             FlowSite *st = (FlowSite *)((char *)e - offsetof(FlowSite, ix_q));
             FlowIxTreap *t = st->ix_members;
             if (e->kind == IX_Q_FAM) {
-                ix_q_push_fam(&q, e, st->fam->fam_n[FAM_NEVER].l, FAM_NEVER);
-                ix_q_push_fam(&q, e, st->fam->fam_n[FAM_NEVER].r, FAM_NEVER);
+                ix_q_push_fam(&q, e, st->fam->fam_n[FAM_NEVER + share].l, FAM_NEVER + share);
+                ix_q_push_fam(&q, e, st->fam->fam_n[FAM_NEVER + share].r, FAM_NEVER + share);
             }
             DCHECK(st->ix_bnin && t != NULL && t->nmax > -INFINITY && st->ix_bn.key == site_key(st, t->nmax),
                    "a site in the order's never-dispatched heap holds no never-dispatched member, or its key is not "
@@ -7906,7 +7920,7 @@ static int flow_ix_never_at(double bw, int64_t *entries) {
 
 /* Push a tail-query entry: the max query's nodes, keyed on the negated lower bound `lb`, so the heap pops the
    smallest bound first. */
-static void ix_mq_push(FlowIxNode **q, FlowIxNode *n, double lb, uint64_t seq, unsigned char kind) {
+static void ix_mq_push(FlowIxNode **q, FlowIxNode *n, double lb, FlowBirth seq, unsigned char kind) {
     ix_set(n, -lb, -lb, -lb, 0, seq);
     n->off = 0.0; n->kind = kind;
     ix_push(q, n);
@@ -7925,24 +7939,24 @@ static void ix_mq_push_tree(FlowIxNode **q, const FlowIxNode *parent, FlowIxTrea
 
 /* A family as a tail entry, as ix_q_push_fam's: its site of least smallest resident key, at its coordinate. A family
    whose every indexed member is a written stub stands in no tail heap. */
-static void ix_mq_push_fam(FlowIxNode **q, const FlowIxNode *parent, FamNode *n) {
+static void ix_mq_push_fam(FlowIxNode **q, const FlowIxNode *parent, FamNode *n, int k) {
     FlowIxNode *t, *e;
     if (!n) return;
-    t = fam_of(n, FAM_TAIL)->ix_msites; e = &IX_MSITE(t)->ix_q;
-    ix_mq_push(q, e, acct_family_coord(fam_of(n, FAM_TAIL)) - t->key, 0, IX_Q_FAM);
+    t = fam_top(fam_of(n, k), k); e = &IX_MSITE(t)->ix_q;
+    ix_mq_push(q, e, acct_family_coord(fam_of(n, k)) - t->key, 0, IX_Q_FAM);
     DCHECK(!parent || !ix_above(e, parent), "the tail heap over families lost its order — a family's coordinate or "
                                             "its tail heap's root moved without fam_refile or fam_file");
 }
 
-/* The indexed resident minimum: the lowest-weight resident member not host-owed, `exclude` skipped, best-first
+/* The indexed resident minimum of one share: its lowest-weight resident member not host-owed, `exclude` skipped, best-first
    over lower bounds (a written stub is sold already, so its class is not entered).
    Every entry's key bounds every member below it from below, in flow_order_key's composition over operands no
    larger than any member's (rounding to nearest is monotone in each), and a member's own entry is its weight
    exactly, so the first member entry taken is the minimum. The pager's tail (flow_worst); `entries` counts the
    queue entries taken. Pure: it writes only the queue nodes, which no other query holds at once. */
-static Flow *flow_ix_tail(const Flow *exclude, int64_t *entries, int64_t *weighed) {
+static Flow *flow_ix_tail(FlowShare share, const Flow *exclude, int64_t *entries, int64_t *weighed) {
     FlowIxNode *q = NULL;
-    for (int g = 0; g < FG_N; g++) ix_mq_push_fam(&q, NULL, g_fam[FAM_TAIL][g]);
+    for (int g = 0; g < FG_N; g++) ix_mq_push_fam(&q, NULL, g_fam[FAM_TAIL + share][g], FAM_TAIL + share);
     while (q) {
         FlowIxNode *e = q;
         q = ix_meld(e->l, e->r);
@@ -7961,8 +7975,8 @@ static Flow *flow_ix_tail(const Flow *exclude, int64_t *entries, int64_t *weighe
             FlowIxTreap *t = br->ix_members;
             FlowAcct *f = br->fam;
             if (e->kind == IX_Q_FAM) {
-                ix_mq_push_fam(&q, e, f->fam_n[FAM_TAIL].l);
-                ix_mq_push_fam(&q, e, f->fam_n[FAM_TAIL].r);
+                ix_mq_push_fam(&q, e, f->fam_n[FAM_TAIL + share].l, FAM_TAIL + share);
+                ix_mq_push_fam(&q, e, f->fam_n[FAM_TAIL + share].r, FAM_TAIL + share);
             }
             DCHECK(br->ix_bmin && t != NULL && t->min < INFINITY && br->ix_bm.key == -site_key(br, t->min),
                    "a site in the order's tail heap holds no resident member, or its key is not its negated optimism "
@@ -8000,18 +8014,22 @@ static Flow *flow_ix_tail(const Flow *exclude, int64_t *entries, int64_t *weighe
     return NULL;
 }
 
-/* The lowest-weight resident member but `exclude`, indexed and host-owed alike, with the work it took. A restoring
-   stub on the host-owed list is no sale's. */
+/* The resident member lowest in the residency order but `exclude`, indexed and host-owed alike, with the work it
+   took: the last share's first (flow_residency_cmp). A restoring stub on the host-owed list is no sale's. */
 static Flow *flow_tail_of(const Flow *exclude, int64_t *entries, int64_t *weighed) {
-    Flow *tail = flow_ix_tail(exclude, entries, weighed);
-    double tw = tail ? flow_weight(tail) : 0.0;
-    for (Flow *o = g_owed_head; o; o = o->owed_next) {
-        double w;
-        if (o == exclude || flow_sale_exempt(o)) continue;
-        w = flow_weight(o); (*weighed)++;
-        if (!tail || w < tw) { tail = o; tw = w; }
+    for (int i = FLOW_SHARES_N; i-- > 0;) {
+        Flow *tail = flow_ix_tail((FlowShare)i, exclude, entries, weighed);
+        double tw = tail ? flow_weight(tail) : 0.0;
+
+        for (Flow *o = g_owed_head; o; o = o->owed_next) {
+            double w;
+            if (o == exclude || o->at->share != (FlowShare)i || flow_sale_exempt(o)) continue;
+            w = flow_weight(o); (*weighed)++;
+            if (!tail || w < tw) { tail = o; tw = w; }
+        }
+        if (tail) return tail;
     }
-    return tail;
+    return NULL;
 }
 
 /* The silence at which a flow is guaranteed to rank below any never-run sibling: the crossing the never-starved
@@ -8310,7 +8328,8 @@ int64_t flow_scan_weights(FlowScan s) {
 /* The order asked by walking every member: the one question the index does not hold, flow_best (every member,
    host-owed or not, for the census). The runnable maximum, asked per dispatch, per preempt-hook rescan and per
    host report, is flow_pick's over the index, and the pager's tail is flow_worst's over the index read the other
-   way, with the same comparator, so the pager has no ranking of its own. One WFQ policy, never a second ranking. */
+   way, with the same comparator, so the pager has no ranking of its own. This walk is over both shares, so its answer
+   is the heaviest member and not the next one dispatched (flow_share_dispatch says which share that is of). */
 static Flow *flow_pick_walk(FlowScan why) {
     Flow *best = NULL; double bw = 0.0;
     /* The scan is counted here, not at its return, so every exit counts, including one added later. A CHECK
@@ -8465,14 +8484,14 @@ static int flow_in_order(const Flow *m) {
 }
 
 /* The runnable ask answered by walking every member with the order's comparator: the maximum of the members in
-   the order but `exclude`, then the seed's rule (it keeps the thread unless that maximum ranks strictly above it
+   the order of one share but `exclude`, then the seed's rule (it keeps the thread unless that maximum ranks strictly above it
    birth order aside), the seed folded in only while it is in the order. flow_pick's oracle and flow_ix_check's. */
-static const Flow *flow_pick_oracle(const Flow *seed, const Flow *exclude, long *stubs) {
+static const Flow *flow_pick_oracle(FlowShare share, const Flow *seed, const Flow *exclude, long *stubs) {
     const Flow *best = NULL;
     *stubs = 0;
     for (int i = 0; i < g_flows_n; i++) {
         const Flow *m = FLOW_AT(i);
-        if (m == exclude || !flow_in_order(m)) continue;
+        if (m == exclude || flow_share_of(m) != share || !flow_in_order(m)) continue;
         if (m->cold) (*stubs)++;
         if (!best || flow_order_above(m, best)) best = m;
     }
@@ -8486,7 +8505,7 @@ static const Flow *flow_pick_oracle(const Flow *seed, const Flow *exclude, long 
 static int64_t g_oracle_asks, g_oracle_stubs_max;
 static uint64_t g_oracle_ix_digest = 14695981039346656037ULL, g_oracle_walk_digest = 14695981039346656037ULL;
 static void oracle_fold(uint64_t *d, const Flow *f) {
-    uint64_t b = f ? f->ix_t.seq : 0;
+    uint64_t b = f ? (uint64_t)f->ix_t.seq : 0;
     for (int i = 0; i < 8; i++) { *d ^= (b >> (8 * i)) & 0xff; *d *= 1099511628211ULL; }
 }
 #endif
@@ -8514,18 +8533,19 @@ int64_t flow_pick_oracle_digest(int walk) {
 }
 
 /* The dispatch ask's two rows of what the tie-break did (the plateau and starvation counters), over the index's
-   answer. `never_tie` (a never-dispatched member stands at exactly `bw`) is asked of the index only where a row
+   answer, inside the share it was asked of. `never_tie` (a never-dispatched member stands at exactly `bw`) is asked of the index only where a row
    reads it, and `g_ix_never_n` (one stands at all) is the walk's `never != NULL`; the incumbent is not among them,
    having been dispatched, which is asserted, and neither is a dispatched answer. */
-static void flow_count_plateau(const Flow *seed, const FlowIxAnswer *a, int64_t *entries) {
+static void flow_count_plateau(FlowShare share, const Flow *seed, const FlowIxAnswer *a, int64_t *entries) {
     const Flow *best = a->best;
+    const long never = g_ix_never_n[share];
     int starving, asked, never_tie;
     DCHECK(!a->seeded || seed->picks > 0,
            "the dispatch ask's incumbent was never dispatched — engine.c's incumbent is the member it switched in "
            "and credited, so a seed at `picks == 0` would count itself as the never-run member level with itself");
     starving = best && best != seed && best->picks > 0;
-    asked = a->seeded && best && g_ix_never_n > 0;
-    never_tie = g_ix_never_n > 0 && (starving || (asked && best == seed)) && flow_ix_never_at(a->bw, entries);
+    asked = a->seeded && best && never > 0;
+    never_tie = never > 0 && (starving || (asked && best == seed)) && flow_ix_never_at(share, a->bw, entries);
     /* Starvation, counted at the line that decides; the census's gauges say a tied tail exists, not that a pick
        passed over it. It counts the dispatch pick returning a member dispatched before while a never-dispatched one
        stood at the same weight, only where the pick displaces the incumbent (`best != seed`): engine.c credits a
@@ -8565,7 +8585,7 @@ static void flow_count_plateau(const Flow *seed, const FlowIxAnswer *a, int64_t 
     }
 }
 
-/* The runnable maximum: the members not host-owed, asked once per dispatch (flow_next_to_run), once per preempt-hook
+/* One share's runnable maximum: its members not host-owed, asked once per dispatch (flow_next_to_run), once per preempt-hook
    rescan (flow_rival_of) and per host report (engine_runnable), answered by the index. The incumbent is the seed,
    not a candidate like the rest: the comparison is strict, so seeding it states the rule that the thread moves only
    for a strictly better flow, the rule the preempt hook's value clause applies at the other end. Without the seed
@@ -8573,7 +8593,7 @@ static void flow_count_plateau(const Flow *seed, const FlowIxAnswer *a, int64_t 
    every iteration and pay a COW swap for an unchanged ranking. There is no number in it: a strictly
    better flow takes the thread at the next opcode. The seed is a live member (engine.c drops an incumbent the
    seeding paged out before asking), so it is read through its handle. */
-static Flow *flow_pick(const Flow *seed, const Flow *exclude, FlowScan why) {
+static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, FlowScan why) {
     FlowIxAnswer a;
     CHECK((unsigned)why < (unsigned)FLOW_SCAN_N,
           "engine: the order was asked through a scan entry not in solver/flow.h's list — the value is written only "
@@ -8582,14 +8602,14 @@ static Flow *flow_pick(const Flow *seed, const Flow *exclude, FlowScan why) {
     DCHECK(!seed || (seed->reg_i >= 0 && seed->reg_i < g_flows_n && FLOW_AT(seed->reg_i) == seed),
            "the runnable ask was seeded with a flow that is not a member — the incumbent engine.c passes is the "
            "member holding the thread, or one it re-checked after the candidate seeding could page it");
-    a = flow_ix_query(seed, exclude);
+    a = flow_ix_query(share, seed, exclude);
     g_scan_weights[why] += a.weighed;
     g_ix_entries += a.entries;
     g_ix_asks++;
     if (why == FLOW_SCAN_NEXT) {
         DCHECK(exclude == NULL, "the dispatch ask skipped a member — its plateau rows count every never-dispatched "
                                 "member, and only the rival ask excludes");
-        flow_count_plateau(seed, &a, &g_ix_entries);
+        flow_count_plateau(share, seed, &a, &g_ix_entries);
     }
 #if APICLIENT_DEV
     /* The index's answer against a walk of every member, written stubs included, at a sampled cadence: one ask in
@@ -8598,7 +8618,7 @@ static Flow *flow_pick(const Flow *seed, const Flow *exclude, FlowScan why) {
        ask. Uncounted, like flow_ix_check: no scan row moves. */
     if (g_ix_asks % (1 + g_flows_n / 16) == 0) {
         long stubs = 0;
-        const Flow *want = flow_pick_oracle(seed, exclude, &stubs);
+        const Flow *want = flow_pick_oracle(share, seed, exclude, &stubs);
         DCHECKF(a.best == want,
                 "the order's index answered a runnable ask differently from a walk of the order (index slot %d, walk "
                 "slot %d, %ld written stub(s) in the order) — a stub class's key or aggregate is stale, or a "
@@ -8617,16 +8637,22 @@ int64_t flow_ix_entries(void) { return g_ix_entries; }
 int64_t flow_ix_asks(void) { return g_ix_asks; }
 
 #if APICLIENT_DEV
-/* Is `tail` the lowest-weight member? flow_ix_check's oracle for the pager's tail, a scan independent of the index:
+/* Is `tail` lowest in the residency order? flow_ix_check's oracle for the pager's tail, a scan independent of the index:
    it calls flow_weight and nothing else, so the order stays single while the scan is a re-derivation. Ties pass:
    the tail query may return either of two equal minima. O(members), so it runs per census and never on the
    reclaim path. */
 static int flow_is_min_weight(const Flow *tail, const Flow *exclude) {
     double tw = flow_weight(tail);
-    int i;
-    for (i = 0; i < g_flows_n; i++) {
-        if (FLOW_AT(i) == exclude || FLOW_AT(i) == tail || FLOW_AT(i)->held || flow_sale_exempt(FLOW_AT(i))) continue;
-        if (flow_weight(FLOW_AT(i)) < tw) return 0;
+
+    for (int i = 0; i < g_flows_n; i++) {
+        const Flow *m = FLOW_AT(i);
+
+        if (m == exclude || m == tail || m->held || flow_sale_exempt(m)) continue;
+        if (m->at->share != tail->at->share) {
+            if (tail->at->share < m->at->share) return 0;
+            continue;
+        }
+        if (flow_weight(m) < tw) return 0;
     }
     return 1;
 }
@@ -8672,8 +8698,9 @@ static void fam_check(int k) {
    holds. Dev-only and uncounted: no scan row moves, so two documents composed at one boundary still differ only in
    the rows main.c's qjs_emit_partial names. */
 static void flow_ix_check(void) {
-    long in = 0, never = 0, owed = 0, listed = 0, classes_n = 0, classes_never = 0;
-    const Flow *ref = NULL, *nref = NULL; double rw = 0.0, nw = 0.0;
+    long in = 0, never = 0, owed = 0, classes_n = 0, classes_never = 0;
+    const Flow *refs[FLOW_SHARES_N] = { NULL }, *nrefs[FLOW_SHARES_N] = { NULL };
+    double rws[FLOW_SHARES_N] = { 0.0 }, nws[FLOW_SHARES_N] = { 0.0 };
     int64_t never_entries = 0;
     FlowIxAnswer a;
     for (int i = 0; i < g_flows_n; i++) {
@@ -8713,10 +8740,13 @@ static void flow_ix_check(void) {
                     "writer of the key's operands skipped flow_ix_rekey, or flow_order_key and the index compose "
                     "different expressions", t->key, k, (long long)t->notch, (long long)flow_service_notch(m), w,
                     bound);
-            if (!ref || w > rw || (w == rw && flow_order_above(m, ref))) { ref = m; rw = w; }
+            const FlowShare s = st->share;
+            DCHECK(s == flow_share_of(m), "an indexed member stands in the other share's class — a writer of a fact "
+                                          "flow_observed_class reads did not report it (flow_observed_class_moved)");
+            if (!refs[s] || w > rws[s] || (w == rws[s] && flow_order_above(m, refs[s]))) { refs[s] = m; rws[s] = w; }
             if (m->picks == 0) {
                 never++;
-                if (!nref || w > nw) { nref = m; nw = w; }
+                if (!nrefs[s] || w > nws[s]) { nrefs[s] = m; nws[s] = w; }
             }
         }
         {
@@ -8751,7 +8781,7 @@ static void flow_ix_check(void) {
                        n->ikey == tr->max && n->turn == tr->maxturn && n->seq == tr->floor &&
                        (!n->l || (n->l->up == n && !ix_above(n->l, n))) &&
                        (!n->r || (n->r->up == n && !ix_above(n->r, n))) &&
-                       ix_s(n->l) >= ix_s(n->r) && n->s == ix_s(n->r) + 1 && m->family->fam_in[FAM_MAX],
+                       ix_s(n->l) >= ix_s(n->r) && n->s == ix_s(n->r) + 1 && m->family->fam_in[FAM_MAX + st->share],
                    "a site of the order's index is in another family's ledger, unfiled, keyed off other than its "
                    "optimism and treap, out of order or leftist shape in its family's heap, or its family is out of "
                    "the heap over families");
@@ -8778,84 +8808,73 @@ static void flow_ix_check(void) {
     }
     for (const Flow *o = g_owed_head; o; o = o->owed_next) owed--;
     for (int k = 0; k < FAM_K; k++) fam_check(k);
-    for (int g = 0; g < FG_N; g++)
-    for (FamNode *fn = g_fam[FAM_MAX][g]; fn; fn = fam_next(fn)) {
-        const FlowAcct *f = fam_of(fn, FAM_MAX);
-        listed++;
-        /* And the family's observed extremes off its two heaps, against a walk of its list. Every observed member
-           is indexed, so a family out of this heap holds none. Read through the walk alone, so the ask counters stay
-           a count of the order's asks. */
-        if (f->obs_n > 0) {
-            double hx = f->ix_osites->key, hw = acct_family_coord(f) + -f->ix_omsites->key, wx = 0.0, ww = 0.0;
-            long wn = flow_family_observed_walk(f, &wx, &ww);
-            DCHECKF(wn == f->obs_n && hx == wx && hw == ww,
-                    "a family's observed heaps answer the largest optimism %.17g and least weight %.17g where a walk "
-                    "of its %ld observed member(s) answers %.17g and %.17g — a class's observed heap or its filing in "
-                    "the family's heaps was not re-synced after its members or its service moved",
-                    hx, hw, wn, wx, ww);
-        } else {
-            DCHECK(!f->ix_osites && !f->ix_omsites && !f->obs_head,
-                   "a family holding no observed-class member is filed in an observed heap or lists one");
-        }
+    {
+        const long ix_n = share_sum(g_ix_n), ix_never_n = share_sum(g_ix_never_n);
+
+        DCHECKF(classes_n == ix_n && classes_never == ix_never_n,
+                "the order's index classes count %ld member(s), %ld never dispatched, against %ld and %ld indexed — a "
+                "class count moved without its member", classes_n, classes_never, ix_n, ix_never_n);
+        DCHECKF(in == ix_n && never == ix_never_n && owed == 0,
+                "the order's index counts disagree with the frontier (indexed %ld against %ld, never dispatched %ld "
+                "against %ld, host-owed list off by %ld)",
+                in, ix_n, never, ix_never_n, owed);
     }
-    DCHECKF(classes_n == g_ix_n && classes_never == g_ix_never_n,
-            "the order's index classes count %ld member(s), %ld never dispatched, against %ld and %ld indexed — a "
-            "class count moved without its member", classes_n, classes_never, g_ix_n, g_ix_never_n);
-    DCHECKF(in == g_ix_n && never == g_ix_never_n && owed == 0 && listed == g_fam_n[FAM_MAX],
-            "the order's index counts disagree with the frontier (indexed %ld against %ld, never dispatched %ld "
-            "against %ld, host-owed list off by %ld, families %ld against %ld)",
-            in, g_ix_n, never, g_ix_never_n, owed, listed, g_fam_n[FAM_MAX]);
-    a = flow_ix_query(NULL, NULL);
-    DCHECKF(a.best == ref,
-            "the order's index answered the runnable maximum differently from a walk (index slot %d weight %.17g, "
-            "walk slot %d weight %.17g)", a.best ? a.best->reg_i : -1, a.bw, ref ? ref->reg_i : -1, rw);
-    /* And the never-dispatched question, against the walk's heaviest never-dispatched member. */
-    DCHECK(!ref || flow_ix_never_at(rw, &never_entries) == (nref != NULL && nw == rw),
-           "the order's index answered whether a never-dispatched member stands at the maximum differently from a "
-           "walk");
-    /* And the two other shapes of the ask, against the walk's own folds: the reference member seeded (the
-       dispatch ask keeps an incumbent unless a member ranks strictly above it birth order aside) and excluded (the
-       preempt hook's rival). */
-    if (ref) {
-        const Flow *ex = NULL, *se = NULL; double ew = 0.0, sew = 0.0;
-        double sw0 = flow_weight(ref);
+    for (int k = 0; k < FLOW_SHARES_N; k++) {
+        const FlowShare s = (FlowShare)k;
+        const Flow *ref = refs[s], *ex = NULL, *se = NULL;
+        double ew = 0.0, sew = 0.0;
+
+        DCHECK((ref != NULL) == (g_ix_n[s] > 0) && (nrefs[s] != NULL) == (g_ix_never_n[s] > 0),
+               "a share's member count or never-dispatched count is not its walk's");
+        a = flow_ix_query(s, NULL, NULL);
+        DCHECKF(a.best == ref,
+                "the order's index answered a share's runnable maximum differently from a walk (index slot %d weight "
+                "%.17g, walk slot %d weight %.17g)", a.best ? a.best->reg_i : -1, a.bw, ref ? ref->reg_i : -1, rws[s]);
+        if (!ref) continue;
+        /* And the never-dispatched question, against the walk's heaviest never-dispatched member. */
+        DCHECK(flow_ix_never_at(s, rws[s], &never_entries) == (nrefs[s] != NULL && nws[s] == rws[s]),
+               "the order's index answered whether a never-dispatched member stands at the maximum differently from a "
+               "walk");
+        /* And the two other shapes of the ask, against the walk's own folds: the reference member seeded (the
+           dispatch ask keeps an incumbent unless a member ranks strictly above it birth order aside) and excluded
+           (the preempt hook's rival). */
         for (int i = 0; i < g_flows_n; i++) {
             const Flow *m = FLOW_AT(i);
             double w;
-            if (m == ref || !flow_in_order(m)) continue;
+            if (m == ref || m->at->share != s || !flow_in_order(m)) continue;
             w = flow_weight(m);
             if (!ex || w > ew || (w == ew && flow_order_above(m, ex))) { ex = m; ew = w; }
         }
-        se = (!ex || !flow_order_unseats(ex, ref)) ? ref : ex; sew = se == ref ? sw0 : ew;
-        a = flow_ix_query(NULL, ref);
+        se = (!ex || !flow_order_unseats(ex, ref)) ? ref : ex; sew = se == ref ? rws[s] : ew;
+        a = flow_ix_query(s, NULL, ref);
         DCHECKF(a.best == ex, "the order's index answered the runnable maximum excluding a member differently from "
                 "a walk (index slot %d, walk slot %d)", a.best ? a.best->reg_i : -1, ex ? ex->reg_i : -1);
-        a = flow_ix_query(ref, NULL);
+        a = flow_ix_query(s, ref, NULL);
         DCHECKF(a.best == se && a.bw == sew, "the order's index answered the runnable maximum seeded with a member "
                 "differently from a walk (index slot %d, walk slot %d)", a.best ? a.best->reg_i : -1, se->reg_i);
         /* A seed tied with the maximum keeps the thread unless the maximum ranks strictly above it birth order
            aside: the case a class answers through a member other than the seed and then folds the seed back over
            it. */
-        if (ex && ew == sw0) {
+        if (ex && ew == rws[s]) {
             const Flow *want = flow_order_unseats(ref, ex) ? ref : ex;
-            a = flow_ix_query(ex, NULL);
+            a = flow_ix_query(s, ex, NULL);
             DCHECKF(a.best == want, "the order's index handed a tie away from its seed, or kept one the order "
                     "passes (index slot %d, seed slot %d, walk slot %d)", a.best ? a.best->reg_i : -1, ex->reg_i,
                     want->reg_i);
         }
     }
-    /* And the pager's tail, against a scan: the lowest-weight member, then the lowest but that one, the shape the
+    /* And the pager's tail, against a scan: the member lowest in the residency order, then the next, the shape the
        pager asks with the switched-in flow excluded. Here, per census, rather than on the reclaim path, where a
        scan per ask would make every eviction O(members). */
     {
         int64_t te = 0, tw = 0;
         const Flow *t1 = flow_tail_of(NULL, &te, &tw), *t2 = t1 ? flow_tail_of(t1, &te, &tw) : NULL;
         DCHECK(t1 == NULL ? flow_sellable_count() == 0 : flow_is_min_weight(t1, NULL),
-               "the pager's tail is not the lowest-weight member of the frontier — the tail query and the order are "
+               "the pager's tail is not lowest in the residency order — the tail query and the order are "
                "two readings of one comparator, so a bound or a re-key is wrong");
         DCHECK(t1 == NULL || (t2 == NULL ? flow_sellable_count() == 1 :
                                             (t2 != t1 && flow_is_min_weight(t2, t1))),
-               "the pager's tail with a member excluded is not the lowest-weight of the rest, or is the excluded "
+               "the pager's tail with a member excluded is not the lowest of the rest in the residency order, or is the excluded "
                "member — the query's class walk passes over the excluded representative to the class's next member");
     }
 }
@@ -9183,7 +9202,11 @@ void flow_wfq_census(WfqCensus *out) {
     out->observed_members = 0;
     out->observed_env_members = 0;
     memset(&out->observed_oldest, 0, sizeof out->observed_oldest);
-    out->priced_over_observed = g_priced_over_observed;
+    for (int s = 0; s < FLOW_SHARES_N; s++) {
+        out->share_work[s] = g_share_work[s];
+        out->share_contended_work[s] = g_share_contended_work[s];
+    }
+    out->observed_picks = g_observed_picks_total;
     out->priced_first_picks = g_priced_first_picks;
     out->assumed_first_picks = g_assumed_first_picks;
     out->observed_w_gap = 0.0;
@@ -9289,19 +9312,19 @@ void flow_wfq_census(WfqCensus *out) {
            family produces. A member never handed the thread is the population starvation is about, and `picks` is
            the one field nothing resets. The best weight among them goes to the gap below: how far the most-favoured
            starved member stands behind the pick is the reading, which the count cannot make (flow.h). */
-        DCHECK(f->obs_in == (f->ix_in && flow_observed_class(f)),
-               "a member's place on its family's observed-class list disagrees with its class and index state — a "
-               "writer of the drive mark or the candidate payload did not report it (flow_observed_class_moved)");
+        DCHECK(f->at->share == flow_share_of(f),
+               "a member stands in the other share's class — a writer of a fact flow_observed_class reads did not "
+               "report it (flow_observed_class_moved)");
         if (flow_observed_class(f)) {
             out->observed_members++;
             if (ordered && (!observed_holder || w > observed_w)) { observed_w = w; observed_holder = f; }
-            if (!out->observed_oldest.present || f->ix_t.seq < out->observed_oldest.seq) {
+            if (!out->observed_oldest.present || (uint64_t)f->ix_t.seq < out->observed_oldest.seq) {
                 int64_t own = 0;
 
                 for (int a = 0; a < f->n_agents; a++) own += (int64_t)f->agents[a].work;
                 oldest_holder = f;
                 out->observed_oldest.present = 1;
-                out->observed_oldest.seq = f->ix_t.seq;
+                out->observed_oldest.seq = (uint64_t)f->ix_t.seq;
                 out->observed_oldest.cursor = f->script_i;
                 out->observed_oldest.own_work = own;
                 out->observed_oldest.picks = f->picks;
@@ -9315,7 +9338,8 @@ void flow_wfq_census(WfqCensus *out) {
                                           : flow_agent_running(f)->parked ? FLOW_UNIT_PARKED
                                           : flow_job_microtask(f) ? FLOW_UNIT_CHECKPOINT : FLOW_UNIT_BETWEEN;
             }
-        } else if (!flow_path_forced(f) && flow_assumed(f) == 0 && !f->orphan && f->cand_src == NULL) {
+        } else if (!flow_path_forced(f) && flow_assumed(f) == 0 && flow_against_env(f) > 0 && !f->orphan &&
+                   f->cand_src == NULL) {
             out->observed_env_members++;
         }
         if (f->picks == 0 && ordered) {
@@ -9476,7 +9500,9 @@ void flow_wfq_census(WfqCensus *out) {
                 DCHECK(f->family->branch == f->family,
                        "a family root is not its own branch bucket — flow_new points a root's `branch` at itself and "
                        "nothing moves it");
-                branch_take(out, f->family);
+                /* A route's root whose last member left folded its bucket's work into the retired term then; a member
+                   that joined it since stands in a bucket of its own (flow_acct_edge). */
+                if (!f->family->bucket_folded) branch_take(out, f->family);
             }
             if (fam > out->svc_fam_max) out->svc_fam_max = fam;
             /* And its floor, which says whether the term orders or offsets (flow.h): the pair states how much of the
@@ -10000,12 +10026,21 @@ void flow_wfq_census(WfqCensus *out) {
 /* The four questions, each a seed, a filter or a direction over the one scan above. */
 Flow *flow_best(void) { return flow_pick_walk(FLOW_SCAN_OTHER); }
 
-/* Which flow should hold the thread: the dispatch loop's pick, defending the incumbent on a tie. */
-Flow *flow_next_to_run(const Flow *incumbent, FlowScan why) { return flow_pick(incumbent, NULL, why); }
+/* Which flow should hold the thread: the dispatch loop's pick, of the share that is due, defending the incumbent on a
+   tie inside its own share. A question that is not a dispatch asks only whether any member can run, so it moves no
+   share. */
+Flow *flow_next_to_run(const Flow *incumbent, FlowScan why) {
+    const FlowShare share = why == FLOW_SCAN_NEXT ? flow_share_dispatch()
+                          : g_ix_n[FLOW_SHARE_OBSERVED] > 0 ? FLOW_SHARE_OBSERVED
+                          : g_ix_n[FLOW_SHARE_PROOF] > 0 ? FLOW_SHARE_PROOF : FLOW_SHARE_EXPLORED;
 
-/* Who the incumbent defends against: the same scan with the incumbent taken out rather than seeded in, since the
-   hook applies the strict comparison itself; seeded, it would answer `cur` and compare a flow with itself. */
-Flow *flow_rival_of(const Flow *cur) { return flow_pick(NULL, cur, FLOW_SCAN_RIVAL); }
+    return flow_pick(share, incumbent && incumbent->at->share == share ? incumbent : NULL, NULL, why);
+}
+
+/* Who the incumbent defends against: its own share's order with the incumbent taken out rather than seeded in, since
+   the hook applies the strict comparison itself; seeded, it would answer `cur` and compare a flow with itself. The
+   other share's turn comes where the quantum ends, at the pick. */
+Flow *flow_rival_of(const Flow *cur) { return flow_pick(cur->at->share, NULL, cur, FLOW_SCAN_RIVAL); }
 
 
 Flow *flow_worst(const Flow *exclude) {
@@ -10085,7 +10120,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
            f->dyn_el == NULL && f->dyn_doc == NULL && f->dyn_realm == NULL && f->dyn_id == NULL &&
            f->dyn_run == NULL &&
            f->dyn_token == NULL && f->dec_blob == NULL && f->pin_blob == NULL &&
-           f->orphan_walk == NULL && f->act_walk == NULL,
+           f->orphan_walk == NULL && f->orphan_kept == NULL && f->orphan_list == NULL && f->act_walk == NULL,
            "a flow was removed with its lazily-loaded chunk bodies, its suspended decision/pin blobs, an orphan "
            "take or a resting walk still attached — the flow's own allocations, freed by nothing else");
     /* And the whole root list, which the release and a walk of the flow's world read alike: every holding but the
@@ -10117,7 +10152,8 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->cand_src); free(f->cand_payload); fire_target_clear(&f->fire);
         delivery_compose_free(f->compose);
         free(f->cand_head);
-        free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
+        free(f->cand_serve_method); free(f->cand_serve_url); free(f->cand_serve_src);
+        free(f->assumed_slots); free(f->assumed_slot_names);
         free(f->env_slots); free(f->env_slot_names);
         flow_paid_unref(f);
         for (int k = 0; k < f->cand_dn; k++) { free(f->cand_dsrc[k]); free(f->cand_dval[k]); }

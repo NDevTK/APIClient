@@ -6,9 +6,31 @@ real-site evidence for it.
 
 ## Level 2: flows within a document
 
-The current Level 2 policy is one WFQ: accumulated emitted value, the flow's search fitness, a UCB optimism bonus counting service at the code site a flow stands at on the family's account (so arms minted at one site share one count and an arm reaching unserved code outranks a crowd; a running flow stands at the code it executes, re-read at each quantum of the service it gives under a page frame, never where a slice ends), minus work aging; a flow resting on an assumption ranks behind the observed world by a price per assumption.
+The thread is shared by halves between the observed class and the rest (docs/spec/scheduler.md) by a stride over work, the retired work, the price of what a search for uncalled code read, and 64 units a fork: the class in service keeps the thread until it leads by one work quantum, or, for the rest, until the lead is paid back, so a class that wakes is dispatched within one quantum. One half is the split that names neither side; the quantum is ENGINE_QUANTUM_WORK, the unit the thread is already handed out in. The fork's 64 is a placeholder read off one profile of the solving process (stackblitz at 1c98395b0, 45 s, one run): forks took 9.9% of the samples for 62,213 worlds and the page's code 48% for 19.9 M units, so a fork cost what 66 units of page code did.
 
-The price is a floor under the service count of the optimism bonus: the site a priced flow stands at reads as served at least that much per assumption. It ranks such a flow by the one order every flow is ranked by, so it is no tier by construction, but the price is of the size of a minute's work and has no measured basis, so on many sites a run ends before an assumed flow is first dispatched.
+Evidence for the halves (release host, twitch, 90 s backstop, one run each, 2026-12-22, load about 20): at 9efde58cd, whose order had no shares, 3 of the page's scripts were recorded, over 602 dispatches and 8.3 M work; at 775fcce56, whose only solver change over its base was the shares, 136, over 7,872 dispatches and 41.2 M work, of which the observed class received 20.1 M and the rest 21.0 M. The two revisions differ by more than the shares, neither run's page code composed a request on the page's own run, and the ratio of the halves has not been compared with another.
+
+A search is on the half that runs it since 2026-12-22 (release host, twitch at 226507a40, 180 s, one run): 2,313 takes of uncalled bodies walked the whole heap each, 122 of 169 s of step time and no retired work, so the half that held them was never spent and the page's own run stood runnable and unserved. Most takes now read a list the path keeps of the closures it made, and a walk hands over everything it found.
+
+The thread has three claims: the page's own run a half, and of the other half a proof search one half and the explored worlds the other, each by the same stride and each given to the others while it holds nobody runnable. The proof's claim is a placeholder set on the coordinator's judgment, not on a site: once a page's own run mints worlds from its half, a search standing among them in one order was not served (the fixtures candbase and refireclickmsg fired nothing in 420 s, and in 16 s before the halves). What the claim cost and gave on seven sites (eb596c755, release host, one run each; work in millions):
+
+| site | proof | all | what the searches were |
+|---|---|---|---|
+| twitch | 16.5 | 62.2 | no payload: endpoint witnesses for `gql.twitch.tv/gql`, already verified, running on |
+| figma | 13.0 | 77.9 | two navigation witnesses, and one search at a `location` sink whose scheme the page decides |
+| nytimes | 3.5 | 7.5 | 22 at one `innerHTML` whose value rests on a `host` member |
+| stackblitz | 2.0 | 15.8 | one endpoint witness |
+| slack, booking, tldraw | 0 | | none opened |
+
+No payload fired. Nearly all of twitch's was a witness that had been observed and was still served, which is a fault in ending it and not in the share: a witness's runs now end when its request is observed. The totals are the shares' charges, which hold the price of a search of the heap for uncalled code beside retired work (nytimes: 1,821 searches, 3.5 of the 7.5).
+
+Two members the order ranks level go by date, the one whose path had done less work at its last fork first, and then the older. The birth count alone filed everything a running path mints in one quantum ahead of what a shorter path minted a moment later, so a listener's second act waited behind every first act of a page with a timer; and a world that kept the date of its birth went round a loop over an unknown length for as long as it stood, ahead of every shorter path (idbkpinject read 0 of 3 rows in 10,000 worlds that way). This too rests on fixtures (refireclickmsg, idbkpinject) and awaits a site.
+
+A drive's optimism falls with the drives of its body already explored, and a drive an act calls counts apart for each set of acts its path took before it, so a message after a click is new when only messages alone were tried. Its evidence is the same fixture.
+
+Inside each share the current Level 2 policy is one WFQ: accumulated emitted value, the flow's search fitness, a UCB optimism bonus counting service at the code site a flow stands at on the family's account (so arms minted at one site share one count and an arm reaching unserved code outranks a crowd; a running flow stands at the code it executes, re-read at each quantum of the service it gives under a page frame, never where a slice ends), minus work aging; a flow resting on an assumption ranks behind the observed world by a price per assumption.
+
+The price is a floor under the service count of the optimism bonus: the site a priced flow stands at reads as served at least that much per assumption, and a thousandth of the site's own service more, so among priced flows the site served least is first (evidence: the fixture splitunits, whose last branch waited behind every earlier one's arms while they read as level). It ranks such a flow by the one order every flow is ranked by, so it is no tier by construction, but the price is of the size of a minute's work and has no measured basis, so on many sites a run ends before an assumed flow is first dispatched.
 
 Evidence (release host at 43ed782ac, eight seeds, two alternating rounds of 60 s, 2026-12-21; discord left out, since the same arm answered 10 or 237 endpoints on it):
 

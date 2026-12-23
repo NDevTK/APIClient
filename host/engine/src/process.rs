@@ -947,6 +947,12 @@ impl EngineProcess {
         self.unit_call(Call::PersonFragment(url.as_bytes().to_vec()))
     }
 
+    /// The person chose `command`, an editing command by Blink's name, in the window's own menu: the presented document
+    /// performs it as the command's key would. Between steps, after `qjs_begin`.
+    pub fn qjs_person_command(&mut self, command: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::PersonCommand(command.as_bytes().to_vec()))
+    }
+
     /// The person opened a finding's proof, whose witness carries `marker`, in this instance: it states `proof.ran` when
     /// the page receives it. After `qjs_init` and before `qjs_begin`.
     pub fn qjs_watch_proof(&mut self, marker: &str) -> Result<(), EngineFailure> {

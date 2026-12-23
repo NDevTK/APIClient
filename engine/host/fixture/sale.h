@@ -19,9 +19,16 @@
 
 /* The busy arm's loop: enough work that the arm is switched in at several consecutive payments. */
 #define TF_SALE_BUSY "var slN = 0; for (var slI = 0; slI < 200000; slI++) slN += slI & 1;"
+/* A document whose act sells the page's own run opens with this: a world beside it that is busy too, so the thread is
+   on that one at some payment, and the own run, which half of the thread keeps going, is there switched out in its
+   loop (sale.c's TF_SALE_OWN). */
+#define TF_SALE_OTHER                                                                                                  \
+    "<script>if (location.hash === '#other') (function () { var n = 0; for (var i = 0; i < 400000; i++) n += i & 1; })();" \
+    "</script>"
 
 static const char HTML_SALE[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slForced = location.hash === '#owe';"
     "if (slForced) {"
@@ -83,7 +90,9 @@ static const char HTML_SALEASYNC[] =
     "</body></html>";
 
 /* `sale`'s shape where, at the act, a holder outside the sold member (test_forced.c's g_tf_keep) names the
-   member's owed record, so its restore gives that record back rather than a copy of it. */
+   member's owed record, so its restore gives that record back rather than a copy of it. The owing member stays
+   in its program past the act, so no fork shares the record before the sale, and its loop's names are a
+   function's own, so the sale never lands inside a global name's lookup. */
 static const char HTML_SALEKEEP[] =
     "<!doctype html><html><body>"
     "<script>"
@@ -91,10 +100,9 @@ static const char HTML_SALEKEEP[] =
     "if (slKeep) {"
     "  fetch('/api/sl-keep-owed').then(function (r) { return r.text(); })"
     "    .then(function (t) { fetch('/api/sl-keep-done?b=' + t.length); });"
-    "} else {"
-    TF_SALE_BUSY
-    "  fetch('/api/sl-keep-busy?n=' + slN);"
     "}"
+    "var slBusy = (function () {" TF_SALE_BUSY " return slN; })();"
+    "if (!slKeep) fetch('/api/sl-keep-busy?n=' + slBusy);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
@@ -103,6 +111,7 @@ static const char HTML_SALEKEEP[] =
    one is parked in a heap frame whose continuation is the construct's record (CONT_CONSTRUCT). */
 static const char HTML_SALECTOR[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "function SlCtor() {" TF_SALE_BUSY " this.n = slN; }"
     "var slCtorOwe = location.hash === '#owe';"
@@ -143,6 +152,7 @@ static const char HTML_SALECATCH[] =
    rather than passing `arguments`, whose class has no writer and is not in grafana's shape. */
 static const char HTML_SALEPEXEC[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "function SlWrap(ex) { return Reflect.construct(Promise, [ex], new.target); }"
     "SlWrap.prototype = Object.create(Promise.prototype);"
@@ -163,6 +173,7 @@ static const char HTML_SALEPEXEC[] =
    sold beside the owing one stands in an async heap frame (TrampFrame.async_data) its script called. */
 static const char HTML_SALEASYNCFN[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slAfOwe = location.hash === '#owe';"
     "if (slAfOwe) {"
@@ -181,14 +192,17 @@ static const char HTML_SALEASYNCFN[] =
    member sold beside the owing one stands on a call-root base whose chain is the machine's anchor. */
 static const char HTML_SALEROOT[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slRtOwe = location.hash === '#owe';"
     "if (slRtOwe) {"
     "  fetch('/api/sl-root-owed').then(function (r) { return r.text(); })"
     "    .then(function (t) { fetch('/api/sl-root-done?b=' + t.length); });"
     "} else {"
-    "  Promise.resolve('[' + '1,'.repeat(150000) + '1]').then(JSON.parse)"
-    "    .then(function (a) { fetch('/api/sl-root-busy?n=' + a.length); });"
+    "  var slRtT = '[' + '1,'.repeat(600000) + '1]', slRtN = 0;"
+    "  Promise.resolve(slRtT).then(JSON.parse).then(function again(a) {"
+    "    if (++slRtN < 10) return Promise.resolve(slRtT).then(JSON.parse).then(again);"
+    "    fetch('/api/sl-root-busy?n=' + a.length); });"
     "}"
     "</script>"
     TF_CANVAS_INK
@@ -198,6 +212,7 @@ static const char HTML_SALEROOT[] =
    called with an empty list, so the member sold beside the owing one stands in a frame the apply pushed. */
 static const char HTML_SALEAPPLY[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slApOwe = location.hash === '#owe';"
     "if (slApOwe) {"
@@ -217,6 +232,7 @@ static const char HTML_SALEAPPLY[] =
    root, whose callee is the continuation's resolving function. */
 static const char HTML_SALEASYNCRES[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slArOwe = location.hash === '#owe';"
     "if (slArOwe) {"
@@ -236,6 +252,7 @@ static const char HTML_SALEASYNCRES[] =
    two step machines waits on. */
 static const char HTML_SALEFIND[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slFdOwe = location.hash === '#owe';"
     "if (slFdOwe) {"
@@ -254,6 +271,7 @@ static const char HTML_SALEFIND[] =
    the owing one holds that cell's entry in its delta head; its report reads the cell back. */
 static const char HTML_SALECELL[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slClBump = (function () { var c = 0; return function () { return ++c; }; })();"
     "var slClOwe = location.hash === '#owe';"
@@ -275,6 +293,7 @@ static const char HTML_SALECELL[] =
    the body's write. */
 static const char HTML_SALESWAP[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slSwGo, slSwGate = new Promise(function (r) { slSwGo = r; }), slSwS = 0;"
     "(async function () { await slSwGate; slSwS = 1; })();"
@@ -299,6 +318,7 @@ static const char HTML_SALESWAP[] =
    beside the owing one stands in a frame the DOM §2.9 dispatch machine waits on. */
 static const char HTML_SALEDISPATCH[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slDpOwe = location.hash === '#owe';"
     "if (slDpOwe) {"
@@ -431,6 +451,7 @@ static const char HTML_SALEUSP[] =
    one stands in a frame the spread's machine waits on while it holds the source's key snapshot. */
 static const char HTML_SALESPREAD[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slSpN = 0, slSpOwe = location.hash === '#owe';"
     "var slSpSrc = new Proxy({ a: 5 }, { getOwnPropertyDescriptor: function (t, k) {"
@@ -474,6 +495,7 @@ static const char HTML_SALECDP[] =
    undefined, so step 2.i fulfils with the object, which the report's reaction compares. */
 static const char HTML_SALERF[] =
     "<!doctype html><html><body>"
+    TF_SALE_OTHER
     "<script>"
     "var slRfR, slRfP = new Promise(function (r) { slRfR = r; });"
     "var slRfOwe = location.hash === '#owe';"

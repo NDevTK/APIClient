@@ -50,6 +50,7 @@ typedef struct {
     size_t                   elem_cap, elem_used;
     struct CpDocument       *doc;         /* one slot per document whose colour scheme was asked, owned */
     size_t                   doc_n, doc_cap;
+    struct CssScopeFrames   *scopes;      /* owned: the `@scope` roots of the element matched last (core/css/css_scope.h) */
     const void              *flow;        /* the running flow at the first ask, and its generation then */
     uint64_t                 writes;
     bool                     stamped;
@@ -68,6 +69,8 @@ void css_cascade_record_shed(CssCascadeRecord *r);
 /* The same release of `el`'s answers alone, in the held record, by a job that has no more questions of `el`. The caller
    holds nothing borrowed from them. */
 void css_cascade_pass_element_shed(lxb_dom_element_t *el);
+/* The held record's `@scope` frames, which a scoped style rule is matched with. BORROWED until the record's release or shed. */
+struct CssScopeFrames *css_cascade_pass_scopes(void);
 
 /* Whether the held record sealed `root`'s sheet set, closed `el`'s match result or held `el`'s cascaded style
    (the job's path paid for it), whatever a shed has released since. */
@@ -86,6 +89,9 @@ bool css_cascade_pass_transitions_apply(void);
 /* A cascade input is being written: raises the running flow's generation (solver/flow.h). Called at every
    chokepoint the validity list above names, beside its assert that no record is held. */
 void css_cascade_input_written(void);
+/* The same of a style sheet, one of its rules or media, or a tree's list of sheets: it also gives the running flow another
+   state of its sheets (flow_running_sheets), under which core/css/css_author_sheets.h keeps their emission. */
+void css_cascade_sheets_written(void);
 
 /* An element state HTML §4.16.3 "Pseudo-classes" matches on (custom element state, popover visibility state,
    is modal, fullscreen flag) is being written on `n`: asserts no record is held (`file`/`line` name the writer),
@@ -127,6 +133,9 @@ void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned whic
    keyed by it is the pseudo-element's. */
 lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating,
                                                   lxb_css_selector_pseudo_element_id_t id);
+
+/* The instance of `corresponding` under `parent` (core/dom/pseudo_element.h), one record per pair held as those are. */
+lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent);
 
 /* Whether a rule whose subject names `originating`'s pseudo-element `id` may apply to it, from its closed author
    match (core/css/css_match_result.h's pseudo_styled bits, which also carry the UA origin's pseudo-element

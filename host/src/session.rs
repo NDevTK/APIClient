@@ -68,6 +68,7 @@ use crate::chrome::{ChromeInput, Found};
 use crate::chrome_document::{ChromeState, Intent};
 use crate::clipboard_access::{self, Access};
 use crate::confirmation::{Answer, Ask, Confirmation};
+use crate::context_menu::{Item, Menu, Place};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
@@ -76,8 +77,10 @@ use crate::fetch::{
     site_of_url,
 };
 use crate::gap_list::GapList;
-use crate::level1::{self, Level1};
-use crate::navigation_controller::{Applied, NavigationController, NavigationId, Traversal};
+use crate::level1::{self, Level1, Pick};
+use crate::navigation_controller::{
+    Application, Applied, NavigationController, NavigationId, Traversal,
+};
 use crate::notice::{
     self, Child, Create, Effect, HandedAct, Local, Open, PersonActNotice, Provision, RouteSeed,
     SANDBOXED_ORIGIN, attest_person_act, declined, navigable_identity, sandbox_word,
@@ -255,6 +258,9 @@ enum Delivery {
     /// The person entered an address that is a fragment of the presented document's (qjs_person_fragment), written
     /// before the instance's next step.
     PersonFragment(String),
+    /// The person chose this editing command in the window's menu (qjs_person_command), written before the instance's next
+    /// step.
+    PersonCommand(&'static str),
     /// The person asked to close the browser (qjs_person_quit), written before the instance's next step.
     PersonQuit,
     PersonLeave,
@@ -414,8 +420,9 @@ enum Then {
     Provision(Box<Provisioning>),
     /// Seats a top-level traversable's document.
     TopLevel(Box<TopLevel>),
-    /// Seats a route's document (`route_seed`) as a new solving root: its name, address and record.
+    /// Seats a route's document (`load_route`) as a new solving root: its site, name, address and record.
     Route {
+        site: String,
         name: String,
         address: String,
         record: DocRecord,
@@ -458,6 +465,8 @@ struct TopLevel {
     opener: Option<(String, Opener)>,
     /// Whether a peer holds a WindowProxy for its navigable.
     referenced: bool,
+    /// Whether that navigable is the traversable the window presents.
+    presented: bool,
     record: DocRecord,
     sandbox: u16,
     /// The asking flow's reply clock.
@@ -476,6 +485,8 @@ struct NewDocument<'a> {
     html: Vec<u8>,
     facts: InitFacts<'a>,
     referenced: bool,
+    /// Whether the window presents its traversable, once the document that asked is left.
+    presented: bool,
     cookies: Option<String>,
     clock: u64,
     what: &'a str,
@@ -575,9 +586,28 @@ fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
     }
 }
 
+/// A route a page declared, before Level 1 picks it: everything its load states, and nothing sent or seated.
+struct WaitingRoute {
+    /// The declaring instance and its document, for the line its load prints.
+    from: InstanceId,
+    issuer: String,
+    /// The site its document ranks under.
+    site: String,
+    address: String,
+    provenance: Reach,
+    driven: Driven,
+    pinned: Pinned,
+    record: DocRecord,
+    claim: Option<(String, Identity)>,
+}
+
 /// The cadence an instance's surface is read at while its frontier runs, since a real page's rarely drains: an output
 /// cadence, which orders nothing the scheduler runs. The step that ends a frontier is read at once.
 const PARTIAL_EVERY: Duration = Duration::from_millis(750);
+
+/// The share of its time an instance's surface reads may take, as one part in this many: a surface that costs more to
+/// read than the cadence allows is read less often, so what a run finds never slows what it runs.
+const PARTIAL_SHARE: u32 = 20;
 
 struct Instance {
     id: InstanceId,
@@ -601,6 +631,8 @@ struct Instance {
     writing: bool,
     /// When its surface document was last read (surface_partial), and whether a step has run since.
     last_partial: Instant,
+    /// …and what that read took, composing, decoding and folding it.
+    partial_took: Duration,
     partial_owed: bool,
     inbox: Vec<Delivery>,
     /// Its account with the record store, in the partition of its stamp.
@@ -613,6 +645,8 @@ struct Instance {
     /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
     close: Close,
     close_until: Option<Instant>,
+    /// The last display reading of the environment it resumed a residue under; None for one that resumed none.
+    resumed_reading: Option<u32>,
     /// The quits handed to it whose `quit.checked` it has not stated.
     quits_owed: u32,
     /// The person's instance whose document this one's navigation replaced, while that document's unload runs:
@@ -683,9 +717,10 @@ impl Instance {
         at + Duration::from_secs_f64((ms - base).max(0.0) / 1000.0)
     }
 
-    /// When its owed partial is read: PARTIAL_EVERY after its last one.
+    /// When its owed partial is read: PARTIAL_EVERY after its last one, or as long after as keeps the reads within
+    /// PARTIAL_SHARE.
     fn partial_at(&self) -> Instant {
-        self.last_partial + PARTIAL_EVERY
+        self.last_partial + PARTIAL_EVERY.max(self.partial_took * (PARTIAL_SHARE - 1))
     }
 
     /// Its frontier begins to be written down, stated as `[host] @PARKING <json>` with what it rested on: `rest`, unless
@@ -736,6 +771,28 @@ impl Instance {
     }
 }
 
+/// The picture the window shows: `document` of instance `at`, whose next one may be the page already, so an act on what
+/// the person sees is the document's they see it of or nobody's.
+#[derive(PartialEq)]
+struct Last {
+    at: InstanceId,
+    document: String,
+    picture: Picture,
+}
+
+/// A document a navigation of the presented page's own leads to, seated in another instance, whose scripts wait until the
+/// page's instance states that the navigation goes on to it (`history.leave`) and has unloaded its own document.
+struct Arriving {
+    from: InstanceId,
+    at: InstanceId,
+    cluster: (GroupId, AgentClusterKey),
+    document: String,
+    url: String,
+    /// The display's last reading as it was seated, and the person's resizes since.
+    display_call: u32,
+    resizes: Vec<PersonAct>,
+}
+
 /// Where the person's world is shown: the window's sink for its pictures, and the instance holding the
 /// person's top-level document once one is seated.
 struct PageView {
@@ -745,6 +802,10 @@ struct PageView {
     close: Option<Box<dyn FnOnce()>>,
     raise: Box<dyn Fn()>,
     root: Option<InstanceId>,
+    /// The document the person's top-level traversable shows, by name: the root's first, or the one a navigation of the
+    /// page's own made since.
+    page: Option<String>,
+    arriving: Option<Arriving>,
     /// The instance whose document the person navigated away from, until the navigation's document is seated:
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
     /// applied leaves it in place.
@@ -776,12 +837,17 @@ struct PageView {
     /// The session history of the person's top-level traversable.
     history: NavigationController,
     panel: PanelView,
-    /// The last whole picture of the person's top-level document, and the last picture of each child document
-    /// another of the person's instances paints, which the zone composes into it (`composed`).
-    last: Option<Picture>,
+    /// The last whole picture of the person's top-level document, which stays until the page's next document has one, and
+    /// the last picture of each child document another of the person's
+    /// instances paints, which the zone composes into it (`composed`).
+    last: Option<Last>,
     surfaces: BTreeMap<String, Picture>,
     /// Device pixels per CSS pixel, the scale of every picture the zone composes (environment.rs).
     ratio: f64,
+    /// How many context menus were opened, which numbers them, and what the open one is over: the instance, and the
+    /// address of the link there.
+    menus: u32,
+    menu_at: Option<(InstanceId, Option<String>)>,
     /// The person's presses the zone handed each document, which bound the activations routed to its ancestors.
     presses: BTreeMap<String, Presses>,
     mouse: Mouse,
@@ -813,9 +879,76 @@ struct Replay {
     person: GroupId,
     /// None while the trunk waits for the park store (WaitingTrunk).
     solving: Option<GroupId>,
+    display: ReplayedDisplay,
     /// The records of acts on documents whose counterpart no solving instance has seated yet, by that counterpart's
     /// name, in the person's order: the re-execution has not created it yet.
     held: BTreeMap<String, Vec<String>>,
+}
+
+/// The window's display readings as the solving root of a replay counts them. One that resumes a residue runs under the
+/// environment of the run that parked it, whose own later readings come before every one of this window's.
+struct ReplayedDisplay {
+    /// The window's reading the person's world began on; each later one is an act of that world.
+    first: u32,
+    /// The last of the window's readings the trunk's record holds.
+    held: u32,
+    /// How far the trunk's calls are ahead of the window's.
+    ahead: i64,
+    /// The later readings handed to the person's world while the trunk waits, in order.
+    waiting: Vec<(u32, String)>,
+}
+
+impl ReplayedDisplay {
+    fn call(&self, window: u32) -> u32 {
+        u32::try_from(i64::from(window) + self.ahead)
+            .expect("a reading after the first is after the trunk's first")
+    }
+
+    /// The trunk seated: `resumed` is the last reading of the residue's environment, and None for a trunk of this
+    /// session's, which holds the window's up to `window`. Answers the waiting readings it is still to be handed.
+    fn seated(&mut self, resumed: Option<u32>, window: u32) -> Vec<String> {
+        let waiting = std::mem::take(&mut self.waiting);
+        let Some(last) = resumed else {
+            self.held = window;
+            return Vec::new();
+        };
+        self.ahead = i64::from(last) - i64::from(self.first);
+        self.held = waiting.last().map_or(self.first, |(call, _)| *call);
+        waiting
+            .iter()
+            .map(|(call, r)| environment::as_call(r, self.call(*call)))
+            .collect()
+    }
+
+    /// The window's reading `call` handed to the person's world: what the trunk, `seated` or not, is handed of it now.
+    fn next(&mut self, call: u32, reading: &str, seated: bool) -> Option<String> {
+        if !seated {
+            self.waiting.push((call, reading.to_owned()));
+            return None;
+        }
+        if call <= self.held {
+            return None;
+        }
+        self.held = call;
+        Some(environment::as_call(reading, self.call(call)))
+    }
+
+    /// An attested act's record as the trunk performs it: a resize names the reading by the trunk's own call.
+    fn act(&self, record: String) -> String {
+        if self.ahead == 0 || !record.starts_with("resize\t") {
+            return record;
+        }
+        let mut fields: Vec<&str> = record.split('\t').collect();
+        let detail: serde_json::Value =
+            serde_json::from_str(fields[3]).expect("the zone composed the detail");
+        let window = detail["displayCall"]
+            .as_u64()
+            .and_then(|c| u32::try_from(c).ok())
+            .expect("the zone states a resize's reading");
+        let detail = serde_json::json!({"displayCall": self.call(window)}).to_string();
+        fields[3] = &detail;
+        fields.join("\t")
+    }
 }
 
 /// The seed's document whose solving instance is not seated yet: the finishing host of the last session still writes
@@ -824,8 +957,8 @@ struct WaitingTrunk {
     doc: pay::SeedDocument,
     /// The person's root instance it re-executes; None for one that failed as it was seated.
     person: Option<InstanceId>,
-    /// The acts of the person's world, by their documents, where that world ended first.
-    ended: Option<BTreeMap<String, Vec<String>>>,
+    /// The replay, where the person's world ended first.
+    ended: Option<Replay>,
 }
 
 /// The person's navigation of the presented traversable from the browser UI while HTML §7.4.2.2 navigate's
@@ -1386,6 +1519,7 @@ impl PageView {
             records: self.shown.records,
             findings: self.shown.findings,
             gaps: self.shown.gaps,
+            menu: None,
         };
         self.show_state();
     }
@@ -1442,12 +1576,28 @@ impl PageView {
         (self.panel.link.confirm)(c);
     }
 
+    /// `document` at `url` is the page from now on, and loads.
+    fn shows(&mut self, document: String, url: &str) {
+        self.page = Some(document);
+        self.shown.address = url.to_owned();
+        self.shown.can_back = self.history.can_go_back();
+        self.shown.can_forward = self.history.can_go_forward();
+        self.shown.loading = true;
+        self.show_state();
+    }
+
+    /// The document the person sees and its picture, while its instance presents the page still.
+    fn seen(&self) -> Option<(&str, &Picture)> {
+        let last = self.last.as_ref().filter(|l| self.root == Some(l.at))?;
+        Some((&last.document, &last.picture))
+    }
+
     /// Owes the pointer act `p` of the page's area to the documents it concerns: the one under it, or the one a press in
     /// progress began in. A document the pointer left is told first, the innermost before those embedding it, and each
     /// that embeds the one it entered is told of the move, whose hit test finds its frame element. An act on a page that
     /// shows nothing yet is on nothing.
-    fn route_pointer(&mut self, root: Option<&str>, p: PointerInput) {
-        let (Some(root), Some(last)) = (root, &self.last) else {
+    fn route_pointer(&mut self, p: PointerInput) {
+        let Some((root, last)) = self.seen() else {
             return;
         };
         let place = |doc: &str| {
@@ -1598,10 +1748,18 @@ pub struct Session {
     /// The unload prompts (HTML §7.4.2.4) of each solving instance that re-executes a person's world, against the
     /// person's answers relayed to it.
     trunk_prompts: BTreeMap<InstanceId, TrunkPrompts>,
-    /// The documents the zone refused to make, by name, with the refusal: a post naming one is declined with it.
-    unmade: BTreeMap<String, String>,
+    /// The documents the zone refused to make, with the refusal: a post naming one is declined with it.
+    unmade: BTreeMap<Named, String>,
+    /// The documents it seated for a create or a provision, by the group whose instance asked.
+    made: BTreeSet<Named>,
     /// How many route documents of each address this session has named (`route_name`).
     routes: BTreeMap<String, u64>,
+    /// The declared routes Level 1 has not picked, in declaration order, each under its number.
+    waiting_routes: BTreeMap<u64, WaitingRoute>,
+    /// How many routes were declared this session.
+    routes_declared: u64,
+    /// The address each route's load ended at, where a redirect made it another: its document's.
+    route_landed: BTreeMap<String, String>,
     /// The findings' claims about a server that were put to the egress decision, by origin, each with whether it was
     /// refused. None is put to it twice, however its load ended, except a refused one after the person's next grant.
     claims: BTreeMap<(String, Identity), bool>,
@@ -1620,16 +1778,16 @@ pub struct Session {
     owed_lines: BTreeSet<(InstanceId, String)>,
     owed_reqs: BTreeSet<(InstanceId, u32)>,
     /// The documents whose load is out, with the posts routed to them meanwhile.
-    loading: BTreeMap<String, Vec<HeldPost>>,
-    /// The address each document a navigable notice named was announced at, by its name.
-    addresses: BTreeMap<String, String>,
-    /// The provision rendezvous waiting on a document's load, by its name: the first ask and each arm forked
+    loading: BTreeMap<Named, Vec<HeldPost>>,
+    /// The address each document a navigable notice named was announced at.
+    addresses: BTreeMap<Named, String>,
+    /// The provision rendezvous waiting on a document's load: the first ask and each arm forked
     /// while it was out, every one answered from the one provisioning (`seated_or_refused`).
-    provision_askers: BTreeMap<String, Vec<(InstanceId, u32)>>,
-    /// The container document of each child navigable whose `navigable.create` load is out, by the child's name: the
+    provision_askers: BTreeMap<Named, Vec<(InstanceId, u32)>>,
+    /// The container document of each child navigable whose `navigable.create` load is out, by the child: the
     /// frame tree's record of a child the zone has not seated yet, whose surface its embedder's picture names from
     /// the create on (surfaces_of). Taken when the load ends (`seated_or_refused`).
-    creating: BTreeMap<String, String>,
+    creating: BTreeMap<Named, String>,
     /// Web-test mode's report (web_test.rs) and the top-level instance whose console it reads; None in the
     /// product.
     web_test: Option<(web_test::Report, Option<InstanceId>)>,
@@ -1653,22 +1811,27 @@ pub fn learn(inst: &mut EngineProcess, texts: &[String]) -> Result<(), EngineFai
     Ok(())
 }
 
+/// A document as the instances of a browsing context group name it: every group's first document has the name its world's
+/// has, and a name below it is minted from what its page did, so two groups name documents alike.
+type Named = (GroupId, String);
+
 /// Refuses a picture of document `doc`, painted by instance `at`, that embeds a surface the zone's record does not
 /// make the document of a child navigable whose container is in `doc`: the registry's, or `creating`'s for a child
 /// whose create is loading. A child's documents are minted below its container (registry.rs's Navigable::Child),
 /// so composing descends and ends.
 fn surfaces_of(
     reg: &Registry,
-    creating: &BTreeMap<String, String>,
+    creating: &BTreeMap<Named, String>,
     at: InstanceId,
     p: &Picture,
     doc: &str,
 ) -> Result<(), EngineFailure> {
+    let group = reg.group(at).expect("a painting instance is in a group");
     for l in &p.layers {
         if let PaintLayer::Surface { document, .. } = l {
             let container = reg
                 .container_of(at, document)
-                .or_else(|| creating.get(document).map(String::as_str));
+                .or_else(|| creating.get(&(group, document.clone())).map(String::as_str));
             refuse_unless(
                 container == Some(doc),
                 format!("a picture of {doc} embeds {document}, which is not a child of it"),
@@ -1891,17 +2054,8 @@ fn residue_key(name: &str, url: &str) -> String {
 /// The record of a document created by a navigation the record `own` states, from a document whose record is
 /// `creator` (document-record.js's docRecordJoin): the further reach and either mark.
 fn join(creator: DocRecord, own: DocRecord) -> DocRecord {
-    let rank = |r: Reach| match r {
-        Reach::Observed => 0,
-        Reach::Derived => 1,
-        Reach::Forced => 2,
-    };
     DocRecord {
-        reach: if rank(own.reach) > rank(creator.reach) {
-            own.reach
-        } else {
-            creator.reach
-        },
+        reach: creator.reach.max(own.reach),
         driven: creator.driven || own.driven,
         pinned: creator.pinned || own.pinned,
     }
@@ -2066,7 +2220,11 @@ impl Session {
             replays: BTreeMap::new(),
             trunk_prompts: BTreeMap::new(),
             unmade: BTreeMap::new(),
+            made: BTreeSet::new(),
             routes: BTreeMap::new(),
+            waiting_routes: BTreeMap::new(),
+            routes_declared: 0,
+            route_landed: BTreeMap::new(),
             claims: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
@@ -2350,6 +2508,8 @@ impl Session {
             close: Some(window.close),
             raise: window.raise,
             root: None,
+            page: None,
+            arriving: None,
             leaving: None,
             check: None,
             proof: None,
@@ -2373,6 +2533,7 @@ impl Session {
                 records: 0,
                 findings: 0,
                 gaps: 0,
+                menu: None,
             },
             history: NavigationController::new(),
             panel: PanelView {
@@ -2399,6 +2560,8 @@ impl Session {
             last: None,
             surfaces: BTreeMap::new(),
             ratio: display.ratio,
+            menus: 0,
+            menu_at: None,
             presses: BTreeMap::new(),
             mouse: Mouse::default(),
         });
@@ -2535,6 +2698,11 @@ impl Session {
             && observed
         {
             v.root = Some(id);
+            v.page = Some(seated.record.name.clone());
+            // Names of the last page's group, which this one's documents take again.
+            v.surfaces.clear();
+            v.mouse.over.clear();
+            v.mouse.grab = None;
             // Seated in the turn that spawned it, under the session's environment as it stood.
             v.root_call = v.display_call;
             left = v.leaving.take();
@@ -2567,7 +2735,7 @@ impl Session {
         );
         let site = level1::site(&seated.record.origin);
         if !observed {
-            self.level1.seat(&site, id);
+            self.level1.seat(&site, &seated.record.url, id);
         }
         let same_site = left.is_some_and(|old| self.instances[self.index_of(old)].site == site);
         self.instances.push(Instance {
@@ -2584,6 +2752,7 @@ impl Session {
             rest: None,
             writing: false,
             last_partial: Instant::now(),
+            partial_took: Duration::ZERO,
             partial_owed: false,
             inbox: Vec::new(),
             site,
@@ -2591,6 +2760,7 @@ impl Session {
             close: Close::NotHanded,
             close_until: None,
             quits_owed: 0,
+            resumed_reading: None,
             after_unload: None,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
@@ -2638,11 +2808,44 @@ impl Session {
     /// The document instance `old` held stopped holding back the one that replaced it: its unload ended, or the
     /// instance ended with it, as Chrome commits once the renderer it waited on is gone.
     fn unload_ended(&mut self, old: InstanceId) {
+        // One that ended before its navigation went on to a document leaves that document unshown.
+        if self
+            .view
+            .as_ref()
+            .and_then(|v| v.arriving.as_ref())
+            .is_some_and(|a| a.from == old)
+        {
+            self.discard_arriving();
+        }
         for x in &mut self.instances {
             if x.after_unload == Some(old) {
                 x.after_unload = None;
             }
         }
+    }
+
+    /// The document seated for a navigation of the page's own that will not go on to it, none of whose scripts ran, is
+    /// ended with its instance, as Chrome discards the speculative frame of a navigation another replaced.
+    fn discard_arriving(&mut self) {
+        let Some(a) = self.view.as_mut().and_then(|v| v.arriving.take()) else {
+            return;
+        };
+        let i = self.index_of(a.at);
+        let x = &mut self.instances[i];
+        if x.state == State::Gone {
+            return;
+        }
+        let why = x
+            .process
+            .shutdown_for_bad_message(EngineFailure("its navigation was replaced".to_owned()));
+        eprintln!(
+            "[host] @DISCARDED {}",
+            serde_json::json!({"instance": a.at.0, "document": a.document, "url": a.url, "why": why.0})
+        );
+        x.state = State::Gone;
+        x.inbox.clear();
+        self.held.end(a.at);
+        self.reg.release_cluster(a.cluster.0, &a.cluster.1);
     }
 
     /// The window closed, once, as the session begins to stop: nothing may keep it open any more (every unload check
@@ -2673,6 +2876,7 @@ impl Session {
         if ending {
             return;
         }
+        self.discard_arriving();
         for i in 0..self.instances.len() {
             let x = &self.instances[i];
             if !x.observed || x.state.ended() || x.left || out.values().any(|&k| k == i) {
@@ -2682,6 +2886,7 @@ impl Session {
             let v = self.view.as_mut().expect("tested above");
             if v.root == Some(at) || v.leaving == Some(at) {
                 v.root = None;
+                v.page = None;
                 v.leaving = None;
                 v.owed.clear();
                 v.check = None;
@@ -2802,16 +3007,28 @@ impl Session {
                 {
                     Some((i, _)) => Some(i),
                     None if picks <= absorbed + PICK_LAG && !releasing => {
-                        let candidates: Vec<(String, InstanceId)> = self
+                        let mut candidates: Vec<level1::Candidate> = self
                             .instances
                             .iter()
                             .enumerate()
                             .filter(|(i, x)| !x.observed && ready(x, *i))
-                            .map(|(_, x)| (x.site.clone(), x.id))
+                            .map(|(_, x)| level1::Candidate {
+                                site: x.site.clone(),
+                                address: x.url.clone(),
+                                pick: Pick::Step(x.id),
+                            })
                             .collect();
-                        self.level1
-                            .pick(&candidates, self.store.profile_size())
-                            .map(|id| self.index_of(id))
+                        candidates.extend(self.route_candidates());
+                        match self.level1.pick(&candidates, self.store.profile_size()) {
+                            Some(Pick::Step(id)) => Some(self.index_of(id)),
+                            // A load holds no pick: its instance is one once it is seated.
+                            Some(Pick::Load(n)) => {
+                                self.load_route(n);
+                                self.settle()?;
+                                continue;
+                            }
+                            None => None,
+                        }
                     }
                     None => None,
                 };
@@ -3039,7 +3256,11 @@ impl Session {
     fn crossed(&mut self, i: usize, vector: &str) {
         let at = self.instances[i].id;
         for field in vector.split(',') {
-            if world_document(field).is_some_and(|d| self.reg.holder(d) == Some(at)) {
+            let group = self
+                .reg
+                .group(at)
+                .expect("a stepped instance is in a group");
+            if world_document(field).is_some_and(|d| self.reg.holder_in(group, d) == Some(at)) {
                 self.instances[i].crossed.insert(field.to_owned());
             }
         }
@@ -3051,12 +3272,12 @@ impl Session {
     /// person's answer to the wait. The instance states each act it performs as `person.act`, at its target and
     /// due point, which `relay_person_act` hands the solving instance re-executing that world.
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
-        let root = self.root_document();
         let Some(v) = &mut self.view else {
             return;
         };
         v.mouse.held = false;
         let mut typed = None;
+        let mut choices = Vec::new();
         let acts: Vec<PersonAct> = v.acts.try_iter().collect();
         for act in acts {
             match act {
@@ -3066,7 +3287,7 @@ impl Session {
                         v.panel.leave_field();
                         v.panel.focused = false;
                     }
-                    v.route_pointer(root.as_deref(), p);
+                    v.route_pointer(p);
                 }
                 // Routed to the document it is over. One that waits behind another over the same document adds to it, as
                 // Chromium's MouseWheelEventQueue coalesces the wheels a busy renderer has not taken.
@@ -3076,14 +3297,14 @@ impl Session {
                     delta,
                     modifiers,
                 } => {
-                    let (doc, client) = match (&root, &v.last) {
-                        (Some(root), Some(last)) => {
+                    let (doc, client) = match v.seen() {
+                        Some((root, last)) => {
                             let (doc, at) = documents_at(root, last, &v.surfaces, v.ratio, client)
                                 .pop()
                                 .expect("the top-level document is under every point");
                             (Some(doc), at)
                         }
-                        _ => (None, client),
+                        None => continue,
                     };
                     if let Some((
                         waiting,
@@ -3120,6 +3341,12 @@ impl Session {
                     );
                     v.display_call = call;
                     self.environment.push_str(reading);
+                    if let Some(a) = &mut v.arriving {
+                        a.resizes.push(PersonAct::Resize {
+                            call,
+                            reading: reading.clone(),
+                        });
+                    }
                     v.owed.push_back((None, act));
                 }
                 // Chromium binds F12 to the developer tools' toggle, which the browser handles before the page or
@@ -3151,6 +3378,7 @@ impl Session {
                 }
                 PersonAct::Key(_) => v.owed.push_back((None, act)),
                 PersonAct::PanelWheel(delta) => v.panel.wheel += delta,
+                PersonAct::Menu { number, chosen } => choices.push((number, chosen)),
                 PersonAct::PanelArea { width, height } => {
                     let slots = v.panel.link.slots;
                     let room = Room::of(width, height);
@@ -3166,6 +3394,10 @@ impl Session {
                 PersonAct::PanelWidth(width) => v.panel.link.width.write(width),
             }
         }
+        for (number, chosen) in choices {
+            self.menu_answered(number, chosen);
+        }
+        let v = self.view.as_mut().expect("tested above");
         let intents: Vec<(Intent, Modifiers)> =
             v.intents.try_iter().map(|(i, m, ())| (i, m)).collect();
         if v.panel.turn_wheel() {
@@ -3237,7 +3469,9 @@ impl Session {
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
         let findings = v.panel.findings.fold(feed);
-        let api = v.panel.api.fold(feed);
+        let page = v.history.current_url();
+        let moved = page.is_some_and(|url| v.panel.api.on_page(url));
+        let api = v.panel.api.fold(feed) || moved;
         // One that rests until something new reaches it has run what it could.
         let mut solvers = self.instances.iter().filter(|x| !x.observed).peekable();
         let solver = if !self.waiting_trunks.is_empty() {
@@ -3410,10 +3644,12 @@ impl Session {
                             // The person's world states the act only once it performs it, so the reading
                             // reaches the solving instance first.
                             if let Some(key) = s.replay_of(i) {
-                                let trunk = s
-                                    .counterpart(i, key, &doc)
-                                    .expect("the re-execution's root is seated with the person's");
-                                s.deliver(trunk, Delivery::PersonDisplay(reading.clone()));
+                                let trunk = s.counterpart(i, key, &doc).ok();
+                                let r = s.replays.get_mut(&key).expect("replay_of found it");
+                                let stated = r.display.next(call, &reading, r.solving.is_some());
+                                if let (Some(to), Some(lines)) = (trunk, stated) {
+                                    s.deliver(to, Delivery::PersonDisplay(lines));
+                                }
                             }
                         }
                     }
@@ -3428,8 +3664,9 @@ impl Session {
                     }
                     PersonAct::PanelWheel(_)
                     | PersonAct::PanelArea { .. }
-                    | PersonAct::PanelWidth(_) => {
-                        unreachable!("an act on the panel is owed to no document")
+                    | PersonAct::PanelWidth(_)
+                    | PersonAct::Menu { .. } => {
+                        unreachable!("an act on the panel or the menu is owed to no document")
                     }
                 }
                 Ok(())
@@ -3445,16 +3682,9 @@ impl Session {
         }
     }
 
-    /// The name of the document the person's top-level traversable shows, once one is seated: its root
-    /// instance's first.
+    /// The name of the document the person's top-level traversable shows, once one is seated.
     fn root_document(&self) -> Option<String> {
-        let r = self.view.as_ref()?.root?;
-        Some(
-            self.reg
-                .first_document(r)
-                .expect("the person's root instance was seated with its document")
-                .to_owned(),
-        )
+        self.view.as_ref()?.page.clone()
     }
 
     /// The intent of the chrome's element the person clicked, validated against the state the zone showed: an
@@ -3488,11 +3718,13 @@ impl Session {
                 }
             }
             Intent::Address => {
-                if v.shown.editing.is_none() {
-                    let a = v.shown.address.clone();
-                    v.shown.editing = Some(TextEdit::of(&a));
-                    v.show_state();
+                // The first click selects the address, and the next puts the caret in it, as Chrome's do.
+                match &mut v.shown.editing {
+                    Some(e) if e.all => e.all = false,
+                    Some(_) => return,
+                    None => v.shown.editing = Some(TextEdit::of_all(&v.shown.address)),
                 }
+                v.show_state();
             }
             Intent::Panel => v.toggle_panel(self.store.feed(), &self.zone, &self.speakers),
             Intent::Reload if v.shown.loading => refused("the traversable is loading"),
@@ -3507,6 +3739,66 @@ impl Session {
                     CacheMode::NoCache
                 };
                 self.navigate_person(&a, mode, id);
+            }
+        }
+    }
+
+    /// Instance `i`'s world was right-clicked at `place`: the window's menu opened there, where such an act of the
+    /// person's is the one it performs, else refused.
+    fn open_menu(&mut self, i: usize, place: Place) {
+        let me = &mut self.instances[i];
+        if !std::mem::take(&mut me.clipboard.menu) {
+            eprintln!(
+                "[host] @MENUREFUSED {}",
+                serde_json::json!({"instance": me.id.0, "person": me.observed})
+            );
+            return;
+        }
+        let at = me.id;
+        let v = self
+            .view
+            .as_mut()
+            .expect("an act of the person's is performed under a window");
+        v.menus += 1;
+        v.shown.menu = Some(Menu {
+            number: v.menus,
+            rows: place.rows(v.shown.can_back, v.shown.can_forward),
+        });
+        v.menu_at = Some((at, place.link));
+        v.show_state();
+    }
+
+    /// The person chose `chosen` of the menu `number`, or closed it; one the zone has replaced since asks nothing.
+    fn menu_answered(&mut self, number: u32, chosen: Option<Item>) {
+        let v = self.view.as_mut().expect("a menu is a window's");
+        let Some(menu) = v.shown.menu.take_if(|m| m.number == number) else {
+            return;
+        };
+        let (at, link) = v.menu_at.take().expect("an open menu is over a place");
+        v.show_state();
+        let Some(item) = chosen else { return };
+        assert!(
+            menu.rows.iter().any(|r| r.item == item && r.enabled),
+            "the window chose {item:?}, which its menu does not offer"
+        );
+        match item {
+            Item::Back => self.chrome_intent(Intent::Back, Modifiers::default()),
+            Item::Forward => self.chrome_intent(Intent::Forward, Modifiers::default()),
+            Item::Reload => self.chrome_intent(Intent::Reload, Modifiers::default()),
+            Item::CopyLink => {
+                let link = link.expect("a menu offers a link's address over a link");
+                if let Err(why) = clipboard::write_text(Selection::Clipboard, &link) {
+                    eprintln!(
+                        "[host] @CLIPBOARDREFUSED {}",
+                        serde_json::json!({"of": "link", "why": why})
+                    );
+                }
+            }
+            // The page may have gone since, and an instance that ended or was left takes nothing.
+            Item::Command(c) => {
+                if !self.instances[self.index_of(at)].left {
+                    self.deliver(at, Delivery::PersonCommand(c));
+                }
             }
         }
     }
@@ -3623,10 +3915,12 @@ impl Session {
             .as_mut()
             .expect("the person navigates a traversable a window shows");
         if let Some(root) = v.root.take() {
+            v.page = None;
             v.leaving = Some(root);
         }
         v.owed.clear();
         v.history.document_gone();
+        self.discard_arriving();
         self.navigate(address, cache_mode, Some(id));
     }
 
@@ -3941,6 +4235,126 @@ impl Session {
         Ok(())
     }
 
+    /// A navigation of the presented page's own, a link followed or a form sent, made `document` of its instance `i` the
+    /// traversable's: the omnibox and the session history go on to it, and the window shows the last document's picture
+    /// until this one has its own. Its URL is one the instance's origin can have, whatever the instance states.
+    fn page_loaded(
+        &mut self,
+        i: usize,
+        handling: Application,
+        document: String,
+        url: &str,
+    ) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        refuse_unless(
+            self.instances[i].observed,
+            "a history.load from an instance no window presents".to_owned(),
+        )?;
+        let parsed = Url::parse(url).expect("notice.rs judged the URL");
+        let of_the_instance = self.reg.origin(at).map(serialized_origin)
+            == Some(serialized_origin(&origin_of_url(&parsed)));
+        refuse_unless(
+            of_the_instance || parsed.scheme() == "about",
+            format!("history.load states {url}, which is not of the instance's origin"),
+        )?;
+        let v = self
+            .view
+            .as_mut()
+            .expect("an observed instance runs under a window");
+        if v.root != Some(at) {
+            eprintln!(
+                "[host] @HISTORYLOADDROPPED {}",
+                serde_json::json!({"url": url, "why": "the instance no longer holds the traversable's document"})
+            );
+            return Ok(());
+        }
+        v.history
+            .loaded(handling, url)
+            .map_err(|why| EngineFailure(format!("history.load: {why}")))?;
+        eprintln!(
+            "[host] @PAGE {}",
+            serde_json::json!({"document": document, "handling": format!("{handling:?}"), "instance": at.0, "url": url})
+        );
+        v.shows(document, url);
+        self.discard_arriving();
+        Ok(())
+    }
+
+    /// A navigation of the presented page's own goes on to `document`, which the zone seated in another instance for it:
+    /// that instance presents the page from now on, and the one left unloads its document as after the person's
+    /// navigation. Which instance and address those are is the zone's record of the navigation; one it seated nothing
+    /// for is refused, and one the page has gone on from since is dropped.
+    fn page_left(
+        &mut self,
+        i: usize,
+        handling: Application,
+        document: &str,
+    ) -> Result<(), EngineFailure> {
+        let from = self.instances[i].id;
+        let Some(v) = self.view.as_mut().filter(|v| v.root == Some(from)) else {
+            eprintln!(
+                "[host] @HISTORYLOADDROPPED {}",
+                serde_json::json!({"document": document, "why": "the instance no longer holds the traversable's document"})
+            );
+            return Ok(());
+        };
+        let Some(a) = v
+            .arriving
+            .take_if(|a| a.from == from && a.document == document)
+        else {
+            return Err(EngineFailure(format!(
+                "history.leave names {document}, which the zone seated for no navigation of the page"
+            )));
+        };
+        v.history
+            .loaded(handling, &a.url)
+            .map_err(|why| EngineFailure(format!("history.leave: {why}")))?;
+        eprintln!(
+            "[host] @PAGE {}",
+            serde_json::json!({"document": a.document, "handling": format!("{handling:?}"), "instance": a.at.0, "url": a.url})
+        );
+        v.root = Some(a.at);
+        v.root_call = a.display_call;
+        v.mouse.over.clear();
+        v.mouse.grab = None;
+        v.check = None;
+        // What the person did to the document left is no act of the next one; the window's size is.
+        v.owed.clear();
+        v.owed.extend(a.resizes.into_iter().map(|r| (None, r)));
+        v.shows(a.document, &a.url);
+        if !self.person_left(from) {
+            self.unload_ended(from);
+        }
+        Ok(())
+    }
+
+    /// The presented page traverses the history by `delta` to an entry its document did not make, or to none, which the
+    /// zone's history says: the entry's document is loaded as for the person's Back.
+    fn page_traverses(&mut self, i: usize, delta: i32) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        refuse_unless(
+            self.instances[i].observed,
+            "a history.go from an instance no window presents".to_owned(),
+        )?;
+        let v = self
+            .view
+            .as_mut()
+            .expect("an observed instance runs under a window");
+        if v.root != Some(at) {
+            return Ok(());
+        }
+        match v.history.traverse_by_delta(delta) {
+            Some(Traversal::CrossDocument(id, url)) => {
+                self.navigate_person(&url, CacheMode::Default, id);
+                Ok(())
+            }
+            Some(Traversal::SameDocument(_)) => Err(EngineFailure(format!(
+                "history.go by {delta} is to an entry the page's own document made"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so
     /// the session waits for that or for the stop. A gone one is presented as the crashed tab, which waits for
     /// the person's reload or navigation. After the person's stop no act comes, so nothing is presented to wait on.
@@ -4089,6 +4503,7 @@ impl Session {
                         }
                     }
                     Then::Route {
+                        site: _,
                         name,
                         address,
                         record,
@@ -4177,10 +4592,17 @@ impl Session {
         // The solving root's group re-executes the person's presented world, taking the person's acts as that
         // world performs them.
         let person = person.filter(|_| self.view.is_some());
+        let first = self.view.as_ref().map_or(0, |v| v.root_call);
         if let Some(p) = person {
             let replay = Replay {
                 person: self.reg.group(p).expect("a seated instance is in a group"),
                 solving: None,
+                display: ReplayedDisplay {
+                    first,
+                    held: first,
+                    ahead: 0,
+                    waiting: Vec::new(),
+                },
                 held: BTreeMap::new(),
             };
             self.replays.insert(p, replay);
@@ -4231,23 +4653,31 @@ impl Session {
             }
             return Ok(());
         };
-        if !replays {
+        let Some(window) = self.view.as_ref().map(|v| v.display_call) else {
             return Ok(());
-        }
+        };
+        let resumed = self.instances[before].resumed_reading;
         let group = self
             .reg
             .group(trunk)
             .expect("a seated instance is in a group");
         if let Some(r) = t.person.and_then(|p| self.replays.get_mut(&p)) {
             r.solving = Some(group);
+            for lines in r.display.seated(resumed, window) {
+                self.deliver(trunk, Delivery::PersonDisplay(lines));
+            }
             self.release_held_acts(group, &t.doc.record.name);
             return Ok(());
         }
-        let mut held = t.ended.unwrap_or_default();
-        for record in held.remove(&t.doc.record.name).unwrap_or_default() {
-            self.deliver_person_act(trunk, record);
+        if let Some(mut r) = t.ended {
+            for lines in r.display.seated(resumed, window) {
+                self.deliver(trunk, Delivery::PersonDisplay(lines));
+            }
+            for record in r.held.remove(&t.doc.record.name).unwrap_or_default() {
+                self.deliver_person_act(trunk, r.display.act(record));
+            }
+            never_performed(&r.held);
         }
-        never_performed(&held);
         self.deliver(trunk, Delivery::PersonEnded);
         Ok(())
     }
@@ -4337,7 +4767,10 @@ impl Session {
         };
         let doc = format!("{}{}", pay::PERSON_ROOT_NAME, n.doc);
         match self.counterpart(i, key, &doc) {
-            Ok(to) => self.deliver_person_act(to, record),
+            Ok(to) => {
+                let record = self.replays[&key].display.act(record);
+                self.deliver_person_act(to, record);
+            }
             Err(name) => {
                 let r = self.replays.get_mut(&key).expect("replay_of found it");
                 r.held.entry(name).or_default().push(record);
@@ -4478,17 +4911,29 @@ impl Session {
         }
     }
 
-    /// The person's root instance `at` ended: every solving instance re-executing its world takes no act after
-    /// those relayed, and an act whose document the re-execution never created is stated unperformed.
+    /// The person's instance `at` ended: where it was the last of its world, every solving instance re-executing that
+    /// world takes no act after those relayed, and an act whose document the re-execution never created is stated unperformed.
     fn person_world_ended(&mut self, at: InstanceId) {
-        let Some(r) = self.replays.remove(&at) else {
+        let group = self.reg.group(at);
+        // The page's own navigations keep its world in the group: it goes on in the instances still running there.
+        let goes_on = self
+            .instances
+            .iter()
+            .any(|x| x.id != at && x.observed && !x.state.ended() && self.reg.group(x.id) == group);
+        let key = self
+            .replays
+            .iter()
+            .find(|(_, r)| Some(r.person) == group)
+            .map(|(&k, _)| k)
+            .filter(|_| !goes_on);
+        let Some(r) = key.and_then(|k| self.replays.remove(&k)) else {
             return;
         };
         let Some(solving) = r.solving else {
             let mut waiting = self.waiting_trunks.iter_mut();
             if let Some(t) = waiting.find(|t| t.person == Some(at)) {
                 t.person = None;
-                t.ended = Some(r.held);
+                t.ended = Some(r);
             }
             return;
         };
@@ -4527,7 +4972,14 @@ impl Session {
             .replays
             .values_mut()
             .find(|r| r.solving == Some(group))
-            .and_then(|r| r.held.remove(name))
+            .and_then(|r| {
+                let held = r.held.remove(name)?;
+                Some(
+                    held.into_iter()
+                        .map(|a| r.display.act(a))
+                        .collect::<Vec<_>>(),
+                )
+            })
         else {
             return;
         };
@@ -4598,7 +5050,11 @@ impl Session {
             navigable: Navigable::TopLevel(None),
             declared,
         };
-        self.add_root(process, seated, oac, reporter, role)
+        let resumed = residue.map(|r| environment::last_reading(&r.environment));
+        self.add_root(process, seated, oac, reporter, role)?;
+        let root = self.instances.last_mut().expect("the root was just added");
+        root.resumed_reading = resumed;
+        Ok(())
     }
 
     /// `doc` seated under `record` in `process`; answers the instance's account with the record store and
@@ -4760,6 +5216,10 @@ impl Session {
                     me.process.qjs_person_fragment(&url)?;
                     self.handed_person(i, "fragment", None, serde_json::json!({"url": url}));
                 }
+                Delivery::PersonCommand(command) => {
+                    me.process.qjs_person_command(command)?;
+                    self.handed_person(i, "command", None, serde_json::json!({"command": command}));
+                }
                 Delivery::PersonQuit => me.process.qjs_person_quit()?,
                 Delivery::PersonLeave => {
                     me.process.qjs_person_leave(false)?;
@@ -4871,15 +5331,20 @@ impl Session {
                     p.grade != Grade::Forced,
                     "the person's own instance painted a forced world".to_owned(),
                 )?;
-                let root = self
-                    .reg
-                    .first_document(at)
-                    .expect("the person's root instance was seated with its document");
-                surfaces_of(&self.reg, &self.creating, at, &p, root)?;
+                let page = v
+                    .page
+                    .clone()
+                    .expect("the presented instance's page is named");
+                surfaces_of(&self.reg, &self.creating, at, &p, &page)?;
                 if p.framed && p.complete {
                     let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
-                    if v.last.as_ref() != Some(&p) {
-                        v.last = Some(p);
+                    let last = Some(Last {
+                        at,
+                        document: page,
+                        picture: p,
+                    });
+                    if v.last != last {
+                        v.last = last;
                         recompose = true;
                     }
                     // The tab shows the document's title, or its address where it has none.
@@ -4891,8 +5356,11 @@ impl Session {
                 }
             }
         }
-        if recompose && let Some(last) = &v.last {
-            let p = composed(last, &v.surfaces);
+        if recompose
+            && let Some(last) = &v.last
+            && self.reg.group(last.at) == self.reg.group(at)
+        {
+            let p = composed(&last.picture, &v.surfaces);
             (v.show)(Some(p));
         }
         Ok(())
@@ -5078,6 +5546,7 @@ impl Session {
         i: usize,
     ) -> Result<serde_json::Map<String, serde_json::Value>, EngineFailure> {
         let root = self.solving_root() == Some(i);
+        let began = Instant::now();
         let me = &mut self.instances[i];
         let doc = result_members(&me.process.qjs_surface_document()?)?;
         fold_gaps(&mut self.store, me, &doc)?;
@@ -5088,12 +5557,13 @@ impl Session {
             put_delta(&delta);
         }
         me.last_partial = Instant::now();
+        me.partial_took = me.last_partial - began;
         me.partial_owed = false;
         Ok(doc)
     }
 
     /// Reads the partial each instance at rest owes whose time has come, and answers when the next one falls due, at
-    /// which the loop's wait ends: an instance whose steps all ran within PARTIAL_EVERY of its last partial takes no
+    /// which the loop's wait ends: an instance whose steps all ran before its next partial fell due takes no
     /// later step to read them after. One whose step is out (`out`) or not yet folded in (`pick_of`) is read after
     /// that step, and one whose frontier is being written down after the step that ends it.
     fn pay_partials(
@@ -5173,8 +5643,8 @@ impl Session {
     /// role's world is one no document of the asker's world accounts for.
     fn peer_holder(&self, from: InstanceId, target: &str) -> Option<InstanceId> {
         self.reg
-            .holder(target)
-            .filter(|&t| t != from && self.reg.role(t) == self.reg.role(from))
+            .holder_in(self.reg.group(from)?, target)
+            .filter(|&t| t != from)
     }
 
     fn apply(&mut self, i: usize, effect: Effect) -> Result<(), EngineFailure> {
@@ -5218,11 +5688,22 @@ impl Session {
                 Ok(())
             }
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
+            Effect::HistoryLoad {
+                handling,
+                document,
+                url,
+            } => self.page_loaded(i, handling, document, &url),
+            Effect::HistoryGo(delta) => self.page_traverses(i, delta),
+            Effect::HistoryLeave { handling, document } => self.page_left(i, handling, &document),
             Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
             Effect::NavigationRestart => self.restart_navigation(i),
             Effect::ProofRan => self.proof_ran(i),
             Effect::ClipboardWrite(on, text) => {
                 self.clipboard_write(i, on, &text);
+                Ok(())
+            }
+            Effect::ContextMenu(place) => {
+                self.open_menu(i, place);
                 Ok(())
             }
             Effect::QuitChecked { canceled } => self.quit_checked(i, canceled),
@@ -5388,7 +5869,8 @@ impl Session {
             .next()
             .expect("a split yields a first field");
         let what = format!("{verb} -> {target}");
-        if let Some(held) = self.loading.get_mut(target) {
+        let named = self.named_by(self.instances[i].id, target);
+        if let Some(held) = self.loading.get_mut(&named) {
             held.push(HeldPost {
                 from: self.instances[i].id,
                 record: record.to_owned(),
@@ -5398,7 +5880,7 @@ impl Session {
             });
             return;
         }
-        if let Some(why) = self.unmade.get(target) {
+        if let Some(why) = self.unmade.get(&named) {
             declined(&what, why);
             return;
         }
@@ -5591,11 +6073,12 @@ impl Session {
             return refuse(self, "blocked-asker:asker-unprovisioned");
         };
         notice::stated_marks(&self.reg, from, Stated::Act, marks, &[asked], op)?;
-        if let Some(why) = self.unmade.get(o.target).cloned() {
+        let named = self.named_by(from, o.target);
+        if let Some(why) = self.unmade.get(&named).cloned() {
             return refuse(self, &why);
         }
         // A child whose load is out is asked once its document is seated or refused.
-        if self.loading.contains_key(o.target) {
+        if self.loading.contains_key(&named) {
             return Ok(false);
         }
         let Some(to) = self.peer_holder(from, o.target) else {
@@ -5698,19 +6181,28 @@ impl Session {
         Ok(false)
     }
 
-    fn refuse_create(&mut self, child: &str, what: &str, reason: String) {
+    fn refuse_create(&mut self, child: Named, what: &str, reason: String) {
         declined(what, &reason);
-        self.unmade.insert(child.to_owned(), reason);
+        self.unmade.insert(child, reason);
+    }
+
+    /// The document instance `at`'s group names `name`.
+    fn named_by(&self, at: InstanceId, name: &str) -> Named {
+        let group = self
+            .reg
+            .group(at)
+            .expect("the registry holds an instance that names a document");
+        (group, name.to_owned())
     }
 
     /// Whether a navigable notice names a document the zone already provisions, loads or refused, at
     /// `address`: solver/world.c's world_mint_doc re-mints a creation's name in every timeline whose history
     /// made it, so the first notice serves them all. One at another address is two documents claiming one name,
     /// refused. Records the address of a name not yet held.
-    fn name_held(&mut self, what: &str, role: &str, name: &str, address: &str) -> bool {
+    fn name_held(&mut self, what: &str, role: &str, name: &Named, address: &str) -> bool {
         match self.addresses.get(name) {
             None => {
-                self.addresses.insert(name.to_owned(), address.to_owned());
+                self.addresses.insert(name.clone(), address.to_owned());
                 false
             }
             Some(first) => {
@@ -5727,7 +6219,8 @@ impl Session {
     /// it: the page changed its URL and loaded nothing, so the zone composes the request a person typing the
     /// address would send (`seed_request`) under the solving role and the tool as actor, and the egress decision
     /// records it and sends it only where the person widened the origin, or answers it from the person's
-    /// identical act. A page's repeat is not deduplicated: Level 1 ranks what it newly produces. A finding's claim is
+    /// identical act. It is a row until Level 1 picks it (`load_route`): a page that declares routes for ever fills a
+    /// list. A page's repeat is not deduplicated: Level 1 ranks it by what its address newly produced. A finding's claim is
     /// asked of its server once, whatever it answered: the answer re-runs the same searches, and one that claims again
     /// asks what this request answered.
     fn route_seed(&mut self, i: usize, r: RouteSeed) {
@@ -5744,7 +6237,6 @@ impl Session {
             );
             return;
         }
-        let name = self.route_name(&address);
         // The tool reached the document, so its record is driven: none of its acts re-executes the person's world.
         let record = join(
             r.issuer.record,
@@ -5754,7 +6246,67 @@ impl Session {
                 pinned: r.pinned == Pinned::Pinned,
             },
         );
-        let mut request = pay::seed_request(&address, CacheMode::Default);
+        self.routes_declared += 1;
+        self.waiting_routes.insert(
+            self.routes_declared,
+            WaitingRoute {
+                from: self.instances[i].id,
+                issuer: r.issuer.name,
+                site: level1::site(&origin_of_url(&r.address)),
+                address,
+                provenance: r.provenance,
+                driven: r.driven,
+                pinned: r.pinned,
+                record,
+                claim,
+            },
+        );
+    }
+
+    /// The waiting routes Level 1 may pick, as its candidates. One whose document is loading, or has an instance whose
+    /// frontier is not done, waits for it: that instance explores what a second load of the address would. One load of
+    /// a site is out at a time, since a document whose load is out is the site's unserved document being served.
+    fn route_candidates(&self) -> Vec<level1::Candidate> {
+        if self.stopping() {
+            return Vec::new();
+        }
+        let loading: Vec<&str> = self
+            .waiting
+            .values()
+            .filter_map(|t| match t {
+                Then::Route { site, .. } => Some(site.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.waiting_routes
+            .iter()
+            .map(|(&n, r)| {
+                let document = self.route_landed.get(&r.address).unwrap_or(&r.address);
+                (n, r, document)
+            })
+            .filter(|(_, r, document)| {
+                !loading.contains(&r.site.as_str())
+                    && !self
+                        .instances
+                        .iter()
+                        .any(|x| !x.observed && !x.state.ended() && x.url == **document)
+            })
+            .map(|(n, r, document)| level1::Candidate {
+                site: r.site.clone(),
+                address: document.clone(),
+                pick: Pick::Load(n),
+            })
+            .collect()
+    }
+
+    /// The load of waiting route `n`, which Level 1 picked: its request put to the egress decision.
+    fn load_route(&mut self, n: u64) {
+        let r = self
+            .waiting_routes
+            .remove(&n)
+            .expect("a picked route is one still waiting");
+        let name = self.route_name(&r.address);
+        let mut request = pay::seed_request(&r.address, CacheMode::Default);
         request.provenance = r.provenance;
         request.driven = r.driven;
         request.pinned = r.pinned;
@@ -5762,16 +6314,17 @@ impl Session {
         let id = self.zone.begin(&mut self.net, request, None);
         eprintln!(
             "[host] @ROUTESEED {}",
-            serde_json::json!({"from": self.instances[i].id.0, "issuer": r.issuer.name, "address": address,
+            serde_json::json!({"from": r.from.0, "issuer": r.issuer, "address": r.address,
                                "document": name, "fetch": id.number()})
         );
         self.waiting.insert(
             id,
             Then::Route {
+                site: r.site,
                 name,
-                address,
-                record,
-                claim,
+                address: r.address,
+                record: r.record,
+                claim: r.claim,
             },
         );
     }
@@ -5802,6 +6355,9 @@ impl Session {
         match pay::loaded_document(address, name, record, outcome) {
             Ok(doc) => {
                 let r = doc.record.clone();
+                if r.url != address {
+                    self.route_landed.insert(address.to_owned(), r.url.clone());
+                }
                 self.seat_root(&doc, r, Role::Solving, false)
             }
             Err(why) => {
@@ -5822,15 +6378,7 @@ impl Session {
             declined(&what, "blocked-asker:creator-unprovisioned");
             return Ok(());
         };
-        if self.reg.seated(&c.child).is_some() || self.unmade.contains_key(&c.child) {
-            return Ok(());
-        }
-        let origin = creator.record.origin.clone();
-        let creator_policies = self
-            .reg
-            .policies(at, &c.creator)
-            .expect("the zone answers the policies of a document it judged the creator");
-        let inherited = container_floor(c.container_policy, &creator_policies, &origin);
+        let named = self.named_by(at, &c.child);
         let record = join(
             creator.record.record,
             DocRecord {
@@ -5839,6 +6387,15 @@ impl Session {
                 pinned: c.pinned == Pinned::Pinned,
             },
         );
+        if self.reg.reached_again(named.0, &c.child, record) || self.unmade.contains_key(&named) {
+            return Ok(());
+        }
+        let origin = creator.record.origin.clone();
+        let creator_policies = self
+            .reg
+            .policies(at, &c.creator)
+            .expect("the zone answers the policies of a document it judged the creator");
+        let inherited = container_floor(c.container_policy, &creator_policies, &origin);
         self.reg.seat(
             at,
             Seated {
@@ -5878,7 +6435,15 @@ impl Session {
             declined(&what, "blocked-asker:child-not-minted");
             return Ok(());
         }
-        if self.reg.seated(&o.child).is_some() || self.unmade.contains_key(&o.child) {
+        let named = self.named_by(at, &o.child);
+        let own = DocRecord {
+            reach: o.provenance,
+            driven: o.driven == Driven::Driven,
+            pinned: o.pinned == Pinned::Pinned,
+        };
+        let composed = auxiliary(&creator, own, o.sandbox);
+        let again = composed.is_some_and(|(r, _)| self.reg.reached_again(named.0, &o.child, r));
+        if again || self.unmade.contains_key(&named) {
             return Ok(());
         }
         let allowed = Opener {
@@ -5888,17 +6453,12 @@ impl Session {
         let opener = match opener_claim(&o.opener, Some(&allowed))? {
             Ok(opener) => opener,
             Err(token) => {
-                self.refuse_create(&o.child, &what, token.to_owned());
+                self.refuse_create(named, &what, token.to_owned());
                 return Ok(());
             }
         };
-        let own = DocRecord {
-            reach: o.provenance,
-            driven: o.driven == Driven::Driven,
-            pinned: o.pinned == Pinned::Pinned,
-        };
-        let Some((record, sandbox)) = auxiliary(&creator, own, o.sandbox) else {
-            self.refuse_create(&o.child, &what, "blocked-asker:child-sandboxed".to_owned());
+        let Some((record, sandbox)) = composed else {
+            self.refuse_create(named, &what, "blocked-asker:child-sandboxed".to_owned());
             return Ok(());
         };
         let origin = creator.record.origin.clone();
@@ -5927,7 +6487,8 @@ impl Session {
     fn provision(&mut self, i: usize, c: Create) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         let what = format!("navigable.create {} {}", c.child, c.address);
-        if self.name_held(&what, "child", &c.child, &c.address) {
+        let named = self.named_by(at, &c.child);
+        if self.name_held(&what, "child", &named, &c.address) {
             return Ok(());
         }
         let creator = self
@@ -5963,8 +6524,8 @@ impl Session {
             // The document's origin is opaque by its address or by its flags, which seat_child reads from the zone's
             // record (`sandbox`), and so is its agent cluster.
             let load = local_load(&c.address, local);
-            self.loading.insert(c.child.clone(), Vec::new());
-            self.creating.insert(c.child.clone(), c.creator.clone());
+            self.loading.insert(named.clone(), Vec::new());
+            self.creating.insert(named, c.creator.clone());
             return self.provisioned(
                 Provisioning {
                     at,
@@ -5990,8 +6551,8 @@ impl Session {
         let id = self
             .zone
             .begin(&mut self.net, request, Some(creator.top_level_site.clone()));
-        self.loading.insert(c.child.clone(), Vec::new());
-        self.creating.insert(c.child.clone(), c.creator.clone());
+        self.loading.insert(named.clone(), Vec::new());
+        self.creating.insert(named, c.creator.clone());
         self.waiting.insert(
             id,
             Then::Provision(Box::new(Provisioning {
@@ -6019,6 +6580,7 @@ impl Session {
         what: String,
     ) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
+        let named = self.named_by(at, &c.child);
         let allowed = Opener {
             doc: c.creator.clone(),
             origin: self.instances[i].stamp.clone(),
@@ -6026,7 +6588,7 @@ impl Session {
         let opener = match opener_claim(&c.opener, Some(&allowed))? {
             Ok(opener) => opener,
             Err(token) => {
-                self.refuse_create(&c.child, &what, token.to_owned());
+                self.refuse_create(named, &what, token.to_owned());
                 return Ok(());
             }
         };
@@ -6044,7 +6606,7 @@ impl Session {
             pinned: c.pinned == Pinned::Pinned,
         };
         let Some((record, sandbox)) = auxiliary(creator, own, c.sandbox) else {
-            self.refuse_create(&c.child, &what, "blocked-asker:child-sandboxed".to_owned());
+            self.refuse_create(named, &what, "blocked-asker:child-sandboxed".to_owned());
             return Ok(());
         };
         let group = if c.group == "new" {
@@ -6068,7 +6630,7 @@ impl Session {
         );
         // A top-level traversable's partition is its destination's own site.
         let id = self.zone.begin(&mut self.net, request, None);
-        self.loading.insert(c.child.clone(), Vec::new());
+        self.loading.insert(named, Vec::new());
         let referenced = opener.is_some();
         self.waiting.insert(
             id,
@@ -6079,6 +6641,7 @@ impl Session {
                 group,
                 opener,
                 referenced,
+                presented: false,
                 record,
                 sandbox,
                 clock: c.clock,
@@ -6146,7 +6709,9 @@ impl Session {
             self.answer_provision(at, req, doc, r);
             return Ok(());
         };
-        if let Some(why) = self.unmade.get(outgoing).cloned() {
+        let named = self.named_by(at, doc);
+        let left = self.named_by(at, outgoing);
+        if let Some(why) = self.unmade.get(&left).cloned() {
             let r = refused(&why);
             self.answer_provision(at, req, doc, r);
             return Ok(());
@@ -6156,17 +6721,17 @@ impl Session {
             self.answer_provision(at, req, doc, r);
             return Ok(());
         };
-        if self.name_held(&what, "document", doc, &p.address) {
-            if self.addresses.get(doc) != Some(&p.address) {
+        if self.name_held(&what, "document", &named, &p.address) {
+            if self.addresses.get(&named) != Some(&p.address) {
                 let r = Err("blocked-asker:document-readdressed".to_owned());
                 self.answer_provision(at, req, doc, r);
-            } else if self.loading.contains_key(doc) {
+            } else if self.loading.contains_key(&named) {
                 self.provision_askers
-                    .entry(doc.to_owned())
+                    .entry(named)
                     .or_default()
                     .push((at, req));
             } else {
-                let outcome = self.provisioned_outcome(doc);
+                let outcome = self.provisioned_outcome(&named);
                 self.answer_provision(at, req, doc, outcome);
             }
             return Ok(());
@@ -6195,7 +6760,7 @@ impl Session {
             let allowed = match self.reg.opener_of(at, &p.document) {
                 Ok(a) => a,
                 Err(token) => {
-                    self.refuse_create(&p.document, &what, token.to_owned());
+                    self.refuse_create(named, &what, token.to_owned());
                     self.answer_provision(at, req, &p.document, Err(token.to_owned()));
                     return Ok(());
                 }
@@ -6203,7 +6768,7 @@ impl Session {
             match opener_claim(&p.opener, allowed.as_ref())? {
                 Ok(o) => o,
                 Err(token) => {
-                    self.refuse_create(&p.document, &what, token.to_owned());
+                    self.refuse_create(named, &what, token.to_owned());
                     self.answer_provision(at, req, &p.document, Err(token.to_owned()));
                     return Ok(());
                 }
@@ -6224,6 +6789,14 @@ impl Session {
                 .group(at)
                 .expect("the registry holds the navigating instance")
         };
+        // The zone's own record says whose navigable the outgoing document is of: the page's, or a popup's.
+        let presented = self.view.as_ref().is_some_and(|v| {
+            v.root == Some(at)
+                && v.page
+                    .as_ref()
+                    .and_then(|page| self.reg.asker(at, page))
+                    .is_some_and(|page| page.record.name == nav.record.name)
+        });
         // Named residual. Not covered: the initiator's policy container the record carries reaches a top-level
         // document as none (top_level_facts). Next diff hands it to that document's facts. Its absence shows as
         // a top-level local-scheme document another instance seats answering with no CSP its initiator's
@@ -6235,15 +6808,16 @@ impl Session {
             group,
             opener,
             referenced: !p.swap,
+            presented,
             record,
             // HTML §7.1.5: the engine's statement can only add flags to the zone's record of the navigable.
             sandbox: nav.sandbox | p.sandbox,
             clock: p.clock,
             what,
         };
-        self.loading.insert(p.document.clone(), Vec::new());
+        self.loading.insert(named.clone(), Vec::new());
         self.provision_askers
-            .entry(p.document.clone())
+            .entry(named.clone())
             .or_default()
             .push((at, req));
         let Some(token) = p.held else {
@@ -6271,11 +6845,11 @@ impl Session {
         // send is seated from it.
         let Some(r) = self.held.get(at, &token, &p.address) else {
             self.refuse_create(
-                &p.document,
+                named.clone(),
                 &t.what,
                 "blocked-asker:held-response-unknown".to_owned(),
             );
-            return self.seated_or_refused(&p.document);
+            return self.seated_or_refused(&named);
         };
         let load = Load::Loaded {
             url: r.url.clone(),
@@ -6373,9 +6947,10 @@ impl Session {
             record,
             what: what.clone(),
         };
-        self.loading.insert(doc.clone(), Vec::new());
+        let named = self.named_by(at, &doc);
+        self.loading.insert(named.clone(), Vec::new());
         self.provision_askers
-            .entry(doc.clone())
+            .entry(named.clone())
             .or_default()
             .push((at, req));
         if let Some(local) = &prov.c.local {
@@ -6404,11 +6979,11 @@ impl Session {
         // A held response is the zone's own load for this navigation, judged when it was fetched.
         let Some(r) = self.held.get(at, &token, &p.address) else {
             self.refuse_create(
-                &doc,
+                named.clone(),
                 &what,
                 "blocked-asker:held-response-unknown".to_owned(),
             );
-            return self.seated_or_refused(&doc);
+            return self.seated_or_refused(&named);
         };
         let load = Load::Loaded {
             url: r.url.clone(),
@@ -6422,14 +6997,14 @@ impl Session {
     /// referenced (a peer holds a WindowProxy for it), its record the creator's joined with the notice's, or
     /// joined to the instance already running that cluster; then the posts held for it routed.
     fn provisioned(&mut self, p: Provisioning, load: Load) -> Result<(), EngineFailure> {
-        let child = p.c.child.clone();
+        let child = self.named_by(p.at, &p.c.child);
         self.seat_child(p, load)?;
         self.seated_or_refused(&child)
     }
 
     /// The posts held for the document `name`, whose load ended, routed; every provision rendezvous that
     /// named it answered; and every instance whose operation waited on it asked to list again.
-    fn seated_or_refused(&mut self, name: &str) -> Result<(), EngineFailure> {
+    fn seated_or_refused(&mut self, name: &Named) -> Result<(), EngineFailure> {
         let held = self
             .loading
             .remove(name)
@@ -6437,11 +7012,11 @@ impl Session {
         self.creating.remove(name);
         for h in held {
             let i = self.index_of(h.from);
-            self.route(i, &h.record, name, &h.marks, &h.sender, h.clock);
+            self.route(i, &h.record, &name.1, &h.marks, &h.sender, h.clock);
         }
         for (at, req) in self.provision_askers.remove(name).unwrap_or_default() {
             let outcome = self.provisioned_outcome(name);
-            self.answer_provision(at, req, name, outcome);
+            self.answer_provision(at, req, &name.1, outcome);
         }
         self.wake_stalled();
         Ok(())
@@ -6449,11 +7024,11 @@ impl Session {
 
     /// How the provisioning of the document `name`, whose load is not out, ended: seated, or the zone's refusal.
     /// A name no provisioning made is refused: the engine named it, and the engine's statement is input.
-    fn provisioned_outcome(&self, name: &str) -> Result<(), String> {
+    fn provisioned_outcome(&self, name: &Named) -> Result<(), String> {
         if let Some(why) = self.unmade.get(name) {
             return Err(why.clone());
         }
-        if self.reg.seated(name).is_none() {
+        if !self.made.contains(name) {
             return Err("blocked-asker:document-unprovisioned".to_owned());
         }
         Ok(())
@@ -6491,7 +7066,7 @@ impl Session {
             what,
         } = p;
         let Some((url, headers, bytes, loaded)) =
-            self.load_parts(&c.child, &c.address, &what, load)
+            self.load_parts(self.named_by(at, &c.child), &c.address, &what, load)
         else {
             return Ok(());
         };
@@ -6509,7 +7084,7 @@ impl Session {
             // response was redirected back to the creator's own cluster belongs to the navigable here, which
             // handed the load to a peer, and that return is not built (core/frame/navigable.c names it).
             self.refuse_create(
-                &c.child,
+                self.named_by(at, &c.child),
                 &what,
                 format!("its response {url} is of the creating instance's own agent cluster"),
             );
@@ -6583,6 +7158,7 @@ impl Session {
             html: bytes,
             facts,
             referenced: true,
+            presented: false,
             cookies,
             clock: c.clock,
             what: &what,
@@ -6593,14 +7169,14 @@ impl Session {
     /// in its browsing context group, as HTML §7.5.1 creates a document for a navigable with no parent, its
     /// opener the one the zone recorded; then the posts held for it routed.
     fn top_level_loaded(&mut self, t: TopLevel, load: Load) -> Result<(), EngineFailure> {
-        let document = t.document.clone();
+        let document = self.named_by(t.at, &t.document);
         self.seat_top_level(t, load)?;
         self.seated_or_refused(&document)
     }
 
     fn seat_top_level(&mut self, t: TopLevel, load: Load) -> Result<(), EngineFailure> {
         let Some((url, headers, bytes, loaded)) =
-            self.load_parts(&t.document, &t.address, &t.what, load)
+            self.load_parts(self.named_by(t.at, &t.document), &t.address, &t.what, load)
         else {
             return Ok(());
         };
@@ -6614,7 +7190,7 @@ impl Session {
             // As for a child: a cross-origin load the server redirected back to the navigating instance's own
             // cluster belongs to the navigable there, and that return is not built (core/frame/navigable.c).
             self.refuse_create(
-                &t.document,
+                self.named_by(t.at, &t.document),
                 &t.what,
                 format!("its response {url} is of the navigating instance's own agent cluster"),
             );
@@ -6657,6 +7233,7 @@ impl Session {
             html: bytes,
             facts,
             referenced: t.referenced,
+            presented: t.presented,
             cookies,
             clock: t.clock,
             what: &t.what,
@@ -6669,7 +7246,7 @@ impl Session {
     #[allow(clippy::type_complexity)]
     fn load_parts(
         &mut self,
-        name: &str,
+        name: Named,
         address: &str,
         what: &str,
         load: Load,
@@ -6727,7 +7304,17 @@ impl Session {
             d.seated.record.url.clone(),
             d.seated.record.origin.clone(),
         );
+        let asked = self.named_by(d.by, &name);
+        // Named residual. Not covered: a page that goes to an origin another instance of its group already hosts, which is
+        // seated apart from it: the document it left there, or a popup's or a frame's. Next diff joins it to that
+        // instance and has it present the joined document. Absence shows as: a page back at an origin whose popup is still
+        // open reaching that popup as if it were of another origin.
+        if d.presented {
+            self.discard_arriving();
+            self.reg.release_cluster(d.group, &d.cluster);
+        }
         if let Some(holder) = self.reg.cluster(d.group, &d.cluster) {
+            self.made.insert(asked);
             self.reg.seat(holder, d.seated);
             eprintln!(
                 "[host] @JOINED {}",
@@ -6753,7 +7340,7 @@ impl Session {
         let key = residue_key(&name, &url);
         let residue = self.residue(&key, !observed);
         let Ok(mut process) = self.spawn_in(observed, residue.as_ref()) else {
-            self.refuse_create(&name, d.what, GONE.to_owned());
+            self.refuse_create(asked, d.what, GONE.to_owned());
             return Ok(());
         };
         let digest = self.digest.clone();
@@ -6761,6 +7348,9 @@ impl Session {
         // A solving instance of a group re-executing the person's world takes the acts on its documents.
         let replays = !observed && self.replays_person(d.group);
         let seated = learn(&mut process, &known).and_then(|()| {
+            if d.presented {
+                process.qjs_set_presented()?;
+            }
             if replays {
                 process.qjs_set_replays_person()?;
             }
@@ -6776,12 +7366,13 @@ impl Session {
         });
         if let Err(f) = seated {
             self.unseated(process, observed, f);
-            self.refuse_create(&name, d.what, GONE.to_owned());
+            self.refuse_create(asked, d.what, GONE.to_owned());
             return Ok(());
         }
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("a provisioned engine process ended while it was seated".to_owned())
         })?);
+        let cluster = (d.group, d.cluster.clone());
         self.reg
             .add_instance(id, d.group, d.cluster, origin.clone());
         debug_assert_eq!(
@@ -6790,9 +7381,10 @@ impl Session {
             "a document joined a world other than its creator's: its group's role is not its instance's"
         );
         self.reg.seat(id, d.seated);
+        self.made.insert(asked);
         let site = level1::site(&origin);
         if !observed {
-            self.level1.seat(&site, id);
+            self.level1.seat(&site, &url, id);
         }
         let path_origin = self.instances[self.index_of(d.by)]
             .path_origin
@@ -6810,7 +7402,7 @@ impl Session {
             id,
             process,
             observed,
-            url,
+            url: url.clone(),
             residue: key,
             reporter,
             stamp: stamp_of(&origin),
@@ -6820,6 +7412,7 @@ impl Session {
             rest: None,
             writing: false,
             last_partial: Instant::now(),
+            partial_took: Duration::ZERO,
             partial_owed: false,
             inbox: Vec::new(),
             site,
@@ -6827,7 +7420,8 @@ impl Session {
             close: Close::NotHanded,
             close_until: None,
             quits_owed: 0,
-            after_unload: None,
+            resumed_reading: None,
+            after_unload: d.presented.then_some(d.by),
             crossed: BTreeSet::new(),
             seated: Instant::now(),
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
@@ -6835,6 +7429,18 @@ impl Session {
             handed: VecDeque::new(),
             clipboard: Access::default(),
         });
+        if d.presented {
+            let v = self.view.as_mut().expect("a page is presented by a window");
+            v.arriving = Some(Arriving {
+                from: d.by,
+                at: id,
+                cluster,
+                document: name.clone(),
+                url,
+                display_call: v.display_call,
+                resizes: Vec::new(),
+            });
+        }
         self.release_held_acts(d.group, &name);
         Ok(())
     }
@@ -7294,6 +7900,53 @@ fn person_key(k: &Key) -> PersonKey {
 
 #[cfg(test)]
 mod tests {
+    use super::ReplayedDisplay;
+
+    fn display(first: u32) -> ReplayedDisplay {
+        ReplayedDisplay {
+            first,
+            held: first,
+            ahead: 0,
+            waiting: Vec::new(),
+        }
+    }
+
+    fn reading(call: u32) -> String {
+        format!("viewport-size {call} 960,825\nwindow-rect {call} 0,0,1400,900\n")
+    }
+
+    fn resize(call: u32) -> String {
+        format!("resize\t\twindow\t{{\"displayCall\":{call}}}\tparse#4\tcomplete")
+    }
+
+    #[test]
+    fn a_resumed_trunk_counts_on_from_its_own_readings() {
+        // The run that parked it had two resizes, and this window had one before the page was loaded.
+        let mut d = display(1);
+        assert!(d.seated(Some(2), 1).is_empty());
+        assert_eq!(d.next(2, &reading(2), true), Some(reading(3)));
+        assert_eq!(d.act(resize(2)), resize(3));
+        assert_eq!(d.next(3, &reading(3), true), Some(reading(4)));
+        let key = "key\t\tdocument\t{\"key\":\"a\"}\tnone\tcomplete".to_owned();
+        assert_eq!(d.act(key.clone()), key);
+    }
+
+    #[test]
+    fn a_waiting_trunk_is_handed_what_its_record_lacks() {
+        let mut resumed = display(0);
+        assert_eq!(resumed.next(1, &reading(1), false), None);
+        assert_eq!(resumed.next(2, &reading(2), false), None);
+        assert_eq!(resumed.seated(Some(5), 2), [reading(6), reading(7)]);
+        assert_eq!(resumed.next(3, &reading(3), true), Some(reading(8)));
+        // One of this session's holds every reading the window made before it was seated, handed on or not.
+        let mut fresh = display(0);
+        assert_eq!(fresh.next(1, &reading(1), false), None);
+        assert!(fresh.seated(None, 2).is_empty());
+        assert_eq!(fresh.next(2, &reading(2), true), None);
+        assert_eq!(fresh.next(3, &reading(3), true), Some(reading(3)));
+        assert_eq!(fresh.act(resize(3)), resize(3));
+    }
+
     #[test]
     fn a_page_kept_busy_makes_up_for_no_timer() {
         let t = std::time::Instant::now();

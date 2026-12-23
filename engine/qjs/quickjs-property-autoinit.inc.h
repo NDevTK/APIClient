@@ -44,17 +44,11 @@ static int JS_AutoInitProperty(JSContext *ctx, JSObject *p, JSAtom prop,
        realization is no flow's work either: the first flow reading a shared slot realizes it for every member, and
        charging that flow would make its path's coordinate depend on which member read first. */
     {
-        uint32_t running_gen = g_flow_gen;
+        const uint32_t running_gen = JS_FlowRealizeBegin(p->flow_gen);
 
-        g_flow_gen = p->flow_gen;
-        g_flow_realize_depth++;
         /* 'func' shall not modify the object properties 'pr' */
         val = func(realm, p, prop, pr->u.init.opaque);
-        g_flow_realize_depth--;
-        DCHECK(g_flow_gen == p->flow_gen,
-               "an autoinit realization forked — the realizers run none of the page's code, so nothing inside one "
-               "can take a branch");
-        g_flow_gen = running_gen;
+        JS_FlowRealizeEnd(p->flow_gen, running_gen);
     }
     js_autoinit_free(ctx->rt, pr);
     prs->flags &= ~JS_PROP_TMASK;

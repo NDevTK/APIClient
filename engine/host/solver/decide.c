@@ -108,6 +108,13 @@ static int g_running = 0;
    0. */
 typedef struct { char *key; long n, err; } ForkRow;
 static ForkRow g_fork_keys[DECIDE_FORK_KEYS];
+/* The displays of the values the page's own run (flow_observed) forked over with no example, so neither arm is forced
+   and both stay its own: admitted as the predicates are, and published by decide_observed_splits_json. */
+#define DECIDE_SPLIT_SHAPE_MAX 240   /* bytes of a display a row keeps */
+#define DECIDE_SPLIT_GAP " ... "     /* what a row writes for the bytes it leaves out */
+static ForkRow g_split_shapes[DECIDE_FORK_KEYS];
+static ForkRow g_left_shapes[DECIDE_FORK_KEYS];   /* decide_note_observed_left's rows */
+static const char *g_left_over;                   /* the display of the decision being marked, borrowed; NULL for none */
 static struct { char *key; long n; } *g_fork_mech;   /* grows: bounded by this tree, never by a document */
 static int  g_fork_mech_n, g_fork_mech_cap;
 static long g_fork_total;
@@ -588,6 +595,10 @@ void decide_free(void) {
     for (i = 0; i < DECIDE_FORK_KEYS; i++) {
         free(g_fork_keys[i].key);
         g_fork_keys[i].key = NULL; g_fork_keys[i].n = g_fork_keys[i].err = 0;
+        free(g_split_shapes[i].key);
+        g_split_shapes[i].key = NULL; g_split_shapes[i].n = g_split_shapes[i].err = 0;
+        free(g_left_shapes[i].key);
+        g_left_shapes[i].key = NULL; g_left_shapes[i].n = g_left_shapes[i].err = 0;
     }
     for (i = 0; i < g_fork_mech_n; i++) free(g_fork_mech[i].key);
     free(g_fork_mech); g_fork_mech = NULL; g_fork_mech_n = g_fork_mech_cap = 0;
@@ -1543,7 +1554,7 @@ static int dec_arrival_fork(const char *why, uint32_t asked, int held, void **si
         /* A replaying flow takes a host arrival only where its record took it. The caller holds the arrival
            while that point is ahead of the cursor, so a recorded slot still standing here is one the hold let
            through, and dec_leave_path below would discard the record for the flow to re-explore. */
-        DCHECKF(!held || g_c == dec_total(),
+        DCHECKF(!held || !dec_arrival_ahead(asked, 0, -1),
                 "the held completion %s was taken at slot %d of a record of %d slot(s) that does not take it "
                 "there — its caller holds it while decide_completion_ahead answers 1, or leaves the path itself "
                 "(decide_leave_path) once nothing can reach the recorded slot", why, g_c, dec_total());
@@ -1588,7 +1599,9 @@ void decide_arrival_landed(const char *why, uint64_t what) {
     if (dec_owed_take(asked, -1) >= 0) return;
     if (g_c < dec_total()) {
         if (dec_replay(asked, 0) >= 0) return;
-        DCHECKF(g_c == dec_total(),
+        /* What the record still holds here are slots over sources this candidate delivers, which no question of
+           its asks: the path ends in front of them. */
+        DCHECKF(!dec_arrival_ahead(asked, 0, -1),
                 "the held arrival %s landed at slot %d of a record of %d slot(s) that does not take it there — "
                 "its caller holds it while decide_arrival_ahead answers 1, or leaves the path itself "
                 "(decide_leave_path) once nothing can reach the recorded slot", why, g_c, dec_total());
@@ -1640,6 +1653,22 @@ int decide_arrival_held(const char *why, uint64_t what) {
 void decide_leave_path(void) {
     DCHECK(g_running && g_c < dec_total(), "a flow was taken off its recorded path with no recorded slot at its cursor");
     dec_leave_path();
+}
+
+/* See decide.h. */
+bool decide_arrival_take_back(const char *why, uint64_t what) {
+    uint32_t asked = dec_arrival_hash(why, &what, sizeof what), k = 0, r;
+    int at = g_c;
+
+    DCHECK(g_running, "an arrival was taken back while no flow's decision state was loaded");
+    do {
+        if (--at < 0 || dec_at(at, &k, &r) != 0 || !dec_key_is_arrival(k)) return false;
+    } while (k != asked);
+    for (int i = 0; i < g_owed_n; i++)
+        DCHECK(g_owed[i] < at, "an arrival owed past the one taken back — the slots between are ones this flow answered");
+    g_c = at;
+    dec_leave_path();
+    return true;
 }
 
 /* See decide.h. */
@@ -1955,6 +1984,54 @@ static unsigned dec_subject_over(JSValueConst v) {
     return over;
 }
 
+/* Files the display of `subject` as a value the running flow's own run split over: its source is at the start and the
+   operation that lost the example at the end, so a long one keeps both, cut at character boundaries. */
+static void split_shape_admit(ForkRow *rows, const char *why, const char *shape)
+{
+    char cut[DECIDE_SPLIT_SHAPE_MAX + sizeof DECIDE_SPLIT_GAP + 64];
+    size_t n = shape ? strlen(shape) : 0, head = n, tail = n;
+
+    if (n > DECIDE_SPLIT_SHAPE_MAX) {
+        head = DECIDE_SPLIT_SHAPE_MAX / 3;
+        tail = n - (DECIDE_SPLIT_SHAPE_MAX - head);
+        while (head && ((unsigned char)shape[head] & 0xC0) == 0x80) head--;
+        while (tail < n && ((unsigned char)shape[tail] & 0xC0) == 0x80) tail++;
+    }
+    snprintf(cut, sizeof cut, "%s%s%.*s%s%s", why, *why && n ? ": " : "", (int)head, shape ? shape : "",
+             tail < n ? DECIDE_SPLIT_GAP : "", tail < n ? shape + tail : "");
+    ss_admit(rows, DECIDE_FORK_KEYS, cut);
+}
+
+static void decide_note_observed_split(JSValueConst subject)
+{
+    split_shape_admit(g_split_shapes, "", concolic_shape_c(subject));
+}
+
+void decide_note_observed_left(const char *why)
+{
+    split_shape_admit(g_left_shapes, why, g_left_over);
+}
+
+/* {display: at least this many}, for the rows of one table. */
+static int split_shapes_json(JsonBuf *b, const ForkRow *rows)
+{
+    int members = 0;
+
+    json_buf_raw(b, "{");
+    for (int i = 0; i < DECIDE_FORK_KEYS; i++) {
+        if (!rows[i].key) continue;
+        if (members++) json_buf_raw(b, ",");
+        json_buf_str(b, rows[i].key);
+        json_buf_printf(b, ":%ld", rows[i].n - rows[i].err);
+    }
+    json_buf_raw(b, "}");
+    return !b->lost;
+}
+
+int decide_observed_splits_json(JsonBuf *b) { return split_shapes_json(b, g_split_shapes); }
+int decide_observed_left_json(JsonBuf *b) { return split_shapes_json(b, g_left_shapes); }
+
+static FlowForcedBy decide_forced_root(JSValueConst v);
 static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, uint32_t asked,
                         int restartable, int real_arm, int *forked, const char *site) {
     int take = real_arm < 0 ? 1 : real_arm;
@@ -1972,6 +2049,8 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     DCHECK(key != NULL && asked == dec_key_hash(key),
            "a fork was asked over no key, or under a question hash that is not its key's — decide_arm forks "
            "only a question with a key, and records its slot under that key's hash");
+    if (real_arm == REAL_ARM_UNOBSERVED && flow_running() && flow_observed(flow_running()))
+        decide_note_observed_split(subject);
     if (real_arm == REAL_ARM_UNOBSERVED) g_fork_unobserved++;
     else                                 g_fork_observed++;
     dblob = decide_fork_blob(g_c, !take, asked, dec_subject_sig(subject));
@@ -1989,7 +2068,9 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     }
     pblob = concolic_pins_suspend();
     *forked = engine_prepare_fork(ctx, dblob, pblob, key, restartable, site, assumed_slot, env_slot,
-                                  assumed_slot >= 0 || env_slot >= 0 ? concolic_root_c(subject) : NULL);
+                                  assumed_slot >= 0 || env_slot >= 0 ? concolic_root_c(subject) : NULL,
+                                  real_arm != REAL_ARM_UNOBSERVED ? (int)decide_forced_root(subject)
+                                                                  : (int)FLOW_FORCED_NONE);
     /* This flow's own arm, onto the head the freeze emptied, under the question both arms answer, so the sibling
        and every later replay of this path check the slot against what they ask and diverge on a mismatch. */
     dec_append(take, asked, dec_subject_sig(subject));
@@ -2287,7 +2368,9 @@ static int decide_note_forced_arm(JSValueConst v, int real_arm, int arm) {
            "an arm that is neither taken nor not-taken was compared against an example — the contradiction is "
            "between TWO booleans, so a third value here is a decision seam that answered something else");
     if (real_arm == REAL_ARM_UNOBSERVED || arm == real_arm) return 0;
+    g_left_over = concolic_shape_c(v);
     flow_mark_forced_arm(decide_forced_root(v));
+    g_left_over = NULL;
     ident = concolic_ident_c(v);
     if (ident) concolic_contradict_example(ident);
     ident = concolic_cmp_subject_ident(v);
@@ -2344,6 +2427,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
         refined = 1;
     }
     if (refined < 0 && op == OPCMP_NONE) refined = concolic_strpred_outcome(cond);
+    if (refined < 0 && op == OPCMP_NONE) refined = concolic_ordinal_outcome(cond);
     /* The address component whose string domain answers this question, and the facets its read held before it. */
     pread = concolic_propose_read(cond);
     pfacets = pread ? concolic_read_facets(pread) : 0;
@@ -2439,6 +2523,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
                    "file the true arm's constraint under a path that may run the false one");
             concolic_bound(rsubj, arm ? rel : rel_op_negate(rel), rnum, rtok);
             concolic_ordering_facet(cond, arm);
+            concolic_ordinal_file(cond, arm);
         }
     }
     /* The third class: a method call over an unknown whose result is the boolean tested, §@H's headline shape

@@ -185,6 +185,9 @@ typedef struct {
        of `location`, or JS_UNDEFINED. A document has one, so it goes with the binding. Per flow through
        proxy_for_write, since the path that reads first makes it. */
     JSValue remote_location;
+    /* The Document in a peer that replaces the active one once that is unloaded (window_proxy_succeeded_by_peer), as
+       [its handle, its address, its origin's id], or JS_UNDEFINED. */
+    JSValue successor;
     /* HTML §7.1.7's policy container the creator handed this navigable, taken at creation and kept in the form it
        crosses a seam in, which is what §7.1.7's "clone a policy container" is here (policy_container_clone
        re-parses these bytes). Here rather than read off whichever realm materializes the document, because a
@@ -262,7 +265,7 @@ typedef struct {
     uint32_t active_document;
     /* The Document this navigable was created presenting. A navigation mints its incoming Document's name from
        the outgoing one's (solver/world.c's world_mint_doc), so the Documents it has presented are the names from
-       this one down to `doc`, each one segment longer (doc_replaced_here). Written once, at the mint. */
+       this one down to `doc`, each one segment longer (nav_gone_on_from). Written once, at the mint. */
     uint32_t first_doc;
     /* HTML §7.4.2.5 Aborting navigation's ongoing navigation, 0 for null, and the last navigation ID this navigable
        was given: an ID names a navigation among this navigable's own, which is the only comparison the standard
@@ -398,7 +401,8 @@ static int g_wp_location_setter_id = -1;
 static const uint16_t PROXY_VALS[] = { WP_OFF(window), WP_OFF(parent), WP_OFF(opener),
                                        WP_OFF(sandboxed_navigator), WP_OFF(container),
                                        WP_OFF(name_val), WP_OFF(created), WP_OFF(session_shed),
-                                       WP_OFF(deferred_activation), WP_OFF(remote_location) };
+                                       WP_OFF(deferred_activation), WP_OFF(remote_location),
+                                       WP_OFF(successor) };
 #define PROXY_N_VALS ((int)(sizeof PROXY_VALS / sizeof PROXY_VALS[0]))
 
 /* The record's cross-session form (solver/cow.h's CowRecordCross): every pointer and id field by the name its
@@ -1162,6 +1166,44 @@ void window_proxy_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t 
            "a navigable navigated to a peer's document still answers as one this agent hosts");
 }
 
+void window_proxy_succeeded_by_peer(JSContext *ctx, JSValueConst proxy, uint32_t doc, const char *url,
+                                    const Origin *origin)
+{
+    ProxyData *p = proxy_for_write(proxy);
+    JSValue s = JS_NewArray(ctx), address = JS_NewString(ctx, url);
+
+    DCHECK(p != NULL && p->realm != NULL,
+           "a navigable's Document was given a successor when the navigable shows none of this agent's");
+    CHECK(!JS_IsException(s) && !JS_IsException(address), "window_proxy: OOM holding a navigable's next Document");
+    JS_SetPropertyUint32(ctx, s, 0, JS_NewUint32(ctx, doc));
+    JS_SetPropertyUint32(ctx, s, 1, address);
+    JS_SetPropertyUint32(ctx, s, 2, JS_NewUint32(ctx, origin_id(origin)));
+    wp_set(ctx, proxy, p, &p->successor, s);
+}
+
+bool window_proxy_go_to_successor(JSContext *ctx, JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+    JSValue s, address;
+    const char *url;
+    uint32_t doc, origin;
+
+    DCHECK(p != NULL, "something that is not a WindowProxy was asked for the Document it goes to next");
+    if (JS_IsUndefined(p->successor)) return false;
+    s = JS_DupValue(ctx, p->successor);
+    address = JS_GetPropertyUint32(ctx, s, 1);
+    url = JS_ToCString(ctx, address);
+    CHECK(url != NULL, "window_proxy: OOM reading a navigable's next Document");
+    JS_ToUint32(ctx, &doc, JS_GetPropertyUint32(ctx, s, 0));      /* both are Numbers, which hold no reference */
+    JS_ToUint32(ctx, &origin, JS_GetPropertyUint32(ctx, s, 2));
+    wp_set(ctx, proxy, proxy_for_write(proxy), &proxy_for_write(proxy)->successor, JS_UNDEFINED);
+    window_proxy_navigate_to_peer(ctx, proxy, doc, url, origin_by_id(origin));
+    JS_FreeCString(ctx, url);
+    JS_FreeValue(ctx, address);
+    JS_FreeValue(ctx, s);
+    return true;
+}
+
 /* §7.5.1's opener policy row, read from the navigable's side (see the field). Through proxy_of like every other
    read of this record, so the answer is the running flow's: an arm that navigated this navigable to a
    `same-origin` document and a sibling that did not have two answers. */
@@ -1365,6 +1407,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
     p->session_shed = JS_UNDEFINED;
     p->deferred_activation = JS_UNDEFINED;
     p->remote_location = JS_UNDEFINED;
+    p->successor = JS_UNDEFINED;
     p->realm  = NULL;
     p->url    = url ? proxy_intern(url) : NULL;   /* NULL only for the self proxy, whose realm is already built */
     p->created = created;
@@ -1594,6 +1637,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
     p->session_shed = JS_UNDEFINED;
     p->deferred_activation = JS_UNDEFINED;
     p->remote_location = JS_UNDEFINED;
+    p->successor = JS_UNDEFINED;
     p->created = JS_UNDEFINED;   /* its environment is the peer's, which stated its own time origin */
     DCHECK(origin != NULL, "a remote navigable was minted with no origin — the peer's principal is what every "
                            "cross-origin filter over this proxy compares, and it is stated by the trusted zone");
@@ -1645,7 +1689,7 @@ JSContext *window_proxy_realm_of_document(uint32_t doc)
    materializes and captures nothing, so it stands wherever the realm read above stands, including inside a
    DCHECK condition.
    The realm read's NULL has five readings, and this names which one holds. A Document a navigation of this
-   timeline replaced has no navigable naming it, and doc_replaced_here tells it from a name no timeline opened. §7.5.10 "Destroying documents"'
+   timeline replaced has no navigable naming it, and nav_gone_on_from tells it from a name no timeline opened. §7.5.10 "Destroying documents"'
    set-the-Document's-browsing-context-to-null step runs with window_proxy_set_destroyed nulling the navigable's
    realm, so a timeline that ran `window.close()` holds a navigable of that name with no active document. That is
    neither a name no timeline opened nor one this timeline navigated away from (a navigation replaces an active
@@ -1654,9 +1698,9 @@ JSContext *window_proxy_realm_of_document(uint32_t doc)
    The remote arm is not a fourth spelling of absent: a remote navigable is in this table (window_proxy_new_remote
    says why), so the scan finds one, and its realm is NULL because its Document is a peer's and no realm of this
    heap ever will be. */
-/* Whether a live navigable of this timeline presented `doc` before a navigation replaced it: `doc`'s name lies
+/* The live navigable of this timeline that presented `doc` before a navigation replaced it, or NULL: `doc`'s name lies
    strictly between the navigable's active Document's name and its first_doc's, on segment boundaries. */
-static bool doc_replaced_here(uint32_t doc)
+static const ProxyData *nav_gone_on_from(uint32_t doc)
 {
     const char *want = world_doc_name(doc);
     const size_t wl = strlen(want);
@@ -1674,9 +1718,16 @@ static bool doc_replaced_here(uint32_t doc)
         fl = strlen(first);
         if (strlen(cur) > wl && !strncmp(cur, want, wl) && cur[wl] == '.' && fl <= wl && !strncmp(want, first, fl) &&
             (want[fl] == '\0' || want[fl] == '.'))
-            return true;
+            return p;
     }
-    return false;
+    return NULL;
+}
+
+uint32_t window_proxy_document_shown_since(uint32_t doc)
+{
+    const ProxyData *p = JS_IsUndefined(live_nav_of_document(doc)) ? nav_gone_on_from(doc) : NULL;
+
+    return p != NULL ? p->doc : doc;
 }
 
 WindowProxyDocumentState window_proxy_document_state(uint32_t doc)
@@ -1684,7 +1735,7 @@ WindowProxyDocumentState window_proxy_document_state(uint32_t doc)
     JSValueConst proxy = live_nav_of_document(doc);
     const ProxyData *p;
 
-    if (JS_IsUndefined(proxy)) return doc_replaced_here(doc) ? WP_DOC_REPLACED : WP_DOC_NO_NAVIGABLE;
+    if (JS_IsUndefined(proxy)) return nav_gone_on_from(doc) != NULL ? WP_DOC_REPLACED : WP_DOC_NO_NAVIGABLE;
     p = JS_GetOpaque(proxy, g_proxy_class);
     DCHECK(p != NULL, "the document state of a navigable was asked for and the navigable answering it carries "
                       "no §7.2.3 record — live_nav_of_document asserts the same thing of every row it walks");

@@ -3,23 +3,25 @@
 //! and nothing absent is defaulted. The one fact the zone adds is the URL-authority signal, computed by the
 //! egress decision's own reader of an address.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use apiclient_view::assumptions::{AssumptionLog, Assumptions, Fact, FactList};
+use apiclient_view::body::{Composed, NodeValue};
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumed, Assumption, AttackerRoots, Body, BodyContent, Bound, Delivery,
-    Domain, Example, InputClass, LooseEq, Needs, Over, Param, Predicate, Proof, Provenance,
-    RecordClass, Root, Segment, SourceInput, UrlAuthority, Verification, Witness,
+    Domain, Example, Header, InputClass, LooseEq, Needs, Over, Param, Predicate, Proof, Provenance,
+    RecordClass, Root, Segment, SentHere, SourceInput, UrlAuthority, Verification, Witness,
 };
 use serde_json::{Map, Value};
 
-use crate::body_row;
 use crate::egress_url::EgressUrl;
 use crate::row_json::{
     Read, array, bool_of, count, flag, member, object, str_of, text, text_if, texts, texts_if,
 };
+use crate::{body_row, operation, sent_body, shape};
 
 /// The URL-authority signal of `address` of class `class`: egress_url's marker where the address is concrete
 /// and parses, unknown otherwise, since a miss is not a fact in the deny direction.
@@ -90,7 +92,7 @@ fn needs(v: &Value) -> Read<Option<Needs>> {
 }
 
 /// One assumption set (flow.c's flow_priced_set as endpoint_assume_set_json writes it), refused where an entry's
-/// `kind` is none of flow_priced_token's three words.
+/// `kind` is neither of flow_priced_token's two words.
 pub fn assumption_set(set: &Value) -> Read<Vec<Assumption>> {
     array(set, "assumes")?
         .iter()
@@ -100,8 +102,8 @@ pub fn assumption_set(set: &Value) -> Read<Vec<Assumption>> {
 
 fn assumption(a: &Map<String, Value>) -> Read<Assumption> {
     let kind = str_of(a, "kind")?;
-    if !["absent-read", "absent-arm", "environment-arm"].contains(&kind.as_str()) {
-        return Err(format!("`assumes.kind` `{kind}` is none of the three"));
+    if !["absent-arm", "environment-arm"].contains(&kind.as_str()) {
+        return Err(format!("`assumes.kind` `{kind}` is neither of the two"));
     }
     Ok(Assumption {
         kind,
@@ -156,23 +158,31 @@ pub fn set_line(o: &Map<String, Value>, log: &AssumptionLog) -> Read<()> {
     )
 }
 
-/// A `{witness, of, ...}` line: the witness's index in the record `of` names, and the witness.
-pub fn witness_line(
-    o: &Map<String, Value>,
-    log: &AssumptionLog,
-) -> Read<(Identity, usize, Option<Arc<Witness>>)> {
+/// What a `{witness, of, ...}` line says of its witness: what the sighting is, None for one no flow stood at, or that
+/// another took its place.
+#[derive(Clone)]
+pub enum Stated {
+    Is(Option<Arc<Witness>>),
+    Superseded,
+}
+
+/// A `{witness, of, ...}` line: the witness's number in the record `of` names, and what is said of it.
+pub fn witness_line(o: &Map<String, Value>, log: &AssumptionLog) -> Read<(Identity, u64, Stated)> {
     let at = member(o, "witness")?
         .as_u64()
-        .and_then(|n| usize::try_from(n).ok())
-        .ok_or("`witness` is not an index")?;
+        .ok_or("`witness` is not a number")?;
     let of = str_of(o, "of")?;
     let of = Identity::parse(&of).ok_or("`of` is no identity novelty.h spells")?;
-    let w = match o.get("asked") {
-        Some(Value::Bool(false)) if o.len() == 3 => None,
-        Some(_) => {
-            return Err("`asked` is stated beside a witness's members, or not false".to_owned());
+    let w = match (o.get("asked"), o.get("superseded")) {
+        (Some(Value::Bool(false)), None) if o.len() == 3 => Stated::Is(None),
+        (None, Some(Value::Bool(true))) if o.len() == 3 => Stated::Superseded,
+        (None, None) => Stated::Is(Some(Arc::new(witness(o, log)?))),
+        _ => {
+            return Err(
+                "`asked` or `superseded` is stated beside a witness's members, or not as false and true"
+                    .to_owned(),
+            );
         }
-        None => Some(Arc::new(witness(o, log)?)),
     };
     Ok((of, at, w))
 }
@@ -314,7 +324,7 @@ fn over(v: &Value) -> Read<Vec<Over>> {
         .iter()
         .map(|w| {
             let w = text(w, "over")?;
-            Over::from_token(&w).ok_or_else(|| format!("`over` `{w}` is none of the three"))
+            Over::from_token(&w).ok_or_else(|| format!("`over` `{w}` is neither of the two"))
         })
         .collect::<Read<Vec<_>>>()?;
     if over.is_empty() || over.windows(2).any(|w| w[0] >= w[1]) {
@@ -373,7 +383,9 @@ fn witness(o: &Map<String, Value>, log: &AssumptionLog) -> Read<Witness> {
         return Err("a proof on a witness that is not verified, or none on one that is".to_owned());
     }
     let acts = member(o, "acts")?;
+    let assumed = set(member(o, "set")?, log, FactList::Assumed)?;
     Ok(Witness {
+        relies: acts.as_array().map_or(0, Vec::len) + assumed.assumed().len(),
         verification,
         world: str_of(o, "world")?,
         work: member(o, "work")?
@@ -384,7 +396,7 @@ fn witness(o: &Map<String, Value>, log: &AssumptionLog) -> Read<Witness> {
             Value::Array(_) => Some(acts.to_string()),
             _ => return Err("`acts` is not null or an array".to_owned()),
         },
-        assumed: set(member(o, "set")?, log, FactList::Assumed)?,
+        assumed,
         proof,
     })
 }
@@ -428,6 +440,26 @@ pub fn documents(o: &Map<String, Value>) -> Read<Vec<String>> {
     texts(member(o, "documents")?, "documents")
 }
 
+/// The operations the example of a body states: of a structure its leaves' examples, and of one text the structure the
+/// text is.
+fn by_example(body: Option<&Body>) -> Vec<Operation> {
+    let Some(BodyContent::Composed(c)) = body.map(|b| &b.content) else {
+        return Vec::new();
+    };
+    let of = |c: &Composed| -> Vec<Operation> {
+        let stated = operation::of(Some(c), &[]).into_iter();
+        stated.map(|s| s.operation).collect()
+    };
+    let NodeValue::Leaf(leaf) = &c.nodes[0].value else {
+        return of(c);
+    };
+    let text: Option<String> = leaf.spans.iter().map(|s| s.text.as_deref()).collect();
+    match text.map(|t| sent_body::read(None, t.as_bytes()).content) {
+        Some(BodyContent::Composed(c)) => of(&c),
+        _ => Vec::new(),
+    }
+}
+
 /// The record `o` stated, in `partition`; its identity is an endpoint's.
 pub fn read(
     partition: &str,
@@ -447,7 +479,13 @@ pub fn read(
         None => Vec::new(),
         Some(h) => object(h, "headers")?
             .iter()
-            .map(|(k, v)| Ok((k.clone(), text(v, "headers")?)))
+            .map(|(k, v)| {
+                let value = shape::spans(&text(v, "headers")?);
+                Ok(Header {
+                    name: k.clone(),
+                    value,
+                })
+            })
             .collect::<Read<_>>()?,
     };
     let credentials = array(member(o, "credentials")?, "credentials")?
@@ -458,6 +496,22 @@ pub fn read(
             _ => Err("a `credentials` member is not a string or null".to_owned()),
         })
         .collect::<Read<_>>()?;
+    let body = body(o)?;
+    let stated = array(member(o, "operations")?, "operations")?
+        .iter()
+        .map(|v| {
+            let v = object(v, "operations")?;
+            Ok(Operation {
+                member: str_of(v, "member")?,
+                value: str_of(v, "value")?,
+            })
+        })
+        .collect::<Read<Vec<_>>>()?;
+    let operations = if stated.is_empty() {
+        by_example(body.as_ref())
+    } else {
+        stated.clone()
+    };
     Ok(ApiRow {
         partition: partition.to_owned(),
         identity,
@@ -476,16 +530,8 @@ pub fn read(
             Value::Null => None,
             v => Some(text(v, "resolved")?),
         },
-        operations: array(member(o, "operations")?, "operations")?
-            .iter()
-            .map(|v| {
-                let v = object(v, "operations")?;
-                Ok(Operation {
-                    member: str_of(v, "member")?,
-                    value: str_of(v, "value")?,
-                })
-            })
-            .collect::<Read<_>>()?,
+        operations_by_example: stated.is_empty() && !operations.is_empty(),
+        operations,
         provenance,
         driven: bool_of(o, "driven")?,
         door: str_of(o, "door")?,
@@ -503,7 +549,9 @@ pub fn read(
             .map(|p| param(p, provenance))
             .collect::<Read<_>>()?,
         headers,
-        body: body(o)?,
-        witnesses: Vec::new(),
+        body,
+        sent_here: SentHere::default(),
+        sightings: count(o, "sightings")?,
+        witnesses: BTreeMap::new(),
     })
 }

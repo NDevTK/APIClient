@@ -83,6 +83,7 @@
 #include "core/frame/remote_op.h"
 #include "core/frame/remote_location.h"
 #include "core/frame/screen.h"
+#include "core/frame/fragment_scroll.h"
 #include "core/frame/session_history.h"
 #include "core/frame/viewport.h"
 #include "core/frame/visual_viewport.h"
@@ -286,6 +287,7 @@ static void d_worker_global_scope(JSContext *c, const PlatformAgent *a)
 static void d_xhr(JSContext *c, const PlatformAgent *a) { (void)a; xhr_init(c); }
 static void d_location(JSContext *c, const PlatformAgent *a) { (void)a; location_init(c); }
 static void d_session_history(JSContext *c, const PlatformAgent *a) { (void)a; session_history_init(c); }
+static void d_fragment_scroll(JSContext *c, const PlatformAgent *a) { (void)a; fragment_scroll_init(c); }
 static void d_history(JSContext *c, const PlatformAgent *a) { (void)a; history_init(c); }
 static void d_navigation(JSContext *c, const PlatformAgent *a) { (void)a; navigation_init(c); }
 static void d_navigate_event_fire(JSContext *c, const PlatformAgent *a) { (void)a; navigate_event_fire_init(c); }
@@ -557,6 +559,7 @@ static void r_location(JSRuntime *rt) { (void)rt; location_free(); }
    its members reads it, so the view releases first, as reverse declaration order gives. Between them they hold two
    realm-value ids, §7.2.5's six member declarations and §7.4.3's step definition, declared to core/agent_state.h. */
 static void r_session_history(JSRuntime *rt) { (void)rt; session_history_free(); }
+static void r_fragment_scroll(JSRuntime *rt) { (void)rt; fragment_scroll_free(); }
 static void r_history(JSRuntime *rt) { (void)rt; history_free(); }
 /* CSSOM View §4's viewport and §12's VisualViewport over it: §12's members derive from §4's layout viewport, so
    reverse declaration order releases §12 first. */
@@ -958,6 +961,7 @@ static const PlatformComponent PLATFORM[] = {
     { "location",            d_location,            NULL,        r_location },
     /* §7.4.1's state machine BEFORE §7.2.5's History, whose every member reads the record it builds. */
     { "session_history",     d_session_history,     NULL,        r_session_history },
+    { "fragment_scroll",     d_fragment_scroll,     NULL,        r_fragment_scroll },
     { "history",             d_history,             NULL,        r_history },
     /* HTML §7.2.6's navigation API, AFTER §7.4.1's state machine whose entries it is a view over. */
     { "navigation",          d_navigation,          NULL,        r_navigation },

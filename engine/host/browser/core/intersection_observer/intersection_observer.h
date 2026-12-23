@@ -89,36 +89,21 @@ lxb_dom_element_t *intersection_observer_target_out_of_view(JSContext *ctx,
                                                             bool (*skip)(void *arg, lxb_dom_element_t *t),
                                                             void *arg);
 
-/* §3.2.10 "RUN THE UPDATE INTERSECTION OBSERVATIONS STEPS", for HTML §8.1.7.3 update-the-rendering STEP 19 —
- * split into a COUNT and a per-observer step.
- *
- * The split is the same one CSSOM VIEW §4.2's is, for a different reason: these steps run no author code, so
- * the walk cannot be interrupted by the page, but it is O(the page's observers × their targets) and every one
- * of those is geometry. A machine that walks a structure of the PAGE'S SIZE has to be able to rest, which is
- * what JS_STEP_YIELD is for, and step 2's "for each observer in observer list" is the granularity the algorithm
- * itself iterates at.
- *
- * `intersection_observer_count` is step 1's list — every observer whose root is in this document's tree,
- * including the implicit-root observers when this realm is the top-level traversable's. It is a SNAPSHOT in the
- * sense that matters: an observer constructed while the walk rests belongs to a later frame, and it cannot fire
- * on this one anyway because it has no targets yet.
- *
- * `intersection_observer_update` performs the whole of step 2 for observer `i`. `frame_ts` is the UNSAFE moment
- * HTML §8.1.7.3 step 1 bound as frameTimestamp; the entry's `time` is that moment made relative to the
- * observer's own global (§2.3), which is a question about a realm and so is asked here. */
-uint32_t intersection_observer_count(JSContext *ctx);
 /* The peer's half of a local root's implicit root (remote_op.c's `windowproxy.viewportintersection`): the part of
    `container`'s content box, the child navigable's viewport, that §3.2.7 step 3's walk from that child's document
    leaves after this document's clips and its viewport, written to `out` (x, y, width, height) in the child
    viewport's coordinates. False when none of it shows. `ctx` is `container`'s document's realm. */
 bool intersection_observer_frame_shown(JSContext *ctx, lxb_dom_element_t *container, double out[4]);
-/* Where step 2's walk over one observer stands while it is parked at an ask: the target (`t`), the ask the
-   target is at (`phase`), the threshold step 2.2.13 is at (`k`), and the predicate being asked (owned, held
-   across the park so the re-entered ask answers the same value). The update-the-rendering machine owns it,
-   visits `pred` and resets it with intersection_observer_walk_start before each observer. */
+/* §3.2.10 "Run the Update Intersection Observations Steps" over one document, for HTML §8.1.7.3 update the rendering
+   step 19, as a walk its machine resumes. It runs no author code, and its reads are the page's targets' geometry, so
+   it rests as a layout step does (core/layout/layout_job.h), on the job it owns.
+   Where it stands: the observer (`o`), the target (`t`), the ask the target is at (`phase`), the threshold step 2.2.13
+   is at (`k`), the predicate being asked (owned), and, for one over an unknown, which ask it is (`ask`) and the arm
+   taken (`holds`), which hold from the job's drop before the ask to the target's re-entry. `start` is its position before the document's first observer, and `visit` declares what it owns. */
 typedef struct IoUpdateWalk {
-    uint32_t t, k;
-    uint8_t  phase;
+    struct LayoutJob *job;   /* owned; NULL while no walk is under way */
+    uint32_t o, t, k;
+    uint8_t  phase, ask, holds;
     JSValue  pred;
     /* An implicit-root observer at a local root under a peer asks the peer once per update (intersection_observer.c's
        io_peer_ask): `peer` is where that ask stands, `req` its rendezvous and `peer_rect` the answer. */
@@ -131,13 +116,13 @@ typedef struct IoUpdateWalk {
     uint8_t  shows;
     JSValue  ratio;
 } IoUpdateWalk;
-void     intersection_observer_walk_start(IoUpdateWalk *w);
-/* Step 2 for observer `i`, a stage of the update-the-rendering machine `hdr`. `frame_ts` is a moment, which is
-   unknown external input once a timer set with an unknown `timeout` has fired (core/timing/event_loop.h), and
-   step 2.2.2's throttle and step 2.2.13's threshold comparisons over an unknown are asked through `hdr`
-   (step_tobool_run). Returns 0 when the observer is done, or a step code the caller returns unchanged, after
-   which it re-enters with the same `w`. */
-int      intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, uint32_t i,
-                                      JSValueConst frame_ts);
+void intersection_observer_walk_start(IoUpdateWalk *w);
+void intersection_observer_walk_visit(JSContext *ctx, IoUpdateWalk *w, JSStepVisit *v);
+/* The walk, a stage of the update-the-rendering machine `hdr`. `frame_ts` is the unsafe moment HTML §8.1.7.3 step 1
+   bound as frameTimestamp, which an entry's `time` makes relative to the observer's own global (§2.3); it is unknown
+   external input once a timer set with an unknown `timeout` has fired (core/timing/event_loop.h), and step 2.2.2's
+   throttle and step 2.2.13's threshold comparisons over an unknown are asked through `hdr` (step_tobool_run). Returns
+   0 when every observer is done, or a step code the caller returns unchanged, after which it calls again. */
+int  intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSValueConst frame_ts);
 
 #endif

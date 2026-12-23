@@ -31,6 +31,7 @@
 #include "core/idl_args.h"
 #include "core/idl_index_arg.h"
 #include "core/idl_indexed.h"
+#include "core/idl_observable_array.h"
 #include "core/realm.h"
 #include "core/rendering/visual_update.h"   /* a document's sheet list moving is a visible effect */
 #include "solver/concolic.h"
@@ -47,10 +48,16 @@ static JSClassID g_list_class;
    would have passed the brand check on the strength of holding its own list. */
 static JSValue g_sheets_key = JS_UNDEFINED, g_view_key = JS_UNDEFINED, g_holder_key = JS_UNDEFINED,
                g_backing_key = JS_UNDEFINED,
-               g_preferred_key = JS_UNDEFINED;   /* the preferred style sheet set's name, on the document's wrapper */
+               g_preferred_key = JS_UNDEFINED,   /* the preferred style sheet set's name, on the document's wrapper */
+               g_adopted_key = JS_UNDEFINED,     /* adoptedStyleSheets' backing list, on the root's wrapper */
+               g_adopted_view_key = JS_UNDEFINED,   /* and its observable array, there too */
+               g_paid_key = JS_UNDEFINED;        /* style_sheet_list_pay's mark, on the root's wrapper */
 static JSAtom  g_atom_sheets = JS_ATOM_NULL, g_atom_view = JS_ATOM_NULL, g_atom_holder = JS_ATOM_NULL,
-               g_atom_backing = JS_ATOM_NULL, g_atom_preferred = JS_ATOM_NULL;
-static int     g_id_item = -1;
+               g_atom_backing = JS_ATOM_NULL, g_atom_preferred = JS_ATOM_NULL,
+               g_atom_adopted = JS_ATOM_NULL, g_atom_adopted_view = JS_ATOM_NULL,
+               g_atom_paid = JS_ATOM_NULL;
+static int     g_id_item = -1, g_id_adopted_set = -1;
+static int     g_adopted_type = -1;   /* adoptedStyleSheets among core/idl_observable_array.h's types */
 
 /* ---- INFRA's list operations over a JS Array ------------------------------------------------------------- */
 
@@ -208,7 +215,7 @@ void style_sheet_list_add(JSContext *ctx, JSValueConst sheet, JSValueConst owner
            "for it. "
            "Layout reads the cascade and writes none of its inputs: find the write reached from inside "
            "a layout job's activation (core/layout/layout_job.h) and take it out of the walk");
-    css_cascade_input_written();
+    css_cascade_sheets_written();
     /* §6.2's create is the only caller, and every sheet IT builds has an owner node. Two other kinds of sheet
        have none, and neither belongs in a document's collection: an @import'd sheet (a parent CSS style sheet
        and an owner CSS rule, no owner node) and a CONSTRUCTED one. The constructed one exists in this build —
@@ -253,7 +260,7 @@ void style_sheet_list_remove(JSContext *ctx, JSValueConst sheet)
            "for it. "
            "Layout reads the cascade and writes none of its inputs: find the write reached from inside "
            "a layout job's activation (core/layout/layout_job.h) and take it out of the walk");
-    css_cascade_input_written();
+    css_cascade_sheets_written();
     if (JS_GetOwnSlot(ctx, &root_wrap, sheet, g_atom_holder) <= 0) root_wrap = JS_UNDEFINED;
     DCHECK(JS_IsObject(root_wrap),
            "§6.2's remove a CSS style sheet reached a sheet that no add ever put in a list — §6.1's create runs "
@@ -295,19 +302,72 @@ void style_sheet_list_remove(JSContext *ctx, JSValueConst sheet)
     JS_FreeValue(ctx, root_wrap);
 }
 
+/* The sheets `root_wrap` has adopted, or JS_UNDEFINED where the attribute was never read. OWNED. */
+static JSValue root_adopted_existing(JSContext *ctx, JSValueConst root_wrap)
+{
+    JSValue cur;
+
+    return JS_GetOwnSlot(ctx, &cur, root_wrap, g_atom_adopted) > 0 ? cur : JS_UNDEFINED;
+}
+
 JSValue style_sheet_list_of(JSContext *ctx, lxb_dom_node_t *root)
 {
-    JSValue w, cur;
+    JSValue w, cur, adopted, all;
+    uint32_t n = 0, k, i;
 
     DCHECK(g_atom_sheets != JS_ATOM_NULL, "§6.2's list was read before style_sheet_list_init ran");
     if (!root || (root->type != LXB_DOM_NODE_TYPE_DOCUMENT && !shadow_root_is(root))) return JS_UNDEFINED;
     w = node_wrap(ctx, root);
     DCHECK(JS_IsObject(w), "§6.2's list could not reach the wrapper of the root that holds it");
-    /* ONE read-only lookup, shared with the removal's — a second spelling of it here is a second answer to
-       "does this root have a list", and the two would be free to disagree about what counts as one. */
     cur = root_sheets_existing(ctx, w);
+    adopted = root_adopted_existing(ctx, w);
     JS_FreeValue(ctx, w);
-    return cur;   /* no `<style>` has ever been placed in this tree — see the header on not minting */
+    k = JS_IsUndefined(adopted) ? 0 : list_len(ctx, adopted);
+    if (k == 0) {
+        JS_FreeValue(ctx, adopted);
+        return cur;
+    }
+    all = JS_NewArray(ctx);
+    CHECK(!JS_IsException(all), "CSSOM: OOM listing a tree's final CSS style sheets");
+    for (i = 0; JS_IsArray(cur) && i < list_len(ctx, cur); i++)
+        sheet_list_put(ctx, all, n++, JS_GetPropertyUint32(ctx, cur, i));
+    for (i = 0; i < k; i++) sheet_list_put(ctx, all, n++, JS_GetPropertyUint32(ctx, adopted, i));
+    JS_FreeValue(ctx, cur);
+    JS_FreeValue(ctx, adopted);
+    return all;
+}
+
+bool style_sheet_list_paid(JSContext *ctx, lxb_dom_node_t *root, uint64_t *writes, uint64_t *answers)
+{
+    JSValue w = node_wrap(ctx, root), mark;
+    const char *text;
+    unsigned long long a, b;
+    int have;
+
+    have = JS_GetOwnSlot(ctx, &mark, w, g_atom_paid);
+    JS_FreeValue(ctx, w);
+    if (have <= 0) return false;
+    text = JS_ToCString(ctx, mark);
+    CHECK(text != NULL, "cssom: OOM reading what a path paid for its author origin");
+    have = sscanf(text, "%llu,%llu", &a, &b);
+    DCHECK(have == 2, "a root's paid mark is not the two numbers style_sheet_list_pay writes");
+    JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, mark);
+    *writes = a;
+    *answers = b;
+    return true;
+}
+
+void style_sheet_list_pay(JSContext *ctx, lxb_dom_node_t *root, uint64_t writes, uint64_t answers)
+{
+    JSValue w = node_wrap(ctx, root), mark;
+    char text[48];
+
+    snprintf(text, sizeof text, "%llu,%llu", (unsigned long long)writes, (unsigned long long)answers);
+    mark = JS_NewString(ctx, text);
+    CHECK(!JS_IsException(mark), "cssom: OOM recording what a path paid for its author origin");
+    JS_SetProperty(ctx, w, g_atom_paid, mark);
+    JS_FreeValue(ctx, w);
 }
 
 /* ---- §6.2.2's StyleSheetList ----------------------------------------------------------------------------- */
@@ -470,6 +530,92 @@ static JSValue js_style_sheets(JSContext *ctx, JSValueConst this_val, int magic)
     return cur;
 }
 
+/* ---- §6.2.3's `adoptedStyleSheets` ------------------------------------------------------------------------ */
+
+/* The Document or ShadowRoot `this_val` is, or NULL with a TypeError live. */
+static lxb_dom_node_t *adopted_root(JSContext *ctx, JSValueConst this_val)
+{
+    lxb_dom_node_t *n = node_of(this_val);
+
+    if (n != NULL && (n->type == LXB_DOM_NODE_TYPE_DOCUMENT || shadow_root_is(n))) return n;
+    JS_ThrowTypeError(ctx, "adoptedStyleSheets was reached on something that is neither a Document nor a ShadowRoot");
+    return NULL;
+}
+
+/* A document's own node document is itself. */
+static lxb_dom_document_t *adopted_document(lxb_dom_node_t *root)
+{
+    return root->type == LXB_DOM_NODE_TYPE_DOCUMENT ? lxb_dom_interface_document(root) : root->owner_document;
+}
+
+/* §6.2.3's set an indexed value algorithm. */
+static int adopted_set(JSContext *ctx, JSValueConst owner, JSValueConst v, uint32_t index)
+{
+    (void)index;
+    if (css_style_sheet_constructed(v) && css_style_sheet_constructor_document(v) == adopted_document(node_of(owner)))
+        return 0;
+    JS_ThrowDOMException(ctx, "NotAllowedError", css_style_sheet_constructed(v)
+                                  ? "a constructed style sheet can be adopted in its constructor document alone"
+                                  : "a style sheet that was not constructed cannot be adopted");
+    return -1;
+}
+
+static void adopted_written(JSContext *ctx, JSValueConst owner)
+{
+    (void)ctx;
+    DCHECK(!css_cascade_record_is_held(), "a tree's adopted style sheets were written inside a layout job, whose record holds "
+                                          "the sheets that applied before");
+    css_cascade_sheets_written();
+    visual_update_document_changed(adopted_document(node_of(owner)));
+}
+
+static const IdlObservableArrayType ADOPTED = { "CSSStyleSheet", css_style_sheet_is, adopted_set, adopted_written };
+
+/* The observable array of `root_wrap`, made at the first read of the attribute. OWNED. */
+static JSValue adopted_view(JSContext *ctx, JSValueConst root_wrap)
+{
+    JSValue view, list;
+
+    if (JS_GetOwnSlot(ctx, &view, root_wrap, g_atom_adopted_view) > 0) return view;
+    list = JS_NewArray(ctx);
+    CHECK(!JS_IsException(list), "CSSOM: OOM making the list of adopted style sheets");
+    view = idl_observable_array_new(ctx, g_adopted_type, root_wrap, list);
+    JS_SetProperty(ctx, (JSValue)root_wrap, g_atom_adopted, list);
+    JS_SetProperty(ctx, (JSValue)root_wrap, g_atom_adopted_view, JS_DupValue(ctx, view));
+    return view;
+}
+
+static JSValue js_adopted(JSContext *ctx, JSValueConst this_val, int magic)
+{
+    (void)magic;
+    return adopted_root(ctx, this_val) != NULL ? adopted_view(ctx, this_val) : JS_EXCEPTION;
+}
+
+static JSValue js_adopted_set(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
+{
+    JSValue list;
+    int r;
+
+    (void)magic;
+    if (adopted_root(ctx, this_val) == NULL) return JS_EXCEPTION;
+    JS_FreeValue(ctx, adopted_view(ctx, this_val));
+    list = root_adopted_existing(ctx, this_val);
+    r = idl_observable_array_assign(ctx, g_adopted_type, this_val, list, val);
+    JS_FreeValue(ctx, list);
+    return r < 0 ? JS_EXCEPTION : JS_UNDEFINED;
+}
+
+void style_sheet_list_root_adopted(JSContext *ctx, lxb_dom_node_t *root)
+{
+    JSValue w = node_wrap(ctx, root), list;
+
+    DCHECK(shadow_root_is(root), "a tree's adopted style sheets were dropped for a root no node document changes for");
+    list = root_adopted_existing(ctx, w);
+    if (!JS_IsUndefined(list)) idl_observable_array_clear(ctx, g_adopted_type, w, list);
+    JS_FreeValue(ctx, list);
+    JS_FreeValue(ctx, w);
+}
+
 /* ---- §6.2's CSS style sheet sets --------------------------------------------------------------------------- */
 
 void style_sheet_list_prefer(JSContext *ctx, lxb_dom_document_t *doc, const char *name, size_t len)
@@ -483,7 +629,7 @@ void style_sheet_list_prefer(JSContext *ctx, lxb_dom_document_t *doc, const char
     if (JS_GetOwnSlot(ctx, &had, w, g_atom_preferred) <= 0) {
         DCHECK(!css_cascade_record_is_held(), "a preferred style sheet set was named inside a layout job, whose "
                                               "record holds the sheets that applied before it");
-        css_cascade_input_written();
+        css_cascade_sheets_written();
         visual_update_document_changed(doc);
         JS_SetProperty(ctx, w, g_atom_preferred, JS_NewStringLen(ctx, name, len));
     } else {
@@ -546,18 +692,32 @@ void style_sheet_list_init(JSContext *ctx)
     g_holder_key = JS_NewPrivateSymbol(ctx, "cssStyleSheetHolder");
     g_backing_key = JS_NewPrivateSymbol(ctx, "styleSheetListBacking");
     g_preferred_key = JS_NewPrivateSymbol(ctx, "preferredStyleSheetSet");
+    g_adopted_key = JS_NewPrivateSymbol(ctx, "adoptedStyleSheets");
+    g_adopted_view_key = JS_NewPrivateSymbol(ctx, "adoptedStyleSheetsView");
+    g_paid_key = JS_NewPrivateSymbol(ctx, "authorSheetsPaid");
     CHECK(!JS_IsException(g_sheets_key) && !JS_IsException(g_view_key) && !JS_IsException(g_holder_key) &&
-          !JS_IsException(g_backing_key) && !JS_IsException(g_preferred_key), "the §6.2 slot key allocations failed");
+          !JS_IsException(g_backing_key) && !JS_IsException(g_preferred_key) &&
+          !JS_IsException(g_adopted_key) && !JS_IsException(g_adopted_view_key) &&
+          !JS_IsException(g_paid_key), "the §6.2 slot key allocations failed");
     g_atom_sheets = JS_ValueToAtom(ctx, g_sheets_key);
     g_atom_view = JS_ValueToAtom(ctx, g_view_key);
     g_atom_holder = JS_ValueToAtom(ctx, g_holder_key);
     g_atom_backing = JS_ValueToAtom(ctx, g_backing_key);
     g_atom_preferred = JS_ValueToAtom(ctx, g_preferred_key);
+    g_atom_adopted = JS_ValueToAtom(ctx, g_adopted_key);
+    g_atom_adopted_view = JS_ValueToAtom(ctx, g_adopted_view_key);
+    g_atom_paid = JS_ValueToAtom(ctx, g_paid_key);
     CHECK(g_atom_sheets != JS_ATOM_NULL && g_atom_view != JS_ATOM_NULL && g_atom_holder != JS_ATOM_NULL &&
-          g_atom_backing != JS_ATOM_NULL && g_atom_preferred != JS_ATOM_NULL, "the §6.2 slot keys could not be interned");
+          g_atom_backing != JS_ATOM_NULL && g_atom_preferred != JS_ATOM_NULL && g_atom_adopted != JS_ATOM_NULL &&
+          g_atom_adopted_view != JS_ATOM_NULL && g_atom_paid != JS_ATOM_NULL,
+          "the §6.2 slot keys could not be interned");
     /* §6.2.2's `item` IS A MACHINE — a declaration and not a dispatch, since there is no second body for
        anything to select against. Its one `unsigned long index` can be unknown external input. */
     g_id_item = idl_method_id_step(ctx, ONE_ULONG, 1, NULL, 0, &SSL_ITEM_DECL, 0);
+    idl_observable_array_init(ctx);
+    g_adopted_type = idl_observable_array_declare(&ADOPTED);
+    g_id_adopted_set = idl_setter_id(ctx, IDL_SEQUENCE_INTERFACE, false, js_adopted_set, 0);
+    idl_iface_brand(css_style_sheet_class_id());
     realm_declare_intrinsic(style_sheet_list_install_proto);
 }
 
@@ -581,6 +741,7 @@ void style_sheet_list_install_mixin(JSContext *ctx, JSValueConst proto)
 {
     DCHECK(g_list_class != 0, "§6.2.3's member was installed before style_sheet_list_init ran");
     idl_install_accessor(ctx, proto, "styleSheets", js_style_sheets, 0, -1);
+    idl_install_accessor(ctx, proto, "adoptedStyleSheets", js_adopted, 0, g_id_adopted_set);
 }
 
 void style_sheet_list_install(JSContext *ctx, JSValueConst global)
@@ -602,14 +763,23 @@ void style_sheet_list_free(JSRuntime *rt)
     JS_FreeAtomRT(rt, g_atom_holder);
     JS_FreeAtomRT(rt, g_atom_backing);
     JS_FreeAtomRT(rt, g_atom_preferred);
-    g_atom_sheets = g_atom_view = g_atom_holder = g_atom_backing = g_atom_preferred = JS_ATOM_NULL;
+    JS_FreeAtomRT(rt, g_atom_adopted);
+    JS_FreeAtomRT(rt, g_atom_adopted_view);
+    JS_FreeAtomRT(rt, g_atom_paid);
+    g_atom_adopted = g_atom_adopted_view = JS_ATOM_NULL;
+    g_atom_sheets = g_atom_view = g_atom_holder = g_atom_backing = g_atom_preferred = g_atom_paid = JS_ATOM_NULL;
     JS_FreeValueRT(rt, g_sheets_key);
     JS_FreeValueRT(rt, g_view_key);
     JS_FreeValueRT(rt, g_holder_key);
     JS_FreeValueRT(rt, g_backing_key);
     JS_FreeValueRT(rt, g_preferred_key);
-    g_sheets_key = g_view_key = g_holder_key = g_backing_key = g_preferred_key = JS_UNDEFINED;
-    g_id_item = -1;
+    JS_FreeValueRT(rt, g_adopted_key);
+    JS_FreeValueRT(rt, g_adopted_view_key);
+    JS_FreeValueRT(rt, g_paid_key);
+    g_adopted_key = g_adopted_view_key = JS_UNDEFINED;
+    g_sheets_key = g_view_key = g_holder_key = g_backing_key = g_preferred_key = g_paid_key = JS_UNDEFINED;
+    g_id_item = g_id_adopted_set = g_adopted_type = -1;
+    idl_observable_array_free();
     /* THE CLASS ID IS NOT RESET HERE. It is declared under `element`, whose release ends in
        agent_state_undo — one reset, computed from the registry that already holds this slot's address and
        kind, rather than a second list kept in step with the declaration by whoever remembered. AND THE

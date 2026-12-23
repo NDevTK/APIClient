@@ -34,9 +34,11 @@
 #include "core/realm.h"
 #include "core/timing/hr_time.h"
 #include "solver/concolic.h"   /* §8.1.7.3's frameTimestamp is a MOMENT, and a moment can be unknown */
+#include "solver/metrics.h"
 #include "solver/engine.h"   /* the peer's answer to a local root's viewport intersection read */
 #include "solver/world.h"    /* the local root's document name that read carries */
 #include "core/idl_lang_types.h"
+#include "core/timing/thread_work.h"
 
 /* ---- the shapes ------------------------------------------------------------------------------------------
  *
@@ -1005,24 +1007,42 @@ static bool io_in_containing_chain(lxb_dom_node_t *target, lxb_dom_node_t *root)
    is unknown once a timer set with an unknown `timeout` has fired (core/timing/event_loop.h), and [[delay]] and
    [[thresholds]] are unknown where §3.2.1 placed a Number derived from unknown options. */
 static const char *const IO_UPDATE_ASK[] = {
+    NULL,
     "INTERSECTION OBSERVER §3.2.10 step 2.2.2: the time since the last update is less than delay",
     "INTERSECTION OBSERVER §3.2.10 step 2.2.13: a threshold is greater than intersectionRatio",
     "INTERSECTION OBSERVER §3.2.10 step 2.2.11: the parent's viewport shows part of the target",
 };
-enum { IO_ASK_THROTTLE, IO_ASK_THRESHOLD, IO_ASK_SHOWS };
+enum { IO_ASK_NONE = 0, IO_ASK_THROTTLE, IO_ASK_THRESHOLD, IO_ASK_SHOWS };
 /* The ask a target stands at (IoUpdateWalk.phase): step 2.2.2's, step 2.2.11's over an unknown peer answer, then
    step 2.2.13's walk over thresholds. */
 enum { IOW_THROTTLE = 0, IOW_SHOWS, IOW_THRESHOLD };
 
-void intersection_observer_walk_start(IoUpdateWalk *w)
+/* The walk's position within one observer. */
+static void io_walk_observer_start(IoUpdateWalk *w)
 {
     w->t = w->k = 0;
     w->phase = IOW_THROTTLE;
+    w->ask = IO_ASK_NONE;
+    w->holds = 0;
     w->pred = JS_UNDEFINED;
     w->peer = IO_PEER_UNASKED;
     w->req = 0;
     w->shows = 0;
     w->ratio = JS_UNDEFINED;
+}
+
+void intersection_observer_walk_start(IoUpdateWalk *w)
+{
+    w->job = NULL;
+    w->o = 0;
+    io_walk_observer_start(w);
+}
+
+void intersection_observer_walk_visit(JSContext *ctx, IoUpdateWalk *w, JSStepVisit *v)
+{
+    v->val(ctx, &w->pred);
+    v->val(ctx, &w->ratio);
+    v->tree(ctx, (void **)&w->job, NULL, 0, &layout_job_step_ops);
 }
 
 /* ECMAScript §13.8.2 The Subtraction Operator ( - ) over two moments, run as the interpreter runs it where
@@ -1047,25 +1067,65 @@ static JSValue io_moment_minus(JSContext *ctx, JSValueConst a, JSValueConst b)
     return sp[0];
 }
 
-/* Answers `w->pred` as IO_UPDATE_ASK[ask] into *holds: a Boolean concolic_less_than decided is read, and a
-   predicate over an unknown is asked at the branch seam, held across the park. Returns the fork's code for the
-   caller to return, or 0 with the predicate released. */
-static int io_update_ask(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, int ask, int *holds)
+/* Answers `w->pred` as IO_UPDATE_ASK[ask] into *holds and releases it: a Boolean concolic_less_than decided is read.
+   False where it is over an unknown and not yet answered, with the ask left in `w->ask` for the walk to put to the
+   branch seam once its job is left (intersection_observer_update). */
+static bool io_update_ask(JSContext *ctx, IoUpdateWalk *w, int ask, int *holds)
 {
-    int r;
-
-    DCHECK(ask >= 0 && ask < (int)(sizeof IO_UPDATE_ASK / sizeof IO_UPDATE_ASK[0]) && !JS_IsUndefined(w->pred),
+    DCHECK(ask > IO_ASK_NONE && ask < (int)(sizeof IO_UPDATE_ASK / sizeof IO_UPDATE_ASK[0]) && !JS_IsUndefined(w->pred),
            "§3.2.10 step 2.2 asked an ordering question it has no predicate or no name for");
     if (JS_IsBool(w->pred)) {
         *holds = JS_ToBool(ctx, w->pred);
+    } else if (w->ask == ask) {
+        *holds = w->holds;
+        w->ask = IO_ASK_NONE;
     } else {
-        r = step_tobool_run(ctx, hdr, w->pred, IO_UPDATE_ASK[ask], holds);
-        if (r) return r;
+        DCHECK(w->ask == IO_ASK_NONE, "a target reached another ask than the one the walk had answered for it");
+        w->ask = (uint8_t)ask;
+        return false;
     }
     JS_FreeValue(ctx, w->pred);
     w->pred = JS_UNDEFINED;
-    return 0;
+    return true;
 }
+
+static const char IO_ASKER[] = "INTERSECTION OBSERVER §3.2.10 step 2.2's io_target_ask";
+
+/* The layout io_root_bounds reads of an Element root, asked under the walk's resting drive. */
+static bool io_root_ask(JSContext *ctx, JSValueConst state, LayoutJobDrive *d)
+{
+    JSValue root = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_ROOT);
+    lxb_dom_node_t *n = JS_IsNull(root) ? NULL : node_of(root);
+
+    JS_FreeValue(ctx, root);
+    return n == NULL || n->type != LXB_DOM_NODE_TYPE_ELEMENT ||
+           element_view_client_rects_ask(lxb_dom_interface_element(n), d);
+}
+
+/* The layout steps 2.2.6 to 2.2.8 read of target `tn` against the root `rootn` (NULL for the implicit one), asked
+   under the walk's resting drive: its rectangle's, and that of each clip on its containing block chain. `*links` is
+   the chain's length. */
+static bool io_target_ask(lxb_dom_node_t *tn, const lxb_dom_node_t *rootn, LayoutJobDrive *d, size_t *links)
+{
+    lxb_dom_element_t *c = lxb_dom_interface_element(tn);
+
+    *links = 1;
+    if (!element_view_client_rects_ask(c, d)) return false;
+    if (!element_view_has_box(tn)) return true;
+    while ((c = used_value_containing_block_link(c).element) != NULL && lxb_dom_interface_node(c) != rootn) {
+        ++*links;
+        if (scroll_container_content_clip_is(c) && !element_view_client_rects_ask(c, d)) return false;
+    }
+    return true;
+}
+
+/* What one activation of the walk over a document's observers takes (intersection_observer_update). `rc` is the
+   step code the ask of the peer parked with, 0 where it did not. */
+typedef struct {
+    IoUpdateWalk *w;
+    JSValueConst  frame_ts;
+    int           rc;
+} IoUpdateRun;
 
 /* §3.2.10 step 2.2, for ONE target of ONE observer.
 
@@ -1083,19 +1143,24 @@ static int io_update_ask(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, int as
    element_view.h's "step 9", core/css/css_length.h's "steps 9 and 10", core/css/css_math.c's "step 12"), so
    this file was the one that disagreed with its siblings and with the section. §3.2.7's and §3.2.5's own
    `3.N` sub-numbers elsewhere in this file are CORRECT and untouched: each of those sections really does have
-   a step 3 that holds exactly one list. */
-static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSValueConst observer,
-                            JSValueConst state, JSValueConst target, IoRoot root, JSValueConst frame_ts)
+   a step 3 that holds exactly one list.
+   False ("not yet") where the target's layout rests or it reached an ask over an unknown (`w->ask`). */
+static bool io_update_target(JSContext *ctx, IoUpdateRun *run, LayoutJobDrive *d, JSValueConst observer,
+                             JSValueConst state, JSValueConst target, IoRoot root)
 {
+    IoUpdateWalk *w = run->w;
+    JSValueConst frame_ts = run->frame_ts;
     JSValue reg = io_registration(ctx, target, observer);                 /* step 2.2.1 */
     JSValue thresholds;
     lxb_dom_node_t *tn = node_of(target), *rootn;
     IoRect target_rect, inter, root_bounds = root.bounds;
     CssPx target_area, inter_area, ratio;
-    double prev_index;
+    double prev_index, delay = 0.0;
     uint32_t nth, threshold_index = 0;
     bool is_intersecting = false, reported, is_visible = false, prev_intersecting, prev_visible, skipped = false;
-    int holds = 0, r;
+    LayoutJobServed served;
+    size_t links;
+    int holds = 0;
     JSValue v;
 
     DCHECK(JS_IsObject(reg),
@@ -1108,13 +1173,15 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
             JSValue since = io_moment_minus(ctx, frame_ts, last);
 
             v = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_DELAY);
-            w->pred = concolic_less_than(ctx, since, v);
+            /* The event loop's clock does not go back, so no time since the last update is less than a delay of 0. */
+            w->pred = JS_IsNumber(v) && JS_ToFloat64(ctx, &delay, v) == 0 && delay <= 0.0
+                          ? JS_FALSE : concolic_less_than(ctx, since, v);
             JS_FreeValue(ctx, v);
             JS_FreeValue(ctx, since);
             JS_FreeValue(ctx, last);
         }
-        r = io_update_ask(ctx, hdr, w, IO_ASK_THROTTLE, &holds);
-        if (r || holds) { JS_FreeValue(ctx, reg); return r; }               /* step 2.2.2 */
+        if (!io_update_ask(ctx, w, IO_ASK_THROTTLE, &holds)) { JS_FreeValue(ctx, reg); return false; }
+        if (holds) { JS_FreeValue(ctx, reg); return true; }                  /* step 2.2.2 */
         JS_DefinePropertyValueUint32(ctx, reg, IOR_LAST_UPDATE, JS_DupValue(ctx, frame_ts),
                                      JS_PROP_C_W_E);     /* step 2.2.3 */
         w->phase = IOW_SHOWS;
@@ -1132,7 +1199,12 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
                          (rootn->type == LXB_DOM_NODE_TYPE_DOCUMENT
                           ? rootn : lxb_dom_interface_node(rootn->owner_document)))
         skipped = true;                                                   /* step 2.2.5 */
-    else if (rootn != NULL && rootn->type == LXB_DOM_NODE_TYPE_ELEMENT && !io_in_containing_chain(tn, rootn))
+    if (!skipped) {
+        if (!io_target_ask(tn, rootn, d, &links)) { JS_FreeValue(ctx, reg); return false; }
+        thread_work_charge(THREAD_WORK_DOM_WALK, links);
+    }
+    layout_job_served_begin(&served, IO_ASKER);
+    if (!skipped && rootn != NULL && rootn->type == LXB_DOM_NODE_TYPE_ELEMENT && !io_in_containing_chain(tn, rootn))
         skipped = true;                                                   /* step 2.2.6 */
     if (!skipped) {
         target_rect = io_bounding_box(tn);                                /* step 2.2.7 */
@@ -1146,14 +1218,14 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
        rectangle. */
     if (skipped || !element_view_has_box(tn))
         root_bounds.x = root_bounds.y = root_bounds.w = root_bounds.h = css_px(0.0);
+    layout_job_served_end(&served);
     /* Step 2.2.11 over a declined peer answer: `inter` is the most of the target the peer could show, and whether
        it shows any is the world's unknown, asked once per target. */
     if (root.unknown && is_intersecting) {
         if (w->phase == IOW_SHOWS) {
             if (JS_IsUndefined(w->pred))
                 w->pred = io_unknown(ctx, ctx, w, "isIntersecting", "IntersectionObserverEntry", "isIntersecting");
-            r = io_update_ask(ctx, hdr, w, IO_ASK_SHOWS, &holds);
-            if (r) { JS_FreeValue(ctx, reg); return r; }
+            if (!io_update_ask(ctx, w, IO_ASK_SHOWS, &holds)) { JS_FreeValue(ctx, reg); return false; }
             w->shows = (uint8_t)(holds != 0);
         }
         is_intersecting = w->shows;
@@ -1192,8 +1264,11 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
             }
             JS_FreeValue(ctx, t);
         }
-        r = io_update_ask(ctx, hdr, w, IO_ASK_THRESHOLD, &holds);
-        if (r) { JS_FreeValue(ctx, thresholds); JS_FreeValue(ctx, reg); return r; }
+        if (!io_update_ask(ctx, w, IO_ASK_THRESHOLD, &holds)) {
+            JS_FreeValue(ctx, thresholds);
+            JS_FreeValue(ctx, reg);
+            return false;
+        }
         if (holds) { threshold_index = w->k; break; }
     }
     JS_FreeValue(ctx, thresholds);
@@ -1226,65 +1301,96 @@ static int io_update_target(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSV
     JS_FreeValue(ctx, reg);
     JS_FreeValue(ctx, w->ratio);
     w->ratio = JS_UNDEFINED;
-    return 0;
+    return true;
 }
 
-uint32_t intersection_observer_count(JSContext *ctx)
+/* §3.2.10 step 2 for observer `w->o`, whose state is `state`, answering as io_update_target does. */
+static bool io_update_observer(JSContext *ctx, IoUpdateRun *run, LayoutJobDrive *d, JSValueConst observer,
+                               JSValueConst state)
 {
-    JSValue list = io_doc_list(ctx);
-    uint32_t n = io_len(ctx, list);
-
-    JS_FreeValue(ctx, list);
-    return n;
-}
-
-int intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, uint32_t i,
-                                 JSValueConst frame_ts)
-{
-    JSValue list = io_doc_list(ctx), observer, state, targets;
+    IoUpdateWalk *w = run->w;
+    JSValue targets;
     IoRoot root;
     uint32_t n;
-    int r = 0;
+    bool done = true;
 
-    DCHECK(i < io_len(ctx, list), "§3.2.10 step 2 was asked for an observer past the end of the document's "
-                                  "list — the count and the walk are one snapshot");
-    observer = JS_GetPropertyUint32(ctx, list, i);
-    JS_FreeValue(ctx, list);
-    state = io_state(ctx, observer);
-    DCHECK(!JS_IsException(state), "a document's Intersection Observer list holds something that is not an "
-                                   "IntersectionObserver");
-    if (!io_root_in_tree(ctx, state)) {                                   /* step 1's own predicate */
-        JS_FreeValue(ctx, state);
-        JS_FreeValue(ctx, observer);
-        return 0;
-    }
+    if (!io_root_in_tree(ctx, state)) return true;                        /* step 1's own predicate */
     if (!window_proxy_is_top_level(document_window_proxy(ctx)) && io_root_is_implicit(ctx, state)) {
-        r = io_peer_ask(ctx, w);
-        if (r) {
-            JS_FreeValue(ctx, state);
-            JS_FreeValue(ctx, observer);
-            return r;
-        }
+        run->rc = io_peer_ask(ctx, w);
+        if (run->rc) return false;
     }
+    if (!io_root_ask(ctx, state, d)) return false;
     root = io_root_bounds(ctx, state, w);                                 /* step 2.1 */
-    targets = JS_GetPropertyUint32(ctx, state, IO_S_TARGETS);
+    targets = JS_GetPropertyUint32(ctx, (JSValue)state, IO_S_TARGETS);
     n = io_len(ctx, targets);
     /* STEP 2.2 — "for each target … PROCESSED IN THE SAME ORDER THAT observe() WAS CALLED on each target",
        which is the order §3.2.2 step 4 appended them in and therefore index order. */
-    for (; w->t < n; w->t++) {
+    while (done && w->t < n) {
         JSValue target = JS_GetPropertyUint32(ctx, targets, w->t);
 
-        r = io_update_target(ctx, hdr, w, observer, state, target, root, frame_ts);
+        done = io_update_target(ctx, run, d, observer, state, target, root);
         JS_FreeValue(ctx, target);
-        if (r) break;
+        if (!done) break;
         DCHECK(JS_IsUndefined(w->pred), "a target's step 2.2 finished holding an unasked predicate");
         w->phase = IOW_THROTTLE;
         w->k = 0;
+        w->t++;
+        done = !layout_job_drive_spent(d);
     }
     JS_FreeValue(ctx, targets);
-    JS_FreeValue(ctx, state);
-    JS_FreeValue(ctx, observer);
-    return r;
+    return done;
+}
+
+/* The walk's one activation, a LayoutJobRun: step 2 over the observers from `w->o`. */
+static bool io_update_run(JSContext *ctx, void *arg, LayoutJobDrive *d)
+{
+    IoUpdateRun *run = arg;
+    JSValue list = io_doc_list(ctx);
+    uint32_t n = io_len(ctx, list);
+    bool done = true;
+
+    /* An observer constructed while the walk rests has no target of this frame's, so one appended changes nothing. */
+    for (; done && run->w->o < n; run->w->o++) {
+        JSValue observer = JS_GetPropertyUint32(ctx, list, run->w->o), state = io_state(ctx, observer);
+
+        DCHECK(!JS_IsException(state), "a document's Intersection Observer list holds something that is not an "
+                                       "IntersectionObserver");
+        done = io_update_observer(ctx, run, d, observer, state);
+        JS_FreeValue(ctx, state);
+        JS_FreeValue(ctx, observer);
+        if (!done) break;
+        io_walk_observer_start(run->w);
+    }
+    JS_FreeValue(ctx, list);
+    return done || run->rc != 0 || run->w->ask != IO_ASK_NONE;
+}
+
+int intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w, JSValueConst frame_ts)
+{
+    IoUpdateRun run = { .w = w, .frame_ts = frame_ts };
+    int rc, holds = 0;
+
+    for (;;) {
+        /* An ask forks. The job is dropped before it and asked for nothing until it is answered, so both arms and a
+           replay of either go on from the same state and charge the same work. */
+        if (w->job == NULL) {
+            if (w->ask != IO_ASK_NONE) {
+                rc = step_tobool_run(ctx, hdr, w->pred, IO_UPDATE_ASK[w->ask], &holds);
+                if (rc) return rc;
+                w->holds = holds != 0;
+            }
+            w->job = layout_job_new();
+        }
+        rc = layout_job_activate(ctx, hdr, w->job, io_update_run, &run);
+        if (rc == JS_STEP_YIELD) METRIC_ADD(intersect_rests, 1);
+        if (rc) return rc;
+        if (run.rc) return run.rc;
+        layout_job_free(w->job);
+        w->job = NULL;
+        if (w->ask == IO_ASK_NONE) break;
+    }
+    intersection_observer_walk_start(w);
+    return 0;
 }
 
 bool intersection_observer_pending(JSContext *ctx)

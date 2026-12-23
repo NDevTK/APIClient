@@ -633,6 +633,7 @@ assign:
        object entirely, and js_get_regexp is the only thing that says this one still has the slots. */
     re = js_get_regexp(ctx, this_val, true);
     if (!re) { JS_FreeValue(ctx, bc); return -1; }
+    cow_capture_obj(ctx, JS_VALUE_GET_OBJ(this_val));
     JS_FreeValue(ctx, JS_MKPTR(JS_TAG_STRING, re->pattern));
     JS_FreeValue(ctx, JS_MKPTR(JS_TAG_STRING, re->bytecode));
     js_regexp_attach(ctx, re, JS_VALUE_GET_STRING(m->pattern), JS_VALUE_GET_STRING(bc));   /* ownership moves */
@@ -2069,6 +2070,7 @@ static int js_re_str_iter_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
 
     it = JS_GetOpaque2(ctx, s->hdr.this_val, JS_CLASS_REGEXP_STRING_ITERATOR);
     if (!it) { JS_FreeValue(ctx, cb_result); return -1; }
+    cow_capture_iter(ctx, JS_VALUE_GET_OBJ(s->hdr.this_val));
 
     if (s->hdr.stage == RSI_RECV) {
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;

@@ -85,7 +85,7 @@ fn when_sent(a: &ApiRow) -> Vec<String> {
         (_, Provenance::Derived) => "sent by the page's code".to_owned(),
         (_, Provenance::Forced) => "behind a check this visit did not pass".to_owned(),
     }];
-    let acts = a.witnesses.iter().flatten().find_map(|w| w.acts.as_deref());
+    let acts = a.simplest().and_then(|w| w.acts.as_deref());
     said.extend(acts.and_then(after_acts));
     said.extend(a.body.as_ref().and_then(fields_sent));
     said.extend(attacker_part(a));
@@ -193,7 +193,10 @@ pub fn api(a: &ApiRow) -> Record {
     let said = when_sent(a);
     let mut engine: Vec<&str> = vec![&a.address, &a.partition, &a.door, &r.address];
     engine.extend(a.params.iter().map(|p| p.name.as_str()));
-    engine.extend(a.headers.iter().flat_map(|(n, v)| [n.as_str(), v]));
+    for h in &a.headers {
+        engine.push(&h.name);
+        engine.extend(h.value.iter().filter_map(|s| s.text.as_deref()));
+    }
     engine.extend(a.input_class.iter().flatten().map(|i| i.source.as_str()));
     engine.extend(a.body.iter().flat_map(body_words));
     let credentials = a
@@ -205,12 +208,7 @@ pub fn api(a: &ApiRow) -> Record {
     engine.push(&credentials);
     let view = RowView {
         key: RowRef::Row(RowKey::Record(a.partition.clone(), a.identity)),
-        // A method the page computes from an unknown is no word of the reader's.
-        lead: if a.method.contains('{') {
-            "<method>".to_owned()
-        } else {
-            a.method.clone()
-        },
+        lead: r.method.clone(),
         main: if own.is_empty() { "/" } else { own }.to_owned(),
         sub: String::new(),
         tone: if a.class == RecordClass::SecurityApi {
@@ -381,7 +379,8 @@ fn query_names(params: &[Param]) -> BTreeSet<&str> {
 
 /// What tells a request from another a reader is shown: its address, its headers and its body, whoever it was learned from.
 fn as_read(r: &RequestText) -> String {
-    let headers = r.headers.iter().map(|(n, v)| (n.to_ascii_lowercase(), v));
+    let headers = r.headers.iter();
+    let headers = headers.map(|(n, v, _)| (n.to_ascii_lowercase(), v));
     let headers: BTreeSet<(String, &String)> = headers.collect();
     format!("{:?}", (&r.address, headers, &r.body))
 }

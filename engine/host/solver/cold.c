@@ -13,6 +13,7 @@
 #include "solver/pending_index.h"   /* whether a register record was in flight at the zone at the park */
 #include "solver/dyn_body.h"  /* …and the program text, which is SHARED and so is counted once, not per flow */
 #include "solver/engine.h"    /* the one entry a rebuilt routed delivery goes back through — see the 'm' arm */
+#include "core/fetch/reply_source.h"  /* the attacker-server source a parked candidate names */
 #include "core/loader/script_type.h"   /* the script types an 'l' record's row takes */
 #include "core/timing/hr_time.h"   /* the session start the current time's example is built on — the 'g' record */
 #include "core/dom/document_name_index.h"   /* the name index recounted after a resume */
@@ -746,6 +747,19 @@ static void park_rec_cand(const Flow *f, long id)
        be kept in step with. Two characters a byte is the price of never being right about a set of bytes. */
     park_hex(root);
     park_str(",");
+    /* The request its server answers, `<method>:<url>:<source>` in hex, `-` for none: the search's link is a fact of
+       the session that found it, and the replay's request must meet the same answer. Before the rows below, whose
+       base the source is where it has any. */
+    if (f->cand_serve_url) {
+        park_hex(f->cand_serve_method);
+        park_str(":");
+        park_hex(f->cand_serve_url);
+        park_str(":");
+        park_hex(f->cand_serve_src);
+    } else {
+        park_str("-");
+    }
+    park_str(",");
     park_chain(concolic_source_chain(root, f->cand_gsrc, f->cand_gn));
     {
         char *in = solve_candidate_inputs(f);
@@ -1047,11 +1061,10 @@ static void park_rec_decision(const Flow *f)
     g_parked_census.decisions++;
 }
 
-/* The assumed application state and environment arms the path rests on (flow.h's `assumed_reads`, `assumed_slots`
-   and `env_slots`), one 'a' record after the flow's 'u' record when it holds any: `a<reads>,<slots>,<envs>`, then
-   each read as `<decision cursor>,<hex name>` in its order, then each slot and each environment slot as
-   `<slot>,<hex name>`, ascending. The writer
-   and the reader's comparison render through one function, so the two cannot spell it differently. */
+/* The assumed application state and environment arms the path rests on (flow.h's `assumed_slots` and `env_slots`), one
+   'a' record after the flow's 'u' record when it holds any: `a<slots>,<envs>`, then each slot and each environment
+   slot as `<slot>,<hex name>`, ascending. The writer and the reader's comparison render through one function, so the
+   two cannot spell it differently. */
 typedef void (*ParkPut)(const char *s, size_t n, void *arg);
 typedef struct { char *b; size_t n, cap; } ParkBuf;
 static void park_put_buf(const char *s, size_t n, void *arg)
@@ -1085,22 +1098,18 @@ static void park_put_hex_text(ParkPut put, void *arg, const char *s)
         put(pair, 2, arg);
     }
 }
-static void park_assumed_render(ParkPut put, void *arg, int nr, const char *const *rn, const int *ra, int ns,
-                                const int *sl, const char *const *sn, int ne, const int *el, const char *const *en)
+static void park_assumed_render(ParkPut put, void *arg, int ns, const int *sl, const char *const *sn, int ne,
+                                const int *el, const char *const *en)
 {
     char head[48];
-    int n = snprintf(head, sizeof head, "a%d,%d,%d", nr, ns, ne);
+    int n = snprintf(head, sizeof head, "a%d,%d", ns, ne);
 
     put(head, (size_t)n, arg);
-    for (int i = 0; i < nr; i++) { park_put_num(put, arg, ra[i]); park_put_hex(put, arg, rn[i]); }
     for (int i = 0; i < ns; i++) { park_put_num(put, arg, sl[i]); park_put_hex(put, arg, sn[i]); }
     for (int i = 0; i < ne; i++) { park_put_num(put, arg, el[i]); park_put_hex(put, arg, en[i]); }
 }
 static void park_rec_assumed(const Flow *f)
 {
-    for (int i = 0; i < f->assumed_reads; i++)
-        DCHECK(f->assumed_read_names[i] && *f->assumed_read_names[i] && f->assumed_read_at[i] >= 0,
-               "an assumed read has no name, or no decision cursor");
     for (int i = 0; i < f->assumed_slots_n; i++)
         DCHECK(f->assumed_slot_names[i] && *f->assumed_slot_names[i] && f->assumed_slots[i] >= 0 &&
                    (i == 0 || f->assumed_slots[i] > f->assumed_slots[i - 1]),
@@ -1110,9 +1119,8 @@ static void park_rec_assumed(const Flow *f)
                    (i == 0 || f->env_slots[i] > f->env_slots[i - 1]),
                "an environment slot has no name, or the slots are not ascending");
     park_open_rec();
-    park_assumed_render(park_put_doc, NULL, f->assumed_reads, f->assumed_read_names, f->assumed_read_at,
-                        f->assumed_slots_n,
-                        f->assumed_slots, f->assumed_slot_names, f->env_slots_n, f->env_slots, f->env_slot_names);
+    park_assumed_render(park_put_doc, NULL, f->assumed_slots_n, f->assumed_slots, f->assumed_slot_names,
+                        f->env_slots_n, f->env_slots, f->env_slot_names);
     g_parked_census.assumed++;
 }
 
@@ -3570,19 +3578,12 @@ long cold_park_born_count(bool (*is)(JSValueConst v))
     return n;
 }
 
-char *cold_park_cross_gaps_json(void)
+void cold_park_cross_gaps_json(JsonBuf *b)
 {
-    size_t cap = 3, w;
-    char *b;
-
-    for (int i = 0; i < g_cross_gaps_n; i++) cap += strlen(g_cross_gaps[i].name) + 32;
-    b = malloc(cap);
-    if (b == NULL) return NULL;
-    w = (size_t)snprintf(b, cap, "{");
+    json_buf_raw(b, "{");
     for (int i = 0; i < g_cross_gaps_n; i++)
-        w += (size_t)snprintf(b + w, cap - w, "%s\"%s\":%ld", i ? "," : "", g_cross_gaps[i].name, g_cross_gaps[i].n);
-    snprintf(b + w, cap - w, "}");
-    return b;
+        json_buf_printf(b, "%s\"%s\":%ld", i ? "," : "", g_cross_gaps[i].name, g_cross_gaps[i].n);
+    json_buf_raw(b, "}");
 }
 
 /* A member's records beside its flow record, rendered by the writers that find its gaps, and the gap set those
@@ -4046,7 +4047,7 @@ static bool cold_park_flow(Flow *f, size_t bytes)
     park_rec_counters(f);
     park_rec_scalars(f);
     if (f->dec_blob) park_rec_decision(f);
-    if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_rec_assumed(f);
+    if (f->assumed_slots_n || f->env_slots_n) park_rec_assumed(f);
     if (p->rows_rec.n) {
         park_open_rec();
         park_raw(p->rows_rec.b, p->rows_rec.n);
@@ -4609,6 +4610,31 @@ static const char *park_comma(const char *p)
     return p + 1;
 }
 
+/* The request the candidate `f`'s server answers, off its record at `q`, its source declared; answers the field after
+   it. */
+static const char *park_serve_take(Flow *f, const char *q, const char *end)
+{
+    const char *b = q, *c1 = NULL, *c2 = NULL;
+    char *method, *url, *src;
+    int ok;
+
+    for (; q < end && *q != ','; q++)
+        if (*q == ':') { if (!c1) c1 = q; else c2 = q; }
+    CHECK(q < end && (c2 != NULL || (q - b == 1 && *b == '-')),
+          "cold: a parked @S candidate states no request its server answers after its root");
+    if (!c2) return park_comma(q);
+    method = park_unhex(b, c1);
+    url = park_unhex(c1 + 1, c2);
+    src = park_unhex(c2 + 1, q);
+    ok = reply_source_attacker_declare(src);
+    CHECK(ok, "cold: a parked @S candidate's server answers with a source that is not the attacker's answer to a request");
+    flow_serve_set(f, method, url, src);
+    free(method);
+    free(url);
+    free(src);
+    return park_comma(q);
+}
+
 /* Declares the rows park_chain wrote at `q`, so the delivery they belong to is composed at its base component;
    answers the field after them. */
 static const char *park_chain_declare(const char *q, const char *end)
@@ -4981,8 +5007,8 @@ typedef struct ColdRestore {
     JSValue fn, claim_fn, jobs, held;   /* the head's fixed roots (park_heap_slots), installed with it */
     uint8_t *standing;
     int standing_n, unread;
-    int nr, ns, ne, *ra, *sl, *el;
-    const char **rn, **sn, **en;   /* interned (flow_priced_name) */
+    int ns, ne, *sl, *el;
+    const char **sn, **en;   /* interned (flow_priced_name) */
     ParkRows rows;
     DynBody **row_body;
     uint32_t *row_doc;
@@ -5030,8 +5056,8 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     JS_FreeValue(ctx, m->jobs);
     JS_FreeValue(ctx, m->held);
     free(m->standing);
-    free(m->rn); free(m->sn); free(m->en);
-    free(m->ra); free(m->sl); free(m->el);
+    free(m->sn); free(m->en);
+    free(m->sl); free(m->el);
     free(m->rows.row); free(m->row_body); free(m->row_doc); free(m->row_realm); free(m->row_el);
     park_strs_free(m->row_url, m->rows.n);
     free(m->nested);
@@ -5454,28 +5480,20 @@ static const char *park_field_name(const char **q, const char *end)
 static void park_assumed_read(const char *p, const char *end, ParkMember *m, ColdResumed *c)
 {
     const char *q = p + 1;
-    int nr, ns, ne;
-    const char **rn, **sn, **en;
-    int *ra, *sl, *el;
+    int ns, ne;
+    const char **sn, **en;
+    int *sl, *el;
     ParkBuf w = { 0 };
 
-    nr = (int)park_field_num(&q, end, 0);
-    q = park_comma(q);
     ns = (int)park_field_num(&q, end, 0);
     q = park_comma(q);
     ne = (int)park_field_num(&q, end, 0);
-    CHECK(nr + ns + ne > 0 && nr <= end - p && ns <= end - p && ne <= end - p,
+    CHECK(ns + ne > 0 && ns <= end - p && ne <= end - p,
           "cold: an 'a' record states no assumption, or more than its bytes can hold");
-    rn = calloc((size_t)nr + 1, sizeof *rn); sn = calloc((size_t)ns + 1, sizeof *sn);
+    sn = calloc((size_t)ns + 1, sizeof *sn);
     en = calloc((size_t)ne + 1, sizeof *en);
-    ra = calloc((size_t)nr + 1, sizeof *ra);
     sl = calloc((size_t)ns + 1, sizeof *sl); el = calloc((size_t)ne + 1, sizeof *el);
-    CHECK(rn && sn && en && ra && sl && el, "cold: OOM reading an 'a' record");
-    for (int i = 0; i < nr; i++) {
-        q = park_comma(q);
-        ra[i] = (int)park_field_num(&q, end, 0);
-        rn[i] = park_field_name(&q, end);
-    }
+    CHECK(sn && en && sl && el, "cold: OOM reading an 'a' record");
     for (int i = 0; i < ns; i++) {
         q = park_comma(q);
         sl[i] = (int)park_field_num(&q, end, i ? sl[i - 1] + 1 : 0);
@@ -5487,20 +5505,20 @@ static void park_assumed_read(const char *p, const char *end, ParkMember *m, Col
         en[i] = park_field_name(&q, end);
     }
     CHECK(q == end, "cold: an 'a' record holds more than its counts state");
-    park_assumed_render(park_put_buf, &w, nr, rn, ra, ns, sl, sn, ne, el, en);
+    park_assumed_render(park_put_buf, &w, ns, sl, sn, ne, el, en);
     c->assumed++;
     bool same = w.n == (size_t)(end - p) && !memcmp(w.b, p, w.n);
 
     free(w.b);
     if (same) {
         c->assumed_identical++;
-        m->nr = nr; m->ns = ns; m->ne = ne;
-        m->rn = rn; m->sn = sn; m->en = en; m->ra = ra; m->sl = sl; m->el = el;
+        m->ns = ns; m->ne = ne;
+        m->sn = sn; m->en = en; m->sl = sl; m->el = el;
         return;
     }
     c->assumed_differ++;
     m->unread++;
-    free(rn); free(sn); free(en); free(ra); free(sl); free(el);
+    free(sn); free(en); free(sl); free(el);
 }
 
 /* The 'y', 'z', 'l' and 't' records (park_rows_shared, park_rec_rows, park_rec_sources), read with CHECK: every
@@ -6555,8 +6573,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
 
         if (job_seq > stamp) stamp = job_seq;
     }
-    if (m->nr + m->ns + m->ne)
-        flow_priced_restore(f, m->nr, m->rn, m->ra, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
+    if (m->ns + m->ne) flow_priced_restore(f, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
     if (f->orphan) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
     flow_observed_class_moved(f);
     for (int k = 0; m->row_body && k < m->rows.n; k++) {
@@ -6679,6 +6696,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
                            m->src_log, m->src_nl, m->hold_on, m->hold_end, m->src_log + m->src_nl, m->src_nh);
     flow_resume_arm(f, &m->pc, true);
     f->pc = m->pc;
+    flow_sheets_state_own(f);
     engine_rows_restored(f);
     if (f->orphan) engine_drive_restored(f);
     c->restored++;
@@ -7525,7 +7543,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    "'c' record carried no delivery ROOT, and every field after the source is one place to the "
                    "left of where this reader looks for it. Drop the residue and let the frontier re-seed");
             root = park_unhex(rb, q);
-            q = park_comma(q);
+            q = park_serve_take(fl, park_comma(q), end);
             q = park_chain_declare(q, end);
             {
                 const char *ib;
@@ -7682,6 +7700,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 free(fl->cand_src);     fl->cand_src = NULL;
                 free(fl->cand_payload); fl->cand_payload = NULL;
                 free(fl->cand_head);    fl->cand_head = NULL;
+                free(fl->cand_serve_method); fl->cand_serve_method = NULL;
+                free(fl->cand_serve_url);    fl->cand_serve_url = NULL;
+                free(fl->cand_serve_src);    fl->cand_serve_src = NULL;
                 delivery_compose_free(fl->compose); fl->compose = NULL;
                 fl->cand_refire = 0;
                 fl->cand_write = (FlowCandWrite){ 0 };

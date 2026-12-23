@@ -225,6 +225,8 @@ pub enum Call {
     /// qjs_person_fragment: the person entered an address that differs from the presented document's in its fragment
     /// alone; after Begin.
     PersonFragment(Vec<u8>),
+    /// qjs_person_command: the editing command the person chose in the window's own menu; after Begin.
+    PersonCommand(Vec<u8>),
     /// qjs_watch_proof: the marker of the proof the person opened in the instance; after Init, before Begin.
     WatchProof(Vec<u8>),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
@@ -386,6 +388,7 @@ impl Call {
             | Call::PersonWheel { .. }
             | Call::PersonTraverse(_)
             | Call::PersonFragment(_)
+            | Call::PersonCommand(_)
             | Call::WatchProof(_)
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
@@ -457,6 +460,8 @@ pub struct Picture {
     /// Whether the document was completely loaded when the picture was read (HTML §7.5.8 Finishing the loading
     /// process).
     pub loaded: bool,
+    /// The red, green and blue of the page's canvas, which a window shows wherever the picture has no pixel.
+    pub canvas: [u8; 3],
     pub width: u32,
     pub height: u32,
     /// The first picture layer, the whole picture where no other instance paints a child of it.
@@ -642,6 +647,7 @@ const PERSON_FRAGMENT: u8 = 67;
 const WATCH_PROOF: u8 = 68;
 const PERSON_MOVE_WAITING: u8 = 69;
 const PARK_ROOM: u8 = 70;
+const PERSON_COMMAND: u8 = 71;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -939,6 +945,7 @@ impl Call {
             }
             Call::ApplyViewState(b) => one(APPLY_VIEW_STATE, b),
             Call::PersonFragment(b) => one(PERSON_FRAGMENT, b),
+            Call::PersonCommand(b) => one(PERSON_COMMAND, b),
             Call::WatchProof(b) => one(WATCH_PROOF, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
             Call::ParkBlob(i) => {
@@ -1285,6 +1292,7 @@ impl Call {
             }
             APPLY_VIEW_STATE => Call::ApplyViewState(r.bytes()?),
             PERSON_FRAGMENT => Call::PersonFragment(r.bytes()?),
+            PERSON_COMMAND => Call::PersonCommand(r.bytes()?),
             WATCH_PROOF => Call::WatchProof(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
             PARK_BLOB => Call::ParkBlob(
@@ -1438,6 +1446,7 @@ impl Event {
                 w.u8(u8::from(p.framed));
                 w.u8(u8::from(p.complete));
                 w.u8(u8::from(p.loaded));
+                p.canvas.iter().for_each(|&c| w.u8(c));
                 w.u64(u64::from(p.width));
                 w.u64(u64::from(p.height));
                 w.bytes(&p.rgba);
@@ -1522,6 +1531,7 @@ impl Event {
                 let framed = flag(&mut r, "framed")?;
                 let complete = flag(&mut r, "complete")?;
                 let loaded = flag(&mut r, "loaded")?;
+                let canvas = [r.u8()?, r.u8()?, r.u8()?];
                 let side = |r: &mut Reader<'_>| {
                     let v = r.u64()?;
                     u32::try_from(v).map_err(|_| Malformed(format!("a picture side of {v}")))
@@ -1535,6 +1545,7 @@ impl Event {
                     framed,
                     complete,
                     loaded,
+                    canvas,
                     width,
                     height,
                     rgba: r.bytes()?,
@@ -1774,6 +1785,7 @@ mod tests {
             Call::ApplyViewState(b"tab-title\t#text\tExample Domain\n".to_vec()),
             Call::PersonTraverse(-1),
             Call::PersonFragment(b"https://a.test/x#y".to_vec()),
+            Call::PersonCommand(b"Copy".to_vec()),
             Call::WatchProof(b"123456789012345".to_vec()),
             Call::PaceClock,
             Call::PacedWait,
@@ -1810,6 +1822,7 @@ mod tests {
                 framed: false,
                 complete: false,
                 loaded: false,
+                canvas: [255; 3],
                 width: 0,
                 height: 0,
                 rgba: vec![],
@@ -1830,6 +1843,7 @@ mod tests {
             framed: true,
             complete: true,
             loaded: true,
+            canvas: [18, 1, 0],
             width: 2,
             height: 1,
             rgba: vec![255, 0, 0, 255, 0, 0, 255, 128],

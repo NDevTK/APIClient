@@ -14,17 +14,7 @@
  * spec sections — a field written by a creator and read by nobody is dead weight that reads as modelled. §6.1
  * lists thirteen. The CONSTRUCTED FLAG is modelled because it has a reader: §6.1.2's `insertRule` step 5 is "If
  * parsed rule is an @import rule, and the constructed flag is set, throw a SyntaxError DOMException", and that
- * member is built. The constructor document and the stylesheet base URL are not, and
- * each is waiting on a DIFFERENT reader: the constructor document on DOM's `adoptedStyleSheets`; and the stylesheet base URL on any
- * resolution of a relative `url()` — of which this build has none at all, so storing it would model nothing a
- * page can observe.
- *
- * THE DISALLOW MODIFICATION FLAG IS THE ONE THAT IS WAITING ON A WRITER RATHER THAN A READER, which is why it
- * is named apart from the three above and why the same sentence no longer covers it. §6.1.2's `replaceSync` is
- * built and its step 1 READS it; the ONE algorithm in CSSOM whose steps say "Set the disallow modification
- * flag" is `replace`, which is absent for a reason of its own (its steps settle a promise from work done in
- * parallel). So a latch here would be one nothing can ever set, and every read of it would answer a constant —
- * the mirror of the read-with-no-writer defect rather than a fix for it. It lands WITH `replace`.
+ * member is built, and the constructor document has `adoptedStyleSheets`. The stylesheet base URL is not modelled.
  *
  * `media` IS A STATE ITEM AND NOT A LIVE READ, AND THAT IS THE ONE PLACE THIS COMPONENT PARTS COMPANY WITH THE
  * TITLE. §6.1 says both are "specified when created" and says of both that a value specified to an ATTRIBUTE of
@@ -43,6 +33,8 @@
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_STYLE_SHEET_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stddef.h>
 
 #include <lexbor/dom/dom.h>
@@ -107,6 +99,35 @@ JSValue css_style_sheet_location(JSContext *ctx, JSValueConst sheet);
 bool css_style_sheet_disabled(JSValueConst sheet);
 void css_style_sheet_set_disabled(JSValueConst sheet, bool disabled);
 
+/* The SHA-256 of a sequence of bytes, whole, so that a page cannot write two with one name; all zero is no name. */
+typedef struct { uint8_t sha256[32]; } CssSheetContent;
+#define CSS_SHEET_CONTENT_NONE ((CssSheetContent){ { 0 } })
+static inline bool css_sheet_content_same(const CssSheetContent *a, const CssSheetContent *b)
+{
+    return memcmp(a->sha256, b->sha256, sizeof a->sha256) == 0;
+}
+static inline bool css_sheet_content_named(const CssSheetContent *c)
+{
+    return !css_sheet_content_same(c, &CSS_SHEET_CONTENT_NONE);
+}
+/* Its first 64 bits, for what is not decided by it alone: a hash bucket, a payment's key. */
+static inline uint64_t css_sheet_content_short(const CssSheetContent *c)
+{
+    uint64_t v;
+
+    memcpy(&v, c->sha256, sizeof v);
+    return v;
+}
+
+/* What the sheet's CSS rules are, by how they came to be: equal for two sheets, of any two flows, that were built from one
+   text and had the same rules inserted and deleted since, so what is derived from the rules can be shared; none where that is not
+   known, after any other write to a rule. `digest` names the content `op` on `text` at `index` makes of the content `before`,
+   which is CSS_SHEET_CONTENT_NONE for a build. */
+CssSheetContent css_style_sheet_content(JSValueConst sheet);
+void            css_style_sheet_content_set(JSValueConst sheet, CssSheetContent content);
+CssSheetContent css_style_sheet_content_digest(CssSheetContent before, const char *op, uint32_t index, const char *text,
+                                               size_t len);
+
 /* DOES §6.1's MEDIA MATCH THE ENVIRONMENT — the question HTML §4.2.4.1 "Processing the media attribute" makes
    a MUST of, asked of the SHEET because the sheet is what the answer decides the fate of: "if the link is an
    external resource link, then the media attribute is prescriptive. The user agent must apply the external
@@ -120,13 +141,9 @@ void css_style_sheet_set_disabled(JSValueConst sheet, bool disabled);
    HTML §4.6.8.20 Link type "preload" gates its FETCH on the same section and that is not a disagreement: for
    a preload there is nothing to apply but the obtaining itself, so declining to apply IS declining to fetch.
    THE EMPTY COLLECTION MATCHES EVERYTHING, which is where an absent `media` content attribute lands (§6.2's
-   create specifies the attribute and core/css/css_style_sheet.c turns NULL into ""), so this answers true for
-   every sheet that states no media at all — the overwhelming majority, and the reason a gate here is safe to
-   put in front of the whole author layer.
-   NON-FORKING, through core/css/media_query.h's `media_query_matches_now`, which is the read that header
-   already names the cascade as a caller of: C cannot fork, so it takes the arm this flow committed to and
-   falls back to the modelled example. A forking read here would fork at every computed-value ask. */
-bool css_style_sheet_media_matches(JSContext *ctx, JSValueConst sheet);
+   create specifies the attribute and core/css/css_style_sheet.c turns NULL into "").
+   The list is the caller's to ask of the environment (core/css/media_query.h) and to free. */
+struct MediaQuerySet *css_style_sheet_media(JSContext *ctx, JSValueConst sheet);
 
 /* §6.1 "media": "Whenever the attribute is set, changed or removed, the media's mediaText attribute must be set to
    the new value of the attribute", for the `media` content attribute of `owner`, the sheet's owner element. */
@@ -139,6 +156,10 @@ void css_style_sheet_media_attribute_changed(JSContext *ctx, JSValueConst sheet,
    insert-a-CSS-rule, which is why the question travels there rather than the rule travelling back here.
    The receiver is a CSSStyleSheet or this asserts — every caller has already brand-checked it. */
 bool css_style_sheet_constructed(JSValueConst sheet);
+/* §6.1's constructor document of a constructed sheet, borrowed. */
+lxb_dom_document_t *css_style_sheet_constructor_document(JSValueConst sheet);
+/* The interface's class, which a declaration brands a CSSStyleSheet by. */
+JSClassID css_style_sheet_class_id(void);
 
 /* §6.1's CSS RULES, as the very Array §6.1.2's [SameObject] `cssRules` shares — for the CASCADE, which resolves
    the author layer from the RULE OBJECTS. That sharing is the whole point: it is what makes `insertRule`,

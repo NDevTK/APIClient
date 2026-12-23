@@ -214,6 +214,18 @@ static bool st_bool(JSContext *ctx, JSValueConst st, const char *name)
     return b;
 }
 
+bool media_element_flag(JSContext *ctx, JSValueConst el, MediaFlag flag)
+{
+    JSValue st = media_state(ctx, el);
+    int m = st_int(ctx, st, "muted");
+    bool is = flag == MEDIA_FLAG_PAUSED ? st_bool(ctx, st, "paused")
+            : flag == MEDIA_FLAG_SEEKING ? st_bool(ctx, st, "seeking")
+            : m == MUTED_DEFAULT ? element_attr_present(ctx, el, "muted") : m == MUTED_TRUE;
+
+    JS_FreeValue(ctx, st);
+    return is;
+}
+
 static void st_set_int(JSContext *ctx, JSValueConst st, const char *name, int32_t v)
 {
     JS_SetPropertyStr(ctx, (JSValue)st, name, JS_NewInt32(ctx, v));
@@ -1512,18 +1524,7 @@ static JSValue js_media_get(JSContext *ctx, JSValueConst this_val, int magic)
     case MG_PRESERVES_PITCH: out = JS_NewBool(ctx, st_bool(ctx, st, "preservesPitch")); break;
     case MG_VOLUME:        out = JS_NewFloat64(ctx, st_num(ctx, st, "volume")); break;
     /* §4.8.11.13: the "default" state answers for the content attribute. */
-    case MG_MUTED: {
-        int m = st_int(ctx, st, "muted");
-        bool muted;
-
-        if (m == MUTED_DEFAULT) {
-            muted = element_attr_present(ctx, this_val, "muted");
-        } else {
-            muted = m == MUTED_TRUE;
-        }
-        out = JS_NewBool(ctx, muted);
-        break;
-    }
+    case MG_MUTED:         out = JS_NewBool(ctx, media_element_flag(ctx, this_val, MEDIA_FLAG_MUTED)); break;
     /* §4.8.11.8's ended playback, false for an unbounded resource. */
     case MG_ENDED:
         out = JS_NewBool(ctx, st_int(ctx, st, "readyState") >= HAVE_METADATA &&
