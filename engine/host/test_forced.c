@@ -3065,6 +3065,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/msglist.h"
 #include "fixture/clockbytes.h"
 #include "fixture/tacount.h"
+#include "fixture/wirebody.h"
 #include "fixture/fpaselect.h"
 #include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
@@ -4055,6 +4056,7 @@ TF_DOCS[] = {
     { "msglist", HTML_MSGLIST },
     { "clockbytes", HTML_CLOCKBYTES },
     { "tacount", HTML_TACOUNT },
+    { "wirebody", HTML_WIREBODY },
     { "fpaselect", HTML_FPASELECT },
     { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },
