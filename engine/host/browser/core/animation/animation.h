@@ -10,9 +10,7 @@
  * The associated effect is held as a record: its timing (§4.6's start delay, iteration duration, iteration count, end
  * delay, fill mode and direction), which §4.5's algorithms and §4.6.7's relevance read, and its keyframes and composite
  * operation, which core/animation/effect_stack.h reads.
- * Named residual: no AnimationEffect or KeyframeEffect object exists, so §6.4's `effect` attribute and
- * `commitStyles()` are not installed. The next diff builds §6.5 "The AnimationEffect interface" and §6.6 "The
- * KeyframeEffect interface" over that record. Its absence shows as `animation.effect` reading undefined. */
+ * core/animation/keyframe_effect.h gives a page its object. */
 #ifndef ENGINE_HOST_BROWSER_CORE_ANIMATION_ANIMATION_H
 #define ENGINE_HOST_BROWSER_CORE_ANIMATION_ANIMATION_H
 
@@ -35,6 +33,17 @@ JSValue animation_proto(JSContext *ctx);
    (null for none). Not appended to the global animation list when `listed` is false (CSS Animations Level 2 §2.2
    keeps an animation with an owning element off it). OWNED. */
 JSValue animation_create(JSContext *ctx, JSValueConst proto, JSValueConst timeline, JSValueConst effect, bool listed);
+/* §6.8's animate() over the effect record `effect` (core/animation/keyframe_effect.h): a new Animation on `timeline` (undefined for
+   the default one) with `id` (undefined for none), played. An exception where playing throws. OWNED. */
+JSValue animation_start(JSContext *ctx, JSValueConst effect, JSValueConst timeline, JSValueConst id);
+/* The associated effect's timing, keyframes or target changed: §4.5.12's update an animation's finished state. */
+void animation_effect_changed(JSContext *ctx, JSValueConst animation);
+/* §4.4.3's current time. OWNED. */
+JSValue animation_current_time(JSContext *ctx, JSValueConst animation);
+/* "activeDuration" or "endTime" of an effect record with or without an animation. */
+double animation_effect_record_number(JSContext *ctx, JSValueConst effect, const char *name);
+/* §5.5.2's steps for one animation another replaced: its replace state is `removed`, and a `remove` event is queued. */
+void animation_remove_replaced(JSContext *ctx, JSValueConst animation);
 /* The animation's internal slots, for a component layering an interface over Animation. OWNED. */
 JSValue animation_slots(JSContext *ctx, JSValueConst animation);
 
@@ -58,6 +67,8 @@ void animation_frame_service(JSContext *ctx, JSValueConst animation);
 /* Does this animation owe its Document another update animations and send events: a pending task, or a running
    playback whose end the timeline has not reached? */
 bool animation_needs_frame(JSContext *ctx, JSValueConst animation);
+/* Whether `animation` runs without end and owes no frame: nobody sees one, and nothing hears of one. */
+bool animation_skips_frames(JSContext *ctx, JSValueConst animation);
 /* Does it owe that frame, and has its effect keyframes, so that the frame shows another style? */
 bool animation_moves_style(JSContext *ctx, JSValueConst animation);
 /* Can an update animations and send events that services this animation run the page's code: a listener on it, a

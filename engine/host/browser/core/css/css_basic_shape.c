@@ -16,6 +16,7 @@
 #include "core/css/css_math.h"
 #include "core/css/css_position_value.h"
 #include "core/css/css_shorthand.h"
+#include "core/json_buf.h"
 #include "core/svg/svg_geometry.h"
 
 /* One component value of a function's arguments, with `,` and `/` each a token of their own. */
@@ -420,6 +421,223 @@ void css_clip_path_parts(const char *computed, CssClipPathParts *out)
         else if (bs_geometry_box(t[i])) { out->box = t[i].s; out->box_n = t[i].n; }
         else if (css_basic_shape_is(t[i].s, t[i].n)) { out->shape = t[i].s; out->shape_n = t[i].n; }
     }
+}
+
+/* ---- the computed value ------------------------------------------------------------------------------------------ */
+
+static CssLength bs_computed(lxb_dom_element_t *el, BsTok t)
+{
+    char *text = bs_dup(t);
+    CssLength len = { .kind = CSS_LENGTH_ABSOLUTE };
+    bool ok = css_computed_length_text_on(el, text, &len);
+
+    DCHECKF(ok, "`%s` of a basic shape is not the <length-percentage> its grammar admitted", text);
+    free(text);
+    return len;
+}
+
+/* `len` as a percentage and a length in pixels; false for a calculation of more. */
+static bool bs_terms(const CssLength *len, double *pct, double *px)
+{
+    *pct = len->kind == CSS_LENGTH_ABSOLUTE ? 0 : len->pct;
+    *px = len->kind == CSS_LENGTH_PERCENTAGE ? 0 : len->px.px;
+    return len->tree == NULL;
+}
+
+static char *bs_sum(double pct, double px, bool has_pct)
+{
+    return !has_pct ? css_length_serialize_px(px) : px == 0 ? css_length_serialize_pct(pct) : css_length_serialize_calc(pct, px);
+}
+
+/* The four values `v` as one to four, the ones the others give left out. */
+static void bs_put_four(JsonBuf *b, char *const v[4])
+{
+    int n = strcmp(v[3], v[1]) != 0 ? 4 : strcmp(v[2], v[0]) != 0 ? 3 : strcmp(v[1], v[0]) != 0 ? 2 : 1;
+
+    for (int i = 0; i < n; i++) {
+        if (i > 0) json_buf_raw(b, " ");
+        json_buf_raw(b, v[i]);
+    }
+}
+
+/* The one to four values at `t` as four computed ones, OWNED. */
+static void bs_computed_four(lxb_dom_element_t *el, const BsTok *t, int k, char *out[4])
+{
+    static const int FROM[4][4] = { { 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 1, 2, 1 }, { 0, 1, 2, 3 } };
+
+    for (int i = 0; i < 4; i++) {
+        const CssLength len = bs_computed(el, t[FROM[k - 1][i]]);
+
+        out[i] = css_length_serialize(&len);
+    }
+}
+
+/* ` round <'border-radius'>`, or nothing where every radius is 0. */
+static void bs_put_round(lxb_dom_element_t *el, JsonBuf *b, const BsTok *t, int k)
+{
+    const int slash = bs_find(t, k, "/");
+    char *h[4], *v[4];
+    bool none = true, same = true;
+
+    bs_computed_four(el, t, slash, h);
+    if (slash < k) bs_computed_four(el, t + slash + 1, k - slash - 1, v);
+    else bs_computed_four(el, t, slash, v);
+    for (int i = 0; i < 4; i++) {
+        none = none && strcmp(h[i], "0px") == 0 && strcmp(v[i], "0px") == 0;
+        same = same && strcmp(h[i], v[i]) == 0;
+    }
+    if (!none) {
+        json_buf_raw(b, " round ");
+        bs_put_four(b, h);
+        if (!same) {
+            json_buf_raw(b, " / ");
+            bs_put_four(b, v);
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        free(h[i]);
+        free(v[i]);
+    }
+}
+
+/* The insets of the arguments of `fn`, which §3.2 computes a rect() and an xywh() to; false for a calculation no sum writes. */
+static bool bs_insets(lxb_dom_element_t *el, const char *fn, const BsTok *t, int k, char *out[4])
+{
+    double pct[4], px[4];
+
+    if (strcmp(fn, "inset") == 0) {
+        bs_computed_four(el, t, k, out);
+        return true;
+    }
+    for (int i = 0; i < 4; i++) {
+        CssLength len;
+
+        if (bs_is(t[i], "auto")) {
+            pct[i] = i == 1 || i == 2 ? 100 : 0;
+            px[i] = 0;
+            continue;
+        }
+        len = bs_computed(el, t[i]);
+        if (!bs_terms(&len, &pct[i], &px[i])) return false;
+    }
+    if (strcmp(fn, "xywh") == 0) {
+        out[0] = bs_sum(pct[1], px[1], pct[1] != 0);
+        out[1] = bs_sum(100 - pct[0] - pct[2], -px[0] - px[2], true);
+        out[2] = bs_sum(100 - pct[1] - pct[3], -px[1] - px[3], true);
+        out[3] = bs_sum(pct[0], px[0], pct[0] != 0);
+    } else {
+        out[0] = bs_sum(pct[0], px[0], pct[0] != 0);
+        out[1] = bs_sum(100 - pct[1], -px[1], true);
+        out[2] = bs_sum(100 - pct[2], -px[2], true);
+        out[3] = bs_sum(pct[3], px[3], pct[3] != 0);
+    }
+    return true;
+}
+
+static void bs_put_radial(lxb_dom_element_t *el, JsonBuf *b, const BsTok *t, int k)
+{
+    const int a = bs_find(t, k, "at");
+    bool closest = true;
+    CssLength p[2];
+
+    for (int i = 0; i < a; i++) closest = closest && bs_is(t[i], "closest-side");
+    for (int i = 0; i < a && !closest; i++) {
+        if (i > 0) json_buf_raw(b, " ");
+        if (bs_length(t[i], true, false)) {
+            const CssLength len = bs_computed(el, t[i]);
+            char *text = css_length_serialize(&len);
+
+            json_buf_raw(b, text);
+            free(text);
+        } else {
+            json_buf_raw_n(b, t[i].s, t[i].n);
+        }
+    }
+    if (a == k) return;
+    json_buf_raw(b, closest ? "at" : " at");
+    if (!css_computed_position_text_on(el, t[a + 1].s, (size_t)(t[k - 1].s + t[k - 1].n - t[a + 1].s), p)) return;
+    for (int i = 0; i < 2; i++) {
+        char *text = css_length_serialize(&p[i]);
+
+        json_buf_raw(b, " ");
+        json_buf_raw(b, text);
+        free(text);
+    }
+}
+
+static void bs_put_polygon(lxb_dom_element_t *el, JsonBuf *b, const BsTok *t, int k)
+{
+    bool gap = false;
+    int i = bs_is(t[0], "nonzero") && k > 1 && bs_is(t[1], ",") ? 2 : 0;
+
+    for (; i < k; i++) {
+        if (bs_is(t[i], ",")) {
+            json_buf_raw(b, ", ");
+            gap = false;
+            continue;
+        }
+        if (gap) json_buf_raw(b, " ");
+        gap = true;
+        if (bs_length(t[i], true, false)) {
+            const CssLength len = bs_computed(el, t[i]);
+            char *text = css_length_serialize(&len);
+
+            json_buf_raw(b, text);
+            free(text);
+        } else {
+            json_buf_raw_n(b, t[i].s, t[i].n);
+        }
+    }
+}
+
+/* The computed text of the <basic-shape> `s`. */
+static void bs_put_shape(lxb_dom_element_t *el, JsonBuf *b, BsTok s)
+{
+    const char *open = memchr(s.s, '(', s.n);
+    const size_t name_n = (size_t)(open - s.s);
+    char name[8] = { 0 }, *inset[4];
+    BsTok *t = lexbor_malloc(sizeof *t * (s.n + 1));
+    int k, r;
+
+    CHECK(t != NULL, "css-shapes-1 §3.2: OOM splitting a basic shape's arguments");
+    for (size_t i = 0; i < name_n; i++) name[i] = (char)tolower((unsigned char)s.s[i]);
+    k = bs_tokens(open + 1, s.n - name_n - 2, t, (int)s.n + 1);
+    r = bs_find(t, k, "round");
+    if (strcmp(name, "circle") == 0 || strcmp(name, "ellipse") == 0 || strcmp(name, "polygon") == 0) {
+        json_buf_raw(b, name);
+        json_buf_raw(b, "(");
+        if (name[0] == 'p') bs_put_polygon(el, b, t, k);
+        else bs_put_radial(el, b, t, k);
+        json_buf_raw(b, ")");
+    } else if ((strcmp(name, "inset") == 0 || strcmp(name, "rect") == 0 || strcmp(name, "xywh") == 0) &&
+               bs_insets(el, name, t, r, inset)) {
+        json_buf_raw(b, "inset(");
+        bs_put_four(b, inset);
+        for (int i = 0; i < 4; i++) free(inset[i]);
+        if (r < k) bs_put_round(el, b, t + r + 1, k - r - 1);
+        json_buf_raw(b, ")");
+    } else {
+        json_buf_raw_n(b, s.s, s.n);
+    }
+    free(t);
+}
+
+char *css_clip_path_computed(lxb_dom_element_t *el, const char *specified)
+{
+    CssClipPathParts p;
+    JsonBuf b = { 0 };
+    char *out;
+
+    css_clip_path_parts(specified, &p);
+    if (p.shape == NULL) return bs_dup((BsTok){ specified, strlen(specified) });
+    bs_put_shape(el, &b, (BsTok){ p.shape, p.shape_n });
+    if (p.box != NULL && !bs_is((BsTok){ p.box, p.box_n }, "border-box")) {
+        json_buf_raw(&b, " ");
+        json_buf_raw_n(&b, p.box, p.box_n);
+    }
+    out = json_buf_take(&b);
+    CHECK(out != NULL, "css-shapes-1 §3.3: OOM writing a basic shape");
+    return out;
 }
 
 /* ---- the used shape -------------------------------------------------------------------------------------------- */
