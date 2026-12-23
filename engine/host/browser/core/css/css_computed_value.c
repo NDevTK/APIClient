@@ -3034,9 +3034,9 @@ static char *computed_container_name(char *spec)
     return out != NULL ? out : css_cv_strdup("none");
 }
 
-/* css-transforms-1 §4's computed `transform-origin` over core/css/css_transform_origin.h's grammar and
-   css-transforms-2 §9's `perspective-origin` over core/css/css_perspective.h's, `Initial: 50% 50%` for a value outside
-   either. The caller owns the answer. */
+/* css-transforms-1 §4's computed `transform-origin` over core/css/css_transform_origin.h's grammar, and
+   css-transforms-2 §9's `perspective-origin` and css-images-3 §4.6's `object-position` over core/css/css_perspective.h's
+   one position, `Initial: 50% 50%` for a value outside it. The caller owns the answer. */
 static CssTransformOrigin *cv_origin(lxb_dom_element_t *el, CssPropertyId id)
 {
     const char *name = css_property_name(id);
@@ -3469,6 +3469,11 @@ CssPerspective css_computed_perspective(lxb_dom_element_t *el)
 const CssTransformOrigin *css_computed_perspective_origin(lxb_dom_element_t *el)
 {
     return cv_value(el, CSS_PROPERTY_PERSPECTIVE_ORIGIN).origin;
+}
+
+const CssTransformOrigin *css_computed_object_position(lxb_dom_element_t *el)
+{
+    return cv_value(el, CSS_PROPERTY_OBJECT_POSITION).origin;
 }
 
 /* css-transforms-2 §5's computed `translate`, `rotate` or `scale` over core/css/css_individual_transform.h's grammar,

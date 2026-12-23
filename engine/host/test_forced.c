@@ -2656,6 +2656,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/varspace.h"
+#include "fixture/objectposition.h"
 #include "fixture/scrollmargin.h"
 #include "fixture/varpaint.h"
 #include "fixture/transformpaint.h"
@@ -3619,6 +3620,7 @@ TF_DOCS[] = {
     { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "varspace", HTML_VARSPACE },
+    { "objectposition", HTML_OBJECTPOSITION },
     { "scrollmargin", HTML_SCROLLMARGIN },
     { "varpaint", HTML_VARPAINT },
     { "transformpaint", HTML_TRANSFORMPAINT },
