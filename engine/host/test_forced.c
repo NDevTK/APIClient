@@ -2788,6 +2788,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/textindent.h"
 #include "fixture/uasheet.h"
 #include "fixture/floatcaption.h"
+#include "fixture/captionrects.h"
+#include "fixture/textwrap.h"
+#include "fixture/textjustify.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -2962,6 +2965,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/recread.h"
 #include "fixture/msgchain.h"
 #include "fixture/msgorigin.h"
+#include "fixture/msgregexp.h"
 #include "fixture/libstate.h"
 #include "fixture/mixedroot.h"
 #include "fixture/envsink.h"
@@ -3701,6 +3705,9 @@ TF_DOCS[] = {
     { "textindent", HTML_TEXTINDENT },
     { "uasheet", HTML_UASHEET },
     { "floatcaption", HTML_FLOATCAPTION },
+    { "captionrects", HTML_CAPTIONRECTS },
+    { "textwrap", HTML_TEXTWRAP },
+    { "textjustify", HTML_TEXTJUSTIFY },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3916,6 +3923,7 @@ TF_DOCS[] = {
     { "recread", HTML_RECREAD },
     { "msgchain", HTML_MSGCHAIN },
     { "msgorigin", HTML_MSGORIGIN },
+    { "msgregexp", HTML_MSGREGEXP },
     { "libstate", HTML_LIBSTATE },
     { "mixedroot", HTML_MIXEDROOT },
     { "envsink", HTML_ENVSINK },

@@ -44,6 +44,7 @@
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
 #include "core/layout/table_box.h"
+#include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
@@ -1156,6 +1157,26 @@ static bool ev_client_padding_ask(lxb_dom_element_t *el, CssPx out[2])
            (used_value_px_ask(el, "padding-left", &out[0]) && used_value_px_ask(el, "padding-right", &out[1]));
 }
 
+/* Step 3's extent on one axis. A table's is its wrapper's border box in Chrome 159.0.8154.112, borders and captions
+   included, where §6 states the table box's padding edge: `clientWidth` is `offsetWidth`, while `clientLeft` is the border. */
+static bool ev_client_extent_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    CssPx pad[2], captions;
+
+    if (table_wrapper_generates(css_computed_display(el))) {
+        if (!used_value_border_edge_ask(el, vertical, out)) return false;
+        if (!vertical) return true;
+        if (!block_flow_table_captions_height_ask(el, &captions)) return false;
+        *out = css_px_add(*out, captions);
+        return true;
+    }
+    if (!used_value_padding_edge_ask(el, vertical, out)) return false;
+    if (vertical) return true;
+    if (!ev_client_padding_ask(el, pad)) return false;
+    *out = css_px_sub(*out, css_px_add(pad[0], pad[1]));
+    return true;
+}
+
 /* Steps 1 and 2, which read no layout: true with `*out` answered, false for step 3's padding edge. */
 static bool ev_client_extent_direct(JSContext *ctx, const EvTarget *t, bool vertical, JSValue *out)
 {
@@ -1229,7 +1250,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     lxb_dom_element_t *el = element_of_value(hdr->this_val);
     LayoutJobDrive d;
     EvTarget t;
-    CssPx px = css_px(0.0), pad[2];
+    CssPx px = css_px(0.0);
     int rc;
 
     (void)argc; (void)argv; (void)cb_result; (void)out_cb; (void)out_argc;
@@ -1259,8 +1280,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         }
     }
     while (s->measures && block_flow_drive_deferred(&d)) {
-        if (used_value_padding_edge_ask(el, vertical, &px) && (vertical || ev_client_padding_ask(el, pad))) {
-            if (!vertical) px = css_px_sub(px, css_px_add(pad[0], pad[1]));
+        if (ev_client_extent_ask(el, vertical, &px)) {
             done = true;
             break;
         }
@@ -1311,6 +1331,10 @@ static int g_id_client_width = -1, g_id_client_height = -1;
    through a `long` that assumes it never has to round. THE RATIO IS ALSO WHAT THE ANSWER DERIVES FROM:
    viewport.h makes `devicePixelRatio` a PICKED environment fact, so `el.clientTop` is the retina gate asked
    through a member, and the seam mints its domain from the fact the length carries. */
+/* Named residual. Not covered: a table under CSS 2.1 §17.6.2's collapsing model, whose used border is half of its cells'
+   collapsed one: Chrome 159.0.8154.112 answers 2 for `border: 3px solid`, and measures the offsets and the scrolling area of
+   what is in the table from that edge. Next diff builds: core/layout/table_border_collapse.h's edges read here and in the
+   padding box's origin. Absence shows as: `clientTop` 3 for that table. */
 static JSValue ev_client_edge(JSContext *ctx, const EvTarget *t, bool vertical)
 {
     CssLength len;
@@ -1421,8 +1445,8 @@ static void ev_map_through_transforms(lxb_dom_element_t *el, CssPx *x, CssPx *y,
 static void ev_border_area_px(lxb_dom_element_t *el, CssPx out[4])
 {
     ElementViewFragments kind = element_view_fragment_kind(el);
-    /* A table element's border area is its TABLE box's (`ev_table_fragments`), which is not at the element's
-       origin when a caption is stacked above it. */
+    /* A table element's border area is its table box's, which is not at the element's origin when a caption is stacked
+       above it. */
     FlowPoint o = kind == ELEMENT_VIEW_FRAGMENTS_TABLE ? flow_table_box_origin(el) : flow_border_box_origin(el);
 
     DCHECK(kind != ELEMENT_VIEW_FRAGMENTS_LINE_BOXES,
@@ -1432,6 +1456,17 @@ static void ev_border_area_px(lxb_dom_element_t *el, CssPx out[4])
     out[1] = o.y;
     out[2] = used_value_border_edge_px(el, false);
     out[3] = used_value_border_edge_px(el, true);
+}
+
+/* CSS 2.1 §17.4's table wrapper box of `el`, which has no border or padding of its own: the table box and its captions. */
+static void ev_table_wrapper_px(lxb_dom_element_t *el, CssPx out[4])
+{
+    FlowPoint o = flow_border_box_origin(el);
+
+    out[0] = o.x;
+    out[1] = o.y;
+    out[2] = used_value_border_edge_px(el, false);
+    out[3] = block_flow_table_wrapper_height(el);
 }
 
 /* One rectangle of `el`'s from the initial containing block's space to client coordinates: §6's step 3's first
@@ -1490,8 +1525,8 @@ static bool ev_has_svg_layout_box(const lxb_dom_node_t *n)
 /* §6's step 3's own count — "one for each BOX FRAGMENT". An element generates ONE principal box; it is more
    than one FRAGMENT in exactly two ways, and step 3 names both. An INLINE box is split by the line boxes of
    §9.4.2's inline formatting context, so `span.getClientRects().length` is the number of lines it spans. A
-   `table` or `inline-table` is step 3's own second constraint: "include both the table box and the caption box,
-   if any, but not the anonymous container box". A fragmentation context would be a third, and there is none —
+   `table` or `inline-table` is step 3's own second constraint, whose box Chrome takes to be the wrapper
+   (`ev_client_rects_px`). A fragmentation context would be a third, and there is none —
    this engine has no multicol and no pages, so the principal box of every other element is one fragment and
    that is a derivation rather than an assumption.
    IT IS EXPORTED BECAUSE §7's `offsetWidth`/`offsetHeight` ASK THE SAME QUESTION — "all fragments generated by
@@ -1518,67 +1553,6 @@ ElementViewFragments element_view_fragment_kind(lxb_dom_element_t *el)
     if (inl) return ELEMENT_VIEW_FRAGMENTS_LINE_BOXES;
     if (table) return ELEMENT_VIEW_FRAGMENTS_TABLE;
     return ELEMENT_VIEW_FRAGMENTS_ONE;
-}
-
-/* §6's step 3's SECOND CONSTRAINT, PERFORMED — "if the element on which the method was invoked has a computed
-   value for the display property of table or inline-table include both the table box and the caption box, if any,
-   but not the anonymous container box". THE INLINE ARM IS GONE FROM HERE BECAUSE IT IS BUILT and the TABLE ARM IS
-   GONE BECAUSE THIS IS IT: the crash that stood here ended "Emit that LIST here, the way the line-box arm above
-   emits one rectangle per fragment", and the list is what this answers.
-   IT IS A LIST OF ELEMENTS AND NOT OF RECTANGLES, because every box on it is one an element generates and the
-   border area of each is the SAME derivation `ev_border_area_px` performs for any other box — one derivation over
-   N boxes rather than a second assembly free to disagree with the first about what a border area is.
-   THE ANONYMOUS CONTAINER THE CONSTRAINT EXCLUDES IS CSS 2.1 §17.4 "Tables in the visual formatting model"'s
-   TABLE WRAPPER BOX — "the table generates a principal block box called the table wrapper box that contains the
-   table box itself and any caption boxes (in document order)" — and excluding it costs nothing here rather than
-   being a step performed: NO ELEMENT IN THE TREE NAMES THAT BOX (core/layout/table_wrapper.h says so in its own
-   words), so a list keyed on elements cannot contain it.
-   THE TABLE ELEMENT STANDS FOR THE TABLE BOX AND NOT FOR THE WRAPPER, which is CSS 2.1 §17.4's own declaration
-   split and not a choice made here: "The computed values of properties 'position', 'float', 'margin-*', 'top',
-   'right', 'bottom', and 'left' on the table element are used on the table wrapper box and not the table box; all
-   other values of non-inheritable properties are used on the table box and not the table wrapper box." So the
-   BORDER and PADDING `ev_border_area_px` reads off the table element are the TABLE BOX's, and its two extents are
-   CSS 2.1 §17.5.2 "Table width algorithms: the 'table-layout' property"'s and CSS 2.1 §17.5.3 "Table height
-   algorithms"' through core/layout/used_value.h — so the rectangle that comes back is the box this constraint
-   names and not the one it excludes. core/layout/flow_position.c asserts the same split from the other side, over
-   the same property list.
-   A CAPTION NEEDS NO ENTRY OF ITS OWN EITHER, for CSS 2.1 §17.4's own reason: "The caption boxes are block-level
-   boxes that retain their own content, padding, margin, and border areas, and are rendered as normal block boxes
-   inside the table wrapper box", so the ordinary block-box derivation is the right one for it. The table box's
-   own position is `flow_table_box_origin`, below the captions on the wrapper's stack.
-   NAMED RESIDUAL — THE ORDER. Step 3 wants its rectangles "in content order" and CSSOM VIEW defines no such term;
-   the only ordering the box structure carries is CSS 2.1 §17.4's own "(in document order)" over the WRAPPER's
-   children, and a `<caption>` element may stand before or after the table element's internal boxes. WHAT IS NOT
-   COVERED: this list is the table box followed by the caption boxes in document order, which is that order
-   exactly when no caption precedes the first internal box and is narrower than step 3 otherwise. WHAT THE NEXT
-   DIFF BUILDS: an entry beside core/layout/table_box.h's `table_box_captions` reporting the WRAPPER's CHILD BOXES
-   in document order — the same list core/layout/block_flow.c's CSS 2.1 §9.4.1 stack needs, so it is one build
-   with two consumers rather than a child scan written here, which would be a second copy of CSS 2.1 §17.2.1
-   "Anonymous table objects"' classification. HOW ITS ABSENCE WOULD SHOW: `getClientRects()` on a `table` whose
-   first child generates a caption box answers with that caption's rectangle SECOND where a browser answers with
-   it first — an ordering visible in the returned DOMRectList and in nothing else.
-   Answers the count and stores a newly allocated array of that many ELEMENTS at `*out`, which the caller owns and
-   frees. The count is never zero — the table box is always on it. */
-static size_t ev_table_fragments(lxb_dom_element_t *el, lxb_dom_element_t ***out)
-{
-    lxb_dom_element_t **caps = NULL, **frags;
-    size_t ncaps, i;
-
-    DCHECK(element_view_fragment_kind(el) == ELEMENT_VIEW_FRAGMENTS_TABLE,
-           "§6's getClientRects() step 3's second constraint was asked for the fragments of an element whose "
-           "computed `display` is neither `table` nor `inline-table` — the constraint is written over exactly "
-           "those two values, and no other box structure in this model has a caption box to include");
-    DCHECK(out != NULL,
-           "§6's getClientRects() step 3's second constraint was asked with nowhere to put its boxes — a count "
-           "alone names no box for the list to measure");
-    ncaps = table_box_captions(table_ref_of_element(el), &caps);
-    frags = (lxb_dom_element_t **) lexbor_malloc((ncaps + 1) * sizeof *frags);
-    CHECK(frags != NULL, "§6's getClientRects() step 3 could not allocate its fragment list");
-    frags[0] = el;                      /* the TABLE BOX, which the split above makes this element's box */
-    for (i = 0; i < ncaps; i++) frags[i + 1] = caps[i];
-    layout_job_scratch_free(caps);
-    *out = frags;
-    return ncaps + 1;
 }
 
 /* §6's getClientRects() steps 1 to 3, in css_length.h's vocabulary: stores a newly allocated array of client
@@ -1633,42 +1607,16 @@ static size_t ev_client_rects_px(const EvTarget *t, CssPx (**out)[4])
         *out = r;
         return n;
     }
-    /* Step 3's second constraint: the table box and the caption boxes `ev_table_fragments` names, each through
-       the one border-area derivation: "both the table box and the caption box, if any, but not the anonymous
-       container box". Gecko answers the same (nsLayoutUtils::AddBoxesForFrame over the table wrapper's
-       children). Chrome answers one rectangle, the wrapper's border box with caption margins, for this and
-       getBoundingClientRect(); no WPT test asserts either form, so the spec's list is kept. */
-    if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE) {
-        lxb_dom_element_t **frags = NULL;
-
-        n = ev_table_fragments(el, &frags);
-        r = lexbor_malloc(n * sizeof *r);
-        CHECK(r != NULL, "§6's getClientRects() step 3 could not allocate its rectangle list");
-        for (i = 0; i < n; i++) {
-            EvTarget ft;
-
-            ev_target_of_element(frags[i], &ft);
-            DCHECK(ft.rctx == t->rctx,
-                   "§6's getClientRects() step 3 reached a caption box whose element's relevant realm is not the "
-                   "table element's; CSS 2.1 §17.4's caption boxes are the table element's children, so this is "
-                   "a caption taken from another tree");
-            DCHECK(ft.has_box,
-                   "§6's getClientRects() step 3 reached a caption that generates no box: core/layout/table_box.h "
-                   "skips a `display: none` child before classifying it, so it and core/dom/element_view.h's box "
-                   "predicate disagree");
-            ev_border_area_px(frags[i], b);
-            ev_client_rect_px(t, frags[i], b, r[i]);
-        }
-        free(frags);
-        *out = r;
-        return n;
-    }
-    DCHECK(kind == ELEMENT_VIEW_FRAGMENTS_ONE,
+    DCHECK(kind == ELEMENT_VIEW_FRAGMENTS_ONE || kind == ELEMENT_VIEW_FRAGMENTS_TABLE,
            "§6's getClientRects() step 3 reached a fragment kind with no arm; each member of core/dom/"
            "element_view.h's enumeration names a different count");
     r = lexbor_malloc(sizeof *r);
     CHECK(r != NULL, "§6's getClientRects() step 3 could not allocate its rectangle list");
-    ev_border_area_px(el, b);
+    /* Step 3's second constraint lists "both the table box and the caption box, if any, but not the anonymous container
+       box" for a table. Chrome 159.0.8154.112 answers the container alone, CSS 2.1 §17.4's wrapper with its captions and their
+       margins (fixture/captionrects.h), and so does this. */
+    if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE) ev_table_wrapper_px(el, b);
+    else ev_border_area_px(el, b);
     ev_client_rect_px(t, el, b, r[0]);
     *out = r;
     return 1;
@@ -1697,22 +1645,11 @@ static bool ev_client_rects_ask(const EvTarget *t)
         layout_job_scratch_free(frags);
         return done;
     }
-    if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE) {
-        lxb_dom_element_t **frags = NULL;
-        size_t n, i;
-        bool done;
-
-        if (!table_box_ask(table_ref_of_element(el))) return false;
-        n = ev_table_fragments(el, &frags);
-        done = flow_table_box_origin_ask(el, &o);
-
-        /* The table box's extents are the element's, and each caption is a border area of its own. */
-        for (i = 0; done && i < n; i++)
-            done = (i == 0 || flow_border_box_origin_ask(frags[i], &o)) &&
-                   used_value_padding_edge_ask(frags[i], false, &w) && used_value_padding_edge_ask(frags[i], true, &h);
-        free(frags);
-        return done;
-    }
+    /* The wrapper's rectangle, and the table box's for its painter (element_view_border_box_served_px). */
+    if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE &&
+        (!table_box_ask(table_ref_of_element(el)) || !flow_table_box_origin_ask(el, &o) ||
+         !block_flow_table_wrapper_height_ask(el, &h)))
+        return false;
     return flow_border_box_origin_ask(el, &o) && used_value_padding_edge_ask(el, false, &w) &&
            used_value_padding_edge_ask(el, true, &h);
 }
@@ -1970,17 +1907,22 @@ void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4])
 void element_view_border_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker)
 {
     LayoutJobServed s;
-    CssPx (*r)[4] = NULL;
+    EvTarget t;
+    CssPx r[4];
 
     if (element_view_fragment_kind(el) != ELEMENT_VIEW_FRAGMENTS_TABLE) {
         element_view_bounding_box_served_px(el, out, asker);
         return;
     }
     layout_job_served_begin(&s, asker);
-    if (element_view_client_rects_px(el, &r) > 0) memcpy(out, r[0], sizeof r[0]);   /* ev_table_fragments' first */
-    else out[0] = out[1] = out[2] = out[3] = css_px(0.0);
+    ev_target_of_element(el, &t);
+    if (t.has_box) {
+        ev_border_area_px(el, r);
+        ev_client_rect_px(&t, el, r, out);
+    } else {
+        out[0] = out[1] = out[2] = out[3] = css_px(0.0);
+    }
     layout_job_served_end(&s);
-    free(r);
 }
 
 void element_view_bounding_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker)
@@ -2023,11 +1965,7 @@ void element_view_overflow_clip_rect_px(lxb_dom_element_t *el, CssPx out[4])
 
         layout_job_scratch_free(caps);
         if (ncaps > 0) {
-            o = flow_border_box_origin(el);
-            r[0] = o.x;
-            r[1] = o.y;
-            r[2] = used_value_border_edge_px(el, false);
-            r[3] = block_flow_table_wrapper_height(el);
+            ev_table_wrapper_px(el, r);
             ev_client_rect_px(&t, el, r, out);
             return;
         }

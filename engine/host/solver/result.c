@@ -233,13 +233,13 @@ void result_page_error_retract(const char *msg, const char *filename) {
    page's to define, so it routes to the engine's describer `JS_DiagCString` (also used by §8.1.4.6's
    `extract_error_information`), which walks the prototype chain for data properties, falls back to the
    constructor's name, and answers `[object Class]` — never invoking an accessor or a Proxy trap. This function
-   adds the concolic form, DOMException's internal slots and the throw site's frames.
+   adds the concolic form and the throw site's frames.
    HTML §8.1.4.6 "Runtime script errors" extract error information leaves message and position
    "implementation-defined values derived from exception", so the choice is argued from what a reader can use. */
 void result_error_text(JSContext *ctx, JSValueConst err, char *out, size_t outsz) {
     char *buf = out;
-    JSValue name, msg, stk;
-    const char *ns = NULL, *ms = NULL, *ss = NULL, *what = NULL;
+    JSValue stk;
+    const char *ss = NULL, *what;
     char *owned = NULL;
     int n;
 
@@ -262,26 +262,15 @@ void result_error_text(JSContext *ctx, JSValueConst err, char *out, size_t outsz
         else     snprintf(buf, outsz, "an unknown value was thrown: %s (no source)", shape);
         return;
     }
-    /* A DOMException is asked first: its `name` and `message` are Web IDL accessors on the prototype, so the
-       describer stops at the getter and answers only "DOMException", while the internal slots hold the name
-       (e.g. `SyntaxError`) and the message. A stored value, never an operation. */
-    name = JS_GetDOMExceptionName(ctx, err);
-    msg  = JS_GetDOMExceptionMessage(ctx, err);
-    if (JS_IsString(name)) ns = JS_ToCString(ctx, name);
-    if (JS_IsString(msg))  ms = JS_ToCString(ctx, msg);
-    if (ns && ms && *ms) n = snprintf(buf, outsz, "%s: %s", ns, ms);
-    else if (ns)         n = snprintf(buf, outsz, "%s", ns);
-    else {
-        what = JS_DiagCString(ctx, err, &owned);
-        /* A NULL gets a positive statement, never an empty one, because `result_page_error` drops an empty
-           description. A Symbol is the one cause nameable here (the only primitive whose ToString throws); an
-           allocation failure or a revoked Proxy is indistinguishable without reading the context's exception,
-           which is not this function's to read or clear, so the text claims neither. */
-        if (what)                  n = snprintf(buf, outsz, "%s", what);
-        else if (JS_IsSymbol(err)) n = snprintf(buf, outsz, "a Symbol was thrown");
-        else                       n = snprintf(buf, outsz, "a thrown value whose description this engine "
-                                                            "could not compose");
-    }
+    what = JS_DiagCString(ctx, err, &owned);
+    /* A NULL gets a positive statement, never an empty one, because `result_page_error` drops an empty
+       description. A Symbol is the one cause nameable here (the only primitive whose ToString throws); an
+       allocation failure or a revoked Proxy is indistinguishable without reading the context's exception,
+       which is not this function's to read or clear, so the text claims neither. */
+    if (what)                  n = snprintf(buf, outsz, "%s", what);
+    else if (JS_IsSymbol(err)) n = snprintf(buf, outsz, "a Symbol was thrown");
+    else                       n = snprintf(buf, outsz, "a thrown value whose description this engine "
+                                                        "could not compose");
     /* Where it threw. An Error keeps its stack in the [[ErrorData]] slot behind an accessor on Error.prototype,
        and calling the getter would run page code (Error.prepareStackTrace) outside any flow, so
        JS_GetErrorStackString reads the slot directly. */
@@ -296,12 +285,8 @@ void result_error_text(JSContext *ctx, JSValueConst err, char *out, size_t outsz
         snprintf(buf + n, outsz - (size_t)n, "  [%.*s%s%.*s]",
                  (int)(l1e - l1), l1, (l2e > l2 ? " <- " : ""), (int)(l2e - l2), l2);
     }
-    if (ns) JS_FreeCString(ctx, ns);
-    if (ms) JS_FreeCString(ctx, ms);
     if (ss) JS_FreeCString(ctx, ss);
     if (what) JS_DiagFreeCString(ctx, what, owned);
-    JS_FreeValue(ctx, name);
-    JS_FreeValue(ctx, msg);
     JS_FreeValue(ctx, stk);
 }
 /* Named residual: a thrown object is described by its kind, never its shape.
