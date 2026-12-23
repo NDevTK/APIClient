@@ -1079,8 +1079,9 @@ pub fn senders(together: &[SenderPin]) -> String {
     }
 }
 
-/// A search that proved nothing as a person reads how far it got; the engine's own words are last.
-fn parked(l: &mut Lines, p: &ParkedRow) {
+/// A search that proved nothing as a person reads how far it got while the solver `works`, or once it does not; the engine's own
+/// words are last.
+fn parked(l: &mut Lines, p: &ParkedRow, works: bool) {
     let forced = record_row::only_forced(p);
     if forced {
         l.heading("Not attacker reachable");
@@ -1088,10 +1089,12 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
     } else {
         l.heading("Reached, not proven");
         l.toned("", &parked_sentence(p), Tone::Attacker);
-        l.field(
-            "means",
-            "input an attacker chooses gets this far and no payload has run yet; that does not make it safe",
-        );
+        if record_row::forced_on(p).is_none() {
+            l.field(
+                "means",
+                "input an attacker chooses gets this far and no payload has run yet; that does not make it safe",
+            );
+        }
     }
     for (k, need) in record_row::forced_on(p).iter().flatten().enumerate() {
         l.field(if k == 0 { "needs" } else { "and" }, need);
@@ -1102,7 +1105,7 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
             if forced {
                 "a payload ran only with that in place, which an attacker's page cannot bring about"
             } else {
-                "a payload ran with that in place, and a way to it without that is not ruled out"
+                "input an attacker chooses gets this far; a payload ran with that in place, and a way to it without that is not ruled out"
             },
         );
     }
@@ -1123,7 +1126,7 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
             if s.over {
                 "nothing left to try"
             } else {
-                "more to try"
+                plain_words::open_search(works)
             },
         );
         let why = plain_words::stopped_search(s, &p.search.sink);
@@ -1487,13 +1490,19 @@ pub fn copy(row: &Row, form: CopyForm, speakers: &[Speaker]) -> Option<String> {
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`, and what became of the proof the person
 /// opened of it; a row whose list details it (a gap, a refused request) has none.
-pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>, columns: usize) -> Vec<DetailLine> {
+pub fn lines(
+    row: &Row,
+    opened: bool,
+    run: Option<ProofRun>,
+    works: bool,
+    columns: usize,
+) -> Vec<DetailLine> {
     let mut l = Lines::new(columns);
     match row {
         Row::Api(a) => api(&mut l, a),
         Row::Entry(e) => entry(&mut l, e),
         Row::Finding(f) => finding(&mut l, f, run),
-        Row::Parked(p) => parked(&mut l, p),
+        Row::Parked(p) => parked(&mut l, p, works),
         Row::Observed(o) => observed(&mut l, o),
         Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {}
     }
