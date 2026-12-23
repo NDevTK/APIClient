@@ -362,6 +362,10 @@ JSValue event_loop_last_render(JSContext *ctx);
    moment where the wait moved the clock there and the later moment the clock stands at where the asks since the
    frame was computed had already carried it past. Counts the opportunity. */
 void event_loop_set_last_render(JSContext *ctx);
+/* The moment the last update the rendering task ended on this timeline, owned: the clock's start before the first
+   (event_loop_render_opportunities is 0 then). The rendering task states its end. */
+JSValue event_loop_last_rendering_end(JSContext *ctx);
+void event_loop_rendering_ended(JSContext *ctx);
 /* How many times the setter above has run on this timeline: the rendering opportunities taken, per flow. */
 double event_loop_render_opportunities(JSContext *ctx);
 
