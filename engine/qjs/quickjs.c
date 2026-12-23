@@ -91659,6 +91659,8 @@ uint32_t JS_OrphanGen(JSRuntime *rt) { return rt->orphan_gen; }
    empty. It is the ORDER's own reachability witness and nothing branches on it. */
 uint64_t JS_OrphanPreferredTakes(JSRuntime *rt) { return rt->orphan_preferred_takes; }
 
+uint64_t JS_NetSitesHit(JSRuntime *rt) { return rt->net_sites_hit; }
+
 /* See quickjs.h. One walk of the bodies that hold sites, so every gauge is one instant. */
 void JS_NetSiteCensus(JSRuntime *rt, JSNetSiteCensus *out)
 {
