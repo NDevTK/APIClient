@@ -22,7 +22,6 @@ static CssomChangeEffect ac_effect(lxb_dom_element_t *el, const RuleAttributeCha
     CssomChangeEffect effect;
     LayoutJob *job;
 
-    if (!node_is_connected(lxb_dom_interface_node(el))) return CSSOM_CHANGE_NONE;
     /* A block's exact values are not in its text, so a `style` is weighed by its declarations. */
     if (strcmp(change->local, "style") != 0 && change->was != NULL && change->now != NULL && change->was_len == change->now_len &&
         memcmp(change->was, change->now, change->now_len) == 0)
@@ -42,9 +41,9 @@ void attribute_change_written(lxb_dom_element_t *el, const char *ns, const char 
     const bool weighed = attribute_change_is_weighed(ns, local);
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
     ElementTable reached = { 0 };
-    CssomChangeEffect effect = CSSOM_CHANGE_ANY;
+    CssomChangeEffect effect = node_is_connected(n) ? CSSOM_CHANGE_ANY : CSSOM_CHANGE_NONE;
 
-    if (weighed && stated && layout_job_kept()) effect = ac_effect(el, &change, &reached);
+    if (effect == CSSOM_CHANGE_ANY && weighed && stated && layout_job_kept()) effect = ac_effect(el, &change, &reached);
     if (effect != CSSOM_CHANGE_ANY) {
         /* A write that reaches nothing is one all the same: a live collection's memo is stamped with them. */
         css_cascade_element_reach_written(n, &reached, effect == CSSOM_CHANGE_LAYOUT ? CSS_REACH_LAYOUT : CSS_REACH_INK);

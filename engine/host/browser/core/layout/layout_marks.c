@@ -87,6 +87,14 @@ static LayoutMarkOf lm_of(LayoutMarks *m, const lxb_dom_element_t *el)
     return m->tab[at] = ++m->n;
 }
 
+bool layout_marks_name(const LayoutMarks *m, const lxb_dom_element_t *el)
+{
+    if (m->tab_cap == 0) return false;
+    for (uint32_t at = lm_slot(el, m->tab_cap); m->tab[at] != 0; at = (at + 1) & (m->tab_cap - 1))
+        if (m->mark[m->tab[at] - 1].el == el) return true;
+    return false;
+}
+
 static struct LmMark *lm_at(LayoutMarks *m, LayoutMarkOf x)
 {
     DCHECKF(x != 0 && x <= m->n, "a layout mark names element %u of %u", (unsigned)x, (unsigned)m->n);

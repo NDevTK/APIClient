@@ -132,6 +132,8 @@ struct Instance {
     /// Permissions Policy §9.1 declared policy of each response the zone answered under the name. A name
     /// re-minted by a sibling timeline is the same creation stated again, so a name may hold several.
     minted: BTreeMap<String, Vec<(Origin, DeclaredPolicy)>>,
+    /// The pages `goes_on_to` stated.
+    goes_on_to: Vec<String>,
 }
 
 /// The browsing context groups' agent clusters and the instances that hold them: the person's top-level
@@ -330,6 +332,7 @@ impl Registry {
                 origin,
                 documents: Vec::new(),
                 minted: BTreeMap::new(),
+                goes_on_to: Vec::new(),
             },
         );
     }
@@ -454,6 +457,20 @@ impl Registry {
             }
             n = name_parent(n)?;
         }
+    }
+
+    /// Instance `id` runs a chain across pages, whose attacker opens `pages` after its own (session.rs's join_chains).
+    pub fn goes_on_to(&mut self, id: InstanceId, pages: Vec<String>) {
+        if let Some(i) = self.instances.get_mut(&id) {
+            i.goes_on_to = pages;
+        }
+    }
+
+    /// Whether the page at `url` is one instance `id` was told its attacker opens.
+    pub fn opens(&self, id: InstanceId, url: &str) -> bool {
+        self.instances
+            .get(&id)
+            .is_some_and(|i| i.goes_on_to.iter().any(|p| p == url))
     }
 
     /// Whether instance `id` may name a document it creates `name`: minted below a document of the instance, and

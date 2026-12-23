@@ -3,7 +3,9 @@
 //! parked rows. It carries no identity, so it never enters the product's novelty. A member of another shape
 //! refuses the entry.
 
-use apiclient_view::surface::{Assumption, Missing, ParkedSearch, PolicyBlock, Search, SenderPin};
+use apiclient_view::surface::{
+    Assumption, AttackerRoute, Missing, ParkedSearch, PolicyBlock, Search, SenderPin,
+};
 use serde_json::{Map, Value};
 
 use crate::finding_row::delivery;
@@ -24,7 +26,17 @@ pub fn read(o: &Map<String, Value>) -> Read<ParkedSearch> {
         "over" => true,
         _ => return Err("`search` is neither `parked` nor `over`".to_owned()),
     };
+    let route = match str_of(o, "attackerRoute")?.as_str() {
+        "tried" => AttackerRoute::Tried,
+        "none" => AttackerRoute::None,
+        "open" => AttackerRoute::Open,
+        w => return Err(format!("`attackerRoute` `{w}` is no state of a route")),
+    };
+    if over && route == AttackerRoute::Open {
+        return Err("`search` is `over` while a route an attacker reaches is open".to_owned());
+    }
     Ok(ParkedSearch {
+        route,
         over,
         tried: count(o, "tried")?,
         reached: count(o, "reached")?,
@@ -142,7 +154,7 @@ mod tests {
     use super::*;
 
     fn parked(blocks: Option<Value>) -> Map<String, Value> {
-        let mut v = serde_json::json!({"sink": "location", "source": "location.hash", "search": "parked",
+        let mut v = serde_json::json!({"sink": "location", "source": "location.hash", "search": "parked", "attackerRoute": "tried",
                                        "tried": 2, "reached": 1});
         if let Some(b) = blocks {
             v["policyBlocks"] = b;
@@ -199,6 +211,10 @@ mod tests {
         o.insert("why".to_owned(), "source-encodes".into());
         let p = read(&o).expect("a search");
         assert_eq!((p.over, p.why.as_deref()), (true, Some("source-encodes")));
+        o.insert("attackerRoute".to_owned(), "open".into());
+        assert!(read(&o).is_err(), "nothing is over while a route is to try");
+        o.insert("search".to_owned(), "parked".into());
+        assert_eq!(read(&o).expect("a search").route, AttackerRoute::Open);
         o.insert("search".to_owned(), "done".into());
         assert!(read(&o).is_err());
     }

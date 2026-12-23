@@ -119,11 +119,17 @@ function attackerPage(plan) {
 const plan = ${JSON.stringify(plan).replace(/</g, '\\u003c')};
 const tell = (what) => fetch('/__tell/' + plan.id, { method: 'POST', body: JSON.stringify(what) });
 addEventListener('message', (e) => tell({ message: String(e.data), origin: e.origin }));
-let opens = 0;
+let opens = 0, w = null;
 document.getElementById('go').onclick = async () => {
-  // The act of opening the page again, whose second load reads what the first one stored.
-  if (opens++) { tell({ again: open(plan.address) !== null }); return; }
-  const w = plan.name === undefined ? open(plan.address) : open(plan.address, plan.name);
+  // Each later open, of the page again or of another that reads what the first one stored, in the order the record has them.
+  if (opens) {
+    const next = plan.opens[opens++ - 1];
+    if (next.window === 'same') { w.location = next.address; tell({ again: true }); return; }
+    tell({ again: open(next.address ?? plan.address) !== null });
+    return;
+  }
+  opens++;
+  w = plan.name === undefined ? open(plan.address) : open(plan.address, plan.name);
   tell({ opened: w !== null });
   if (!w) return;
   await new Promise((r) => setTimeout(r, ${LISTENERS_WAIT}));
@@ -301,7 +307,8 @@ async function perform(o, attacker, serverPort, row, id) {
   const marker = markerOf(f.poc), posts = f.attack.filter((s) => s.step === 'post');
   const page = open.referrer ?? (posts.length && posts[0].origin ? posts[0].origin + '/' : `https://${ATTACKER_SITE}/start`);
   const plan = { id, page: new URL(page).href, address: open.address, name: open.name, referrer: !!open.referrer, posts: posts.map(({ data, after, windows = [] }) => ({ data, after, windows })),
-                 serves: f.attack.filter((s) => s.step === 'serve') };
+                 serves: f.attack.filter((s) => s.step === 'serve'),
+                 opens: personActs(f).filter((a) => a.kind === 'open').map(({ address, window }) => ({ address, window })) };
   if (!marker && !/^(request-observed|witness-request)$/.test(f.firesOn)) throw new Error(`${row.page}: a payload with no marker: ${f.poc}`);
   attacker.start(plan);
   const port = await freePort();
@@ -345,6 +352,7 @@ async function perform(o, attacker, serverPort, row, id) {
           await devtools.send('Target.activateTarget', { targetId: blank.targetId });
           await devtools.mouse(session, 50, 50);
           await sleep(3000);
+          if (a.window === 'same') { acts.push('sent on'); attacker.acted(); await posted(n + 1); continue; }
           const again = await devtools.page((t) => t.targetId !== blank.targetId && t.targetId !== first.targetId);
           if (!again) { acts.push('the second open gave no window'); break; }
           v = await devtools.attach(again);

@@ -338,7 +338,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_pointer(&doc, &act);
             Event::Unit
         }
-        Call::PersonMoveWaiting => Event::I32(inst.qjs_person_move_waiting()),
+        Call::PersonGatheredWaiting => Event::I32(inst.qjs_person_gathered_waiting()),
         Call::PaceClock => {
             inst.qjs_pace_clock();
             Event::Unit
@@ -366,6 +366,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         }
         Call::SetSeen(seen) => {
             inst.qjs_set_seen(&seen);
+            Event::Unit
+        }
+        Call::SetReaders(lines) => {
+            inst.qjs_set_readers(&lines);
             Event::Unit
         }
         Call::WatchProof(marker) => {

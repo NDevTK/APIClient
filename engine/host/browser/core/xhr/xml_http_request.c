@@ -32,6 +32,7 @@
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/fetch/body.h"
+#include "core/fetch/body_endpoint.h"
 #include "core/fetch/scheme_fetch.h"
 #include "core/fetch/fetch.h"
 #include "core/html/parse_url.h"   /* XHR §3.5.1 step 5 encoding-parses the URL, as Chrome does */
@@ -89,7 +90,8 @@ typedef struct {
        unknown's delivery root, the first one a combine kept; `example` is the value on the examples of every
        unknown combined into it. `root` and `example` are undefined where there is none. */
     JSValue author_headers;
-    /* §3.5.6 step 4's request body: an ArrayBuffer of the bytes §5.2 extracted, or JS_NULL for a null body. For
+    /* §3.5.6 step 4's request body: an ArrayBuffer of the bytes §5.2 extracted, or JS_NULL for a null body, with the
+       unknowns the bytes of a buffer source are of. For
        a body built out of unknown external input those bytes are core/fetch/body.h's display shape, which
        `request_body_is_shape` says and `request_body_class` (core/fetch/fetch.h's FetchBodyClass) grades, so
        a host is told what the bytes are and never sends a shape. */
@@ -2106,8 +2108,9 @@ static void xhr_record_endpoint(JSContext *ctx, const XhrData *d)
     const EndpointBody *ebp = NULL;
     const char *method;
     char *body_ct = NULL;
-    const char *body = NULL;   /* borrowed from the body's ArrayBuffer */
-    size_t body_len = 0;
+    BodyState body = { 0 };
+    EndpointBodySpan *spans = NULL;
+    size_t shape_len = 0;
 
     DCHECK(!JS_IsNull(d->url), "an XMLHttpRequest reached §3.5.6's request record with no URL — send() runs "
                                "only on an `opened` object and XHR §3.5.1 The open() method step 12.1, Set "
@@ -2140,33 +2143,29 @@ static void xhr_record_endpoint(JSContext *ctx, const XhrData *d)
         }
     }
     if (!JS_IsNull(d->request_body)) {
-        /* The extracted bytes; for an unknown body they spell its display shape, which the arm says. */
-        body = (const char *)JS_GetArrayBuffer(ctx, &body_len, d->request_body);
-        if (!body) body = "";   /* an empty body's buffer may hold no storage */
         body_ct = hl_get(ctx, d->author_headers, "content-type");
-        if (body) {
-            eb.mime = body_ct; eb.bytes = body; eb.len = body_len;
-            /* Carried from the extraction, because a display shape and a body that spells one are the same bytes. */
-            eb.kind = d->request_body_is_shape ? EPB_SHAPE : EPB_SENT;
-            eb.text = d->request_body_unknown;
-            /* This producer does not know which of its bytes are unknown input.
+        if (d->request_body_is_shape) {
+            const char *shape = (const char *)JS_GetArrayBuffer(ctx, &shape_len, d->request_body);
 
-               Named residual. Not covered: core/fetch/body.c's span record, which names the byte ranges of the
-               payload that came from each unknown; the store site frees the BodyState that holds it. Next diff
-               builds: the store site keeps the spans beside the bytes and this line projects body_state_spans,
-               as core/fetch/fetch.c does. Absence shows as: a payload sent through `fetch` is reported with
-               byte ranges, and the same payload through `xhr.send` without them. */
-            eb.span = NULL;
-            eb.nspan = 0;
-            ebp = &eb;
+            eb = endpoint_body(body_ct, shape ? shape : "", shape_len, EPB_SHAPE);
+            eb.text = d->request_body_unknown;
+        } else {
+            char *none = NULL;
+            const int r = body_extract(ctx, &body, d->request_body, /*keepalive*/ false, &none);
+
+            CHECK(r == 0, "XMLHttpRequest: OOM stating a request's body");
+            free(none);
+            eb = body_state_endpoint(&body, body_ct, &spans);
         }
+        ebp = &eb;
     }
     /* An offer, which the surface's own gate may still decline (solver/endpoint.h). Raised here and not in
        send(), whose state is gone before an asynchronous request is built. */
     endpoint_xhr_edge_offered();
     endpoint_record(ctx, method, xhr_request_address(d), eh, (int)n, ebp,
                     xhr_request_prov(d), xhr_request_driven(d), EPD_XHR, xhr_credentials_mode(d));
-    body = NULL;
+    free(spans);
+    body_state_free(JS_GetRuntime(ctx), &body);
     free(body_ct);
     if (owned) {
         for (i = 0; i < n * 3; i++) if (owned[i]) JS_FreeCString(ctx, owned[i]);
@@ -2877,7 +2876,9 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
             d->request_body_is_shape = (body_state_content(&b, &bbytes, &blen) == BODY_SHAPE);
             d->request_body_class = (uint8_t)fetch_body_class_of(&b, false);
             xhr_set(ctx, hdr->this_val, d, &d->request_body,
-                    JS_NewArrayBufferCopy(ctx, (const uint8_t *)(bbytes ? bbytes : ""), blen));
+                    JS_IsArrayBuffer(s->body) || JS_GetTypedArrayType(s->body) >= 0 || JS_IsDataView(s->body)
+                        ? JS_NewArrayBufferOfSource(ctx, s->body)
+                        : JS_NewArrayBufferCopy(ctx, (const uint8_t *)(bbytes ? bbytes : ""), blen));
             CHECK(!JS_IsException(d->request_body), "XMLHttpRequest: OOM holding a request body's bytes");
             xhr_set(ctx, hdr->this_val, d, &d->request_body_unknown, JS_DupValue(ctx, b.unknown));
             s->body_len = (double)blen;

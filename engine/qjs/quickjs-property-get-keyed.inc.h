@@ -65,7 +65,8 @@ static bool js_get_fast_array_element_concrete(JSContext *ctx, JSObject *p, uint
 /* §10.4.5.17 TypedArrayGetElement ( O, index ) at an index past the view's stored count: undefined, unless the
    view's length is an unknown (JSTypedArray.length_unknown), where IsValidIntegerIndex holds in the worlds the
    length is longer. The answer is then an unknown derived from the buffer's unknown (over stated bytes, the
-   view's length) at that position, with undefined, the example world's answer, as its example. */
+   view's length) at that position, with undefined, the example world's answer, as its example, or what this path
+   stored there. */
 static JSValue js_ta_get_past_example(JSContext *ctx, JSObject *p, uint32_t idx)
 {
     JSTypedArray *ta = p->u.typed_array;
@@ -75,6 +76,13 @@ static JSValue js_ta_get_past_example(JSContext *ctx, JSObject *p, uint32_t idx)
 
     if (JS_IsUninitialized(ta->length_unknown) || typed_array_is_oob(p))
         return JS_UNDEFINED;
+    for (int i = abuf->n_span - 1; i >= 0 && !JS_IsUninitialized(abuf->length_unknown); i--) {
+        const JSArrayBufferSpan *s = &abuf->span[i];
+
+        if (s->kind == JS_AB_SPAN_AT && s->offset == ta->offset + ((uint64_t)idx << size_log2) &&
+            s->extent == 1u << size_log2)
+            return js_dup(s->unknown);
+    }
     ops[0] = JS_IsUninitialized(abuf->length_unknown) ? ta->length_unknown : abuf->length_unknown;
     ops[1] = js_ta_byte_index(ctx, ta, (int64_t)idx << size_log2);
     ops[2] = js_int32(1 << size_log2);

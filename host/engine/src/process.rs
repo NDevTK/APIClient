@@ -948,13 +948,13 @@ impl EngineProcess {
         })
     }
 
-    /// Whether a move handed still waits for its document's next task; between steps, after `qjs_begin`.
-    pub fn qjs_person_move_waiting(&mut self) -> Result<bool, EngineFailure> {
-        match self.i32_call(Call::PersonMoveWaiting)? {
+    /// Whether a move or a wheel handed still waits for its turn; between steps, after `qjs_begin`.
+    pub fn qjs_person_gathered_waiting(&mut self) -> Result<bool, EngineFailure> {
+        match self.i32_call(Call::PersonGatheredWaiting)? {
             0 => Ok(false),
             1 => Ok(true),
             v => Err(EngineFailure(format!(
-                "qjs_person_move_waiting answered {v}, neither yes nor no"
+                "qjs_person_gathered_waiting answered {v}, neither yes nor no"
             ))),
         }
     }
@@ -1026,6 +1026,12 @@ impl EngineProcess {
     /// attack_set_seen). After `qjs_init` and before `qjs_begin`.
     pub fn qjs_set_seen(&mut self, seen: &str) -> Result<(), EngineFailure> {
         self.unit_call(Call::SetSeen(seen.as_bytes().to_vec()))
+    }
+
+    /// The pages that use what the root document stores (solver/state_chain.h's state_chain_set_readers). After `qjs_init`
+    /// and before `qjs_begin`.
+    pub fn qjs_set_readers(&mut self, lines: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetReaders(lines.as_bytes().to_vec()))
     }
 
     /// The `data-intent` the person's newest act hit, empty for none: the element of the zone's chrome document
@@ -1102,18 +1108,23 @@ impl EngineProcess {
         }
     }
 
-    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels. A frame is
-    /// immutable, so one whose serial was already taken need not be read again.
-    pub fn qjs_paint_serial(&mut self, doc: Option<&str>) -> Result<FrameMark, EngineFailure> {
+    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels, and the
+    /// document's title as JSON. A frame is immutable, so one whose serial was already taken need not be read again.
+    pub fn qjs_paint_serial(
+        &mut self,
+        doc: Option<&str>,
+    ) -> Result<(FrameMark, String), EngineFailure> {
         let line = self.bytes_call(Call::PaintSerial(
             doc.unwrap_or_default().as_bytes().to_vec(),
         ))?;
-        FrameMark::parse(&line).ok_or_else(|| {
-            EngineFailure(format!(
-                "qjs_paint_serial answered {:?}, no frame's mark",
-                String::from_utf8_lossy(&line)
-            ))
-        })
+        FrameMark::parse(&line)
+            .map(|(mark, title)| (mark, title.to_owned()))
+            .ok_or_else(|| {
+                EngineFailure(format!(
+                    "qjs_paint_serial answered {:?}, no frame's mark",
+                    String::from_utf8_lossy(&line)
+                ))
+            })
     }
 
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.

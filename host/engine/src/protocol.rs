@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 25;
+pub const VERSION: u16 = 26;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -208,8 +208,8 @@ pub enum Call {
         doc: Vec<u8>,
         act: PersonPointer,
     },
-    /// qjs_person_move_waiting: whether a move handed waits for its document's next task; after Begin.
-    PersonMoveWaiting,
+    /// qjs_person_gathered_waiting: whether a move or a wheel handed waits for its turn; after Begin.
+    PersonGatheredWaiting,
     /// qjs_pace_clock: the instance's timers and frames keep real time; after SetObservedWorld, before Begin.
     PaceClock,
     /// qjs_paced_wait: the moment a stalled step waits for real time to reach, as text.
@@ -235,6 +235,8 @@ pub enum Call {
     SeatHistoryEntry(Vec<u8>),
     /// qjs_set_seen: how the server was seen to tell the root document's load from an attack's open; after Init, before Begin.
     SetSeen(Vec<u8>),
+    /// qjs_set_readers: the pages that use what the root document stores; after Init, before Begin.
+    SetReaders(Vec<u8>),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
     PersonKey(PersonKey),
     /// qjs_person_leave: the person navigated the presented traversable to another instance's document, or
@@ -344,7 +346,7 @@ impl Call {
             | Call::Step { .. }
             | Call::HostDecline { .. }
             | Call::HostAnswerRemote { .. }
-            | Call::PersonMoveWaiting
+            | Call::PersonGatheredWaiting
             | Call::Join { .. } => AnswerType::I32,
             Call::Paint | Call::PaintDocument(_) => AnswerType::Picture,
             Call::Pending
@@ -399,6 +401,7 @@ impl Call {
             | Call::WatchProof(_)
             | Call::SeatHistoryEntry(_)
             | Call::SetSeen(_)
+            | Call::SetReaders(_)
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
             | Call::PersonNavigate
@@ -453,15 +456,11 @@ pub enum Grade {
 /// An image of an engine instance's document (main.c's qjs_paint and its registers): core/graphics's
 /// non-premultiplied RGBA8, row-major. `decode` refuses one whose shape is not a picture's, so a held
 /// `Picture` satisfies `Picture::check`: `rgba` is `4 * width * height` bytes, a world no rendering
-/// opportunity painted (`framed` false) is zero by zero, and a `complete` walk laid a non-empty region. Its
-/// `title` is UTF-8 by its type, which `decode` refuses bytes that are not.
+/// opportunity painted (`framed` false) is zero by zero, and a `complete` walk laid a non-empty region.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     /// The timeline the ink is of: solver/world.h's `doc:session:serial`, or `baseline`.
     pub world: Vec<u8>,
-    /// The title of the document the picture is of, as its frame captured it (HTML §3.1.7's getter steps): a
-    /// scalar value string, empty for none.
-    pub title: String,
     pub grade: Grade,
     pub framed: bool,
     /// False for a painter that stopped: a partial picture, never presented as the page.
@@ -660,12 +659,13 @@ const PERSON_WHEEL: u8 = 65;
 const PAINT_SERIAL: u8 = 66;
 const PERSON_FRAGMENT: u8 = 67;
 const WATCH_PROOF: u8 = 68;
-const PERSON_MOVE_WAITING: u8 = 69;
+const PERSON_GATHERED_WAITING: u8 = 69;
 const PARK_ROOM: u8 = 70;
 const PERSON_COMMAND: u8 = 71;
 const SEAT_HISTORY_ENTRY: u8 = 72;
 const SET_SEEN: u8 = 73;
 const PAINT_AHEAD: u8 = 74;
+const SET_READERS: u8 = 75;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -933,7 +933,7 @@ impl Call {
                 }
                 w.frame()
             }
-            Call::PersonMoveWaiting => bare(PERSON_MOVE_WAITING),
+            Call::PersonGatheredWaiting => bare(PERSON_GATHERED_WAITING),
             Call::PersonWheel { doc, wheel } => {
                 let mut w = Writer::new(PERSON_WHEEL);
                 w.bytes(doc);
@@ -972,6 +972,7 @@ impl Call {
             Call::WatchProof(b) => one(WATCH_PROOF, b),
             Call::SeatHistoryEntry(b) => one(SEAT_HISTORY_ENTRY, b),
             Call::SetSeen(b) => one(SET_SEEN, b),
+            Call::SetReaders(b) => one(SET_READERS, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
             Call::ParkBlob(i) => {
                 let mut w = Writer::new(PARK_BLOB);
@@ -1256,7 +1257,7 @@ impl Call {
                     },
                 }
             }
-            PERSON_MOVE_WAITING => Call::PersonMoveWaiting,
+            PERSON_GATHERED_WAITING => Call::PersonGatheredWaiting,
             PERSON_WHEEL => {
                 let doc = r.bytes()?;
                 let mut pair = || -> Result<(f64, f64), Malformed> {
@@ -1322,6 +1323,7 @@ impl Call {
             WATCH_PROOF => Call::WatchProof(r.bytes()?),
             SEAT_HISTORY_ENTRY => Call::SeatHistoryEntry(r.bytes()?),
             SET_SEEN => Call::SetSeen(r.bytes()?),
+            SET_READERS => Call::SetReaders(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
             PARK_BLOB => Call::ParkBlob(
                 u32::try_from(r.u64()?)
@@ -1465,7 +1467,6 @@ impl Event {
             Event::Picture(p) => {
                 let mut w = Writer::new(PICTURE);
                 w.bytes(&p.world);
-                w.bytes(p.title.as_bytes());
                 w.u8(match p.grade {
                     Grade::Baseline => 0,
                     Grade::Unforced => 1,
@@ -1542,9 +1543,6 @@ impl Event {
             },
             PICTURE => {
                 let world = r.bytes()?;
-                // The page's text: bytes that are not UTF-8 are refused, never repaired here.
-                let title = String::from_utf8(r.bytes()?)
-                    .map_err(|e| Malformed(format!("a picture's title that is not UTF-8: {e}")))?;
                 let grade = match r.u8()? {
                     0 => Grade::Baseline,
                     1 => Grade::Unforced,
@@ -1568,7 +1566,6 @@ impl Event {
                 let height = side(&mut r)?;
                 let mut p = Picture {
                     world,
-                    title,
                     grade,
                     framed,
                     complete,
@@ -1800,7 +1797,7 @@ mod tests {
                     act: 7,
                 },
             },
-            Call::PersonMoveWaiting,
+            Call::PersonGatheredWaiting,
             Call::PaintSerial(Vec::new()),
             Call::PersonWheel {
                 doc: b"d1".to_vec(),
@@ -1818,6 +1815,7 @@ mod tests {
             Call::WatchProof(b"123456789012345".to_vec()),
             Call::SeatHistoryEntry(b"3\t1\tauto\t0\t700\tAA==".to_vec()),
             Call::SetSeen(b"[{}]".to_vec()),
+            Call::SetReaders(b"R\tk\ta\n".to_vec()),
             Call::PaceClock,
             Call::PacedWait,
             Call::PacedReached(16.5),
@@ -1848,7 +1846,6 @@ mod tests {
             Event::Picture(picture()),
             Event::Picture(Picture {
                 world: b"baseline".to_vec(),
-                title: String::new(),
                 grade: Grade::Baseline,
                 framed: false,
                 complete: false,
@@ -1869,7 +1866,6 @@ mod tests {
     fn picture() -> Picture {
         Picture {
             world: b"d1:1:2".to_vec(),
-            title: "T\u{0}\u{FFFD}".to_owned(),
             grade: Grade::Forced,
             framed: true,
             complete: true,
@@ -1939,13 +1935,10 @@ mod tests {
             world: vec![],
             ..picture()
         });
-        // A side past u32, a grade or flag outside its closed set and a title that is not UTF-8, which no
-        // `Picture` can hold. The title's five bytes follow the world's six.
+        // A side past u32 and a grade or flag outside its closed set, which no `Picture` can hold. The grade follows
+        // the world's six bytes.
         let good = payload(&Event::Picture(picture()).encode());
-        let mut surrogate = good.clone();
-        surrogate[7 + 8 + 6 + 8 + 2..][..3].copy_from_slice(&[0xED, 0xA0, 0x80]);
-        assert!(Event::decode(&surrogate).is_err());
-        let at = 7 + 8 + 6 + 8 + 5;
+        let at = 7 + 8 + 6;
         for (i, b) in [(at, 3u8), (at + 1, 2), (at + 2, 2), (at + 3, 2)] {
             let mut bad = good.clone();
             bad[i] = b;

@@ -105,6 +105,7 @@
 #include "solver/cow.h"
 #include "solver/endpoint.h"
 #include "solver/entry_point.h"
+#include "solver/state_chain.h"
 #include "solver/env_record.h"   /* the environment qjs_adopt_environment states */
 #include "solver/novelty.h"
 #include "solver/reply_body.h"
@@ -183,12 +184,6 @@ static char                *g_paint_world;
  * captured at the render from the same read of the running-flow stamp as `g_paint_world`, so the two describe
  * one world by construction. */
 static const char          *g_paint_forced;
-
-/* The title of the document that image is of, as its frame captured it (core/paint/document_paint.h's
- * document_paint_title): a copy, since the frame is borrowed only until the next publish, owned here and freed on
- * the image's terms; a scalar value string of `g_paint_title_n` bytes, empty where no frame was painted. */
-static char                *g_paint_title;
-static size_t               g_paint_title_n;
 
 /* Whether that document was completely loaded (HTML §7.5.8) in the world the image was read in, read at the render
  * from the same standing world. */
@@ -1447,10 +1442,10 @@ QJS_EXPORT void qjs_person_pointer(const char *doc, int kind, double client_x, d
     engine_person_pointer(world_doc_intern(doc), &a);
 }
 
-/* Whether a move the zone handed still waits for its timeline (engine_person_move_waiting). Host time, between steps. */
-QJS_EXPORT int qjs_person_move_waiting(void)
+/* Whether a move or a wheel the zone handed still waits for its timeline (engine_person_gathered_waiting). Host time, between steps. */
+QJS_EXPORT int qjs_person_gathered_waiting(void)
 {
-    return engine_person_move_waiting();
+    return engine_person_gathered_waiting();
 }
 
 /* The person turned a mouse wheel by (`delta_x`, `delta_y`) CSS pixels over document `doc`, at qjs_person_pointer's point
@@ -1533,6 +1528,16 @@ QJS_EXPORT void qjs_set_seen(const char *seen)
            "how a root was asked for was stated of the person's world, or after its frontier was seeded");
     CHECK(seen != NULL, "the zone stated nothing of how a root was asked for");
     attack_set_seen(seen);
+}
+
+/* The pages that use what this instance's page stores (solver/state_chain.h's state_chain_set_readers). Stated after qjs_init
+   and before qjs_begin. */
+QJS_EXPORT void qjs_set_readers(const char *lines)
+{
+    DCHECK(g_ctx != NULL && !g_begun && !g_observed_world,
+           "a page's readers were stated of the person's world, or after its frontier was seeded");
+    CHECK(lines != NULL && *lines, "the zone stated no reader of a page's state");
+    state_chain_set_readers(lines);
 }
 
 /* The person pressed (`pressed` 1) or released (0) a key in the window presenting this instance, solver/engine.h's
@@ -2088,29 +2093,54 @@ QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc)
 }
 
 /* What `qjs_paint_document(doc)` would read ("" for `qjs_paint`'s document), as `<serial> <loaded> <content> <at> <to>
-   <wheels> <blocked>`: the frame's serial (core/paint/painted_frame.h), 0 where the world holds none, and whether the document is
+   <wheels> <blocked> <title>`: the frame's serial (core/paint/painted_frame.h), 0 where the world holds none, and whether the
+   document is
    completely loaded; then what a scroll of the frame ahead of the page goes by: document_paint_content, the device pixels the
    window is scrolled down by in it and by now, where the person's own act took it since, how many of their wheels that is
-   after and whether the page may refuse one. It
-   rasterizes nothing, so the zone asks it after each step and the picture only for a serial it has not taken. Valid until
+   after and whether the page may refuse one; and the title the tab shows, a JSON string. It rasterizes nothing, so the zone
+   asks it after each step and the picture only for a serial it has not taken. Valid until
    the next ask. */
+static char *g_paint_line;
+
 QJS_EXPORT const char *qjs_paint_serial(const char *doc)
 {
-    static char line[128];
+    char line[128];
     JSContext *docctx;
     PaintedFrame shown;
+    JsonBuf b = { 0 };
     bool framed;
 
     DCHECK(g_ctx != NULL && doc != NULL, "a frame's serial was asked of an uninitialised instance, or of no name");
     docctx = *doc ? paint_realm(doc) : paint_page_realm();
     framed = docctx != NULL && painted_frame_shown(docctx, &shown);
-    snprintf(line, sizeof line, "%llu %d %llu %d %d %u %d", framed ? (unsigned long long)shown.serial : 0ull,
+    snprintf(line, sizeof line, "%llu %d %llu %d %d %u %d ", framed ? (unsigned long long)shown.serial : 0ull,
              docctx != NULL && document_completely_loaded(docctx),
              framed ? (unsigned long long)document_paint_content(shown.frame, shown.scroll) : 0ull,
              framed ? document_paint_window_device_at(shown.frame, shown.scroll) : 0,
              framed ? (int)lround(shown.window_at * document_paint_ratio(shown.frame)) : 0, framed ? shown.wheels : 0u,
              framed && person_scroll_blocked(docctx));
-    return line;
+    json_buf_raw(&b, line);
+    if (framed) {
+        size_t n;
+        const char *title = painted_frame_title(docctx, &n);
+
+        json_buf_raw_n(&b, "\"", 1);
+        for (size_t i = 0, to; i < n; i = to + 1) {
+            const char *nul = memchr(title + i, '\0', n - i);
+
+            to = nul != NULL ? (size_t)(nul - title) : n;
+            json_buf_str_body(&b, title + i, to - i);
+            if (nul != NULL) json_buf_raw_n(&b, "\\u0000", 6);
+        }
+        json_buf_raw_n(&b, "\"", 1);
+        JS_FreeCString(docctx, title);
+    } else {
+        json_buf_str(&b, "");
+    }
+    free(g_paint_line);
+    g_paint_line = json_buf_take(&b);
+    CHECK(g_paint_line != NULL, "out of memory stating which frame a document shows");
+    return g_paint_line;
 }
 
 /* The fields of a surface layer's line and its end. */
@@ -2312,9 +2342,8 @@ static const uint8_t *paint_document(JSContext *docctx)
     raster_surface_init(&g_paint, 0, 0);
     free(g_layers_text);
     g_layers_text = NULL;
-    /* The previous image's world and title with it: the three are one artifact. */
+    /* The previous image's world with it: the two are one artifact. */
     free(g_paint_world);
-    free(g_paint_title);
     /* The running-flow stamp, read once, because two facts about this render are written off it and must be about
        one world (`paint_world_name` says why this register). The membership claim is stated with the read: a flow
        that has left the frontier had its world's death announced (solver/world.h's world_flow_gone), and
@@ -2334,19 +2363,6 @@ static const uint8_t *paint_document(JSContext *docctx)
     g_paint_framed = frame != NULL;
     g_paint_loaded = docctx != NULL && document_completely_loaded(docctx);
     g_paint_canvas_color = frame != NULL ? document_paint_canvas_color(frame) : 0xffffffu;
-    {
-        size_t n = 0;
-        const char *t = frame != NULL ? document_paint_title(frame, &n) : "";
-
-        g_paint_title = malloc(n + 1);
-        CHECK(g_paint_title != NULL, "OOM copying a picture's title");
-        memcpy(g_paint_title, t, n);
-        g_paint_title[n] = '\0';
-        g_paint_title_n = n;
-        DCHECKF(encoding_is_scalar_value_string(g_paint_title, n),
-                "the title of %zu bytes a frame captured is not a scalar value string, which "
-                "core/paint/document_paint.c's capture converts it to", n);
-    }
     if (frame != NULL) {
         region = document_paint_raster_layers(frame, shown.scroll, &g_layers, &g_paint_count);
         DCHECK(!region || (g_layers.n > 0 && g_layers.v[0].kind == DISPLAY_LAYER_PICTURE),
@@ -2526,16 +2542,6 @@ QJS_EXPORT unsigned qjs_paint_elements(void)
     return g_paint_count.elements;
 }
 
-/* The title of the document that picture is of, as its frame captured it, and its length: two entries, as the run
-   and its extent are, since a title may hold U+0000. A scalar value string, asserted at the render; the host checks
-   it again as input. Valid until the next `qjs_paint` or `qjs_teardown`. */
-QJS_EXPORT const char *qjs_paint_title(void)
-{
-    DCHECK(g_painted && g_paint_title != NULL,
-           "a picture's title was asked before one was rendered — `qjs_paint` writes it beside the image");
-    return g_paint_title;
-}
-
 /* Whether the document that picture is of was completely loaded when it was read (HTML §7.5.8 Finishing the loading
    process): the host's tab stops loading on it. */
 QJS_EXPORT int qjs_paint_loaded(void)
@@ -2549,14 +2555,6 @@ QJS_EXPORT unsigned qjs_paint_canvas_color(void)
 {
     DCHECK(g_painted, "a picture's canvas colour was asked before one was rendered");
     return g_paint_canvas_color;
-}
-
-QJS_EXPORT unsigned qjs_paint_title_bytes(void)
-{
-    DCHECK(g_painted && g_paint_title != NULL,
-           "a picture's title's length was asked before one was rendered — `qjs_paint` writes it beside the image");
-    CHECKF(g_paint_title_n <= (size_t)UINT_MAX, "a title of %zu bytes is past this ABI's lengths", g_paint_title_n);
-    return (unsigned)g_paint_title_n;
 }
 
 /* Which world that picture is of: solver/world.h's `doc:session:serial`, or `baseline` for the document as no flow
@@ -2701,12 +2699,11 @@ QJS_EXPORT void qjs_teardown(void)
     raster_surface_init(&g_paint, 0, 0);
     free(g_layers_text);
     g_layers_text = NULL;
-    /* The name of the world it was taken in and its document's title, released with the pixels they describe. */
+    /* The name of the world it was taken in, released with the pixels it describes. */
     free(g_paint_world);
     g_paint_world = NULL;
-    free(g_paint_title);
-    g_paint_title = NULL;
-    g_paint_title_n = 0;
+    free(g_paint_line);
+    g_paint_line = NULL;
     /* The grade of that image's path is a constant, so it is cleared rather than freed; the entry reading it
        asserts non-NULL, so a surviving register would answer about the previous session's render. */
     g_paint_forced = NULL;
@@ -3287,12 +3284,13 @@ QJS_EXPORT const char *qjs_novelty_take(void) { return novelty_take(); }
 
 /* The surface rows that changed since the zone's take last reached the end, a page at a time, "" after the last:
    solver/endpoint.h's endpoint_take until it answers "", then solver/solve.h's solve_take, then
-   solver/entry_point.h's entry_point_take. Asked after each step, beside qjs_novelty_take, so the record store's
+   solver/entry_point.h's entry_point_take, then solver/state_chain.h's state_chain_take. Asked after each step, beside qjs_novelty_take, so the record store's
    rows follow the surface at the cost of what changed. */
 QJS_EXPORT const char *qjs_record_take(void)
 {
     const char *page = endpoint_take();
 
     if (!*page) page = solve_take(g_ctx);
-    return *page ? page : entry_point_take();
+    if (!*page) page = entry_point_take();
+    return *page ? page : state_chain_take();
 }

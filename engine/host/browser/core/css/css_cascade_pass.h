@@ -87,6 +87,8 @@ void css_cascade_record_release(CssCascadeRecord *r);
 void css_cascade_record_shed(CssCascadeRecord *r);
 /* Lets the answers of `el`, of its pseudo-elements and of everything below it in the flat tree go for good, paid or not, and keeps the sheet sets and the pseudo-elements' records, whose addresses layout's answers
    name: the inputs of those matches moved and the sheets did not. `stamped` is let go with the write (layout_job_inputs_moved). */
+/* Whether the record holds anything of `el`. */
+bool css_cascade_record_names(const CssCascadeRecord *r, const lxb_dom_element_t *el);
 void css_cascade_record_restyle(CssCascadeRecord *r, lxb_dom_element_t *el);
 /* An element whose style the held record made and a restyle let go, NULL when each was asked again; and that it was. Layout's
    kept answers were computed from its style, so nothing that reads them asks for it (css_style_declaration.h's
@@ -121,6 +123,11 @@ bool css_cascade_pass_animations_apply(void);
 /* A cascade input is being written: raises the running flow's generation (solver/flow.h). Called at every
    chokepoint the validity list above names, beside its assert that no record is held. */
 void css_cascade_input_written(void);
+/* The same of a write of the child list, the data or an attribute of `n`, before it is made. A tree no document shows, one being
+   built or a picture's own document, has no style and no box in any record: its write is counted and moves none. */
+void css_cascade_tree_written(const lxb_dom_node_t *n);
+/* Whether `n` is in a tree a document shows, whose records hold its styles and boxes. */
+bool css_cascade_tree_is_shown(const lxb_dom_node_t *n);
 /* The same of a style sheet, one of its rules or media, or a tree's list of sheets: it also gives the running flow another
    state of its sheets (flow_running_sheets), under which core/css/css_author_sheets.h keeps their emission. */
 void css_cascade_sheets_written(void);

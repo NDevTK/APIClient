@@ -175,13 +175,15 @@ static const RecipeAct *acts_of(const Flow *f, int *n, bool *all)
     return list_of(f->person.list)->a;
 }
 
+int64_t act_replay_done(const Flow *f) { return solve_refire_recipe(f) ? f->recipe_acts_n : f->person.done; }
+
 int act_replay_next(const Flow *f)
 {
     bool all;
     int n, total;
 
     (void)acts_of(f, &total, &all);
-    n = all ? f->recipe_acts_n : f->person.done;
+    n = (int)act_replay_done(f);
     DCHECKF(n <= total || all, "a path performed %d of the person's acts where %d were relayed", n, total);
     return n < total ? n : -1;
 }
@@ -277,6 +279,8 @@ void act_replay_yield(Flow *f)
     if (!solve_refire_recipe(f) && k >= p->n) p->hold.until = here;
     p->yielded = k + 1;
 }
+
+bool act_replay_logged(const Flow *f) { return !solve_refire_recipe(f) && f->person.done < f->person.n; }
 
 bool act_replay_point_reached(const Flow *f, int k, bool resting)
 {
@@ -451,7 +455,7 @@ bool act_replay_input_consumed(JSContext *ctx, Flow *f, int k)
     }
     if (n > 0) f->act_seen_row = f->trail;
     free(rows);
-    return f->act_seen_n > want && !pending_slot_unlanded(f->pending, f->act_seen_slot);
+    return f->act_seen_n > want && !pending_slot_stands(f->pending, f->act_seen_slot);
 }
 
 bool act_replay_activation_due(JSContext *ctx, Flow *f)

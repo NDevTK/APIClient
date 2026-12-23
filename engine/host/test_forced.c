@@ -1527,6 +1527,9 @@ static const TfServed TF_SERVED[] = {
     /* HTML_COWKEYORDER's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/cowkeyorder", "application/json", "{\"v\":1}" },
     { "https://x.test/api/cowkeyordersale", "application/json", "{\"v\":1}" },
+    /* HTML_ARRSTORE's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
+    { "https://x.test/api/arrstore", "application/json", "{\"v\":1}" },
+    { "https://x.test/api/arrstoresale", "application/json", "{\"v\":1}" },
     /* HTML_DOMUNDO's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/domundo", "application/json", "{\"v\":1}" },
     { "https://x.test/api/domundosale", "application/json", "{\"v\":1}" },
@@ -2481,6 +2484,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
 #include "fixture/scrollahead.h"
+#include "fixture/childunseen.h"
 #include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
@@ -2633,8 +2637,15 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/attrsink.h"
 #include "fixture/storednamed.h"
 #include "fixture/secondpage.h"
+#include "fixture/chainwrite.h"
 #include "fixture/framesink.h"
 #include "fixture/triggered.h"
+#include "fixture/routeorders.h"
+#include "fixture/routehash.h"
+#include "fixture/routerequest.h"
+#include "fixture/routeclean.h"
+#include "fixture/routemessage.h"
+#include "fixture/routekinds.h"
 #include "fixture/stateattack.h"
 #include "fixture/firecond.h"
 #include "fixture/xhrsink.h"
@@ -2670,6 +2681,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/personrelay.h"
 #include "fixture/reopen.h"
 #include "fixture/personslow.h"
+#include "fixture/actorder.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
@@ -3039,6 +3051,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/forkenum.h"
 #include "fixture/forkenumq.h"
 #include "fixture/cowkeyorder.h"
+#include "fixture/arrstore.h"
 #include "fixture/domundo.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
@@ -3060,6 +3073,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/msglang.h"
 #include "fixture/msglist.h"
 #include "fixture/clockbytes.h"
+#include "fixture/tacount.h"
+#include "fixture/wirebody.h"
 #include "fixture/fpaselect.h"
 #include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
@@ -3433,6 +3448,8 @@ TF_DOCS[] = {
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
     { "scrollahead", HTML_SCROLLAHEAD },
+    { "childunseen", HTML_CHILDUNSEEN },
+    { "childkept", HTML_CHILDKEPT },
     { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
@@ -3631,6 +3648,8 @@ TF_DOCS[] = {
     { "reopen", HTML_REOPEN },
     { "personslow", HTML_PERSONSLOW },
     { "personslowrelay", HTML_PERSONSLOWRELAY },
+    { "actorder", HTML_ACTORDER },
+    { "actorderrelay", HTML_ACTORDERRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
@@ -4026,6 +4045,8 @@ TF_DOCS[] = {
     /* the same document at the smallest RAM share, so its worlds are sold and rebuilt from their written heads:
        the round trip this fixture can force in place of a cold park (fixture/cowkeyorder.h) */
     { "cowkeyordersale", HTML_COWKEYORDERSALE, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "arrstore", HTML_ARRSTORE },
+    { "arrstoresale", HTML_ARRSTORESALE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -4047,6 +4068,8 @@ TF_DOCS[] = {
     { "msglang", HTML_MSGLANG },
     { "msglist", HTML_MSGLIST },
     { "clockbytes", HTML_CLOCKBYTES },
+    { "tacount", HTML_TACOUNT },
+    { "wirebody", HTML_WIREBODY },
     { "fpaselect", HTML_FPASELECT },
     { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },
@@ -4091,8 +4114,15 @@ TF_DOCS[] = {
     { "attrsink", HTML_ATTRSINK },
     { "storednamed", HTML_STOREDNAMED },
     { "secondpage", HTML_SECONDPAGE },
+    { "chainwrite", HTML_CHAINWRITE },
     { "framesink", HTML_FRAMESINK },
     { "triggered", HTML_TRIGGERED },
+    { "routeorders", HTML_ROUTEORDERS },
+    { "routehash", HTML_ROUTEHASH },
+    { "routerequest", HTML_ROUTEREQUEST },
+    { "routeclean", HTML_ROUTECLEAN },
+    { "routemessage", HTML_ROUTEMESSAGE },
+    { "routekinds", HTML_ROUTEKINDS },
     { "stateattack", HTML_STATEATTACK },
     { "firecond", HTML_FIRECOND },
     { "xhrsink", HTML_XHRSINK },
@@ -8794,7 +8824,7 @@ static int hostreq_answer_all(JSContext *ctx)
                     CHECK(framing.n > 0, "a framing document was asked for by a name no row states");
                 }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
-                bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false, second = false;
+                bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false, second = false, chain = false;
                 size_t ask_len = (size_t)(end - asked), ak;
                 bool own_doc = tf_own_document_at(asked, ask_len);
                 for (ak = 0; ak + 11 <= ask_len && !cookie_doc; ak++)
@@ -8812,6 +8842,7 @@ static int hostreq_answer_all(JSContext *ctx)
                 }
                 for (ak = 0; ak + 8 <= ask_len && !ifrunk; ak++) ifrunk = !memcmp(asked + ak, "/ifrunk/", 8);
                 for (ak = 0; ak + 13 <= ask_len && !second; ak++) second = !memcmp(asked + ak, "/secondpage-b", 13);
+                for (ak = 0; ak + 10 <= ask_len && !chain; ak++) chain = !memcmp(asked + ak, "/chainread", 10);
                 for (ak = 0; ak + 8 <= ask_len && !locenc; ak++) locenc = !memcmp(asked + ak, "/locenc/", 8);
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
                    status 200, no headers but a framing row's (the bytes come out of a string literal), the document's
@@ -8820,13 +8851,13 @@ static int hostreq_answer_all(JSContext *ctx)
                     const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
                                      : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
                                      : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B
-                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B
+                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B : chain ? CHAINREAD
                                      : framing_doc ? FRAMING_BODY : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
                                 : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
                                 : fpaint_b ? sizeof FRAMEPAINT_B - 1 : ifrunk ? sizeof IFRUNK_CHILD - 1
-                                : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1
+                                : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1 : chain ? sizeof CHAINREAD - 1
                                 : framing_doc ? sizeof FRAMING_BODY - 1 : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
 
@@ -11533,6 +11564,8 @@ int g_sess = SESS_EXPLORE;
 int tf_exploring(void) { return g_sess == SESS_EXPLORE; }
 
 int tf_resuming(void) { return g_sess == SESS_RESUME_SAME || g_sess == SESS_RESUME_OTHER; }
+
+int tf_resuming_other_build(void) { return g_sess == SESS_RESUME_OTHER; }
 
 /* The zone's held sends of the cold page's in-flight request (fixture/cold.c holds and pays them): the park
    session keeps what it still holds at its end beside the store (`<path>.zone`), and a resume answers each await
@@ -22087,10 +22120,11 @@ int main(int argc, char **argv) {
         /* AND AN EMPTY §7.1.5 CREATION SANDBOXING FLAG SET, from the same fact one link along: a top-level
            traversable has no embedder element, so §7.1.5 answers from its POPUP sandboxing flag set, which
            begins empty and which only §7.3.1.7's rules for choosing a navigable ever fill. */
-        /* The instance's share: the spawning party's `--ram-share`, or the document's TF_DOCS row. One source per
-           run, so a document that states its own share is not given a second. */
-        DCHECK(tf_ram_share_arg(argc, argv) == 0 || tf_doc_share(doc_name) == 0,
-               "`--ram-share` was given for a document whose TF_DOCS row states its own share");
+        /* The instance's share: the spawning party's `--ram-share`, or the document's TF_DOCS row, and one share where
+           both state it, as the replay gate's ram run of a document that is always run at the smallest one does. */
+        DCHECK(tf_ram_share_arg(argc, argv) == 0 || tf_doc_share(doc_name) == 0 ||
+                   tf_ram_share_arg(argc, argv) == tf_doc_share(doc_name),
+               "`--ram-share` was given for a document whose TF_DOCS row states another share");
         if (tf_ram_share_arg(argc, argv) != 0) engine_set_ram_share(tf_ram_share_arg(argc, argv));
         else if (tf_doc_share(doc_name) != 0) engine_set_ram_share(tf_doc_share(doc_name));
         if (tf_doc_shed(doc_name) && !g_tf_pressure_none) engine_force_layout_shed();
