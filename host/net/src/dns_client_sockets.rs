@@ -76,6 +76,7 @@ impl DnsClientSockets {
             env: &[],
             read: &[],
             channel: child_end,
+            priority: apiclient_sandbox::Priority::UserBlocking,
         })?;
         let chan = Arc::new(chan);
         let (to_loop, answers) = mpsc::channel();
