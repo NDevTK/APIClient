@@ -235,6 +235,11 @@ typedef enum {
 
 PaintInlineKind paint_order_inline_kind(lxb_dom_element_t *el);
 
+/* Whether `el` is a non-replaced inline box in one of CSS 2.1 §9.9.1's positioned layers. Its fragments and its text are laid
+   whole at step 6, PAINT_STEP_INLINE_LINE_BOXES, of its own context, and at no step of the block container whose lines they
+   are on. */
+bool paint_order_is_inline_context(lxb_dom_element_t *el);
+
 /* RETIRED RESIDUAL (b) AND (c) — CSS 2.1 §E.2's LINE-BOX ENUMERATIONS, WHICH THIS FILE CLAIMED AND WHICH ARE
    NOT ITS OWN. It read, in one run:
    `WHAT IS NOT COVERED: two enumerations inside CSS 2.1 §E.2's steps, each offered to the visitor as a single box and neither sequenced here. (b) Step 7.2's line boxes and the boxes inside each of them, which is where every run of text in a document is placed and which carries its own recursion ("Otherwise, jump to 7.2.1 for that element"). (c) Step 6, which is (b) reached from an inline element that forms a stacking context. WHAT THE NEXT DIFF BUILDS: (b), over core/layout/line_box.h's fragments.`
@@ -244,17 +249,6 @@ PaintInlineKind paint_order_inline_kind(lxb_dom_element_t *el);
    `bp_step_7_2_1`: §E.1's "element" includes ANONYMOUS BOXES, item 4 interleaves boxes with RUNS OF TEXT, and
    "for each line box" is geometry. The enumeration landed THERE, `paint_order_next` still offers the block
    once, and what this file gained is `paint_order_inline_kind`.
-   WHAT IS STILL NOT COVERED IS (c) ALONE, AND IT IS NO LONGER AN ENUMERATION THIS FILE OWES. Step 6 —
-   "If the element is an inline element that generates a stacking context, then: For each line box that the
-   element is in: Jump to 7.2.1 for the box(es) of the element in that line box (in tree order)" — is offered as
-   `PAINT_STEP_INLINE_LINE_BOXES` and appends nothing. The sequence it needs now EXISTS, in box_paint.c; what is
-   missing is the entry into it for a box that is ON a line rather than one that establishes the lines, which is
-   that file's residual and not this one's.
-   HOW THE ABSENCE OF (c) SHOWS: text inside a `<span>` that is itself a stacking context is missing, while the
-   same text in an ordinary paragraph is drawn.
-   RETIREMENT: this record goes when `box_paint_step` appends a mark for
-   `PAINT_STEP_INLINE_LINE_BOXES`.
-
    RETIRED CLAUSE (a), KEPT BECAUSE ITS NEXT-DIFF HALF WAS WRONG AND A READER WHO RE-DERIVES IT WILL BE WRONG
    THE SAME WAY. It called the table arm a routing of an existing walk rather than a new one, over
    core/layout/table_grid.h and core/layout/table_box.h, which it said already enumerate a table's rows, row
