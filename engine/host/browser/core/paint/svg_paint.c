@@ -580,7 +580,9 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
 
 /* The content of outermost `svg` element `el` over `box`, whose viewBox is `vb` (NULL for none), stretched to the box whatever
    its preserveAspectRatio where `stretch`. */
-static size_t svg_paint_root(lxb_dom_element_t *el, const CssPx box[4], const double *vb, bool stretch, DisplayList *out)
+/* `el`'s content in `box`: through the viewBox `vb`, or without one at `zoom` pixels to the user unit. */
+static size_t svg_paint_root(lxb_dom_element_t *el, const CssPx box[4], const double *vb, bool stretch, double zoom,
+                             DisplayList *out)
 {
     SvgWalk w = { out, 0, NULL, 0, 0, NULL, 0, 0 };
     SvgFrame root;
@@ -599,9 +601,9 @@ static size_t svg_paint_root(lxb_dom_element_t *el, const CssPx box[4], const do
         root.vw = vb[2];
         root.vh = vb[3];
     } else {
-        root.m = sm_translate_scale(box[0].px, box[1].px, 1, 1);
-        root.vw = box[2].px;
-        root.vh = box[3].px;
+        root.m = sm_translate_scale(box[0].px, box[1].px, zoom, zoom);
+        root.vw = box[2].px / zoom;
+        root.vh = box[3].px / zoom;
     }
     svg_push_children(&w, el, &root);
     while (w.n > 0) {
@@ -629,10 +631,11 @@ size_t svg_paint_outermost(lxb_dom_element_t *el, const CssPx box[4], DisplayLis
 
     DCHECK(el != NULL && out != NULL && svg_geometry_name_is(el, "svg") && lxb_dom_interface_node(el)->ns == LXB_NS_SVG,
            "svg_paint_outermost was handed something other than an svg element");
-    return svg_paint_root(el, box, svg_geometry_viewbox(el, vb) ? vb : NULL, false, out);
+    return svg_paint_root(el, box, svg_geometry_viewbox(el, vb) ? vb : NULL, false, css_effective_zoom(el), out);
 }
 
-size_t svg_paint_image(lxb_dom_element_t *root, const ImageNaturalSize *natural, const CssPx box[4], DisplayList *out)
+size_t svg_paint_image(lxb_dom_element_t *root, const ImageNaturalSize *natural, double zoom, const CssPx box[4],
+                       DisplayList *out)
 {
     double vb[4], opacity;
     bool has_viewbox;
@@ -669,10 +672,10 @@ size_t svg_paint_image(lxb_dom_element_t *root, const ImageNaturalSize *natural,
         if (natural->width > 0 && natural->height > 0) {
             const double own[4] = { 0, 0, natural->width, natural->height };
 
-            marks += svg_paint_root(root, box, own, true, out);
+            marks += svg_paint_root(root, box, own, true, zoom, out);
         }
     } else {
-        marks += svg_paint_root(root, box, has_viewbox ? vb : NULL, false, out);
+        marks += svg_paint_root(root, box, has_viewbox ? vb : NULL, false, zoom, out);
     }
     if (opacity < 1) {
         memset(&m, 0, sizeof m);
