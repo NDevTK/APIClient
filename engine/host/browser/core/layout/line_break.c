@@ -109,7 +109,7 @@ typedef struct {
     uint8_t *odd_ri;
 } LineBreakScan;
 
-/* The effective class of character `i`, scanned left to right with `*lastp` the last character LB9 did not
+/* The effective class of character `i`, of class `raw`, scanned left to right with `*lastp` the last character LB9 did not
    ignore, with LB9's combining marks marked LB_IGNORED and LB10 applied.
      LB9 "Treat X (CM | ZWJ)* as if it were X. … where X is any line break class except BK, CR, LF, NL, SP, or
        ZW." So a CM or ZWJ takes its base's class and is then ignored by every later rule.
@@ -121,10 +121,9 @@ typedef struct {
    gives that; skipping left over the whole run to SP would make both AL.
    An ignored mark inherits its base's three scan answers, per LB9 ("treat it as if it has the line breaking
    class of the base character in all of the following rules"); no rule reads them there. */
-static void lb_scan_at(const uint32_t *cps, size_t i, const LineBreakScan *s, ptrdiff_t *lastp)
+static void lb_scan_at(LineBreakClass raw, size_t i, const LineBreakScan *s, ptrdiff_t *lastp)
 {
     ptrdiff_t last = *lastp;
-    LineBreakClass raw = line_break_class_of(cps[i]);
     uint8_t c;
 
     if (raw == LB_CLASS_CM || raw == LB_CLASS_ZWJ) {
@@ -413,11 +412,13 @@ static LineBreakAction lb_decide(const uint32_t *cps, const LineBreakScan *s, si
     return LINE_BREAK_OPPORTUNITY;
 }
 
-void line_break_pass_begin(LineBreakPass *p, const uint32_t *cps, size_t count, LineBreakAction *out)
+void line_break_pass_begin(LineBreakPass *p, const uint32_t *cps, const uint8_t *classes, size_t count,
+                           LineBreakAction *out)
 {
     DCHECK(p != NULL && out != NULL, "[UAX14]'s line break actions were asked for with nowhere to write them");
     DCHECK(cps != NULL || count == 0, "a non-empty character sequence was described with a NULL pointer");
     p->cps = cps;
+    p->classes = classes;
     p->count = count;
     p->out = out;
     p->block = NULL;
@@ -461,7 +462,9 @@ void line_break_pass_step(LineBreakPass *p)
     s.numeric = p->numeric;
     s.odd_ri = p->odd_ri;
     if (!p->scanned) {
-        lb_scan_at(p->cps, p->at++, &s, &p->last);
+        LineBreakClass c = p->classes != NULL ? (LineBreakClass)p->classes[p->at] : line_break_class_of(p->cps[p->at]);
+
+        lb_scan_at(c, p->at++, &s, &p->last);
         if (p->at == p->count) { p->scanned = true; p->at = 1; }
         if (p->at != p->count || !p->scanned) return;
     } else {

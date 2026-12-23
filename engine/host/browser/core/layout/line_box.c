@@ -1925,6 +1925,7 @@ static bool lb_fill_band_pull(LbFill *f)
         open.from = n == 0 ? 0 : lines[n - 1].to;
         open.to = text_run_fill_items_taken(&f->dist, &f->m);
         open.size = css_px(0.0);
+        open.hyphenated = false;
         return lb_fill_floats_on_line(f, n, open, open.to, false);
     }
     /* The floats that waited past the run's last line start below it. */
@@ -2896,6 +2897,7 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvaila
         for (j = f->lines[i].from; j < f->lines[i].to; j++) {
             CssPx align, at;
             const HarfBuzzGlyph *hb;
+            const TextRunHyphen *hyphen = NULL;
             size_t k, nh;
             double pen = 0.0;
             bool rtl;
@@ -2908,7 +2910,12 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvaila
             /* css-text-4 §7.3's distribution, read only where a character is placed, so a context whose lines
                all collapsed away never asks `lb_align_offset` for a computed `direction` and `text-align` (a
                crash surface, as core/layout/scrolling_area.c's origin read is). */
-            nh = text_run_measure_item_glyphs(&f->m, j, &hb);
+            if (f->lines[i].hyphenated && j + 1 == f->lines[i].to) {
+                hyphen = text_run_measure_line_hyphen(&f->m, f->lines[i], &hb);
+                nh = hyphen->glyph_n;
+            } else {
+                nh = text_run_measure_item_glyphs(&f->m, j, &hb);
+            }
             if (nh == 0) continue;   /* a character inside a cluster: its cluster's first character draws it */
             align = lb_fill_align(f, style, i);
             /* The cluster's visual left edge on the reordered line (text_run.h's TextRunVisualLine), whose
@@ -2928,8 +2935,9 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvaila
                 v = lb_glyphs_room(v, ng, &cap);
                 v[ng].glyph = g->glyph;
                 v[ng].style = shift_of;
-                v[ng].face = text_run_measure_item_face(&f->m, j);
-                v[ng].synthetic_bold = text_run_measure_item_synthetic_bold(&f->m, j);
+                v[ng].face = hyphen != NULL ? hyphen->face : text_run_measure_item_face(&f->m, j);
+                v[ng].synthetic_bold = hyphen != NULL ? hyphen->synthetic_bold
+                                                      : text_run_measure_item_synthetic_bold(&f->m, j);
                 v[ng].font_size = text_run_measure_item_font_size(&f->m, j);
                 v[ng].origin_x = pen + g->x_offset == 0.0 ? at
                                      : css_px_add(at, css_px((pen + g->x_offset) / 65536.0));
