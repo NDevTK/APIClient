@@ -1135,8 +1135,16 @@ static JSValue cv_message(JSContext *ctx, JSValueConst el, uint32_t flags)
     if (flags & (1u << CV_CUSTOM_ERROR)) return cv_custom_message(ctx, el);
     cv_value_read(ctx, &v, el);
     if (v.unknown && !(flags & (1u << CV_VALUE_MISSING | 1u << CV_PATTERN_MISMATCH))) {
+        JSValue ex = concolic_example_string(ctx, v.val);
+        size_t len = 0;
+        const char *s = JS_IsString(ex) ? JS_ToCStringLen(ctx, &len, ex) : NULL;
+
+        CHECK(s != NULL || !JS_IsString(ex), "constraint validation: OOM reading an unknown value's example");
         op[0] = v.val;
-        m = concolic_new_derived(ctx, "validationMessage", op, 1, JS_UNDEFINED);
+        m = concolic_new_derived(ctx, "validationMessage", op, 1,
+                                 s ? validation_message_of(ctx, cv_elem(el), flags, s, len) : JS_UNDEFINED);
+        if (s) JS_FreeCString(ctx, s);
+        JS_FreeValue(ctx, ex);
     } else {
         m = validation_message_of(ctx, cv_elem(el), flags, v.s, v.len);
     }

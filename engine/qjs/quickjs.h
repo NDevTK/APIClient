@@ -3304,6 +3304,23 @@ typedef enum JSConcolicAbsentAnswer {
     JS_CONCOLIC_ABSENT_ANSWERS_THROW,
 } JSConcolicAbsentAnswer;
 
+/* What a derivation's `example` states where it is no value the operation computed: that the operation answered
+   `undefined`, which JS_UNDEFINED cannot say, or why it has none though every unknown operand holds a primitive one. A
+   development build aborts on a derivation that drops its operands' examples and says neither (concolic_new_derived). */
+#define JS_EXAMPLE_STATEMENTS(X) \
+    X(JS_EXAMPLE_IS_UNDEFINED, "the operation answered undefined over the examples") \
+    X(JS_EXAMPLE_THREW,        "the operation throws over the examples") \
+    X(JS_EXAMPLE_OUTSIDE,      "this path is not the one the examples take") \
+    X(JS_EXAMPLE_OBJECT,       "the answer is an Object or a Symbol, which is not built over the examples") \
+    X(JS_EXAMPLE_IN_BUFFER,    "the example is the bytes its buffer holds, which the unknown stands over") \
+    X(JS_EXAMPLE_UNASKED,      "the answer is another party's and was not asked for")
+typedef enum {
+#define JS_EXAMPLE_STATEMENT_ENUM(id, text) id,
+    JS_EXAMPLE_STATEMENTS(JS_EXAMPLE_STATEMENT_ENUM)
+#undef JS_EXAMPLE_STATEMENT_ENUM
+} JSExampleStatement;
+#define JS_EXAMPLE_STATED(why) JS_MKVAL(JS_TAG_UNINITIALIZED, (why))
+
 typedef struct JSConcolicHooks {
     /* The concatenation or sum of sp[-2] and sp[-1], one of them unknown, both consumed: 0 with the result in
        sp[-2], or -1 with the exception every world throws pending and both slots JS_UNDEFINED. */

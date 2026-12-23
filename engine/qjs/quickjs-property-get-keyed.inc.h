@@ -78,7 +78,8 @@ static JSValue js_ta_get_past_example(JSContext *ctx, JSObject *p, uint32_t idx)
     ops[0] = JS_IsUninitialized(abuf->length_unknown) ? ta->length_unknown : abuf->length_unknown;
     ops[1] = js_ta_byte_index(ctx, ta, (int64_t)idx << size_log2);
     ops[2] = js_int32(1 << size_log2);
-    r = g_concolic.derived(ctx, "10.4.5.17 TypedArrayGetElement past the example", ops, 3, JS_UNDEFINED);
+    r = g_concolic.derived(ctx, "10.4.5.17 TypedArrayGetElement past the example", ops, 3,
+                           JS_EXAMPLE_STATED(JS_EXAMPLE_OUTSIDE));
     DCHECK(!JS_IsUninitialized(r), "a read past an unknown view length derived no unknown");
     JS_FreeValue(ctx, ops[1]);
     return r;

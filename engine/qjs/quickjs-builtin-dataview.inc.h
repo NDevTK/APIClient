@@ -427,7 +427,8 @@ static int js_dv_get_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             ops[3] = JS_NewBool(ctx, little);
             DCHECK(!JS_IsUninitialized(abuf->length_unknown),
                    "a view's length is unknown over a buffer whose length is stated");
-            s->result = g_concolic.derived(ctx, "25.3.1.5 GetViewValue past the example", ops, 4, JS_UNDEFINED);
+            s->result = g_concolic.derived(ctx, "25.3.1.5 GetViewValue past the example", ops, 4,
+                                          JS_EXAMPLE_STATED(JS_EXAMPLE_OUTSIDE));
             return 0;
         }
     } else if (s->index + size > ta->length) {

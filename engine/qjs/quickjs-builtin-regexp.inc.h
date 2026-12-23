@@ -345,7 +345,8 @@ static int js_re_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
            the source. `new RegExp(userInput)` is how a bundle builds a filter out of a parameter, and it ended
            the document at the coercion below. */
         {
-            JSValue c = js_concolic_derive(ctx, step_arg(&s->hdr, 0), "RegExp", JS_UNDEFINED);
+            JSValue c = js_concolic_derive(ctx, step_arg(&s->hdr, 0), "RegExp",
+                                           JS_EXAMPLE_STATED(JS_EXAMPLE_OBJECT));
             if (!JS_IsUninitialized(c)) { s->result = c; return 0; }
         }
         /* A non-object is never a RegExp and reads nothing; anything else asks. The read is its OWN stage

@@ -36,7 +36,7 @@ static JSValue js_boolean_ctor_body(JSContext *ctx, JSValueConst obj_, int argc,
              HOW ITS ABSENCE WOULD SHOW: `new Boolean(x) instanceof Boolean` is false and
              `Object.prototype.toString.call(new Boolean(x))` is not "[object Boolean]", for an `x` this
              engine minted as unknown — where the same two expressions over any concrete `x` answer normally. */
-        c = js_concolic_derive(ctx, argv[0], "new Boolean", JS_UNDEFINED);
+        c = js_concolic_derive(ctx, argv[0], "new Boolean", JS_EXAMPLE_STATED(JS_EXAMPLE_OBJECT));
         DCHECK(!JS_IsUninitialized(c),
                "new Boolean(unknown external input) declined an operand this engine had already recognised as "
                "unknown — the value semantics were installed without their derivation hook");

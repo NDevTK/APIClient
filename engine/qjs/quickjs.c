@@ -16724,7 +16724,7 @@ static JSValue js_concolic_real(JSContext *ctx, JSValue real)
     DCHECK(JS_HasException(ctx), "a model run returned the exception marker with no exception pending — the "
                                  "throw it names is not in the context and cannot be taken out of it");
     JS_FreeValue(ctx, JS_GetException(ctx));
-    return JS_UNDEFINED;
+    return JS_EXAMPLE_STATED(JS_EXAMPLE_THREW);
 }
 
 static JSValue js_concolic_derive(JSContext *ctx, JSValueConst v, const char *op, JSValue real)
@@ -32863,7 +32863,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSValue *cargv;
                     /* take_result is TRUE above because this is a NORMAL completion, not an abrupt one: nothing
                        threw, so the definition's `onerror` (IfAbruptCloseIterator and its kin) must not run. */
-                    if (st == JS_STEP_UNKNOWN) { JS_FreeValue(ctx, r); r = JS_UNDEFINED; }
+                    if (st == JS_STEP_UNKNOWN) {
+                        /* a stated absence is the machine's own; anything else it built is partial */
+                        if (!JS_IsUninitialized(r)) { JS_FreeValue(ctx, r); r = JS_UNDEFINED; }
+                    } else if (JS_IsUndefined(r) && !JS_IsUninitialized(unk)) {
+                        r = JS_EXAMPLE_STATED(JS_EXAMPLE_IS_UNDEFINED);
+                    }
                     if (!JS_IsUninitialized(unk)) r = js_step_unknown_result(ctx, udef, ustage, unk, uops, uops_n, r);
                     /* The completion's type where the definition declares one. An operand returned as itself
                        is of that type on this path only (thisNumberValue returns its argument or throws), so
@@ -78631,7 +78636,7 @@ static JSValue js_ta_moved_value(JSContext *ctx, JSObject *p, JSValueConst index
     ops[0] = (JSValue)index;
     for (int i = 0; i < n; i++) ops[i + 1] = u[i].unknown;
     r = g_concolic.derived(ctx, "23.2.3.6 step 8.14.2 (value is GetValueFromBuffer(buffer, fromByteIndex))",
-                           (JSValueConst *)ops, n + 1, JS_UNDEFINED);
+                           (JSValueConst *)ops, n + 1, JS_EXAMPLE_STATED(JS_EXAMPLE_IN_BUFFER));
     DCHECK(!JS_IsUninitialized(r), "an unknown-index copy derived no unknown moved value");
     js_free(ctx, ops);
     JS_FreeBufferUnknowns(ctx, u, n);
@@ -94516,7 +94521,8 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
         if (arm == PRF_THENABLE_THROWS) {
             /* Step 2.g: the `then` read is abrupt, and RejectPromise takes its value now, with no job. What a
                getter or a Proxy trap threw is unknown, so the reason is derived from the resolution. */
-            JSValue reason = js_concolic_derive(ctx, resolution, "then.throw", JS_UNDEFINED);
+            JSValue reason = js_concolic_derive(ctx, resolution, "then.throw",
+                                                JS_EXAMPLE_STATED(JS_EXAMPLE_OUTSIDE));
 
             DCHECK(!JS_IsUninitialized(reason), "step 2.g's reason was derived from a resolution that is not unknown");
             r = js_promise_resolvefn_settle(ctx, s, reason, true);
@@ -94587,7 +94593,7 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
                    "one's name");
             v = js_concolic_derive(ctx, resolution,
                                    adopt == PRF_ADOPT_REJECT ? "thenable.reject" : "thenable.resolve",
-                                   JS_UNDEFINED);
+                                   JS_EXAMPLE_STATED(JS_EXAMPLE_OUTSIDE));
             kind = JS_NewBool(ctx, adopt == PRF_ADOPT_REJECT);
             args[0] = s->promise;
             args[1] = v;

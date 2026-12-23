@@ -28,7 +28,7 @@ static JSValue js_num_ctor_unknown(JSContext *ctx, JSValueConst nt, JSValueConst
         g_concolic.arith(ctx, slot + 1, JS_CARITH_PLUS, 1);
         return slot[0];
     }
-    c = js_concolic_derive(ctx, v, "new Number", JS_UNDEFINED);
+    c = js_concolic_derive(ctx, v, "new Number", JS_EXAMPLE_STATED(JS_EXAMPLE_OBJECT));
     DCHECK(!JS_IsUninitialized(c),
            "new Number(unknown external input) declined an operand this engine had already recognised as "
            "unknown — the value semantics were installed without their derivation hook");
