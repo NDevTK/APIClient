@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include <lexbor/dom/dom.h>
+#include "core/css/css_defaulting.h"
 #include "core/css/rule_set.h"
 #include "quickjs.h"
 
@@ -30,6 +31,9 @@ void cssom_init(JSContext *ctx);
 char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
 /* The same, borrowed from the element's cascaded style until its record lets it go. */
 const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name);
+/* The same once the values that won with substitution functions in them became these roll-back keywords, in the order they
+   won (css_cascaded_style_rolled_back). Owned. */
+char *cssom_cascaded_rolled_back(lxb_dom_element_t *el, const char *name, const CssRollback *replaced, unsigned n);
 /* The properties of `el` with a cascaded value, one a call, as css_cascaded_style_next enumerates them. */
 bool cssom_cascaded_next(lxb_dom_element_t *el, uint32_t *at, const char **name);
 /* What a change of an element state a pseudo-class matches on can reach: no style, styles of which no layout question reads
