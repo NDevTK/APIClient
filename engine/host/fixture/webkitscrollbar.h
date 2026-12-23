@@ -54,7 +54,7 @@ static const char HTML_WEBKITSCROLLBAR[] =
     "g?v='+encodeURIComponent(o));fetch('/api/wk/s?v='+encodeURIComponent(['::-webkit-scrollbar','::-webkit-scrollbar-thumb"
     ":hover','::-webkit-scrollbar-button:start:decrement','::-webkit-scrollbar-track-piece','::-webkit-scrollbar-corner',':"
     ":-webkit-resizer','::-webkit-scrollbar:horizontal','::-webkit-scrollbar-thumb:nope','::-webkit-scrollbar-nope'].map(fu"
-    "nction(p){return CSS.supports('selector('+p+')')})))Y.textContent='.s::-webkit-scrollbar{width:9px;height:9px}.s::-web"
+    "nction(p){return CSS.supports('selector('+p+')')})));Y.textContent='.s::-webkit-scrollbar{width:9px;height:9px}.s::-web"
     "kit-scrollbar-button{height:9px;width:9px;background:url(/api/wk/button?v=1)}.s::-webkit-scrollbar-thumb:vertical{back"
     "ground-image:url(/api/wk/thumb?v=1)}.s::-webkit-scrollbar-corner{background:url(/api/wk/corner?v=1)}p::-webkit-scrollb"
     "ar{background:url(/api/wk/none?v=1)}.s::-webkit-scrollbar-thumb:hover{background-image:url(/api/wk/hover?v=1)}';D.inne"

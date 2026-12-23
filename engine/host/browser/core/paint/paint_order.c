@@ -222,11 +222,15 @@ static bool po_offers_content(lxb_dom_element_t *el)
     return !table_box_kind_is_internal(k) || k == TABLE_BOX_CELL;
 }
 
+/* What is in a replaced element is not in the box tree (CSS 2.2 §3.1): an `svg`'s `text` is SVG's to paint. */
+static bool po_holds_no_boxes(lxb_dom_element_t *el) { return replaced_element_of(el).replaced; }
+
 static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
 {
     lxb_dom_node_t *root = lxb_dom_interface_node(context_el);
     lxb_dom_node_t *n;
 
+    if (po_holds_no_boxes(context_el)) return;
     for (n = po_next(root, root, false); n != NULL; ) {
         lxb_dom_element_t *el;
         StackingLayer layer;
@@ -296,8 +300,7 @@ static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
             report = !skip;
             break;
         }
-        /* What is in a replaced element is not in the box tree (CSS 2.2 §3.1): an `svg`'s `text` is SVG's to paint. */
-        if (replaced_element_of(el).replaced) skip = true;
+        skip = skip || po_holds_no_boxes(el);
         if (report) po_push(out, el);
         n = po_next(n, root, skip);
     }
