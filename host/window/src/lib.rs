@@ -203,14 +203,14 @@ pub enum Waker {
     Platform(EventLoopProxy<Wake>),
     /// The loop of a window with no screen (scripted.rs).
     #[doc(hidden)]
-    Scripted(std::sync::mpsc::Sender<Wake>),
+    Scripted(std::sync::mpsc::Sender<scripted::Told>),
 }
 
 impl Waker {
     fn send(&self, wake: Wake) -> bool {
         match self {
             Waker::Platform(p) => p.send_event(wake).is_ok(),
-            Waker::Scripted(s) => s.send(wake).is_ok(),
+            Waker::Scripted(s) => s.send(scripted::Told::Wake(wake)).is_ok(),
         }
     }
 
