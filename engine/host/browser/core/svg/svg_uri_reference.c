@@ -6,6 +6,7 @@
 #include <lexbor/dom/interfaces/node.h>
 
 #include "check.h"
+#include "core/dom/attr_list.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
@@ -20,6 +21,15 @@ char *svg_uri_reference_href(lxb_dom_element_t *el)
     char *href = svg_attr(el, "href");
 
     return href != NULL ? href : svg_attr(el, "xlink:href");
+}
+
+const char *svg_uri_reference_href_name(lxb_dom_element_t *el)
+{
+    lxb_dom_attr_t *a = dom_attr_get_ns(el, NULL, "href");
+    size_t n = 0;
+
+    if (a == NULL) a = dom_attr_get_ns(el, "http://www.w3.org/1999/xlink", "href");
+    return a != NULL ? (const char *)lxb_dom_attr_qualified_name(a, &n) : NULL;
 }
 
 /* §16.1.7.4's first element in tree order of `doc` whose ID is the `n` bytes of `id`. */

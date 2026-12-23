@@ -54,6 +54,7 @@
 #include <stdio.h>
 #include <unistd.h>   /* getentropy, the analysis marker's source */
 #include "core/dom/node_interface.h"   /* dom_document_create, where a Document is made */
+#include "core/html/html_base_element.h"   /* which element decides a relative address's host */
 #include "core/html/html_parse.h"      /* html_parse_document, which owns the tokens it produces */
 #include "solver/hash_index.h"
 #include "solver/input_map.h"
@@ -4262,7 +4263,6 @@ void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const 
     JS_FreeValue(ctx, body);
     free(rs);
 }
-bool solve_url_sink(JSContext *ctx, JSValueConst arg) { return solve_url_sink_of(ctx, arg, solve_write_site_here(ctx)); }
 bool solve_url_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     ThreadWorkAnalysis a;
     const Flow *f = flow_running();
@@ -4285,9 +4285,14 @@ void solve_html_sink(JSContext *ctx, JSValueConst arg) {
 }
 void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at) {
     ThreadWorkAnalysis a;
+    JSValue by_base;
 
     thread_work_analysis_begin(&a);
-    request_sink_at(ctx, url, base, at);
+    /* A relative address is requested from where the base element says, whose own address is read against the document's. */
+    by_base = html_base_element_decides(ctx, url);
+    if (JS_IsUndefined(by_base)) request_sink_at(ctx, url, base, at);
+    else request_sink_at(ctx, by_base, document_fallback_base_url_of(document_associated(ctx)), at);
+    JS_FreeValue(ctx, by_base);
     thread_work_analysis_end(&a);
 }
 void solve_request_parked(JSContext *ctx, const FetchRequest *req) {

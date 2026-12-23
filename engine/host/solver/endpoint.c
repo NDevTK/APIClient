@@ -21,6 +21,7 @@
 #include "solver/solve.h"            /* the request class an attacker-chosen host is handed to */
 #include "core/dom/document.h"       /* the base an address prefix is parsed against */
 #include "core/url/url.h"
+#include "core/html/html_base_element.h"   /* the base element that decides a relative address's host */
 #include "core/url/origin.h"          /* the origin a destination is compared by */
 #include "core/fetch/fetch.h"         /* Fetch's same-origin test over an unknown address */
 #include "core/fetch/headers.h"       /* Fetch's comparison of header names */
@@ -3342,6 +3343,25 @@ void endpoint_candidate_request(JSContext *ctx, JSValueConst url, int door, Solv
         solve_request_sink(ctx, url, document_base_url(ctx), at);
 }
 
+/* Whether the host of the request for `url` is an attacker source's to decide through the document's base element: the
+   request class's then, by the rule the mint states for an address of its own, and no endpoint of the app. */
+static int sent_where_base_says(JSContext *ctx, JSValueConst url, SolveWriteSite at) {
+    JSValue by_base = html_base_element_decides(ctx, url);
+    const char *root = concolic_root_c(by_base);
+    const int theirs = root && concolic_root_delivered_all(root) &&
+                       url_unknown_host_open(ctx, by_base, document_fallback_base_url_of(document_associated(ctx)));
+
+    JS_FreeValue(ctx, by_base);
+    if (!theirs) return 0;
+    if (flow_running() && attack_reaches(flow_running())) {
+        g_ask_origin_finding++;
+        solve_request_sink(ctx, url, document_base_url(ctx), at);
+    } else {
+        g_ask_origin_driven++;
+    }
+    return 1;
+}
+
 void endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
                      const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
                      int door, int creds) {
@@ -3537,6 +3557,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
         endpoint_candidate_request(ctx, url, door, at);
         return;
     }
+    if (door_sends_request(door) && sent_where_base_says(ctx, url, at)) return;
     /* Whether this sighting's address was one the run had determined, read once here from the value the display
        spelling is taken from: the merge arm and the mint both need it, the value is borrowed for this call, and
        nothing below holds the JSValue. */
