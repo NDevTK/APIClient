@@ -103,7 +103,7 @@ bool intersection_observer_frame_shown(JSContext *ctx, lxb_dom_element_t *contai
 typedef struct IoUpdateWalk {
     struct LayoutJob *job;   /* owned; NULL while no walk is under way */
     uint32_t o, t, k;
-    uint8_t  phase, ask, holds;
+    uint8_t  phase, ask, answered, holds;   /* the ask put to the fork, or answered with `holds` and not yet read */
     JSValue  pred;
     /* An implicit-root observer at a local root under a peer asks the peer once per update (intersection_observer.c's
        io_peer_ask): `peer` is where that ask stands, `req` its rendezvous and `peer_rect` the answer. */

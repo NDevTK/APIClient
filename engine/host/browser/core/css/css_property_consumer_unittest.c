@@ -12,8 +12,9 @@ static void css_property_consumer_selftest(void)
 {
     static const struct { const char *condition; bool holds; } CASE[] = {
         { "(display: grid)", true }, { "(text-shadow: 1px 1px red)", true }, { "(cursor: pointer)", true },
-        { "(mix-blend-mode: multiply)", false }, { "(backdrop-filter: blur(1px))", false },
-        { "(backdrop-filter: blur(1px)) or (display: grid)", true }, { "not (clip-path: circle())", true },
+        { "(mix-blend-mode: multiply)", true }, { "(text-combine-upright: all)", false },
+        { "(text-combine-upright: all) or (display: grid)", true }, { "not (text-combine-upright: all)", true },
+        { "(clip-path: circle())", true },
         { "(transition: opacity 1s)", true }, { "(text-shadow: bogus)", false }, { "(mask-type: bogus)", false },
     };
     size_t i;

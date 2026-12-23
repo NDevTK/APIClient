@@ -292,6 +292,16 @@ static uint32_t dp_tiles(const void *r)
     DCHECK(f->dl.tile_cap == f->dl.tile_n, "a published frame's tiles hold spare capacity — document_paint_finish seals them");
     return (uint32_t)f->dl.tile_n;
 }
+static uint32_t dp_effects(const void *r)
+{
+    const DocumentPaintFrame *f = r;
+    DCHECK(f->dl.effect_cap == f->dl.effect_n, "a published frame's effects hold spare capacity — document_paint_finish seals them");
+    return (uint32_t)f->dl.effect_n;
+}
+/* A display list's arrays are the seven the fields below name; one more owes a field and a shrink in display_list_seal, or a
+   copied frame keeps the original's. */
+_Static_assert(offsetof(DisplayList, clip) == 7 * 3 * sizeof(size_t) + sizeof(size_t),
+               "DisplayList's arrays changed and DP_FRAME_FIELDS did not");
 static uint32_t dp_title_bytes(const void *r)
 {
     return ((const DocumentPaintFrame *)r)->title_n;
@@ -310,12 +320,15 @@ static const JSRecordField DP_FRAME_FIELDS[] = {
       dp_rounded_clips, NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, tile), JS_REC_POD_ARRAY, sizeof(DisplayTile), dp_tiles,
       NULL },
+    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, effect), JS_REC_POD_ARRAY, sizeof(FilterEffect), dp_effects,
+      NULL },
     { offsetof(DocumentPaintFrame, walk), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, ctx), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, root), JS_REC_NULL, 0, NULL, NULL },
 };
 const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT = {
-    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS, 10, NULL
+    sizeof(DocumentPaintFrame), NULL, 0, DP_FRAME_FIELDS,
+    sizeof DP_FRAME_FIELDS / sizeof DP_FRAME_FIELDS[0], NULL
 };
 
 bool document_paint_finished(const DocumentPaintFrame *f)

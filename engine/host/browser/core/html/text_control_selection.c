@@ -296,7 +296,7 @@ static void tcs_store_offset(JSContext *ctx, lxb_dom_element_t *el, const char *
     tcs_slot_drop(ctx, lxb_dom_interface_node(el), TCS_GOAL);
     node_internal_slot_set(ctx, lxb_dom_interface_node(el), slot, n);
     JS_FreeValue(ctx, n);
-    visual_update_element_changed(el);
+    visual_update_element_ink_changed(el);
 }
 
 /* ---- §4.10.20's `select` event ---------------------------------------------------------------------------- */
@@ -1013,7 +1013,7 @@ void text_control_selection_set_inner_scroll(JSContext *ctx, lxb_dom_element_t *
     v = JS_NewFloat64(ctx, x);
     node_internal_slot_set(ctx, lxb_dom_interface_node(el), TCS_SCROLL, v);
     JS_FreeValue(ctx, v);
-    visual_update_element_changed(el);
+    visual_update_element_ink_changed(el);
 }
 
 void text_control_selection_caret(JSContext *ctx, JSValueConst wrap, TextControlCaret *out)
@@ -1065,7 +1065,7 @@ bool text_control_selection_person_select(JSContext *ctx, JSValueConst wrap, con
     } else {
         tcs_slot_drop(ctx, n, TCS_GOAL);
     }
-    visual_update_element_changed(lxb_dom_interface_element(n));
+    visual_update_element_ink_changed(lxb_dom_interface_element(n));
     return changed;
 }
 

@@ -18,16 +18,20 @@
 char *css_filter_specified(const char *value);
 
 /* filter-effects-1 §6.2's computed value of a specified value `css_filter_specified` produced: omitted
-   arguments included at their defaults, lengths absolutized through core/css/css_length.h, and a drop-shadow's
-   colour first. OWNED. */
+   arguments included at their defaults, lengths absolutized through core/css/css_length.h, percentages as numbers,
+   angles in degrees and a drop-shadow's colour first. OWNED. */
 char *css_filter_computed(JSContext *realm, const CssFontMetrics *font, const char *specified);
 
-/* The effects of a specified value `css_filter_specified` produced, in the order they apply, lengths against `font`;
+/* `computed` with each `currentcolor` the used `color` `*current`, as Chrome 159.0.8154.112's getComputedStyle() answers. OWNED. */
+char *css_filter_resolved(const char *computed, const CssColor *current);
+
+/* The effects of a specified or computed value `css_filter_specified` produced, in the order they apply, lengths against `font`
+   and `currentcolor`, an omitted colour, `*current` (black for NULL, where no element's `color` is asked);
    lexbor_malloc'd, `*n` of them, and NULL for none.
-   Named residual. Not covered: `url()` and `src()`, which apply nothing here, and a percentage or an angle that is a math
-   function, which takes the function's default. Next diff builds: core/svg's filter element as effects. Absence shows as:
-   `ctx.filter = "url(#goo)"` painting the shape unfiltered. */
-FilterEffect *css_filter_effects(JSContext *realm, const CssFontMetrics *font, const char *specified, uint32_t *n);
+   Named residual. Not covered: `url()` and `src()`, which apply nothing here. Next diff builds: core/svg's filter element as
+   effects. Absence shows as: `ctx.filter = "url(#goo)"` painting the shape unfiltered. */
+FilterEffect *css_filter_effects(JSContext *realm, const CssFontMetrics *font, const char *specified, const CssColor *current,
+                                 uint32_t *n);
 
 /* Whether a computed value is `none`, the value that applies no filter and forms no stacking context. */
 bool css_filter_is_none(const char *computed);

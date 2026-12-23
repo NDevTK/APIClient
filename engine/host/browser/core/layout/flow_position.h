@@ -88,12 +88,6 @@ CssPx flow_content_inset(lxb_dom_element_t *el, bool vertical);
    each axis. False ("not yet") as `flow_border_box_origin_ask` answers it. */
 bool flow_content_origin_ask(lxb_dom_element_t *el, FlowPoint *out);
 
-/* The top-left corner of CSS 2.1 §17.2.1's anonymous cell `cell`'s border box, which is its content box (its edges
-   are zero or crash, core/layout/table_column_width.h's `table_anonymous_cell_edges`): §17.5's rule 5 over the
-   rectangle `cell` holds, as an element cell is placed. `cell` is a cell of a grid of `table`
-   (core/layout/table_grid.h). False ("not yet") as `flow_border_box_origin_ask` answers it. */
-bool flow_anonymous_cell_origin_ask(TableRef table, const TableGridCell *cell, FlowPoint *out);
-
 /* CSS 2.2 §9.4.1's horizontal rule for in-flow block-level `el`: the distance from its containing block's left
    content edge to its left border edge, over that block's used width and `direction`. */
 CssPx flow_block_inline_offset(lxb_dom_element_t *el);
@@ -143,26 +137,19 @@ typedef struct {
     CssPx x, y, width, height;
 } FlowRect;
 
-/* Every border area of a box on a line, in content order, in the ICB's space. Answers the count (never zero;
- * exactly one for an atomic inline-level box, "a single opaque box") and stores a newly allocated array at
- * `*out`, which the caller owns and must free (layout_job_scratch_free).
- *
- * An inline box can have several: "when an inline box exceeds the width of a line box, it is split into
- * several boxes and these boxes are distributed across several line boxes" (CSS 2 §9.4.2), and CSSOM View §6
- * "Extensions to the Element Interface"'s getClientRects() returns "one for each box fragment".
- * `flow_border_box_origin` answers from `*out[0]`, so the reported corner and the first rectangle agree.
- *
- * It answers full rectangles: a non-replaced inline box's inline extent is its fragment's run on that line (not
- * §10.3.1's `width`, which "does not apply") and its block extent is §10.6.1's content area, both from
- * core/layout/line_box.h. A replaced element's rectangle is composed by core/dom/element_view.c from §10.3.2
- * and §10.6.2's used sizes at this file's origin; line_box.c asserts its fragment's inline extent against
- * §10.3.2's used border edge, so the two routes check each other.
- * `el` must be a box on a line (`inline` or `inline-block`, in normal flow, `horizontal-tb`). */
-size_t flow_inline_fragment_rects(lxb_dom_element_t *el, FlowRect **out);
+/* Every border area of a box on a line, in content order, in the ICB's space. Answers the count (never zero; exactly one for an
+ * atomic inline-level box, "a single opaque box") and stores a newly allocated array at `*out`, which the caller owns and frees
+ * (layout_job_scratch_free). An inline box has one on each line box it is split across (CSS 2 §9.4.2), and one that a
+ * block-level box breaks has that box's rectangle between the two sides (line_box.h's `line_box_inline_boxes_ask`), which is
+ * CSSOM View §6's getClientRects(): "one for each box fragment". `flow_border_box_origin` answers from `*out[0]`.
+ * A non-replaced inline box's rectangle is its fragment's run on that line by §10.6.1's content area, `width` not applying; a
+ * replaced element's is composed by core/dom/element_view.c from its used sizes at this file's origin, and line_box.c asserts
+ * the two agree. `el` must be a box on a line (`inline` or `inline-block`, in normal flow, `horizontal-tb`). */
+size_t flow_inline_box_rects(lxb_dom_element_t *el, FlowRect **out);
 
 /* The same rectangles without a drive of their own: false ("not yet") when the establishing context or its
    origin deferred a question, with nothing stored; true with the array at `*out` and its count at `*count`. */
-bool flow_inline_fragment_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *count);
+bool flow_inline_box_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *count);
 
 /* CSSOM View §9's rectangles for Text node `text` over code units `[start, end)` (core/layout/line_box.h's
    `line_box_text_fragments_ask`) in the same space. The count may be zero; the array is newly allocated and

@@ -21,7 +21,8 @@ use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::monitor::MonitorHandle;
-use winit::window::{CursorIcon, Window, WindowId};
+pub use winit::window::CursorIcon;
+use winit::window::{CustomCursor, Window, WindowId};
 
 /// The window the host opens, maximised on the primary monitor.
 pub struct Spec {
@@ -159,12 +160,23 @@ pub struct Key {
     pub text: String,
 }
 
-/// The pointer's looks, named as CSS UI §5.1.1 Styling the Cursor: the cursor property names them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the pointer looks like.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cursor {
-    Default,
-    /// `col-resize`.
-    ColumnResize,
+    /// One of CSS UI §5.1.1.1 Predefined Cursors, named as it names them.
+    Named(CursorIcon),
+    /// That section's `none`.
+    Hidden,
+    Image(std::sync::Arc<CursorImage>),
+}
+
+/// A cursor image in window pixels, as non-premultiplied RGBA, with the pixel that points.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CursorImage {
+    pub width: u16,
+    pub height: u16,
+    pub hot: (u16, u16),
+    pub rgba: Vec<u8>,
 }
 
 /// What the zone's UI does with the window. Every method runs on the event loop's thread.
@@ -244,6 +256,31 @@ struct App<S: Shell> {
     shell: S,
     open: Option<Open>,
     keys: Keys,
+    /// The cursor the window has.
+    cursor: Cursor,
+}
+
+impl<S: Shell> App<S> {
+    /// The pointer looks as the shell says it does now.
+    fn dress(&mut self, el: &ActiveEventLoop) {
+        let Some(o) = &self.open else { return };
+        let now = self.shell.cursor();
+        if now == self.cursor {
+            return;
+        }
+        o.window.set_cursor_visible(now != Cursor::Hidden);
+        match &now {
+            Cursor::Named(icon) => o.window.set_cursor(*icon),
+            Cursor::Hidden => {}
+            Cursor::Image(i) => {
+                let (x, y) = i.hot;
+                let drawn = CustomCursor::from_rgba(i.rgba.clone(), i.width, i.height, x, y)
+                    .unwrap_or_else(|e| panic!("a cursor image that is none was shown: {e}"));
+                o.window.set_cursor(el.create_custom_cursor(drawn));
+            }
+        }
+        self.cursor = now;
+    }
 }
 
 impl<S: Shell> ApplicationHandler<Wake> for App<S> {
@@ -282,6 +319,7 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                 {
                     o.window.request_redraw();
                 }
+                self.dress(el);
             }
             Wake::Raise => {
                 if let Some(o) = &self.open {
@@ -382,15 +420,12 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
             _ => return,
         };
         let repaint = self.shell.input(input);
-        if let Some(o) = &self.open {
-            o.window.set_cursor(match self.shell.cursor() {
-                Cursor::Default => CursorIcon::Default,
-                Cursor::ColumnResize => CursorIcon::ColResize,
-            });
-            if repaint {
-                o.window.request_redraw();
-            }
+        if let Some(o) = &self.open
+            && repaint
+        {
+            o.window.request_redraw();
         }
+        self.dress(el);
     }
 }
 
@@ -424,6 +459,7 @@ pub fn run<S: Shell>(spec: Spec, make: impl FnOnce(Waker) -> S) {
         shell,
         open: None,
         keys: Keys::new(),
+        cursor: Cursor::Named(CursorIcon::Default),
     };
     el.run_app(&mut app)
         .unwrap_or_else(|e| panic!("the window's event loop failed: {e}"));

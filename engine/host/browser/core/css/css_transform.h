@@ -42,14 +42,20 @@ bool css_transform_is_transformable(lxb_dom_element_t *el);
 /* The first category alone: a transformable element "whose layout is governed by the CSS box model". */
 bool css_transform_is_css_box_transformable(lxb_dom_element_t *el);
 
-/* css-transforms-2 §6 "Current Transformation Matrix"'s steps 3 to 7 as one list, in its order: translate,
-   rotate and scale, then each function of `transform`. Step 6's offset is not a property this engine has. TRUE
-   with `*out` owned by the caller (release it with `css_transform_list_free`); FALSE writing an empty list
-   when all four are `none`. */
-bool css_transform_composed_list(lxb_dom_element_t *el, CssTransformList *out);
+/* css-transforms-2 §6 "Current Transformation Matrix"'s steps 3 to 7 in its order: the functions of translate, rotate
+   and scale that are not `none`, then those of `transform`, NULL for `none`. Step 6's offset is not a property this
+   engine has. Borrowed from the element's computed style. */
+typedef struct {
+    const CssTransformFunction *own[3];
+    size_t                      own_n;
+    const CssTransformList     *list;
+} CssTransformOperations;
+
+/* `el`'s, false when all four are `none`. */
+bool css_transform_operations(lxb_dom_element_t *el, CssTransformOperations *out);
 
 /* §2 Terminology's TRANSFORMED ELEMENT — "an element with a computed value other than none for the transform
-   property" — over the list above: css-transforms-2 §5 gives every value but `none` of translate, rotate and
+   property" — over the functions above: css-transforms-2 §5 gives every value but `none` of translate, rotate and
    scale the same effects "per usual for transforms". */
 bool css_transform_is_transformed(lxb_dom_element_t *el);
 

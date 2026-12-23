@@ -38,6 +38,9 @@ bool svg_geometry_viewbox(lxb_dom_element_t *el, double vb[4]);
 bool svg_geometry_renderable(lxb_dom_element_t *el);
 bool svg_geometry_is_shape(lxb_dom_element_t *el);
 
+/* The path data `d` (SVG 2 §9.3) appended to `p`, an arc as cubics, up to its first error. */
+void svg_geometry_path_data(const char *d, RasterPath *p);
+
 /* Shape `el`'s equivalent path into `p`, in its user units against a viewport of `vw` by `vh`. False when the
    shape is not rendered (a zero or negative size, or no path data). */
 bool svg_geometry_equivalent_path(lxb_dom_element_t *el, double vw, double vh, RasterPath *p);

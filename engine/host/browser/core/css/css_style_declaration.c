@@ -148,6 +148,7 @@
 #include "core/css/css_legacy_name_alias.h"
 #include "core/css/css_transition_shorthand.h"
 #include "core/css/css_background_shorthand.h"
+#include "core/css/css_mask_shorthand.h"
 #include "core/css/css_shipped_property.h"
 #include "core/css/css_property_consumer.h"
 #include "core/css/css_shorthand.h"
@@ -2063,6 +2064,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
    second build. The bracket asserting the two do not nest is at the call, in `cssom_cascaded_value`, where the
    ordering that keeps them apart is written. */
 STATIC_ACTIVATION static bool g_collecting_sheets = false;
+bool cssom_match_is_building(void) { return g_collecting_sheets; }
 
 /* The UA origin's pseudo-element rules: HTML §15.3.4 Phrasing content's `q::before { content: open-quote; }` and
    `q::after { content: close-quote; }`, which Chrome 155.0.8059.84's html.css also declares, and html.css's
@@ -2141,12 +2143,14 @@ static bool cssd_pseudo_is_boxed(lxb_css_selector_pseudo_element_id_t id)
 
 /* The element whose rules style `subject`, the pseudo-element of it they name or __UNDEF, and for a use element's instance the
    root of the tree it is matched in: a pseudo-element's rules are matched on its originating element, and an instance's on the
-   element it copies, inside its tree. */
+   element it copies, inside its tree. No rule styles an anonymous cell, whose tree is its container's. */
 static lxb_dom_element_t *cssd_match_origin(lxb_dom_element_t *subject, lxb_css_selector_pseudo_element_id_t *pseudo,
                                             const lxb_dom_node_t **tree_root)
 {
-    const PseudoElement *pe = pseudo_element_from(subject);
+    const PseudoElement *pe = pseudo_element_anonymous_cell(subject);
 
+    if (pe != NULL) subject = pe->originating;
+    pe = pseudo_element_from(subject);
     *pseudo = pe != NULL ? pe->id : LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
     *tree_root = pe != NULL && pe->corresponding != NULL ? lxb_dom_interface_node(pe->tree_root) : NULL;
     return pe == NULL ? subject : pe->corresponding != NULL ? pe->corresponding : pe->originating;
@@ -2236,6 +2240,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     const bool element = pseudo_element_from(subject) == NULL;
     uint32_t nscopes;
     const CssMatchScope *scopes = css_match_result_scopes(m, &nscopes);
+    const uint32_t matched = pseudo_element_anonymous_cell(subject) != NULL ? 0 : nscopes;
     CssMatchPosition *at = css_match_result_position(m);
     uint64_t tested = 0, declared = 0, steps = at->begun ? 0 : THREAD_WORK_SELECTOR_STEPS_PER_ELEMENT;
     bool closed = false, collecting = false, parked;
@@ -2245,7 +2250,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
 
     thread_work_begin(&tw);
     at->begun = true;
-    for (; at->scope < nscopes; at->scope++, at->sheet = 0) {
+    for (; at->scope < matched; at->scope++, at->sheet = 0) {
     const CssMatchScope *on = &scopes[at->scope];
     const CssAuthorSheets *sheets = on->sheets;
 
@@ -3953,6 +3958,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     cssd_form_set(f, "text-align", "start", false);
     if (textarea) {
         cssd_form_set(f, "white-space", "pre-wrap", false);
+        cssd_form_set(f, "overflow-wrap", "break-word", false);
         cssd_form_set(f, "font-family", "monospace", false);
         cssd_form_border(f, "1px", "solid", FIELD_BORDER);
         cssd_form_set(f, "background-color", "Field", false);
@@ -4390,12 +4396,52 @@ static const char *cssd_ua_svg_transform_origin(lxb_dom_element_t *el, const lxb
     return plen == 13 && memcmp(ptag, "foreignObject", 13) == 0 ? NULL : "0 0";
 }
 
+/* The `cursor` of Chrome 159.0.8154.112's own sheet, by getComputedStyle: a link's, and the controls'; NULL for no rule. */
+static const char *cssd_ua_cursor(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
+{
+    lxb_dom_node_t *node = lxb_dom_interface_node(el);
+    bool text = false, kind;
+
+    if (node->ns != LXB_NS_HTML) return NULL;
+    if (cssd_ua_any_link(el, tag, taglen)) return "pointer";
+    switch (node->local_name) {
+    case LXB_TAG_TEXTAREA:
+        text = true;
+        break;
+    case LXB_TAG_BUTTON:
+    case LXB_TAG_SELECT:
+    case LXB_TAG_LABEL:
+        return "default";
+    case LXB_TAG_INPUT:
+        switch (html_form_input_state(node)) {
+        case INPUT_STATE_IMAGE:
+            return "pointer";
+        case INPUT_STATE_TEXT:
+        case INPUT_STATE_SEARCH:
+        case INPUT_STATE_TEL:
+        case INPUT_STATE_URL:
+        case INPUT_STATE_EMAIL:
+        case INPUT_STATE_PASSWORD:
+        case INPUT_STATE_NUMBER:
+            text = true;
+            break;
+        default:
+            break;
+        }
+        break;
+    default:
+        return NULL;
+    }
+    return text && !html_element_actually_disabled(document_active_realm_of(lxb_dom_interface_node(node->owner_document)),
+                                                   node, &kind) ? "text" : "default";
+}
+
 static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq)
 {
     size_t n = 0;
     const lxb_char_t *tag = lxb_dom_element_local_name(el, &n);
     const lxb_dom_node_t *document = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
-    const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi;
+    const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi, *cursor;
     bool display_important = false, table_display = false;
     CssdUaForm form;
     uint32_t k = 0;
@@ -4478,6 +4524,8 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     "underline");
     }
+    cursor = cssd_ua_cursor(el, tag, n);
+    if (cursor != NULL) css_cascaded_style_add_held(s, "cursor", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, cursor);
     svg_origin = cssd_ua_svg_transform_origin(el, tag, n);
     if (svg_origin != NULL)
         css_cascaded_style_add_held(s, "transform-origin", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
@@ -4796,6 +4844,19 @@ char *cssom_initial_value(const char *name)
             return out;
         }
     }
+    /* css-masking-1's eight, whose `Initial:` lines core/css/css_mask_shorthand.c states. */
+    {
+        const char *mk = css_mask_shorthand_initial(name);
+
+        if (mk != NULL) {
+            char *out = reclaim_strdup(mk);
+
+            DCHECK(e == NULL, "a mask longhand is also in lexbor's property registry; delete the value from "
+                              "core/css/css_mask_shorthand.c's MK_INITIAL");
+            CHECK(out != NULL, "cssom: OOM copying an initial value");
+            return out;
+        }
+    }
     /* CSS Animations 1 §4's eight, whose `Initial:` lines core/css/css_animation_shorthand.c states. */
     {
         const char *an = css_animation_shorthand_initial(name);
@@ -4874,8 +4935,10 @@ static CssAuthorSheets *cssd_author_sheets(lxb_dom_node_t *root, bool rests)
    no tree, or that of the element an instance copies (core/dom/pseudo_element.h). */
 static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
 {
-    const PseudoElement *pe = pseudo_element_from(el);
+    const PseudoElement *pe = pseudo_element_anonymous_cell(el);
 
+    if (pe != NULL) el = pe->originating;
+    pe = pseudo_element_from(el);
     return node_root(lxb_dom_interface_node(pe == NULL ? el : pe->corresponding != NULL ? pe->corresponding : pe->originating));
 }
 
@@ -5129,7 +5192,9 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
        Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (::backdrop and
        ::placeholder). Next diff: their rows in UA_PSEUDO. Its
        absence shows as a pseudo-element's UA-declared property answering its inherited or initial value. */
-    if (pseudo_element_from(el) != NULL && pseudo_element_from(el)->corresponding == NULL) {
+    if (pseudo_element_anonymous_cell(el) != NULL) {
+        css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, ++seq, 0, "table-cell");
+    } else if (pseudo_element_from(el) != NULL && pseudo_element_from(el)->corresponding == NULL) {
         cssd_ua_pseudo_collect(el, s, ++seq);
     } else {
         const PseudoElement *pe = pseudo_element_from(el);
@@ -5268,10 +5333,8 @@ static CssCascadedStyle *cssd_cascaded_style_of(lxb_dom_element_t *el)
    value — the declaration that won — which is not yet the computed value and is not yet CSSOM §9's resolved
    value; css_computed_value.c owns both of those steps. NULL is "no declaration won", which css-cascade-5 §7.1
    and §7.2 are written for; §7.3's cascade-dependent keywords are discharged inside the sort. */
-char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
+const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name)
 {
-    const char *v;
-
     DCHECK(g_ready, "the cascade was resolved before cssom_init built the CSS parser it parses every layer "
                     "with — the component is initialised with the DOM, so a caller reaching it first is a "
                     "component ordered ahead of the browser's own setup");
@@ -5285,7 +5348,13 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
             "the cascade was asked for `%s`, a name outside CSSOM §2's supported set; a block of properties drops "
             "a declaration of such a name (cssd_decls_collect_declaration), so the read can only answer NULL. "
             "Build the property, or read the supported name it stands for", name);
-    v = css_cascaded_style_value(cssd_cascaded_style_of(el), name);
+    return css_cascaded_style_value(cssd_cascaded_style_of(el), name);
+}
+
+char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
+{
+    const char *v = cssom_cascaded_borrowed(el, name);
+
     return v != NULL ? cssd_strdup(v) : NULL;
 }
 
@@ -6548,7 +6617,7 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     if (s->job == NULL) {
         rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
         if (rc) return rc;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);
@@ -6995,6 +7064,8 @@ static void cssd_own_init(void)
         cssd_own_add(CSSD_INITIAL_UNREGISTERED[i].name);
     for (i = 0; i < CSS_BACKGROUND_SHORTHAND_N; i++)
         cssd_own_add(CSS_BACKGROUND_SHORTHAND_LONGHANDS[i]);
+    for (i = 0; i < CSS_MASK_SHORTHAND_N; i++)
+        cssd_own_add(CSS_MASK_SHORTHAND_LONGHANDS[i]);
     for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
         cssd_own_add(CSS_ANIMATION_SHORTHAND_LONGHANDS[i]);
     for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++)
@@ -7135,6 +7206,10 @@ const char *cssom_supported_css_property_named(const char *name)
     for (i = 0; i < CSS_BACKGROUND_SHORTHAND_N; i++)
         if (strcmp(CSS_BACKGROUND_SHORTHAND_LONGHANDS[i], name) == 0)
             return CSS_BACKGROUND_SHORTHAND_LONGHANDS[i];
+    /* css-masking-1's eight, asked of the component that owns their grammars. */
+    for (i = 0; i < CSS_MASK_SHORTHAND_N; i++)
+        if (strcmp(CSS_MASK_SHORTHAND_LONGHANDS[i], name) == 0)
+            return CSS_MASK_SHORTHAND_LONGHANDS[i];
     /* CSS Animations 1 §4's eight, asked of the component that owns their grammars. */
     for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
         if (strcmp(CSS_ANIMATION_SHORTHAND_LONGHANDS[i], name) == 0)

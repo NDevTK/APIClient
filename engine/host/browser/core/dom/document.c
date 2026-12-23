@@ -227,6 +227,8 @@ typedef struct Document {
        The address cannot tell, since a DOMParser document inside a srcdoc frame copies it and `<iframe
        src="about:srcdoc">` has it too. Written once. */
     bool                 is_iframe_srcdoc;
+    /* The document is drawn within its realm's active document (document_set_drawn). Written once. */
+    bool                 drawn;
     /* §4.5's encoding, an id of core/encoding's registry, from the sniffing of the response. */
     int                  encoding;
     /* HTML §3.1.4's referrer, one of the interned texts, written once by the creator: "" for none, and NULL for a document
@@ -2855,7 +2857,7 @@ static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
 
     STEP_ARM(DOC_DCL_STYLE);
         JS_FreeValue(ctx, cb_result);
-        r = style_change_event_run(ctx, &s->hdr, &s->walk, ctx);
+        r = style_change_event_run_loading(ctx, &s->hdr, &s->walk, ctx);
         if (r != 0) return r;
         fragment_scroll_try(ctx, /*loaded*/ false);
         return JS_STEP_DONE;
@@ -5275,6 +5277,27 @@ JSContext *document_realm_of(const lxb_dom_node_t *n)
 {
     Document *d = n ? doc_rec(n->owner_document) : NULL;
     return d ? d->realm : NULL;
+}
+
+void document_set_drawn(const lxb_dom_node_t *doc)
+{
+    Document *d = doc_rec(doc->owner_document);
+
+    DCHECK(d != NULL && document_active_realm_of(doc) == NULL, "a document a navigable presents, or one with no record, was "
+                                                               "made one that is drawn in another");
+    d->drawn = true;
+}
+
+bool document_is_drawn(const lxb_dom_node_t *doc)
+{
+    const Document *d = doc != NULL ? doc_rec(doc->owner_document) : NULL;
+
+    return d != NULL && d->drawn;
+}
+
+JSContext *document_style_realm_of(const lxb_dom_node_t *doc)
+{
+    return document_is_drawn(doc) ? document_realm_of(doc) : document_active_realm_of(doc);
 }
 
 /* The realm whose active document this is, or NULL. See document.h. */

@@ -1697,7 +1697,7 @@ static int tf_provider_holds(const char *line) {
 }
 
 
-/* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
+/* `--pressure-act none`, or a resumed session: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
    schedule and work are the act's run's (engine/build.mjs's pressure parity stage compares the two). */
 int g_tf_pressure_none;
@@ -2398,6 +2398,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clientextent.h"
 #include "fixture/paintrest.h"
 #include "fixture/observerrest.h"
+#include "fixture/keptlayout.h"
+#include "fixture/framestands.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2523,6 +2525,9 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
+#include "fixture/driverow.h"
+#include "fixture/drivenname.h"
+#include "fixture/parkmarks.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -2601,11 +2606,21 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ruleset.h"
 #include "fixture/selectoredge.h"
 #include "fixture/componentsite.h"
+#include "fixture/tableanon.h"
+#include "fixture/tablecolumns.h"
 #include "fixture/controlstate.h"
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
 #include "fixture/hiddenpaint.h"
 #include "fixture/namealias.h"
+#include "fixture/maskimage.h"
+#include "fixture/svgimage.h"
+#include "fixture/svgimagepaint.h"
+#include "fixture/clippath.h"
+#include "fixture/cssfilter.h"
+#include "fixture/varfont.h"
+#include "fixture/cellalign.h"
+#include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -2742,6 +2757,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintroot.h"
 #include "fixture/canvascolor.h"
 #include "fixture/gridnames.h"
+#include "fixture/typedstyle.h"
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
 #include "fixture/ttsink.h"
@@ -2763,6 +2779,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flowhints.h"
 #include "fixture/embeddedhints.h"
 #include "fixture/quirkhints.h"
+#include "fixture/linebreaks.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3267,6 +3284,10 @@ TF_DOCS[] = {
     { "clientextent", HTML_CLIENTEXTENT },
     { "paintrest", HTML_PAINTREST },
     { "observerrest", HTML_OBSERVERREST },
+    { "framestands", HTML_FRAMESTANDS },
+    { "keptread", HTML_KEPTREAD },
+    { "keptwrite", HTML_KEPTWRITE },
+    { "keptstep", HTML_KEPTSTEP },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
@@ -3404,6 +3425,9 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
+    { "driverow", HTML_DRIVEROW },
+    { "drivenname", HTML_DRIVENNAME },
+    { "parkmarks", HTML_PARKMARKS, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -3479,11 +3503,21 @@ TF_DOCS[] = {
     { "ruleset", HTML_RULESET },
     { "selectoredge", HTML_SELECTOREDGE },
     { "componentsite", HTML_COMPONENTSITE },
+    { "tableanon", HTML_TABLEANON },
+    { "tablecolumns", HTML_TABLECOLUMNS },
     { "controlstate", HTML_CONTROLSTATE },
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
     { "hiddenpaint", HTML_HIDDENPAINT },
     { "namealias", HTML_NAMEALIAS },
+    { "maskimage", HTML_MASKIMAGE },
+    { "svgimage", HTML_SVGIMAGE },
+    { "svgimagepaint", HTML_SVGIMAGEPAINT },
+    { "clippath", HTML_CLIPPATH },
+    { "cssfilter", HTML_CSSFILTER },
+    { "varfont", HTML_VARFONT },
+    { "cellalign", HTML_CELLALIGN },
+    { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -3624,6 +3658,7 @@ TF_DOCS[] = {
     { "paintroot", HTML_PAINTROOT },
     { "canvascolor", HTML_CANVASCOLOR },
     { "gridnames", HTML_GRIDNAMES },
+    { "typedstyle", HTML_TYPEDSTYLE },
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
     { "ttsink", HTML_TTSINK },
@@ -3649,6 +3684,7 @@ TF_DOCS[] = {
     { "flowhints", HTML_FLOWHINTS },
     { "embeddedhints", HTML_EMBEDDEDHINTS },
     { "quirkhints", HTML_QUIRKHINTS },
+    { "linebreaks", HTML_LINEBREAKS },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3935,20 +3971,17 @@ TF_DOCS[] = {
 /* The documents that read the grammar, the cascade or the CSSOM of a property nothing applies yet. A row goes with the diff that
    builds the property's effect. */
 static const char *const TF_UNAPPLIED[][2] = {
-    { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
-    { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
-    { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
+    { "csstransition", "transition-behavior" },
+    { "multicol", "column-fill" },
+    { "multicol", "column-span" },
+    { "multicol", "column-wrap" },
+    { "fontvariant", "font-variant-alternates" },
+    { "fontvariant", "font-variant-emoji" },
+    { "fontvariant", "font-synthesis-style" },
+    { "varfont", "font-synthesis-style" },
+    { "cssshadow", "text-shadow" },
     { "scrollbarwidth", "scrollbar-width" },
 };
-
-/* The stacking contexts below are asked of these four, whose own effects are not painted. */
-static void tf_effects_excuse(bool on)
-{
-    static const char *const NAME[] = { "backdrop-filter", "clip-path", "filter", "mix-blend-mode" };
-
-    for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
-}
 #endif
 
 /* The member named `name`. Refuses a name that is no member, since the run would answer for no document. */
@@ -15560,7 +15593,7 @@ static size_t tf_pt_glyphs(const DisplayList *dl)
    for the reads, so the cascade record is the job's. No DOM write may happen between the two. */
 static LayoutJob *tf_job_enter(void)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
 
     layout_job_enter(job);
     return job;
@@ -15569,7 +15602,7 @@ static LayoutJob *tf_job_enter(void)
 static void tf_job_leave(LayoutJob *job)
 {
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
 }
 
 /* CSS 2.1 §E.2's ink for one stacking context, as update the rendering step 22 lays it (core/paint/box_paint.h's
@@ -15902,7 +15935,7 @@ TF_UNIT void box_paint_text_selftest(JSContext *ctx, lxb_html_document_t *dom)
    `qjs_paint` perform them, over `dom` in `ctx`: the paint on a layout job entered for it. */
 static bool tf_document_paint(JSContext *ctx, lxb_html_document_t *dom, RasterSurface *out, DocumentPaintCount *count)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
     DocumentPaintFrame *frame;
     bool drew;
 
@@ -15916,7 +15949,7 @@ static bool tf_document_paint(JSContext *ctx, lxb_html_document_t *dom, RasterSu
     }
     document_paint_finish(frame);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     drew = document_paint_raster(frame, out, count);
     document_paint_frame_free(frame);
     return drew;
@@ -16374,7 +16407,7 @@ TF_UNIT void box_paint_svg_selftest(JSContext *ctx, lxb_html_document_t *dom)
 
 TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *dom)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
     DocumentPaintFrame *frame;
     JSValue obj, back[1];
     JSFlowGraph *g1, *g2;
@@ -16402,7 +16435,7 @@ TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *d
     }
     document_paint_finish(frame);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     JS_FreeValue(ctx, tf_graph_program(ctx,
         "(function () { var c = graphCanvas; c.remove(); delete globalThis.graphCanvas; " TF_HOME("c")
         " return 0; })()"));
@@ -17316,9 +17349,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
         off += (size_t)snprintf(doc + off, sizeof doc - off, "<div style=\"%s\"></div>", cs[i].style);
     if (off < sizeof doc) off += (size_t)snprintf(doc + off, sizeof doc - off, "</body></html>");
     CHECKF(off < sizeof doc, "the %s stacking document outgrew its buffer", label);
-#if APICLIENT_DEV
-    tf_effects_excuse(true);
-#endif
     root = lxb_dom_document_element(lxb_dom_interface_document(bp_scratch_document(ctx, doc)));
     CHECKF(root != NULL, "the %s stacking document parsed with no root element", label);
     job = tf_job_enter();
@@ -17334,9 +17364,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
     }
     CHECKF(i == n, "the %s stacking document has fewer body children than it was written with", label);
     tf_job_leave(job);
-#if APICLIENT_DEV
-    tf_effects_excuse(false);
-#endif
     printf("@STACK %s ok=1\n", label);
 }
 
@@ -21582,6 +21609,9 @@ int main(int argc, char **argv) {
        write what it parks again (`--cold-repark`). Without `--doc` the round trip is HTML_COLD's. */
     int doc_round_trip = doc_name && (cold_park_path || cold_resume_path);
     int resumed_doc = doc_round_trip && cold_resume_path;
+    /* A resumed session states that the residue replays, so it performs no act: `sale`'s host owes a reply until its
+       act has sold, and an act whose moment the residue is past would hold a member's replay for good. */
+    g_tf_pressure_none |= resumed_doc;
     const char *park_at = arg_val(argc, argv, "--park-at-events");
     if (park_at) {
         char *end;

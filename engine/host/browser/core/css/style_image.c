@@ -13,6 +13,7 @@
 #include "core/animation/css_animations.h"   /* css_computed_list */
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_cursor.h"
 #include "core/css/css_image.h"
 #include "core/css/css_image_set.h"
 #include "core/css/css_style_declaration.h"
@@ -21,8 +22,7 @@
 #include "core/fetch/fetch.h"
 #include "core/frame/policy_container.h"
 #include "core/frame/viewport.h"
-#include "core/image/bitmap_image.h"
-#include "core/image/image_decoder.h"
+#include "core/image/image_resource.h"
 #include "core/layout/generated_content.h"
 #include "core/realm.h"
 #include "core/rendering/visual_update.h"
@@ -85,24 +85,15 @@ static const char *const si_deliver_steps[] = { SI_DELIVER_STAGES(JS_STEP_STAGE_
 typedef struct {
     JSStepHdr     hdr;       /* first: the driver writes the def and the operand bounds through it */
     bool          started;   /* the fields below are written */
-    JSValue       body;      /* the reply's body (owned), whose bytes the header decode borrows */
-    size_t        revealed;  /* the header decode's coordinate */
-    ImageDecoder *decoder;   /* the decode at `revealed`, a re-derivable cache (image_decoder_at) */
+    ImageResourceLoad image; /* the reply becoming image data */
 } SiDeliver;
-
-static void si_decoder_destroy(JSContext *ctx, void *p)
-{
-    (void)ctx;
-    image_decoder_free(p);
-}
 
 static void si_deliver_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
     SiDeliver *s = stp;
 
     if (!s->started) return;
-    v->val(ctx, &s->body);
-    v->cache(ctx, (void **)&s->decoder, si_decoder_destroy);
+    image_resource_load_visit(ctx, &s->image, v);
 }
 
 /* Captured: the resource's url and the load event delay its fetch raised, or null. An image is drawn whatever the reply's
@@ -111,35 +102,28 @@ static int si_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
 {
     SiDeliver *s = stp;
     JSValueConst reply = step_arg(&s->hdr, 0), delay = JS_StepClosureData(&s->hdr, 1);
-    ImageHeaderAnswer answer;
-    const unsigned char *bytes;
+    ImageResourceAnswer answer;
     const char *url;
     ImageHeader hdr;
-    size_t n = 0;
+    JSValue img;
 
     (void)cb_result; (void)out_cb; (void)out_argc;
     STEP_DISPATCH(SI_DELIVER_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(SID_REPLY);
-    s->started = true;
-    s->revealed = 0;
-    s->decoder = NULL;
-    s->body = JS_UNDEFINED;
     DCHECK(s->hdr.argc >= 1 && (JS_IsObject(reply) || JS_IsNull(reply)),
            "a style image's reply is neither the host's reply record nor null for a network error");
-    s->body = fetch_reply_body(ctx, reply);
+    image_resource_load_begin(ctx, &s->image, reply);
+    s->started = true;
     STEP_GOTO(s->hdr.stage, SID_HEADER, NULL);
     return JS_STEP_YIELD;
 
     STEP_ARM(SID_HEADER);
-    bytes = fetch_body_bytes(ctx, s->body, &n);
-    answer = image_decoder_header_step(&s->decoder, bytes, n, &s->revealed, &hdr);
-    if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
+    answer = image_resource_load_step(ctx, &s->image, reply, &img, &hdr);
+    if (answer == IMAGE_RESOURCE_RESTS) return JS_STEP_YIELD;
     url = JS_ToCString(ctx, JS_StepClosureData(&s->hdr, 0));
     CHECK(url != NULL, "css-images: OOM reading the address a style image's reply answered");
-    si_set(ctx, url, answer == IMAGE_HEADER_SIZED
-                         ? bitmap_image_new(ctx, bytes, n, &hdr, fetch_reply_type(ctx, reply) != FETCH_REPLY_OPAQUE)
-                         : JS_FALSE);
+    si_set(ctx, url, answer == IMAGE_RESOURCE_LOADED ? img : JS_FALSE);
     JS_FreeCString(ctx, url);
     /* A failed one changes the page too: a list item's marker is its `list-style-type` then (core/layout/list_marker.h). */
     visual_update_document_changed(document_associated(ctx));
@@ -158,12 +142,12 @@ static const JSTrampStepDef si_deliver_def = {
 
 /* ---- the fetch ------------------------------------------------------------------------------------------------- */
 
-/* css-values-4 §4.5.4's request for the absolute `url` (taken), a style resource of the sheet at `sheet`, or of an embedded
+/* css-values-4 §4.5.4's request for the absolute `url` (taken), recorded at `key`, with a mask's CORS (`cors`), a style resource of the sheet at `sheet`, or of an embedded
    one or a style attribute where it is NULL. Chrome 159's Referer is the linked sheet's address, else the document's. */
-static void si_fetch(JSContext *ctx, char *url, const char *sheet)
+static void si_fetch(JSContext *ctx, char *url, const char *key, const char *sheet, bool cors)
 {
     CspRequestMetadata meta = csp_request_metadata_unstated();
-    char *name = reclaim_strdup(url), *up;
+    char *name = reclaim_strdup(key), *up;
     FetchRequest req = { 0 };
     JSValueConst data[2];
     JSValue namev, delay, deliver;
@@ -173,7 +157,7 @@ static void si_fetch(JSContext *ctx, char *url, const char *sheet)
     fetch_main_report_csp(ctx, url, "image", meta);
     up = fetch_main_upgrade(ctx, url, "image", NULL);
     if (up != NULL) { free(url); url = up; }
-    if (fetch_main_blocked(ctx, url, "image", meta, FETCH_MODE_NO_CORS)) {
+    if (fetch_main_blocked(ctx, url, "image", meta, cors ? FETCH_MODE_CORS : FETCH_MODE_NO_CORS)) {
         si_set(ctx, name, JS_FALSE);
         free(name);
         free(url);
@@ -194,8 +178,8 @@ static void si_fetch(JSContext *ctx, char *url, const char *sheet)
     req.destination = "image";
     req.initiator_type = "css";
     req.metadata = meta;
-    req.credentials = FETCH_CREDENTIALS_INCLUDE;
-    req.mode = FETCH_MODE_NO_CORS;
+    req.credentials = cors ? FETCH_CREDENTIALS_SAME_ORIGIN : FETCH_CREDENTIALS_INCLUDE;
+    req.mode = cors ? FETCH_MODE_CORS : FETCH_MODE_NO_CORS;
     req.referrer = sheet != NULL ? sheet : "client";
     req.referrer_policy = "";
     req.address = FETCH_ADDRESS_CONCRETE;
@@ -247,28 +231,61 @@ char *style_image_url(JSContext *ctx, const char *item, double *dppx)
     return url;
 }
 
+char *style_image_mask_key(const char *url)
+{
+    static const char CORS[] = "cors ";
+    size_t n = strlen(url);
+    char *key = lexbor_malloc(sizeof CORS + n);
+
+    CHECK(key != NULL, "css-images: OOM naming a mask's image");
+    memcpy(key, CORS, sizeof CORS - 1);
+    memcpy(key + sizeof CORS - 1, url, n + 1);
+    return key;
+}
+
 /* Asks for the image `item` of `el`'s `property` where the document has not. */
-static void si_load_item(JSContext *ctx, lxb_dom_element_t *el, const char *property, const char *item)
+static void si_load_item(JSContext *ctx, lxb_dom_element_t *el, const char *property, const char *item, bool mask)
 {
     double dppx;
-    char *url = style_image_url(ctx, item, &dppx);
+    char *url = style_image_url(ctx, item, &dppx), *key;
     JSValue held;
 
     if (url == NULL) return;
-    held = si_get(ctx, url);
-    if (JS_IsUndefined(held)) si_fetch(ctx, url, cssom_cascaded_sheet(el, property));
+    key = mask ? style_image_mask_key(url) : reclaim_strdup(url);
+    CHECK(key != NULL, "css-images: OOM copying a style image's address");
+    held = si_get(ctx, key);
+    if (JS_IsUndefined(held)) si_fetch(ctx, url, key, cssom_cascaded_sheet(el, property), mask);
     else free(url);
+    free(key);
     JS_FreeValue(ctx, held);
 }
 
-/* The urls of one subject's background-image layers, the first layer first. */
+/* The urls of one subject's background-image and mask-image layers, the first layer first. */
 static void si_load_layers(JSContext *ctx, lxb_dom_element_t *el)
 {
-    CssComputedList layers;
+    static const char *const PROPERTY[] = { "background-image", "mask-image" };
 
-    css_computed_list(el, "background-image", &layers);
-    for (int i = 0; i < layers.n; i++) si_load_item(ctx, el, "background-image", layers.v[i]);
-    css_computed_list_free(&layers);
+    for (size_t k = 0; k < sizeof PROPERTY / sizeof PROPERTY[0]; k++) {
+        CssComputedList layers;
+
+        css_computed_list(el, PROPERTY[k], &layers);
+        for (int i = 0; i < layers.n; i++) si_load_item(ctx, el, PROPERTY[k], layers.v[i], k == 1);
+        css_computed_list_free(&layers);
+    }
+}
+
+static void si_load_cursors(JSContext *ctx, lxb_dom_element_t *el)
+{
+    char *v = css_computed_value(el, "cursor");
+    const char *at = v;
+    CssCursorImage image;
+
+    CHECK(v != NULL, "css-images: OOM reading `cursor`");
+    while (css_cursor_next_image(&at, &image)) {
+        si_load_item(ctx, el, "cursor", image.item, false);
+        free(image.item);
+    }
+    free(v);
 }
 
 StyleImageState style_image_state(JSContext *ctx, const char *url)
@@ -295,8 +312,9 @@ bool style_image_load_pending(lxb_dom_element_t *el)
         if (!generated_content_box_ask(el, PSEUDO[i])) return false;
     si_load_layers(ctx, el);
     marker = css_computed_value(el, "list-style-image");
-    si_load_item(ctx, el, "list-style-image", marker);
+    si_load_item(ctx, el, "list-style-image", marker, false);
     free(marker);
+    si_load_cursors(ctx, el);
     for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++) {
         lxb_dom_element_t *pe;
         char *content;

@@ -13,13 +13,11 @@
 #include "core/dom/node_interface.h"
 #include "core/fetch/fetch.h"
 #include "core/fetch/headers.h"
-#include "core/html/html_parse.h"
 #include "core/loader/document_load.h"
-#include "core/loader/document_load_decode.h"
-#include "core/loader/document_load_type.h"
 #include "core/loader/script_fetch.h"   /* Fetch §2.2.3 "Statuses"' ok status */
 #include "core/mime/mime_type.h"
 #include "core/rendering/visual_update.h"
+#include "core/svg/svg_document_load.h"
 #include "core/svg/svg_resource_document.h"
 #include "quickjs-step.h"
 #include "solver/engine.h"
@@ -163,20 +161,16 @@ static void srd_parse_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 }
 
 /* SRD_RESPONSE's half after the status: false where the reply is an invalid reference. Otherwise creates the
-   Document (a Document with no browsing context, so its scripts never run and it fetches nothing: §16.1.7.3's
-   secure static mode) and opens its load through HTML §7.4.5's dispatch, as a shared parse because the load
-   spans rest points a fork may stand between. */
+   Document and opens its load (core/svg/svg_document_load.h). */
 static bool srd_open(JSContext *ctx, SrdParse *s, JSValueConst reply)
 {
     HeaderList hl = { 0 };
     MimeType mt;
     JSValue body = fetch_reply_body(ctx, reply);
-    size_t n = 0, text_n = 0;
+    size_t n = 0;
     const uint8_t *bytes = fetch_body_bytes(ctx, body, &n);
-    char *content_type, *essence = NULL, *url, *text;
+    char *content_type, *essence = NULL, *url;
     bool have_mime, ok;
-    int encoding;
-    lxb_html_document_t *dom;
 
     fetch_reply_header_list(ctx, reply, &hl);
     content_type = header_list_get(&hl, "content-type");
@@ -185,22 +179,9 @@ static bool srd_open(JSContext *ctx, SrdParse *s, JSValueConst reply)
     if (have_mime) essence = mime_type_essence(&mt);
     ok = n > 0 && essence != NULL && srd_parses(essence);
     if (ok) {
-        DCHECK(document_load_type_of(&mt) == DOC_LOAD_XML,
-               "a resource document type this file parses is not one HTML §7.4.5 sends to §7.5.3; the four are "
-               "XML MIME types");
-        /* HTML §13.2.3.2 by the component every Document built from a response calls; a resource document has
-           no container document. */
-        encoding = document_load_decode(&text, &text_n, &hl, bytes, n, -1);
-        dom = dom_document_create();
-        CHECK(dom != NULL, "svg: OOM creating a resource document");
         url = fetch_reply_url(ctx, reply);
         CHECK(url != NULL, "svg: a loaded resource document's reply carries no URL");
-        s->doc = document_new(ctx, dom, url, DOCUMENT_IFACE_DOCUMENT, document_kind(/*is_xml*/true, essence));
-        CHECK(!JS_IsException(s->doc), "svg: OOM wrapping a resource document");
-        s->load = document_load_begin(dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_DISABLED, &mt, encoding,
-                                      (const lxb_char_t *)text, text_n);
-        CHECK(s->load != NULL, "svg: HTML §7.4.5 refused a resource document's XML arm");
-        free(text);   /* §7.5.3's build takes its own copy at its open */
+        s->load = svg_document_load_open(ctx, url, &hl, &mt, essence, bytes, n, &s->doc);
         free(url);
     }
     free(essence);
@@ -270,7 +251,7 @@ static int srd_parse_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue 
     STEP_ARM(SRD_LOADED);
     /* §7.5.3 defines no failure: an ill-formed file is a Document holding its inline report, in which §16.1.7.4
        finds no target. */
-    CHECK(document_load_finish(s->load) == LXB_STATUS_OK, "svg: a resource document's parse failed to allocate");
+    svg_document_load_finish(ctx, s->load, s->doc);
     s->load = NULL;
     srd_settle(ctx, s, true);
     return JS_STEP_DONE;

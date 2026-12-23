@@ -29,30 +29,6 @@
 #include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-/* The four properties that would change where it breaks: css-text-3 §5's controls over [UAX14]'s baseline ("the
-   line-break property allows choosing various levels of 'strictness'", "the word-break property controls what
-   types of letters are glommed together to form unbreakable 'words'", "the overflow-wrap property allows the UA
-   to take a break anywhere in otherwise-unbreakable strings", "the hyphens property controls whether automatic
-   hyphenation is allowed"); UAX14 §8 "Customization" is the annex's side of the same statement.
-   engine/gen_line_break.mjs applies
-   LB1's default resolution of CJ to NS at generation time, sound only "in the absence of such criteria", and
-   `line-break: loose` resolves CJ to ID instead. */
-static void tr_require_no_line_break_tailoring(void)
-{
-    DCHECK(!css_computed_models("line-break") && !css_computed_models("word-break") &&
-               !css_computed_models("overflow-wrap") && !css_computed_models("hyphens"),
-           "core/css/css_computed_value.c now derives a computed value for `line-break`, `word-break`, "
-           "`overflow-wrap` or `hyphens`, and this measurement runs [UAX14]'s UNTAILORED default. css-text-3 §5 "
-           "names these four as the controls CSS provides over the annex's baseline and UAX14 §8 "
-           "\"Customization\" is how they are expressed. `line-break` is the one that reaches OUTSIDE this "
-           "file: engine/gen_line_break.mjs pre-applies LB1's default resolution of CJ to NS, which UAX14 "
-           "permits only \"in the absence of\" out-of-band criteria, and `line-break: loose` resolves CJ to ID "
-           "— so that generator has to emit the ORIGINAL class beside the resolved one before this property can "
-           "be honoured. `word-break: break-all` and `overflow-wrap: anywhere` add opportunities inside words "
-           "and `hyphens` adds them at hyphenation points; each is a tailoring of core/layout/line_break.c's "
-           "rule chain and not a term in the sum here");
-}
-
 /* ---- the collection ----------------------------------------------------------------------------------------- */
 
 void text_run_measure_init(TextRunMeasure *m)
@@ -88,6 +64,9 @@ void text_run_measure_init(TextRunMeasure *m)
     m->copied = 0;
     m->walk = 0;
     m->cps = NULL;
+    m->classes = NULL;
+    m->hyphens = NULL;
+    m->nhyphens = m->hyphens_cap = 0;
     m->answered = false;
     m->released = false;
 }
@@ -126,6 +105,8 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
     it->glyph_n = 0;
     it->safe_before = false;
     it->wraps = false;
+    memset(&it->breaks, 0, sizeof it->breaks);
+    it->breaks.soft_hyphens = true;
     it->space = TEXT_RUN_SPACE_NONE;
     it->size[TEXT_RUN_SIZE_MIN_CONTENT] = css_px(0.0);
     it->size[TEXT_RUN_SIZE_MAX_CONTENT] = css_px(0.0);
@@ -135,7 +116,7 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
     return it;
 }
 
-static void tr_append(TextRunMeasure *m, uint32_t cp, const TextRunText *t, uint32_t off, uint32_t len,
+static void tr_append(TextRunMeasure *m, uint32_t cp, TextRunText *t, uint32_t off, uint32_t len,
                       TextRunSpace space)
 {
     lxb_dom_element_t *style = t->style;
@@ -155,7 +136,15 @@ static void tr_append(TextRunMeasure *m, uint32_t cp, const TextRunText *t, uint
         css_font_selector_walk_character(m->web_faces, cp);
     c->cp = cp;
     c->face = font_matching_font_for_character(&m->faces, cp, &c->synthetic_bold);
+    if (!t->language_known && line_break_reads_language(cp)) {
+        size_t n;
+        const char *lang = element_style_locale(style, &n);
+
+        t->breaks.language = (uint8_t)line_break_language(lang, n);
+        t->language_known = true;
+    }
     c->wraps = wraps;
+    c->breaks = t->breaks;
     c->space = space;
     c->src = t->src;
     c->src_off = off;
@@ -339,9 +328,6 @@ static lxb_dom_element_t *tr_break_parent(const TextRunMeasure *m, lxb_dom_eleme
 
     DCHECK(m != NULL && el != NULL && !m->finished,
            "a phrasing break was added with no accumulator, no element, or to a measurement already closed");
-    /* The [UAX14] pass includes this position, so the unhonoured tailoring is asserted here too: a context of
-       nothing but breaks adds no text node. */
-    tr_require_no_line_break_tailoring();
     parent = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el)));
     DCHECK(parent != NULL, "a phrasing break on a line has no box-tree parent");
     return parent;
@@ -388,9 +374,6 @@ void text_run_measure_add_atomic(TextRunMeasure *m, lxb_dom_element_t *style, Cs
     DCHECK(!m->finished,
            "an atomic inline was added to a measurement that has already produced its answers. [UAX14] ran over "
            "the code points as they stood, so this is one accumulator being used for two runs");
-    /* The [UAX14] pass will include this position, so the unhonoured tailoring is asserted here too (a context
-       holding only an `<img>` adds no text node). */
-    tr_require_no_line_break_tailoring();
     DCHECK(line_break_class_of(TR_OBJECT_REPLACEMENT) == LB_CLASS_CB,
            "U+FFFC OBJECT REPLACEMENT CHARACTER's [UAX14] Line_Break class is not CB in "
            "core/layout/line_break_class.c, so LB20 \"Break before and after unresolved CB\" no longer puts "
@@ -431,6 +414,30 @@ void text_run_measure_add_atomic(TextRunMeasure *m, lxb_dom_element_t *style, Cs
     m->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
 }
 
+/* css-text-4 §6's four properties of `el`. `word-break: break-word` "has the same effect as word-break: normal and
+   overflow-wrap: anywhere, regardless of the actual value of the overflow-wrap property" (§6.1). */
+static LineBreakStyle tr_line_break_style(lxb_dom_element_t *el)
+{
+    CssKeyword line = css_computed_keyword(el, "line-break"), word = css_computed_keyword(el, "word-break");
+    CssKeyword wrap = css_computed_keyword(el, "overflow-wrap");
+    LineBreakStyle s;
+
+    s.strictness = line == CSS_KEYWORD_LOOSE      ? LINE_BREAK_LOOSE
+                   : line == CSS_KEYWORD_NORMAL   ? LINE_BREAK_NORMAL
+                   : line == CSS_KEYWORD_STRICT   ? LINE_BREAK_STRICT
+                   : line == CSS_KEYWORD_ANYWHERE ? LINE_BREAK_ANYWHERE
+                                                  : LINE_BREAK_AUTO;
+    s.word = word == CSS_KEYWORD_BREAK_ALL  ? WORD_BREAK_BREAK_ALL
+             : word == CSS_KEYWORD_KEEP_ALL ? WORD_BREAK_KEEP_ALL
+                                            : WORD_BREAK_NORMAL;
+    s.overflow = wrap == CSS_KEYWORD_ANYWHERE || word == CSS_KEYWORD_BREAK_WORD ? OVERFLOW_WRAP_ANYWHERE
+                 : wrap == CSS_KEYWORD_BREAK_WORD                               ? OVERFLOW_WRAP_BREAK_WORD
+                                                                                : OVERFLOW_WRAP_NORMAL;
+    s.language = LINE_BREAK_LANGUAGE_OTHER;
+    s.soft_hyphens = !css_computed_keyword_is(el, "hyphens", CSS_KEYWORD_NONE);
+    return s;
+}
+
 /* The node and supplied-character entries' shared tail: `white-space` asked once of `style`, and the bytes. */
 static void tr_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb_char_t *data, size_t len,
                           TextRunText *t)
@@ -440,12 +447,13 @@ static void tr_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb
     DCHECK(!m->finished, "characters were added to a measurement that has already produced its two answers. "
                          "text_run_measure_finish_begin closed the collection those answers are derived from, "
                          "so this is one accumulator being used for two runs");
-    tr_require_no_line_break_tailoring();
     /* `white-space` is asked once per node, not once per white-space character: asking only where a space
        appears would accept a `pre-wrap` run that happens to contain none, a correctness owed to the string
        rather than to this component. The value is a fact about the inline. */
     ws = white_space_rules(style);
     t->style = style;
+    t->breaks = tr_line_break_style(style);
+    t->language_known = false;
     t->rules = ws;
     t->transform = text_transform_of(style);
     /* An empty run (DOM §4.10's `data` may be the empty string) contributes nothing and leaves the collapsing
@@ -459,7 +467,6 @@ static void tr_text_begin(TextRunMeasure *m, lxb_dom_element_t *style, const lxb
 void text_run_measure_text_begin(TextRunMeasure *m, const lxb_dom_node_t *text, TextRunText *t)
 {
     const lxb_dom_character_data_t *cd = (const lxb_dom_character_data_t *)text;
-    lxb_dom_node_t *parent;
 
     DCHECK(m != NULL && text != NULL && t != NULL,
            "a text run was measured with no accumulator, no node or nowhere to hold it");
@@ -472,11 +479,7 @@ void text_run_measure_text_begin(TextRunMeasure *m, const lxb_dom_node_t *text, 
        element tree". So the run's computed values are its flat-tree parent's: a shadow host for a shadow root's
        child, and a slot or a `contents` element where css-display-3 §2.5 splices that parent out of the box
        tree. */
-    parent = flat_tree_parent(text);
-    DCHECK(parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT,
-           "a text node in an inline formatting context has no flat-tree parent element, so the walk that "
-           "reached it left the flat tree (core/layout/box_tree.h walks only flat-tree children)");
-    tr_text_begin(m, lxb_dom_interface_element(parent), cd->data.data, cd->data.data == NULL ? 0 : cd->data.length,
+    tr_text_begin(m, box_tree_text_style(text), cd->data.data, cd->data.data == NULL ? 0 : cd->data.length,
                   t);
     t->src = text;
 }
@@ -652,7 +655,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
 {
     lxb_dom_element_t *style = m->items[r->lo].style;
     HarfBuzzShapeRequest q;
-    hb_feature_t features[FONT_FEATURES_MAX];
+    hb_feature_t *features;
     ThreadWorkSpan span;
     uint32_t *text;
     size_t n, len;
@@ -666,8 +669,7 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     q.font_size_px = tr_font_size(m, r).px;
     q.script = r->script;
     q.rtl = r->rtl;
-    q.features = features;
-    q.feature_count = font_features_of(style, r->caps.feature, features);
+    q.features = features = font_features_of(style, r->caps.feature, &q.feature_count);
     q.map = r->caps.map;
     q.case_locale = "";
     if (q.map != SMALL_CAPS_KEEP_CASE) {
@@ -681,7 +683,28 @@ static size_t tr_shape(const TextRunMeasure *m, const TextRunShapeRun *r, size_t
     thread_work_end(&span, THREAD_WORK_TEXT_SHAPE, to - from);
     thread_work_charge(THREAD_WORK_TEXT_SHAPE, to - from);
     free(text);
+    lexbor_free(features);
     return n;
+}
+
+/* The `n` glyphs at `g` after the measurement's others; answers where they begin. */
+static size_t tr_append_glyphs(TextRunMeasure *m, const HarfBuzzGlyph *g, size_t n)
+{
+    size_t lo = m->nglyphs;
+
+    if (lo + n > m->glyphs_cap) {
+        size_t cap = m->glyphs_cap ? m->glyphs_cap : 64;
+        HarfBuzzGlyph *grown;
+
+        while (cap < lo + n) cap *= 2;
+        grown = lexbor_realloc(m->glyphs, cap * sizeof *grown);
+        CHECK(grown != NULL, "out of memory holding one text run's shaped glyphs");
+        m->glyphs = grown;
+        m->glyphs_cap = cap;
+    }
+    memcpy(m->glyphs + lo, g, n * sizeof *g);
+    m->nglyphs += n;
+    return lo;
 }
 
 /* The scripts css-text-4 §8.2.1 "Cursive Scripts" keeps letter spacing out of, as Chrome 159 lists them (Chromium
@@ -1205,6 +1228,109 @@ static void tr_preserved_space_tailor_at(TextRunMeasure *m, size_t i)
         m->actions[i] = LINE_BREAK_PROHIBITED;
 }
 
+/* Whether a line may be cut before item `i`: css-text-4 §6.5 "never allows soft wrap opportunities within typographic
+   character units", and a character inside a cluster has no glyph of its own to begin a line with.
+   Named residual. Not covered: a ligature of several units, which Chrome shapes again on each side of a break inside
+   it. Next diff builds: text_run.h's head reshape. Absence shows as: `word-break: break-all` keeping an "ffi" one font
+   joins whole where Chrome divides it. */
+static bool tr_begins_cluster(const TextRunMeasure *m, size_t i)
+{
+    const TextRunItem *it = &m->items[i];
+
+    return it->kind != TEXT_RUN_ITEM_CHAR || it->cp == 0x0009 || it->glyph_n > 0;
+}
+
+/* The hyphen of the U+00AD at item `i`: U+2010, or U+002D where the first available font has none (css-text-4 §6.3.2
+   "Hyphens: the hyphenate-character property"'s `auto`, as Blink's ComputedStyle::HyphenString reads it), shaped alone
+   in its box's direction with no spacing. A run of them in one box shares its glyphs. */
+static void tr_add_hyphen(TextRunMeasure *m, size_t i)
+{
+    lxb_dom_element_t *style = m->items[i].style;
+    TextRunHyphen *h;
+
+    if (m->nhyphens == m->hyphens_cap) {
+        size_t cap = m->hyphens_cap ? 2 * m->hyphens_cap : 8;
+        TextRunHyphen *grown = lexbor_realloc(m->hyphens, cap * sizeof *grown);
+
+        CHECK(grown != NULL, "out of memory holding one text run's hyphens");
+        m->hyphens = grown;
+        m->hyphens_cap = cap;
+    }
+    h = &m->hyphens[m->nhyphens++];
+    if (m->nhyphens > 1 && m->items[h[-1].item].style == style) {
+        *h = h[-1];
+        h->item = i;
+        return;
+    }
+    {
+        FontFallbackList faces;
+        HarfBuzzShapeRequest q;
+        hb_feature_t *features;
+        HarfBuzzGlyph *g;
+        CssPx size = css_font_size_px(style);
+        uint32_t cp = 0x2010;
+        int64_t units = 0;
+        size_t n, j;
+
+        css_font_fallback_list(style, &faces);
+        if (!open_type_metrics_covers(font_data_metrics(font_matching_first_available(&faces)), cp)) cp = 0x002D;
+        h->item = i;
+        h->face = font_matching_font_for_character(&faces, cp, &h->synthetic_bold);
+        font_fallback_list_free(&faces);
+        q.face = h->face;
+        q.font_size_px = size.px;
+        q.script = USCRIPT_COMMON;
+        q.rtl = css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL);
+        q.features = features = font_features_of(style, CSS_KEYWORD_NORMAL, &q.feature_count);
+        q.map = SMALL_CAPS_KEEP_CASE;
+        q.case_locale = "";
+        n = harfbuzz_shaper_shape(&q, &cp, 1, 0, 1, &g);
+        lexbor_free(features);
+        h->glyph_lo = (uint32_t)m->nglyphs;
+        h->glyph_n = (uint32_t)n;
+        tr_append_glyphs(m, g, n);
+        for (j = 0; j < n; j++) units += g[j].x_advance;
+        free(g);
+        h->width = size.px == 0.0 ? css_px(0.0)
+                                  : tr_snapped_width(css_px_scale(size, ((double)units / 65536.0) / size.px));
+    }
+}
+
+/* Item `i`'s hyphen, or NULL where no line shows one after it. */
+static const TextRunHyphen *tr_hyphen_of(const TextRunMeasure *m, size_t i)
+{
+    size_t lo = 0, hi = m->nhyphens;
+
+    if (m->items[i].cp != 0x00AD) return NULL;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+
+        if (m->hyphens[mid].item < i) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < m->nhyphens && m->hyphens[lo].item == i ? &m->hyphens[lo] : NULL;
+}
+
+/* css-text-4 §6's properties at the boundary before code point `i`, those of the box of the character before it: the
+   annex's action tailored, then §6.4's emergency break at a position that has none. */
+static void tr_style_tailor_at(TextRunMeasure *m, size_t i)
+{
+    size_t left = m->item_of_cp[i - 1], right = m->item_of_cp[i];
+    const TextRunItem *l = &m->items[left], *r = &m->items[right];
+
+    if (l->kind != TEXT_RUN_ITEM_CHAR || r->kind != TEXT_RUN_ITEM_CHAR) return;
+    m->actions[i] = line_break_tailor(&l->breaks, m->cps, m->ncps, i, m->actions[i]);
+    if (m->actions[i] == LINE_BREAK_MANDATORY) return;
+    if (!tr_begins_cluster(m, right)) {
+        m->actions[i] = LINE_BREAK_PROHIBITED;
+        return;
+    }
+    if (m->actions[i] == LINE_BREAK_PROHIBITED && l->breaks.overflow != OVERFLOW_WRAP_NORMAL && l->wraps &&
+        (r->space == TEXT_RUN_SPACE_NONE || r->space == TEXT_RUN_SPACE_BREAKS))
+        m->actions[i] = LINE_BREAK_EMERGENCY;
+    if (m->actions[i] == LINE_BREAK_OPPORTUNITY && l->cp == 0x00AD && l->breaks.soft_hyphens) tr_add_hyphen(m, left);
+}
+
 /* css-sizing-3 §2.1 "Auto Box Sizes": "If the ideal max-content size would be smaller than the min-content
    size (e.g. due to the use of negative margins) the effective max-content size is floored by the min-content
    size." A negative margin box (an atomic inline's, or an inline box edge) lowers a max-content line's sum and
@@ -1225,7 +1351,7 @@ typedef enum {
     TR_PREP_RUNS,        /* each character's item run and shape run */
     TR_PREP_SHAPE,       /* one shape run shaped per step */
     TR_PREP_BREAKS,      /* core/layout/line_break.h's pass */
-    TR_PREP_TAILOR,      /* css-text-3 §5.5's U+00A0 tailoring and §3's preserved white space */
+    TR_PREP_TAILOR,      /* css-text-4 §6's properties, css-text-3 §5.5's U+00A0 and §3's preserved white space */
     TR_PREP_WALK         /* §2.1's walk */
 } TrPrep;
 
@@ -1367,34 +1493,23 @@ static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
 static void tr_shape_run(TextRunMeasure *m, const TextRunShapeRun *r)
 {
     HarfBuzzGlyph *g;
-    size_t n, start, j;
+    size_t n, start, j, glyphs;
 
     n = tr_shape(m, r, r->lo, r->hi, &g, &start);
     DCHECKF(g[0].cluster == start, "a shape run's first glyph is in cluster %u, not the run's first code point "
             "%zu; HarfBuzz's logical-order clusters begin at the run", g[0].cluster, start);
-    if (m->nglyphs + n > m->glyphs_cap) {
-        size_t cap = m->glyphs_cap ? m->glyphs_cap : 64;
-        HarfBuzzGlyph *grown;
-
-        while (cap < m->nglyphs + n) cap *= 2;
-        grown = lexbor_realloc(m->glyphs, cap * sizeof *grown);
-        CHECK(grown != NULL, "out of memory holding one text run's shaped glyphs");
-        m->glyphs = grown;
-        m->glyphs_cap = cap;
-    }
-    memcpy(m->glyphs + m->nglyphs, g, n * sizeof *g);
+    glyphs = tr_append_glyphs(m, g, n);
     for (j = 0; j < n;) {
         TextRunItem *c = &m->items[r->lo + (g[j].cluster - start)];
         uint32_t cl = g[j].cluster;
         int64_t units = 0;
 
-        c->glyph_lo = (uint32_t)(m->nglyphs + j);
+        c->glyph_lo = (uint32_t)(glyphs + j);
         c->safe_before = cl == start || !g[j].unsafe_to_break;
         for (; j < n && g[j].cluster == cl; j++) units += g[j].x_advance;
-        c->glyph_n = (uint32_t)(m->nglyphs + j - c->glyph_lo);
+        c->glyph_n = (uint32_t)(glyphs + j - c->glyph_lo);
         c->advance = tr_cluster_advance(c, r->script, units);
     }
-    m->nglyphs += n;
     free(g);
 }
 
@@ -1418,9 +1533,10 @@ static void tr_prep_step(TextRunMeasure *m)
             return;
         }
         m->cps = lexbor_malloc(m->ncps * sizeof *m->cps);
+        m->classes = lexbor_malloc(m->ncps * sizeof *m->classes);
         m->actions = lexbor_malloc((m->ncps + 1) * sizeof *m->actions);
         m->item_of_cp = lexbor_malloc(m->ncps * sizeof *m->item_of_cp);
-        CHECK(m->cps != NULL && m->actions != NULL && m->item_of_cp != NULL,
+        CHECK(m->cps != NULL && m->classes != NULL && m->actions != NULL && m->item_of_cp != NULL,
               "out of memory running [UAX14]'s line breaking over one inline formatting context. Every allocation "
               "is one entry per code point of the run — its own text, its forced breaks and its atomic inlines — "
               "so a failure here is the physical floor");
@@ -1444,6 +1560,7 @@ static void tr_prep_step(TextRunMeasure *m)
                    "sized for a run that is not the one being copied into them; nothing may append after the "
                    "collection closes");
             m->cps[m->copied] = tr_code_point_at(m, i);
+            m->classes[m->copied] = (uint8_t)line_break_tailored_class(&m->items[i].breaks, m->cps[m->copied]);
             m->item_of_cp[m->copied] = i;
             m->copied++;
         }
@@ -1496,18 +1613,21 @@ static void tr_prep_step(TextRunMeasure *m)
             m->shaped++;
         }
         if (m->shaped < m->nshapes) return;
-        line_break_pass_begin(&m->breaks, m->cps, m->ncps, m->actions);
+        line_break_pass_begin(&m->breaks, m->cps, m->classes, m->ncps, m->actions);
         m->prep = TR_PREP_BREAKS;
         return;
     case TR_PREP_BREAKS:
         line_break_pass_step(&m->breaks);
         if (!line_break_pass_done(&m->breaks)) return;
+        free(m->classes);
+        m->classes = NULL;
         m->cursor = 1;
         m->prep = TR_PREP_TAILOR;
         return;
     case TR_PREP_TAILOR:
-        /* css-text-3's tailorings, applied to the one array before any partition reads it. */
+        /* css-text's tailorings, applied to the one array before any partition reads it. */
         if (m->cursor < m->ncps) {
+            tr_style_tailor_at(m, m->cursor);
             tr_atomic_nbsp_tailor_at(m, m->cursor);
             tr_preserved_space_tailor_at(m, m->cursor);
             m->cursor++;
@@ -1537,7 +1657,7 @@ static void tr_prep_step(TextRunMeasure *m)
 void text_run_measure_finish_step(TextRunMeasure *m)
 {
     size_t i, at;
-    bool forced, soft = false;
+    bool forced, soft = false, emergency;
 
     DCHECK(m != NULL && m->finished && !m->answered && !m->released,
            "css-sizing-3 §2.1's walk was stepped outside its run: before the collection closed, after its last "
@@ -1569,6 +1689,7 @@ void text_run_measure_finish_step(TextRunMeasure *m)
        the end at that position. */
     if (i < m->ncps && m->actions[i] == LINE_BREAK_OPPORTUNITY)
         soft = tr_opportunity_enabled(m, m->item_of_cp[i - 1], m->item_of_cp[i]);
+    emergency = i < m->ncps && m->actions[i] == LINE_BREAK_EMERGENCY;
     DCHECK(i < m->ncps || forced,
            "[UAX14] LB3 \"Always break at the end of text\" did not make the action at eot MANDATORY. "
            "core/layout/line_break.h states that the action at position `count` always is, and the walk "
@@ -1576,7 +1697,8 @@ void text_run_measure_finish_step(TextRunMeasure *m)
     /* CSS 2.2 §9.4.2's theorem, recorded on the one pass that sees it: a break strictly inside the run. Eot
        is excluded because LB3's action there closes the run; counting it would report a run with nowhere to
        break as splittable. */
-    if (i < m->ncps && (forced || soft)) m->splits = true;
+    if (i < m->ncps && (forced || soft || emergency)) m->splits = true;
+    if (emergency) soft = m->items[m->item_of_cp[i - 1]].breaks.overflow == OVERFLOW_WRAP_ANYWHERE;
     if (forced && i < m->ncps) {
         LineBreakClass cls = line_break_class_of(m->cps[i - 1]);
         TextRunItemKind kind = m->items[m->item_of_cp[i - 1]].kind;
@@ -1604,7 +1726,10 @@ void text_run_measure_finish_step(TextRunMeasure *m)
         tr_line_sum_open(&m->max_line, at);
     }
     if (forced || soft) {
-        m->min_content = css_px_max(m->min_content, tr_line_sum_size(m, &m->min_line));
+        const TextRunHyphen *h = tr_hyphen_of(m, m->item_of_cp[i - 1]);
+        CssPx size = tr_line_sum_size(m, &m->min_line);
+
+        m->min_content = css_px_max(m->min_content, h != NULL ? css_px_add(size, h->width) : size);
         tr_line_sum_open(&m->min_line, at);
     }
     if (i < m->ncps) return;
@@ -1640,6 +1765,8 @@ void text_run_measure_release(TextRunMeasure *m)
     free(m->actions);
     free(m->item_of_cp);
     free(m->cps);   /* held only while §2.1's walk is incomplete */
+    free(m->classes);
+    free(m->hyphens);
     free(m->scripts);
     free(m->levels);
     free(m->shapes);
@@ -1655,6 +1782,9 @@ void text_run_measure_release(TextRunMeasure *m)
     m->actions = NULL;
     m->item_of_cp = NULL;
     m->cps = NULL;
+    m->classes = NULL;
+    m->hyphens = NULL;
+    m->nhyphens = 0;
     m->count = 0;
     m->capacity = 0;
     m->ncps = 0;
@@ -1823,6 +1953,19 @@ bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_d
     return true;
 }
 
+const TextRunHyphen *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line,
+                                                  const HarfBuzzGlyph **glyphs)
+{
+    const TextRunHyphen *h;
+
+    tr_require_answers(m);
+    DCHECK(line.hyphenated && line.to > line.from && line.to <= m->count, "a line that shows no hyphen was asked for it");
+    h = tr_hyphen_of(m, line.to - 1);
+    DCHECK(h != NULL, "a hyphenated line does not end after a U+00AD a line may end after");
+    *glyphs = m->glyphs + h->glyph_lo;
+    return h;
+}
+
 size_t text_run_measure_item_glyphs(const TextRunMeasure *m, size_t i, const HarfBuzzGlyph **glyphs)
 {
     const TextRunItem *c;
@@ -1875,7 +2018,7 @@ bool text_run_measure_splits(const TextRunMeasure *m)
    The iteration is `text_run_measure_finish_step`'s: the same positions, `actions` and `tr_opportunity_enabled`
    question; only which positions are taken differs. `prev` is the last position that still fit, which makes it
    greedy: when a line grows past `available` the break goes back to `prev` and the segment after it opens the
-   next line. With no such prefix (`prev == start`) nothing is emitted early, per §9.4.2: "if an inline box
+   next line, walked again where `tr_fill_takes` passed a position in it over. With no such prefix (`prev == start`) nothing is emitted early, per §9.4.2: "if an inline box
    cannot be split … then the inline box overflows the line box." Every position either closes a line at a
    strictly greater boundary or leaves it alone, so the walk ends at the run's last position.
    A run with no code point has one position, eot: css-text-3 §5.5 "Line Breaking Details" says "out-of-flow
@@ -1904,6 +2047,8 @@ void text_run_fill_begin(TextRunFill *f, const TextRunMeasure *m, CssPx availabl
     f->n = 0;
     f->start = 0;
     f->prev = 0;
+    f->prev_walk = 0;
+    f->prev_emergency = f->passed = false;
     tr_line_sum_open(&f->line, 0);
     tr_line_sum_open(&f->at_prev, 0);
     tr_line_sum_open(&f->seg, 0);
@@ -1933,9 +2078,11 @@ bool text_run_fill_done(const TextRunFill *f)
     return f->complete;
 }
 
-/* One line ending at `to`, of inline size `size`. */
+/* One line ending at `to`, of inline size `size` before the hyphen it shows there. */
 static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, CssPx size)
 {
+    const TextRunHyphen *h = to > f->start ? tr_hyphen_of(m, to - 1) : NULL;
+
     DCHECK(f->n < m->count, "CSS 2.2 §9.4.2's fill produced more line boxes than the run has items, and the "
                             "lines partition the items — so a line was emitted empty or a boundary went "
                             "backwards");
@@ -1945,15 +2092,26 @@ static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, Css
             tr_line_size(m, f->start, to, TEXT_RUN_SIZE_MAX_CONTENT).px);
     f->out[f->n].from = f->start;
     f->out[f->n].to = to;
-    f->out[f->n].size = size;
+    f->out[f->n].hyphenated = h != NULL;
+    f->out[f->n].size = h != NULL ? css_px_add(size, h->width) : size;
     f->n++;
     f->start = to;
+}
+
+/* Whether the open line, summed to a break position, may end there; false passes the position over. An
+   `overflow-wrap` break is one only while the line has no other (css-text-4 §6.4), and one that shows a hyphen the
+   line has no room for only when the line has nowhere earlier to end. */
+static bool tr_fill_takes(const TextRunFill *f, const TextRunMeasure *m, bool emergency, const TextRunHyphen *h)
+{
+    if (f->prev == f->start) return true;
+    if (emergency) return f->prev_emergency;
+    return h == NULL || tr_fits_px(tr_end_size_px(m, &f->line.size, f->line.at) + h->width.px, f->available.px);
 }
 
 void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
 {
     size_t i, at;
-    bool eot, forced, soft = false;
+    bool eot, forced, soft = false, emergency;
 
     DCHECK(f != NULL && !f->complete, "CSS 2.2 §9.4.2's fill was stepped after its last position");
     tr_require_answers(m);
@@ -1979,7 +2137,8 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
     forced = eot || m->actions[i] == LINE_BREAK_MANDATORY;
     if (!eot && m->actions[i] == LINE_BREAK_OPPORTUNITY)
         soft = tr_opportunity_enabled(m, m->item_of_cp[i - 1], m->item_of_cp[i]);
-    if (forced || soft) {
+    emergency = !eot && m->actions[i] == LINE_BREAK_EMERGENCY;
+    if (forced || soft || emergency) {
         DCHECK(at > f->prev, "CSS 2.2 §9.4.2's fill met two break positions at the SAME item boundary, so one of "
                              "them divides nothing. `tr_item_boundary_of_cp` is strictly increasing in the code "
                              "point index and the eot position maps past every item, so this is that mapping "
@@ -1989,7 +2148,19 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
            §9.4.2's cannot-be-split condition stated positively. */
         if (f->prev > f->start && !tr_fits_px(tr_end_size_px(m, &f->line.size, f->line.at), f->available.px)) {
             tr_fill_emit(f, m, f->prev, tr_line_sum_size(m, &f->at_prev));
+            if (f->passed) {
+                /* A position the emitted line passed over may end the line it opened: the walk goes on from there. */
+                f->walk = f->prev_walk + 1;
+                f->passed = false;
+                tr_line_sum_open(&f->line, f->prev);
+                f->at_prev = f->seg = f->line;
+                return;
+            }
             f->line = f->seg;
+        }
+        if (!forced && !tr_fill_takes(f, m, emergency, soft ? tr_hyphen_of(m, at - 1) : NULL)) {
+            f->passed = true;
+            return;
         }
         if (forced) {
             /* css-text-3 §5.5 makes this break forced "regardless of the white-space value", so the line ends
@@ -2003,6 +2174,9 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
             tr_line_sum_open(&f->line, at);
         }
         f->prev = at;
+        f->prev_walk = i;
+        f->prev_emergency = emergency;
+        f->passed = false;
         f->at_prev = f->line;
         tr_line_sum_open(&f->seg, at);
     }
@@ -2087,6 +2261,8 @@ void text_run_fill_release(TextRunFill *f)
    coordinate (see text_run.h). */
 CssPx text_run_measure_line_offset(const TextRunMeasure *m, TextRunLine line, size_t i)
 {
+    CssPx at;
+
     tr_require_answers(m);
     tr_require_used_sizes(m);
     DCHECK(line.from <= line.to && line.to <= m->count,
@@ -2099,7 +2275,8 @@ CssPx text_run_measure_line_offset(const TextRunMeasure *m, TextRunLine line, si
            "intersection), so an index outside the line is a caller that has lost which fragment it is placing "
            "— and the answer would be a real distance measured along the wrong line. `line.to` itself IS "
            "admitted: it is where the line's last item ENDS, which is a fragment's far edge");
-    return tr_line_prefix(m, line.from, line.to, i, TEXT_RUN_SIZE_MAX_CONTENT);
+    at = tr_line_prefix(m, line.from, line.to, i, TEXT_RUN_SIZE_MAX_CONTENT);
+    return line.hyphenated && i == line.to ? css_px_add(at, tr_hyphen_of(m, i - 1)->width) : at;
 }
 
 /* Whether item `i` begins a new piece of a line being reordered: a piece is the characters of one item run, or
@@ -2178,11 +2355,17 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
         tr_line_sum_to(m, &s, line.from + k, TEXT_RUN_SIZE_MAX_CONTENT);
         off[k] = tr_line_prefix_of(m, &s, keep_hi, line.to, &raw[k]);
     }
+    if (line.hyphenated) {
+        /* The hyphen is an item run of its own at the U+00AD, which has no advance, so the run before it ends there. */
+        DCHECK(n >= 1, "a hyphenated line holds no U+00AD");
+        off[n - 1] = raw[n - 1] = off[n];
+        off[n] = raw[n] = css_px_add(off[n], tr_hyphen_of(m, line.to - 1)->width);
+    }
     trail = tr_line_trailing_space(m, line.from, line.to);
     for (i = line.from; i < line.to; i++) {
         const TextRunItem *it = &m->items[i];
 
-        if (tr_piece_starts(m, line.from, i, trail)) {
+        if (tr_piece_starts(m, line.from, i, trail) || (line.hyphenated && i + 1 == line.to)) {
             plo[np] = i;
             /* A piece with no code point takes the level of the piece after it (0xFF), except a closing edge,
                which ends its box as Blink's close tag does, adding no line item: it takes the level of the

@@ -30,6 +30,8 @@
 #include "core/html/parse_url.h"
 #include "core/image/bitmap_image.h"
 #include "core/image/image_decoder.h"
+#include "core/image/image_resource.h"
+#include "core/svg/svg_image.h"
 
 /* The private key the record hangs off. The record is an ordinary property of the element's wrapper, so every
    write below is captured by the running flow's COW delta. */
@@ -126,13 +128,12 @@ static char *ii_url(const lxb_dom_document_t *doc, const char *src, size_t n)
     return html_encoding_parse_and_serialize_url_of(doc, src, n);
 }
 
-/* processResponseEndOfBody's two arms, for the fetch `gen` names, once the reply's header has decoded to `hdr`
-   (NULL when it did not): "If the download was successful and the image is
+/* processResponseEndOfBody's two arms, for the fetch `gen` names, once the reply is the image `img` of header
+   `hdr` (NULL when it is none): "If the download was successful and the image is
    available, queue an element task on the user interaction task source given the input element to fire an
    event named load"; otherwise the same with `error`. Every fetch's steps run, so a fetch a later trigger
    superseded still fires; only the latest one writes the element's image. */
-static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint8_t *bytes, size_t blen,
-                      const ImageHeader *hdr, bool cors_same_origin)
+static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const ImageHeader *hdr, JSValueConst img)
 {
     JSValue st = ii_record_get(ctx, wrap);
     bool have_dims = hdr != NULL;
@@ -148,7 +149,7 @@ static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint
             image_header_size_with_config(hdr, true, false, &nat_w, &nat_h);
             JS_SetPropertyStr(ctx, st, "naturalWidth", JS_NewFloat64(ctx, nat_w));
             JS_SetPropertyStr(ctx, st, "naturalHeight", JS_NewFloat64(ctx, nat_h));
-            JS_SetPropertyStr(ctx, st, "bitmap", bitmap_image_new(ctx, bytes, blen, hdr, cors_same_origin));
+            JS_SetPropertyStr(ctx, st, "bitmap", JS_DupValue(ctx, img));
         }
     }
     JS_FreeValue(ctx, st);
@@ -156,10 +157,10 @@ static void ii_settle(JSContext *ctx, JSValueConst wrap, int32_t gen, const uint
                       TASK_SOURCE_USER_INTERACTION);
 }
 
-/* processResponseEndOfBody, a step machine because the header decode walks bytes the server chose: it rests at
-   each decode unit (image_decoder_header_step) inside the one networking task. A network error is the JSON
+/* processResponseEndOfBody, a step machine because it walks bytes the server chose: it rests at
+   each unit of core/image/image_resource.h's load inside the one networking task. A network error is the JSON
    `null`, whose body is the empty byte sequence, so it takes the error arm with every reply no header reader
-   measures. Captured: [wrapper, gen, the fetch's load-event delay token]; argv = [the reply record or null]. */
+   reads. Captured: [wrapper, gen, the fetch's load-event delay token]; argv = [the reply record or null]. */
 #define II_DELIVER_STAGES(X) \
     X(IID_HEADER, "HTML §4.10.5.1.19 Image Button state — processResponseEndOfBody, the image's width and " \
                   "height decoded from its header at one rest unit per activation")
@@ -169,35 +170,25 @@ static const char *const ii_deliver_steps[] = { II_DELIVER_STAGES(JS_STEP_STAGE_
 typedef struct {
     JSStepHdr     hdr;       /* FIRST — the driver writes the def and the operand bounds through it */
     bool          started;   /* the fields below are written; the state block is zeroed, and a zero is no value */
-    JSValue       body;      /* the reply's body (owned), whose bytes the header decode borrows */
-    size_t        revealed;  /* the header decode's coordinate */
-    ImageDecoder *decoder;   /* the decode at `revealed`, a re-derivable cache (image_decoder_at) */
+    ImageResourceLoad image; /* the reply becoming image data */
 } IiDeliver;
-
-static void ii_deliver_decoder_destroy(JSContext *ctx, void *p)
-{
-    (void)ctx;
-    image_decoder_free(p);
-}
 
 static void ii_deliver_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
     IiDeliver *s = stp;
 
     if (!s->started) return;
-    v->val(ctx, &s->body);
-    v->cache(ctx, (void **)&s->decoder, ii_deliver_decoder_destroy);
+    image_resource_load_visit(ctx, &s->image, v);
 }
 
 static int ii_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     IiDeliver *s = stp;
     JSValueConst reply = step_arg(&s->hdr, 0);
-    const uint8_t *bytes;
-    size_t blen = 0;
     int32_t gen = 0;
     ImageHeader hdr;
-    ImageHeaderAnswer answer;
+    ImageResourceAnswer answer;
+    JSValue img;
 
     (void)cb_result; (void)out_cb; (void)out_argc;
     STEP_DISPATCH(II_DELIVER_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
@@ -206,17 +197,14 @@ static int ii_deliver_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     if (!s->started) {
         DCHECK(s->hdr.argc >= 1 && (JS_IsObject(reply) || JS_IsNull(reply)),
                "an Image Button's reply arrived as something other than the host's reply record or null");
+        image_resource_load_begin(ctx, &s->image, reply);
         s->started = true;
-        s->revealed = 0;
-        s->decoder = NULL;
-        s->body = fetch_reply_body(ctx, reply);
     }
-    bytes = fetch_body_bytes(ctx, s->body, &blen);
-    answer = image_decoder_header_step(&s->decoder, bytes, blen, &s->revealed, &hdr);
-    if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
+    answer = image_resource_load_step(ctx, &s->image, reply, &img, &hdr);
+    if (answer == IMAGE_RESOURCE_RESTS) return JS_STEP_YIELD;
     JS_ToInt32(ctx, &gen, JS_StepClosureData(&s->hdr, 1));
-    ii_settle(ctx, JS_StepClosureData(&s->hdr, 0), gen, bytes, blen, answer == IMAGE_HEADER_SIZED ? &hdr : NULL,
-              answer == IMAGE_HEADER_SIZED && fetch_reply_type(ctx, reply) != FETCH_REPLY_OPAQUE);
+    ii_settle(ctx, JS_StepClosureData(&s->hdr, 0), gen, answer == IMAGE_RESOURCE_LOADED ? &hdr : NULL, img);
+    JS_FreeValue(ctx, img);
     if (!JS_IsNull(JS_StepClosureData(&s->hdr, 2)))   /* the fetch's load-event delay, raised at ii_fetch */
         document_load_event_delay_lower(ctx, JS_DupValue(ctx, JS_StepClosureData(&s->hdr, 2)));
     return JS_STEP_DONE;
@@ -263,7 +251,7 @@ static JSValue ii_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSValue
         int32_t gen = 0;
 
         JS_ToInt32(ctx, &gen, func_data[2]);
-        ii_settle(ctx, func_data[0], gen, NULL, 0, NULL, false);   /* a network error: "fails without a response" */
+        ii_settle(ctx, func_data[0], gen, NULL, JS_UNDEFINED);   /* a network error: "fails without a response" */
     } else {
         /* "Fetching the image must delay the load event of the element's node document until the task that is
            queued by the networking task source once the resource has been fetched … has been run": the
@@ -437,12 +425,12 @@ void image_input_parsed(JSContext *ctx, lxb_dom_node_t *root, lxb_dom_node_t *ta
     }
 }
 
-ImageInputImage image_input_image(JSContext *ctx, lxb_dom_element_t *el, double *w, double *h)
+ImageInputImage image_input_image(JSContext *ctx, lxb_dom_element_t *el, ImageNaturalSize *out)
 {
     JSValue wrap, st;
     ImageInputImage image = IMAGE_INPUT_NO_IMAGE;
 
-    DCHECK(el != NULL && w != NULL && h != NULL, "an Image Button's image was asked with no element or no "
+    DCHECK(el != NULL && out != NULL, "an Image Button's image was asked with no element or no "
                                                  "place for its natural dimensions");
     DCHECK(ii_in_state(lxb_dom_interface_node(el)),
            "an Image Button's image was asked of an element whose type is not in the Image Button state");
@@ -458,8 +446,9 @@ ImageInputImage image_input_image(JSContext *ctx, lxb_dom_element_t *el, double 
             bool respect = !css_computed_keyword_is(el, "image-orientation", CSS_KEYWORD_NONE);
             bool swap = image_orientation_uses_width_as_height(bitmap_image_drawn_orientation(ctx, img, respect));
 
-            *w = ii_num(ctx, st, swap ? "naturalHeight" : "naturalWidth");
-            *h = ii_num(ctx, st, swap ? "naturalWidth" : "naturalHeight");
+            if (svg_image_is(ctx, img)) *out = svg_image_natural_size(ctx, img);
+            else *out = image_natural_size(ii_num(ctx, st, swap ? "naturalHeight" : "naturalWidth"),
+                                           ii_num(ctx, st, swap ? "naturalWidth" : "naturalHeight"));
             JS_FreeValue(ctx, img);
         }
     }

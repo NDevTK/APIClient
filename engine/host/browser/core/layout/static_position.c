@@ -46,19 +46,11 @@ StaticPositionEdge static_position_edge(lxb_dom_element_t *el, bool vertical)
    §9.1's grid area is the augmented grid's outer edges, the padding edges. */
 static bool sp_grid_placement_auto(lxb_dom_element_t *el, bool vertical)
 {
-    const char *const names[2] = { vertical ? "grid-row-start" : "grid-column-start",
-                                   vertical ? "grid-row-end" : "grid-column-end" };
-    bool all = true;
-    size_t i;
+    CssPropertyId start = vertical ? CSS_PROPERTY_GRID_ROW_START : CSS_PROPERTY_GRID_COLUMN_START;
+    CssPropertyId end = vertical ? CSS_PROPERTY_GRID_ROW_END : CSS_PROPERTY_GRID_COLUMN_END;
 
-    for (i = 0; i < 2; i++) {
-        CssGridLine l;
-
-        css_computed_grid_line(el, names[i], &l);
-        all = all && l.kind == CSS_GRID_LINE_AUTO;
-        css_grid_line_free(&l);
-    }
-    return all;
+    return css_computed_grid_line(el, start).kind == CSS_GRID_LINE_AUTO &&
+           css_computed_grid_line(el, end).kind == CSS_GRID_LINE_AUTO;
 }
 
 bool static_position_rect_ask(lxb_dom_element_t *el, lxb_dom_element_t *spcb, bool vertical, CssPx *lo,

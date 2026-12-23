@@ -44,10 +44,9 @@ static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, bool resolve
 
     CHECK(w != NULL, "a style change event's walk could not be allocated");
     DCHECK(root != NULL && root->type == LXB_DOM_NODE_TYPE_DOCUMENT, "a style change event was asked over no Document");
-    w->job = layout_job_new();
     /* Level 1 §3 compares each property's before-change style with its after-change style, which excludes the
        transitions this walk starts, completes and cancels. */
-    layout_job_after_change(w->job);
+    w->job = layout_job_take_after_change();
     w->root = root;
     w->resolves = resolves;
     w->loads = loads;
@@ -60,7 +59,7 @@ void style_change_walk_destroy(JSContext *ctx, void *walk)
     StyleChangeWalk *w = walk;
 
     (void)ctx;
-    layout_job_free(w->job);
+    layout_job_release(w->job);
     free(w);
 }
 
@@ -178,6 +177,11 @@ int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **wal
 int style_change_event_run_frame(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx)
 {
     return walk_run(ctx, hdr, walk, docctx, visual_update_pending(docctx));
+}
+
+int style_change_event_run_loading(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx)
+{
+    return walk_run(ctx, hdr, walk, docctx, true);
 }
 
 int style_change_event_run_for(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, lxb_dom_node_t *node)

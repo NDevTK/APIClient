@@ -1859,7 +1859,8 @@ static const char *const RANGE_CONTEXTUAL_FRAGMENT_STEPS[] = { FRAG_STAGES(JS_ST
 static const IdlStepDecl RANGE_CONTEXTUAL_FRAGMENT = {
     js_range_contextual_fragment, sizeof(FragmentParse), fragment_parse_visit, fragment_parse_release,
     "HTML §8.5.8 Range.createContextualFragment(string)", RANGE_CONTEXTUAL_FRAGMENT_STEPS,
-    .unforkable = fragment_parse_unforkable, .script_forbidden = fragment_parse_script_forbidden
+    .unforkable = fragment_parse_unforkable,
+    .dropped = fragment_parse_release, .script_forbidden = fragment_parse_script_forbidden
 };
 
 /* ---- CSSOM VIEW §9 "Extensions to the Range Interface" ---------------------------------------------------
@@ -2070,7 +2071,7 @@ static int js_range_rects_step(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
 
     STEP_ARM(RRECT_MEASURE);
     if (s->job == NULL) {
-        s->job = layout_job_new();
+        s->job = layout_job_take();
         METRIC_ADD(range_rects_asks, 1);
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */

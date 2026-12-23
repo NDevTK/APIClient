@@ -50,12 +50,9 @@
  * are resolved as follows" — AI, SG and XX to AL for any General_Category, SA to CM when Mn or Mc and AL
  * otherwise, CJ to NS for any. (CB is NOT in that table: LB20 "Break before and after unresolved CB" is its
  * own default, so CB survives into the emitted class and is a rule's business rather than this file's.)
- * The "criteria outside the scope" a CSS UA has are css-text-3 §5.1's `word-break` and §5.2's `line-break` —
- * `line-break: loose` is what turns CJ into ID rather than NS. This engine's cascade derives a computed value
- * for NEITHER property, so there are no criteria, so the default table IS the answer and applying it here
- * costs the runtime a General_Category table it would otherwise need for SA alone. core/layout/line_break.c
- * ASSERTS that condition rather than recording it: the day css_computed_models answers for `line-break` or
- * `word-break`, it crashes and names this file as the thing that has to stop pre-resolving.
+ * The "criteria outside the scope" a CSS UA has are css-text-4 §6.1's `word-break` and §6.2's `line-break`, which
+ * core/layout/line_break_tailoring.c applies: it reads the original class of a CJ or SA character from ICU, so the table
+ * holds LB1's default for a caller that has none.
  *
  * THE OUTPUT IS RUNS THAT PARTITION THE WHOLE CODE POINT SPACE and not a list of the assignments the file
  * happens to state. LineBreak.txt's `@missing: 0000..10FFFF; XX` is part of the data: an unlisted code point

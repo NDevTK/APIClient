@@ -9,6 +9,7 @@
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_transition_shorthand.h"
 #include "core/css/css_background_shorthand.h"
+#include "core/css/css_mask_shorthand.h"
 #include "core/css/css_basic_shape.h"
 #include "core/css/css_color.h"
 #include "core/css/css_computed_value.h"
@@ -17,6 +18,7 @@
 #include "core/css/css_container.h"
 #include "core/css/css_cursor.h"
 #include "core/css/css_aspect_ratio.h"
+#include "core/css/css_font_settings.h"
 #include "core/css/css_text_size_adjust.h"
 #include "core/css/css_user_select.h"
 #include "core/css/css_touch_action.h"
@@ -1100,6 +1102,7 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
        longhand with a list of its own; core/css/css_background_shorthand.h owns §2.10 and this table owns the
        row, exactly as CSS_SH_FONT is the seam for §2.7. */
     if (strcmp(shorthand, "background") == 0) return css_background_shorthand_component(value, longhand);
+    if (strcmp(shorthand, "mask") == 0) return css_mask_shorthand_component(value, longhand);
 
     /* ---- CSS Animations 1 §4.9's `animation`, a comma-separated list of `<single-animation>`s whose
        grammar core/css/css_animation_shorthand.h owns. */
@@ -1328,6 +1331,7 @@ static char *table_longhand_value(const char *longhand, const char *value)
 bool css_shorthand_validates_longhand(const char *longhand)
 {
     int side, part;
+    bool settings;
 
     DCHECK(longhand != NULL, "the longhand-grammar question was asked about a NULL property name");
     /* CSS 2.1 §17.6.1's `border-spacing`, which lexbor's registry does not carry. */
@@ -1351,6 +1355,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "user-select") == 0) return true;
     /* css-size-adjust-1 §3's `text-size-adjust`; core/css/css_text_size_adjust.h owns its grammar. */
     if (strcmp(longhand, "text-size-adjust") == 0) return true;
+    /* css-fonts-4 §6.12 and §8.2's settings, whose grammars core/css/css_font_settings.h owns, and §8.1's keywords. */
+    if (css_font_settings_property(longhand, &settings) || strcmp(longhand, "font-optical-sizing") == 0) return true;
     /* css-sizing-4 §4.1's `aspect-ratio`; core/css/css_aspect_ratio.h owns its grammar. */
     if (strcmp(longhand, "aspect-ratio") == 0) return true;
     /* Pointer Events 4 §7.1's `touch-action`; core/css/css_touch_action.h owns its grammar. */
@@ -1362,6 +1368,7 @@ bool css_shorthand_validates_longhand(const char *longhand)
        lexbor's parser owns the colour's. The question is FORWARDED rather than answered here, because the list
        and the grammar behind it are one statement in one file. */
     if (css_background_shorthand_validates_longhand(longhand)) return true;
+    if (css_mask_shorthand_validates_longhand(longhand)) return true;
     /* CSS Animations 1 §4's eight, none of which lexbor types: core/css/css_animation_shorthand.h's grammars. */
     if (css_animation_shorthand_validates_longhand(longhand)) return true;
     /* CSS Transitions' five, likewise: core/css/css_transition_shorthand.h's grammars. */
@@ -1383,6 +1390,7 @@ bool css_shorthand_validates_longhand(const char *longhand)
 
 char *css_shorthand_longhand_value(const char *longhand, const char *value)
 {
+    bool variation;
     const char *w[1], *kw;
     size_t wl[1];
     int side, part = border_part_index(longhand, &side);
@@ -1398,6 +1406,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     if (css_var_references(value)) return css_sh_strdup(value);
     if (css_background_shorthand_validates_longhand(longhand))
         return css_background_shorthand_longhand_value(longhand, value);
+    if (css_mask_shorthand_validates_longhand(longhand)) return css_mask_shorthand_longhand_value(longhand, value);
     if (css_animation_shorthand_validates_longhand(longhand))
         return css_animation_shorthand_longhand_value(longhand, value);
     if (css_transition_shorthand_validates_longhand(longhand))
@@ -1428,6 +1437,12 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     if (strcmp(longhand, "cursor") == 0) return css_cursor_specified(value);
     if (strcmp(longhand, "user-select") == 0) return css_user_select_specified(value);
     if (strcmp(longhand, "text-size-adjust") == 0) return css_text_size_adjust_specified(value);
+    if (css_font_settings_property(longhand, &variation)) return css_font_settings_specified(value, variation);
+    if (strcmp(longhand, "font-optical-sizing") == 0) {
+        if (css_shorthand_components(value, w, wl, 1) != 1 || wl[0] != 4) return NULL;
+        if (strncasecmp(w[0], "auto", 4) == 0) return css_sh_strdup("auto");
+        return strncasecmp(w[0], "none", 4) == 0 ? css_sh_strdup("none") : NULL;
+    }
     if (strcmp(longhand, "aspect-ratio") == 0) return css_aspect_ratio_specified(value);
     if (strcmp(longhand, "touch-action") == 0) return css_touch_action_specified(value);
     if (strcmp(longhand, "box-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_BOX);
@@ -1524,6 +1539,7 @@ typedef enum {
     CSS_SH_TRANSITION,  /* CSS Transitions 2 §2.6's `transition`, core/css/css_transition_shorthand.h's */
     CSS_SH_BACKGROUND,  /* css-backgrounds-3 §2.10's `background`, whose grammar is a LIST OF LAYERS and lives
                            in core/css/css_background_shorthand.h */
+    CSS_SH_MASK,        /* css-masking-1 §7.9's `mask`, core/css/css_mask_shorthand.h's */
     CSS_SH_GRID_TEMPLATE,   /* css-grid-1 §7.4's `grid-template`, whose grammar is core/css/css_grid_template.h's */
     CSS_SH_GRID,            /* css-grid-1 §7.8's `grid`, the same component's */
     CSS_SH_GRID_PLACEMENT,  /* css-grid-1 §8.4's three placement shorthands, whose grammar is
@@ -1610,7 +1626,7 @@ static const CssShorthandRow SHORTHANDS[] = {
     { "animation",     CSS_ANIMATION_SHORTHAND_LONGHANDS, CSS_ANIMATION_SHORTHAND_N, CSS_SH_ANIMATION,
       "1s linear 0s infinite alternate both paused spin", NULL, NULL },
     { "background",    CSS_BACKGROUND_SHORTHAND_LONGHANDS, CSS_BACKGROUND_SHORTHAND_N, CSS_SH_BACKGROUND,
-      "url(chess.png) 40% 50% / 10em auto round fixed border-box gray", NULL, NULL },
+      "url(\"chess.png\") 40% 50% / 10em auto round fixed border-box gray", NULL, NULL },
     { "border",        LH_BORDER,        17, CSS_SH_BORDER,    "1px solid red", NULL, NULL },
     { "border-bottom", LH_BORDER_BOTTOM,  3, CSS_SH_ALL_OF,    "1px solid red", BORDER_PART_INITIAL, NULL },
     { "border-color",  LH_BORDER_COLOR,   4, CSS_SH_FOUR_SIDE, "red green", NULL, NULL },
@@ -1670,6 +1686,9 @@ static const CssShorthandRow SHORTHANDS[] = {
     /* css-logical-1 §4.2's two rows: `auto`, a negative length and a percentage, which `<'margin-top'>` admits. */
     { "margin-block",  LH_MARGIN_BLOCK,   2, CSS_SH_TWO_AXIS,  "auto -2px",       NULL, NULL },
     { "margin-inline", LH_MARGIN_INLINE,  2, CSS_SH_TWO_AXIS,  "3% auto",         NULL, NULL },
+    /* css-masking-1 §7.9: every term away from its initial, in the order the serialization writes them. */
+    { "mask",          CSS_MASK_SHORTHAND_LONGHANDS, CSS_MASK_SHORTHAND_N, CSS_SH_MASK,
+      "url(\"m.png\") 40% 50% / 10em auto round fill-box no-clip exclude luminance", NULL, NULL },
     /* css-ui-4 §3.1. */
     { "outline",       LH_OUTLINE,        3, CSS_SH_OUTLINE,   "red solid 1px", NULL, NULL },
     /* css-logical-1 §4.4's two rows. */
@@ -2196,6 +2215,7 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
     case CSS_SH_FLEX:      return css_sh_flex_value(values);
     case CSS_SH_FONT:      return css_font_shorthand_value(values);
     case CSS_SH_BACKGROUND: return css_background_shorthand_value(values);
+    case CSS_SH_MASK: return css_mask_shorthand_value(values);
     case CSS_SH_ANIMATION:  return css_animation_shorthand_value(values);
     case CSS_SH_TRANSITION: return css_transition_shorthand_value(values);
     case CSS_SH_GRID_TEMPLATE: return css_grid_template_value(false, values);
@@ -2256,6 +2276,7 @@ void css_shorthand_init(void)
 #endif
 
     if (g_rows_n != 0) return;   /* process data over immutable rows; a later instance finds it built */
+    css_keyword_init();
     css_sh_rows_build();
 #if APICLIENT_DEV
     for (i = 0; i < g_rows_n; i++) {
@@ -2983,6 +3004,7 @@ bool css_shorthand_complete_for(const char *longhand)
         "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis",
         "background-image", "background-position", "background-size", "background-repeat",
         "background-attachment", "background-origin", "background-clip", "background-color",
+        "mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip", "mask-composite", "mask-mode",
         /* CSS Animations 1 §4.9's `animation`, in the table above, is the only shorthand over these eight. */
         "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
         "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name",
@@ -2993,6 +3015,7 @@ bool css_shorthand_complete_for(const char *longhand)
         "text-align", "text-align-last",
         /* css-text-4 states no shorthand over these three. */
         "text-transform", "letter-spacing", "word-spacing",
+        "word-break", "line-break", "hyphens", "overflow-wrap",
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",
         "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",
         "font-size-adjust", "font-variation-settings",

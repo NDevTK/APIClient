@@ -15,6 +15,7 @@
 #include "core/animation/css_interpolation.h"
 #include "core/animation/css_transitions.h"
 #include "core/css/css_cascade_pass.h"
+#include "core/layout/layout_job.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_keyword.h"
 #include "core/css/css_length.h"
@@ -89,6 +90,19 @@ static void ct_delete(JSContext *ctx, JSValueConst set, const char *k)
     JS_FreeAtom(ctx, a);
 }
 
+/* Adds the transition `a` (owned) of `prop` to an element's running set, whose values its computed style reads. */
+static void ct_run(JSContext *ctx, JSValueConst running, const char *prop, JSValue a)
+{
+    JS_SetPropertyStr(ctx, running, prop, a);
+    layout_input_written();
+}
+
+static void ct_unrun(JSContext *ctx, JSValueConst running, const char *prop)
+{
+    ct_delete(ctx, running, prop);
+    layout_input_written();
+}
+
 /* Level 2 §3's cancel a transition: disassociate it from its owning element, then Web Animations §4.5.14's
    cancel an animation. */
 static void ct_cancel(JSContext *ctx, JSValueConst running, const char *prop)
@@ -102,7 +116,7 @@ static void ct_cancel(JSContext *ctx, JSValueConst running, const char *prop)
     JS_FreeValue(ctx, slots);
     animation_cancel(ctx, a);
     JS_FreeValue(ctx, a);
-    ct_delete(ctx, running, prop);
+    ct_unrun(ctx, running, prop);
 }
 
 /* ---- matching transition-property values ------------------------------------------------------------------- */
@@ -161,59 +175,11 @@ static JSValue ct_match(JSContext *ctx, const CtLists *l)
     return match;
 }
 
-/* `prop`'s computed value on `el` as the text Level 1 §3 compares, each shape through its own entry: a length's
-   line height's, tab size's and border spacing's example (a CssPx's example is what C compares), anything else as
-   css_computed_value writes it. OWNED. */
+/* `prop`'s computed value on `el` as the text Level 1 §3 compares, a length's being its example, which is what C
+   compares. OWNED. */
 static char *ct_value(lxb_dom_element_t *el, const char *prop)
 {
-    CssComputedShape shape = css_property_shape(css_property_id_of(prop));
-
-    if (shape == CSS_COMPUTED_SHAPE_LENGTH) {
-        CssLength len = css_computed_length(el, prop);
-
-        if (len.kind == CSS_LENGTH_KEYWORD) {
-            char *k = strdup(css_keyword_name(len.keyword));
-
-            CHECK(k != NULL, "CSS Transitions: OOM reading a computed keyword");
-            return k;
-        }
-        return css_length_serialize(&len);
-    }
-    if (shape == CSS_COMPUTED_SHAPE_LINE_HEIGHT) {
-        CssLineHeight lh = css_computed_line_height(el);
-        char *v = lh.kind == CSS_LINE_HEIGHT_NORMAL ? strdup("normal")
-                : lh.kind == CSS_LINE_HEIGHT_NUMBER ? css_length_serialize_number(lh.number, "")
-                                                    : css_length_serialize_px(lh.px.px);
-
-        CHECK(v != NULL, "CSS Transitions: OOM reading a computed line height");
-        return v;
-    }
-    if (shape == CSS_COMPUTED_SHAPE_KEYWORD) {
-        char *k = strdup(css_keyword_name(css_computed_keyword(el, prop)));
-
-        CHECK(k != NULL, "CSS Transitions: OOM reading a computed keyword");
-        return k;
-    }
-    if (shape == CSS_COMPUTED_SHAPE_TAB_SIZE) {
-        CssTabSize t = css_computed_tab_size(el);
-        char *v = t.is_number ? css_length_serialize_number(t.number, "") : css_length_serialize_px(t.px.px);
-
-        CHECK(v != NULL, "CSS Transitions: OOM reading a computed tab size");
-        return v;
-    }
-    if (shape == CSS_COMPUTED_SHAPE_BORDER_SPACING) {
-        CssBorderSpacing bs = css_computed_border_spacing(el);
-        char *h = css_length_serialize_px(bs.horizontal.px), *v = css_length_serialize_px(bs.vertical.px);
-        size_t n = strlen(h) + strlen(v) + 2;
-        char *out = malloc(n);
-
-        CHECK(out != NULL, "CSS Transitions: OOM reading a computed border spacing");
-        snprintf(out, n, "%s %s", h, v);
-        free(h);
-        free(v);
-        return out;
-    }
-    return css_computed_value(el, prop);
+    return css_computed_serialize(el, css_property_id_of(prop));
 }
 
 /* ---- the before-change style ------------------------------------------------------------------------------- */
@@ -468,9 +434,9 @@ static void ct_interrupt(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lx
                `after`, so the arm above has already cancelled it. */
             DCHECK(factor > 0, "a reversal reached a shortening factor of 0 with the current value unequal to the "
                                "after-change value");
-            JS_SetPropertyStr(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, end, factor));
+            ct_run(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, end, factor));
         } else {
-            JS_SetPropertyStr(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, current, 1));
+            ct_run(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, current, 1));
         }
     }
     free(current);
@@ -496,7 +462,7 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb
     if (JS_IsObject(run) && strcmp(animation_play_state(ctx, run), "finished") == 0) {
         JSValue end = ct_slot(ctx, run, "cssTransitionEnd");
 
-        ct_delete(ctx, running, prop);
+        ct_unrun(ctx, running, prop);
         JS_SetPropertyStr(ctx, completed, prop, JS_DupValue(ctx, end));
         JS_FreeCString(ctx, c);
         c = JS_ToCString(ctx, end);
@@ -778,6 +744,15 @@ static JSValue ct_order_owner(JSContext *ctx, JSValueConst animation)
     o = ct_slot(ctx, animation, "formerOwner");
     if (!JS_IsObject(o)) { JS_FreeValue(ctx, o); return JS_NULL; }
     return o;
+}
+
+bool css_transitions_are_slots(JSContext *ctx, JSValueConst slots)
+{
+    JSValue p = JS_GetPropertyStr(ctx, slots, "cssTransitionProperty");
+    const bool are = JS_IsString(p);
+
+    JS_FreeValue(ctx, p);
+    return are;
 }
 
 bool css_transitions_is(JSContext *ctx, JSValueConst v)

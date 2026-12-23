@@ -1,12 +1,15 @@
 /* A CSS property as an ID — see core/css/css_property_id.h. */
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <lexbor/css/css.h>
 
 #include "check.h"
+#include "core/css/css_defaulting.h"
 #include "core/css/css_property_id.h"
+#include "core/css/css_style_declaration.h"   /* cssom_initial_value */
 
 typedef struct {
     const char      *name;
@@ -31,6 +34,8 @@ _Static_assert(CSS_PROPERTY_COUNT * 2 <= CSS_PROPERTY_INDEX_CAP,
                "the property name index must stay at most half full; double CSS_PROPERTY_INDEX_CAP");
 _Static_assert(CSS_PROPERTY_COUNT < UINT8_MAX, "a name index slot holds a row's id plus one in a byte; widen g_index");
 static uint8_t g_index[CSS_PROPERTY_INDEX_CAP];
+static bool    g_inherited[CSS_PROPERTY_COUNT];   /* css-cascade-5 §7.2's `Inherited:` line, by id */
+static CssKeyword g_initial[CSS_PROPERTY_COUNT];   /* a KEYWORD row's css-cascade-5 §7.1 initial value */
 static bool    g_index_built;
 
 static uint32_t css_property_hash(const char *name)
@@ -51,6 +56,7 @@ void css_property_id_init(void)
 {
     unsigned i;
 
+    css_keyword_init();
     if (g_index_built) return;   /* a later runtime's declare column: the rows, and so the index, are the same */
 
     for (i = 0; i < CSS_PROPERTY_COUNT; i++) {
@@ -70,6 +76,15 @@ void css_property_id_init(void)
             s = (s + 1) & (CSS_PROPERTY_INDEX_CAP - 1);
         }
         g_index[s] = (uint8_t)(i + 1);
+        g_inherited[i] = css_property_inherited(row->name);
+        if (row->shape == CSS_COMPUTED_SHAPE_KEYWORD) {
+            char *initial = cssom_initial_value(row->name);
+
+            g_initial[i] = initial != NULL ? css_keyword_of(initial, strlen(initial)) : CSS_KEYWORD_INVALID;
+            CHECK(css_keyword_set_has(row->keywords, g_initial[i]),
+                  "css-property-id: a keyword-shaped row's initial value is not in its keyword set");
+            free(initial);
+        }
     }
     g_index_built = true;
 }
@@ -108,6 +123,19 @@ CssKeywordSet css_property_keywords(CssPropertyId id)
 {
     DCHECKF((unsigned)id < CSS_PROPERTY_COUNT, "a keyword set was asked for id %u, which is no row", (unsigned)id);
     return CSS_PROPERTY_ROWS[id].keywords;
+}
+
+bool css_property_id_inherited(CssPropertyId id)
+{
+    DCHECKF((unsigned)id < CSS_PROPERTY_COUNT, "an `Inherited:` line was asked for id %u, which is no row", (unsigned)id);
+    return g_inherited[id];
+}
+
+CssKeyword css_property_initial_keyword(CssPropertyId id)
+{
+    DCHECKF(css_property_shape(id) == CSS_COMPUTED_SHAPE_KEYWORD, "`%s` has no initial keyword: its row is not "
+            "KEYWORD-shaped", css_property_name(id));
+    return g_initial[id];
 }
 
 bool css_property_lexbor_parses(CssPropertyId id)

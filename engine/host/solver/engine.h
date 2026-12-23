@@ -216,6 +216,8 @@ int64_t engine_loop_clock(void);
    (engine_clock_coord) and at a parked member's step boundary. flow_in_prefix asks it of the open step's start,
    which a step past the coordinate still answers yes until it ends; a question asked mid-step asks this. */
 int engine_below_coordinate(const struct Flow *f);
+/* The path work `f` stands at: the running member's now, a parked one's at its step boundary. */
+int64_t engine_path_coord(const struct Flow *f);
 /* The delivery arm's half of the deadline race, registered by the event loop (core/timing/event_loop.h's
    event_loop_deadline_pending and event_loop_race_arrival). `pending` is a read: some clock-driven source may
    hold a deadline. `race` answers which task the arrival about to be delivered follows; `stamped` is 1 where the
@@ -289,6 +291,8 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
  * declares its policy; a second copy could disagree with the hook table and mint frontier members inside a
  * verification. */
 int engine_session_forks(void);
+/* Whether page code stands on the running step's stack, its caller's frame included. */
+bool engine_page_code_on_stack(void);
 /* A decision that made or consumed a slot of the running member's vector in a forking session (decide.c's
    decide_arm) stands the member at the code it was asked at, named by the page frame standing there: a fork's
    parent before its arm copies its site, a replay where the fork that recorded the slot stood, so a path
@@ -1605,6 +1609,12 @@ typedef struct {
 } EngineLadderTaskCensus;
 void engine_ladder_task_census(EngineLadderTaskCensus *out);
 
+/* The switches by what became of the member the thread left: it ended, it waits, or it could run on and a member that
+   ranks above it took the thread, apart where it had forked since it was dispatched. `turns_repeated`: the turns that
+   ended at a question the member had forked at in the same turn. Lifetime. */
+typedef struct { long ended, waiting, unseated, unseated_forked, turns_repeated; } EngineSwitchCensus;
+EngineSwitchCensus engine_switch_census(void);
+
 /* The frontier's own numbers as one reading, filled in one call so no caller assembles them from two instants;
  * solver/result.c renders it onto the result document, so every host sees it, not only run_scheduler's line.
  * Rows are lifetime counts of this instance unless stated. Deliberately absent: the orphan drive count
@@ -1692,6 +1702,7 @@ typedef struct {
     long host_answered;      /* …and the one delivery that settled each: `answered <= asked` is asserted */
     long answer_standbys;    /* standbys left before a peer answer was taken (flow_answer_standby) */
     long answer_standbys_retired; /* flows retired on a peer's exhaustion (engine_host_exhausted) */
+    long drive_rows_retired;      /* drive rows retired with every choice made (flow.h's `row`) */
     long cands_contradicted;      /* candidates retired because their delivery contradicted a recorded arm */
     long cands_measured;          /* candidates retired once they emitted their search's measurement */
     long cuts_shed;               /* held snapshots released (engine_shed_standby, solver/source_cut.h) */

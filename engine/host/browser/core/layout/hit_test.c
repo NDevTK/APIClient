@@ -7,6 +7,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/dom/element_view.h"
+#include "core/dom/flat_tree.h"
 #include "core/dom/pseudo_element.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/generated_content.h"
@@ -15,6 +16,7 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 #include "core/paint/clip_chain.h"
+#include "core/paint/clip_path.h"
 #include "core/paint/stacking_order.h"
 
 void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y)
@@ -94,6 +96,27 @@ static bool hit_test_unclipped(const HitTest *h, lxb_dom_element_t *el)
     return in;
 }
 
+/* Whether the point is inside the clipping region of every `clip-path` of `el` and its flat-tree ancestors. Asks the boxes of
+   those that have one: false is "not yet" where `*in` is untouched. */
+static bool hit_test_clip_path_ask(const HitTest *h, lxb_dom_element_t *el, struct LayoutJobDrive *d, bool *in)
+{
+    bool inside = true;
+
+    for (lxb_dom_node_t *n = lxb_dom_interface_node(el); inside && n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT;
+         n = flat_tree_parent(n)) {
+        lxb_dom_element_t *c = lxb_dom_interface_element(n);
+        CssBasicShapeUsed shape;
+
+        if (css_computed_clip_path_is_none(c) || !element_view_has_box(n)) continue;
+        if (!element_view_client_rects_ask(c, d)) return false;
+        if (!clip_path_used(c, &shape, "core/layout/hit_test.c's hit_test_ask")) continue;
+        inside = clip_path_contains(&shape, h->x, h->y);
+        clip_path_free(&shape);
+    }
+    *in = inside;
+    return true;
+}
+
 /* The styles the walk's step over element `n` reads: its ::marker's, ::before's and ::after's generation. */
 static bool ht_generated_asks(const lxb_dom_node_t *n)
 {
@@ -123,8 +146,11 @@ bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
             if (!element_view_client_rects_ask(el, d) || !clip_chain_ask(el, CLIP_CHAIN_BOX, d)) return false;
             if (hit_test_contains(h, el) && hit_test_unclipped(h, el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
                 css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) {
-                if (h->every) hit_test_keep(ctx, h, el);
-                else if (h->front == NULL || stacking_order_compare(h->front, el) < 0) h->front = el;
+                bool in = false;
+
+                if (!hit_test_clip_path_ask(h, el, d, &in)) return false;
+                if (in && h->every) hit_test_keep(ctx, h, el);
+                else if (in && (h->front == NULL || stacking_order_compare(h->front, el) < 0)) h->front = el;
             }
         }
         h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);

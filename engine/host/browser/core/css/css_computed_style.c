@@ -56,6 +56,23 @@ CssComputedStyle *css_computed_style_create(lxb_dom_element_t *el)
     return s;
 }
 
+/* Releases what a value of `shape` owns. */
+static void ccs_value_release(CssComputedShape shape, CssComputedValue *v)
+{
+    switch (shape) {
+    case CSS_COMPUTED_SHAPE_TEXT:               free(v->text); break;
+    case CSS_COMPUTED_SHAPE_GRID_LINE:          css_grid_line_free(&v->grid_line); break;
+    case CSS_COMPUTED_SHAPE_TRANSFORM_FUNCTION: free(v->transform_function); break;
+    case CSS_COMPUTED_SHAPE_ORIGIN:             free(v->origin); break;
+    case CSS_COMPUTED_SHAPE_TRANSFORM_LIST:
+        if (v->transform_list != NULL) css_transform_list_free(v->transform_list);
+        free(v->transform_list);
+        break;
+    default:
+        break;   /* a value the union holds whole */
+    }
+}
+
 void css_computed_style_free(CssComputedStyle *s)
 {
     unsigned i, k = 0;
@@ -67,7 +84,7 @@ void css_computed_style_free(CssComputedStyle *s)
                 "goes with its job, and an ask's derivation answers inside the hold that asked it",
                 css_property_name((CssPropertyId)i));
         if (!ccs_bit(s->held, i)) continue;
-        if (css_property_shape((CssPropertyId)i) == CSS_COMPUTED_SHAPE_TEXT) free(s->value[k].text);
+        ccs_value_release(css_property_shape((CssPropertyId)i), &s->value[k]);
         k++;
     }
     DCHECKF(k == s->n, "a computed style record holds %u values against %u held ids", s->n, k);
@@ -78,6 +95,19 @@ void css_computed_style_free(CssComputedStyle *s)
 lxb_dom_element_t *css_computed_style_element(const CssComputedStyle *s)
 {
     return s->el;
+}
+
+bool css_computed_style_find(lxb_dom_element_t *el, CssPropertyId id, CssComputedValue *out)
+{
+    const CssComputedStyle *s = css_cascade_pass_style(el);
+
+    DCHECK(s != NULL, "a computed value was asked outside a computed style hold, so no record could hold it");
+    DCHECKF((unsigned)id < CSS_PROPERTY_COUNT, "a computed value was asked for id %u, which is no row", (unsigned)id);
+    if (!ccs_bit(s->held, id)) return false;
+    *out = s->value[ccs_slot(s, id)];
+    g_asks++;
+    g_served++;
+    return true;
 }
 
 bool css_computed_style_ask(lxb_dom_element_t *el, CssPropertyId id, CssComputedValue *out)

@@ -15,6 +15,8 @@
 #include "core/layout/block_flow.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
+#include "core/css/css_cascade_pass.h"
+#include "core/dom/pseudo_element.h"
 #include "core/layout/table_box.h"
 #include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
@@ -246,7 +248,7 @@ static void tb_row_push(TbRowSink *s, lxb_dom_element_t *element, lxb_dom_elemen
    consecutive siblings of C that are not 'table-cell' boxes."
    `v`/`n` is the whole surviving list and `[from, to)` the row's slice (they differ for an anonymous row,
    whose children are a run of its parent's list); the member past the slice is what `end` names. `container`
-   is the element whose sequence `v` was taken from (`TableBoxCell.container`). */
+   is the element whose sequence `v` was taken from. */
 static size_t tb_cells(lxb_dom_element_t *container, const TbChild *v, size_t n, size_t from, size_t to,
                        TableBoxCell **out)
 {
@@ -263,13 +265,10 @@ static size_t tb_cells(lxb_dom_element_t *container, const TbChild *v, size_t n,
             j = i + 1;
         } else {
             for (j = i; j < to && v[j].kind != TABLE_BOX_CELL; j++) { }
+            el = css_cascade_pass_anonymous_cell(container, v[i].m.node, v[i].m.kind);
         }
         cells = (TableBoxCell *) tb_reserve(cells, cnt, &cap, sizeof *cells);
-        cells[cnt].element = el;
-        cells[cnt].container = container;
-        cells[cnt].first = v[i].m;
-        cells[cnt].end = tb_at(v, n, j);
-        cnt++;
+        cells[cnt++].element = el;
         i = j;
     }
     *out = cells;
@@ -330,12 +329,13 @@ static void tb_visit_group(lxb_dom_element_t *group, TableBoxKind gk, TbRowSink 
     if (gsink != NULL) tb_group_push(gsink, group, first, sink->n - first);
 }
 
-bool table_box_holds_anonymous_cell(lxb_dom_element_t *part)
+size_t table_box_anonymous_cells(lxb_dom_element_t *part, lxb_dom_element_t ***out)
 {
     TableBoxKind pk = table_box_kind(css_computed_display(part));
+    lxb_dom_element_t **cells = NULL;
     TbChild *v = NULL;
-    size_t n, i;
-    bool holds = false;
+    size_t n, i, cnt = 0, cap = 0;
+    bool in_run = false;
     char pbuf[160];
 
     DCHECKF(table_box_kind_is_tabular_container(pk),
@@ -343,13 +343,20 @@ bool table_box_holds_anonymous_cell(lxb_dom_element_t *part)
             box_subject(part, pbuf, sizeof pbuf));
     n = tb_children(part, box_tree_child_of_node(NULL), &v);
     n = tb_remove_irrelevant(pk, v, n);
-    for (i = 0; i < n && !holds; i++) {
-        if (pk == TABLE_BOX_ROW) holds = v[i].kind != TABLE_BOX_CELL;
-        else if (table_box_kind_is_row_group(pk)) holds = v[i].kind != TABLE_BOX_ROW;
-        else holds = v[i].kind != TABLE_BOX_CELL && !table_box_kind_is_proper_table_child(v[i].kind);
+    for (i = 0; i < n; i++) {
+        /* A proper table child of a row or a row group is inside an anonymous table, which is content. */
+        bool content = v[i].kind != TABLE_BOX_CELL &&
+                       (box_tree_child_is_table(v[i].m) || !table_box_kind_is_proper_table_child(v[i].kind));
+
+        if (content && !in_run) {
+            cells = tb_reserve(cells, cnt, &cap, sizeof *cells);
+            cells[cnt++] = css_cascade_pass_anonymous_cell(part, v[i].m.node, v[i].m.kind);
+        }
+        in_run = content;
     }
     layout_job_scratch_free(v);
-    return holds;
+    *out = cells;
+    return cnt;
 }
 
 /* ---- the answer -------------------------------------------------------------------------------------------- */
@@ -507,7 +514,7 @@ static void tb_generate(TableRef table, const char *asked, TbRowSink *sink, TbGr
            generates one ends the run, core/layout/box_tree.c), so its anonymous row wraps element cells only,
            and `container`'s sequence, which yields the table and not its parts, is never stepped for one. */
         for (k = 0; table.element == NULL && k < ncells; k++)
-            DCHECK(cells[k].element != NULL,
+            DCHECK(pseudo_element_anonymous_cell(cells[k].element) == NULL,
                    "CSS 2.1 §17.2.1's anonymous table generated an anonymous cell; its run holds only parts");
         tb_row_push(sink, NULL, NULL, v[i].m, tb_at(v, n, j), cells, ncells);
         i = j;
