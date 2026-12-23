@@ -9122,6 +9122,13 @@ static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b, uint8_t 
     b->mark.entered = mark;
     b->mark.epoch = epoch;
 }
+/* Whether `b` declares a function. */
+static bool js_body_has_nested(const JSFunctionBytecode *b)
+{
+    for (int i = 0; i < b->cpool_count; i++)
+        if (JS_VALUE_GET_TAG(b->cpool[i]) == JS_TAG_FUNCTION_BYTECODE) return true;
+    return false;
+}
 /* Marks the closure `p` entered in the running timeline (`u.func.entered`), captured first as a body's mark is.
    Whether this is its first entry there. */
 static bool js_closure_mark_entered(JSContext *ctx, JSObject *p)
@@ -29783,7 +29790,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
        label every entry into a bytecode body reaches before its first opcode — the C entry below, each of the
        trampoline's pushes (do_tramp_call, the construct push, the apply reshape), and the coroutine resume —
        so the mark cannot be missed by a call shape nobody thought of. See JSFunctionBytecode.mark. */
-    js_body_mark_entered(ctx, b, JS_BODY_RAN, 0);
+    if (b->mark.entered != JS_BODY_RAN) {
+        js_body_mark_entered(ctx, b, JS_BODY_RAN, 0);
+        if (g_time_travel.nest_ran && js_body_has_nested(b)) g_time_travel.nest_ran(ctx);
+    }
     bool first_entry = !b->is_program && js_closure_mark_entered(ctx, JS_VALUE_GET_OBJ(sf->cur_func));
     b->ran = 1;
     /* AND IT IS STANDING SOMEWHERE, from this instant. The frame is born with a NULL cur_pc — three separate
@@ -51446,7 +51456,8 @@ static const void *fg_code_at(int64_t off, uint8_t kind)
     uintptr_t a = kind == 't' ? (uintptr_t)(void *)JS_FlowGraphCrossWrite : (uintptr_t)fg_data_anchor;
     return (const void *)(a + (uintptr_t)off);
 }
-/* The cross-session form's header, before the graph's own bytes: the root and cell root counts, then each anchor ('g', a
+/* The cross-session form's header, before the graph's own bytes: the root and cell root counts, the count of the
+   activations its await continuations write, then each anchor ('g', a
    baseline name and the shape the reader checks it against; 'y' and a predefined atom; 's' and a symbol's seal
    name; 'b' and a born name; 'c', a
    body born after the seal: its program's name, its locator high and low, and its shape), each baseline cell's
@@ -51467,6 +51478,7 @@ uint8_t *JS_FlowGraphCrossWriteCells(JSContext *ctx, const JSValueConst *roots, 
 
     fg_u32(&o, g->n_roots);
     fg_u32(&o, g->n_cell_roots);
+    fg_u32(&o, g->n_acts);
     fg_u32(&o, g->n_anchors);
     for (uint32_t i = 0; i < g->n_anchors; i++) {
         JSValueConst a = g->anchors[i];
@@ -51557,6 +51569,8 @@ int JS_FlowGraphCrossReadCells(JSContext *ctx, const uint8_t *bytes, size_t len,
     if (g->n_roots != (uint32_t)n) goto done;
     FGX_U32(g->n_cell_roots);
     if (g->n_cell_roots != (uint32_t)n_cells) goto done;
+    FGX_U32(g->n_acts);
+    if (g->n_acts > len) goto done;
     FGX_U32(k);
     if (k > len) goto done;
     g->anchors = fg_grow(NULL, sizeof *g->anchors * (k + 1));

@@ -6664,6 +6664,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, ColdResumed *c)
                            m->src_log, m->src_nl, m->hold_on, m->hold_end, m->src_log + m->src_nl, m->src_nh);
     flow_resume_arm(f, &m->pc, true);
     f->pc = m->pc;
+    flow_sheets_state_own(f);
     engine_rows_restored(f);
     if (f->orphan) engine_drive_restored(f);
     c->restored++;

@@ -18,6 +18,8 @@
    resolves in the tree scope of `scope` (an element or pseudo-element being laid out) and then outward. UTF-8,
    OWNED (free). */
 char *counter_style_representation(lxb_dom_node_t *scope, const lxb_css_value_counter_style_t *cs, int value);
+/* The same between the style's §3.3 prefix and §3.4 suffix: css-lists-3 §3.4's marker string. OWNED (free). */
+char *counter_style_marker_string(lxb_dom_node_t *scope, const lxb_css_value_counter_style_t *cs, int value);
 
 /* Whether `name` (lowercase) is one of the predefined counter styles, which §2.1 lowercases wherever a
    <counter-style-name> is parsed. */

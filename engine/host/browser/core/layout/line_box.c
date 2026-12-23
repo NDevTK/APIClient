@@ -530,13 +530,10 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
     bool atomic, inline_box, inline_block, inline_grid, inline_flex, on_the_line;
 
     /* css-lists-3 §3.5's outside marker box "is placed outside the principal block box", so it is on no line
-       box of the list item's content; an inside one aborts at the classification.
-       Named residual. §3.5 leaves undefined how "the size or contents of the marker box may affect … the
-       height of its first line box, and in some cases may cause the creation of a new line box", and Chrome
-       answers it (its line breaker keeps a line holding the marker non-empty, and an item with no line box
-       gets the marker's block size). Not covered: that contribution. Next diff: the marker box laid out over
-       §3.2's marker string, once css-counter-styles-3 generates it, with its extent taken into the first line
-       box. Absence shows as an empty list item measuring zero tall where Chrome gives it one line. */
+       box of the list item's content. An item without a line keeps one for it (block_flow.c's bf_fabricate_line).
+       Named residual. Not covered: a marker whose line is taller above its baseline than the item's first line,
+       which Chrome 159 pushes that line down by. Next diff: the difference as a strut on the first line box.
+       Absence shows as a `::marker` of a larger font reaching above its item. */
     if (box_tree_child_is_marker(c)) {
         DCHECK(block_flow_child_kind(parent, c) == BLOCK_FLOW_CHILD_OUTSIDE_MARKER,
                "a pseudo-element member of a list item's inline formatting context was classified as something "
@@ -1602,12 +1599,6 @@ void line_box_record_shed(LineBoxRecord *r)
 }
 
 #if APICLIENT_DEV
-/* NaN equals itself here: one derivation run twice over one document agrees with itself. */
-static bool lb_same_px(CssPx a, CssPx b)
-{
-    return a.px == b.px || (a.px != a.px && b.px != b.px);
-}
-
 /* A held fill against its second derivation from the same key, which a dev build takes unpriced and without
    resting, so it retires the work a release build does: a key that omits an operand of the fill answers a second
    asker with the first asker's lines. */
@@ -1622,7 +1613,7 @@ static void lb_fill_compare_lines(const LbFill *held, const LbFill *fresh)
             held->n, fresh->n);
     for (i = 0; i < fresh->n; i++)
         DCHECKF(fresh->lines[i].from == held->lines[i].from && fresh->lines[i].to == held->lines[i].to &&
-                    lb_same_px(fresh->lines[i].size, held->lines[i].size),
+                    layout_example_same(fresh->lines[i].size, held->lines[i].size),
                 "%s, line box %zu: a layout job holds items [%zu, %zu) at %g px where a fresh fill puts "
                 "[%zu, %zu) at %g px, so the line box record's key omits an operand of the fill",
                 box_subject(held->style, sbuf, sizeof sbuf), i, held->lines[i].from, held->lines[i].to,
@@ -1636,9 +1627,9 @@ static void lb_fill_compare_facts(const LbFill *held, const LbFill *fresh)
 
     for (i = 0; i < fresh->n; i++)
         DCHECKF(fresh->facts[i].exists == held->facts[i].exists &&
-                    lb_same_px(fresh->facts[i].e.above, held->facts[i].e.above) &&
-                    lb_same_px(fresh->facts[i].e.below, held->facts[i].e.below) &&
-                    lb_same_px(fresh->facts[i].top, held->facts[i].top),
+                    layout_example_same(fresh->facts[i].e.above, held->facts[i].e.above) &&
+                    layout_example_same(fresh->facts[i].e.below, held->facts[i].e.below) &&
+                    layout_example_same(fresh->facts[i].top, held->facts[i].top),
                 "%s, line box %zu: a layout job holds CSS 2.2 §10.8's extent (%g above, %g below, top %g) "
                 "where a fresh derivation gives (%g, %g, %g)", box_subject(held->style, sbuf, sizeof sbuf), i,
                 held->facts[i].e.above.px, held->facts[i].e.below.px, held->facts[i].top.px,
@@ -1648,7 +1639,7 @@ static void lb_fill_compare_facts(const LbFill *held, const LbFill *fresh)
             box_subject(held->style, sbuf, sizeof sbuf), held->shifts.n, fresh->shifts.n);
     for (i = 0; i < fresh->shifts.n; i++)
         DCHECKF(fresh->shifts.v[i].el == held->shifts.v[i].el &&
-                    lb_same_px(fresh->shifts.v[i].abs, held->shifts.v[i].abs),
+                    layout_example_same(fresh->shifts.v[i].abs, held->shifts.v[i].abs),
                 "%s, inline box %zu: a layout job holds a baseline shift of %g where a fresh derivation gives %g",
                 box_subject(held->style, sbuf, sizeof sbuf), i, held->shifts.v[i].abs.px,
                 fresh->shifts.v[i].abs.px);

@@ -375,12 +375,19 @@ lxb_selectors_entry_make_first(lxb_selectors_t *selectors,
     return entry;
 }
 
+/* The parent a combinator steps to: none above the root of the tree matched in. */
+lxb_inline lxb_dom_node_t *
+lxb_selectors_parent(const lxb_selectors_t *selectors, const lxb_dom_node_t *node)
+{
+    return node == selectors->tree_root ? NULL : node->parent;
+}
+
 lxb_inline lxb_dom_node_t *
 lxb_selectors_descendant(lxb_selectors_t *selectors,
                          lxb_selectors_entry_t *entry,
                          lxb_dom_node_t *node)
 {
-    node = node->parent;
+    node = lxb_selectors_parent(selectors, node);
 
     while (node != NULL) {
         if ((node->type == LXB_DOM_NODE_TYPE_ELEMENT || node == selectors->scope)
@@ -389,7 +396,7 @@ lxb_selectors_descendant(lxb_selectors_t *selectors,
             return node;
         }
 
-        node = node->parent;
+        node = lxb_selectors_parent(selectors, node);
     }
 
     return NULL;
@@ -468,7 +475,7 @@ lxb_inline lxb_dom_node_t *
 lxb_selectors_child(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                     lxb_dom_node_t *root)
 {
-    root = root->parent;
+    root = lxb_selectors_parent(selectors, root);
 
     if (root != NULL
         && (root->type == LXB_DOM_NODE_TYPE_ELEMENT || root == selectors->scope)
@@ -516,7 +523,7 @@ lxb_inline lxb_dom_node_t *
 lxb_selectors_sibling(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                       lxb_dom_node_t *node)
 {
-    node = node->prev;
+    node = node == selectors->tree_root ? NULL : node->prev;
 
     while (node != NULL) {
         if (node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
@@ -558,7 +565,7 @@ lxb_inline lxb_dom_node_t *
 lxb_selectors_following(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                         lxb_dom_node_t *node)
 {
-    node = node->prev;
+    node = node == selectors->tree_root ? NULL : node->prev;
 
     while (node != NULL) {
         if (node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
@@ -1513,6 +1520,14 @@ lxb_selectors_is_scope(const lxb_selectors_t *selectors,
            && node->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT;
 }
 
+/* Selectors 4 §6.6 "Class selectors" and §6.7 "ID selectors": names are matched ASCII case-insensitively in a
+   document in quirks mode and are case-sensitive in any other. */
+static bool
+lxb_selectors_names_fold(const lxb_dom_node_t *node)
+{
+    return node->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS;
+}
+
 static bool
 lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                     lxb_dom_node_t *node)
@@ -1570,7 +1585,7 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
             }
 
             return lxb_selectors_match_class(host_trg, &entry->selector->name,
-                                             true);
+                                             lxb_selectors_names_fold(node));
 
         case LXB_CSS_SELECTOR_TYPE_ATTRIBUTE:
             return lxb_selectors_match_attribute(selectors, entry->selector,
@@ -1665,8 +1680,13 @@ lxb_selectors_match_id(lxb_selectors_t *selectors,
 
     src = &selector->name;
 
-    return trg->length == src->length
-           && lexbor_str_data_ncasecmp(trg->data, src->data, src->length);
+    if (trg->length != src->length) {
+        return false;
+    }
+
+    return lxb_selectors_names_fold(node)
+           ? lexbor_str_data_ncasecmp(trg->data, src->data, src->length)
+           : lexbor_str_data_ncmp(trg->data, src->data, src->length);
 }
 
 static bool

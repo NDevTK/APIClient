@@ -4,7 +4,9 @@ static JSValue JS_ThrowTypeErrorPrivateNotFound(JSContext *ctx, JSAtom atom)
                                  atom);
 }
 
-/* Per the nonextensible-applies-to-private proposal, private fields cannot
+/* A private element is a slot of its object as a property is, so each write below is captured for the running world's
+   delta first (cow_capture), as a property's is.
+   Per the nonextensible-applies-to-private proposal, private fields cannot
    be added to non-extensible objects. Note that a Proxy's JSObject stays
    extensible (its trap reflects the target), so private fields can still be
    stamped onto Proxies. */
@@ -37,6 +39,7 @@ static int JS_DefinePrivateField(JSContext *ctx, JSValueConst obj,
                               prop);
         goto fail;
     }
+    cow_capture(ctx, obj, prop);
     pr = add_property(ctx, p, prop, JS_PROP_C_W_E);
     if (unlikely(!pr)) {
     fail:
@@ -96,6 +99,9 @@ static int JS_SetPrivateField(JSContext *ctx, JSValueConst obj,
         JS_FreeValue(ctx, val);
         return -1;
     }
+    cow_capture(ctx, obj, prop);
+    prs = find_own_property(&pr, p, prop);   /* the capture can allocate: the slot is asked again */
+    DCHECK(prs != NULL, "a private element left its object while its write was captured");
     set_value(ctx, &pr->u.value, val);
     return 0;
 }
@@ -121,6 +127,7 @@ static int JS_AddBrand(JSContext *ctx, JSValueConst obj, JSValueConst home_obj)
         brand = JS_NewSymbolFromAtom(ctx, JS_ATOM_brand, JS_ATOM_TYPE_PRIVATE);
         if (JS_IsException(brand))
             return -1;
+        cow_capture(ctx, home_obj, JS_ATOM_Private_brand);
         pr = add_property(ctx, p, JS_ATOM_Private_brand, JS_PROP_C_W_E);
         if (!pr) {
             JS_FreeValue(ctx, brand);
@@ -145,6 +152,7 @@ static int JS_AddBrand(JSContext *ctx, JSValueConst obj, JSValueConst home_obj)
             JS_ThrowTypeError(ctx, "private method is already present");
             return -1;
         }
+        cow_capture(ctx, obj, brand_atom);
         pr = add_property(ctx, p1, brand_atom, JS_PROP_C_W_E);
         JS_FreeAtom(ctx, brand_atom);
         if (!pr)

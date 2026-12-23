@@ -3545,7 +3545,7 @@ void cow_install_time_travel_hooks(JSTimeTravelGenFork gen_fork, uint64_t (*time
         .layout_state = cow_capture_layout_state,
         .async_fork = cow_capture_async_fork, .gen_isolate = cow_capture_gen_isolate,
         .agen_isolate = cow_capture_agen_isolate,
-        .body_mark = cow_capture_body_mark, .closure_mark = cow_capture_closure_mark };
+        .body_mark = cow_capture_body_mark, .nest_ran = engine_nest_ran, .closure_mark = cow_capture_closure_mark };
     DCHECK(gen_fork != NULL,
            "the time-travel hooks were installed with no generator-fork handler — a concolic branch inside a "
            "generator body would fork a sibling that shares the parent's execution state");

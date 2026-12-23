@@ -1,5 +1,6 @@
 /* The layout job — see layout_job.h for the stack, the memo, the drive and the unwind of a body that read an
    unanswered question. */
+#include <limits.h>
 #include <setjmp.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -28,14 +29,15 @@ typedef enum { LJ_COMPUTING = 1, LJ_SUSPENDED } LjState;
 /* `staged` is whether `cur` holds the stack walk's last step boundary, and `resumed` whether the body's current run
    took it back or staged it. `ctx` is the grid row
    context the question was asked in, which its body runs in wherever a drive computes it; `outer` is the
-   context the job returns to when the body answers or suspends. `reads` is the context reads
+   context the job returns to when the body answers or suspends, and `key` the context of its memo slot, `ctx` or
+   LJ_ANY_CTX. `reads` is the context reads
    (layout_job_context_taint) the body's own activations made, and `reads_at` the job's count when the current
    one began. */
 typedef struct {
     LayoutQuestion q;
     LjState        state;
     bool           staged, resumed;
-    unsigned       ctx, outer;
+    unsigned       ctx, outer, key;
     uint64_t       reads, reads_at;
     LayoutBfCursor cur;
 } LjEntry;
@@ -46,12 +48,15 @@ typedef struct {
    answer chunks: it carries concolic lengths with their facts inline, so a slot holding it would make every
    probe and every growth of the table move kilobytes per question. A paid slot with no answer is one a shed released
    (layout_job_shed). `reads` is the context reads its
-   body made, which a paid key keeps, since a re-derivation in a residency span counts none. */
+   body made, which a paid key keeps, since a re-derivation in a residency span counts none. `ctx` is the sizing context
+   the answer holds in, or LJ_ANY_CTX for one whose body read and wrote nothing a context decides, and `at` the context
+   it was computed in. */
+#define LJ_ANY_CTX UINT_MAX
 typedef struct {
     const lxb_dom_element_t *el;
     LayoutQuestionKind       kind;
     unsigned                 code;
-    unsigned                 ctx;
+    unsigned                 ctx, at;
     uint64_t                 gen;
     uint64_t                 rest;
     uint64_t                 reads;
@@ -89,7 +94,8 @@ typedef struct LjRun {
    cycle through a sizing meets its own question. A grid area's block size is what its rows' sizing computes (css-grid-1
    §11 "Grid Layout Algorithm"), and a multi-line flex item's stretched cross size is its line's only once the lines are
    built (css-flexbox-1 §9.8 "Definite and Indefinite Sizes"), so an answer that read one differs between the two: the
-   memo keys on the context, and each context owns its placement, line box and intrinsic size records. The cascade is the
+   memo keys on the context, and each context owns its placement, line box and intrinsic size records. An answer that
+   touched none of that (layout_job_context_taint) is the same in all of them and is held once. The cascade is the
    same in every context and stays the job's. Held by pointer, so a record handed out survives the table's growth. */
 typedef struct {
     unsigned                 parent;
@@ -149,6 +155,7 @@ struct LayoutJob {
     int64_t             held;        /* …and with what its activations left live */
     int64_t             shed_at;     /* `held` when it was last shed, 0 before */
     size_t              live_at_enter;
+    bool                checking;    /* lj_checking */
     const Flow         *flow;        /* the flow whose step entered it, NULL before its first activation */
 };
 
@@ -201,6 +208,19 @@ static LjSlot *lj_probe(LjSlot *tab, size_t cap, uint64_t gen, LayoutQuestion q,
            (tab[i].el != q.element || tab[i].kind != q.kind || tab[i].code != q.code || tab[i].ctx != ctx))
         i = (i + 1) & (cap - 1);
     return &tab[i];
+}
+
+/* The slot of `q` in the current context: the context's own where it holds or computes the answer, else the one every
+   context reads. NULL where neither does. */
+static LjSlot *lj_find(const LayoutJob *job, LayoutQuestion q)
+{
+    LjSlot *s;
+
+    if (job->memo_cap == 0) return NULL;
+    s = lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx);
+    if (s->gen == job->gen && (s->paid || s->open)) return s;
+    s = lj_probe(job->memo, job->memo_cap, job->gen, q, LJ_ANY_CTX);
+    return s->gen == job->gen ? s : NULL;
 }
 
 /* The two §9.4.1 kinds, which the `_layoutBf*` census counts among the `_layoutStacked*` asks. */
@@ -285,7 +305,7 @@ static void lj_answers_free(LayoutJob *job)
 
 /* ---- the stack ------------------------------------------------------------------------------------------ */
 
-static void lj_entry_push(LayoutJob *job, LayoutQuestion q)
+static void lj_entry_push(LayoutJob *job, LayoutQuestion q, unsigned key)
 {
     if (job->n == job->cap) {
         size_t cap = job->cap != 0 ? job->cap * 2 : 64;
@@ -300,29 +320,39 @@ static void lj_entry_push(LayoutJob *job, LayoutQuestion q)
     job->stack[job->n].state = LJ_SUSPENDED;
     job->stack[job->n].staged = job->stack[job->n].resumed = false;
     job->stack[job->n].ctx = job->stack[job->n].outer = job->ctx;
+    job->stack[job->n].key = key;
     job->stack[job->n].reads = job->stack[job->n].reads_at = 0;
     job->n++;
 }
 
-/* Pushes stacked question `q`, asked in the current context, suspended for its drive, and opens its memo slot. */
-static void lj_push_stacked(LayoutJob *job, LayoutQuestion q)
+/* The memo slot of `q` in context `ctx`, made where there is none. A slot made moves the others. */
+static LjSlot *lj_slot_for_write(LayoutJob *job, LayoutQuestion q, unsigned ctx)
 {
     LjSlot *s;
 
     if (job->memo_used * 2 >= job->memo_cap) LJ_KEPT(job, lj_memo_grow(job));
-    s = lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx);
+    s = lj_probe(job->memo, job->memo_cap, job->gen, q, ctx);
     if (s->gen != job->gen) {
         memset(s, 0, sizeof *s);
         s->el = q.element;
         s->kind = q.kind;
         s->code = q.code;
-        s->ctx = job->ctx;
+        s->ctx = ctx;
         s->gen = job->gen;
         job->memo_used++;
     }
+    return s;
+}
+
+/* Pushes stacked question `q`, asked in the current context, suspended for its drive, and opens its memo slot, in
+   context `key`. */
+static void lj_push_stacked(LayoutJob *job, LayoutQuestion q, unsigned key)
+{
+    LjSlot *s = lj_slot_for_write(job, q, key);
+
     DCHECK(!s->open && s->a == NULL, "a stacked layout question was pushed that is on the stack or answered already");
     s->open = true;
-    lj_entry_push(job, q);
+    lj_entry_push(job, q, key);
 }
 
 /* Whether every entry is suspended: the one shape a job may keep across a rest. */
@@ -585,6 +615,9 @@ size_t layout_job_shed(LayoutJob *job)
     return freed;
 }
 
+/* Whether `job` is one lj_check_served computes a fresh answer in, which asks and counts inside its assert's span. */
+static bool lj_checking(const LayoutJob *job) { return job->checking; }
+
 /* The job whose records are held now, or NULL; and the current grid row context of a job, or NULL. */
 static LayoutJob *lj_held(void)
 {
@@ -661,7 +694,7 @@ void layout_job_context_taint(void)
 {
     LayoutJob *job = lj_held();
 
-    if (job == NULL || APICLIENT_UNPRICED_OPEN() || thread_work_residency_open()) return;
+    if (job == NULL || (APICLIENT_UNPRICED_OPEN() && !lj_checking(job)) || thread_work_residency_open()) return;
     job->taints++;
 }
 
@@ -906,7 +939,7 @@ void layout_job_served_end_at(const LayoutJobServed *s, const char *file, int li
     thread_work_census(&tw);
     DCHECKF(tw.charged_input[THREAD_WORK_LAYOUT_BOX] == s->box && tw.charged_input[THREAD_WORK_LAYOUT_LINE] == s->line
                 && tw.charged_input[THREAD_WORK_SELECTOR_MATCH] == s->rules,
-            "%s:%d read layout as served and computed it: %llu box questions, %llu line items and %llu rule tests "
+            "%s:%d read layout as served and computed it: %llu box questions, %llu line items and %llu selector steps "
             "inside the read. %s asks what this read needs under its resting drive before the read; ask the "
             "missing producer there",
             file, line, (unsigned long long)tw.charged_input[THREAD_WORK_LAYOUT_BOX] - s->box,
@@ -976,6 +1009,30 @@ int layout_job_fork(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job)
     selector_pred_release(ctx, &job->kept);
     lj_restart(job);
     return 0;
+}
+
+int layout_job_activate(JSContext *ctx, JSStepHdr *hdr, LayoutJob *job, LayoutJobRun run, void *arg)
+{
+    LayoutJobDrive d;
+    bool done;
+    int rc = layout_job_fork(ctx, hdr, job);
+
+    if (rc) return rc;
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+    layout_job_enter(job);
+    done = layout_job_drive_begin_resting(&d) && run(ctx, arg, &d);
+    layout_job_drive_end(&d);
+    layout_job_leave(job);
+    rest_unit_end();
+    if (layout_job_declined(job)) {
+        DCHECK(!done, "a step's layout run answered done over a match that declined, so it read a style no arm of "
+                      "that match's fork decided");
+        rc = layout_job_fork(ctx, hdr, job);
+        return rc ? rc : JS_STEP_YIELD;
+    }
+    if (done) return 0;
+    layout_job_rested(job);
+    return JS_STEP_YIELD;
 }
 
 bool layout_job_parse_take(void)
@@ -1067,20 +1124,85 @@ void layout_job_drive_end(LayoutJobDrive *d)
 
 /* ---- the stacked questions ------------------------------------------------------------------------------ */
 
-/* Re-derives paid question `q`, whose answer a shed released, inside a residency span: a drive nested at the ask
-   computes `q` and every question its body defers, takes no allowance (only the job's outermost drive spends) and
-   retires nothing on the flow's clock, so the asker goes on as its no-pressure twin did. The span rests at the
-   host's turn its charges offer (thread_work_charge), with the drive on the stack. */
-static void lj_rederive(LayoutJob *job, LayoutQuestion q)
+/* Re-derives paid question `q` of the memo's context `key`, whose answer a shed released, inside a residency span: a
+   drive nested at the ask computes `q` and every question its body defers, takes no allowance (only the job's outermost
+   drive spends) and retires nothing on the flow's clock, so the asker goes on as its no-pressure twin did. The span
+   rests at the host's turn its charges offer (thread_work_charge), with the drive on the stack. */
+static void lj_rederive(LayoutJob *job, LayoutQuestion q, unsigned key)
 {
     LayoutJobDrive d;
 
     thread_work_residency_begin();
     layout_job_drive_begin(&d);
-    lj_push_stacked(job, q);
+    lj_push_stacked(job, q, key);
     (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
     thread_work_residency_end();
+}
+
+#if APICLIENT_DEV
+/* Enters in the current job the containers of `job`'s context `ctx`, outermost first. The depth is the nesting of the
+   document's grids and flex containers, so it is walked by a loop. */
+static void lj_contexts_enter_as(const LayoutJob *job, unsigned ctx)
+{
+    unsigned c, n = 0, i;
+
+    for (c = ctx; c != 0; c = job->ctxs[c - 1]->parent) n++;
+    while (n-- > 0) {
+        for (c = ctx, i = 0; i < n; i++) c = job->ctxs[c - 1]->parent;
+        (void)lj_context_enter(job->ctxs[c - 1]->container);
+    }
+}
+
+/* Whether `held`, the memo's answer of `q`, is what a job that holds nothing answers in the current context. */
+static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAnswer *held)
+{
+    LayoutJob *fresh;
+    LayoutJobDrive d;
+    LayoutAnswer a;
+    bool same;
+
+    LJ_KEPT(job, {
+        fresh = layout_job_new();
+        fresh->checking = true;
+        fresh->flow = job->flow;
+        fresh->cascade.after_change = job->cascade.after_change;
+        g_entered = fresh;
+        lj_contexts_enter_as(job, job->ctx);
+        layout_job_drive_begin(&d);
+        while (!layout_job_ask(q, &a)) (void)block_flow_drive_deferred(&d);
+        layout_job_drive_end(&d);
+        same = layout_answer_same(q.kind, held, &a);
+        fresh->ctx = 0;
+        g_entered = job;
+        layout_job_free(fresh);
+    });
+    return same;
+}
+
+STATIC_INSTRUMENT static long long g_served_elsewhere;
+#endif
+
+/* A dev build answers `q` afresh the first time, the second, the fourth and so on that a context is served an answer
+   `s` another computed: a read or a write that a context decides and that did not count itself shows here. */
+static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
+{
+#if APICLIENT_DEV
+    char abuf[LAYOUT_QUESTION_ASK_CAP];
+    long long n;
+
+    if (s->ctx != LJ_ANY_CTX || s->at == job->ctx || job->checking || APICLIENT_UNPRICED_OPEN() ||
+        thread_work_residency_open())
+        return;
+    n = ++g_served_elsewhere;
+    if ((n & (n - 1)) != 0) return;
+    DCHECKF(lj_answers_as_fresh(job, q, s->a),
+            "%s was answered in sizing context %u with no read a context decides, and answers otherwise in context %u: "
+            "a read or a write its body made does not call layout_job_context_taint",
+            layout_question_ask(q, abuf, sizeof abuf), s->at, job->ctx);
+#else
+    (void)job; (void)q; (void)s;
+#endif
 }
 
 bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out)
@@ -1090,8 +1212,8 @@ bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out)
 
     DCHECK(q.element != NULL && q.code != 0 && out != NULL,
            "a layout question was peeked with no element, no parameter or nowhere to put the answer");
-    s = job->memo_cap != 0 ? lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx) : NULL;
-    if (s == NULL || s->gen != job->gen || s->a == NULL) return false;
+    s = lj_find(job, q);
+    if (s == NULL || s->a == NULL) return false;
     *out = *s->a;
     return true;
 }
@@ -1112,19 +1234,21 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
            "rests asking nothing");
     METRIC_ADD(stacked_asks, 1);
     if (bf) METRIC_ADD(bf_asks, 1);
-    s = job->memo_cap != 0 ? lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx) : NULL;
-    if (s != NULL && s->gen == job->gen && s->a != NULL) {
+    s = lj_find(job, q);
+    if (s != NULL && s->a != NULL) {
         METRIC_ADD(stacked_served, 1);
         if (bf) METRIC_ADD(bf_served, 1);
         if (s->rest < job->rests) METRIC_ADD(served_across_rest, 1);
         if (s->reads != 0) layout_job_context_taint();
+        lj_check_served(job, q, s);
         *out = *s->a;
         return true;
     }
-    DCHECK_PRICED("a stacked layout question was deferred inside an assert's condition or a dev build's second "
-                  "derivation — the entry it leaves on the job is one a release build does not have. Read what "
-                  "the job already holds (a peek), or ask under the drive before the check");
-    if (s != NULL && s->gen == job->gen && s->open) {
+    if (!lj_checking(job))
+        DCHECK_PRICED("a stacked layout question was deferred inside an assert's condition or a dev build's second "
+                      "derivation — the entry it leaves on the job is one a release build does not have. Read what "
+                      "the job already holds (a peek), or ask under the drive before the check");
+    if (s != NULL && s->open) {
         char abuf[LAYOUT_QUESTION_ASK_CAP];
 
         /* Each miss pushes a question that is not on the stack, so a run of misses ends; one that is on it is its own
@@ -1135,10 +1259,10 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
         memset(out, 0, sizeof *out);
         return true;
     }
-    if (s != NULL && s->gen == job->gen && s->paid && !thread_work_residency_open()) {
-        lj_rederive(job, q);
-        s = lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx);
-        DCHECK(s->gen == job->gen && s->a != NULL,
+    if (s != NULL && s->paid && !thread_work_residency_open()) {
+        lj_rederive(job, q, s->ctx);
+        s = lj_find(job, q);
+        DCHECK(s != NULL && s->a != NULL,
                "a paid layout question was re-derived in a residency span and its ask still misses; the asker "
                "would see a miss its no-pressure twin did not");
         METRIC_ADD(stacked_served, 1);
@@ -1147,7 +1271,7 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
         *out = *s->a;
         return true;
     }
-    lj_push_stacked(job, q);
+    lj_push_stacked(job, q, s != NULL ? s->ctx : job->ctx);
     METRIC_ADD(stacked_deferred, 1);
     if (bf) METRIC_ADD(bf_deferred, 1);
     return false;
@@ -1190,7 +1314,7 @@ static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
            "its answer that does not pass through the walk it stopped in");
     DCHECKF(job->ctx == e->ctx, "a layout body answered in grid row context %u, asked in %u; a row sizing its "
             "body began ends before the body answers", job->ctx, e->ctx);
-    s = lj_probe(job->memo, job->memo_cap, job->gen, e->q, e->ctx);
+    s = lj_probe(job->memo, job->memo_cap, job->gen, e->q, e->key);
     DCHECK(s->gen == job->gen && s->open && s->a == NULL,
            "a stacked layout question answered that its memo slot does not hold open and unanswered");
     if (s->paid) {
@@ -1202,12 +1326,20 @@ static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
                "computed work its no-pressure twin charged elsewhere: a paid answer's body asked what it did not "
                "ask when it was paid for");
         s->reads = e->reads + (job->taints - e->reads_at);
+        if (s->reads == 0) {
+            s->open = false;
+            s = lj_slot_for_write(job, e->q, LJ_ANY_CTX);
+        }
         s->paid = true;
+        s->at = e->ctx;
     }
     s->open = false;
     s->rest = job->rests;
-    s->a = lj_answer_alloc(job);
-    *s->a = *answer;
+    /* Two contexts may have had the question open at once, and the inner one's answer is every context's. */
+    if (s->a == NULL) {
+        s->a = lj_answer_alloc(job);
+        *s->a = *answer;
+    }
     job->n--;
     job->nest--;
     job->ctx = e->outer;
@@ -1537,10 +1669,10 @@ unsigned layout_question_repeat(LayoutQuestion q)
     unsigned up = 0;
     size_t i;
 
-    if (q.element == NULL || job->memo_cap == 0) return 0;
+    if (q.element == NULL) return 0;
     /* The slot holds whether the question is on the stack, so only a repeat pays the walk that says how far down. */
-    s = lj_probe(job->memo, job->memo_cap, job->gen, q, job->ctx);
-    if (s->gen != job->gen || !s->open) return 0;
+    s = lj_find(job, q);
+    if (s == NULL || !s->open) return 0;
     for (i = job->n; i > 0; i--) {
         up++;
         if (job->stack[i - 1].ctx == job->ctx && layout_question_same(job->stack[i - 1].q, q)) return up;

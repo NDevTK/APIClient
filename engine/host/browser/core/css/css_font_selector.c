@@ -32,6 +32,7 @@
 #include "core/layout/button_label.h"
 #include "core/layout/control_text.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/list_marker.h"
 #include "core/layout/layout_job.h"
 #include "core/frame/policy_container.h"
 #include "core/loader/script_fetch.h"   /* Fetch §2.2.3 "Statuses"' ok status */
@@ -872,6 +873,7 @@ bool css_font_selector_load_text(lxb_dom_element_t *el, CssFontTextPlace *place)
     static const lxb_css_selector_pseudo_element_id_t PSEUDO[] = { LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE,
                                                                    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER };
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
+    lxb_dom_element_t *marker;
     size_t len = 0;
 
     DCHECK(place != NULL, "an element's text was walked with nowhere to rest");
@@ -884,12 +886,20 @@ bool css_font_selector_load_text(lxb_dom_element_t *el, CssFontTextPlace *place)
         box = generated_content_box(el, PSEUDO[i]);
         if (box != NULL && !generated_content_text_ask(box)) return false;
     }
+    if (!list_marker_ask(el)) return false;
+    marker = list_marker_box_generated(el) ? list_marker_pseudo_element(el) : NULL;
+    if (marker != NULL && !generated_content_text_ask(marker)) return false;
     if (place->text == NULL) {
         for (size_t i = 0; i < sizeof PSEUDO / sizeof PSEUDO[0]; i++) {
             lxb_dom_element_t *box = generated_content_box(el, PSEUDO[i]);
             const lxb_char_t *text = box != NULL ? generated_content_text(box, &len) : NULL;
 
             if (text != NULL) sel_load_value(box, text, len);
+        }
+        if (marker != NULL) {
+            const lxb_char_t *text = generated_content_text(marker, &len);
+
+            sel_load_value(marker, text, len);
         }
         if (control_text_kind(el) != CONTROL_TEXT_NONE || button_label_generated(el)) {
             const lxb_char_t *text = button_label_generated(el) ? button_label_text(el, &len) : control_text(el, &len);
