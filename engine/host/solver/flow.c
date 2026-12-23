@@ -5823,17 +5823,35 @@ void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *
     cow_engine_write_end();
 }
 
-FlowArrival flow_arrival_now(const Flow *f, int64_t due, int64_t sent)
+/* Where `f`'s path stands: its reply clock, and its decision cursor or, at its `end`, the length of the path it holds. */
+static FlowArrival flow_arrival_at(const Flow *f, bool end)
 {
     long slot = 0;
 
-    /* A resumed stub's counters are its parked path's and its replay starts at cursor 0, so what it is handed comes
-       at that path's end. */
-    if (f == flow_running()) slot = decide_cursor();
-    else if (f->dec_blob && f->resume_stub) decide_blob_stats(f->dec_blob, &slot, NULL);
-    else if (f->dec_blob) slot = decide_blob_cursor(f->dec_blob);
+    if (f == flow_running()) {
+        slot = decide_cursor();
+        if (end) decide_live_stats(&slot, NULL);
+    } else if (f->dec_blob && end) {
+        decide_blob_stats(f->dec_blob, &slot, NULL);
+    } else if (f->dec_blob) {
+        slot = decide_blob_cursor(f->dec_blob);
+    }
     DCHECK(slot >= 0 && slot <= 0x7fffffff, "a path is longer than a decision cursor counts");
-    return (FlowArrival){ due, sent, engine_reply_clock(f), (int)slot };
+    return (FlowArrival){ 0, 0, engine_reply_clock(f), (int)slot };
+}
+
+/* A path re-executed up to where it was parked is handed what comes meanwhile at that end, since the record it follows
+   took nothing of it: a resumed stub's counters are its parked path's already, and a rebuilt member's restart. */
+FlowArrival flow_arrival_now(const Flow *f, int64_t due, int64_t sent)
+{
+    const int64_t parked = f->resume_armed && !f->resume_met ? f->resume_pc.path_work + f->resume_pc.reply_skip : 0;
+    const bool below = parked > engine_reply_clock(f);
+    FlowArrival at = flow_arrival_at(f, below || (f != flow_running() && f->resume_stub));
+
+    if (below) at.came = parked;
+    at.due = due;
+    at.sent = sent;
+    return at;
 }
 
 int flow_deliver_here(const Flow *f)
@@ -5842,7 +5860,7 @@ int flow_deliver_here(const Flow *f)
     FlowArrival now;
 
     if (n == 0) return -1;
-    now = flow_arrival_now(f, 0, 0);
+    now = flow_arrival_at(f, false);
     for (int i = 0; i < n; i++) {
         JSValue e = flow_deliver_entry(f, i);
         const FlowArrival at = flow_deliver_entry_at(e);
