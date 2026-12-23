@@ -5,6 +5,7 @@
 #include "check.h"
 #include "core/animation/animation_holder.h"
 #include "core/animation/css_animations.h"
+#include "core/display_lock/display_lock.h"
 #include "core/layout/generated_content.h"
 #include "core/animation/document_animations.h"
 #include "core/animation/css_transitions.h"
@@ -36,6 +37,7 @@ struct StyleChangeWalk {
     lxb_dom_node_t **part;
     size_t          part_n, part_at;
     bool            entered;   /* what is above the part was asked whether it hides it */
+    bool            skipped;   /* and whether it is in contents an element skips, whose styles are not updated */
     lxb_dom_node_t *hidden;   /* the cursor or its outermost ancestor that is in no flat tree or displayed as `none`,
                                  or NULL: nothing under it is rendered */
     bool resolves;            /* a cascade input was written: the update of each element's animations is owed */
@@ -145,6 +147,7 @@ static bool walk_enter(StyleChangeWalk *w)
         for (up = flat_tree_parent(w->cursor); w->hidden == NULL && up != NULL; up = flat_tree_parent(up))
             if (up->type == LXB_DOM_NODE_TYPE_ELEMENT && css_computed_display_is(lxb_dom_interface_element(up), CSS_KEYWORD_NONE))
                 w->hidden = up;
+        w->skipped = w->hidden == NULL && display_lock_over(w->cursor, false) != NULL;
     }
     w->entered = true;
     return true;
@@ -157,18 +160,21 @@ static bool walk_holds(const lxb_dom_node_t *n, const lxb_dom_node_t *at)
     return at == n;
 }
 
-/* Moves the walk to the next element, and releases the cascade's answers for each element whose subtree it has left: an
-   element's style is computed from its own rules and its ancestors' styles, so no later element asks for them. A world
+/* Moves the walk to the next element, past what is below the cursor where `past`, and releases the cascade's answers for each
+   element whose subtree it has left: an element's style is computed from its own rules and its ancestors' styles, so no later element asks for them. A world
    that rests in its walk then holds the styles of one path and not of the document. */
-static void walk_advance(StyleChangeWalk *w)
+static void walk_advance(StyleChangeWalk *w, bool past)
 {
-    lxb_dom_node_t *next = walk_next(w->cursor, w->part[w->part_at]), *n = w->cursor, *kept;
+    lxb_dom_node_t *const part = w->part[w->part_at], *n = w->cursor, *kept;
+    lxb_dom_node_t *next = past ? flat_tree_covering_next_past(n, part) : walk_next(n, part);
+
+    if (next != NULL && next->type != LXB_DOM_NODE_TYPE_ELEMENT) next = walk_next(next, part);
 
     if (next != NULL) {
         kept = flat_tree_covering_parent(next);
     } else if (++w->part_at < w->part_n) {
         next = w->part[w->part_at];
-        w->entered = false;
+        w->entered = w->skipped = false;
         for (kept = n; !walk_holds(kept, next); kept = flat_tree_covering_parent(kept)) {}
     } else {
         kept = w->root;
@@ -251,8 +257,13 @@ static int walk_styles_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
     ready = layout_job_drive_begin_resting(&d);
     while (ready && w->cursor != NULL) {
         lxb_dom_element_t *el = lxb_dom_interface_element(w->cursor);
+        bool skips;
 
         if (!walk_enter(w)) break;
+        if (w->skipped) {
+            walk_advance(w, true);
+            continue;
+        }
         if (w->hidden == NULL && flat_tree_parent(w->cursor) == NULL) w->hidden = w->cursor;
         if (w->hidden == NULL && !(above ? cssom_style_ask(el) : walk_style_ask(w->cursor))) break;
         above = above || w->hidden == NULL;
@@ -264,8 +275,9 @@ static int walk_styles_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
         /* An element that is not rendered loads neither an image nor a font. */
         if (w->hidden == NULL && w->resolves && !style_image_load_pending(el)) break;
         if (w->hidden == NULL && w->loads && !css_font_selector_load_text(el, &w->text)) break;
-        if (w->hidden == NULL && w->resolves && !(generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE) &&
-                                                  generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER))) break;
+        skips = w->hidden == NULL && display_lock_skips(el);
+        if (w->hidden == NULL && !skips && w->resolves && !(generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE) &&
+                                                            generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER))) break;
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
         if (w->resolves && w->hidden != NULL) {
             css_animations_update_unrendered(el);
@@ -273,14 +285,15 @@ static int walk_styles_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk *w)
         } else if (w->resolves) {
             css_animations_update(el);
             css_transitions_update(el);
+            display_lock_styled(el);
         }
-        if (w->resolves) {
+        if (w->resolves && !skips) {
             walk_pseudo_update(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, w->hidden == NULL);
             walk_pseudo_update(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER, w->hidden == NULL);
         }
         if (w->hidden == NULL && css_computed_display_is(el, CSS_KEYWORD_NONE)) w->hidden = w->cursor;
         g_elements++;
-        walk_advance(w);
+        walk_advance(w, skips);
         /* A settle the update made (an animation's ready promise) can run page code on a call-root flow; a rest
            it took is this step's, which yields here. */
         rested = JS_FlowStepRested();
