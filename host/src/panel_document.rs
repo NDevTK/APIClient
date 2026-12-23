@@ -274,6 +274,8 @@ pub enum Solver {
     Done,
     /// Every engine that solved is gone.
     Stopped,
+    /// The solver gave its memory to the page before it had run what it could.
+    Paused,
 }
 
 impl Solver {
@@ -666,6 +668,9 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         (Tab::Findings | Tab::Api, false) if state.solver == Solver::Stopped => {
             "The solver's engine ended before it was done, so this says nothing about the page. Reload to try again.".to_owned()
         }
+        (Tab::Findings | Tab::Api, false) if state.solver == Solver::Paused => {
+            "The solver gave its memory to the page before it was done, so this says nothing about the page. Reload to go on.".to_owned()
+        }
         (Tab::Findings, false) => {
             "The solver has run everything it could reach and proved nothing. That does not make the page safe."
                 .to_owned()
@@ -730,6 +735,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         Solver::Page => "solver done, the page still works",
         Solver::Done => "solver done",
         Solver::Stopped => "solver stopped: its engine ended",
+        Solver::Paused => "solver paused: the page needs the memory",
     };
     r.push(("run".into(), "#text", run.to_owned()));
     let pager = |on: bool| if on { "pager" } else { "pager off" }.to_owned();

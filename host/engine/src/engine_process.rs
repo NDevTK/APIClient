@@ -1,6 +1,6 @@
 //! The engine process: one sandboxed process per origin-keyed agent cluster, started by the zone
 //! (`process::EngineProcess::spawn`) as this host binary with `--type=engine`, in host/sandbox's engine role
-//! (its channel and nothing else: no file, no network, no capability). The chrome process is the same program
+//! (its channel, its code open to read, and nothing else: no path, no network, no capability). The chrome process is the same program
 //! started with `--type=chrome` in the chrome role, whose instance holds only the host's chrome document. It receives the compiled module, makes
 //! its instance, seals itself, and answers the zone's calls (protocol.rs) until the zone tears it down or
 //! closes the channel. Its records and the instance's output reach the zone as `Output` events: the process
@@ -111,7 +111,7 @@ fn painted(p: Picture) -> Event {
 fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
     Some(match call {
         Call::Module { .. } => panic!("the zone sent a second module"),
-        Call::SpillWritten(_) | Call::SpillBytes(_) => {
+        Call::SpillWritten(_) | Call::SpillBytes(_) | Call::RoomGrant(_) => {
             panic!("the zone answered a disk tier request the process did not make")
         }
         Call::Init { html, facts } => {
@@ -454,6 +454,7 @@ const STORAGE: Storage = Storage {
     write: spill_write,
     read: spill_read,
     drop: spill_drop,
+    room: room_want,
 };
 
 /// Writes `bytes` to the zone mid-frame. A write that fails means the zone is gone, and the process ends.
@@ -517,6 +518,15 @@ fn spill_read(key: u64, off: u64, len: u64, sink: &mut dyn FnMut(&[u8])) -> bool
 
 fn spill_drop(key: u64, len: u64) {
     send(&Event::SpillDrop { key, len });
+}
+
+/// `Event::RoomWant`, and the room the zone grants once it has made what it can.
+fn room_want(bytes: u64) -> u64 {
+    send(&Event::RoomWant(bytes));
+    match next_call(&mut calls()) {
+        Some(Call::RoomGrant(granted)) => granted,
+        reply => panic!("the zone answered an ask for room with {reply:?}"),
+    }
 }
 
 /// The zone's frames, which this codebase computed: a frame that does not decode is a broken contract.

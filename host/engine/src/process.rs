@@ -86,6 +86,10 @@ pub struct EngineProcess {
     frames: FrameBuffer,
     /// The answer the process owes for the call that is out.
     owed: Option<AnswerType>,
+    /// Whether the zone's driver takes that answer from its pump (`leave_owed`), so the process can wait for room meanwhile.
+    driven: bool,
+    /// The bytes the instance was refused and waits for (`Event::RoomWant`), until `give_room`.
+    wanted: Option<u64>,
     broken: Option<EngineFailure>,
     /// The sandbox's pids the process's `@PROCESS` record named, which its `@ENDED` record names again; empty
     /// before its first Ready.
@@ -272,6 +276,8 @@ impl EngineProcess {
             peer: Some(peer),
             frames: frames_from_engine(),
             owed: module.answer_type(),
+            driven: false,
+            wanted: None,
             broken: None,
             pids: Vec::new(),
             console: None,
@@ -428,8 +434,19 @@ impl EngineProcess {
                         ));
                     }
                 }
+                // Named residual. Not covered: a call the zone waits for in place (a paint, an act handed over) that needs more
+                // than session.rs's PAGE_RESERVE, which is given what there is while a solver may hold more. Next diff
+                // builds: the paint's answer left owed as a step's is. Its absence shows as a page that is lost inside
+                // `qjs_paint` while a solver holds memory.
+                Ok(Event::RoomWant(bytes)) => {
+                    self.wanted = Some(bytes);
+                    if !self.driven {
+                        self.give_room();
+                    }
+                }
                 Ok(e) if e.answer_type() == Some(want) => {
                     self.owed = None;
+                    self.driven = false;
                     if want == AnswerType::Ready {
                         // The program has run since it sent Ready, so its pid is in its sandbox's list.
                         let peer = self.peer.as_ref().expect("a live process has its peer");
@@ -632,7 +649,42 @@ impl EngineProcess {
         Ok(())
     }
 
+    /// The bytes the instance waits for inside the call that is out, which goes on at `give_room`.
+    pub fn room_wanted(&self) -> Option<u64> {
+        self.wanted
+    }
+
+    /// Whether the room there is now holds `bytes` more of the instance's memory.
+    pub fn room_fits(&self, bytes: u64) -> bool {
+        self.room_left() >= HOST_HEADROOM_BYTES.saturating_add(bytes)
+    }
+
+    /// All the platform would still commit to this process.
+    fn room_left(&self) -> u64 {
+        let peer = self.peer.as_ref().expect("a live process has its peer");
+        apiclient_sandbox::platform::commit_room().min(peer.commit_room())
+    }
+
+    /// Answers `room_wanted` with the room there is: all of it for one that serves the person, which has nothing to give back, and
+    /// its part for another.
+    pub fn give_room(&mut self) {
+        let wanted = self.wanted.take();
+        debug_assert!(
+            wanted.is_some(),
+            "room was given to an instance that waits for none"
+        );
+        let room = match self.spill.standing() {
+            Standing::Served => self.room_left(),
+            Standing::Working | Standing::Resting => room_share(
+                &self.spill,
+                self.peer.as_ref().expect("a live process has its peer"),
+            ),
+        };
+        self.send(Call::RoomGrant(room));
+    }
+
     fn leave_owed(&mut self, call: Call) {
+        self.driven = true;
         self.owed = call.answer_type();
         self.send(call);
     }

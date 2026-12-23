@@ -99,7 +99,11 @@ fn stand_in(mode: &str) -> ! {
             assert!(matches!(call(), Call::Module { compiled, .. } if compiled.is_empty()));
             put(&Event::Ready.encode());
             assert!(matches!(call(), Call::Step { .. }));
-            put(&Event::I32(1).encode());
+            put(&Event::RoomWant(1 << 20).encode());
+            let Call::RoomGrant(room) = call() else {
+                panic!("the zone answered an ask for room with no grant");
+            };
+            put(&Event::I32(i32::from(room > 0)).encode());
             assert_eq!(call(), Call::Teardown);
             put(&Event::Unit.encode());
             std::process::exit(0);
@@ -305,8 +309,8 @@ fn main() {
     assert_eq!(honest.qjs_teardown(), Ok(()));
     drop(silent);
 
-    // An engine process holds its code open and writes none of it. macOS hands no file over
-    // (macos/code_file.rs).
+    // An engine process holds its code open and writes none of it, and a step that asks for room is answered inside it. macOS
+    // hands no file over (macos/code_file.rs).
     #[cfg(not(target_os = "macos"))]
     {
         let code = CodeFile::of(b"code").expect("a code file");

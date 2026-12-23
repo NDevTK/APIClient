@@ -55,12 +55,14 @@ pub(crate) const HOST_HEADROOM_BYTES: u64 = 128 << 20;
 /// instance's memory and the channel, so the process allocates nothing beside them however large the blob,
 /// since a write is a sale's at the RAM floor: `write` sends `parts` as one blob and answers its key, 0 where
 /// the zone refused; `read` hands `sink` the `len` bytes at `off` of blob `key` in order and answers false,
-/// having handed none, where the zone refused; `drop` is unanswered.
+/// having handed none, where the zone refused; `drop` is unanswered. The platform's room is asked for the same way.
 #[derive(Clone, Copy)]
 pub struct Storage {
     pub write: fn(parts: &[&[u8]]) -> u64,
     pub read: SpillRead,
     pub drop: fn(key: u64, len: u64),
+    /// Asks the zone for room for `bytes` more, waiting for it, and answers what the process may commit now.
+    pub room: fn(bytes: u64) -> u64,
 }
 
 pub type SpillRead = fn(key: u64, off: u64, len: u64, sink: &mut dyn FnMut(&[u8])) -> bool;
@@ -113,15 +115,24 @@ impl Host {
 /// browser's WebAssembly.Memory grow fails when the OS refuses the commit: memory.grow answers -1, which
 /// emscripten's resize reads as the refusal ram_limit.c's growth-refused edge records, so the engine meets its
 /// RAM floor there and not at the kernel's limit, which the process's own allocations meet too. The wall is the
-/// platform's, so the engine's own accounting of it is not trusted to keep under it.
+/// platform's, so the engine's own accounting of it is not trusted to keep under it. The zone is asked before a refusal, and the
+/// instance waits while it takes room from others of its own (session.rs's make_room). A sixteenth of the heap is asked beside the
+/// growth, so a heap that grows by single pages asks a few times over its life.
 impl ResourceLimiter for Host {
     fn memory_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        Ok(desired as u64 <= self.wall())
+        let (heap, desired) = (current as u64, desired as u64);
+        if self.room.is_some() && desired > self.wall() && desired <= self.ceiling {
+            self.room = Some(RoomGrant {
+                bytes: (self.storage.room)(desired - heap + heap / 16),
+                heap,
+            });
+        }
+        Ok(desired <= self.wall())
     }
 
     fn table_growing(
@@ -474,6 +485,7 @@ pub(crate) const NO_STORAGE: Storage = Storage {
     write: |_| 0,
     read: |_, _, _, _| false,
     drop: |_, _| {},
+    room: |_| 0,
 };
 
 /// Test only: a store limited as an instance's is, over a module whose memory grows when asked, for a stand-in
