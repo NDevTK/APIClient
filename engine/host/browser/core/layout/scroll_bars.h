@@ -47,12 +47,12 @@ CssPx scroll_bars_window_extent_px(lxb_dom_node_t *doc, bool vertical);
    window over `doc`: itself, or the root (css-scrollbars-1 §2 and §3). NULL for a window over no box. */
 lxb_dom_element_t *scroll_bars_style_of(lxb_dom_element_t *el, lxb_dom_node_t *doc);
 
-/* The bars `overflow: scroll` alone gives, and the room they and any gutter take: what a box adds to its container's measurement of it, which
-   Blink makes before it knows whether an `auto` box needs a bar. */
+/* The bars `overflow: scroll` alone gives, and the room they and any gutter take: what a box adds to its container's
+   measurement of it, which Blink makes before it knows whether an `auto` box needs a bar. */
 CssPx scroll_bars_forced_px(lxb_dom_element_t *el, bool vertical);
 
-/* The same of the window, by the root element's own `overflow`: Chrome 159.0.8154.112 leaves `vw` whole beside the bars `body`'s
-   gives. */
+/* The same of the window, by the root element's own `overflow` and gutters: Chrome 159.0.8154.112 leaves `vw` whole beside
+   the bars `body`'s gives. */
 CssPx scroll_bars_window_forced_px(lxb_dom_node_t *doc, bool vertical);
 
 /* An `auto` container's own content height is measured in a trial with no bar down its side: a box as high as its content

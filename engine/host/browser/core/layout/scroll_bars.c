@@ -431,6 +431,7 @@ CssPx scroll_bars_window_forced_px(lxb_dom_node_t *doc, bool vertical)
 
     if (root == NULL || !element_view_has_box(root)) return css_px(0.0);
     style = sb_style(lxb_dom_interface_element(root), true);
+    if (!vertical && style.gutters != 0) return css_px_scale(sb_thickness(lxb_dom_interface_element(root)), style.gutters);
     return (vertical ? style.has.x : style.has.y) ? sb_thickness(lxb_dom_interface_element(root)) : css_px(0.0);
 }
 
