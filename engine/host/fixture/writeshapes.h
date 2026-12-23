@@ -23,7 +23,7 @@
     "<script>" \
     "var wsList = [], wsAbsent = [], wsDry = 0, wsWrote = 0;\n" \
     "function ws(name, make, source) {\n" \
-    "  try { var made = make(); made[0](); wsDry = 1; made[1](); wsDry = 0; wsList.push({ name: name, source: source, read: made[0], write: made[1] }); }\n" \
+    "  try { var made = make(); made[0](); wsDry = 1; made[1](); wsDry = 0; wsList.push({ name: name, source: !!source, read: made[0], write: made[1] }); }\n" \
     "  catch (e) { wsAbsent.push(name); }\n" \
     "}\n" \
     "function el(tag, html) { var e = document.createElement(tag); if (html) e.innerHTML = html; document.getElementById('ws').appendChild(e); return e; }\n"
