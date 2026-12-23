@@ -3004,6 +3004,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/compilejoin.h"
 #include "fixture/modpreload.h"
 #include "fixture/deferframe.h"
+#include "fixture/deferstarve.h"
+#include "fixture/framestarve.h"
 #include "fixture/slicelen.h"
 #include "fixture/strsearch.h"
 #include "fixture/rxsearch.h"
@@ -3952,6 +3954,8 @@ TF_DOCS[] = {
     { "compilejoinclassic", HTML_COMPILEJOINCLASSIC },
     { "modpreload", HTML_MODPRELOAD },
     { "deferframe", HTML_DEFERFRAME },
+    { "deferstarve", HTML_DEFERSTARVE },
+    { "framestarve", HTML_FRAMESTARVE },
     { "candcontra", HTML_CANDCONTRA },
     { "candweak", HTML_CANDWEAK },
     { "candoutcome", HTML_CANDOUTCOME },
