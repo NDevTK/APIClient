@@ -666,8 +666,8 @@ static void nav_entity_destroy(JSContext *ctx, void *p)
  * (core/html/html_script.c) prepares the markup's own scripts in their realm, and a `<script>` the parser pauses
  * at runs before the bytes after it are tokenized.
  * Two callers, the two documents a navigable has: the load job, with the response §7.4 step 14 fetched and
- * `navigates` true (the navigable takes the Document as its active one), and `navigable_realm`, materializing
- * §7.4's initial about:blank with no response and moving no binding. Every argument is borrowed and read here:
+ * `navigates` its historyHandling (the navigable takes the Document as its active one), and `navigable_realm`,
+ * materializing §7.4's initial about:blank with no response and moving no binding, `navigates` NULL. Every argument is borrowed and read here:
  * nothing of it crosses a suspension, because the parse is the only part that does.
  * Returns the realm. `*out_load` is the load standing at its first item and `*out_entity` the decoded bytes it
  * reads (both owned by the caller), or both NULL for no response, whose about:blank is parsed and its parsed-tree
@@ -675,7 +675,7 @@ static void nav_entity_destroy(JSContext *ctx, void *p)
  * for one created by this build (core/realm.h). */
 static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, const char *top_level_url,
                              const Origin *origin, const Origin *top_level_origin,
-                             OpenerPolicyValue opener_policy, bool navigates,
+                             OpenerPolicyValue opener_policy, const char *navigates,
                              const char *body, size_t body_len,
                              const HeaderList *response_headers, const MimeType *computed_type,
                              SerializedPolicyContainer policy,
@@ -771,12 +771,16 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
     if (navigates) {
         /* HTML §7.5.10 Destroying documents step 2 for the outgoing Document: it ran on until this response, so it may
            have begun fetches since §7.4.2.2 step 24.3's abort, and its name resolves to no realm after this. */
+        JSContext *outgoing = window_proxy_is_top_level(nav_proxy) && window_proxy_materialized(nav_proxy)
+                                  ? window_proxy_realm(ctx, nav_proxy) : NULL;
+
         if (window_proxy_doc(nav_proxy) != doc)
             flow_abort_document_load(flow_running(), window_proxy_doc(nav_proxy));
         window_proxy_navigate(ctx, nav_proxy, cctx, doc, url, top_level_url, top_level_origin, origin,
                               opener_policy);
         /* …whose step 7.5.3 initializes the Document's navigation API entries now that the navigable presents it: at
            the install it was not yet active, so its entries and events were disabled. */
+        if (outgoing != NULL) session_history_follow_document(cctx, outgoing, navigates);
         session_history_new_document_activated(cctx);
     }
     *out_dom = dom;
@@ -825,7 +829,7 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
     /* No response, so no §9.1 header values (§9.1 step 3's empty map), and not an iframe srcdoc document, whose
        §4.8.5 arm navigates with a document resource. `created` is the navigable's creation moment, which is
        §7.3.2.1's navigation start time for its initial about:blank. */
-    cctx = nav_create(ctx, doc, url, top_level_url, origin, NULL, OPENER_POLICY_UNSAFE_NONE, /*navigates*/false,
+    cctx = nav_create(ctx, doc, url, top_level_url, origin, NULL, OPENER_POLICY_UNSAFE_NONE, /*navigates*/ NULL,
                       NULL, 0, NULL, NULL, policy, serialized_response_permissions_policy(NULL, NULL),
                       about_base_url, sandbox_flags, /*is_iframe_srcdoc*/ false, nav_proxy, created,
                       &dom, &load, &entity);
@@ -1537,7 +1541,7 @@ static void nav_load_script_result(JSContext *ctx, NavLoadState *s, JSValueConst
     doc = world_mint_doc(window_proxy_doc(proxy));
     world_doc_adopt(doc);
     cctx = nav_create(ctx, doc, document_url(ctx), window_proxy_top_level_url(proxy), window_proxy_origin(proxy),
-                      window_proxy_top_level_origin(proxy), window_proxy_opener_policy(proxy), /*navigates*/ true,
+                      window_proxy_top_level_origin(proxy), window_proxy_opener_policy(proxy), "replace",
                       body, body_len, &headers, &computed, policy, serialized_response_permissions_policy(NULL, NULL),
                       document_about_base_url(ctx), document_active_sandbox_flags(ctx),
                       document_is_iframe_srcdoc(ctx), proxy, JS_UNDEFINED, &dom, &load, &s->entity);
@@ -2111,8 +2115,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         /* The Document's address is §7.5.1's creationURL, the request's current URL, so after a redirect it is
            the last one. */
         /* §7.5.1's creation, whole: everything §7.4.5 determined is read in this one call, and what
-           crosses into the next stage is the parse alone. `navigates` is true: this is a navigation, so the
-           navigable takes the Document as its active one.
+           crosses into the next stage is the parse alone. This is a navigation, so the navigable takes the Document
+           as its active one.
            Named residual. Not covered: §7.5.1 gives a navigated Document "navigation start time set to
            navigationParams's response's timing info's start time", and this load records no fetch timing, so the
            time origin is the moment the Document is created, later than the fetch began. Next diff builds: the
@@ -2120,8 +2124,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            shows as: a navigated document's performance.timeOrigin later than its own navigation's fetch. */
         lxb_html_document_t *created_dom = NULL;
         DocumentLoad *created_load = NULL;
-        JSContext *cctx = nav_create(ctx, doc, dest_url, tlu, origin, tlo, response_coop.value,
-                                     /*navigates*/true, (const char *)body, body_len, &response_headers,
+        const char *handling = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_HISTORY_HANDLING));
+
+        CHECK(handling != NULL, "navigable: OOM reading a document load's history handling");
+        JSContext *cctx = nav_create(ctx, doc, dest_url, tlu, origin, tlo, response_coop.value, handling, (const char *)body, body_len, &response_headers,
                                      computed_defined ? &computed : NULL,
                                      policy,
                                      serialized_response_permissions_policy(resp_pp, resp_pp_report_only),
@@ -2137,13 +2143,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             document_set_url(cctx, JS_DupValue(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL)), document_url_nav(cctx));
             session_history_set_active_entry_address(cctx);
         }
-        {
-            const char *handling = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_HISTORY_HANDLING));
-
-            CHECK(handling != NULL, "navigable: OOM reading a document load's history handling");
-            session_history_document_navigated(cctx, handling);
-            JS_FreeCString(ctx, handling);
-        }
+        session_history_document_navigated(cctx, handling);
+        JS_FreeCString(ctx, handling);
         /* HTML §7.4.1.2 "Document state"'s resource onto the entry the realm builder has just minted, which
            §7.4.5 reads and §7.4.2.2 states before anything is populated; here the entry exists only once the
            realm does. It comes off this job's own slot, the bytes the parse is handed, so a reload re-parses
