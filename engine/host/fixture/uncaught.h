@@ -13,7 +13,7 @@
 static const char HTML_UNCAUGHT[] =
     "<!doctype html><html><body><script>"
     "var ueL = [];"
-    "function ueOn(p) { return function (m, f, l, c, e) { ueL.push(p + e.message + (m === 'Uncaught Error: ' + e.message ? 1 : 0) + (l > 0 ? 1 : 0)); }; }"
+    "function ueOn(p) { return function (m, f, l, c, e) { ueL.push(p + e.message + (m === 'Uncaught Error: ' + e.message ? 1 : 0) + (l > 0 ? 1 : 0)); if (e.message === 'every') clearInterval(ueI); }; }"
     "window.onerror = ueOn('E');"
     "var ueF = document.createElement('iframe'); document.body.appendChild(ueF); ueF.contentWindow.onerror = ueOn('F');"
     "queueMicrotask(function () { throw new Error('micro'); }); queueMicrotask(function () { ueL.push('after'); });"
@@ -21,8 +21,8 @@ static const char HTML_UNCAUGHT[] =
     "setTimeout('throw new Error(\"text\")', 5);"
     "setTimeout(function () { for (var i = 0; i < 60000; i++); throw new Error('long'); }, 10);"
     "setTimeout(ueF.contentWindow.Function('throw new Error(\"frame\")'), 15);"
-    "var ueI = setInterval(function () { clearInterval(ueI); setTimeout(ueIdle, 0); throw new Error('every'); }, 20);"
-    "function ueIdle() { requestIdleCallback(function () { setTimeout(function () { fetch('/api/uncaught?log=' + ueL.join('.')); }, 0); throw new Error('idle'); }); }"
+    "var ueI = setInterval(function () { setTimeout(ueIdle, 0); throw new Error('every'); }, 20);"
+    "function ueIdle() { requestIdleCallback(function () { setTimeout(function () { fetch('/api/uncaught?log=' + ueL.join('.')); }, 50); throw new Error('idle'); }); }"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
