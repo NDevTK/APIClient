@@ -3538,13 +3538,36 @@ static int html_escape_rung(Cand *e, const char *html) {
     return at_exec;
 }
 
+/* A request search's probe failed the parse of its own address (a letter in a port), so no request carries it to the
+   sink: the input is the witness, whose state is read ahead of the probe all the same. */
+static void request_address_failed(const char *input, size_t len, const UrlRecord *base) {
+    ThreadWorkAnalysis a;
+    const Flow *f = flow_running();
+    Cand *e = f->cand_src && f->fire.kind == FIRE_SINK ? candidate_search(SINK_REQUEST) : NULL;
+    char *b, *in, *w;
+
+    if (!e || strcmp(f->cand_payload, SOLVE_URL_LOCATOR)) return;
+    thread_work_analysis_begin(&a);
+    b = url_serialize(base, /*exclude_fragment*/ false);
+    in = reclaim_strndup(input, len);
+    CHECK(b && in, "solve: OOM keeping a probe's URL input");
+    w = solve_url_witness(b, in);
+    learn_witness(e, w);
+    derive_from_witness(e);
+    free(w);
+    free(in);
+    free(b);
+    thread_work_analysis_end(&a);
+}
+
 void solve_url_parsed(const char *input, size_t len, const UrlRecord *base, const UrlRecord *out) {
     Flow *f = flow_running();
     char *b, *in, *o;
 
-    if (g_solver_parses || !out || !base || !f || !f->cand_verifying) return;
+    if (g_solver_parses || !base || !f || !f->cand_verifying) return;
     DCHECK(f->cand_payload != NULL, "a verifying flow parsed a URL with no payload installed");
     if (!memmem(input, len, f->cand_payload, strlen(f->cand_payload))) return;
+    if (!out) { request_address_failed(input, len, base); return; }
     b = url_serialize(base, /*exclude_fragment*/ false);
     o = url_serialize(out, /*exclude_fragment*/ false);
     in = reclaim_malloc(len + 1);

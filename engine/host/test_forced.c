@@ -2507,6 +2507,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/visualupdate.h"
 #include "fixture/svgelement.h"
 #include "fixture/svglocalname.h"
+#include "fixture/uncaught.h"
 #include "fixture/typefacet.h"
 #include "fixture/windowthis.h"
 #include "fixture/listenerglobal.h"
@@ -2528,6 +2529,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/driverow.h"
 #include "fixture/drivenname.h"
 #include "fixture/parkmarks.h"
+#include "fixture/agentcompile.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -2545,6 +2547,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/twinread.h"
 #include "fixture/requestsink.h"
 #include "fixture/scriptsrc.h"
+#include "fixture/hostappend.h"
 #include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
@@ -3413,6 +3416,7 @@ TF_DOCS[] = {
     { "visualupdate", HTML_VISUALUPDATE },
     { "svgelement", HTML_SVGELEMENT },
     { "svglocalname", HTML_SVGLOCALNAME },
+    { "uncaught", HTML_UNCAUGHT },
     { "typefacet", HTML_TYPEFACET },
     { "windowthis", HTML_WINDOWTHIS },
     { "listenerglobal", HTML_LISTENERGLOBAL },
@@ -3434,6 +3438,7 @@ TF_DOCS[] = {
     { "driverow", HTML_DRIVEROW },
     { "drivenname", HTML_DRIVENNAME },
     { "parkmarks", HTML_PARKMARKS, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "agentcompile", HTML_AGENTCOMPILE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -3890,6 +3895,7 @@ TF_DOCS[] = {
     { "onceread", HTML_ONCEREAD },
     { "requestsink", HTML_REQUESTSINK },
     { "scriptsrc", HTML_SCRIPTSRC },
+    { "hostappend", HTML_HOSTAPPEND },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },
     { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },
@@ -6113,7 +6119,7 @@ static void tf_lk_pump(JSContext *ctx, int g)
     int r;
 
     for (;;) {
-        if (JS_ResumeParkedFlow(rt, &pres)) {
+        if (JS_ResumeParkedFlow(rt, &pres, NULL)) {
             r = JS_IsException(pres) ? -1 : 1;
         } else {
             r = JS_ExecutePendingJob(rt, &jctx);
@@ -6151,7 +6157,7 @@ static int tf_lk_park_mid_walk(JSContext *ctx, int g)
             for (int k = 0; k < TF_LK_N; k++)
                 if (g_tf_lk_mod[g][k] && tf_lk_status(ctx, g_tf_lk_mod[g][k]) == JS_MODULE_EVAL_LINKING) linking++;
             if (linking >= 3) break;
-            CHECK(JS_ResumeParkedFlow(rt, &pres) && !JS_IsException(pres), "a parked link did not resume");
+            CHECK(JS_ResumeParkedFlow(rt, &pres, NULL) && !JS_IsException(pres), "a parked link did not resume");
         }
     }
     return linking;

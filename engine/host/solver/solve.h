@@ -183,7 +183,8 @@ void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const 
 void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at);
 /* URL §4.4 URL parsing: the basic URL parser ran over `input` (`len` bytes) against `base` (NULL for none) and
    returned `out` (NULL for failure). Kept on the running candidate when its input holds the candidate's payload, so
-   a URL-context sink's witness is read at the earliest parse those bytes entered. Called by core/url's url_parse,
+   a URL-context sink's witness is read at the earliest parse those bytes entered, and learned as a request search's
+   witness where its probe failed the parse of the address. Called by core/url's url_parse,
    the parser's one entry without a state override. */
 void solve_url_parsed(const char *input, size_t len, const UrlRecord *base, const UrlRecord *out);
 /* …and its fire: a candidate run's request leaving the engine (solver/request_observe.h). */

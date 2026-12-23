@@ -7481,9 +7481,15 @@ static int g_in_step;
    dispatch) is banked by that step, so the step opens its compile and frameless brackets here and that work is
    classified by its kind, not read as framed. */
 static int64_t g_zeroed_compile, g_zeroed_frameless;
+/* The compile counter where the retired count was last taken or zeroed: what stands in the count is of the path but for
+   the compile work since, which a replay that finds the body's parse held does not repeat. */
+static int64_t g_taken_compile;
 static void engine_retired_zeroed(void) {
-    g_zeroed_compile = (int64_t)JS_FlowCompileWorkLife();
+    g_zeroed_compile = g_taken_compile = (int64_t)JS_FlowCompileWorkLife();
     g_zeroed_frameless = (int64_t)JS_FlowFramelessWorkLife();
+}
+static uint64_t engine_standing_ran(void) {
+    return JS_FlowPeekRetiredWork() - (uint64_t)((int64_t)JS_FlowCompileWorkLife() - g_taken_compile);
 }
 
 static int64_t engine_step_ran(void);
@@ -7712,6 +7718,12 @@ static void engine_stand_rest(JSContext *ctx) {
         left += ENGINE_QUANTUM_WORK;
     } while (left <= 0);
     JS_FlowStandArm(left);
+    /* A flow of several agents chooses between them here, a point of its path: its step ends at this poll
+       (preempt_hook), and the next one's start selects (flow_agent_next). */
+    if (f->n_agents > 1) {
+        f->agent_rest = 1;
+        JS_RequestFlowYield();
+    }
 }
 
 /* Raised by a decision that stood its member under a page frame for the fork its hook assembles next
@@ -7738,11 +7750,11 @@ static void engine_arm_reask(Flow *f) {
             "an arm re-asking at path work %lld (framed %lld) re-dispatched %lld units (framed %lld) — more than "
             "its parent's whole path at the ask", (long long)f->pc.reask_path, (long long)f->pc.reask_framed,
             (long long)engine_step_ran(), (long long)engine_step_framed());
-    DCHECKF((uint64_t)f->pc.reask_agent >= JS_FlowPeekRetiredWork(),
+    DCHECKF((uint64_t)f->pc.reask_agent >= engine_standing_ran(),
             "an arm re-asking with its agent charged %lld at the ask holds %llu units retired and not banked — more "
             "than its agent's whole charge there", (long long)f->pc.reask_agent,
-            (unsigned long long)JS_FlowPeekRetiredWork());
-    flow_agent_running(f)->work = (uint64_t)f->pc.reask_agent - JS_FlowPeekRetiredWork();
+            (unsigned long long)engine_standing_ran());
+    flow_agent_running(f)->work = (uint64_t)f->pc.reask_agent - engine_standing_ran();
     JS_FlowBirthShareLoad((uint32_t)f->pc.reask_share);
     JS_FlowStandArm(f->pc.stand_next - f->pc.reask_framed);
     if (decide_cursor() == f->pc.reask_slot) f->pc.reask_slot = 0;
@@ -7805,7 +7817,7 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
         g_fork_ask.framed = f->pc.framed_work + engine_step_framed();
         g_fork_ask.clock = g_step_loop_clock >= 0 ? g_step_loop_clock : g_fork_ask.path + f->pc.reply_skip;
         g_fork_ask.share = JS_FlowBirthShareRead();
-        g_fork_ask.agent = (int64_t)(flow_agent_running(f)->work + JS_FlowPeekRetiredWork());
+        g_fork_ask.agent = (int64_t)(flow_agent_running(f)->work + engine_standing_ran());
     } else if (f->pc.reask_slot != 0) {
         engine_arm_reask(f);
     }
@@ -13204,7 +13216,13 @@ static int64_t g_slice_walk = 0;
    selected agent's charge. With no flow running the units would be no timeline's work, so the interpreter banks
    none there (quickjs.c's poll). */
 static void engine_work_bank(JSContext *ctx, uint64_t units) {
+    const uint64_t compiled = (uint64_t)((int64_t)JS_FlowCompileWorkLife() - g_taken_compile);
+
     (void)ctx;
+    g_taken_compile += (int64_t)compiled;
+    DCHECKF(compiled <= units,
+            "a bank of %llu units follows %llu of compile work since the count was last taken — the count holds the "
+            "compile's units among its own", (unsigned long long)units, (unsigned long long)compiled);
     DCHECK(flow_running() != NULL, "work was banked with no flow running — it is no timeline's work, and the "
                                    "interpreter's poll banks only under a flow base");
     DCHECKF(units <= (uint64_t)(INT64_MAX - g_service_work),
@@ -13217,8 +13235,9 @@ static void engine_work_bank(JSContext *ctx, uint64_t units) {
        agent's charge stands at the ask, where engine_arm_reask places it. A delivery's composition is the
        instance's work too (g_compose_work). */
     if (flow_running()->pc.reask_slot != 0 || g_composing) return;
-    /* The selected agent's charge, which flow_select_agent compares between the flow's agents. */
-    flow_agent_running(flow_running())->work += units;
+    /* The selected agent's charge, which flow_select_agent compares between the flow's agents: its path's, so no
+       compile. */
+    flow_agent_running(flow_running())->work += units - compiled;
 }
 
 /* See engine.h. Banked at the reading rather than at the poll before it: the poll falls wherever a call, a back-edge or
@@ -13590,6 +13609,8 @@ static int preempt_hook(int kind) {
     /* A candidate that has emitted its search's measurement (Flow.cand_measured) is done: it parks at the next
        dispatch and its next step retires it. */
     if (cur && cur->cand_measured) return 1;
+    /* The rest of the path at which a flow of several agents chooses between them (engine_stand_rest). */
+    if (cur && cur->agent_rest) return 1;
     /* A read parked for a snapshot standing before it (solver/source_cut.h): the ladder's first rung takes the
        snapshot at the flow's next step, before the frame resumes into the read. */
     if (cur && source_cut_due(cur)) return 1;
@@ -13862,6 +13883,21 @@ static int engine_drop_jobs(JSContext *ctx) {
     return dropped;
 }
 
+/* A callback the event loop invoked threw (a timer's, a microtask's, an idle callback's), and Web IDL's "invoke a
+   callback function" with "report" reports it for the global of `realm`, the callback's. The report runs the page's
+   `error` listeners, so it is the flow's next job and rests as any does; HTML §8.1.4.6 step 7.3 writes the page
+   error, where no listener handled it. */
+static void flow_report_uncaught(JSContext *ctx, Flow *f, JSContext *realm) {
+    JSValue args[2];
+
+    DCHECK(realm != NULL, "an uncaught throw of a callback names no realm to report it for");
+    args[1] = JS_GetException(ctx);
+    args[0] = report_exception_callee(realm);
+    flow_job_push_next(realm, f, JS_CallTaskJob(), 2, (JSValueConst *)args);
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+}
+
 /* Runs one of the flow's queued jobs under its applied COW delta, then frees its result. The pick is HTML §8.1.7's
    microtask checkpoint, not a FIFO pop: arrival order within a queue, but no task may begin while this flow holds
    a microtask, so `setTimeout(f, 0)` cannot run in the middle of a promise chain. */
@@ -13878,14 +13914,7 @@ static void flow_run_one_job(JSContext *ctx, Flow *f) {
     g_jobs_run++;
     JSValue r = flow_job_run(ctx, job);    /* the reaction runs in this flow's timeline */
     engine_take_suspension(ctx);
-    /* A job that threw is a page error, as a script that threw is: a promise reaction, a queueMicrotask callback
-       or a delivered message reports through §8.1.4.6 Runtime script errors' "report an exception", the same hook a
-       script uses (core/events/report_exception.h). */
-    if (JS_IsException(r)) {
-        JSValue e = JS_GetException(ctx);
-        result_page_error_value(ctx, e);
-        JS_FreeValue(ctx, e);
-    }
+    if (JS_IsException(r)) flow_report_uncaught(ctx, f, flow_job_call_realm(ctx, job));
     JS_FreeValue(ctx, r);
     /* The record's reference, not its contents: forked arms name the same records, so the arguments go with the
        last arm's reference; freeing them here would empty a job a sibling has not run. */
@@ -14619,6 +14648,7 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
     FlowAgent *a = flow_agent_running(f);
     JSRuntime *rt = JS_GetRuntime(ctx);
     JSValue cv = JS_UNDEFINED, evaluation = JS_UNDEFINED;
+    JSContext *uncaught = a->realm;
     int program_done = 0, program_ran = 1;
     /* A continuation parked at a microtask checkpoint waits for the agent's microtasks, as in flow_next_unit_pass. */
     const int at_ckpt = flow_job_microtask(f) > 0 &&
@@ -14634,7 +14664,7 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
     }
     if (JS_HasRunnableParkedFlow(rt) && !at_ckpt) {
         g_step_unit = STEP_UNIT_AGENT_RESUME_PARKED;
-        JS_ResumeParkedFlow(rt, &cv);
+        JS_ResumeParkedFlow(rt, &cv, &uncaught);
     } else if (at_ckpt) {
         g_step_unit = STEP_UNIT_AGENT_RUN_JOB;
         flow_run_one_job(a->realm, f);
@@ -14734,9 +14764,7 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
         return 0;
     }
     if (JS_IsException(cv)) {
-        JSValue e = JS_GetException(a->realm);
-        result_page_error_value(a->realm, e);
-        JS_FreeValue(a->realm, e);
+        flow_report_uncaught(a->realm, f, uncaught);
     }
     JS_FreeValue(a->realm, cv);
     if (program_done) {
@@ -15104,17 +15132,14 @@ void engine_pick_fresh(long out[5][2]) {
 /* The pump's next parked continuation of the switched-in flow `f`, resumed for one leg, and the step's verdict. */
 static int flow_resume_parked(JSContext *ctx, Flow *f) {
     JSValue pcv = JS_UNDEFINED;
+    JSContext *realm = ctx;
 
     DCHECK(!flow_blocked(f), "a parked continuation was resumed while its flow waits on a synchronous answer — the "
                              "ladder answers NEXT_HOST_BLOCKED first, since the resume re-enters the wait and "
                              "retires a step whose taking depends on when the host answered");
-    if (JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv)) {
+    if (JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv, &realm)) {
         engine_take_suspension(ctx);
-        if (JS_IsException(pcv)) {
-            JSValue e = JS_GetException(ctx);
-            result_page_error_value(ctx, e);
-            JS_FreeValue(ctx, e);
-        }
+        if (JS_IsException(pcv)) flow_report_uncaught(ctx, f, realm);
         JS_FreeValue(ctx, pcv);
         return flow_blocked(f) ? FLOW_STEP_OWED : 0;
     }
@@ -15257,10 +15282,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
     if (!f->compose && witness_verify_over(f)) f->cand_measured = 1;
     /* The rest point between two steps, where the scheduler names the agent this step runs. */
     FlowNextUnit nu = flow_next_unit(ctx, f);
-    if (nu.arm == NEXT_AGENT) {
-        flow_select_agent(ctx, f);
-        if (f->cur_agent != 0) return flow_step_agent(ctx, f);
-    }
+    if (nu.arm == NEXT_AGENT) flow_select_agent(ctx, f);
+    f->agent_rest = 0;
+    if (nu.arm == NEXT_AGENT && f->cur_agent != 0) return flow_step_agent(ctx, f);
     const int framed_at_entry = (flow_frame(f) != NULL);
     for (int pass = 0;; pass++) {
         /* A later pass continues the turn past a task this step performed, which an arm forked on it holds. */
@@ -20896,8 +20920,8 @@ static int engine_sched_slice(void) {
             if (flow_running() == cur) {
                 uint64_t left = JS_FlowTakeRetiredWork();
 
-                engine_retired_zeroed();
                 if (left != 0) engine_work_bank(ctx, left);
+                engine_retired_zeroed();
             }
             /* Where the step's answer goes onto the flow: the one point every arm of flow_step converges on, so a
                new arm cannot forget to be recorded. The arm declares its name; it is kept here, read by the `@COLD`
@@ -21024,8 +21048,8 @@ static int engine_sched_slice(void) {
             if (flow_running() == cur) {
                 uint64_t tail = JS_FlowTakeRetiredWork();
 
-                engine_retired_zeroed();
                 if (tail != 0) engine_work_bank(ctx, tail);
+                engine_retired_zeroed();
             }
             /* What this step retired, its tail included: the aging charge and the overrun test's operand. */
             const int64_t step_work = g_service_work - step_work0;

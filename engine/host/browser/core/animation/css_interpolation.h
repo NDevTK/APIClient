@@ -24,6 +24,8 @@ bool css_interpolation_property_interpolable(const char *property);
 /* The `i`th property css_interpolation_property_interpolable answers true for, by code point; NULL past the
    last. */
 const char *css_interpolation_property_at(size_t i);
+/* The 64-bit words a set of those properties by index takes. */
+#define CSS_INTERPOLATION_WORDS 3
 /* The `i` css_interpolation_property_at answers `property` for, or -1 for a property it does not list. */
 int css_interpolation_property_index(const char *property);
 

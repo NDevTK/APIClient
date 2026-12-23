@@ -1397,6 +1397,10 @@ typedef struct { JSValueConst read; char prefix; char led; char *bytes; } Concol
    of them or holds any other unknown (a slice, another source). concolic_parts_free frees the parts' bytes. */
 int         concolic_component_parts(JSValueConst v, ConcolicPart *parts, int cap);
 void        concolic_parts_free(ConcolicPart *parts, int n);
+/* What an unknown's value holds after the page's own bytes at its start (concolic_page_prefix), in every world: its end
+   or a unit of `delims` (ASCII), the same behind the spelling of one or more Numbers, or in some world other units. */
+typedef enum { CONCOLIC_REST_ENDS, CONCOLIC_REST_NUMBER, CONCOLIC_REST_ANY } ConcolicRest;
+ConcolicRest concolic_rest_after_prefix(JSValueConst v, const char *delims);
 /* The value of the first tuple named `name` in the application/x-www-form-urlencoded list (URL §5.1) parsed from
    the unknown string `list`, as `op` reads it. Where `list` is a declared query's own bytes or a derivation of an
    address component, the value is its own identity and delivery root, `<list's shape>[key]`, a keyed row

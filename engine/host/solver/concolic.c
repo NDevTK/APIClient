@@ -9002,6 +9002,14 @@ JSValue concolic_example_string(JSContext *ctx, JSValueConst v) {
     return s;
 }
 
+/* Whether `op` over these two examples runs none of the page's code: two primitives, or §7.2.13 IsLooselyEqual
+   against null or undefined, whose steps answer an Object or a Symbol there without a ToPrimitive. */
+static int equality_operable(JSValueConst exa, JSValueConst exb, JSConcolicEqOp op) {
+    if (example_operable(exa) && example_operable(exb)) return 1;
+    return op == JS_CONCOLIC_EQ_LOOSE &&
+           (JS_IsNull(exa) || JS_IsUndefined(exa) || JS_IsNull(exb) || JS_IsUndefined(exb));
+}
+
 /* The comparison's own example: the engine's real equality run over values the run already holds
  * (`JS_IsStrictEqual` is §7.2.14, `JS_IsEqual` is §7.2.13), never a re-implementation of either. The caller
  * states which algorithm through `op`, which matters because `"1" == 1` is true and `"1" === 1` is false.
@@ -9020,7 +9028,7 @@ static JSValue cmp_example(JSContext *ctx, JSValueConst a, JSValueConst b, int c
     int havb = cb ? concolic_example_present(b) : 1;
     JSValue out = JS_UNDEFINED;
 
-    if (hava && havb && example_operable(exa) && example_operable(exb)) {
+    if (hava && havb && equality_operable(exa, exb, op)) {
         int eq;
         DCHECK(!concolic_is(exa) && !concolic_is(exb),
                "an example that is itself a concolic value reached the real comparison — `JS_IsEqual` would "
@@ -9038,7 +9046,7 @@ static JSValue cmp_example(JSContext *ctx, JSValueConst a, JSValueConst b, int c
             /* §7.2.13's only failure is an abrupt ToPrimitive, which the operand test above makes unreachable;
                a -1 means the two disagree about the operands, and the pending throw would surface in the
                page's next statement as a TypeError it never wrote. */
-            CHECK(eq >= 0, "concolic ==: 7.2.13 IsLooselyEqual refused two operands that carry no object");
+            CHECK(eq >= 0, "concolic ==: 7.2.13 IsLooselyEqual refused two operands it needs no ToPrimitive for");
         }
         out = JS_NewBool(ctx, eq ^ (is_neq ? 1 : 0));
     } else if (hava && havb && op != JS_CONCOLIC_EQ_LOOSE &&
@@ -12888,6 +12896,40 @@ int concolic_component_parts(JSValueConst v, ConcolicPart *parts, int cap)
     }
     free(st.it);
     return n;
+}
+
+ConcolicRest concolic_rest_after_prefix(JSValueConst v, const char *delims)
+{
+    CatStack st = { NULL, 0, 0 };
+    ConcolicRest r = CONCOLIC_REST_ENDS;
+    int met = 0;   /* a hole: what precedes the first is the page's prefix */
+
+    DCHECK(concolic_is(v) && delims != NULL && *delims, "what follows a prefix was asked of a known value");
+    st.it = reclaim_malloc(sizeof *st.it);
+    CHECK(st.it, "concolic: OOM walking a concatenation's operands");
+    st.it[0] = (CatItem){ v, NULL };
+    st.n = st.cap = 1;
+    while (st.n && r != CONCOLIC_REST_ANY) {
+        CatItem t = st.it[--st.n];
+        ConcolicPart part;
+
+        if (t.lit) {
+            if (!met || !*t.lit) continue;
+            if (!strchr(delims, *t.lit)) r = CONCOLIC_REST_ANY;
+            break;
+        }
+        if (cat_is(JS_GetConcolicRecord(t.v))) { cat_push_sides(&st, JS_GetConcolicRecord(t.v)); continue; }
+        met = 1;
+        if (component_part(t.v, &part) && part.led && strchr(delims, part.prefix)) {
+            if (part.prefix == '/') break;   /* never empty; a query's or a fragment's may be */
+        } else if (cty_of_operand(t.v) == CTY_NUMBER) {
+            r = CONCOLIC_REST_NUMBER;
+        } else {
+            r = CONCOLIC_REST_ANY;
+        }
+    }
+    free(st.it);
+    return r;
 }
 
 void concolic_parts_free(ConcolicPart *parts, int n)

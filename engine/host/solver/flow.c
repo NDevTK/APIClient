@@ -1015,11 +1015,12 @@ static long share_sum(const long n[FLOW_SHARES_N]) {
     return s;
 }
 /* One division of the thread between two sides, 0 and 1 (flow_share_dispatch): the side served last, whether both
-   could run then, the work side 0 received beyond side 1, the largest step either was charged, what the side in
-   service ran since it took the thread, re-executions apart, and the re-executions with the most one turn ran. */
+   could run then, the work side 0 received beyond side 1, what was charged since that dispatch (a step, its forks and
+   its searches) with the most one dispatch was, what the side in service ran since it took the thread, re-executions
+   apart, and the re-executions with the most one turn ran. */
 typedef struct {
     int now, contended;
-    int64_t lead, step_max, turn_new, turn_replay, replay_max;
+    int64_t lead, step, step_max, turn_new, turn_replay, replay_max;
 } ShareClock;
 static ShareClock g_share_own, g_share_rest;   /* the page's own run and the rest; in the rest, proofs and worlds */
 static int64_t g_share_work[FLOW_SHARES_N], g_share_contended_work[FLOW_SHARES_N];   /* lifetime */
@@ -1298,12 +1299,27 @@ const char *flow_agent_atomic(JSContext *ctx, const Flow *f)
     return why ? why : JS_ParkedFlowsUnforkable(ctx);
 }
 
+/* Whether the selected agent stands inside a unit it can go on with: a frame, a continuation that can resume (a
+   document's parse rests as one), a checkpoint its task owes, or a script whose decode or compile it has begun. A
+   window's script rests on its row's body, which every world shares, so a replay that finds it done never rests. */
+static int flow_agent_mid_unit(JSContext *ctx, const Flow *f)
+{
+    const FlowAgent *a = &f->agents[f->cur_agent];
+
+    return a->frame != NULL || JS_HasRunnableParkedFlow(JS_GetRuntime(ctx)) || flow_job_microtask(f) ||
+           a->program_compile != NULL ||
+           (f->cur_agent == 0 && (f->in_compile || f->step_unit == STEP_UNIT_DECODE_RESTED));
+}
+
+/* The agent whose turn is next. A step ends where the schedule ends it, which a replay does not repeat, so the thread
+   passes to another agent only at a point of the path: between two units, or inside one where the path has given a
+   quantum of framed work (`agent_rest`, engine.c's engine_stand_rest). */
 int flow_agent_next(JSContext *ctx, const Flow *f)
 {
     int best = 0;
 
     DCHECK(f->n_agents >= 1, "a flow with no agent was asked which agent runs next");
-    if (flow_agent_atomic(ctx, f)) return f->cur_agent;
+    if (flow_agent_atomic(ctx, f) || (!f->agent_rest && flow_agent_mid_unit(ctx, f))) return f->cur_agent;
     /* ECMA-262 §9.6 Agents executes each agent's steps independently of the others, so which runnable agent goes
        next is this scheduler's decision, charged in work: the runnable agent that has retired the least work while
        selected. The window agent is always a candidate, since its ladder decides for itself whether it has work;
@@ -1444,6 +1460,7 @@ void flow_agents_fork(JSContext *ctx, Flow *sib, const Flow *parent)
         sa->parked = JS_CloneParkedFlowsOf(ctx, pa->parked);
     }
     sib->cur_agent = parent->cur_agent;
+    sib->agent_rest = parent->agent_rest;
 }
 
 Flow *flow_at(int i) { return (i >= 0 && i < g_flows_n) ? FLOW_AT(i) : NULL; }
@@ -3260,6 +3277,7 @@ static int share_clock_dispatch(ShareClock *c, int first, int second) {
     if (!first && c->lead < 0) c->lead = 0;
     if (!second && c->lead > 0) c->lead = 0;
     c->contended = first && second;
+    c->step = 0;
     if (!c->contended) c->now = !first;
     else if (c->turn_new >= ENGINE_QUANTUM_WORK) {
         if (c->lead <= 0) c->now = 0;
@@ -3279,7 +3297,8 @@ static FlowShare flow_share_dispatch(void) {
 }
 
 static void share_clock_charge(ShareClock *c, int64_t us, int replay) {
-    if (us > c->step_max) c->step_max = us;
+    c->step += us;
+    if (c->step > c->step_max) c->step_max = c->step;
     if (replay) {
         c->turn_replay += us;
         if (c->turn_replay > c->replay_max) c->replay_max = c->turn_replay;
@@ -6345,6 +6364,28 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
     }
     flow_list_put(ctx, *q, (uint32_t)at, e);
     cow_engine_write_end();
+}
+
+void flow_job_push_next(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueConst *argv) {
+    JSValue *q = job_queue_of_realm(f, ctx);
+    int at = job_queue_len(*q);
+    JSValue last;
+
+    job_push(ctx, f, fn, argc, argv, 0, JS_TASK_HANDLE_NONE, 0);
+    if (at == 0) return;
+    cow_engine_write_begin();
+    last = job_entry(*q, at);
+    for (; at > 0; at--) flow_list_put(ctx, *q, (uint32_t)at, job_entry(*q, at - 1));
+    flow_list_put(ctx, *q, 0, last);
+    cow_engine_write_end();
+}
+
+JSContext *flow_job_call_realm(JSContext *ctx, JSValueConst entry) {
+    JSValue fn = JS_GetPropertyUint32(ctx, entry, JOB_HDR);
+    JSContext *realm = JS_GetCallRealm(ctx, fn);
+
+    JS_FreeValue(ctx, fn);
+    return realm;
 }
 
 /* Which entry the next pick would take, without taking it: shared by flow_job_take and flow_task_precedes, because
