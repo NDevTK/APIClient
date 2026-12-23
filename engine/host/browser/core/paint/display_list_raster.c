@@ -2473,7 +2473,24 @@ typedef struct {
     DisplayMover  **mover;
     DisplayStand  **stand;
     DlrLayerOf      now;   /* of the picture being drawn: the first's, then the last's */
+    bool            refused;   /* there was no room for the rest of it: the walk stopped, and nothing drawn stands */
 } DlrAhead;
+
+/* Whether there is room for `areas` images of `width` by `height`, so what is drawn ahead of the window is given up where memory
+   runs short and never the page. Asked before each mark and each layer: of the images a mark is drawn through, and of the next
+   layer.
+   Named residual. Not covered: a mark whose filters hold more images of its group's size at once than asked for. Next diff
+   builds: the refusal answered by raster_surface_init_at to its caller. Absence shows as: a page lost inside qjs_paint_ahead. */
+static bool dlr_ahead_room(DlrAhead *a, int width, int height, size_t areas)
+{
+    void *p;
+
+    if (width <= 0 || height <= 0) return true;
+    p = lexbor_malloc((size_t)width * 4 * areas * (size_t)height);
+    a->refused = p == NULL;
+    lexbor_free(p);
+    return !a->refused;
+}
 
 /* Of mark `m`, which `w` answered last. A group that is not itself clipped is of the clip over what it holds. */
 static DlrLayerOf dlr_layer_of(const DlrAhead *a, const DisplayMark *m, const DisplaySequenceWalk *w)
@@ -2783,8 +2800,8 @@ static const char *dlr_ahead_survey(const DisplaySequence *seq, double s, Displa
     return why;
 }
 
-/* Cuts `s` to the rows and columns that hold ink. */
-static void dlr_trim(RasterSurface *s)
+/* Cuts `s` to the rows and columns that hold ink, where there is room for the copy. */
+static void dlr_trim(DlrAhead *a, RasterSurface *s)
 {
     RasterSurface in;
     int x0 = s->width, y0 = -1, x1 = 0, y1 = 0;
@@ -2802,6 +2819,7 @@ static void dlr_trim(RasterSurface *s)
         x1 = b > x1 ? b : x1;
     }
     if (y0 == 0 && y1 == s->height && x0 == 0 && x1 == s->width) return;
+    if (y0 >= 0 && !dlr_ahead_room(a, x1 - x0, y1 - y0, 1)) return;
     raster_surface_init_at(&in, s->x + (y0 < 0 ? 0 : x0), s->y + (y0 < 0 ? 0 : y0), y0 < 0 ? 0 : x1 - x0, y0 < 0 ? 0 : y1 - y0);
     if (y0 >= 0) dlr_copy_rows(s, &in, false);
     raster_surface_free(s);
@@ -2821,7 +2839,7 @@ bool display_list_raster_ahead(const DisplaySequence *seq, double device_px_per_
 {
     static const DisplayMover STILL = { .kind = DISPLAY_MOVER_STILL };
     DlrAhead ahead = { width, height, above, below, device_px_per_css_px, calloc(seq->list_n, sizeof *ahead.mover),
-                       calloc(seq->list_n, sizeof *ahead.stand), { &STILL, NULL, 0, 0 } };
+                       calloc(seq->list_n, sizeof *ahead.stand), { &STILL, NULL, 0, 0 }, false };
     const char *why;
 
     DCHECK(out->layers.n == 0 && out->held_n == 0 && surfaces != NULL,
@@ -2835,19 +2853,23 @@ bool display_list_raster_ahead(const DisplaySequence *seq, double device_px_per_
         free(own);
     }
     why = dlr_ahead_survey(seq, device_px_per_css_px, ahead.stand, scroll_end, surfaces, &ahead, out);
-    if (why == NULL) {
+    if (why == NULL && dlr_ahead_room(&ahead, width, above + height + below, 1)) {
         RasterSurface seg;
-        size_t kept = 0;
 
         dlr_ahead_area(&ahead, ahead.now.mover, &seg);
         dlr_walk(seq, device_px_per_css_px, scroll, surfaces, &seg, &out->layers, &ahead, count);
-        dlr_cut(&out->layers, &seg, &ahead);
+        if (!ahead.refused && dlr_ahead_room(&ahead, seg.width, seg.height, 1)) dlr_cut(&out->layers, &seg, &ahead);
         raster_surface_free(&seg);
+    }
+    if (ahead.refused) why = "no room";
+    if (why == NULL) {
+        size_t kept = 0;
+
         for (size_t i = 0; i < out->layers.n; i++) {
             DisplayLayer *l = &out->layers.v[i];
 
             if (l->kind == DISPLAY_LAYER_PICTURE) {
-                dlr_trim(&l->picture);
+                dlr_trim(&ahead, &l->picture);
                 if (l->picture.width == 0) {
                     raster_surface_free(&l->picture);
                     free(l->apart);
@@ -2923,6 +2945,8 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
         RasterSurface *dst = &t[depth].image, *under = dst, clip;
         bool clipped = false;
 
+        /* A clipped mark is drawn through a copy and two coverages, a group closed through as many images. */
+        if (ahead != NULL && !dlr_ahead_room(ahead, t[depth].image.width, t[depth].image.height, 3)) break;
         if (ahead != NULL) {
             DlrLayerOf of = ahead->now;
 
@@ -2931,6 +2955,7 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
             if (!dlr_layer_is(&of, &ahead->now)) {
                 t[0].image.x = at[0];
                 t[0].image.y = at[1];
+                if (!dlr_ahead_room(ahead, ahead->width, ahead->above + ahead->height + ahead->below, 2)) break;
                 dlr_cut(layers, &t[0].image, ahead);
                 ahead->now = of;
                 raster_surface_free(&t[0].image);
@@ -3135,7 +3160,7 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
        this function may assert about ITSELF rather than a claim about its caller. A sixth kind added without
        its `marks++` therefore fires HERE, on the first list that carries one, instead of silently reporting a
        smaller number that no reader can tell from a page with less ink on it. */
-    DCHECKF(depth == 0 && layer_depth == 0, "a display list left %zu paint group(s) and %zu layer group(s) open",
+    DCHECKF((depth == 0 && layer_depth == 0) || (ahead != NULL && ahead->refused), "a display list left %zu paint group(s) and %zu layer group(s) open",
             depth, layer_depth);
     for (; depth > 0; depth--) raster_surface_free(&t[depth].image);
     t[0].image.x = at[0];
@@ -3148,7 +3173,7 @@ static void dlr_walk(const DisplaySequence *seq, double device_px_per_css_px, co
     free(bounds);
     free(area.rounded);
     free(layer);
-    DCHECKF(count->marks == walk.taken,
+    DCHECKF(count->marks == walk.taken || (ahead != NULL && ahead->refused),
             "a display list of %zu mark(s) was rasterized and %zu of them were counted. `marks` is this "
             "rasterizer's count of marks it HAD AN ARM FOR AND PROCESSED, and core/paint/display_list.h "
             "makes an append the only way ink enters a list and asserts the kind at that door — so every "

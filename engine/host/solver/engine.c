@@ -7348,7 +7348,8 @@ bool engine_page_code_on_stack(void) { return g_sess_ctx != NULL && JS_HasActiva
    and overwriting would leak a decision blob and pin blob nothing names, keeping the frozen decision prefix under
    them alive. A backstop: the two ways to reach it without a consumer crash where they are born. */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against) {
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against,
+                        int branch) {
     Flow *f = flow_running();
     FlowPathMarks marks;
     const char *pname;
@@ -7380,6 +7381,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
             marks.env_slot = env_slot;
             marks.priced_name = pname;
             marks.against = against;
+            marks.branch = (FlowBranchKind)branch;
             engine_arm_rereaches(engine_sibling_assemble(ctx, f, NULL, NULL, dec_blob, pin_blob, marks), f, false);
             return 0;
         }
@@ -7423,6 +7425,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
     g_fork_marks.env_slot = env_slot;
     g_fork_marks.priced_name = pname;
     g_fork_marks.against = against;
+    g_fork_marks.branch = (FlowBranchKind)branch;
     return 1;
 }
 
@@ -7543,12 +7546,16 @@ int64_t engine_reply_clock(const Flow *f) {
 /* Lands the answers due at the running member's reply clock now, and answers whether one was due: landed, or owed
    by the host at a point the clock has passed (flow_next_unit_pass's due rung then waits for it). None is due on a
    path whose next recorded act comes before them (act_replay_holds_answers), nor to an arm owing its re-ask: its
-   parent asked that question inside one step, so the answer comes at the arm's first boundary past it. */
+   parent asked that question inside one step, so the answer comes at the arm's first boundary past it. Nor inside a task,
+   but to one that is blocked on an answer: where a task rests, and whether the host has produced the answer by then, are
+   no facts of the path, so an answer due inside it lands where it ends. */
 static int engine_land_due_now(JSContext *ctx, Flow *f) {
     int64_t now = engine_reply_clock(f), due = pending_next_due(f->pending);
 
     DCHECK(f == flow_running(), "an answer was landed for a member not stepping");
-    if (due == 0 || due > now || f->pc.reask_slot != 0 || act_replay_holds_answers(ctx, f)) return 0;
+    if (due == 0 || due > now || f->pc.reask_slot != 0 || !(flow_stack_empty(f) || flow_blocked(f)) ||
+        act_replay_holds_answers(ctx, f))
+        return 0;
     /* One at a time: the act may come between two of them. */
     while (!act_replay_holds_answers(ctx, f)) {
         const int at = pending_land_due(f->pending, now, flow_work_seq_next);
@@ -7811,7 +7818,8 @@ static void engine_arm_reask(Flow *f) {
 
 static EngineSwitchCensus g_switch_census;
 /* The turn of the member holding the thread, from its dispatch: it lasts until its share was charged a quantum of new
-   work, forks and searches included, or the member asks again a question it forked at in this turn from the same call
+   work, forks and searches included, and at least as much as the turn re-executed (flow.c's share_clock_dispatch), or,
+   past that, the member asks again a question it forked at in this turn from the same call
    path, which is a loop's next iteration and reaches nothing the last one did not. The order ranks a fork's arms
    alike and dates both at the fork, so without a turn the thread leaves a world at each fork it makes and pays an
    install to come back (docs/scheduler-policy.md). `g_turn_asked` is a table by call path whose entries stand while
@@ -7819,18 +7827,20 @@ static EngineSwitchCensus g_switch_census;
 #define TURN_ASKED_N 2048
 _Static_assert(ENGINE_QUANTUM_WORK / FLOW_FORK_WORK < TURN_ASKED_N / 2, "a turn's forks fill less than half its table");
 static struct { uint64_t path; int64_t turn; } g_turn_asked[TURN_ASKED_N];
-static int64_t g_turn, g_turn_work0;
+static int64_t g_turn, g_turn_work0, g_turn_replay0;
 static bool g_turn_repeats;
 static void engine_turn_begin(void) {
     g_turn++;
     g_turn_work0 = flow_share_new_work();
+    g_turn_replay0 = flow_prefix_work_lifetime();
     g_turn_repeats = false;
     flow_pull_begin();
 }
 static bool engine_turn_lasts(void) {
+    const int64_t ran = flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0;
+
     return (flow_running() && flow_short_of_park(flow_running())) ||
-           (!g_turn_repeats &&
-            flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0 < ENGINE_QUANTUM_WORK);
+           ran < flow_prefix_work_lifetime() - g_turn_replay0 || (!g_turn_repeats && ran < ENGINE_QUANTUM_WORK);
 }
 /* The holder forked at the call path the page's code stands on. */
 static void engine_turn_ask(JSContext *ctx) {
@@ -12736,6 +12746,68 @@ void engine_join_route_owed(Flow *f, const Journal *route)
         join_owe(f, (uint32_t)e->name, e->due);
     }
     journal_release(&own);
+}
+
+/* What `f`, resting on the host, waits for first: a request by its method and address, a synchronous operation by its name;
+   NULL where its register holds none, so it waits for time, an act or a message. malloc'd. */
+static char *page_run_waits(JSContext *ctx, const Flow *f)
+{
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        char *name = NULL;
+
+        if (pending_entry_host_owed(e)) {
+            if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ || host_entry_is_send(ctx, e)) {
+                name = refused_req_name(ctx, e);
+            } else {
+                JSValue ov = pending_get(e, PEND_OP);
+                const char *op = JS_ToCString(ctx, ov);
+
+                CHECK(op != NULL, "engine: OOM naming what the page's own run waits for");
+                name = reclaim_strdup(op);
+                CHECK(name != NULL, "engine: OOM naming what the page's own run waits for");
+                name[strcspn(name, "\t")] = '\0';
+                JS_FreeCString(ctx, op);
+                JS_FreeValue(ctx, ov);
+            }
+        }
+        JS_FreeValue(ctx, e);
+        if (name) return name;
+    }
+    return NULL;
+}
+
+/* What the page's own run waits for, named where its step rested on the host (page_run_rests): the result is composed at the
+   RAM floor, where a name is not built. `f` is compared and never read. */
+static struct { const Flow *f; char *name; } g_page_run_rest;
+
+static void page_run_rests(JSContext *ctx, const Flow *f)
+{
+    free(g_page_run_rest.name);
+    g_page_run_rest.f = f;
+    g_page_run_rest.name = f ? page_run_waits(ctx, f) : NULL;
+}
+
+/* See engine.h. */
+void engine_page_run_json(JsonBuf *b)
+{
+    const FlowPageRun r = flow_page_run();
+    const Flow *f = r.path;
+
+    json_buf_printf(b, "{\"paths\":%d,\"served\":%lld,\"of\":%lld,\"left\":", r.paths, (long long)r.served, (long long)r.of);
+    if (r.left) json_buf_str(b, r.left);
+    else json_buf_raw(b, "null");
+    if (f) {
+        const char *waits = flow_host_owed(f) && g_page_run_rest.f == f ? g_page_run_rest.name : NULL;
+
+        json_buf_printf(b, ",\"work\":%lld,\"requests\":%lld,\"acts\":%d,\"actsGiven\":%d,\"doing\":\"%s\",\"waits\":",
+                        (long long)r.work, (long long)f->park_slots, f->person.done, act_replay_list_n(f->person.list),
+                        flow_host_owed(f) ? "waiting" : flow_in_prefix(f) || flow_cold(f) ? "stored"
+                        : f->in_compile ? "compiling" : "running");
+        if (waits) json_buf_str(b, waits);
+        else json_buf_raw(b, "null");
+    }
+    json_buf_raw(b, "}");
 }
 
 /* Whether unstarted row `k` of `f`, still owed its bytes, was filed by a parser. HTML §4.12.1.1 files a
@@ -21763,6 +21835,7 @@ static int engine_sched_slice(void) {
                flow's trail answers (engine_trail_land). */
             host_requests_decline_unaddressed();
             if (cur) engine_trail_land(ctx, cur, r == FLOW_STEP_OWED);
+            if (cur && r == FLOW_STEP_OWED && flow_observed(cur)) page_run_rests(ctx, cur);
             /* Nothing is cleared by progress: no step can answer another flow's wait, since every kind on the
                register (a fetch reply, an external script's text, a synchronous request's answer, a routed record,
                a cross-agent operation) is filled by the host, which does not run until this slice returns.
@@ -22820,6 +22893,7 @@ void solver_agent_free(JSContext *ctx)
     DCHECK(g_idle_hook == NULL,
            "the event loop's idle rung was still registered when the solver's agent state was released — "
            "core/scheduling/idle_callback.c claimed it and gives it back at idle_callback_free");
+    page_run_rests(ctx, NULL);
     DCHECK(g_checkpoint_hook == NULL,
            "the end-of-microtask-checkpoint step was still registered when the solver's agent state was "
            "released — core/indexeddb/idb_transaction.c claimed it and gives it back at idb_transaction_free");

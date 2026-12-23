@@ -74,7 +74,6 @@
 #include "core/layout/control_text.h"
 #include "core/layout/counters_attachment_context.h"
 #include "core/layout/layout_cost.h"
-#include "core/layout/hit_test.h"
 #include "core/layout/layout_marks.h"
 #include "core/layout/sizing_context.h"
 #include "core/dom/element_table.h"
@@ -136,9 +135,8 @@ typedef struct {
    `px` answers LAYOUT_Q_USED_VALUE_PX and LAYOUT_Q_SCROLLING_AREA (core/layout/used_value.h's used length), `sized`
    LAYOUT_Q_UV_SIZED and `content` LAYOUT_Q_CONTENT_BOX (its content extent), and `maybe` LAYOUT_Q_BASELINE
    (core/layout/box_baseline.h) and LAYOUT_Q_CB_EXTENT; `scroll_bar` LAYOUT_Q_SCROLL_BARS (core/layout/scroll_bars.h);
-   `reach` LAYOUT_Q_OVERFLOW_REACH and `overflows` LAYOUT_Q_OVERFLOWS (core/layout/scrolling_area.h);
-   `intrinsic` LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes); `origin` and `offset`
-   LAYOUT_Q_ORIGIN and LAYOUT_Q_OFFSET (core/layout/flow_position.h's border-box origin, and where from); `bf` LAYOUT_Q_BF_BOX and LAYOUT_Q_BF_WALK; `grid`
+   `intrinsic` LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes); `origin` LAYOUT_Q_ORIGIN
+   (core/layout/flow_position.h's border-box origin); `bf` LAYOUT_Q_BF_BOX and LAYOUT_Q_BF_WALK; `grid`
    LAYOUT_Q_GRID_AXIS (core/layout/grid_track.c's sized axis); `flex_cross`, `flex_lines`, `flex_place` and
    `flex_main_block` the LAYOUT_Q_FLEX_ kinds of their names (core/layout/flex_line.c, flex_position.c and
    flex_intrinsic_size.h); `table_widths` and `table_heights` LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS
@@ -158,8 +156,6 @@ union LayoutAnswer {
     IntrinsicInlineSizes          intrinsic;
     CssPx                         content;
     FlowPoint                     origin;
-    FlowOffset                    offset;
-    ScrollingAreaReach            reach;
     CssPx                         flex_main_block;
     CssPx                         px;
     const struct TableUsedWidths  *table_widths;
@@ -169,7 +165,6 @@ union LayoutAnswer {
     LayoutSized                   sized;
     bool                          percentage_height;
     bool                          scroll_bar;
-    bool                          overflows;
 };
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
@@ -195,6 +190,22 @@ void layout_job_release(LayoutJob *job);
 CssCascadeRecord *layout_job_cascade_of(LayoutJob *job);
 /* An empty job whose cascade record resolves CSS Transitions Level 1 §3's after-change style; never kept. */
 LayoutJob *layout_job_take_after_change(void);
+/* The same for a layout no page code asked for: the rendering step's own, for the picture and the observers. A selector's
+   test of an attribute that holds an unknown is then no question of the path's: it is answered by the unknown's example,
+   or as the empty string's where it has none, and the job is provisional from there. layout_job_take gives page code no
+   provisional layout, so the first read by page code that rests on such a test asks it, and forks there. */
+LayoutJob *layout_job_take_for_picture(void);
+/* Whether the entered job answers for the picture; false where none is entered. */
+bool layout_job_for_picture(void);
+/* The entered job answered such a test; `supposed` where the unknown holds no example. */
+void layout_job_provisional(bool supposed);
+/* The rendering step tells page code something it read off the entered job: an observer's entry, an animation's or a
+   transition's start. Where an answer the job rests on was supposed for an unknown with no example, the path is none the
+   page is known to take from here (flow_mark_supposed).
+   Named residual. Not covered: the arm whose attribute the test would have answered otherwise, whose callback never runs.
+   Next diff builds: the test asked where the entry is queued, of the elements it is about. Absence shows as: an observer's
+   callback that a stored class alone brings about, never run. */
+void layout_job_told_page(void);
 /* An input of layout was written that is no cascade input. */
 void layout_input_written(void);
 /* Whether the flow's kept layout names `el`, an element with no box: its styles, which any question of it reads, or a write that
@@ -220,8 +231,6 @@ KeptPaint *layout_job_kept_paint(LayoutJob *job);
 StyleWriteLog *layout_job_style_writes(LayoutJob *job);
 /* The same of the job whose activation holds the thread. */
 KeptPaint *layout_job_entered_paint(void);
-/* The last hit test of the job whose activation holds the thread. */
-KeptHit *layout_job_entered_hit(void);
 /* Whether the running flow keeps a layout the next step would take. */
 bool layout_job_kept(void);
 /* Frees `job` whatever it holds: a flow's kept one at a write or the flow's teardown (solver/flow.c). */
@@ -417,8 +426,6 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out);
 /* Asks `q`, answered in memo slot `v`, again where it was asked, for an answer computed from it (layout_cost_stands): through its
    kind's own ask where that asks another question first. */
 bool layout_job_reask(LayoutQuestion q, unsigned v);
-/* Whether `q` is being computed in the context that slot was, so asking it again would be asking it of itself. */
-bool layout_job_reask_is_open(LayoutQuestion q, unsigned v);
 
 /* A stacked question's body. True with `*a`, zeroed at its call, written, or false when an ask of its answered "not
    yet"; a read that misses does not return. */
@@ -479,8 +486,7 @@ void layout_job_commit_begin_at(LayoutJobCommit *c, void (*restart)(void *held),
     layout_job_commit_begin_at((c), (restart), (held), __FILE__, __LINE__)
 void layout_job_commit_end(LayoutJobCommit *c);
 
-/* `bytes` of storage for the running body's answer's out-of-line parts, released with that answer; a run that ends without one
-   releases what it took since the walk was last staged. */
+/* `bytes` of storage for the running body's answer's out-of-line parts, released with that answer. */
 void *layout_job_answer_storage(size_t bytes);
 
 /* The running body, whose question is `kind`'s about `el`, stages its walk at each step boundary, and on its next run

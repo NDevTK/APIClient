@@ -69,27 +69,10 @@ FlowPoint flow_border_box_origin(lxb_dom_element_t *el);
    `flow_border_box_origin` is this ask inside a drive that computes what it deferred. */
 bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out);
 
-/* The body of LAYOUT_Q_ORIGIN (core/layout/layout_job.h's LayoutBody): `q.element`'s offset from the box that places it, and that
-   box's own origin. */
+/* The body of LAYOUT_Q_ORIGIN (core/layout/layout_job.h's LayoutBody): `q.element`'s origin through §10.1's cases,
+   asking every other box's origin it reads (the containing block's, a positioned ancestor's, a float's context
+   root's, a table's or a container's). */
 bool flow_position_origin_question_run(LayoutQuestion q, LayoutAnswer *a);
-
-/* What §10.1's cases place a box by: its border box's corner is `by` from that of `from`'s border box (its containing block, a
-   positioned ancestor, a float's context root, its table or its container), or from the initial containing block's where `from`
-   is NULL. It is a function of what is in `from`, and stands where that box moves. `stacked` is §10.1's second case. */
-typedef struct {
-    lxb_dom_element_t *from;
-    FlowPoint          by;
-    bool               stacked;
-} FlowOffset;
-bool flow_offset_ask(lxb_dom_element_t *el, FlowOffset *out);
-bool flow_position_offset_question_run(LayoutQuestion q, LayoutAnswer *a);
-
-/* The corner of `el`'s border box from that of `frame`'s, an ancestor's in the flat tree or `el`'s own, or for NULL the initial
-   containing block's; and in the same space its padding box's, the point its in-flow content starts and the rectangles of
-   `flow_inline_box_rects_ask`. It reads only what is in `frame`, but where `el` is placed from a box around it. */
-bool flow_origin_within_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, FlowPoint *out);
-bool flow_padding_box_origin_within_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, FlowPoint *out);
-bool flow_content_origin_within_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, FlowPoint *out);
 
 /* Where `el`'s in-flow content starts, measured inward from its border edge on the physical axis `vertical`
    names: CSS 2 §8.1's leading border and padding, plus HTML §15.5.3's button content offset
@@ -179,7 +162,6 @@ bool flow_inline_shift_ask(lxb_dom_element_t *el, lxb_dom_element_t *style, CssP
 /* The same rectangles without a drive of their own: false ("not yet") when the establishing context or its
    origin deferred a question, with nothing stored; true with the array at `*out` and its count at `*count`. */
 bool flow_inline_box_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *count);
-bool flow_inline_box_rects_within_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, FlowRect **out, size_t *count);
 
 /* CSSOM View §9's rectangles for Text node `text` over code units `[start, end)` (core/layout/line_box.h's
    `line_box_text_fragments_ask`) in the same space. The count may be zero; the array is newly allocated and

@@ -222,12 +222,6 @@ lxb_dom_node_t *shadow_root_of_element(JSContext *ctx, const lxb_dom_element_t *
     lxb_dom_node_t *n;
 
     if (!el) return NULL;
-    /* Nearly no element hosts one on any flow, and layout asks at every step up the flat tree. */
-    if (!lxb_dom_interface_node((lxb_dom_element_t *)el)->hosted) {
-        DCHECK(JS_IsNull(shadow_root_of_element_wrap(ctx, node_wrap_peek(lxb_dom_interface_node((lxb_dom_element_t *)el)))),
-               "an element holds a shadow root that attach a shadow root did not mark it with");
-        return NULL;
-    }
     /* THE WRAPPER IS PEEKED, NEVER MINTED. A shadow host is an element `attachShadow` was called ON, so it has
        a wrapper and the identity map holds it for as long as the node lives — an element with no wrapper has no
        shadow root, and answering that without allocating is what keeps this callable from the tree walk that
@@ -532,7 +526,6 @@ static JSValue sr_attach(JSContext *ctx, JSValueConst el_wrap, const char *mode,
     custom_elements_node_associate_registry(ctx, wrap, registry);
     /* Step 15: "Set element's shadow root to shadow." */
     JS_DefinePropertyValue(ctx, (JSValue)el_wrap, g_atom_shadow, JS_DupValue(ctx, wrap), SR_SLOT_FLAGS);
-    node_of(el_wrap)->hosted = true;
     visual_update_element_changed(lxb_dom_interface_element(n));
     return wrap;
 }

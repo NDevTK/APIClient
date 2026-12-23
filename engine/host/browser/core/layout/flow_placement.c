@@ -230,17 +230,18 @@ static bool fp_anon_is(const FpAnon *a, SizingReads reads, bool writes)
 /* Whether the fact is what its writer writes after the last write to the document: its answer stands, or is being computed. */
 static bool fp_is_now(const FpFrom *from)
 {
-    return layout_cost_fact_stands(from->fact, false) == LAYOUT_COST_STANDS;
+    const LayoutCostNode by = layout_cost_fact_writer(from->fact);
+
+    return layout_cost_fact_is(from->fact) &&
+           (by == 0 || layout_cost_is_open(by) || layout_cost_stands(by, false) == LAYOUT_COST_STANDS);
 }
 
-/* Fact `k` of `el` as the current context finds it, or NULL; of two that contexts alike to this one found, the one that is known to
-   stand. For one that writes it, `*v` is then the first slot that holds none
+/* Fact `k` of `el` as the current context finds it, or NULL. For one that writes it, `*v` is then the first slot that holds none
    of the kind, and `*old`, where it is not NULL, one that is no fact any more, which the write takes. */
 static void *fp_fact_find(const lxb_dom_element_t *el, FpKind k, bool writes, unsigned *v, void **old)
 {
     const FlowPlacementRecord *r = layout_job_placement();
     bool free_slot = false;
-    void *held = NULL;
 
     *v = 0;
     if (writes) *old = NULL;
@@ -251,7 +252,7 @@ static void *fp_fact_find(const lxb_dom_element_t *el, FpKind k, bool writes, un
 
         if (slot->el == NULL) {
             if (!free_slot) *v = at;
-            return held;
+            return NULL;
         }
         fact = (void *)fp_fact(slot->e, k);
         if (fact == NULL) {
@@ -266,11 +267,9 @@ static void *fp_fact_find(const lxb_dom_element_t *el, FpKind k, bool writes, un
             if (writes && *old == NULL) *old = fact;
             continue;
         }
-        if (!(k == FP_anon ? fp_anon_is(fact, from->reads, writes) : sizing_reads_hold(from->reads))) continue;
-        if (writes || fp_is_now(from)) return fact;
-        if (held == NULL) held = fact;
+        if (k == FP_anon ? fp_anon_is(fact, from->reads, writes) : sizing_reads_hold(from->reads)) return fact;
     }
-    return held;
+    return NULL;
 }
 
 /* Fact `k` of `el` in the current context, zeroed when this write is its first there (`*had` false); NULL when no record is
@@ -415,7 +414,9 @@ static const FpEntry *fp_entry_peek(const lxb_dom_element_t *el)
 /* Whether it is told if fact `from` stands, its writer's answer found to where a question it waits for was asked again. */
 static bool fp_told(const FpFrom *from, LayoutCostStanding *is)
 {
-    *is = layout_cost_fact_stands(from->fact, true);
+    const LayoutCostNode by = layout_cost_fact_writer(from->fact);
+
+    *is = by == 0 || layout_cost_is_open(by) ? LAYOUT_COST_STANDS : layout_cost_stands(by, true);
     return *is != LAYOUT_COST_NOT_YET;
 }
 
@@ -875,23 +876,6 @@ static bool fp_bfc_top_read(const lxb_dom_element_t *el, bool settle, CssPx *top
 
 bool flow_placement_bfc_frame_peek(const lxb_dom_element_t *el, CssPx *top) { return fp_bfc_top_read(el, false, top); }
 bool flow_placement_bfc_frame_read(const lxb_dom_element_t *el, CssPx *top) { return fp_bfc_top_read(el, true, top); }
-
-bool flow_placement_bfc_frame_settle_ask(const lxb_dom_element_t *el)
-{
-    LayoutCostStanding is;
-    unsigned v;
-
-    for (;;) {
-        const void *fact = fp_fact_find(el, FP_bfc_top, false, &v, NULL);
-        FpFrom from;
-
-        if (fact == NULL) return true;
-        from = *fp_from(fact, FP_bfc_top);
-        if (fp_is_now(&from)) return true;
-        if (!fp_told(&from, &is)) return false;
-        if (is == LAYOUT_COST_STALE) return true;
-    }
-}
 
 void flow_placement_float_avoid_record(const lxb_dom_element_t *el, const FlowFloatAvoid *a)
 {

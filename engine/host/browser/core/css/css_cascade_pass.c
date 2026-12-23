@@ -20,6 +20,7 @@
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/pseudo_element.h"
+#include "core/dom/shadow_root.h"   /* the shadow-including root */
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
 #include "core/rendering/visual_update.h"   /* an element state's write is a visible effect */
@@ -37,7 +38,6 @@ typedef struct CpElement {
     PseudoElement            *pseudo;     /* this element's pseudo-elements asked about, a list */
     uint32_t                  pseudo_styled;   /* the closed match's css_match_result_pseudo_styled, kept by a shed */
     bool                      match_made, cascaded_made;   /* held closed or held once, whatever a shed released */
-    LayoutCostLook            look;
     bool                      priced, paid;   /* `units` stand; the path has paid for them and what is above and under them */
     bool                      matched;        /* …and are of the match since the last restyle */
     uint32_t                  units;
@@ -413,7 +413,7 @@ bool css_cascade_tree_is_shown(const lxb_dom_node_t *n)
 
     DCHECK(n != NULL, "a tree was asked of at no node");
     doc = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? n : lxb_dom_interface_node(n->owner_document);
-    return document_active_realm_of(doc) != NULL && node_is_connected(n);
+    return document_active_realm_of(doc) != NULL && shadow_root_shadow_including_root((lxb_dom_node_t *)n) == doc;
 }
 
 void css_cascade_tree_written(const lxb_dom_node_t *n)
@@ -798,8 +798,8 @@ struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)
 
     if (r == NULL) return NULL;
     cp_valid(r);
+    layout_cost_look(el);
     slot = cp_slot(r, el);
-    layout_cost_look(el, &slot->look);
     if (slot->match_made && !slot->paid) layout_cost_read_style(el);
     if (slot->style == NULL) {
         LayoutJobCommit commit;

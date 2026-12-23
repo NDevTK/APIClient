@@ -225,7 +225,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, ink_writes) X(uint64_t, scroll_writes) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, ink_writes) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -234,7 +234,6 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
      payment for an author sheet set is stamped with.
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    ink_writes: the writes to what a document looks like (visual_update.h), which its kept paint is stamped with.
-   scroll_writes: the scroll positions written, which with those stamps a kept hit test (core/layout/hit_test.h).
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path.
    forced_at, pinned_at, driven_at: one past the path work at which the path first held each mark a request is judged
@@ -265,7 +264,7 @@ enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_N
     X(int, reporting, 0, FLOW_REPORTING_JAVASCRIPT_NAV) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, handler_compile, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
-    X(int, path_supposed, 0, 3) X(int, path_pinned, 0, 1) X(int, cand_eval_owned, 0, 1) X(int, cand_at_write, 0, 1) \
+    X(int, path_supposed, 0, 3) X(int, path_beside, 0, 1) X(int, path_pinned, 0, 1) X(int, cand_eval_owned, 0, 1) X(int, cand_at_write, 0, 1) \
     X(int, cand_markup_exec, 0, 1) X(int, cand_escaped, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) \
     X(uint32_t, replies_landed, 0, UINT32_MAX) X(uint32_t, answers_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
@@ -1205,6 +1204,11 @@ typedef struct Flow {
        diff builds: this mark and the peer's acts as words of the marks token (engine.c's flow_marks_token). Absence
        shows as: a sink a clicked frame's message reaches, kept as a search that states a `peer`. */
     int   path_supposed;
+    /* Whether this path took the arm beside the page's own run at a question no example answers. A visit goes one way there
+       and nothing says which, so the run keeps the first arm (decide.c) and the path of the other is an explored world.
+       An order nobody fixed raises nothing: a visit could go either way. Read by the observed class alone; monotone and
+       fork-carried, not cold-tier state, as `path_forced`. */
+    int   path_beside;
     /* Whether this path pinned a value the fork chose rather than an example: a separate fact answering a
      * different question. `path_forced` says what a reply is worth; this says whether an address composed
      * afterwards may rest on bytes this engine chose, which decides whether fetching it may be spent. Set where
@@ -1669,6 +1673,11 @@ double flow_weight(const Flow *f);
    on its path): stands it in the class of the share it now draws on. The order's index asserts a member's share where
    it enters. */
 void flow_observed_class_moved(Flow *f);
+/* Where the page's own run stands: the member of the observed class whose path is the longest, `paths` of them standing,
+   and the work it reached, which a rebuild under way has not run again. `path` is NULL where none stands, `left` naming why
+   the last one did not go on. `served` is the work the class was given, out of `of`. */
+typedef struct { const Flow *path; int paths; int64_t work, served, of; const char *left; } FlowPageRun;
+FlowPageRun flow_page_run(void);
 /* Whether `f` is of the observed class: a member on a path the page's own run takes. */
 int flow_observed(const Flow *f);
 
@@ -2535,9 +2544,6 @@ const Flow *flow_running_cascade_writes(uint64_t *gen);
    paint kept with the running flow's layout is told. The second is the path's count of them, 0 with no flow running. */
 void     flow_running_ink_written(lxb_dom_element_t *el);
 uint64_t flow_running_ink_writes(void);
-/* A scroll position was written, and how many were. */
-void flow_running_scroll_written(void);
-uint64_t flow_running_scroll_writes(void);
 /* The slot the running flow keeps its layout in, NULL with no flow running; its layout freed; and a write to what
    layout reads beside the cascade, which counts and frees it. A write to a cascade input frees it too. */
 struct LayoutJob **flow_running_layout(void);
@@ -2733,8 +2739,14 @@ void  flow_retire_fitness(Flow *f);
 /* A flow's path marks, read at one instant. `assumed_slot` is the decision slot of a fork's sibling arm when that
    arm takes absent application state as present, `env_slot` when it goes against an environment unknown's example
    (decide.c's dec_fork_here), and -1 otherwise; at most one is a slot. `against` is the FlowForcedBy of the sibling's
-   own arm where its example contradicts it, FLOW_FORCED_NONE otherwise. */
-typedef struct { int forced, forced_by, supposed, pinned, peer_driven, peer_pinned, assumed_slot, env_slot; const char *priced_name;
+   own arm where its example contradicts it, FLOW_FORCED_NONE otherwise. `branch` is the question the arm answers. */
+typedef enum {
+    FLOW_BRANCH_NONE,      /* no decision: a clone for a cut, a drive, an act, a declined request */
+    FLOW_BRANCH_EXAMPLE,   /* one an example answers: the arm goes against it */
+    FLOW_BRANCH_UNREAD,    /* one no example answers: the arm is the second, beside the page's own run (`path_beside`) */
+    FLOW_BRANCH_ORDER      /* which of two events comes first, where nothing fixes it: a visit goes either way */
+} FlowBranchKind;
+typedef struct { int forced, forced_by, supposed, beside; FlowBranchKind branch; int pinned, peer_driven, peer_pinned, assumed_slot, env_slot; const char *priced_name;
                  int against; }
     FlowPathMarks;
 /* The producer that first set a flow's `path_forced`, and for a branch its subject's root class (decide.c's
@@ -2755,6 +2767,8 @@ void  flow_mark_forced_arm(FlowForcedBy by);
 enum { FLOW_SUPPOSED_OWN = 1, FLOW_SUPPOSED_PEER = 2 };
 /* The running flow just took a decision that raises `path_supposed`'s own bit. */
 void  flow_mark_supposed(void);
+/* The running flow just took the arm that raises `path_beside`. */
+void  flow_mark_beside(void);
 /* The producer's name, for a report. */
 const char *flow_forced_by_name(FlowForcedBy by);
 /* How another instance's flow stood when its act reached this timeline: on a forced arm, on a pin, as a drive.

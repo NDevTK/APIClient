@@ -55,6 +55,7 @@ mod common {
             ],
             env: &[],
             read: &[],
+            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -250,6 +251,7 @@ mod common {
             ],
             env: &[],
             read: &[],
+            code: None,
             channel: channel().1,
             priority: Priority::UserBlocking,
         })
@@ -342,6 +344,7 @@ mod common {
             ],
             env: &[],
             read: &[],
+            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -416,6 +419,7 @@ mod common {
                     args: &args,
                     env: &[],
                     read: &[],
+                    code: None,
                     channel: channel().1,
                     priority: Priority::UserBlocking,
                 })
@@ -721,6 +725,7 @@ mod probe {
             args: &args,
             env: &[],
             read: hostname,
+            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -804,6 +809,7 @@ mod probe {
             args: &[OsStr::new("sandbox_probe"), OsStr::new("--abort")],
             env: &[],
             read: &[],
+            code: None,
             channel: channel().1,
             priority: Priority::UserBlocking,
         })
@@ -1541,6 +1547,7 @@ mod probe {
             args,
             env: &[],
             read,
+            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         };
@@ -1602,6 +1609,7 @@ mod probe {
             ],
             env: &[],
             read: &[],
+            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -1889,6 +1897,7 @@ mod probe {
             ],
             env: &[],
             read: &[],
+            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -2015,6 +2024,7 @@ mod probe {
             args,
             env: &[],
             read,
+            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -2162,6 +2172,7 @@ mod probe {
             args: &[OsStr::new("sandbox_probe"), OsStr::new("--abort")],
             env: &[],
             read: &[],
+            code: None,
             channel: channel().1,
             priority: Priority::UserBlocking,
         })

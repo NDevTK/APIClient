@@ -1025,6 +1025,7 @@ typedef struct {
 } ShareClock;
 static ShareClock g_share_own, g_share_rest;   /* the page's own run and the rest; in the rest, proofs and worlds */
 static int64_t g_share_work[FLOW_SHARES_N], g_share_contended_work[FLOW_SHARES_N];   /* lifetime */
+static int64_t flow_share_served(FlowShare s) { return g_share_work[s]; }
 static int64_t g_share_new_work;   /* lifetime: what the three were charged, replays left out */
 static uint64_t g_ix_seq;     /* the last treap sequence number flow_new gave a member; never reused */
 static Flow *g_owed_head;     /* the host-owed members, out of the index; see flow_owed_link */
@@ -1878,15 +1879,6 @@ void flow_running_ink_written(lxb_dom_element_t *el)
 }
 
 uint64_t flow_running_ink_writes(void) { return g_running != NULL ? g_running->pc.ink_writes : 0; }
-
-void flow_running_scroll_written(void)
-{
-    FlowPathCounters *pc = flow_written_counters();
-
-    if (pc != NULL) pc->scroll_writes++;
-}
-
-uint64_t flow_running_scroll_writes(void) { return g_running != NULL ? g_running->pc.scroll_writes : 0; }
 
 static void flow_layout_drop(Flow *f)
 {
@@ -3235,6 +3227,14 @@ void flow_mark_supposed(void) {
     g_running->path_supposed |= FLOW_SUPPOSED_OWN;
 }
 
+void flow_mark_beside(void) {
+    DCHECK(g_running != NULL && engine_session_forks(),
+           "an arm beside the page's own run was taken with no flow running, or in the person's own world");
+    if (g_running->path_beside) return;
+    g_running->path_beside = 1;
+    flow_observed_class_moved(g_running);
+}
+
 void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     DCHECK(f != NULL, "another instance's flow's marks were written onto no flow");
     DCHECK((m.forced == 0 || m.forced == 1) && (m.pinned == 0 || m.pinned == 1) && (m.driven == 0 || m.driven == 1) &&
@@ -3299,7 +3299,7 @@ int flow_path_victim_act(const Flow *f) {
 FlowPathMarks flow_path_marks(const Flow *f) {
     const int forced = flow_path_forced(f);
     FlowPathMarks m = { forced, forced && !f->path_forced ? FLOW_FORCED_PARKED : f->forced_by,
-                        f->path_supposed,
+                        f->path_supposed, f->path_beside, FLOW_BRANCH_NONE,
                         flow_path_pinned(f) && !f->path_peer_pinned,
                         f->path_peer_driven, f->path_peer_pinned,
                         -1, -1, NULL, FLOW_FORCED_NONE };
@@ -3323,7 +3323,8 @@ int flow_against_env(const Flow *f) {
    environment unknown's example. */
 static int flow_priced(const Flow *f) { return flow_assumed(f) + flow_against_env(f); }
 
-/* The observed class: a member whose path took no arm against its example, rests on no priced decision, carries no act
+/* The observed class: a member whose path took no arm against its example nor the one beside the page's own run where no
+   example answers (`path_beside`), rests on no priced decision, carries no act
    this tool performed, and is neither a drive nor an @S candidate, so its path is one the page's own run takes. The
    one predicate the census, the pick ledger and the shares below ask. A member re-executing below its recorded
    coordinate has not re-reached the arms that would say, so it is what it was when its rebuild began.
@@ -3332,7 +3333,7 @@ static int flow_priced(const Flow *f) { return flow_assumed(f) + flow_against_en
    a resumed page's own run waiting among the explored worlds. */
 static int flow_observed_class(const Flow *f) {
     if (flow_in_prefix(f)) return f->resume_observed;
-    return !f->path_forced && flow_priced(f) == 0 && !f->orphan && f->cand_src == NULL && f->user_acts_n == 0 &&
+    return !f->path_forced && !f->path_beside && flow_priced(f) == 0 && !f->orphan && f->cand_src == NULL && f->user_acts_n == 0 &&
            !f->path_peer_driven && !f->resume_stub && !f->row;
 }
 
@@ -3361,6 +3362,7 @@ const char *flow_forced_by_name(FlowForcedBy by) {
 static const char *flow_observed_left_why(const Flow *f) {
     if (flow_path_forced(f)) return flow_forced_by_name((FlowForcedBy)f->forced_by);
     if (flow_priced(f)) return "a priced decision";
+    if (f->path_beside) return "the second arm of a question with no example";
     if (f->orphan) return "a drive";
     if (f->cand_src) return "an @S candidate";
     if (f->user_acts_n) return "an act this tool performs";
@@ -3369,12 +3371,37 @@ static const char *flow_observed_left_why(const Flow *f) {
     return "a resume";
 }
 
+static const char *g_page_run_left;   /* why the last member to leave the class did (flow_page_run); static text */
+
+FlowPageRun flow_page_run(void)
+{
+    FlowPageRun r = { .served = flow_share_served(FLOW_SHARE_OBSERVED), .left = g_page_run_left };
+
+    for (int s = 0; s < FLOW_SHARES_N; s++) r.of += flow_share_served((FlowShare)s);
+    for (int i = 0; i < g_flows_n; i++) {
+        const Flow *f = FLOW_AT(i);
+        const int64_t work = flow_in_prefix(f) ? f->resume_pc.path_work
+                             : f->pc.reask_slot != 0 ? f->pc.reask_path : engine_path_coord(f);
+
+        if (f->held || !flow_observed_class(f)) continue;
+        r.paths++;
+        if (r.path == NULL || work > r.work) { r.path = f; r.work = work; }
+    }
+    if (r.path != NULL) r.left = NULL;
+    /* A resumed session's members may all be of explored worlds, the run having ended or left before the park. */
+    else if (r.left == NULL && g_flows_n > 0) r.left = "a session before this one";
+    return r;
+}
+
 void flow_observed_class_moved(Flow *f) {
     const FlowShare to = flow_share_of(f);
 
     DCHECK(f != NULL && flow_is_member(f), "a class fact was reported written on a flow outside the frontier");
     if (f->at->share == to) return;
-    if (f->at->share == FLOW_SHARE_OBSERVED && f == g_running) decide_note_observed_left(flow_observed_left_why(f));
+    if (f->at->share == FLOW_SHARE_OBSERVED && f == g_running) {
+        g_page_run_left = flow_observed_left_why(f);
+        decide_note_observed_left(g_page_run_left);
+    }
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 
@@ -3391,9 +3418,10 @@ void flow_observed_class_moved(Flow *f) {
    at the next dispatch, so a wake finds it due within one quantum. */
 
 /* Every step counts, a re-execution's too, because the thread is what is shared. But a turn ends only once it ran a
-   quantum past what it re-executed: memory pressure sells the member a turn ends on, and one whose whole turn was its
-   replay would be sold where the replay began, for ever. So the lead stays under a quantum, one step and one turn's
-   replay (share_clock_charge asserts it), and a park drops it. */
+   quantum past what it re-executed, and as much as it re-executed: memory pressure sells the member a turn ends on, so
+   the next turn re-executes this one's path again, and turns of one length would spend the square of the path. So the
+   lead stays under a quantum, one step and twice one turn's replay (share_clock_charge asserts it), and a park drops
+   it. */
 static int share_clock_dispatch(ShareClock *c, int first, int second) {
     const int was = c->now;
 
@@ -3402,7 +3430,7 @@ static int share_clock_dispatch(ShareClock *c, int first, int second) {
     c->contended = first && second;
     c->step = 0;
     if (!c->contended) c->now = !first;
-    else if (c->turn_new >= ENGINE_QUANTUM_WORK) {
+    else if (c->turn_new >= ENGINE_QUANTUM_WORK && c->turn_new >= c->turn_replay) {
         if (c->lead <= 0) c->now = 0;
         else if (c->lead >= ENGINE_QUANTUM_WORK) c->now = 1;
     }
@@ -3427,9 +3455,9 @@ static void share_clock_charge(ShareClock *c, int64_t us, int replay) {
         if (c->turn_replay > c->replay_max) c->replay_max = c->turn_replay;
     } else c->turn_new += us;
     c->lead += c->now == 0 ? us : -us;
-    DCHECKF(!c->contended || llabs(c->lead) < ENGINE_QUANTUM_WORK + c->step_max + c->replay_max,
+    DCHECKF(!c->contended || llabs(c->lead) < ENGINE_QUANTUM_WORK + c->step_max + 2 * c->replay_max,
             "a share of the thread leads the other by %lld units (of the %s), past a quantum, the largest step (%lld) "
-            "and the largest replay of one turn (%lld) — a step ran that flow_share_dispatch did not choose the share of",
+            "and twice the largest replay of one turn (%lld) — a step ran that flow_share_dispatch did not choose the share of",
             (long long)c->lead, c == &g_share_own ? "page's own run and the rest" : "proof searches and the worlds",
             (long long)c->step_max, (long long)c->replay_max);
 }
@@ -4099,6 +4127,8 @@ int flow_stack_empty(const Flow *f) {
  * emitted themselves, emitted as @WFQ beside @PROGRESS and @COLD, and a spread above 1.0 is a statement about
  * several families. The family join below carries both the reward and the aging's family half: a fork chain is one
  * monopolizer wearing N names, so it enters, is charged and is credited as one thing. See FlowAcct. */
+static FlowBranchKind g_assembling_branch;   /* the question whose other arm is being assembled (flow_fork_inherit) */
+
 void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     DCHECK(sib != NULL && parent != NULL && sib != parent,
            "a fork's accounting was inherited from nobody, or from itself");
@@ -4107,7 +4137,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     sib->born = parent->script_i < parent->dyn_n ? FLOW_BORN_IN_PROGRAMS : FLOW_BORN_AFTER_PROGRAMS;
     /* The marks are monotone, so the parent holds every mark it held at the branch; one it has gained since is
        its own arm's (decide.c marks after the fork takes its blobs) and is not the sibling's. */
-    DCHECK(at_branch.forced <= flow_path_forced(parent) && !(at_branch.supposed & ~parent->path_supposed) &&
+    DCHECK(at_branch.forced <= flow_path_forced(parent) && at_branch.beside <= parent->path_beside && !(at_branch.supposed & ~parent->path_supposed) &&
            at_branch.pinned <= flow_path_pinned(parent) &&
            at_branch.peer_driven <= parent->path_peer_driven && at_branch.peer_pinned <= parent->path_peer_pinned &&
            (at_branch.forced == 0 || at_branch.forced == 1) && (at_branch.pinned == 0 || at_branch.pinned == 1) &&
@@ -4121,7 +4151,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
            sib->picks == 0 &&
            sib->cand_replay == 0.0 && sib->cand_replay_of == 0 && sib->cand_replay_arms == 0 &&
            sib->cand_surv == 0.0 && sib->cand_rung == 0 && sib->path_forced == 0 && sib->forced_by == 0 &&
-           sib->path_supposed == 0 && sib->path_pinned == 0 && sib->path_peer_driven == 0 && sib->path_peer_pinned == 0 &&
+           sib->path_supposed == 0 && sib->path_beside == 0 && sib->path_pinned == 0 && sib->path_peer_driven == 0 && sib->path_peer_pinned == 0 &&
            sib->assumed_slots_n == 0 && sib->env_slots_n == 0,
            "a forked sibling was credited, charged, dispatched or decided before inheriting its parent's account — "
            "the inheritance assigns every one of these fields, and `picks` must still be zero because no dispatch "
@@ -4243,6 +4273,8 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
        from too, and a sibling born clean of it would claim its addresses rest on the document's own bytes. Not in
        the equality, for `path_forced`'s reason. */
     sib->path_pinned = at_branch.pinned;
+    sib->path_beside = at_branch.beside || at_branch.branch == FLOW_BRANCH_UNREAD;
+    g_assembling_branch = at_branch.branch;
     sib->path_supposed = at_branch.supposed;   /* its own arm raises it where it re-executes the branch */
     sib->path_peer_driven = at_branch.peer_driven;
     sib->path_peer_pinned = at_branch.peer_pinned;
@@ -4312,6 +4344,9 @@ void flow_assembly_end(Flow *f, Flow *parent) {
     DCHECK(f->ix_t.seq >> 64 == 0 && f->pc.path_work >= 0, "a member's birth was dated twice");
     f->ix_t.seq |= (FlowBirth)length << 64;
     flow_observed_class_moved(f);   /* what the assembly copied after the site: the marks, a drive, a payload, the acts */
+    DCHECK(g_assembling_branch == FLOW_BRANCH_NONE || g_assembling_branch == FLOW_BRANCH_ORDER || !flow_observed_class(f),
+           "the page's own run forked where no order was open: a visit goes one way there, so one of the two arms rests on "
+           "an assumption its marks do not state");
     flow_ix_insert(f);
     flow_redate(parent, length);
 }
@@ -10564,6 +10599,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         if (f->resume_armed && !f->resume_met && f->pc.stand_moves == f->resume_pc.stand_moves)
             flow_resume_meet(f, -1);
         if (f->resume_restored) flow_restored_add(&g_restored_gone, f);
+        if (f->at->share == FLOW_SHARE_OBSERVED) g_page_run_left = "its end";
         /* And out of the order: the index if it is runnable, the host-owed list if it is not, the two exactly
            partitioning the members. Before acct_depart, which clears the bucket and family the index reads. */
         DCHECK(!f->assembling, "a sibling was removed from the frontier before its assembly ended");

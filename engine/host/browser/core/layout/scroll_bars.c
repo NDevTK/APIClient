@@ -115,22 +115,39 @@ static bool sb_question_ask(lxb_dom_element_t *el, unsigned code, bool *out)
    shows as: a 14px wide `overflow: auto` box over tall content with a `clientHeight` 15px greater than Chrome's. */
 static bool sb_exceeds_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool x, bool y, bool measured, bool vertical, bool *out)
 {
+    const double ratio = sb_ratio(lxb_dom_interface_node(el));
     const SizingContext outer = sizing_context_try(doc != NULL ? doc : lxb_dom_interface_node(el), x, y, measured);
-    const bool ready = scrolling_area_overflows_ask(el, doc, vertical, false, out);
+    CssPx area, room;
+    bool ready;
 
+    ready = !(doc != NULL ? !scrolling_area_viewport_ask(doc, vertical, &area) ||
+                               !scroll_bars_window_extent_ask(doc, vertical, &room)
+                    : !scrolling_area_element_ask(el, vertical, &area) || !used_value_padding_edge_ask(el, vertical, &room));
     sizing_context_try_end(outer);
+    if (ready) *out = floor(area.px * ratio + 0.5) > floor(room.px * ratio + 0.5);
     return ready;
 }
 
 /* Whether the content where the container has bars `x` and `y` is past an edge of the whole box, which its bars and gutters are
    no part of. Bars that are there for each other or for the gutters alone go (TryRemovingAutoScrollbars). */
-static bool sb_exceeds_whole_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, bool x, bool y, bool *out)
+static bool sb_exceeds_whole_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const SbStyle *s, bool x, bool y, bool *out)
 {
+    const double ratio = sb_ratio(lxb_dom_interface_node(el));
     const SizingContext outer = sizing_context_try(doc != NULL ? doc : lxb_dom_interface_node(el), x, y, false);
-    bool ready = scrolling_area_overflows_ask(el, doc, false, true, out);
+    const int taken[2] = { s->gutters != 0 ? s->gutters : y ? 1 : 0, x ? 1 : 0 };
+    CssPx area[2], room[2];
+    bool ready = true;
 
-    if (ready && !*out) ready = scrolling_area_overflows_ask(el, doc, true, true, out);
+    for (int k = 0; k < 2 && ready; k++)
+        ready = !(doc != NULL ? !scrolling_area_viewport_ask(doc, k == 1, &area[k]) ||
+                                   !scroll_bars_window_extent_ask(doc, k == 1, &room[k])
+                        : !scrolling_area_element_ask(el, k == 1, &area[k]) || !used_value_padding_edge_ask(el, k == 1, &room[k]));
     sizing_context_try_end(outer);
+    *out = false;
+    for (int k = 0; k < 2 && ready; k++) {
+        if (taken[k] != 0) room[k] = css_px_add(room[k], css_px_scale(sb_thickness(doc != NULL ? NULL : el, doc, k == 0), taken[k]));
+        if (floor(area[k].px * ratio + 0.5) > floor(room[k].px * ratio + 0.5)) *out = true;
+    }
     return ready;
 }
 
@@ -138,7 +155,7 @@ static bool sb_exceeds_whole_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, boo
 static bool sb_exceeds_bare_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const SbStyle *s, bool *out)
 {
     *out = true;
-    return s->gutters == 0 || !s->asks.x || !s->asks.y || sb_exceeds_whole_ask(el, doc, false, false, out);
+    return s->gutters == 0 || !s->asks.x || !s->asks.y || sb_exceeds_whole_ask(el, doc, s, false, false, out);
 }
 
 /* ---- the last layout's --------------------------------------------------------------------------------------- */
@@ -243,7 +260,7 @@ static bool sb_from_last_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const S
         *stands = *y || (x && !last.y);
     }
     if (*stands && *y && x && last.y && s->asks.x) {
-        if (!sb_exceeds_whole_ask(el, doc, true, true, &wide)) return false;
+        if (!sb_exceeds_whole_ask(el, doc, s, true, true, &wide)) return false;
         *stands = wide;
     }
     return true;
