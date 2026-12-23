@@ -12,6 +12,7 @@
 #include "core/animation/css_transition_events.h"
 #include "core/animation/css_transitions.h"
 #include "core/animation/document_animations.h"
+#include "core/animation/element_animations.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/realm.h"
@@ -194,27 +195,20 @@ bool document_animations_move_style(JSContext *docctx)
     return moves;
 }
 
-/* A queued event runs the page's code where a listener for its type stands on its path. An event at the animation it
-   is about (a playback event, §4.4.18) has that animation alone on its path, which is asked; one at an element (CSS
-   Animations §4.2's) bubbles through the tree, whose listeners are not inspected. */
+/* A queued event runs the page's code where a listener for its type stands on its path. */
 static bool da_event_runs_page_code(JSContext *docctx, JSValueConst e)
 {
     JSValue ev = JS_GetPropertyUint32(docctx, e, DA_EVENT), target = JS_GetPropertyUint32(docctx, e, DA_TARGET);
-    JSValue animation = JS_GetPropertyUint32(docctx, e, DA_ANIMATION), type;
-    bool runs = true;
+    JSValue type = event_type(docctx, ev);
+    const char *t;
+    bool runs;
 
-    if (JS_IsStrictEqual(docctx, target, animation)) {
-        const char *t;
-
-        type = event_type(docctx, ev);
-        DCHECK(JS_IsString(type), "a queued animation event has no type — every producer mints it with one");
-        t = JS_ToCString(docctx, type);
-        CHECK(t != NULL, "OOM reading a queued animation event's type");
-        runs = event_target_has_listener_for(docctx, target, t, /*capture_only*/ false);
-        JS_FreeCString(docctx, t);
-        JS_FreeValue(docctx, type);
-    }
-    JS_FreeValue(docctx, animation);
+    DCHECK(JS_IsString(type), "a queued animation event has no type — every producer mints it with one");
+    t = JS_ToCString(docctx, type);
+    CHECK(t != NULL, "OOM reading a queued animation event's type");
+    runs = event_target_path_listens_any(docctx, target, ev, &t, 1);
+    JS_FreeCString(docctx, t);
+    JS_FreeValue(docctx, type);
     JS_FreeValue(docctx, target);
     JS_FreeValue(docctx, ev);
     return runs;
@@ -298,14 +292,11 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
         JS_FreeValue(docctx, a);
     }
     animation_hold_finish_notifications(JS_UNDEFINED);
-    /* Step 2: remove replaced animations. §5.5.2's test asks for each target property of an effect, and no
-       effect here models its target properties. */
+    /* Step 2: remove replaced animations (§5.5.2). */
     for (i = 0; i < n; i++) {
         JSValue a = JS_GetPropertyUint32(docctx, as, i);
 
-        if (animation_replaceable(docctx, a))
-            DFAIL("Web Animations §5.5.2 Removing replaced animations reached a replaceable animation — build "
-                  "the target properties of a KeyframeEffect (§6.6) so the higher-composite-order test can be asked");
+        if (animation_replaceable(docctx, a) && element_animations_replaced(docctx, a)) animation_remove_replaced(docctx, a);
         JS_FreeValue(docctx, a);
     }
     JS_FreeValue(docctx, as);

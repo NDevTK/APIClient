@@ -8247,6 +8247,13 @@ static JSValue js_el_get_style(JSContext *ctx, JSValueConst this_val, int magic)
     return cur;
 }
 
+bool cssom_has_inline_style(const lxb_dom_element_t *el)
+{
+    const lxb_ns_id_t ns = lxb_dom_interface_node((lxb_dom_element_t *)el)->ns;
+
+    return ns == LXB_NS_HTML || ns == LXB_NS_SVG || ns == LXB_NS_MATH;
+}
+
 /* Is `c` CSS Syntax §4.2's whitespace. */
 static bool cssd_is_css_whitespace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; }
 

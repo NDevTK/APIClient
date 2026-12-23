@@ -11,6 +11,9 @@
 #include "core/animation/animation_event.h"
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
+#include "core/animation/css_transitions.h"
+#include "core/animation/transition_event.h"
+#include "core/events/event_target.h"
 #include "core/animation/css_keyframe_effect.h"
 #include "core/animation/document_animations.h"
 #include "core/css/css_animation_shorthand.h"
@@ -128,20 +131,49 @@ static JSValue ca_effect(JSContext *ctx, lxb_dom_element_t *el, JSValueConst tar
     return fx;
 }
 
-/* Whether the effects `a` and `b` ca_effect made say the same. */
-static bool ca_effect_same(JSContext *ctx, JSValueConst a, JSValueConst b)
+static const char *const CA_FIELD[] = { "duration", "delay", "iterations", "direction", "fill", "frames", "composite" };
+
+/* Keeps on `effect` what the element's style gave it, so a later style is compared with that and not with what the page's code
+   made of it since. */
+static void ca_effect_styled(JSContext *ctx, JSValueConst effect)
 {
-    static const char *const FIELD[] = { "duration", "delay", "iterations", "direction", "fill", "frames", "composite" };
-    bool same = true;
+    JSValue styled = JS_NewObjectProto(ctx, JS_NULL);
 
-    for (size_t i = 0; i < sizeof FIELD / sizeof FIELD[0] && same; i++) {
-        JSValue x = JS_GetPropertyStr(ctx, a, FIELD[i]), y = JS_GetPropertyStr(ctx, b, FIELD[i]);
+    CHECK(!JS_IsException(styled), "a CSS animation's effect could not be held");
+    for (size_t i = 0; i < sizeof CA_FIELD / sizeof CA_FIELD[0]; i++)
+        JS_SetPropertyStr(ctx, styled, CA_FIELD[i], JS_GetPropertyStr(ctx, effect, CA_FIELD[i]));
+    JS_SetPropertyStr(ctx, effect, "styled", styled);
+}
 
-        same = JS_IsStrictEqual(ctx, x, y);
-        JS_FreeValue(ctx, x);
-        JS_FreeValue(ctx, y);
-    }
+static bool ca_field_same(JSContext *ctx, JSValueConst a, JSValueConst b, const char *field)
+{
+    JSValue x = JS_GetPropertyStr(ctx, a, field), y = JS_GetPropertyStr(ctx, b, field);
+    const bool same = JS_IsStrictEqual(ctx, x, y);
+
+    JS_FreeValue(ctx, x);
+    JS_FreeValue(ctx, y);
     return same;
+}
+
+/* CSS Animations Level 2 §4's update of `animation`, whose effect is `held`, to `fx`, the one its element's style now gives: a
+   property the style changed is carried over, unless the page's code changed that part of the effect or replaced the effect. */
+static void ca_effect_update(JSContext *ctx, JSValueConst animation, JSValueConst held, JSValueConst fx)
+{
+    JSValue styled = JS_IsObject(held) ? JS_GetPropertyStr(ctx, held, "styled") : JS_UNDEFINED;
+    bool changed = false;
+
+    for (size_t i = 0; JS_IsObject(styled) && i < sizeof CA_FIELD / sizeof CA_FIELD[0]; i++) {
+        const char *f = CA_FIELD[i];
+
+        if (ca_field_same(ctx, styled, fx, f)) continue;
+        if (ca_field_same(ctx, styled, held, f)) JS_SetPropertyStr(ctx, held, f, JS_GetPropertyStr(ctx, fx, f));
+        JS_SetPropertyStr(ctx, styled, f, JS_GetPropertyStr(ctx, fx, f));
+        changed = true;
+    }
+    JS_FreeValue(ctx, styled);
+    if (!changed) return;
+    layout_input_written();
+    animation_effect_changed(ctx, animation);
 }
 
 /* ---- Level 2 §5.1 event dispatch ------------------------------------------------------------------------- */
@@ -406,6 +438,8 @@ static const CssRuleKeyframes *ca_keyframes(JSContext *ctx, lxb_dom_element_t *e
     return rule != NULL ? rule : css_author_sheets_keyframes(cssom_author_sheets(node_root(lxb_dom_interface_node(el))), name);
 }
 
+bool css_animations_element_displayed(lxb_dom_element_t *el) { return !ca_display_none(el); }
+
 /* `rendered`: whether `el` is displayed, and inside nothing displayed as `none`. */
 static void ca_update(lxb_dom_element_t *el, bool rendered)
 {
@@ -455,6 +489,7 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         }
         fx = ca_effect(ctx, el, wrap, rule, lists, i);
         if (JS_IsUndefined(anim)) {
+            ca_effect_styled(ctx, fx);
             anim = animation_create(ctx, proto, tl, fx, false);
             slots = animation_slots(ctx, anim);
             JS_SetPropertyStr(ctx, slots, "owner", JS_DupValue(ctx, wrap));
@@ -463,10 +498,7 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         } else {
             slots = animation_slots(ctx, anim);
             held = JS_GetPropertyStr(ctx, slots, "effect");
-            if (!JS_IsObject(held) || !ca_effect_same(ctx, held, fx)) {
-                JS_SetPropertyStr(ctx, slots, "effect", JS_DupValue(ctx, fx));
-                layout_input_written();
-            }
+            ca_effect_update(ctx, anim, held, fx);
             JS_FreeValue(ctx, held);
         }
         JS_SetPropertyStr(ctx, slots, "cssIndex", JS_NewInt32(ctx, i));
@@ -613,6 +645,30 @@ bool css_animations_has_owning_element(JSContext *ctx, JSValueConst animation)
 
     JS_FreeValue(ctx, o);
     return has;
+}
+
+bool css_animations_heard(JSContext *ctx, JSValueConst animation)
+{
+    static const char *const ANIMATION[] = { "animationstart", "animationiteration", "animationend", "animationcancel" };
+    static const char *const TRANSITION[] = { "transitionrun", "transitionstart", "transitionend", "transitioncancel" };
+    const bool css = css_animations_is(ctx, animation);
+    JSValue slots, owner, name, ev;
+    bool heard = false;
+
+    if (!css && !css_transitions_is(ctx, animation)) return false;
+    slots = animation_slots(ctx, animation);
+    owner = JS_GetPropertyStr(ctx, slots, "owner");
+    JS_FreeValue(ctx, slots);
+    if (JS_IsObject(owner)) {
+        name = JS_NewString(ctx, "");
+        ev = css ? animation_event_new(ctx, ANIMATION[0], animation, name, 0)
+                 : transition_event_new(ctx, TRANSITION[0], animation, name, 0);
+        heard = event_target_path_listens_any(ctx, owner, ev, css ? ANIMATION : TRANSITION, 4);
+        JS_FreeValue(ctx, ev);
+        JS_FreeValue(ctx, name);
+    }
+    JS_FreeValue(ctx, owner);
+    return heard;
 }
 
 bool css_animations_owned(JSContext *ctx, JSValueConst animation)

@@ -15,12 +15,21 @@
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_transitions.h"
-#include "core/layout/layout_job.h"   /* an effect's time is an input of the kept layout */
 #include "core/animation/document_animations.h"
+#include "core/animation/effect_stack.h"
+#include "core/animation/element_animations.h"
+#include "core/animation/keyframe_effect.h"
+#include "core/animation/style_change_event.h"
 #include "core/animation/transition_event.h"
+#include "core/css/css_computed_value.h"
 #include "core/css/css_easing_function.h"
+#include "core/css/css_style_declaration.h"
+#include "core/dom/element.h"
+#include "core/dom/element_view.h"
+#include "core/dom/node.h"
 #include "core/events/event_target.h"
 #include "core/idl_args.h"
+#include "core/layout/layout_job.h"   /* an effect's time is an input of the kept layout */
 #include "core/realm.h"
 #include "core/rendering/rendering.h"   /* rendering_frames_shown */
 #include "core/timing/task_source.h"
@@ -31,8 +40,8 @@ static JSClassID g_class;
 static JSClassID g_notify_slot = JS_INVALID_CLASS_ID;   /* this realm's finish notification steps function */
 static JSValue g_key = JS_UNDEFINED;                    /* the private Symbol an animation's slots live under */
 static int g_id_ctor = -1, g_id_set_id = -1, g_id_set_timeline = -1, g_id_set_start = -1, g_id_set_current = -1,
-           g_id_set_rate = -1, g_id_cancel = -1, g_id_finish = -1, g_id_play = -1, g_id_pause = -1,
-           g_id_update_rate = -1, g_id_reverse = -1, g_id_persist = -1;
+           g_id_set_rate = -1, g_id_set_effect = -1, g_id_cancel = -1, g_id_finish = -1, g_id_play = -1, g_id_pause = -1,
+           g_id_update_rate = -1, g_id_reverse = -1, g_id_persist = -1, g_id_commit = -1;
 
 /* The pending task an animation holds (§4.5.8 step 15, §4.5.9's pending pause task). */
 enum { AN_TASK_NONE = 0, AN_TASK_PLAY = 1, AN_TASK_PAUSE = 2 };
@@ -434,6 +443,7 @@ static void an_update_finished_state(JSContext *ctx, JSValueConst animation, JSV
         !css_transitions_owned(ctx, animation) &&
         an_play_state(ctx, slots) != AN_IDLE)
         sset(ctx, slots, "listed", JS_NewInt32(ctx, (int32_t)document_animations_list_append(ctx)));
+    element_animations_update(ctx, animation);
 }
 
 /* Step 5's finish notification steps. */
@@ -563,6 +573,70 @@ static void an_set_timeline(JSContext *ctx, JSValueConst animation, JSValueConst
     if (!JS_IsNull(timeline)) animation_timeline_associate(ctx, timeline, animation);
     if (sresolved(ctx, slots, "start")) sset(ctx, slots, "hold", JS_NULL);
     an_update_finished_state(ctx, animation, slots, false, false);
+}
+
+/* §4.5.3 "Setting the associated effect of an animation": `effect` is a record or null. A pending task goes on waiting as it is,
+   since the next frame is when it runs for any effect. */
+static void an_set_effect(JSContext *ctx, JSValueConst animation, JSValueConst slots, JSValueConst effect)
+{
+    JSValue old = sget(ctx, slots, "effect"), previous;
+
+    if (JS_IsObject(old) == JS_IsObject(effect) && (!JS_IsObject(old) || JS_VALUE_GET_PTR(old) == JS_VALUE_GET_PTR(effect))) {
+        JS_FreeValue(ctx, old);
+        return;
+    }
+    if (JS_IsObject(old)) sset(ctx, old, "animation", JS_NULL);
+    JS_FreeValue(ctx, old);
+    if (JS_IsObject(effect)) {
+        previous = sget(ctx, effect, "animation");
+        if (JS_IsObject(previous)) {
+            JSValue ps = animation_slots(ctx, previous);
+
+            an_set_effect(ctx, previous, ps, JS_NULL);
+            JS_FreeValue(ctx, ps);
+        }
+        JS_FreeValue(ctx, previous);
+        sset(ctx, effect, "animation", JS_DupValue(ctx, animation));
+    }
+    sset(ctx, slots, "effect", JS_DupValue(ctx, effect));
+    layout_input_written();
+    an_update_finished_state(ctx, animation, slots, false, false);
+}
+
+void animation_effect_changed(JSContext *ctx, JSValueConst animation)
+{
+    JSValue slots = animation_slots(ctx, animation);
+
+    an_update_finished_state(ctx, animation, slots, false, false);
+    JS_FreeValue(ctx, slots);
+}
+
+JSValue animation_current_time(JSContext *ctx, JSValueConst animation)
+{
+    JSValue slots = animation_slots(ctx, animation), t = an_current_time(ctx, slots);
+
+    JS_FreeValue(ctx, slots);
+    return t;
+}
+
+void animation_remove_replaced(JSContext *ctx, JSValueConst animation)
+{
+    JSValue slots = animation_slots(ctx, animation), cur = an_current_time(ctx, slots), tl = an_timeline(ctx, slots), tt, ev;
+    JSValue record;
+
+    DCHECK(animation_timeline_is(ctx, tl), "a replaced animation has no timeline, which §5.5.2's replaceable asks for");
+    sset(ctx, slots, "replace", JS_NewInt32(ctx, AN_REPLACE_REMOVED));
+    layout_input_written();
+    element_animations_update(ctx, animation);
+    tt = an_timeline_time(ctx, slots);
+    ev = animation_playback_event_new(ctx, "remove", cur, tt);
+    record = animation_timeline_document_record(ctx, tl);
+    document_animations_append_event(ctx, record, ev, animation, JS_NULL, animation);
+    JS_FreeValue(ctx, record);
+    JS_FreeValue(ctx, tt);
+    JS_FreeValue(ctx, tl);
+    JS_FreeValue(ctx, cur);
+    JS_FreeValue(ctx, slots);
 }
 
 /* §4.5.4 silently set the current time. False with a TypeError pending where step 1.1 throws. */
@@ -993,15 +1067,13 @@ bool animation_moves_style(JSContext *ctx, JSValueConst animation)
 }
 
 /* A frame's update runs the page's code for this animation through its playback events (§4.4.18, dispatched at the
-   animation), the reactions of a pending ready or finished promise it settles (§4.5.7, §4.5.12), and, for a CSS
-   animation with an owning element, CSS Animations §4.2's events, which bubble from that element through the tree;
-   whether a listener stands on that path is not inspected, so such an animation answers yes. */
+   animation), the reactions of a pending ready or finished promise it settles (§4.5.7, §4.5.12), and the listeners on the path of
+   the events a CSS animation or transition fires at its owning element. */
 bool animation_runs_page_code(JSContext *ctx, JSValueConst animation)
 {
     static const char *const fns[] = { "readyResolve", "readyReject", "finishedResolve", "finishedReject" };
     JSValue slots = animation_slots(ctx, animation);
-    bool runs = event_target_has_any_listener(ctx, animation) ||
-                (css_animations_is(ctx, animation) && css_animations_has_owning_element(ctx, animation));
+    bool runs = event_target_has_any_listener(ctx, animation) || css_animations_heard(ctx, animation);
 
     for (size_t i = 0; i < sizeof fns / sizeof fns[0] && !runs; i++) {
         JSValue fn = sget(ctx, slots, fns[i]);
@@ -1118,6 +1190,16 @@ double animation_effect_number(JSContext *ctx, JSValueConst animation, const cha
     JS_FreeValue(ctx, v);
     JS_FreeValue(ctx, effect);
     JS_FreeValue(ctx, slots);
+    return d;
+}
+
+double animation_effect_record_number(JSContext *ctx, JSValueConst effect, const char *name)
+{
+    JSValue v = strcmp(name, "endTime") == 0 ? an_end_time(ctx, effect) : an_active_duration(ctx, effect);
+    const double d = an_number(ctx, v);
+
+    DCHECK(strcmp(name, "endTime") == 0 || strcmp(name, "activeDuration") == 0, "an effect record was asked for another number");
+    JS_FreeValue(ctx, v);
     return d;
 }
 
@@ -1317,6 +1399,7 @@ JSValue animation_create(JSContext *ctx, JSValueConst proto, JSValueConst timeli
     sset(ctx, slots, "notifySeq", JS_NewInt32(ctx, 0));
     sset(ctx, slots, "replace", JS_NewInt32(ctx, AN_REPLACE_ACTIVE));
     sset(ctx, slots, "listed", JS_NewInt32(ctx, listed ? (int32_t)document_animations_list_append(ctx) : 0));
+    if (JS_IsObject(effect)) sset(ctx, effect, "animation", JS_DupValue(ctx, obj));
     an_new_promise(ctx, slots, "finished");
     an_new_promise(ctx, slots, "ready");
     k = JS_ValueToAtom(ctx, g_key);
@@ -1367,8 +1450,8 @@ static JSValue this_slots(JSContext *ctx, JSValueConst this_val, const char *mem
     return animation_slots(ctx, this_val);
 }
 
-enum { G_ID, G_TIMELINE, G_START, G_CURRENT, G_RATE, G_PLAY_STATE, G_REPLACE_STATE, G_PENDING, G_READY, G_FINISHED };
-static const char *const GETTER_NAME[] = { "id", "timeline", "startTime", "currentTime", "playbackRate",
+enum { G_ID, G_TIMELINE, G_START, G_CURRENT, G_RATE, G_EFFECT, G_PLAY_STATE, G_REPLACE_STATE, G_PENDING, G_READY, G_FINISHED };
+static const char *const GETTER_NAME[] = { "id", "timeline", "startTime", "currentTime", "playbackRate", "effect",
                                            "playState", "replaceState", "pending", "ready", "finished" };
 
 static JSValue js_an_get(JSContext *ctx, JSValueConst this_val, int magic)
@@ -1382,6 +1465,13 @@ static JSValue js_an_get(JSContext *ctx, JSValueConst this_val, int magic)
     case G_START:         r = sget(ctx, slots, "start"); break;
     case G_CURRENT:       r = an_current_time(ctx, slots); break;
     case G_RATE:          r = sget(ctx, slots, "rate"); break;
+    case G_EFFECT: {
+        JSValue effect = sget(ctx, slots, "effect");
+
+        r = JS_IsObject(effect) ? keyframe_effect_object(ctx, effect) : JS_NULL;
+        JS_FreeValue(ctx, effect);
+        break;
+    }
     case G_PLAY_STATE:    r = JS_NewString(ctx, PLAY_STATE[an_play_state(ctx, slots)]); break;
     case G_REPLACE_STATE: r = JS_NewString(ctx, REPLACE_STATE[sint(ctx, slots, "replace")]); break;
     case G_PENDING:       r = JS_NewBool(ctx, an_task(ctx, slots) != AN_TASK_NONE); break;
@@ -1394,7 +1484,7 @@ static JSValue js_an_get(JSContext *ctx, JSValueConst this_val, int magic)
     return r;
 }
 
-enum { S_ID, S_TIMELINE, S_START, S_CURRENT, S_RATE };
+enum { S_ID, S_TIMELINE, S_START, S_CURRENT, S_RATE, S_EFFECT };
 
 static JSValue js_an_set(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
@@ -1407,6 +1497,13 @@ static JSValue js_an_set(JSContext *ctx, JSValueConst this_val, JSValueConst val
     case S_START:    an_set_start_time(ctx, this_val, slots, val); break;
     case S_CURRENT:  ok = an_set_current_time(ctx, this_val, slots, val); break;
     case S_RATE:     an_set_playback_rate(ctx, this_val, slots, val); break;
+    case S_EFFECT: {
+        JSValue effect = JS_IsObject(val) ? keyframe_effect_record(ctx, val) : JS_NULL;
+
+        an_set_effect(ctx, this_val, slots, effect);
+        JS_FreeValue(ctx, effect);
+        break;
+    }
     default:         DFAIL("an Animation setter was installed with a magic its switch does not have");
     }
     JS_FreeValue(ctx, slots);
@@ -1430,29 +1527,183 @@ static JSValue js_an_method(JSContext *ctx, JSValueConst this_val, int argc, JSV
         ok = an_update_playback_rate(ctx, this_val, slots, argv[0]);
         break;
     case M_REVERSE: ok = an_reverse(ctx, this_val, slots); break;
-    case M_PERSIST: sset(ctx, slots, "replace", JS_NewInt32(ctx, AN_REPLACE_PERSISTED)); break;
+    case M_PERSIST:
+        sset(ctx, slots, "replace", JS_NewInt32(ctx, AN_REPLACE_PERSISTED));
+        element_animations_update(ctx, this_val);
+        layout_input_written();
+        break;
     default:        DFAIL("an Animation method was installed with a magic its switch does not have");
     }
     JS_FreeValue(ctx, slots);
     return ok ? JS_UNDEFINED : JS_EXCEPTION;
 }
 
+/* ---- §6.4's commitStyles() ------------------------------------------------------------------------------------------ */
+
+#define AN_COMMIT_STAGES(X) \
+    X(AN_COMMIT_VALUES, "Web Animations §6.4 \"The Animation interface\" commitStyles() (the pending style changes, then the " \
+                        "values of the partial effect stack, one resting drive per activation)")
+enum { IDL_STEP_STAGE_BASE(AN_COMMIT_STAGES) AN_COMMIT_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const AN_COMMIT_STEPS[] = { AN_COMMIT_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    StyleChangeWalk *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
+    LayoutJob       *job;    /* owned, declared through layout_job_step_ops; NULL until the first activation */
+} AnCommitState;
+
+typedef struct {
+    JSValueConst       animation;
+    lxb_dom_element_t *el;
+    bool               rendered;
+    char             **decl;   /* a property's name, its value, and so on; owned */
+    size_t             n;
+} AnCommit;
+
+static void an_commit_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    AnCommitState *s = st;
+
+    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
+    v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
+}
+
+static void an_commit_put(void *opaque, const char *name, const char *value)
+{
+    AnCommit *c = opaque;
+
+    c->decl = realloc(c->decl, (c->n + 2) * sizeof *c->decl);
+    CHECK(c->decl != NULL, "commitStyles() ran out of memory");
+    c->decl[c->n] = strdup(name);
+    c->decl[c->n + 1] = strdup(value);
+    CHECK(c->decl[c->n] != NULL && c->decl[c->n + 1] != NULL, "commitStyles() ran out of memory");
+    c->n += 2;
+}
+
+static bool an_commit_run(JSContext *ctx, void *arg, LayoutJobDrive *d)
+{
+    AnCommit *c = arg;
+
+    (void)d;
+    if (!element_view_box_tests_ask(lxb_dom_interface_node(c->el))) return false;
+    c->rendered = css_animations_element_displayed(c->el) && !css_computed_display_is(c->el, CSS_KEYWORD_CONTENTS);
+    if (c->rendered) effect_stack_commit(ctx, c->el, c->animation, an_commit_put, c);
+    return true;
+}
+
+/* The effect target `animation` can commit to, or null: an element with ElementCSSInlineStyle, and no pseudo-element. OWNED. */
+static JSValue an_commit_target(JSContext *ctx, JSValueConst animation)
+{
+    JSValue slots = animation_slots(ctx, animation), effect = sget(ctx, slots, "effect"), target = JS_NULL, pseudo;
+
+    if (JS_IsObject(effect)) {
+        target = sget(ctx, effect, "target");
+        pseudo = sget(ctx, effect, "pseudo");
+        if (JS_IsString(pseudo) || !JS_IsObject(target) || !cssom_has_inline_style(element_of_value(target))) {
+            JS_FreeValue(ctx, target);
+            target = JS_NULL;
+        }
+        JS_FreeValue(ctx, pseudo);
+    }
+    JS_FreeValue(ctx, effect);
+    JS_FreeValue(ctx, slots);
+    return target;
+}
+
+static int js_an_commit_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv, JSValue cb_result,
+                             JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    AnCommitState *s = st;
+    AnCommit c = { .animation = hdr->this_val };
+    JSValue target;
+    size_t i;
+    int rc = 0;
+
+    (void)argc; (void)argv; (void)cb_result; (void)out_cb; (void)out_argc;
+    STEP_DISPATCH(AN_COMMIT_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(AN_COMMIT_VALUES);
+    target = an_commit_target(ctx, hdr->this_val);
+    if (JS_IsNull(target)) {
+        JS_ThrowDOMException(ctx, "NoModificationAllowedError",
+                             "Failed to execute 'commitStyles' on 'Animation': Animation not associated with a styled element");
+        return JS_STEP_ABRUPT;
+    }
+    c.el = element_of_value(target);
+    if (node_is_connected(lxb_dom_interface_node(c.el))) {
+        if (s->job == NULL) {
+            rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(c.el));
+            if (rc == 0) s->job = layout_job_take();
+        }
+        if (rc == 0) rc = layout_job_activate(ctx, hdr, s->job, an_commit_run, &c);
+        if (rc) {
+            DCHECK(c.n == 0, "commitStyles() computed its values in an activation that did not finish");
+            JS_FreeValue(ctx, target);
+            return rc;
+        }
+        layout_job_release(s->job);
+        s->job = NULL;
+    }
+    if (!c.rendered) {
+        JS_FreeValue(ctx, target);
+        JS_ThrowDOMException(ctx, "InvalidStateError",
+                             "Failed to execute 'commitStyles' on 'Animation': Target element is not rendered.");
+        return JS_STEP_ABRUPT;
+    }
+    for (i = 0; i < c.n; i += 2) {
+        cssom_set_inline_property(ctx, target, c.decl[i], c.decl[i + 1]);
+        free(c.decl[i]);
+        free(c.decl[i + 1]);
+    }
+    free(c.decl);
+    JS_FreeValue(ctx, target);
+    *presult = JS_UNDEFINED;
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl AN_COMMIT_STEP = {
+    js_an_commit_step, sizeof(AnCommitState), an_commit_visit, NULL,
+    "Web Animations §6.4 \"The Animation interface\" commitStyles()", AN_COMMIT_STEPS
+};
+
 /* §6.4's constructor: set the timeline (the default document timeline of the current global's Document when the
-   argument is missing), then set the associated effect. No object implements AnimationEffect in this build, so
-   Web IDL §3.2.15 step 1 refuses every value but null and undefined for `effect`. */
+   argument is missing), then set the associated effect. */
 static JSValue js_an_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     JSValue proto, tl, obj;
 
     (void)magic;
-    if (argc > 0 && !JS_IsNull(argv[0]) && !JS_IsUndefined(argv[0]))
-        return JS_ThrowTypeError(ctx, "Failed to construct 'Animation': parameter 1 is not of type 'AnimationEffect'");
     tl = idl_arg_given(argc, argv, 1) ? JS_DupValue(ctx, argv[1]) : animation_timeline_default(ctx);
     proto = JS_GetClassProto(ctx, g_class);
     obj = animation_create(ctx, proto, tl, JS_NULL, true);
     JS_FreeValue(ctx, proto);
     JS_FreeValue(ctx, tl);
+    if (argc > 0 && JS_IsObject(argv[0])) {
+        JSValue slots = animation_slots(ctx, obj), effect = keyframe_effect_record(ctx, argv[0]);
+
+        an_set_effect(ctx, obj, slots, effect);
+        JS_FreeValue(ctx, effect);
+        JS_FreeValue(ctx, slots);
+    }
     return obj;
+}
+
+JSValue animation_start(JSContext *ctx, JSValueConst effect, JSValueConst timeline, JSValueConst id)
+{
+    JSValue proto = animation_proto(ctx), tl, obj, slots;
+    bool ok;
+
+    tl = JS_IsUndefined(timeline) ? animation_timeline_default(ctx) : JS_DupValue(ctx, timeline);
+    obj = animation_create(ctx, proto, tl, JS_NULL, true);
+    slots = animation_slots(ctx, obj);
+    an_set_effect(ctx, obj, slots, effect);
+    if (!JS_IsUndefined(id)) sset(ctx, slots, "id", JS_DupValue(ctx, id));
+    ok = an_play(ctx, obj, slots, true);
+    JS_FreeValue(ctx, slots);
+    JS_FreeValue(ctx, tl);
+    JS_FreeValue(ctx, proto);
+    if (ok) return obj;
+    JS_FreeValue(ctx, obj);
+    return JS_EXCEPTION;
 }
 
 JSValue animation_proto(JSContext *ctx)
@@ -1475,8 +1726,9 @@ static void animation_install_realm(JSContext *ctx)
     proto = event_target_derived_proto(ctx);   /* §6.4: `interface Animation : EventTarget` */
     idl_interface_tag(ctx, proto, "Animation");
     {
-        static const int SETTER_OF[] = { S_ID, S_TIMELINE, S_START, S_CURRENT, S_RATE };
-        const int setter_ids[] = { g_id_set_id, g_id_set_timeline, g_id_set_start, g_id_set_current, g_id_set_rate };
+        static const int SETTER_OF[] = { S_ID, S_TIMELINE, S_START, S_CURRENT, S_RATE, S_EFFECT };
+        const int setter_ids[] = { g_id_set_id, g_id_set_timeline, g_id_set_start, g_id_set_current, g_id_set_rate,
+                                   g_id_set_effect };
 
         for (i = 0; i < sizeof GETTER_NAME / sizeof GETTER_NAME[0]; i++)
             idl_install_accessor(ctx, proto, GETTER_NAME[i], js_an_get, (int)i,
@@ -1490,6 +1742,7 @@ static void animation_install_realm(JSContext *ctx)
     idl_install_method(ctx, proto, "updatePlaybackRate", g_id_update_rate);
     idl_install_method(ctx, proto, "reverse", g_id_reverse);
     idl_install_method(ctx, proto, "persist", g_id_persist);
+    idl_install_method(ctx, proto, "commitStyles", g_id_commit);
     JS_SetClassProto(ctx, g_class, proto);
     fn = JS_NewCFunction(ctx, js_finish_notify, "finishNotificationSteps", 2);
     CHECK(!JS_IsException(fn), "the finish notification steps function could not be allocated");
@@ -1508,6 +1761,7 @@ void animation_install(JSContext *ctx, JSValueConst global)
     JS_SetConstructor(ctx, ctor, proto);
     JS_FreeValue(ctx, proto);
     idl_define_global_property_reference(ctx, global, "Animation", ctor);
+    keyframe_effect_install(ctx, global);
     animation_playback_event_install(ctx, global);
     css_animations_install(ctx, global);
     css_transitions_install(ctx, global);
@@ -1517,7 +1771,7 @@ void animation_install(JSContext *ctx, JSValueConst global)
 
 void animation_init(JSContext *ctx)
 {
-    static const IdlArgType CTOR_ARGS[2] = { IDL_ANY, IDL_INTERFACE_NULLABLE };
+    static const IdlArgType CTOR_ARGS[2] = { IDL_INTERFACE_NULLABLE, IDL_INTERFACE_NULLABLE };
     static const IdlArgType RATE_ARGS[1] = { IDL_DOUBLE };
     JSRuntime *rt = JS_GetRuntime(ctx);
 
@@ -1537,6 +1791,7 @@ void animation_init(JSContext *ctx)
     CHECK(!JS_IsException(g_key), "the Animation slot key could not be allocated");
     g_id_ctor = idl_method_id(ctx, CTOR_ARGS, 2, js_an_ctor, 0);
     idl_optional_from(0);   /* `optional AnimationEffect? effect = null, optional AnimationTimeline? timeline` */
+    idl_arg_iface(0, keyframe_effect_is, "AnimationEffect");
     idl_arg_iface(1, animation_timeline_is, "AnimationTimeline");
     g_id_set_id = idl_setter_id(ctx, IDL_DOMSTRING, false, js_an_set, S_ID);
     idl_this_iface(an_is_value, "Animation");
@@ -1548,6 +1803,9 @@ void animation_init(JSContext *ctx)
     g_id_set_current = idl_setter_id(ctx, IDL_DOUBLE_NULLABLE, false, js_an_set, S_CURRENT);
     idl_this_iface(an_is_value, "Animation");
     g_id_set_rate = idl_setter_id(ctx, IDL_DOUBLE, false, js_an_set, S_RATE);
+    idl_this_iface(an_is_value, "Animation");
+    g_id_set_effect = idl_setter_id(ctx, IDL_INTERFACE_NULLABLE, false, js_an_set, S_EFFECT);
+    idl_arg_iface(0, keyframe_effect_is, "AnimationEffect");
     idl_this_iface(an_is_value, "Animation");
     g_id_cancel = idl_method_id(ctx, NULL, 0, js_an_method, M_CANCEL);
     idl_this_iface(an_is_value, "Animation");
@@ -1563,6 +1821,8 @@ void animation_init(JSContext *ctx)
     idl_this_iface(an_is_value, "Animation");
     g_id_persist = idl_method_id(ctx, NULL, 0, js_an_method, M_PERSIST);
     idl_this_iface(an_is_value, "Animation");
+    g_id_commit = idl_method_id_step(ctx, NULL, 0, NULL, 0, &AN_COMMIT_STEP, 0);
+    idl_this_iface(an_is_value, "Animation");
     g_notify_slot = realm_value_declare(ctx, "Web Animations §4.5.12 this realm's finish notification steps");
     agent_state_ptr("animation", &g_rt, "the runtime Web Animations §6.4 was declared in");
     agent_state_class("animation", &g_class, "Web Animations §6.4 Animation's prototype slot and brand");
@@ -1574,14 +1834,18 @@ void animation_init(JSContext *ctx)
     agent_state_id("animation", &g_id_set_start, "§6.4 Animation's `startTime` setter declaration");
     agent_state_id("animation", &g_id_set_current, "§6.4 Animation's `currentTime` setter declaration");
     agent_state_id("animation", &g_id_set_rate, "§6.4 Animation's `playbackRate` setter declaration");
+    agent_state_id("animation", &g_id_set_effect, "§6.4 Animation's `effect` setter declaration");
     agent_state_id("animation", &g_id_cancel, "§6.4 Animation's `cancel()` declaration");
     agent_state_id("animation", &g_id_finish, "§6.4 Animation's `finish()` declaration");
     agent_state_id("animation", &g_id_play, "§6.4 Animation's `play()` declaration");
     agent_state_id("animation", &g_id_pause, "§6.4 Animation's `pause()` declaration");
     agent_state_id("animation", &g_id_update_rate, "§6.4 Animation's `updatePlaybackRate()` declaration");
     agent_state_id("animation", &g_id_reverse, "§6.4 Animation's `reverse()` declaration");
+    agent_state_id("animation", &g_id_commit, "§6.4 Animation's `commitStyles()` declaration");
     agent_state_id("animation", &g_id_persist, "§6.4 Animation's `persist()` declaration");
     realm_declare_intrinsic(animation_install_realm);
+    keyframe_effect_init(ctx);
+    element_animations_init(ctx);
     animation_playback_event_init(ctx);
     css_animations_init(ctx);
     css_transitions_init(ctx);
@@ -1600,6 +1864,8 @@ void animation_free(JSRuntime *rt)
     css_transitions_free(rt);
     css_animations_free(rt);
     animation_playback_event_free(rt);
+    element_animations_free(rt);
+    keyframe_effect_free(rt);
     animation_timeline_free(rt);
     document_animations_free(rt);
     JS_FreeValueRT(rt, g_key);

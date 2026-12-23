@@ -64,4 +64,10 @@ int css_animations_tree_order(lxb_dom_node_t *a, lxb_dom_node_t *b);
    Negative when `a` sorts first. */
 int css_animations_order(JSContext *ctx, JSValueConst a, JSValueConst b);
 
+/* Whether a listener stands on the path of the events `animation`, a CSS animation or transition, fires at its owning element. */
+bool css_animations_heard(JSContext *ctx, JSValueConst animation);
+
+/* Whether `el` is displayed: neither it nor what it is inside is displayed as `none`. */
+bool css_animations_element_displayed(lxb_dom_element_t *el);
+
 #endif
