@@ -5875,6 +5875,21 @@ int flow_deliver_here(const Flow *f)
     return -1;
 }
 
+bool flow_deliver_came(const Flow *f, int from, int to)
+{
+    const int64_t now = engine_reply_clock(f);
+    bool came = false;
+
+    for (int i = 0, n = flow_deliver_pending(f); i < n && !came; i++) {
+        JSValue e = flow_deliver_entry(f, i);
+        const FlowArrival at = flow_deliver_entry_at(e);
+
+        JS_FreeValue(pending_ctx(), e);
+        came = at.came == now && at.came_slot > from && at.came_slot <= to;
+    }
+    return came;
+}
+
 /* Take entry `i`: the earliest-due that has come, which is why this is a queue: HTML §9.3.3 "Posting messages" ends the window post
    message steps by queueing a global task on the posted message task source, and §8.1.7.1 "Definitions" gives a
    task a source to "group and serialize related tasks", so the page observes messages in arrival order. A record

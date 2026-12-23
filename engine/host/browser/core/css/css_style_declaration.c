@@ -2000,9 +2000,9 @@ static const CssdSheetParse *cssd_sheet_parsed(const CssAuthorSheets *sheets, ui
     e->asked = ++g_sheet_parse_asks;
     while (!e->parsed) {
         if (rests && !layout_job_parse_take()) return NULL;
-        layout_cost_open_style(NULL, false);
+        layout_cost_open_none();
         cssd_sheet_unit_run(e);
-        layout_cost_close_style(NULL);
+        layout_cost_close_none();
     }
     css_author_sheets_parse_cost(sheets, i, e->units, e->price);
     return e;
@@ -2179,9 +2179,9 @@ static void cssd_collected_check(ElementRuleCollector *c, const CssMatchScope *o
 /* Builds `m`, an open author match result (core/css/css_match_result.h), from its position on: every longhand
    declaration of every style rule whose selector matches its element, with the rule's position in the set's
    emission counted across sheets and the declaration's index in its rule's collapsed block, closed at the set's
-   end. What it charges is the element's style's (core/layout/layout_cost.h): the element, each sheet opened and each
-   selector tested. The declarations taken are the thread's alone, since an ink state's restyle leaves the price as it was and
-   may take others. Only the rules the sheet's rule set collects for the element are tested. With `rests`, each of those and each step of
+   end, when the element's style has its price (core/layout/layout_cost.h): the element, each sheet opened and each
+   selector tested, summed over the runs, since a price is rounded up. The declarations taken are not in it: an ink state's
+   restyle leaves the price as it was and may take others. Only the rules the sheet's rule set collects for the element are tested. With `rests`, each of those and each step of
    a sheet's parse is asked of the resting drive (layout_job_rule_take, layout_job_parse_take) and the build stops where one
    is refused, its position left in `m`; the sheet's parse is found again when it continues, because another flow's asks may
    have dropped it in between. True when closed. */
@@ -2201,7 +2201,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     ThreadWorkSpan tw;
     ElementRuleCollector c;
 
-    layout_cost_open_style(subject, css_cascade_pass_style_priced(subject));
+    layout_cost_open_none();
     thread_work_begin(&tw);
     if (!at->begun) thread_work_charge(THREAD_WORK_STYLE_ASK, 1);
     at->begun = true;
@@ -2314,17 +2314,18 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     collecting = false;
     }
     if (element) cssd_ua_pseudo_styled(m, origin);
-    css_match_result_finish(m, at->seq);
     closed = true;
 out:
     if (collecting) element_rule_collector_end(&c);
     steps += tested * THREAD_WORK_SELECTOR_STEPS_PER_TEST;
     thread_work_end(&tw, THREAD_WORK_SELECTOR_MATCH, tested);
-    thread_work_charge(THREAD_WORK_SELECTOR_MATCH, steps);
-    layout_cost_open_style(NULL, false);
-    thread_work_charge(THREAD_WORK_SELECTOR_MATCH, declared * THREAD_WORK_SELECTOR_STEPS_PER_DECLARATION);
-    layout_cost_close_style(NULL);
-    layout_cost_close_style(subject);
+    thread_work_charge(THREAD_WORK_SELECTOR_MATCH, steps + declared * THREAD_WORK_SELECTOR_STEPS_PER_DECLARATION);
+    layout_cost_close_none();
+    at->steps += steps;
+    if (closed && !css_cascade_pass_style_priced(subject))
+        css_cascade_pass_style_price(subject, thread_work_price(THREAD_WORK_STYLE_ASK, 1) +
+                                                  thread_work_price(THREAD_WORK_SELECTOR_MATCH, at->steps));
+    if (closed) css_match_result_finish(m, at->seq);
     return closed;
 }
 
@@ -5342,7 +5343,9 @@ bool cssom_match_ask(lxb_dom_element_t *el)
     DCHECK(el != NULL, "an element's author match was asked for no element");
     if (!layout_job_rests_innermost() || css_cascade_pass_match_made(el)) return true;
     layout_job_commit_begin(&commit, cssd_commit_restart, NULL);
+    layout_cost_open_none();
     ready = cssd_matches_run(el, true);
+    layout_cost_close_none();
     layout_job_commit_end(&commit);
     return ready;
 }
@@ -5383,10 +5386,14 @@ static CssCascadedStyle *cssd_cascaded_style_of(lxb_dom_element_t *el)
         bool made = css_cascade_pass_cascaded_made(el);
         LayoutJobCommit commit;
 
+        /* What its collection walks (a select's options, for the state of one) is no answer's cost: the first of the answers
+           that read the style would have it, and the others not. */
         layout_job_commit_begin(&commit, cssd_commit_restart, NULL);
+        layout_cost_open_none();
         if (made) thread_work_residency_begin();
         s = cssd_cascaded_style_build(el);
         if (made) thread_work_residency_end();
+        layout_cost_close_none();
         layout_job_commit_end(&commit);
     }
     layout_cost_read_style(el);

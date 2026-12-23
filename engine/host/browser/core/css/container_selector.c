@@ -84,9 +84,9 @@ bool container_selector_unit_extent(lxb_dom_element_t *el, bool vertical, CssPx 
     DCHECK(out != NULL, "a container unit's extent was asked for with nowhere to put it");
     if (c == NULL) return false;
     /* §6.1.1 "Width: the width feature" and §6.1.2: the query container's content box. */
-    layout_cost_open_style(NULL, false);
+    layout_cost_open_none();
     *out = used_value_content_px(c, vertical);
-    layout_cost_close_style(NULL);
+    layout_cost_close_none();
     return true;
 }
 
@@ -100,14 +100,14 @@ void container_selector_extents(lxb_dom_element_t *el)
     lxb_dom_element_t *c;
 
     DCHECK(el != NULL, "a query container's extents were read for no element");
-    layout_cost_open_style(NULL, false);
+    layout_cost_open_none();
     for (c = css_parent_element(el); c != NULL; c = css_parent_element(c)) {
         unsigned axes = cs_accepted_axes(c);
 
         if (axes & CONTAINER_AXIS_HORIZONTAL) (void)used_value_content_px(c, false);
         if (axes & CONTAINER_AXIS_VERTICAL) (void)used_value_content_px(c, true);
     }
-    layout_cost_close_style(NULL);
+    layout_cost_close_none();
 }
 
 /* From the root down, so each ancestor's query containers, the ancestors above it, are asked before its own
@@ -127,7 +127,7 @@ bool container_selector_extents_ask(lxb_dom_element_t *el)
         chain[n++] = c;
     }
     if (n == 0) return true;
-    layout_cost_open_style(NULL, false);
+    layout_cost_open_none();
     while (ready && n > 0) {
         unsigned axes;
 
@@ -140,7 +140,7 @@ bool container_selector_extents_ask(lxb_dom_element_t *el)
         if (ready) css_cascade_pass_containers_hold(c);
         n--;
     }
-    layout_cost_close_style(NULL);
+    layout_cost_close_none();
     layout_job_scratch_free(chain);
     return ready;
 }

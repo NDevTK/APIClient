@@ -83,10 +83,9 @@ bool css_cascade_pass_match_made(const lxb_dom_element_t *el);
 bool css_cascade_pass_cascaded_made(const lxb_dom_element_t *el);
 
 /* What `el`'s style costs (core/layout/layout_cost.h): the units charged while its author match was built, its ancestors'
-   styles, whose values it inherits, and the sheets of the trees that style it. `cost` adds units to its own; `priced` is
-   whether its match was closed once, after which its units stand, a restyle of an ink state leaving which rules are tested
-   as it was. `owed` answers what of it the running path has not paid for, and holds it as paid; a restyle lets that go. */
-void css_cascade_pass_style_cost(lxb_dom_element_t *el, uint64_t units);
+   styles, whose values it inherits, and the sheets of the trees that style it. `price` states its own when its match is first
+   closed, and `priced` whether it was: the units stand, a restyle of an ink state leaving which rules are tested as it was. `owed` answers what of it the running path has not paid for, and holds it as paid; a restyle lets that go. */
+void css_cascade_pass_style_price(lxb_dom_element_t *el, uint64_t units);
 bool css_cascade_pass_style_priced(const lxb_dom_element_t *el);
 uint64_t css_cascade_pass_style_owed(lxb_dom_element_t *el);
 

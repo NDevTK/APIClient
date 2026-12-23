@@ -417,9 +417,7 @@ static bool cas_build(JSContext *ctx, CssAuthorSheets *s, JSValueConst sheets, b
     thread_work_begin(&tw);
     done = cas_build_run(ctx, s, sheets, rests);
     thread_work_end(&tw, THREAD_WORK_SHEET_EMIT, s->b->emits - before);
-    layout_cost_open_style(NULL, false);
     thread_work_charge(THREAD_WORK_SHEET_EMIT, s->b->emits - before);
-    layout_cost_close_style(NULL);
     return done;
 }
 
@@ -466,13 +464,17 @@ static void cas_served_check(JSContext *ctx, const CasBody *b, lxb_dom_node_t *r
 bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
 {
     JSContext *ctx = cas_realm(s);
-    JSValue sheets = style_sheet_list_of(ctx, s->root);
-    uint32_t ns = cas_length(ctx, sheets);
-    uint64_t state = 0, writes = 0;
     CssSheetContent key = CSS_SHEET_CONTENT_NONE;
-    bool named = flow_running_sheets(&state, &writes) && ns > 0, done = true;
+    uint64_t state = 0, writes = 0;
+    JSValue sheets;
+    uint32_t ns;
+    bool named, done = true;
 
     DCHECK(!s->sealed, "the author origin's sheet set was built on after it was sealed");
+    layout_cost_open_none();
+    sheets = style_sheet_list_of(ctx, s->root);
+    ns = cas_length(ctx, sheets);
+    named = flow_running_sheets(&state, &writes) && ns > 0;
     if (!s->begun) {
         CasBody *kept;
 
@@ -494,15 +496,12 @@ bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
         }
     }
     if (s->building) {
-        /* The JS objects a build makes (a media query's asked value) are the shared body's, as its work is, so their births
-           are on no path's clock and take no ordinal. */
-        JS_FlowAnalysisBegin();
         done = cas_build(ctx, s, sheets, rests);
-        JS_FlowAnalysisEnd();
         s->building = !done;
     }
     if (done && named) cas_keep(s->root, state, s->b);
     JS_FreeValue(ctx, sheets);
+    layout_cost_close_none();
     s->sealed = done;
     return done;
 }

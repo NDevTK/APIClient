@@ -74,10 +74,12 @@ bool css_match_result_closed(const CssMatchResult *m);
 
 /* An open result's build position, which a build that rests leaves here and continues from: the scope, the sheet and the
    rule index in it the next test reads, the Order of Appearance the sheets before it emitted, and whether the
-   build has begun and has opened that sheet (each charges its own cost once). Owned by the result; asserted open. */
+   build has begun and has opened that sheet (each charges its own cost once), and the steps its runs took. Owned by the
+   result; asserted open. */
 typedef struct {
     uint32_t scope, sheet, rule, seq;
     bool     begun, opened;
+    uint64_t steps;
 } CssMatchPosition;
 CssMatchPosition *css_match_result_position(CssMatchResult *m);
 

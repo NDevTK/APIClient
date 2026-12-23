@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "check.h"
+#include "quickjs.h"   /* JS_FlowAnalysisBegin */
 #include "core/css/css_author_sheets.h"
 #include "core/css/css_cascade_pass.h"
 #include "core/layout/layout_cost.h"
@@ -35,11 +36,10 @@ struct LcEdge {
     lxb_dom_element_t *style;
 };
 
-/* A node, or, where `k` is 0, `style`'s, and where that is NULL no account of the job's. `again` adds to neither. */
+/* What is computed, 0 for no answer's work; `again` where the node was whole before, which adds nothing to it. */
 struct LcScope {
-    LayoutCostNode     k;
-    lxb_dom_element_t *style;
-    bool               again;
+    LayoutCostNode k;
+    bool           again;
 };
 
 STATIC_INSTRUMENT static int64_t g_computed, g_paid;
@@ -126,6 +126,9 @@ static void lc_push(LayoutCosts *c, struct LcScope s)
 {
     c->scope = lc_grow(c->scope, c->nscope, &c->scope_cap, sizeof *c->scope);
     c->scope[c->nscope++] = s;
+    /* The JS objects a computation makes (a wrapper, a sheet list) are its own as its units are: how often it was taken up
+       again decides how many there are, so they are births on no path's clock and take no ordinal. */
+    if (c->nscope == 1) JS_FlowAnalysisBegin();
 }
 
 void layout_cost_open(LayoutCostNode k)
@@ -135,27 +138,24 @@ void layout_cost_open(LayoutCostNode k)
     lc_push(c, (struct LcScope){ .k = k, .again = lc_node(c, k)->whole });
 }
 
-void layout_cost_open_style(lxb_dom_element_t *el, bool again)
-{
-    lc_push(lc_held(), (struct LcScope){ .style = el, .again = again });
-}
+void layout_cost_open_none(void) { lc_push(lc_held(), (struct LcScope){ 0 }); }
 
-static void lc_pop(LayoutCosts *c, LayoutCostNode k, const lxb_dom_element_t *style)
+static void lc_pop(LayoutCosts *c, LayoutCostNode k)
 {
-    DCHECK(c->nscope > 0 && c->scope[c->nscope - 1].k == k && c->scope[c->nscope - 1].style == style,
+    DCHECK(c->nscope > 0 && c->scope[c->nscope - 1].k == k,
            "a layout cost's scope was closed that is not the innermost");
-    c->nscope--;
+    if (--c->nscope == 0) JS_FlowAnalysisEnd();
 }
 
 void layout_cost_close(LayoutCostNode k, bool whole)
 {
     LayoutCosts *c = lc_held();
 
-    lc_pop(c, k, NULL);
+    lc_pop(c, k);
     if (whole) lc_node(c, k)->whole = true;
 }
 
-void layout_cost_close_style(lxb_dom_element_t *el) { lc_pop(lc_held(), 0, el); }
+void layout_cost_close_none(void) { lc_pop(lc_held(), 0); }
 
 LayoutCostNode layout_cost_scope(void)
 {
@@ -171,6 +171,7 @@ void layout_cost_unwind(uint32_t n)
     LayoutCosts *c = lc_held();
 
     DCHECK(n <= c->nscope, "a layout cost's scopes were unwound to more than are open");
+    if (n == 0 && c->nscope != 0) JS_FlowAnalysisEnd();
     c->nscope = n;
 }
 
@@ -265,7 +266,6 @@ bool layout_cost_take(uint64_t units)
     if (c == NULL || c->nscope == 0 || lc_muted(c)) return false;
     s = &c->scope[c->nscope - 1];
     if (!s->again && s->k != 0) lc_node(c, s->k)->own += units;
-    else if (!s->again && s->style != NULL) css_cascade_pass_style_cost(s->style, units);
     if (lc_for_a_path(c)) g_computed += (int64_t)units;
     return true;
 }

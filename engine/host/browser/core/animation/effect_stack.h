@@ -30,6 +30,11 @@ void effect_stack_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t s
 char *effect_stack_animation_value(JSContext *ctx, lxb_dom_element_t *el, JSValueConst animation, const char *prop,
                                    double *progress);
 
+/* What `animation`'s effect makes of its keyframes at its time, as a text that is equal at two times only where its effect
+   value is: for each property it animates, the two keyframes around its progress and how far between them it is, which is
+   left out between two keyframes that declare the same. OWNED. */
+char *effect_stack_sample(JSContext *ctx, JSValueConst animation);
+
 /* Whether one of `el`'s CSS animations is in effect on `prop`. */
 bool effect_stack_animates(JSContext *ctx, lxb_dom_element_t *el, const char *prop);
 

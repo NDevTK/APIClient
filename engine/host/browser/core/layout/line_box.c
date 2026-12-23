@@ -2292,10 +2292,10 @@ static bool lb_fill_atomics_steps(LbFill *f)
             METRIC_ADD(fill_rests, 1);
             return false;
         }
-        layout_job_line_items_charge(1);
         if (text_run_measure_item_is_atomic(&f->m, i) && !lb_atomic_ask(text_run_measure_item_style(&f->m, i)))
             return false;
         f->atomics++;
+        layout_job_line_items_charge(1);
     }
     return true;
 }

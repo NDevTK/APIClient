@@ -277,13 +277,14 @@ bool css_cascade_pass_cascaded_made(const lxb_dom_element_t *el)
     return slot != NULL && slot->cascaded_made;
 }
 
-void css_cascade_pass_style_cost(lxb_dom_element_t *el, uint64_t units)
+void css_cascade_pass_style_price(lxb_dom_element_t *el, uint64_t units)
 {
     CpElement *slot = cp_slot(cp_held(), el);
 
-    DCHECK(!slot->priced, "units were added to a style whose price stands");
-    CHECK(units <= UINT32_MAX - slot->units, "an element's author match cost more units than its record holds");
-    slot->units += (uint32_t)units;
+    DCHECK(!slot->priced, "a style was given a second price");
+    CHECK(units <= UINT32_MAX, "an element's author match cost more units than its record holds");
+    slot->units = (uint32_t)units;
+    slot->priced = true;
 }
 
 bool css_cascade_pass_style_priced(const lxb_dom_element_t *el)
@@ -454,7 +455,8 @@ void css_cascade_pass_match_hold(struct CssMatchResult *m)
            "a match result was closed for an element whose closed result the record had released outside a "
            "residency span, or for an unpaid element inside one; a span re-derives only what the path paid for");
     slot->match = m;
-    slot->match_made = slot->priced = true;
+    DCHECK(slot->priced, "a match was held before its build stated its price");
+    slot->match_made = true;
     slot->pseudo_styled = css_match_result_pseudo_styled(m);
     g_match_built++;
 }

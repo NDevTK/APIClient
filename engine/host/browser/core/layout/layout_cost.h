@@ -5,8 +5,8 @@
  * under that answer, and of the styles those are computed from, that it has not paid for. That is a sum over a set, so it does
  * not depend on who computed the answer, in what order, or where the computation rested.
  *
- * The scope is what is being computed: a charge (core/timing/thread_work.h) goes to it, and an answer read in it is one it was
- * computed from. An answer read in no scope is the path's own. Scopes nest where a read computes what it asks in place; a
+ * The scope is what is being computed: a charge (core/timing/thread_work.h) goes to it, an answer read in it is one it was
+ * computed from, and the JS objects made in it are births on no path's clock. An answer read in no scope is the path's own. Scopes nest where a read computes what it asks in place; a
  * body's run that a miss unwinds closes the ones it left open (layout_job.c). What was whole once and is computed again,
  * because a shed released it, adds nothing.
  *
@@ -49,10 +49,10 @@ LayoutCostNode layout_cost_new(lxb_dom_element_t *el);
    computation goes on. */
 void layout_cost_open(LayoutCostNode k);
 void layout_cost_close(LayoutCostNode k, bool whole);
-/* The same where `el`'s style is computed, `again` when its account was whole before; and where the work is another account's
-   (NULL), which the path settles apart (core/css/css_author_sheets.h). */
-void layout_cost_open_style(lxb_dom_element_t *el, bool again);
-void layout_cost_close_style(lxb_dom_element_t *el);
+/* The same round work that is in no answer's cost: what a style or a tree's sheets are made of, whose accounts state a price of
+   their own, and what only the first of several readers would be found to have done. */
+void layout_cost_open_none(void);
+void layout_cost_close_none(void);
 /* The node whose answer is being computed, 0 for none: what a record that a computation writes beside its answer is
    read under (layout_cost_read, which 0 leaves nothing to do). */
 LayoutCostNode layout_cost_scope(void);
