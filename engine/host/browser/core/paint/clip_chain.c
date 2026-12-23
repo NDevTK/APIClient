@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
+#include "core/dom/element_scroll_position.h"
 #include "core/dom/element_view.h"
 #include "core/dom/flat_tree.h"
 #include "core/layout/layout_job.h"
@@ -131,6 +132,8 @@ bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, ClipRegion *out, 
         if (!cc_clips(c)) continue;
         element_view_bounding_box_served_px(c, box, asker);
         if (!css_computed_clip_region(c, box, r)) continue;
+        /* `clip` cuts every descendant, a fixed one of a box the window scrolls among them. */
+        out->parts = out->parts || element_scroll_position_window_moves(c) != element_scroll_position_window_moves(el);
         cc_narrow(out->rect, r, 0);
         cc_narrow(out->rect, r, 1);
         clipped = true;

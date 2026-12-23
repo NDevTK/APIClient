@@ -1244,6 +1244,14 @@ static void dlr_clip_span(void *user, int y, int x, int len, double coverage)
     }
 }
 
+/* Where the layer mark `m` is drawn in stands from the list's coordinates: the page, which its window scrolls, or the
+   window. A dither is aligned to it, as Chrome's is, which draws each into tiles of its own. */
+static const int *dlr_page(const DisplayList *dl, const DisplayMark *m)
+{
+    static const int WINDOW[2] = { 0, 0 };
+
+    return m->held ? WINDOW : dl->page;
+}
 static double dlr_dither(int x, int y);
 static void dlr_over_dithered(uint8_t *q, const CssColor *col, double coverage, int x, int y);
 
@@ -1252,6 +1260,7 @@ static void dlr_over_dithered(uint8_t *q, const CssColor *col, double coverage, 
 typedef struct {
     const SvgGradient *g;
     double inv[6];
+    const int *page;
     RasterSurface *surface;
     size_t spans, pixels;
 } DlrServerPaint;
@@ -1276,7 +1285,7 @@ static void dlr_server_span(void *user, int y, int x, int len, double coverage)
         if (!svg_gradient_color_at(p->g, p->inv[0] * cx + p->inv[2] * cy + p->inv[4],
                                    p->inv[1] * cx + p->inv[3] * cy + p->inv[5], &col))
             continue;
-        dlr_over_dithered(raster_surface_at(s, x + i, y), &col, coverage, x + i, y);
+        dlr_over_dithered(raster_surface_at(s, x + i, y), &col, coverage, x + i + p->page[0], y + p->page[1]);
     }
 }
 
@@ -1354,6 +1363,7 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
         server.inv[3] = D[0] / det;
         server.inv[4] = (D[2] * D[5] - D[3] * D[4]) / det;
         server.inv[5] = (D[1] * D[4] - D[0] * D[5]) / det;
+        server.page = dlr_page(dl, m);
         server.surface = surface;
         server.spans = server.pixels = 0;
         clip.sink = dlr_server_span;
@@ -1461,6 +1471,7 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
 typedef struct {
     const DisplayGradient *gr;
     double s;
+    const int *page;
     RasterSurface *surface;
     size_t spans, pixels;
 } DlrGradientPaint;
@@ -1481,7 +1492,7 @@ static bool dlr_tile_axis(double p, double origin, double extent, double step, d
 
 /* Skia's 8x8 ordered dither (SkRasterPipeline_opts.h's `dither` stage, which Chrome 155 runs on a gradient:
    paint3-chrome/gradient-chrome155.png's first row alternates #FB0003/#FC0003): a threshold in (-0.5, 0.5) of
-   one 8-bit step, from the low three bits of x and of x ^ y. */
+   one 8-bit step, from the low three bits of x and of x ^ y, the pixel's place in its layer (dlr_page). */
 static double dlr_dither(int x, int y)
 {
     unsigned X = (unsigned)x, Y = (unsigned)y ^ X;
@@ -1490,7 +1501,7 @@ static double dlr_dither(int x, int y)
     return ((double)m * (2.0 / 128.0) - 63.0 / 128.0) / 255.0;
 }
 
-/* Source-over of a gradient's colour `col` at device pixel (x, y), whose bytes are `q`, on straight alpha,
+/* Source-over of a gradient's colour `col` on the bytes `q` of the pixel at (x, y) of its layer, on straight alpha,
    `dlr_image_span`'s operator: the colour is premultiplied, dithered and clamped to [0, alpha] as Skia's pipeline
    does before its blend. */
 static void dlr_over_dithered(uint8_t *q, const CssColor *col, double coverage, int x, int y)
@@ -1536,7 +1547,7 @@ static void dlr_gradient_span(void *user, int y, int x, int len, double coverage
 
         if (!dlr_tile_axis(cx, gr->tile[0].px, gr->tile[2].px, gr->step[0].px, &u)) continue;
         col = css_gradient_used_color_at(&gr->g, css_gradient_used_line_position(&gr->g, u, v));
-        dlr_over_dithered(raster_surface_at(s, x + i, y), &col, coverage, x + i, y);
+        dlr_over_dithered(raster_surface_at(s, x + i, y), &col, coverage, x + i + p->page[0], y + p->page[1]);
     }
 }
 
@@ -1546,7 +1557,7 @@ static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, 
 {
     DlrRRect b = dlr_mark_rrect(m, s);
     DisplayGradient placed = *display_list_gradient(dl, m->gradient);
-    DlrGradientPaint paint = { &placed, s, surface, 0, 0 };
+    DlrGradientPaint paint = { &placed, s, dlr_page(dl, m), surface, 0, 0 };
     RasterPath p;
     RasterEdges e;
     size_t nspans;
@@ -2172,7 +2183,7 @@ static bool dlr_clip_ink(const DisplayList *dl, const DisplayMark *m, double s, 
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
-    display_list_raster_embedding(dl, device_px_per_css_px, NULL, surface, count);
+    display_list_raster_embedding(dl, device_px_per_css_px, (const int[2]){ 0, 0 }, NULL, surface, count);
 }
 
 /* Appends `l` to `layers`, which takes what it owns. */
@@ -2223,12 +2234,13 @@ static uint8_t *dlr_promoted_groups(const DisplayList *dl, const DisplaySurfaceS
 
 /* A foreign surface's layer: where its picture lands and what clips it, in device pixels, naming the child
    navigable's active document, which the zone composes. `window` is the area the mark's clip leaves
-   it, NULL where nothing cuts it.
+   it, NULL where nothing cuts it, and `shift` how far up and left of its coordinates the mark is drawn.
    A layer has one rounded rectangle, which is the innermost rounded clip where the frame fills it, else the frame's own
    content box. Named residual. Not covered: a curve at another rectangle than the layer's. Next diff builds: a layer
    clip that is a list of rounded rectangles. Its absence shows as a frame's corners square inside a larger rounded box,
    or rounded where a scroll box cuts them. */
-static void dlr_foreign_surface(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *window,
+static void dlr_foreign_surface(const DisplayList *dl, const DisplayMark *m, double s, const int shift[2],
+                                const RasterSurface *window,
                                 const DisplaySurfaceSource *src, DisplayLayers *layers)
 {
     DlrRRect b = dlr_mark_rrect(m, s);
@@ -2259,6 +2271,9 @@ static void dlr_foreign_surface(const DisplayList *dl, const DisplayMark *m, dou
             b = r;
     }
     memcpy(l.radii, b.r, sizeof l.radii);
+    l.ox -= shift[0];
+    l.oy -= shift[1];
+    for (int k = 0; k < 4; k++) l.clip[k] -= shift[k & 1];
     dlr_layer_push(layers, &l);
 }
 
@@ -2273,17 +2288,18 @@ void display_layers_free(DisplayLayers *layers)
 
 /* The one walk: onto `surface`, or, where `layers` is given, onto the picture `surface` holds, cut into `layers`
    at each foreign surface and around each group holding one. */
-static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const DisplaySurfaceSource *surfaces,
-                     RasterSurface *surface, DisplayLayers *layers, DisplayListRasterCount *count);
+static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const int moved[2],
+                     const DisplaySurfaceSource *surfaces, RasterSurface *surface, DisplayLayers *layers,
+                     DisplayListRasterCount *count);
 
-void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px,
+void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px, const int moved[2],
                                    const DisplaySurfaceSource *surfaces, RasterSurface *surface,
                                    DisplayListRasterCount *count)
 {
-    dlr_walk(dl, device_px_per_css_px, surfaces, surface, NULL, count);
+    dlr_walk(dl, device_px_per_css_px, moved, surfaces, surface, NULL, count);
 }
 
-void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px,
+void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px, const int moved[2],
                                 const DisplaySurfaceSource *surfaces, int x, int y, int width, int height,
                                 DisplayLayers *layers, DisplayListRasterCount *count)
 {
@@ -2292,15 +2308,24 @@ void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_
 
     DCHECK(layers != NULL && layers->n == 0, "a paint's layers were asked into a sequence already holding some");
     raster_surface_init_at(&seg, x, y, width, height);
-    dlr_walk(dl, device_px_per_css_px, surfaces, &seg, layers, count);
+    dlr_walk(dl, device_px_per_css_px, moved, surfaces, &seg, layers, count);
     memset(&last, 0, sizeof last);
     last.kind = DISPLAY_LAYER_PICTURE;
     last.picture = seg;
     dlr_layer_push(layers, &last);
 }
 
-static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const DisplaySurfaceSource *surfaces,
-                     RasterSurface *surface, DisplayLayers *layers, DisplayListRasterCount *count)
+/* Stands `base` where a mark finds it: at `at`, its place in the window, for a mark the viewport holds, and `moved` further
+   for one the window's scroll moved, whose coordinates are of the scroll position the list was painted at. */
+static void dlr_stand(RasterSurface *base, const int at[2], const int moved[2], bool held)
+{
+    base->x = at[0] + (held ? 0 : moved[0]);
+    base->y = at[1] + (held ? 0 : moved[1]);
+}
+
+static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const int moved[2],
+                     const DisplaySurfaceSource *surfaces, RasterSurface *surface, DisplayLayers *layers,
+                     DisplayListRasterCount *count)
 {
     /* css-color-4 §3.3's offscreen images, one per open group, innermost last, each bounded by its group's
        bounds within the surface it composites into. A mark draws into the innermost open group, else into
@@ -2309,6 +2334,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
     RasterSurface *group = NULL;
     const DisplayMark **group_mark = NULL;
     size_t i, depth = 0, cap = 0, layer_depth = 0;
+    const int at[2] = { surface->x, surface->y };
     uint8_t *promoted = layers != NULL ? dlr_promoted_groups(dl, surfaces) : NULL;
 
     DCHECK(dl != NULL, "a rasterization of no display list");
@@ -2323,6 +2349,8 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             "a display list was rasterized at %g device pixels per CSS pixel — see "
             "`display_list_raster_region_size` for why that operand is this engine's own number",
             device_px_per_css_px);
+    DCHECK((moved[0] == 0 && moved[1] == 0) || display_list_moves(dl),
+           "a list that draws one scroll position of its window was rasterized at another; its window is painted again");
     count->marks = 0;
     count->spans = 0;
     count->pixels = 0;
@@ -2333,6 +2361,8 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
         RasterSurface *dst = depth > 0 ? &group[depth - 1] : base, *under = dst, clip;
         bool clipped = false;
 
+        /* An open group's marks are drawn into its own image, which stands where its first mark found the window. */
+        if (depth == 0) dlr_stand(base, at, moved, m->held);
         /* A clipped mark draws onto a copy of the pixels inside its clip, which go back once it is drawn: the
            fills compose with exactly the pixels they would meet unclipped, and nothing lands outside. */
         if (m->clip.on) {
@@ -2356,6 +2386,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
                 DisplayLayer l;
 
                 DCHECKF(depth == 0, "display mark %zu opens a layer group inside an offscreen one", i);
+                dlr_stand(base, at, moved, true);
                 dlr_cut(layers, base);
                 memset(&l, 0, sizeof l);
                 l.kind = DISPLAY_LAYER_GROUP_BEGIN;
@@ -2384,6 +2415,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             if (depth == 0 && layer_depth > 0) {
                 DisplayLayer l;
 
+                dlr_stand(base, at, moved, true);
                 dlr_cut(layers, base);
                 memset(&l, 0, sizeof l);
                 l.kind = DISPLAY_LAYER_GROUP_END;
@@ -2460,8 +2492,11 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             if (surfaces != NULL && dlr_surface_foreign(surfaces, m)) {
                 if (layers != NULL) {
                     DCHECKF(depth == 0, "foreign surface mark %zu lies in an offscreen group", i);
+                    dlr_stand(base, at, moved, true);
                     dlr_cut(layers, base);
-                    dlr_foreign_surface(dl, m, s, clipped ? &clip : NULL, surfaces, layers);
+                    dlr_stand(base, at, moved, m->held);
+                    dlr_foreign_surface(dl, m, s, (const int[2]){ base->x - at[0], base->y - at[1] },
+                                        clipped ? &clip : NULL, surfaces, layers);
                 }
             } else {
                 dlr_surface(m, s, surfaces, dst, count);
@@ -2494,6 +2529,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
        this function may assert about ITSELF rather than a claim about its caller. A sixth kind added without
        its `marks++` therefore fires HERE, on the first list that carries one, instead of silently reporting a
        smaller number that no reader can tell from a page with less ink on it. */
+    dlr_stand(base, at, moved, true);
     DCHECKF(depth == 0 && layer_depth == 0, "a display list left %zu paint group(s) and %zu layer group(s) open",
             depth, layer_depth);
     while (depth > 0) raster_surface_free(&group[--depth]);

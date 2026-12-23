@@ -386,6 +386,10 @@ static bool bp_canvas_background(BpState *st, lxb_dom_element_t *root)
     }
     /* css-backgrounds-3 §2.11.2: the canvas's image layers are positioned as for the root element. */
     element_view_bounding_box_served_px(root, box, "core/paint/box_paint.c's box_paint_ready");
+    /* Named residual. Not covered: a canvas with an image, whose tiles are cut to the region here. Next diff builds: the
+       canvas's tiles laid over an unbounded area, as its colour is, and cut by the rasterizer. Absence shows as: a page
+       with a background image on its root painting all its boxes at each scroll of the window. */
+    if (!no_images) display_list_cut_to_window(st->out);
     return bp_background_images(st, src, root, box, region);
 }
 
@@ -792,13 +796,14 @@ static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValu
 
 /* §2.5 "Affixing Images: the background-attachment property": the positioning area `area` of a `fixed` layer is the
    viewport, and a `local` one's moves with the contents of the box that scrolls. False where no viewport presents. */
-static bool bp_layer_attach(lxb_dom_element_t *box, const char *attach, double area[4])
+static bool bp_layer_attach(DisplayList *out, lxb_dom_element_t *box, const char *attach, double area[4])
 {
     CssPx region[4];
 
     if (!strcmp(attach, "fixed")) {
         if (!bp_canvas_region(box, region)) return false;
         for (int k = 0; k < 4; k++) area[k] = region[k].px;
+        display_list_cut_to_window(out);
     } else if (!strcmp(attach, "local")) {
         /* Named residual. Not covered: a `local` layer is positioned in the box's padding box, not in its scrollable
            overflow area. Next: core/layout/scrolling_area.h's extents, asked in box_paint_ready. Absence shows as: a
@@ -902,7 +907,7 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
     area[1] = rect[1].px + ins[0];
     area[2] = fmax(0.0, rect[2].px - ins[1] - ins[3]);
     area[3] = fmax(0.0, rect[3].px - ins[0] - ins[2]);
-    paints = bp_layer_attach(box, attach, area);
+    paints = bp_layer_attach(st->out, box, attach, area);
     bp_layer_size(src, size, area + 2, &nat, tile + 2);
     placed = bp_components(position, pos, &k);
     DCHECKF(k == 2, "a computed background-position item `%s` is not two offsets", position);
@@ -2194,6 +2199,7 @@ static ClipChain bp_clip_chain(PaintStep step)
 static bool bp_offer(PaintStep step, lxb_dom_element_t *el, BpState *st)
 {
     const DisplayClip prior = display_list_clip(st->out);
+    const bool held = display_list_set_held(st->out, !element_scroll_position_window_moves(el));
     ClipRegion region;
     bool ok;
 
@@ -2210,11 +2216,13 @@ static bool bp_offer(PaintStep step, lxb_dom_element_t *el, BpState *st)
                 rounded[i].radii[k][1] = display_px(region.rounded[i].radii[k][1]);
             }
         display_list_set_clip(st->out, rect, rounded, region.rounded_n);
+        if (region.parts) display_list_cut_to_window(st->out);
         free(rounded);
         clip_region_free(&region);
     }
     ok = bp_visit(step, el, st);
     display_list_restore_clip(st->out, prior);
+    (void)display_list_set_held(st->out, held);
     return ok;
 }
 
