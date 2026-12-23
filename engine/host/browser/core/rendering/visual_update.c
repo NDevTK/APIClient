@@ -96,6 +96,13 @@ void visual_update_element_ink_changed(lxb_dom_element_t *el)
     if (node_is_connected(n)) visual_update_document_ink_changed(n->owner_document);
 }
 
+void visual_update_element_scrolled(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+
+    if (node_is_connected(n)) visual_update_document_scrolled(n->owner_document);
+}
+
 void visual_update_element_changed(lxb_dom_element_t *el)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);

@@ -45,7 +45,7 @@ static bool hit_test_has_area(lxb_dom_element_t *el)
     size_t n = element_view_client_rects_px(el, &r);
     ClipRegion region;
     ClipRRect clip = { 0 };
-    bool clipped = clip_chain_region(NULL, el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask"), in = false;
+    bool clipped = clip_chain_region(el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask"), in = false;
 
     if (clipped) {
         memcpy(clip.rect, region.rect, sizeof clip.rect);
@@ -118,7 +118,7 @@ static bool hit_test_unclipped(const HitTest *h, lxb_dom_element_t *el)
     ClipRRect rect = { 0 };
     bool in;
 
-    if (!clip_chain_region(NULL, el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask")) return true;
+    if (!clip_chain_region(el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask")) return true;
     memcpy(rect.rect, region.rect, sizeof rect.rect);
     in = clip_rrect_contains(&rect, h->x, h->y);
     for (size_t i = 0; i < region.rounded_n && in; i++) in = clip_rrect_contains(&region.rounded[i], h->x, h->y);

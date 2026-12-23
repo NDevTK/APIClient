@@ -826,7 +826,7 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
         const DisplayList *dl = document_paint_list(shown.frame);
 
         raster_surface_free(&out);
-        document_paint_raster(shown.frame, shown.moved, &out, &count);
+        document_paint_raster(shown.frame, shown.scroll, &out, &count);
         held = shown.serial;
         for (size_t i = 0; i < dl->n; i++)
             if (dl->v[i].kind == DISPLAY_MARK_SURFACE) held = 0;
@@ -2401,6 +2401,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/keptlayout.h"
 #include "fixture/framestands.h"
 #include "fixture/framemoves.h"
+#include "fixture/framescroll.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -3339,6 +3340,7 @@ TF_DOCS[] = {
     { "observerrest", HTML_OBSERVERREST },
     { "framestands", HTML_FRAMESTANDS },
     { "framemoves", HTML_FRAMEMOVES },
+    { "framescroll", HTML_FRAMESCROLL },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
@@ -14421,7 +14423,7 @@ TF_UNIT void display_list_surface_selftest(void)
     display_list_append(&dl, &m);
     display_list_seal(&dl);
     raster_surface_init(&s, 60, 60);
-    display_list_raster_embedding(&dl, 1.0, (const int[2]){ 0, 0 }, &SRC, &s, &c);
+    display_list_raster_embedding(&dl, 1.0, NULL, &SRC, &s, &c);
     CHECKF(c.marks == dl.n, "@SURFACE counted %zu of %zu marks", c.marks, dl.n);
     tf_surface_expect(&s, 25, 25, 0, 0, 255, "the child's picture is not at its content box");
     tf_surface_expect(&s, 10, 10, 0, 128, 0, "the picture is not clipped to the content edge's curve");
@@ -14469,7 +14471,7 @@ TF_UNIT void display_list_surface_selftest(void)
         m.rect[3].px = 30;
         display_list_append(&dl, &m);
         display_list_seal(&dl);
-        display_list_raster_layers(&dl, 1.0, (const int[2]){ 0, 0 }, &SRC, 0, 0, 60, 60, &layers, &c);
+        display_list_raster_layers(&dl, 1.0, NULL, &SRC, 0, 0, 60, 60, &layers, &c);
         CHECKF(layers.n == COUNTOF(WANT) && c.marks == dl.n, "@SURFACE layers: %zu layers for %zu marks (%zu "
                "counted), want %zu", layers.n, dl.n, c.marks, COUNTOF(WANT));
         for (size_t k = 0; k < layers.n; k++)
@@ -16055,9 +16057,18 @@ static bool tf_document_paint(JSContext *ctx, lxb_html_document_t *dom, RasterSu
     document_paint_finish(frame);
     layout_job_leave(job);
     layout_job_release(job);
-    drew = document_paint_raster(frame, (const double[2]){ 0.0, 0.0 }, out, count);
-    document_paint_frame_free(frame);
+    drew = document_paint_raster(frame, NULL, out, count);
+    document_paint_frame_free(ctx, frame);
     return drew;
+}
+
+/* Lays `m`, a mark of another list, on `dl` in the window, whose places and clips are `dl`'s own. */
+static void tf_append_unplaced(DisplayList *dl, const DisplayMark *m)
+{
+    DisplayMark one = *m;
+
+    one.place = one.clip = 0;
+    display_list_append(dl, &one);
 }
 
 /* @GRAPHRT over a published paint frame: the fixture's document, given a red 4x3 canvas, is painted and its
@@ -16696,8 +16707,8 @@ TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *d
     g2 = JS_FlowGraphWrite(ctx, back, 1, 0);
     n1 = JS_FlowGraphBytes(g1, &b1); n2 = JS_FlowGraphBytes(g2, &b2);
     same = n1 == n2 && !memcmp(b1, b2, n1);
-    d1 = document_paint_raster(painted_frame_of(obj), (const double[2]){ 0.0, 0.0 }, &s1, &c1);
-    d2 = document_paint_raster(painted_frame_of(back[0]), (const double[2]){ 0.0, 0.0 }, &s2, &c2);
+    d1 = document_paint_raster(painted_frame_of(obj), NULL, &s1, &c1);
+    d2 = document_paint_raster(painted_frame_of(back[0]), NULL, &s2, &c2);
     for (size_t k = 0; d1 && k < (size_t)s1.width * (size_t)s1.height; k++)
         shown += s1.px[4 * k] == 255 && s1.px[4 * k + 1] == 0 && s1.px[4 * k + 2] == 0 && s1.px[4 * k + 3] == 255;
     l1 = document_paint_list(painted_frame_of(obj));
@@ -17043,7 +17054,7 @@ TF_UNIT void box_paint_selftest(JSContext *ctx, lxb_html_document_t *dom)
         /* THE CANVAS MARK ALONE, so that every number below is a function of the DOCUMENT and not of the
            seed this file planted above — which another lane is free to change. */
         display_list_init(&one);
-        display_list_append(&one, &dl.v[1]);
+        tf_append_unplaced(&one, &dl.v[1]);
         raster_surface_init(&surf, dw, dh);
         display_list_raster(&one, dpr, &surf, &rc);
         CHECKF(rc.marks == 1 && rc.spans == (size_t)dh &&
@@ -17084,8 +17095,8 @@ TF_UNIT void box_paint_selftest(JSContext *ctx, lxb_html_document_t *dom)
            CONTENT and not about compositing, and it held only while every document this fixture parsed was
            empty. The prefix carries the order claim for all four documents. */
         display_list_init(&pre);
-        display_list_append(&pre, &dl.v[0]);
-        display_list_append(&pre, &dl.v[1]);
+        tf_append_unplaced(&pre, &dl.v[0]);
+        tf_append_unplaced(&pre, &dl.v[1]);
         raster_surface_init(&surf, dw, dh);
         display_list_raster(&pre, dpr, &surf, &rc);
         sum_pre = raster_surface_checksum(&surf);

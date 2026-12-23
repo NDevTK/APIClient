@@ -77,7 +77,7 @@ void element_scroll_position_set(JSContext *ctx, lxb_dom_element_t *el, double x
           JS_DefinePropertyValue(ctx, slots, g_atom_y, JS_NewFloat64(ctx, y), JS_PROP_C_W_E) >= 0,
           "an element's scroll position could not be written to its internal-slot record, which nothing but "
           "this engine can reach, freeze or give a prototype");
-    visual_update_element_ink_changed(el);
+    visual_update_element_scrolled(el);
 }
 
 bool element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, double *dy)
@@ -98,11 +98,4 @@ bool element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, dou
         }
     }
     return false;
-}
-
-bool element_scroll_position_window_moves(lxb_dom_element_t *el)
-{
-    double dx, dy;
-
-    return element_scroll_position_displacement(el, &dx, &dy);
 }
