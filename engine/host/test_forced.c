@@ -1527,6 +1527,9 @@ static const TfServed TF_SERVED[] = {
     /* HTML_COWKEYORDER's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/cowkeyorder", "application/json", "{\"v\":1}" },
     { "https://x.test/api/cowkeyordersale", "application/json", "{\"v\":1}" },
+    /* HTML_ARRSTORE's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
+    { "https://x.test/api/arrstore", "application/json", "{\"v\":1}" },
+    { "https://x.test/api/arrstoresale", "application/json", "{\"v\":1}" },
     /* HTML_DOMUNDO's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/domundo", "application/json", "{\"v\":1}" },
     { "https://x.test/api/domundosale", "application/json", "{\"v\":1}" },
@@ -3039,6 +3042,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/forkenum.h"
 #include "fixture/forkenumq.h"
 #include "fixture/cowkeyorder.h"
+#include "fixture/arrstore.h"
 #include "fixture/domundo.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
@@ -4026,6 +4030,8 @@ TF_DOCS[] = {
     /* the same document at the smallest RAM share, so its worlds are sold and rebuilt from their written heads:
        the round trip this fixture can force in place of a cold park (fixture/cowkeyorder.h) */
     { "cowkeyordersale", HTML_COWKEYORDERSALE, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "arrstore", HTML_ARRSTORE },
+    { "arrstoresale", HTML_ARRSTORESALE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
