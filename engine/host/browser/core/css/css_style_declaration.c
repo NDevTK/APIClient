@@ -5152,8 +5152,8 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     g_collecting_sheets = true;
     if (!cssd_scopes_ask(&scopes, el, false)) DFAIL("a sheet set asked with no resting drive parked");
     /* CSS Conditional 5 §5.4's conditions read the query containers' styles and layout, which are other
-       elements' collections, so they are resolved before this one begins. */
-    for (uint32_t i = 0; i < scopes.n; i++) queries = queries || css_author_sheets_container_queries(scopes.v[i].sheets);
+       elements' collections, so they are resolved before this one begins. No rule is matched for an anonymous box. */
+    for (uint32_t i = 0; i < scopes.n && pseudo_element_anonymous(el) == NULL; i++) queries = queries || css_author_sheets_container_queries(scopes.v[i].sheets);
     if (queries) {
         g_collecting_sheets = false;
         container_selector_extents(el);
