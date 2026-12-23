@@ -44,10 +44,9 @@
    value, whose var()'s fallback is used if it states one. */
 typedef char *(*CssVarLookup)(void *ud, const char *name, size_t name_n);
 
-/* Does `value` contain a `var(` function token at all? Asked before the work, because the overwhelming
-   majority of declarations contain none and this answer is what keeps substitution off that path. It is the
-   SAME scan `css_var_substitute` performs, so the two cannot come to disagree about what a function token is:
-   a `var(` inside a string is not one, and neither is the `(` of an ident that merely ends in `var`. */
+/* Whether `value` holds a var() and every one in it is valid by its own argument grammar, which css-values-5 "Resolving in
+   Properties" asks before it assumes the value valid at parse time; `var(b)` leaves a value to its property's grammar. A
+   `var(` in a string is no function, nor is the end of a longer ident. */
 bool css_var_references(const char *value);
 
 /* §3's substitution over the whole of `value`, however deeply the functions and the custom properties they

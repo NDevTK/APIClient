@@ -8,6 +8,8 @@
 #include "lexbor/core/serialize.h"
 #include "lexbor/css/css.h"
 #include "lexbor/css/parser.h"
+#include <stdio.h>
+
 #include "lexbor/css/syntax/anb.h"
 
 
@@ -374,71 +376,37 @@ done:
     return LXB_STATUS_OK;
 }
 
+/* CSS Syntax 3 §9.1 "Serializing <an+b>". */
 lxb_status_t
 lxb_css_syntax_anb_serialize(lxb_css_syntax_anb_t *anb,
                              lexbor_serialize_cb_f cb, void *ctx)
 {
-    lxb_char_t buf[128];
-    lxb_char_t *p, *end;
+    int length;
+    char buf[64], a[24] = "";
 
     if (anb == NULL) {
         return LXB_STATUS_OK;
     }
 
-    static const lxb_char_t odd[] = "odd";
-    static const lxb_char_t even[] = "even";
-
-    if (anb->a == 2) {
-        if (anb->b == 1) {
-            return cb(odd, sizeof(odd) - 1, ctx);
-        }
-
-        if (anb->b == 0) {
-            return cb(even, sizeof(even) - 1, ctx);
-        }
+    if (anb->a == -1) {
+        a[0] = '-';
+        a[1] = '\0';
+    }
+    else if (anb->a != 1) {
+        snprintf(a, sizeof(a), "%ld", (long) anb->a);
     }
 
-    p = buf;
-    end = p + sizeof(buf);
-
-    if (anb->a == 1) {
-        *p = '+';
-        p++;
+    if (anb->a == 0) {
+        length = snprintf(buf, sizeof(buf), "%ld", (long) anb->b);
     }
-    else if (anb->a == -1) {
-        *p = '-';
-        p++;
+    else if (anb->b == 0) {
+        length = snprintf(buf, sizeof(buf), "%sn", a);
     }
     else {
-        p += lexbor_conv_float_to_data((double) anb->a, p, end - p);
-        if (p >= end) {
-            return LXB_STATUS_ERROR_SMALL_BUFFER;
-        }
+        length = snprintf(buf, sizeof(buf), "%sn%+ld", a, (long) anb->b);
     }
 
-    *p = 'n';
-    p++;
-
-    if (p >= end) {
-        return cb(buf, p - buf, ctx);
-    }
-
-    if (anb->b == 0) {
-        return cb(buf, p - buf, ctx);
-    }
-
-    if (anb->b > 0) {
-        *p = '+';
-        p++;
-
-        if (p >= end) {
-            return LXB_STATUS_ERROR_SMALL_BUFFER;
-        }
-    }
-
-    p += lexbor_conv_float_to_data((double) anb->b, p, end - p);
-
-    return cb(buf, p - buf, ctx);
+    return cb((const lxb_char_t *) buf, (size_t) length, ctx);
 }
 
 lxb_char_t *

@@ -515,7 +515,7 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
                                  const NavigableNesting *nest, const NavigableContainer *ic, const char *provenance,
                                  const char *driven, const char *pinned, const char *issuer, const char *held,
                                  const char *method, const char *content_type, const char *body,
-                                 const NavStatedResponse *stated)
+                                 const NavStatedResponse *stated, const char *handling)
 {
     char *op;
 
@@ -591,7 +591,7 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t na
         free(sandbox);
         free(opener_id);
     }
-    navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_TO_PEER, op, incoming, url, origin, navigation_id);
+    navigable_provision_ask(ctx, proxy, NAVIGABLE_COMMIT_TO_PEER, op, incoming, url, origin, navigation_id, handling);
     free(op);
 }
 
@@ -666,8 +666,8 @@ static void nav_entity_destroy(JSContext *ctx, void *p)
  * (core/html/html_script.c) prepares the markup's own scripts in their realm, and a `<script>` the parser pauses
  * at runs before the bytes after it are tokenized.
  * Two callers, the two documents a navigable has: the load job, with the response §7.4 step 14 fetched and
- * `navigates` true (the navigable takes the Document as its active one), and `navigable_realm`, materializing
- * §7.4's initial about:blank with no response and moving no binding. Every argument is borrowed and read here:
+ * `navigates` its historyHandling (the navigable takes the Document as its active one), and `navigable_realm`,
+ * materializing §7.4's initial about:blank with no response and moving no binding, `navigates` NULL. Every argument is borrowed and read here:
  * nothing of it crosses a suspension, because the parse is the only part that does.
  * Returns the realm. `*out_load` is the load standing at its first item and `*out_entity` the decoded bytes it
  * reads (both owned by the caller), or both NULL for no response, whose about:blank is parsed and its parsed-tree
@@ -675,7 +675,7 @@ static void nav_entity_destroy(JSContext *ctx, void *p)
  * for one created by this build (core/realm.h). */
 static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, const char *top_level_url,
                              const Origin *origin, const Origin *top_level_origin,
-                             OpenerPolicyValue opener_policy, bool navigates,
+                             OpenerPolicyValue opener_policy, const char *navigates,
                              const char *body, size_t body_len,
                              const HeaderList *response_headers, const MimeType *computed_type,
                              SerializedPolicyContainer policy,
@@ -771,12 +771,16 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
     if (navigates) {
         /* HTML §7.5.10 Destroying documents step 2 for the outgoing Document: it ran on until this response, so it may
            have begun fetches since §7.4.2.2 step 24.3's abort, and its name resolves to no realm after this. */
+        JSContext *outgoing = window_proxy_is_top_level(nav_proxy) && window_proxy_materialized(nav_proxy)
+                                  ? window_proxy_realm(ctx, nav_proxy) : NULL;
+
         if (window_proxy_doc(nav_proxy) != doc)
             flow_abort_document_load(flow_running(), window_proxy_doc(nav_proxy));
         window_proxy_navigate(ctx, nav_proxy, cctx, doc, url, top_level_url, top_level_origin, origin,
                               opener_policy);
         /* …whose step 7.5.3 initializes the Document's navigation API entries now that the navigable presents it: at
            the install it was not yet active, so its entries and events were disabled. */
+        if (outgoing != NULL) session_history_follow_document(cctx, outgoing, navigates);
         session_history_new_document_activated(cctx);
     }
     *out_dom = dom;
@@ -825,7 +829,7 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
     /* No response, so no §9.1 header values (§9.1 step 3's empty map), and not an iframe srcdoc document, whose
        §4.8.5 arm navigates with a document resource. `created` is the navigable's creation moment, which is
        §7.3.2.1's navigation start time for its initial about:blank. */
-    cctx = nav_create(ctx, doc, url, top_level_url, origin, NULL, OPENER_POLICY_UNSAFE_NONE, /*navigates*/false,
+    cctx = nav_create(ctx, doc, url, top_level_url, origin, NULL, OPENER_POLICY_UNSAFE_NONE, /*navigates*/ NULL,
                       NULL, 0, NULL, NULL, policy, serialized_response_permissions_policy(NULL, NULL),
                       about_base_url, sandbox_flags, /*is_iframe_srcdoc*/ false, nav_proxy, created,
                       &dom, &load, &entity);
@@ -912,6 +916,8 @@ enum {
     NAV_LOAD_ARG_NAVIGATION_ID,                /* §7.4.2.2's navigationId, which the navigable's ongoing
                                                   navigation (§7.4.2.5) was set to when the load was enqueued */
     NAV_LOAD_ARG_FORM_SUBMISSION,              /* CSP's navigation type "form-submission" */
+    NAV_LOAD_ARG_HISTORY_HANDLING,             /* §7.4.2.2's historyHandling, "push" or "replace", or "reload" for
+                                                  §7.4.3's: what the zone's session history does at the commit */
     NAV_LOAD_ARG_FIRST_URL,                    /* the address before any redirect, or JS_NULL where NAV_LOAD_ARG_URL is it */
     NAV_LOAD_ARG_REDIRECT,                     /* the zone's token of the redirect that led to it, or JS_NULL */
     NAV_LOAD_ARG_INCOMING_DOCUMENT,            /* the incoming Document's world name, minted when the fetch is
@@ -1272,7 +1278,10 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     const NavMarks m = nav_path_marks();
     const char *iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
-    CHECK(iss != NULL, "navigable: OOM taking the sourceDocument off a load whose Document is another origin's");
+    const char *handling = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_HISTORY_HANDLING));
+
+    CHECK(iss != NULL && handling != NULL,
+          "navigable: OOM taking the sourceDocument off a load whose Document is another origin's");
     /* The request the zone makes for `-`, §7.4.5 step 6's POST resource included; a held response's load is the
        zone's own record, so its record restates no request. */
     const char *ctype = NULL;
@@ -1294,12 +1303,13 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     nav_navigate_to_peer(ctx, proxy, nav_load_navigation_id(ctx, s), incoming, addr, origin, flags, &nest, &ic,
                          m.provenance, m.driven, m.pinned, iss, held,
                          strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
-                         strcmp(held, "-") || !b64 ? "-" : b64, &stated);
+                         strcmp(held, "-") || !b64 ? "-" : b64, &stated, handling);
     nav_stated_response_free(&stated);
     navigable_container_free(&ic);
     navigable_nesting_free(&nest);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
+    JS_FreeCString(ctx, handling);
     JS_FreeCString(ctx, iss);
 }
 
@@ -1531,12 +1541,13 @@ static void nav_load_script_result(JSContext *ctx, NavLoadState *s, JSValueConst
     doc = world_mint_doc(window_proxy_doc(proxy));
     world_doc_adopt(doc);
     cctx = nav_create(ctx, doc, document_url(ctx), window_proxy_top_level_url(proxy), window_proxy_origin(proxy),
-                      window_proxy_top_level_origin(proxy), window_proxy_opener_policy(proxy), /*navigates*/ true,
+                      window_proxy_top_level_origin(proxy), window_proxy_opener_policy(proxy), "replace",
                       body, body_len, &headers, &computed, policy, serialized_response_permissions_policy(NULL, NULL),
                       document_about_base_url(ctx), document_active_sandbox_flags(ctx),
                       document_is_iframe_srcdoc(ctx), proxy, JS_UNDEFINED, &dom, &load, &s->entity);
     /* The tree the parse builds is one world of an unknown String (core/dom/unknown_markup.h). */
     if (concolic_is(result)) unknown_markup_note(cctx, lxb_dom_interface_node(document_associated(cctx)), result);
+    session_history_document_navigated(cctx, "replace");   /* §7.4.2.3.2 step 1's historyHandling */
     if (load) document_parse_task_open(ctx, &s->parse, dom, load);
     JS_FreeCString(ctx, body);
     header_list_free(&headers);
@@ -2057,12 +2068,14 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                 /* …and §7.4.2.2's sourceDocument, the document whose act the navigation is. */
                 const char *swap_iss = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
 
+                const char *handling = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_HISTORY_HANDLING));
                 NavigableContainer ic;
 
-                CHECK(swap_iss != NULL, "navigable: OOM taking §7.1.3.2's sourceDocument off the load job");
+                CHECK(swap_iss != NULL && handling != NULL, "navigable: OOM taking §7.1.3.2's sourceDocument off the load job");
                 nav_job_container(ctx, s, &ic);
                 browsing_context_group_swap(ctx, proxy, nav_load_navigation_id(ctx, s), dest_url, origin,
-                                            final_flags, &ic, m.provenance, m.driven, m.pinned, swap_iss, held);
+                                            final_flags, &ic, m.provenance, m.driven, m.pinned, swap_iss, held, handling);
+                JS_FreeCString(ctx, handling);
                 navigable_container_free(&ic);
                 JS_FreeCString(ctx, swap_iss);
             }
@@ -2102,8 +2115,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         /* The Document's address is §7.5.1's creationURL, the request's current URL, so after a redirect it is
            the last one. */
         /* §7.5.1's creation, whole: everything §7.4.5 determined is read in this one call, and what
-           crosses into the next stage is the parse alone. `navigates` is true: this is a navigation, so the
-           navigable takes the Document as its active one.
+           crosses into the next stage is the parse alone. This is a navigation, so the navigable takes the Document
+           as its active one.
            Named residual. Not covered: §7.5.1 gives a navigated Document "navigation start time set to
            navigationParams's response's timing info's start time", and this load records no fetch timing, so the
            time origin is the moment the Document is created, later than the fetch began. Next diff builds: the
@@ -2111,8 +2124,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            shows as: a navigated document's performance.timeOrigin later than its own navigation's fetch. */
         lxb_html_document_t *created_dom = NULL;
         DocumentLoad *created_load = NULL;
-        JSContext *cctx = nav_create(ctx, doc, dest_url, tlu, origin, tlo, response_coop.value,
-                                     /*navigates*/true, (const char *)body, body_len, &response_headers,
+        const char *handling = JS_ToCString(ctx, nav_load_arg(s, NAV_LOAD_ARG_HISTORY_HANDLING));
+
+        CHECK(handling != NULL, "navigable: OOM reading a document load's history handling");
+        JSContext *cctx = nav_create(ctx, doc, dest_url, tlu, origin, tlo, response_coop.value, handling, (const char *)body, body_len, &response_headers,
                                      computed_defined ? &computed : NULL,
                                      policy,
                                      serialized_response_permissions_policy(resp_pp, resp_pp_report_only),
@@ -2128,6 +2143,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             document_set_url(cctx, JS_DupValue(ctx, nav_load_arg(s, NAV_LOAD_ARG_URL)), document_url_nav(cctx));
             session_history_set_active_entry_address(cctx);
         }
+        session_history_document_navigated(cctx, handling);
+        JS_FreeCString(ctx, handling);
         /* HTML §7.4.1.2 "Document state"'s resource onto the entry the realm builder has just minted, which
            §7.4.5 reads and §7.4.2.2 states before anything is populated; here the entry exists only once the
            realm does. It comes off this job's own slot, the bytes the parse is handed, so a reload re-parses
@@ -2332,12 +2349,13 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
                                      SerializedPolicyContainer inherit_policy, const char *about_base,
                                      const char *document_resource, JSValueConst computed_resource,
                                      const PostResource *post, const char *request_referrer_policy,
-                                     SandboxFlags target_sandbox_flags, bool form_submission)
+                                     SandboxFlags target_sandbox_flags, bool form_submission,
+                                     const char *history_handling)
 {
     /* Sized by the slot list's last member, and every slot is assigned by name (NAV_LOAD_ARG_COUNT). */
     JSValueConst argv[NAV_LOAD_ARG_COUNT];
     JSValue fn, url, org, csp, self, about, res;
-    JSValue coep, coep_endpoint, coep_ro, coep_ro_endpoint, integ, refpol, reqpol, initdoc, cspro;
+    JSValue coep, coep_endpoint, coep_ro, coep_ro_endpoint, integ, refpol, reqpol, initdoc, cspro, handling;
 
     DCHECK(g_nav_load_stepid >= 0, "a document load was enqueued before navigable_init registered its job");
     /* HTML §7.4.2.2 Beginning navigation: "Set the ongoing navigation for navigable to navigationId", which
@@ -2470,6 +2488,11 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
     argv[NAV_LOAD_ARG_SANDBOX_FLAGS] = JS_NewUint32(ctx, target_sandbox_flags);
     argv[NAV_LOAD_ARG_NAVIGATION_ID] = JS_NewUint32(ctx, navigation_id);
     argv[NAV_LOAD_ARG_FORM_SUBMISSION] = JS_NewBool(ctx, form_submission);
+    DCHECKF(!strcmp(history_handling, "push") || !strcmp(history_handling, "replace") ||
+                !strcmp(history_handling, "reload"), "a document load handles the history by `%s`", history_handling);
+    handling = JS_NewString(ctx, history_handling);
+    CHECK(!JS_IsException(handling), "the document-load job's history handling could not be allocated");
+    argv[NAV_LOAD_ARG_HISTORY_HANDLING] = handling;
     argv[NAV_LOAD_ARG_FIRST_URL] = JS_NULL;
     argv[NAV_LOAD_ARG_REDIRECT] = JS_NULL;
     argv[NAV_LOAD_ARG_INCOMING_DOCUMENT] = JS_NULL;
@@ -2477,6 +2500,7 @@ static void nav_load_enqueue_address(JSContext *ctx, JSValueConst proxy, JSValue
     fn = JS_NewStepClosure(ctx, g_nav_load_stepid, 0, COUNTOF(argv), argv);
     CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
     JS_EnqueueCallTask(ctx, fn, 0, NULL, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.2 step 24.3's task */
+    JS_FreeValue(ctx, handling);
     JS_FreeValue(ctx, reqpol);
     JS_FreeValue(ctx, initdoc);
     JS_FreeValue(ctx, res);
@@ -2500,7 +2524,7 @@ static void navigable_load_enqueue_computed(JSContext *ctx, JSValueConst proxy, 
                                             SerializedPolicyContainer inherit_policy, const char *about_base,
                                             const char *document_resource, const PostResource *post,
                                             const char *request_referrer_policy, SandboxFlags target_sandbox_flags,
-                                            bool form_submission)
+                                            bool form_submission, const char *history_handling)
 {
     JSValue address = concolic_is(computed->url) ? JS_DupValue(ctx, computed->url) : JS_NewString(ctx, addr);
     uint64_t planned = window_proxy_planned_form_navigation(proxy);
@@ -2516,19 +2540,22 @@ static void navigable_load_enqueue_computed(JSContext *ctx, JSValueConst proxy, 
         window_proxy_set_planned_form_navigation(proxy, 0);
     }
     nav_load_enqueue_address(ctx, proxy, address, origin, inherit_policy, about_base, document_resource,
-                             computed->resource, post, request_referrer_policy, target_sandbox_flags, form_submission);
+                             computed->resource, post, request_referrer_policy, target_sandbox_flags, form_submission,
+                             history_handling);
     JS_FreeValue(ctx, address);
 }
 
 static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const char *addr, const Origin *origin,
                                    SerializedPolicyContainer inherit_policy, const char *about_base,
                                    const char *document_resource, const PostResource *post,
-                                   const char *request_referrer_policy, SandboxFlags target_sandbox_flags)
+                                   const char *request_referrer_policy, SandboxFlags target_sandbox_flags,
+                                   const char *history_handling)
 {
     static const NavigationComputed NONE = NAVIGATION_COMPUTED_NONE;
 
     navigable_load_enqueue_computed(ctx, proxy, addr, &NONE, origin, inherit_policy, about_base, document_resource,
-                                    post, request_referrer_policy, target_sandbox_flags, /*form_submission*/ false);
+                                    post, request_referrer_policy, target_sandbox_flags, /*form_submission*/ false,
+                                    history_handling);
 }
 
 /* The serialized destination `addr` as the value the page computed it from: `computed` where its example is that
@@ -2617,9 +2644,12 @@ static void nav_upgrade_address(JSContext *ctx, JSValueConst container, SandboxF
     free(up);
 }
 
+/* `handling` is §7.4.2.2's historyHandling: "auto" or "replace" as asked, or "push" once resolved for the navigate
+   event. */
 static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
                                  const NavigationComputed *computed, const PostResource *post,
-                                 const char *referrer_policy, bool initial_insertion, bool form_submission)
+                                 const char *referrer_policy, bool initial_insertion, bool form_submission,
+                                 const char *handling)
 {
     char *addr = NULL;
     const Origin *origin = NULL;
@@ -2651,6 +2681,10 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
         free(addr);
         return JS_DupValue(ctx, proxy);
     }
+    /* A navigable never materialized holds its initial about:blank, whose navigation is a replace. */
+    if (!window_proxy_materialized(proxy)) handling = "replace";
+    else if (strcmp(handling, "push") != 0)
+        handling = navigable_history_handling(window_proxy_realm(ctx, proxy), addr, handling);
     /* Named residual. Not covered: an unknown address, which keeps its scheme. Next diff builds: the upgrade as a
        step of the unknown's derivation. Absence shows as: a frame navigated to `"http://" + x` under
        `upgrade-insecure-requests` recorded and loaded over http. */
@@ -2726,7 +2760,8 @@ static JSValue nav_navigate_load(JSContext *ctx, JSValueConst proxy, const char 
                                         /* §7.4.2.2's `documentResource`, straight from the caller — §4.8.5's
                                            srcdoc arm is the only one that states it and every other navigation
                                            states null. */
-                                        document_resource, post, referrer_policy, target_flags, form_submission);
+                                        document_resource, post, referrer_policy, target_flags, form_submission,
+                                        handling);
         JS_FreeValue(ctx, address);
     }
     free(addr);
@@ -2807,7 +2842,7 @@ static JSValue nav_navigate_unsuspended(JSContext *ctx, JSValueConst proxy, cons
            "observe a refusal. Route the caller through navigable_navigate_begin/_run, as window.open's step 16 "
            "does");
     return nav_navigate_load(ctx, proxy, url, document_resource, computed, post, referrer_policy, initial_insertion,
-                             /*formSubmission*/ false);
+                             /*formSubmission*/ false, "auto");
 }
 
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
@@ -2848,7 +2883,8 @@ void navigable_navigate_unknown(JSContext *ctx, JSValueConst proxy, JSValueConst
     nav_load_enqueue_address(ctx, proxy, destination, origin_agent(),
                              serialized_policy_container_of(document_policy(ctx)), /*about_base*/ NULL,
                              /*document_resource*/ NULL, JS_UNDEFINED, /*post*/ NULL, referrer_policy,
-                             nav_snapshot_sandbox_flags(ctx, proxy), /*form_submission*/ false);
+                             nav_snapshot_sandbox_flags(ctx, proxy), /*form_submission*/ false,
+                             /* An address with no example is no document's own. */ "push");
 }
 
 #define NAV_NAVIGATE_STAGES(X)                                                                                  \
@@ -2975,7 +3011,7 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     if (tctx == NULL) {
         free(addr);
         *presult = nav_navigate_load(ctx, proxy, url, document_resource, computed, post, referrer_policy,
-                                     /*initialInsertion*/ false, form_submission);
+                                     /*initialInsertion*/ false, form_submission, requested_handling);
         return false;
     }
     w->proxy = JS_DupValue(ctx, proxy);
@@ -2993,13 +3029,17 @@ static bool nav_navigate_begin_allowed(JSContext *ctx, NavigableNavigateWork *w,
     state = JS_NewArrayBufferCopy(ctx, undef.buf, undef.len);
     structured_data_free(ctx, &undef);
     CHECK(!JS_IsException(state), "navigation: OOM holding the serialization of undefined");
-    navigate_event_fire_push_replace_reload_begin(tctx, &w->fire,
-                                                  navigable_history_handling(tctx, addr, requested_handling),
+    {
+        const char *handling = navigable_history_handling(tctx, addr, requested_handling);
+
+        w->handling_replace = !strcmp(handling, "replace");
+        navigate_event_fire_push_replace_reload_begin(tctx, &w->fire, handling,
                                                   w->url, /*is_same_document*/ false, /*classic_state*/ NULL, state,
                                                   user_involvement, source_element,
                                                   /* §7.4.2.2: "Let entryListForFiring be formDataEntryList if
                                                      documentResource is a POST resource; otherwise, null." */
                                                   post != NULL ? form_data_entry_list : JS_NULL);
+    }
     JS_FreeValue(ctx, state);
     free(addr);
     return true;
@@ -3132,7 +3172,7 @@ int navigable_navigate_run(JSContext *ctx, JSStepHdr *h, NavigableNavigateWork *
         const NavigationComputed computed = { w->url, w->resource };
 
         *presult = nav_navigate_load(ctx, w->proxy, url, srcdoc, &computed, post, refpol, /*initialInsertion*/ false,
-                                     w->form_submission);
+                                     w->form_submission, w->handling_replace ? "replace" : "push");
     }
     if (srcdoc != NULL) JS_FreeCString(ctx, srcdoc);
     nav_post_release(ctx, post, parts);
@@ -3361,7 +3401,7 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
                                    serialized_policy_container_of(document_policy(ctx)),
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
                                    resource, post.content_type && !refused ? &post : NULL, entry_policy,
-                                   nav_snapshot_sandbox_flags(ctx, proxy));
+                                   nav_snapshot_sandbox_flags(ctx, proxy), "reload");
         free(entry_policy);
         if (resource) JS_FreeCString(ctx, resource);
         if (post.content_type) JS_FreeCString(ctx, post.content_type);
@@ -3386,7 +3426,8 @@ void navigable_open_again_load(JSContext *ctx, const char *addr)
     DCHECK(window_proxy_is(proxy) && !window_proxy_is_remote(proxy) && addr && strncmp(addr, "about:", 6) != 0,
            "a fresh open of the page was enqueued for a realm with no local navigable, or for no fetchable address");
     navigable_load_enqueue(ctx, proxy, addr, origin_agent(), serialized_policy_container_of(document_policy(ctx)),
-                           NULL, NULL, /*post*/ NULL, REFERRER_ATTACKER_POLICY, nav_snapshot_sandbox_flags(ctx, proxy));
+                           NULL, NULL, /*post*/ NULL, REFERRER_ATTACKER_POLICY, nav_snapshot_sandbox_flags(ctx, proxy),
+                           "replace");
 }
 
 int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSValue **out_cb, int *out_argc)
@@ -3905,7 +3946,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                `about:srcdoc` cannot be a base. */
             navigable_load_enqueue(ctx, proxy, addr, origin, creator_policy,
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                                   document_resource, post, referrer_policy, creation_flags);
+                                   document_resource, post, referrer_policy, creation_flags, "replace");
     } else {
         /* A srcdoc frame reaches this arm only when `sandbox` makes its origin opaque: §7.3.2.1 step 1 comes
            before the step that gives about:srcdoc its creator's origin, and an opaque origin is its own agent

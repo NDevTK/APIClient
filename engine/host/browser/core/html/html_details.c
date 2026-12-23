@@ -131,6 +131,11 @@ static bool summary_click_is_descendants(const lxb_dom_node_t *summary, const lx
     return false;
 }
 
+void html_details_reveal(lxb_dom_element_t *details)
+{
+    if (!details_is_open(details)) dom_cow_set_attribute(details, "open", "", 0, JS_UNDEFINED);
+}
+
 void html_summary_activate(lxb_dom_node_t *summary, const lxb_dom_node_t *target)
 {
     lxb_dom_element_t *details;

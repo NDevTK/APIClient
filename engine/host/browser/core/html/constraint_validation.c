@@ -153,7 +153,8 @@ bool constraint_validation_is_candidate(JSContext *ctx, JSValueConst wrap)
         HtmlInputState st = html_form_input_state(n);
 
         if (cv_has(el, "readonly")) return false;
-        return !(st == INPUT_STATE_HIDDEN || st == INPUT_STATE_RESET || st == INPUT_STATE_BUTTON);
+        /* An image button too, in Chrome 159.0.8154.112. */
+        return !(st == INPUT_STATE_HIDDEN || st == INPUT_STATE_RESET || st == INPUT_STATE_BUTTON || st == INPUT_STATE_IMAGE);
     }
     /* `fieldset` and `output` are listed and not submittable (§4.10.2 "Categories"), and §4.8.7 "The object element":
        "Any object element is barred from constraint validation". */
@@ -260,7 +261,7 @@ static void cv_value_free(JSContext *ctx, CvValue *v)
  * attributes that "must not be specified and do not apply to the element", and an attribute that does not apply
  * has no effect at all — which is why `<input type=range required>` is a valid control in a browser and would
  * be permanently missing if `required` were read off every input alike. */
-static bool cv_required_applies(HtmlInputState st)
+bool constraint_validation_required_applies(HtmlInputState st)
 {
     switch (st) {
     case INPUT_STATE_TEXT: case INPUT_STATE_SEARCH: case INPUT_STATE_TEL: case INPUT_STATE_URL:
@@ -640,7 +641,7 @@ static uint32_t cv_states(JSContext *ctx, JSValueConst wrap, const CvValue *v, i
     if (st == INPUT_STATE_NUMBER && input_value_is_bad_input(ctx, el)) flags |= 1u << CV_BAD_INPUT;
     /* §4.10.5.3.4: required, its `value` IDL attribute applies and is in the mode VALUE, the element is
        mutable, and the value is the empty string. Every state left here is in mode value. */
-    if (cv_has(el, "required") && cv_required_applies(st) && cv_is_mutable(ctx, wrap)) {
+    if (cv_has(el, "required") && constraint_validation_required_applies(st) && cv_is_mutable(ctx, wrap)) {
         if (v->unknown) *punknown_bit = CV_VALUE_MISSING;
         else if (!v->len) flags |= 1u << CV_VALUE_MISSING;
     }
@@ -711,7 +712,10 @@ static uint32_t cv_states(JSContext *ctx, JSValueConst wrap, const CvValue *v, i
                         flags |= (1u << CV_RANGE_UNDERFLOW) | (1u << CV_RANGE_OVERFLOW);
                 } else {
                     if (rg.has_min && x < rg.min) flags |= 1u << CV_RANGE_UNDERFLOW;
-                    if (rg.has_max && x > rg.max) flags |= 1u << CV_RANGE_OVERFLOW;
+                    /* A range control whose maximum is under its minimum has the minimum for both in Chrome 159.0.8154.112,
+                       where §4.10.5.1.13 "Range state (type=range)" leaves it over its maximum. */
+                    if (rg.has_max && x > (st == INPUT_STATE_RANGE && rg.max < rg.min ? rg.min : rg.max))
+                        flags |= 1u << CV_RANGE_OVERFLOW;
                 }
                 if (input_step_mismatch(x, &rg)) flags |= 1u << CV_STEP_MISMATCH;
             }
@@ -727,6 +731,29 @@ static uint32_t cv_states(JSContext *ctx, JSValueConst wrap, const CvValue *v, i
        is no user — so both are false for every built-in control, computed rather than skipped. The one site
        that will set that flag is the input event's own value change, and it does not exist. */
     return flags;
+}
+
+uint32_t constraint_validation_flags(JSContext *ctx, JSValueConst wrap)
+{
+    CvValue v;
+    int unknown_bit;
+    bool need_pattern;
+    uint32_t flags;
+
+    cv_value_read(ctx, &v, wrap);
+    flags = cv_states(ctx, wrap, &v, &unknown_bit, &need_pattern);
+    cv_value_free(ctx, &v);
+    return flags;
+}
+
+bool constraint_validation_has_range(lxb_dom_node_t *n)
+{
+    HtmlInputState st = html_form_input_state(n);
+    InputStepRange r;
+
+    if (!input_number_applies(st)) return false;
+    input_step_range_of(lxb_dom_interface_element(n), st, &r);
+    return r.has_min || r.has_max;
 }
 
 /* Begin the match of one of the element's values. Returns false when there is nothing left to match. */

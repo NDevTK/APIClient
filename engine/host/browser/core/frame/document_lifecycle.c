@@ -205,8 +205,9 @@ static int destroy_a_document_run(JSContext *ctx, JSValueConst proxy, DocumentAb
     }
     /* STEPS 6 AND 7 — the browsing context is null, and the navigable stops naming this Document. LAST, which
        is the standard's own order and is load-bearing here: every step above reads the active document through
-       active_realm, and step 7 is what makes that answer NULL from now on. */
-    window_proxy_set_destroyed(ctx, proxy);
+       active_realm, and step 7 is what makes that answer NULL from now on. A navigable another agent's Document
+       comes to next shows that one instead, so an opener that moved is asked as its new Document's. */
+    if (!window_proxy_go_to_successor(ctx, proxy)) window_proxy_set_destroyed(ctx, proxy);
     return 0;
 }
 

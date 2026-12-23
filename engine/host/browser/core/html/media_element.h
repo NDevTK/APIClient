@@ -32,6 +32,9 @@ bool media_device_renders(const MimeType *m);
  * representing nothing in an agent with no plugins, so the condition list and the setup steps agree and the
  * ancestor walk selected between two identical answers. */
 bool media_element_is(const lxb_dom_node_t *n);
+/* §4.8.11's paused attribute, muted state or seeking attribute of the media element `el` wraps. */
+typedef enum { MEDIA_FLAG_PAUSED, MEDIA_FLAG_MUTED, MEDIA_FLAG_SEEKING } MediaFlag;
+bool media_element_flag(JSContext *ctx, JSValueConst el, MediaFlag flag);
 
 /* Declared ONCE PER AGENT, from html_element_init — the interfaces, the reflections §4.8.11 puts on
    HTMLMediaElement rather than on the two element interfaces that inherit them, and the step machines. */

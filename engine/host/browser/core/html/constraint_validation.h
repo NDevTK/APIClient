@@ -12,6 +12,7 @@
 
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/html/html_form.h"
 
 /* §4.10.21.1's TEN VALIDITY STATES, as ONE list expanded twice — the bit an element's validity is reported in,
    and the `ValidityState` attribute that reports it. The list is here rather than beside one of its readers
@@ -48,6 +49,14 @@ bool constraint_validation_is_valid_email(const char *s, size_t len);
 /* §4.10.21.1's "a submittable element is a CANDIDATE FOR CONSTRAINT VALIDATION except when a condition has
    barred the element from constraint validation", and `willValidate`'s whole answer. */
 bool constraint_validation_is_candidate(JSContext *ctx, JSValueConst wrap);
+
+/* §4.10.21.1's states `wrap`, a submittable element, is in, a bit each (1u << CV_…), as a selector asks them: without its
+   `pattern`, and with none for a state an unknown value would decide (core/html/control_pseudo_class.h). */
+uint32_t constraint_validation_flags(JSContext *ctx, JSValueConst wrap);
+/* Whether the input `n` has range limitations: a minimum or a maximum of its own or of its state (HTML §4.16.3's :in-range). */
+bool constraint_validation_has_range(lxb_dom_node_t *n);
+/* Whether the `required` attribute applies to an input in state `st`. */
+bool constraint_validation_required_applies(HtmlInputState st);
 
 /* §4.10.21.2's "INTERACTIVELY VALIDATE THE CONSTRAINTS of form", as the sub-sequence a caller's machine
    performs — the shape §4.10.22.4's entry-list construction already has, and for the same two reasons. It

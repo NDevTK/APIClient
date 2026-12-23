@@ -1,7 +1,9 @@
 /* See page_selection.h. The measured cases are Chrome 159.0.8154.112's on Linux. */
+#include <strings.h>
 #include <math.h>
 
 #include "check.h"
+#include "core/dom/attr_list.h"
 #include "core/dom/abstract_range.h"
 #include "core/dom/document.h"
 #include "core/dom/flat_tree.h"
@@ -46,7 +48,17 @@ static void ps_range_places(JSValueConst range, PagePlace *start, PagePlace *end
 
 static bool ps_connected(PagePlace p) { return node_is_connected(p.node); }
 
-/* Whether a press at `n` may begin a selection: not on a link or a control, nor where `user-select` keeps it out, unless what
+/* Whether `n` is an image a press picks up to drag (HTML §6.11.7 "The draggable attribute"). */
+static bool ps_draggable_image(const lxb_dom_node_t *n)
+{
+    const lxb_dom_attr_t *a;
+
+    if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || n->ns != LXB_NS_HTML || n->local_name != LXB_TAG_IMG) return false;
+    a = dom_attr_get_ns(lxb_dom_interface_element((lxb_dom_node_t *)n), NULL, "draggable");
+    return a == NULL || a->value == NULL || a->value->length != 5 || strncasecmp((const char *)a->value->data, "false", 5) != 0;
+}
+
+/* Whether a press at `n` may begin a selection: not on a link, an image or a control, nor where `user-select` keeps it out, unless what
    is there is edited. */
 static bool ps_may_start(JSContext *ctx, lxb_dom_node_t *n)
 {
@@ -55,7 +67,7 @@ static bool ps_may_start(JSContext *ctx, lxb_dom_node_t *n)
     bool link;
 
     if (html_editing_host_of(n) != NULL) return true;
-    if (!page_place_selectable(n)) return false;
+    if (!page_place_selectable(n) || ps_draggable_image(n)) return false;
     for (a = n; a != NULL && a->type == LXB_DOM_NODE_TYPE_ELEMENT; a = flat_tree_parent(a)) {
         wrap = node_wrap(ctx, a);
         link = hyperlink_has_activation(ctx, wrap);
