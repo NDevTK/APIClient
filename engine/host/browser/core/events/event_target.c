@@ -28,6 +28,7 @@
 #include "core/events/mouse_event.h"   /* §2.9 step 6.4 tests this brand, which a PointerEvent has too */
 #include "core/events/pointer_event.h" /* click() fires a synthetic pointer event (HTML §8.1.8.3 step 1) */
 #include "core/events/report_exception.h"
+#include "core/input/wheel_progress.h"
 #include "core/frame/window_proxy.h"   /* inner invoke's `this` for a Window target is its WindowProxy */
 #include "solver/result.h"   /* Web IDL §3.2.15's refusal of a forked `signal` arm (AEL_SIGNAL) */
 #include "solver/reclaim.h"
@@ -599,6 +600,7 @@ static JSValue add_listener_with_type(JSContext *ctx, JSValueConst this_val, JSV
         if (same) { JS_FreeValue(ctx, arr); return JS_UNDEFINED; }
     }
     et_list_put(ctx, arr, len, listener_record(ctx, cb, capture, once, passive != 0));
+    if (passive == 0 && (!strcmp(type, "wheel") || !strcmp(type, "mousewheel"))) wheel_progress_block(ctx);
     JS_FreeValue(ctx, arr);
     if (abort_signal_is(ctx, signal)) {
         JSValue algo = listener_signal_algorithm(ctx, this_val, type, cb, capture);
