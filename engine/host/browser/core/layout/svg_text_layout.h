@@ -29,6 +29,8 @@ typedef struct {
     lxb_dom_element_t *el;
     lxb_dom_element_t *style;    /* whose computed values it is painted with: `el`, or its instance under a `use` */
     size_t parent;
+    bool boxed;                  /* there is a character in it */
+    double bbox[4];              /* SVG 2 §8.10 "Bounding boxes": their cells' (x0, y0, x1, y1) */
 } SvgTextBox;
 
 typedef struct {
@@ -43,10 +45,9 @@ typedef struct {
 
 typedef struct {
     SvgTextBox *box;     /* owned, as `v` is: svg_text_layout_free */
+    size_t boxes;
     SvgTextGlyph *v;
     size_t n;            /* in the order of the characters, the glyphs of one element's text next to each other */
-    bool boxed;          /* the text has a character cell */
-    double bbox[4];      /* SVG 2 §8.10 "Bounding boxes": its cells' (x0, y0, x1, y1) */
 } SvgTextLayout;
 
 /* Lays out `text`, painted with the computed values of `style` (itself, or its instance under a `use`), in a viewport of `vw`
@@ -54,5 +55,8 @@ typedef struct {
 void svg_text_layout(lxb_dom_element_t *text, lxb_dom_element_t *style, double vw, double vh, double scale,
                      SvgTextLayout *out);
 void svg_text_layout_free(SvgTextLayout *t);
+
+/* The `text` that lays out the characters of SVG element `el`, itself or around it; NULL for an element that is in none. */
+lxb_dom_element_t *svg_text_layout_text_of(lxb_dom_element_t *el);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_LAYOUT_SVG_TEXT_LAYOUT_H */

@@ -16,6 +16,7 @@
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_transform_matrix.h"
 #include "core/graphics/raster_path.h"
+#include "core/layout/svg_bounding_box.h"
 #include "core/layout/used_value.h"
 #include "core/svg/svg_geometry.h"
 #include "core/svg/svg_length.h"
@@ -241,6 +242,61 @@ bool svg_geometry_viewbox(lxb_dom_element_t *el, double vb[4])
     return ok;
 }
 
+SvgMatrix svg_geometry_viewport_transform(lxb_dom_element_t *el, double ex, double ey, double ew, double eh,
+                                          const double vb[4])
+{
+    char *par = svg_attr(el, "preserveAspectRatio");
+    int ax = 1, ay = 1;   /* 0 Min, 1 Mid, 2 Max */
+    bool none = false, slice = false;
+    double sx = ew / vb[2], sy = eh / vb[3], tx, ty;
+
+    if (par != NULL) {
+        const char *p = par;
+        static const char *const POS[] = { "Min", "Mid", "Max" };
+        bool ok = true;
+        int nx = 1, ny = 1;
+
+        while (svg_wsp(*p)) p++;
+        if (strncmp(p, "none", 4) == 0) {
+            none = true;
+            p += 4;
+        } else if (p[0] == 'x' && strlen(p) >= 8 && p[4] == 'Y') {
+            nx = ny = -1;
+            for (int i = 0; i < 3; i++) {
+                if (strncmp(p + 1, POS[i], 3) == 0) nx = i;
+                if (strncmp(p + 5, POS[i], 3) == 0) ny = i;
+            }
+            ok = nx >= 0 && ny >= 0;
+            p += 8;
+        } else {
+            ok = false;
+        }
+        while (ok && svg_wsp(*p)) p++;
+        if (ok && strncmp(p, "slice", 5) == 0) { slice = true; p += 5; }
+        else if (ok && strncmp(p, "meet", 4) == 0) p += 4;
+        while (ok && svg_wsp(*p)) p++;
+        if (ok && *p == '\0') {
+            ax = nx;
+            ay = ny;
+        } else {
+            none = slice = false;
+        }
+        free(par);
+    }
+    if (!none) {
+        double s = slice ? fmax(sx, sy) : fmin(sx, sy);
+
+        sx = sy = s;
+    }
+    tx = ex - vb[0] * sx;
+    ty = ey - vb[1] * sy;
+    if (!none) {
+        tx += (ew - vb[2] * sx) * ax / 2.0;
+        ty += (eh - vb[3] * sy) * ay / 2.0;
+    }
+    return svg_matrix_translate_scale(tx, ty, sx, sy);
+}
+
 /* SVG 2 §3.2.1 "Definitions"' renderable element: "‘a’, ‘circle’, ‘ellipse’, ‘foreignObject’, ‘g’, ‘image’,
    ‘line’, ‘path’, ‘polygon’, ‘polyline’, ‘rect’, ‘svg’, ‘switch’, ‘text’, ‘textPath’, ‘tspan’ and ‘use’; it also
    includes a ‘symbol’ element that is the instance root of a use-element shadow tree", which this engine does not
@@ -330,19 +386,6 @@ void svg_geometry_viewport_size(lxb_dom_element_t *el, double *vw, double *vh)
     if (v != NULL) svg_viewport_of(v, vw, vh);
 }
 
-/* Whether the styles a group's object bounding box reads, its SVG descendants', can be read now. */
-static bool svg_subtree_style_ask(lxb_dom_element_t *el)
-{
-    lxb_dom_node_t *n;
-
-    for (n = lxb_dom_interface_node(el)->first_child; n != NULL; n = n->next) {
-        if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || n->ns != LXB_NS_SVG) continue;
-        if (!cssom_style_ask(lxb_dom_interface_element(n)) || !svg_subtree_style_ask(lxb_dom_interface_element(n)))
-            return false;
-    }
-    return true;
-}
-
 bool svg_geometry_reference_box_ask(lxb_dom_element_t *el)
 {
     lxb_dom_element_t *v = svg_nearest_viewport(el);
@@ -361,59 +404,7 @@ bool svg_geometry_reference_box_ask(lxb_dom_element_t *el)
         v = svg_nearest_viewport(v);
     }
     if (!cssom_style_ask(el)) return false;
-    return css_computed_keyword_is(el, "transform-box", CSS_KEYWORD_VIEW_BOX) || svg_subtree_style_ask(el);
-}
-
-/* SVG 2 §8.10's object bounding box of `el` as x0, y0, x1, y1 in its user units, or false for an element with no
-   geometry. A shape's is the tight bounds of its fill geometry; a `g` or an `a`'s is the union of its rendered
-   children's, each mapped through the child's own transform. */
-static bool svg_object_bounding_box(lxb_dom_element_t *el, double vw, double vh, double out[4])
-{
-    lxb_dom_node_t *n;
-    bool any = false;
-
-    if (svg_geometry_is_shape(el)) {
-        RasterPath p;
-
-        raster_path_init(&p);
-        any = svg_geometry_equivalent_path(el, vw, vh, &p) && raster_path_tight_bounds(&p, out);
-        raster_path_free(&p);
-        return any;
-    }
-    if (!svg_geometry_name_is(el, "g") && !svg_geometry_name_is(el, "a")) {
-        DFAILF("SVG 2 §8.10's object bounding box of a `%s` element. BUILD it beside the shapes' and the groups'",
-               lxb_dom_element_local_name(el, NULL));
-        return false;
-    }
-    for (n = lxb_dom_interface_node(el)->first_child; n != NULL; n = n->next) {
-        lxb_dom_element_t *c;
-        CssDisplay d;
-        CssTransformMatrix m;
-        double b[4];
-        int k;
-
-        if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || n->ns != LXB_NS_SVG) continue;
-        c = lxb_dom_interface_element(n);
-        d = css_computed_display(c);
-        if (!svg_geometry_renderable(c) || (d.kind == CSS_DISPLAY_BOX && d.keyword == CSS_KEYWORD_NONE)) continue;
-        if (!svg_object_bounding_box(c, vw, vh, b)) continue;
-        m = css_transform_matrix_svg_local(c, NULL, vw, vh);
-        for (k = 0; k < 4; k++) {
-            double x = b[k & 1 ? 2 : 0], y = b[k & 2 ? 3 : 1];
-            double tx = m.a.px * x + m.c.px * y + m.e.px, ty = m.b.px * x + m.d.px * y + m.f.px;
-
-            if (!any) {
-                out[0] = out[2] = tx;
-                out[1] = out[3] = ty;
-                any = true;
-            }
-            out[0] = fmin(out[0], tx);
-            out[1] = fmin(out[1], ty);
-            out[2] = fmax(out[2], tx);
-            out[3] = fmax(out[3], ty);
-        }
-    }
-    return any;
+    return css_computed_keyword_is(el, "transform-box", CSS_KEYWORD_VIEW_BOX) || svg_object_bounding_box_ask(el);
 }
 
 void svg_geometry_reference_box(lxb_dom_element_t *el, double vw, double vh, double box[4])
@@ -443,7 +434,7 @@ void svg_geometry_reference_box(lxb_dom_element_t *el, double vw, double vh, dou
                   "BUILD it from the stroke's outline");
         free(stroke);
     }
-    if (svg_object_bounding_box(el, vw, vh, b)) {
+    if (svg_object_bounding_box(el, vw, vh, 1, b)) {
         box[0] = b[0];
         box[1] = b[1];
         box[2] = b[2] - b[0];

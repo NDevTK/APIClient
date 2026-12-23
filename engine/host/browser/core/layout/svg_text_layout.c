@@ -14,6 +14,8 @@
 #include "core/layout/text_run.h"
 #include "core/svg/svg_geometry.h"
 #include "core/svg/svg_length.h"
+#include "core/svg/svg_matrix.h"
+#include "core/svg/svg_structure.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 typedef struct {
@@ -34,6 +36,8 @@ typedef struct {
     double under;               /* their glyphs' baseline under their places */
     double above, below;        /* its font's ascent and descent */
     bool ltr;
+    bool boxed;                 /* it has a character cell, in `bbox` (x0, y0, x1, y1) */
+    double bbox[4];
 } StBox;
 
 typedef struct {
@@ -378,23 +382,25 @@ static void st_anchor(const StText *t, StChar *c, size_t n)
 
 /* ---- the glyphs ---------------------------------------------------------------------------------------------- */
 
-static void st_cell(SvgTextLayout *out, const StBox *b, const StChar *c)
+static void st_cell(StText *t, const StChar *c)
 {
+    StBox *b = &t->box[c->box];
     const double top = b->under - b->above, bottom = b->under + b->below, a = c->turn * (M_PI / 180);
-    const double at[4][2] = { { 0, top }, { c->advance, top }, { 0, bottom }, { c->advance, bottom } };
+    const SvgMatrix m = { cos(a), sin(a), -sin(a), cos(a), c->x, c->y };
+    double cell[4];
 
-    for (int k = 0; k < 4; k++) {
-        const double x = c->x + at[k][0] * cos(a) - at[k][1] * sin(a), y = c->y + at[k][0] * sin(a) + at[k][1] * cos(a);
-
-        out->bbox[0] = out->boxed ? fmin(out->bbox[0], x) : x;
-        out->bbox[1] = out->boxed ? fmin(out->bbox[1], y) : y;
-        out->bbox[2] = out->boxed ? fmax(out->bbox[2], x) : x;
-        out->bbox[3] = out->boxed ? fmax(out->bbox[3], y) : y;
-        out->boxed = true;
-    }
+    svg_matrix_map_box(m, (const double[4]){ 0, top, c->advance, bottom }, cell);
+    svg_box_unite(b->bbox, &b->boxed, cell);
 }
 
-static void st_glyphs(const StText *t, const TextRunMeasure *m, const TextRunVisualLine *line, const StChar *c, size_t n,
+/* An element's box holds those of the ones in it, which come after it. */
+static void st_boxes(StText *t)
+{
+    for (size_t i = t->n; i-- > 1;)
+        if (t->box[i].boxed) svg_box_unite(t->box[t->box[i].parent].bbox, &t->box[t->box[i].parent].boxed, t->box[i].bbox);
+}
+
+static void st_glyphs(StText *t, const TextRunMeasure *m, const TextRunVisualLine *line, const StChar *c, size_t n,
                       SvgTextLayout *out)
 {
     size_t cap = 0;
@@ -406,7 +412,7 @@ static void st_glyphs(const StText *t, const TextRunMeasure *m, const TextRunVis
         const bool rtl = text_run_visual_line_rtl(line, c[i].item);
         double pen = 0;
 
-        st_cell(out, b, &c[i]);
+        st_cell(t, &c[i]);
         if (out->n + ng > cap) {
             cap = (out->n + ng) * 2;
             out->v = lexbor_realloc(out->v, cap * sizeof *out->v);
@@ -479,8 +485,12 @@ void svg_text_layout(lxb_dom_element_t *text, lxb_dom_element_t *style, double v
     text_run_measure_release(&m);
     out->box = lexbor_malloc(t.n * sizeof *out->box);
     CHECK(out->box != NULL, "out of memory listing the elements of an SVG text");
-    for (size_t i = 0; i < t.n; i++)
-        out->box[i] = (SvgTextBox){ t.box[i].el, t.box[i].style, t.box[i].parent };
+    st_boxes(&t);
+    out->boxes = t.n;
+    for (size_t i = 0; i < t.n; i++) {
+        out->box[i] = (SvgTextBox){ .el = t.box[i].el, .style = t.box[i].style, .parent = t.box[i].parent, .boxed = t.box[i].boxed };
+        memcpy(out->box[i].bbox, t.box[i].bbox, sizeof out->box[i].bbox);
+    }
     st_free(&t);
 }
 
@@ -489,4 +499,14 @@ void svg_text_layout_free(SvgTextLayout *t)
     free(t->box);
     free(t->v);
     memset(t, 0, sizeof *t);
+}
+
+lxb_dom_element_t *svg_text_layout_text_of(lxb_dom_element_t *el)
+{
+    for (lxb_dom_node_t *n = lxb_dom_interface_node(el); svg_structure_is_element(n); n = n->parent) {
+        el = lxb_dom_interface_element(n);
+        if (svg_geometry_name_is(el, "text")) return el;
+        if (!svg_geometry_name_is(el, "tspan") && !svg_geometry_name_is(el, "a") && !svg_geometry_name_is(el, "textPath")) return NULL;
+    }
+    return NULL;
 }
