@@ -1114,6 +1114,17 @@ void *decide_blob_new(void *seg) {
     return b;
 }
 
+void *decide_blob_rewound(void *blob) {
+    DecideBlob *b = blob, *r = decide_blob_new(b->seg);
+
+    r->ans = b->ans;
+    r->ans_met = b->ans_met;
+    b->ans = NULL;
+    b->ans_met = NULL;
+    decide_blob_free(b);
+    return r;
+}
+
 void decide_blob_answer(void *blob, const char *const *keys, const int *arms, int n) {
     DecideBlob *b = blob;
     DecAnswers *a;

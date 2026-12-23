@@ -19548,9 +19548,10 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     struct SourceCutLog *delivered;
     long path_len = 0;
 
-    DCHECK(f->started == (path != NULL) && !f->paged,
+    DCHECK((f->started ? path != NULL : path == NULL || decide_blob_answers_only(path)) && !f->paged,
            "an unwritten stub's recorded path and its start mark disagree, or its recipe is already in the park "
-           "document — a stub that ran stands on its chain, and the park writes a member once");
+           "document — a stub that ran stands on its chain, one that did not holds at most its recipe's forced arms, "
+           "and the park writes a member once");
     /* What its stand-ins were answered before its sale or while it was cold is a reply its recorded path took:
        rowed on its trail at its parked coordinate before they go, so its replay's park is answered from the record. */
     engine_trail_arrivals(f);
@@ -19563,9 +19564,8 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     delivered = source_cut_rebuild_hold(f, (int)path_len);
     if (delivered) engine_deliveries_requeue(ctx, f, delivered);
     source_cut_log_free(delivered);
-    if (path) {
-        f->dec_blob = decide_blob_new((void *)decide_blob_seg(path));
-        decide_blob_free(path);
+    if (f->started) {
+        f->dec_blob = decide_blob_rewound(path);
         f->pin_blob = concolic_pins_blob_empty();
     }
     flow_seed(f);

@@ -601,6 +601,9 @@ void        decide_seg_set_park_id(const void *seg, long id);
    the flow's arms are already recorded — it replays them from the top as it re-runs the document, and forks
    normally the moment the cursor reaches the end of what the recipe knew. */
 void       *decide_blob_new(void *seg);
+/* `blob`, consumed, at cursor 0 on its own chain, for a member rebuilt in the session that holds it: the recipe answers it
+   carries go with it, those it met noted as met. */
+void       *decide_blob_rewound(void *blob);
 /* Installs a recipe's forced arms (solver/recipe.h's `Q` entries) on `blob`, a decide_blob_new state answering none:
    a seeded member's on no chain, the one `dec_blob` a flow that never ran may carry (decide_enter takes it), or a
    member the cold tier rebuilt on its chain (decide_resume takes it). A question the constraint, the facets and
