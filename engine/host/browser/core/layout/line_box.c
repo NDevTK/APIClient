@@ -1267,11 +1267,13 @@ static void lb_collect_end(LbCollect *k, lxb_dom_element_t *style, BlockFlowRun 
 
 /* The distribution begun at §9.4.2's width, once css-sizing-3 §2.1's walk has answered whether the run splits.
    False ("not yet") when that width was deferred, leaving `d` unbegun. */
-static bool lb_fill_distribute_begin_ask(TextRunFill *d, const TextRunMeasure *m, lxb_dom_element_t *style,
+static bool lb_fill_distribute_begin_ask(TextRunFill *d, TextRunMeasure *m, lxb_dom_element_t *style, BlockFlowRun run,
                                          LineBoxAvailableWidth avail)
 {
     CssPx available = css_px(0.0);
     LayoutJobCommit commit;
+    const CssTextIndent indent = css_computed_text_indent(style);
+    const bool first = block_flow_run_is_first(style, run);
 
     /* §9.4.2: "The width of a line box is determined by a containing block and the presence of floats". This
        is the first line box's width with no float beside it, the establishing container's content box, which a
@@ -1282,9 +1284,13 @@ static bool lb_fill_distribute_begin_ask(TextRunFill *d, const TextRunMeasure *m
        "Resolving Flexible Lengths"'.
        It is derived only where it is an operand: §9.4.2's overflow sentence makes a run with no break position
        one line box at every width, and for many containers (`<div><span></span></div>`) the layout that
-       derivation runs is one `used_value.c` may crash for. The fill asserts the theorem. */
-    if (text_run_measure_splits(m) && !lb_available_width_ask(style, avail, &available)) return false;
+       derivation runs is one `used_value.c` may crash for. The fill asserts the theorem. A percentage indent is
+       the other operand of it. */
+    if ((text_run_measure_splits(m) || indent.length.kind != CSS_LENGTH_ABSOLUTE) &&
+        !lb_available_width_ask(style, avail, &available))
+        return false;
     layout_job_commit_begin(&commit, NULL, NULL);
+    text_run_measure_set_indent(m, indent, first, available);
     text_run_fill_begin(d, m, available);
     layout_job_commit_end(&commit);
     return true;
@@ -1859,7 +1865,8 @@ static bool lb_fill_floats_on_line(LbFill *f, size_t k, TextRunLine line, size_t
         if (!float_placement_margin_width_ask(fl, &w)) return false;
         before = text_run_measure_line_offset(&f->m, line, a);
         if (f->waiting_n == 0 && before.px + w.px <= f->line_w[k].px) {
-            if (before.px > 0.0 && f->inner == SIZE_MAX) f->inner = f->bands_n;
+            if (before.px > text_run_measure_line_offset(&f->m, line, line.from).px && f->inner == SIZE_MAX)
+                f->inner = f->bands_n;
             if (!lb_fill_place_float(f, fl, f->top)) return false;
             (void)lb_fill_band(f, k, f->top);
             /* A line the fill closed before reaching the float keeps its content, which must still fit. */
@@ -2001,7 +2008,7 @@ static bool lb_fill_lines_pull(LbFill *f)
     if (!lb_fill_measure_pull(f)) return false;
     if (f->phase == LB_FILL_WALK) {
         if (!lb_fill_bands_ask(f)) return false;
-        if (!lb_fill_distribute_begin_ask(&f->dist, &f->m, f->style, f->avail)) return false;
+        if (!lb_fill_distribute_begin_ask(&f->dist, &f->m, f->style, f->run, f->avail)) return false;
         if (f->bands) {
             (void)lb_fill_band(f, 0, css_px(0.0));
             f->banded = 1;
@@ -2442,15 +2449,24 @@ CssPx line_box_content_height(lxb_dom_element_t *style, BlockFlowRun run, LineBo
    position, and what the numbers may be read as).
    The inline axis needs no `lb_line_walk_item`, so it asks no used value of any box on the line: a line box
    §9.4.2 treats as not existing contains "no text, no preserved white space, no inline elements with non-zero
-   margins, padding, or borders, and no other in-flow content", so its `TextRunLine.size` is zero and a
-   maximum over every line equals one over the existing lines. Calling `lb_line_walk_item` would read used values
-   this component crashes for. */
-static CssPx lb_widest_line(const TextRunLine *lines, size_t n)
+   margins, padding, or borders, and no other in-flow content", so its content takes no room, and a line whose
+   content does reaches as far as its size. Calling `lb_line_walk_item` would read used values this component
+   crashes for.
+   Named residual. Not covered: a scroll container's reach to a negative `text-indent`, which Chrome 159.0.8154.112 adds
+   to its scrollable overflow (`text-indent: -20px` in a 200px `overflow: auto` box scrolls to -20 and has a
+   scrollWidth of 220). Next diff builds: the lower edge of that span and a scroll range that starts there. Absence
+   shows as: such a box with no scroll bar and a scrollWidth equal to its clientWidth. */
+static CssPx lb_line_reach(const TextRunMeasure *m, TextRunLine line)
+{
+    return text_run_measure_line_content(m, line).px == 0.0 ? css_px(0.0) : line.size;
+}
+
+static CssPx lb_widest_line(const TextRunMeasure *m, const TextRunLine *lines, size_t n)
 {
     CssPx widest = css_px(0.0);
     size_t i;
 
-    for (i = 0; i < n; i++) widest = css_px_max(widest, lines[i].size);
+    for (i = 0; i < n; i++) widest = css_px_max(widest, lb_line_reach(m, lines[i]));
     return widest;
 }
 
@@ -2538,7 +2554,7 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
            (line_box.h states the theorem). The content box's beginning corner seeds both edges, so a context
            with no line box reports a degenerate span there. It is inside the padding box (CSS 2 §8.1), CSSOM View
            §2's other operand, so the seed cannot invent an overflow. */
-        CssPx widest = lb_widest_line(f->lines, f->n);
+        CssPx widest = lb_widest_line(&f->m, f->lines, f->n);
         size_t i;
 
         *lo = css_px(0.0);
@@ -2551,10 +2567,10 @@ bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineB
                 CssPx end = css_px_add(f->line_left[i], f->line_w[i]);
 
                 if (rtl) {
-                    *lo = css_px_min(*lo, css_px_sub(end, f->lines[i].size));
+                    *lo = css_px_min(*lo, css_px_sub(end, lb_line_reach(&f->m, f->lines[i])));
                     *hi = css_px_max(*hi, end);
                 } else {
-                    *hi = css_px_max(*hi, css_px_add(f->line_left[i], f->lines[i].size));
+                    *hi = css_px_max(*hi, css_px_add(f->line_left[i], lb_line_reach(&f->m, f->lines[i])));
                 }
             }
             return true;

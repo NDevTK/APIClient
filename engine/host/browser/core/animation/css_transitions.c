@@ -215,6 +215,18 @@ static char *ct_value(lxb_dom_element_t *el, const char *prop)
         CHECK(v != NULL, "CSS Transitions: OOM reading a computed tab size");
         return v;
     }
+    if (shape == CSS_COMPUTED_SHAPE_TEXT_INDENT) {
+        CssTextIndent t = css_computed_text_indent(el);
+        const char *keywords = css_text_indent_keywords(t);
+        char *length = css_length_serialize(&t.length), *out;
+        size_t n = strlen(length) + strlen(keywords) + 1;
+
+        out = malloc(n);
+        CHECK(out != NULL, "CSS Transitions: OOM reading a computed text-indent");
+        snprintf(out, n, "%s%s", length, keywords);
+        free(length);
+        return out;
+    }
     if (shape == CSS_COMPUTED_SHAPE_BORDER_SPACING) {
         CssBorderSpacing bs = css_computed_border_spacing(el);
         char *h = css_length_serialize_px(bs.horizontal.px), *v = css_length_serialize_px(bs.vertical.px);

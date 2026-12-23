@@ -191,6 +191,11 @@ bool block_flow_is_flex_or_grid_container(lxb_dom_element_t *el)
            css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
 }
 
+bool block_flow_run_is_first(lxb_dom_element_t *el, BlockFlowRun run)
+{
+    return run.after == NULL || block_flow_is_flex_or_grid_container(el);
+}
+
 /* Whether `el`'s box is a flex or grid item: its box parent is a flex or grid container. */
 static bool bf_is_flex_or_grid_item(lxb_dom_element_t *el)
 {
