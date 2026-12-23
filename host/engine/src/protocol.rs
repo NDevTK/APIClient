@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 25;
+pub const VERSION: u16 = 26;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -233,6 +233,8 @@ pub enum Call {
     SeatHistoryEntry(Vec<u8>),
     /// qjs_set_seen: how the server was seen to tell the root document's load from an attack's open; after Init, before Begin.
     SetSeen(Vec<u8>),
+    /// qjs_set_readers: the pages that use what the root document stores; after Init, before Begin.
+    SetReaders(Vec<u8>),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
     PersonKey(PersonKey),
     /// qjs_person_leave: the person navigated the presented traversable to another instance's document, or
@@ -396,6 +398,7 @@ impl Call {
             | Call::WatchProof(_)
             | Call::SeatHistoryEntry(_)
             | Call::SetSeen(_)
+            | Call::SetReaders(_)
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
             | Call::PersonNavigate
@@ -662,6 +665,7 @@ const PARK_ROOM: u8 = 70;
 const PERSON_COMMAND: u8 = 71;
 const SEAT_HISTORY_ENTRY: u8 = 72;
 const SET_SEEN: u8 = 73;
+const SET_READERS: u8 = 74;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -963,6 +967,7 @@ impl Call {
             Call::WatchProof(b) => one(WATCH_PROOF, b),
             Call::SeatHistoryEntry(b) => one(SEAT_HISTORY_ENTRY, b),
             Call::SetSeen(b) => one(SET_SEEN, b),
+            Call::SetReaders(b) => one(SET_READERS, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
             Call::ParkBlob(i) => {
                 let mut w = Writer::new(PARK_BLOB);
@@ -1312,6 +1317,7 @@ impl Call {
             WATCH_PROOF => Call::WatchProof(r.bytes()?),
             SEAT_HISTORY_ENTRY => Call::SeatHistoryEntry(r.bytes()?),
             SET_SEEN => Call::SetSeen(r.bytes()?),
+            SET_READERS => Call::SetReaders(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
             PARK_BLOB => Call::ParkBlob(
                 u32::try_from(r.u64()?)
@@ -1807,6 +1813,7 @@ mod tests {
             Call::WatchProof(b"123456789012345".to_vec()),
             Call::SeatHistoryEntry(b"3\t1\tauto\t0\t700\tAA==".to_vec()),
             Call::SetSeen(b"[{}]".to_vec()),
+            Call::SetReaders(b"R\tk\ta\n".to_vec()),
             Call::PaceClock,
             Call::PacedWait,
             Call::PacedReached(16.5),
