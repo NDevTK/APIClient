@@ -61,6 +61,7 @@ typedef enum {
     EV_SCROLL_TOP, EV_SCROLL_LEFT,
     EV_SCROLL_WIDTH, EV_SCROLL_HEIGHT,
     EV_CLIENT_TOP, EV_CLIENT_LEFT,
+    EV_CURRENT_ZOOM,      /* the last of EV_VIEW_STEP's members */
     EV_CLIENT_WIDTH, EV_CLIENT_HEIGHT
 } ElementViewMember;
 
@@ -237,7 +238,12 @@ JSValue element_view_length_long(JSContext *ctx, CssPx px)
     return viewport_env_derived_long(px, ev_long(ctx, floor(px.px + 0.5)));
 }
 
-static JSValue ev_length_long(JSContext *ctx, CssPx px)
+JSValue element_view_unscaled_long(JSContext *ctx, lxb_dom_element_t *el, CssPx px)
+{
+    return element_view_length_long(ctx, css_unscaled_px(el, px));
+}
+
+static JSValue ev_length_long(JSContext *ctx, lxb_dom_element_t *el, CssPx px)
 {
     DCHECK(px.px >= 0.0,
            "a CSSOM VIEW §6 length member was handed a NEGATIVE length. A padding edge is a content box floored "
@@ -246,7 +252,7 @@ static JSValue ev_length_long(JSContext *ctx, CssPx px)
            "extreme taken over that same padding edge, so it is at least as large again. A negative one is "
            "therefore a derivation that lost an operand — and it would also make this conversion's tie-break "
            "observable, which the derivation above says it is not for THIS section's members");
-    return element_view_length_long(ctx, px);
+    return element_view_unscaled_long(ctx, el, px);
 }
 
 /* THE `scrollX`/`scrollY` ATTRIBUTES' OWN ANSWER, which four of the steps below invoke by name, is
@@ -480,6 +486,16 @@ static double ev_scroll_position_px(const EvTarget *t, bool vertical)
     return element_scroll_position(lxb_dom_interface_element(t->node), vertical);
 }
 
+/* The position above as a page reads and writes it: css-viewport-1 §4.1 "DOM and CSSOM interaction" unscales an element's own,
+   and the window's is in the viewport's pixels already. */
+static double ev_scroll_position_unscaled(const EvTarget *t, bool vertical)
+{
+    const double px = ev_scroll_position_px(t, vertical);
+
+    return px == 0.0 || t->is_root || (t->is_body && t->quirks && ev_not_potentially_scrollable_in_some_axis(t))
+               ? px : px / css_effective_zoom(lxb_dom_interface_element(t->node));
+}
+
 /* THE ATTRIBUTE, over the derivation above — and the two are separate for the reason viewport.h gives for its
    own pair. CSSOM VIEW §2 "Terminology" is explicit that "when a method or an attribute is said to call
    another method or attribute, the user agent must invoke its INTERNAL API for that attribute", and §6's
@@ -491,7 +507,7 @@ static double ev_scroll_position_px(const EvTarget *t, bool vertical)
    engine algorithm measures. */
 static JSValue ev_scroll_position(JSContext *ctx, const EvTarget *t, bool vertical)
 {
-    return JS_NewFloat64(ctx, ev_scroll_position_px(t, vertical));
+    return JS_NewFloat64(ctx, ev_scroll_position_unscaled(t, vertical));
 }
 
 double element_view_scroll_position(lxb_dom_element_t *el, bool vertical)
@@ -536,6 +552,7 @@ typedef enum {
 typedef struct {
     LayoutJob *job;               /* owned, declared through layout_job_step_ops; NULL before the first activation */
     ScrollRequest x, y;           /* the requested position, resolved only by the step that consumes it */
+    double zoom;                  /* the effective zoom of the element's box, by which step 11 scales `x` and `y` */
     char behavior[16];            /* §4's ScrollBehavior keyword, one of the three the enumeration admits */
     ElementScrollingMeasure m;    /* step 10's scrolling box, measured; its nodes are the running flow's */
 } EvScrollToState;
@@ -582,8 +599,8 @@ static EvScrollToArm ev_set_steps(JSContext *ctx, const EvTarget *t, bool vertic
     /* Step 11 is "scroll the element to scrollLeft,y" for `scrollTop` and "to x,scrollTop" for `scrollLeft`:
        the axis this setter does not write comes from the element's own current position, through §2's
        internal-API rule. */
-    s->x = vertical ? scroll_request_px(ev_scroll_position_px(t, false)) : req;
-    s->y = vertical ? req : scroll_request_px(ev_scroll_position_px(t, true));
+    s->x = vertical ? scroll_request_px(ev_scroll_position_unscaled(t, false)) : req;
+    s->y = vertical ? req : scroll_request_px(ev_scroll_position_unscaled(t, true));
     return EV_SCROLL_TO_ELEMENT;
 }
 
@@ -651,7 +668,7 @@ static ScrollRequest ev_scroll_axis(JSContext *ctx, const EvTarget *t, JSValueCo
        are stated once (core/dom/perform_scroll.h) and what this file supplies is WHOSE position `current` is.
        The paragraph above lists those arms; the reason they are not written here is that §4 asks the identical
        question of the viewport and one question with two bodies is free to answer differently. */
-    return scroll_request_member(ctx, member, ev_scroll_position_px(t, vertical), relative);
+    return scroll_request_member(ctx, member, ev_scroll_position_unscaled(t, vertical), relative);
 }
 
 /* §6's `scroll()`, which `scrollTo()` is — "when the scrollTo() method is invoked, the user agent must act as
@@ -800,6 +817,7 @@ static int js_ev_scroll_to_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
                third is the measurement below. */
             if (arm == EV_SCROLL_TO_WINDOW) measures = viewport_exists(t.dctx);
             else measures = arm == EV_SCROLL_TO_ELEMENT && t.has_box && scroll_container_is(el);
+            s->zoom = measures && arm == EV_SCROLL_TO_ELEMENT ? css_effective_zoom(el) : 1.0;
             while (measures && !opened && block_flow_drive_deferred(&d)) {
                 opened = arm == EV_SCROLL_TO_WINDOW ? element_scrolling_measure_viewport_ask(&s->m, t.dctx)
                                                     : element_scrolling_measure_element_ask(&s->m, el);
@@ -838,8 +856,8 @@ static int js_ev_scroll_to_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
     if (!more && s->m.box.el == NULL)
         viewport_scroll_measured(&s->m, s->x, s->y, s->behavior);
     else if (!more && element_scrolling_has_overflow(&s->m))
-        element_scrolling_scroll_element(&s->m, scroll_request_resolve(s->x), scroll_request_resolve(s->y),
-                                         s->behavior);
+        element_scrolling_scroll_element(&s->m, scroll_request_resolve(s->x) * s->zoom,
+                                         scroll_request_resolve(s->y) * s->zoom, s->behavior);
     layout_job_leave(s->job);
     if (layout_job_declined(s->job)) {
         rc = layout_job_fork(ctx, hdr, s->job);
@@ -1298,7 +1316,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         METRIC_ADD(client_extent_rests, 1);
         return JS_STEP_YIELD;
     }
-    *presult = ev_length_long(ctx, px);
+    *presult = ev_length_long(ctx, el, px);
     return JS_STEP_DONE;
 }
 
@@ -1351,7 +1369,7 @@ static JSValue ev_client_edge(JSContext *ctx, const EvTarget *t, bool vertical)
         len.px = css_px_add(len.px, pad[0]);
     }
     len.px = css_px_add(len.px, scroll_bars_leading_px(lxb_dom_interface_element(t->node), vertical));
-    return ev_length_long(ctx, len.px);
+    return ev_length_long(ctx, lxb_dom_interface_element(t->node), len.px);
 }
 
 /* ---- §6's `getClientRects()` and `getBoundingClientRect()` ----------------------------------------------- */
@@ -2134,6 +2152,8 @@ static JSValue ev_get_member(JSContext *ctx, const EvTarget *t, ElementViewMembe
         break;
     case EV_CLIENT_TOP:     return ev_client_edge(ctx, t, true);
     case EV_CLIENT_LEFT:    return ev_client_edge(ctx, t, false);
+    case EV_CURRENT_ZOOM:   /* "the effective zoom of the element, or 1.0 if the element isn't being rendered" */
+        return JS_NewFloat64(ctx, t->has_box ? css_current_zoom(lxb_dom_interface_element(t->node)) : 1.0);
     }
     DFAIL("a CSSOM VIEW §6 Element member was read with a magic no member of this file declares — the magic IS "
           "the member, so an unknown one means a name was installed without a case to answer it");
@@ -2256,7 +2276,9 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
                                : scrolling_area_element_ask(el, vertical, &extent);
         layout_job_drive_end(&d);
         rest_unit_end();
-        if (done) *presult = ev_length_long(ctx, extent);
+        if (done)
+            *presult = s->viewport ? element_view_length_long(ctx, extent)
+                                   : ev_length_long(ctx, element_of_value(hdr->this_val), extent);
         layout_job_leave(s->job);
         if (layout_job_declined(s->job)) {
             rc = layout_job_fork(ctx, hdr, s->job);
@@ -2274,10 +2296,10 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
 static const IdlStepDecl EV_VIEW_STEP = {
     js_ev_view_step, sizeof(EvViewState), ev_view_visit, NULL,
     "CSSOM VIEW §6 \"Extensions to the Element Interface\" scrollTop / scrollLeft / scrollWidth / scrollHeight / "
-    "clientTop / clientLeft",
+    "clientTop / clientLeft / currentCSSZoom",
     EV_VIEW_STEPS
 };
-static int g_id_view[EV_CLIENT_LEFT + 1] = { -1, -1, -1, -1, -1, -1 };
+static int g_id_view[EV_CURRENT_ZOOM + 1] = { -1, -1, -1, -1, -1, -1, -1 };
 
 /* §6's TWO OVERLOADS AS ONE DECLARATION — the longest type list the effective overload set has, with the
    position the entries split at carrying that split as its type:
@@ -2370,7 +2392,7 @@ void element_view_init(JSContext *ctx)
     idl_this_iface(element_is, "Element");
     g_id_scroll          = ev_declare_scroll(ctx, EV_SCROLL_ABSOLUTE);
     g_id_scroll_by       = ev_declare_scroll(ctx, EV_SCROLL_RELATIVE);
-    for (int m = EV_SCROLL_TOP; m <= EV_CLIENT_LEFT; m++) {
+    for (int m = EV_SCROLL_TOP; m <= EV_CURRENT_ZOOM; m++) {
         g_id_view[m] = idl_getter_id_step(ctx, &EV_VIEW_STEP, m);
         idl_this_iface(element_is, "Element");
     }
@@ -2410,6 +2432,7 @@ void element_view_install(JSContext *ctx, JSValueConst proto)
     idl_install_accessor_step(ctx, proto, "scrollHeight", g_id_view[EV_SCROLL_HEIGHT], -1);
     idl_install_accessor_step(ctx, proto, "clientTop", g_id_view[EV_CLIENT_TOP], -1);
     idl_install_accessor_step(ctx, proto, "clientLeft", g_id_view[EV_CLIENT_LEFT], -1);
+    idl_install_accessor_step(ctx, proto, "currentCSSZoom", g_id_view[EV_CURRENT_ZOOM], -1);
     idl_install_accessor_step(ctx, proto, "clientWidth", g_id_client_width, -1);
     idl_install_accessor_step(ctx, proto, "clientHeight", g_id_client_height, -1);
     idl_install_method(ctx, proto, "getClientRects", g_id_client_rects);
@@ -2434,5 +2457,5 @@ void element_view_free(void)
     g_id_set_scroll_top = g_id_set_scroll_left = -1;
     g_id_client_rects = g_id_bounding_rect = -1;
     g_id_scroll = g_id_scroll_by = g_id_scroll_into_view = -1;
-    for (int m = EV_SCROLL_TOP; m <= EV_CLIENT_LEFT; m++) g_id_view[m] = -1;
+    for (int m = EV_SCROLL_TOP; m <= EV_CURRENT_ZOOM; m++) g_id_view[m] = -1;
 }

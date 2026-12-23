@@ -794,7 +794,7 @@ static double bp_visible_tiles(double from, double extent, double *at, double si
 
 /* The layer `mark` (its clip area) of the SVG image `img` at `url`, whose first tile is `tile`, `step` apart: a lone tile is the
    document's own marks, and more of them repeat one drawing of it at the device's resolution. */
-static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValueConst img, const double tile[4],
+static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValueConst img, double zoom, const double tile[4],
                          const double step[2])
 {
     double at[2] = { tile[0], tile[1] };
@@ -811,7 +811,7 @@ static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValu
         memcpy(edge.rect, mark->rect, sizeof edge.rect);
         memcpy(edge.radii, mark->radii, sizeof edge.radii);
         display_list_narrow_clip(st->out, &edge);
-        svg_paint_image(svg_image_root(st->ctx, img), &natural, box, st->out);
+        svg_paint_image(svg_image_root(st->ctx, img), &natural, zoom, box, st->out);
         (void)display_list_set_state(st->out, prior);
         return;
     }
@@ -916,8 +916,8 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
         bitmap_image_size(st->ctx, img, &nw, &nh);
         orientation = bitmap_image_drawn_orientation(st->ctx, img, respect);
         nat = image_resource_natural_size(st->ctx, img, respect);
-        nat.width /= dppx;
-        nat.height /= dppx;
+        nat.width *= css_effective_zoom(src) / dppx;
+        nat.height *= css_effective_zoom(src) / dppx;
     }
     origin = bp_layer_value(src, p->origin, i);
     clip = bp_layer_value(src, p->clip, i);
@@ -982,7 +982,7 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
         bp_clip_to_area(box, rect, clip_kind, &mark);
     }
     if (paints && kind == CSS_IMAGE_URL && svg_image_is(st->ctx, img)) {
-        bp_layer_svg(st, &mark, url, img, tile, step);
+        bp_layer_svg(st, &mark, url, img, css_effective_zoom(src), tile, step);
     } else if (paints && kind == CSS_IMAGE_URL) {
         DisplayTile t;
 
@@ -1640,6 +1640,8 @@ static ImageOrientation bp_image_orientation(JSContext *ctx, lxb_dom_element_t *
 static bool bp_svg_image(BpState *st, lxb_dom_element_t *el, JSValueConst img)
 {
     const ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
+    const double zoom = css_effective_zoom(el);
+    ImageNaturalSize scaled = natural;
     const DisplayState prior = st->out->state;
     const bool none[2] = { false, false };
     const double content[2] = { used_value_content_px(el, false).px, used_value_content_px(el, true).px };
@@ -1648,11 +1650,13 @@ static bool bp_svg_image(BpState *st, lxb_dom_element_t *el, JSValueConst img)
     CssPx obj[4];
     size_t marks;
 
-    image_concrete_size(&natural, none, content, content, own);
+    scaled.width *= zoom;
+    scaled.height *= zoom;
+    image_concrete_size(&scaled, none, content, content, own);
     bp_object_box(st, el, own, obj, &edge);
     if (!(obj[2].px > 0) || !(obj[3].px > 0)) return false;
     display_list_narrow_clip(st->out, &edge);
-    marks = svg_paint_image(svg_image_root(st->ctx, img), &natural, obj, st->out);
+    marks = svg_paint_image(svg_image_root(st->ctx, img), &natural, zoom, obj, st->out);
     (void)display_list_set_state(st->out, prior);
     return marks > 0;
 }
@@ -1773,7 +1777,7 @@ static void bp_marker_image(BpState *st, lxb_dom_element_t *marker, const ListMa
         const CssPx box[4] = { left, css_px_sub(baseline, image->height), image->width, image->height };
         ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
 
-        svg_paint_image(svg_image_root(st->ctx, img), &natural, box, st->out);
+        svg_paint_image(svg_image_root(st->ctx, img), &natural, css_effective_zoom(marker), box, st->out);
     } else {
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_IMAGE;
