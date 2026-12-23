@@ -8804,6 +8804,9 @@ static void flow_count_plateau(FlowShare share, const Flow *seed, const FlowIxAn
    better flow takes the thread at the next opcode. The seed is a live member (engine.c drops an incumbent the
    seeding paged out before asking), so it is read through its handle. */
 static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, bool turn, FlowScan why) {
+    /* A drive row defends no tie: it has no turn, and one that kept the thread would make the choices of the world that
+       ran last, one act deeper each time, ahead of every level row of an earlier world. */
+    const Flow *const holds = seed && seed->row ? NULL : seed;
     FlowIxAnswer a;
     CHECK((unsigned)why < (unsigned)FLOW_SCAN_N,
           "engine: the order was asked through a scan entry not in solver/flow.h's list — the value is written only "
@@ -8812,7 +8815,7 @@ static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, b
     DCHECK(!seed || (seed->reg_i >= 0 && seed->reg_i < g_flows_n && FLOW_AT(seed->reg_i) == seed),
            "the runnable ask was seeded with a flow that is not a member — the incumbent engine.c passes is the "
            "member holding the thread, or one it re-checked after the candidate seeding could page it");
-    a = flow_ix_query(share, seed, exclude);
+    a = flow_ix_query(share, holds, exclude);
     g_scan_weights[why] += a.weighed;
     g_ix_entries += a.entries;
     g_ix_asks++;
@@ -8823,7 +8826,7 @@ static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, b
        ask. Uncounted, like flow_ix_check: no scan row moves. */
     if (g_ix_asks % (1 + g_flows_n / 16) == 0) {
         long stubs = 0;
-        const Flow *want = flow_pick_oracle(share, seed, exclude, &stubs);
+        const Flow *want = flow_pick_oracle(share, holds, exclude, &stubs);
         DCHECKF(a.best == want,
                 "the order's index answered a runnable ask differently from a walk of the order (index slot %d, walk "
                 "slot %d, %ld written stub(s) in the order) — a stub class's key or aggregate is stale, or a "
