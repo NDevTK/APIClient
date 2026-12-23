@@ -12,11 +12,9 @@
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_cascaded_style.h"
 #include "core/css/css_computed_style.h"
-#include "core/css/css_computed_value.h"   /* css_parent_element */
 #include "core/css/css_match_result.h"
 #include "core/css/css_scope.h"
 #include "core/dom/pseudo_element.h"
-#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
 #include "core/rendering/visual_update.h"   /* an element state's write is a visible effect */
 #include "core/timing/thread_work.h"   /* a served ask is host work, charged in the engine's unit */
@@ -32,12 +30,7 @@ typedef struct CpElement {
     struct CssComputedStyle  *style;
     PseudoElement            *pseudo;     /* this element's pseudo-elements asked about, a list */
     uint32_t                  pseudo_styled;   /* the closed match's css_match_result_pseudo_styled, kept by a shed */
-    bool                      match_made, cascaded_made;   /* held closed or held once, whatever a shed released */
-    bool                      priced, paid;   /* `units` stand; the path has paid for them and what is above and under them */
-    uint32_t                  units;
-    uint32_t                  sheets_n;       /* how many of the record's sheet sets its match asked: */
-    uint32_t                  sheets_first;   /* the first's index */
-    uint32_t                 *sheets_more;    /* the others', owned */
+    bool                      match_paid, cascaded_paid;   /* held closed or held once, whatever a shed released */
     uint8_t                   subtree_boxes;   /* css_cascade_pass_subtree_boxes_hold's answer plus one, 0 for none */
     unsigned                  containers_asked;   /* one more than the sizing context css_cascade_pass_containers_hold
                                                      was last called in, 0 for none */
@@ -153,7 +146,6 @@ void css_cascade_record_release(CssCascadeRecord *r)
     for (i = 0; i < r->elem_cap; i++) {
         PseudoElement *pe = r->elem[i].el != NULL ? r->elem[i].pseudo : NULL, *next;
 
-        if (r->elem[i].el != NULL) free(r->elem[i].sheets_more);
         for (; pe != NULL; pe = next) {
             next = pe->next;
             pseudo_element_destroy(pe);
@@ -170,6 +162,9 @@ void css_cascade_record_release(CssCascadeRecord *r)
     r->author = NULL;
     r->author_n = 0;
     r->author_cap = 0;
+    free(r->paid);
+    r->paid = NULL;
+    r->paid_n = r->paid_cap = 0;
     free(r->doc);
     r->doc = NULL;
     r->doc_n = r->doc_cap = 0;
@@ -194,12 +189,27 @@ static void cp_element_shed(CpElement *e)
 
 void css_cascade_record_shed(CssCascadeRecord *r)
 {
-    size_t i;
+    size_t i, k = 0;
 
-    for (i = 0; i < r->elem_cap; i++)
+    /* In the release order: a cascaded style borrows its match result's declarations and a sheet set's layer
+       order, and a match result borrows a sheet set. A sheet set a parked match borrows is kept with it. */
+    for (i = 0; i < r->elem_cap; i++) {
         if (r->elem[i].el != NULL) cp_element_shed(&r->elem[i]);
+    }
+    /* The frames name the scopes of the sheet sets that go below. */
     css_scope_frames_free(r->scopes);
     r->scopes = NULL;
+    for (i = 0; i < r->author_n; i++) {
+        bool borrowed = !css_author_sheets_sealed(r->author[i]);
+        size_t j;
+
+        for (j = 0; j < r->elem_cap && !borrowed; j++)
+            borrowed = r->elem[j].el != NULL && r->elem[j].match != NULL &&
+                       css_match_result_borrows(r->elem[j].match, r->author[i]);
+        if (borrowed) r->author[k++] = r->author[i];
+        else css_author_sheets_free(r->author[i]);
+    }
+    r->author_n = k;
 }
 
 void css_cascade_record_restyle(CssCascadeRecord *r)
@@ -214,7 +224,7 @@ void css_cascade_record_restyle(CssCascadeRecord *r)
                "a kept layout's styles were let go with an author match parked; a job is kept with no question open");
         cp_element_shed(e);
         e->pseudo_styled = 0;
-        e->match_made = e->cascaded_made = e->paid = false;
+        e->match_paid = e->cascaded_paid = false;
         e->subtree_boxes = 0;
         e->containers_asked = 0;
     }
@@ -224,11 +234,11 @@ void css_cascade_record_restyle(CssCascadeRecord *r)
     r->stamped = false;
 }
 
-struct CssAuthorSheets *css_cascade_pass_author_at(size_t i)
+const lxb_dom_node_t *css_cascade_pass_author_paid_at(size_t i)
 {
     const CssCascadeRecord *r = cp_held();
 
-    return i < r->author_n ? r->author[i] : NULL;
+    return i < r->paid_n ? r->paid[i] : NULL;
 }
 
 struct CssScopeFrames *css_cascade_pass_scopes(void)
@@ -255,83 +265,28 @@ void css_cascade_pass_element_shed(lxb_dom_element_t *el)
     if (e->el != NULL) cp_element_shed(e);
 }
 
-/* `el`'s slot where it has one, claiming none: a slot already found stays where it is. */
-static CpElement *cp_find(CssCascadeRecord *r, const lxb_dom_element_t *el)
+bool css_cascade_pass_author_paid(const lxb_dom_node_t *root)
 {
-    CpElement *slot = r->elem_cap != 0 ? &r->elem[cp_probe(r->elem, r->elem_cap, el)] : NULL;
+    const CssCascadeRecord *r = cp_held();
+    size_t i;
 
-    return slot != NULL && slot->el != NULL ? slot : NULL;
+    for (i = 0; i < r->paid_n; i++)
+        if (r->paid[i] == root) return true;
+    return false;
 }
 
-bool css_cascade_pass_match_made(const lxb_dom_element_t *el)
-{
-    const CpElement *slot = cp_find(cp_held(), el);
-
-    return slot != NULL && slot->match_made;
-}
-
-bool css_cascade_pass_cascaded_made(const lxb_dom_element_t *el)
-{
-    const CpElement *slot = cp_find(cp_held(), el);
-
-    return slot != NULL && slot->cascaded_made;
-}
-
-void css_cascade_pass_style_price(lxb_dom_element_t *el, uint64_t units)
-{
-    CpElement *slot = cp_slot(cp_held(), el);
-
-    DCHECK(!slot->priced, "a style was given a second price");
-    CHECK(units <= UINT32_MAX, "an element's author match cost more units than its record holds");
-    slot->units = (uint32_t)units;
-    slot->priced = true;
-}
-
-bool css_cascade_pass_style_priced(const lxb_dom_element_t *el)
-{
-    const CpElement *slot = cp_find(cp_held(), el);
-
-    return slot != NULL && slot->priced;
-}
-
-uint64_t css_cascade_pass_style_owed(lxb_dom_element_t *el)
+bool css_cascade_pass_match_paid(const lxb_dom_element_t *el)
 {
     CssCascadeRecord *r = cp_held();
-    uint64_t owed = 0;
 
-    for (; el != NULL; el = css_parent_element(el)) {
-        CpElement *slot = cp_find(r, el);
-
-        DCHECK(slot != NULL && slot->priced,
-               "a path pays for a style computed from one whose match was never closed: an element's match is built after its "
-               "ancestors' (css_style_declaration.c's cssd_matches_run)");
-        if (slot == NULL || slot->paid) break;
-        slot->paid = true;
-        owed += slot->units;
-        for (uint32_t i = 0; i < slot->sheets_n; i++)
-            owed += css_author_sheets_owed(r->author[i == 0 ? slot->sheets_first : slot->sheets_more[i - 1]], true);
-    }
-    return owed;
+    return r->elem_cap != 0 && r->elem[cp_probe(r->elem, r->elem_cap, el)].match_paid;
 }
 
-void css_cascade_pass_style_sheets(lxb_dom_element_t *el, const struct CssAuthorSheets *sheets)
+bool css_cascade_pass_cascaded_paid(const lxb_dom_element_t *el)
 {
     CssCascadeRecord *r = cp_held();
-    CpElement *slot = cp_slot(r, el);
-    uint32_t at = 0, i;
 
-    while (at < r->author_n && r->author[at] != sheets) at++;
-    DCHECK(at < r->author_n, "a match states sheets the record does not hold");
-    for (i = 0; i < slot->sheets_n; i++)
-        if ((i == 0 ? slot->sheets_first : slot->sheets_more[i - 1]) == at) return;
-    if (slot->sheets_n == 0) {
-        slot->sheets_first = at;
-    } else {
-        slot->sheets_more = lexbor_realloc(slot->sheets_more, slot->sheets_n * sizeof *slot->sheets_more);
-        CHECK(slot->sheets_more != NULL, "css-cascade-pass-oom: an element's sheet sets could not be recorded");
-        slot->sheets_more[slot->sheets_n - 1] = at;
-    }
-    slot->sheets_n++;
+    return r->elem_cap != 0 && r->elem[cp_probe(r->elem, r->elem_cap, el)].cascaded_paid;
 }
 
 bool css_cascade_record_is_held(void) { return layout_job_cascade() != NULL; }
@@ -368,24 +323,70 @@ void css_cascade_element_ink_state_written_at(const lxb_dom_node_t *n, const cha
     visual_update_document_ink_changed(n->owner_document);
 }
 
-struct CssAuthorSheets *css_cascade_pass_author(lxb_dom_node_t *root)
+bool css_cascade_pass_author_ask(const lxb_dom_node_t *root, struct CssAuthorSheets **out)
 {
     CssCascadeRecord *r = cp_held();
-    LayoutJobCommit commit;
     size_t i;
 
-    DCHECK(root != NULL, "an author sheet set was asked for no root");
-    for (i = 0; i < r->author_n; i++)
-        if (css_author_sheets_root(r->author[i]) == root) return r->author[i];
-    layout_job_commit_begin(&commit, NULL, NULL);
-    if (r->author_n == r->author_cap) {
-        r->author_cap = r->author_cap ? r->author_cap * 2 : 4;
-        r->author = lexbor_realloc(r->author, r->author_cap * sizeof *r->author);
-        CHECK(r->author != NULL, "css-cascade-pass-oom: the record's author sheet sets could not be grown");
+    DCHECK(root != NULL && out != NULL, "an author sheet set was asked for no root or with nowhere to put it");
+    *out = NULL;
+    for (i = 0; i < r->author_n; i++) {
+        if (css_author_sheets_root(r->author[i]) != root) continue;
+        *out = r->author[i];
+        if (css_author_sheets_sealed(*out)) return true;
+        /* A parked build goes back to its builder: the slot is the last one's, moved into this one. */
+        r->author[i] = r->author[--r->author_n];
+        return false;
     }
-    r->author[r->author_n++] = css_author_sheets_open(root);
-    layout_job_commit_end(&commit);
-    return r->author[r->author_n - 1];
+    return false;
+}
+
+static void cp_author_add(CssCascadeRecord *r, struct CssAuthorSheets *sheets)
+{
+    size_t i;
+
+    for (i = 0; i < r->author_n; i++)
+        DCHECK(css_author_sheets_root(r->author[i]) != css_author_sheets_root(sheets),
+               "a second author sheet set was offered for a root the record already holds one for — its one "
+               "caller asks before it builds");
+    if (r->author_n == r->author_cap) {
+        size_t cap = r->author_cap ? r->author_cap * 2 : 4;
+        struct CssAuthorSheets **grown = lexbor_realloc(r->author, cap * sizeof *grown);
+
+        CHECK(grown != NULL, "css-cascade-pass-oom: the record's author sheet sets could not be grown");
+        r->author = grown;
+        r->author_cap = cap;
+    }
+    r->author[r->author_n++] = sheets;
+}
+
+void css_cascade_pass_author_park(struct CssAuthorSheets *sheets)
+{
+    DCHECK(sheets != NULL && !css_author_sheets_sealed(sheets),
+           "an author sheet set was parked as nothing or sealed");
+    cp_author_add(cp_held(), sheets);
+}
+
+void css_cascade_pass_author_hold(struct CssAuthorSheets *sheets)
+{
+    CssCascadeRecord *r = cp_held();
+
+    DCHECK(sheets != NULL && css_author_sheets_sealed(sheets),
+           "an author sheet set was offered to the record as nothing or open");
+    cp_author_add(r, sheets);
+    if (thread_work_residency_open() && css_cascade_pass_author_paid(css_author_sheets_root(sheets))) return;
+    DCHECK(!css_cascade_pass_author_paid(css_author_sheets_root(sheets)),
+           "a sheet set the record sealed before was sealed again outside a residency span; only a shed's "
+           "re-derivation builds a paid set twice");
+    if (r->paid_n == r->paid_cap) {
+        size_t cap = r->paid_cap ? r->paid_cap * 2 : 4;
+        const lxb_dom_node_t **grown = lexbor_realloc((void *)r->paid, cap * sizeof *grown);
+
+        CHECK(grown != NULL, "css-cascade-pass-oom: the record's paid roots could not be grown");
+        r->paid = grown;
+        r->paid_cap = cap;
+    }
+    r->paid[r->paid_n++] = css_author_sheets_root(sheets);
 }
 
 static bool cp_sheets_held(const CssCascadeRecord *r, const struct CssAuthorSheets *sheets);
@@ -451,12 +452,15 @@ void css_cascade_pass_match_hold(struct CssMatchResult *m)
     slot = cp_slot(r, css_match_result_element(m));
     DCHECK(slot->match == NULL, "a second match result was offered for an element the record already holds one "
                                 "for — its one caller asks before it builds");
-    DCHECK(slot->match_made == thread_work_residency_open(),
+    DCHECK(slot->match_paid == thread_work_residency_open(),
            "a match result was closed for an element whose closed result the record had released outside a "
            "residency span, or for an unpaid element inside one; a span re-derives only what the path paid for");
     slot->match = m;
-    DCHECK(slot->priced, "a match was held before its build stated its price");
-    slot->match_made = true;
+    /* The style ask is charged once per element and job, when its match closes, and a serve charges nothing: a
+       body that re-runs after a rest re-asks what it read, so a charge per serve would make the work depend on
+       where the rests fell. A residency span's re-derivation charges no flow (core/timing/thread_work.h). */
+    thread_work_charge(THREAD_WORK_STYLE_ASK, 1);
+    slot->match_paid = true;
     slot->pseudo_styled = css_match_result_pseudo_styled(m);
     g_match_built++;
 }
@@ -465,7 +469,7 @@ bool css_cascade_pass_pseudo_styled(const lxb_dom_element_t *el, lxb_css_selecto
 {
     CpElement *slot = cp_slot(cp_held(), (lxb_dom_element_t *)el);
 
-    DCHECK(slot->match_made && (unsigned)id < 32u,
+    DCHECK(slot->match_paid && (unsigned)id < 32u,
            "an element's pseudo-element bits were read before its author match closed in this job; read its style "
            "first, which builds the match");
     return (slot->pseudo_styled >> id) & 1u;
@@ -505,11 +509,11 @@ void css_cascade_pass_cascaded_hold(struct CssCascadedStyle *s)
     slot = cp_slot(cp_held(), css_cascaded_style_element(s));
     DCHECK(slot->cascaded == NULL, "a second cascaded style was offered for an element the record already holds "
                                    "one for — its one caller asks before it collects");
-    DCHECK(!slot->cascaded_made || thread_work_residency_open(),
+    DCHECK(!slot->cascaded_paid || thread_work_residency_open(),
            "a cascaded style the record had released was collected again outside a residency span; a shed's "
            "paid style is re-derived in one");
     slot->cascaded = s;
-    slot->cascaded_made = true;
+    slot->cascaded_paid = true;
     g_resolved++;
 }
 
@@ -627,7 +631,7 @@ lxb_dom_element_t *css_cascade_pass_initial_box(lxb_dom_element_t *el)
     pe->next = slot->pseudo;
     slot->pseudo = pe;
     slot = cp_slot(r, lxb_dom_interface_element(&pe->element));
-    slot->match_made = slot->cascaded_made = slot->priced = slot->paid = true;
+    slot->match_paid = slot->cascaded_paid = true;
     layout_job_commit_end(&commit);
     return lxb_dom_interface_element(&pe->element);
 }
@@ -641,7 +645,7 @@ lxb_dom_element_t *css_cascade_pass_restyled(lxb_dom_element_t *subject, uint32_
     bool same;
     size_t i;
 
-    DCHECK(slot->match_made, "a subject was restyled before its rules were matched");
+    DCHECK(slot->match_paid, "a subject was restyled before its rules were matched");
     for (pe = slot->pseudo; pe != NULL; pe = pe->next) {
         if (pe->restyled == NULL || pe->ordinal != ordinal) continue;
         same = pe->declared_n == n;
@@ -652,7 +656,7 @@ lxb_dom_element_t *css_cascade_pass_restyled(lxb_dom_element_t *subject, uint32_
             layout_job_commit_end(&commit);
             slot = cp_slot(r, lxb_dom_interface_element(&pe->element));
             cp_element_shed(slot);
-            slot->cascaded_made = false;
+            slot->cascaded_paid = false;
         }
         return lxb_dom_interface_element(&pe->element);
     }
@@ -661,9 +665,8 @@ lxb_dom_element_t *css_cascade_pass_restyled(lxb_dom_element_t *subject, uint32_
     pseudo_element_redeclare(pe, declared, n);
     pe->next = slot->pseudo;
     slot->pseudo = pe;
-    /* It has `subject`'s match, whose price is `subject`'s. */
-    slot = cp_slot(r, lxb_dom_interface_element(&pe->element));
-    slot->match_made = slot->priced = slot->paid = true;
+    /* It has `subject`'s match. */
+    cp_slot(r, lxb_dom_interface_element(&pe->element))->match_paid = true;
     layout_job_commit_end(&commit);
     return lxb_dom_interface_element(&pe->element);
 }
@@ -687,7 +690,6 @@ struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)
     if (r == NULL) return NULL;
     cp_valid(r);
     slot = cp_slot(r, el);
-    if (slot->match_made && !slot->paid) layout_cost_read_style(el);
     if (slot->style == NULL) {
         LayoutJobCommit commit;
 

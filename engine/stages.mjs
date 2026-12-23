@@ -2608,11 +2608,11 @@ function stepCostReading(a, b, q) {
            `still has even with no denomination to quote`;
   /* The turn's work against the slice: both in the engine's own unit, so the quotient is a function of the
      paths and the same on every host; the microsecond rows above price the same turns on this one. */
-  const perWork = b.serviceWork / b.steps;
+  const perWork = b.stepWork / b.steps;
   const frac = perWork / q.sliceWork;
   return `dispatch turns cost ${per.toFixed(0)} microsecond(s) of ${q.price} each over the whole run ` +
-         `(${b.stepUs} over ${b.steps} turns)${ivl}${phase}${reach}. In work they were served ` +
-         `${perWork.toFixed(0)} unit(s) each (${b.serviceWork} over ${b.steps}), ${frac.toFixed(2)} of the ` +
+         `(${b.stepUs} over ${b.steps} turns)${ivl}${phase}${reach}. In work they retired ` +
+         `${perWork.toFixed(0)} unit(s) each (${b.stepWork} over ${b.steps}), ${frac.toFixed(2)} of the ` +
          `${q.sliceWork}-unit cooperative slice.${over}. ` +
          (overFrac >= 0.5
            ? `Most turns reaching the slice means the loop makes about one choice per slice BY ` +
@@ -5715,16 +5715,17 @@ function pressureParityStages(bin, runs) {
    (engine/regimeparity.mjs's compareSlicing). A host turn every microsecond (`--host-turn-us 1`) moves no slice
    boundary, so its twin keeps the pick digest, the steps and the instance's work as well as the stand series and
    the steps' work. A slice of other work (`--slice-work`, at two odd sizes) moves where steps end, so its twins keep
-   only what is a function of the members' paths, the stand series and the steps' work, and only between two runs that
-   drained: the service (solver/engine.h's two accounts) also has the layout that was computed and never read, which a rest
-   decides. Both kinds keep the units births retired (`twBirthUnits`), a part of the steps' work named apart. A
+   only what is a function of the members' paths, the stand series, the steps' work and the service (the steps' work,
+   births' collector shares included, solver/engine.c's engine_collect_slice), and only between two runs that
+   drained. Both kinds keep the units births retired (`twBirthUnits`), a part of the steps' work named apart. A
    difference is a DEFECT: something moved where a slice or a turn ended. */
 const SLICE_TWIN_WORKS = [7919, 31013];
 const SLICE_TWIN_HOST_TURN = { what: "a host turn every microsecond", args: ["--host-turn-us", "1"],
                                rows: ["standSeries", "standMoves", "pickDigest", "steps", "stepWork", "twBirthUnits"],
                                retired: true, drained: false };
 const SLICE_TWINS_WORK = SLICE_TWIN_WORKS.map((n) => ({ what: `a slice of ${n} units`, args: ["--slice-work", String(n)],
-                                                        rows: ["standSeries", "standMoves", "stepWork", "twBirthUnits"],
+                                                        rows: ["standSeries", "standMoves", "stepWork", "serviceWork",
+                                                               "twBirthUnits"],
                                                         retired: false, drained: true }));
 /* `abort` takes the 31013 twin alone: at 7919 its statements are all answered before its frontier drains, so the
    fixture ends that twin with members live and the stage could only answer NOT ASKED. */

@@ -1336,12 +1336,7 @@ typedef enum { LB_SPAN_NONE = 0, LB_SPAN_PART, LB_SPAN_DONE } LbSpanState;
    distribution in `dist`, the extents (`extents` lines written into `partial`, the open one in `walk`, `top` the
    stacking position at it) and the span (`span_line`, `span_item` and the extreme so far). The key is held so a
    step needs no caller to restate it. */
-/* What of a fill is computed once and paid for apart (core/layout/layout_cost.h): its phases up to the measurement and up to
-   its lines, and the three walks over them. */
-typedef enum { LB_COST_MEASURE = 0, LB_COST_LINES, LB_COST_ATOMICS, LB_COST_EXTENTS, LB_COST_SPAN, LB_COST_N } LbCost;
-
 typedef struct LbFill {
-    LayoutCostNode cost[LB_COST_N];
     TextRunMeasure m;
     LbCollect      col;        /* live while `phase` is LB_FILL_COLLECT */
     TextRunFill    dist;       /* live while `phase` is LB_FILL_DISTRIBUTE */
@@ -1390,7 +1385,6 @@ typedef struct LbFill {
     CssPx          origin_top, origin_left, content_w;
     CssPx         *line_left, *line_w;
     bool           checks;     /* a dev build re-derives this fill; false for that re-derivation */
-    bool           second;     /* it is that re-derivation, which no path pays for */
     struct LbFill *check;      /* the re-derivation, from LB_FILL_CHECK until its extents are compared */
 } LbFill;
 
@@ -1402,7 +1396,6 @@ typedef struct LbEntry {
     bool               stated;
     double             px;      /* the stated width; 0 when not `stated` */
     LbFill            *fill;    /* owned, allocated apart so a consumer's pointer survives the table's growth */
-    LayoutCostNode     paid_cost[LB_COST_N];
     size_t             paid_atomics;
     bool               paid_extents, paid_span;
 } LbEntry;
@@ -1459,9 +1452,7 @@ static void lb_fill_init(LbFill *f, lxb_dom_element_t *style, BlockFlowRun run, 
     f->line_left = NULL;
     f->line_w = NULL;
     f->checks = checks;
-    f->second = !checks;
     f->check = NULL;
-    memset(f->cost, 0, sizeof f->cost);
     lb_collect_begin(&f->col, &f->m, style, run);
     f->phase = LB_FILL_COLLECT;
 }
@@ -1504,14 +1495,10 @@ static void lb_fill_restart(void *held)
     lxb_dom_element_t *style = f->style;
     BlockFlowRun run = f->run;
     LineBoxAvailableWidth avail = f->avail;
-    bool checks = f->checks, second = f->second;
-    LayoutCostNode cost[LB_COST_N];
+    bool checks = f->checks;
 
-    memcpy(cost, f->cost, sizeof cost);
     lb_fill_release(f);
     lb_fill_init(f, style, run, avail, checks);
-    f->second = second;
-    memcpy(f->cost, cost, sizeof cost);
 }
 
 /* One step's writes to fill `f`, after the step's last read (core/layout/layout_job.h's commit). */
@@ -1647,7 +1634,6 @@ void line_box_record_shed(LineBoxRecord *r)
            it has not had that walk asked (a banded fill holds facts from its lines). */
         e->paid_extents = e->fill->facts != NULL && e->fill->check == NULL;
         e->paid_span = e->fill->span == LB_SPAN_DONE;
-        memcpy(e->paid_cost, e->fill->cost, sizeof e->paid_cost);
         lb_fill_release(e->fill);
         free(e->fill);
         e->fill = NULL;
@@ -2003,26 +1989,9 @@ static bool lb_fill_band_pull(LbFill *f)
     return true;
 }
 
-/* One of a fill's parts, computed by `steps` where it is not `whole`, and read. A dev build's second derivation is no answer
-   of its own. */
-static bool lb_part_pull(LbFill *f, LbCost part, bool whole, bool (*steps)(LbFill *f))
-{
-    bool done = whole;
-
-    if (!whole) {
-        if (f->second) return steps(f);
-        if (f->cost[part] == 0) f->cost[part] = layout_cost_new(f->style);
-        layout_cost_open(f->cost[part]);
-        done = steps(f);
-        layout_cost_close(f->cost[part], done);
-    }
-    if (done && f->cost[part] != 0) layout_cost_read(f->cost[part]);
-    return done;
-}
-
 /* The fill's collection and the measurement's finishing walk, which no float and no width reads: the content the
    line boxes are filled from. False ("not yet") as `lb_fill_lines_pull`. */
-static bool lb_fill_measure_steps(LbFill *f)
+static bool lb_fill_measure_pull(LbFill *f)
 {
     if (f->phase == LB_FILL_COLLECT) {
         while (!lb_collect_done(&f->col)) {
@@ -2049,7 +2018,6 @@ static bool lb_fill_measure_steps(LbFill *f)
             LB_FILL_COMMIT(f, text_run_measure_finish_step(&f->m));
             layout_job_line_items_charge(1);
         }
-        if (!f->second) text_run_measure_cost_styles(&f->m);
     }
     return true;
 }
@@ -2107,18 +2075,9 @@ static bool lb_fill_justify_pull(LbFill *f)
     return true;
 }
 
-static bool lb_fill_measure_pull(LbFill *f)
+static bool lb_fill_lines_pull(LbFill *f)
 {
-    return lb_part_pull(f, LB_COST_MEASURE,
-                        f->phase > LB_FILL_WALK || (f->phase == LB_FILL_WALK && text_run_measure_finish_done(&f->m)),
-                        lb_fill_measure_steps);
-}
 
-static bool lb_fill_lines_pull(LbFill *f);
-static bool lb_fill_extents_pull(LbFill *f);
-
-static bool lb_fill_lines_steps(LbFill *f)
-{
     if (!lb_fill_measure_pull(f)) return false;
     if (f->phase == LB_FILL_WALK) {
         if (!lb_fill_bands_ask(f)) return false;
@@ -2205,16 +2164,11 @@ static bool lb_fill_lines_steps(LbFill *f)
     return true;
 }
 
-static bool lb_fill_lines_pull(LbFill *f)
-{
-    return lb_part_pull(f, LB_COST_LINES, f->phase == LB_FILL_LINES, lb_fill_lines_steps);
-}
-
 /* §10.8's extent of every line box and §9.4.2's stacking position of each ("line boxes are stacked with no
    vertical separation"; a zero-height line box advances by nothing), one item per step. Published only once
    complete, because every reduction that reads one line's reads all of them. A dev build's second derivation
    is walked to its own extents and compared, then released. */
-static bool lb_fill_extents_steps(LbFill *f)
+static bool lb_fill_extents_pull(LbFill *f)
 {
     DCHECK(f->phase == LB_FILL_LINES, "CSS 2.2 §10.8's line box extents were taken before the fill's lines");
     if (f->facts == NULL && f->n != 0) {
@@ -2273,18 +2227,11 @@ static bool lb_fill_extents_steps(LbFill *f)
     return true;
 }
 
-static bool lb_fill_extents_pull(LbFill *f)
+/* The atomic inlines among the fill's items below `upto`, each asked for its walks. The scan holds its place in the
+   fill, so each item is looked at once whichever caller asks and however often it rests; an atomic whose walk was
+   deferred stays at the cursor and is asked again. */
+static bool lb_fill_atomics_pull(LbFill *f, size_t upto)
 {
-    return lb_part_pull(f, LB_COST_EXTENTS, (f->facts != NULL || f->n == 0) && f->check == NULL, lb_fill_extents_steps);
-}
-
-/* The atomic inlines among the fill's items, each asked for its walks. The scan holds its place in the fill, so each item is
-   looked at once however often it rests; an atomic whose walk was deferred stays at the cursor and is asked again. */
-static bool lb_fill_atomics_steps(LbFill *f)
-{
-    /* The item count is the partition's, which `text_run_fill_step` closes at the end of the collection. */
-    const size_t upto = f->n == 0 ? 0 : f->lines[f->n - 1].to;
-
     while (f->atomics < upto) {
         size_t i = f->atomics;
 
@@ -2292,29 +2239,20 @@ static bool lb_fill_atomics_steps(LbFill *f)
             METRIC_ADD(fill_rests, 1);
             return false;
         }
+        layout_job_line_items_charge(1);
         if (text_run_measure_item_is_atomic(&f->m, i) && !lb_atomic_ask(text_run_measure_item_style(&f->m, i)))
             return false;
         f->atomics++;
-        layout_job_line_items_charge(1);
     }
     return true;
 }
 
-static bool lb_fill_atomics_pull(LbFill *f)
-{
-    return lb_part_pull(f, LB_COST_ATOMICS, f->n == 0 || f->atomics >= f->lines[f->n - 1].to, lb_fill_atomics_steps);
-}
-
-static bool lb_span_steps(LbFill *f);
-static bool lb_span_pull(LbFill *f)
-{
-    return lb_part_pull(f, LB_COST_SPAN, f->span == LB_SPAN_DONE, lb_span_steps);
-}
+static bool lb_span_pull(LbFill *f);
 
 /* A paid fill's walks retaken as far as its job had taken them, in order of their dependence. */
-static bool lb_fill_rederive_pull(LbFill *f, bool atomics, bool extents, bool span)
+static bool lb_fill_rederive_pull(LbFill *f, size_t atomics, bool extents, bool span)
 {
-    return lb_fill_lines_pull(f) && (!atomics || lb_fill_atomics_pull(f)) && (!extents || lb_fill_extents_pull(f)) &&
+    return lb_fill_lines_pull(f) && lb_fill_atomics_pull(f, atomics) && (!extents || lb_fill_extents_pull(f)) &&
            (!span || lb_span_pull(f));
 }
 
@@ -2333,12 +2271,11 @@ static LbFill *lb_fill_rederive(LbEntry *e, lxb_dom_element_t *style, BlockFlowR
     f = lexbor_malloc(sizeof *f);
     CHECK(f != NULL, "out of memory re-deriving one inline formatting context's line boxes");
     lb_fill_init(f, style, run, avail, true);
-    memcpy(f->cost, e->paid_cost, sizeof f->cost);
     layout_job_commit_end(&commit);
     e->fill = f;
     thread_work_residency_begin();
     layout_job_drive_begin(&d);
-    while (!lb_fill_rederive_pull(f, atomics != 0, extents, span)) (void)block_flow_drive_deferred(&d);
+    while (!lb_fill_rederive_pull(f, atomics, extents, span)) (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
     thread_work_residency_end();
     DCHECKF(f->atomics == atomics && (f->facts != NULL || f->n == 0 || !extents) &&
@@ -2508,7 +2445,8 @@ bool line_box_atomics_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
         METRIC_ADD(fill_rests, 1);
         return false;
     }
-    return lb_fill_atomics_pull(f);
+    /* The item count is the partition's, which `text_run_fill_step` closes at the end of the collection. */
+    return lb_fill_atomics_pull(f, f->n == 0 ? 0 : f->lines[f->n - 1].to);
 }
 
 bool line_box_nth_line_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t nth,
@@ -2631,10 +2569,11 @@ static CssPx lb_widest_line(const TextRunMeasure *m, const TextRunLine *lines, s
    taller than anything in them. The walk is over the items, holds its place in the fill and is seeded at the
    content box's beginning corner, for the inline axis's reason. It reads the extents `line_box_extents_ask`
    took, which `lb_fill_facts` asserts. */
-static bool lb_span_steps(LbFill *f)
+static bool lb_span_pull(LbFill *f)
 {
     const LbLineFacts *facts;
 
+    if (f->span == LB_SPAN_DONE) return true;
     facts = lb_fill_facts(f, f->style);
     if (f->span == LB_SPAN_NONE) {
         f->span_lo = css_px(0.0);

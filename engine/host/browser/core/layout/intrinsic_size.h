@@ -36,7 +36,6 @@
 
 #include "core/css/css_length.h"
 #include "core/layout/block_flow.h"
-#include "core/layout/layout_cost.h"
 #include "core/layout/layout_question.h"
 #include "core/layout/table_box.h"
 
@@ -158,7 +157,6 @@ CssPx intrinsic_menu_list_label_width(lxb_dom_element_t *select);
 typedef struct {
     bool begun, answered, sized;
     bool pure;                   /* once `sized`: its computation made no context read */
-    LayoutCostNode ask_cost, sized_cost;   /* the walk's and the pair's nodes */
     lxb_dom_node_t *at;
     IntrinsicInlineSizes sizes;
 } IntrinsicSizeWalk;

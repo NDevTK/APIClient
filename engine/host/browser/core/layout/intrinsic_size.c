@@ -517,7 +517,6 @@ typedef struct {
 typedef struct {
     bool answered;
     bool rederive;               /* a paid key's answer, not yet re-derived (intrinsic_size_record_shed) */
-    LayoutCostNode cost;         /* its node (core/layout/layout_cost.h); a flex container's walk has its own two */
     uint64_t reads;              /* the context reads its own activations made (layout_job_context_taint); an
                                     answer with none is one no grid row context decided */
     IsMeasure *meas;             /* a run's or a label's measurement while begun and not released; owned */
@@ -535,7 +534,6 @@ typedef struct IsEntry {
     IsKind kind;
     lxb_dom_node_t *after, *end;    /* the run, for a run entry; NULL for a walk */
     IsHeld *held;                   /* owned */
-    LayoutCostNode paid_cost;
     uint64_t paid_reads;
 } IsEntry;
 
@@ -679,7 +677,6 @@ void intrinsic_size_record_shed(IntrinsicSizeRecord *r)
         DCHECK(e->held->meas == NULL && e->held->table == NULL,
                "an answered run or label entry still holds the state that computed it — its answer is two numbers");
         e->paid_reads = e->held->reads;
-        e->paid_cost = e->held->cost;
         free(e->held);
         e->held = NULL;
         METRIC_ADD(answers_shed, 1);
@@ -699,7 +696,6 @@ static IsHeld *is_paid_held(IntrinsicSizeRecord *r, size_t i)
     CHECK(h != NULL, "out of memory re-deriving one intrinsic inline size answer");
     h->rederive = true;
     h->reads = r->tab[i].paid_reads;
-    h->cost = r->tab[i].paid_cost;
     r->tab[i].held = h;
     return h;
 }
@@ -729,15 +725,10 @@ static IsHeld *is_shared_run(lxb_dom_element_t *el, IsKind kind, BlockFlowRun ru
 #define IS_ACTIVATION(h, done, steps) do {                    \
     LayoutJobReads reads_;                                    \
                                                               \
-    layout_cost_open((h)->cost);                              \
     layout_job_reads_begin(&reads_, &(h)->reads);             \
     (done) = (steps);                                         \
     layout_job_reads_end(&reads_);                            \
-    layout_cost_close((h)->cost, (done));                     \
-    if (done) {                                               \
-        (h)->answered = true;                                 \
-        layout_cost_read((h)->cost);                          \
-    }                                                         \
+    if (done) (h)->answered = true;                           \
 } while (0)
 
 /* A run answer no grid row context decided, held in the job's shared record as well, where every context
@@ -757,7 +748,6 @@ static void is_publish(lxb_dom_element_t *el, BlockFlowRun run, const IsHeld *h)
     CHECK(copy != NULL, "out of memory sharing one intrinsic inline size answer");
     copy->answered = true;
     copy->reads = h->reads;
-    copy->cost = h->cost;
     copy->sizes = h->sizes;
     if (s->used * 2 >= s->cap) is_record_grow(s);
     layout_job_commit_end(&commit);
@@ -794,17 +784,13 @@ static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
             h = r->tab[i].held != NULL ? r->tab[i].held : is_paid_held(r, i);
             if (h->answered || h->rederive) r->served++;
             else                            r->resumed++;
-            if (h->answered || h->rederive) {
-                if (h->reads != 0) layout_job_context_taint();
-                layout_cost_read(h->cost);
-            }
+            if ((h->answered || h->rederive) && h->reads != 0) layout_job_context_taint();
             return h;
         }
     }
     h = is_shared_run(el, kind, run);
     if (h != NULL) {
         r->served++;
-        layout_cost_read(h->cost);
         return h;
     }
     layout_job_commit_begin(&commit, NULL, NULL);
@@ -812,7 +798,6 @@ static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
     CHECK(h != NULL, "out of memory holding one intrinsic inline size measurement");
     if (r->used * 2 >= r->cap) is_record_grow(r);
     layout_job_commit_end(&commit);
-    if (kind != IS_ENTRY_FLEX) h->cost = layout_cost_new(el);
     i = is_key_probe(r->tab, r->cap, el, kind, run);
     r->tab[i].el = el;
     r->tab[i].kind = kind;
@@ -1208,7 +1193,6 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
         IS_COMMIT(h, text_run_measure_finish_step(&k->m));
         layout_job_line_items_charge(1);
     }
-    text_run_measure_cost_styles(&k->m);
     h->sizes.min_content = css_px_max(text_run_measure_min_content(&k->m), k->floats.min);
     h->sizes.max_content = css_px_max(text_run_measure_max_content(&k->m), k->floats.rows);
     /* §5.1's answer is two numbers, so the measurement is freed once they are read. */

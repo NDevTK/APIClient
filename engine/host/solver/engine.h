@@ -754,20 +754,9 @@ void engine_set_agent_program_done_hook(void (*hook)(JSContext *realm, bool ran,
    trusted zone's Level-1 order ranks a non-runnable engine last (-Infinity) and reads nothing else of this
    frontier's order: no flow weight crosses documents. */
 int engine_runnable(void);
-/* The instance's two accounts of engine work, lifetime counters never reset at a session boundary.
-   Retired: what its flows' paths cost. It moves a path's clock, coordinate and stand, the same on every host and at a replay.
-   Served: what the thread did for the flow that held it. The slice, a rest, the share, the turn, the site and Level 1, which
-   divides a document's novel value by it, count this one.
-   They differ by layout's and style's answers (core/layout/layout_cost.h). The flow that computes one is served as it does, and
-   a path retires what an answer cost when it reads it, so a path that reads what another flow computed moves its clock and is
-   served nothing. Work computed is work served: at every step's end served is retired, and computed, less paid (asserted).
-   `engine_service_work` is what is banked, between steps; the other two count what stands in the interpreter as well. */
+/* The engine work this instance's flows have retired over every slice: the service Level 1 divides a
+   document's novel value by. A lifetime counter, never reset at a session boundary. */
 int64_t engine_service_work(void);
-int64_t engine_work_retired(void);
-int64_t engine_thread_work(void);
-/* Whether a step of a flow is open: what is computed or read outside one (the host's own hit test or picture between two
-   slices) is on neither account. */
-bool engine_in_step(void);
 /* The modelled network latency in engine work: a network answer is due this far along its flow's reply clock past
    the point its request was sent, whole, whatever its size. Requests share nothing: several sent together are due
    together, as over one multiplexed connection of unlimited bandwidth, and one sent after another's answer is due a
@@ -869,6 +858,9 @@ long    engine_module_starts(void);
 int64_t engine_module_parse_bytes(void);
 /* Lifetime: the row compiles' work, paid from a body's record or run in a stint (a report). */
 int64_t engine_row_compile_work(void);
+/* The same counter plus the running flow's standing, unbanked count: the instance's whole retired work at this
+   instant, so a bracket's two readings differ by exactly the work done between them. */
+int64_t engine_work_retired(void);
 /* Issue a synchronous request only the host can answer (see engine.c) and return its id; the asking step
    machine returns JS_STEP_YIELD and the flow suspends until the answer lands while siblings run. The id is the
    rendezvous, never the request text: the answer is computed under the asking flow's world, so two identical
@@ -1427,9 +1419,9 @@ typedef struct {
        excludes the host's time between slices. `step_us / steps` against the slice separates a slice-bound loop
        from one given little thread time; take the slice from `@QUANTUM`, the artifact's own report. */
     int64_t step_us;
-    /* The engine work the same turns' paths retired, and what the instance was served (the two accounts above), so
-       `service_work / steps` against `@QUANTUM`'s `sliceWork` separates a slice-bound loop from one given little work; it is
-       the same on every host, while `step_us` prices it on this one. */
+    /* The engine work the same turns retired, the sum of the aging charges (flow_age_running), so `step_work /
+       steps` against `@QUANTUM`'s `sliceWork` separates a slice-bound loop from one given little work; it is
+       the same on every host, while `step_us` prices it on this one. `step_work <= service_work` is asserted. */
     int64_t step_work;
     int64_t service_work;
     /* The split of step_us: `slice_us` is the step's own bracket and `sched_us` everything else in the turn,

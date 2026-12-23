@@ -15,7 +15,6 @@
 
 #if defined(APICLIENT_DEV) && APICLIENT_DEV == 0
 #define APICLIENT_UNPRICED_OPEN() 0
-#define APICLIENT_UNPRICED_DEPTH() 0
 #else
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((weak)) _Thread_local int apiclient_unpriced_depth;
@@ -26,8 +25,6 @@ __attribute__((weak)) _Thread_local int apiclient_unpriced_depth;
 /* Whether a span is open on this thread. An assert's condition is itself a span, so an assert that no span is
    open is written DCHECK_PRICED, which reads this before it opens one. */
 #define APICLIENT_UNPRICED_OPEN() (apiclient_unpriced_depth != 0)
-/* How many are open, by which a computation made inside one tells its own work from a check of its own. */
-#define APICLIENT_UNPRICED_DEPTH() (apiclient_unpriced_depth)
 
 /* Closes the span APICLIENT_UNPRICED opened and hands its operand's truth through. */
 static inline int apiclient_unpriced_close(int held)

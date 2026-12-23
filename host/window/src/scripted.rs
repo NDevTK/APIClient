@@ -7,6 +7,7 @@
 //!   resize <width> <height>              the window's inner area, in pixels
 //!   move <x> <y>                         the pointer, in window pixels
 //!   press | release                      the primary button
+//!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms
 //!   close                                as the window's close button asks
 //! The window stands after the last line until the host closes it. Each cursor the pointer takes is written on stderr as
@@ -53,6 +54,13 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 modifiers: Modifiers::default(),
             })),
             ("press", 1) => acts.push(Act::Input(button(true))),
+            ("wheel", 3) => {
+                let d = |k: usize| f[k].parse::<i32>().map_err(|_| line.to_owned());
+                acts.push(Act::Input(Input::Wheel {
+                    delta: (d(1)?.into(), d(2)?.into()),
+                    modifiers: Modifiers::default(),
+                }));
+            }
             ("release", 1) => acts.push(Act::Input(button(false))),
             ("key", 4 | 5) => {
                 let key = |pressed: bool| Key {
@@ -210,6 +218,7 @@ mod tests {
                 Input::Key(k) => format!("key {} {} {}", k.key, k.key_code, k.pressed),
                 Input::PointerMoved { x, y, .. } => format!("move {x} {y}"),
                 Input::PointerButton { pressed, .. } => format!("button {pressed}"),
+                Input::Wheel { delta, .. } => format!("wheel {} {}", delta.0, delta.1),
                 _ => "another".to_owned(),
             });
             false
@@ -242,6 +251,7 @@ mod tests {
                     "move 5 6",
                     "button true",
                     "button false",
+                    "wheel 0 -120",
                     "closed"
                 ]
             );
@@ -251,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_scripts_acts_reach_the_shell_in_order() {
-        let script = "# the panel\nkey F12 F12 123\n\nresize 800 600\nmove 5 6\npress\nrelease\nwait 1\nclose\n";
+        let script = "# the panel\nkey F12 F12 123\n\nresize 800 600\nmove 5 6\npress\nrelease\nwheel 0 -120\nwait 1\nclose\n";
         // It returns, so the shell's close reached it: the script's last act was seen.
         run_scripted(script.as_bytes(), |w| Seen(Vec::new(), Some(w)));
     }
@@ -264,6 +274,7 @@ mod tests {
             "resize 0 5",
             "key F12",
             "press hard",
+            "wheel 5",
             "dance",
         ] {
             assert_eq!(parse(bad), Err(bad.to_owned()));

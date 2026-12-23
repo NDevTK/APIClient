@@ -843,13 +843,13 @@ bool scrolling_area_walk_done(const ScrollingAreaWalk *w)
     return w->n == NULL;
 }
 
-/* Each step visits one node, charged as a tree walk's node (core/timing/thread_work.h) once its origin answers: which
-   answers were held decides how often one is asked again. */
+/* Each step visits one node, charged as a tree walk's node (core/timing/thread_work.h) whether or not its origin
+   answers yet, since a retry visits it again: the walk's own work, beside the layout its asks charge, is what a
+   resting drive's allowance counts. */
 bool scrolling_area_walk_step(ScrollingAreaWalk *w)
 {
-    if (!sa_walk_fold(w)) return false;
     thread_work_charge(THREAD_WORK_DOM_WALK, 1);
-    return true;
+    return sa_walk_fold(w);
 }
 
 /* Named residual: css-overflow-3 §3.3's "Additional padding added to the scrollable overflow rectangle as

@@ -117,8 +117,6 @@
    3,694,100 words, 5.8 ns a word, over 0.222 us an opcode; one fixture's modular programs. What sets it is
    twStringDomainUs over twStringDomainWords on real sites' compositions. */
 #define THREAD_WORK_UNITS_PER_KI_DOMAIN_WORDS 27
-/* What a path pays for an answer of layout's, in units already. */
-#define THREAD_WORK_UNITS_PER_KI_LAYOUT_UNITS 1024
 /* A canvas's painting, per Ki pixels a stage of an operation passes over. A placeholder, not a value: 20 ns a pixel over
    0.222 us an opcode, from the operators' unit test alone. What sets it is a fit on real sites' canvases of the host's
    `canvas-raster` stretches against their CPU. */
@@ -150,8 +148,6 @@ typedef enum {
     THREAD_WORK_STRING_DOMAIN,  /* a string domain's search words (solver/concolic.c's composition) */
     THREAD_WORK_CANVAS_RASTER,  /* pixels a canvas's operations are painted over (core/canvas/canvas_flush.h's
                                    price of each, charged where it is recorded) */
-    THREAD_WORK_LAYOUT,         /* the units a path paid for layout's and style's answers when they reached it
-                                   (core/layout/layout_cost.h); the kinds above that compute one count their input alone */
     THREAD_WORK_SHEET_EMIT,     /* rules of a tree's sheets emitted for the cascade (core/css/css_author_sheets.c) */
     THREAD_WORK_N
 } ThreadWorkKind;
@@ -177,14 +173,10 @@ void thread_work_end(ThreadWorkSpan *s, ThreadWorkKind kind, uint64_t bytes);
    switch-in, as the baseline's work is. Inside an unpriced span (quickjs-unpriced.h: an assert's condition, a
    dev build's second derivation) it charges and counts nothing, and an allowance metering the same input
    (core/layout/layout_job.c's line items) neither counts nor spends, so a dev build retires the work a release
-   build does. While a layout answer is computed the units are the answer's (core/layout/layout_cost.h): the kind counts
-   its input, the flow is served them and its clock does not move. */
+   build does. */
 void thread_work_charge(ThreadWorkKind kind, uint64_t bytes);
 /* What thread_work_charge would retire for `bytes` of `kind`, charging nothing. */
 uint64_t thread_work_price(ThreadWorkKind kind, uint64_t bytes);
-
-/* The running path pays `units` for layout answers it reads (core/layout/layout_cost.h). */
-void thread_work_pay(uint64_t units);
 
 /* A residency span: work that re-derives what the running flow's path already paid for, after RAM pressure shed
    the record that held it (core/layout/layout_job.h's paid keys). While one is open a charge retires nothing on
@@ -210,7 +202,6 @@ typedef struct {
     uint64_t retired;   /* the thread's retired work at the outermost begin (quickjs.h's JSFlowWorkLedger) */
     int depth;
 } ThreadWorkAnalysis;
-bool thread_work_analysis_open(void);
 void thread_work_analysis_begin(ThreadWorkAnalysis *a);
 void thread_work_analysis_end(ThreadWorkAnalysis *a);
 

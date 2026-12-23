@@ -13,7 +13,6 @@
 #include "core/dom/element_view.h"
 #include "core/layout/containment.h"
 #include "core/css/css_cascade_pass.h"
-#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 
@@ -84,30 +83,21 @@ bool container_selector_unit_extent(lxb_dom_element_t *el, bool vertical, CssPx 
     DCHECK(out != NULL, "a container unit's extent was asked for with nowhere to put it");
     if (c == NULL) return false;
     /* §6.1.1 "Width: the width feature" and §6.1.2: the query container's content box. */
-    layout_cost_open_none();
     *out = used_value_content_px(c, vertical);
-    layout_cost_close_none();
     return true;
 }
 
-/* The extents a style is matched or computed with are read in no answer's scope (core/layout/layout_cost.h), since an
-   element's record answers its second reader with no read of them.
-   Named residual. Not covered: no path pays for the layout of a query container its styles alone read. Next diff builds: the
-   questions the extents were answered by as an account of the container's, paid with its style. Absence shows as units of
-   layout computed on a page with `@container` that no path is charged. */
 void container_selector_extents(lxb_dom_element_t *el)
 {
     lxb_dom_element_t *c;
 
     DCHECK(el != NULL, "a query container's extents were read for no element");
-    layout_cost_open_none();
     for (c = css_parent_element(el); c != NULL; c = css_parent_element(c)) {
         unsigned axes = cs_accepted_axes(c);
 
         if (axes & CONTAINER_AXIS_HORIZONTAL) (void)used_value_content_px(c, false);
         if (axes & CONTAINER_AXIS_VERTICAL) (void)used_value_content_px(c, true);
     }
-    layout_cost_close_none();
 }
 
 /* From the root down, so each ancestor's query containers, the ancestors above it, are asked before its own
@@ -126,8 +116,6 @@ bool container_selector_extents_ask(lxb_dom_element_t *el)
         if (n == cap) chain = layout_job_scratch_realloc(chain, (cap = cap ? cap * 2 : 16) * sizeof *chain);
         chain[n++] = c;
     }
-    if (n == 0) return true;
-    layout_cost_open_none();
     while (ready && n > 0) {
         unsigned axes;
 
@@ -140,7 +128,6 @@ bool container_selector_extents_ask(lxb_dom_element_t *el)
         if (ready) css_cascade_pass_containers_hold(c);
         n--;
     }
-    layout_cost_close_none();
     layout_job_scratch_free(chain);
     return ready;
 }
