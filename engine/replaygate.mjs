@@ -77,21 +77,41 @@ function shown(log) {
   }
   return at;
 }
-/* Fails the resumed run `r` where it asked for an address the uninterrupted runs `before` asked for, under marks
-   milder than any of theirs: the trusted zone would judge the request as the page's own. An address none of them asked for is counted, since a park can fall anywhere. */
-function heldToMarks(r, before) {
-  if (!r.ok || r.na) return r;
+/* The request the run `r` made under marks milder than any the runs `before` asked its address under, in words, or
+   null, and the count of addresses none of them asked for. */
+function milder(r, before) {
   const known = new Map();
-  let fresh = 0;
+  let fresh = 0, what = null;
   for (const b of before) for (const [url, marks] of shown(b.log)) known.set(url, [...(known.get(url) ?? []), ...marks]);
   for (const [url, marks] of shown(r.log)) {
     const stated = known.get(url);
     if (!stated) { fresh++; continue; }
     for (const m of marks) if (!stated.some((s) => s.every((v, i) => v <= m[i])))
-      return { ...r, ok: false, why: `${url} was asked for as ${m.map((v, i) => RANKS[i][v]).join(" ")}, milder than ` +
-                                     `the uninterrupted run ever asked` };
+      what ??= `${url} was asked for as ${m.map((v, i) => RANKS[i][v]).join(" ")}`;
   }
-  return { ...r, fresh };
+  return { what, fresh };
+}
+/* How far past the plain run's end the uninterrupted run goes on for a request a resumed run made under milder marks:
+   the plain run ends where its rows are answered, and the resumed one starts from worlds it had not run on. */
+const FURTHER = 16;
+/* Fails the resumed run `r` where it asked for an address the uninterrupted runs `before` asked for, under marks
+   milder than any of theirs: the trusted zone would judge the request as the page's own. A milder request sends the
+   uninterrupted run on past its end first, twice as far each time. An address none of them asked for is counted,
+   since a park can fall anywhere. */
+function heldToMarks(doc, r, before) {
+  if (!r.ok || r.na) return r;
+  const events = before[0].events, store = join(out, `${doc}.further.store`);
+  let m = milder(r, before);
+  for (let far = 2; m.what && far <= FURTHER; far *= 2) {
+    rmSync(store, { recursive: true, force: true });
+    const on = run(doc, "further", ["--cold-park", store, "--park-at-events", String(far * events)]);
+    if (on.timedOut) return { ...r, timedOut: true, ok: false, why: `${m.what}, and the uninterrupted run did not end` };
+    m = milder(r, [...before, on]);
+  }
+  rmSync(store, { recursive: true, force: true });
+  return m.what ? { ...r, ok: false, why: `${m.what}, milder than the uninterrupted run asked in ${FURTHER} times ` +
+                                          `its ${events} events` }
+                : { ...r, fresh: m.fresh };
 }
 /* Fails a resume by the writing build that refused a record, or read one back as something else. */
 function heldToBytes(r) {
@@ -129,7 +149,7 @@ for (const doc of docs) {
   const holds = (f) => existsSync(f) && statSync(f).size > 0;
   const parked = park.ok && holds(store);
   const resumed = (mode, ...extra) =>
-    parked ? heldToMarks(run(doc, mode, ["--cold-resume", store, ...extra, ...environmentArgs(park.log, store)]),
+    parked ? heldToMarks(doc, run(doc, mode, ["--cold-resume", store, ...extra, ...environmentArgs(park.log, store)]),
                          [plain, park])
     : park.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
     : { ok: false, rc: null, why: "not run: the park failed", log: "" };
