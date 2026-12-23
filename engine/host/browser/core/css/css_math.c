@@ -244,6 +244,13 @@ static void mth_multiply(Mth *m, const MthVal *a, const MthVal *b, MthVal *out)
     lxb_css_math_type_t ty = lxb_css_math_type_multiplied(&a->type, &b->type);
     MthVal kids[2] = { *a, *b };
 
+    /* A specified value keeps a product of two dimensions as written, as Chrome 159.0.8154.112 does (`calc(10px * 1em)`):
+       their units have no one canonical unit to be folded into. */
+    if (m->specified && a->node == NULL && b->node == NULL && !lxb_css_math_type_no_entries(&a->type) &&
+        !lxb_css_math_type_no_entries(&b->type)) {
+        *out = mth_node(m, MTH_NODE_PRODUCT, ty, kids, 2, NULL);
+        return;
+    }
     if (a->node != NULL || b->node != NULL) {
         const MthVal *sum = a->node != NULL ? a : b;
         const MthVal *k = a->node != NULL ? b : a;
@@ -336,7 +343,8 @@ static MthVal mth_invert(Mth *m, const MthVal *b)
     MthVal inv = *b;
 
     inv.type = lxb_css_math_type_invert(&b->type);
-    if (b->pct_term || b->node != NULL || b->unit[0] != '\0') return mth_node(m, MTH_NODE_INVERT, inv.type, b, 1, NULL);
+    if (b->pct_term || b->node != NULL || (m->specified && !lxb_css_math_type_no_entries(&b->type)))
+        return mth_node(m, MTH_NODE_INVERT, inv.type, b, 1, NULL);
     /* The reciprocal is taken raw and not through `css_px_div`, which asserts a non-zero divisor: §10.9.2
        defines division by zero ("Dividing a value by zero produces either +∞ or −∞, according to the standard
        sign rules"). The environment facts still ride the operand. */
