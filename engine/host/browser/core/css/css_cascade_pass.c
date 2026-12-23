@@ -46,6 +46,7 @@ typedef struct CpElement {
     uint8_t                   subtree_boxes;   /* css_cascade_pass_subtree_boxes_hold's answer plus one, 0 for none */
     uint8_t                   containing;      /* css_cascade_pass_containing_block_hold's case plus one, 0 for none, */
     lxb_dom_element_t        *containing_of;   /* and its element */
+    uint8_t                   sticky;          /* css_cascade_pass_sticky_hold's answer plus one, 0 for none */
     unsigned                  containers_asked;   /* one more than the sizing context css_cascade_pass_containers_hold
                                                      was last called in, 0 for none */
 } CpElement;
@@ -228,6 +229,7 @@ static void cp_element_restyle(CpElement *e)
     e->match_made = e->cascaded_made = e->paid = e->matched = false;
     e->subtree_boxes = 0;
     e->containing = 0;
+    e->sticky = 0;
     e->containers_asked = 0;
 }
 
@@ -664,8 +666,8 @@ void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned whic
     d->held |= 1u << which;
 }
 
-lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating,
-                                                  lxb_css_selector_pseudo_element_id_t id)
+lxb_dom_element_t *css_cascade_pass_scrollbar_part(lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id,
+                                                   uint32_t state)
 {
     CssCascadeRecord *r = cp_held();
     CpElement *slot = cp_slot(r, originating);
@@ -673,13 +675,20 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
     PseudoElement *pe;
 
     for (pe = slot->pseudo; pe != NULL; pe = pe->next)
-        if (pe->corresponding == NULL && pe->cell_first == NULL && pe->id == id) return lxb_dom_interface_element(&pe->element);
+        if (pe->corresponding == NULL && pe->cell_first == NULL && pe->id == id && pe->scrollbar_state == state)
+            return lxb_dom_interface_element(&pe->element);
     layout_job_commit_begin(&commit, NULL, NULL);
     pe = pseudo_element_create(originating, id);
     layout_job_commit_end(&commit);
+    pe->scrollbar_state = state;
     pe->next = slot->pseudo;
     slot->pseudo = pe;
     return lxb_dom_interface_element(&pe->element);
+}
+
+lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id)
+{
+    return css_cascade_pass_scrollbar_part(originating, id, 0);
 }
 
 lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent)
@@ -831,6 +840,19 @@ void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned whic
     DCHECK(which < UINT8_MAX, "a containing block's case does not fit its record");
     slot->containing = (uint8_t)(which + 1u);
     slot->containing_of = of;
+}
+
+bool css_cascade_pass_sticky_held(lxb_dom_element_t *el, bool *out)
+{
+    const CpElement *slot = cp_slot(cp_held(), el);
+
+    *out = slot->sticky == 2;
+    return slot->sticky != 0;
+}
+
+void css_cascade_pass_sticky_hold(lxb_dom_element_t *el, bool moved)
+{
+    cp_slot(cp_held(), el)->sticky = moved ? 2 : 1;
 }
 
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el)

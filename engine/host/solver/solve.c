@@ -55,6 +55,7 @@
 #include <unistd.h>   /* getentropy, the analysis marker's source */
 #include "core/dom/node_interface.h"   /* dom_document_create, where a Document is made */
 #include "core/html/html_parse.h"      /* html_parse_document, which owns the tokens it produces */
+#include "solver/hash_index.h"
 #include "solver/paged.h"
 #include "solver/reclaim.h"
 
@@ -167,6 +168,7 @@ typedef struct {
        the probe's arrival. `reached:0` beside `tried:N` says no breakout has re-executed as far as the sink.
        `turns` counts switch-ins of this search's candidate flows (solve_flow_begin), which tells a search never
        scheduled from one whose flows ran short of the sink. */
+    const char *id;   /* concolic_source_identity(src), read again for each report (row_holds) */
     char *src; char *root; int sink; int tried; int reached; int turns;
     SolveWriteSite at;
     int route;
@@ -396,11 +398,8 @@ typedef struct {
     char **op_log;
     int64_t *op_at, *op_sent;
     int op_n;
-    /* …and the documents it joined with their take clocks (flow.h's `join_log`, `join_at`), taken and released with
-       them (engine_join_route_owed). */
-    uint32_t *join_log;
-    int64_t *join_at;
-    int join_n;
+    /* …and the documents its path was handed (JOURNAL_JOIN), shared and released with them (engine_join_route_owed). */
+    Journal journal;
     /* …and where it performed the person's acts (act_replay_path_share). */
     PersonPath person;
     int cut_seeded;
@@ -1484,6 +1483,12 @@ static const char *sink_name(int sink) { return sink_class(sink)->name; }
 
 static int write_site_same(SolveWriteSite a, SolveWriteSite b) { return a.frames == b.frames && a.path == b.path; }
 
+/* Whether two sources are one to the product, two events of one sequence among them: their writes are routes of one search,
+   and a finding or a row of one is the other's. */
+static int same_source(const char *a, const char *b) {
+    return !strcmp(a, b) || !strcmp(concolic_source_identity(a), concolic_source_identity(b));
+}
+
 /* Whether `src` is of the sequence `id` names (concolic_source_sequence). */
 static int same_sequence(const char *src, const char *id) {
     char *other = concolic_source_sequence(src);
@@ -1614,10 +1619,16 @@ static Cand *search_at(const char *src, int sink, SolveWriteSite at, int route) 
     return NULL;
 }
 
-/* The first search for (source, class), whichever write it is at, or NULL: they share their delivery root. */
-static Cand *search_any(const char *src, int sink) {
+/* The first search for (source, class), whichever write it is at, or NULL: at `src` itself, which all share their delivery
+   root, or at any source that is one with it to the product (same_source). */
+static Cand *search_exact(const char *src, int sink) {
     for (int i = 0; i < g_pending_n; i++)
         if (g_pending[i].sink == sink && !strcmp(g_pending[i].src, src)) return &g_pending[i];
+    return NULL;
+}
+static Cand *search_any(const char *src, int sink) {
+    for (int i = 0; i < g_pending_n; i++)
+        if (g_pending[i].sink == sink && same_source(g_pending[i].src, src)) return &g_pending[i];
     return NULL;
 }
 
@@ -1819,7 +1830,7 @@ static int search_solved(const Cand *e) {
            "store is keyed by (class, source) and a search with no source could not be found in it, so the "
            "answer would be a confident `no` about a search that may well have fired");
     for (int i = 0; i < g_sinks_n; i++)
-        if (g_sinks[i].cls == e->sink && !strcmp(g_sinks[i].source, e->src)) return 1;
+        if (g_sinks[i].cls == e->sink && same_source(g_sinks[i].source, e->src)) return 1;
     return e->settled;
 }
 
@@ -1827,7 +1838,7 @@ static int search_solved(const Cand *e) {
 static int search_exhausted(const Cand *e) {
     if (e->settled) return 1;
     for (int i = 0; i < g_sinks_n; i++)
-        if (g_sinks[i].cls == e->sink && !strcmp(g_sinks[i].source, e->src)) return g_sinks[i].relies == 0;
+        if (g_sinks[i].cls == e->sink && same_source(g_sinks[i].source, e->src)) return g_sinks[i].relies == 0;
     return 0;
 }
 
@@ -2003,11 +2014,7 @@ static void cand_route_logs_free(Cand *e) {
     e->op_at = NULL;
     e->op_sent = NULL;
     e->op_n = 0;
-    free(e->join_log);
-    free(e->join_at);
-    e->join_log = NULL;
-    e->join_at = NULL;
-    e->join_n = 0;
+    journal_release(&e->journal);
     act_replay_path_release(&e->person);
 }
 
@@ -2118,18 +2125,20 @@ static void route_inputs_take(Cand *e) {
     e->route_in_asked = 1;
 }
 
-typedef struct { uint64_t serial; int cursor, acts; RouteWorth w; } WorthRead;
+typedef struct { uint64_t serial, src; int cursor, acts; RouteWorth w; } WorthRead;
 static WorthRead g_worth_read;
-static RouteWorth route_worth_of(const Flow *f) {
+/* What the running path is worth to a search of `src`. */
+static RouteWorth route_worth_of(const Flow *f, const char *src) {
     /* The last answer, for a path that writes often between two decisions. */
     WorthRead last = g_worth_read;
     const int cursor = decide_cursor(), acts = act_list_n(f);
+    const uint64_t of = hash_mix_text(HASH_SEED, src);
 
-    if (last.serial == f->serial && last.cursor == cursor && last.acts == acts) return last.w;
+    if (last.serial == f->serial && last.src == of && last.cursor == cursor && last.acts == acts) return last.w;
     last.w = (RouteWorth){ !act_list_drivable(f) ? ROUTE_NO_ACT : f->orphan ? ROUTE_DRIVEN : ROUTE_UNDRIVEN };
     last.w.rests = attack_rests(f, &last.w.inputs);
-    last.w.arms = concolic_attacker_arms();
-    last.serial = f->serial; last.cursor = cursor; last.acts = acts;
+    last.w.arms = concolic_attacker_arms(src);
+    last.serial = f->serial; last.src = of; last.cursor = cursor; last.acts = acts;
     g_worth_read = last;
     return last.w;
 }
@@ -2143,7 +2152,7 @@ static void routes_order(const Cand *e) {
         const Cand *c = &g_pending[i];
         int k = n;
 
-        if (c->sink != e->sink || c->at.frames != e->at.frames || c->at.path != e->at.path || strcmp(c->src, e->src)) continue;
+        if (c->sink != e->sink || c->at.frames != e->at.frames || c->at.path != e->at.path || !same_source(c->src, e->src)) continue;
         for (; k > 0 && route_worth_cmp(c->worth, g_pending[at[k - 1]].worth) < 0; k--) at[k] = at[k - 1];
         at[k] = i;
         n++;
@@ -2165,7 +2174,7 @@ static void cand_learn_path(Cand *e) {
     if (!e->reinject && search_solved(e)) return;   /* a solved search seeds no further candidates — see record_sink */
     /* A candidate's path rests on less than the one it replays, since what it delivers is decided. */
     if (e->reinject && f->cand_src) return;
-    worth = route_worth_of(f);
+    worth = route_worth_of(f, e->src);
     if (e->reinject) {
         if (route_worth_cmp(worth, e->worth) >= 0) return;   /* the route stands */
         cand_route_release(e);
@@ -2211,16 +2220,8 @@ static void cand_learn_path(Cand *e) {
                 CHECK(e->op_log[e->op_n] != NULL, "solve: OOM freezing a route's operation log");
             }
         }
-        DCHECK(e->join_log == NULL && e->join_at == NULL && e->join_n == 0,
-               "a search's join log was taken twice for one route");
-        if (f && f->join_log_n) {
-            e->join_log = reclaim_malloc((size_t)f->join_log_n * sizeof *e->join_log);
-            e->join_at = reclaim_malloc((size_t)f->join_log_n * sizeof *e->join_at);
-            CHECK(e->join_log != NULL && e->join_at != NULL, "solve: OOM freezing a route's join log");
-            memcpy(e->join_log, f->join_log, (size_t)f->join_log_n * sizeof *e->join_log);
-            memcpy(e->join_at, f->join_at, (size_t)f->join_log_n * sizeof *e->join_at);
-            e->join_n = f->join_log_n;
-        }
+        DCHECK(journal_n(&e->journal, JOURNAL_JOIN) == 0, "a search's journal was taken twice for one route");
+        if (f) journal_share_kind(&e->journal, &f->journal, JOURNAL_JOIN);
         if (f) act_replay_path_share(&e->person, &f->person, 0);
     }
     /* And the path's length, taken here where the path exists: it is what `runwayArms` reports, and record_sink
@@ -2278,8 +2279,8 @@ static void cand_learn_path(Cand *e) {
 
 /* The strings the detections read, each by its identity, class, call path and display shape, and the route of the
    search that reads it: a string of a shape already searched at its call path has that search's context. Open
-   addressing over a power-of-two capacity, `route` one past the ordinal; owned, released at solve_free. */
-typedef struct { uint64_t key; int route; } WriteShape;
+   addressing over a power-of-two capacity, `entry` one past the route's index in g_pending; owned, released at solve_free. */
+typedef struct { uint64_t key; int entry; } WriteShape;
 static WriteShape *g_shapes = NULL;
 static size_t g_shapes_n = 0, g_shapes_cap = 0;
 
@@ -2300,7 +2301,7 @@ static uint64_t write_shape_key(const char *src, int sink, SolveWriteSite at, co
 static WriteShape *write_shape_slot(uint64_t key) {
     size_t i = (size_t)key & (g_shapes_cap - 1);
 
-    while (g_shapes[i].route && g_shapes[i].key != key) i = (i + 1) & (g_shapes_cap - 1);
+    while (g_shapes[i].entry && g_shapes[i].key != key) i = (i + 1) & (g_shapes_cap - 1);
     return &g_shapes[i];
 }
 
@@ -2313,51 +2314,64 @@ static void write_shapes_grow(void) {
     g_shapes = reclaim_calloc(g_shapes_cap, sizeof *g_shapes);
     CHECK(g_shapes, "solve: OOM recording a write's shape");
     for (size_t i = 0; i < cap; i++)
-        if (old[i].route) *write_shape_slot(old[i].key) = old[i];
+        if (old[i].entry) *write_shape_slot(old[i].key) = old[i];
     free(old);
 }
 
+/* Whether search `e` has a run to come. */
+static int search_running(const Cand *e) { return search_pending(e) || e->compose_tag || cand_live(e) > 0; }
+
 /* The search a detection of `src` at `at` belongs to, whose value spells `shape`: the one that reads that shape at that
    call path already, on a route that rests on nothing the one whose path decided the same over the attackers' sources, or
-   else the shape's one route that rests on something, which it supersedes (cand_learn_path); else the last route there while it has seeded nothing and the detecting flow is the one that
-   froze it, which then freezes it again here, since a candidate passes every earlier write of its route on the way;
-   else the first one no detection opened (a resume made it), or a new one. NULL where the identity is solved and holds
-   none there. */
+   else the shape's one route that rests on something, which it supersedes (cand_learn_path); else the last route there while
+   it has seeded nothing and the detecting flow is the one that froze it, which then freezes it again here, since a candidate
+   passes every earlier write of its route on the way; else the first one no detection opened (a resume made it), or a new one.
+   Shapes and decisions are read as the sequence's where `src` is one event of it (concolic_event_normal). A route delivers at
+   the event its own path read, so another event's path is no replacement for it: it is one more sighting of a route that is
+   worth as much and has a run to come, and a new route otherwise. NULL for such a sighting, and where the identity is solved
+   and holds no search there. */
 static Cand *detection_search(const char *src, int sink, SolveWriteSite at, const char *shape, int *created) {
     const Flow *f = flow_running();
-    Cand *e, *last = NULL;
+    Cand *e = NULL, *last = NULL;
     WriteShape *w;
     int route = 0;
-    const RouteWorth worth = f ? route_worth_of(f) : (RouteWorth){ 0 };
-    const uint64_t spelled = write_shape_key(src, sink, at, shape);
+    const RouteWorth worth = f ? route_worth_of(f, src) : (RouteWorth){ 0 };
+    char *spelling = concolic_event_normal(shape, src);
+    const uint64_t spelled = write_shape_key(concolic_source_identity(src), sink, at, spelling ? spelling : shape);
     const uint64_t key = f && worth.rests == 0 ? (spelled ^ worth.arms ^ 0x100) * 1099511628211ULL : spelled;
 
+    free(spelling);
     write_shapes_grow();
     w = write_shape_slot(key);
-    if (w->route) return search_at(src, sink, at, w->route - 1);
-    if (key != spelled) {
-        const WriteShape *forced = write_shape_slot(spelled);
-
-        e = forced->route ? search_at(src, sink, at, forced->route - 1) : NULL;
-        if (e && e->worth.rests > 0) {
-            *w = (WriteShape){ key, forced->route };
-            g_shapes_n++;
-            return e;
-        }
+    if (w->entry) e = &g_pending[w->entry - 1];
+    else if (key != spelled && (w = write_shape_slot(spelled))->entry && g_pending[w->entry - 1].worth.rests > 0) {
+        e = &g_pending[w->entry - 1];
+        w = write_shape_slot(key);
+        *w = (WriteShape){ key, (int)(e - g_pending) + 1 };
+        g_shapes_n++;
     }
-    for (; (e = search_at(src, sink, at, route)) != NULL && e->opened; route++) last = e;
+    if (e && !strcmp(e->src, src)) return e;
+    if (e && (search_solved(e) || (search_running(e) && route_worth_cmp(worth, e->worth) >= 0))) return NULL;
+    e = NULL;
+    for (int i = 0; i < g_pending_n && !e; i++) {
+        Cand *c = &g_pending[i];
+
+        if (c->sink != sink || !write_site_same(c->at, at) || !same_source(c->src, src)) continue;
+        if (c->route >= route) route = c->route + 1;
+        if (strcmp(c->src, src)) continue;
+        if (c->opened) last = c;
+        else e = c;
+    }
     if (!e && solved(sink, src)) return last;
     if (!e && last && last->tried == 0 && search_seeds(last) && f && last->route_by == f->serial &&
         route_worth_cmp(worth, last->worth) <= 0) {
         cand_route_release(last);
         e = last;
-        route = last->route;
     }
     if (!e) e = sink_search(src, sink, at, route, created);
     w = write_shape_slot(key);
-    w->key = key;
-    w->route = route + 1;
-    g_shapes_n++;
+    if (!w->entry) g_shapes_n++;
+    *w = (WriteShape){ key, (int)(e - g_pending) + 1 };
     return e;
 }
 
@@ -2693,12 +2707,12 @@ static void search_settled(Cand *e) {
     Flow *m;
 
     for (int i = 0; i < g_pending_n; i++)
-        if (g_pending[i].sink == e->sink && !strcmp(g_pending[i].src, e->src)) {
+        if (g_pending[i].sink == e->sink && same_source(g_pending[i].src, e->src)) {
             g_pending[i].settled |= e->settled;
             search_close(&g_pending[i]);
         }
     for (int i = 0; (m = flow_at(i)) != NULL; i++)
-        if (m->cand_src && m->fire.kind == FIRE_SINK && !strcmp(m->cand_src, e->src) &&
+        if (m->cand_src && m->fire.kind == FIRE_SINK && same_source(m->cand_src, e->src) &&
             sink_class_of_name(fire_target_sink(&m->fire)) == e->sink)
             flow_retire_fitness(m);
 }
@@ -2831,7 +2845,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     int held = -1;
     const int relies = world_relies_on();
     for (int i = 0; held < 0 && i < g_sinks_n; i++)
-        if (g_sinks[i].cls == cls && !strcmp(g_sinks[i].source, source)) held = i;
+        if (g_sinks[i].cls == cls && same_source(g_sinks[i].source, source)) held = i;
     if (held >= 0 && relies >= g_sinks[held].relies) { free(acts); return; }
     if (g_sinks_n >= g_sinks_cap) { g_sinks_cap = g_sinks_cap ? g_sinks_cap * 2 : 8; g_sinks = realloc(g_sinks, (size_t)g_sinks_cap * sizeof(Finding)); CHECK(g_sinks, "solve: OOM @S store"); }
     Finding fresh, *f = &fresh;
@@ -2912,7 +2926,7 @@ static Cand *park_on_sender(const char *src, const char *root, int sink, SolveWr
 
     if (!e) e = sink_search(src, sink, at, 0, &created);
 
-    cand_learn_root(e, root);
+    if (!strcmp(e->src, src)) cand_learn_root(e, root);   /* another event of the sequence has its own */
     if (sender_demand_learn(e, &id)) novelty_credit(NOVELTY_SENDER, novelty_note(NOVELTY_SENDER, id));
     DCHECK(e->snd.n > 0, "a detection behind a pinned principal recorded no sender for its search");
     return e;
@@ -2971,29 +2985,27 @@ static void cosource_learn(void *ud, const char *src) {
     e->nco++;
 }
 
-/* Whether a detection of `src` at `at` is another sighting of a search that stands for it: one event of a sequence (a
-   listener's next message) hands its listener an unknown of its own, and the search is of the listener, the sink and the
-   write, whichever event reached them first. It is one while that search has a run to come or has fired; once it is over
-   with nothing fired, a later event's path is another way to the write, and opens the next search. The elements of a
-   list a String was split into are such a sequence (concolic_source_sequence): a page's loop over the cookies hands each
-   to one sink, and an earlier one opens its own, since a value that holds it alone is the shortest that gets there. */
-static int sighting_of_search(const char *src, int sink, SolveWriteSite at) {
+/* Whether a detection of `src` at `at` is another sighting of a search over an earlier element of the list a String was split
+   into (concolic_source_sequence): a page's loop over the cookies hands each element to one sink. It is one while that search
+   has a run to come or has fired; once it is over with nothing fired, a later element opens the next. An earlier one opens its
+   own, since a value that holds it alone is the shortest that gets there. */
+static int element_sighted(const char *src, int sink, SolveWriteSite at) {
     char *id = concolic_source_sequence(src);
     int sighting = 0;
 
     for (int i = 0; !sighting && i < g_sinks_n; i++) {
         const SolveWriteSite w = g_pending[g_sinks[i].search].at;
 
-        sighting = g_sinks[i].cls == sink && write_site_same(w, at) && strcmp(g_sinks[i].source, src) &&
+        sighting = g_sinks[i].cls == sink && write_site_same(w, at) && !same_source(g_sinks[i].source, src) &&
                    same_sequence(g_sinks[i].source, id);
     }
     for (int i = 0; !sighting && i < g_pending_n; i++) {
         const Cand *e = &g_pending[i];
 
-        if (e->sink != sink || !e->opened || !write_site_same(e->at, at) || !strcmp(e->src, src) ||
+        if (e->sink != sink || !e->opened || !write_site_same(e->at, at) || same_source(e->src, src) ||
             !same_sequence(e->src, id) || !sequence_later(src, e->src))
             continue;
-        sighting = search_pending(e) || e->compose_tag || cand_live(e) > 0;
+        sighting = search_running(e);
     }
     free(id);
     return sighting;
@@ -3003,10 +3015,9 @@ static int sighting_of_search(const char *src, int sink, SolveWriteSite at) {
 static void detect_open(const char *src, const char *root, const DetectIds *d) {
     Cand *e;
 
-    if (!d->pinned && !search_any(src, d->cls) && sighting_of_search(src, d->cls, d->at)) return;
+    if (!d->pinned && !search_any(src, d->cls) && element_sighted(src, d->cls, d->at)) return;
     e = d->pinned ? park_on_sender(src, root, d->cls, d->at) : add_pending(src, root, d->cls, d->at, d->shape);
 
-    DCHECK(e != NULL || solved(d->cls, src), "a detection opened no search for the identity that reached the sink");
     if (e) concolic_root_cobases(d->root, root, cosource_learn, e);
 }
 
@@ -4470,7 +4481,7 @@ int solve_recipe_member(const char *text, size_t len, const char *marker, const 
     for (int i = 0; i < SINK_CLASS_N; i++)
         if (!strcmp(SINKS[i].name, r->sink)) cls = i;
     for (int i = 0; i < r->payload.n; i++) slot |= r->payload.p[i].lit == NULL;
-    e = cls < 0 ? NULL : search_any(r->src, cls);
+    e = cls < 0 ? NULL : search_exact(r->src, cls);
     recipe_digest_hex(text, len, digest);
     *why = cls < 0 ? "the recipe names a sink class this build does not have"
          : !slot && cls != SINK_REQUEST ? "the recipe's payload carries no witness slot"
@@ -4951,7 +4962,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     if (!why) {
         f = engine_cut_arm(ctx, source_cut_standby(e->cut), e->reinject, e->deliv_log);
         engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
-        engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
+        engine_join_route_owed(f, &e->journal);
         act_replay_route_owed(f, &e->person);
         f->cand_src     = reclaim_strdup(e->src);
         f->cand_payload = reclaim_strdup(payload);
@@ -4973,7 +4984,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_again, e->chain_n,
                            payload);
     engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
-    engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
+    engine_join_route_owed(f, &e->journal);
     act_replay_route_owed(f, &e->person);
     flow_priced_take_route(f, e->route_priced);
     DCHECK_BORN_AS_FORK(e, f);
@@ -5473,7 +5484,7 @@ void solve_flow_retired(const Flow *f) {
    parked emit skips those. */
 static int solved(int cls, const char *src) {
     for (int i = 0; i < g_sinks_n; i++)
-        if (g_sinks[i].cls == cls && !strcmp(g_sinks[i].source, src)) return 1;
+        if (g_sinks[i].cls == cls && same_source(g_sinks[i].source, src)) return 1;
     return 0;
 }
 
@@ -5805,11 +5816,11 @@ const char *solve_take(JSContext *ctx) {
     return g_take_page;
 }
 
-/* The rows of the parked report. One identity (source, class) is one row, folded from its searches (one per write):
+/* The rows of the parked report. One identity (Cand's `id`, class) is one row, folded from its searches (one per write):
    the zone and the panel name a parked search by that pair. */
 static int row_holds(int i, int k) {
     return !g_pending[k].by_recipe && g_pending[k].sink == g_pending[i].sink &&
-           !strcmp(g_pending[k].src, g_pending[i].src);
+           !strcmp(g_pending[k].id, g_pending[i].id);
 }
 
 /* The first search of `i`'s row. */
@@ -5935,6 +5946,7 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         SearchTallies_at(&tally, (size_t)(e - g_pending))->unserved++;
         if (flow_cold(uf)) SearchTallies_at(&tally, (size_t)(e - g_pending))->cold++;
     }
+    for (int i = 0; i < g_pending_n; i++) g_pending[i].id = concolic_source_identity(g_pending[i].src);
     /* The live flows of each search, walked once. */
     for (int k = 0; k < flow_count(); k++) {
         Cand *e = flow_search(flow_at(k));
@@ -5950,6 +5962,7 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
 
         if (g_pending[i].by_recipe || solved(g_pending[i].sink, g_pending[i].src) || row_first(i) != i) continue;
         r = g_pending[row_furthest(i)];
+        r.src = g_pending[i].src;   /* the row's name stands while another route gets further */
         row_counts_clear(&r);
         for (int k = i; k < g_pending_n; k++) {
             if (!row_holds(i, k)) continue;

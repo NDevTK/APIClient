@@ -350,10 +350,6 @@ static void pending_mark_unaddressed(JSContext *ctx, JSValueConst e, JSValueCons
     pending_set(e, PEND_ADDRESS_URL, current);
 }
 
-/* The refusals a path took (flow.h's `decl_slot`, `decl_req`, `decl_why`). A park slot is the park's ordinal on its
-   path (pending_park_request), so a slot names one park of the path and a replay below its parked coordinate makes
-   that park again under the same slot. */
-
 /* The request a keyed park names, as `method url`. malloc'd, the caller's. */
 static char *decline_req_name(JSContext *ctx, JSValueConst e)
 {
@@ -404,88 +400,114 @@ static void engine_note_unsent(JSContext *ctx, JSValueConst e, int answered)
     JS_FreeValue(ctx, ov);
 }
 
-/* The index of the logged refusal of park `slot` on `f`'s path, or -1. */
-static int decline_log_find(const Flow *f, int64_t slot)
+static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k);
+static void host_send_key_free(ReplyRecordKey *k);
+
+/* The request a park with a slot names, as `method url`: a keyed park's by its own fields, a network send rendezvous's by
+   its operation's. malloc'd, the caller's. */
+static char *refused_req_name(JSContext *ctx, JSValueConst e)
 {
-    for (int i = 0; i < f->decl_log_n; i++)
-        if (f->decl_slot[i] == slot) return i;
-    return -1;
+    ReplyRecordKey k;
+    ThreadWorkAnalysis span;
+    JSValue ov;
+    const char *op;
+    char *out;
+
+    if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ) return decline_req_name(ctx, e);
+    ov = pending_get(e, PEND_OP);
+    op = JS_ToCString(ctx, ov);
+    CHECK(op != NULL, "engine: OOM naming a refused send");
+    /* What it is called by is the engine's own reading, which retires nothing of the path. */
+    thread_work_analysis_begin(&span);
+    host_send_key(ctx, op, &k);
+    thread_work_analysis_end(&span);
+    out = reclaim_malloc(strlen(k.method) + strlen(k.url) + 2);
+    CHECK(out != NULL, "engine: OOM naming a refused send");
+    sprintf(out, "%s %s", k.method, k.url);
+    host_send_key_free(&k);
+    JS_FreeCString(ctx, op);
+    JS_FreeValue(ctx, ov);
+    return out;
 }
 
-/* `f`'s path took the zone's refusal `why` of park `slot`, whose request is `req`. Copies both strings. */
-static void decline_log_push(Flow *f, int64_t slot, const char *req, const char *why)
+/* The refusal on `e` reaches `f`'s path: an input from here (JOURNAL_REFUSAL), named by the park's ordinal on the path,
+   which a replay below its parked coordinate makes again under the same one. A park whose address or method holds no
+   bytes is the engine's own refusal (pending_park_request), which a replay computes again.
+   Named residual. Not covered: a refused synchronous operation that is no network send, whose rendezvous takes no slot.
+   Next diff builds: a slot for every rendezvous, with the journal's operations. Absence shows as: a rebuilt path asking
+   the zone again for an operation it was refused. */
+static void refusal_comes(JSContext *ctx, Flow *f, JSValueConst e)
 {
-    int n = f->decl_log_n + 1;
-    int64_t *s;
-    char **r, **w;
+    const int64_t slot = pending_get_int(e, PEND_SLOT);
+    const JournalEntry *held;
+    JSValue reason;
+    const char *why;
 
-    /* Asked of the log before it grows: a realloc that moves the block frees the one `f->decl_slot` names. */
-    DCHECKF(slot > 0 && decline_log_find(f, slot) < 0 && req != NULL && why != NULL && *why,
-            "a refusal of park slot %lld was logged twice, for no park, or with no request or reason — a slot "
-            "names one park of the path, and a refusal is logged once, where the path takes it", (long long)slot);
-    s = reclaim_realloc(f->decl_slot, (size_t)n * sizeof *s);
-    CHECK(s != NULL, "engine: OOM logging a refusal the path took");
-    f->decl_slot = s;
-    r = reclaim_realloc(f->decl_req, (size_t)n * sizeof *r);
-    CHECK(r != NULL, "engine: OOM logging a refusal the path took");
-    f->decl_req = r;
-    w = reclaim_realloc(f->decl_why, (size_t)n * sizeof *w);
-    CHECK(w != NULL, "engine: OOM logging a refusal the path took");
-    f->decl_why = w;
-    f->decl_slot[f->decl_log_n] = slot;
-    f->decl_req[f->decl_log_n] = strdup(req);
-    f->decl_why[f->decl_log_n] = strdup(why);
-    CHECK(f->decl_req[f->decl_log_n] != NULL && f->decl_why[f->decl_log_n] != NULL,
-          "engine: OOM logging a refusal the path took");
-    f->decl_log_n = n;
-}
+    if (pending_get_int(e, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN ||
+        pending_get_int(e, PEND_METHOD_CLASS) == FETCH_METHOD_UNKNOWN)
+        return;
+    if (slot == 0) {
+        DCHECK(pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ,
+               "a refused park of an address holds no park slot — every such park takes one at its door");
+        return;
+    }
+    reason = pending_get(e, PEND_DECLINED);
+    why = JS_ToCString(ctx, reason);
+    CHECK(why != NULL, "engine: OOM reading a refusal the path takes");
+    held = journal_find(&f->journal, JOURNAL_REFUSAL, (uint64_t)slot);
+    if (held) {
+        DCHECKF(f->journal.foreign || !strcmp(why, held->text[1]),
+                "a replay was handed the refusal `%s` of park slot %lld, which its path's journal answers with `%s`",
+                why, (long long)slot, held->text[1]);
+    } else {
+        char *req = refused_req_name(ctx, e);
 
-/* A fork's half: the arm's path took the refusals its parent's took. */
-static void decline_log_fork(Flow *sib, const Flow *parent)
-{
-    DCHECK(sib->decl_log_n == 0, "a fork's arm already held a log of refusals taken");
-    for (int i = 0; i < parent->decl_log_n; i++)
-        decline_log_push(sib, parent->decl_slot[i], parent->decl_req[i], parent->decl_why[i]);
-    sib->decl_foreign = parent->decl_foreign;
+        journal_push(&f->journal, JOURNAL_REFUSAL,
+                     (JournalEntry){ .name = (uint64_t)slot, .due = engine_reply_clock(f), .text = { req, why } });
+        free(req);
+    }
+    JS_FreeCString(ctx, why);
+    JS_FreeValue(ctx, reason);
 }
 
 /* See engine.h. */
-void engine_decline_rebuilt(Flow *f, int64_t slot, const char *req, const char *why, bool foreign)
+void engine_refusal_rebuilt(Flow *f, int64_t slot, int64_t due, const char *req, const char *why, bool foreign)
 {
-    DCHECK(f != NULL, "a parked refusal names no flow");
-    f->decl_foreign = foreign;
-    decline_log_push(f, slot, req, why);
+    DCHECK(f != NULL && slot > 0 && journal_find(&f->journal, JOURNAL_REFUSAL, (uint64_t)slot) == NULL,
+           "a parked refusal names no flow or no park, or a park the flow's journal already answers");
+    f->journal.foreign = foreign;
+    journal_push(&f->journal, JOURNAL_REFUSAL,
+                 (JournalEntry){ .name = (uint64_t)slot, .due = due, .text = { req, why } });
 }
 
-/* The park `e` just made on `f` is one its path made and the zone refused, when `f`'s log names its slot: the logged
-   reason answers it, so the re-made request is never shown to the zone and the refusal lands at the park's due
-   point, where the recorded one landed. A logged slot is at most the parked coordinate's park count, so only a
+/* The park `e` just made on `f` is one its path made and the zone refused, when the path's journal names its slot: the
+   recorded reason answers it, so the re-made request is never shown to the zone and the refusal lands at the park's due
+   point, where the recorded one landed. A recorded slot is at most the parked coordinate's park count, so only a
    replay below that coordinate parks one again.
    Named residual. Not covered: a refusal another build's run took is answered only where this build counts the same
    parks before it, since a slot counts parks; elsewhere the park is a new request. Next diff builds: the refusal
    named by its request and that request's ordinal among the path's parks of it. Absence shows as: a member resumed
    under another build leaves its record at decide.c's dec_leave_path after a refused request. */
-static void decline_log_answer(JSContext *ctx, Flow *f, JSValueConst e)
+static void refusal_answer(JSContext *ctx, Flow *f, JSValueConst e)
 {
-    int i = decline_log_find(f, pending_get_int(e, PEND_SLOT));
+    const int64_t slot = pending_get_int(e, PEND_SLOT);
+    const JournalEntry *held = f->resume_armed ? journal_find(&f->journal, JOURNAL_REFUSAL, (uint64_t)slot) : NULL;
     char *req;
+    bool same;
 
-    if (i < 0) return;
-    req = decline_req_name(ctx, e);
-    if (f->decl_foreign && strcmp(req, f->decl_req[i])) {
-        free(req);
-        return;
-    }
-    DCHECKF(flow_in_prefix(f) || f->decl_foreign,
-            "a park at slot %lld, which this path's log of refusals names, was made by a flow not replaying below "
-            "its parked coordinate — slots only climb on a path, so the logged park is already behind it",
-            (long long)f->decl_slot[i]);
-    DCHECKF(!strcmp(req, f->decl_req[i]),
+    if (!held) return;
+    req = refused_req_name(ctx, e);
+    same = !strcmp(req, held->text[0]);
+    DCHECKF(same || f->journal.foreign,
             "a replay's park at slot %lld asks `%s` where its path's refused park asked `%s` — the replay below its "
             "parked coordinate re-executes the recorded path, so the same slot names the same request",
-            (long long)f->decl_slot[i], req, f->decl_req[i]);
+            (long long)slot, req, held->text[0]);
     free(req);
-    pending_set(e, PEND_DECLINED, JS_NewString(ctx, f->decl_why[i]));
+    if (!same) return;
+    DCHECKF(flow_in_prefix(f) || f->journal.foreign,
+            "a park at slot %lld, which this path's journal answers, was made by a flow not replaying below its parked "
+            "coordinate — slots only climb on a path, so the recorded park is already behind it", (long long)slot);
+    pending_set(e, PEND_DECLINED, JS_NewString(ctx, held->text[1]));
 }
 
 #if APICLIENT_DEV
@@ -597,37 +619,6 @@ static void reply_arrived(Flow *f, JSValueConst e);
    its record has not yet arrived (engine_trail_land). */
 static int trail_owed(JSValueConst e) {
     return pending_get_int(e, PEND_REPLY_ID) != 0 && !pending_get_int(e, PEND_HAVE_VALUE);
-}
-
-/* flow_decline_fork's half: `f`'s path takes the refusal on `e`, its reason `reason`. Only the zone's refusals are
-   inputs: a park whose address or method holds no bytes is the engine's own refusal (pending_park_request), which
-   a replay computes again, and a synchronous request's is keyed by its rendezvous (engine_provide's residual). A
-   replay re-takes a logged one. */
-static void decline_log_take(JSContext *ctx, Flow *f, JSValueConst e, JSValueConst reason)
-{
-    int64_t slot = pending_get_int(e, PEND_SLOT);
-    const char *why;
-    int i;
-
-    if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ ||
-        pending_get_int(e, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN ||
-        pending_get_int(e, PEND_METHOD_CLASS) == FETCH_METHOD_UNKNOWN)
-        return;
-    DCHECK(slot > 0, "a refused park of an address holds no park slot — every such park takes one at its door");
-    why = JS_ToCString(ctx, reason);
-    CHECK(why != NULL, "engine: OOM reading a refusal the path takes");
-    i = decline_log_find(f, slot);
-    if (i >= 0) {
-        DCHECKF(!strcmp(why, f->decl_why[i]),
-                "a replay took the refusal `%s` of park slot %lld, which its path's log answered with `%s`",
-                why, (long long)slot, f->decl_why[i]);
-    } else {
-        char *req = decline_req_name(ctx, e);
-
-        decline_log_push(f, slot, req, why);
-        free(req);
-    }
-    JS_FreeCString(ctx, why);
 }
 
 /* What Fetch's report timing states the entry `e` by when its reply lands (flow_report_timing): the initiator type
@@ -1055,7 +1046,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             free(up_url);
             return;
         }
-        decline_log_answer(ctx, f, e);
+        refusal_answer(ctx, f, e);
         free(up_url);
         return;
     /* §4.3 built the whole response inside this agent. It is the same reply record a host delivers and goes
@@ -1839,8 +1830,6 @@ static int host_entry_is_send(JSContext *ctx, JSValueConst e) {
     return send;
 }
 
-static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k);
-static void host_send_key_free(ReplyRecordKey *k);
 static JSValue host_request_entry_of(JSContext *ctx, Flow *f, uint32_t req, int *slot);
 
 /* The reply record `f`'s path took for its send rendezvous `e`, whose op is `op`, stamped on `e`, or 0: the
@@ -1915,7 +1904,7 @@ static uint32_t host_request_ask(JSContext *ctx, const char *op) {
        branch fork moves one and not the other. */
     pending_set_int(e, PEND_REQ, id);
     pending_set_int(e, PEND_REQ_HOST, id);
-    if (host_op_is_send(op)) (void)host_trail_recorded(ctx, f, e, op);
+    if (host_op_is_send(op) && !host_trail_recorded(ctx, f, e, op)) refusal_answer(ctx, f, e);
     JS_FreeValue(ctx, e);
     /* The machine's name is unique on its own register: engine_host_answered and engine_host_take search this
        flow only and return the first match, so two HOSTREQs under one name would hand one machine the other's
@@ -5073,7 +5062,6 @@ char *engine_flow_addressee(JSContext *ctx, Flow *f, const char *doc_name)
    third count: the arms a fork made that hold a question their parent held (engine_sibling_assemble copies the
    queue and the row tokens), which holders that engine_perform never attached to. */
 static long g_perform_asks, g_perform_attached, g_perform_inherited;
-static void join_fork(Flow *sib, const Flow *parent);
 
 void engine_perform_census(long *asks, long *attached, long *inherited)
 {
@@ -6045,7 +6033,7 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
     /* Named residual. Not covered: a streamed reply, a rendezvous answer other than a send's (engine_host_answer;
        engine_host_reply records a send's) and a rendezvous's refusal (engine_host_decline) leave no record, so a
        replay of a path that took one would send or ask again; an address-keyed refusal is the path's own record
-       (flow.h's `decl_slot`). Next diff builds: the streamed record at the body's end (solver/reply_body.c), then
+       (JOURNAL_REFUSAL). Next diff builds: the streamed record at the body's end (solver/reply_body.c), then
        the other two. Absence shows as: a returning member whose path took a streamed fetch lists that request to
        the host again; a rebuilt member whose path took a refused synchronous request leaves its path at decide.c's
        dec_leave_path. */
@@ -7562,7 +7550,16 @@ static int engine_land_due_now(JSContext *ctx, Flow *f) {
     DCHECK(f == flow_running(), "an answer was landed for a member not stepping");
     if (due == 0 || due > now || f->pc.reask_slot != 0 || act_replay_holds_answers(ctx, f)) return 0;
     /* One at a time: the act may come between two of them. */
-    while (!act_replay_holds_answers(ctx, f) && pending_land_due(f->pending, now, flow_work_seq_next)) f->answers_landed++;
+    while (!act_replay_holds_answers(ctx, f)) {
+        const int at = pending_land_due(f->pending, now, flow_work_seq_next);
+        JSValue e;
+
+        if (at < 0) break;
+        f->answers_landed++;
+        e = pending_entry(f->pending, at);
+        if (pending_entry_decline_fork_owed(e)) refusal_comes(ctx, f, e);
+        JS_FreeValue(ctx, e);
+    }
     return 1;
 }
 
@@ -7831,8 +7828,9 @@ static void engine_turn_begin(void) {
     flow_pull_begin();
 }
 static bool engine_turn_lasts(void) {
-    return !g_turn_repeats &&
-           flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0 < ENGINE_QUANTUM_WORK;
+    return (flow_running() && flow_short_of_park(flow_running())) ||
+           (!g_turn_repeats &&
+            flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0 < ENGINE_QUANTUM_WORK);
 }
 /* The holder forked at the call path the page's code stands on. */
 static void engine_turn_ask(JSContext *ctx) {
@@ -8188,8 +8186,10 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     /* And the operations the path took, which the arm's path took too; the arm owes what its parent owes. */
     perform_log_fork(sib, parent);
     /* And the joined documents, owed or taken, by the same reading, and the refusals the path took. */
-    join_fork(sib, parent);
-    decline_log_fork(sib, parent);
+    DCHECK(journal_n(&sib->journal, JOURNAL_JOIN) == 0 && journal_n(&sib->journal, JOURNAL_REFUSAL) == 0,
+           "a fork's arm already held a journal");
+    journal_share(&sib->journal, &parent->journal);
+    sib->joins_taken = parent->joins_taken;
     /* And the person's acts the path performed. */
     act_replay_path_share(&sib->person, &parent->person, parent->person.done);
     sib->person.yielded = parent->person.yielded;
@@ -8928,9 +8928,9 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
         DCHECK(flow_fork_homes_open(ctx, f, 0),
                "a decline fork was performed while the suspension cannot be cloned — flow_decline_fork_at refuses "
                "that state");
-        /* The refusal is an input of the path from here, logged before any arm is assembled, so every arm's path
-           holds it. */
-        decline_log_take(ctx, f, e, reason);
+        /* Before any arm is assembled, so every arm's path holds the refusal of a request that never had a due point to
+           land it at. */
+        refusal_comes(ctx, f, e);
         /* An unknown address's origin first: it decides whether the success arm below exists. */
         cross =pending_get_int(e, PEND_ADDRESS) != FETCH_ADDRESS_UNKNOWN ? -1
               : !flow_unaddressed_same_origin(ctx, f, e, in_program, in_job);
@@ -12569,8 +12569,7 @@ static void seed_baseline_call(void *ud, JSContext *ctx, JSJobFunc *fn, int argc
 static void seed_root_parse_task(Flow *f);
 static void seed_parse_task(Flow *f, JSValue *parse, JSTaskHandle handle);
 
-static int join_names(const Flow *f, uint32_t doc);
-static void join_q_push(Flow *f, uint32_t doc, int64_t due);
+static void join_owe(Flow *f, uint32_t doc, int64_t due);
 static void join_parse_task(Flow *f, const JoinedSeed *seed);
 
 /* A timeline minted from the baseline stands on the pre-boot state, so it owes what that state queued: the root's
@@ -12594,7 +12593,7 @@ static void engine_seed_root_flow(Flow *f) {
     if (!JS_IsUndefined(g_root_parse_task)) seed_root_parse_task(f);
     JS_BaselineCallsEach(JS_GetRuntime(g_sess_ctx), seed_baseline_call, f);
     for (int j = 0; j < g_joins_n; j++)
-        if (!join_names(f, g_joins[j].doc)) join_q_push(f, g_joins[j].doc, engine_reply_due(f));
+        join_owe(f, g_joins[j].doc, engine_reply_due(f));
 }
 
 /* The arrival slot a join's take lands in (decide_arrival_landed), keyed by the joined document's name: the
@@ -12616,110 +12615,63 @@ static const JoinedSeed *join_seed_of(uint32_t doc)
     return NULL;
 }
 
-/* Whether `f` is owed `doc` and has not taken it: queued, or past its replay's cursor in its log. */
+/* The join `f` takes next, the oldest its path was handed and has not taken, or NULL. */
+static const JournalEntry *join_next(const Flow *f)
+{
+    return f->joins_taken < journal_n(&f->journal, JOURNAL_JOIN) ? journal_at(&f->journal, JOURNAL_JOIN, f->joins_taken)
+                                                                 : NULL;
+}
+
+/* Whether `f` was handed `doc` and has not taken it. */
 static int join_owed(const Flow *f, uint32_t doc)
 {
-    for (int i = 0; i < f->join_q_n; i++)
-        if (f->join_q[i] == doc) return 1;
-    for (int i = f->join_done; i < f->join_log_n; i++)
-        if (f->join_log[i] == doc) return 1;
+    for (int i = f->joins_taken, n = journal_n(&f->journal, JOURNAL_JOIN); i < n; i++)
+        if (journal_at(&f->journal, JOURNAL_JOIN, i)->name == doc) return 1;
     return 0;
 }
 
-/* Whether `f` is owed `doc` or its path has taken it. A document joins an agent once (main.c's qjs_join), so a flow
-   holds at most one entry naming it. */
-static int join_names(const Flow *f, uint32_t doc)
+/* `f`'s path is handed the joined document `doc`, due at `due`, unless its journal holds it: a document joins an agent
+   once (main.c's qjs_join). Joins are taken in the order they came, so one is due no earlier than the one before it. */
+static void join_owe(Flow *f, uint32_t doc, int64_t due)
 {
-    for (int i = 0; i < f->join_q_n; i++)
-        if (f->join_q[i] == doc) return 1;
-    for (int i = 0; i < f->join_log_n; i++)
-        if (f->join_log[i] == doc) return 1;
-    return 0;
+    const int n = journal_n(&f->journal, JOURNAL_JOIN);
+    const int64_t last = n ? journal_at(&f->journal, JOURNAL_JOIN, n - 1)->due : 0;
+
+    DCHECK(doc != 0 && due > 0, "a timeline was handed a join naming no document, or one due before its clock");
+    if (journal_find(&f->journal, JOURNAL_JOIN, doc)) return;
+    journal_push(&f->journal, JOURNAL_JOIN, (JournalEntry){ .name = doc, .due = due > last ? due : last });
 }
 
-static void join_q_push(Flow *f, uint32_t doc, int64_t due)
-{
-    uint32_t *grown;
-    int64_t *dues;
-
-    /* Asked of the queue before it grows: a realloc that moves the block frees the one `f->join_q` names. */
-    DCHECK(doc != 0 && !join_names(f, doc), "a flow was owed a joined document twice, or one naming no document");
-    DCHECKF(due > 0 && (f->join_q_n == 0 || f->join_qdue[f->join_q_n - 1] <= due),
-            "a join was queued due at reply clock %lld — a due point lies past the clock, which only climbs",
-            (long long)due);
-    grown = reclaim_realloc(f->join_q, (size_t)(f->join_q_n + 1) * sizeof *grown);
-    CHECK(grown != NULL, "engine: OOM queueing a joined document onto a timeline");
-    f->join_q = grown;
-    dues = reclaim_realloc(f->join_qdue, (size_t)(f->join_q_n + 1) * sizeof *dues);
-    CHECK(dues != NULL, "engine: OOM queueing a joined document onto a timeline");
-    f->join_qdue = dues;
-    f->join_q[f->join_q_n] = doc;
-    f->join_qdue[f->join_q_n++] = due;
-}
-
-/* `f`'s path took `doc` with its reply clock at `at` (flow.h's `join_log`, `join_at`). */
-static void join_log_push(Flow *f, uint32_t doc, int64_t at)
-{
-    uint32_t *grown = reclaim_realloc(f->join_log, (size_t)(f->join_log_n + 1) * sizeof *grown);
-    int64_t *ats;
-
-    DCHECKF(at >= 0 && (f->join_log_n == 0 || f->join_at[f->join_log_n - 1] <= at),
-            "a join was logged at reply clock %lld — the clock only climbs from 0, and takes are logged in path "
-            "order", (long long)at);
-    CHECK(grown != NULL, "engine: OOM logging a join the path took");
-    f->join_log = grown;
-    ats = reclaim_realloc(f->join_at, (size_t)(f->join_log_n + 1) * sizeof *ats);
-    CHECK(ats != NULL, "engine: OOM logging a join the path took");
-    f->join_at = ats;
-    f->join_log[f->join_log_n] = doc;
-    f->join_at[f->join_log_n++] = at;
-}
-
-/* A fork's half: the arm is owed what its parent is owed and its path took what its parent's took. */
-static void join_fork(Flow *sib, const Flow *parent)
-{
-    DCHECK(sib->join_q_n == 0 && sib->join_log_n == 0, "a fork's arm already held joins");
-    for (int i = 0; i < parent->join_q_n; i++) join_q_push(sib, parent->join_q[i], parent->join_qdue[i]);
-    for (int i = 0; i < parent->join_log_n; i++) join_log_push(sib, parent->join_log[i], parent->join_at[i]);
-    sib->join_done = parent->join_done;
-}
-
-/* The document `f` takes next: the oldest its replay owes, else the oldest queued; 0 for none. */
-static uint32_t join_next(const Flow *f)
-{
-    if (f->join_done < f->join_log_n) return f->join_log[f->join_done];
-    return f->join_q_n ? f->join_q[0] : 0;
-}
-
-/* The reply clock that take waits for: the point its path took it at, or the queued one's due point; -1 for none. */
+/* The reply clock the next join waits for, -1 for none. */
 static int64_t join_point(const Flow *f)
 {
-    if (f->join_done < f->join_log_n) return f->join_at[f->join_done];
-    return f->join_q_n ? f->join_qdue[0] : -1;
+    const JournalEntry *e = join_next(f);
+
+    return e ? e->due : -1;
 }
 
 /* Whether the switched-in `f` takes a join at this boundary: the next once its reply clock has reached that point,
    its recorded slot is not ahead of the cursor (decide_arrival_ahead) and this session holds the document. */
 static int flow_join_due(const Flow *f)
 {
-    uint32_t doc = join_next(f);
+    const JournalEntry *e = join_next(f);
 
-    if (!doc || !join_seed_of(doc) || decide_arrival_ahead(JOIN_TAKEN, join_what(doc))) return 0;
-    return engine_reply_clock(f) >= join_point(f);
+    if (!e || !join_seed_of((uint32_t)e->name) || decide_arrival_ahead(JOIN_TAKEN, join_what((uint32_t)e->name))) return 0;
+    return engine_reply_clock(f) >= e->due;
 }
 
 /* Whether the next join waits for `f`'s clock alone: its point lies ahead of the clock and before the next answer's
    and the oldest routed record's due points, and its slot is not ahead of the cursor. */
 static int flow_join_clock_owed(const Flow *f)
 {
-    uint32_t doc = join_next(f);
-    int64_t at = join_point(f);
+    const JournalEntry *e = join_next(f);
+    const int64_t at = join_point(f);
 
-    if (!doc || !join_seed_of(doc)) return 0;
+    if (!e || !join_seed_of((uint32_t)e->name)) return 0;
     return at > engine_reply_clock(f) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
            routed_due(f) > at &&
-           !decide_arrival_ahead(JOIN_TAKEN, join_what(doc));
+           !decide_arrival_ahead(JOIN_TAKEN, join_what((uint32_t)e->name));
 }
 
 /* Lifetime: joins taken, and of those the ones a replay took again where its path had taken them. */
@@ -12731,37 +12683,27 @@ static long g_joins_taken, g_joins_replayed;
    slots here, at the boundary its path reached. */
 static void flow_join_take(Flow *f)
 {
-    const int replay = f->join_done < f->join_log_n;
-    const uint32_t doc = join_next(f);
+    const JournalEntry *e = join_next(f);
+    const uint32_t doc = e ? (uint32_t)e->name : 0;
     const JoinedSeed *seed = join_seed_of(doc);
 
     DCHECK(f == flow_running() && seed != NULL,
            "a join was taken by a flow not switched in, or naming a document this session never joined");
-    DCHECKF(!replay || !flow_in_prefix(f) || engine_reply_clock(f) == f->join_at[f->join_done],
-            "a rebuilt member re-took the join its path took at reply clock %lld at %lld — its replay met the "
-            "document's arrival at another boundary than its parked path did",
-            (long long)(replay ? f->join_at[f->join_done] : -1), (long long)engine_reply_clock(f));
-    if (!replay) {
-        memmove(f->join_q, f->join_q + 1, (size_t)(f->join_q_n - 1) * sizeof *f->join_q);
-        memmove(f->join_qdue, f->join_qdue + 1, (size_t)(f->join_q_n - 1) * sizeof *f->join_qdue);
-        f->join_q_n--;
-        join_log_push(f, doc, engine_reply_clock(f));
-    }
-    f->join_done++;
+    f->joins_taken++;
     flow_take_peer_marks(f, arrival_marks(seed->arrival, 0));
     navigable_root_take(g_sess_ctx, document_window_proxy(doc_realm(seed->doc)));
     join_parse_task(f, seed);
     decide_arrival_landed(JOIN_TAKEN, join_what(doc));
     g_joins_taken++;
-    if (replay) g_joins_replayed++;
+    if (flow_in_prefix(f)) g_joins_replayed++;
 }
 
 /* See engine.h. */
-void engine_join_rebuilt(Flow *f, const char *name, int64_t at, bool taken, bool owed)
+void engine_join_rebuilt(Flow *f, const char *name, int64_t due, bool taken)
 {
     const uint32_t doc = world_doc_intern(name);
 
-    DCHECK(f != NULL && name != NULL && *name && !join_names(f, doc),
+    DCHECK(f != NULL && name != NULL && *name && !journal_find(&f->journal, JOURNAL_JOIN, doc),
            "a parked join names no flow, no document, or one its flow already holds");
     /* A document of an earlier session: nothing has joined it to this agent yet, and a replay that reached its take
        would wait for it. */
@@ -12769,34 +12711,31 @@ void engine_join_rebuilt(Flow *f, const char *name, int64_t at, bool taken, bool
         DFAIL("a resumed member's recipe names a document joined to its agent in an earlier session — the zone "
               "provisions a resumed instance without re-joining it. Build: the zone re-joins each document a resumed "
               "recipe names, by its name, before the replay reaches the take");
-    if (owed) { join_q_push(f, doc, at); return; }
-    DCHECK(!taken || f->join_done == f->join_log_n,
-           "a rebuilt member's log holds a taken join after an owed one — a run re-takes its joins in take order");
-    join_log_push(f, doc, at);
-    if (taken) f->join_done = f->join_log_n;
+    DCHECK(!taken || f->joins_taken == journal_n(&f->journal, JOURNAL_JOIN),
+           "a restored member's journal holds a taken join after an owed one — a path takes its joins in the order they "
+           "came");
+    join_owe(f, doc, due);
+    if (taken) f->joins_taken++;
 }
 
-/* See engine.h. A route entry past what `f` holds is one the seed or the fork queued (every member is owed each join
-   the session holds), so it leaves the queue and becomes a take its replay owes at the route's clock. */
-void engine_join_route_owed(Flow *f, const uint32_t *docs, const int64_t *at, int n)
+/* See engine.h. A snapshot's arm was handed each join on its own timeline, and the route's stands for it. */
+void engine_join_route_owed(Flow *f, const Journal *route)
 {
-    DCHECK(f != NULL && f->join_log_n <= n && (n == 0 || (docs && at)),
-           "a candidate holds more joins taken than its route took");
-    for (int i = 0; i < f->join_log_n; i++)
-        DCHECK(f->join_log[i] == docs[i] && f->join_at[i] == at[i],
-               "a cut arm's joins taken are not a prefix of its route's — the route's path extends the snapshot's");
-    for (int i = f->join_log_n; i < n; i++) {
-        int q = 0;
+    Journal own = { 0 };
 
-        while (q < f->join_q_n && f->join_q[q] != docs[i]) q++;
-        DCHECKF(q < f->join_q_n, "a candidate's route took %s, which the candidate is not owed — the session holds "
-                                 "every document a route of it took, and each member is owed each one",
-                world_doc_name(docs[i]));
-        memmove(f->join_q + q, f->join_q + q + 1, (size_t)(f->join_q_n - q - 1) * sizeof *f->join_q);
-        memmove(f->join_qdue + q, f->join_qdue + q + 1, (size_t)(f->join_q_n - q - 1) * sizeof *f->join_qdue);
-        f->join_q_n--;
-        join_log_push(f, docs[i], at[i]);
+    DCHECK(f != NULL && route != NULL && f->joins_taken <= journal_n(route, JOURNAL_JOIN),
+           "a candidate holds more joins taken than its route was handed");
+    for (int i = 0; i < f->joins_taken; i++)
+        DCHECK(journal_at(&f->journal, JOURNAL_JOIN, i)->name == journal_at(route, JOURNAL_JOIN, i)->name,
+               "a cut arm's joins taken are not its route's first — the route's path extends the snapshot's");
+    journal_share_kind(&own, &f->journal, JOURNAL_JOIN);
+    journal_share_kind(&f->journal, route, JOURNAL_JOIN);
+    for (int i = 0, n = journal_n(&own, JOURNAL_JOIN); i < n; i++) {
+        const JournalEntry *e = journal_at(&own, JOURNAL_JOIN, i);
+
+        join_owe(f, (uint32_t)e->name, e->due);
     }
+    journal_release(&own);
 }
 
 /* Whether unstarted row `k` of `f`, still owed its bytes, was filed by a parser. HTML §4.12.1.1 files a
@@ -20861,7 +20800,7 @@ static void join_owe_every_flow(uint32_t doc, int flows)
         Flow *f = flow_at(i);
 
         if (f->restore) cold_restore_install(g_sess_ctx, f);   /* its records first, so its own joins lead */
-        if (!join_names(f, doc)) join_q_push(f, doc, join_due_now(f));
+        join_owe(f, doc, join_due_now(f));
         if (!flow_held(f)) flow_clear_host_owed(f);
     }
 }

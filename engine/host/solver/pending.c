@@ -711,7 +711,7 @@ void pending_order_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
     }
 }
 
-bool pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
+int pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
 {
     int n = pend_len(reg), i, at = -1, answered = 0, have_at = 0;
     int64_t best = 0, bound_due;
@@ -738,7 +738,7 @@ bool pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
         }
         JS_FreeValue(pend_ctx(), e);
     }
-    if (at < 0 || !answered) return false;
+    if (at < 0 || !answered) return -1;
     if (bound != 0 && pending_entry_ordinal(reg, at) == bound) {
         /* The bound's entry lands, and the bound with it. */
         cow_engine_write_begin();
@@ -755,7 +755,7 @@ bool pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
         pending_set_int(e, PEND_WORK_SEQ, (int64_t)(seq ? seq : next()));
     }
     JS_FreeValue(pend_ctx(), e);
-    return true;
+    return at;
 }
 
 /* Whether the entry of `slot` stands in `reg`, or, `unlanded`, stands with its due point ahead. */

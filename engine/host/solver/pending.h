@@ -809,14 +809,14 @@ JSValue pending_ready_next_asked_at(JSValueConst reg, int64_t *landed);
 void pending_restamp_answered(JSValueConst reg, uint64_t (*next)(void));
 /* A network answer reaches its flow at its due point on that flow's path (PEND_DUE), never when the zone wrote
    it, and a refusal the same way. `pending_land_due` lands the first of the entries due at or before `now`, and answers
-   whether it did, which it does not where the host has not answered that one: a private copy, its due cleared and an
+   its index, -1 where there is none or the host has not answered it: a private copy, its due cleared and an
    answer's arrival stamped by `next`, so it arrives after every task its flow queued before that point. `pending_answer_ahead` asks whether an
    answered entry has not landed yet; `pending_next_due` answers the earliest due point of an entry not yet landed
    that the host can still answer, has answered or has refused (0 for none); `pending_due_owed` whether a
    host-owed entry's due point is at or before `now`; `pending_next_due_owed` whether the entry pending_next_due
    reads is one the host still owes. In a world paced to real time (engine_clock_paced) an answer the host owes has no
    place yet: these pass it over, and it lands at the clock's own reading once given. */
-bool pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void));
+int  pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void));
 /* Whether the entry of ordinal `slot` (PEND_SLOT) stands in `reg`: its answer, landed or not, is not delivered yet. */
 bool pending_slot_stands(JSValueConst reg, int64_t slot);
 /* Whether it stands there with its answer not landed. */

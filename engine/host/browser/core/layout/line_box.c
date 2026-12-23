@@ -273,8 +273,7 @@ static LbExtent lb_raised(LbExtent e, CssPx s)
    this line being `m` from its own baseline. css-inline-3 §4.2.2's alignment baseline places it as Chrome
    155.0.8059.84 measures (Blink's InlineLayoutStateStack::ApplyBaselineShift): `text-top` puts the top of `m` at
    the parent's `A` above the parent's baseline, `text-bottom` its bottom at the parent's `D` below, and `middle`
-   its midpoint half the parent's x-height above (CSS 2.2 §10.8.1's `middle`, the x-height css-values-4
-   §6.1.1's assumed one). `m` is the box's aligned subtree on the line, descendants included, where CSS 2.2
+   its midpoint half the parent's x-height above (CSS 2.2 §10.8.1's `middle`). `m` is the box's aligned subtree on the line, descendants included, where CSS 2.2
    aligns "the box whose height is the 'line-height'". §4.2.3's baseline-relative shift is added after.
    Chrome gives a box's `alignment-baseline` no effect, so the five other `<baseline-metric>` values align as
    `baseline`. */
@@ -292,7 +291,7 @@ static CssPx lb_box_shift(lxb_dom_element_t *el, LbExtent m)
         parent = lb_box_parent(el);
         if (align == CSS_KEYWORD_TEXT_TOP) s = css_px_sub(css_font_ascent_px(parent), m.above);
         else if (align == CSS_KEYWORD_TEXT_BOTTOM) s = css_px_sub(m.below, css_font_descent_px(parent));
-        else s = css_px_sub(css_px_scale(css_font_size_px(parent), font_metrics_x_height_em() * 0.5),
+        else s = css_px_sub(css_px_scale(css_font_size_px(parent), font_metrics_x_height_em(css_first_available_font(parent)) * 0.5),
                             css_px_scale(css_px_sub(m.above, m.below), 0.5));
     }
     return css_px_add(s, lb_own_baseline_shift(el));

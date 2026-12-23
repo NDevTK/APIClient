@@ -194,6 +194,11 @@ void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned whic
 lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating,
                                                   lxb_css_selector_pseudo_element_id_t id);
 
+/* The part `id` of a scroll bar of `originating` that is in `state` (lxb_selectors_scrollbar_state_t), one record for each state,
+   held as those are. */
+lxb_dom_element_t *css_cascade_pass_scrollbar_part(lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id,
+                                                   uint32_t state);
+
 /* The instance of `corresponding` under `parent` (core/dom/pseudo_element.h), one record per pair held as those are. */
 lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent);
 
@@ -214,7 +219,8 @@ lxb_dom_element_t *css_cascade_pass_restyled(lxb_dom_element_t *subject, uint32_
    NULL. */
 struct PseudoElement *css_cascade_pass_anonymous_cell_known(lxb_dom_element_t *container, const lxb_dom_node_t *member, int kind);
 
-/* Whether a rule whose subject names `originating`'s pseudo-element `id` may apply to it, from its closed author
+/* Whether a rule whose subject names `originating`'s pseudo-element `id`, or `originating` where that is one of its own `id`,
+   may apply to it, from its closed author
    match (core/css/css_match_result.h's pseudo_styled bits, which also carry the UA origin's pseudo-element
    rules); its match is closed in this job (asserted). */
 bool css_cascade_pass_pseudo_styled(const lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id);
@@ -235,6 +241,10 @@ void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has);
    none), a function of the styles of the element and its ancestors and of the tree. */
 bool css_cascade_pass_containing_block_held(lxb_dom_element_t *el, unsigned *which, lxb_dom_element_t **of);
 void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned which, lxb_dom_element_t *of);
+
+/* The same for whether `el` generates a sticky box or is moved by one (core/layout/sticky_position.c), a function of the same. */
+bool css_cascade_pass_sticky_held(lxb_dom_element_t *el, bool *out);
+void css_cascade_pass_sticky_hold(lxb_dom_element_t *el, bool moved);
 
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. Asking for it is reading `el`'s style
