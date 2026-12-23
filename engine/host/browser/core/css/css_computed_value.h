@@ -182,6 +182,10 @@ CssPerspective css_computed_perspective(lxb_dom_element_t *el);
    corner, percentages left unresolved, and a Z of 0. Borrowed from `el`'s computed style. */
 const CssTransformOrigin *css_computed_perspective_origin(lxb_dom_element_t *el);
 
+/* css-images-3 §4.6 "Positioning Objects: the object-position property"'s computed value of `el`, the same way: offsets
+   whose percentages are of the content box less the object. */
+const CssTransformOrigin *css_computed_object_position(lxb_dom_element_t *el);
+
 /* css-transforms-2 §5's computed `translate`, `rotate` or `scale` (`id`) of `el` as the one function §5 makes it
    equivalent to, borrowed from its computed style; NULL for `none`, which a value outside the grammar computes to. */
 const CssTransformFunction *css_computed_individual_transform(lxb_dom_element_t *el, CssPropertyId id);
