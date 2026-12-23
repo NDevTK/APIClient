@@ -1020,6 +1020,7 @@ typedef struct {
 } ShareClock;
 static ShareClock g_share_own, g_share_rest;   /* the page's own run and the rest; in the rest, proofs and worlds */
 static int64_t g_share_work[FLOW_SHARES_N], g_share_contended_work[FLOW_SHARES_N];   /* lifetime */
+static int64_t g_share_new_work;   /* lifetime: what the three were charged, replays left out */
 static uint64_t g_ix_seq;     /* the last treap sequence number flow_new gave a member; never reused */
 static Flow *g_owed_head;     /* the host-owed members, out of the index; see flow_owed_link */
 
@@ -3195,8 +3196,11 @@ static void flow_share_charge(int64_t us, int replay) {
     share_clock_charge(&g_share_own, us, replay);
     if (s != FLOW_SHARE_OBSERVED) share_clock_charge(&g_share_rest, us, replay);
     g_share_work[s] += us;
+    if (!replay) g_share_new_work += us;
     if (g_share_own.contended || (s != FLOW_SHARE_OBSERVED && g_share_rest.contended)) g_share_contended_work[s] += us;
 }
+
+int64_t flow_share_new_work(void) { return g_share_new_work; }
 
 void flow_share_spent(int64_t units) {
     DCHECK(g_running != NULL && units >= 0, "work of no path was charged to no share, or for less than nothing");
@@ -8646,7 +8650,7 @@ static void flow_count_plateau(FlowShare share, const Flow *seed, const FlowIxAn
    every iteration and pay a COW swap for an unchanged ranking. There is no number in it: a strictly
    better flow takes the thread at the next opcode. The seed is a live member (engine.c drops an incumbent the
    seeding paged out before asking), so it is read through its handle. */
-static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, FlowScan why) {
+static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, bool turn, FlowScan why) {
     FlowIxAnswer a;
     CHECK((unsigned)why < (unsigned)FLOW_SCAN_N,
           "engine: the order was asked through a scan entry not in solver/flow.h's list — the value is written only "
@@ -8659,11 +8663,6 @@ static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, F
     g_scan_weights[why] += a.weighed;
     g_ix_entries += a.entries;
     g_ix_asks++;
-    if (why == FLOW_SCAN_NEXT) {
-        DCHECK(exclude == NULL, "the dispatch ask skipped a member — its plateau rows count every never-dispatched "
-                                "member, and only the rival ask excludes");
-        flow_count_plateau(share, seed, &a, &g_ix_entries);
-    }
 #if APICLIENT_DEV
     /* The index's answer against a walk of every member, written stubs included, at a sampled cadence: one ask in
        1 + n/16 for a frontier of n members, so the walk costs at most about sixteen comparisons per ask amortized
@@ -8683,6 +8682,17 @@ static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, F
         oracle_fold(&g_oracle_walk_digest, want);
     }
 #endif
+    if (why == FLOW_SCAN_NEXT) {
+        DCHECK(exclude == NULL, "the dispatch ask skipped a member — its plateau rows count every never-dispatched "
+                                "member, and only the rival ask excludes");
+        /* A turn keeps its member against the order, so it answers neither of the plateau's questions. A seed that
+           waits on the host is out of the order, and its turn with it. */
+        if (turn && seed && seed->ix_in && a.best != seed && !flow_turn_yields(seed, a.best)) {
+            g_plateau_open = 0;
+            return (Flow *)seed;
+        }
+        flow_count_plateau(share, seed, &a, &g_ix_entries);
+    }
     return a.best;
 }
 
@@ -10080,20 +10090,24 @@ void flow_wfq_census(WfqCensus *out) {
 Flow *flow_best(void) { return flow_pick_walk(FLOW_SCAN_OTHER); }
 
 /* Which flow should hold the thread: the dispatch loop's pick, of the share that is due, defending the incumbent on a
-   tie inside its own share. A question that is not a dispatch asks only whether any member can run, so it moves no
-   share. */
-Flow *flow_next_to_run(const Flow *incumbent, FlowScan why) {
+   tie inside its own share and, while its turn lasts (`turn`), against a member above it by no more than
+   FLOW_TURN_MARGIN. A question that is not a dispatch asks only whether any member can run, so it moves no share. */
+Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why) {
     const FlowShare share = why == FLOW_SCAN_NEXT ? flow_share_dispatch()
                           : g_ix_n[FLOW_SHARE_OBSERVED] > 0 ? FLOW_SHARE_OBSERVED
                           : g_ix_n[FLOW_SHARE_PROOF] > 0 ? FLOW_SHARE_PROOF : FLOW_SHARE_EXPLORED;
 
-    return flow_pick(share, incumbent && incumbent->at->share == share ? incumbent : NULL, NULL, why);
+    return flow_pick(share, incumbent && incumbent->at->share == share ? incumbent : NULL, NULL, turn, why);
+}
+
+bool flow_turn_yields(const Flow *held, const Flow *rival) {
+    return flow_weight(rival) - flow_weight(held) > FLOW_TURN_MARGIN;
 }
 
 /* Who the incumbent defends against: its own share's order with the incumbent taken out rather than seeded in, since
    the hook applies the strict comparison itself; seeded, it would answer `cur` and compare a flow with itself. The
    other share's turn comes where the quantum ends, at the pick. */
-Flow *flow_rival_of(const Flow *cur) { return flow_pick(cur->at->share, NULL, cur, FLOW_SCAN_RIVAL); }
+Flow *flow_rival_of(const Flow *cur) { return flow_pick(cur->at->share, NULL, cur, false, FLOW_SCAN_RIVAL); }
 
 
 Flow *flow_worst(const Flow *exclude) {
