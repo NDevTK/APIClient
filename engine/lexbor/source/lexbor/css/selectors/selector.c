@@ -291,6 +291,7 @@ static void
 lxb_css_selector_destroy_pseudo_class_function(lxb_css_selector_t *selector,
                                                lxb_css_memory_t *mem)
 {
+    lexbor_str_t *name;
     lxb_css_selector_anb_of_t *anbof;
     lxb_css_selector_pseudo_t *pseudo;
 
@@ -299,17 +300,23 @@ lxb_css_selector_destroy_pseudo_class_function(lxb_css_selector_t *selector,
     switch (pseudo->type) {
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_CURRENT:
             break;
+
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_DIR:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_LANG:
+            name = pseudo->data;
+
+            if (name != NULL) {
+                lexbor_mraw_free(mem->mraw, name->data);
+                lexbor_mraw_free(mem->mraw, name);
+            }
             break;
 
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION__WEBKIT_ANY:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HAS:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST_CONTEXT:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_IS:
             lxb_css_selector_list_destroy_chain(pseudo->data);
-            break;
-
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_LANG:
             break;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NOT:
@@ -723,56 +730,62 @@ lxb_css_selector_serialize_ident(const lxb_char_t *data, size_t length,
     return LXB_STATUS_OK;
 }
 
+/* A type or attribute name, in lowercase as in Chrome 159.0.8154.112. HTML §4.16.2 "Case-sensitivity of selectors" matches
+   either so on an HTML element, and lxb_selectors_match folds the case of any other element's.
+   Named residual. Not covered: a sheet of an XML document, whose names keep their case. Next diff builds: the document's
+   kind given to the serializer and the matcher. Absence shows as: `P {}` in an XHTML document styling its `p`. */
+static lxb_status_t
+lxb_css_selector_serialize_name(const lexbor_str_t *name,
+                                lexbor_serialize_cb_f cb, void *ctx)
+{
+    size_t i;
+    lxb_char_t c;
+    lxb_status_t status;
+    lexbor_str_t lower = {0};
+
+    lower.data = lexbor_malloc(name->length + 1);
+    if (lower.data == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    for (i = 0; i < name->length; i++) {
+        c = name->data[i];
+        lower.data[i] = (c >= 'A' && c <= 'Z') ? (lxb_char_t) (c | 0x20) : c;
+    }
+
+    lower.data[i] = '\0';
+    status = lxb_css_selector_serialize_ident(lower.data, name->length, cb, ctx);
+    lexbor_free(lower.data);
+
+    return status;
+}
+
+/* CSSOM §5.2 "Serializing Selectors" for a type, universal or attribute selector's qualified name. A namespace is "*" or ""
+   (css/selectors/state.c); `*|` before a type is what no prefix says, no default namespace being declared, and `|` before an
+   attribute likewise. */
 static lxb_status_t
 lxb_css_selector_serialize_any(lxb_css_selector_t *selector,
                                lexbor_serialize_cb_f cb, void *ctx)
 {
     lxb_status_t status;
+    bool attribute = selector->type == LXB_CSS_SELECTOR_TYPE_ATTRIBUTE;
 
-    if (selector->ns.data != NULL) {
-        /* A "*" PREFIX IS THIS PARSER'S OWN LITERAL AND NOT AN IDENTIFIER, and CSSOM §5.2 asks for an
-           identifier only for a prefix that NAMES a namespace: the two namespace states build a
-           one-byte "*" by hand for `*|E` and for the universal selector, so escaping it would write `\*|E`
-           and change which elements the selector matches.
-           NAMED RESIDUAL — A PREFIX A PAGE WROTE AS `\*` IS INDISTINGUISHABLE FROM IT. WHAT IS NOT COVERED:
-           an escaped `\*` ident reaches `ns` as the same one byte this parser writes for the any-namespace
-           prefix, so it is emitted unescaped. WHAT THE NEXT DIFF BUILDS: a bit on lxb_css_selector_t set by
-           the two states that synthesize the literal, so the test is on how the prefix was PRODUCED rather
-           than on what it spells. HOW ITS ABSENCE WOULD SHOW, as an observation: a rule whose prefix was
-           written `\*|E` serializes as `*|E`, so it reads back through CSSOM naming any namespace and
-           matches elements the page's own selector excluded. */
-        if (selector->ns.length == 1 && selector->ns.data[0] == '*') {
-            lxb_css_selector_serialize_write(selector->ns.data,
-                                             selector->ns.length);
-        }
-        else {
-            status = lxb_css_selector_serialize_ident(selector->ns.data,
-                                                      selector->ns.length,
-                                                      cb, ctx);
-            if (status != LXB_STATUS_OK) {
-                return status;
-            }
-        }
-
+    if (selector->ns.data != NULL && attribute && selector->ns.length != 0) {
+        lxb_css_selector_serialize_write("*|", 2);
+    }
+    else if (selector->ns.data != NULL && !attribute && selector->ns.length == 0) {
         lxb_css_selector_serialize_write("|", 1);
     }
 
-    if (selector->name.data != NULL) {
-        /* CSSOM §5.2: "If this is a universal selector append "*" (U+002A) to s" — the standard reaches for
-           the literal rather than for an identifier, and so does this parser: a LXB_CSS_SELECTOR_TYPE_ANY
-           carries a hand-built one-byte "*" as its name. An element name, and the attribute name this entry
-           also
-           serves, are identifiers. */
-        if (selector->type == LXB_CSS_SELECTOR_TYPE_ANY) {
-            return cb(selector->name.data, selector->name.length, ctx);
-        }
-
-        return lxb_css_selector_serialize_ident(selector->name.data,
-                                                selector->name.length,
-                                                cb, ctx);
+    if (selector->type == LXB_CSS_SELECTOR_TYPE_ANY) {
+        return cb((const lxb_char_t *) "*", 1, ctx);
     }
 
-    return LXB_STATUS_OK;
+    if (selector->name.data == NULL) {
+        return LXB_STATUS_OK;
+    }
+
+    return lxb_css_selector_serialize_name(&selector->name, cb, ctx);
 }
 
 static lxb_status_t
@@ -937,19 +950,8 @@ lxb_css_selector_serialize_attribute(lxb_css_selector_t *selector,
         return status;
     }
 
-    if (attr->modifier != LXB_CSS_SELECTOR_MODIFIER_UNSET) {
-        switch (attr->modifier) {
-            case LXB_CSS_SELECTOR_MODIFIER_I:
-                lxb_css_selector_serialize_write("i", 1);
-                break;
-
-            case LXB_CSS_SELECTOR_MODIFIER_S:
-                lxb_css_selector_serialize_write("s", 1);
-                break;
-
-            default:
-                return LXB_STATUS_ERROR_UNEXPECTED_DATA;
-        }
+    if (attr->modifier == LXB_CSS_SELECTOR_MODIFIER_I) {
+        lxb_css_selector_serialize_write(" i", 2);
     }
 
     return cb((lxb_char_t *) "]", 1, ctx);
@@ -967,9 +969,8 @@ lxb_css_selector_serialize_pseudo_class_function(lxb_css_selector_t *selector,
                                                  lexbor_serialize_cb_f cb, void *ctx)
 {
     lxb_status_t status;
-    lxb_char_t *p, *end;
+    const lexbor_str_t *name;
     lxb_css_selector_pseudo_t *pseudo;
-    lxb_css_selector_contains_t *contains;
     const lxb_css_selectors_pseudo_data_func_t *pfunc;
 
     pseudo = &selector->u.pseudo;
@@ -982,18 +983,22 @@ lxb_css_selector_serialize_pseudo_class_function(lxb_css_selector_t *selector,
 
     switch (pseudo->type) {
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_CURRENT:
-            break;
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_DIR:
+            status = LXB_STATUS_OK;
             break;
 
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_DIR:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_LANG:
+            name = pseudo->data;
+            status = lxb_css_selector_serialize_ident(name->data, name->length, cb, ctx);
+            break;
+
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION__WEBKIT_ANY:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HAS:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST_CONTEXT:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_IS:
             status = lxb_css_selector_serialize_list_chain(pseudo->data,
                                                            cb, ctx);
-            break;
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_LANG:
             break;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NOT:
@@ -1018,22 +1023,6 @@ lxb_css_selector_serialize_pseudo_class_function(lxb_css_selector_t *selector,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_WHERE:
             status = lxb_css_selector_serialize_list_chain(pseudo->data,
                                                            cb, ctx);
-            break;
-
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_LEXBOR_CONTAINS:
-            contains = pseudo->data;
-            p = contains->str.data;
-            end = p + contains->str.length;
-
-            status = lxb_css_selector_serialize_escape_write(p, end, cb, ctx);
-            if (status != LXB_STATUS_OK) {
-                return status;
-            }
-
-            if (contains->insensitive) {
-                lxb_css_selector_serialize_write(" i", 2);
-            }
-
             break;
 
         default:

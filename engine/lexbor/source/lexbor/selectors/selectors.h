@@ -187,6 +187,11 @@ typedef struct {
                                              const lxb_selectors_predicate_t *pred, lexbor_str_t *out,
                                              void *ctx);
 
+    /* `:lang(arg)` or `:dir(arg)`, as `id` says: Selectors 4 7.1 and 7.2 leave an element's language and directionality to its
+       document language. */
+    bool (*element_text)(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_function_id_t id,
+                         const lexbor_str_t *arg, void *ctx);
+
     /* The shadow host of `root`, a node that is no element and has no parent, or NULL where it is no shadow root. */
     lxb_dom_node_t *(*shadow_host)(const lxb_dom_node_t *root, void *ctx);
 }
