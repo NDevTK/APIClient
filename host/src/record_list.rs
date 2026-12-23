@@ -562,7 +562,7 @@ impl RecordList {
                     COPY_FORMS
                         .iter()
                         .map(|(f, _)| *f)
-                        .filter(|f| record_detail::copy(r, *f).is_some())
+                        .filter(|f| record_detail::copy(r, *f, speakers).is_some())
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -697,11 +697,13 @@ impl RecordList {
     }
 
     /// The copy the person asked for put on the clipboard, as the row stands in `feed`; whether there was one.
-    pub fn copied(&mut self, feed: &Feed) -> bool {
+    pub fn copied(&mut self, feed: &Feed, speakers: &[Speaker]) -> bool {
         let (Some(form), Some(key)) = (self.copy.take(), self.shown()) else {
             return false;
         };
-        let text = feed.get(key).and_then(|row| record_detail::copy(row, form));
+        let text = feed
+            .get(key)
+            .and_then(|row| record_detail::copy(row, form, speakers));
         self.said = match text.map(|t| clipboard::write_text(clipboard::Selection::Clipboard, &t)) {
             Some(Ok(())) => "copied".to_owned(),
             Some(Err(why)) => format!("not copied: {why}"),
@@ -1223,7 +1225,7 @@ mod tests {
         has("q", "a");
         has("status", "200");
         has("cookies", "session");
-        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl);
+        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl, &[]);
         assert_eq!(
             copied.as_deref(),
             Some("curl --globoff 'https://a.test/orders?q=b%20c' \\\n  -H 'x-key: k1'")
