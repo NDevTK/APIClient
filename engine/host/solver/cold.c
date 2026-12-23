@@ -4417,7 +4417,9 @@ bool cold_park_write_members(size_t bytes)
         if (park_stored_bytes() > g_park_room && g_park_run.next > 0) {
             park_cut(&g_park_run.member.mark, f);
             g_park_run.left++;
+            continue;
         }
+        engine_park_give_back(f);
     }
     if (cold_park_bytes() != from) return false;   /* the end's walks take a rest of their own */
     cow_kinds_walk_end();
