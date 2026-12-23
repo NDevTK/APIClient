@@ -994,6 +994,12 @@ impl EngineProcess {
         self.unit_call(Call::SetSeen(seen.as_bytes().to_vec()))
     }
 
+    /// The pages that use what the root document stores (solver/state_chain.h's state_chain_set_readers). After `qjs_init`
+    /// and before `qjs_begin`.
+    pub fn qjs_set_readers(&mut self, lines: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetReaders(lines.as_bytes().to_vec()))
+    }
+
     /// The `data-intent` the person's newest act hit, empty for none: the element of the zone's chrome document
     /// the person acted on. The instance states it, so the caller checks it against the intents it wrote.
     pub fn qjs_person_hit_intent(&mut self) -> Result<Vec<u8>, EngineFailure> {

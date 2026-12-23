@@ -160,6 +160,16 @@ impl AttackPage<'_> {
                 };
                 ("attacker", format!("opens {address}{place}."))
             }
+            (Part::Act(s), _, Some("open")) if text(s, "address").is_some() => {
+                let page = text(s, "address").unwrap_or_default();
+                put("open", page.into());
+                if text(s, "window") == Some("same") {
+                    put("in", "same".into());
+                    ("attacker", format!("sends that window on to {page}."))
+                } else {
+                    ("attacker", format!("opens {page} in a new window."))
+                }
+            }
             (Part::Act(_), _, Some("open")) => {
                 put("open", address.into());
                 (

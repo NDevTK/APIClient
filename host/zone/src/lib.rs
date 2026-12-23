@@ -32,5 +32,6 @@ pub mod row_json;
 pub mod sent_body;
 pub mod shape;
 pub mod splits;
+pub mod state_chain;
 pub mod template;
 pub mod xhr_send;

@@ -119,6 +119,20 @@ fn act_step(act: &Value) -> Option<Step> {
                 format!("Click inside the frame {}", frames.join(" > "))
             })
         }
+        // engine.c's open_reader_act: a page of the site that uses what the one before it stored.
+        "open" if o.contains_key("address") => {
+            let page = get(o, "address").unwrap_or_default();
+            if get(o, "window").as_deref() == Some("same") {
+                Some(Step {
+                    actor: Attacker,
+                    text: format!("The attacker's page sends the window it opened to {page}"),
+                })
+            } else {
+                person(format!(
+                    "Click the attacker's page: its click opens {page} in a new window"
+                ))
+            }
+        }
         // engine.c's OPEN_AGAIN_ACT: the attacker's page opens the address only with transient activation.
         "open" => person("Click the attacker's page: its click opens the address again".to_owned()),
         _ => match cause(&kind, &get(o, "type").unwrap_or_default(), &at) {
@@ -337,6 +351,19 @@ mod tests {
             ]
         );
         assert_eq!(steps(Some("not json"), None), None);
+        let onward = |window: &str| {
+            let act = format!(
+                r#"[{{"kind":"open","target":"address","address":"https://v.test/b","window":"{window}"}}]"#
+            );
+            steps(Some(&act), None).unwrap().remove(0)
+        };
+        assert_eq!(onward("new").actor, Actor::Person);
+        assert!(
+            onward("new")
+                .text
+                .ends_with("opens https://v.test/b in a new window")
+        );
+        assert_eq!(onward("same").actor, Attacker);
         assert_eq!(steps(None, Some("{}")), None);
         let named = steps(None, Some(r#"[{"step":"open","address":"u","name":"n"}]"#)).unwrap();
         assert_eq!(
