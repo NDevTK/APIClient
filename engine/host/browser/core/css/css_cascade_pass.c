@@ -197,7 +197,7 @@ void css_cascade_record_shed(CssCascadeRecord *r)
 
         for (j = 0; j < r->elem_cap && !borrowed; j++)
             borrowed = r->elem[j].el != NULL && r->elem[j].match != NULL &&
-                       css_match_result_sheets(r->elem[j].match) == r->author[i];
+                       css_match_result_borrows(r->elem[j].match, r->author[i]);
         if (borrowed) r->author[k++] = r->author[i];
         else css_author_sheets_free(r->author[i]);
     }
@@ -244,6 +244,8 @@ bool css_cascade_record_is_held(void) { return layout_job_cascade() != NULL; }
 bool css_cascade_pass_transitions_apply(void) { return !cp_held()->after_change; }
 
 void css_cascade_input_written(void) { flow_running_cascade_written(); }
+
+void css_cascade_sheets_written(void) { flow_running_sheets_written(); }
 
 void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *file, int line)
 {
@@ -324,6 +326,19 @@ void css_cascade_pass_author_hold(struct CssAuthorSheets *sheets)
     r->paid[r->paid_n++] = css_author_sheets_root(sheets);
 }
 
+static bool cp_sheets_held(const CssCascadeRecord *r, const struct CssAuthorSheets *sheets);
+
+/* Whether the record holds every sheet set `m` borrows. */
+static bool cp_match_held(const CssCascadeRecord *r, const struct CssMatchResult *m)
+{
+    uint32_t n;
+    const CssMatchScope *scopes = css_match_result_scopes(m, &n);
+
+    for (uint32_t i = 0; i < n; i++)
+        if (!cp_sheets_held(r, scopes[i].sheets)) return false;
+    return true;
+}
+
 static bool cp_sheets_held(const CssCascadeRecord *r, const struct CssAuthorSheets *sheets)
 {
     size_t i;
@@ -368,7 +383,7 @@ void css_cascade_pass_match_hold(struct CssMatchResult *m)
     CpElement *slot;
 
     DCHECK(m != NULL && css_match_result_closed(m), "a match result was offered to the record as nothing or open");
-    DCHECK(cp_sheets_held(r, css_match_result_sheets(m)),
+    DCHECK(cp_match_held(r, m),
            "a match result was offered to the record under a sheet set the record does not hold — its layer "
            "nodes would be freed with that set while the result is served on");
     slot = cp_slot(r, css_match_result_element(m));
@@ -403,7 +418,7 @@ void css_cascade_pass_match_park(struct CssMatchResult *m)
     CpElement *slot;
 
     DCHECK(m != NULL && !css_match_result_closed(m), "a match result was parked as nothing or closed");
-    DCHECK(cp_sheets_held(r, css_match_result_sheets(m)),
+    DCHECK(cp_match_held(r, m),
            "a match result was parked under a sheet set the record does not hold — its layer nodes would be "
            "freed with that set while the build is parked");
     slot = cp_slot(r, css_match_result_element(m));

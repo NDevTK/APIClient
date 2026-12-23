@@ -8,11 +8,16 @@
 #include "core/crypto/secure_hash.h"   /* the predicate key's digest */
 #include "core/dom/attr_list.h"
 #include "core/dom/document.h"
+#include "core/dom/element_language.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/selector_match.h"
+#include "core/dom/shadow_root.h"
+#include "core/frame/fragment_scroll.h"
 #include "core/fullscreen/fullscreen.h"
+#include "core/html/control_pseudo_class.h"
 #include "core/html/custom_elements.h"
+#include "core/html/directionality.h"
 #include "core/html/focus.h"
 #include "core/html/html_dialog.h"
 #include "core/html/html_form.h"
@@ -134,9 +139,6 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
         return mouse_pointer_designates(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER ? MOUSE_POINTER_HOVER
                                                                                   : MOUSE_POINTER_ACTIVE, node);
     }
-    DCHECK(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL ||
-               id == LXB_CSS_SELECTOR_PSEUDO_CLASS_OPEN,
-           "lexbor asked the host about a pseudo-class HTML §4.16.3 does not define over an element state");
     /* `:open`: "details elements that have an open attribute", "dialog elements that have an open attribute",
        "select elements that are a drop-down box and whose drop-down boxes are open" and "input elements that
        support a picker and whose pickers are open". No `select` here has a drop-down box (it is no component
@@ -147,13 +149,22 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
                lxb_dom_element_has_attribute(lxb_dom_interface_element((lxb_dom_node_t *)node),
                                              (const lxb_char_t *)"open", 4);
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN) return popover_open_matches(node);
-    /* `:modal`: "dialog elements whose is modal is true" and "elements whose fullscreen flag is true". Both
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET) {
+        realm = node->owner_document != NULL
+                    ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
+        return realm != NULL && fragment_scroll_target(realm) == node;
+    }
+    if (id != LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL && id != LXB_CSS_SELECTOR_PSEUDO_CLASS_FULLSCREEN &&
+        id != LXB_CSS_SELECTOR_PSEUDO_CLASS__WEBKIT_FULL_SCREEN)
+        return control_pseudo_class_matches(document_realm_of((lxb_dom_node_t *)node), (lxb_dom_node_t *)node, id);
+    /* `:fullscreen`: the elements whose fullscreen flag is set. `:modal`: "dialog elements whose is modal is true" and "elements whose fullscreen flag is true". Both
        are slots on the element's wrapper; an element with none was never made modal or fullscreened, and
        neither can one in a document with no active realm (each algorithm requires a fully active document). */
     wrap = node_wrap_peek(node);
     realm = node->owner_document != NULL
                 ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
     if (JS_IsUndefined(wrap) || realm == NULL) return false;
+    if (id != LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL) return fullscreen_flag_is_set(realm, wrap);
     return html_dialog_is_modal(realm, wrap) || fullscreen_flag_is_set(realm, wrap);
 }
 
@@ -607,7 +618,39 @@ bool selector_attr_value(const lxb_dom_attr_t *attr, const lxb_char_t **v, size_
     return true;
 }
 
-static const lxb_selectors_host_cb_t HOST_CB = { host_element_state, host_attr_value_read };
+static lxb_dom_node_t *host_shadow_host(const lxb_dom_node_t *root, void *ctx)
+{
+    (void)ctx;
+    return shadow_root_is(root) ? lxb_dom_interface_node(shadow_root_host(root)) : NULL;
+}
+
+/* `:lang()`: the element's language is the argument, or begins with it and a `-`, by ASCII case-insensitive comparison (the
+   |= Chrome 159.0.8154.112 applies, where Selectors 4 §7.2 has RFC 4647's extended filtering). `:dir()`: its directionality,
+   an argument that is neither keyword matching nothing. */
+static bool host_element_text(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_function_id_t id,
+                              const lexbor_str_t *arg, void *ctx)
+{
+    lxb_dom_element_t *el = lxb_dom_interface_element((lxb_dom_node_t *)node);
+    JSContext *realm;
+    const char *lang;
+    size_t n;
+
+    (void)ctx;
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_LANG) {
+        lang = element_language(el, &n);
+        return lang != NULL && n >= arg->length &&
+               lexbor_str_data_ncasecmp((const lxb_char_t *)lang, arg->data, arg->length) &&
+               (n == arg->length || lang[arg->length] == '-');
+    }
+    DCHECK(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_DIR,
+           "lexbor asked the host about a functional pseudo-class that is neither :lang() nor :dir()");
+    realm = document_realm_of((lxb_dom_node_t *)node);
+    return realm != NULL && arg->length == 3 &&
+           lexbor_str_data_ncasecmp((const lxb_char_t *)directionality_name(directionality_of(realm, el)), arg->data, 3);
+}
+
+static const lxb_selectors_host_cb_t HOST_CB = { host_element_state, host_attr_value_read, host_element_text,
+                                                 host_shadow_host };
 
 bool selector_match_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_id_t id)
 {
@@ -672,6 +715,27 @@ SelectorList *selector_list_compile(const char *sel)
     return sl;
 }
 
+bool selector_supported(const char *sel)
+{
+    lxb_css_parser_t *parser = lxb_css_parser_create();
+    lxb_css_selector_list_t *list;
+    bool is;
+
+    CHECK(parser != NULL && lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK,
+          "the CSS selector parser could not be initialised");
+    parser->selectors = lxb_css_selectors_create();
+    CHECK(lxb_css_selectors_init(parser->selectors) == LXB_STATUS_OK, "OOM asking whether a selector is supported");
+    list = lxb_css_selectors_parse(parser, (const lxb_char_t *)sel, strlen(sel));
+    is = list != NULL && list->next == NULL && !parser->selectors->dropped;
+    for (const lxb_css_selector_t *s = is ? list->first : NULL; s != NULL; s = s->next)
+        is = is && !(s->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT &&
+                     s->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNKNOWN_WEBKIT);
+    if (list != NULL) lxb_css_selector_list_destroy_memory(list);
+    parser->selectors = lxb_css_selectors_destroy(parser->selectors, true);
+    lxb_css_parser_destroy(parser, true);
+    return is;
+}
+
 void selector_list_destroy(JSContext *ctx, void *p)
 {
     SelectorList *sl = p;
@@ -725,15 +789,23 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
                                          out_undet);
 }
 
-bool selector_match_instance(lxb_dom_node_t *node, const lxb_dom_node_t *tree_root, const lxb_css_selector_list_t *list,
-                             lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet)
+bool selector_match_in(lxb_dom_node_t *node, const SelectorTree *in, const lxb_css_selector_list_t *list,
+                       lxb_css_selector_pseudo_element_id_t pseudo, lxb_css_selector_specificity_t *out_spec,
+                       SelectorUndet *out_undet)
 {
     bool hit;
 
-    DCHECK(tree_root != NULL && g_arena->tree_root == NULL, "a use element's instance was matched in no tree, or inside a match");
-    g_arena->tree_root = tree_root;
-    hit = selector_match_node(node, NULL, list, out_spec, out_undet);
+    DCHECK(g_arena->tree_root == NULL && g_arena->shadow_host == NULL && g_arena->slotted == NULL,
+           "a selector was matched in a tree that is not its element's own inside another match");
+    DCHECK((in->tree_root != NULL) + in->as_host + (in->slotted != NULL) <= 1,
+           "an element was matched as more than one of an instance, a shadow host and a slot");
+    g_arena->tree_root = in->tree_root;
+    g_arena->shadow_host = in->as_host ? node : NULL;
+    g_arena->slotted = in->slotted;
+    hit = selector_match_pseudo_element(node, NULL, list, pseudo, out_spec, out_undet);
     g_arena->tree_root = NULL;
+    g_arena->shadow_host = NULL;
+    g_arena->slotted = NULL;
     return hit;
 }
 

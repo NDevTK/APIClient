@@ -42,6 +42,7 @@
 #include "browser/core/mime/mime_type.h"             /* §7.4.5's computed type is a MIME type record */
 #include "browser/core/frame/ancestor_throttle.h"   /* whether a response may be shown in its frame */
 #include "browser/core/frame/navigable.h"
+#include "browser/core/editing/editing_behavior.h"   /* the names qjs_person_command takes */
 #include "browser/core/input/mouse_event_manager.h"   /* the intent qjs_person_hit_intent reads off the hit */
 #include "browser/core/dom/creation_name.h"   /* the element an act names */
 #include "browser/core/dom/node.h"
@@ -190,6 +191,10 @@ static size_t               g_paint_title_n;
 /* Whether that document was completely loaded (HTML §7.5.8) in the world the image was read in, read at the render
  * from the same standing world. */
 static int                  g_paint_loaded;
+
+/* The canvas colour of the frame the image is of (core/paint/document_paint.h's document_paint_canvas_color), white
+ * where no frame was painted. */
+static uint32_t             g_paint_canvas_color;
 
 /* The documents that joined this agent after it was rooted (`qjs_join`'s realms and trees), held because this
  * host gives them back: `qjs_teardown` frees exactly what `qjs_*` allocated. It answers no question about the
@@ -1477,6 +1482,18 @@ QJS_EXPORT void qjs_person_fragment(const char *url)
     engine_person_fragment(url);
 }
 
+/* The person chose the editing command of that name in the window's own menu: queued for the presented document's next
+   task boundary (engine_person_command). Host time, between steps, after qjs_begin. */
+QJS_EXPORT void qjs_person_command(const char *command)
+{
+    DCHECK_TAKES_ARRIVALS();
+    DCHECK(g_begun && g_observed_world, "the person's command was handed to an instance that does not run the person's "
+                                        "world, or before its frontier was seeded");
+    CHECK(command != NULL && editing_behavior_command_named(command) != EDITOR_NONE,
+          "the zone handed a command the editor does not have");
+    engine_person_command(command);
+}
+
 /* The person opened a finding's proof, the address this instance's document is loaded from: its witness's marker is
    watched for (solver/solve.h's solve_watch_proof). Stated after qjs_init and before qjs_begin. */
 QJS_EXPORT void qjs_watch_proof(const char *marker)
@@ -2142,6 +2159,7 @@ static const uint8_t *paint_document(JSContext *docctx)
     frame = docctx != NULL ? painted_frame_last(docctx) : NULL;
     g_paint_framed = frame != NULL;
     g_paint_loaded = docctx != NULL && document_completely_loaded(docctx);
+    g_paint_canvas_color = frame != NULL ? document_paint_canvas_color(frame) : 0xffffffu;
     {
         size_t n = 0;
         const char *t = frame != NULL ? document_paint_title(frame, &n) : "";
@@ -2350,6 +2368,13 @@ QJS_EXPORT int qjs_paint_loaded(void)
 {
     DCHECK(g_painted, "whether a picture's document was loaded was asked before one was rendered");
     return g_paint_loaded;
+}
+
+/* The canvas colour of the frame that picture is of, 0xRRGGBB, which the window shows where it has no pixel. */
+QJS_EXPORT unsigned qjs_paint_canvas_color(void)
+{
+    DCHECK(g_painted, "a picture's canvas colour was asked before one was rendered");
+    return g_paint_canvas_color;
 }
 
 QJS_EXPORT unsigned qjs_paint_title_bytes(void)

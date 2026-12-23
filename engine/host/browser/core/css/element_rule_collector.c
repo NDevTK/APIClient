@@ -23,11 +23,11 @@ static void erc_key(void *opaque, RuleKeyKind kind, const lxb_char_t *name, size
     c->key[c->keys++] = (ElementRuleKey){ kind, rule_key_hash(kind, name, len), name, len };
 }
 
-void element_rule_collector_begin(ElementRuleCollector *c, const lxb_dom_node_t *node, const lxb_dom_node_t *tree_root)
+void element_rule_collector_begin(ElementRuleCollector *c, const lxb_dom_node_t *node, const SelectorTree *in)
 {
     DCHECK(node->type == LXB_DOM_NODE_TYPE_ELEMENT, "style rules were collected for a node that is no element");
     c->node = node;
-    c->tree_root = tree_root;
+    c->in = in != NULL ? *in : (SelectorTree){ 0 };
     c->key = c->held;
     c->keys = 0;
     c->keys_cap = ELEMENT_RULE_KEYS_INLINE;
@@ -36,7 +36,9 @@ void element_rule_collector_begin(ElementRuleCollector *c, const lxb_dom_node_t 
     c->set = NULL;
     c->heap = NULL;
     c->heap_n = c->heap_cap = 0;
-    c->unknown = element_names_each(lxb_dom_interface_element((lxb_dom_node_t *)node), erc_key, c);
+    c->unknown = 0;
+    if (!c->in.as_host && c->in.slotted == NULL)
+        c->unknown = element_names_each(lxb_dom_interface_element((lxb_dom_node_t *)node), erc_key, c);
 }
 
 void element_rule_collector_end(ElementRuleCollector *c)
@@ -123,6 +125,15 @@ void element_rule_collector_open(ElementRuleCollector *c, const RuleSet *set, ui
     c->set = set;
     c->heap_n = 0;
     c->last = UINT32_MAX;
+    if (c->in.slotted != NULL || c->in.as_host) {
+        /* A host may match a selector filed under no key too, as `:is(:host, .a)` is; nothing else can name one. */
+        at = rule_set_kind(set, c->in.slotted != NULL ? RULE_KEY_SLOTTED : RULE_KEY_HOST, &n);
+        erc_bucket(c, at, n, rule);
+        at = rule_set_kind(set, RULE_KEY_UNIVERSAL, &n);
+        if (c->in.as_host) erc_bucket(c, at, n, rule);
+        erc_sink(c, 0);
+        return;
+    }
     for (uint32_t i = 0; i < c->keys; i++) {
         at = rule_set_bucket(set, c->key[i].kind, c->key[i].hash, c->key[i].name, c->key[i].len, &n);
         if (n != 0) erc_bucket(c, at, n, rule);
@@ -156,7 +167,7 @@ const RuleData *element_rule_collector_next(ElementRuleCollector *c)
         c->last = i;
         d = rule_set_at(c->set, i);
         if (d->hashes != 0) {
-            if (!c->filtered) selector_filter_init(&c->filter, c->node, c->tree_root);
+            if (!c->filtered) selector_filter_init(&c->filter, c->node, c->in.tree_root);
             c->filtered = true;
             if (selector_filter_rejects(&c->filter, rule_set_hashes(c->set, d), d->hashes)) continue;
         }

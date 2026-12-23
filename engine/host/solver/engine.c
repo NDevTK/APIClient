@@ -73,6 +73,7 @@
 #include "core/loader/script_fetch.h"   /* HTML §8.1.4.2: where a fetched body becomes a script's source text */
 #include "core/loader/import_map.h"   /* HTML §8.1.4.2's resolve a module integrity metadata */
 #include "core/loader/document_scripts.h"   /* §4.12.1.1's schedule, for engine_run's caller that states none */
+#include "core/editing/editor.h"          /* a command the person chose in the window's own menu */
 #include "core/frame/window_message.h"   /* the receiving half of a routed `windowproxy.post` */
 #include "core/html/user_activation.h"   /* the receiving half of a routed `useractivation.notify` */
 #include "core/events/message_port.h"    /* the receiving half of a routed `messageport.post` */
@@ -108,7 +109,6 @@
 #include "solver/novelty.h"     /* the identity set novelty_free gives back beside the @H surface */
 #include "solver/metrics.h"     /* the agent's metrics block, released with the agent */
 #include "solver/source_cut.h"  /* the snapshots a first read of an attacker source leaves */
-#include "solver/cow_audit.h"   /* a fixture run's check of each turn's writes to shared state */
 #include "check.h"
 #include "solver/pick_ledger.h"   /* the observer of every dispatch and its tenure */
 #include "solver/lineage.h"      /* the requests a tagged member's lineage parks */
@@ -1326,13 +1326,13 @@ int engine_presented(void) { return g_presented; }
    until the act is taken, as are a key's strings. */
 typedef enum {
     PRESENTED_POINTER, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
-    PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL, PRESENTED_FRAGMENT
+    PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL, PRESENTED_FRAGMENT, PRESENTED_COMMAND
 } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
     uint32_t doc;                                    /* a pointer act's or a wheel's document */
     EnginePointer pointer;
-    char  *records;                                  /* view state, or a fragment navigation's URL */
+    char  *records;                                  /* view state, a fragment navigation's URL, or a command's name */
     size_t records_len;
     int32_t delta;                                   /* a traversal */
     uint32_t display_call;                           /* a resize: the display reading it moves to */
@@ -7710,6 +7710,10 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
     g_fork_stood = forked;
 }
 
+static int64_t g_slice_walk;   /* the open slice's work that no path retires, defined beside `g_slice_work0` */
+/* What a fork costs, in engine work, on the open slice and the share of the member that makes it (docs/scheduler-
+   policy.md states how it was read). On no path's clock: a path that replays the decision makes no world. */
+#define FORK_WORK 64
 static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
                                              void *dec_blob, void *pin_blob, FlowPathMarks marks, int line);
 /* The arm's records are built inside a fork's assembly (JS_FlowAssembleBegin), so what they allocate draws no
@@ -7853,6 +7857,8 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     sib->close_req_asked = parent->close_req_asked;
     /* And its page epoch, which the bodies its parent's takes marked are read against (flow.h's `page_epoch`). */
     sib->page_epoch = parent->page_epoch;
+    sib->orphan_news = parent->orphan_news;
+    sib->orphan_walked = parent->orphan_walked;
     sib->persist_wrote = parent->persist_wrote;
     /* The arm continues its parent's timeline, so its parks are witnessed under the parent's tag (lineage.h). */
     sib->lineage = parent->lineage;
@@ -8090,6 +8096,10 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     DCHECK(sib->parked == NULL, "a freshly assembled arm already holds parked continuations");
     sib->parked = parked;
     flow_assembly_end(sib, parent);   /* the sibling is fully assembled: it may be paged like any other member */
+    if (parent == flow_running()) {
+        flow_share_spent(FORK_WORK);
+        g_slice_walk += FORK_WORK;
+    }
     DCHECK(g_genfork_n == 0,
            "a fork finished with generator-state swaps still stashed — the sibling's cloned gen_data was never "
            "recorded on its delta");
@@ -8544,13 +8554,9 @@ static int flow_fork_homes_open(JSContext *ctx, const Flow *f, int one_home) {
     return !f->in_compile && !(one_home && in_program && in_job);
 }
 
-/* The arrival slot of a not-ok reply's success arm (flow_reply_success_fork). */
-static const char REPLY_NOT_OK[] = "(a reply's status was not ok — the arm takes a reply no server sent)";
-
 /* The first reply whose success arm is owed (a `fetch()` answered, observed, not opaque, with a status that is not
-   ok, and neither arm taken yet), or -1 when there is none, the suspension cannot be cloned now, or a replay's record
-   takes the arm later: the zone may answer sooner than it did in the recording session. A session that does not
-   fork owes none: it is the person's own world, which keeps the reply the server sent. A read. */
+   ok, and neither arm taken yet), or -1 when there is none or the suspension cannot be cloned now. A read. A
+   session that does not fork owes none: it is the person's own world, which keeps the reply the server sent. */
 static int flow_reply_success_fork_at(JSContext *ctx, const Flow *f) {
     int n = pending_count(f->pending), i;
 
@@ -8565,7 +8571,7 @@ static int flow_reply_success_fork_at(JSContext *ctx, const Flow *f) {
               fetch_reply_type(ctx, v) != FETCH_REPLY_OPAQUE && !script_fetch_status_ok(fetch_reply_status(ctx, v));
         JS_FreeValue(ctx, v);
         JS_FreeValue(ctx, e);
-        if (ask) return decide_completion_ahead(REPLY_NOT_OK, JS_UNDEFINED) ? -1 : i;
+        if (ask) return i;
     }
     return -1;
 }
@@ -8581,7 +8587,9 @@ static void flow_reply_success_fork(JSContext *ctx, Flow *f, int i) {
                                    "or where its flow waits on a synchronous answer (flow_mid_task)");
     in_program = flow_frame(f) != NULL;
     in_job = JS_HasParkedFlow(JS_GetRuntime(ctx));
-    flow_success_arm(ctx, f, i, in_program, in_job, REPLY_NOT_OK, PEND_SUCCESS_TAKEN, /*cross*/ -1);
+    flow_success_arm(ctx, f, i, in_program, in_job,
+                     "(a reply's status was not ok — the arm takes a reply no server sent)", PEND_SUCCESS_TAKEN,
+                     /*cross*/ -1);
     /* This flow's own copy, so the register's arm is never forked twice, whichever arm this flow took. */
     pe = pending_unshare(f->pending, i);
     pending_set_int(pe, PEND_SUCCESS_TAKEN, 1);
@@ -9206,7 +9214,15 @@ static int engine_orphan_hold(JSContext *ctx, JSValueConst fn) {
           "engine: OOM holding a closure born on a flow's path");
     thread_work_analysis_end(&span);
     f->orphan_held = cell;
+    f->orphan_news++;
     return 1;
+}
+/* JSTimeTravelHooks.nest_ran (flow.h's `orphan_news`). */
+void engine_nest_ran(JSContext *ctx) {
+    Flow *f = flow_running();
+
+    (void)ctx;
+    if (f) f->orphan_news++;
 }
 
 /* Rebuilds `f`'s held closures without those whose body has since entered in its timeline, once they are at least
@@ -9907,10 +9923,8 @@ static JSFlowMark *engine_world_reach(JSContext *ctx, const Flow *f) {
     return m;
 }
 
-static int64_t g_slice_walk;   /* the open slice's walk work, defined beside `g_slice_work0` */
-
 /* Prices `read` entries of a search for code to drive on the open slice, whose turn it spends. Answers the price,
-   which the search's activation charges to the running flow's share (flow_share_search). */
+   which the search's activation charges to the running flow's share (flow_share_spent). */
 static int64_t engine_orphan_search_price(uint64_t read) {
     const int64_t price = (int64_t)thread_work_price(THREAD_WORK_ORPHAN_WALK, read);
 
@@ -9980,7 +9994,7 @@ static bool engine_orphan_listed(JSContext *ctx, Flow *f, OrphanTake *t) {
         took = JS_OrphanTakerTake(ctx, f->orphan_taker, &read, engine_orphan_record, t);
     }
     thread_work_end(&span, THREAD_WORK_ORPHAN_WALK, read);
-    flow_share_search(engine_orphan_search_price(read));
+    flow_share_spent(engine_orphan_search_price(read));
     thread_work_analysis_end(&search);
     return took != 0;
 }
@@ -10031,6 +10045,10 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     }
     JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_kept);
     f->orphan_kept = NULL;
+    if (f->orphan_walked == f->orphan_news + 1) {
+        g_orphan_asks_memo++;
+        return 0;
+    }
     f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f), f->page_epoch,
                                        (uint32_t)engine_drives_called(f));
     f->orphan_walk_gen = gen;
@@ -10050,7 +10068,7 @@ static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != 
    span and retires nothing on the flow's clock, as a memo answer retires nothing: a member the cold tier rebuilt is
    handed its body by a route and never walks, and the two must reach its moves at the same path work. Its charge
    offers the host its turn, spends the open slice (`g_slice_walk`) and is drawn on the flow's share
-   (flow_share_search), so the take rests at the quantum keeping the reach it has marked so far. A walk that handed a
+   (flow_share_spent), so the take rests at the quantum keeping the reach it has marked so far. A walk that handed a
    body over is kept (`orphan_kept`) and answers the flow's next asks until the flow runs, so one reach hands over
    everything it found.
    A body is a candidate only through a closure the flow's own world reaches (engine_world_reach), not one another
@@ -10085,16 +10103,17 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
                 (long long)f->orphan_walk_coord, (long long)engine_clock_coord());
         if (took >= 0) break;
         if (JS_FlowCompileOffer()) {
-            flow_share_search(searched);
+            flow_share_spent(searched);
             return ORPHAN_STEP_RESTED;
         }
     }
-    flow_share_search(searched);
+    flow_share_spent(searched);
     if (!took) {
         JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
         f->orphan_walk = NULL;
         g_orphan_gen_seen = f->orphan_walk_gen; g_orphan_gen_world = f->world; g_orphan_gen_valid = 1;
         g_orphan_gen_epoch = f->page_epoch;
+        f->orphan_walked = f->orphan_news + 1;
         g_orphan_asks_empty++;
         DCHECK(JS_IsUndefined(t.fn), "an orphan take that reported nothing still left a function on the record");
         return 0;
@@ -10219,15 +10238,18 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
            "inherits the discovering flow's account");
 }
 
-/* Ranks the drive `f`, minted and not dispatched, by how many of its identity have been explored by now, where that is
-   more than twice what its mint read: drives are minted ahead of the thread, so every one of a body minted before the
-   first ran would stand as new. The doubling keeps a drive's re-ranks logarithmic in the count. Answers whether it
-   moved, so the pick asks again. */
+/* Ranks the drive `f`, minted and not dispatched, by a sixteenth of how many of its identity have been explored by now,
+   where that is more than twice what its mint read: drives are minted ahead of the thread, so every one of a body
+   minted before the first ran would stand as new, while the whole count would level the drives an act's world made
+   early with those its repetitions made since, and a listener that takes its messages in order needs the early one
+   (fixture/msgchain.h). The doubling keeps a drive's re-ranks logarithmic in the count. Answers whether it moved, so
+   the pick asks again. */
+#define DRIVE_RECOUNT_SHARE 16
 static bool engine_drive_recount(Flow *f) {
     unsigned now;
 
     if (!f->dispatch_due || flow_cold(f)) return false;
-    now = novelty_drive_seen(engine_drive_identity(f));
+    now = (novelty_drive_seen(engine_drive_identity(f)) + DRIVE_RECOUNT_SHARE - 1) / DRIVE_RECOUNT_SHARE;
     if ((int64_t)now <= 2 * f->orphan_seen) return false;
     flow_set_orphan_seen(f, (int64_t)now);
     return true;
@@ -10429,7 +10451,7 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
 }
 
 /* Notes on `f` that the act calling the member `key` (orphan_member_key) was asked at this boundary and not taken, and
-   whether it was; released with the acts asked, when page code runs. A replay asks an act once at a
+   whether it was (a dev build's); released with the acts asked, when page code runs. A replay asks an act once at a
    boundary, so a second answer a record holds there is one no replay reads. */
 static void act_passed_text(uint64_t key, char out[32]) { snprintf(out, 32, "passed %016llx", (unsigned long long)key); }
 static bool act_passed(const Flow *f, uint64_t key) {
@@ -10439,6 +10461,7 @@ static bool act_passed(const Flow *f, uint64_t key) {
     return flow_act_asked(f, text);
 }
 static void act_pass_note(Flow *f, uint64_t key) {
+#if APICLIENT_DEV
     char text[32], *own;
 
     if (act_passed(f, key)) return;   /* another act of the same body */
@@ -10446,6 +10469,10 @@ static void act_pass_note(Flow *f, uint64_t key) {
     own = reclaim_strdup(text);
     CHECK(own != NULL, "engine: OOM noting an act not taken");
     flow_act_asked_push(f, own);
+#else
+    (void)f;
+    (void)key;
+#endif
 }
 
 /* An act another party performs on a listener's target: the person's click, typing or drop, or the attacker's
@@ -10800,6 +10827,9 @@ static char *presented_act_detail(const PresentedAct *c) {
     case PRESENTED_FRAGMENT:
         json_buf_key(&b, "url"); json_buf_str(&b, c->records);
         break;
+    case PRESENTED_COMMAND:
+        json_buf_key(&b, "command"); json_buf_str(&b, c->records);
+        break;
     case PRESENTED_KEY:
         json_buf_printf(&b, "\"pressed\":%s,\"repeat\":%s,", c->key.pressed ? "true" : "false",
                         c->key.repeat ? "true" : "false");
@@ -10835,6 +10865,7 @@ static const char *presented_act_kind(PresentedActKind k) {
     case PRESENTED_VIEW_STATE: return "view-state";
     case PRESENTED_TRAVERSE: return "traverse";
     case PRESENTED_FRAGMENT: return "fragment";
+    case PRESENTED_COMMAND: return "command";
     case PRESENTED_RESIZE: return "resize";
     case PRESENTED_KEY: return "key";
     case PRESENTED_NAVIGATE: return "navigate";
@@ -10876,7 +10907,8 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         DCHECK(doc != NULL || (presented_act_hit_tested(c.kind) && c.doc != document_doc(ctx)),
                "the person acted on a window whose top-level traversable shows no document of this agent — route "
                "the person's input to the instance holding the active document");
-        if (doc == NULL && (c.kind == PRESENTED_VIEW_STATE || c.kind == PRESENTED_FRAGMENT)) free(c.records);
+        if (doc == NULL && (c.kind == PRESENTED_VIEW_STATE || c.kind == PRESENTED_FRAGMENT || c.kind == PRESENTED_COMMAND))
+            free(c.records);
         if (doc == NULL && c.kind == PRESENTED_KEY) presented_key_free(&c.key);
     }
     /* A destination the page's own history steps left in another document is no act of this one. */
@@ -10885,13 +10917,13 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         free(c.records);
         return true;
     }
-    /* The path's record of the act, before any of it runs; a hit-tested act's machine records its own. A key addresses the document's focus and every other act the window. The zone's
+    /* The path's record of the act, before any of it runs; a hit-tested act's machine records its own. A key and a command address the document's focus and every other act the window. The zone's
        view state is the zone's own act on its chrome, so the tool's. */
     if (!presented_act_hit_tested(c.kind)) {
         char *detail = presented_act_detail(&c);
 
         act_record(f, doc, c.kind == PRESENTED_VIEW_STATE ? "tool" : "person", presented_act_kind(c.kind), NULL,
-                   c.kind == PRESENTED_KEY ? "document" : "window", detail);
+                   c.kind == PRESENTED_KEY || c.kind == PRESENTED_COMMAND ? "document" : "window", detail);
         free(detail);
     }
     switch (c.kind) {
@@ -10910,6 +10942,10 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         break;
     case PRESENTED_FRAGMENT:
         flow_install_base(f, doc, fragment);
+        free(c.records);
+        break;
+    case PRESENTED_COMMAND:
+        flow_install_base(f, doc, editor_person_command_flow(doc, c.records));
         free(c.records);
         break;
     case PRESENTED_KEY:
@@ -11023,11 +11059,11 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
     if (attacker ? strcmp(a->kind, "open")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
-                 : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
+                 : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "command") && strcmp(a->kind, "navigate") &&
                        strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
                        strcmp(a->kind, "fragment") && strcmp(a->kind, "resize") && strcmp(a->kind, "wheel")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's pointer acts, wheel, "
-               "key, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
+               "key, command, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
                "activation, and the attacker's open: build its delivery here as engine_person_act or the act's "
                "modelled arm performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
@@ -11109,6 +11145,17 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         free(url);
         JS_FreeValue(doc, detail);
         if (base == NULL) return STEP_UNIT_NONE;
+        act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
+        flow_install_base(f, doc, base);
+        return STEP_UNIT_PERSON_ACT;
+    }
+    if (!strcmp(a->kind, "command")) {
+        char *command = replayed_string(doc, detail, "command");
+        JSValue *base = editor_person_command_flow(doc, command);
+
+        CHECKF(base != NULL, "a relayed act performs the command `%s`, which the editor does not have", command);
+        free(command);
+        JS_FreeValue(doc, detail);
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
         flow_install_base(f, doc, base);
         return STEP_UNIT_PERSON_ACT;
@@ -11277,6 +11324,16 @@ void engine_person_key(const EngineKey *k) {
     own.text = strdup(k->text);
     CHECK(own.key && own.code && own.text, "engine: OOM queueing the person's key");
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_KEY, .key = own });
+}
+
+void engine_person_command(const char *command) {
+    char *own = strdup(command);
+
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's command was handed to an instance no window presents, or one whose session ended or forks — "
+           "the zone hands the person's acts to the presented instance only");
+    CHECK(own != NULL, "engine: OOM queueing the person's command");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_COMMAND, .records = own });
 }
 
 void engine_person_leave(bool closed) {
@@ -11453,22 +11510,6 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
            "a drive takes its act at a boundary where the act was asked and not taken — its record would hold two "
            "answers of one ask, and the act rung takes the act of the drive that waits for it (engine_listener_act)");
     return engine_orphan_resume(ctx, f, ORPHAN_CALL_AT_RECORD);
-}
-
-/* A drive of a listener act that is about to leave its record at a rest, its act asked at this boundary and declined
-   there as the record's path declined it: the ask is taken back, record and note, and the act rung builds the call
-   at the next step of the same boundary (engine_act_drive_resume), which writes the act in the declined slot's
-   place. False, and nothing moved, where the record does not end so. */
-static bool engine_act_drive_take_back(JSContext *ctx, Flow *f) {
-    char text[32];
-    uint64_t key;
-
-    if (!g_sess_forking || !engine_drive_is_act(ctx, f)) return false;
-    key = orphan_member_key(f->orphan_chain[f->orphan_claim_at], f->orphan_chain_doc[f->orphan_claim_at]);
-    if (!act_passed(f, key) || !decide_arrival_take_back(LISTENER_ACT_WHY, key)) return false;
-    act_passed_text(key, text);
-    flow_act_asked_drop(f, text);
-    return true;
 }
 
 /* HTML §4.12.1.1 Processing model step 33: an external script's fetch begins when the element is prepared, not when
@@ -14719,7 +14760,6 @@ static int flow_resume_parked(JSContext *ctx, Flow *f) {
    charged as a delivery is: a replay re-reaches its arm and composes it again at the same coordinate. */
 static int engine_compose_delivery(JSContext *ctx, Flow *f) {
     const int64_t at = g_service_work + (int64_t)JS_FlowPeekRetiredWork();
-    const uint32_t births = JS_FlowBirthShareRead();
     uint64_t left;
     int done;
 
@@ -14736,8 +14776,6 @@ static int engine_compose_delivery(JSContext *ctx, Flow *f) {
     }
     left = JS_FlowTakeRetiredWork();
     if (left != 0) engine_work_bank(ctx, left);
-    /* None of it is the path's work, its births' share of a unit included: a resumed member composes nothing. */
-    JS_FlowBirthShareLoad(births);
     g_composing = 0;
     g_compose_work += g_service_work - at;
     return done;
@@ -15645,10 +15683,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
                             "but an arrival its record takes later — its recording ran on from here, so a step "
                             "before this one ran or was answered otherwise", (long long)f->pc.path_work,
                             (long long)f->resume_pc.path_work);
-                    if (engine_act_drive_take_back(ctx, f)) {
-                        g_step_unit = STEP_UNIT_HELD_ARRIVAL;
-                        return 0;
-                    }
                     decide_leave_path();
                 }
                 if (ready) pending_restamp_answered(f->pending, flow_work_seq_next);
@@ -16936,18 +16970,6 @@ long engine_sched_events(void) {
     return decide_fork_total() + flow_created_count() + g_jobs_run + g_switches;
 }
 
-static void engine_show_baseline(JSContext *ctx);
-/* The end of an audited turn (solver/cow_audit.h), with the flow's own writes off and its history too. */
-static void engine_turn_audited(JSContext *ctx) {
-#if APICLIENT_DEV
-    if (!cow_audit_on()) return;
-    engine_show_baseline(ctx);
-    cow_audit_close(ctx);
-#else
-    (void)ctx;
-#endif
-}
-
 static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot its solver state, restore baseline */
     /* The person's one timeline leaving the thread with its deltas applied, so the last switch-out or finish reads
        its last moment (solver/observed_world.h); a solving instance stated no document and reads nothing. */
@@ -16970,7 +16992,6 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
     f->dom = dom_buf_take(&f->dom_n, &f->dom_cap);  /* detach this flow's DOM head so the global is empty for the next flow */
     f->dom_base = dom_base_take();                  /* ...and its shared base chain (NULL until a DOM fork) */
     flow_set_running(NULL);
-    engine_turn_audited(ctx);
 }
 
 /* The heap and the document moved to the baseline. A switch-out leaves the flow's shared base chain applied
@@ -17000,12 +17021,6 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
     if (flow_cold(f) && f->restore) cold_restore_install(ctx, f);
     else if (flow_cold(f) && f->sold) engine_sale_restore(ctx, f);
     else if (flow_cold(f)) { engine_show_baseline(ctx); engine_sale_rebuild(ctx, f); }
-#if APICLIENT_DEV
-    if (cow_audit_on()) {
-        engine_show_baseline(ctx);
-        cow_audit_open(ctx, f->delta ? cow_delta_fork_gen(f->delta) : 0, f->serial);
-    }
-#endif
     JS_PutParkedFlows(JS_GetRuntime(ctx), f->parked);
     f->parked = NULL;
     /* Nothing the interpreter has counted so far is this flow's: the retired-opcode count moves the event loop's
@@ -17120,7 +17135,6 @@ static void flow_finish(JSContext *ctx, Flow *f) {   /* f completed: tear down i
     f->dom = dom_buf_take(&f->dom_n, &f->dom_cap);
     f->dom_base = dom_base_take();
     flow_set_running(NULL);
-    engine_turn_audited(ctx);
     flow_release(ctx, f);
 }
 

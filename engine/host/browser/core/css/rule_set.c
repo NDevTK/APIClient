@@ -125,6 +125,20 @@ static RuleSetState rs_state(const lxb_css_selector_t *sel)
     }
 }
 
+/* The kind of a selector for a shadow host or a slotted element, which no element of the sheet's own tree matches, by a
+   simple selector of its subject compound; RULE_KEY_KINDS for any other. */
+static RuleKeyKind rs_shadow_kind(const lxb_css_selector_t *sel)
+{
+    if (sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION) return RULE_KEY_SLOTTED;
+    if (sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS && sel->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOST)
+        return RULE_KEY_HOST;
+    if (sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS_FUNCTION &&
+        (sel->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST ||
+         sel->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST_CONTEXT))
+        return RULE_KEY_HOST;
+    return RULE_KEY_KINDS;
+}
+
 /* Blink's FindBestBucketAndAdd: the key of the complex selector that ends at `subject`, from its subject compound and the
    compounds of the lists of one in it. The focus states come before a name, which most elements that have it have without
    the focus; then the id, a class, an attribute, the other states and the type. */
@@ -139,7 +153,9 @@ static RuleKey rs_key_of(const lxb_css_selector_t *subject)
 
         for (const lxb_css_selector_t *sel = compound; sel != NULL; sel = sel->prev) {
             RuleSetState here = rs_state(sel);
+            RuleKeyKind shadow = rs_shadow_kind(sel);
 
+            if (shadow != RULE_KEY_KINDS) return (RuleKey){ shadow, NULL, 0 };
             if (here < state) state = here;
             if (inner == NULL) inner = rs_single(sel);
             if (sel->type == LXB_CSS_SELECTOR_TYPE_ID && best[RULE_KEY_ID] == NULL) best[RULE_KEY_ID] = sel;

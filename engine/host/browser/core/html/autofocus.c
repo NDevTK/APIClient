@@ -40,6 +40,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/dom/document.h"
+#include "core/frame/fragment_scroll.h"
 #include "core/frame/sandboxing.h"
 #include "core/dom/node.h"
 #include "core/frame/window_proxy.h"
@@ -189,39 +190,30 @@ static bool sandboxes_automatic_features(JSContext *docctx)
     return (document_active_sandbox_flags(docctx) & SANDBOX_AUTOMATIC_FEATURES) != 0;
 }
 
-/* §6.6.7 flush step 4's second disjunct — "or topDocument has non-null TARGET ELEMENT".
-   A Document's target element is HTML §7.4.6.4 "Scrolling to a fragment"'s: that algorithm sets it from the
-   document's indicated part and no other algorithm in any standard writes one, so core/dom/document.h owns the
-   field and answers it. THIS STEP IS NOW THE READ IT IS RATHER THAN A PROBE — it asked
-   `realm_awaits(docctx, "scrollTo", …)`, a NAME ON THE GLOBAL standing in for a Document field, and that proxy
-   was wrong in both directions at once: installing CSSOM VIEW §4's `scrollTo` on the Window would have fired it
-   while no Document could hold a target element, and building §7.4.6.4 — three of whose four observable effects
-   have nothing to do with scrolling — would have left it silent at the moment this step came alive. Reading the
-   field needs no two-sided assertion at all: the day §7.4.6.4 writes one, this step starts skipping the
-   algorithm exactly as §6.6.7 says it must. */
+/* §6.6.7 flush step 4's second disjunct: "or topDocument has non-null target element". */
 static bool top_document_has_target_element(JSContext *docctx)
 {
-    return document_target_element(docctx) != NULL;
+    return fragment_scroll_target(docctx) != NULL;
 }
 
-/* §6.6.7 flush steps 5.7-5.8 — "let inclusiveAncestorDocuments be a list consisting of the active document of
-   doc's INCLUSIVE ANCESTOR NAVIGABLES" / "if any Document in inclusiveAncestorDocuments has non-null target
-   element, then continue". Step 4 above is a single read and is written as one; THIS one is a CLIMB, and the
-   climb is what is missing rather than the field.
-   SO THE ASSERTION IS OVER THE FIELD AND NOT OVER A NAME, and `doc` itself is what it can be asked about: the
-   list is INCLUSIVE, so doc is a member of it, and a target element on doc alone is already enough to make this
-   step continue. It asked `realm_awaits(docctx, "scrollTo", …)` — see step 4 above for why a name on the global
-   was neither necessary nor sufficient for a Document field. */
+/* §6.6.7 flush steps 5.7 and 5.8: whether the active document of one of doc's inclusive ancestor navigables has a non-null
+   target element.
+   Named residual. Not covered: an ancestor another instance presents, which is asked nothing. Next diff builds: the question as
+   a request to that instance. Absence shows as: an `autofocus` in a cross-origin frame taking the focus from the element the
+   top document's fragment named. */
 static bool an_ancestor_document_has_target_element(JSContext *docctx)
 {
-    DCHECK(document_target_element(docctx) == NULL,
-           "HTML §6.6.7 \"The `autofocus` attribute\" flush autofocus candidates step 5.8 SKIPS a candidate "
-           "when any of the active documents of its navigable's INCLUSIVE ANCESTOR NAVIGABLES has a non-null "
-           "TARGET ELEMENT — a `#fragment` in an ancestor frame outranks a descendant's autofocus. A Document "
-           "can hold one now, and this reads only doc's own: write step 5.7 as the collection of the active "
-           "documents of doc's inclusive ancestor navigables that it is, and step 5.8 as the search over that "
-           "list");
-    return false;
+    JSValue proxy = JS_DupValue(docctx, document_window_proxy(docctx)), up;
+    bool has = false;
+
+    while (!has && JS_IsObject(proxy) && !window_proxy_is_remote(proxy)) {
+        has = fragment_scroll_target(window_proxy_realm(docctx, proxy)) != NULL;
+        up = window_proxy_parent_navigable(docctx, proxy);
+        JS_FreeValue(docctx, proxy);
+        proxy = up;
+    }
+    JS_FreeValue(docctx, proxy);
+    return has;
 }
 
 /* ---- §6.6.7's INSERTION STEPS -------------------------------------------------------------------------------

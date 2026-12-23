@@ -11,6 +11,8 @@ os.chdir(ABS_PATH)
 import LXB
 
 lxb_css_selectors_state_function_end = "lxb_css_selectors_state_function_end"
+# The argument is one compound selector.
+lxb_css_selectors_state_function_compound = "lxb_css_selectors_state_function_compound"
 
 # Which pseudo-elements a pseudo-class may follow, as the pseudo-element families of `pseudo_elements`
 # below (`follow`). Selectors 4 §3.6.3 "Pseudo-classing Pseudo-elements" lets "any pseudo-element be followed
@@ -23,9 +25,9 @@ ELEMENT_BACKED = ["ELEMENT_BACKED"]
 
 pseudo_classes = {
     # https://drafts.csswg.org/selectors-4/#overview
-    "warning": [], "any-link": ELEMENT_BACKED, "link": ELEMENT_BACKED,
-    "visited": ELEMENT_BACKED, "local-link": ELEMENT_BACKED, "target": ELEMENT_BACKED,
-    "target-within": [], "scope": [], "current": ["SEARCH_TEXT"],
+    "any-link": ELEMENT_BACKED, "link": ELEMENT_BACKED,
+    "visited": ELEMENT_BACKED, "target": ELEMENT_BACKED,
+    "scope": [], "current": ["SEARCH_TEXT"],
     "past": ELEMENT_BACKED, "future": ELEMENT_BACKED,
     "active": USER_ACTION + ["SCROLLBAR"], "hover": USER_ACTION + ["SCROLLBAR", "SCROLL_MARKER_GROUP"],
     "focus": USER_ACTION, "focus-within": USER_ACTION + ["SCROLL_MARKER_GROUP"],
@@ -36,17 +38,34 @@ pseudo_classes = {
     "placeholder-shown": ELEMENT_BACKED, "default": ELEMENT_BACKED,
     "checked": ELEMENT_BACKED, "indeterminate": ELEMENT_BACKED, "valid": ELEMENT_BACKED,
     "invalid": ELEMENT_BACKED, "in-range": ELEMENT_BACKED, "out-of-range": ELEMENT_BACKED,
-    "required": ELEMENT_BACKED, "optional": ELEMENT_BACKED, "blank": [],
-    "user-invalid": ELEMENT_BACKED, "root": [], "empty": [], "first-child": [],
+    "required": ELEMENT_BACKED, "optional": ELEMENT_BACKED,
+    "user-valid": ELEMENT_BACKED, "user-invalid": ELEMENT_BACKED, "root": [], "empty": [], "first-child": [],
     "last-child": [], "only-child": ["VIEW_TRANSITION"], "first-of-type": [],
     "last-of-type": [], "only-of-type": [],
+
+    # https://drafts.csswg.org/css-shadow-1/#host-selector
+    "host": [],
 
     # https://fullscreen.spec.whatwg.org/#index
     "fullscreen": ELEMENT_BACKED,
 
     # https://html.spec.whatwg.org/multipage/semantics-other.html#pseudo-classes
     "defined": ELEMENT_BACKED, "popover-open": ELEMENT_BACKED, "modal": ELEMENT_BACKED,
-    "open": ELEMENT_BACKED
+    "open": ELEMENT_BACKED,
+    "playing": [], "paused": [], "muted": [], "seeking": [], "stalled": [], "buffering": [], "volume-locked": [],
+    "autofill": [], "picture-in-picture": [], "active-view-transition": [], "xr-overlay": [],
+
+    # https://drafts.csswg.org/css-overflow-5/
+    "target-current": [], "target-before": [], "target-after": [],
+
+    # Chrome's own names, `-webkit-any-link`, `-webkit-autofill` and `-webkit-full-screen` being second ones; the last lines are
+    # the states of a scrollbar's parts, valid and matching nothing on an element.
+    "-webkit-any-link": ELEMENT_BACKED, "-webkit-autofill": [], "-webkit-full-screen": ELEMENT_BACKED,
+    "-webkit-full-screen-ancestor": [], "-webkit-full-page-media": [], "-webkit-drag": [],
+    "window-inactive": ["SCROLLBAR", "SELECTION"], "horizontal": ["SCROLLBAR"], "vertical": ["SCROLLBAR"],
+    "start": ["SCROLLBAR"], "end": ["SCROLLBAR"], "increment": ["SCROLLBAR"], "decrement": ["SCROLLBAR"],
+    "single-button": ["SCROLLBAR"], "double-button": ["SCROLLBAR"], "no-button": ["SCROLLBAR"],
+    "corner-present": ["SCROLLBAR"]
 }
 
 pseudo_class_functions_dict = {
@@ -62,14 +81,18 @@ pseudo_class_functions_dict = {
     "has": ["lxb_css_selectors_state_function_forgiving_relative", False, "DESCENDANT", True, True, []],
     "dir": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, ELEMENT_BACKED],
     "lang": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, ELEMENT_BACKED],
+    # What Chrome keeps of Selectors 4's :is() under its first name: an invalid item fails the whole.
+    "-webkit-any": ["lxb_css_selectors_state_function_any", False, "CLOSE", False, True, ["LOGICAL"]],
     "current": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, []],
+    # https://drafts.csswg.org/css-shadow-1/#host-selector
+    "host": [lxb_css_selectors_state_function_compound, False, "CLOSE", False, False, []],
+    "host-context": [lxb_css_selectors_state_function_compound, False, "CLOSE", False, False, []],
     "nth-child": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, []],
     "nth-last-child": [lxb_css_selectors_state_function_end, False, "CLOSE", False, True, []],
     "nth-of-type": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []],
     "nth-last-of-type": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []],
     "nth-col": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []],
-    "nth-last-col": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []],
-    "lexbor-contains": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []]
+    "nth-last-col": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []]
 }
 
 
@@ -134,6 +157,9 @@ pseudo_elements = {
 unknown_webkit = [False, "USER_ACTION", None, ["PART"]]
 
 pseudo_element_functions_dict = {
+    # https://drafts.csswg.org/css-shadow-1/#slotted-pseudo, which only a tree-abiding pseudo-element may follow
+    # (state.c's lxb_css_selectors_state_pseudo_slotted).
+    "slotted": [lxb_css_selectors_state_function_compound, False, "CLOSE", False, False, []]
 }
 
 FAMILIES = ["LOGICAL", "USER_ACTION", "ELEMENT_BACKED", "SCROLLBAR", "SELECTION", "SEARCH_TEXT",

@@ -63,6 +63,7 @@
 #include "core/html/input_checkedness.h"
 #include "core/html/input_value.h"
 #include "core/css/style_attribute.h"
+#include "core/css/style_sheet_list.h"   /* a shadow root that changes document adopts no sheet of the old one */
 #include "core/html/nonce_attribute.h"   /* HTML §3.2.6.6's cloning steps for a nonce */
 #include "solver/engine.h"
 #include "core/events/event.h"
@@ -657,6 +658,7 @@ bool node_adopt_step(JSContext *ctx, NodeAdoptState *s)
                  a = lxb_dom_element_next_attribute(a))
                 node_set_node_document(&a->node, doc);
         }
+        if (shadow_root_is(d)) style_sheet_list_root_adopted(ctx, d);
         custom_elements_node_adopted(ctx, d, doc, old);       /* steps 3.2, 3.3.2 and 3.3.3 */
         node_adopting_steps(ctx, s, d, doc);                  /* step 3.4 */
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);

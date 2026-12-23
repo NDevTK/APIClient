@@ -1043,12 +1043,13 @@ static JSValue js_proxy_revoke(JSContext *ctx, JSValueConst this_val,
                                JSValueConst *func_data)
 {
     JSProxyData *s = JS_GetOpaque(func_data[0], JS_CLASS_PROXY);
-
-    /* The record keeps its target and handler, which a trap in progress may be borrowing, and this function keeps the
-       proxy: its own data is no world's to write, and revoking twice is revoking once. */
-    DCHECK(s != NULL, "a revocation function holds something other than the proxy it was made with");
-    cow_capture_iter(ctx, JS_VALUE_GET_OBJ(func_data[0]));
-    s->is_revoked = true;
+    if (s) {
+        /* We do not free the handler and target in case they are
+           referenced as constants in the C call stack */
+        s->is_revoked = true;
+        JS_FreeValue(ctx, unsafe_unconst(func_data[0]));
+        func_data[0] = JS_NULL;
+    }
     return JS_UNDEFINED;
 }
 

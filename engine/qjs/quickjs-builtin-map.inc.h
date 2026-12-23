@@ -268,22 +268,6 @@ static struct list_head *map_pos_before(JSMapState *s, int pos)
     return &s->records;
 }
 
-/* The record a walk standing at list node `el`, its last visited record `ord`, visits next, or NULL at the end. The
-   node a walk rests on can be the empty shell of a record a context switch took out and put back as another, which
-   then stands behind the shell under the ordinal it had: the ordinal says it was visited. */
-static JSMapRecord *map_next_record(JSMapState *s, struct list_head *el, uint64_t ord)
-{
-    for (; el != &s->records; el = el->next) {
-        JSMapRecord *mr = list_entry(el, JSMapRecord, link);
-
-        if (!mr->empty && mr->ord > ord) return mr;
-    }
-    return NULL;
-}
-
-/* The last insertion's ordinal (JSMapRecord.ord). */
-static _Thread_local uint64_t g_map_ord;
-
 /* `pos` is where the record must land — JS_MAP_POS_TAIL for every ordinary add (10.1's append), or the number of
    live records that must precede it, which only the COW restore of a DELETED record asks for. */
 static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
@@ -298,7 +282,6 @@ static JSMapRecord *map_add_record(JSContext *ctx, JSMapState *s,
     mr->ref_count = 1;
     mr->map = s;
     mr->empty = false;
-    mr->ord = ++g_map_ord;
     if (s->is_weak) {
         JSWeakRefRecord *wr = js_malloc(ctx, sizeof(*wr));
         if (!wr) {
@@ -455,7 +438,7 @@ static JSMapState *js_map_cow_state(JSValueConst obj)
                       "down while a parked flow still named it");
     return s;
 }
-void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val, int pos, uint64_t ord)
+void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val, int pos)
 {
     JSMapState *s = js_map_cow_state(obj);
     JSMapRecord *mr;
@@ -483,29 +466,16 @@ void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValue
         mr = map_add_record(ctx, s, nkey, pos);
         CHECK(mr, "OOM re-adding a Set/Map record during a context switch — the baseline record would be gone "
                   "for every flow with nothing left that could put it back");
-        if (ord) mr->ord = ord;
-        DCHECK(s->is_weak || ((mr->link.prev == &s->records || list_entry(mr->link.prev, JSMapRecord, link)->ord < mr->ord) &&
-                                (mr->link.next == &s->records || list_entry(mr->link.next, JSMapRecord, link)->ord > mr->ord)),
-               "a Set/Map record was put back out of its insertion order, so a walk resting beside it would skip or "
-               "repeat it");
     }
     mr->value = js_dup(val);
 }
-uint64_t JS_MapRecordOrd(JSContext *ctx, JSValueConst obj, JSValueConst key)
-{
-    const JSMapRecord *mr = map_find_record(ctx, js_map_cow_state(obj), map_normalize_key_const(ctx, key));
-
-    return mr ? mr->ord : 0;
-}
-uint64_t JS_MapDeleteRecord(JSContext *ctx, JSValueConst obj, JSValueConst key)
+void JS_MapDeleteRecord(JSContext *ctx, JSValueConst obj, JSValueConst key)
 {
     JSMapState *s = js_map_cow_state(obj);
     JSMapRecord *mr = map_find_record(ctx, s, map_normalize_key_const(ctx, key));
-    const uint64_t ord = mr ? mr->ord : 0;
 
     if (mr)
         map_delete_record(ctx->rt, s, mr);
-    return ord;
 }
 
 /* THE DELTA'S HANDLE ON A WEAK RECORD — see JSCowWeakRef for why a dup of the key is not one. Registered on the
@@ -883,12 +853,12 @@ static int js_map_foreach_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
     }
 
     s = (JSMapState *)m->s;
-    {
-        JSMapRecord *mr = map_next_record(s, m->el, m->ord);
-
-        if (!mr) return 0;
-        m->el = &mr->link;
-        m->ord = mr->ord;
+    while (m->el != &s->records) {
+        JSMapRecord *mr = list_entry(m->el, JSMapRecord, link);
+        if (mr->empty) {
+            m->el = m->el->next;
+            continue;
+        }
         mr->ref_count++;                       /* LOCK for the duration of the call */
         m->lock = (struct JSMapRecord *)mr;
         /* dup'd because the callback may delete the record: both values must outlive it */
@@ -897,6 +867,7 @@ static int js_map_foreach_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         *out_cb = m->cb; *out_argc = 3;
         return 3;
     }
+    return 0;
 }
 
 /* The two halves of the record LOCK, defined here where the record type is complete. */
@@ -988,8 +959,7 @@ static void js_map_mark(JSRuntime *rt, JSValueConst val,
 typedef struct JSMapIteratorData {
     JSValue obj;
     JSIteratorKindEnum kind;
-    JSMapRecord *cur_record;   /* the record visited last, held, or NULL before the first and past the end */
-    uint64_t ord;              /* its JSMapRecord.ord, 0 before the first */
+    JSMapRecord *cur_record;
 } JSMapIteratorData;
 
 static void js_map_iterator_finalizer(JSRuntime *rt, JSValueConst val)
@@ -1022,42 +992,6 @@ static void js_map_iterator_mark(JSRuntime *rt, JSValueConst val,
     }
 }
 
-/* A Map or Set iterator's cursor, as JS_IterStateSave holds it: a copy of its record with references of its own on its
-   source (undefined past the end) and on the record it rests on. */
-static struct JSMapIteratorData *js_map_iter_blob(JSContext *ctx, const JSObject *p)
-{
-    JSMapIteratorData *st = js_malloc(ctx, sizeof *st);
-
-    if (!st) return NULL;
-    *st = *p->u.map_iterator_data;
-    js_dup(st->obj);
-    if (st->cur_record) st->cur_record->ref_count++;
-    return st;
-}
-/* The record goes with its Map, so its reference is given back first. */
-static void js_map_iter_unref(JSRuntime *rt, const JSMapIteratorData *st)
-{
-    if (st->cur_record) map_decref_record(rt, st->cur_record);
-    JS_FreeValueRT(rt, st->obj);
-}
-static void js_map_iter_put(JSContext *ctx, JSObject *p, const struct JSMapIteratorData *st)
-{
-    JSMapIteratorData *it = p->u.map_iterator_data;
-    const JSMapIteratorData was = *it;
-
-    DCHECK(it->kind == st->kind, "a Map or Set iterator's kind moved under a COW swap — nothing writes it after its "
-                                 "construction, so the swap restores none");
-    *it = *st;
-    js_dup(it->obj);
-    if (it->cur_record) it->cur_record->ref_count++;
-    js_map_iter_unref(ctx->rt, &was);
-}
-static void js_map_iter_drop(JSRuntime *rt, struct JSMapIteratorData *st)
-{
-    js_map_iter_unref(rt, st);
-    js_free_rt(rt, st);
-}
-
 static JSValue js_create_map_iterator(JSContext *ctx, JSValueConst this_val,
                                       int argc, JSValueConst *argv, int magic)
 {
@@ -1082,7 +1016,6 @@ static JSValue js_create_map_iterator(JSContext *ctx, JSValueConst this_val,
     it->obj = js_dup(this_val);
     it->kind = kind;
     it->cur_record = NULL;
-    it->ord = 0;
     JS_SetOpaqueInternal(enum_obj, it);
     return enum_obj;
  fail:
@@ -1096,6 +1029,7 @@ static JSValue js_map_iterator_next(JSContext *ctx, JSValueConst this_val,
     JSMapIteratorData *it;
     JSMapState *s;
     JSMapRecord *mr;
+    struct list_head *el;
 
     it = JS_GetOpaque2(ctx, this_val, JS_CLASS_MAP_ITERATOR + magic);
     if (!it) {
@@ -1106,24 +1040,34 @@ static JSValue js_map_iterator_next(JSContext *ctx, JSValueConst this_val,
         goto done;
     s = JS_GetOpaque(it->obj, JS_CLASS_MAP + magic);
     DCHECK(s != NULL, "s != NULL");
-    cow_capture_iter(ctx, JS_VALUE_GET_OBJ(this_val));
-    mr = map_next_record(s, it->cur_record ? it->cur_record->link.next : s->records.next, it->ord);
-    if (it->cur_record) map_decref_record(ctx->rt, it->cur_record); /* the record can be freed here */
-    it->cur_record = NULL;
-    if (!mr) {
-        /* no more record  */
-        JS_FreeValue(ctx, it->obj);
-        it->obj = JS_UNDEFINED;
-    done:
-        /* end of enumeration */
-        *pdone = true;
-        return JS_UNDEFINED;
+    if (!it->cur_record) {
+        el = s->records.next;
+    } else {
+        mr = it->cur_record;
+        el = mr->link.next;
+        map_decref_record(ctx->rt, mr); /* the record can be freed here */
+    }
+    for(;;) {
+        if (el == &s->records) {
+            /* no more record  */
+            it->cur_record = NULL;
+            JS_FreeValue(ctx, it->obj);
+            it->obj = JS_UNDEFINED;
+        done:
+            /* end of enumeration */
+            *pdone = true;
+            return JS_UNDEFINED;
+        }
+        mr = list_entry(el, JSMapRecord, link);
+        if (!mr->empty)
+            break;
+        /* get the next record */
+        el = mr->link.next;
     }
 
     /* lock the record so that it won't be freed */
     mr->ref_count++;
     it->cur_record = mr;
-    it->ord = mr->ord;
     *pdone = false;
 
     if (it->kind == JS_ITERATOR_KIND_KEY) {

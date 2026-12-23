@@ -5,6 +5,8 @@ static void probes_ruleset(const char *js, Probe *tab, int *n) {
     static const char *const R[][2] = {
         { "keys", "10.2.3.2.4.5.6.7.8.1.9.1.11.1.11.1.12.13.13.14.15.1.16.30.3.1.3.17" },
         { "ancestors", "12.18.1.1.1.19.1.1.1.20.1.1.1.1.1.21.1.1.1.22.1.23.25.24.1.26.28.27.1.1_auto.41.auto.40.42.43" },
+        { "edits", "51.50.52.20.52.20.53.20.53.54.20.54.20.54.20.55.20" },
+        { "specificity", "1.1.1.0.1.1.1.1.0.0.1.0.1.1.1.1.1.1.1.0" },
         { "quirks", "BackCompat.4.4.6.6.2.1.1" },
     };
     static char name[COUNTOF(R)][24], addr[COUNTOF(R)][24];

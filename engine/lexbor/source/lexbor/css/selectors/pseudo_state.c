@@ -33,6 +33,26 @@ static const lxb_css_syntax_cb_components_t lxb_css_selectors_comp = {
 };
 
 
+/* A function whose argument has been read holds nothing after it. */
+lxb_inline bool
+lxb_css_selectors_state_pseudo_argument_end(lxb_css_parser_t *parser)
+{
+    const lxb_css_syntax_token_t *token;
+
+    lxb_css_parser_token_wo_ws_m(parser, token);
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN__END
+        && token->type != LXB_CSS_SYNTAX_TOKEN__EOF)
+    {
+        parser->selectors->list = NULL;
+        parser->selectors->list_last = NULL;
+
+        return lxb_css_parser_failed(parser);
+    }
+
+    return lxb_css_parser_success(parser);
+}
+
 lxb_inline bool
 lxb_css_selectors_state_pseudo_anb_begin(lxb_css_parser_t *parser,
     const lxb_css_syntax_token_t *token, void *ctx)
@@ -47,9 +67,45 @@ lxb_css_selectors_state_pseudo_anb_begin(lxb_css_parser_t *parser,
 
     parser->selectors->list = NULL;
 
-    return lxb_css_parser_success(parser);
+    return lxb_css_selectors_state_pseudo_argument_end(parser);
 }
 
+/* The one identifier `:lang()` and `:dir()` take. Selectors 4 §7.2 lets :lang() take a list and strings, which are invalid in
+   Chrome 159.0.8154.112. */
+lxb_inline bool
+lxb_css_selectors_state_pseudo_ident(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token)
+{
+    lexbor_str_t *name;
+    lxb_css_selectors_t *selectors = parser->selectors;
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_WHITESPACE) {
+        lxb_css_syntax_parser_consume(parser);
+        lxb_css_parser_token_m(parser, token);
+    }
+
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        selectors->list = NULL;
+        selectors->list_last = NULL;
+
+        return lxb_css_parser_failed(parser);
+    }
+
+    name = lexbor_mraw_calloc(parser->memory->mraw, sizeof(lexbor_str_t));
+    if (name == NULL
+        || lxb_css_syntax_token_string_dup(lxb_css_syntax_token_string(token), name,
+                                           parser->memory->mraw) != LXB_STATUS_OK)
+    {
+        return lxb_css_parser_memory_fail(parser);
+    }
+
+    selectors->list_last->last->u.pseudo.data = name;
+    selectors->list = NULL;
+
+    lxb_css_syntax_parser_consume(parser);
+
+    return lxb_css_selectors_state_pseudo_argument_end(parser);
+}
 
 bool
 lxb_css_selectors_state_pseudo_class_function__undef(lxb_css_parser_t *parser,
@@ -74,7 +130,7 @@ bool
 lxb_css_selectors_state_pseudo_class_function_dir(lxb_css_parser_t *parser,
                                 const lxb_css_syntax_token_t *token, void *ctx)
 {
-    return lxb_css_parser_fail(parser, LXB_STATUS_ERROR_UNEXPECTED_DATA);
+    return lxb_css_selectors_state_pseudo_ident(parser, token);
 }
 
 bool
@@ -102,10 +158,17 @@ lxb_css_selectors_state_pseudo_class_function_is(lxb_css_parser_t *parser,
 }
 
 bool
+lxb_css_selectors_state_pseudo_class_function__webkit_any(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_selectors_state_pseudo_class_function_is(parser, token, ctx);
+}
+
+bool
 lxb_css_selectors_state_pseudo_class_function_lang(lxb_css_parser_t *parser,
                                 const lxb_css_syntax_token_t *token, void *ctx)
 {
-    return lxb_css_parser_fail(parser, LXB_STATUS_ERROR_UNEXPECTED_DATA);
+    return lxb_css_selectors_state_pseudo_ident(parser, token);
 }
 
 bool
@@ -174,128 +237,34 @@ lxb_css_selectors_state_pseudo_class_function_where(lxb_css_parser_t *parser,
     return true;
 }
 
+/* css-shadow-1 §3.2.3's :host() and :host-context() and §3.2.4's ::slotted() take a <compound-selector>, which
+   lxb_css_selectors_state_function_compound checks once it is parsed. */
+bool
+lxb_css_selectors_state_pseudo_class_function_host(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_selectors_state_pseudo_class_function_is(parser, token, ctx);
+}
+
+bool
+lxb_css_selectors_state_pseudo_class_function_host_context(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_selectors_state_pseudo_class_function_is(parser, token, ctx);
+}
+
+bool
+lxb_css_selectors_state_pseudo_element_function_slotted(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_selectors_state_pseudo_class_function_is(parser, token, ctx);
+}
+
 bool
 lxb_css_selectors_state_pseudo_element_function__undef(lxb_css_parser_t *parser,
                                 const lxb_css_syntax_token_t *token, void *ctx)
 {
     return true;
-}
-
-bool
-lxb_css_selectors_state_pseudo_class_function_lexbor_contains(lxb_css_parser_t *parser,
-                                const lxb_css_syntax_token_t *token, void *ctx)
-{
-    lxb_css_selectors_t *selectors;
-    lxb_css_selector_t *selector;
-    lxb_css_selector_contains_t *contains;
-    lexbor_str_t *str;
-    const lxb_char_t *data;
-    size_t length;
-
-    selectors = parser->selectors;
-    selector = selectors->list_last->last;
-
-again:
-
-    switch (token->type) {
-        case LXB_CSS_SYNTAX_TOKEN_STRING:
-            data = token->types.string.data;
-            length = token->types.string.length;
-            break;
-
-        case LXB_CSS_SYNTAX_TOKEN_IDENT:
-            data = token->types.ident.data;
-            length = token->types.ident.length;
-            break;
-
-        case LXB_CSS_SYNTAX_TOKEN_WHITESPACE:
-            lxb_css_syntax_parser_consume(parser);
-            lxb_css_parser_token_status_m(parser, token);
-            goto again;
-
-        default:
-            lxb_css_parser_unexpected_data(parser, token);
-            return lxb_css_parser_failed(parser);
-    }
-
-    contains = lexbor_mraw_alloc(parser->memory->mraw,
-                            sizeof(lxb_css_selector_contains_t));
-    if (contains == NULL) {
-        return lxb_css_parser_memory_fail(parser);
-    }
-
-    contains->insensitive = false;
-    str = &contains->str;
-
-    /* THE BUFFER IS SIZED BY THE ARGUMENT, NOT BY lexbor_str_t. This asked for sizeof(lexbor_str_t) -- the size
-       of the DESCRIPTOR, 16 bytes on LP64 -- and then copied the argument into it, so every `:lexbor-contains()`
-       whose argument reaches 16 bytes wrote past its mraw chunk and over the next chunk's header. It is
-       page-reachable: a selector string is the page's, this pseudo-class is in the parser's function table and
-       is not on the not-supported list beside `:dir()` and `:lang()`, so `querySelector` carries the argument
-       here unfiltered. `length` and not `length + 1`, because the terminator is written below from a byte this
-       function owns rather than copied from a token this function does not own the end of. */
-    str->data = lexbor_mraw_alloc(parser->memory->mraw, length + 1);
-    if (str->data == NULL) {
-        return lxb_css_parser_memory_fail(parser);
-    }
-
-    memcpy(str->data, data, length);
-
-    str->length = length;
-    str->data[length] = '\0';
-
-    selector->u.pseudo.data = contains;
-
-again_end:
-
-    lxb_css_syntax_parser_consume(parser);
-    lxb_css_parser_token_status_m(parser, token);
-
-    switch (token->type) {
-        case LXB_CSS_SYNTAX_TOKEN__END:
-            break;
-
-        case LXB_CSS_SYNTAX_TOKEN_WHITESPACE:
-            goto again_end;
-
-        case LXB_CSS_SYNTAX_TOKEN_IDENT:
-            data = token->types.ident.data;
-            length = token->types.ident.length;
-
-            if (length == 1 && (*data == 'i' || *data == 'I')) {
-                contains->insensitive = true;
-
-                lxb_css_syntax_parser_consume(parser);
-                lxb_css_parser_token_status_m(parser, token);
-
-                if (token->type == LXB_CSS_SYNTAX_TOKEN_WHITESPACE) {
-                    lxb_css_syntax_parser_consume(parser);
-                    lxb_css_parser_token_status_m(parser, token);
-                }
-
-                if (token->type != LXB_CSS_SYNTAX_TOKEN__END) {
-                    goto failed;
-                }
-
-                break;
-            }
-            /* Fall through. */
-
-        default:
-            goto failed;
-    }
-
-    parser->selectors->list = NULL;
-
-    return lxb_css_parser_success(parser);
-
-failed:
-
-    lexbor_mraw_free(parser->memory->mraw, contains->str.data);
-    lexbor_mraw_free(parser->memory->mraw, contains);
-
-    lxb_css_parser_unexpected_data(parser, token);
-    return lxb_css_parser_failed(parser);
 }
 
 static bool
@@ -371,8 +340,9 @@ lxb_css_selectors_state_pseudo_of_begin(lxb_css_parser_t *parser,
     if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
         ident = lxb_css_syntax_token_ident(token);
 
+        /* In lowercase alone, as in Chrome 159.0.8154.112. */
         if (ident->length == sizeof(of) - 1
-            && lexbor_str_data_ncasecmp(ident->data, of, ident->length))
+            && lexbor_str_data_ncmp(ident->data, of, ident->length))
         {
             lxb_css_syntax_token_consume(parser->tkz);
 
@@ -388,10 +358,6 @@ lxb_css_selectors_state_pseudo_of_begin(lxb_css_parser_t *parser,
                                                          &lxb_css_selectors_comp,
                                                          lxb_css_selectors_state_pseudo_of_back,
                                                          list, LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS);
-//            rule = lxb_css_syntax_parser_components_push(parser, token,
-//                                                         lxb_css_selectors_state_pseudo_of_back,
-//                                                         &lxb_css_selectors_comp, list,
-//                                                         LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS);
             if (rule == NULL) {
                 lexbor_mraw_free(parser->memory->mraw,
                                  list->last->u.pseudo.data);
@@ -404,7 +370,7 @@ lxb_css_selectors_state_pseudo_of_begin(lxb_css_parser_t *parser,
         }
     }
 
-    return lxb_css_parser_success(parser);
+    return lxb_css_selectors_state_pseudo_argument_end(parser);
 }
 
 static lxb_status_t

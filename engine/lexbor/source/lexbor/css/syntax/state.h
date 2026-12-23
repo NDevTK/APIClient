@@ -121,6 +121,11 @@ lxb_css_syntax_state_ident_like_not_url_surrogate(lxb_css_syntax_tokenizer_t *tk
                                                   const lxb_char_t *data, const lxb_char_t *end);
 
 
+/* CSS Syntax 3 §4.3.9 "Check if three code points would start an ident sequence", over the bytes from `data`. */
+LXB_API bool
+lxb_css_syntax_state_starts_ident(const lxb_char_t *data, const lxb_char_t *end);
+
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

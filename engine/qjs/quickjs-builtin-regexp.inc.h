@@ -2069,7 +2069,6 @@ static int js_re_str_iter_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
 
     it = JS_GetOpaque2(ctx, s->hdr.this_val, JS_CLASS_REGEXP_STRING_ITERATOR);
     if (!it) { JS_FreeValue(ctx, cb_result); return -1; }
-    cow_capture_iter(ctx, JS_VALUE_GET_OBJ(s->hdr.this_val));
 
     if (s->hdr.stage == RSI_RECV) {
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;

@@ -35,6 +35,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include <lexbor/dom/dom.h>
 
@@ -45,11 +46,19 @@ void style_sheet_list_init(JSContext *ctx);
 void style_sheet_list_install_proto(JSContext *ctx);
 /* `StyleSheetList` as a global. */
 void style_sheet_list_install(JSContext *ctx, JSValueConst global);
-/* §6.2.3's `[SameObject] readonly attribute StyleSheetList styleSheets`, on each of the two interfaces whose
+/* §6.2.3's `[SameObject] readonly attribute StyleSheetList styleSheets` and `attribute ObservableArray<CSSStyleSheet>
+   adoptedStyleSheets`, on each of the two interfaces whose
    IDL INCLUDES DocumentOrShadowRoot — Document and ShadowRoot. Called once per prototype, by the component
    that owns that prototype, because which interface carries a member is that component's statement. */
 void style_sheet_list_install_mixin(JSContext *ctx, JSValueConst proto);
 void style_sheet_list_free(JSRuntime *rt);
+
+/* What the running path has paid for the author origin of `root` (core/css/css_author_sheets.h): the sheet writes it had
+   made (FlowPathCounters' `sheet_writes`) and the digest of the media answers it was made under. A slot on the root's
+   wrapper, so it forks, parks and resumes with the path. False where the path has paid for none; a root with no list has
+   nothing to pay for, and takes none. */
+bool style_sheet_list_paid(JSContext *ctx, lxb_dom_node_t *root, uint64_t *writes, uint64_t *answers);
+void style_sheet_list_pay(JSContext *ctx, lxb_dom_node_t *root, uint64_t writes, uint64_t answers);
 
 /* §6.2's "ADD A CSS STYLE SHEET" step 1 — "add the CSS style sheet to the list of document or shadow root CSS
    style sheets AT THE APPROPRIATE LOCATION", which is tree order over the owner nodes. Invoked by §6.2's
@@ -63,15 +72,13 @@ void style_sheet_list_add(JSContext *ctx, JSValueConst sheet, JSValueConst owner
    root names. */
 void style_sheet_list_remove(JSContext *ctx, JSValueConst sheet);
 
-/* THE LIST ITSELF, FOR THE CASCADE — `root`'s CSS style sheets in tree order, as the very JS Array §6.2.3's
-   collection shares, so a sheet the running flow added is in it and its sibling's is not.
-   IT DOES NOT CREATE ONE. The two callers above are placing a sheet and may mint the list; a READ must not,
-   because a document that declares no styles would otherwise grow one on the first computed-value read of the
-   first flow that took one — a heap write attributed to whichever flow happened to ask first. JS_UNDEFINED is
-   the answer for a root with no list, and for a `root` that is neither a Document nor a ShadowRoot: a
-   DISCONNECTED subtree's root is a real state (its own top element), and §6.2 gives it no collection at all.
-   OWNED. */
+/* §6.2's final CSS style sheets of `root`, for the cascade: its list in tree order, then what it has adopted. The running flow's, and possibly the very Array the collection shares, so it is
+   read alone. JS_UNDEFINED for a root with neither, none being made by a read, and for a root that is no Document and no
+   ShadowRoot, as a disconnected subtree's is. OWNED. */
 JSValue style_sheet_list_of(JSContext *ctx, lxb_dom_node_t *root);
+
+/* The shadow root `root` has moved to another document: it adopts no sheet of the one it left, as in Chrome 159.0.8154.112. */
+void style_sheet_list_root_adopted(JSContext *ctx, lxb_dom_node_t *root);
 
 /* §6.2's "change the preferred CSS style sheet set name", in the running flow. A document takes the first name it is
    given, from a titled `<style>` or `<link>` or a `<meta http-equiv=default-style>`, and keeps it; the empty string
