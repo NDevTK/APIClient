@@ -64,6 +64,9 @@ bool css_property_value_is_color(const char *name);
    first. With no resting drive innermost and no body running it answers true and the read builds the match in
    place. */
 bool cssom_style_ask(lxb_dom_element_t *el);
+/* The same of every element whose style the entered job made and a restyle let go: a resting drive begins with it
+   (core/layout/layout_job.h). */
+bool cssom_restyled_ask(void);
 /* Whether an author match result is being built, which no other may be inside. */
 bool cssom_match_is_building(void);
 

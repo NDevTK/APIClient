@@ -33,6 +33,8 @@
 #include <lexbor/css/selectors/pseudo_const.h>
 #include <lexbor/dom/dom.h>
 
+#include "core/css/css_property_consumer.h"
+
 /* The record's storage, owned by a layout job. `elem` is a power-of-two table keyed by element, NULL with
    `elem_cap` 0 before the first entry; `release` frees everything it holds and leaves it empty. */
 struct CpElement;
@@ -48,6 +50,8 @@ typedef struct {
     size_t                   elem_cap, elem_used;
     struct CpDocument       *doc;         /* one slot per document whose colour scheme was asked, owned */
     size_t                   doc_n, doc_cap;
+    lxb_dom_element_t      **restyled;    /* the elements whose styles were made and let go by a restyle, to be asked again, owned */
+    size_t                   restyled_n, restyled_cap;
     struct CssScopeFrames   *scopes;      /* owned: the `@scope` roots of the element matched last (core/css/css_scope.h) */
     const void              *flow;        /* the running flow at the first ask, and its generation then */
     uint64_t                 writes;
@@ -67,10 +71,15 @@ void css_cascade_record_release(CssCascadeRecord *r);
    shares, and so does a parked build, so a resting build goes on where it stopped. What was completed stays made: the
    asks below answer such a one as the hit after re-deriving it in a residency span (core/timing/thread_work.h). */
 void css_cascade_record_shed(CssCascadeRecord *r);
-/* Lets every element's answers go for good, paid or not, and keeps the sheet sets and the pseudo-elements' records, whose
-   addresses layout's answers name: the inputs of every match moved and the sheets did not. The next ask stamps the
-   record again. */
-void css_cascade_record_restyle(CssCascadeRecord *r);
+/* Lets the answers of `el`, of its pseudo-elements and of everything below it in the flat tree go for good, paid or not, or every
+   element's where `el` is NULL, and keeps the sheet sets and the pseudo-elements' records, whose addresses layout's answers
+   name: the inputs of those matches moved and the sheets did not. The next ask stamps the record again. */
+void css_cascade_record_restyle(CssCascadeRecord *r, lxb_dom_element_t *el);
+/* An element whose style the held record made and a restyle let go, NULL when each was asked again; and that it was. Layout's
+   kept answers were computed from its style, so nothing that reads them asks for it (css_style_declaration.h's
+   cssom_restyled_ask). */
+lxb_dom_element_t *css_cascade_pass_let_go(void);
+void css_cascade_pass_let_go_asked(void);
 /* The same release of `el`'s answers alone, in the held record, by a job that has no more questions of `el`. The caller
    holds nothing borrowed from them. */
 void css_cascade_pass_element_shed(lxb_dom_element_t *el);
@@ -114,6 +123,12 @@ void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *f
    styles are resolved again. */
 void css_cascade_element_ink_state_written_at(const lxb_dom_node_t *n, const char *file, int line);
 #define css_cascade_element_ink_state_written(n) css_cascade_element_ink_state_written_at((n), __FILE__, __LINE__)
+
+/* A value the effect stack (core/animation/effect_stack.h) adds to `el`'s cascade is being written, of a property that reaches
+   `reach` (core/css/css_property_consumer.h), and the frame that shows it, where a frame is owed one. A pseudo-element's is its
+   originating element's. */
+void css_cascade_effect_written(lxb_dom_element_t *el, CssPropertyReach reach);
+void css_cascade_effect_shown(lxb_dom_element_t *el, CssPropertyReach reach);
 
 /* The author origin's sheet set for `root` (core/css/css_author_sheets.h), borrowed, opened at its first ask: the caller
    builds on one that is not sealed. */

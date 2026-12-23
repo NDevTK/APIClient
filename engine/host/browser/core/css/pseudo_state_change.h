@@ -8,7 +8,8 @@
  * again and the layout stays.
  *
  * Named residual. Not covered: a change that reaches some rule resolves every element's style again, and a rule that
- * declares a property layout reads drops the whole layout. Next diff: the features state which elements a change on one
+ * declares a property layout reads drops the whole layout; and a rule whose background, border colour or shadow takes a
+ * control's theme away (core/layout/layout_theme.h), which moves its size, keeps the layout. Next diff: the features state which elements a change on one
  * reaches (itself, its subtree, its siblings), those alone are resolved again, and layout is dropped only where a computed
  * value it reads came out different. Its absence shows as `_layoutStackedDeferred` rising by a page's boxes for a hover over
  * an element whose `:hover` rule moves no box. */

@@ -18,7 +18,6 @@
 #include "core/events/event.h"
 #include "core/css/css_cascade_pass.h"
 #include "core/events/event_target.h"
-#include "core/layout/layout_job.h"   /* layout_input_written */
 #include "core/realm.h"
 #include "core/rendering/rendering.h"   /* RENDERING_FRAME_MS */
 #include "core/rendering/visual_update.h"
@@ -80,21 +79,21 @@ static double da_number(JSContext *ctx, JSValueConst record, const char *name)
     return d;
 }
 
-/* Samples every animation of the record whose time goes on, and answers whether one shows another value. */
-static bool da_samples_moved(JSContext *ctx, JSValueConst record)
+/* Samples every animation of the record whose time goes on, and writes the values of each that shows another. A world whose
+   frames nobody sees owes none for this. */
+static void da_samples_take(JSContext *ctx, JSValueConst record)
 {
     JSValue as = da_animations(ctx, record);
     uint32_t i, n = da_len(ctx, as);
-    bool moved = false;
 
     for (i = 0; i < n; i++) {
         JSValue a = JS_GetPropertyUint32(ctx, as, i);
 
-        if ((animation_moves_style(ctx, a) || animation_skips_frames(ctx, a)) && animation_sample(ctx, a)) moved = true;
+        if ((animation_moves_style(ctx, a) || animation_skips_frames(ctx, a)) && animation_sample(ctx, a))
+            animation_effect_written(ctx, a, rendering_frames_shown());
         JS_FreeValue(ctx, a);
     }
     JS_FreeValue(ctx, as);
-    return moved;
 }
 
 /* An unknown clock leaves the time where the last frame put it, and so does a read from another document's code. No answer a held cascade record gave may move under it, and its
@@ -121,10 +120,7 @@ static void da_now_advance(JSContext *ctx, JSValueConst record)
     if (now - held < RENDERING_FRAME_MS) return;
     JS_SetPropertyStr(ctx, record, "now",
                       JS_NewFloat64(ctx, held + floor((now - held) / RENDERING_FRAME_MS) * RENDERING_FRAME_MS));
-    if (!da_samples_moved(ctx, record)) return;
-    /* A world whose frames nobody sees owes none for this. */
-    if (rendering_frames_shown()) visual_update_document_changed(document_associated(ctx));
-    else layout_input_written();
+    da_samples_take(ctx, record);
 }
 
 JSValue document_animations_now(JSContext *ctx, JSValueConst record)
@@ -369,7 +365,6 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
 {
     JSValue record = document_animations_record(docctx), as, q, copy;
     uint32_t i, j, n;
-    bool moved = false;
     int task0 = 0, micro0 = 0, task1 = 0, micro1 = 0;
     const Flow *f = flow_running();
 
@@ -387,7 +382,8 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
         const bool moves = animation_moves_style(docctx, a);
 
         animation_frame_service(docctx, a);
-        if (moves && animation_sample(docctx, a)) moved = true;
+        /* The time is an input of its target's styles only where the effect gives another value at it. */
+        if (moves && animation_sample(docctx, a)) animation_effect_written(docctx, a, true);
         /* "Queueing animation events for any such animations": CSS Animations Level 2 §5.1's and CSS Transitions
            Level 2 §5.1's, compared across this new animation frame now that no pending task is left. */
         css_animations_frame_events(docctx, a);
@@ -395,8 +391,6 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
         JS_FreeValue(docctx, a);
     }
     animation_hold_finish_notifications(JS_UNDEFINED);
-    /* The time is an input of the document's styles only where an effect gives another value at it. */
-    if (moved) visual_update_document_changed(document_associated(docctx));
     /* Step 2: remove replaced animations (§5.5.2). */
     for (i = 0; i < n; i++) {
         JSValue a = JS_GetPropertyUint32(docctx, as, i);

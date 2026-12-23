@@ -16,6 +16,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_easing_function.h"
 #include "core/dom/document.h"
+#include "core/dom/element.h"
 #include "core/dom/node.h"
 #include "core/json_buf.h"
 #include "solver/static_guard.h"   /* STATIC_ACTIVATION */
@@ -349,6 +350,36 @@ char *effect_stack_sample(JSContext *ctx, JSValueConst animation)
         }
     es_effect_free(&e);
     return json_buf_take(&b);
+}
+
+CssPropertyReach effect_stack_reach(JSContext *ctx, JSValueConst fx, lxb_dom_element_t **el)
+{
+    JSValue frames, target;
+    CssPropertyReach reach = CSS_REACH_NOTHING;
+    KeyframeList list = { 0 };
+    const char *text;
+
+    *el = NULL;
+    if (!JS_IsObject(fx)) return reach;
+    frames = JS_GetPropertyStr(ctx, fx, "frames");
+    target = JS_GetPropertyStr(ctx, fx, "target");
+    if (JS_IsString(frames) && JS_IsObject(target)) {
+        *el = element_of_value(target);
+        text = JS_ToCString(ctx, frames);
+        CHECK(text != NULL, "effect stack: OOM reading an effect's keyframes");
+        keyframe_list_parse(text, &list);
+        JS_FreeCString(ctx, text);
+        for (size_t i = 0; i < list.n && reach != CSS_REACH_LAYOUT; i++)
+            for (size_t j = 0; j < list.v[i].n; j += 2) {
+                const CssPropertyReach r = css_property_effect_reach(list.v[i].decl[j], *el);
+
+                if (r > reach) reach = r;
+            }
+        keyframe_list_free(&list);
+    }
+    JS_FreeValue(ctx, target);
+    JS_FreeValue(ctx, frames);
+    return reach;
 }
 
 /* ---- §5.4.3 "Calculating the result of an effect stack" ----------------------------------------------------------- */

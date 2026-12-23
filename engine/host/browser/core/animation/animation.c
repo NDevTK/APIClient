@@ -97,6 +97,27 @@ static bool an_has_frames(JSContext *ctx, JSValueConst slots)
 /* The slots Web Animations §4.4's current time is computed from. */
 static const char *const AN_TIME_SLOT[] = { "hold", "start", "rate", "timeline", "task" };
 
+/* The values the effect of the animation of `slots` gives its target were written. */
+static void an_effect_written(JSContext *ctx, JSValueConst slots, bool shown)
+{
+    JSValue effect = sget(ctx, slots, "effect");
+    lxb_dom_element_t *el;
+    const CssPropertyReach reach = effect_stack_reach(ctx, effect, &el);
+
+    JS_FreeValue(ctx, effect);
+    if (el == NULL) return;
+    css_cascade_effect_written(el, reach);
+    if (shown) css_cascade_effect_shown(el, reach);
+}
+
+void animation_effect_written(JSContext *ctx, JSValueConst animation, bool shown)
+{
+    JSValue slots = animation_slots(ctx, animation);
+
+    an_effect_written(ctx, slots, shown);
+    JS_FreeValue(ctx, slots);
+}
+
 static void sset(JSContext *ctx, JSValueConst slots, const char *k, JSValue v)
 {
     bool time = false;
@@ -115,7 +136,7 @@ static void sset(JSContext *ctx, JSValueConst slots, const char *k, JSValue v)
     }
     CHECK(JS_SetPropertyStr(ctx, slots, k, v) >= 0, "an Animation's internal slot could not be written");
     /* An effect's time is its properties' values, which the document shows and layout read. */
-    if (time && an_has_frames(ctx, slots)) visual_update_document_changed(document_associated(ctx));
+    if (time) an_effect_written(ctx, slots, true);
 }
 static int sint(JSContext *ctx, JSValueConst slots, const char *k)
 {
@@ -611,8 +632,9 @@ static void an_set_effect(JSContext *ctx, JSValueConst animation, JSValueConst s
         JS_FreeValue(ctx, previous);
         sset(ctx, effect, "animation", JS_DupValue(ctx, animation));
     }
+    an_effect_written(ctx, slots, true);   /* the one it had */
     sset(ctx, slots, "effect", JS_DupValue(ctx, effect));
-    visual_update_document_changed(document_associated(ctx));
+    an_effect_written(ctx, slots, true);
     an_update_finished_state(ctx, animation, slots, false, false);
 }
 
@@ -639,7 +661,7 @@ void animation_remove_replaced(JSContext *ctx, JSValueConst animation)
 
     DCHECK(animation_timeline_is(ctx, tl), "a replaced animation has no timeline, which §5.5.2's replaceable asks for");
     sset(ctx, slots, "replace", JS_NewInt32(ctx, AN_REPLACE_REMOVED));
-    visual_update_document_changed(document_associated(ctx));
+    an_effect_written(ctx, slots, true);
     element_animations_update(ctx, animation);
     tt = an_timeline_time(ctx, slots);
     ev = animation_playback_event_new(ctx, "remove", cur, tt);
@@ -1570,7 +1592,7 @@ static JSValue js_an_method(JSContext *ctx, JSValueConst this_val, int argc, JSV
     case M_PERSIST:
         sset(ctx, slots, "replace", JS_NewInt32(ctx, AN_REPLACE_PERSISTED));
         element_animations_update(ctx, this_val);
-        visual_update_document_changed(document_associated(ctx));
+        an_effect_written(ctx, slots, true);
         break;
     default:        DFAIL("an Animation method was installed with a magic its switch does not have");
     }

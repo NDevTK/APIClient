@@ -24,8 +24,14 @@ static void probes_keptlayout(const char *js, Probe *tab, int *n) {
         { "/api/keptstate", "t", "310", "Selectors 4 §9.3: a `:focus` rule's margin on a later sibling did not move its box" },
         { "/api/keptstate", "u", "300", "Selectors 4 §9.3: the box a `:focus` rule moved did not move back" }
     };
-    const char *twhy = NULL, *rwhy = NULL, *wwhy = NULL, *swhy = NULL;
-    int rt = 1, wt = 1, st = 1, tt = 1;
+    static const TfNestWant ANIM[] = {
+        { "/api/keptanim", "s", "6000", "CSSOM View §6: a box is not at 300px after each move of an animation of a colour" },
+        { "/api/keptanim", "c", "41", "Web Animations §5.4: an animated colour is not the element's, or not what inherits it has" },
+        { "/api/keptanim", "t", "320", "Web Animations §5.4: an animated margin did not move its box" },
+        { "/api/keptanim", "u", "300", "Web Animations §4.5.14: the box a canceled animation moved did not move back" }
+    };
+    const char *awhy = NULL, *twhy = NULL, *rwhy = NULL, *wwhy = NULL, *swhy = NULL;
+    int at = 1, rt = 1, wt = 1, st = 1, tt = 1;
 
     tf_nest_fold(js, READ, COUNTOF(READ), &rt, &rwhy);
     fold_row(&rt, &rwhy, tf_result_long(js, "_layoutJobsKept") >= 99,
@@ -41,7 +47,11 @@ static void probes_keptlayout(const char *js, Probe *tab, int *n) {
     tf_nest_fold(js, STATE, COUNTOF(STATE), &tt, &twhy);
     fold_row(&tt, &twhy, tf_result_long(js, "_layoutStackedDeferred") < KL_READ_BODIES * 3,
              "forty focus moves whose rules declare ink alone laid the page out again");
+    tf_nest_fold(js, ANIM, COUNTOF(ANIM), &at, &awhy);
+    fold_row(&at, &awhy, tf_result_long(js, "_layoutStackedDeferred") < KL_READ_BODIES * 4,
+             "twenty moves of an animation of a colour laid the page out again");
     const Probe rows[] = {
+        { "layout-kept-animation", at, ANIM[0].addr, SESS_EXPLORE, awhy },
         { "layout-kept-read", rt, READ[0].addr, SESS_EXPLORE, rwhy },
         { "layout-kept-write", wt, WRITE[0].addr, SESS_EXPLORE, wwhy },
         { "layout-kept-state", tt, STATE[0].addr, SESS_EXPLORE, twhy },

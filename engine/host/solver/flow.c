@@ -1830,15 +1830,29 @@ void flow_running_cascade_written(void)
     flow_running_layout_drop();
 }
 
+/* Raises `count`, an input of the running flow's styles that no answer of layout's reads: the kept layout stays, the styles of
+   `el` and of what is below it let go, or every style where it is NULL. */
+static void flow_ink_written(uint64_t *count, lxb_dom_element_t *el)
+{
+    const bool kept = layout_job_kept();
+
+    ++*count;
+    if (kept) layout_job_restyled(g_running->layout, el);
+    else flow_running_layout_drop();
+}
+
 void flow_running_cascade_ink_written(void)
 {
     FlowPathCounters *pc = flow_written_counters();
-    bool kept = layout_job_kept();
 
-    if (pc == NULL) return;
-    pc->cascade_inputs++;
-    if (kept) layout_job_restyled(g_running->layout);
-    else flow_running_layout_drop();
+    if (pc != NULL) flow_ink_written(&pc->cascade_inputs, NULL);
+}
+
+void flow_running_effect_ink_written(lxb_dom_element_t *el)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc != NULL) flow_ink_written(&pc->layout_inputs, el);
 }
 
 static void flow_layout_drop(Flow *f)
