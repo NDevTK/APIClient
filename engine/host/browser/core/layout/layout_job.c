@@ -141,6 +141,7 @@ struct LayoutJob {
     LayoutCosts         costs;       /* core/layout/layout_cost.h's nodes; a shed keeps them */
     LineBoxRecord       line_boxes;  /* core/layout/line_box.h's fills, for this job */
     IntrinsicSizeRecord intrinsic;   /* core/layout/intrinsic_size.h's measurements, for this job */
+    KeptPaint           paint;       /* the last whole paint read off these answers */
     SelectorUndet       decline;     /* a resting match's decline, borrowed, until layout_job_fork keeps it */
     SelectorPred        kept;        /* the decline's predicate, owned until its fork is answered */
     LayoutJob          *alive_prev, *alive_next;   /* the driven jobs alive, for layout_job_held */
@@ -368,6 +369,7 @@ static void lj_release(LayoutJob *job)
     line_box_record_release(&job->line_boxes);
     intrinsic_size_record_release(&job->intrinsic);
     layout_costs_release(&job->costs);
+    kept_paint_release(&job->paint);
     free(job->stack);
     free(job->memo);
     lj_answers_free(job);
@@ -531,6 +533,9 @@ void layout_job_restyled(LayoutJob *job, lxb_dom_element_t *el)
     flow_placement_record_restyled(&job->placement);
     job->inputs = lj_inputs_now();
 }
+
+KeptPaint *layout_job_kept_paint(LayoutJob *job) { return &job->paint; }
+KeptPaint *layout_job_entered_paint(void) { return &lj_current()->paint; }
 
 void layout_input_written(void)
 {

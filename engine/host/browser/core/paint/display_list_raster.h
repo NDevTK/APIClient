@@ -107,6 +107,7 @@
 #include "core/css/css_length.h"
 #include "core/graphics/raster_surface.h"
 #include "core/paint/display_list.h"
+#include "core/paint/display_list_places.h"
 
 /* THE DEVICE DIMENSIONS OF A SURFACE THAT RENDERS `region`, which is the one place the CSS-pixel-to-device-
    pixel rounding is decided. Only `region[2]` and `region[3]` are read: the extent of a rectangle is the same
@@ -181,17 +182,17 @@ typedef struct {
 
 void display_layers_free(DisplayLayers *layers);
 
-/* `dl` rasterized into `layers` (empty on entry), each picture a surface of `width` x `height` device pixels at
+/* `seq` rasterized into `layers` (empty on entry), each picture a surface of `width` x `height` device pixels at
    (x, y); with no foreign surface the result is one picture, the image `display_list_raster_embedding` draws. `scroll` is
-   where the window and each scroll container of the list are scrolled to, which display_list_draws_scroll answered for, or
+   where the window and each scroll container of its lists are scrolled to, which display_list_draws_scroll answered for, or
    NULL for where they were when it was painted (core/paint/display_list_places.h). */
-void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
+void display_list_raster_layers(const DisplaySequence *seq, double device_px_per_css_px, const double (*scroll)[2],
                                 const DisplaySurfaceSource *surfaces, int x, int y, int width, int height,
                                 DisplayLayers *layers, DisplayListRasterCount *count);
 
-/* `display_list_raster` over a list that may embed surfaces, each resolved through `surfaces` and composited at
+/* `display_list_raster` over lists that may embed surfaces, each resolved through `surfaces` and composited at
    its mark's place in the order. `display_list_raster` is this with no source, for a list that holds none. */
-void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
+void display_list_raster_embedding(const DisplaySequence *seq, double device_px_per_css_px, const double (*scroll)[2],
                                    const DisplaySurfaceSource *surfaces, RasterSurface *surface,
                                    DisplayListRasterCount *count);
 

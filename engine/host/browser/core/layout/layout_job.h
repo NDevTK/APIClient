@@ -78,6 +78,7 @@
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/line_box.h"
 #include "core/layout/scrolling_area.h"
+#include "core/paint/kept_paint.h"
 
 typedef struct LayoutJob LayoutJob;
 
@@ -191,6 +192,10 @@ void layout_input_written(void);
    reaches go, those of `el` and of what is below it or every one where `el` is NULL, and its layout stays (solver/flow.c's
    flow_running_cascade_ink_written). */
 void layout_job_restyled(LayoutJob *job, lxb_dom_element_t *el);
+/* The paint kept with `job` (core/paint/kept_paint.h), of a document its answers are of. A shed keeps it. */
+KeptPaint *layout_job_kept_paint(LayoutJob *job);
+/* The same of the job whose activation holds the thread. */
+KeptPaint *layout_job_entered_paint(void);
 /* Whether the running flow keeps a layout the next step would take. */
 bool layout_job_kept(void);
 /* Frees `job` whatever it holds: a flow's kept one at a write or the flow's teardown (solver/flow.c). */

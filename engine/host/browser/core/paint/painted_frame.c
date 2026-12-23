@@ -69,7 +69,7 @@ bool painted_frame_shown(JSContext *docctx, PaintedFrame *out)
     /* The record still holds the buffer, whose bytes nothing writes again. */
     scroll = JS_GetProperty(docctx, rec, g_atom_scroll);
     out->scroll = JS_IsNull(scroll) ? NULL : (const double (*)[2])JS_GetArrayBuffer(docctx, &bytes, scroll);
-    CHECK(JS_IsNull(scroll) || (out->scroll != NULL && bytes == (document_paint_list(out->frame)->scroller_n + 1) * sizeof *out->scroll),
+    CHECK(JS_IsNull(scroll) || (out->scroll != NULL && bytes == document_paint_scroll_n(out->frame) * sizeof *out->scroll),
           "a painted-frame record's scroll positions are not one for its window and each scroll container of its frame");
     serial = JS_GetProperty(docctx, rec, g_atom_serial);
     CHECK(JS_IsNumber(serial) && JS_ToFloat64(docctx, &number, serial) == 0, "a painted-frame record's serial is no number");

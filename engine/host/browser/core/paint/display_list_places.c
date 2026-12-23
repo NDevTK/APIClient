@@ -9,6 +9,42 @@
 #include "core/graphics/raster_warp.h"
 #include "core/paint/display_list_places.h"
 
+size_t display_sequence_marks(const DisplaySequence *seq)
+{
+    size_t n = 0;
+
+    for (size_t i = 0; i < seq->piece_n; i++) n += seq->piece[i].to - seq->piece[i].from;
+    return n;
+}
+
+const DisplayMark *display_sequence_next(DisplaySequenceWalk *w)
+{
+    for (; w->piece < w->seq->piece_n; w->piece++, w->at = 0) {
+        const DisplayPiece *p = &w->seq->piece[w->piece];
+
+        DCHECKF(p->list < w->seq->list_n && p->from <= p->to && p->to <= w->seq->list[p->list].dl->n,
+                "piece %zu is marks %u to %u of list %u", w->piece, p->from, p->to, p->list);
+        if (w->at == p->to - p->from) continue;
+        w->list = p->list;
+        w->dl = w->seq->list[p->list].dl;
+        w->i = w->taken++;
+        return &w->dl->v[p->from + w->at++];
+    }
+    return NULL;
+}
+
+double (*display_list_ref_scroll(const DisplayListRef *ref, const double (*scroll)[2]))[2]
+{
+    double (*own)[2];
+
+    if (scroll == NULL) return NULL;
+    own = malloc((ref->dl->scroller_n + 1) * sizeof *own);
+    CHECK(own != NULL, "out of memory placing a display list");
+    memcpy(own[0], scroll[0], sizeof own[0]);
+    if (ref->dl->scroller_n > 0) memcpy(own + 1, scroll + ref->scroller_from + 1, ref->dl->scroller_n * sizeof *own);
+    return own;
+}
+
 const double *display_list_group_map(const DisplayList *dl, const DisplayMark *m)
 {
     return m->plane != 0 ? dl->matrix[dl->place[m->plane - 1].matrix - 1].m : NULL;
@@ -69,6 +105,20 @@ bool display_list_draws_scroll(const DisplayList *dl, double s, const double (*s
     return draws;
 }
 
+bool display_list_lays_beside(const DisplayList *dl, const double (*scroll)[2])
+{
+    double (*stuck)[2] = calloc(dl->place_n + 1, sizeof *stuck);
+    bool planes = false, moved = false;
+
+    CHECK(stuck != NULL, "out of memory placing a display list");
+    for (size_t i = 0; i < dl->place_n; i++) {
+        planes = planes || dl->place[i].matrix != 0;
+        for (int k = 0; k < 2; k++) moved = dlp_moved(dl, i, scroll, stuck, k) != 0.0 || moved;
+    }
+    free(stuck);
+    return !planes || !moved;
+}
+
 DisplayStand *display_list_stands(const DisplayList *dl, double s, const double (*scroll)[2])
 {
     DisplayStand *stand = calloc(dl->place_n + 1, sizeof *stand);
@@ -107,18 +157,19 @@ static void dlp_unite(DisplayGroupBounds *g, const double r[4])
     g->any = true;
 }
 
-DisplayGroupBounds *display_list_group_bounds(const DisplayList *dl, const DisplayStand *stand)
+DisplayGroupBounds *display_sequence_group_bounds(const DisplaySequence *seq, DisplayStand *const *stand)
 {
     /* The open groups, innermost last: each one's mark and its place in the answer. */
-    struct { size_t mark, at; } *open = NULL;
+    struct { const DisplayMark *mark; const DisplayList *dl; uint32_t list; size_t at; } *open = NULL;
     DisplayGroupBounds *v = NULL;
     size_t n = 0, cap = 0, depth = 0, open_cap = 0;
+    DisplaySequenceWalk w = { .seq = seq };
 
-    for (size_t i = 0; i < dl->n; i++) {
-        const DisplayMark *m = &dl->v[i], *in;
+    for (const DisplayMark *m; (m = display_sequence_next(&w)) != NULL;) {
+        const DisplayMark *in;
+        const DisplayStand *from, *into;
         const double *map;
         double r[4] = { 0 }, back[9];
-        uint32_t to;
         uint32_t place = m->place;
         CssEnvSet env;
         bool unbounded = false, ink;
@@ -135,7 +186,9 @@ DisplayGroupBounds *display_list_group_bounds(const DisplayList *dl, const Displ
                 CHECK(open != NULL, "out of memory bounding a paint's groups");
             }
             v[n] = (DisplayGroupBounds){ .any = false };
-            open[depth].mark = i;
+            open[depth].mark = m;
+            open[depth].dl = w.dl;
+            open[depth].list = w.list;
             open[depth++].at = n++;
             continue;
         }
@@ -143,15 +196,16 @@ DisplayGroupBounds *display_list_group_bounds(const DisplayList *dl, const Displ
         if (m->kind == DISPLAY_MARK_GROUP_END) {
             DisplayGroupBounds *g = &v[open[--depth].at];
 
-            m = &dl->v[open[depth].mark];
+            DCHECKF(open[depth].list == w.list, "display mark %zu closes a group another list opened", w.i);
+            m = open[depth].mark;
             /* A filtered group's image reaches past its marks, and its bounds are the image's. */
             if (m->effect_n > 0 && g->any) {
-                const double out = filter_surface_outset(dl->effect + m->effect, m->effect_n);
+                const double out = filter_surface_outset(w.dl->effect + m->effect, m->effect_n);
 
                 for (int k = 0; k < 4; k++) g->rect[k] += k < 2 ? -out : out;
             }
             if (depth == 0) continue;
-            map = display_list_group_map(dl, m);
+            map = display_list_group_map(w.dl, m);
             ink = g->any;
             unbounded = g->unbounded;
             place = m->place;
@@ -165,11 +219,12 @@ DisplayGroupBounds *display_list_group_bounds(const DisplayList *dl, const Displ
         } else {
             ink = display_mark_visual_rect(m, r, &env, &unbounded);
         }
-        in = &dl->v[open[depth - 1].mark];
-        to = in->plane != 0 ? in->plane : in->place;
-        DCHECKF(stand[place].plane == stand[to].plane, "display mark %zu is on plane %u in a group whose marks are on %u", i,
-                stand[place].plane, stand[to].plane);
-        for (int k = 0; ink && k < 4; k++) r[k] += stand[to].moved[k & 1] - stand[place].moved[k & 1];
+        in = open[depth - 1].mark;
+        from = &stand[w.list][place];
+        into = &stand[open[depth - 1].list][in->plane != 0 ? in->plane : in->place];
+        DCHECKF(open[depth - 1].list != w.list ? (from->plane == 0) == (into->plane == 0) : from->plane == into->plane,
+                "display mark %zu is on plane %u in a group whose marks are on %u", w.i, from->plane, into->plane);
+        for (int k = 0; ink && k < 4; k++) r[k] += into->moved[k & 1] - from->moved[k & 1];
         if (ink) dlp_unite(&v[open[depth - 1].at], r);
         v[open[depth - 1].at].unbounded = v[open[depth - 1].at].unbounded || unbounded;
     }
