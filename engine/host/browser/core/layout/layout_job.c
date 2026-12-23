@@ -1553,6 +1553,27 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
     return false;
 }
 
+/* The context `q`, answered in memo slot `v`, is asked again in for an answer that read it and is checked in the current one: that
+   one, where the slot is what `q` finds there, as a computation of the answer there would ask; and else its own, as a container's
+   bars are, which are not asked where they are tried. */
+static SizingContext lj_reask_at(const LayoutJob *job, LayoutQuestion q, unsigned v)
+{
+    unsigned found;
+
+    if (q.kind != LAYOUT_Q_SCROLL_BARS && lj_find(job, q, &found) != NULL && found == v) return job->sizing.current;
+    return lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
+}
+
+bool layout_job_reask_is_open(LayoutQuestion q, unsigned v)
+{
+    const LayoutJob *job = lj_current();
+    const SizingContext at = lj_reask_at(job, q, v);
+
+    for (size_t i = job->n; i > 0; i--)
+        if (job->stack[i - 1].ctx == at && layout_question_same(job->stack[i - 1].q, q)) return true;
+    return false;
+}
+
 bool layout_job_reask(LayoutQuestion q, unsigned v)
 {
     LayoutJob *job = lj_current();
@@ -1563,8 +1584,8 @@ bool layout_job_reask(LayoutQuestion q, unsigned v)
     FlowFloatBox b;
     bool done;
 
-    /* In its own context, with nothing it reads or costs stated of who found that it does not stand. */
-    job->sizing.current = lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
+    /* With nothing it reads or costs stated of who found that it does not stand. */
+    job->sizing.current = lj_reask_at(job, q, v);
     sizing_frame_begin(&frame, &unused, true);
     layout_cost_open_none();
     switch (q.kind) {
