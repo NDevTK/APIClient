@@ -52,7 +52,7 @@ fn kept(role: Role, code: bool) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
         Role::Engine | Role::Chrome if code => &[CHANNEL_FD, code_file::CODE_FD],
-        Role::Engine | Role::Chrome => &[CHANNEL_FD],
+        Role::Engine | Role::Chrome | Role::Fonts => &[CHANNEL_FD],
     }
 }
 
@@ -87,8 +87,8 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     }
     if let Some(c) = spec.code {
         assert!(
-            spec.role != Role::Network,
-            "the network role maps no code of its spawner's"
+            matches!(spec.role, Role::Engine | Role::Chrome),
+            "only an engine maps code of its spawner's"
         );
         fds.push((c.0.fd(), code_file::CODE_FD));
     }
