@@ -23,6 +23,7 @@
 #include "core/css/css_transform_origin.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 
 /* A product and a sum over core/css/css_length.h's arithmetic, exact where an operand is a concrete 0 or 1, so
@@ -634,11 +635,13 @@ static lxb_dom_element_t *css_tm_perspective_parent(lxb_dom_element_t *el, CssPx
    transform function, where the length is provided by the value of the perspective property", "Translate by
    the negated computed X and Y values of perspective-origin". §9 measures the origin from the parent's
    reference box corner, anchored at its layout position as the element's own origin is. */
-static CssTransformMatrix3d css_tm_perspective_matrix(lxb_dom_element_t *parent, CssPx d)
+static CssTransformMatrix3d css_tm_perspective_matrix(lxb_dom_element_t *parent, CssPx d, lxb_dom_element_t *frame)
 {
     CssTransformMatrix3d m, t;
     CssPx o[3], ax, ay;
-    FlowPoint corner = flow_border_box_origin(parent);
+    FlowPoint corner;
+
+    LAYOUT_READ(flow_origin_within_ask(parent, frame, &corner));
 
     css_perspective_origin_used(parent, o);
     ax = css_px_add(corner.x, o[0]);
@@ -654,12 +657,12 @@ static CssTransformMatrix3d css_tm_perspective_matrix(lxb_dom_element_t *parent,
     return css_tm4_multiply(&m, &t);
 }
 
-static bool css_tm_perspective_matrix_ask(lxb_dom_element_t *parent)
+static bool css_tm_perspective_matrix_ask(lxb_dom_element_t *parent, lxb_dom_element_t *frame)
 {
     FlowPoint corner;
     CssPx unused;
 
-    if (!css_perspective_origin_used_ask(parent) || !flow_border_box_origin_ask(parent, &corner)) return false;
+    if (!css_perspective_origin_used_ask(parent) || !flow_origin_within_ask(parent, frame, &corner)) return false;
     return !css_computed_transform_box_is_content(parent) ||
            (used_value_px_ask(parent, "padding-left", &unused) && used_value_px_ask(parent, "padding-top", &unused));
 }
@@ -699,7 +702,7 @@ static void css_tm_plan(lxb_dom_element_t *el, CssTmPlan *p)
 }
 
 /* The 4x4 of the plan's functions within its origin bracket. */
-static CssTransformMatrix3d css_tm_element_own4(lxb_dom_element_t *el, const CssTmPlan *pp)
+static CssTransformMatrix3d css_tm_element_own4(lxb_dom_element_t *el, const CssTmPlan *pp, lxb_dom_element_t *frame)
 {
     CssTransformMatrix3d m, t;
     CssTmPlan p = *pp;
@@ -714,7 +717,7 @@ static CssTransformMatrix3d css_tm_element_own4(lxb_dom_element_t *el, const Css
            measures from the reference box's top-left corner and §5 places there ("A reference box adds an
            additional offset to the origin"). The chain is composed in the initial containing block's space, so
            the bracket is anchored at that corner's layout position plus the origin. */
-        corner = flow_border_box_origin(el);
+        LAYOUT_READ(flow_origin_within_ask(el, frame, &corner));
         ax = css_px_add(corner.x, css_tm_length_px(&p.origin.x, &ref[0]));
         ay = css_px_add(corner.y, css_tm_length_px(&p.origin.y, &ref[1]));
         if (p.content_box) {
@@ -752,8 +755,10 @@ static void css_tm_stand(CssTmSeen *seen, lxb_dom_element_t *el, CssTransformMat
    position; then §4.1.4's parent perspective matrix. `carries_depth` is whether points with z ≠ 0 reach it
    (descendants accumulated into it in a 3D rendering context); otherwise an untransformed element maps z = 0
    to z = 0, where the perspective matrix's w is 1, and its flattened matrix is the identity. With `seen` the element
-   and its parent stand where the scroll positions put them. False, writing the identity, when neither applies. */
-static bool css_tm_element4(lxb_dom_element_t *el, bool carries_depth, CssTmSeen *seen, CssTransformMatrix3d *out)
+   and its parent stand where the scroll positions put them. `frame` is the box whose corner the space is measured from, NULL for
+   the initial containing block. False, writing the identity, when neither applies. */
+static bool css_tm_element4(lxb_dom_element_t *el, bool carries_depth, CssTmSeen *seen, lxb_dom_element_t *frame,
+                            CssTransformMatrix3d *out)
 {
     CssTransformMatrix3d t;
     CssTmPlan p;
@@ -766,7 +771,7 @@ static bool css_tm_element4(lxb_dom_element_t *el, bool carries_depth, CssTmSeen
     if (!p.applies && !carries_depth) return false;
     if (seen != NULL) css_tm_stand(seen, el, out);
     if (p.applies) {
-        t = css_tm_element_own4(el, &p);
+        t = css_tm_element_own4(el, &p, frame);
         *out = css_tm4_multiply(&t, out);
     }
     /* css-transforms-2 §4.1.4: "If parent element has a value for perspective which is not none, pre-multiply
@@ -774,7 +779,7 @@ static bool css_tm_element4(lxb_dom_element_t *el, bool carries_depth, CssTmSeen
     parent = css_tm_perspective_parent(el, &d);
     if (parent != NULL) {
         if (seen != NULL) css_tm_stand(seen, parent, out);
-        t = css_tm_perspective_matrix(parent, d);
+        t = css_tm_perspective_matrix(parent, d, frame);
         *out = css_tm4_multiply(&t, out);
     }
     return p.applies || parent != NULL;
@@ -862,7 +867,7 @@ bool css_transform_matrix_resolved_ask(lxb_dom_element_t *el)
 }
 
 /* The layout `el`'s matrix reads, asked: false ("not yet") when a question was deferred. */
-static bool css_tm_element_ask(lxb_dom_element_t *el, bool carries_depth)
+static bool css_tm_element_ask(lxb_dom_element_t *el, bool carries_depth, lxb_dom_element_t *frame)
 {
     CssTmPlan p;
     FlowPoint corner;
@@ -876,14 +881,14 @@ static bool css_tm_element_ask(lxb_dom_element_t *el, bool carries_depth)
         done = (!p.read_x || css_tm_reference_size_ask(el, false)) &&
                (!p.read_y || css_tm_reference_size_ask(el, true));
         if (done && p.anchored) {
-            done = flow_border_box_origin_ask(el, &corner);
+            done = flow_origin_within_ask(el, frame, &corner);
             if (done && p.content_box)
                 done = used_value_px_ask(el, "padding-left", &unused) &&
                        used_value_px_ask(el, "padding-top", &unused);
         }
     }
     parent = css_tm_perspective_parent(el, &d);
-    return done && (parent == NULL || css_tm_perspective_matrix_ask(parent));
+    return done && (parent == NULL || css_tm_perspective_matrix_ask(parent, frame));
 }
 
 /* Whether `on`'s child on the chain participates in a 3D rendering context `on` establishes or extends
@@ -901,7 +906,18 @@ bool css_transform_matrix_current_ask(lxb_dom_element_t *el)
 
     DCHECK(el != NULL, "css-transforms-1 §2's current transformation matrix was asked of no element");
     for (on = el; on != NULL; on = css_parent_element(on))
-        if (!css_tm_element_ask(on, on != el && css_tm_child_participates(on))) return false;
+        if (!css_tm_element_ask(on, on != el && css_tm_child_participates(on), NULL)) return false;
+    return true;
+}
+
+bool css_transform_matrix_own_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, CssTransformMatrix *out)
+{
+    CssTransformMatrix3d m;
+
+    DCHECK(el != NULL && out != NULL, "css-transforms-1 §2's own transformation matrix was asked of no element or with no out");
+    if (!css_tm_element_ask(el, false, frame)) return false;
+    (void)css_tm_element4(el, false, NULL, frame, &m);
+    *out = css_tm4_flatten(&m);
     return true;
 }
 
@@ -932,7 +948,7 @@ static CssTransformMatrix css_tm_chain(lxb_dom_element_t *el, lxb_dom_element_t 
        matrix); a run of them is flattened where the next ancestor's used transform-style is flat, which
        §4.1.3 "Transformed element hierarchies" states as "create a flattened representation of their content". */
     for (on = el; on != NULL && on != stop; on = css_parent_element(on)) {
-        if (css_tm_element4(on, on != el && css_tm_child_participates(on), seen, &m)) {
+        if (css_tm_element4(on, on != el && css_tm_child_participates(on), seen, NULL, &m)) {
             acc = css_tm4_multiply(&m, &acc);
             open = true;
         }
