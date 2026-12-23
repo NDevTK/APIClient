@@ -15,6 +15,7 @@
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_SCROLLING_AREA_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <lexbor/dom/dom.h>
 
@@ -45,22 +46,43 @@ bool scrolling_area_viewport_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out)
 
 /* The question's body (core/layout/layout_job.h's LayoutBody), and its walk between two runs. */
 bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a);
+/* Elements in an answer's storage. */
+typedef struct {
+    lxb_dom_element_t **v;
+    uint32_t            n, cap;
+} ScrollingAreaList;
 typedef struct {
     lxb_dom_element_t *root;            /* the walk root: the element, or the viewport's document element */
-    lxb_dom_element_t *exclude_under;   /* the element for its own row; NULL for the viewport's */
     lxb_dom_node_t    *n;               /* the node whose boxes fold next (the root first); NULL once complete */
     int                stage;           /* which of `n`'s folds is next (scrolling_area.c's SA_STAGE_*) */
     size_t             anon;            /* at that stage, the index of `n`'s next anonymous block box */
     CssPx lo, hi;                       /* the two edges before the walk */
-    CssPx best;                         /* the extreme on the ending side so far */
+    CssPx best;                         /* the extreme on the ending side so far, where `has` */
     CssPx inner;                        /* where `pads`, that of the root's in-flow content alone */
     CssPx floor;                        /* the box's own extent the area cannot be below */
     bool  vertical, ending_at_hi, viewport;
     bool  pads;                         /* the root is a scroll container, whose padding follows its content */
-    lxb_dom_element_t *clip_of;         /* the last containing block a clip was looked for from, and whether one was found */
-    bool  clip;
-    bool  overflow;                     /* the walk is for one edge of the root and all that reaches out of it */
+    bool  has;
+    bool  reach;                        /* the walk answers LAYOUT_Q_OVERFLOW_REACH of the root */
+    bool  closed;                       /* …which clips what is in it on this axis */
+    ScrollingAreaList found;            /* the boxes the boxes in the root listed, */
+    uint32_t taken;                     /* how many of them are folded, */
+    ScrollingAreaList above;            /* and those of the root's that are placed against a box above it */
 } ScrollingAreaWalk;
+
+/* The boxes and lines in an element, the scrollable overflow of each with them (css-overflow-3 §3.3), reach `at` on one side of one
+   axis from the corner of its border box, where any does; and `v` are the boxes in it whose containing block is above it, which are
+   left out and which the walk that holds that block folds. A box that clips the axis holds what it has. It is a function of what is
+   in the element, and stands where the element moves. */
+typedef struct {
+    bool                      has;
+    CssPx                     at;
+    lxb_dom_element_t *const *v;
+    uint32_t                  n;
+} ScrollingAreaReach;
+bool scrolling_area_reach_question_run(LayoutQuestion q, LayoutAnswer *a);
+bool scrolling_area_reach_same(const ScrollingAreaReach *a, const ScrollingAreaReach *b);
+uint64_t scrolling_area_reach_digest(uint64_t h, const ScrollingAreaReach *a);
 
 /* §2's OVERFLOW DIRECTIONS for the VIEWPORT's scrolling box, in the same one bit — does the ENDING edge sit at
    the LARGER coordinate on this axis. §2 gives "a scrolling box of a viewport or element" the same two

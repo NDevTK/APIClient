@@ -3383,6 +3383,7 @@ static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
     [LAYOUT_Q_FLEX_PLACE]       = flex_position_question_run,
     [LAYOUT_Q_INTRINSIC_INLINE] = intrinsic_size_question_run,
     [LAYOUT_Q_CONTENT_BOX]      = used_value_content_question_run,
+    [LAYOUT_Q_OFFSET]           = flow_position_offset_question_run,
     [LAYOUT_Q_ORIGIN]           = flow_position_origin_question_run,
     [LAYOUT_Q_FLEX_MAIN_BLOCK]  = flex_intrinsic_main_block_question_run,
     [LAYOUT_Q_USED_VALUE_PX]    = used_value_px_question_run,
@@ -3393,6 +3394,7 @@ static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
     [LAYOUT_Q_CB_EXTENT]        = used_value_cb_question_run,
     [LAYOUT_Q_BASELINE]         = box_baseline_question_run,
     [LAYOUT_Q_PERCENTAGE_HEIGHT] = percentage_height_question_run,
+    [LAYOUT_Q_OVERFLOW_REACH]   = scrolling_area_reach_question_run,
     [LAYOUT_Q_SCROLLING_AREA]   = scrolling_area_question_run,
     [LAYOUT_Q_SCROLL_BARS]      = scroll_bars_question_run,
 };

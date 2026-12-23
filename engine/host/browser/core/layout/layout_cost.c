@@ -45,10 +45,11 @@ enum { LC_PART = 0, LC_SCAN, LC_QUESTION };
 _Static_assert(LC_QUESTION + LAYOUT_Q__COUNT <= UINT8_MAX, "a cost node's kind does not hold every layout question's");
 
 /* A fact is written in run `run` of `writer`, and is one while that is the writer's; written in no scope, it is one until the next
-   write, and `run` is the last. `in` and `changed` are as a node's. */
+   write, and `run` is the last. `upto` is how much of its outside the writer had taken as it wrote it, which it is computed from,
+   and `epoch` the write that much was found to stand after last. `in` and `changed` are as a node's. */
 struct LcFact {
     LayoutCostNode writer;
-    uint32_t       run, changed, in;
+    uint32_t       run, changed, in, upto, epoch;
 };
 
 /* What an answer was computed from outside its element: a name and which it is of. */
@@ -58,12 +59,12 @@ enum { LC_ITEM_NODE = 0, LC_ITEM_FACT, LC_ITEM_LOOK };
 #define LC_ITEM_NAME(i) ((i) >> 2)
 #define LC_CHECK(held, at) (((at) << 1 | (uint32_t)(held)) + 1)
 
-/* A node being found to stand: `at` of its outside does, and `stale` is that it does not. `low` is the lowest of the check that its
+/* A node being found to stand by `end` of its outside: `at` of it does, and `stale` is that it does not. `low` is the lowest of the check that its
    standing was found to rest on, its own place where it rests on none below it, and `held` how many were held as it began. `was`
    is the node's `check` before. */
 struct LcCheck {
     LayoutCostNode k;
-    uint32_t       at, low, held, was;
+    uint32_t       at, end, low, held, was;
     bool           stale;
 };
 /* A node that stands if the check at `low` does. */
@@ -515,6 +516,8 @@ void layout_cost_fact_wrote(LayoutCostFact f, bool same)
 
     if (!same) x->changed = layout_marks_now();
     x->writer = by;
+    x->upto = by != 0 ? lc_node(c, by)->nitem : 0;
+    x->epoch = 0;
     x->run = by != 0 ? lc_node(c, by)->run : layout_marks_now();
 }
 
@@ -555,11 +558,13 @@ bool layout_cost_is_open(LayoutCostNode k) { return !lc_node(lc_held(), k)->whol
 
 /* ---- what stands ------------------------------------------------------------------------------------------ */
 
-static void lc_check_push(LayoutCosts *c, LayoutCostNode k)
+/* `end` below the whole of its outside tells what the node had done by then alone, and nothing that is computed from its answer
+   rests on it. */
+static void lc_check_push(LayoutCosts *c, LayoutCostNode k, uint32_t end)
 {
     c->check = lc_grow(c->check, c->ncheck, &c->check_cap, sizeof *c->check);
-    c->check[c->ncheck] = (struct LcCheck){ .k = k, .low = c->ncheck, .held = c->nheld, .was = lc_node(c, k)->check };
-    lc_node(c, k)->check = LC_CHECK(0, c->ncheck);
+    c->check[c->ncheck] = (struct LcCheck){ .k = k, .end = end, .low = c->ncheck, .held = c->nheld, .was = lc_node(c, k)->check };
+    lc_node(c, k)->check = end == lc_node(c, k)->nitem ? LC_CHECK(0, c->ncheck) : 0;
     c->ncheck++;
 }
 
@@ -586,7 +591,7 @@ static bool lc_check_step(LayoutCosts *c, uint32_t base, uint32_t now)
 
     if (c->check[top].stale || v->epoch == now) return true;
     if (c->check[top].at == 0 && layout_mark_written(v->about) > v->epoch) c->check[top].stale = true;
-    for (; !c->check[top].stale && c->check[top].at < v->nitem; c->check[top].at++) {
+    for (; !c->check[top].stale && c->check[top].at < c->check[top].end; c->check[top].at++) {
         const uint32_t item = c->item[v->items + c->check[top].at], name = LC_ITEM_NAME(item);
         const LayoutCostNode m = lc_item_node(c, item);
 
@@ -598,7 +603,7 @@ static bool lc_check_step(LayoutCosts *c, uint32_t base, uint32_t now)
             c->check[top].stale = !layout_cost_fact_is(name);
             /* One its writer has written since it was begun again says what it does now. */
             if (!c->check[top].stale && m != 0 && lc_node(c, m)->whole && !lc_check_has(c, m, base, now)) {
-                lc_check_push(c, m);
+                lc_check_push(c, m, lc_node(c, m)->nitem);
                 return false;
             }
             c->check[top].stale = c->check[top].stale || lc_fact(c, name)->changed > v->epoch;
@@ -606,7 +611,7 @@ static bool lc_check_step(LayoutCosts *c, uint32_t base, uint32_t now)
         default:
             c->check[top].stale = !lc_node(c, m)->whole;
             if (!c->check[top].stale && !lc_check_has(c, m, base, now)) {
-                lc_check_push(c, m);
+                lc_check_push(c, m, lc_node(c, m)->nitem);
                 return false;
             }
             c->check[top].stale = c->check[top].stale || lc_node(c, m)->changed > v->epoch;
@@ -656,19 +661,23 @@ static void lc_check_stands(LayoutCosts *c, uint32_t now)
     lc_checks_end(c, c->ncheck - 1, t.held);
 }
 
-LayoutCostStanding layout_cost_stands(LayoutCostNode k, bool ask)
+static LayoutCostStanding lc_stands(LayoutCostNode k, uint32_t end, bool ask)
 {
     LayoutCosts *c = lc_held();
     const uint32_t now = layout_marks_now(), base = c->ncheck, held = c->nheld;
 
     if (lc_node(c, k)->epoch == now) return LAYOUT_COST_STANDS;
-    lc_check_push(c, k);
+    lc_check_push(c, k, end);
     while (c->ncheck > base) {
         const uint32_t top = c->ncheck - 1;
         const struct LcNode *v;
         LayoutCostNode m;
 
         if (!lc_check_step(c, base, now)) continue;
+        if (!c->check[top].stale && top == base && end != lc_node(c, k)->nitem) {
+            lc_checks_end(c, base, held);
+            return LAYOUT_COST_STANDS;
+        }
         if (!c->check[top].stale) {
             lc_check_stands(c, now);
             continue;
@@ -679,7 +688,10 @@ LayoutCostStanding layout_cost_stands(LayoutCostNode k, bool ask)
         }
         m = c->check[top].k;
         v = lc_node(c, m);
-        if (v->kind != LC_PART && v->whole) {
+        if (v->kind >= LC_QUESTION && v->whole &&
+            layout_job_reask_is_open(layout_question((LayoutQuestionKind)(v->kind - LC_QUESTION), v->el, v->ask.q.code), v->ask.q.v)) {
+            /* What is being computed is not found to be what it was before it is whole. */
+        } else if (v->kind != LC_PART && v->whole) {
             /* It is asked where a computation of the node the check is of would ask it: what was read before it stands. */
             if (!ask || !(v->kind == LC_SCAN ? v->ask.scan(v->el)
                                              : layout_job_reask(layout_question((LayoutQuestionKind)(v->kind - LC_QUESTION), v->el,
@@ -692,6 +704,21 @@ LayoutCostStanding layout_cost_stands(LayoutCostNode k, bool ask)
         if (!lc_node(c, m)->whole || lc_node(c, m)->epoch != now) c->check[top - 1].stale = true;
     }
     return LAYOUT_COST_STANDS;
+}
+
+LayoutCostStanding layout_cost_stands(LayoutCostNode k, bool ask) { return lc_stands(k, lc_node(lc_held(), k)->nitem, ask); }
+
+LayoutCostStanding layout_cost_fact_stands(LayoutCostFact f, bool ask)
+{
+    LayoutCosts *c = lc_held();
+    const LayoutCostNode by = lc_fact(c, f)->writer;
+    LayoutCostStanding is;
+
+    if (!layout_cost_fact_is(f)) return LAYOUT_COST_STALE;
+    if (by == 0 || !lc_node(c, by)->whole || lc_fact(c, f)->epoch == layout_marks_now()) return LAYOUT_COST_STANDS;
+    is = lc_stands(by, lc_fact(c, f)->upto, ask);
+    if (is == LAYOUT_COST_STANDS && layout_cost_fact_is(f)) lc_fact(c, f)->epoch = layout_marks_now();
+    return is;
 }
 
 void layout_cost_tells_of_bars(void)

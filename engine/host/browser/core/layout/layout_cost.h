@@ -112,6 +112,9 @@ void layout_cost_same(LayoutCostNode k, uint32_t since);
    an ask's "not yet" does, and otherwise says that it cannot be told. */
 typedef enum { LAYOUT_COST_STANDS, LAYOUT_COST_STALE, LAYOUT_COST_NOT_YET } LayoutCostStanding;
 LayoutCostStanding layout_cost_stands(LayoutCostNode k, bool ask);
+/* The same of fact `f`, which stands with what its writer had read when it wrote it, whether or not the rest of its writer's answer
+   does: a float is placed from the edge the lines beside it state before they ask where it is. */
+LayoutCostStanding layout_cost_fact_stands(LayoutCostFact f, bool ask);
 
 /* The answer of `k` is read: the open scope is computed from it, or, in none, the running path pays. */
 void layout_cost_read(LayoutCostNode k);
