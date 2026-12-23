@@ -13,12 +13,12 @@ static void probes_statesinks(const char *js, Probe *tab, int *n) {
        closing quote. The deleted CANDS_JS wrote a second `;` that no §12 rule asks for, and the assertion
        carried it; a payload one byte longer than the state requires is exactly what a derivation must stop
        producing, so the expected text is the derivation's. @S HTML: fire-verified via Lexbor re-parse. */
-    int s_eval = s_forced(ss, "eval", "{state}.code", "';" TF_WITNESS "//", "[{\"kind\":\"state\",\"name\":\"{state}.code\"}]");
+    int s_eval = s_forced(ss, "eval", "{state}.code", "'-" TF_WITNESS "-'", "[{\"kind\":\"state\",\"name\":\"{state}.code\"}]");
     /* THE SECOND §12 STATE, and it is the half that distinguishes a derivation from a renamed table: the same
        sink class, a different lexical state, and an escape no fixed list contained. The expected text is
        JSON-escaped because the escape IS a LineTerminator — §12.4 puts it outside the comment — so what the
        report carries is a backslash and an `n`, not a byte a payload table could have spelled. */
-    int s_evalc = s_forced(ss, "eval", "{state}.note", "\\n" TF_WITNESS, "[{\"kind\":\"state\",\"name\":\"{state}.note\"}]");
+    int s_evalc = s_forced(ss, "eval", "{state}.note", "\\n" TF_WITNESS "//", "[{\"kind\":\"state\",\"name\":\"{state}.note\"}]");
     static const char html[] = "[{\"kind\":\"state\",\"name\":\"{state}.html\"}]";
     /* Either firing element solve_html derives fires at a connected write: the iframe at its insertion, the
        nested svg at its pop. */

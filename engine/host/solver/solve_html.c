@@ -288,18 +288,21 @@ static int firing_element(char b[][160], const SolveDelivered *d) {
    percent-encoded at its own sink, which is a search state solve.h already reports (`survivedBy` against
    `sourceEncodes`) and never a fire. Answers whether it emitted, so `n` counts escapes that exist. */
 static int emit_one(SolveHtmlEmit emit, void *user, int *n, const SolveDelivered *d, const char *fmt, ...) {
-    char b[512];
+    char *b = NULL;
     va_list ap;
-    int k;
+    int k, sent;
 
     va_start(ap, fmt);
-    k = vsnprintf(b, sizeof b, fmt, ap);
+    k = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
-    CHECK(k > 0 && (size_t)k < sizeof b, "solve_html: a constructed breakout did not fit its buffer");
-    if (!solve_delivered_ok(d, b)) return 0;
-    emit(user, b);
-    (*n)++;
-    return 1;
+    CHECK(k > 0 && (b = reclaim_malloc((size_t)k + 1)) != NULL, "solve_html: OOM writing a breakout");
+    va_start(ap, fmt);
+    vsnprintf(b, (size_t)k + 1, fmt, ap);
+    va_end(ap);
+    sent = solve_delivered_ok(d, b);
+    if (sent) { emit(user, b); (*n)++; }
+    free(b);
+    return sent;
 }
 
 /* THE ONE FACT THE DOM DOES NOT RECORD — which of §13.2.5.36/.37/.38 an attribute value is in — asked of the
