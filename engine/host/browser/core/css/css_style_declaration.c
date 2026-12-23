@@ -2499,6 +2499,31 @@ static void cssd_serialize_begin(const CssDecls *d, CssdSerialize *z, lxb_css_nu
                            "write one declaration twice");
 }
 
+/* Named residual: the longhands a pending shorthand leaves in a block. Not covered: the order Chrome lists them in (its
+   property table's, `border-top-color` first), and `background-position-x`, `background-position-y` and
+   `text-decoration-thickness`, which are no longhands here. Next diff builds: those three, and the table's order beside the
+   grammar's. Absence shows as: `border: var(--b); border-left-color: blue` reading its empty longhands back in another
+   order. */
+/* Pending-substitution declaration `i` written as the shorthand it is of, with that shorthand's own value, and every
+   declaration from the same one marked. §6.6 writes a pending longhand no shorthand absorbs as the empty string, which a
+   text parsed again reads as no declaration: `font: var(--f); font-size: 2em` would keep the size alone. The list is in the
+   order of each property's last declaration, so what overrides a part of the shorthand comes after it here too. */
+static void cssd_serialize_pending(const CssDecls *d, CssdSerialize *z, unsigned i)
+{
+    const CssDecl *v = &d->v[i];
+    const char *original;
+    char *shorthand;
+    unsigned j;
+
+    if (!css_pending_split(v->exact, &shorthand, &original))
+        CHECK_FAIL("cssom: a pending-substitution value holds no shorthand; its test and its split have come apart");
+    cssd_append_declaration(&z->out, &z->first, shorthand, original, v->important);
+    free(shorthand);
+    for (j = i; j < d->n; j++)
+        if (d->v[j].exact != NULL && d->v[j].important == v->important && strcmp(d->v[j].exact, v->exact) == 0)
+            z->done[j] = true;
+}
+
 /* One iteration of the declaration loop: false once every declaration has been visited. */
 static bool cssd_serialize_step(const CssDecls *d, CssdSerialize *z)
 {
@@ -2516,6 +2541,10 @@ static bool cssd_serialize_step(const CssDecls *d, CssdSerialize *z)
 
         /* "If property is in already serialized, continue with the steps labeled declaration loop." */
         if (done[i]) return true;
+        if (z->form == LXB_CSS_NUMBER_FORM_EXACT && d->v[i].exact != NULL && css_pending_is(d->v[i].exact)) {
+            cssd_serialize_pending(d, z, i);
+            return true;
+        }
         /* "If property maps to one or more shorthand properties, let shorthands be an array of those shorthand
            properties, in preferred order." A property that maps to none — every shorthand, every custom
            property, and every longhand no recorded shorthand sets — answers 0 and goes straight out. */
@@ -2834,6 +2863,22 @@ static void cssd_pending_begin(CssomRulesRun *run, lxb_css_rule_t *r, void *pare
     p->next = list ? list->first : NULL;
 }
 
+/* A parsed rule's declarations with the important ones after the others, each part in its order, which is how Chrome
+   159.0.8154.112 keeps a block it parsed (`color: red !important; top: 0` reads back `top` first). */
+static void cssd_decls_important_last(CssDecls *d)
+{
+    CssDecl *v;
+    unsigned i, n = 0;
+
+    if (d->n < 2) return;
+    v = lexbor_malloc(d->n * sizeof *v);
+    CHECK(v != NULL, "cssom: OOM ordering a rule's declarations");
+    for (i = 0; i < d->n; i++) if (!d->v[i].important) v[n++] = d->v[i];
+    for (i = 0; i < d->n; i++) if (d->v[i].important) v[n++] = d->v[i];
+    memcpy(d->v, v, n * sizeof *v);
+    lexbor_free(v);
+}
+
 /* The pending block's collection, then its serialization, a declaration at a time, until `*worked` reaches
    `budget` or the block is whole; a whole block reports its rule. Each declaration's work is the bytes it
    took or wrote. */
@@ -2847,6 +2892,7 @@ static CssomEmit cssd_pending_continue(CssomRulesRun *run, CssomRuleFn cb, void 
     DCHECK(p->rule != NULL && cb != NULL, "a style rule's block was continued with none pending or no report");
     while (!p->serializing) {
         if (p->next == NULL) {
+            cssd_decls_important_last(&p->d);
             cssd_serialize_begin(&p->d, &p->z, LXB_CSS_NUMBER_FORM_EXACT);
             p->serializing = true;
             break;

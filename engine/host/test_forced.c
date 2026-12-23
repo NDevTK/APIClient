@@ -2570,6 +2570,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/componentsite.h"
 #include "fixture/controlstate.h"
 #include "fixture/familyvar.h"
+#include "fixture/varshorthand.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -3429,6 +3430,7 @@ TF_DOCS[] = {
     { "componentsite", HTML_COMPONENTSITE },
     { "controlstate", HTML_CONTROLSTATE },
     { "familyvar", HTML_FAMILYVAR },
+    { "varshorthand", HTML_VARSHORTHAND },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
