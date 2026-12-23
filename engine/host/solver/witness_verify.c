@@ -3,6 +3,7 @@
 #include "solver/hash_index.h"
 #include "solver/delivery_compose.h"
 #include "solver/concolic.h"
+#include "solver/engine.h"
 #include "solver/fire_target.h"
 #include "solver/flow.h"
 #include "solver/world.h"
@@ -33,6 +34,7 @@ typedef struct {
     DeliveryCompose *vc;
     char *observe, *dident;
     int alias;
+    char *dl; uint64_t *hash; uint32_t *doc; unsigned char *again; int nact;   /* WitnessVerifyActs, owned */
 } Verify;
 
 static Verify *g_vfy;
@@ -186,6 +188,25 @@ void witness_verify_queue_composed(const char *key, const char *observe, const c
     CHECK(v->observe, "witness_verify: OOM queueing a verification");
 }
 
+void witness_verify_perform(const char *key, const WitnessVerifyActs *acts) {
+    Verify *v = find(key);
+
+    CHECK(v != NULL, "witness_verify: acts were handed to a verification that is not queued");
+    DCHECK(acts->n >= 0 && (!acts->n || (acts->hash && acts->doc && acts->again)), "a verification's drives are half stated");
+    if (v->seeded || v->dl || v->nact) return;
+    v->dl = acts->dl ? reclaim_strdup(acts->dl) : NULL;
+    CHECK(!acts->dl || v->dl, "witness_verify: OOM copying a verification's messages");
+    if (!acts->n) return;
+    v->hash = reclaim_malloc((size_t)acts->n * sizeof *v->hash);
+    v->doc = reclaim_malloc((size_t)acts->n * sizeof *v->doc);
+    v->again = reclaim_malloc((size_t)acts->n * sizeof *v->again);
+    CHECK(v->hash && v->doc && v->again, "witness_verify: OOM copying a verification's drives");
+    memcpy(v->hash, acts->hash, (size_t)acts->n * sizeof *v->hash);
+    memcpy(v->doc, acts->doc, (size_t)acts->n * sizeof *v->doc);
+    memcpy(v->again, acts->again, (size_t)acts->n * sizeof *v->again);
+    v->nact = acts->n;
+}
+
 /* What composed entry `v`'s run observes and delivers: the request's method and path and the piece it observes,
    then every value its delivery sets at each source. A verification's observation is a function of its run, and
    its run of these inputs alone (it re-runs the document from the baseline on no recorded path), so two entries
@@ -335,7 +356,7 @@ int witness_verify_seed(JSContext *ctx) {
 
         if (v->seeded) continue;
         /* A fresh member from the baseline: it is entered like any new flow and explores like one, with the one
-           source substituted. No recorded path is installed, because the claim under test is that the value
+           source substituted and any messages and drives of its own waiting for their listeners. No recorded path is installed, because the claim under test is that the value
            alone reaches the request; a path would carry the assumptions being checked. */
         f = flow_add_unseeded(ctx, JS_UNDEFINED, WORLD_NONE);
         f->cand_src = reclaim_strdup(v->src);
@@ -350,7 +371,9 @@ int witness_verify_seed(JSContext *ctx) {
         }
         flow_observed_class_moved(f);
         fire_target_request(&f->fire, i);
+        if (v->dl) flow_deliveries_parse(f, v->dl);
         flow_seed(f);   /* named first: its seed's parks are this tool's act */
+        if (v->nact) engine_orphan_wait_seat(f, v->hash, v->doc, v->again, v->nact);
         v->seeded = 1;
         added++;
     }
@@ -401,6 +424,7 @@ void witness_verify_free(void) {
         free(g_vfy[i].gsrc); free(g_vfy[i].gval); free(g_vfy[i].ghead);
         delivery_compose_free(g_vfy[i].vc);
         free(g_vfy[i].observe); free(g_vfy[i].dident);
+        free(g_vfy[i].dl); free(g_vfy[i].hash); free(g_vfy[i].doc); free(g_vfy[i].again);
     }
     free(g_vfy);
     g_vfy = NULL; g_vfy_n = g_vfy_cap = 0;

@@ -1510,6 +1510,12 @@ pub fn tests_row() -> ApiRow {
         destinations: vec![],
         url_authority: UrlAuthority::Unknown,
         needs: None,
+        part: apiclient_view::surface::AttackerPart {
+            part: apiclient_view::surface::PartKind::Opened,
+            victim_act: Some(false),
+            triggers: vec![],
+        },
+        safe_method: true,
         assumes: None,
         input_class: None,
         params: vec![],

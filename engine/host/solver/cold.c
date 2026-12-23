@@ -724,6 +724,18 @@ static DeliveryCompose *park_compose_unhex(const char *p, const char *end)
        where the marker runs, so a rebuilt flow records one only by observing it. */
 static void park_compose_hex(const DeliveryCompose *dc);
 
+/* The world's further deliveries (flow_deliveries_text), `-` for none, and a comma: inputs the candidate or the
+   verification runs under, so a record without them would resume another world. */
+static void park_deliveries(const Flow *f)
+{
+    char *dl = flow_deliveries_text(f);
+
+    if (dl) park_hex(dl);
+    else park_str("-");
+    park_str(",");
+    free(dl);
+}
+
 /* The derived rows a delivery is composed through (concolic_source_chain; consumed), `-` for none, and the
    separator after them: a resume declares them before it installs the delivery (park_chain_declare). */
 static void park_chain(char *chain)
@@ -802,16 +814,7 @@ static void park_rec_cand(const Flow *f, long id)
         park_str(",");
         free(in);
     }
-    /* The world's further deliveries (flow_deliveries_text), `-` for none: inputs the candidate runs under, so
-       a record without them would resume a verification as the unsolved fire it verifies. */
-    {
-        char *dl = flow_deliveries_text(f);
-
-        if (dl) park_hex(dl);
-        else park_str("-");
-        park_str(",");
-        free(dl);
-    }
+    park_deliveries(f);
     /* Its gates (flow_gates_text), `-` for none: fixed at its seed, so the rebuild delivers what the parked path
        delivered whatever its search learned since. */
     {
@@ -927,6 +930,7 @@ static void park_rec_vfy(const Flow *f, long id)
     park_chain(witness_verify_chain(fire_target_key(&f->fire), f->cand_src));
     park_compose_hex(f->compose);
     park_str(",");
+    park_deliveries(f);
     if (f->cand_payload) park_hex(f->cand_payload);
 }
 
@@ -7523,6 +7527,21 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     DCHECK(q < end, "a parked witness verification has no payload after its composition — a residue "
                                     "from a build whose 'v' record carried no such field; drop it and re-seed");
                     if (!(q - cb == 1 && *cb == '-')) fl->compose = park_compose_unhex(cb, q);
+                }
+                q = park_comma(q);
+                {
+                    const char *db = q;
+
+                    for (; q < end && *q != ','; q++)
+                        ;
+                    DCHECK(q < end, "a parked witness verification has no payload after its deliveries — a residue "
+                                    "from a build whose 'v' record carried no such field; drop it and re-seed");
+                    if (!(q - db == 1 && *db == '-')) {
+                        char *dl = park_unhex(db, q);
+
+                        flow_deliveries_parse(fl, dl);
+                        free(dl);
+                    }
                 }
                 q = park_comma(q);
                 /* A composing flow's payload is empty: the composition is what it delivers once composed. */
