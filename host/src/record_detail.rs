@@ -13,8 +13,8 @@ use apiclient_view::body::{Encoding, LeafKind, NodeValue};
 use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Body, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery,
-    FindingRow, InputClass, LeftRequest, ParkedRow, Performer, Proof, Provenance, RecordClass,
-    Root, Row, SenderPin, UrlAuthority, Verification, Witness,
+    FindingRow, InputClass, LeftRequest, ParkedRow, PartKind, Performer, Proof, Provenance,
+    RecordClass, Root, Row, SenderPin, UrlAuthority, Verification, Witness,
 };
 
 use crate::conditions;
@@ -575,8 +575,28 @@ fn observed(l: &mut Lines, row: &ObservedRow) {
 
 /// What an attacker decides of the request, and what it takes for the page to send it.
 fn reach(l: &mut Lines, a: &ApiRow) {
+    if let Some(can) = record_row::attacker_part(a) {
+        l.heading("What an attacker can do");
+        l.toned("", &can, Tone::Attacker);
+        if !a.safe_method {
+            let said = format!("{} may change something on the server", a.method);
+            l.field("method", &said);
+        }
+    }
+    // Those of a part no run has shown they bring about are the solver's own business.
+    let triggers = a.part.triggers.iter();
+    let triggers = triggers.filter(|_| a.part.part == PartKind::Triggered);
+    for (way, d) in triggers.enumerate() {
+        for (k, takes) in plain_words::trigger(d, &a.partition).iter().enumerate() {
+            let label = match (way, k) {
+                (0, 0) => "takes",
+                (_, 0) => "or takes",
+                _ => "and",
+            };
+            l.field(label, takes);
+        }
+    }
     if let Some(r) = &a.attacker {
-        l.heading("What an attacker can choose");
         let words = |root: &str| plain_words::source(root, &a.partition);
         if let Some(root) = &r.address {
             l.toned("address", &words(root), Tone::Attacker);
@@ -631,7 +651,8 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         let what = format!("{n} inside the code it runs, listed in the engine record");
         l.field("and", &what);
     }
-    if a.attacker.is_some() {
+    let reachable = record_row::attacker_part(a).is_some();
+    if reachable {
         let inputs = a.input_class.iter().flatten().map(|i| {
             let from = plain_words::source(&i.source, &a.partition);
             format!("{from}: {}", plain_words::input(i.class))
@@ -640,11 +661,7 @@ fn reach(l: &mut Lines, a: &ApiRow) {
             l.field("input", &said);
         }
     }
-    let shown = if a.attacker.is_some() {
-        attacked(a)
-    } else {
-        shown
-    };
+    let shown = if reachable { attacked(a) } else { shown };
     if let Some(w) = shown
         && let Some(acts) = w.acts.as_deref()
     {
@@ -1340,10 +1357,15 @@ fn request_to_look_for(a: &ApiRow, attack: Option<&str>) -> String {
         chosen.extend(body.map(|x| part("a part of its body".to_owned(), x)));
     }
     let chosen: Vec<String> = chosen.into_iter().collect();
-    said.push_str(&format!(
-        " What you choose of it: {}.",
-        chosen.join("; and ")
-    ));
+    said.push_str(&if chosen.is_empty() {
+        " Your page makes the target's page send it, and you choose no part of it.".to_owned()
+    } else {
+        format!(" What you choose of it: {}.", chosen.join("; and "))
+    });
+    if !a.safe_method {
+        let method = &a.method;
+        said.push_str(&format!(" {method} may change something on the server."));
+    }
     if attack.is_some_and(|x| x.contains(WITNESS_BYTES)) {
         said.push_str(&format!(
             " The steps carry {WITNESS_BYTES} in that place: put your own text there."
@@ -1365,9 +1387,9 @@ fn request_to_look_for(a: &ApiRow, attack: Option<&str>) -> String {
 }
 
 /// The attacker's page that performs `row`'s steps (poc_page.rs): a finding's, as they fired; those of a request an
-/// attacker source has a part in, by the witness that stands best; and an entry point's an attacker reaches, which
-/// nothing fired. Its page is the one of the record's origin among `speakers`. None for a record no attacker's page
-/// reaches, and for a parked search.
+/// attacker chooses a part of or makes the page send, by the witness that stands best; and an entry point's an attacker
+/// reaches, which nothing fired. Its page is the one of the record's origin among `speakers`. None for a record no
+/// attacker's page reaches, and for a parked search.
 fn attack_page(row: &Row, speakers: &[Speaker]) -> Option<String> {
     let page = |origin: &str| {
         speakers
@@ -1396,7 +1418,7 @@ fn attack_page(row: &Row, speakers: &[Speaker]) -> Option<String> {
         }
         .page(),
         Row::Api(a) => {
-            a.attacker.as_ref()?;
+            record_row::attacker_part(a)?;
             let w = attacked(a)?;
             let attack = attack_of(w);
             let unfired = match &w.proof {

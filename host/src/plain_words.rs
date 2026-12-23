@@ -2,8 +2,8 @@
 //! every tab. The engine's own spelling of a value stands wherever this table does not know it.
 
 use apiclient_view::surface::{
-    Assumed, Assumption, HeaderDiffers, InputClass, Missing, Over, ParkedSearch, Provenance,
-    RequestPart,
+    Assumed, Assumption, Delivery, HeaderDiffers, InputClass, Missing, Over, ParkedSearch,
+    Provenance, RequestPart,
 };
 
 /// How the solver came to know a record.
@@ -193,6 +193,28 @@ fn header_differs(d: &HeaderDiffers) -> String {
         Some(v) => format!("with {} {v}", d.name),
         None => format!("without {}", d.name),
     }
+}
+
+/// What one of the ways an attacker makes the page send a request takes, a line each, in a record of `origin`.
+pub fn trigger(d: &Delivery, origin: &str) -> Vec<String> {
+    let sources: serde_json::Value =
+        serde_json::from_str(&d.sources).expect("the zone read the sources as JSON");
+    let sources = sources.as_array().expect("the engine lists the sources");
+    let mut takes: Vec<String> = sources
+        .iter()
+        .map(|s| match s["delivery"].as_str() {
+            Some("cross-document-message") => "a message from the attacker's page".to_owned(),
+            _ => {
+                let name = s["source"].as_str().expect("a source has a name");
+                format!("a value the attacker puts in {}", source(name, origin))
+            }
+        })
+        .collect();
+    takes.dedup();
+    if d.victim_act {
+        takes.push("an act of the person's on the page".to_owned());
+    }
+    takes
 }
 
 /// A state a path assumed that this visit did not have, in a record of `origin`.
