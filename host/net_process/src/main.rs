@@ -21,7 +21,7 @@ mod request_check;
 mod url_loader;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
@@ -34,6 +34,7 @@ use apiclient_net_stack::base::message_loop::message_pump::{
     DelayedRunTime, Delegate, NextWorkInfo,
 };
 use apiclient_net_stack::base::message_loop::{MessagePumpForIo, WorkScheduler};
+use apiclient_net_stack::base::net_errors::{ERR_ABORTED, error_to_string};
 use apiclient_net_stack::base::time::Time;
 use apiclient_net_stack::cert::cert_verify_proc::InstanceParams;
 use apiclient_net_stack::cert::cert_verify_proc_builtin::CertVerifyProcBuiltin;
@@ -229,6 +230,7 @@ fn serve(
         clock,
         pool,
         jobs: RefCell::default(),
+        cancelled: RefCell::default(),
         bodies: RefCell::default(),
         zone_ended: Cell::new(false),
     });
@@ -245,6 +247,8 @@ struct Serve<'a> {
     pool: Rc<Pool>,
     /// The sends in flight, each with whether its Written was stated.
     jobs: RefCell<BTreeMap<u64, (UrlRequestHttpJob, bool)>>,
+    /// The sends the zone gave up whose answer waits for the pool to be done with them.
+    cancelled: RefCell<BTreeSet<u64>>,
     /// The sends whose body is still arriving, each with its body's bytes so far.
     bodies: RefCell<protocol::UploadBodies<Send>>,
     /// A write found the zone's end of the channel closed.
@@ -310,6 +314,14 @@ impl Serve<'_> {
                 }
                 Ok(Some(ToProcess::CancelAuth { id })) => {
                     self.pool.cancel_auth(id);
+                    continue;
+                }
+                Ok(Some(ToProcess::Cancel { id })) => {
+                    // A send with no job was answered before the message came.
+                    if let Some((job, _)) = self.jobs.borrow_mut().remove(&id) {
+                        job.cancel();
+                        self.cancelled.borrow_mut().insert(id);
+                    }
                     continue;
                 }
                 Ok(Some(ToProcess::Configure { .. })) => {
@@ -379,6 +391,17 @@ impl Delegate for Serve<'_> {
                 }
             });
         }
+        self.cancelled.borrow_mut().retain(|&id| {
+            if self.pool.holds(id) {
+                return true;
+            }
+            self.pool.take_refusal(id);
+            self.answer(FromProcess::Error {
+                id,
+                error: SendError::Network(error_to_string(ERR_ABORTED)),
+            });
+            false
+        });
         if self.zone_ended.get() {
             self.pump.quit();
         }

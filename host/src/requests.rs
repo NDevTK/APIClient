@@ -515,6 +515,7 @@ pub fn answer(
                 actor: Actor::Tool,
                 asker: role.into(),
                 asks_redirects: true,
+                keepalive: false,
                 not_before,
                 ..person
             },
@@ -556,6 +557,7 @@ pub fn answer(
             again: false,
             asker: role.into(),
             asks_redirects: true,
+            keepalive: false,
         },
         top_level,
     );
@@ -811,6 +813,7 @@ fn answer_xhr_send(
             again: false,
             asker: role.into(),
             asks_redirects: false,
+            keepalive: false,
         },
         Some(seated.top_level_site.clone()),
     );
