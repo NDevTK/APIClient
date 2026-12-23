@@ -89,6 +89,7 @@ static void vu_ink(lxb_dom_document_t *doc, lxb_dom_element_t *el)
 }
 
 void visual_update_document_ink_changed(lxb_dom_document_t *doc) { vu_ink(doc, NULL); }
+void visual_update_document_bars_changed(lxb_dom_document_t *doc) { vu_raise(doc, VU_CHANGED); }
 void visual_update_document_scrolled(lxb_dom_document_t *doc) { vu_raise(doc, VU_SCROLLED); }
 
 void visual_update_document_changed(lxb_dom_document_t *doc)
