@@ -918,12 +918,12 @@ static int cv_report_run(JSContext *ctx, ConstraintValidationRun *r, JSValue in,
         docctx = JS_IsNull(el) ? NULL : document_active_realm_of(lxb_dom_interface_node(node_of(el)->owner_document));
         if (docctx != NULL) {
             /* The candidate's box test reads its style on a layout job this activation owns. */
-            LayoutJob *job = layout_job_new();
+            LayoutJob *job = layout_job_take();
 
             layout_job_enter(job);
             exists = focus_focusable_area_exists(docctx, el);
             layout_job_leave(job);
-            layout_job_free(job);
+            layout_job_release(job);
         }
         if (exists) r->focus = el;
         else JS_FreeValue(ctx, el);

@@ -2,7 +2,7 @@
    `clientHeight` of a box with a hundred and twenty 10px children and 5px of padding is its padding edge, 1210px,
    and that box's §10.6.3 content-based height lays out boxes whose work is more than one activation of a resting
    drive spends (solver/rest_unit.h's REST_UNIT_LAYOUT_WORK), so the read rests at least once
-   (`_layoutClientExtentRests`). An `inline-block` holding children 10px to 80px wide with 3px of padding is 86px
+   (`_layoutClientExtentRests`); each read whose rest is counted follows a write (`wrote`), so it lays out anew. An `inline-block` holding children 10px to 80px wide with 3px of padding is 86px
    wide by §10.3.9's shrink-to-fit. A `span` is inline, so step 1 answers 0. §6's getBoundingClientRect() of the
    first box is its 1210px border area, on a job of its own, so it rests at least once too
    (`_layoutClientRectsRests`), and the `span`'s getClientRects() is its one line fragment. CSSOM VIEW §9's Range
@@ -38,11 +38,12 @@ static const char HTML_CLIENTEXTENT[] =
     "var rg = document.createRange(), rc = document.createRange();"
     "rg.selectNode(document.getElementById('ce1'));"
     "rc.selectNodeContents(document.getElementById('ce1'));"
-    "fetch('/api/cext?h=' + document.getElementById('ce1').clientHeight"
+    "function wrote(id) { document.body.id = id; return document.getElementById('ce1'); }"
+    "fetch('/api/cext?h=' + wrote('b1').clientHeight"
     " + '&w=' + document.getElementById('ce2').clientWidth + '&s=' + document.getElementById('ce3').clientWidth"
-    " + '&bh=' + document.getElementById('ce1').getBoundingClientRect().height"
+    " + '&bh=' + wrote('b2').getBoundingClientRect().height"
     " + '&rl=' + document.getElementById('ce3').getClientRects().length"
-    " + '&rgh=' + rg.getBoundingClientRect().height + '&rgn=' + rg.getClientRects().length"
+    " + '&rgh=' + (wrote('b3'), rg.getBoundingClientRect().height) + '&rgn=' + rg.getClientRects().length"
     " + '&rch=' + rc.getBoundingClientRect().height + '&rcn=' + rc.getClientRects().length"
     " + '&ox=' + mox + '&oy=' + moy + '&ux=' + new MouseEvent('click', { clientX: 50 }).offsetX);"
     "</script>"

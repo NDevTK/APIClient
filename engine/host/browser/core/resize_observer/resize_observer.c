@@ -379,11 +379,11 @@ static int ro_walk_run(JSContext *ctx, JSStepHdr *hdr, ResizeObserverWalk *w, La
 {
     int rc;
 
-    if (w->job == NULL) w->job = layout_job_new();
+    if (w->job == NULL) w->job = layout_job_take();
     rc = layout_job_activate(ctx, hdr, w->job, run, arg);
     if (rc == JS_STEP_YIELD) METRIC_ADD(resize_rests, 1);
     if (rc) return rc;
-    layout_job_free(w->job);
+    layout_job_release(w->job);
     JS_FreeValue(ctx, w->entries);
     resize_observer_walk_start(w);
     return 0;

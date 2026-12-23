@@ -622,7 +622,7 @@ void viewport_set_scroll_position(JSContext *ctx, double x, double y, const Elem
     JS_SetPropertyStr(ctx, rec, VP_POS_X, JS_NewFloat64(ctx, x));
     JS_SetPropertyStr(ctx, rec, VP_POS_Y, JS_NewFloat64(ctx, y));
     JS_FreeValue(ctx, rec);
-    visual_update_document_changed(document_associated(ctx));
+    visual_update_document_ink_changed(document_associated(ctx));
 }
 
 /* THE ATTRIBUTE, as opposed to the derivation above — see viewport.h for why the two are separate and why the
@@ -1158,7 +1158,7 @@ static int js_vp_scroll_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
             *presult = vp_resolved_promise(ctx);
             return JS_STEP_DONE;
         }
-        s->job = layout_job_new();
+        s->job = layout_job_take();
         hdr->stage = VP_SCROLL_OPEN;
     }
 
