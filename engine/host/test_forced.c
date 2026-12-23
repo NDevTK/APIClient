@@ -4095,7 +4095,6 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" },
     { "fontvariant", "font-variant-emoji" },
-    { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
 

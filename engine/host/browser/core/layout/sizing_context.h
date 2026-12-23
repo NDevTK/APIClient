@@ -35,8 +35,8 @@ typedef uint32_t SizingReads;
    it was read in has it, or, SIZING_FOUND_X and SIZING_FOUND_Y, as core/layout/scroll_bars.h found it where it was not tried. An
    answer read off a trial holds elsewhere where the container is found to have the same; what finding one took is read with it, so
    an answer read off a found one asks a context for no more than not to try the container otherwise. The innermost trial of a
-   container is the one that counts, SIZING_TRIAL and which bars it is made with: bit 0 the bottom one, bit 1 the side's. A context
-   holds those and SIZING_SIZED. */
+   container is the one that counts, SIZING_TRIAL and which bars it is made with: bit 0 the bottom one, bit 1 the side's, and bit 2
+   where it is to measure the content's height. A context holds those and SIZING_SIZED. */
 typedef enum { SIZING_SIZED = 0, SIZING_TRIED, SIZING_BAR_X, SIZING_BAR_Y, SIZING_FOUND_X, SIZING_FOUND_Y, SIZING_TRIAL = 8 } SizingKind;
 
 /* An open computation. `base` is the context it began in; `reads` what it asked of that one, kept at `held` between its
@@ -79,14 +79,16 @@ void sizing_context_enter_as(const SizingContexts *from, SizingContext at);
 /* Whether `container` is being sized in the current context: a question the computation asks. */
 bool sizing_context_has(const lxb_dom_element_t *container);
 
-/* Adds that `of` is tried with bars `x` and `y`, the context around it, which `sizing_context_try_end` goes back to; nothing where
+/* Adds that `of` is tried with bars `x` and `y`, `measured` to tell its content's height, the context around it, which `sizing_context_try_end` goes back to; nothing where
    it is tried with those already. */
-SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y);
+SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y, bool measured);
 void sizing_context_try_end(SizingContext outer);
 /* Whether `of` is tried in the current context, a question the computation asks, and with which bars where it is, which is not
    one: whoever goes on to use a bar, tried or found, states it with sizing_context_bar_read. */
 bool sizing_context_tries(const lxb_dom_node_t *of);
 bool sizing_context_tried(const lxb_dom_node_t *of, bool *x, bool *y);
+/* The same of a trial that is to measure it. */
+bool sizing_context_measures(const lxb_dom_node_t *of, bool *x, bool *y);
 void sizing_context_bar_read(const lxb_dom_node_t *of, bool side, bool has);
 
 /* Opens and closes an activation of a computation in the current context, `held` being where what all of them asked is kept.
@@ -98,6 +100,8 @@ void sizing_frame_end(SizingFrame *f);
 void sizing_reads_read(SizingReads reads);
 /* Whether the current context answers `reads` as the one they were asked in did. */
 bool sizing_reads_hold(SizingReads reads);
+/* Whether they tell of a container's scroll bars, tried or found. */
+bool sizing_reads_tell_of_bars(SizingReads reads);
 /* What a fact written now is a function of: how the current context answers every question the open computation has asked,
    its passes' included. */
 SizingReads sizing_reads_now(void);

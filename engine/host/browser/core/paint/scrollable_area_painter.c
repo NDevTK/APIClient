@@ -65,7 +65,7 @@ static void sp_bar(DisplayList *out, double ratio, const Scrollbar *b, bool vert
     moved.place = display_list_add_place(out, &place);
     (void)display_list_set_state(out, moved);
     sp_part(out, ratio, b, vertical, p->button + at, (p->thickness - p->thumb_thickness) / 2, p->thumb, p->thumb_thickness,
-            p->thumb_thickness / 2.0, ink);
+            (p->thumb < p->thumb_thickness ? p->thumb : p->thumb_thickness) / 2.0, ink);
     (void)display_list_set_state(out, s);
 }
 
