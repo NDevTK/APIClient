@@ -715,20 +715,22 @@ int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when, const 
    completes, and the reply's task is queued when it arrives, both in parallel with the task that carried the
    clock past them; so whichever came first is the reply's unknown arrival against the expiry `when`. It can
    precede `when` only if the reply was asked for before it (solver/pending.h's PEND_ASKED_AT); otherwise, and
-   for an entry with no ask moment, the timer task is first. The arrival's example is its modelled due point, the
-   ask plus ENGINE_REPLY_LATENCY_WORK, so the run carrying the examples keeps the stamps' order and the arrival-
-   first arm is an assumption. No clock moves, so no licence is raised. */
+   for an entry with no ask moment, the timer task is first. The arrival's example is the point the reply landed at
+   (PEND_LANDED), so the run carrying the examples keeps the stamps' order and the arrival-first arm is an
+   assumption. No clock moves, so no licence is raised. */
 static int el_stamped_before_arrival(JSContext *ctx, JSValueConst when, const char *name)
 {
-    JSValue asked = pending_ready_next_asked_at(flow_running()->pending);
+    int64_t landed;
+    JSValue asked = pending_ready_next_asked_at(flow_running()->pending, &landed);
     int first = 1;
 
     if (!JS_IsUndefined(asked) && event_loop_before(ctx, asked, when)) {
         char what[EL_ARRIVAL_WHAT_MAX];
         double at = 0;
-        JSValue example = el_example_ms(ctx, asked, &at)
-                        ? JS_NewFloat64(ctx, at + (double)ENGINE_REPLY_LATENCY_WORK / EVENT_LOOP_WORK_PER_MS)
-                        : JS_UNDEFINED;
+        JSValue moment = event_loop_moment_at(ctx, landed);
+        JSValue example = el_example_ms(ctx, moment, &at) ? JS_NewFloat64(ctx, at) : JS_UNDEFINED;
+
+        JS_FreeValue(ctx, moment);
 
         g_deadline_arrival_asked++;
         example = el_entry_arrival(el_delivered_entry(), example, what, sizeof what);

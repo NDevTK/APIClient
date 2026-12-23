@@ -1286,7 +1286,8 @@ static void img_fetch_the_image(JSContext *ctx, JSValueConst elv, char *abs, int
    layout read (§4.8.4.3.11 step 3.3's concrete object size width, for an `img` that allows auto-sizes and is
    being rendered) is asked ahead of it on the job the state owns, so a wide box rests; no other `img` asks any
    layout. argv = [the element's wrapper, the
-   generation, the page write that started the instance as its frame count and its path as a BigInt]. */
+   generation, the page write that started the instance as its frame count and its path as a BigInt, the speculative
+   parser that found the element (engine_speculative_at)]. */
 #define IMG_UPDATE_STAGES(X) \
     X(IMGU_SELECT, "HTML §4.8.4.3.5 Updating the image data — the microtask's selection of an image source " \
                    "(§4.8.4.3.7), its layout asked under one resting drive per activation")
@@ -1333,6 +1334,7 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     ImageSourceSet ss;
     CssPx px;
     JSValue st;
+    int64_t speculative = ENGINE_NOT_SPECULATED;
     bool auto_sized = false;
     int rc;
 
@@ -1389,7 +1391,10 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     rc = JS_ToBigUint64(ctx, &at.path, step_arg(&s->hdr, 3));
     DCHECK(rc == 0 && at.frames >= 0, "§4.8.4.3.5's microtask carries no write site — html_image_update queues "
                                       "the element, the generation and the write, in that order");
+    JS_ToInt64(ctx, &speculative, step_arg(&s->hdr, 4));
+    engine_speculative_begin(speculative);
     img_update_rest_selected(ctx, elv, started, ss, at);
+    engine_speculative_end();
     return JS_STEP_DONE;
 }
 
@@ -1403,7 +1408,7 @@ static const JSTrampStepDef img_update_def = {
 void html_image_update(JSContext *ctx, lxb_dom_element_t *el)
 {
     JSValue wrap, st, fn, gv, fv, pv;
-    JSValueConst data[4];
+    JSValueConst data[5];
     SolveWriteSite at;
     int32_t gen;
     const char *selected;
@@ -1475,9 +1480,10 @@ void html_image_update(JSContext *ctx, lxb_dom_element_t *el)
     data[1] = gv;
     data[2] = fv;
     data[3] = pv;
-    fn = JS_NewCFunction2(ctx, NULL, "imageUpdateTheRest", 4, JS_CFUNC_step, g_update_stepid);
+    data[4] = JS_NewInt64(ctx, engine_speculative_at());   /* a Number, which holds no reference */
+    fn = JS_NewCFunction2(ctx, NULL, "imageUpdateTheRest", 5, JS_CFUNC_step, g_update_stepid);
     CHECK(!JS_IsException(fn), "§4.8.4.3.5: OOM allocating the microtask the rest of the algorithm runs in");
-    JS_EnqueueCallJob(ctx, fn, 4, data);   /* a MICROTASK, which is what the standard queues */
+    JS_EnqueueCallJob(ctx, fn, 5, data);   /* a MICROTASK, which is what the standard queues */
     JS_FreeValue(ctx, fn);
     JS_FreeValue(ctx, gv);
     JS_FreeValue(ctx, fv);

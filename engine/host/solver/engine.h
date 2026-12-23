@@ -752,8 +752,10 @@ int engine_runnable(void);
    document's novel value by. A lifetime counter, never reset at a session boundary. */
 int64_t engine_service_work(void);
 /* The modelled network latency in engine work: a network answer is due this far along its flow's reply clock past
-   the point that asked for it, whole, whatever its size. A placeholder heuristic with no evidence: 50 ms at
-   core/timing/event_loop.h's EVENT_LOOP_WORK_PER_MS. The evidence that would set it is the distribution of
+   the point its request was sent, whole, whatever its size. Requests share nothing: several sent together are due
+   together, as over one multiplexed connection of unlimited bandwidth, and one sent after another's answer is due a
+   whole latency later. A placeholder heuristic with no evidence: 50 ms at core/timing/event_loop.h's
+   EVENT_LOOP_WORK_PER_MS. The evidence that would set it is the distribution of
    request-to-response-end times in the Chromium captures of real target pages, converted at that rate. */
 #define ENGINE_REPLY_LATENCY_WORK 5000000
 struct Flow;
@@ -787,6 +789,21 @@ void engine_peer_arrival_hold(struct Flow *f, const char *name, double at);
    moment of the ask (solver/pending.h's PEND_DUE and PEND_ASKED_AT), which the deadline race reads as the earliest
    moment the answer can arrive. */
 void engine_reply_owe(JSContext *ctx, struct Flow *f, JSValueConst e);
+/* HTML §13.2.8 "Speculative HTML parsing": a document's speculative parser reads ahead of its parser over the same
+   response, so an element of that markup finds its request sent when the speculative parser began, however late the
+   parser reaches it. Between the two calls the running flow reads such markup, and a request the speculative parser
+   makes too (a script's, a link's, an image's) has its due point counted from `at`, that beginning on the flow's
+   reply clock. A script's own insertions, a module's imports and document.write's characters stand in no such span:
+   each is asked for where it runs. `engine_speculative_at` is the standing span's, for work the markup queues (HTML
+   §4.8.4.3.5's microtask), which takes it along.
+   Named residual. Not covered: the request reaches the host at the parser's ask, not at the speculative parser's.
+   Next diff builds: the speculative parser's requests, from core/html/html_preload_scanner.h's scan, stated to the
+   host when the parse opens. Absence shows as: a page of parsing-blocking scripts with no `<link rel=preload>`
+   sending each request only after the script before it has run. */
+#define ENGINE_NOT_SPECULATED ((int64_t)-1)
+void engine_speculative_begin(int64_t at);
+int64_t engine_speculative_at(void);
+void engine_speculative_end(void);
 void engine_reply_wait(struct Flow *f, int64_t work);
 /* The running flow `f`'s current unit begins at its reply clock now (flow.h's `task_at`), HTML §8.1.7.3 Processing
    model step 2.2's taskStartTime: asked where a rung begins a unit and where the event loop's jump to a deadline

@@ -698,6 +698,21 @@ static JSValue request_metadata_hold(JSContext *ctx, const CspRequestMetadata *m
     return out;
 }
 
+static void engine_reply_owe_sent(JSContext *ctx, Flow *f, JSValueConst e, int64_t sent);
+/* When the running flow `f`'s request was sent, on its reply clock: now, or at the beginning of the speculative
+   parser that found the element it is for. Of what the standing span's markup asks for, a speculative parser finds the
+   requests of script, link and img elements; an image button's, asked for in a task of its own, is not carried. */
+static int64_t engine_request_sent(const Flow *f, const FetchRequest *req)
+{
+    static const char *const found[] = { "script", "link", "img" };
+    int64_t at = engine_speculative_at();
+
+    if (at == ENGINE_NOT_SPECULATED || req->initiator_type == NULL) return engine_reply_clock(f);
+    for (size_t i = 0; i < sizeof found / sizeof *found; i++)
+        if (!strcmp(req->initiator_type, found[i])) return at;
+    return engine_reply_clock(f);
+}
+
 static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const FetchRequest *req)
 {
     JSValue reply = JS_UNDEFINED;
@@ -982,7 +997,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
                 break;
             }
         }
-        engine_reply_owe(ctx, f, e);
+        engine_reply_owe_sent(ctx, f, e, engine_request_sent(f, req));
         /* A park its trail answers waits for its record as for the zone's answer (engine_trail_land). Its due point
            is its ask's reply clock, path state, so the replay asks where its recording did; a replay that asks
            elsewhere has already left its path, and engine_trail_land would find it waiting where its record does
@@ -6781,7 +6796,7 @@ static void flow_report_timing(JSContext *ctx, const Flow *f, JSValueConst p, JS
     CHECK(t != NULL && (u != NULL || !JS_IsString(url)), "OOM reading what a resource timing entry names");
     if (concolic_is(url) || (u != NULL && (!strncmp(u, "http:", 5) || !strncmp(u, "https:", 6)))) {
         end = event_loop_moment_at(ctx, landed);
-        start = pending_get(p, PEND_ASKED_AT);
+        start = pending_get(p, PEND_SENT_AT);
         if (JS_IsUndefined(start)) start = JS_DupValue(ctx, end);   /* answered inside its park */
         resource_timing_mark(doc_realm((uint32_t)pending_get_int(p, PEND_DOC)),
                              &(ResourceTimingReport){ url, t, start, end, pv, false });
@@ -7489,10 +7504,41 @@ static int64_t engine_reply_clock_resumed(const Flow *f) {
     return f->resume_armed && parked > at ? parked : at;
 }
 
-void engine_reply_owe(JSContext *ctx, Flow *f, JSValueConst e) {
+/* The due point of an answer whose request was sent at `sent` on `f`'s reply clock and is asked for now: an answer
+   the network brought before the ask is taken at the ask. */
+static void engine_reply_owe_sent(JSContext *ctx, Flow *f, JSValueConst e, int64_t sent) {
+    int64_t now = engine_reply_clock(f), due = sent + ENGINE_REPLY_LATENCY_WORK;
+
     DCHECK(f != NULL && f == flow_running(), "an answer was owed a due point on a flow that is not running");
-    pending_set_int(e, PEND_DUE, engine_reply_due(f));
+    DCHECKF(sent >= 0 && sent <= now, "a request asked for at reply clock %lld was sent at %lld", (long long)now,
+            (long long)sent);
+    pending_set_int(e, PEND_DUE, due > now ? due : now);
     pending_set(e, PEND_ASKED_AT, event_loop_now(ctx));
+    pending_set(e, PEND_SENT_AT, event_loop_moment_at(ctx, sent));
+}
+
+void engine_reply_owe(JSContext *ctx, Flow *f, JSValueConst e) {
+    engine_reply_owe_sent(ctx, f, e, engine_reply_clock(f));
+}
+
+/* See engine.h. Where the speculative parser whose markup is being read began, on the running flow's reply clock. */
+static int64_t g_speculative_at = ENGINE_NOT_SPECULATED;
+
+void engine_speculative_begin(int64_t at) {
+    DCHECK(g_speculative_at == ENGINE_NOT_SPECULATED && flow_running() != NULL && g_in_step > 0,
+           "a speculative parser's markup was read inside another's, or outside a flow's step");
+    DCHECKF(at == ENGINE_NOT_SPECULATED || (at >= 0 && at <= engine_reply_clock(flow_running())),
+            "a speculative parser began at reply clock %lld, past the running flow's %lld", (long long)at,
+            (long long)engine_reply_clock(flow_running()));
+    g_speculative_at = at;
+}
+
+int64_t engine_speculative_at(void) {
+    return g_speculative_at;
+}
+
+void engine_speculative_end(void) {
+    g_speculative_at = ENGINE_NOT_SPECULATED;
 }
 
 void engine_notice_clock(char buf[ENGINE_CLOCK_TOKEN_CAP]) {

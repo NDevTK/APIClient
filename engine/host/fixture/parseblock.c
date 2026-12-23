@@ -36,6 +36,15 @@ static void probes_parseblock(const char *js, Probe *tab, int *n) {
         const Probe row[] = { { R[i].row, tt, R[i].key, SESS_EXPLORE, why } };
         probes_append(tab, n, row, 1);
     }
+    {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, !!strstr(js, "\"/api/pblate\""), "NOT REACHED: the script that reports this made no request");
+        fold_row(&tt, &why, param_unforced_is(js, "/api/pblate", "w", "after"),
+                 "on the page's own run a chain of parsing-blocking scripts in one response's markup cost a round trip "
+                 "each: HTML §13.2.8's speculative parser sends for them together");
+        const Probe row[] = { { "parseblock-speculative", tt, "/api/pblate", SESS_EXPLORE, why } };
+        probes_append(tab, n, row, 1);
+    }
 }
 
 TF_ROWS(probes_parseblock);
