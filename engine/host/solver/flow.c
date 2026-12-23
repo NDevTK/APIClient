@@ -4721,11 +4721,11 @@ static void flow_sale_key_read(const Flow *f, __typeof__(g_sale_key) *k);
 
 /* Whether the event that ends `f`'s rest can reach the stub it becomes: an answer reaches the record its register keeps
    (pending_stand_ins, pending_stand_ins_take), a refusal is final, and every other event (a message, an operation, a
-   join, the person's act, a moment) reaches each member. A rendezvous is given back at the sale instead, so its rebuild
-   asks again, unless a park is writing the member, which nothing runs after. A sale its block does not fund files
+   join, the person's act, a moment) reaches each member. A rendezvous not settled yet is given back at the sale instead,
+   so its rebuild asks again, unless a park is writing the member, which nothing runs after. A sale its block does not fund files
    nothing, so its stub asks again too. */
 static bool flow_rest_stands(const Flow *f) {
-    return engine_parking() || pending_count_kind(f->pending, FLOW_PENDING_HOSTREQ) == 0;
+    return engine_parking() || !pending_kind_host_owed(f->pending, FLOW_PENDING_HOSTREQ);
 }
 
 void flow_sale_begin(Flow *f, bool funded) {
