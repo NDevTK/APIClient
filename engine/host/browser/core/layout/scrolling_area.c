@@ -664,6 +664,10 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
                "element and descends only through its children, so a text node here belongs to one",
                box_subject(w->root, wbuf, sizeof wbuf), box_subject_node(flat_tree_parent(n), pbuf, sizeof pbuf));
         parent = lxb_dom_interface_element(flat_tree_parent(n));
+        /* css-display-3 §2.5 "Box Generation": the box parent of what is in a `contents` element is that element's. */
+        while (css_computed_display_is(parent, CSS_KEYWORD_CONTENTS) && flat_tree_parent(lxb_dom_interface_node(parent)) != NULL &&
+               flat_tree_parent(lxb_dom_interface_node(parent))->type == LXB_DOM_NODE_TYPE_ELEMENT)
+            parent = lxb_dom_interface_element(flat_tree_parent(lxb_dom_interface_node(parent)));
         /* §9.2.2.1's rule answers whether the run is a box at all; collapsible white space is not and
            contributes nothing. A run that IS a box is on a line box of ONE of the two contexts folded
            above, and CSS 2.2 §9.2.1 is what makes that exhaustive for a BLOCK CONTAINER: it "either
@@ -678,9 +682,8 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
             !sa_is_non_replaced_inline(parent) && !sa_is_grid_container(parent) && !sa_is_table_part(parent) &&
             !flex_item_display_is_flex_container(css_computed_display(parent)))
             DFAILF("text run's parent %s, walk root %s: CSSOM View §2's scrolling area takes the extreme over \"all of "
-                   "the element's descendants' boxes\", and this run's box is on the line boxes of a context not folded: "
-                   "a `contents` parent's run is on its box parent's (css-display-3 §2.5's splice). BUILD the fold of that context where the walk reaches the box "
-                   "that establishes it",
+                   "the element's descendants' boxes\", and this run's box is on the line boxes of a context not folded. "
+                   "BUILD the fold of that context where the walk reaches the box that establishes it",
                   box_subject(parent, pbuf, sizeof pbuf), box_subject(w->root, wbuf, sizeof wbuf));
     }
     /* The box tree's pre-order, so a ::before or ::after box folds in where css-pseudo-4 §4.1 generates it. Its
