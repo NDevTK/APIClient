@@ -1,11 +1,11 @@
-/* The replay gate: whether a document's features time-travel. One native fixture binary runs each document these ways:
+/* The replay gate: whether a document's features time-travel. It runs one native fixture binary over each named
+ * document these ways, one run at a time:
  *   plain    `--doc X`                                    the document as tipwatch runs it
  *   ram      `--doc X --ram-share 1`                      RAM pressure sells flows, and each is rebuilt by replay
  *   park     `--doc X --cold-park <store> --park-at-events <n>`   the frontier parks halfway through the plain run
  *   resume   `--doc X --cold-resume <store> --cold-resume-other-build`   every member replays from its recipe
  *   same     `--doc X --cold-resume <store>`              the build that wrote the store resumes it, a second visit
  *   slice    park and resume as above at `--slice-work 1999`, which moves the answers a recording found paid
- *   points   for a document of POINTS, park and both resumes at each of its places in the plain run
  * A feature whose state is not per flow, or whose step reads something that is not path state (payment timing
  * included), makes a replay diverge from its recording, and the engine's replay DCHECKs name the construct. A
  * document failing a replay mode while plain passes is a time-travel defect; one whose plain run fails is unscored.
@@ -32,9 +32,6 @@ mkdirSync(out, { recursive: true });
 const cwd = resolve(dirname(bin), "..");
 /* The slice mode's work quantum: odd and far from the default, as stages.mjs's slicing twins are. */
 const SLICE_WORK = "1999";
-/* The documents whose work comes in parts a park can fall between, each with where it is parked besides, in 24ths of the plain
-   run's events: a web font asked for, answered, decoded and laid out with. */
-const POINTS = { webfont: [1, 2, 3, 4, 6, 9, 15, 18, 21] };
 
 /* One run's verdict: OK needs exit 0 and the mode's own verdict line, which for a cold resume is test_forced's
    `PASS: the residue …` and otherwise the harness's `=> OK`; failing that, the last DCHECK/DFAIL/@WHY line, or the exit
@@ -165,38 +162,24 @@ for (const doc of docs) {
                                 ...environmentArgs(slicePark.log, sliceStore)])
     : slicePark.ok ? { ok: true, na: true, rc: null, why: "", log: "" }
     : { ...slicePark, why: `the park failed: ${slicePark.why}` };
-  /* The first place that fails, with what failed there. */
-  let points = { ok: true, na: true, rc: null, why: "", log: "" };
-  for (const part of POINTS[doc] ?? []) {
-    const event = Math.max(1, Math.floor((plain.events * part) / 24)), pointStore = join(out, `${doc}.point.store`);
-    rmSync(pointStore, { recursive: true, force: true });
-    const parkedAt = run(doc, `point-${part}`, ["--cold-park", pointStore, "--park-at-events", String(event)]);
-    const runs = !parkedAt.ok || !holds(pointStore) ? [parkedAt] : [[], ["--cold-resume-other-build"]].map((extra) =>
-      run(doc, `point-${part}-${extra.length ? "resume" : "same"}`,
-          ["--cold-resume", pointStore, ...extra, ...environmentArgs(parkedAt.log, pointStore)]));
-    const bad = runs.find((r) => !r.ok && !r.timedOut);
-    if (runs.length > 1 && !bad) points.na = false;
-    if (bad) { points = { ...bad, why: `parked at event ${event}: ${bad.why}` }; break; }
-  }
   const scored = plain.ok;
-  const modes = [ram, park, resume, same, slice, points];
+  const modes = [ram, park, resume, same, slice];
   const pass = modes.every((r) => r.ok || r.timedOut);
   /* What the verdict rests on: a document replayed only where a member was sold and restored or a residue resumed. */
   const replayed = [resume, same, slice].some((r) => r.ok && !r.na);
   if (scored && !pass) failed++;
-  rows.push({ doc, scored, pass, plain, ram, park, resume, same, slice, points });
+  rows.push({ doc, scored, pass, plain, ram, park, resume, same, slice });
   const v = (r) => (r.na ? "nothing parked" : r.ok ? (r.milder ? `OK, ${r.milder}` : "OK") : r.timedOut ? `unscored (${r.why})` : `FAIL (${r.why})`);
   console.log(`[replaygate] ${doc}: ${!scored ? "UNSCORED, plain " + v(plain) : !pass ? "FAIL" : replayed ? "PASS" : "NOT REPLAYED"}` +
-              (scored ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}; same ${v(same)}; slice ${v(slice)}` +
-                         (POINTS[doc] ? `; points ${v(points)}` : "") : ""));
+              (scored ? ` — ram ${v(ram)}; park ${v(park)}; resume ${v(resume)}; same ${v(same)}; slice ${v(slice)}` : ""));
 }
 
 const cell = (r) => (r.na ? "nothing parked" : r.ok ? "OK" : r.timedOut ? `${r.why} (unscored)` : `FAIL: ${r.why.replace(/\|/g, "\\|")}`);
 const md = [`# Replay gate`, ``, `Binary: ${resolve(bin)}`, ``,
-  `| document | plain | ram-share 1 | cold park | resume, other build | resume, same build | park and resume, slice ${SLICE_WORK} | parked at its other points |`,
-  `|---|---|---|---|---|---|---|---|`,
+  `| document | plain | ram-share 1 | cold park | resume, other build | resume, same build | park and resume, slice ${SLICE_WORK} |`,
+  `|---|---|---|---|---|---|---|`,
   ...rows.map((r) => `| ${r.doc} | ${cell(r.plain)} | ${cell(r.ram)} | ${cell(r.park)} | ${cell(r.resume)} | ${cell(r.same)} | ` +
-                     `${cell(r.slice)} | ${POINTS[r.doc] ? cell(r.points) : ""} |`),
+                     `${cell(r.slice)} |`),
   ``, `${rows.filter((r) => r.scored).length} scored, ${failed} failing a replay; ` +
   `${rows.filter((r) => !r.scored).length} unscored because the plain run fails.`].join("\n");
 writeFileSync(join(out, "replaygate.md"), md + "\n");

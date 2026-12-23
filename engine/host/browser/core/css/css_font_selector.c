@@ -45,11 +45,11 @@
 #include "solver/reclaim.h"
 #include "solver/rest_unit.h"
 
-/* A font resource's state in its document's record: the word beside it, or for a loaded one an object of its `key`, the SHA-256
-   of its OpenType bytes, which names its face (core/fonts/font_data.h), and of the reply's `body`, which the face is made
-   of. SEL_NONE is an absent key: a resource never asked for. */
-typedef enum { SEL_NONE = 0, SEL_LOADING, SEL_ERROR, SEL_LOADED } SelState;
-static const char *const SEL_WORD[SEL_LOADED] = { NULL, "loading", "error" };
+/* A font resource's state in its document's record, stored as the word beside it, a loaded one's followed by a space and
+   the SHA-256 of its OpenType bytes, which names its face (core/fonts/font_data.h). SEL_NONE is an absent key: a resource
+   never asked for. */
+typedef enum { SEL_NONE = 0, SEL_LOADING, SEL_LOADED, SEL_ERROR, SEL_STATES } SelState;
+static const char *const SEL_WORD[SEL_STATES] = { NULL, "loading", "loaded", "error" };
 
 static JSClassID  g_slot = JS_INVALID_CLASS_ID;   /* the per-realm record: css_font_src_resource -> state */
 static JSRuntime *g_rt;                           /* the runtime this was declared in */
@@ -99,73 +99,10 @@ static JSValue sel_record(JSContext *ctx)
     return rec;
 }
 
-/* The key of an OpenType file: its SHA-256 in hexadecimal. */
-static void sel_key(const uint8_t *v, size_t len, char key[65])
-{
-    uint8_t digest[32];
-    SecureHash h;
-    size_t i;
-
-    secure_hash_init(&h, SECURE_HASH_SHA256);
-    secure_hash_update(&h, v, len);
-    secure_hash_finish(&h, digest, sizeof digest);
-    for (i = 0; i < sizeof digest; i++) snprintf(key + 2 * i, 3, "%02x", digest[i]);
-}
-
-/* One step of `file`'s decode, of one rest unit's work, charged at an image's rate: the bytes come out of a deflate or Brotli
-   stream as a PNG's do. */
-static FontContainerStatus sel_decode_step(FontContainer *file)
-{
-    size_t unit = rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES);
-    FontContainerStatus st = font_container_step(file, unit);
-
-    thread_work_charge(THREAD_WORK_IMAGE_DECODE, unit);
-    return st;
-}
-
-/* The face of the decoded `file` with its `key`, FONT_ID_NONE where the file holds none. */
-static FontId sel_make_face(FontContainer *file, char key[65])
-{
-    LayoutJobCommit commit;
-    size_t len;
-    uint8_t *sfnt = font_container_take(file, &len);
-    FontId f;
-
-    sel_key(sfnt, len, key);
-    thread_work_charge(THREAD_WORK_DECODE, len);
-    layout_job_commit_begin(&commit, NULL, NULL);
-    f = font_data_web_add(key, sfnt, len);
-    layout_job_commit_end(&commit);
-    return f;
-}
-
-/* The face of `key`, whose file the reply body `body` holds. The table of faces is the process's and the record the path's, so a
-   process that resumed the path makes the face at its first need, from the bytes the path was answered with: work the path
-   has paid for at the reply, which rests at the host's turn its charges offer. */
-static FontId sel_face(JSContext *ctx, const char *key, JSValueConst body)
-{
-    FontId f = font_data_web(key);
-    FontContainerStatus st;
-    FontContainer *file;
-    char made[65] = "";
-    size_t n;
-
-    if (f != FONT_ID_NONE) return f;
-    file = font_container_new(fetch_body_bytes(ctx, body, &n), n);
-    thread_work_residency_begin();
-    do st = sel_decode_step(file); while (st == FONT_CONTAINER_DECODING);
-    if (st == FONT_CONTAINER_DECODED) f = sel_make_face(file, made);
-    thread_work_residency_end();
-    font_container_free(file);
-    DCHECKF(f != FONT_ID_NONE && strcmp(made, key) == 0, "the file of the loaded font %s decodes to the font `%s`; a decode is a "
-            "function of its bytes, which the record holds", key, made);
-    return f;
-}
-
 /* The state in `ctx`'s document of the resource css_font_src_resource names `name`, and a loaded one's face. */
 static SelState sel_state(JSContext *ctx, const char *name, FontId *face)
 {
-    JSValue rec = sel_record(ctx), v = JS_GetPropertyStr(ctx, rec, name), word = JS_UNDEFINED;
+    JSValue rec = sel_record(ctx), v = JS_GetPropertyStr(ctx, rec, name);
     SelState state = SEL_NONE;
     const char *s;
     int i;
@@ -173,46 +110,30 @@ static SelState sel_state(JSContext *ctx, const char *name, FontId *face)
     JS_FreeValue(ctx, rec);
     *face = FONT_ID_NONE;
     if (JS_IsUndefined(v)) return SEL_NONE;
-    if (JS_IsObject(v)) {
-        JSValue body = JS_GetPropertyStr(ctx, v, "body");
-
-        word = JS_GetPropertyStr(ctx, v, "key");
-        s = JS_ToCString(ctx, word);
-        CHECK(s != NULL, "css-fonts: OOM reading a loaded font's key");
-        state = SEL_LOADED;
-        *face = sel_face(ctx, s, body);
-        JS_FreeValue(ctx, body);
-    } else {
-        s = JS_ToCString(ctx, v);
-        CHECK(s != NULL, "css-fonts: OOM reading a font resource's state");
-        for (i = SEL_LOADING; i < SEL_LOADED; i++)
-            if (strcmp(s, SEL_WORD[i]) == 0) state = (SelState)i;
+    s = JS_ToCString(ctx, v);
+    CHECK(s != NULL, "css-fonts: OOM reading a font resource's state");
+    for (i = SEL_LOADING; i < SEL_STATES; i++)
+        if (strncmp(s, SEL_WORD[i], strlen(SEL_WORD[i])) == 0) state = (SelState)i;
+    if (state == SEL_LOADED) {
+        *face = font_data_web(s + strlen(SEL_WORD[SEL_LOADED]) + 1);
+        DCHECK(*face != FONT_ID_NONE, "a document's loaded font names a face this process never made; the delivery that "
+                                      "wrote it makes the face first");
     }
     DCHECKF(state != SEL_NONE, "a font resource's state is `%s`, which is none of the three this file writes", s);
     JS_FreeCString(ctx, s);
-    JS_FreeValue(ctx, word);
     JS_FreeValue(ctx, v);
     return state;
 }
 
-static void sel_set_state(JSContext *ctx, const char *name, SelState state)
+static void sel_set_state(JSContext *ctx, const char *name, SelState state, const char *key)
 {
+    char word[80];
     JSValue rec = sel_record(ctx);
 
-    DCHECK(state > SEL_NONE && state < SEL_LOADED, "a font resource was given a state that is neither loading nor an error");
-    JS_SetPropertyStr(ctx, rec, name, JS_NewString(ctx, SEL_WORD[state]));
-    JS_FreeValue(ctx, rec);
-}
-
-/* Loaded, with the face of `key` and the reply `body` its file came in, which a residue names by its content. */
-static void sel_set_loaded(JSContext *ctx, const char *name, const char *key, JSValueConst body)
-{
-    JSValue rec = sel_record(ctx), of = JS_NewObjectProto(ctx, JS_NULL);
-
-    CHECK(!JS_IsException(of), "css-fonts: OOM recording a loaded font");
-    JS_SetPropertyStr(ctx, of, "key", JS_NewString(ctx, key));
-    JS_SetPropertyStr(ctx, of, "body", JS_DupValue(ctx, body));
-    JS_SetPropertyStr(ctx, rec, name, of);
+    DCHECK(state > SEL_NONE && state < SEL_STATES && (key != NULL) == (state == SEL_LOADED),
+           "a font resource was given a state that is not one of the three, or a loaded one with no face");
+    snprintf(word, sizeof word, "%s%s%s", SEL_WORD[state], key != NULL ? " " : "", key != NULL ? key : "");
+    JS_SetPropertyStr(ctx, rec, name, JS_NewString(ctx, word));
     JS_FreeValue(ctx, rec);
 }
 
@@ -254,8 +175,8 @@ static void font_reply_visit(JSContext *ctx, void *stp, JSStepVisit *v)
     v->cache(ctx, (void **)&s->file, font_reply_file_destroy);
 }
 
-/* The load of the resource `name` ended: with the face of `key` made of the reply's `body`, or for a NULL key with none. */
-static void sel_loaded(JSContext *ctx, JSStepHdr *hdr, const char *key, JSValueConst body)
+/* The load of the resource `name` ended: with the face of `key`, or NULL for none. */
+static void sel_loaded(JSContext *ctx, JSStepHdr *hdr, const char *key)
 {
     JSValueConst delay = JS_StepClosureData(hdr, 1);
     const char *name = JS_ToCString(ctx, JS_StepClosureData(hdr, 0));
@@ -265,19 +186,32 @@ static void sel_loaded(JSContext *ctx, JSStepHdr *hdr, const char *key, JSValueC
     DCHECKF(sel_state(ctx, name, &unused) == SEL_LOADING,
             "a font reply for %s arrived for a resource that is not loading; the fetch is issued once per "
             "document and writes `loading` before it parks", name);
-    if (key != NULL) sel_set_loaded(ctx, name, key, body);
-    else sel_set_state(ctx, name, SEL_ERROR);
+    sel_set_state(ctx, name, key != NULL ? SEL_LOADED : SEL_ERROR, key);
     JS_FreeCString(ctx, name);
     /* The text laid out in the fallback is laid out again, and a failed face's element walks on to its next one. */
     css_cascade_element_state_written(node_of(document_object(ctx)));
     if (!JS_IsNull(delay)) document_load_event_delay_lower(ctx, JS_DupValue(ctx, delay));   /* sel_fetch raised it */
 }
 
+/* The key of an OpenType file: its SHA-256 in hexadecimal. */
+static void sel_key(const uint8_t *v, size_t len, char key[65])
+{
+    uint8_t digest[32];
+    SecureHash h;
+    size_t i;
+
+    secure_hash_init(&h, SECURE_HASH_SHA256);
+    secure_hash_update(&h, v, len);
+    secure_hash_finish(&h, digest, sizeof digest);
+    for (i = 0; i < sizeof digest; i++) snprintf(key + 2 * i, 3, "%02x", digest[i]);
+}
+
 static int font_reply_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     FontReply *s = stp;
     JSValueConst reply = step_arg(&s->hdr, 0);
-    size_t n = 0;
+    size_t unit = rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES), n = 0;
+    const uint8_t *bytes;
     FontContainerStatus st;
     char key[65];
 
@@ -291,7 +225,7 @@ static int font_reply_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
                "a font reply was delivered as something other than the host's reply record or null for a network "
                "error");
         if (!JS_IsObject(reply) || !script_fetch_status_ok(fetch_reply_status(ctx, reply))) {
-            sel_loaded(ctx, &s->hdr, NULL, JS_UNDEFINED);
+            sel_loaded(ctx, &s->hdr, NULL);
             return JS_STEP_DONE;
         }
         s->started = true;
@@ -302,13 +236,14 @@ static int font_reply_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
 
     STEP_ARM(FONT_REPLY_DECODE);
     {
+        bytes = fetch_body_bytes(ctx, s->body, &n);
         if (s->file == NULL) {
             double k;
 
-            s->file = font_container_new(fetch_body_bytes(ctx, s->body, &n), n);
+            s->file = font_container_new(bytes, n);
             thread_work_residency_begin();
             for (k = 0; k < s->steps; k++) {
-                st = sel_decode_step(s->file);
+                st = font_container_step(s->file, unit);
                 DCHECK(st == FONT_CONTAINER_DECODING, "a font file's decode replayed to the step its path stood at ended "
                                                       "before it; a decode is a function of its bytes");
                 (void)st;
@@ -316,14 +251,23 @@ static int font_reply_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
             thread_work_residency_end();
         }
         rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
-        st = sel_decode_step(s->file);
+        st = font_container_step(s->file, unit);
+        /* An image's rate: the bytes come out of a deflate or Brotli stream as a PNG's do. */
+        thread_work_charge(THREAD_WORK_IMAGE_DECODE, unit);
         rest_unit_end();
         s->steps++;
         if (st == FONT_CONTAINER_DECODING) return JS_STEP_YIELD;
-        if (st == FONT_CONTAINER_DECODED && sel_make_face(s->file, key) == FONT_ID_NONE) st = FONT_CONTAINER_INVALID;
+        if (st == FONT_CONTAINER_DECODED) {
+            size_t len;
+            uint8_t *sfnt = font_container_take(s->file, &len);
+
+            sel_key(sfnt, len, key);
+            thread_work_charge(THREAD_WORK_DECODE, len);
+            if (font_data_web_add(key, sfnt, len) == FONT_ID_NONE) st = FONT_CONTAINER_INVALID;
+        }
         font_container_free(s->file);
         s->file = NULL;
-        sel_loaded(ctx, &s->hdr, st == FONT_CONTAINER_DECODED ? key : NULL, s->body);
+        sel_loaded(ctx, &s->hdr, st == FONT_CONTAINER_DECODED ? key : NULL);
         return JS_STEP_DONE;
     }
 }
@@ -354,7 +298,7 @@ static bool sel_fetch(JSContext *ctx, const char *url, const char *name, const c
     up = fetch_main_upgrade(ctx, abs, "font", NULL);
     if (up != NULL) { free(abs); abs = up; }
     if (fetch_main_blocked(ctx, abs, "font", meta, FETCH_MODE_CORS)) {
-        sel_set_state(ctx, name, SEL_ERROR);
+        sel_set_state(ctx, name, SEL_ERROR, NULL);
         free(abs);
         return false;
     }
@@ -370,7 +314,7 @@ static bool sel_fetch(JSContext *ctx, const char *url, const char *name, const c
     CHECK(!JS_IsException(deliver), "css-fonts: OOM allocating a font reply's processResponse steps");
     JS_FreeValue(ctx, urlv);
     JS_FreeValue(ctx, delay);
-    sel_set_state(ctx, name, SEL_LOADING);
+    sel_set_state(ctx, name, SEL_LOADING, NULL);
     req.method = "GET";
     req.url = abs;
     req.destination = "font";

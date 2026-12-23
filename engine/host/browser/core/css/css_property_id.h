@@ -51,7 +51,9 @@ typedef enum {
     /* css-transforms-2 §8's "the keyword none or an absolute length": a CssPerspective */
     CSS_COMPUTED_SHAPE_PERSPECTIVE,
     /* css-viewport-1 §4's "as specified, but with <percentage> converted to the equivalent <number>": a CssZoom */
-    CSS_COMPUTED_SHAPE_ZOOM
+    CSS_COMPUTED_SHAPE_ZOOM,
+    /* css-sizing-4 §5.1's `auto? [ none | <length> ]`, "as specified, with <length> values computed": a CssContainIntrinsic */
+    CSS_COMPUTED_SHAPE_CONTAIN_INTRINSIC
 } CssComputedShape;
 
 /* The range a property's grammar admits for its numeric values, which css-values-4 §9.1 "Numeric Functions"
@@ -111,6 +113,9 @@ typedef enum {
     X(SCROLL_PADDING_LEFT,    "scroll-padding-left",  LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
     X(OVERSCROLL_BEHAVIOR_X,   "overscroll-behavior-x", LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, OVERSCROLL_BEHAVIOR) \
     X(OVERSCROLL_BEHAVIOR_Y,   "overscroll-behavior-y", LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, OVERSCROLL_BEHAVIOR) \
+    X(CONTENT_VISIBILITY,  "content-visibility",  LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, CONTENT_VISIBILITY)          \
+    X(CONTAIN_INTRINSIC_WIDTH, "contain-intrinsic-width", LXB_CSS_PROPERTY__UNDEF, CONTAIN_INTRINSIC, NON_NEGATIVE, NONE) \
+    X(CONTAIN_INTRINSIC_HEIGHT, "contain-intrinsic-height", LXB_CSS_PROPERTY__UNDEF, CONTAIN_INTRINSIC, NON_NEGATIVE, NONE) \
     X(ZOOM,                "zoom",                LXB_CSS_PROPERTY__UNDEF, ZOOM, NON_NEGATIVE, UNTYPED)               \
     X(OUTLINE_OFFSET,      "outline-offset",      LXB_CSS_PROPERTY_OUTLINE_OFFSET, LENGTH, ALL, NONE)            \
     X(FONT_SIZE,           "font-size",           LXB_CSS_PROPERTY_FONT_SIZE,      LENGTH, NON_NEGATIVE, FONT_SIZE) \
@@ -198,6 +203,7 @@ typedef enum {
     X(RESIZE,              "resize",              LXB_CSS_PROPERTY_RESIZE,         KEYWORD, ALL, RESIZE)          \
     X(TEXT_RENDERING,      "text-rendering",      LXB_CSS_PROPERTY_TEXT_RENDERING, KEYWORD, ALL, TEXT_RENDERING)  \
     X(TRANSFORM_BOX,       "transform-box",       LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, TRANSFORM_BOX)       \
+    X(BACKFACE_VISIBILITY, "backface-visibility", LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, BACKFACE_VISIBILITY) \
     X(TRANSFORM_STYLE,     "transform-style",     LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, TRANSFORM_STYLE)     \
     X(TRANSFORM,           "transform",           LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_LIST, ALL, NONE)         \
     X(TRANSLATE,           "translate",           LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_FUNCTION, ALL, NONE)     \

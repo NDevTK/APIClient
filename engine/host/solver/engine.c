@@ -7546,16 +7546,12 @@ int64_t engine_reply_clock(const Flow *f) {
 /* Lands the answers due at the running member's reply clock now, and answers whether one was due: landed, or owed
    by the host at a point the clock has passed (flow_next_unit_pass's due rung then waits for it). None is due on a
    path whose next recorded act comes before them (act_replay_holds_answers), nor to an arm owing its re-ask: its
-   parent asked that question inside one step, so the answer comes at the arm's first boundary past it. Nor inside a task,
-   but to one that is blocked on an answer: where a task rests, and whether the host has produced the answer by then, are
-   no facts of the path, so an answer due inside it lands where it ends. */
+   parent asked that question inside one step, so the answer comes at the arm's first boundary past it. */
 static int engine_land_due_now(JSContext *ctx, Flow *f) {
     int64_t now = engine_reply_clock(f), due = pending_next_due(f->pending);
 
     DCHECK(f == flow_running(), "an answer was landed for a member not stepping");
-    if (due == 0 || due > now || f->pc.reask_slot != 0 || !(flow_stack_empty(f) || flow_blocked(f)) ||
-        act_replay_holds_answers(ctx, f))
-        return 0;
+    if (due == 0 || due > now || f->pc.reask_slot != 0 || act_replay_holds_answers(ctx, f)) return 0;
     /* One at a time: the act may come between two of them. */
     while (!act_replay_holds_answers(ctx, f)) {
         const int at = pending_land_due(f->pending, now, flow_work_seq_next);
@@ -7818,8 +7814,7 @@ static void engine_arm_reask(Flow *f) {
 
 static EngineSwitchCensus g_switch_census;
 /* The turn of the member holding the thread, from its dispatch: it lasts until its share was charged a quantum of new
-   work, forks and searches included, and at least as much as the turn re-executed (flow.c's share_clock_dispatch), or,
-   past that, the member asks again a question it forked at in this turn from the same call
+   work, forks and searches included, or the member asks again a question it forked at in this turn from the same call
    path, which is a loop's next iteration and reaches nothing the last one did not. The order ranks a fork's arms
    alike and dates both at the fork, so without a turn the thread leaves a world at each fork it makes and pays an
    install to come back (docs/scheduler-policy.md). `g_turn_asked` is a table by call path whose entries stand while
@@ -7827,20 +7822,18 @@ static EngineSwitchCensus g_switch_census;
 #define TURN_ASKED_N 2048
 _Static_assert(ENGINE_QUANTUM_WORK / FLOW_FORK_WORK < TURN_ASKED_N / 2, "a turn's forks fill less than half its table");
 static struct { uint64_t path; int64_t turn; } g_turn_asked[TURN_ASKED_N];
-static int64_t g_turn, g_turn_work0, g_turn_replay0;
+static int64_t g_turn, g_turn_work0;
 static bool g_turn_repeats;
 static void engine_turn_begin(void) {
     g_turn++;
     g_turn_work0 = flow_share_new_work();
-    g_turn_replay0 = flow_prefix_work_lifetime();
     g_turn_repeats = false;
     flow_pull_begin();
 }
 static bool engine_turn_lasts(void) {
-    const int64_t ran = flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0;
-
     return (flow_running() && flow_short_of_park(flow_running())) ||
-           ran < flow_prefix_work_lifetime() - g_turn_replay0 || (!g_turn_repeats && ran < ENGINE_QUANTUM_WORK);
+           (!g_turn_repeats &&
+            flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0 < ENGINE_QUANTUM_WORK);
 }
 /* The holder forked at the call path the page's code stands on. */
 static void engine_turn_ask(JSContext *ctx) {
@@ -12777,17 +12770,6 @@ static char *page_run_waits(JSContext *ctx, const Flow *f)
     return NULL;
 }
 
-/* What the page's own run waits for, named where its step rested on the host (page_run_rests): the result is composed at the
-   RAM floor, where a name is not built. `f` is compared and never read. */
-static struct { const Flow *f; char *name; } g_page_run_rest;
-
-static void page_run_rests(JSContext *ctx, const Flow *f)
-{
-    free(g_page_run_rest.name);
-    g_page_run_rest.f = f;
-    g_page_run_rest.name = f ? page_run_waits(ctx, f) : NULL;
-}
-
 /* See engine.h. */
 void engine_page_run_json(JsonBuf *b)
 {
@@ -12798,7 +12780,7 @@ void engine_page_run_json(JsonBuf *b)
     if (r.left) json_buf_str(b, r.left);
     else json_buf_raw(b, "null");
     if (f) {
-        const char *waits = flow_host_owed(f) && g_page_run_rest.f == f ? g_page_run_rest.name : NULL;
+        char *waits = flow_host_owed(f) ? page_run_waits(pending_ctx(), f) : NULL;
 
         json_buf_printf(b, ",\"work\":%lld,\"requests\":%lld,\"acts\":%d,\"actsGiven\":%d,\"doing\":\"%s\",\"waits\":",
                         (long long)r.work, (long long)f->park_slots, f->person.done, act_replay_list_n(f->person.list),
@@ -12806,6 +12788,7 @@ void engine_page_run_json(JsonBuf *b)
                         : f->in_compile ? "compiling" : "running");
         if (waits) json_buf_str(b, waits);
         else json_buf_raw(b, "null");
+        free(waits);
     }
     json_buf_raw(b, "}");
 }
@@ -21835,7 +21818,6 @@ static int engine_sched_slice(void) {
                flow's trail answers (engine_trail_land). */
             host_requests_decline_unaddressed();
             if (cur) engine_trail_land(ctx, cur, r == FLOW_STEP_OWED);
-            if (cur && r == FLOW_STEP_OWED && flow_observed(cur)) page_run_rests(ctx, cur);
             /* Nothing is cleared by progress: no step can answer another flow's wait, since every kind on the
                register (a fetch reply, an external script's text, a synchronous request's answer, a routed record,
                a cross-agent operation) is filled by the host, which does not run until this slice returns.
@@ -22893,7 +22875,6 @@ void solver_agent_free(JSContext *ctx)
     DCHECK(g_idle_hook == NULL,
            "the event loop's idle rung was still registered when the solver's agent state was released — "
            "core/scheduling/idle_callback.c claimed it and gives it back at idle_callback_free");
-    page_run_rests(ctx, NULL);
     DCHECK(g_checkpoint_hook == NULL,
            "the end-of-microtask-checkpoint step was still registered when the solver's agent state was "
            "released — core/indexeddb/idb_transaction.c claimed it and gives it back at idb_transaction_free");

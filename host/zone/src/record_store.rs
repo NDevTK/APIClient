@@ -1638,7 +1638,7 @@ mod tests {
         let mut r = s.reporter("https://o");
         r.page_is("https://o/r");
         let mut o = serde_json::json!({"sink": "innerHTML", "source": "localStorage[\"k\"]", "search": "over",
-            "tried": 1, "reached": 1, "why": "forced", "attackerRoute": "none",
+            "tried": 1, "reached": 1, "why": "forced",
             "missing": [{"kind": "state", "name": "localStorage[\"k\"]"}]});
         assert_eq!(s.parked(&mut r, &serde_json::json!([o])), []);
         let by = |s: &RecordStore| {

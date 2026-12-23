@@ -15,6 +15,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_clip.h"
 #include "core/css/css_contain.h"
+#include "core/css/css_contain_intrinsic_size.h"
 #include "core/css/css_container.h"
 #include "core/css/css_cursor.h"
 #include "core/css/css_aspect_ratio.h"
@@ -402,11 +403,16 @@ static const char *const LH_SCROLL_PADDING_INLINE[] = { "scroll-padding-inline-s
 /* css-overscroll-1 §4.1's `overscroll-behavior`, "overscroll-behavior-x and overscroll-behavior-y in that order". */
 static const char *const LH_OVERSCROLL[] = { "overscroll-behavior-x", "overscroll-behavior-y" };
 
+/* css-sizing-4 §5.1's `contain-intrinsic-size`: "The first value represents the 'contain-intrinsic-width' value, and the
+   second represents the 'contain-intrinsic-height' value." */
+static const char *const LH_CONTAIN_INTRINSIC[] = { "contain-intrinsic-width", "contain-intrinsic-height" };
+
 /* The keyword set of a longhand whose whole value is one keyword and which lexbor's registry does not carry, or carries with
    other keywords than Chrome's. */
 static bool css_sh_own_keyword_longhand(const char *longhand, CssKeywordSet *set)
 {
     if (strncmp(longhand, "overscroll-behavior-", 20) == 0) *set = CSS_KEYWORDS_OVERSCROLL_BEHAVIOR;
+    else if (strcmp(longhand, "content-visibility") == 0) *set = CSS_KEYWORDS_CONTENT_VISIBILITY;
     else if (strcmp(longhand, "text-anchor") == 0) *set = CSS_KEYWORDS_TEXT_ANCHOR;
     else if (strcmp(longhand, "dominant-baseline") == 0) *set = CSS_KEYWORDS_DOMINANT_BASELINE;
     else if (strcmp(longhand, "alignment-baseline") == 0) *set = CSS_KEYWORDS_ALIGNMENT_BASELINE_DECLARED;
@@ -1281,6 +1287,16 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
             return out;
         }
     }
+    if (strcmp(shorthand, "contain-intrinsic-size") == 0) {
+        const bool height = strcmp(longhand, LH_CONTAIN_INTRINSIC[1]) == 0;
+        char *axis[2];
+
+        if (!height && strcmp(longhand, LH_CONTAIN_INTRINSIC[0]) != 0) return NULL;
+        if (css_wide_keyword(value)) return css_sh_strdup(value);
+        if (!css_contain_intrinsic_specified(value, 2, form, axis)) return NULL;
+        free(axis[!height]);
+        return axis[height];
+    }
     /* ---- css-flexbox-1 §7.1 "The flex Shorthand"'s `flex` --------------------------------------------------
        csscascade-5 §3 "Shorthand Properties"' CSS-wide keyword arm again, and it matters more here than for
        most: §7.1's own grammar has a `none` in it, so a reader could take `initial` for one more keyword of the
@@ -1391,6 +1407,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     /* css-contain-2 §2's `contain`, which lexbor's registry does not carry; core/css/css_contain.h owns its
        grammar. */
     if (strcmp(longhand, "contain") == 0) return true;
+    /* css-sizing-4 §5.1's contain-intrinsic-*; core/css/css_contain_intrinsic_size.h owns their grammar. */
+    if (css_contain_intrinsic_is(longhand)) return true;
     /* CSS Conditional 5 §5.1's and §5.2's two, which it does not carry either; core/css/css_container.h owns
        their grammars. */
     if (strcmp(longhand, "container-type") == 0 || strcmp(longhand, "container-name") == 0) return true;
@@ -1484,6 +1502,11 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
         unsigned bits;
 
         return css_contain_parse(value, &bits) ? css_contain_serialize(bits) : NULL;
+    }
+    if (css_contain_intrinsic_is(longhand)) {
+        char *axis[2];
+
+        return css_contain_intrinsic_specified(value, 1, LXB_CSS_NUMBER_FORM_CSSOM, axis) ? axis[0] : NULL;
     }
     if (strcmp(longhand, "container-type") == 0) {
         unsigned bits;
@@ -1718,6 +1741,7 @@ static const CssShorthandRow SHORTHANDS[] = {
     { "border-width",  LH_BORDER_WIDTH,   4, CSS_SH_FOUR_SIDE, "1px", NULL, NULL },
     /* CSS Conditional 5 §5.3. The fixture names both terms, each away from its initial, so the round trip
        exercises the `/` and both grammars. */
+    { "contain-intrinsic-size", LH_CONTAIN_INTRINSIC, 2, CSS_SH_TWO_AXIS, "auto 1px none", NULL, NULL },
     { "container",     LH_CONTAINER,      2, CSS_SH_CONTAINER, "card main / inline-size", NULL, NULL },
     /* css-flexbox-1 §7.1. The fixture names ALL THREE components with each away from its own OMITTED default
        — 2 against a default grow of 1, 3 against a default shrink of 1, `10px` against a default basis of 0 —
@@ -3053,6 +3077,10 @@ bool css_shorthand_complete_for(const char *longhand)
         "text-orientation",
         /* `contain` — css-contain-2 §2 declares it standalone and no shorthand sets it. */
         "contain",
+        /* css-contain-2 §4's `content-visibility` is declared standalone; css-sizing-4 §5.1's `contain-intrinsic-size`, in the
+           table above, is the only shorthand over the four. */
+        "content-visibility",
+        "contain-intrinsic-width", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-block-size",
         /* CSS Conditional 5 §5.3's `container`, in the table above, is the only shorthand over these two. */
         "container-type", "container-name",
         /* `will-change` — css-will-change-1 §2 declares it standalone and no shorthand sets it. */
@@ -3063,8 +3091,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "transform-origin",
         /* css-transforms-2 §5's three individual transforms, each declared standalone. */
         "translate", "rotate", "scale",
-        /* css-transforms-2 §7, §8 and §9, each declared standalone. */
-        "perspective", "perspective-origin", "transform-style",
+        /* css-transforms-2 §7, §8, §9 and §10, each declared standalone. */
+        "perspective", "perspective-origin", "transform-style", "backface-visibility",
         /* css-color-4 §3.3, filter-effects-1 §5, filter-effects-2 §2 and compositing-2 §3.4.1 and §3.4.2, each
            declared standalone. */
         "opacity", "filter", "backdrop-filter", "mix-blend-mode", "isolation",
