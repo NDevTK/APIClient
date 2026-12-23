@@ -379,7 +379,7 @@ static int ro_walk_run(JSContext *ctx, JSStepHdr *hdr, ResizeObserverWalk *w, La
 {
     int rc;
 
-    if (w->job == NULL) w->job = layout_job_take();
+    if (w->job == NULL) w->job = layout_job_take_for_picture();
     rc = layout_job_activate(ctx, hdr, w->job, run, arg);
     if (rc == JS_STEP_YIELD) METRIC_ADD(resize_rests, 1);
     if (rc) return rc;
@@ -613,6 +613,7 @@ static bool ro_broadcast_run(JSContext *docctx, void *arg, LayoutJobDrive *d)
 
         if (!ro_entry_ask(ro_target(docctx, obs))) { JS_FreeValue(docctx, obs); return false; }
         target = JS_GetPropertyUint32(docctx, obs, ROB_TARGET);
+        layout_job_told_page();
         /* steps 2.3.1 and 2.3.2 */
         ro_push(docctx, w->entries,
                 ro_create_and_populate_entry(docctx, target, ro_box(docctx, obs), &last_i, &last_b));

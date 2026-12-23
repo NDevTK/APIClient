@@ -194,6 +194,8 @@ struct LayoutJob {
     LjInputs            inputs;      /* what its answers read, as its last activation ended; meaningful where `left` */
     bool                left;        /* an activation ended since it was made or restarted */
     uint64_t            takes;       /* how many steps took it from its flow */
+    bool                picture;     /* layout_job_take_for_picture's, until layout_job_take takes it */
+    bool                provisional, supposed;   /* layout_job_provisional's */
     const Flow         *flow;        /* the flow whose step entered it, NULL before its first activation */
 };
 
@@ -491,7 +493,7 @@ static void lj_restart(LayoutJob *job)
     LayoutJob *prev = job->alive_prev, *next = job->alive_next;
     const Flow *flow = job->flow;
     int64_t own = job->own;
-    bool after_change = job->cascade.after_change;
+    bool after_change = job->cascade.after_change, picture = job->picture;
 
     DCHECK(job != g_entered, "a layout job was restarted while its activation holds the thread");
     DCHECKF(lj_all_suspended(job) && job->drives == 0 && !job->resting,
@@ -507,6 +509,7 @@ static void lj_restart(LayoutJob *job)
     job->flow = flow;
     job->own = job->held = own;
     job->cascade.after_change = after_change;
+    job->picture = picture;
 }
 
 static LayoutJob *lj_new(void)
@@ -593,19 +596,38 @@ bool layout_job_kept(void)
     return slot != NULL && *slot != NULL && lj_may_keep() && lj_inputs_stand(*slot);
 }
 
-LayoutJob *layout_job_take(void)
+static LayoutJob *lj_take(bool picture)
 {
     LayoutJob **slot = flow_running_layout(), *job;
 
-    if (!layout_job_kept()) {
+    if (!layout_job_kept() || ((*slot)->provisional && !picture)) {
         flow_running_layout_drop();
-        return lj_new();
+        job = lj_new();
+    } else {
+        job = *slot;
+        *slot = NULL;
+        job->takes++;
+        METRIC_ADD(jobs_kept, 1);
     }
-    job = *slot;
-    *slot = NULL;
-    job->takes++;
-    METRIC_ADD(jobs_kept, 1);
+    job->picture = picture;
     return job;
+}
+
+LayoutJob *layout_job_take(void) { return lj_take(false); }
+LayoutJob *layout_job_take_for_picture(void) { return lj_take(true); }
+
+bool layout_job_for_picture(void) { return g_entered != NULL && g_entered->picture; }
+
+void layout_job_provisional(bool supposed)
+{
+    DCHECK(g_entered != NULL && g_entered->picture, "a test was answered for the picture under a layout page code asked for");
+    g_entered->provisional = true;
+    if (supposed) g_entered->supposed = true;
+}
+
+void layout_job_told_page(void)
+{
+    if (g_entered != NULL && g_entered->supposed) flow_mark_supposed();
 }
 
 CssCascadeRecord *layout_job_cascade_of(LayoutJob *job) { return &job->cascade; }
@@ -615,6 +637,7 @@ LayoutJob *layout_job_take_after_change(void)
     LayoutJob *job = lj_new();
 
     job->cascade.after_change = true;
+    job->picture = true;   /* a style change event is the document's own, whoever caused it */
     return job;
 }
 
@@ -772,6 +795,7 @@ static void *lj_step_clone(JSContext *ctx, void *root, void **cursors[], int ncu
        cascade mode, plus the kept predicate: the fork the sibling answers at its next entry. */
     copy = lj_new();
     copy->cascade.after_change = src->cascade.after_change;
+    copy->picture = src->picture;
     if (src->kept.held) {
         copy->kept = src->kept;
         copy->kept.over = JS_DupValue(ctx, src->kept.over);
@@ -1301,6 +1325,7 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
         fresh->checked = job;
         fresh->flow = job->flow;
         fresh->cascade.after_change = job->cascade.after_change;
+        fresh->picture = job->picture;
         fresh->costs.unpriced = APICLIENT_UNPRICED_DEPTH();
         g_entered = fresh;
         sizing_context_enter_as(&job->sizing, job->sizing.current);
