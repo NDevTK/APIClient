@@ -241,6 +241,8 @@ static CpElement *cp_slot_of(const CssCascadeRecord *r, const lxb_dom_element_t 
     return slot != NULL && slot->el != NULL ? slot : NULL;
 }
 
+bool css_cascade_record_names(const CssCascadeRecord *r, const lxb_dom_element_t *el) { return cp_slot_of(r, el) != NULL; }
+
 /* `el`'s answers and those of its pseudo-elements, a pseudo-element's own among them. */
 static void cp_tree_restyle(CssCascadeRecord *r, const lxb_dom_element_t *el)
 {
@@ -404,14 +406,20 @@ bool css_cascade_pass_animations_apply(void) { return !cp_held()->after_change; 
 
 void css_cascade_input_written(void) { flow_running_cascade_written(); }
 
+bool css_cascade_tree_is_shown(const lxb_dom_node_t *n)
+{
+    const lxb_dom_node_t *doc;
+
+    DCHECK(n != NULL, "a tree was asked of at no node");
+    doc = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? n : lxb_dom_interface_node(n->owner_document);
+    return document_active_realm_of(doc) != NULL && node_is_connected(n);
+}
+
 void css_cascade_tree_written(const lxb_dom_node_t *n)
 {
     const ElementTable none = { 0 };
-    const lxb_dom_node_t *doc;
 
-    DCHECK(n != NULL, "a tree was written at no node");
-    doc = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? n : lxb_dom_interface_node(n->owner_document);
-    if (document_active_realm_of(doc) != NULL && node_is_connected(n)) css_cascade_input_written();
+    if (css_cascade_tree_is_shown(n)) css_cascade_input_written();
     else flow_running_cascade_reach_written(&none, false);
 }
 

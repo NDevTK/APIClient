@@ -59,20 +59,6 @@ static char *wall_clock_draw(void) {
     return s;
 }
 
-static const char *font_table_form(const char *v)
-{
-    return strcmp(v, ENV_FONT_TABLE_BUILT_IN) == 0 || (strlen(v) == 64 && strspn(v, "0123456789abcdef") == 64)
-               ? NULL : "a font table that is neither `" ENV_FONT_TABLE_BUILT_IN "` nor a SHA-256 in lower-case hexadecimal";
-}
-
-static char *font_table_draw(void)
-{
-    char *s = reclaim_strdup(ENV_FONT_TABLE_BUILT_IN);
-
-    CHECK(s != NULL, "env_record: OOM recording the font table");
-    return s;
-}
-
 /* The APIs by name, in EnvApi order: the recipe's and the host document's spelling, its form, its draw, whether
    the draw reads host state (a modelled draw answers one value in every instance), and whether the zone states
    later readings of it (env_record.h). */
@@ -92,7 +78,6 @@ static const struct {
                                     display_draw_screen_available_rect, 0, 0 },
     [ENV_SCREEN_DEPTH] = { "screen-depth", display_depth_form, display_draw_screen_depth, 0, 0 },
     [ENV_PLATFORM] = { "platform", navigator_platform_form, navigator_platform_draw, 1, 0 },
-    [ENV_FONT_TABLE] = { "font-table", font_table_form, font_table_draw, 0, 0 },
 };
 
 /* The index of the first entry at or after (api, call) in (API, call) order. A binary search, since every resize
@@ -212,9 +197,6 @@ int env_record_stated(EnvApi api) {
     return e && e->stated;
 }
 
-/* The longest value a line states, a SHA-256 in hexadecimal, and its NUL. */
-enum { ENV_VALUE_CAP = 65 };
-
 /* One `api call value` line of `text` at `*at`, advancing past it: 1, 0 at the end, or -1 when malformed. */
 static int env_line(const char **at, char *api, size_t api_n, uint32_t *call, char *value, size_t value_n) {
     const char *p = *at, *end = strchr(p, '\n');
@@ -239,7 +221,7 @@ static int env_line(const char **at, char *api, size_t api_n, uint32_t *call, ch
 }
 
 const char *env_record_adopt_lines(const char *text) {
-    char api[64], value[ENV_VALUE_CAP];
+    char api[64], value[64];
     uint32_t call;
     const char *at, *why;
     int r;
@@ -254,7 +236,7 @@ const char *env_record_adopt_lines(const char *text) {
 }
 
 const char *env_record_adopt_display_reading(const char *text, uint32_t *call) {
-    char api[2][64], value[2][ENV_VALUE_CAP];
+    char api[2][64], value[2][64];
     uint32_t c[2];
     const char *at = text, *why;
     uint32_t k;

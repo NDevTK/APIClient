@@ -5598,6 +5598,53 @@ CssomChangeEffect cssom_attribute_change_effect(lxb_dom_element_t *el, const Rul
     return own > effect ? own : effect;
 }
 
+typedef struct {
+    lxb_dom_element_t *parent;
+    lxb_dom_node_t    *node;
+} CssdChildChange;
+
+static bool cssd_has_reads(const CssdSheetParse *p, uint32_t has, lxb_dom_node_t *node)
+{
+    if (rule_set_has_structure(p->set, has)) return true;
+    for (lxb_dom_node_t *n = node; n != NULL; n = node_next_in(n, node))
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && rule_set_has_admits(p->set, has, lxb_dom_interface_element(n))) return true;
+    return false;
+}
+
+static CssomChangeEffect cssd_sheet_child_change(const CssdSheetParse *p, const CssRuleCascadeSheet *view, void *change,
+                                                 ElementTable *reached)
+{
+    const CssdChildChange *c = change;
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE, here;
+    uint32_t n;
+    const RuleFeature *f = rule_set_features(p->set, RULE_FEATURE_EMPTY, &n);
+
+    for (uint32_t i = 0; i < n; i++) {
+        if (f[i].rule >= view->n || !rule_feature_admits(&f[i], c->parent)) continue;
+        here = cssd_feature_effect(p, view, &f[i], c->parent, reached);
+        if (here > effect) effect = here;
+    }
+    f = rule_set_features(p->set, RULE_FEATURE_HAS, &n);
+    for (uint32_t i = 0; i < n; i++) {
+        if (f[i].rule >= view->n || !cssd_has_reads(p, i, c->node)) continue;
+        /* Its argument is asked below the element it is of, or after it (selectors-4 §3.6.2 "Relative Selectors"). */
+        for (lxb_dom_node_t *a = lxb_dom_interface_node(c->parent); a != NULL; a = a->parent)
+            for (lxb_dom_node_t *b = a; b != NULL; b = b->prev) {
+                if (b->type != LXB_DOM_NODE_TYPE_ELEMENT || !rule_feature_admits(&f[i], lxb_dom_interface_element(b))) continue;
+                here = cssd_feature_effect(p, view, &f[i], lxb_dom_interface_element(b), reached);
+                if (here > effect) effect = here;
+            }
+    }
+    return effect;
+}
+
+CssomChangeEffect cssom_child_change_effect(lxb_dom_element_t *parent, lxb_dom_node_t *node, ElementTable *reached)
+{
+    CssdChildChange c = { parent, node };
+
+    return cssd_change_effect(cssd_sheet_child_change, &c, reached);
+}
+
 CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)
 {
     CssAuthorSheets *sheets;

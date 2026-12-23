@@ -9,10 +9,8 @@
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
-use apiclient_fonts::FontTable;
 use apiclient_sandbox::frame::FrameBuffer;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
@@ -35,9 +33,6 @@ pub struct Limits {
     pub ram_ceiling: Option<u64>,
     /// The zone's disk tier.
     pub tier: DiskTier,
-    /// The machine's fonts, which an environment that states their table has the instance ask; None where the session's
-    /// instances use the engine's own.
-    pub fonts: Option<Arc<FontTable>>,
 }
 
 impl Default for Limits {
@@ -46,7 +41,6 @@ impl Default for Limits {
         Limits {
             ram_ceiling: None,
             tier: DiskTier::new(None, std::env::temp_dir()),
-            fonts: None,
         }
     }
 }
@@ -88,7 +82,6 @@ pub struct EngineProcess {
     ceiling: u64,
     /// The instance's store in the zone's disk tier, whose count of stores is the zone's count of live instances.
     spill: SpillStore,
-    fonts: Option<Arc<FontTable>>,
     peer: Option<Peer>,
     frames: FrameBuffer,
     /// The answer the process owes for the call that is out.
@@ -273,7 +266,6 @@ impl EngineProcess {
             role,
             ceiling,
             spill,
-            fonts: limits.fonts,
             peer: Some(peer),
             frames: frames_from_engine(),
             owed: module.answer_type(),
@@ -431,21 +423,6 @@ impl EngineProcess {
                             format!("the engine process dropped a blob it holds no {len}-byte key {key} for"),
                             Duration::ZERO,
                         ));
-                    }
-                }
-                // The machine's fonts, answered here as the disk tier is.
-                Ok(Event::FontAsk(q)) => {
-                    let reply = self.fonts.as_ref().map(|f| f.ask(&q));
-                    match reply {
-                        Some(Ok(r)) => self.send(Call::FontAnswer(r)),
-                        refused => return Err(self.fail(font_refusal(refused), Duration::ZERO)),
-                    }
-                }
-                Ok(Event::FontRead(key)) => {
-                    let file = self.fonts.as_ref().map(|f| f.file(&key));
-                    match file {
-                        Some(Ok(b)) => self.send(Call::FontFile(b)),
-                        refused => return Err(self.fail(font_refusal(refused), Duration::ZERO)),
                     }
                 }
                 Ok(e) if e.answer_type() == Some(want) => {
@@ -979,13 +956,13 @@ impl EngineProcess {
         })
     }
 
-    /// Whether a move handed still waits for its document's next task; between steps, after `qjs_begin`.
-    pub fn qjs_person_move_waiting(&mut self) -> Result<bool, EngineFailure> {
-        match self.i32_call(Call::PersonMoveWaiting)? {
+    /// Whether a move or a wheel handed still waits for its turn; between steps, after `qjs_begin`.
+    pub fn qjs_person_gathered_waiting(&mut self) -> Result<bool, EngineFailure> {
+        match self.i32_call(Call::PersonGatheredWaiting)? {
             0 => Ok(false),
             1 => Ok(true),
             v => Err(EngineFailure(format!(
-                "qjs_person_move_waiting answered {v}, neither yes nor no"
+                "qjs_person_gathered_waiting answered {v}, neither yes nor no"
             ))),
         }
     }
@@ -1139,18 +1116,23 @@ impl EngineProcess {
         }
     }
 
-    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels. A frame is
-    /// immutable, so one whose serial was already taken need not be read again.
-    pub fn qjs_paint_serial(&mut self, doc: Option<&str>) -> Result<FrameMark, EngineFailure> {
+    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels, and the
+    /// document's title as JSON. A frame is immutable, so one whose serial was already taken need not be read again.
+    pub fn qjs_paint_serial(
+        &mut self,
+        doc: Option<&str>,
+    ) -> Result<(FrameMark, String), EngineFailure> {
         let line = self.bytes_call(Call::PaintSerial(
             doc.unwrap_or_default().as_bytes().to_vec(),
         ))?;
-        FrameMark::parse(&line).ok_or_else(|| {
-            EngineFailure(format!(
-                "qjs_paint_serial answered {:?}, no frame's mark",
-                String::from_utf8_lossy(&line)
-            ))
-        })
+        FrameMark::parse(&line)
+            .map(|(mark, title)| (mark, title.to_owned()))
+            .ok_or_else(|| {
+                EngineFailure(format!(
+                    "qjs_paint_serial answered {:?}, no frame's mark",
+                    String::from_utf8_lossy(&line)
+                ))
+            })
     }
 
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.
@@ -1208,17 +1190,6 @@ impl EngineProcess {
             e => Err(EngineFailure(format!(
                 "the engine process ended with {e:?} after its teardown"
             ))),
-        }
-    }
-}
-
-/// Why the zone answers no font request: the instance's session has no table, or the request is none an engine sends.
-fn font_refusal(asked: Option<Result<Vec<u8>, apiclient_fonts::Malformed>>) -> String {
-    match asked {
-        Some(Err(m)) => format!("the engine process sent {}", m.0),
-        _ => {
-            "the engine process asked for the machine's fonts, which its session states no table of"
-                .to_owned()
         }
     }
 }

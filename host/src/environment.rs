@@ -32,19 +32,6 @@ pub fn platform() -> String {
     )
 }
 
-/// The line that states the fonts a visit's instances ask, by the hash of their table (apiclient_fonts).
-pub fn font_table(name: &str) -> String {
-    format!("font-table 0 {name}\n")
-}
-
-/// The font table `lines` states, None for the engine's own fonts.
-pub fn fonts_of(lines: &str) -> Option<&str> {
-    lines
-        .lines()
-        .find_map(|l| l.strip_prefix("font-table 0 "))
-        .filter(|&t| t != "built-in")
-}
-
 /// The recorded environment in the file at `path`: a run's result's `environment` as `api call value` lines, each
 /// ending in a newline. Each line's form is the engine's to judge (env_record.c's env_record_refusal), which
 /// refuses the instance on the first it cannot adopt.

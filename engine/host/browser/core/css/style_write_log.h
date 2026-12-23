@@ -25,6 +25,7 @@ void style_write_log_release(StyleWriteLog *l);
 void style_write_log_add(StyleWriteLog *l, uint64_t write, const ElementTable *reached);
 /* The elements of `doc` the writes past `since` up to `now` reached, into `out`; false where the log does not say. */
 bool style_write_log_since(const StyleWriteLog *l, const lxb_dom_document_t *doc, uint64_t since, uint64_t now, ElementTable *out);
+bool style_write_log_names(const StyleWriteLog *l, const lxb_dom_element_t *el);
 /* A style change event of `doc` ran at `now`, so no later one asks of a write before it. */
 void style_write_log_resolved(StyleWriteLog *l, const lxb_dom_document_t *doc, uint64_t now);
 

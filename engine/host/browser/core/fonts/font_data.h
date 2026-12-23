@@ -11,8 +11,7 @@
 
 #include "core/fonts/open_type_metrics.h"
 
-/* A compiled-in face (core/fonts/installed_font.h) by its own number, and above those the loaded ones, a web font's or one of the
-   machine's. An id names one
+/* An installed face (core/fonts/installed_font.h) by its own number, and a web font's face above those. An id names one
    face for the process's life and is compared for equality only: which number a web face has depends on the order the
    process met them in, so it is neither stored in a path's state nor shown. */
 typedef uint32_t FontId;
@@ -39,13 +38,6 @@ FontId font_data_web(const char *key);
 /* The same, made from the file `sfnt[0, len)`, which it takes (lexbor_free), where there is none yet. FONT_ID_NONE where
    the file holds no face this engine can lay text out with. */
 FontId font_data_web_add(const char *key, uint8_t *sfnt, size_t len);
-
-/* The machine's font files, by the SHA-256 of their bytes: whether one is held, one more held with the bytes `sfnt[0, len)`,
-   which it takes for the process's life, and a face of one, `index` its place in the file with, above the low 16 bits, one more
-   than that of the variable font's named instance it is (fontconfig's FC_INDEX), 0 for none. FONT_ID_NONE as for a web font. */
-bool font_data_file_is_held(const char *key);
-void font_data_file_hold(const char *key, uint8_t *sfnt, size_t len);
-FontId font_data_file_face(const char *key, uint32_t index);
 
 /* The instance of the variable web face `f` at the design position `v[0, n)` (OpenType 'fvar'), a face of its own: of two
    values of one axis the later counts, a value is held to its axis's range, an axis not given is at its default, and one the

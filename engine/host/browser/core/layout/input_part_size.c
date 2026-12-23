@@ -93,14 +93,14 @@ static CssPx ip_line_baseline(CssPx line, CssPx a, CssPx d)
 static void ip_file_line(lxb_dom_element_t *el, CssPx *ascent, CssPx *descent)
 {
     JSContext *realm = document_active_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document));
-    FontFallbackFace face;
+    InstalledFont face = css_first_available_font(el);
     CssPx size = css_font_size_px(el), line, button_line, button_ascent;
 
-    /* The small control font's family is Arial, which a machine may lack. */
-    if (!font_matching_installed_family(NULL, "Arial", NULL, 0, FONT_REQUEST_NORMAL, &face)) face.id = css_first_available_font(el);
-    button_line = font_metrics_normal_line_height_px(realm, face.id, size);
-    button_ascent = css_px_add(ip_px(el, 3.0), ip_line_baseline(button_line, font_metrics_ascent_px(realm, face.id, size),
-                                                             font_metrics_descent_px(realm, face.id, size)));
+    if (!font_matching_installed_family(NULL, "Arial", NULL, 0, 400.0, 0.0, &face))
+        DCHECK(false, "the small control font's family, Arial, names no installed face");
+    button_line = font_metrics_normal_line_height_px(realm, face, size);
+    button_ascent = css_px_add(ip_px(el, 3.0), ip_line_baseline(button_line, font_metrics_ascent_px(realm, face, size),
+                                                             font_metrics_descent_px(realm, face, size)));
     line = css_used_line_height_px(el);
     *ascent = ip_line_baseline(line, css_font_ascent_px(el), css_font_descent_px(el));
     *descent = css_px_max(css_px_sub(line, *ascent),

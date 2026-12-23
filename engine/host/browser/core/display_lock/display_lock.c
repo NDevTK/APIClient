@@ -275,6 +275,7 @@ void display_lock_styled(lxb_dom_element_t *el)
 
         bits = skips ? bits | DL_SKIPS : bits & ~DL_SKIPS;
         if (!(bits & DL_QUEUED) && (!(bits & DL_NOTIFIED) || skips != ((bits & DL_NOTIFIED_SKIPS) != 0))) {
+            layout_job_told_page();
             dl_event_queue(el);
             bits |= DL_QUEUED;
         }
@@ -465,6 +466,7 @@ static bool dl_determine(JSContext *docctx, const DlAnchors *a, lxb_dom_element_
             return false;
         if (!(bits & DL_DETERMINED)) bits |= DL_DETERMINED | DL_INITIAL;
         bits = near || dl_anchored(docctx, a, n) ? bits | DL_WANTED : bits & ~DL_WANTED;
+        if (dl_flag_is_due(bits)) layout_job_told_page();   /* its event is queued once the flag stands */
     }
     if (!dl_remember(el, (bits & DL_REMEMBERS) != 0)) return false;
     dl_bits_set(el, bits);
@@ -543,7 +545,7 @@ int display_lock_relevancy_run(JSContext *docctx, JSStepHdr *hdr, DisplayLockWal
 
         JS_FreeValue(docctx, dl_list(docctx, &n));
         if (n == 0) return 0;
-        w->job = layout_job_take();
+        w->job = layout_job_take_for_picture();
         w->at = 0;
     }
     rc = layout_job_activate(docctx, hdr, w->job, dl_determine_run, w);

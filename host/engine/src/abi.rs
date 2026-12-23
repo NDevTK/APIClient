@@ -76,8 +76,6 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_paint_picture", "i64(i32)"),
     ("qjs_paint_bytes", "i32()"),
     ("qjs_paint_framed", "i32()"),
-    ("qjs_paint_title", "i64()"),
-    ("qjs_paint_title_bytes", "i32()"),
     ("qjs_paint_loaded", "i32()"),
     ("qjs_paint_canvas_color", "i32()"),
     ("qjs_paint_complete", "i32()"),
@@ -96,7 +94,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
         "qjs_person_pointer",
         "(i64,i32,f64,f64,f64,f64,f64,f64,i32,i32,i32,i32,i32)",
     ),
-    ("qjs_person_move_waiting", "i32()"),
+    ("qjs_person_gathered_waiting", "i32()"),
     ("qjs_person_wheel", "(i64,f64,f64,f64,f64,f64,f64,i32)"),
     ("qjs_person_traverse", "(i32)"),
     ("qjs_person_fragment", "(i64)"),
@@ -714,10 +712,10 @@ impl EngineInstance {
         self.release_args(&[name]);
     }
 
-    /// qjs_person_move_waiting: whether a move handed waits for its document's next task.
-    pub fn qjs_person_move_waiting(&mut self) -> i32 {
+    /// qjs_person_gathered_waiting: whether a move or a wheel handed waits for its turn.
+    pub fn qjs_person_gathered_waiting(&mut self) -> i32 {
         let mut r = [Val::I32(0)];
-        self.call("qjs_person_move_waiting", &[], &mut r);
+        self.call("qjs_person_gathered_waiting", &[], &mut r);
         i32_of(&r[0])
     }
 
@@ -952,13 +950,6 @@ impl EngineInstance {
             self.bytes_at(px, n)
         };
         let world = self.string_entry("qjs_paint_world");
-        let mut r = [Val::I64(0)];
-        self.call("qjs_paint_title", &[], &mut r);
-        let at = guest_address(&r[0]);
-        let title_n = u64::from(self.u32_entry("qjs_paint_title_bytes"));
-        let title = String::from_utf8(self.bytes_at(at, title_n)).unwrap_or_else(|e| {
-            panic!("qjs_paint_title answered bytes that are not UTF-8, which main.c asserts: {e}")
-        });
         let grade = match self.string_entry("qjs_paint_forced").as_slice() {
             b"baseline" => Grade::Baseline,
             b"unforced" => Grade::Unforced,
@@ -970,7 +961,6 @@ impl EngineInstance {
         };
         Picture {
             world,
-            title,
             grade,
             framed,
             complete,

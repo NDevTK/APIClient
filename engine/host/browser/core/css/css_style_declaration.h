@@ -47,6 +47,9 @@ CssomChangeEffect cssom_state_change_effect(RuleFeatureState state, lxb_dom_elem
 /* The same of a write of an attribute of `el`, asked before it is made: the rules that name it or a class it holds at one of the
    times, and of a `style` its own declarations. */
 CssomChangeEffect cssom_attribute_change_effect(lxb_dom_element_t *el, const RuleAttributeChange *change, ElementTable *reached);
+/* The same of `node` coming to or going from the children of `parent`, or being a Text child given other data: the rules that ask
+   whether `parent` is empty, and those whose `:has()` names something in `node` or how children stand. */
+CssomChangeEffect cssom_child_change_effect(lxb_dom_element_t *parent, lxb_dom_node_t *node, ElementTable *reached);
 
 /* The location of the style sheet the declaration that value came from is in, or NULL for an embedded sheet, a style
    attribute and another origin. BORROWED for the current job. */

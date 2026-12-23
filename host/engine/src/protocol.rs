@@ -4,9 +4,9 @@
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
 //!
 //! The zone sends one call at a time and the process answers it with exactly one answer of the call's type,
-//! after any number of `Output` events and requests of its own. The process asks the zone for its disk tier alone
-//! (spill_js.c's write, read and drop) and for the machine's fonts (font_platform.c's ask and read), each but the
-//! drop answered by the zone before the process goes on, a suspend point for that instance alone. Anything another instance must
+//! after any number of `Output` events and storage requests. The process asks the zone for storage only, and
+//! only its own: its disk tier (spill_js.c's write, read and drop), each write or read answered by the zone
+//! before the process goes on, a suspend point for that instance alone. Anything another instance must
 //! answer is a notice the engine posts at the end of a step (qjs_host_notices) and suspends on, never a
 //! request on this channel. The process asserts on the zone's frames, which this codebase computed; the zone
 //! refuses the process's frames as input, since the process runs page code.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 27;
+pub const VERSION: u16 = 26;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -100,10 +100,6 @@ pub enum Call {
     SpillWritten(u64),
     /// The answer to the process's `SpillRead`: the bytes asked for, None for a read the zone refused.
     SpillBytes(Option<Vec<u8>>),
-    /// The answer to the process's `FontAsk`: font_platform.h's reply.
-    FontAnswer(Vec<u8>),
-    /// The answer to the process's `FontRead`: the whole file.
-    FontFile(Vec<u8>),
     /// qjs_host_reply: the answer to the rendezvous `req` (a qjs_host_requests id) that is a network send, with
     /// qjs_provide's `how`, grants and `reach`, the reply record's JSON and its body, None for a network error.
     HostReply {
@@ -212,8 +208,8 @@ pub enum Call {
         doc: Vec<u8>,
         act: PersonPointer,
     },
-    /// qjs_person_move_waiting: whether a move handed waits for its document's next task; after Begin.
-    PersonMoveWaiting,
+    /// qjs_person_gathered_waiting: whether a move or a wheel handed waits for its turn; after Begin.
+    PersonGatheredWaiting,
     /// qjs_pace_clock: the instance's timers and frames keep real time; after SetObservedWorld, before Begin.
     PaceClock,
     /// qjs_paced_wait: the moment a stalled step waits for real time to reach, as text.
@@ -350,7 +346,7 @@ impl Call {
             | Call::Step { .. }
             | Call::HostDecline { .. }
             | Call::HostAnswerRemote { .. }
-            | Call::PersonMoveWaiting
+            | Call::PersonGatheredWaiting
             | Call::Join { .. } => AnswerType::I32,
             Call::Paint | Call::PaintDocument(_) => AnswerType::Picture,
             Call::Pending
@@ -414,10 +410,7 @@ impl Call {
             | Call::ParkBlobPut(_)
             | Call::RequestPark
             | Call::ParkRoom(_) => AnswerType::Unit,
-            Call::SpillWritten(_)
-            | Call::SpillBytes(_)
-            | Call::FontAnswer(_)
-            | Call::FontFile(_) => return None,
+            Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
         })
     }
 }
@@ -447,10 +440,6 @@ pub enum Event {
         key: u64,
         len: u64,
     },
-    /// A question to the machine's fonts in font_platform.c's form, answered by `Call::FontAnswer`.
-    FontAsk(Vec<u8>),
-    /// The read of the font file an answer named by this key, answered by `Call::FontFile`.
-    FontRead(Vec<u8>),
     /// The answer to `Call::Paint`.
     Picture(Picture),
 }
@@ -467,15 +456,11 @@ pub enum Grade {
 /// An image of an engine instance's document (main.c's qjs_paint and its registers): core/graphics's
 /// non-premultiplied RGBA8, row-major. `decode` refuses one whose shape is not a picture's, so a held
 /// `Picture` satisfies `Picture::check`: `rgba` is `4 * width * height` bytes, a world no rendering
-/// opportunity painted (`framed` false) is zero by zero, and a `complete` walk laid a non-empty region. Its
-/// `title` is UTF-8 by its type, which `decode` refuses bytes that are not.
+/// opportunity painted (`framed` false) is zero by zero, and a `complete` walk laid a non-empty region.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     /// The timeline the ink is of: solver/world.h's `doc:session:serial`, or `baseline`.
     pub world: Vec<u8>,
-    /// The title of the document the picture is of, as its frame captured it (HTML §3.1.7's getter steps): a
-    /// scalar value string, empty for none.
-    pub title: String,
     pub grade: Grade,
     pub framed: bool,
     /// False for a painter that stopped: a partial picture, never presented as the page.
@@ -602,9 +587,7 @@ impl Event {
             Event::Output { .. }
             | Event::SpillWrite(_)
             | Event::SpillRead { .. }
-            | Event::SpillDrop { .. }
-            | Event::FontAsk(_)
-            | Event::FontRead(_) => None,
+            | Event::SpillDrop { .. } => None,
             Event::Picture(_) => Some(AnswerType::Picture),
         }
     }
@@ -676,15 +659,13 @@ const PERSON_WHEEL: u8 = 65;
 const PAINT_SERIAL: u8 = 66;
 const PERSON_FRAGMENT: u8 = 67;
 const WATCH_PROOF: u8 = 68;
-const PERSON_MOVE_WAITING: u8 = 69;
+const PERSON_GATHERED_WAITING: u8 = 69;
 const PARK_ROOM: u8 = 70;
 const PERSON_COMMAND: u8 = 71;
 const SEAT_HISTORY_ENTRY: u8 = 72;
 const SET_SEEN: u8 = 73;
 const PAINT_AHEAD: u8 = 74;
 const SET_READERS: u8 = 75;
-const FONT_ANSWER: u8 = 76;
-const FONT_FILE: u8 = 77;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -694,8 +675,6 @@ const SPILL_WRITE: u8 = 0x86;
 const SPILL_READ: u8 = 0x87;
 const SPILL_DROP: u8 = 0x88;
 const PICTURE: u8 = 0x89;
-const FONT_ASK: u8 = 0x8a;
-const FONT_READ: u8 = 0x8b;
 
 struct Writer(Vec<u8>);
 
@@ -954,7 +933,7 @@ impl Call {
                 }
                 w.frame()
             }
-            Call::PersonMoveWaiting => bare(PERSON_MOVE_WAITING),
+            Call::PersonGatheredWaiting => bare(PERSON_GATHERED_WAITING),
             Call::PersonWheel { doc, wheel } => {
                 let mut w = Writer::new(PERSON_WHEEL);
                 w.bytes(doc);
@@ -1061,16 +1040,6 @@ impl Call {
                         w.bytes(b);
                     }
                 }
-                w.frame()
-            }
-            Call::FontAnswer(b) => {
-                let mut w = Writer::new(FONT_ANSWER);
-                w.bytes(b);
-                w.frame()
-            }
-            Call::FontFile(b) => {
-                let mut w = Writer::new(FONT_FILE);
-                w.bytes(b);
                 w.frame()
             }
             Call::HostReply {
@@ -1288,7 +1257,7 @@ impl Call {
                     },
                 }
             }
-            PERSON_MOVE_WAITING => Call::PersonMoveWaiting,
+            PERSON_GATHERED_WAITING => Call::PersonGatheredWaiting,
             PERSON_WHEEL => {
                 let doc = r.bytes()?;
                 let mut pair = || -> Result<(f64, f64), Malformed> {
@@ -1388,8 +1357,6 @@ impl Call {
                 1 => Call::SpillBytes(Some(r.bytes()?)),
                 b => return Err(Malformed(format!("a read answer's flag of {b}"))),
             },
-            FONT_ANSWER => Call::FontAnswer(r.bytes()?),
-            FONT_FILE => Call::FontFile(r.bytes()?),
             HOST_REPLY => Call::HostReply {
                 req: r.req()?,
                 how: r.bytes()?,
@@ -1497,20 +1464,9 @@ impl Event {
                 w.u64(*len);
                 w.frame()
             }
-            Event::FontAsk(b) => {
-                let mut w = Writer::new(FONT_ASK);
-                w.bytes(b);
-                w.frame()
-            }
-            Event::FontRead(b) => {
-                let mut w = Writer::new(FONT_READ);
-                w.bytes(b);
-                w.frame()
-            }
             Event::Picture(p) => {
                 let mut w = Writer::new(PICTURE);
                 w.bytes(&p.world);
-                w.bytes(p.title.as_bytes());
                 w.u8(match p.grade {
                     Grade::Baseline => 0,
                     Grade::Unforced => 1,
@@ -1585,13 +1541,8 @@ impl Event {
                 key: r.u64()?,
                 len: r.u64()?,
             },
-            FONT_ASK => Event::FontAsk(r.bytes()?),
-            FONT_READ => Event::FontRead(r.bytes()?),
             PICTURE => {
                 let world = r.bytes()?;
-                // The page's text: bytes that are not UTF-8 are refused, never repaired here.
-                let title = String::from_utf8(r.bytes()?)
-                    .map_err(|e| Malformed(format!("a picture's title that is not UTF-8: {e}")))?;
                 let grade = match r.u8()? {
                     0 => Grade::Baseline,
                     1 => Grade::Unforced,
@@ -1615,7 +1566,6 @@ impl Event {
                 let height = side(&mut r)?;
                 let mut p = Picture {
                     world,
-                    title,
                     grade,
                     framed,
                     complete,
@@ -1756,8 +1706,6 @@ mod tests {
             Call::SpillWritten(9),
             Call::SpillBytes(None),
             Call::SpillBytes(Some(b"blob".to_vec())),
-            Call::FontAnswer(b"reply".to_vec()),
-            Call::FontFile(b"sfnt".to_vec()),
             Call::HostReply {
                 req: 7,
                 how: b"sent".to_vec(),
@@ -1849,7 +1797,7 @@ mod tests {
                     act: 7,
                 },
             },
-            Call::PersonMoveWaiting,
+            Call::PersonGatheredWaiting,
             Call::PaintSerial(Vec::new()),
             Call::PersonWheel {
                 doc: b"d1".to_vec(),
@@ -1889,8 +1837,6 @@ mod tests {
                 bytes: b"@GAP".to_vec(),
             },
             Event::SpillWrite(b"cold".to_vec()),
-            Event::FontAsk(b"question".to_vec()),
-            Event::FontRead(b"key".to_vec()),
             Event::SpillRead {
                 key: 3,
                 off: 1,
@@ -1900,7 +1846,6 @@ mod tests {
             Event::Picture(picture()),
             Event::Picture(Picture {
                 world: b"baseline".to_vec(),
-                title: String::new(),
                 grade: Grade::Baseline,
                 framed: false,
                 complete: false,
@@ -1921,7 +1866,6 @@ mod tests {
     fn picture() -> Picture {
         Picture {
             world: b"d1:1:2".to_vec(),
-            title: "T\u{0}\u{FFFD}".to_owned(),
             grade: Grade::Forced,
             framed: true,
             complete: true,
@@ -1991,13 +1935,10 @@ mod tests {
             world: vec![],
             ..picture()
         });
-        // A side past u32, a grade or flag outside its closed set and a title that is not UTF-8, which no
-        // `Picture` can hold. The title's five bytes follow the world's six.
+        // A side past u32 and a grade or flag outside its closed set, which no `Picture` can hold. The grade follows
+        // the world's six bytes.
         let good = payload(&Event::Picture(picture()).encode());
-        let mut surrogate = good.clone();
-        surrogate[7 + 8 + 6 + 8 + 2..][..3].copy_from_slice(&[0xED, 0xA0, 0x80]);
-        assert!(Event::decode(&surrogate).is_err());
-        let at = 7 + 8 + 6 + 8 + 5;
+        let at = 7 + 8 + 6;
         for (i, b) in [(at, 3u8), (at + 1, 2), (at + 2, 2), (at + 3, 2)] {
             let mut bad = good.clone();
             bad[i] = b;

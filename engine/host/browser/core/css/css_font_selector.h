@@ -54,8 +54,6 @@ void css_font_selector_add_loaded_faces(lxb_dom_element_t *style, FontFallbackLi
 
 /* The computed `font-style` `value` as the angle font_matching_resolve takes. */
 double css_font_style_slope(const char *value);
-/* A computed `font-stretch` in percent. */
-double css_font_stretch_percent(const char *value);
 
 /* Both for a canvas's text, whose font is no element's (HTML §4.12.5.1.8 "Text styles"' font style source object): starts
    the loads the code points `cps[0, n)` need in the document of realm `ctx`, and adds to `out`, the installed faces of the

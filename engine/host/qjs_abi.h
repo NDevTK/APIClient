@@ -58,7 +58,7 @@ QJS_EXPORT void qjs_set_presented(void);
 QJS_EXPORT void qjs_person_pointer(const char *doc, int kind, double client_x, double client_y, double screen_x,
                                    double screen_y, double movement_x, double movement_y, int button, int buttons,
                                    int modifiers, int clicks, unsigned act);
-QJS_EXPORT int qjs_person_move_waiting(void);
+QJS_EXPORT int qjs_person_gathered_waiting(void);
 /* The person turned a mouse wheel over that document (main.c). */
 QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client_y, double screen_x,
                                  double screen_y, double delta_x, double delta_y, int modifiers);
@@ -272,10 +272,6 @@ QJS_EXPORT const uint8_t *qjs_paint_picture(unsigned k);
    the standing world (core/paint/painted_frame.h), and a world no rendering opportunity painted has none: a NULL
    image is that, or a frame with no rendered region, and this entry is the bit that tells the two apart. */
 QJS_EXPORT int qjs_paint_framed(void);
-/* The title of the document the picture is of, as its painted frame captured it (HTML §3.1.7's getter steps), which
-   the host's tab shows: a scalar value string, a pointer and a length because it may hold U+0000. */
-QJS_EXPORT const char *qjs_paint_title(void);
-QJS_EXPORT unsigned qjs_paint_title_bytes(void);
 /* Whether that document was completely loaded (HTML §7.5.8) in the world the picture was read in. */
 QJS_EXPORT int qjs_paint_loaded(void);
 /* The colour of its canvas, 0xRRGGBB, for wherever the window has no pixel of the picture. */

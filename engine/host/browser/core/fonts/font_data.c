@@ -1,6 +1,6 @@
 /* The faces' data. See font_data.h.
  *
- * A loaded face, a web font's or one of the machine's, is a pure function of its file's bytes and is made once for them, so two worlds that load one font share it
+ * A web face is a pure function of its file's bytes and is made once for them, so two worlds that load one font share it
  * and which world made it shows in nothing. Which faces a document has is the document's own state
  * (core/css/css_font_selector.c), a flow's as every other. A face is kept for the process's life, as the reply its bytes
  * came from is. */
@@ -20,9 +20,9 @@
 
 typedef struct {
     char            key[65];
+    uint8_t        *sfnt;
     OpenTypeMetrics metrics;
     hb_font_t      *hb;       /* NULL for a file that holds no usable face */
-    unsigned        index;    /* the face's place in its file */
     size_t          base;     /* an instance's face in the table; its own place for a file's face, which alone has a `key` */
     int            *coords;   /* an instance's normalized position, one for each axis of the face */
     unsigned        ncoords;
@@ -57,12 +57,11 @@ const char *font_data_name(FontId f)
     return font_data_is_installed(f) ? installed_font_family((InstalledFont)f) : g_web[web_face(f)->base]->key;
 }
 
-/* The place of the face `index` of the file `key`, or g_web_n. */
-static size_t web_index(const char *key, unsigned index)
+static size_t web_index(const char *key)
 {
     size_t i = 0;
 
-    while (i < g_web_n && (strcmp(g_web[i]->key, key) != 0 || g_web[i]->index != index)) i++;
+    while (i < g_web_n && strcmp(g_web[i]->key, key) != 0) i++;
     return i;
 }
 
@@ -70,7 +69,7 @@ static FontId web_id(size_t i) { return g_web[i]->hb != NULL ? (FontId)(INSTALLE
 
 FontId font_data_web(const char *key)
 {
-    size_t i = web_index(key, 0);
+    size_t i = web_index(key);
 
     return i < g_web_n ? web_id(i) : FONT_ID_NONE;
 }
@@ -94,95 +93,22 @@ static WebFace *web_push(void)
     return g_web[g_web_n++] = w;
 }
 
-/* The face `index` of the file `key`, whose bytes `sfnt[0, len)` stay for the process's life, not in the table yet. */
-static FontId web_face_new(const char *key, unsigned index, const uint8_t *sfnt, size_t len)
-{
-    WebFace *w = web_push();
-
-    CHECK(strlen(key) == sizeof w->key - 1, "a font file's key is no SHA-256");
-    strcpy(w->key, key);
-    w->index = index;
-    if (open_type_metrics_read(&w->metrics, sfnt, len, index)) w->hb = harfbuzz_shaper_font_new(&w->metrics, index);
-    return web_id(g_web_n - 1);
-}
-
 FontId font_data_web_add(const char *key, uint8_t *sfnt, size_t len)
 {
-    size_t i = web_index(key, 0);
+    size_t i = web_index(key);
+    WebFace *w;
 
+    if (i < g_web_n) {
+        lexbor_free(sfnt);
+        return web_id(i);
+    }
+    w = web_push();
+    CHECK(strlen(key) == sizeof w->key - 1, "a web font's key is no SHA-256");
+    strcpy(w->key, key);
+    w->sfnt = sfnt;
     /* Blink's font sanitizer takes a collection's first face too. */
-    if (i == g_web_n) return web_face_new(key, 0, sfnt, len);
-    lexbor_free(sfnt);
-    return web_id(i);
-}
-
-/* The machine's font files read so far, whose faces the table holds. */
-typedef struct {
-    char key[65];
-    const uint8_t *sfnt;
-    size_t len;
-} FontFile;
-STATIC_REGISTRY static FontFile *g_files;
-STATIC_REGISTRY static size_t g_files_n, g_files_cap;
-
-static const FontFile *file_of(const char *key)
-{
-    for (size_t i = 0; i < g_files_n; i++)
-        if (strcmp(g_files[i].key, key) == 0) return &g_files[i];
-    return NULL;
-}
-
-bool font_data_file_is_held(const char *key) { return file_of(key) != NULL; }
-
-void font_data_file_hold(const char *key, uint8_t *sfnt, size_t len)
-{
-    FontFile *f;
-
-    DCHECK(file_of(key) == NULL, "a font file of the machine's was read twice");
-    CHECK(strlen(key) == sizeof f->key - 1, "a font file's key is no SHA-256");
-    if (g_files_n == g_files_cap) {
-        g_files_cap = g_files_cap ? 2 * g_files_cap : 8;
-        g_files = lexbor_realloc(g_files, g_files_cap * sizeof *g_files);
-        CHECK(g_files != NULL, "out of memory listing the machine's font files");
-    }
-    f = &g_files[g_files_n++];
-    strcpy(f->key, key);
-    f->sfnt = sfnt;
-    f->len = len;
-}
-
-FontId font_data_file_face(const char *key, uint32_t index)
-{
-    const FontFile *file = file_of(key);
-    const unsigned face = index & 0xffff, named = index >> 16;
-    size_t i = web_index(key, face);
-    hb_variation_t *v;
-    FontId f, out;
-    hb_face_t *hb;
-    unsigned axes;
-    float *at;
-
-    DCHECK(file != NULL, "a face was asked of a font file that was not read");
-    f = i < g_web_n ? web_id(i) : web_face_new(key, face, file->sfnt, file->len);
-    if (f == FONT_ID_NONE || named == 0) return f;
-    hb = hb_font_get_face(font_data_harfbuzz(f));
-    axes = hb_ot_var_get_axis_count(hb);
-    if (named > hb_ot_var_get_named_instance_count(hb) || axes == 0) return f;
-    at = lexbor_malloc(axes * sizeof *at);
-    v = lexbor_malloc(axes * sizeof *v);
-    CHECK(at != NULL && v != NULL, "out of memory placing a named instance");
-    hb_ot_var_named_instance_get_design_coords(hb, named - 1, &axes, at);
-    for (unsigned k = 0; k < axes; k++) {
-        hb_ot_var_axis_info_t axis;
-        unsigned one = 1;
-
-        hb_ot_var_get_axis_infos(hb, k, &one, &axis);
-        v[k] = (hb_variation_t){ axis.tag, at[k] };
-    }
-    out = font_data_instance(f, v, axes);
-    lexbor_free(at);
-    lexbor_free(v);
-    return out;
+    if (open_type_metrics_read(&w->metrics, sfnt, len, 0)) w->hb = harfbuzz_shaper_font_new(&w->metrics, 0);
+    return web_id(g_web_n - 1);
 }
 
 /* 'MVAR''s change of a metric at `hb`'s position, which FreeType adds to the face's own. */

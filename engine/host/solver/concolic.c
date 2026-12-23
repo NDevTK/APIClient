@@ -345,6 +345,8 @@ typedef struct {
        read the own members cannot answer is a read of an intrinsic chain (json_chain_member). Written by
        concolic_mark_json_value at a reply's mint and by concolic_exotic_get on a member; 0 says nothing. */
     uint8_t json_value;
+    /* Whether this value is a link of such a value's prototype chain: one of json_type_class's intrinsics or null. */
+    uint8_t json_link;
     /* Whether this value is an Array exotic object (ECMAScript §10.4.2) in every world, made by ArrayCreate with
        this realm's %Array.prototype% and holding no own property but its indices and `length`: §22.1.3.23
        String.prototype.split's CreateArrayFromList, written by concolic_call_hook where step 3 dispatches to no
@@ -12561,6 +12563,35 @@ JSValue concolic_isarray_hook(JSContext *ctx, JSValueConst v) {
     return r;
 }
 
+/* JSConcolicHooks.link_enumerates_nothing: whatever type a reply gives a JSON value, its chain is that type's intrinsics, so
+   a for-in past its own keys finds none unless the page gave one of them an enumerable String key. */
+static int concolic_link_enumerates_nothing(JSContext *ctx, JSValueConst link)
+{
+    const Concolic *c = JS_GetConcolicRecord(link);
+
+    if (c == NULL || !c->json_link) return 0;
+    for (size_t i = 0; i < COUNTOF(json_type_class); i++) {
+        JSValue at = JS_GetClassProto(ctx, json_type_class[i]);
+        uint32_t n = 0;
+
+        while (n == 0 && !JS_IsNull(at)) {
+            JSPropertyEnum *tab = NULL;
+            JSValue up;
+
+            if (JS_IsProxy(at) || concolic_is(at)) { n = 1; break; }   /* the page set it: its keys are not listed here */
+            CHECK(JS_GetOwnPropertyNames(ctx, &tab, &n, at, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) >= 0,
+                  "concolic: OOM listing an intrinsic prototype's keys");
+            JS_FreePropertyEnum(ctx, tab, n);
+            up = JS_GetPrototype(ctx, at);
+            JS_FreeValue(ctx, at);
+            at = up;
+        }
+        JS_FreeValue(ctx, at);
+        if (n > 0) return 0;
+    }
+    return 1;
+}
+
 /* JSConcolicHooks.member_never_callable: a JSON value's own members are JSON values and never callable, so where
    no slot the page wrote holds `key` and every type's intrinsic chain answers it with a data value that is not
    callable, IsCallable(Get(v, key)) is false whatever the reply sends. An accessor or a Proxy on a chain is the
@@ -13412,6 +13443,8 @@ static JSValue concolic_exotic_get_prototype(JSContext *ctx, JSValueConst obj) {
         born = JS_ObjFlowGen(obj);
         running = JS_FlowRealizeBegin(born);
         c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, link);
+        if ((c->json_value || c->json_link) && concolic_is(c->proto))
+            ((Concolic *)JS_GetConcolicRecord(c->proto))->json_link = 1;
         JS_FlowRealizeEnd(born, running);
         cow_memo_filled(obj);
     }
@@ -16241,6 +16274,7 @@ static JSConcolicHooks g_hooks = {
     .add = census_add, .cmp = census_cmp,
     .rel = census_rel, .type_of = census_type_of, .is_array = concolic_isarray_hook,
     .json_parse = concolic_new_json_parse, .member_never_callable = concolic_member_never_callable,
+    .link_enumerates_nothing = concolic_link_enumerates_nothing,
     .member_get_never_throws = concolic_member_get_never_throws, .import_namespace = concolic_import_namespace,
     .has_property = census_has, .chain_holds = concolic_chain_holds_hook,
     .arith = census_arith, .to_str = census_to_str,

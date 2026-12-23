@@ -66,7 +66,6 @@ mod wire_body;
 
 use std::io::BufRead;
 use std::path::Path;
-use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -75,7 +74,6 @@ use apiclient_engine::abi::InitFacts;
 use apiclient_engine::engine_process;
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::spill_store::DiskTier;
-use apiclient_fonts::FontTable;
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
@@ -846,18 +844,7 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
     let limits = Limits {
         ram_ceiling: number("--room-cap"),
         tier: DiskTier::new(number("--disk-tier-size"), std::env::temp_dir()),
-        // The person's pages are laid out in the person's fonts. A run no window shows, and a corpus's, is laid out in the
-        // engine's own, the same on every machine.
-        fonts: window
-            .as_ref()
-            .filter(|_| !args.iter().any(|a| a == "--run-web-tests"))
-            .and_then(|_| FontTable::of_the_machine())
-            .map(Arc::new),
     };
-    apiclient_check::emit(&format!(
-        "@FONTTABLE {{\"name\":\"{}\"}}\n",
-        limits.fonts.as_ref().map_or("built-in", |f| f.name())
-    ));
     if let Some(cap) = limits.ram_ceiling {
         apiclient_check::emit(&format!("@ROOMCAP {{\"bytes\":{cap}}}\n"));
     }
