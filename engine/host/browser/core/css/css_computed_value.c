@@ -1324,7 +1324,8 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
             metrics_el = f->affecting ? css_parent_element(f->el) : f->el;
         codepoint = which == CSS_FONT_METRIC_IC || which == CSS_FONT_METRIC_RIC ? 0x6C34 : 0x0030;
         css_cv_metric_faces(metrics_el, &faces);
-        face = which == CSS_FONT_METRIC_CAP || which == CSS_FONT_METRIC_RCAP
+        face = which == CSS_FONT_METRIC_CAP || which == CSS_FONT_METRIC_RCAP || which == CSS_FONT_METRIC_EX ||
+                       which == CSS_FONT_METRIC_REX
                    ? font_matching_first_available(&faces) : font_matching_font_for_character(&faces, codepoint, NULL);
         font_fallback_list_free(&faces);
 
@@ -1339,7 +1340,7 @@ static CssPx css_cv_font_metric(void *p, CssFontMetric which)
            first available font" is a HEIGHT of the face, so no orientation selects between two numbers for it
            and there is no element to ask. */
         if (which == CSS_FONT_METRIC_EX || which == CSS_FONT_METRIC_REX)
-            return css_px_scale(base, font_metrics_x_height_em());
+            return css_px_scale(base, font_metrics_x_height_em(face));
         DCHECK(which == CSS_FONT_METRIC_IC || which == CSS_FONT_METRIC_RIC || which == CSS_FONT_METRIC_CH ||
                    which == CSS_FONT_METRIC_RCH,
                "css_length.h's font-metric enumeration named a unit this component answers no arm for — "
