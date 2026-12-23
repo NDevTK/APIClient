@@ -17,6 +17,10 @@
  * direction alone and the HEIGHT of the block-end direction alone, and the two never enter each other's
  * answer.
  *
+ * What §2 calls each descendant's margin edge is measured as css-overflow-3 §3.3 "Calculating the Scrollable Overflow Area" states
+ * it and Chrome 159.0.8154.112 does: the border box where transforms put it, and in a scroll container the margin edges of its
+ * own in-flow content with the container's end padding after them.
+ *
  * THE EXCLUSION IS §10.1's CONTAINING BLOCK AND NOT A DEPTH TEST. A descendant whose containing block is an
  * ANCESTOR of this element is laid out against a rectangle this element does not own — an absolutely
  * positioned box whose nearest positioned ancestor is above it — so scrolling this element would not move it
@@ -108,8 +112,11 @@ typedef struct {
     size_t             anon;            /* at that stage, the index of `n`'s next anonymous block box */
     CssPx lo, hi;                       /* the two edges before the walk */
     CssPx best;                         /* the extreme on the ending side so far */
+    CssPx inner;                        /* where `pads`, that of the root's in-flow content alone */
     CssPx floor;                        /* the box's own extent the area cannot be below */
     bool  vertical, ending_at_hi, viewport;
+    bool  pads;                         /* the root is a scroll container, whose padding follows its content */
+    bool  overflow;                     /* the walk is for one edge of the root and all that reaches out of it */
 } ScrollingAreaWalk;
 
 /* §2's OVERFLOW DIRECTIONS for the VIEWPORT's scrolling box, in the same one bit — does the ENDING edge sit at

@@ -72,7 +72,7 @@ typedef ElementScrollingBox EsBox;
 static void es_box_open_element(lxb_dom_element_t *el, JSContext *dctx, EsBox *b)
 {
     FlowPoint o = flow_padding_box_origin(el);
-    double dx, dy;
+    CssPx d[2];
     int a;
 
     DCHECK(scroll_container_is(el),
@@ -85,12 +85,12 @@ static void es_box_open_element(lxb_dom_element_t *el, JSContext *dctx, EsBox *b
        scrollable overflow area can be viewed) COINCIDES WITH ITS PADDING BOX, and is called the scrollport."
        That is the rectangle §6.1 aligns against, and CSSOM VIEW §2's own scrolling-area table is stated over
        the same two padding edges — one rectangle, one derivation (core/layout/flow_position.h). */
-    if (element_scroll_position_displacement(el, &dx, &dy)) {
-        dx += viewport_window_scroll(dctx, false);
-        dy += viewport_window_scroll(dctx, true);
+    if (element_scroll_position_displacement(el, d)) {
+        d[ES_X] = css_px_add(d[ES_X], css_px(viewport_window_scroll(dctx, false)));
+        d[ES_Y] = css_px_add(d[ES_Y], css_px(viewport_window_scroll(dctx, true)));
     }
-    b->lo[ES_X] = css_px_sub(o.x, css_px(dx));
-    b->lo[ES_Y] = css_px_sub(o.y, css_px(dy));
+    b->lo[ES_X] = css_px_sub(o.x, d[ES_X]);
+    b->lo[ES_Y] = css_px_sub(o.y, d[ES_Y]);
     for (a = ES_X; a <= ES_Y; a++) {
         bool vertical = (a == ES_Y);
 
@@ -131,7 +131,12 @@ static void es_box_open_viewport(lxb_dom_node_t *doc, JSContext *dctx, EsBox *b)
  * same function. */
 static double es_clamp(const EsBox *b, int axis, double v)
 {
-    return element_scrolling_clamp_position(v, b->area[axis].px, b->extent[axis].px, b->ending_at_hi[axis]);
+    /* §4's and §6.1's positions are doubles; Chrome 159.0.8154.112 scrolls by whole device pixels, between edges that are at
+       whole ones, so what is scrolled is drawn as it was, elsewhere. */
+    const double ratio = viewport_device_pixel_ratio(b->dctx), area = floor(b->area[axis].px * ratio + 0.5);
+
+    return element_scrolling_clamp_position(floor(v * ratio + 0.5), area, fmin(area, floor(b->extent[axis].px * ratio + 0.5)),
+                                            b->ending_at_hi[axis]) / ratio;
 }
 
 double element_scrolling_clamp_position(double v, double area_extent, double box_extent,

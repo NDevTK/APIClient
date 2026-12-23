@@ -298,7 +298,7 @@ void fold_row(int *row, const char **why, int ok, const char *what);
    `-sSTACK_SIZE=8388608`, which is three thousandths of the stack.
    RETIREMENT: this record goes when the caller's room is derived from the table rather than declared beside it,
    because the two are then unable to disagree and there is no relationship left for a reader to re-argue. */
-#define PROBE_MAX 4096
+#define PROBE_MAX 5120
 
 const char *param_value_next(const char *v, const char **pb, size_t *pn);
 

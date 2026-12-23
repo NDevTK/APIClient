@@ -80,15 +80,11 @@ void element_scroll_position_set(JSContext *ctx, lxb_dom_element_t *el, double x
     visual_update_element_scrolled(el);
 }
 
-bool element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, double *dy)
+/* CSS 2.1 §10.1's chain, link by link: each is an element, or the initial containing block (NULL), where it ends. */
+static bool esp_containers(lxb_dom_element_t *c, double *dx, double *dy)
 {
-    lxb_dom_element_t *c = el;
-
-    DCHECK(el != NULL && dx != NULL && dy != NULL, "a box's scroll displacement was asked of no element or into "
-                                                   "nowhere");
     *dx = 0.0;
     *dy = 0.0;
-    /* CSS 2.1 §10.1's chain, link by link: each is an element, or the initial containing block (NULL), where it ends. */
     while (!used_value_fixed_to_viewport(c)) {
         c = used_value_containing_block_link(c).element;
         if (c == NULL) return true;
@@ -98,4 +94,23 @@ bool element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, dou
         }
     }
     return false;
+}
+
+bool element_scroll_position_displacement(lxb_dom_element_t *el, CssPx d[2])
+{
+    double dx, dy;
+    bool window;
+
+    DCHECK(el != NULL && d != NULL, "a box's scroll displacement was asked of no element or into nowhere");
+    window = esp_containers(el, &dx, &dy);
+    d[0] = css_px(dx);
+    d[1] = css_px(dy);
+    return window;
+}
+
+bool element_scroll_position_window_moves(lxb_dom_element_t *el)
+{
+    double dx, dy;
+
+    return esp_containers(el, &dx, &dy);
 }
