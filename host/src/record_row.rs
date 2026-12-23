@@ -29,6 +29,8 @@ pub struct Record {
     /// A finding whose attack holds only where the server sends this page at another path, which follows every one that
     /// states no such claim.
     pub server_claim: bool,
+    /// Whether an attacker chooses a part of it.
+    pub attacker: bool,
     /// What the text filter reads, in lower case: the row's own words and the engine's.
     pub text: String,
     /// An endpoint's requests, what the page itself sent first, by the store's rows they are; empty for any other row.
@@ -183,6 +185,7 @@ pub fn observed(o: &ObservedRow) -> Record {
         said,
         learned: 0,
         server_claim: false,
+        attacker: false,
         text,
         members: Vec::new(),
     }
@@ -227,6 +230,7 @@ pub fn api(a: &ApiRow) -> Record {
         said,
         learned: 0,
         server_claim: false,
+        attacker: a.attacker.is_some(),
         text,
         members: Vec::new(),
     }
@@ -264,6 +268,7 @@ pub fn entry(e: &EntryRow) -> Record {
         said,
         learned: 0,
         server_claim: false,
+        attacker: !e.sources.is_empty(),
         text,
         members: Vec::new(),
     }
@@ -309,6 +314,7 @@ pub fn finding(f: &FindingRow) -> Record {
         said,
         learned: 0,
         server_claim: f.server_claim,
+        attacker: true,
         text,
         members: Vec::new(),
     }
@@ -366,6 +372,7 @@ pub fn parked(p: &ParkedRow) -> Record {
         said,
         learned: 0,
         server_claim: false,
+        attacker: true,
         text,
         members: Vec::new(),
     }
@@ -486,6 +493,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         said,
         learned: 0,
         server_claim: false,
+        attacker: rows.iter().any(|r| r.attacker),
         text: words.join("\n"),
         members: sent
             .into_iter()
