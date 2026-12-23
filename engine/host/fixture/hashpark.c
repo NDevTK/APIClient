@@ -51,7 +51,6 @@ static void probes_hashpark(const char *js, Probe *tab, int *n) {
     /* Which writes the two fragment searches learned: `location.hash`'s detection stood at `lhHost` and
        `{location.hash}.slice(1)`'s at `lhQuoted`, and each candidate's bytes reach both. A parked record carries
        `witnessed`; any other stage reads -1, which the row below does not accept. */
-    int st_other      = s_stage(ss, "innerHTML", "{state}.other");
     int s_park_nwit   = st_lpark >= S_SEEN && st_lpark < S_FIRED
                             ? s_nwit(ss, "innerHTML", LOCATION_HASH_SRC) : -1;
     int s_quot_nwit   = st_attr >= S_SEEN && st_attr < S_FIRED
@@ -142,11 +141,12 @@ static void probes_hashpark(const char *js, Probe *tab, int *n) {
         /* WHICH WRITES EACH SEARCH LEARNS FROM: its own. Either fragment search's probe reaches both `lhHost`
            and `lhQuoted`, and each write is the search whose detection stood there, so each learns exactly one
            witness; a credit leaking across the two searches over one root reads two, one across sources reads
-           `lhOther`'s. `s-other-fired` arms the second: `lhOther` is a live markup sink of attacker bytes in
-           this run, solved by its own search. */
+           `lhOther`'s. `s-other-fired` arms the second: `lhOther` is a live markup sink in this run,
+           whose own search ran its payload on the injected state no attacker writes. */
         { "s-park-ownwrites", s_park_nwit == 1 && s_quot_nwit == 1, "lhHost.innerHTML = location.hash", SESS_EXPLORE,
           .gate = "s-park-ran" },
-        { "s-other-fired", st_other == S_FIRED, "lhOther.innerHTML", SESS_EXPLORE },
+        { "s-other-fired",
+          s_forced(ss, "innerHTML", "{state}.other", NULL, "[{\"kind\":\"state\",\"name\":\"{state}.other\"}]"), "lhOther.innerHTML", SESS_EXPLORE },
         /* What it builds from them is deliverable or withdrawn. §13.2.5.1 "Data state" is left only through
            `<` and the `lhQuoted` value only through `"`, both of which the fragment set holds. A declared byte
            awaits the delivery probe's measurement (solve_delivered_await), so every escape the search keeps

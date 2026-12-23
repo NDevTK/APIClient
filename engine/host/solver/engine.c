@@ -7552,12 +7552,13 @@ int64_t engine_reply_clock(const Flow *f) {
 
 /* Lands the answers due at the running member's reply clock now, and answers whether one was due: landed, or owed
    by the host at a point the clock has passed (flow_next_unit_pass's due rung then waits for it). None is due on a
-   path whose next recorded act comes before them (act_replay_holds_answers). */
+   path whose next recorded act comes before them (act_replay_holds_answers), nor to an arm owing its re-ask: its
+   parent asked that question inside one step, so the answer comes at the arm's first boundary past it. */
 static int engine_land_due_now(JSContext *ctx, Flow *f) {
     int64_t now = engine_reply_clock(f), due = pending_next_due(f->pending);
 
     DCHECK(f == flow_running(), "an answer was landed for a member not stepping");
-    if (due == 0 || due > now || act_replay_holds_answers(ctx, f)) return 0;
+    if (due == 0 || due > now || f->pc.reask_slot != 0 || act_replay_holds_answers(ctx, f)) return 0;
     /* One at a time: the act may come between two of them. */
     while (!act_replay_holds_answers(ctx, f) && pending_land_due(f->pending, now, flow_work_seq_next)) f->answers_landed++;
     return 1;

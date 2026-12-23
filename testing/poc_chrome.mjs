@@ -100,8 +100,8 @@ function unperformable(f) {
     if (p.origin && !(new URL(p.origin).hostname + '/').endsWith(ATTACKER_SITE + '/')) return `a message from ${p.origin}, which the attacker does not serve here`;
     if (p.origin !== posts[0].origin) return 'messages from two origins';
   }
-  for (const s of f.attack) if (!['open', 'post', 'serve', 'type', 'file'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
-  for (const s of f.attack) if (s.step === 'type' || s.step === 'file') return `bytes a person hands the page (\`${s.step}\`)`;
+  for (const s of f.attack) if (!['open', 'post', 'serve', 'file'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
+  for (const s of f.attack) if (s.step === 'file') return `bytes a person hands the page (\`${s.step}\`)`;
   for (const a of personActs(f)) if (a.frames?.length) return `an act in the frame ${a.frames.join(' > ')}`;
   for (const a of personActs(f)) if (!['click', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
   return null;

@@ -1098,6 +1098,9 @@ int         concolic_root_lone(const char *root);
    asks to learn whether an attacker source roots it at all, so two declaring members answer 1 rather than
    crashing as concolic_source_delivery does, which must name one member's envelope. */
 int         concolic_root_delivered_any(const char *root);
+/* Does any member name one whose bytes an attacker's page supplies? A delivered member but typed text
+   (SRC_DELIVER_USER_INPUT): a person types what they like, never the attacker's bytes (docs/spec/attacker-sources.md). */
+int         concolic_root_attackers_any(const char *root);
 /* Declares the sources whose identity begins with `prefix` (static text) as ones the person's acts decide: every value
    is what some act the path states, or its absence, makes so, and the claimant states the act where an arm needs it.
    An arm over such a source alone (concolic_root_acts_only) rests on no condition beside those acts. Idempotent.

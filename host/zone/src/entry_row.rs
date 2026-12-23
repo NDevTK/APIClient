@@ -100,7 +100,8 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
     Ok(EntryRow {
         partition: partition.to_owned(),
         identity,
-        class: if sources.is_empty() || !reached {
+        // What a typing act hands over is the person's own text and no attacker's bytes.
+        class: if sources.is_empty() || !reached || kind == "input" {
             RecordClass::PlainApi
         } else {
             RecordClass::SecurityApi

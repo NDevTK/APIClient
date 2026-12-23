@@ -97,16 +97,17 @@ pub fn only_forced(p: &ParkedRow) -> bool {
 /// When the page sends `a`, what an attacker chooses of it, and whether it spends the person's session, each in a few
 /// words.
 fn when_sent(a: &ApiRow) -> Vec<String> {
-    let mut said = vec![match (a.driven, a.provenance) {
-        (true, _) => "in code this visit did not run".to_owned(),
-        (_, Provenance::Observed) => "sent on this visit".to_owned(),
-        (_, Provenance::Derived) => "sent by the page's code".to_owned(),
-        (_, Provenance::Forced) => "behind a check this visit did not pass".to_owned(),
-    }];
+    let how = match (a.driven, a.provenance) {
+        (true, _) => "in code this visit did not run",
+        (_, Provenance::Observed) => "sent on this visit",
+        (_, Provenance::Derived) => "sent by the page's code",
+        (_, Provenance::Forced) => "behind a check this visit did not pass",
+    };
+    // What an attacker has the page do says more than whether this visit did it.
+    let mut said = vec![attacker_part(a).unwrap_or_else(|| how.to_owned())];
     let acts = a.simplest().and_then(|w| w.acts.as_deref());
     said.extend(acts.and_then(after_acts));
     said.extend(a.body.as_ref().and_then(fields_sent));
-    said.extend(attacker_part(a));
     if a.credentials
         .iter()
         .any(|c| c.as_deref() == Some("include"))
@@ -293,7 +294,7 @@ pub fn entry(e: &EntryRow) -> Record {
         said,
         learned: 0,
         not_asked: false,
-        attacker: e.reached && !e.sources.is_empty(),
+        attacker: e.class == RecordClass::SecurityApi,
         text,
         members: Vec::new(),
     }
@@ -350,9 +351,9 @@ pub fn counted(n: u64, thing: &str) -> String {
 pub fn parked(p: &ParkedRow) -> Record {
     let sums = |(t, r), s: &apiclient_view::surface::ParkedSearch| (t + s.tried, r + s.reached);
     let (tried, reached) = p.searches.iter().fold((0, 0), sums);
-    // What stopped a search that has nothing left to try or whose payload ran forced, first and once however many
-    // instances ran it; a policy's refusal is named by its directive below.
-    let over = (p.searches.iter()).filter(|s| s.over || !s.missing.is_empty());
+    // What stopped a search that has nothing left to try, first and once however many instances ran it; a policy's
+    // refusal is named by its directive below.
+    let over = p.searches.iter().filter(|s| s.over);
     let whys: BTreeSet<String> = over
         .filter(|s| s.why.as_deref() != Some("policy"))
         .filter_map(|s| plain_words::stopped_search(s, &p.search.sink))

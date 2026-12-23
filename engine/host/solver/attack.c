@@ -60,10 +60,11 @@ static void attack_place(void *ud, const char *src, const char *kind, const char
         json_buf_raw(&o->serve, "},");
         return;
     }
-    DCHECKF(strcmp(kind, "state"), "an attack was composed for a world that put `%s` in place itself", src);
-    if (!strcmp(kind, "user-input") || !strcmp(kind, "user-file")) {
+    DCHECKF(strcmp(kind, "state") && strcmp(kind, "user-input"),
+            "an attack was composed for a world that put `%s` in place itself, or had a person type a payload there", src);
+    if (!strcmp(kind, "user-file")) {
         json_buf_raw(&o->given, ",{");
-        json_buf_key(&o->given, "step"); json_buf_str(&o->given, !strcmp(kind, "user-file") ? "file" : "type");
+        json_buf_key(&o->given, "step"); json_buf_str(&o->given, "file");
         json_buf_raw(&o->given, ","); json_buf_key(&o->given, "source"); json_buf_str(&o->given, src);
         json_buf_raw(&o->given, ","); json_buf_key(&o->given, "text"); json_buf_str(&o->given, read);
         json_buf_raw(&o->given, "}");
@@ -167,6 +168,7 @@ static void missing_state(void *ud, const char *src, const char *kind, const cha
     MissingList *l = ud;
     AttackMissing *m;
 
+    if (!strcmp(kind, "user-input")) (void)missing_push(l, "typed", src);
     if (strcmp(kind, "state")) return;
     m = missing_push(l, "state", src);
     if (!strcmp(src, "document.cookie")) m->by = cookie_jar_string_setters(l->ctx, l->opened, read);

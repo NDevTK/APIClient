@@ -2963,7 +2963,7 @@ static void endpoint_sight_now(JSContext *ctx, EpSight *sg, int dest, const char
         for (int r = 0; r < n; r++) concolic_root_declared_each(roots[r], sight_source_visit, &st);
         json_buf_raw(&st.out, "]}");
         DCHECK(st.nout > 0, "a marking sighting's roots have no declared delivery — the mark asks "
-                            "concolic_root_delivered_any of each piece's root");
+                            "concolic_root_attackers_any of each piece's root");
         for (int i = 0; i < st.nseen; i++) {
             if (asked) sight_input_add(sg, st.seen[i], (int)concolic_input_class(st.seen[i]));
             free(st.seen[i]);
@@ -3309,7 +3309,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     DCHECK(!body || !concolic_is(body->text) == (body->kind != EPB_SHAPE),
            "a request body states an unknown and bytes that are not its spelling, or the spelling of one it does not hold");
     unsigned char *hdr_atk = reclaim_calloc((size_t)(nhdrs > 0 ? nhdrs : 1), 1);
-    int atk_addr = aroot != NULL && reached && concolic_root_delivered_any(aroot);
+    int atk_addr = aroot != NULL && reached && concolic_root_attackers_any(aroot);
     /* A body's pieces are its unknown (a shape body) and its spans; each distinct root an attacker source roots
        among them is one piece of the mark and one delivery the sighting needs. */
     const char **body_roots = reclaim_calloc((size_t)(body ? body->nspan : 0) + 1, sizeof *body_roots);
@@ -3320,7 +3320,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
         const char *r = k >= 0 ? body->span[k].root : concolic_is(body->text) ? concolic_root_c(body->text) : NULL;
         int seen = 0;
 
-        if (!r || !concolic_root_delivered_any(r)) continue;
+        if (!r || !concolic_root_attackers_any(r)) continue;
         for (int m = 0; m < nbody; m++) seen |= !strcmp(body_roots[m], r);
         if (!seen) body_roots[nbody++] = r;
     }
@@ -3329,7 +3329,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
 
     CHECK(hdr_atk != NULL, "endpoint: OOM recording which headers an attacker source roots");
     for (int i = 0; i < nhdrs; i++) {
-        hdr_atk[i] = hdrs[i].root && reached && concolic_root_delivered_any(hdrs[i].root);
+        hdr_atk[i] = hdrs[i].root && reached && concolic_root_attackers_any(hdrs[i].root);
         atk |= hdr_atk[i];
     }
     /* The marked piece this sighting's witness is verified through, as a PoC is: the address, else the first
@@ -4172,7 +4172,7 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e, int whole) {
                 json_buf_raw(b, ","); json_buf_key(b, "root");
                 if (sp->root) json_buf_str(b, sp->root); else json_buf_raw(b, "false");
                 json_buf_raw(b, ","); json_buf_key(b, "attackerSource");
-                json_buf_raw(b, concolic_root_delivered_any(sp->root) ? "true" : "false");
+                json_buf_raw(b, concolic_root_attackers_any(sp->root) ? "true" : "false");
             }
             json_buf_raw(b, "}");
         }

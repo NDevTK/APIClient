@@ -17,6 +17,8 @@ int attack_reaches(struct Flow *f);
 /* One thing a fire rests on that no attacker's page does. `kind`, owned, is
      `state`     browser or application state the world put in place, which no code of this path wrote; `by` is then
                  who else could, CookieSetter bits (core/loader/cookie_jar.h), 0 for nobody known;
+     `typed`     the payload typed by the person, who would attack themself: typing is an ordinary act, and its bytes
+                 are the person's own;
      `caller`    a function no act and no seen code calls, by its locator (quickjs.h's JS_OrphanHash);
      `peer`      a message or call another instance's document made on a path of its own that was forced or driven, by
                  the address of the document that took it;
@@ -36,7 +38,8 @@ void attack_missing_json(JsonBuf *b, const AttackMissing *m, int n);
      serve  `{"step":"serve","method":M,"url":U,"body":B}`, the request M U under the attacker's site
             (solve_attacker_serve_url) answered with the bytes the world's read of its body source answered;
      open   `{"step":"open","address":A[,"notAsked":[..]][,"name":N][,"referrer":R]}` (below);
-     type, file  `{"step":"type","source":S,"text":V}`, a payload a person hands the page;
+     file   `{"step":"file","source":S,"text":V}`, the bytes of a file the attacker's page hands the person, dropped on
+            the page or chosen for it;
      post   `{"step":"post","route":R,"origin":O,"originOwned":W,"data":D,"after":k}`, a message act (act_list_each_post)
             posted after the first k of the person's acts, with `"frames"` and `"windows"` (listener_act_frames,
             listener_act_windows) where the document that receives it is framed by the opened one. */
