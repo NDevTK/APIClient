@@ -17,6 +17,7 @@
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_color.h"
 #include "core/css/css_color_scheme.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_computed_style.h"
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_transition_shorthand.h"
@@ -76,6 +77,7 @@
 #include "core/idl_lang_types.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/generated_content.h"
+#include "core/layout/grid_track_listing.h"
 #include "core/layout/layout_theme.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/used_value.h"
@@ -3823,48 +3825,13 @@ static char *computed_cursor_images(lxb_dom_element_t *el, char *v)
     return json_buf_take(&b);
 }
 
-/* The next top-level comma-separated item of a computed list at `*pos`, trimmed. `*pos` starts at 0 and is
-   SIZE_MAX once the last item is taken, after which this answers false. */
+/* The next top-level comma-separated item of a computed list at `*pos`, trimmed. `*pos` starts at 0. */
 static bool cv_list_next(const char *s, size_t *pos, const char **item, size_t *len)
 {
-    size_t i = *pos, b, e;
-    int depth = 0;
-
-    if (*pos == SIZE_MAX) return false;
-    for (b = i; s[i] != '\0' && !(s[i] == ',' && depth == 0); i++) {
-        if (s[i] == '(') depth++;
-        else if (s[i] == ')' && depth > 0) depth--;
-    }
-    e = i;
-    while (b < e && s[b] == ' ') b++;
-    while (e > b && s[e - 1] == ' ') e--;
-    *item = s + b;
-    *len = e - b;
-    *pos = s[i] == '\0' ? SIZE_MAX : i + 1;
+    if (!css_comma_list_next(s, strlen(s), pos, item, len)) return false;
+    while (*len > 0 && **item == ' ') { ++*item; --*len; }
+    while (*len > 0 && (*item)[*len - 1] == ' ') --*len;
     return true;
-}
-
-/* The space-separated component values of one item, outside parentheses; -1 past `max`. */
-static int cv_words(const char *v, size_t n, const char **w, size_t *wl, int max)
-{
-    size_t i = 0;
-    int cnt = 0;
-
-    while (i < n) {
-        size_t s;
-        int depth = 0;
-
-        while (i < n && v[i] == ' ') i++;
-        if (i >= n) break;
-        for (s = i; i < n && !(v[i] == ' ' && depth == 0); i++) {
-            if (v[i] == '(') depth++;
-            else if (v[i] == ')' && depth > 0) depth--;
-        }
-        if (cnt == max) return -1;
-        w[cnt] = v + s;
-        wl[cnt++] = i - s;
-    }
-    return cnt;
 }
 
 /* css-masking-1 §7.5 and §7.6: `Computed value: list`, whose legacy `border`, `padding` and `content` are the boxes they name.
@@ -3946,7 +3913,7 @@ static char *computed_layer_size(lxb_dom_element_t *el, const char *name, char *
     while (cv_list_next(spec, &pos, &item, &len)) {
         const char *w[2];
         size_t wl[2];
-        int n = cv_words(item, len, w, wl, 2), i;
+        int n = css_component_values(item, len, w, wl, 2), i;
 
         DCHECKF(n == 1 || n == 2, "`background-size: %s` holds an item outside §2.9's <bg-size>", spec);
         if (!first) json_buf_raw(&b, ", ");
@@ -4457,6 +4424,9 @@ CssResolvedKind css_resolved_kind(const char *name)
         if (strcmp(USED_IF_POSITIONED[i], name) == 0) return CSS_RESOLVED_USED_IF_POSITIONED;
     if (strcmp(name, "line-height") == 0) return CSS_RESOLVED_LINE_HEIGHT;
     if (strcmp(name, "transform") == 0) return CSS_RESOLVED_TRANSFORM;
+    if (strcmp(name, "grid-template-columns") == 0 || strcmp(name, "grid-template-rows") == 0)
+        return CSS_RESOLVED_TRACK_LISTING;
+    if (strcmp(name, "grid-auto-columns") == 0 || strcmp(name, "grid-auto-rows") == 0) return CSS_RESOLVED_TRACK_LISTING;
     /* §9 puts `border-spacing` under "Any other property", so its resolved value IS its computed value — and
        the kind exists anyway because that computed value is a PAIR, which `css_resolved_computed` below has no
        shape for: it asks `css_computed_models_length` and then `css_computed_value`, and this property answers
@@ -4821,18 +4791,29 @@ bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out)
    in "any other property". A pseudo-element answers through the box it generates: a ::before or ::after has one
    exactly when core/layout/generated_content.h generates it (css-pseudo-4 §4.1), as Chrome 155.0.8059.84 lays
    it out (getComputedStyle(el, '::before').width is a used px value under a `content` that is not `none`, and
-   the declared `7px` under `content: none`; css14-chrome/gcs2.html and css15-chrome/gen1.html in the lane
-   scratchpad). Other pseudo-elements answer their computed values: css-lists-3 §3.1 applies no box-model
+   the declared `7px` under `content: none`), and an element under a `display: none` one has none, whose lengths Chrome
+   159.0.8154.112 reads as computed (`5%`). Other pseudo-elements answer their computed values: css-lists-3 §3.1 applies no box-model
    property to ::marker. */
 static bool resolved_display_generates_a_box(lxb_dom_element_t *el)
 {
     const PseudoElement *pe = pseudo_element_from(el);
+    lxb_dom_element_t *up;
 
+    for (up = pe != NULL ? pe->originating : css_parent_element(el); up != NULL; up = css_parent_element(up))
+        if (css_computed_display_is(up, CSS_KEYWORD_NONE)) return false;
     if (pe != NULL)
         return (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER) &&
                generated_content_box(pe->originating, pe->id) == el &&
                css_computed_display(el).kind != CSS_DISPLAY_BOX;
     return css_computed_display(el).kind != CSS_DISPLAY_BOX;
+}
+
+/* css-grid-1 §7.2.6's condition on a resolved track listing: `el` "generates a grid container box". */
+static bool resolved_is_grid_container_box(lxb_dom_element_t *el)
+{
+    CssDisplay d = css_computed_display(el);
+
+    return d.kind == CSS_DISPLAY_PAIR && d.inner == CSS_KEYWORD_GRID && resolved_display_generates_a_box(el);
 }
 
 /* The asks `resolved_display_generates_a_box` reads under a resting drive. */
@@ -5147,29 +5128,29 @@ static JSValue css_resolved_inset(JSContext *ctx, lxb_dom_element_t *el, const c
     return css_resolved_computed(ctx, el, name);
 }
 
+/* `text` (consumed) as the page reads it, a function of the `n` lengths at `lens`: `op` is the text's form. */
+static JSValue css_resolved_text_over(JSContext *ctx, const CssPx *lens, size_t n, const char *op, char *text)
+{
+    JSValue v = JS_NewString(ctx, text);
+
+    free(text);
+    return viewport_env_derived_joint(lens, n, op, idl_member_types("CSSStyleDeclaration", "getPropertyValue"), v);
+}
+
 /* css-transforms-1 §4's used transform-origin, or css-transforms-2 §9's used perspective-origin (`name`), as
    CSSOM §6.7.2 writes it: the two offsets in pixels, then the Z offset unless it is a zero no environment fact
-   reaches. False, after the crash, for an offset an environment
-   fact reaches: the string is then a function of several lengths' facts, which core/frame/viewport.h's one
-   seam cannot mint, as `border-spacing`'s arm below states. */
-static bool css_resolved_origin(JSContext *ctx, lxb_dom_element_t *el, const char *name, JSValue *out)
+   reaches. */
+static JSValue css_resolved_origin(JSContext *ctx, lxb_dom_element_t *el, const char *name)
 {
     CssPx o[3];
     char *t[3], *text;
     size_t n = sizeof "  ";
-    bool z, env;
+    bool z;
     int i;
 
     if (strcmp(name, "transform-origin") == 0) css_transform_origin_used(el, o);
     else css_perspective_origin_used(el, o);
     z = o[2].env != CSS_ENV_NONE || o[2].px != 0.0;
-    env = o[0].env != CSS_ENV_NONE || o[1].env != CSS_ENV_NONE || o[2].env != CSS_ENV_NONE;
-    if (env) {
-        DFAIL("a used `transform-origin` or `perspective-origin` whose offsets derive from an environment fact "
-              "reached the page, and its string is a function of up to three lengths' facts. BUILD the joint mint "
-              "at core/frame/viewport.h that `border-spacing`'s arm names, and this arm becomes one call to it");
-        return false;
-    }
     for (i = 0; i < 3; i++) {
         t[i] = css_length_serialize_px(o[i].px);
         n += strlen(t[i]);
@@ -5178,9 +5159,34 @@ static bool css_resolved_origin(JSContext *ctx, lxb_dom_element_t *el, const cha
     CHECK(text != NULL, "cssom: OOM serializing a used origin");
     snprintf(text, n, "%s %s%s%s", t[0], t[1], z ? " " : "", z ? t[2] : "");
     for (i = 0; i < 3; i++) free(t[i]);
-    *out = JS_NewString(ctx, text);
-    free(text);
-    return true;
+    return css_resolved_text_over(ctx, o, z ? 3 : 2, z ? "serialize <number>px <number>px <number>px"
+                                                       : "serialize <number>px <number>px", text);
+}
+
+/* A track listing: `used` for css-grid-1 §7.2.6's (core/layout/grid_track_listing.h), else the computed value. */
+static JSValue css_resolved_track_listing(JSContext *ctx, lxb_dom_element_t *el, const char *name, bool used)
+{
+    CssGridTrackListing l;
+    CssComputedFont slot;
+    CssFontMetrics font;
+    char *text;
+    JSValue out;
+
+    if (used) {
+        grid_track_listing(el, strcmp(name, "grid-template-rows") == 0, &l);
+    } else {
+        char *specified = css_cv_specified(el, name);
+
+        DCHECKF(specified != NULL, "`%s` has no specified value; its initial value is `none` or `auto`", name);
+        font = css_computed_font_metrics(&slot, el, name);
+        css_grid_track_list_computed(css_cv_realm(el), &font, specified, &l);
+        free(specified);
+    }
+    text = l.text;
+    l.text = NULL;
+    out = css_resolved_text_over(ctx, l.sizes, l.n, l.form, text);
+    css_grid_track_listing_free(&l);
+    return out;
 }
 
 static JSValue css_resolved_value_held(JSContext *ctx, lxb_dom_element_t *el, const char *name)
@@ -5260,14 +5266,15 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
            core/layout/used_value.h computes it — §10.1's containing block and §10.3.3's equation included —
            crashing by section for the arms that need an intrinsic size. */
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) break;
-        if (strcmp(name, "transform-origin") == 0 || strcmp(name, "perspective-origin") == 0) {
-            if (css_resolved_origin(ctx, el, name, &out)) return out;
-            break;
-        }
+        if (strcmp(name, "transform-origin") == 0 || strcmp(name, "perspective-origin") == 0)
+            return css_resolved_origin(ctx, el, name);
         if (strcmp(name, "height") == 0)
             return css_resolved_px(ctx, css_px_add(used_value_px(el, name), block_flow_table_captions_height(el)));
         if (strncmp(name, "margin-", 7) == 0 && css_resolved_margin(el, name, &margin)) return css_resolved_px(ctx, margin);
         return css_resolved_px(ctx, used_value_px(el, name));
+    case CSS_RESOLVED_TRACK_LISTING:
+        return css_resolved_track_listing(ctx, el, name,
+                                          strncmp(name, "grid-auto-", 10) != 0 && resolved_is_grid_container_box(el));
     case CSS_RESOLVED_USED_IF_POSITIONED:
         /* "If the property applies to a positioned element and the resolved value of the display property is
            not none or contents, and the property is not over-constrained, then the resolved value is the used
@@ -5353,17 +5360,9 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         char *text;
 
         if (!css_transform_matrix_resolved(el, &m)) break;
-        if (css_transform_matrix3d_derived(&m)) {
-            DFAIL("css-transforms-1 §3.2: a resolved `transform` whose matrix derives from an environment fact "
-                  "reached the page, and its string is a function of several lengths' facts. BUILD the joint "
-                  "mint at core/frame/viewport.h that `border-spacing`'s arm below names, and this arm becomes "
-                  "one call to it");
-            break;
-        }
         text = css_transform_matrix3d_serialize(&m);
-        out = JS_NewString(ctx, text);
-        free(text);
-        return out;
+        return css_resolved_text_over(ctx, &m.m[0][0], 16, strncmp(text, "matrix3d(", 9) == 0 ? "serialize a <matrix3d()>"
+                                                                                              : "serialize a <matrix()>", text);
     }
     case CSS_RESOLVED_PAINT: {
         /* The computed <paint> (SVG 2 §13.2) with its colour, or a URL's fallback colour, at its used value:
@@ -5404,46 +5403,14 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
     case CSS_RESOLVED_BORDER_SPACING: {
         /* §9 makes this property's resolved value its computed value, CSS 2.1 §17.6.1 "The separated borders model"'s
            "two absolute lengths", the horizontal first, and one where the two are the same (Chrome 159.0.8154.112).
-           The computed value is asked for AS ONE rather than re-derived from the cascade here, for
+           The computed value is asked for as one rather than re-derived from the cascade here, for
            the same reason the transform arm above does: §17.6.1's derivation absolutizes, and a resolved value
            built from the SPECIFIED value would report a `1em` spacing as `1em`. */
         CssBorderSpacing bs = css_computed_border_spacing(el);
-        char *h = css_length_serialize_px(bs.horizontal.px);
-        char *v = css_length_serialize_px(bs.vertical.px);
-        char *both;
-        size_t n = strlen(h) + strlen(v) + 2;
+        const CssPx both[2] = { bs.horizontal, bs.vertical };
 
-        both = lexbor_malloc(n);
-        CHECK(both != NULL, "cssom: OOM serializing a `border-spacing` — a dropped half would report one "
-                            "spacing where CSS 2.1 §17.6.1 defines two");
-        snprintf(both, n, strcmp(h, v) ? "%s %s" : "%s", h, v);
-        free(h);
-        free(v);
-        /* THE STRING IS A FUNCTION OF BOTH LENGTHS' FACTS AND THE SEAM TAKES ONE SET, which is why this is a
-           crash and not a nested pair of wraps. core/frame/viewport.h states the contract in its own words —
-           "A LENGTH IS A FUNCTION OF A SET OF THEM, AND THE SET IS ONE DOMAIN" — and `viewport_env_derived`
-           ends in `concolic_source_wrap_joint` over exactly one set, so wrapping twice would make the second
-           call's EXAMPLE the first call's concolic rather than widening one domain by the other's members.
-           The common case carries no fact at all and needs none: §17.6.1's initial `0`, and every declaration
-           in an absolute unit, reach here with `CSS_ENV_NONE` on both halves, and the string then crosses as
-           itself — which css_length.h calls a positive statement rather than a missing domain. */
-        if (bs.horizontal.env == CSS_ENV_NONE && bs.vertical.env == CSS_ENV_NONE) {
-            out = JS_NewString(ctx, both);
-            free(both);
-            return out;
-        }
-        free(both);
-        DFAIL("a `border-spacing` whose computed value DERIVES FROM AN ENVIRONMENT FACT reached the page, and "
-              "core/frame/viewport.h's one seam cannot express it. `border-spacing: 1em 2vw` is the reader's "
-              "own default font size AND the viewport's width in ONE string, so its domain is the UNION of two "
-              "fact sets — and `viewport_env_derived` takes ONE `CssPx`, whose `env`/`realm` pair css_length.h "
-              "says is written by `css_px_env` and by nothing else, so neither assembling a third `CssPx` "
-              "field-by-field nor wrapping twice is available: the second wrap would take the first wrap's "
-              "concolic as its own example. BUILD the union at the seam — an entry taking N lengths that ORs "
-              "their facts, asserts they name one realm, and calls `concolic_source_wrap_joint` ONCE over the "
-              "combined set — and this arm becomes one call to it. It is not this property's problem alone: "
-              "every multi-length computed value CSS defines reaches the page the same way");
-        break;
+        return css_resolved_text_over(ctx, both, 2, "serialize a pair of <number>px, once where the two are equal",
+                                      cv_pair_text(bs.horizontal, bs.vertical, true));
     }
     }
     /* §9's "any other property", and the value every escape above breaks to: the COMPUTED value. */
@@ -5480,6 +5447,10 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
         return true;
     case CSS_RESOLVED_TRANSFORM:
         return css_transform_matrix_resolved_ask(el);
+    case CSS_RESOLVED_TRACK_LISTING:
+        if (!resolved_display_generates_a_box_ask(el)) return false;
+        return strncmp(name, "grid-auto-", 10) == 0 || !resolved_is_grid_container_box(el) ||
+               grid_track_listing_ask(el, strcmp(name, "grid-template-rows") == 0);
     case CSS_RESOLVED_COMPUTED:
     case CSS_RESOLVED_USED:
     case CSS_RESOLVED_LINE_HEIGHT:

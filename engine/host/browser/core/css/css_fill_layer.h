@@ -17,14 +17,8 @@ char *css_fill_layer_dupn(const char *s, size_t n);
 /* The canonical spelling in `set` of the word `w`, borrowed, or NULL. */
 const char *css_fill_layer_keyword(const char *const *set, unsigned n, const char *w, size_t len);
 
-/* The next top-level comma group of `text` from `*pos`, which starts at 0; a trailing comma leaves a last empty group. */
-bool css_fill_layer_next_group(const char *text, size_t len, size_t *pos, const char **out, size_t *out_len);
-
 /* The `k`th comma group of `text`, trimmed, or NULL past the last; `*count` (which may be NULL) receives how many there are. */
 char *css_fill_layer_group_at(const char *text, unsigned k, unsigned *count);
-
-/* The component values of one group into `w` and `wl`, a top-level `/` one of them; -1 past `max`. */
-int css_fill_layer_words(const char *v, size_t n, const char **w, size_t *wl, int max);
 
 /* How many of the `n` words from `w` are the term, 0 for none, with its text in `*out`. */
 unsigned css_fill_layer_match_image(const char *const *w, const size_t *wl, unsigned n, char **out);

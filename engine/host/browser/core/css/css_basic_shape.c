@@ -10,6 +10,7 @@
 
 #include "check.h"
 #include "core/css/css_basic_shape.h"
+#include "core/css/css_component_value.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_dimension.h"
 #include "core/css/css_length.h"
@@ -21,37 +22,17 @@
 /* One component value of a function's arguments, with `,` and `/` each a token of their own. */
 typedef struct { const char *s; size_t n; } BsTok;
 
-/* CSS Syntax §4's component values of `text`, split on whitespace outside any function or string, with a
-   comma or a solidus outside one standing alone. Answers the count; `max` bounds it and a longer list is -1. */
+/* The component values of `text`; -1 past `max`. */
 static int bs_tokens(const char *text, size_t n, BsTok *out, int max)
 {
-    const char *p = text, *end = text + n;
+    const char *p = text, *const end = text + n;
     int k = 0;
 
-    while (p < end) {
-        const char *s;
-        int depth = 0;
-
-        while (p < end && isspace((unsigned char)*p)) p++;
-        if (p == end) break;
-        s = p;
-        if (*p == ',' || *p == '/') p++;
-        else
-            while (p < end && (depth > 0 || (!isspace((unsigned char)*p) && *p != ',' && *p != '/'))) {
-                if (*p == '"' || *p == '\'') {
-                    char q = *p++;
-
-                    while (p < end && *p != q) p += (*p == '\\' && p + 1 < end) ? 2 : 1;
-                    if (p < end) p++;
-                    continue;
-                }
-                if (*p == '(') depth++;
-                else if (*p == ')' && depth > 0) depth--;
-                p++;
-            }
+    while ((p = css_component_value_start(p, end)) < end) {
         if (k == max) return -1;
-        out[k].s = s;
-        out[k].n = (size_t)(p - s);
+        out[k].s = p;
+        p = css_component_value_end(p, end);
+        out[k].n = (size_t)(p - out[k].s);
         k++;
     }
     return k;
