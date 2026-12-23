@@ -14,7 +14,7 @@ static void probes_svgparseload(const char *js, Probe *tab, int *n) {
     fold_row(&fd_tt, &fd_why, st != S_UNSEEN,
              "NOT REACHED: no innerHTML @S record carries {state}.spldh, so the state never reached the markup "
              "write tainted");
-    fold_row(&fd_tt, &fd_why, st == S_FIRED,
+    fold_row(&fd_tt, &fd_why, s_forced(js, "innerHTML", "{state}.spldh", NULL, "[{\"kind\":\"state\",\"name\":\"{state}.spldh\"}]"),
              "the innerHTML <- {state}.spldh search did not fire on an element in no document: only a nested "
              "svg's parse-end load fires there, so its candidate was not derived or the load was not sent");
     const Probe rows[] = {
