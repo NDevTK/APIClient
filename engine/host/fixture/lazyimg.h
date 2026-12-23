@@ -1,9 +1,9 @@
 /* The lazy image document (`lazyimg`): HTML §2.5.7 "Lazy loading attributes" for `<img loading=lazy>` on a
- * 1280x720 viewport, whose lazy load intersection observer dilates it by Chrome 155's 1250px top and bottom and
- * 625px left and right. Ten-pixel images at absolute positions: `in` in view, `near` at top 1960 and `far` at
- * 1975 (the dilated bottom is 1970), `xin` at left 1890 and `xout` at 1910 (the dilated right is 1905), `below`
+ * 1280x720 viewport with both scroll bars, whose lazy load intersection observer dilates it by Chrome 155's 1250px top and bottom and
+ * 625px left and right. Ten-pixel images at absolute positions: `in` in view, `near` at top 1945 and `far` at
+ * 1960 (the dilated bottom is 1955), `xin` at left 1875 and `xout` at 1895 (the dilated right is 1890), `below`
  * at top 5000, `eager` at 5000 whose `loading` a task sets to eager, `plain` at 5000 with no attribute, and `none`
- * with `display: none`. In Chrome for Testing 155.0.8059.84 a load requests in, near, xin, eager and plain and no
+ * with `display: none`. In Chrome for Testing 159.0.8154.112 a load requests in, near, xin, eager and plain and no
  * other; scrolling to the bottom adds below. One of test_forced.c's exploring documents (its TF_DOCS table); it
  * ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_LAZYIMG_H
@@ -18,10 +18,10 @@ static const char HTML_LAZYIMG[] =
     "img { position: absolute; width: 10px; height: 10px; }"
     "</style></head><body>"
     "<img loading=\"lazy\" src=\"/img/lz-in.png\" style=\"left:100px;top:100px\">"
-    "<img loading=\"lazy\" src=\"/img/lz-near.png\" style=\"left:100px;top:1960px\">"
-    "<img loading=\"lazy\" src=\"/img/lz-far.png\" style=\"left:200px;top:1975px\">"
-    "<img loading=\"lazy\" src=\"/img/lz-xin.png\" style=\"left:1890px;top:100px\">"
-    "<img loading=\"lazy\" src=\"/img/lz-xout.png\" style=\"left:1910px;top:200px\">"
+    "<img loading=\"lazy\" src=\"/img/lz-near.png\" style=\"left:100px;top:1945px\">"
+    "<img loading=\"lazy\" src=\"/img/lz-far.png\" style=\"left:200px;top:1960px\">"
+    "<img loading=\"lazy\" src=\"/img/lz-xin.png\" style=\"left:1875px;top:100px\">"
+    "<img loading=\"lazy\" src=\"/img/lz-xout.png\" style=\"left:1895px;top:200px\">"
     "<img loading=\"lazy\" src=\"/img/lz-below.png\" style=\"left:100px;top:5000px\">"
     "<img id=\"lzEager\" loading=\"lazy\" src=\"/img/lz-eager.png\" style=\"left:200px;top:5000px\">"
     "<img src=\"/img/lz-plain.png\" style=\"left:300px;top:5000px\">"
