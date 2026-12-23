@@ -605,10 +605,10 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
     return n;
 }
 
-/* Whether `container` has that context, as an ask. */
-static bool fl_needs_context(lxb_dom_element_t *container, bool *needs)
+/* Whether `container` has that context for a body that measures its items on an axis, as an ask. */
+static bool fl_needs_context(lxb_dom_element_t *container, bool vertical, bool *needs)
 {
-    bool vertical = flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN), ready = true;
+    bool column = flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN), ready = true;
     lxb_dom_node_t *c;
 
     *needs = flex_container_is_multi_line(container);
@@ -621,8 +621,8 @@ static bool fl_needs_context(lxb_dom_element_t *container, bool *needs)
 
         if (c->type != LXB_DOM_NODE_TYPE_ELEMENT || flex_item_child_kind(container, c) != FLEX_ITEM_CHILD_ELEMENT) continue;
         item = lxb_dom_interface_element(c);
-        if (vertical && used_value_aspect_ratio(item, &r)) below = true;
-        else if (!percentage_height_ask(item, &below)) ready = false;
+        if (column && used_value_aspect_ratio(item, &r)) below = true;
+        else if (!percentage_height_ask(item, vertical, &below)) ready = false;
         if (below) {
             *needs = true;
             return true;
@@ -631,11 +631,11 @@ static bool fl_needs_context(lxb_dom_element_t *container, bool *needs)
     return ready;
 }
 
-bool flex_lines_context_enter(lxb_dom_element_t *container, FlexLinesContext *c)
+bool flex_lines_context_enter(lxb_dom_element_t *container, bool vertical, FlexLinesContext *c)
 {
     DCHECK(container != NULL && c != NULL, "a flex container's lines context was entered with no container");
     *c = (FlexLinesContext){ .container = container };
-    if (!fl_needs_context(container, &c->entered)) return false;
+    if (!fl_needs_context(container, vertical, &c->entered)) return false;
     if (c->entered) c->outer = layout_job_flex_lines_enter(container);
     return true;
 }
@@ -1002,7 +1002,7 @@ bool flex_line_question_run(LayoutQuestion q, LayoutAnswer *a)
        enclosing container's lines or a grid's columns, and step 3 each item's measurement, in its lines context;
        the lines are built from those measurements there too. */
     inner = used_value_content_px(q.element, vertical);
-    if (!flex_lines_context_enter(q.element, &context)) return false;
+    if (!flex_lines_context_enter(q.element, vertical, &context)) return false;
     ready = fl_measures_ask(q.element, vertical);
     if (ready) a->flex_lines = fl_answer_of(q.element, inner);
     flex_lines_context_leave(&context);
