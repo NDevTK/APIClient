@@ -3418,6 +3418,20 @@ bool css_computed_clip_path_is_none(lxb_dom_element_t *el)
     return none;
 }
 
+static bool cv_list_next(const char *s, size_t *pos, const char **item, size_t *len);
+
+bool css_computed_has_mask(lxb_dom_element_t *el)
+{
+    char *v = css_computed_value(el, "mask-image");
+    size_t pos = 0, len;
+    const char *item;
+    bool any = false;
+
+    while (!any && cv_list_next(v, &pos, &item, &len)) any = !(len == 4 && strncasecmp(item, "none", 4) == 0);
+    free(v);
+    return any;
+}
+
 bool css_computed_clip_region(lxb_dom_element_t *el, const CssPx box[4], CssPx out[4])
 {
     CssCvFontCtx slot;
@@ -3831,7 +3845,7 @@ static char *computed_list_style_image(lxb_dom_element_t *el, char *spec)
 /* css-backgrounds-3 §2.3 "Image Sources: the background-image property": `Computed value: list, each item either
    an <image> or the keyword none`. Items are split at top-level commas, outside quotes and parentheses, and
    joined by ", " (CSSOM §6.7.2's comma-separated list). CONSUMES `spec`. */
-static char *computed_background_image(lxb_dom_element_t *el, char *spec)
+static char *computed_image_list(lxb_dom_element_t *el, const char *name, char *spec)
 {
     JsonBuf b = { 0 };
     size_t i = 0, start = 0, depth = 0;
@@ -3854,11 +3868,10 @@ static char *computed_background_image(lxb_dom_element_t *el, char *spec)
 
             while (s < e && spec[s] == ' ') s++;
             while (e > s && spec[e - 1] == ' ') e--;
-            DCHECKF(e > s, "`background-image: %s` holds an empty list item, which <bg-image># does not admit",
-                    spec);
+            DCHECKF(e > s, "`%s: %s` holds an empty list item, which <bg-image># does not admit", name, spec);
             if (start > 0) json_buf_raw(&b, ", ");
             if (e - s == 4 && strncasecmp(spec + s, "none", 4) == 0) json_buf_raw(&b, "none");
-            else computed_image_item(el, "background-image", spec + s, e - s, &b);
+            else computed_image_item(el, name, spec + s, e - s, &b);
             if (c == '\0') break;
             start = i + 1;
         }
@@ -3930,13 +3943,34 @@ static int cv_words(const char *v, size_t n, const char **w, size_t *wl, int max
     return cnt;
 }
 
+/* css-masking-1 §7.5 and §7.6: `Computed value: list`, whose legacy `border`, `padding` and `content` are the boxes they name.
+   CONSUMES `spec`. */
+static char *computed_mask_box(char *spec)
+{
+    JsonBuf b = { 0 };
+    const char *item;
+    size_t len, pos = 0;
+    bool first = true;
+
+    while (cv_list_next(spec, &pos, &item, &len)) {
+        if (!first) json_buf_raw(&b, ", ");
+        first = false;
+        json_buf_raw_n(&b, item, len);
+        if ((len == 6 && memcmp(item, "border", 6) == 0) || (len == 7 && memcmp(item, "padding", 7) == 0) ||
+            (len == 7 && memcmp(item, "content", 7) == 0))
+            json_buf_raw(&b, "-box");
+    }
+    free(spec);
+    return json_buf_take(&b);
+}
+
 /* css-backgrounds-3 §2.6 "Positioning Images: the background-position property": `Computed value: a list,
    each item a pair of offsets (horizontal and vertical) from the top left origin, each offset given as a
    computed <length-percentage> value`. CONSUMES `spec`. */
-static char *computed_background_position(lxb_dom_element_t *el, char *spec)
+static char *computed_layer_position(lxb_dom_element_t *el, const char *name, char *spec)
 {
     CssCvFontCtx slot;
-    CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-position");
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
     const lxb_css_property_background_position_t *bp;
     const lxb_css_rule_declaration_t *d;
     CssValueParse vp;
@@ -3976,10 +4010,10 @@ static char *computed_background_position(lxb_dom_element_t *el, char *spec)
 
 /* §2.9 "Sizing Images: the background-size property": `Computed value: as specified, but with lengths made
    absolute`. CONSUMES `spec`. */
-static char *computed_background_size(lxb_dom_element_t *el, char *spec)
+static char *computed_layer_size(lxb_dom_element_t *el, const char *name, char *spec)
 {
     CssCvFontCtx slot;
-    CssFontMetrics font = css_cv_font_metrics(&slot, el, "background-size");
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
     JsonBuf b = { 0 };
     const char *item;
     size_t len, pos = 0;
@@ -4014,6 +4048,28 @@ static char *computed_background_size(lxb_dom_element_t *el, char *spec)
         }
     }
     free(spec);
+    return json_buf_take(&b);
+}
+
+/* A mask longhand's computed list `v` with one item a layer of the element's mask-image, cut or repeated to it, as Chrome
+   159.0.8154.112 computes the eight (its `background` longhands keep the declared count). CONSUMES `v`. */
+static char *cv_mask_layers(lxb_dom_element_t *el, char *v)
+{
+    char *images = css_computed_value(el, "mask-image");
+    size_t pos = 0, vpos = 0, len, vlen;
+    const char *item, *vitem;
+    JsonBuf b = { 0 };
+
+    while (cv_list_next(images, &pos, &item, &len)) {
+        if (!cv_list_next(v, &vpos, &vitem, &vlen)) {
+            vpos = 0;
+            (void)cv_list_next(v, &vpos, &vitem, &vlen);
+        }
+        if (item != images) json_buf_raw(&b, ", ");
+        json_buf_raw_n(&b, vitem, vlen);
+    }
+    free(images);
+    free(v);
     return json_buf_take(&b);
 }
 
@@ -4061,7 +4117,8 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_LIST_STYLE_IMAGE:
         return computed_list_style_image(el, spec);
     case CSS_PROPERTY_BACKGROUND_IMAGE:
-        return computed_background_image(el, spec);
+    case CSS_PROPERTY_MASK_IMAGE:   /* css-masking-1 §7.1 states the same line */
+        return computed_image_list(el, name, spec);
     /* css-backgrounds-3 §2.7 "Painting Area: the background-clip property": `Computed value: list, each item a
        keyword as specified`; core/css/css_background_shorthand.c serializes the declared keywords. */
     case CSS_PROPERTY_BACKGROUND_CLIP:
@@ -4070,10 +4127,21 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_BACKGROUND_ATTACHMENT:
     case CSS_PROPERTY_BACKGROUND_ORIGIN:
         return spec;
+    case CSS_PROPERTY_MASK_REPEAT:
+    case CSS_PROPERTY_MASK_COMPOSITE:
+    case CSS_PROPERTY_MASK_MODE:
+        return cv_mask_layers(el, spec);
+    case CSS_PROPERTY_MASK_ORIGIN:
+    case CSS_PROPERTY_MASK_CLIP:
+        return cv_mask_layers(el, computed_mask_box(spec));
     case CSS_PROPERTY_BACKGROUND_POSITION:
-        return computed_background_position(el, spec);
+        return computed_layer_position(el, name, spec);
+    case CSS_PROPERTY_MASK_POSITION:
+        return cv_mask_layers(el, computed_layer_position(el, name, spec));
     case CSS_PROPERTY_BACKGROUND_SIZE:
-        return computed_background_size(el, spec);
+        return computed_layer_size(el, name, spec);
+    case CSS_PROPERTY_MASK_SIZE:
+        return cv_mask_layers(el, computed_layer_size(el, name, spec));
     case CSS_PROPERTY_CONTAIN:
         return computed_contain(spec);
     case CSS_PROPERTY_CONTAINER_TYPE:

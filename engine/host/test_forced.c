@@ -2608,6 +2608,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/varshorthand.h"
 #include "fixture/hiddenpaint.h"
 #include "fixture/namealias.h"
+#include "fixture/maskimage.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -3489,6 +3490,7 @@ TF_DOCS[] = {
     { "varshorthand", HTML_VARSHORTHAND },
     { "hiddenpaint", HTML_HIDDENPAINT },
     { "namealias", HTML_NAMEALIAS },
+    { "maskimage", HTML_MASKIMAGE },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },

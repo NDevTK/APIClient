@@ -246,6 +246,17 @@ static inline DisplayPx display_px_sum(CssPx a, CssPx b)
     return (DisplayPx){ a.px + b.px, a.env | b.env };
 }
 
+/* How a group's image meets the one it is painted into. A mask is a group of its layers inside the group it masks, painted last:
+   MASK leaves of that group's image what the mask covers. Its layers join by css-masking-1 §7.8's operators, each a group. */
+typedef enum {
+    DISPLAY_GROUP_OVER = 0,   /* css-color-4 §3.3: over it, at the group's opacity */
+    DISPLAY_GROUP_MASK,
+    DISPLAY_GROUP_MASK_ADD,
+    DISPLAY_GROUP_MASK_SUBTRACT,
+    DISPLAY_GROUP_MASK_INTERSECT,
+    DISPLAY_GROUP_MASK_EXCLUDE
+} DisplayGroupOp;
+
 /* WHAT A MARK SAYS. The enum is a VOCABULARY and its order carries no meaning whatever — CSS 2.1 §E.2's order
    is the LIST's, and a reader who takes a kind's ordinal for a paint order has read the wrong component. */
 typedef enum {
@@ -494,8 +505,10 @@ typedef struct {
     DisplayPx         radii[4][2];
     /* Whether `rect` is a box's, whose edges are drawn at the device pixels nearest them; a shadow's box then is. */
     uint8_t           whole_px;
-    /* The GROUP_BEGIN kind's opacity, in [0, 1). */
+    /* The GROUP_BEGIN kind's opacity, in [0, 1], and how its image meets the one it is painted into. */
     double            opacity;
+    uint8_t           group_op;         /* a DisplayGroupOp */
+    uint8_t           group_luminance;  /* a mask layer's luminance is its coverage (css-masking-1 §7.2) */
     /* The GROUP_BEGIN kind's bounds beside `rect`, written by the list: whether a mark it holds is the canvas,
        whose area is infinite, and the index + 1 of the group enclosing it (0 for none). */
     uint32_t          group_parent;
