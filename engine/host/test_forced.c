@@ -2509,6 +2509,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/identjoin.h"
 #include "fixture/cascfork.h"
 #include "fixture/cascforkview.h"
+#include "fixture/themeclass.h"
 #include "fixture/cascforkjson.h"
 #include "fixture/cascforkderived.h"
 #include "fixture/scrollflex.h"
@@ -3505,6 +3506,8 @@ TF_DOCS[] = {
     { "ijcollide", HTML_IJCOLLIDE },
     { "cascfork", HTML_CASCFORK },
     { "cascforkview", HTML_CASCFORKVIEW },
+    { "themeclass", HTML_THEMECLASS },
+    { "themeread", HTML_THEMEREAD },
     { "cascforkjson", HTML_CASCFORKJSON },
     { "cascforkderived", HTML_CASCFORKDERIVED },
     { "scrollflex", HTML_SCROLLFLEX },
