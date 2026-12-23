@@ -58,6 +58,8 @@ void state_chain_note_write(const char *name, JSValueConst value)
     if (!f->cand_src && attack_reaches(f)) row_file(name, root);
 }
 
+bool state_chain_readers(void) { return g_readers_n > 0; }
+
 /* The next field of the line at `*l`, ended by `end`, copied; `*l` stands past it. */
 static char *field(const char **l, char end)
 {

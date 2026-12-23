@@ -493,9 +493,10 @@ pub fn answer(
         ),
     };
     let top_level = (!top_level_navigable).then(|| seated.top_level_site.clone());
-    // The attacker's page opens a page the person has been to: the person's own request for it is made again, so its record
-    // answers and nothing is sent. What the attack's request has otherwise is stated beside the act (`notAsked`).
+    // The attacker's page of a chain opens the next page: the person's own request for it is made again, so its record answers
+    // and nothing is sent. What the attack's request has otherwise is stated beside the act (`notAsked`).
     let opened = role == Role::Solving
+        && reg.opens(at, d.url)
         && top_level_navigable
         && method == "GET"
         && d.driven == Driven::Driven

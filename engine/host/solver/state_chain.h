@@ -23,6 +23,8 @@ void state_chain_note_write(const char *name, JSValueConst value);
 void state_chain_set_readers(const char *lines);
 
 typedef struct { char *name, *address, *seen; } StateReader;
+/* Whether the zone stated any. */
+bool state_chain_readers(void);
 
 /* The next reader the path of `f` can open: one whose piece `f`'s own code stored an attacker's input in since `f` was last
    asked about it, which this takes off. NULL for none. `*key` names the question, and `*window` is whether the attacker's page moves the window it

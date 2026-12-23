@@ -11155,7 +11155,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     if (solve_refire_recipe(f)) return 0;
     /* The act's precondition, not a dedup: without a change of user-agent-wide state since the question was
        last asked, a second load is the first load again. */
-    if (!f->persist_wrote) return 0;
+    if (!f->persist_wrote || state_chain_readers()) return 0;   /* an instance told its readers goes on to them alone */
     DCHECK(flow_running() == f && flow_frame(f) == NULL,
            "the page was opened again for a flow that is not running, or with a frame live — it is modelled only "
            "at a task boundary of the running flow");

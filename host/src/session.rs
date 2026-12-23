@@ -5651,6 +5651,10 @@ impl Session {
         root.resumed_reading = resumed;
         root.seated_at = seated_at;
         root.chain.clone_from(&doc.chain);
+        if let Some(p) = &doc.chain {
+            let pages = p.reads.iter().map(|(_, page)| page.clone()).collect();
+            self.reg.goes_on_to(root.id, pages);
+        }
         Ok(())
     }
 

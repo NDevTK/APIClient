@@ -76,7 +76,7 @@ impl StateChains {
 
     /// The runs to make now: every use of a piece that has none out and a writer it was not asked of, by writer. `held` is
     /// whether the zone holds the load of a page, without which it is not one of a chain. A page that both writes and
-    /// uses a piece is its own instance's to solve.
+    /// uses a piece is a chain of its two loads.
     pub fn proposals(&mut self, held: impl Fn(&str) -> bool) -> Vec<Proposal> {
         let mut runs: BTreeMap<(String, String), Vec<(String, String)>> = BTreeMap::new();
         if !std::mem::take(&mut self.changed) {
@@ -95,7 +95,7 @@ impl StateChains {
                 .get(piece)
                 .into_iter()
                 .flatten()
-                .filter(|w| *w != reader && !of.0.contains(*w) && held(w))
+                .filter(|w| !of.0.contains(*w) && held(w))
                 .min_by_key(|w| (w.len(), *w));
             if let Some(w) = next {
                 of.0.insert(w.clone());
@@ -174,11 +174,10 @@ mod tests {
         assert_eq!(c.proposals(|_| true), []);
     }
 
-    /// A page whose load the zone does not hold is in no chain until it does, and a page is no reader of its own.
+    /// A page whose load the zone does not hold is in no chain until it does.
     #[test]
     fn a_page_not_held_is_not_joined() {
         let mut c = StateChains::default();
-        c.writes("o", K, "https://o/r");
         c.writes("o", K, "https://o/w");
         c.lacks("o", "https://o/r", &BTreeSet::from([K]), 1);
         assert_eq!(c.proposals(|p| p != "https://o/w"), []);
