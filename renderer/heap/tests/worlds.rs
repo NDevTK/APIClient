@@ -1,0 +1,388 @@
+//! Random programs over many worlds, each held against a plain model that copies everything at a fork. The model knows no
+//! block, no table and no window, so what the heap shares, copies, remembers or reclaims wrongly shows as a difference.
+
+use renderer_heap::{Heap, Kind, List, Ref, Root, Value, World, record};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+record! {
+    struct Node = 1 {
+        small: u16,
+        count: u32,
+        left: Value,
+        right: Value,
+        list: List,
+    }
+}
+record! {
+    struct Wide = 2 {
+        small: u16,
+        count: u32,
+        cells: [Value],
+    }
+}
+
+const NODE: u64 = 1;
+const WIDE: u64 = 2;
+const GLOBALS: usize = 24;
+
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Plain {
+    count: u32,
+    cells: Vec<Value>,
+    list: Vec<Value>,
+}
+
+#[derive(Clone, Default)]
+struct Model {
+    records: HashMap<Value, Plain>,
+    frames: Vec<Vec<Value>>,
+    globals: Value,
+}
+
+/// SplitMix64.
+struct Random(u64);
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+fn node(v: Value) -> Option<Ref<Node>> {
+    v.as_handle::<NODE, Node>()
+}
+fn wide(v: Value) -> Option<Ref<Wide>> {
+    v.as_handle::<WIDE, Wide>()
+}
+
+fn heap() -> Arc<Heap> {
+    Heap::new(&[Kind::of::<Node>(), Kind::of::<Wide>()])
+}
+
+fn begin(world: &mut World) -> Model {
+    let (r, _) = world.mem.make::<Wide>(GLOBALS);
+    world.set_anchor(r);
+    let mut model = Model {
+        globals: Value::handle::<WIDE, _>(r),
+        ..Model::default()
+    };
+    model.records.insert(
+        model.globals,
+        Plain {
+            count: 0,
+            cells: vec![Value::HOLE; GLOBALS],
+            list: Vec::new(),
+        },
+    );
+    model
+}
+
+fn read(world: &World, v: Value) -> Plain {
+    if let Some(r) = node(v) {
+        let n = world.mem.get(r);
+        let list = n.list;
+        return Plain {
+            count: n.count,
+            cells: vec![n.left, n.right],
+            list: (0..list.len())
+                .map(|i| list.get(&world.mem, i).expect("inside"))
+                .collect(),
+        };
+    }
+    let w = world.mem.get(wide(v).expect("a record of the test"));
+    Plain {
+        count: w.count,
+        cells: w.cells.to_vec(),
+        list: Vec::new(),
+    }
+}
+
+/// Walks both from what the world holds and compares every record and cell met. The records not met are dead, so the
+/// model forgets them. The stack is compared as far as the running frame, and the rest as it is returned to.
+fn check(world: &mut World, model: &mut Model) {
+    if let Some(frame) = model.frames.last() {
+        assert_eq!(world.stack.size(), frame.len() + 1);
+        assert_eq!(world.stack.frame()[1..=frame.len()], frame[..]);
+    }
+    let mut left: Vec<Value> = model.frames.iter().flatten().copied().collect();
+    left.push(model.globals);
+    let mut met = HashMap::new();
+    while let Some(v) = left.pop() {
+        if (node(v).is_none() && wide(v).is_none()) || met.contains_key(&v) {
+            continue;
+        }
+        let plain = model
+            .records
+            .remove(&v)
+            .expect("a live record names one that was never made");
+        assert_eq!(read(world, v), plain, "of {v:?}");
+        left.extend(plain.cells.iter().chain(&plain.list));
+        met.insert(v, plain);
+    }
+    model.records = met;
+}
+
+/// A value the world holds: a number, or a record out of the running frame, the globals or a record they name.
+fn some_value(world: &mut World, model: &Model, random: &mut Random) -> Value {
+    if random.below(4) == 0 {
+        return Value::int(random.next() as i32);
+    }
+    let frame = model.frames.last().map_or(&[][..], |f| &f[..]);
+    let globals = &model.records[&model.globals].cells;
+    let mut v = match random.below(GLOBALS + frame.len()) {
+        i if i < GLOBALS => globals[i],
+        i => world.stack.frame()[1 + i - GLOBALS],
+    };
+    for _ in 0..random.below(3) {
+        if let Some(plain) = model.records.get(&v) {
+            let next = plain.cells[random.below(plain.cells.len())];
+            if model.records.contains_key(&next) {
+                v = next;
+            }
+        }
+    }
+    v
+}
+
+fn step(world: &mut World, model: &mut Model, random: &mut Random) {
+    match random.below(12) {
+        0..=2 => {
+            let value = some_value(world, model, random);
+            let count = random.next() as u32;
+            let made = if random.below(2) == 0 {
+                let (r, n) = world.mem.make::<Node>(0);
+                (n.count, n.left) = (count, value);
+                let v = Value::handle::<NODE, _>(r);
+                model.records.insert(
+                    v,
+                    Plain {
+                        count,
+                        cells: vec![value, Value::HOLE],
+                        list: vec![],
+                    },
+                );
+                v
+            } else {
+                let len = 1 + random.below(20);
+                let (r, w) = world.mem.make::<Wide>(len);
+                (w.count, w.cells[len - 1]) = (count, value);
+                let mut cells = vec![Value::HOLE; len];
+                cells[len - 1] = value;
+                let v = Value::handle::<WIDE, _>(r);
+                model.records.insert(
+                    v,
+                    Plain {
+                        count,
+                        cells,
+                        list: vec![],
+                    },
+                );
+                v
+            };
+            if let (0..=1, Some(frame)) = (random.below(5), model.frames.last_mut()) {
+                frame[0] = made;
+                world.stack.frame()[1] = made;
+                return;
+            }
+            let i = random.below(GLOBALS);
+            world
+                .mem
+                .edit(wide(model.globals).expect("the globals"))
+                .cells[i] = made;
+            model
+                .records
+                .get_mut(&model.globals)
+                .expect("the globals")
+                .cells[i] = made;
+        }
+        3..=5 => {
+            let (at, value) = (
+                some_value(world, model, random),
+                some_value(world, model, random),
+            );
+            let Some(plain) = model.records.get_mut(&at) else {
+                return;
+            };
+            let i = random.below(plain.cells.len());
+            plain.cells[i] = value;
+            plain.count += 1;
+            if let Some(r) = node(at) {
+                let n = world.mem.edit(r);
+                n.count += 1;
+                *(if i == 0 { &mut n.left } else { &mut n.right }) = value;
+            } else {
+                let w = world.mem.edit(wide(at).expect("one of two"));
+                w.count += 1;
+                w.cells[i] = value;
+            }
+        }
+        6..=7 => {
+            let at = some_value(world, model, random);
+            let Some(r) = node(at) else { return };
+            let plain = model.records.get_mut(&at).expect("made");
+            for _ in 0..1 + random.below(50) {
+                let value = Value::int(random.next() as i32);
+                let list = world.mem.get(r).list;
+                if random.below(3) == 0 && !plain.list.is_empty() {
+                    let i = random.below(plain.list.len());
+                    plain.list[i] = value;
+                    list.set(&mut world.mem, i as u32, value);
+                } else {
+                    plain.list.push(value);
+                    let list = list.push(&mut world.mem, value);
+                    world.mem.edit(r).list = list;
+                }
+            }
+        }
+        8..=9 => {
+            let size = 4 + random.below(100);
+            let from = model
+                .frames
+                .last()
+                .map_or(vec![], |f| f[..2.min(f.len())].to_vec());
+            let World { mem, stack, .. } = world;
+            stack.push(mem, 1 + size, usize::from(!from.is_empty()), from.len(), 2);
+            let mut frame = vec![Value::HOLE; size];
+            frame[1..1 + from.len()].copy_from_slice(&from);
+            model.frames.push(frame);
+        }
+        10 if !model.frames.is_empty() => {
+            world.stack.pop(&world.mem);
+            model.frames.pop();
+            if let Some(frame) = model.frames.last() {
+                assert_eq!(world.stack.frame()[1..=frame.len()], frame[..]);
+            }
+        }
+        _ if !model.frames.is_empty() => {
+            let value = some_value(world, model, random);
+            let frame = model.frames.last_mut().expect("a frame");
+            let i = random.below(frame.len());
+            frame[i] = value;
+            world.stack.frame()[1 + i] = value;
+        }
+        _ => {}
+    }
+}
+
+fn run(seed: u64, steps: usize, most: usize) {
+    let heap = heap();
+    let empty = heap.held();
+    let mut random = Random(seed);
+    let mut world = World::new(&heap);
+    let mut model = begin(&mut world);
+    let mut others: Vec<(Root, Model)> = Vec::new();
+    for _ in 0..steps {
+        match random.below(60) {
+            0..=1 if others.len() < most => others.push((world.fork(), model.clone())),
+            2..=7 if !others.is_empty() => {
+                let i = random.below(others.len());
+                let (root, other) = others.swap_remove(i);
+                others.push((world.switch(root), std::mem::replace(&mut model, other)));
+                check(&mut world, &mut model);
+            }
+            8 if !others.is_empty() => {
+                let i = random.below(others.len());
+                others.swap_remove(i);
+            }
+            9..=10 => {
+                check(&mut world, &mut model);
+                world.collect();
+                check(&mut world, &mut model);
+            }
+            11 => {
+                check(&mut world, &mut model);
+                world.collect_all();
+                check(&mut world, &mut model);
+            }
+            _ => step(&mut world, &mut model, &mut random),
+        }
+    }
+    for (root, other) in others {
+        world.switch(root);
+        model = other;
+        check(&mut world, &mut model);
+    }
+    drop(world);
+    assert_eq!(heap.held(), empty, "units left after every world is gone");
+}
+
+#[test]
+fn random_worlds_equal_a_model_that_copies_everything() {
+    for seed in 0..60 {
+        run(seed, 3000, 1 + seed as usize % 12);
+    }
+}
+
+#[test]
+fn a_deep_stack_returns_to_what_every_frame_held() {
+    let heap = heap();
+    let mut world = World::new(&heap);
+    let World { mem, stack, .. } = &mut world;
+    for depth in 0..5000 {
+        stack.push(
+            mem,
+            10,
+            if depth == 0 { 0 } else { 3 },
+            usize::from(depth != 0),
+            3,
+        );
+        stack.frame()[3] = Value::int(-depth);
+        stack.frame()[5] = Value::int(depth);
+    }
+    let mut other = Some(world.fork());
+    loop {
+        for depth in (0..5000).rev() {
+            assert_eq!(world.stack.frame()[5], Value::int(depth));
+            assert_eq!(world.stack.frame()[3], Value::int(-depth));
+            world.stack.pop(&world.mem);
+        }
+        assert_eq!(world.stack.size(), 0);
+        let Some(root) = other.take() else { return };
+        world.switch(root);
+    }
+}
+
+#[test]
+fn a_write_replaces_the_address_a_read_remembered() {
+    let heap = heap();
+    let mut world = World::new(&heap);
+    let (r, n) = world.mem.make::<Node>(0);
+    n.count = 1;
+    world.set_anchor(r);
+    let other = world.fork();
+    assert_eq!(world.mem.get(r).count, 1);
+    world.mem.edit(r).count = 2;
+    assert_eq!(world.mem.get(r).count, 2, "the read after the copy");
+    let one = world.switch(other);
+    assert_eq!(world.mem.get(r).count, 1);
+    world.mem.edit(r).count = 3;
+    world.switch(one);
+    assert_eq!(world.mem.get(r).count, 2);
+}
+
+#[test]
+#[should_panic(expected = "names a record of kind 0")]
+fn a_reclaimed_record_is_not_read() {
+    let heap = heap();
+    let mut world = World::new(&heap);
+    let (dead, _) = world.mem.make::<Node>(0);
+    world.collect();
+    world.mem.get(dead);
+}
+
+#[test]
+#[should_panic(expected = "names a record of kind 2")]
+fn a_handle_of_another_world_is_not_read_as_another_kind() {
+    let heap = heap();
+    let (mut one, mut two) = (World::new(&heap), World::new(&heap));
+    let (r, _) = one.mem.make::<Node>(0);
+    two.mem.make::<Wide>(4);
+    two.mem.edit(r);
+}

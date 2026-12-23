@@ -1,0 +1,23 @@
+//! The heap of the renderer (docs/renderer-design.md §1 and §4). A record is named by a handle, its place in a space of
+//! places of eight bytes. Places lie in blocks of 256 bytes, and a world is the root of a persistent table from block
+//! numbers to blocks: a fork shares the root, a write copies the block and the table nodes above it that another world
+//! shares, and nothing else in the renderer knows that a write was captured.
+
+mod arena;
+mod collect;
+mod list;
+mod mem;
+mod record;
+mod stack;
+mod table;
+mod value;
+mod world;
+
+pub use list::List;
+pub use mem::Mem;
+pub use record::{Field, Head, Kind, Record, Ref, Tail};
+pub use stack::{FRAME, Stack};
+pub use value::Value;
+pub use world::{Heap, Root, World};
+
+pub use collect::Tracer;

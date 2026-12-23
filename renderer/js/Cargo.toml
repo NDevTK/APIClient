@@ -1,0 +1,12 @@
+# The JavaScript engine: compiled code, values and objects as records of the heap, and the interpreter.
+[package]
+name = "renderer-js"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+renderer-heap.workspace = true
