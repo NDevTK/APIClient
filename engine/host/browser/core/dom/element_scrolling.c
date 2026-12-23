@@ -87,7 +87,7 @@ static void es_viewing_region(lxb_dom_element_t *el, EsBox *b)
             CssLength len = el != NULL ? css_computed_length(el, SIDES[a][s]) : (CssLength){ .kind = CSS_LENGTH_KEYWORD };
 
             in[s] = len.kind == CSS_LENGTH_KEYWORD ? css_px(0.0)
-                                                   : css_px_max(css_length_resolve_pct(len, b->extent[a]), css_px(0.0));
+                                                   : css_px_max(css_length_against(len, b->extent[a]), css_px(0.0));
         }
         b->view_lo[a] = css_px_add(b->lo[a], in[0]);
         b->view_hi[a] = css_px_max(b->view_lo[a], css_px_sub(b->hi[a], in[1]));
