@@ -7506,7 +7506,7 @@ int64_t engine_reply_due(const Flow *f) {
     return engine_reply_clock(f) + ENGINE_REPLY_LATENCY_WORK;
 }
 
-/* The reply clock `f`'s timeline stands at for what arrives now: its own, and for a member the cold tier rebuilt, not
+/* The reply clock `f`'s timeline stands at for a document joining now: its own, and for a member the cold tier rebuilt, not
    below the clock its parked path had reached (path work plus reply skip), since its timeline stood there when the
    residue was taken. A replay is behind that clock below its parked path work, and also at that path work while it
    still waits where the parked path waited, its skip short of the parked one. */
@@ -13011,9 +13011,11 @@ static void engine_trail_arrivals(Flow *f) {
         }
         JS_FreeValue(pending_ctx(), e);
     }
-    /* A record arriving while a replay's clock is below its parked one answers a park its recorded path had not been
-       answered on by that clock, so on that path it arrives there at the earliest. */
-    arrive_at = engine_reply_clock_resumed(f);
+    /* Where this path takes it: its own clock, which a replay below its parked clock proceeds from too (a residue read
+       under another build names no reply, so its replay asks again for what its parked path had been answered), and
+       never below the row before it, which the parked path took. */
+    arrive_at = engine_reply_clock(f);
+    if (f->trail && reply_trail_clock(f->trail) > arrive_at) arrive_at = reply_trail_clock(f->trail);
     for (int i = 0; i < n; i++) {
         DCHECKF(reply_trail_row_of(f->trail, rows[i].slot) == NULL,
                 "the park of slot %lld took reply record %llu and its path's trail already names a record for it — "
