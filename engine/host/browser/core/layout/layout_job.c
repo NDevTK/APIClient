@@ -191,6 +191,7 @@ struct LayoutJob {
     LjLast             *lasts;       /* owned; a shed keeps them */
     size_t              lasts_n, lasts_cap;
     const LayoutJob    *checked;     /* the job a checking one computes an answer of again, whose `lasts` are its own */
+    bool                placing;     /* that one computes the walks above the answer's box, which the first may not have asked */
     LjInputs            inputs;      /* what its answers read, as its last activation ended; meaningful where `left` */
     bool                left;        /* an activation ended since it was made or restarted */
     uint64_t            takes;       /* how many steps took it from its flow */
@@ -1308,10 +1309,10 @@ static void lj_rederive(LayoutJob *job, LayoutQuestion q, unsigned v)
 /* Whether `held`, the memo's answer of `q` under node `cost`, is what a job that holds nothing answers in the current
    context, and in `costs` what it costs here and there, the same where that cannot be told. One computed from an answer that
    tells of scroll bars may cost otherwise: a container's trials each compute their own, and whose a box's place is read off
-   (flow_placement.c) is a matter of what the path asked first. The walks above its box go first there: one asked for a part of
-   itself would meet that part under way. `told` is false of a check given up (lj_check_spent), which tells nothing. */
-static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAnswer *held, LayoutCostNode cost, bool *told,
-                                uint64_t costs[2])
+   (flow_placement.c) is a matter of what the path asked first. `placed` is whether the walks above its box go first there. `told`
+   is false of a check given up (lj_check_spent), which tells nothing. */
+static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAnswer *held, LayoutCostNode cost, bool placed,
+                                bool *told, uint64_t costs[2])
 {
     LayoutJob *fresh;
     LayoutJobDrive d;
@@ -1331,8 +1332,11 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
         sizing_context_enter_as(&job->sizing, job->sizing.current);
         layout_job_drive_begin(&d);
         /* A question the walks above its box ask is asked after what they write for it, or, for a box's part of a stack, by them. */
-        while (!(*told = block_flow_placed_ask(q.element, lj_is_bf(q.kind)) && layout_job_ask(q, &a)) &&
-               block_flow_drive_deferred(&d)) {}
+        for (;;) {
+            fresh->placing = placed && !block_flow_placed_ask(q.element, lj_is_bf(q.kind));
+            *told = !fresh->placing && layout_job_ask(q, &a);
+            if (*told || !block_flow_drive_deferred(&d)) break;
+        }
         layout_job_drive_end(&d);
         same = !*told || layout_answer_same(q.kind, held, &a);
         if (!*told || !layout_cost_under(&job->costs, cost, &costs[0], &bars[0]) ||
@@ -1379,7 +1383,9 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
     g_bodies_may_check = g_bodies / LJ_BODIES_PER_CHECKED;
     if (++*served < *next || g_bodies_may_check - g_bodies_checking < g_check_wants) return;
     *next = stood ? *served + 1 + (long long)(job->memo_used / 8) : *served * 2;
-    DCHECKF(lj_answers_as_fresh(job, q, s->a, s->cost, &told, costs),
+    /* A box's part of a stack is asked by the walk of that stack alone, so the walks above the box go before it, as they do before
+       an answer that stood over a write, which reads what they write now. Any other is asked first, as the page asks it. */
+    DCHECKF(lj_answers_as_fresh(job, q, s->a, s->cost, stood || lj_is_bf(q.kind), &told, costs),
             "%s was answered in sizing context %u %s, and answers otherwise in context %u: %s",
             layout_question_ask(q, abuf, sizeof abuf), (unsigned)s->at,
             stood ? "before a write" : elsewhere ? "with reads this one answers alike" : "for an earlier step",
@@ -1408,9 +1414,11 @@ int layout_job_last_bars(const lxb_dom_node_t *of, int (*read)(const lxb_dom_nod
 
     for (i = 0; i < from->lasts_n && from->lasts[i].of != of; i++) {}
     if (job->checked != NULL) {
-        DCHECK(i < from->lasts_n, "an answer computed again read a container's last scroll bars, which its first computation did not");
-        /* Bars that stood over the last write were not asked of again, and are what that layout left. */
-        return from->lasts[i].write == from->marks.writes ? from->lasts[i].bars : read(of);
+        DCHECK(i < from->lasts_n || job->placing,
+               "an answer computed again read a container's last scroll bars, which its first computation did not");
+        /* Bars that stood over the last write were not asked of again, and are what that layout left; and so are those that only a
+           walk above the box reads. */
+        return i < from->lasts_n && from->lasts[i].write == from->marks.writes ? from->lasts[i].bars : read(of);
     }
     if (i < job->lasts_n && job->lasts[i].write == write) return job->lasts[i].bars;
     if (i == job->lasts_n) {
