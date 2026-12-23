@@ -1725,8 +1725,10 @@ pub struct Session {
     /// The unload prompts (HTML §7.4.2.4) of each solving instance that re-executes a person's world, against the
     /// person's answers relayed to it.
     trunk_prompts: BTreeMap<InstanceId, TrunkPrompts>,
-    /// The documents the zone refused to make, by name, with the refusal: a post naming one is declined with it.
-    unmade: BTreeMap<String, String>,
+    /// The documents the zone refused to make, with the refusal: a post naming one is declined with it.
+    unmade: BTreeMap<Named, String>,
+    /// The documents it seated for a create or a provision, by the group whose instance asked.
+    made: BTreeSet<Named>,
     /// How many route documents of each address this session has named (`route_name`).
     routes: BTreeMap<String, u64>,
     /// The findings' claims about a server that were put to the egress decision, by origin, each with whether it was
@@ -1747,16 +1749,16 @@ pub struct Session {
     owed_lines: BTreeSet<(InstanceId, String)>,
     owed_reqs: BTreeSet<(InstanceId, u32)>,
     /// The documents whose load is out, with the posts routed to them meanwhile.
-    loading: BTreeMap<String, Vec<HeldPost>>,
-    /// The address each document a navigable notice named was announced at, by its name.
-    addresses: BTreeMap<String, String>,
-    /// The provision rendezvous waiting on a document's load, by its name: the first ask and each arm forked
+    loading: BTreeMap<Named, Vec<HeldPost>>,
+    /// The address each document a navigable notice named was announced at.
+    addresses: BTreeMap<Named, String>,
+    /// The provision rendezvous waiting on a document's load: the first ask and each arm forked
     /// while it was out, every one answered from the one provisioning (`seated_or_refused`).
-    provision_askers: BTreeMap<String, Vec<(InstanceId, u32)>>,
-    /// The container document of each child navigable whose `navigable.create` load is out, by the child's name: the
+    provision_askers: BTreeMap<Named, Vec<(InstanceId, u32)>>,
+    /// The container document of each child navigable whose `navigable.create` load is out, by the child: the
     /// frame tree's record of a child the zone has not seated yet, whose surface its embedder's picture names from
     /// the create on (surfaces_of). Taken when the load ends (`seated_or_refused`).
-    creating: BTreeMap<String, String>,
+    creating: BTreeMap<Named, String>,
     /// Web-test mode's report (web_test.rs) and the top-level instance whose console it reads; None in the
     /// product.
     web_test: Option<(web_test::Report, Option<InstanceId>)>,
@@ -1780,22 +1782,27 @@ pub fn learn(inst: &mut EngineProcess, texts: &[String]) -> Result<(), EngineFai
     Ok(())
 }
 
+/// A document as the instances of a browsing context group name it: every group's first document has the name its world's
+/// has, and a name below it is minted from what its page did, so two groups name documents alike.
+type Named = (GroupId, String);
+
 /// Refuses a picture of document `doc`, painted by instance `at`, that embeds a surface the zone's record does not
 /// make the document of a child navigable whose container is in `doc`: the registry's, or `creating`'s for a child
 /// whose create is loading. A child's documents are minted below its container (registry.rs's Navigable::Child),
 /// so composing descends and ends.
 fn surfaces_of(
     reg: &Registry,
-    creating: &BTreeMap<String, String>,
+    creating: &BTreeMap<Named, String>,
     at: InstanceId,
     p: &Picture,
     doc: &str,
 ) -> Result<(), EngineFailure> {
+    let group = reg.group(at).expect("a painting instance is in a group");
     for l in &p.layers {
         if let PaintLayer::Surface { document, .. } = l {
             let container = reg
                 .container_of(at, document)
-                .or_else(|| creating.get(document).map(String::as_str));
+                .or_else(|| creating.get(&(group, document.clone())).map(String::as_str));
             refuse_unless(
                 container == Some(doc),
                 format!("a picture of {doc} embeds {document}, which is not a child of it"),
@@ -2018,17 +2025,8 @@ fn residue_key(name: &str, url: &str) -> String {
 /// The record of a document created by a navigation the record `own` states, from a document whose record is
 /// `creator` (document-record.js's docRecordJoin): the further reach and either mark.
 fn join(creator: DocRecord, own: DocRecord) -> DocRecord {
-    let rank = |r: Reach| match r {
-        Reach::Observed => 0,
-        Reach::Derived => 1,
-        Reach::Forced => 2,
-    };
     DocRecord {
-        reach: if rank(own.reach) > rank(creator.reach) {
-            own.reach
-        } else {
-            creator.reach
-        },
+        reach: creator.reach.max(own.reach),
         driven: creator.driven || own.driven,
         pinned: creator.pinned || own.pinned,
     }
@@ -2193,6 +2191,7 @@ impl Session {
             replays: BTreeMap::new(),
             trunk_prompts: BTreeMap::new(),
             unmade: BTreeMap::new(),
+            made: BTreeSet::new(),
             routes: BTreeMap::new(),
             claims: BTreeMap::new(),
             parked_worlds: Vec::new(),
@@ -2668,6 +2667,10 @@ impl Session {
         {
             v.root = Some(id);
             v.page = Some(seated.record.name.clone());
+            // Names of the last page's group, which this one's documents take again.
+            v.surfaces.clear();
+            v.mouse.over.clear();
+            v.mouse.grab = None;
             // Seated in the turn that spawned it, under the session's environment as it stood.
             v.root_call = v.display_call;
             left = v.leaving.take();
@@ -3208,7 +3211,11 @@ impl Session {
     fn crossed(&mut self, i: usize, vector: &str) {
         let at = self.instances[i].id;
         for field in vector.split(',') {
-            if world_document(field).is_some_and(|d| self.reg.holder(d) == Some(at)) {
+            let group = self
+                .reg
+                .group(at)
+                .expect("a stepped instance is in a group");
+            if world_document(field).is_some_and(|d| self.reg.holder_in(group, d) == Some(at)) {
                 self.instances[i].crossed.insert(field.to_owned());
             }
         }
@@ -4261,6 +4268,8 @@ impl Session {
         );
         v.root = Some(a.at);
         v.root_call = a.display_call;
+        v.mouse.over.clear();
+        v.mouse.grab = None;
         v.check = None;
         // What the person did to the document left is no act of the next one; the window's size is.
         v.owed.clear();
@@ -5299,7 +5308,10 @@ impl Session {
                 }
             }
         }
-        if recompose && let Some(last) = &v.last {
+        if recompose
+            && let Some(last) = &v.last
+            && self.reg.group(last.at) == self.reg.group(at)
+        {
             let p = composed(&last.picture, &v.surfaces);
             (v.show)(Some(p));
         }
@@ -5581,8 +5593,8 @@ impl Session {
     /// role's world is one no document of the asker's world accounts for.
     fn peer_holder(&self, from: InstanceId, target: &str) -> Option<InstanceId> {
         self.reg
-            .holder(target)
-            .filter(|&t| t != from && self.reg.role(t) == self.reg.role(from))
+            .holder_in(self.reg.group(from)?, target)
+            .filter(|&t| t != from)
     }
 
     fn apply(&mut self, i: usize, effect: Effect) -> Result<(), EngineFailure> {
@@ -5807,7 +5819,8 @@ impl Session {
             .next()
             .expect("a split yields a first field");
         let what = format!("{verb} -> {target}");
-        if let Some(held) = self.loading.get_mut(target) {
+        let named = self.named_by(self.instances[i].id, target);
+        if let Some(held) = self.loading.get_mut(&named) {
             held.push(HeldPost {
                 from: self.instances[i].id,
                 record: record.to_owned(),
@@ -5817,7 +5830,7 @@ impl Session {
             });
             return;
         }
-        if let Some(why) = self.unmade.get(target) {
+        if let Some(why) = self.unmade.get(&named) {
             declined(&what, why);
             return;
         }
@@ -6010,11 +6023,12 @@ impl Session {
             return refuse(self, "blocked-asker:asker-unprovisioned");
         };
         notice::stated_marks(&self.reg, from, Stated::Act, marks, &[asked], op)?;
-        if let Some(why) = self.unmade.get(o.target).cloned() {
+        let named = self.named_by(from, o.target);
+        if let Some(why) = self.unmade.get(&named).cloned() {
             return refuse(self, &why);
         }
         // A child whose load is out is asked once its document is seated or refused.
-        if self.loading.contains_key(o.target) {
+        if self.loading.contains_key(&named) {
             return Ok(false);
         }
         let Some(to) = self.peer_holder(from, o.target) else {
@@ -6117,19 +6131,28 @@ impl Session {
         Ok(false)
     }
 
-    fn refuse_create(&mut self, child: &str, what: &str, reason: String) {
+    fn refuse_create(&mut self, child: Named, what: &str, reason: String) {
         declined(what, &reason);
-        self.unmade.insert(child.to_owned(), reason);
+        self.unmade.insert(child, reason);
+    }
+
+    /// The document instance `at`'s group names `name`.
+    fn named_by(&self, at: InstanceId, name: &str) -> Named {
+        let group = self
+            .reg
+            .group(at)
+            .expect("the registry holds an instance that names a document");
+        (group, name.to_owned())
     }
 
     /// Whether a navigable notice names a document the zone already provisions, loads or refused, at
     /// `address`: solver/world.c's world_mint_doc re-mints a creation's name in every timeline whose history
     /// made it, so the first notice serves them all. One at another address is two documents claiming one name,
     /// refused. Records the address of a name not yet held.
-    fn name_held(&mut self, what: &str, role: &str, name: &str, address: &str) -> bool {
+    fn name_held(&mut self, what: &str, role: &str, name: &Named, address: &str) -> bool {
         match self.addresses.get(name) {
             None => {
-                self.addresses.insert(name.to_owned(), address.to_owned());
+                self.addresses.insert(name.clone(), address.to_owned());
                 false
             }
             Some(first) => {
@@ -6241,15 +6264,7 @@ impl Session {
             declined(&what, "blocked-asker:creator-unprovisioned");
             return Ok(());
         };
-        if self.reg.seated(&c.child).is_some() || self.unmade.contains_key(&c.child) {
-            return Ok(());
-        }
-        let origin = creator.record.origin.clone();
-        let creator_policies = self
-            .reg
-            .policies(at, &c.creator)
-            .expect("the zone answers the policies of a document it judged the creator");
-        let inherited = container_floor(c.container_policy, &creator_policies, &origin);
+        let named = self.named_by(at, &c.child);
         let record = join(
             creator.record.record,
             DocRecord {
@@ -6258,6 +6273,15 @@ impl Session {
                 pinned: c.pinned == Pinned::Pinned,
             },
         );
+        if self.reg.reached_again(named.0, &c.child, record) || self.unmade.contains_key(&named) {
+            return Ok(());
+        }
+        let origin = creator.record.origin.clone();
+        let creator_policies = self
+            .reg
+            .policies(at, &c.creator)
+            .expect("the zone answers the policies of a document it judged the creator");
+        let inherited = container_floor(c.container_policy, &creator_policies, &origin);
         self.reg.seat(
             at,
             Seated {
@@ -6297,7 +6321,15 @@ impl Session {
             declined(&what, "blocked-asker:child-not-minted");
             return Ok(());
         }
-        if self.reg.seated(&o.child).is_some() || self.unmade.contains_key(&o.child) {
+        let named = self.named_by(at, &o.child);
+        let own = DocRecord {
+            reach: o.provenance,
+            driven: o.driven == Driven::Driven,
+            pinned: o.pinned == Pinned::Pinned,
+        };
+        let composed = auxiliary(&creator, own, o.sandbox);
+        let again = composed.is_some_and(|(r, _)| self.reg.reached_again(named.0, &o.child, r));
+        if again || self.unmade.contains_key(&named) {
             return Ok(());
         }
         let allowed = Opener {
@@ -6307,17 +6339,12 @@ impl Session {
         let opener = match opener_claim(&o.opener, Some(&allowed))? {
             Ok(opener) => opener,
             Err(token) => {
-                self.refuse_create(&o.child, &what, token.to_owned());
+                self.refuse_create(named, &what, token.to_owned());
                 return Ok(());
             }
         };
-        let own = DocRecord {
-            reach: o.provenance,
-            driven: o.driven == Driven::Driven,
-            pinned: o.pinned == Pinned::Pinned,
-        };
-        let Some((record, sandbox)) = auxiliary(&creator, own, o.sandbox) else {
-            self.refuse_create(&o.child, &what, "blocked-asker:child-sandboxed".to_owned());
+        let Some((record, sandbox)) = composed else {
+            self.refuse_create(named, &what, "blocked-asker:child-sandboxed".to_owned());
             return Ok(());
         };
         let origin = creator.record.origin.clone();
@@ -6346,7 +6373,8 @@ impl Session {
     fn provision(&mut self, i: usize, c: Create) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         let what = format!("navigable.create {} {}", c.child, c.address);
-        if self.name_held(&what, "child", &c.child, &c.address) {
+        let named = self.named_by(at, &c.child);
+        if self.name_held(&what, "child", &named, &c.address) {
             return Ok(());
         }
         let creator = self
@@ -6382,8 +6410,8 @@ impl Session {
             // The document's origin is opaque by its address or by its flags, which seat_child reads from the zone's
             // record (`sandbox`), and so is its agent cluster.
             let load = local_load(&c.address, local);
-            self.loading.insert(c.child.clone(), Vec::new());
-            self.creating.insert(c.child.clone(), c.creator.clone());
+            self.loading.insert(named.clone(), Vec::new());
+            self.creating.insert(named, c.creator.clone());
             return self.provisioned(
                 Provisioning {
                     at,
@@ -6409,8 +6437,8 @@ impl Session {
         let id = self
             .zone
             .begin(&mut self.net, request, Some(creator.top_level_site.clone()));
-        self.loading.insert(c.child.clone(), Vec::new());
-        self.creating.insert(c.child.clone(), c.creator.clone());
+        self.loading.insert(named.clone(), Vec::new());
+        self.creating.insert(named, c.creator.clone());
         self.waiting.insert(
             id,
             Then::Provision(Box::new(Provisioning {
@@ -6438,6 +6466,7 @@ impl Session {
         what: String,
     ) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
+        let named = self.named_by(at, &c.child);
         let allowed = Opener {
             doc: c.creator.clone(),
             origin: self.instances[i].stamp.clone(),
@@ -6445,7 +6474,7 @@ impl Session {
         let opener = match opener_claim(&c.opener, Some(&allowed))? {
             Ok(opener) => opener,
             Err(token) => {
-                self.refuse_create(&c.child, &what, token.to_owned());
+                self.refuse_create(named, &what, token.to_owned());
                 return Ok(());
             }
         };
@@ -6463,7 +6492,7 @@ impl Session {
             pinned: c.pinned == Pinned::Pinned,
         };
         let Some((record, sandbox)) = auxiliary(creator, own, c.sandbox) else {
-            self.refuse_create(&c.child, &what, "blocked-asker:child-sandboxed".to_owned());
+            self.refuse_create(named, &what, "blocked-asker:child-sandboxed".to_owned());
             return Ok(());
         };
         let group = if c.group == "new" {
@@ -6487,7 +6516,7 @@ impl Session {
         );
         // A top-level traversable's partition is its destination's own site.
         let id = self.zone.begin(&mut self.net, request, None);
-        self.loading.insert(c.child.clone(), Vec::new());
+        self.loading.insert(named, Vec::new());
         let referenced = opener.is_some();
         self.waiting.insert(
             id,
@@ -6566,7 +6595,9 @@ impl Session {
             self.answer_provision(at, req, doc, r);
             return Ok(());
         };
-        if let Some(why) = self.unmade.get(outgoing).cloned() {
+        let named = self.named_by(at, doc);
+        let left = self.named_by(at, outgoing);
+        if let Some(why) = self.unmade.get(&left).cloned() {
             let r = refused(&why);
             self.answer_provision(at, req, doc, r);
             return Ok(());
@@ -6576,17 +6607,17 @@ impl Session {
             self.answer_provision(at, req, doc, r);
             return Ok(());
         };
-        if self.name_held(&what, "document", doc, &p.address) {
-            if self.addresses.get(doc) != Some(&p.address) {
+        if self.name_held(&what, "document", &named, &p.address) {
+            if self.addresses.get(&named) != Some(&p.address) {
                 let r = Err("blocked-asker:document-readdressed".to_owned());
                 self.answer_provision(at, req, doc, r);
-            } else if self.loading.contains_key(doc) {
+            } else if self.loading.contains_key(&named) {
                 self.provision_askers
-                    .entry(doc.to_owned())
+                    .entry(named)
                     .or_default()
                     .push((at, req));
             } else {
-                let outcome = self.provisioned_outcome(doc);
+                let outcome = self.provisioned_outcome(&named);
                 self.answer_provision(at, req, doc, outcome);
             }
             return Ok(());
@@ -6615,7 +6646,7 @@ impl Session {
             let allowed = match self.reg.opener_of(at, &p.document) {
                 Ok(a) => a,
                 Err(token) => {
-                    self.refuse_create(&p.document, &what, token.to_owned());
+                    self.refuse_create(named, &what, token.to_owned());
                     self.answer_provision(at, req, &p.document, Err(token.to_owned()));
                     return Ok(());
                 }
@@ -6623,7 +6654,7 @@ impl Session {
             match opener_claim(&p.opener, allowed.as_ref())? {
                 Ok(o) => o,
                 Err(token) => {
-                    self.refuse_create(&p.document, &what, token.to_owned());
+                    self.refuse_create(named, &what, token.to_owned());
                     self.answer_provision(at, req, &p.document, Err(token.to_owned()));
                     return Ok(());
                 }
@@ -6670,9 +6701,9 @@ impl Session {
             clock: p.clock,
             what,
         };
-        self.loading.insert(p.document.clone(), Vec::new());
+        self.loading.insert(named.clone(), Vec::new());
         self.provision_askers
-            .entry(p.document.clone())
+            .entry(named.clone())
             .or_default()
             .push((at, req));
         let Some(token) = p.held else {
@@ -6700,11 +6731,11 @@ impl Session {
         // send is seated from it.
         let Some(r) = self.held.get(at, &token, &p.address) else {
             self.refuse_create(
-                &p.document,
+                named.clone(),
                 &t.what,
                 "blocked-asker:held-response-unknown".to_owned(),
             );
-            return self.seated_or_refused(&p.document);
+            return self.seated_or_refused(&named);
         };
         let load = Load::Loaded {
             url: r.url.clone(),
@@ -6802,9 +6833,10 @@ impl Session {
             record,
             what: what.clone(),
         };
-        self.loading.insert(doc.clone(), Vec::new());
+        let named = self.named_by(at, &doc);
+        self.loading.insert(named.clone(), Vec::new());
         self.provision_askers
-            .entry(doc.clone())
+            .entry(named.clone())
             .or_default()
             .push((at, req));
         if let Some(local) = &prov.c.local {
@@ -6833,11 +6865,11 @@ impl Session {
         // A held response is the zone's own load for this navigation, judged when it was fetched.
         let Some(r) = self.held.get(at, &token, &p.address) else {
             self.refuse_create(
-                &doc,
+                named.clone(),
                 &what,
                 "blocked-asker:held-response-unknown".to_owned(),
             );
-            return self.seated_or_refused(&doc);
+            return self.seated_or_refused(&named);
         };
         let load = Load::Loaded {
             url: r.url.clone(),
@@ -6851,14 +6883,14 @@ impl Session {
     /// referenced (a peer holds a WindowProxy for it), its record the creator's joined with the notice's, or
     /// joined to the instance already running that cluster; then the posts held for it routed.
     fn provisioned(&mut self, p: Provisioning, load: Load) -> Result<(), EngineFailure> {
-        let child = p.c.child.clone();
+        let child = self.named_by(p.at, &p.c.child);
         self.seat_child(p, load)?;
         self.seated_or_refused(&child)
     }
 
     /// The posts held for the document `name`, whose load ended, routed; every provision rendezvous that
     /// named it answered; and every instance whose operation waited on it asked to list again.
-    fn seated_or_refused(&mut self, name: &str) -> Result<(), EngineFailure> {
+    fn seated_or_refused(&mut self, name: &Named) -> Result<(), EngineFailure> {
         let held = self
             .loading
             .remove(name)
@@ -6866,11 +6898,11 @@ impl Session {
         self.creating.remove(name);
         for h in held {
             let i = self.index_of(h.from);
-            self.route(i, &h.record, name, &h.marks, &h.sender, h.clock);
+            self.route(i, &h.record, &name.1, &h.marks, &h.sender, h.clock);
         }
         for (at, req) in self.provision_askers.remove(name).unwrap_or_default() {
             let outcome = self.provisioned_outcome(name);
-            self.answer_provision(at, req, name, outcome);
+            self.answer_provision(at, req, &name.1, outcome);
         }
         self.wake_stalled();
         Ok(())
@@ -6878,11 +6910,11 @@ impl Session {
 
     /// How the provisioning of the document `name`, whose load is not out, ended: seated, or the zone's refusal.
     /// A name no provisioning made is refused: the engine named it, and the engine's statement is input.
-    fn provisioned_outcome(&self, name: &str) -> Result<(), String> {
+    fn provisioned_outcome(&self, name: &Named) -> Result<(), String> {
         if let Some(why) = self.unmade.get(name) {
             return Err(why.clone());
         }
-        if self.reg.seated(name).is_none() {
+        if !self.made.contains(name) {
             return Err("blocked-asker:document-unprovisioned".to_owned());
         }
         Ok(())
@@ -6920,7 +6952,7 @@ impl Session {
             what,
         } = p;
         let Some((url, headers, bytes, loaded)) =
-            self.load_parts(&c.child, &c.address, &what, load)
+            self.load_parts(self.named_by(at, &c.child), &c.address, &what, load)
         else {
             return Ok(());
         };
@@ -6938,7 +6970,7 @@ impl Session {
             // response was redirected back to the creator's own cluster belongs to the navigable here, which
             // handed the load to a peer, and that return is not built (core/frame/navigable.c names it).
             self.refuse_create(
-                &c.child,
+                self.named_by(at, &c.child),
                 &what,
                 format!("its response {url} is of the creating instance's own agent cluster"),
             );
@@ -7023,14 +7055,14 @@ impl Session {
     /// in its browsing context group, as HTML §7.5.1 creates a document for a navigable with no parent, its
     /// opener the one the zone recorded; then the posts held for it routed.
     fn top_level_loaded(&mut self, t: TopLevel, load: Load) -> Result<(), EngineFailure> {
-        let document = t.document.clone();
+        let document = self.named_by(t.at, &t.document);
         self.seat_top_level(t, load)?;
         self.seated_or_refused(&document)
     }
 
     fn seat_top_level(&mut self, t: TopLevel, load: Load) -> Result<(), EngineFailure> {
         let Some((url, headers, bytes, loaded)) =
-            self.load_parts(&t.document, &t.address, &t.what, load)
+            self.load_parts(self.named_by(t.at, &t.document), &t.address, &t.what, load)
         else {
             return Ok(());
         };
@@ -7044,7 +7076,7 @@ impl Session {
             // As for a child: a cross-origin load the server redirected back to the navigating instance's own
             // cluster belongs to the navigable there, and that return is not built (core/frame/navigable.c).
             self.refuse_create(
-                &t.document,
+                self.named_by(t.at, &t.document),
                 &t.what,
                 format!("its response {url} is of the navigating instance's own agent cluster"),
             );
@@ -7100,7 +7132,7 @@ impl Session {
     #[allow(clippy::type_complexity)]
     fn load_parts(
         &mut self,
-        name: &str,
+        name: Named,
         address: &str,
         what: &str,
         load: Load,
@@ -7158,6 +7190,7 @@ impl Session {
             d.seated.record.url.clone(),
             d.seated.record.origin.clone(),
         );
+        let asked = self.named_by(d.by, &name);
         // Named residual. Not covered: a page that goes to an origin another instance of its group already hosts, which is
         // seated apart from it: the document it left there, or a popup's or a frame's. Next diff joins it to that
         // instance and has it present the joined document. Absence shows as: a page back at an origin whose popup is still
@@ -7167,6 +7200,7 @@ impl Session {
             self.reg.release_cluster(d.group, &d.cluster);
         }
         if let Some(holder) = self.reg.cluster(d.group, &d.cluster) {
+            self.made.insert(asked);
             self.reg.seat(holder, d.seated);
             eprintln!(
                 "[host] @JOINED {}",
@@ -7192,7 +7226,7 @@ impl Session {
         let key = residue_key(&name, &url);
         let residue = self.residue(&key, !observed);
         let Ok(mut process) = self.spawn_in(observed, residue.as_ref()) else {
-            self.refuse_create(&name, d.what, GONE.to_owned());
+            self.refuse_create(asked, d.what, GONE.to_owned());
             return Ok(());
         };
         let digest = self.digest.clone();
@@ -7218,7 +7252,7 @@ impl Session {
         });
         if let Err(f) = seated {
             self.unseated(process, observed, f);
-            self.refuse_create(&name, d.what, GONE.to_owned());
+            self.refuse_create(asked, d.what, GONE.to_owned());
             return Ok(());
         }
         let id = InstanceId(process.peer_id().ok_or_else(|| {
@@ -7233,6 +7267,7 @@ impl Session {
             "a document joined a world other than its creator's: its group's role is not its instance's"
         );
         self.reg.seat(id, d.seated);
+        self.made.insert(asked);
         let site = level1::site(&origin);
         if !observed {
             self.level1.seat(&site, id);
