@@ -243,7 +243,7 @@ JSValue element_view_unscaled_long(JSContext *ctx, lxb_dom_element_t *el, CssPx 
     return element_view_length_long(ctx, css_unscaled_px(el, px));
 }
 
-static JSValue ev_length_long(JSContext *ctx, lxb_dom_element_t *el, CssPx px)
+static JSValue ev_extent_long(JSContext *ctx, CssPx px)
 {
     DCHECK(px.px >= 0.0,
            "a CSSOM VIEW §6 length member was handed a NEGATIVE length. A padding edge is a content box floored "
@@ -252,7 +252,13 @@ static JSValue ev_length_long(JSContext *ctx, lxb_dom_element_t *el, CssPx px)
            "extreme taken over that same padding edge, so it is at least as large again. A negative one is "
            "therefore a derivation that lost an operand — and it would also make this conversion's tie-break "
            "observable, which the derivation above says it is not for THIS section's members");
-    return element_view_unscaled_long(ctx, el, px);
+    return element_view_length_long(ctx, px);
+}
+
+/* The same of an extent as it is laid out, read where `el`'s style is held. */
+static JSValue ev_length_long(JSContext *ctx, lxb_dom_element_t *el, CssPx px)
+{
+    return ev_extent_long(ctx, css_unscaled_px(el, px));
 }
 
 /* THE `scrollX`/`scrollY` ATTRIBUTES' OWN ANSWER, which four of the steps below invoke by name, is
@@ -1296,6 +1302,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     while (s->measures && block_flow_drive_deferred(&d)) {
         if (s->viewport ? scroll_bars_window_client_ask(lxb_dom_interface_node(el->node.owner_document), vertical, &px)
                         : ev_client_extent_ask(el, vertical, &px)) {
+            px = css_unscaled_px(el, px);
             done = true;
             break;
         }
@@ -1316,7 +1323,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         METRIC_ADD(client_extent_rests, 1);
         return JS_STEP_YIELD;
     }
-    *presult = ev_length_long(ctx, el, px);
+    *presult = ev_extent_long(ctx, px);
     return JS_STEP_DONE;
 }
 
