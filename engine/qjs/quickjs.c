@@ -4450,6 +4450,9 @@ static _Thread_local int g_flow_fork_depth;
 /* An analysis span is open (JS_FlowAnalysisBegin): the host's bookkeeping, not the flow's path, makes what is made
    there, so it is no flow's birth (js_flow_birth_retire) and draws no flow's creation ordinal. */
 static _Thread_local int g_flow_analysis_depth;
+/* A residency span is open (JS_FlowResidencyBegin): what is made there re-derives what the path already paid for and
+   made, or looks among what other paths left, so it is no birth and draws no ordinal either. */
+static _Thread_local int g_flow_residency;
 
 static uint64_t orphan_hash_bytes(uint64_t h, const void *p, size_t n);
 static uint64_t orphan_hash_u32(uint64_t h, uint32_t v);
@@ -4460,12 +4463,13 @@ static uint64_t orphan_hash_body(JSRuntime *rt, JSFunctionBytecode *b);
    reaches the bytes, a realization's for every timeline that reads its holder, and a fork assembly's are made only
    where the fork is taken live, so none draws a world's ordinal or has a creation name: the first timeline to read
    a lazy slot or a node realizes it for all, and a replay answers a fork from its record without assembling an arm.
-   An analysis span's are the host's bookkeeping, made by the session's state rather than the path. A host that
+   An analysis span's are the host's bookkeeping, made by the session's state rather than the path, and a residency
+   span's were made on the path before. A host that
    installs no hook mints nothing. A caller whose site costs a walk asks this before composing it. */
 static bool js_creation_mints(void)
 {
     return !JS_FlowInCompileStint() && g_flow_realize_depth == 0 && g_flow_fork_depth == 0 &&
-           g_flow_analysis_depth == 0 && g_concolic.mint_ordinal != js_concolic_none_mint_ordinal;
+           g_flow_analysis_depth == 0 && g_flow_residency == 0 && g_concolic.mint_ordinal != js_concolic_none_mint_ordinal;
 }
 
 /* The ordinal half of a page-created value's name, asked in one place for every carrier (`func`, `regexp`,
@@ -27512,7 +27516,7 @@ void JS_FlowRetireWork(uint64_t units)
    C stack: a birth the host makes outside one (a reply's record, a delivery, a step's tail after its last bank) is
    on no flow's path, and its retired count would miss the step's work after its frameless count had taken it; nor
    is one a fork's assembly makes, a lazy intrinsic's realization (JS_AutoInitProperty), the host's bookkeeping
-   inside an analysis span (JS_FlowAnalysisBegin) or a compile stint's, whose objects are the compiled body's
+   inside an analysis span (JS_FlowAnalysisBegin), a re-derivation inside a residency span (JS_FlowResidencyBegin) or a compile stint's, whose objects are the compiled body's
    (JS_FLOW_GEN_COMPILE) and which a world paying the body's record does not make. Its caller has left unpriced and
    residency births out. */
 static void js_flow_birth_retire(void)
@@ -27520,7 +27524,7 @@ static void js_flow_birth_retire(void)
     uint64_t units;
 
     if (g_flow_base_gen == NULL || g_flow_base_rt->current_stack_frame == NULL || g_flow_fork_depth != 0 ||
-        g_flow_realize_depth != 0 || g_flow_analysis_depth != 0 || g_compile_stint)
+        g_flow_realize_depth != 0 || g_flow_analysis_depth != 0 || g_flow_residency != 0 || g_compile_stint)
         return;
     g_flow_birth_frac += g_flow_control.birth_units_per_ki;
     if (g_flow_birth_frac < 1024)
@@ -27546,7 +27550,6 @@ uint64_t JS_FlowCompileWorkLife(void) { return g_flow_compile_work; }
    its marks are measured in (JSParseState's `pd_progress`). The residency spans open (JS_FlowResidencyBegin) and
    the compile work run inside them, which retires nothing. */
 static _Thread_local uint64_t g_flow_compile_progress;
-static _Thread_local int g_flow_residency;
 static _Thread_local uint64_t g_flow_residency_work;
 uint64_t JS_FlowCompileProgressLife(void) { return g_flow_compile_progress; }
 void JS_FlowResidencyBegin(void) { g_flow_residency++; }

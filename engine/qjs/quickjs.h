@@ -2597,7 +2597,8 @@ JS_EXTERN void JS_FlowChargeCompileWork(uint64_t units);
    rather than runs: nonzero when the policy takes the thread. */
 JS_EXTERN int JS_FlowCompileOffer(void);
 /* A residency span (core/timing/thread_work.h's): while one is open a compile's work retires nothing and is
-   counted in JS_FlowResidencyWorkLife instead. Spans nest. */
+   counted in JS_FlowResidencyWorkLife instead, and a JS object's birth retires nothing and takes no creation ordinal.
+   Spans nest. */
 JS_EXTERN void JS_FlowResidencyBegin(void);
 JS_EXTERN void JS_FlowResidencyEnd(void);
 JS_EXTERN int JS_FlowResidencyOpen(void);
