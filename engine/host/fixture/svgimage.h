@@ -3,7 +3,8 @@
    - `sizes`: natural and laid out sizes over the root's `width`, `height`, `viewBox` and `preserveAspectRatio`.
    - `types`: what is an SVG image: another root, an ill-formed file and a type with a parameter.
    - `canvas`: drawImage() of one at its natural size and scaled.
-   - `boxes`: an `img` and an Image Button laid out.
+   - `boxes`: an `img` and an Image Button laid out, a canvas as wide as its grid's one column, and links around a block
+     and around a float.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_SVGIMAGE_H
@@ -33,7 +34,11 @@ static const char HTML_SVGIMAGE[] =
     "naturalWidth);fetch(U+'types?v='+encodeURIComponent(o.join('|')));o=[];g=c.getContext('2d');g.drawImage(D.images[0],0,0);g"
     ".drawImage(D.images[0],40,0,40,20);r=[[5,5],[15,5],[25,5],[50,10],[70,10],[50,30]];for(i=0;i<6;i++)o.push([].join.call(g.g"
     "etImageData(r[i][0],r[i][1],1,1).data));fetch(U+'canvas?v='+encodeURIComponent(o.join('|')));o=[];for(i=0;i<2;i++){b=D.bod"
-    "y.children[i].getBoundingClientRect();o.push(b.width+'x'+b.height)}fetch(U+'boxes?v='+encodeURIComponent(o.join('|')))}"
+    "y.children[i].getBoundingClientRect();o.push(b.width+'x'+b.height)}z.innerHTML='<div style=\"display:grid;width:200px\"><can"
+    "vas width=480 height=300 style=\"width:100%\"></canvas></div><div style=\"display:grid;width:200px\"><canvas width=480 height="
+    "300 style=\"max-width:100%\"></canvas></div><a><div style=\"height:9px\"></div></a><a><span style=\"float:left\">x</span></a>';j"
+    "=z.querySelectorAll('canvas,a');for(i=0;i<j.length;i++){b=j[i].getBoundingClientRect();o.push(b.width+'x'+b.height)}fetch("
+    "U+'boxes?v='+encodeURIComponent(o.join('|')))}"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

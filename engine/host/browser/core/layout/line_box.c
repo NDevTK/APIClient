@@ -3800,6 +3800,8 @@ static bool lb_inline_fragments_ask(lxb_dom_element_t *el, bool boxes, lxb_dom_e
 
                     frags[nf].block_start = css_px_sub(css_px_sub(own, css_font_ascent_px(content)), before);
                     frags[nf].block_end = css_px_add(css_px_add(own, css_font_descent_px(content)), after);
+                    /* On a line box §9.4.2 treats as not existing Chrome 159.0.8154.112 gives it no height either. */
+                    if (!facts[i].exists) frags[nf].block_start = frags[nf].block_end = top;
                 }
                 nf++;
             }

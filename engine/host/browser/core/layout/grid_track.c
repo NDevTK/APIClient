@@ -63,12 +63,24 @@ static size_t gt_item_index(lxb_dom_element_t *container, lxb_dom_element_t *ite
    chose. Absence shows as a replaced grid item forcing a column with a fixed max wider than that max. */
 static CssPx gt_content_size_suggestion(lxb_dom_element_t *item, const CssPx *area_max)
 {
+    static const char *const SIZE[2] = { "width", "max-width" };
     ReplacedElement rep = replaced_element_of(item);
     CssPx m, mx;
 
     /* A replaced item's is its transferred size suggestion, else its content size suggestion (used_value.h). */
     if (rep.replaced) {
         m = used_value_replaced_content_based_minimum(item, &rep, false);
+        /* css-grid-2 §6.6: a compressible replaced element's suggestion "is capped by" its preferred and maximum sizes, of
+           which "any indefinite percentages ... are resolved against zero". */
+        for (int i = 0; i < 2; i++) {
+            CssLength size = css_computed_length(item, SIZE[i]);
+
+            if (size.kind != CSS_LENGTH_PERCENTAGE && size.kind != CSS_LENGTH_CALCULATED) continue;
+            mx = css_length_resolve_pct(size, css_px(0.0));
+            if (css_computed_keyword_is(item, "box-sizing", CSS_KEYWORD_BORDER_BOX))
+                mx = css_px_sub(mx, intrinsic_border_padding(item, INTRINSIC_AXIS_HORIZONTAL));
+            m = css_px_min(m, css_px_max(mx, css_px(0.0)));
+        }
     } else {
         IntrinsicInlineSizes edges = { css_px(0.0), css_px(0.0) };
         bool through;
