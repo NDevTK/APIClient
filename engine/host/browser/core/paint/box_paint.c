@@ -150,8 +150,12 @@ typedef struct {
 static void bp_inline_shift(lxb_dom_element_t *box, lxb_dom_element_t *style, CssPx out[2])
 {
     CssPx in[2], at[2];
+    lxb_dom_element_t *between = box;
 
     flow_inline_shift(box, style, out);
+    /* `style`'s own shift is the content's origin's; only a sticky inline box between the two adds to it. */
+    while (between != NULL && between != style && !sticky_position_is(between)) between = css_parent_element(between);
+    if (between == NULL || between == style) return;
     sticky_position_shift(box, in);
     sticky_position_shift(style, at);
     for (int a = 0; a < 2; a++) out[a] = css_px_add(out[a], css_px_sub(in[a], at[a]));
