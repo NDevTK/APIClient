@@ -1116,18 +1116,23 @@ impl EngineProcess {
         }
     }
 
-    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels. A frame is
-    /// immutable, so one whose serial was already taken need not be read again.
-    pub fn qjs_paint_serial(&mut self, doc: Option<&str>) -> Result<FrameMark, EngineFailure> {
+    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels, and the
+    /// document's title as JSON. A frame is immutable, so one whose serial was already taken need not be read again.
+    pub fn qjs_paint_serial(
+        &mut self,
+        doc: Option<&str>,
+    ) -> Result<(FrameMark, String), EngineFailure> {
         let line = self.bytes_call(Call::PaintSerial(
             doc.unwrap_or_default().as_bytes().to_vec(),
         ))?;
-        FrameMark::parse(&line).ok_or_else(|| {
-            EngineFailure(format!(
-                "qjs_paint_serial answered {:?}, no frame's mark",
-                String::from_utf8_lossy(&line)
-            ))
-        })
+        FrameMark::parse(&line)
+            .map(|(mark, title)| (mark, title.to_owned()))
+            .ok_or_else(|| {
+                EngineFailure(format!(
+                    "qjs_paint_serial answered {:?}, no frame's mark",
+                    String::from_utf8_lossy(&line)
+                ))
+            })
     }
 
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.
