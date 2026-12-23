@@ -357,16 +357,6 @@ static bool es_into_view_visit(ElementScrollingIntoView *w, const EsBox *b, cons
     return false;
 }
 
-/* Begin the descendant walk of the open box's scrolling area on `m->axis`; the viewport's row walks over its
-   initial containing block, the box's extent. */
-static void es_area_begin(ElementScrollingMeasure *m)
-{
-    bool vertical = m->axis == ES_Y;
-
-    if (m->box.el != NULL) scrolling_area_walk_element(&m->area, m->box.el, vertical);
-    else                   scrolling_area_walk_viewport(&m->area, m->doc, m->box.extent[m->axis], vertical);
-}
-
 bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_element_t *el)
 {
     JSContext *dctx;
@@ -387,7 +377,6 @@ bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_e
     es_box_open_element(el, dctx, &m->box);
     m->doc = lxb_dom_interface_node(el->node.owner_document);
     m->axis = ES_X;
-    es_area_begin(m);
     return true;
 }
 
@@ -404,37 +393,29 @@ bool element_scrolling_measure_viewport_ask(ElementScrollingMeasure *m, JSContex
     m->doc = lxb_dom_interface_node(root->owner_document);
     es_box_open_viewport(m->doc, dctx, &m->box);
     m->axis = ES_X;
-    es_area_begin(m);
     return true;
 }
 
-/* The walk folds boxes until the drive spends its work (REST_UNIT_LAYOUT_WORK), each fold charging its node, and
-   the bracket measures the unit against the slice. */
+/* The area is a question of the layout, computed until the drive spends its work (REST_UNIT_LAYOUT_WORK) and asked again,
+   and the bracket measures the unit against the slice. */
 bool element_scrolling_measure_next(ElementScrollingMeasure *m)
 {
-    DCHECK(m->axis <= ES_Y, "a scrolling box's measurement was continued after both axes were measured");
-    if (!scrolling_area_walk_done(&m->area)) {
-        LayoutJobDrive d;
+    LayoutJobDrive d;
+    CssPx area = css_px(0.0);
+    bool done = false;
 
-        /* The step is the walk's drive: a node whose origin answers "not yet" leaves its questions suspended,
-           and each activation computes them first, up to the drive's work, then retries the node. */
-        rest_unit_begin(REST_UNIT_LAYOUT_WORK);
-        (void)layout_job_drive_begin_resting(&d);
-        while (!scrolling_area_walk_done(&m->area) && block_flow_drive_deferred(&d)) {
-            (void)scrolling_area_walk_step(&m->area);
-            if (layout_job_drive_spent(&d)) break;
-        }
-        layout_job_drive_end(&d);
-        rest_unit_end();
-        return true;
-    }
+    DCHECK(m->axis <= ES_Y, "a scrolling box's measurement was continued after both axes were measured");
+    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
+    (void)layout_job_drive_begin_resting(&d);
+    while (!done && block_flow_drive_deferred(&d))
+        done = m->box.el != NULL ? scrolling_area_element_ask(m->box.el, m->axis == ES_Y, &area)
+                                 : scrolling_area_viewport_ask(m->doc, m->axis == ES_Y, &area);
+    layout_job_drive_end(&d);
+    rest_unit_end();
+    if (!done) return true;
     /* The viewport's area is the bare number core/frame/viewport.c answers. */
-    m->box.area[m->axis] = m->box.el != NULL ? scrolling_area_walk_extent(&m->area)
-                                             : css_px(scrolling_area_walk_extent(&m->area).px);
-    m->axis++;
-    if (m->axis > ES_Y) return false;
-    es_area_begin(m);
-    return true;
+    m->box.area[m->axis] = m->box.el != NULL ? area : css_px(area.px);
+    return ++m->axis <= ES_Y;
 }
 
 bool element_scrolling_has_overflow(const ElementScrollingMeasure *m)
@@ -522,7 +503,6 @@ bool element_scrolling_measure_open(ElementScrollingMeasure *m, lxb_dom_element_
     else            es_box_open_viewport(doc, dctx, &m->box);
     m->doc = doc;
     m->axis = ES_X;
-    es_area_begin(m);
     return true;
 }
 

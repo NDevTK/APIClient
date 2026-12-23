@@ -30,7 +30,7 @@
 
 typedef enum { LJ_COMPUTING = 1, LJ_SUSPENDED } LjState;
 
-/* `staged` is whether `cur` holds the stack walk's last step boundary, and `resumed` whether the body's current run
+/* `staged` is whether `cur` holds the body's walk at its last step boundary, and `resumed` whether the body's current run
    took it back or staged it. `ctx` is the sizing context the question was asked in, which its body runs in wherever a drive
    computes it; `outer` is the context the job returns to when the body answers or suspends, and `v` which of the question's
    memo slots is its own. `reads` is what the body's runs asked of the context (core/layout/sizing_context.h). */
@@ -41,7 +41,7 @@ typedef struct {
     SizingContext  ctx, outer;
     unsigned       v;
     SizingReads    reads;
-    LayoutBfCursor cur;
+    LayoutWalkCursor cur;
 } LjEntry;
 
 /* One memo slot, live when `gen` equals its job's. `open` is whether its question is on the stack, which is what an
@@ -1576,29 +1576,29 @@ void layout_job_body_run(LayoutQuestion q, size_t at, LayoutBody body)
     else lj_suspend(job, at);
 }
 
-/* The entry of the running body, a CSS 2.1 §9.4.1 stack of `el`. */
-static LjEntry *lj_body(LayoutJob *job, const lxb_dom_element_t *el)
+/* The entry of the running body, whose question is `kind`'s about `el`. */
+static LjEntry *lj_body(LayoutJob *job, LayoutQuestionKind kind, const lxb_dom_element_t *el)
 {
     LjEntry *e;
 
-    DCHECK(layout_job_body_open(), "a stack walk was staged or resumed with no body running");
+    DCHECK(layout_job_body_open(), "a walk was staged or resumed with no body running");
     e = &job->stack[job->run->at];
-    DCHECK(e->state == LJ_COMPUTING && e->q.kind == LAYOUT_Q_BF_WALK && e->q.element == el,
-           "a stack walk ran under a body that is not the CSS 2.1 §9.4.1 stack of the element it walks");
+    DCHECK(e->state == LJ_COMPUTING && e->q.kind == kind && e->q.element == el,
+           "a walk ran under a body whose question is another kind's, or about another element");
     return e;
 }
 
-void layout_job_bf_stage(const lxb_dom_element_t *el, const LayoutBfCursor *c)
+void layout_job_walk_stage(LayoutQuestionKind kind, const lxb_dom_element_t *el, const LayoutWalkCursor *c)
 {
-    LjEntry *e = lj_body(lj_current(), el);
+    LjEntry *e = lj_body(lj_current(), kind, el);
 
     e->cur = *c;
     e->staged = e->resumed = true;
 }
 
-bool layout_job_bf_resume(const lxb_dom_element_t *el, LayoutBfCursor *c)
+bool layout_job_walk_resume(LayoutQuestionKind kind, const lxb_dom_element_t *el, LayoutWalkCursor *c)
 {
-    LjEntry *e = lj_body(lj_current(), el);
+    LjEntry *e = lj_body(lj_current(), kind, el);
 
     if (!e->staged) return false;
     *c = e->cur;
@@ -1606,12 +1606,12 @@ bool layout_job_bf_resume(const lxb_dom_element_t *el, LayoutBfCursor *c)
     return true;
 }
 
-bool layout_job_bf_step(void)
+bool layout_job_walk_step(void)
 {
     LayoutJob *job = lj_current();
 
     DCHECKF(layout_job_body_open() && job->run->at + 1 == job->n,
-            "a stack walk took a box on a stack of %zu whose top is not the running body", job->n);
+            "a walk took a step on a stack of %zu whose top is not the running body", job->n);
     return !lj_quota_spent(job);
 }
 

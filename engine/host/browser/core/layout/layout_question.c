@@ -62,7 +62,8 @@ static bool px_all_same(const CssPx *a, const CssPx *b, size_t n)
 bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const LayoutAnswer *b)
 {
     switch (kind) {
-    case LAYOUT_Q_USED_VALUE_PX:   return layout_example_same(a->px, b->px);
+    case LAYOUT_Q_USED_VALUE_PX:
+    case LAYOUT_Q_SCROLLING_AREA:  return layout_example_same(a->px, b->px);
     case LAYOUT_Q_UV_SIZED:
         return layout_example_same(a->sized.used, b->sized.used) && a->sized.substituted == b->sized.substituted &&
                (!a->sized.substituted || layout_example_same(a->sized.len, b->sized.len));
