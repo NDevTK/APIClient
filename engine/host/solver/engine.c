@@ -407,6 +407,7 @@ static void host_send_key_free(ReplyRecordKey *k);
 static char *refused_req_name(JSContext *ctx, JSValueConst e)
 {
     ReplyRecordKey k;
+    ThreadWorkAnalysis span;
     JSValue ov;
     const char *op;
     char *out;
@@ -416,13 +417,9 @@ static char *refused_req_name(JSContext *ctx, JSValueConst e)
     op = JS_ToCString(ctx, ov);
     CHECK(op != NULL, "engine: OOM naming a refused send");
     /* What it is called by is the engine's own reading, which retires nothing of the path. */
-    APICLIENT_UNPRICED_BLOCK {
-        ThreadWorkAnalysis span;
-
-        thread_work_analysis_begin(&span);
-        host_send_key(ctx, op, &k);
-        thread_work_analysis_end(&span);
-    }
+    thread_work_analysis_begin(&span);
+    host_send_key(ctx, op, &k);
+    thread_work_analysis_end(&span);
     out = reclaim_malloc(strlen(k.method) + strlen(k.url) + 2);
     CHECK(out != NULL, "engine: OOM naming a refused send");
     sprintf(out, "%s %s", k.method, k.url);
