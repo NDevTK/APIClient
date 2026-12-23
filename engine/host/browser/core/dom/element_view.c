@@ -1276,7 +1276,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         }
     }
     while (s->measures && block_flow_drive_deferred(&d)) {
-        if (s->viewport ? scroll_bars_window_extent_ask(lxb_dom_interface_node(el->node.owner_document), vertical, &px)
+        if (s->viewport ? scroll_bars_window_client_ask(lxb_dom_interface_node(el->node.owner_document), vertical, &px)
                         : ev_client_extent_ask(el, vertical, &px)) {
             done = true;
             break;

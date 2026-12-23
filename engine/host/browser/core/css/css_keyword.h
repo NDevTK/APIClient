@@ -188,6 +188,7 @@
     X(INTER_WORD,         "inter-word") \
     X(INTER_CHARACTER,    "inter-character") \
     X(STABLE,             "stable") \
+    X(STABLE_BOTH_EDGES,  "stable both-edges") \
     X(PRESERVE,           "preserve") \
     X(PRESERVE_BREAKS,    "preserve-breaks") \
     X(BREAK_SPACES,       "break-spaces") \
@@ -304,6 +305,7 @@ typedef enum {
     CSS_KEYWORDS_IMAGE_RENDERING,
     CSS_KEYWORDS_OBJECT_FIT,
     CSS_KEYWORDS_SCROLLBAR_WIDTH,
+    CSS_KEYWORDS_SCROLLBAR_GUTTER,
     CSS_KEYWORDS_RESIZE,
     CSS_KEYWORDS_TEXT_RENDERING,
     CSS_KEYWORDS_TRANSFORM_BOX,
