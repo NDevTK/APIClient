@@ -100,6 +100,24 @@ static CssPx gt_content_size_suggestion(lxb_dom_element_t *item, const CssPx *ar
     return m;
 }
 
+/* The inner size `item`'s minimum contribution reads of a declared minimum size, `surround` being its border and padding on
+   the axis: a percentage of it is cyclic through the grid area, and css-sizing-3 §5.2.1 "Intrinsic Contributions of
+   Percentage-Sized Boxes" resolves one against zero. False where it is `auto`. */
+static bool gt_declared_minimum(lxb_dom_element_t *item, bool vertical, CssPx surround, CssPx *out)
+{
+    const char *name = vertical ? "min-height" : "min-width";
+    CssLength m = css_computed_length(item, name);
+    CssPx px;
+
+    if (m.kind == CSS_LENGTH_KEYWORD)
+        return intrinsic_declared_sizing_px(item, vertical ? INTRINSIC_AXIS_VERTICAL : INTRINSIC_AXIS_HORIZONTAL, name,
+                                            CSS_KEYWORD_AUTO, out);
+    px = m.kind == CSS_LENGTH_ABSOLUTE ? m.px : css_length_resolve_pct(m, css_px(0.0));
+    if (css_computed_keyword_is(item, "box-sizing", CSS_KEYWORD_BORDER_BOX)) px = css_px_sub(px, surround);
+    *out = css_px_max(px, css_px(0.0));
+    return true;
+}
+
 /* css-sizing-3 §3.2's `min-content` and `max-content` are sizes of the box alone, so an item declaring one does
    not depend on its containing block and contributes its min-content contribution; `fit-content` clamps by the
    stretch fit into the containing block, so it does, and takes the used-minimum arm with `auto` and a
@@ -120,49 +138,42 @@ static CssPx gt_minimum_contribution(lxb_dom_element_t *item, IntrinsicInlineSiz
         DFAILF("%s has a `width` keyword outside css-sizing-3 §3.2's `auto` and intrinsic three, whose css-grid-1 "
                "§11.5 minimum contribution is not built. BUILD the keyword's preferred size first",
                box_subject(item, buf, sizeof buf));
-    if (!intrinsic_declared_sizing_px(item, INTRINSIC_AXIS_HORIZONTAL, "min-width", CSS_KEYWORD_AUTO, &m))
+    if (!gt_declared_minimum(item, false, intrinsic_border_padding(item, INTRINSIC_AXIS_HORIZONTAL), &m))
         m = scroll_container_is(item) || !content_based ? css_px(0.0) : gt_content_size_suggestion(item, area_max);
     used.min_content = m;
     used.max_content = m;
     return intrinsic_outer_contribution(item, used).min_content;
 }
 
-/* The row's twin of `gt_minimum_contribution`'s inner size, for an item `content` tall whose height behaves as auto. */
-static CssPx gt_row_minimum(lxb_dom_element_t *item, CssPx content, bool content_based, const CssPx *area_max)
+/* The row's twin of `gt_minimum_contribution`, for an item whose height behaves as auto, whose margins sum to `margins` and
+   whose content makes its border box `outer` tall. */
+static CssPx gt_row_minimum(lxb_dom_element_t *item, CssPx outer, CssPx margins, bool content_based, const CssPx *area_max)
 {
-    CssPx m, around;
+    CssPx surround = item_edges_border_padding(item, true), m;
 
-    if (intrinsic_declared_sizing_px(item, INTRINSIC_AXIS_VERTICAL, "min-height", CSS_KEYWORD_AUTO, &m)) return m;
-    if (scroll_container_is(item) || !content_based) return css_px(0.0);
-    if (area_max == NULL) return content;
-    around = css_px_add(css_px_add(used_value_border_edge_from_content_px(item, css_px(0.0), true),
-                                   item_edges_wrapper_extent(item, true)),
-                        css_px_add(used_value_px(item, "margin-top"), used_value_px(item, "margin-bottom")));
-    return css_px_min(content, css_px_max(css_px_sub(*area_max, around), css_px(0.0)));
+    if (gt_declared_minimum(item, true, surround, &m)) outer = css_px_add(m, surround);
+    else if (scroll_container_is(item) || !content_based) outer = surround;
+    else if (area_max != NULL) outer = css_px_min(outer, css_px_max(css_px_sub(*area_max, margins), surround));
+    return css_px_add(outer, margins);
 }
 
 /* One item's contributions to its row (§11.5): `*minimum`, and `*content` for its min-content and max-content ones, which are
    one size. The item is a block container whose min-content and max-content block sizes are both its automatic block size
    (css-sizing-3 §5.1 "Intrinsic Sizes"), measured at its used column width. A percentage among the item's block-axis sizes
    is cyclic here, and css-sizing-3 §5.2.1 "Intrinsic Contributions of Percentage-Sized Boxes" treats a preferred or
-   maximum one as its initial value and resolves a minimum one against zero: the row context this runs in
-   gives the item's grid area no block size, so used_value.c's percentage arms answer both. A `calc()`
-   minimum mixing a length is refused by name. False is "not yet". */
+   maximum one as its initial value, as used_value.c does in the row context this runs in, which gives the item's grid area
+   no block size, and resolves a minimum one against zero (`gt_declared_minimum`). False is "not yet". */
 static bool gt_row_contribution_ask(lxb_dom_element_t *item, bool content_based, const CssPx *area_max, GridContribution *out)
 {
     static const char *const SIZES[] = { "height", "min-height", "max-height" };
     ReplacedElement rep;
-    CssPx content, unused, least, around;
+    CssPx content, unused, outer, margins;
     char buf[160];
     size_t i;
 
     for (i = 0; i < sizeof SIZES / sizeof SIZES[0]; i++) {
         CssLength l = css_computed_length(item, SIZES[i]);
 
-        if (l.kind == CSS_LENGTH_CALCULATED && strcmp(SIZES[i], "min-height") == 0)
-            DFAILF("%s is a grid item with a `calc()` `min-height`, which css-sizing-3 §5.2.1 resolves against "
-                   "zero in its row's contribution. BUILD that resolution for a math function",
-                   box_subject(item, buf, sizeof buf));
         if (l.kind == CSS_LENGTH_KEYWORD && l.keyword != CSS_KEYWORD_AUTO && l.keyword != CSS_KEYWORD_NONE)
             DFAILF("%s is a grid item with an intrinsic `%s` keyword, whose row contribution is not built. BUILD "
                    "css-sizing-3 §3.2's keyword in the row sizing",
@@ -182,12 +193,12 @@ static bool gt_row_contribution_ask(lxb_dom_element_t *item, bool content_based,
     }
     /* A table item's wrapper holds its captions outside the table box (core/layout/item_edges.h). */
     if (!item_edges_ask(item)) return false;
-    least = rep.replaced || !used_value_height_behaves_as_auto(item) ? content
-                                                                     : gt_row_minimum(item, content, content_based, area_max);
-    around = css_px_add(item_edges_wrapper_extent(item, true),
-                        css_px_add(used_value_px(item, "margin-top"), used_value_px(item, "margin-bottom")));
-    out->minimum = css_px_add(used_value_border_edge_from_content_px(item, least, true), around);
-    out->min_content = out->max_content = css_px_add(used_value_border_edge_from_content_px(item, content, true), around);
+    outer = css_px_add(used_value_border_edge_from_content_px(item, content, true), item_edges_wrapper_extent(item, true));
+    margins = css_px_add(used_value_px(item, "margin-top"), used_value_px(item, "margin-bottom"));
+    out->minimum = rep.replaced || !used_value_height_behaves_as_auto(item)
+                       ? css_px_add(outer, margins)
+                       : gt_row_minimum(item, outer, margins, content_based, area_max);
+    out->min_content = out->max_content = css_px_max(css_px_add(outer, margins), out->minimum);
     return true;
 }
 
@@ -439,6 +450,7 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
        max-content constraint its §5.2 auto size is defined by. */
     if (constraint == GRID_SIZING_AVAILABLE) {
         if (vertical && grid_explicit_tracks_height_is_indefinite(container)) {
+            g->constraint = GRID_SIZING_MAX_CONTENT;
             g->min_definite = gt_inner_limit(container, "min-height", &g->min_avail) && g->min_avail.px > 0.0;
             g->max_definite = gt_inner_limit(container, "max-height", &g->max_avail);
         } else {
