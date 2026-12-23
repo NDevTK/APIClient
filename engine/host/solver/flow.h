@@ -2796,6 +2796,8 @@ int64_t flow_frameless_work_lifetime(void);
    path does not retire: what a search for code to drive read in one activation (engine.c's engine_orphan_take), and a
    fork. The shares are of the thread, which both hold. */
 void flow_share_spent(int64_t units);
+/* What `s` was charged, replays included, over the process. */
+int64_t flow_share_work(FlowShare s);
 /* What the shares were charged together but for replays, over the process. */
 int64_t flow_share_new_work(void);
 int64_t flow_charged_work_lifetime(void);

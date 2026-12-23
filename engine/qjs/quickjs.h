@@ -4131,6 +4131,7 @@ typedef struct {
     int64_t bodies, bodies_ran, sites, hit, skipped, unrun;
 } JSNetSiteCensus;
 JS_EXTERN void     JS_NetSiteCensus(JSRuntime *rt, JSNetSiteCensus *out);
+JS_EXTERN uint64_t JS_NetSitesHit(JSRuntime *rt);   /* the census's `hit_ever`, with no walk */
 /* Where a parked flow stands relative to those sites. `frames` counts the frames on its stack that execute a
    body and hold a pc; `frames_ahead` those whose body holds an unreached site at or after that pc;
    `top_ahead` says the deepest counted frame is one, and `top_bytes` is its bytecode distance to that site.

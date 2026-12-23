@@ -27,7 +27,8 @@
 #include "solver/dom_cow.h"   /* the DOM half of the swap census — see result_swap_json */
 #include "solver/driven_function.h"
 #include "solver/gap_report.h"   /* `_instanceGaps`: the DFAIL sites this instance crossed */
-#include "solver/decide.h"    /* …and which predicate grew the frontier — see decide_fork_json */
+#include "solver/observed_scripts.h"
+#include "solver/decide.h"
 #include "solver/absent.h"    /* …and which names a standard owns this realm answered with silence */
 #include "solver/source_cut.h" /* …and the snapshots first reads left, which candidates forked from */
 /* …and what the order above them was denominated in, which decides whether two of these documents may be
@@ -2344,6 +2345,7 @@ void result_census_free(ResultCensus *c) {
    time, so no member is flattened. */
 int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, ResultRows rows) {
     JsonBuf eps = JSON_BUF_AT_REST;
+    JsonBuf scripts = JSON_BUF_AT_REST;   /* solver/observed_scripts.h */
     JsonBuf sinks = JSON_BUF_AT_REST;
     JsonBuf refires = JSON_BUF_AT_REST;
     /* The routed posts this sender made whose messages held unknowns (solver/post_index.h). */
@@ -2423,7 +2425,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     if (!c) ok &= result_swap_json(&swap);
     if (!c) ok &= decide_fork_json(&forkAt);
     ok &= absent_json(&absent) & decide_observed_splits_json(&splits) & decide_observed_left_json(&left);
-    ok &= quantum_json(&quantum);
+    ok &= quantum_json(&quantum) & observed_scripts_json(&scripts, ctx);
     ok &= novelty_json(&novelty);
     ok &= gap_report_json(&gaps);
     if (ok) ok &= driven_functions_json(&driven, (const JsonBuf *const[]){ &eps, &facts, &sinks, &posts }, 4);
@@ -2439,7 +2441,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&env); json_buf_free(&observed);
         json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
-        json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
+        json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left); json_buf_free(&scripts);
         json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps); json_buf_free(&driven);
         json_buf_lose(doc);
         return 0;
@@ -2533,7 +2535,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                                               &errsExplored, &posts, &env,
                                               &observed, &driven, &gaps,
                                               &scensus, &layoutm, &concolicm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
-                                              &absent, &splits, &left, &novelty, &quantum };
+                                              &absent, &splits, &left, &scripts, &novelty, &quantum };
         json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"facts\":%s,\"sets\":%s,\"fetchCallSites\":%s,"
                              "\"securitySinks\":%s,"
                              /* …and the re-fires of recipes this instance was handed (solve_refires_json). */
@@ -2641,6 +2643,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              /* …and the values with no example the page's own run split over (solver/decide.h). */
                              "\"_observedSplits\":%s,"
                              "\"_observedLeft\":%s,"
+                             "\"_observedScripts\":%s,"
                              /* …and what the render spent on geometry: lifetime counters of this agent, every one
                                 differenceable. `childTopAsks` counts asks for a box's position under CSS 2.1
                                 §9.4.1 "Block formatting contexts", `childTopServed` those
@@ -2708,7 +2711,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
-                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      place.asks, place.served, place.walks, place.placements,
                      place.origin_asks, place.origin_served, place.origin_derived,
                      casc.asks_life, casc.served_life, casc.resolved_life,
@@ -2729,7 +2732,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&env); json_buf_free(&observed);
     json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
-    json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
+    json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left); json_buf_free(&scripts);
     json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps); json_buf_free(&driven);
     return !doc->lost;
 }

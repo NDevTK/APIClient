@@ -4,6 +4,7 @@
 #include "core/json_buf.h"
 #include "solver/compose.h"
 #include "solver/flow.h"
+#include "solver/observed_scripts.h"
 #include "check.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -156,6 +157,7 @@ void novelty_credit(NoveltyKind kind, int novel) {
     if (!novel) { g_unpaid[kind]++; return; }
     g_paid[kind]++;
     g_life[kind].paid++;
+    if (flow_running() != NULL) observed_scripts_found(kind);
     {
         /* One credit event seen from both ledgers: the flow ledger's paid value moves by exactly what this site
            counts as landed. */
