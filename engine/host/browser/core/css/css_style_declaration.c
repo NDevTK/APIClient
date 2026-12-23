@@ -3523,6 +3523,16 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "fieldset", "padding-block-start", "0.35em" },  { "fieldset", "padding-block-end", "0.625em" },
     { "fieldset", "padding-inline-start", "0.75em" }, { "fieldset", "padding-inline-end", "0.75em" },
     { "legend", "padding-inline-start", "2px" },      { "legend", "padding-inline-end", "2px" },
+    /* HTML §15.3.4 "Phrasing content"'s decorations, slants, colours and shifts, with §15.3.3's `address`. Its
+       `line-height: normal` for `sub` and `sup` is absent, as from Chrome 159.0.8154.112's sheet: in a 40px line both
+       compute 40px there. `abbr[title]` is cssd_ua_abbreviation's. */
+    { "address", "font-style", "italic" }, { "cite", "font-style", "italic" }, { "dfn", "font-style", "italic" },
+    { "em", "font-style", "italic" },      { "i", "font-style", "italic" },    { "var", "font-style", "italic" },
+    { "ins", "text-decoration-line", "underline" },    { "u", "text-decoration-line", "underline" },
+    { "del", "text-decoration-line", "line-through" }, { "s", "text-decoration-line", "line-through" },
+    { "strike", "text-decoration-line", "line-through" },
+    { "mark", "background-color", "yellow" }, { "mark", "color", "black" },
+    { "sub", "baseline-shift", "sub" },       { "sup", "baseline-shift", "super" },
     /* HTML §15.3.1's FIRST RULE, entire: `area, base, basefont, datalist, head, link, meta, noembed, noframes,
        param, rp, script, style, template, title { display: none }`. Seven of the fourteen used to be here and
        seven were not, which is not a smaller stylesheet — it is a `<datalist>` this engine says generates a
@@ -3551,8 +3561,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        and which are TYPE selectors, so unlike §15.3.6's they are rows. Each value is css-fonts-4 §2.5 (Font size:
        the font-size property)'s `<relative-size>`, whose arm core/css/css_computed_value.c already carries —
        `css_relative_size_px` off the PARENT's computed size, which is what makes `smaller` inside `smaller`
-       compound the way a browser's does. The `line-height` half of the third rule is not here; the reason is
-       with the six heading rules below, beside the other declarations of §15.3.4 this table does not carry.
+       compound the way a browser's does.
        WITHOUT THESE THREE `<big>`, `<small>`, `<sub>` AND `<sup>` WERE LAID AND PAINTED AT BODY SIZE, which is
        the same defect as the headings' and is visible in the same picture. */
     { "big", "font-size", "larger" },   { "small", "font-size", "smaller" },
@@ -3612,6 +3621,14 @@ static bool cssd_ua_any_link(lxb_dom_element_t *el, const lxb_char_t *tag, size_
     if (lxb_dom_interface_node(el)->ns != LXB_NS_HTML) return false;
     if (!((taglen == 1 && tag[0] == 'a') || (taglen == 4 && memcmp(tag, "area", 4) == 0))) return false;
     return lxb_dom_element_has_attribute(el, (const lxb_char_t *)"href", 4);
+}
+
+/* HTML §15.3.4's `abbr[title], acronym[title] { text-decoration: dotted underline; }`. */
+static bool cssd_ua_abbreviation(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
+{
+    return lxb_dom_interface_node(el)->ns == LXB_NS_HTML &&
+           ((taglen == 4 && memcmp(tag, "abbr", 4) == 0) || (taglen == 7 && memcmp(tag, "acronym", 7) == 0)) &&
+           lxb_dom_element_has_attribute(el, (const lxb_char_t *)"title", 5);
 }
 
 /* Whether `el`'s `attr` attribute is present and an ASCII case-insensitive match for `want`, as an `[attr=want i]`
@@ -4159,37 +4176,9 @@ static unsigned cssd_ua_heading_level(lxb_dom_element_t *el, const lxb_char_t *t
            "offsets)'s level range have come apart — a computed heading level selected past the last row "   \
            "transcribed here, or selected one with no value in it")
 
-/* HTML §15.3.6 Sections and headings' SIX FONT-SIZE RULES, whose selector is `:heading(n)` — a pseudo-class and
- * therefore not a row of the type-name table, and NOT a selector this layer has to evaluate either, because
- * the LEVEL it selects on is an algorithm over the element alone. That is the same reason `[hidden]` and
- * `dialog:not([open])` are functions above rather than rows: what a `{tag, prop}` key cannot express and a
- * matcher is not needed for is a question asked of one element, which is exactly what these are.
- *
- * WHY THESE SIX AND NOT THE REST OF §15.3.6 AND §15.3.4, which is the whole of the judgement here and is the
- * test this file's own lead-in states — "The question to ask of a rendering-section declaration is therefore
- * not whether it is missing but whether anything READS the property, and where something does, the row is owed
- * rather than excused". `font-size` is read all the way to the rasterizer: core/css/css_computed_value.c's
- * `css_font_size_px` is what css-values-4 §6.1.1's advance measure scales a glyph's width by
- * (core/layout/text_run.c), what core/layout/line_box.c's used line height is derived from, and what
- * core/paint/box_paint.c writes into a glyph mark's `em` for core/paint/display_list_raster.c to size the
- * outline with. So a missing `font-size` row is not an absent declaration, it is every heading on every page
- * laid out and PAINTED at body size — which is what this engine did.
- *   §15.3.4's `cite, dfn, em, i, var { font-style: italic }` is DELIBERATELY ABSENT by that same test:
- *   `font-style` is carried by the cascade and read by nothing, since no installed family has an italic face
- *   (core/fonts/font_matching.h's residual). `font-weight` is read by face selection, so §15.3.6's
- *   `:heading { font-weight: bold }` is added beside the heading sizes and §15.3.4's and §15.3.8's are rows.
- *   `font-family` has its reader in core/fonts/font_matching.h, and §15.3.4's `code, kbd, samp, tt` rows are in
- *   the type table above.
- *   §15.3.4's `sub, sup { line-height: normal }` IS read (core/layout/line_box.c takes
- *   `css_used_line_height_px`) and is left for the next diff rather than excused: `normal` is that property's
- *   own initial value, so the row's whole effect is to STOP an inherited non-normal line height reaching a
- *   `<sub>`, which is a second property with a second value arm to verify and not a rider on this one.
- *   §15.3.3's MARGINS ARE NO LONGER ON THIS LIST — they are rows of the table above, and §15.3.6's own
- *   `margin-block` rules are the function directly below this one, which is what `margin-block` and
- *   `font-size` sharing a level and a selector makes possible. §15.3.7's are still absent and the reason is
- *   a different one, stated at the table.
- *
- */
+/* HTML §15.3.6 "Sections and headings"' font-size rules, whose selector is `:heading(n)`: a level is an algorithm over the
+   element alone, so it is asked here as `[hidden]` is and is no row of the type table. Its `margin-block` rules are the
+   function below. */
 static const char *cssd_ua_heading_font_size(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
 {
     /* §15.3.6, transcribed in the spec's own spelling. The index is the LEVEL minus one, so the table is a
@@ -4526,6 +4515,12 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
         css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? link : "LinkText");
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     "underline");
+    }
+    if (cssd_ua_abbreviation(el, tag, n)) {
+        css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
+                                    "underline");
+        css_cascaded_style_add_held(s, "text-decoration-style", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
+                                    "dotted");
     }
     cursor = cssd_ua_cursor(el, tag, n);
     if (cursor != NULL) css_cascaded_style_add_held(s, "cursor", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, cursor);
