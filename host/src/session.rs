@@ -79,7 +79,7 @@ use crate::fetch::{
 use crate::gap_list::GapList;
 use crate::level1::{self, Level1, Pick};
 use crate::navigation_controller::{
-    Application, Applied, NavigationController, NavigationId, Traversal,
+    Application, Applied, NavigationController, NavigationId, Source, Traversal,
 };
 use crate::notice::{
     self, Child, Create, Effect, HandedAct, Local, Open, PersonActNotice, Provision, RouteSeed,
@@ -368,6 +368,7 @@ fn navigation_request(
         cache_mode: CacheMode::Default,
         not_before,
         client: Some(client.record.clone()),
+        again: false,
         asker: role.into(),
         asks_redirects: false,
     }
@@ -834,6 +835,8 @@ struct PageView {
     page_loads: bool,
     /// The fetch of a navigation of the page's own, until it is answered.
     navigates: Option<FetchId>,
+    /// Who asked for each document a navigation of the page's own fetched, until the page goes on to it.
+    sources: BTreeMap<String, Source>,
     arriving: Option<Arriving>,
     /// The instance whose document the person navigated away from, until the navigation's document is seated:
     /// HTML §7.4.6.1 unloads the displayed document when the new one is applied, and a navigation that is not
@@ -2553,12 +2556,16 @@ impl Session {
     /// The person's navigation to `address`, under a reload's `cache_mode` (HTML §7.4.3 Reloading and traversing),
     /// as the window's session history began it (`navigation`).
     fn navigate(&mut self, seed: &str, cache_mode: CacheMode, navigation: Option<NavigationId>) {
+        let mut source = Source::default();
         if let Some(v) = &mut self.view {
             v.state(seed, true);
+            source = navigation.map_or(source, |id| v.history.source(id));
         }
-        let id = self
-            .zone
-            .begin(&mut self.net, pay::seed_request(seed, cache_mode), None);
+        let id = self.zone.begin(
+            &mut self.net,
+            pay::seed_request(seed, cache_mode, source),
+            None,
+        );
         self.waiting.insert(
             id,
             Then::Seed {
@@ -2614,6 +2621,7 @@ impl Session {
             title: String::new(),
             page_loads: false,
             navigates: None,
+            sources: BTreeMap::new(),
             arriving: None,
             leaving: None,
             check: None,
@@ -4116,6 +4124,7 @@ impl Session {
         }
         v.owed.clear();
         v.navigates = None;
+        v.sources.clear();
         v.history.document_left();
         self.discard_arriving();
         self.navigate(address, cache_mode, Some(id));
@@ -4468,7 +4477,11 @@ impl Session {
             return Ok(());
         }
         v.history
-            .loaded(handling, url)
+            .loaded(
+                handling,
+                url,
+                v.sources.remove(&document).unwrap_or_default(),
+            )
             .map_err(|why| EngineFailure(format!("history.load: {why}")))?;
         eprintln!(
             "[host] @PAGE {}",
@@ -4506,7 +4519,11 @@ impl Session {
             )));
         };
         v.history
-            .loaded(handling, &a.url)
+            .loaded(
+                handling,
+                &a.url,
+                v.sources.remove(&a.document).unwrap_or_default(),
+            )
             .map_err(|why| EngineFailure(format!("history.leave: {why}")))?;
         eprintln!(
             "[host] @PAGE {}",
@@ -4675,6 +4692,11 @@ impl Session {
                             && v.navigates == Some(id)
                         {
                             v.page_navigates(None);
+                            if let (Outcome::Response(a), Some(source)) =
+                                (&outcome, r.document().and_then(|d| v.sources.get_mut(d)))
+                            {
+                                source.referrer.clone_from(&a.referrer);
+                            }
                         }
                         let req = r.req();
                         let owed =
@@ -4753,11 +4775,13 @@ impl Session {
         navigation: Option<NavigationId>,
         outcome: Outcome,
     ) -> Result<(), EngineFailure> {
+        let mut led = false;
         if let Some(id) = navigation {
             let v = self
                 .view
                 .as_ref()
                 .expect("a window's navigation answers its view");
+            led = v.history.source(id).initiator.is_some();
             if !v.history.is_ongoing(id) {
                 eprintln!(
                     "[host] @NAVIGATIONABORTED {}",
@@ -4766,7 +4790,7 @@ impl Session {
                 return Ok(());
             }
         }
-        let doc = match pay::seed_document(seed, outcome) {
+        let doc = match pay::seed_document(seed, led, outcome) {
             Ok(doc) => doc,
             Err(why) if self.view.is_some() => {
                 return self.seat_error_document(seed, navigation, &why);
@@ -4931,6 +4955,7 @@ impl Session {
             headers: vec![(name, value)],
             header_block,
             body: crate::error_page::document(address, why),
+            referrer: None,
             record: record.clone(),
         };
         self.seat_root(&doc, record, Role::Person, false)
@@ -5287,10 +5312,7 @@ impl Session {
             &doc.header_block,
             b"N",
             b"none",
-            // Named residual. Not covered: the referrer of an entry the person goes back to or reloads, which its
-            // document state keeps (HTML §7.4.1.2) and the entries of navigation_controller.rs do not. Next diff keeps
-            // it there and sends the request with it. Absence shows as: document.referrer empty after Back.
-            b"-",
+            doc.referrer.as_deref().unwrap_or("-").as_bytes(),
         );
         // An opaque origin's document reads no cookie: HTML §3.1.4 Resource metadata management's cookie getter
         // throws a "SecurityError" DOMException for it.
@@ -5697,6 +5719,7 @@ impl Session {
                 continue;
             }
             let not_before = self.instances[i].asked_at(asked.clock);
+            let asker = self.reg.asker(at, asked.asker).map(|s| s.record.clone());
             match requests::answer(
                 &mut self.net,
                 &mut self.zone,
@@ -5712,13 +5735,20 @@ impl Session {
                 }
                 Asked::Fetching(id, r) => {
                     self.owed_reqs.insert((at, asked.req));
-                    let page = r.document().is_some_and(|d| {
+                    let page = r.document().filter(|d| {
                         matches!(
                             self.reg.navigable_of(at, d),
                             Some(Navigable::TopLevel(None))
                         )
                     });
-                    if page && let Some(v) = self.view.as_mut().filter(|v| v.root == Some(at)) {
+                    if let Some(document) = page
+                        && let Some(v) = self.view.as_mut().filter(|v| v.root == Some(at))
+                    {
+                        let source = Source {
+                            referrer: String::new(),
+                            initiator: asker,
+                        };
+                        v.sources.insert(document.to_owned(), source);
                         v.page_navigates(Some(id));
                     }
                     self.waiting.insert(id, Then::Rendezvous { at, r });
@@ -6548,7 +6578,7 @@ impl Session {
             .remove(&n)
             .expect("a picked route is one still waiting");
         let name = self.route_name(&r.address);
-        let mut request = pay::seed_request(&r.address, CacheMode::Default);
+        let mut request = pay::seed_request(&r.address, CacheMode::Default, Source::default());
         request.provenance = r.provenance;
         request.driven = r.driven;
         request.pinned = r.pinned;
