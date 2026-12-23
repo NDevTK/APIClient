@@ -1265,7 +1265,7 @@ static void tr_add_hyphen(TextRunMeasure *m, size_t i)
     {
         FontFallbackList faces;
         HarfBuzzShapeRequest q;
-        hb_feature_t features[FONT_FEATURES_MAX];
+        hb_feature_t *features;
         HarfBuzzGlyph *g;
         CssPx size = css_font_size_px(style);
         uint32_t cp = 0x2010;
@@ -1281,11 +1281,11 @@ static void tr_add_hyphen(TextRunMeasure *m, size_t i)
         q.font_size_px = size.px;
         q.script = USCRIPT_COMMON;
         q.rtl = css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL);
-        q.features = features;
-        q.feature_count = font_features_of(style, CSS_KEYWORD_NORMAL, features);
+        q.features = features = font_features_of(style, CSS_KEYWORD_NORMAL, &q.feature_count);
         q.map = SMALL_CAPS_KEEP_CASE;
         q.case_locale = "";
         n = harfbuzz_shaper_shape(&q, &cp, 1, 0, 1, &g);
+        lexbor_free(features);
         h->glyph_lo = (uint32_t)m->nglyphs;
         h->glyph_n = (uint32_t)n;
         tr_append_glyphs(m, g, n);
