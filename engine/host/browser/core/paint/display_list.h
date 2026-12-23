@@ -521,9 +521,10 @@ typedef struct {
     uint32_t          group_parent;
     uint8_t           group_unbounded;
     /* The SHADOW kind's index + 1 into the list's rounded rectangles, of the border box an outer shadow is cut out of or
-       the opening an inset one falls around; its blur radius; and which of the two it is. */
+       the opening an inset one falls around, and which of the two it is. */
     uint32_t          shadow_box;
     uint8_t           shadow_inset;
+    /* The blur radius of a SHADOW, and of a GLYPH or a PATH that is a text's shadow (css-text-decor-4 §4). */
     DisplayPx         blur;
     /* The PATH kind's index into the list's own paths. */
     uint32_t          path;

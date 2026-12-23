@@ -93,11 +93,25 @@
    of the properties this component models and must NOT be one whose computed value is a length — the two
    entries are split by the property's own `Computed value:` line (see the header above), and each crashes when
    asked the other's question rather than answering it in a shape that cannot carry the answer. */
-char *css_computed_value(lxb_dom_element_t *el, const char *name);
+char *css_computed_value_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_value(el, name) css_computed_value_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* css-contain-2 §2's computed `contain` of `el` as core/css/css_contain.h's set of containment types: `strict`
    and `content` are their expansions and `none` is the empty set. */
 unsigned css_computed_contain(lxb_dom_element_t *el);
+
+/* Which element's fonts a font-relative unit means (css-values-4 §6.1.1), a parse's storage for
+   css_computed_font_metrics. */
+typedef struct {
+    lxb_dom_element_t *el;
+    bool affecting;      /* the property is font-affecting: `em` and its like are the parent's */
+    bool lh_affecting;   /* or `line-height`, whose `lh` is the parent's too */
+} CssComputedFont;
+/* The metrics of `el` for a value of its property `name`; `slot` outlives them. */
+CssFontMetrics css_computed_font_metrics(CssComputedFont *slot, lxb_dom_element_t *el, const char *name);
+
+/* The computed value of the `<url>` `item` of `el`'s `property` (css-values-4 §4.5.1). OWNED. */
+char *css_computed_image_url(lxb_dom_element_t *el, const char *property, const char *item, size_t len);
 
 /* `n` of `unit` absolutized on `el`'s computed values, as in a property that affects no font: CSS Conditional 5
    §6.1's "relative length units ... in container query conditions are evaluated based on the computed values
@@ -233,7 +247,8 @@ char *css_computed_serialize(lxb_dom_element_t *el, CssPropertyId id);
    and the core/css/css_keyword.h ID, as specified. Nothing is owned. The answer is the element's
    computed style record's (core/css/css_computed_style.h), as `css_computed_line_height`'s and
    `css_computed_border_spacing`'s are. */
-CssLength css_computed_length(lxb_dom_element_t *el, const char *name);
+CssLength css_computed_length_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_length(el, name) css_computed_length_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* IS THAT COMPUTED LENGTH THE KEYWORD `keyword` — the question CSS 2.1 §10 "Visual formatting model details"'s
    rules ask of a length-valued property far oftener than they ask for its number. CSS 2.1 §10.3.3
@@ -246,15 +261,18 @@ CssLength css_computed_length(lxb_dom_element_t *el, const char *name);
    IT IS EXPORTED SO NO LAYOUT FILE SPELLS ITS OWN: the text entry, `css_computed_value`, aborts for a
    length-valued property rather than drop its environment fact, and a per-file copy of this test is one more
    place the keyword arm can be read as the whole of a computed length. */
-bool css_computed_length_is(lxb_dom_element_t *el, const char *name, CssKeyword keyword);
+bool css_computed_length_is_by(lxb_dom_element_t *el, CssPropertyId id, CssKeyword keyword);
+#define css_computed_length_is(el, name, keyword) css_computed_length_is_by((el), CSS_PROPERTY_ID_OF(name), (keyword))
 
 /* THE COMPUTED VALUE of a KEYWORD-shaped property on `el` — a row whose `Computed value:` line is "specified
    keyword" (core/css/css_property_id.h) — as its core/css/css_keyword.h ID, with CSS Cascade §7's defaulting
    applied. A declaration whose keyword is outside the row's set is invalid at computed-value time. */
-CssKeyword css_computed_keyword(lxb_dom_element_t *el, const char *name);
+CssKeyword css_computed_keyword_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_keyword(el, name) css_computed_keyword_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* Is it `keyword`? `keyword` must be in `name`'s set, which is asserted, for `css_computed_length_is`'s reason. */
-bool css_computed_keyword_is(lxb_dom_element_t *el, const char *name, CssKeyword keyword);
+bool css_computed_keyword_is_by(lxb_dom_element_t *el, CssPropertyId id, CssKeyword keyword);
+#define css_computed_keyword_is(el, name, keyword) css_computed_keyword_is_by((el), CSS_PROPERTY_ID_OF(name), (keyword))
 
 /* Does this component DERIVE `name`'s computed value from the cascade's specified value? */
 bool css_computed_models(const char *name);
@@ -327,7 +345,8 @@ bool css_computed_display_is(lxb_dom_element_t *el, CssKeyword k);
 /* One of css-align-3's six alignment properties' COMPUTED value on `el` (core/css/css_align.h): §7's defaulting
    and the property's grammar, with `justify-items`' `legacy` rule. A declaration outside the grammar is invalid
    at computed-value time. `name` must be one of the six rows. */
-CssAlign css_computed_align(lxb_dom_element_t *el, const char *name);
+CssAlign css_computed_align_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_align(el, name) css_computed_align_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* CSSOM §9's own split, per property. */
 typedef enum {
@@ -384,7 +403,8 @@ typedef struct {
 } CssStyleColor;
 
 /* The computed colour of the COLOR-shaped (core/css/css_property_id.h) `name` on `el`. */
-CssStyleColor css_computed_color(lxb_dom_element_t *el, const char *name);
+CssStyleColor css_computed_color_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_color(el, name) css_computed_color_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* css-inline-3 §5.1 "Line Spacing: the line-height property" — THE THIRD SHAPE A COMPUTED VALUE COMES IN, and
  * the reason this property gets an entry of its own rather than a row in either list above. §5.1's
@@ -434,6 +454,17 @@ typedef struct {
 
 /* §4.2's computed value on `el`, with CSS Cascade §7's defaulting applied (the property is inherited). */
 CssTabSize css_computed_tab_size(lxb_dom_element_t *el);
+
+/* css-text-4 §9.1 "First Line Indentation: the text-indent property"'s `[ <length-percentage> ] && hanging? &&
+   each-line?` on `el`, with CSS Cascade §7's defaulting applied (the property is inherited). A percentage "refers
+   to block container's own inline-axis inner size", which its consumer knows. */
+typedef struct {
+    CssLength length;
+    bool      hanging, each_line;
+} CssTextIndent;
+CssTextIndent css_computed_text_indent(lxb_dom_element_t *el);
+/* The keywords of a text-indent as they follow its length in a serialization. */
+const char *css_text_indent_keywords(CssTextIndent t);
 
 /* THE THREE TERMS CSS 2.2 §10.8 "Line height calculations: the 'line-height' and 'vertical-align' properties"
  * AND §10.8.1 "Leading and half-leading" ARE ARITHMETIC OVER, each for ONE element.

@@ -1812,6 +1812,17 @@ void flow_running_cascade_written(void)
     flow_running_layout_drop();
 }
 
+void flow_running_cascade_ink_written(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+    bool kept = layout_job_kept();
+
+    if (pc == NULL) return;
+    pc->cascade_inputs++;
+    if (kept) layout_job_restyled(g_running->layout);
+    else flow_running_layout_drop();
+}
+
 static void flow_layout_drop(Flow *f)
 {
     LayoutJob *job = f->layout;

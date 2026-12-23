@@ -1537,7 +1537,10 @@ bool css_length_parse(JSContext *realm, const CssFontMetrics *font, const char *
         *result = out;
         return true;
     }
-    while (*end != '\0' && isspace((unsigned char)*end)) end++;
+    if (isspace((unsigned char)*end)) {   /* white space ends a number, so no unit follows it */
+        while (*end != '\0' && isspace((unsigned char)*end)) end++;
+        if (*end != '\0') return false;
+    }
     if (*end == '\0') {
         /* css-values-4 §6 "Distance Units: the <length> type": "For zero lengths the unit identifier is
            optional". A unitless non-zero is not a `<length>`; a property whose grammar has a `<number>` arm
@@ -1589,7 +1592,10 @@ static bool css_len_is(const char *value, lxb_css_math_production_t want)
     /* The `(` is CSS Syntax's own one-character difference between a FUNCTION and an IDENT, and it is tested
        here so that `auto`, `none` and every other keyword answer without standing a tokenizer up. */
     if (end == p) return strchr(p, '(') != NULL && css_math_matches(p, strlen(p), want);
-    while (*end != '\0' && isspace((unsigned char)*end)) end++;
+    if (isspace((unsigned char)*end)) {
+        while (*end != '\0' && isspace((unsigned char)*end)) end++;
+        if (*end != '\0') return false;
+    }
     if (*end == '\0') return true;    /* §6's unitless zero; the parse above asserts on a unitless non-zero */
     if (*end == '%')
         /* §5.5's `<percentage>` is a SIBLING production of §6's `<length>` and never a `<length>`; it is one
