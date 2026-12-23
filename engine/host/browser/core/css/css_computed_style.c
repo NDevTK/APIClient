@@ -20,7 +20,18 @@
    value. A value's slot is the count of held ids below its own. */
 #define CCS_WORDS (((unsigned)CSS_PROPERTY_COUNT + 63u) / 64u)
 
+/* A custom property's name and computed value, held by every record that inherits it. */
+typedef struct {
+    unsigned refs;
+    bool     valid;       /* false is the guaranteed-invalid value */
+    uint64_t hash;        /* of the name */
+    size_t   value_at;    /* where in `text` the value begins; the name begins it */
+    char     text[];
+} CcsCustom;
+
 struct CssComputedStyle {
+    CcsCustom        **custom;   /* an open-addressed table of `ncustom` in `custom_cap` slots, a power of two; owned */
+    size_t             ncustom, custom_cap;
     lxb_dom_element_t *el;
     uint64_t           held[CCS_WORDS];
     uint64_t           deriving[CCS_WORDS];
@@ -88,8 +99,89 @@ void css_computed_style_free(CssComputedStyle *s)
         k++;
     }
     DCHECKF(k == s->n, "a computed style record holds %u values against %u held ids", s->n, k);
+    for (size_t i2 = 0; i2 < s->custom_cap; i2++)
+        if (s->custom[i2] != NULL && --s->custom[i2]->refs == 0) free(s->custom[i2]);
+    free(s->custom);
     free(s->value);
     free(s);
+}
+
+static uint64_t ccs_hash(const char *name)
+{
+    uint64_t h = 0xcbf29ce484222325u;
+
+    for (; *name != '\0'; name++) h = (h ^ (unsigned char)*name) * 0x100000001b3u;
+    return h;
+}
+
+/* The slot of `name` in `s`'s table, or the empty one it would take. */
+static CcsCustom **ccs_custom_slot(const CssComputedStyle *s, uint64_t hash, const char *name)
+{
+    size_t i = (size_t)hash & (s->custom_cap - 1);
+
+    while (s->custom[i] != NULL && !(s->custom[i]->hash == hash && strcmp(s->custom[i]->text, name) == 0))
+        i = (i + 1) & (s->custom_cap - 1);
+    return &s->custom[i];
+}
+
+bool css_computed_style_custom(lxb_dom_element_t *el, const char *name, const char **text)
+{
+    const CssComputedStyle *s = css_cascade_pass_style(el);
+    const CcsCustom *c;
+
+    DCHECK(s != NULL, "a custom property was asked outside a computed style hold, so no record could hold it");
+    if (s->custom_cap == 0) return false;
+    c = *ccs_custom_slot(s, ccs_hash(name), name);
+    if (c == NULL) return false;
+    *text = c->valid ? c->text + c->value_at : NULL;
+    return true;
+}
+
+static void ccs_custom_hold(CssComputedStyle *s, CcsCustom *c)
+{
+    CcsCustom **slot;
+
+    if (2 * (s->ncustom + 1) > s->custom_cap) {
+        CcsCustom **old = s->custom;
+        size_t cap = s->custom_cap, i;
+
+        s->custom_cap = cap != 0 ? 2 * cap : 8;
+        s->custom = lexbor_calloc(s->custom_cap, sizeof *s->custom);
+        CHECK(s->custom != NULL, "css-computed-style-oom: an element's custom properties could not grow");
+        for (i = 0; i < cap; i++)
+            if (old[i] != NULL) *ccs_custom_slot(s, old[i]->hash, old[i]->text) = old[i];
+        free(old);
+    }
+    slot = ccs_custom_slot(s, c->hash, c->text);
+    if (*slot != NULL) {
+        DCHECKF((*slot)->valid == c->valid && strcmp((*slot)->text + (*slot)->value_at, c->text + c->value_at) == 0,
+                "`%s` was computed to two values on one element inside one hold", c->text);
+        return;
+    }
+    *slot = c;
+    c->refs++;
+    s->ncustom++;
+}
+
+void css_computed_style_custom_answer(lxb_dom_element_t *from, lxb_dom_element_t *to, const char *name, const char *text)
+{
+    size_t n = strlen(name) + 1, len = text != NULL ? strlen(text) + 1 : 1;
+    CcsCustom *c = lexbor_malloc(sizeof *c + n + len);
+    lxb_dom_element_t *e;
+
+    CHECK(c != NULL, "css-computed-style-oom: a custom property's computed value could not be allocated");
+    *c = (CcsCustom){ .refs = 1, .valid = text != NULL, .hash = ccs_hash(name), .value_at = n };
+    memcpy(c->text, name, n);
+    memcpy(c->text + n, text != NULL ? text : "", len);
+    for (e = from; ; e = css_parent_element(e)) {
+        CssComputedStyle *s = e != NULL ? css_cascade_pass_style(e) : NULL;
+
+        CHECK(s != NULL, "a custom property's value was answered for an element and one that is not its ancestor, or outside a "
+                         "hold");
+        ccs_custom_hold(s, c);
+        if (e == to) break;
+    }
+    if (--c->refs == 0) free(c);
 }
 
 lxb_dom_element_t *css_computed_style_element(const CssComputedStyle *s)
@@ -168,6 +260,14 @@ bool css_computed_style_holds(lxb_dom_element_t *el, CssPropertyId id)
     DCHECKF((unsigned)id < CSS_PROPERTY_COUNT, "a computed value's presence was read for id %u, which is no row",
             (unsigned)id);
     return ccs_bit(s->held, id);
+}
+
+bool css_computed_style_deriving(lxb_dom_element_t *el, CssPropertyId id)
+{
+    const CssComputedStyle *s = css_cascade_pass_style(el);
+
+    DCHECK(s != NULL && (unsigned)id < CSS_PROPERTY_COUNT, "a derivation was looked for outside a hold or by no row's id");
+    return ccs_bit(s->deriving, id);
 }
 
 CssComputedValue css_computed_style_held(lxb_dom_element_t *el, CssPropertyId id)

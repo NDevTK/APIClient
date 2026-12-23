@@ -2619,6 +2619,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clippath.h"
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
+#include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
@@ -3518,6 +3519,7 @@ TF_DOCS[] = {
     { "clippath", HTML_CLIPPATH },
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
+    { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
@@ -3982,6 +3984,7 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "fontvariant", "font-variant-emoji" },
     { "fontvariant", "font-synthesis-style" },
     { "varfont", "font-synthesis-style" },
+    { "customprop", "font-synthesis-style" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 #endif

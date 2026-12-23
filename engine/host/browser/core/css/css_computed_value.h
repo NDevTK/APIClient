@@ -100,6 +100,19 @@ char *css_computed_value_by(lxb_dom_element_t *el, CssPropertyId id);
    and `content` are their expansions and `none` is the empty set. */
 unsigned css_computed_contain(lxb_dom_element_t *el);
 
+/* Which element's fonts a font-relative unit means (css-values-4 §6.1.1), a parse's storage for
+   css_computed_font_metrics. */
+typedef struct {
+    lxb_dom_element_t *el;
+    bool affecting;      /* the property is font-affecting: `em` and its like are the parent's */
+    bool lh_affecting;   /* or `line-height`, whose `lh` is the parent's too */
+} CssComputedFont;
+/* The metrics of `el` for a value of its property `name`; `slot` outlives them. */
+CssFontMetrics css_computed_font_metrics(CssComputedFont *slot, lxb_dom_element_t *el, const char *name);
+
+/* The computed value of the `<url>` `item` of `el`'s `property` (css-values-4 §4.5.1). OWNED. */
+char *css_computed_image_url(lxb_dom_element_t *el, const char *property, const char *item, size_t len);
+
 /* `n` of `unit` absolutized on `el`'s computed values, as in a property that affects no font: CSS Conditional 5
    §6.1's "relative length units ... in container query conditions are evaluated based on the computed values
    of the query container". False for a unit that is not a `<length>` unit. */
