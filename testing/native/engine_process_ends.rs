@@ -17,7 +17,7 @@ use apiclient_engine::process::{EngineFailure, EngineProcess};
 use apiclient_engine::protocol::{Call, Event, LEN_BYTES, MAX_FROM_ENGINE, frames_from_engine};
 use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::pump::{PeerEvent, Pump};
-use apiclient_sandbox::{END_GRACE, Exit, Role, Sandboxed, Spec, lockdown};
+use apiclient_sandbox::{END_GRACE, Exit, Priority, Role, Sandboxed, Spec, lockdown};
 
 const MODE: &str = "--stand-in";
 
@@ -179,6 +179,7 @@ fn records_and_end(pump: &Pump, mode: &str) -> (String, Exit) {
         env: &[],
         read: &[],
         channel: child,
+        priority: Priority::UserBlocking,
     })
     .unwrap_or_else(|r| panic!("{}", r.0));
     let mut peer = pump.add(s, zone);

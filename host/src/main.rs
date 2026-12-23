@@ -677,6 +677,7 @@ fn network_selftest(net: &Path) -> bool {
         env: &[],
         read: &[net],
         channel: child,
+        priority: apiclient_sandbox::Priority::UserBlocking,
     })
     .unwrap_or_else(|r| refused(&r));
     let mut line = String::new();

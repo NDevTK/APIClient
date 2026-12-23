@@ -2600,7 +2600,7 @@ impl Session {
         observed: bool,
         residue: Option<&Residue>,
     ) -> Result<EngineProcess, EngineFailure> {
-        let mut process = self.spawn_process();
+        let mut process = self.spawn_process(observed);
         match self.prepare(&mut process, observed, residue) {
             Ok(()) => Ok(process),
             Err(f) => Err(self.unseated(process, observed, f)),
@@ -2652,11 +2652,17 @@ impl Session {
         process.qjs_adopt_environment(environment.as_bytes())
     }
 
-    fn spawn_process(&self) -> EngineProcess {
+    /// The person waits on their own world's instances alone; the solving ones run on what those leave of the cores.
+    fn spawn_process(&self, observed: bool) -> EngineProcess {
+        let priority = match observed {
+            true => apiclient_sandbox::Priority::UserBlocking,
+            false => apiclient_sandbox::Priority::BestEffort,
+        };
         match &self.engine {
             EngineBinary::Wasm(compiled) => EngineProcess::spawn(
                 &self.pump,
                 apiclient_sandbox::Role::Engine,
+                priority,
                 compiled,
                 self.limits.clone(),
             )
@@ -2665,6 +2671,7 @@ impl Session {
             EngineBinary::Native(program) => EngineProcess::spawn_native_for_dev(
                 &self.pump,
                 apiclient_sandbox::Role::Engine,
+                priority,
                 program,
                 self.limits.clone(),
             ),
