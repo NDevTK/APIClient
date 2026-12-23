@@ -130,6 +130,9 @@ void cssom_install(JSContext *ctx, JSValueConst global);
 /* §7.1's ElementCSSInlineStyle `[SameObject, PutForwards=cssText] readonly attribute CSSStyleProperties style`
    — installed by the html layer, because the attribute is HTMLElement's and the object is this component's. */
 void cssom_install_style_attribute(JSContext *ctx, JSValueConst proto);
+/* Declares `name`, a longhand's registry spelling, as `value` in the style attribute of element `el`, as setProperty() does:
+   what a user agent's own act writes there (a person's resizing). */
+void cssom_set_inline_property(JSContext *ctx, JSValueConst el, const char *name, const char *value);
 
 /* WHICH RULE'S DECLARATION BLOCK THIS IS — the one thing that decides which declarations it may HOLD, and
  * therefore an argument of the serialization below rather than a question any reader asks for itself.
