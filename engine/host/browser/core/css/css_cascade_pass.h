@@ -50,6 +50,7 @@ typedef struct {
     size_t                   elem_cap, elem_used;
     struct CpDocument       *doc;         /* one slot per document whose colour scheme was asked, owned */
     size_t                   doc_n, doc_cap;
+    struct CssScopeFrames   *scopes;      /* owned: the `@scope` roots of the element matched last (core/css/css_scope.h) */
     const void              *flow;        /* the running flow at the first ask, and its generation then */
     uint64_t                 writes;
     bool                     stamped;
@@ -68,6 +69,8 @@ void css_cascade_record_shed(CssCascadeRecord *r);
 /* The same release of `el`'s answers alone, in the held record, by a job that has no more questions of `el`. The caller
    holds nothing borrowed from them. */
 void css_cascade_pass_element_shed(lxb_dom_element_t *el);
+/* The held record's `@scope` frames, which a scoped style rule is matched with. BORROWED until the record's release or shed. */
+struct CssScopeFrames *css_cascade_pass_scopes(void);
 
 /* Whether the held record sealed `root`'s sheet set, closed `el`'s match result or held `el`'s cascaded style
    (the job's path paid for it), whatever a shed has released since. */

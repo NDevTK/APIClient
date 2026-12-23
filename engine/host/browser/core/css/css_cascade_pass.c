@@ -12,6 +12,7 @@
 #include "core/css/css_cascaded_style.h"
 #include "core/css/css_computed_style.h"
 #include "core/css/css_match_result.h"
+#include "core/css/css_scope.h"
 #include "core/dom/pseudo_element.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
 #include "core/rendering/visual_update.h"   /* an element state's write is a visible effect */
@@ -152,6 +153,8 @@ void css_cascade_record_release(CssCascadeRecord *r)
     r->elem = NULL;
     r->elem_cap = 0;
     r->elem_used = 0;
+    css_scope_frames_free(r->scopes);
+    r->scopes = NULL;
     for (i = 0; i < r->author_n; i++) css_author_sheets_free(r->author[i]);
     free(r->author);
     r->author = NULL;
@@ -191,6 +194,9 @@ void css_cascade_record_shed(CssCascadeRecord *r)
     for (i = 0; i < r->elem_cap; i++) {
         if (r->elem[i].el != NULL) cp_element_shed(&r->elem[i]);
     }
+    /* The frames name the scopes of the sheet sets that go below. */
+    css_scope_frames_free(r->scopes);
+    r->scopes = NULL;
     for (i = 0; i < r->author_n; i++) {
         bool borrowed = !css_author_sheets_sealed(r->author[i]);
         size_t j;
@@ -202,6 +208,19 @@ void css_cascade_record_shed(CssCascadeRecord *r)
         else css_author_sheets_free(r->author[i]);
     }
     r->author_n = k;
+}
+
+struct CssScopeFrames *css_cascade_pass_scopes(void)
+{
+    CssCascadeRecord *r = cp_held();
+    LayoutJobCommit commit;
+
+    if (r->scopes == NULL) {
+        layout_job_commit_begin(&commit, NULL, NULL);
+        r->scopes = css_scope_frames_new();
+        layout_job_commit_end(&commit);
+    }
+    return r->scopes;
 }
 
 void css_cascade_pass_element_shed(lxb_dom_element_t *el)

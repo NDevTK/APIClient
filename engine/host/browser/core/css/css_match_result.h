@@ -24,8 +24,8 @@
    across sheets (css-cascade-5 §6.1's Order of Appearance, and the rule identity §7.3.6 `revert-rule` reads);
    `decl_order` is the declaration's index in its rule's collapsed block. */
 typedef struct {
-    char               *name;         /* owned; a longhand */
-    char               *value;        /* owned; never NULL */
+    const char         *name;         /* a longhand; borrowed from the sheet set or a held block, as `value` is */
+    const char         *value;        /* never NULL */
     bool                important;
     const CssLayerNode *layer;        /* borrowed from the sheet set's order, which outlives the result */
     uint32_t            specificity;
@@ -35,6 +35,14 @@ typedef struct {
     const char         *base;         /* borrowed from the sheet set: css_cascade_add's */
     uint32_t            tree;         /* the index of the scope it was matched in: css_cascade_add's */
 } CssMatchedDeclaration;
+
+/* A declaration block that a sheet's parse and the results that borrow its strings share: the last one to let go frees it.
+   The first member of its owner's own type. */
+typedef struct CssMatchedBlock {
+    uint32_t refs;
+    void   (*destroy)(struct CssMatchedBlock *b);
+} CssMatchedBlock;
+void css_matched_block_unref(CssMatchedBlock *b);
 
 /* One tree whose sheets an element's match asks: its sheet set, borrowed, and the element as it stands in that tree. */
 typedef struct {
@@ -50,7 +58,10 @@ typedef struct CssMatchResult CssMatchResult;
 CssMatchResult *css_match_result_create(lxb_dom_element_t *el, const CssMatchScope *scopes, uint32_t n);
 void css_match_result_free(CssMatchResult *m);
 
-/* Append one declaration; `name` and `value` are copied, and `base` is css_cascade_add's, borrowed from the sheet set. Only before `finish`; `seq` never decreases. */
+/* Take a name of `b`, which the result lets go of as it is freed. Only before `finish`. */
+void css_match_result_hold(CssMatchResult *m, CssMatchedBlock *b);
+/* Append one declaration. `name`, `value` and `base` (css_cascade_add's) are borrowed: from the sheet set, or from a block the
+   result holds. Only before `finish`; `seq` never decreases. */
 void css_match_result_add(CssMatchResult *m, const char *name, const char *value, bool important,
                           const CssLayerNode *layer, uint32_t specificity, uint32_t proximity, uint32_t seq,
                           uint32_t decl_order, const char *base, uint32_t tree);
