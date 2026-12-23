@@ -137,7 +137,7 @@ pub fn section_words(s: Section) -> (&'static str, &'static str) {
         Section::Proven => ("Proven", "the solver ran each of these in this browser"),
         Section::Unproven => (
             "Reached, not proven",
-            "input gets there and no payload has run yet, which does not mean it is safe",
+            "input gets there and nothing is proven yet, which does not mean it is safe",
         ),
         Section::Forced => (
             "Not attacker reachable",
@@ -274,6 +274,15 @@ pub enum Solver {
     Done,
     /// Every engine that solved is gone.
     Stopped,
+    /// The solver gave its memory to the page before it had run what it could.
+    Paused,
+}
+
+impl Solver {
+    /// Whether it may still find what it has not.
+    pub fn works(self) -> bool {
+        matches!(self, Solver::Waiting | Solver::Running)
+    }
 }
 
 impl PanelState {
@@ -650,7 +659,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         r.push((format!("d{k}-k"), "#text", key));
         r.push((format!("d{k}-v"), "#text", value));
     }
-    let empty = match (state.tab, matches!(state.solver, Solver::Waiting | Solver::Running)) {
+    let empty = match (state.tab, state.solver.works()) {
         _ if state.total > 0 || !list => String::new(),
         _ if !state.filter.is_empty() => {
             format!("Nothing here holds \u{201c}{}\u{201d}.", field(&state.filter))
@@ -658,6 +667,9 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         (Tab::Findings, true) => "Nothing proven yet. The solver is still looking.".to_owned(),
         (Tab::Findings | Tab::Api, false) if state.solver == Solver::Stopped => {
             "The solver's engine ended before it was done, so this says nothing about the page. Reload to try again.".to_owned()
+        }
+        (Tab::Findings | Tab::Api, false) if state.solver == Solver::Paused => {
+            "The solver gave its memory to the page before it was done, so this says nothing about the page. Reload to go on.".to_owned()
         }
         (Tab::Findings, false) => {
             "The solver has run everything it could reach and proved nothing. That does not make the page safe."
@@ -723,6 +735,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         Solver::Page => "solver done, the page still works",
         Solver::Done => "solver done",
         Solver::Stopped => "solver stopped: its engine ended",
+        Solver::Paused => "solver paused: the page needs the memory",
     };
     r.push(("run".into(), "#text", run.to_owned()));
     let pager = |on: bool| if on { "pager" } else { "pager off" }.to_owned();

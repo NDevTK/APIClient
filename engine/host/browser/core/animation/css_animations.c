@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/layout/layout_job.h"
 #include "core/agent_state.h"
 #include "core/animation/animation.h"
 #include "core/animation/animation_event.h"
@@ -515,6 +516,7 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         }
         fx = ca_effect(ctx, el, rule, lists, i);
         if (JS_IsUndefined(anim)) {
+            layout_job_told_page();
             ca_effect_styled(ctx, fx);
             anim = animation_create(ctx, proto, tl, fx, false);
             slots = animation_slots(ctx, anim);

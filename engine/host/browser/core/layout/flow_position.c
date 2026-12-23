@@ -113,6 +113,12 @@ static CssPx fp_icb_width(lxb_dom_element_t *el)
     return scroll_bars_window_extent_px(lxb_dom_interface_node(n->owner_document), false);
 }
 
+/* Where the initial containing block of `el`'s document begins in the window (core/layout/scroll_bars.h). */
+static CssPx fp_icb_leading(lxb_dom_element_t *el, bool vertical)
+{
+    return scroll_bars_window_leading_px(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), vertical);
+}
+
 /* The share of the room beside `el` that its containing block's `text-align` puts on its line-left side, or -1 for none:
    HTML §15.2's "align descendants", which Chrome 159.0.8154.112 gives the -webkit- values alone, over a block neither of
    whose margins is `auto` (fixture/flowhints.h). */
@@ -224,28 +230,39 @@ CssPx flow_block_inline_offset(lxb_dom_element_t *el)
    has no such span, so nothing is kept. */
 typedef struct {
     TableRef           table;
-    FlowPoint          origin;    /* the TABLE box's border-box origin, inside §17.4's wrapper */
+    lxb_dom_element_t *from;      /* the table element, or an anonymous table's container */
+    FlowPoint          origin;    /* the TABLE box's border-box corner, inside §17.4's wrapper, from `from`'s */
     TableGrid          grid;
     TableUsedWidths    widths;
     TableUsedHeights   heights;
 } FpTableFrame;
 
 
-/* The top-left corner of table box `table`'s border box (flow_table_box_origin_ask for an element's). An
-   anonymous table's wrapper has zero margins and holds no caption, so CSS 2.1 §10.3.3 "Block-level, non-replaced
+/* Where `el`'s in-flow content starts, from the corner of its border box. */
+static bool fp_content_inset_ask(lxb_dom_element_t *el, FlowPoint *out)
+{
+    return flow_content_inset_ask(el, false, &out->x) && flow_content_inset_ask(el, true, &out->y);
+}
+
+/* The top-left corner of table box `table`'s border box, from the corner of `*from`: the table element's, below its top captions,
+   or the container's. An anonymous table's wrapper has zero margins and holds no caption, so CSS 2.1 §10.3.3 "Block-level, non-replaced
    elements in normal flow" puts its border edge on its container's content edge, on the right under an `rtl`
    container, whose over-constrained equation is solved for `margin-left`, at the top its stack gave it. */
-static bool fp_table_ref_origin_ask(TableRef table, FlowPoint *out)
+static bool fp_table_ref_offset_ask(TableRef table, lxb_dom_element_t **from, FlowPoint *out)
 {
     FlowPoint p;
     CssPx top, w;
     char nbuf[160];
 
-    if (table.element != NULL) return flow_table_box_origin_ask(table.element, out);
+    *from = table.element != NULL ? table.element : table.container;
+    if (table.element != NULL) {
+        out->x = css_px(0.0);
+        return block_flow_table_box_top_ask(table.element, &out->y);
+    }
     if (css_computed_display_is(table.container, CSS_KEYWORD_INLINE))
         DFAILF("%s is an 'inline-table' on its container's line. BUILD its place there, as CSS 2.2 §10.8 places "
                "an atomic inline", table_ref_subject(table, nbuf, sizeof nbuf));
-    if (!flow_content_origin_ask(table.container, &p) || !block_flow_anon_table_top_ask(table, &top)) return false;
+    if (!fp_content_inset_ask(table.container, &p) || !block_flow_anon_table_top_ask(table, &top)) return false;
     p.y = css_px_add(p.y, top);
     if (css_computed_keyword_is(table.container, "direction", CSS_KEYWORD_RTL)) {
         CssPx inner;
@@ -279,7 +296,7 @@ static bool fp_table_frame_of_ask(TableRef table, FpTableFrame *out)
     CssPx w;
 
     out->table = table;
-    if (!fp_table_ref_origin_ask(out->table, &out->origin) || !used_value_table_border_box_ask(table, false, &w) ||
+    if (!fp_table_ref_offset_ask(out->table, &out->from, &out->origin) || !used_value_table_border_box_ask(table, false, &w) ||
         !table_heights_question_ask(table, true, &heights))
         return false;
     table_grid_build(out->table, &out->grid);
@@ -368,7 +385,7 @@ static FlowPoint fp_table_grid_origin(const FpTableFrame *f, size_t row, size_t 
 }
 
 /* §17.5's rule 1, "Each row box occupies one row of grid cells": every column of the row's grid row. */
-static bool fp_table_row_origin(lxb_dom_element_t *el, FlowPoint *out)
+static bool fp_table_row_offset(lxb_dom_element_t *el, FlowOffset *out)
 {
     FpTableFrame f;
     FlowPoint p = { { 0.0, CSS_ENV_NONE, NULL }, { 0.0, CSS_ENV_NONE, NULL } };
@@ -388,17 +405,17 @@ static bool fp_table_row_origin(lxb_dom_element_t *el, FlowPoint *out)
                "not report as a row of it. There is no position to answer with — the grid in hand is not this "
                "row's",
                box_subject(el, nbuf, sizeof nbuf), table_ref_subject(f.table, tbuf, sizeof tbuf));
-        *out = p;
+        *out = (FlowOffset){ .from = f.from, .by = p };
         return true;
     }
-    *out = fp_table_grid_origin(&f, row, 0, f.widths.ncols);
+    *out = (FlowOffset){ .from = f.from, .by = fp_table_grid_origin(&f, row, 0, f.widths.ncols) };
     fp_table_frame_release(&f);
     return true;
 }
 
 /* §17.5's rule 5, "Each cell is thus a rectangular box, one or more grid cells wide and high", using
    core/layout/table_grid.h's rectangle. */
-static bool fp_table_cell_origin(lxb_dom_element_t *el, FlowPoint *out)
+static bool fp_table_cell_offset(lxb_dom_element_t *el, FlowOffset *out)
 {
     FpTableFrame f;
     FlowPoint p = { { 0.0, CSS_ENV_NONE, NULL }, { 0.0, CSS_ENV_NONE, NULL } };
@@ -408,7 +425,7 @@ static bool fp_table_cell_origin(lxb_dom_element_t *el, FlowPoint *out)
     if (!fp_table_frame_build_ask(el, &f)) return false;
     cell = table_grid_cell_of(&f.grid, el);
     if (cell == NULL) {
-        /* Released before the crash, as in `fp_table_row_origin`. */
+        /* Released before the crash, as in `fp_table_row_offset`. */
         fp_table_frame_release(&f);
         DFAILF("%s: CSS 2.1 §17.5 Visual layout of table contents' rule 5 placed NO cell for this CELL box in "
                "%s's grid, which is the table box CSS 2.1 §17.2's own nesting puts it inside. The two walks "
@@ -418,10 +435,10 @@ static bool fp_table_cell_origin(lxb_dom_element_t *el, FlowPoint *out)
                "objects' box generation does not report as a row of this table. There is no position to answer "
                "with — the grid in hand is not this cell's",
                box_subject(el, nbuf, sizeof nbuf), table_ref_subject(f.table, tbuf, sizeof tbuf));
-        *out = p;
+        *out = (FlowOffset){ .from = f.from, .by = p };
         return true;
     }
-    *out = fp_table_grid_origin(&f, cell->row, cell->col, cell->colspan);
+    *out = (FlowOffset){ .from = f.from, .by = fp_table_grid_origin(&f, cell->row, cell->col, cell->colspan) };
     fp_table_frame_release(&f);
     return true;
 }
@@ -439,7 +456,7 @@ static bool fp_table_cell_origin(lxb_dom_element_t *el, FlowPoint *out)
  * empty `<tbody>` with a vertical `border-spacing`.
  * No refusal arm: `table_grid_row_group_of` asserts the wrong-table walk and `table_grid_empty_row_group_line`
  * asserts the group is this table's. */
-static bool fp_table_row_group_origin(lxb_dom_element_t *el, FlowPoint *out)
+static bool fp_table_row_group_offset(lxb_dom_element_t *el, FlowOffset *out)
 {
     FpTableFrame f;
     const TableGridRowGroup *run;
@@ -448,7 +465,7 @@ static bool fp_table_row_group_origin(lxb_dom_element_t *el, FlowPoint *out)
     if (!fp_table_frame_build_ask(el, &f)) return false;
     run = table_grid_row_group_of(&f.grid, el);
     line = (run != NULL) ? run->first : table_grid_empty_row_group_line(&f.grid, el);
-    *out = fp_table_grid_origin(&f, line, 0, f.widths.ncols);
+    *out = (FlowOffset){ .from = f.from, .by = fp_table_grid_origin(&f, line, 0, f.widths.ncols) };
     fp_table_frame_release(&f);
     return true;
 }
@@ -511,8 +528,9 @@ void flow_inline_shift(lxb_dom_element_t *el, lxb_dom_element_t *style, CssPx ou
     LAYOUT_READ(flow_inline_shift_ask(el, style, out));
 }
 
-/* `flow_inline_box_rects_ask`'s rectangles, with `el`'s own translation where `own`. */
-static bool fp_inline_box_rects_ask(lxb_dom_element_t *el, bool own, FlowRect **out, size_t *count)
+/* `flow_inline_box_rects_ask`'s rectangles, with `el`'s own translation where `own`, from the corner of `*from`, the box that
+   establishes its lines. */
+static bool fp_inline_box_rects_ask(lxb_dom_element_t *el, bool own, lxb_dom_element_t **from, FlowRect **out, size_t *count)
 {
     lxb_dom_element_t *style = NULL;
     LineBoxFragment *frags = NULL;
@@ -538,7 +556,7 @@ static bool fp_inline_box_rects_ask(lxb_dom_element_t *el, bool own, FlowRect **
     /* §10.1's second case, as the block-level arm composes it: where the establishing box's in-flow content
        starts (its origin, where a float, an out-of-flow ancestor or a vertical mode crashes by its own section),
        which line_box.h measures from. */
-    if (!flow_content_origin_ask(style, &o) || !flow_inline_shift_ask(own ? el : over, style, shift)) {
+    if (!fp_content_inset_ask(style, &o) || !flow_inline_shift_ask(own ? el : over, style, shift)) {
         layout_job_scratch_free(frags);
         return false;
     }
@@ -554,6 +572,7 @@ static bool fp_inline_box_rects_ask(lxb_dom_element_t *el, bool own, FlowRect **
         rects[i].height = css_px_sub(frags[i].block_end, frags[i].block_start);
     }
     layout_job_scratch_free(frags);
+    *from = style;
     *out = rects;
     *count = n;
     return true;
@@ -594,9 +613,28 @@ bool flow_text_fragment_rects_ask(const lxb_dom_node_t *text, uint32_t start, ui
     return true;
 }
 
+bool flow_inline_box_rects_within_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, FlowRect **out, size_t *count)
+{
+    lxb_dom_element_t *from;
+    FlowPoint o;
+
+    if (!fp_inline_box_rects_ask(el, true, &from, out, count)) return false;
+    if (!flow_origin_within_ask(from, frame, &o)) {
+        layout_job_scratch_free(*out);
+        *out = NULL;
+        *count = 0;
+        return false;
+    }
+    for (size_t i = 0; i < *count; i++) {
+        (*out)[i].x = css_px_add(o.x, (*out)[i].x);
+        (*out)[i].y = css_px_add(o.y, (*out)[i].y);
+    }
+    return true;
+}
+
 bool flow_inline_box_rects_ask(lxb_dom_element_t *el, FlowRect **out, size_t *count)
 {
-    return fp_inline_box_rects_ask(el, true, out, count);
+    return flow_inline_box_rects_within_ask(el, NULL, out, count);
 }
 
 size_t flow_inline_box_rects(lxb_dom_element_t *el, FlowRect **out)
@@ -609,14 +647,13 @@ size_t flow_inline_box_rects(lxb_dom_element_t *el, FlowRect **out)
 
 /* The origin of a box §9.4.2 places, before its own translation, which its question's body adds: its first fragment's corner,
    which is also an atomic inline-level box's only one ("single opaque box"), so callers need not know which they hold. */
-static bool fp_line_box_origin(lxb_dom_element_t *el, FlowPoint *out)
+static bool fp_line_box_offset(lxb_dom_element_t *el, FlowOffset *out)
 {
     FlowRect *rects = NULL;
     size_t n = 0;
 
-    if (!fp_inline_box_rects_ask(el, false, &rects, &n)) return false;
-    out->x = rects[0].x;
-    out->y = rects[0].y;
+    if (!fp_inline_box_rects_ask(el, false, &out->from, &rects, &n)) return false;
+    out->by = (FlowPoint){ rects[0].x, rects[0].y };
     layout_job_scratch_free(rects);
     return true;
 }
@@ -645,60 +682,58 @@ static bool fp_is_grid_item(lxb_dom_element_t *el)
 }
 
 /* css-grid-1 §3.3 "Grid Areas": the item is laid out in its grid area, so its border-box origin is the
-   container's content-box origin, plus the area's offset (core/layout/grid_track.h), plus the margin box's
+   container's content box's corner, plus the area's offset (core/layout/grid_track.h), plus the margin box's
    self-alignment offset in the area (core/layout/grid_item_alignment.h), plus the item's own leading margin,
    asked: an `auto` one is §10.2's share of the area the item's size leaves. */
-static bool fp_grid_item_origin(lxb_dom_element_t *el, FlowPoint *out)
+static bool fp_grid_item_offset(lxb_dom_element_t *el, FlowOffset *out)
 {
     lxb_dom_element_t *container = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el)));
     FlowPoint o;
     CssPx ax, ay, aw, ah, dx, dy, ml, mt;
 
-    if (!flow_content_origin_ask(container, &o) ||
+    if (!fp_content_inset_ask(container, &o) ||
         !grid_item_area_origin_ask(container, lxb_dom_interface_node(el), &ax, &ay) ||
         !grid_item_area_extents_ask(container, lxb_dom_interface_node(el), &aw, &ah) ||
         !grid_item_self_alignment_offset_ask(container, el, aw, false, &dx) ||
         !grid_item_self_alignment_offset_ask(container, el, ah, true, &dy) ||
         !used_value_px_ask(el, "margin-left", &ml) || !used_value_px_ask(el, "margin-top", &mt))
         return false;
-    out->x = css_px_add(o.x, css_px_add(css_px_add(ax, dx), ml));
-    out->y = css_px_add(o.y, css_px_add(css_px_add(ay, dy), mt));
+    out->from = container;
+    out->by.x = css_px_add(o.x, css_px_add(css_px_add(ax, dx), ml));
+    out->by.y = css_px_add(o.y, css_px_add(css_px_add(ay, dy), mt));
     return true;
 }
 
-/* A flex item's border-box origin: its container's content-box origin (its border-box origin plus the leading
-   border and padding) plus css-flexbox-1 §9.5's and §9.6's placement inside it (core/layout/flex_position.h).
-   False ("not yet") when the container's origin or a placement operand was deferred. */
-static bool fp_flex_item_origin(lxb_dom_element_t *el, FlowPoint *out)
+/* A flex item's border-box offset: its container's content box's corner (the leading border and padding) plus css-flexbox-1 §9.5's and §9.6's placement inside it (core/layout/flex_position.h).
+   False ("not yet") when a placement operand was deferred. */
+static bool fp_flex_item_offset(lxb_dom_element_t *el, FlowOffset *out)
 {
     lxb_dom_element_t *container = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el)));
     FlowPoint o;
     CssPx dx, dy;
 
-    if (!flow_content_origin_ask(container, &o) || !flex_position_operands_ask(container)) return false;
+    if (!fp_content_inset_ask(container, &o) || !flex_position_operands_ask(container)) return false;
     flex_position_item_offset(container, el, &dx, &dy);
-    out->x = css_px_add(o.x, dx);
-    out->y = css_px_add(o.y, dy);
+    out->from = container;
+    out->by.x = css_px_add(o.x, dx);
+    out->by.y = css_px_add(o.y, dy);
     return true;
 }
 
-static bool fp_caption_origin(lxb_dom_element_t *el, FlowPoint *out)
+static bool fp_caption_offset(lxb_dom_element_t *el, FlowOffset *out)
 {
-    lxb_dom_element_t *table = used_value_stacking_container(el);
-    FlowPoint o;
     CssPx top;
 
-    if (!flow_border_box_origin_ask(table, &o) || !block_flow_child_top_ask(el, &top) ||
-        !used_value_offset_operands_ask(el, false))
-        return false;
-    out->x = css_px_add(o.x, fp_left_offset(el, used_value_containing_block_width(el)));
-    out->y = css_px_add(o.y, top);
+    if (!block_flow_child_top_ask(el, &top) || !used_value_offset_operands_ask(el, false)) return false;
+    out->from = used_value_stacking_container(el);
+    out->by.x = fp_left_offset(el, used_value_containing_block_width(el));
+    out->by.y = top;
     return true;
 }
 
 /* CSS 2.1 §17.5's rules 3 and 4: a column or column group box over the grid columns it occupies, in every row. One past the grid's
    columns stands at the table's end. */
-static bool fp_table_column_origin(lxb_dom_element_t *el, FlowPoint *out)
+static bool fp_table_column_offset(lxb_dom_element_t *el, FlowOffset *out)
 {
     size_t first = 0, span = 0;
     TableColumnBoxMap boxes;
@@ -711,7 +746,7 @@ static bool fp_table_column_origin(lxb_dom_element_t *el, FlowPoint *out)
            (boxes.cols[first + span].column == el || boxes.cols[first + span].column_group == el))
         span++;
     table_column_boxes_release(&boxes);
-    *out = fp_table_grid_origin(&f, 0, first, span);
+    *out = (FlowOffset){ .from = f.from, .by = fp_table_grid_origin(&f, 0, first, span) };
     fp_table_frame_release(&f);
     return true;
 }
@@ -731,7 +766,7 @@ static void fp_require_placeable(lxb_dom_element_t *el)
            "predicate reads exactly those two values. The caller's own step establishes the box exists before "
            "asking where it is, so this is that predicate and this test disagreeing",
            box_subject(el, nbuf, sizeof nbuf));
-    /* `inline` and `inline-block` are placed by §9.4.2 (`fp_line_box_origin`) before this is asked. What is left
+    /* `inline` and `inline-block` are placed by §9.4.2 (`fp_line_box_offset`) before this is asked. What is left
        is atomic inline-level boxes (CSS 2.1 §9.2.2 "Inline-level elements and inline boxes") whose module
        outside CSS 2.1 §10 owns a number the line needs. */
     inline_level = css_display_spells(d, CSS_KEYWORD_INLINE_TABLE);
@@ -760,18 +795,27 @@ static void fp_require_placeable(lxb_dom_element_t *el)
  * solve over the hypothetical box with its in-flow `width`. Absence shows as an absolutely positioned box with
  * `margin-left: auto` and no declared `left` sitting at the leading content edge, where a browser centres it. */
 
-/* `flow_padding_box_origin` without a drive: false ("not yet") as `flow_border_box_origin_ask` answers it. */
-bool flow_padding_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
+/* How far `el`'s padding box's leading edge is from its border box's. */
+static bool fp_padding_inset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
-    FlowPoint p;
-
-    if (!flow_border_box_origin_ask(el, &p)) return false;
     if (!scroll_bars_leading_ask(el)) return false;
-    p.x = css_px_add(css_px_add(p.x, used_value_leading_border_px(el, false)), scroll_bars_leading_px(el, false));
-    p.y = css_px_add(css_px_add(p.y, used_value_leading_border_px(el, true)), scroll_bars_leading_px(el, true));
-    *out = p;
+    *out = css_px_add(used_value_leading_border_px(el, vertical), scroll_bars_leading_px(el, vertical));
     return true;
 }
+
+bool flow_padding_box_origin_within_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, FlowPoint *out)
+{
+    FlowPoint p, d;
+
+    if (!flow_origin_within_ask(el, frame, &p) || !fp_padding_inset_ask(el, false, &d.x) || !fp_padding_inset_ask(el, true, &d.y))
+        return false;
+    out->x = css_px_add(p.x, d.x);
+    out->y = css_px_add(p.y, d.y);
+    return true;
+}
+
+/* `flow_padding_box_origin` without a drive: false ("not yet") as `flow_border_box_origin_ask` answers it. */
+bool flow_padding_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out) { return flow_padding_box_origin_within_ask(el, NULL, out); }
 
 bool flow_content_inset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
@@ -793,32 +837,33 @@ CssPx flow_content_inset(lxb_dom_element_t *el, bool vertical)
     return px;
 }
 
-bool flow_content_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
+bool flow_content_origin_within_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, FlowPoint *out)
 {
-    FlowPoint p;
-    CssPx dx, dy;
+    FlowPoint p, d;
 
-    if (!flow_border_box_origin_ask(el, &p) || !flow_content_inset_ask(el, false, &dx) ||
-        !flow_content_inset_ask(el, true, &dy))
-        return false;
-    out->x = css_px_add(p.x, dx);
-    out->y = css_px_add(p.y, dy);
+    if (!flow_origin_within_ask(el, frame, &p) || !fp_content_inset_ask(el, &d)) return false;
+    out->x = css_px_add(p.x, d.x);
+    out->y = css_px_add(p.y, d.y);
     return true;
 }
 
-/* §10.1's third and fourth cases as a coordinate: the leading edge, on the axis asked, of the rectangle an
-   absolutely positioned box's offsets are stated against, in the ICB's space. The extent is the caller's
-   (`used_value_containing_block_width`, or §10.6.4's block-axis twin). False ("not yet") when the fourth
-   case's ancestor origin was deferred; `*out` is then unwritten. */
-static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
+bool flow_content_origin_ask(lxb_dom_element_t *el, FlowPoint *out) { return flow_content_origin_within_ask(el, NULL, out); }
+
+/* §10.1's third and fourth cases as a coordinate: the leading edge, on the axis asked, of the rectangle an absolutely positioned
+   box's offsets are stated against, from the corner of `*from`'s border box, NULL for the ICB. The extent is the caller's
+   (`used_value_containing_block_width`, or §10.6.4's block-axis twin). False ("not yet") when an inline ancestor's rectangle was
+   deferred; `*out` is then unwritten. */
+static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, lxb_dom_element_t **from, CssPx *out)
 {
     lxb_dom_element_t *anc = NULL;
     char nbuf[160];
 
+    *from = NULL;
     switch (used_value_abs_containing_block(el, &anc)) {
     case USED_VALUE_ABS_CB_INITIAL:
-        /* §10.1: the initial containing block is "anchored at the canvas origin", this component's origin. */
-        *out = css_px(0.0);
+        /* §10.1: the initial containing block is "anchored at the canvas origin", this component's origin, but for a gutter
+           before it. */
+        *out = fp_icb_leading(el, vertical);
         return true;
     case USED_VALUE_ABS_CB_VIEWPORT:
         /* css-position-3 §2.1 "Containing Blocks of Positioned Boxes": a fixed box's containing block is "the
@@ -828,21 +873,17 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, CssPx *o
            (core/dom/element_scroll_position.h). §10.3.7 has the static position there in its own words: "the
            containing block of fixed positioned elements is the initial containing block instead of the viewport,
            and all scrollable boxes should be assumed to be scrolled to their origin". */
-        *out = css_px(0.0);
+        *out = fp_icb_leading(el, vertical);
         return true;
     case USED_VALUE_ABS_CB_PADDING_EDGE: {
-        /* §10.1's fourth case: "the containing block is formed by the padding edge of the ancestor", which
-           `flow_padding_box_origin` is (so an unplaceable ancestor crashes there by its own section). */
-        FlowPoint o;
-
+        /* §10.1's fourth case: "the containing block is formed by the padding edge of the ancestor". */
         DCHECKF(anc != NULL,
                "%s: §10.1's FOURTH case names \"the padding edge of the ancestor\" and `uv_cb` reported that "
                "case with no ancestor. The tag and the element are written together out of one walk, so a "
                "NULL here is that walk having produced a case it has no box for",
                box_subject(el, nbuf, sizeof nbuf));
-        if (!flow_padding_box_origin_ask(anc, &o)) return false;
-        *out = vertical ? o.y : o.x;
-        return true;
+        *from = anc;
+        return fp_padding_inset_ask(anc, vertical, out);
     }
     case USED_VALUE_ABS_CB_INLINE: {
         /* The same case over an inline ancestor: its rectangle sits in the establishing block's content box,
@@ -852,9 +893,10 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, CssPx *o
         CssPx shift[2];
         FlowPoint o;
 
-        if (!used_value_inline_cb_ask(anc, &est, &r) || !flow_content_origin_ask(est, &o) ||
+        if (!used_value_inline_cb_ask(anc, &est, &r) || !fp_content_inset_ask(est, &o) ||
             !flow_inline_shift_ask(anc, est, shift))
             return false;
+        *from = est;
         *out = vertical ? css_px_add(css_px_add(o.y, shift[1]), r.top) : css_px_add(css_px_add(o.x, shift[0]), r.left);
         return true;
     }
@@ -867,7 +909,7 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, CssPx *o
 
 bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositionEdge edge, CssPx *out)
 {
-    lxb_dom_element_t *spcb;
+    lxb_dom_element_t *spcb, *cb_from;   /* both edges are measured from `cb_from`, so neither turns on where that is */
     FlowPoint o, c;
     CssPx edge_at, cb_edge, cb_extent, top;
     char nbuf[160];
@@ -890,13 +932,13 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositi
         *out = css_px(0.0);
         return true;
     }
-    if (!fp_abs_cb_leading_ask(el, vertical, &cb_edge)) return false;
+    if (!fp_abs_cb_leading_ask(el, vertical, &cb_from, &cb_edge)) return false;
     if (block_flow_is_flex_or_grid_container(spcb)) {
         /* css-position-3 §3.5.3's Flex and Grid Layout: the margin box is aligned in the static-position
            rectangle, so the position is the rectangle's edge or centre that `edge` names. */
         CssPx lo, extent;
 
-        if (!flow_border_box_origin_ask(spcb, &o) || !static_position_rect_ask(el, spcb, vertical, &lo, &extent))
+        if (!flow_origin_within_ask(spcb, cb_from, &o) || !static_position_rect_ask(el, spcb, vertical, &lo, &extent))
             return false;
         edge_at = css_px_add(vertical ? o.y : o.x, lo);
         if (edge == STATIC_POSITION_CENTER) edge_at = css_px_add(edge_at, css_px_scale(extent, 0.5));
@@ -913,7 +955,7 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositi
                 "%s: CSS 2.1 §10.3.7's `rtl` static position was asked of a hypothetical box on a line. BUILD "
                 "the inline-start position of a right-to-left line from the fill's placeholder",
                 box_subject(el, nbuf, sizeof nbuf));
-        if (!line_box_static_position_ask(el, &establishing, &lx, &ly) || !flow_content_origin_ask(spcb, &c))
+        if (!line_box_static_position_ask(el, &establishing, &lx, &ly) || !flow_content_origin_within_ask(spcb, cb_from, &c))
             return false;
         DCHECKF(establishing == spcb,
                 "%s: the line holding its placeholder is in a different block container from CSS 2.1 §10.3.7's "
@@ -926,19 +968,19 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositi
                 "hypothetical box was asked another", box_subject(el, nbuf, sizeof nbuf));
         /* §9.4.1's vertical rule from the walk that implements it, measured from where the static-position
            containing block's in-flow content starts, as §10.1's second case does for an in-flow box. */
-        if (!block_flow_static_child_top_ask(el, &top) || !flow_content_origin_ask(spcb, &c)) return false;
+        if (!block_flow_static_child_top_ask(el, &top) || !flow_content_origin_within_ask(spcb, cb_from, &c)) return false;
         edge_at = css_px_add(c.y, top);
     } else if (edge == STATIC_POSITION_BEFORE) {
         /* §9.4.1's horizontal rule: "each box's left outer edge touches the left edge of the containing block".
            The outer edge is §8.1's margin edge, what §10.3.7 asks for, so it is the block's left content edge. */
-        if (!flow_content_origin_ask(spcb, &c)) return false;
+        if (!flow_content_origin_within_ask(spcb, cb_from, &c)) return false;
         edge_at = c.x;
     } else {
         /* "(for right-to-left formatting, right edges touch)": the right margin edge is at the block's right
            content edge, its left one plus its content width. */
         CssPx inner;
 
-        if (!flow_content_origin_ask(spcb, &c) || !used_value_content_ask(spcb, false, &inner)) return false;
+        if (!flow_content_origin_within_ask(spcb, cb_from, &c) || !used_value_content_ask(spcb, false, &inner)) return false;
         edge_at = css_px_add(c.x, inner);
     }
     if (edge != STATIC_POSITION_AFTER) {
@@ -978,17 +1020,17 @@ CssPx flow_static_position(lxb_dom_element_t *el, bool vertical, StaticPositionE
    The operands §10.3.7's and §10.6.4's solve reads on both axes are asked first
    (`used_value_abs_solve_ask`), so a deferred stack walk answers false ("not yet") before anything is computed
    and the solve then finds them answered. */
-static bool fp_abs_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
+static bool fp_abs_offset_ask(lxb_dom_element_t *el, FlowOffset *out)
 {
     CssPx x0, y0, ml, mt;
 
     if (!used_value_abs_solve_ask(el, false) || !used_value_abs_solve_ask(el, true) ||
         !used_value_px_ask(el, "margin-left", &ml) || !used_value_px_ask(el, "margin-top", &mt))
         return false;
-    if (!fp_abs_cb_leading_ask(el, false, &x0) || !fp_abs_cb_leading_ask(el, true, &y0))
+    if (!fp_abs_cb_leading_ask(el, false, &out->from, &x0) || !fp_abs_cb_leading_ask(el, true, &out->from, &y0))
         return false;
-    out->x = css_px_add(css_px_add(x0, used_value_abs_offset_px(el, false)), ml);
-    out->y = css_px_add(css_px_add(y0, used_value_abs_offset_px(el, true)), mt);
+    out->by.x = css_px_add(css_px_add(x0, used_value_abs_offset_px(el, false)), ml);
+    out->by.y = css_px_add(css_px_add(y0, used_value_abs_offset_px(el, true)), mt);
     return true;
 }
 
@@ -1069,10 +1111,10 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
 }
 
 /* CSS 2.2 §9.5.1's placement of float `el` (core/layout/float_placement.h), which is in its context root's
-   content-box frame, moved to that root's content-box origin. §9.4.3's relative translation shifts a box "once
+   content-box frame, from that root's corner. §9.4.3's relative translation shifts a box "once
    [it] has been laid out according to the normal flow or floated", so the translations of the boxes between the
    root and the float move it too; the root's own is in its origin, and the float's is added by the caller. */
-static bool fp_float_origin(lxb_dom_element_t *el, FlowPoint *out)
+static bool fp_float_offset(lxb_dom_element_t *el, FlowOffset *out)
 {
     lxb_dom_element_t *n, *parent = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el))), *root;
     FlowFloatBox b;
@@ -1082,26 +1124,24 @@ static bool fp_float_origin(lxb_dom_element_t *el, FlowPoint *out)
 
     DCHECKF(parent != NULL, "%s floats with no element parent", box_subject(el, nbuf, sizeof nbuf));
     root = block_flow_context_root(parent);
-    if (!float_placement_ask(el, &b) || !flow_content_origin_ask(root, &o) ||
+    if (!float_placement_ask(el, &b) || !fp_content_inset_ask(root, &o) ||
         !used_value_px_ask(el, "margin-left", &ml) || !used_value_px_ask(el, "margin-top", &mt))
         return false;
     for (n = parent; n != root; n = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(n))))
         if (!fp_relative_offset_ask(n)) return false;
-    out->x = css_px_add(o.x, css_px_add(b.left, ml));
-    out->y = css_px_add(o.y, css_px_add(b.top, mt));
+    out->from = root;
+    out->by.x = css_px_add(o.x, css_px_add(b.left, ml));
+    out->by.y = css_px_add(o.y, css_px_add(b.top, mt));
     for (n = parent; n != root; n = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(n)))) {
-        out->x = css_px_add(out->x, fp_relative_offset(n, false));
-        out->y = css_px_add(out->y, fp_relative_offset(n, true));
+        out->by.x = css_px_add(out->by.x, fp_relative_offset(n, false));
+        out->by.y = css_px_add(out->by.y, fp_relative_offset(n, true));
     }
     return true;
 }
 
-/* CSS 2 §8.1 "Box dimensions"' border box, placed through §10.1's cases. `*cb_out` is the containing block for
-   §10.1's second case and stays NULL for every other arm, which is all the record needs to know about how a
-   point was produced (core/layout/flow_placement.h). Answers false ("not yet") when the second case's climb
-   or §9.4.1's walk deferred a question; `*out` is then unwritten. The other arms complete in place. */
-static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_element_t **cb_out,
-                                         FlowPoint *out)
+/* CSS 2 §8.1 "Box dimensions"' border box, placed through §10.1's cases from the box that places it. Answers false ("not yet") when
+   §9.4.1's walk or a length deferred a question; `*out` is then unwritten. */
+static bool fp_border_box_offset_compute(lxb_dom_element_t *el, FlowOffset *out)
 {
     FlowPoint p = { { 0.0, CSS_ENV_NONE, NULL }, { 0.0, CSS_ENV_NONE, NULL } };
     lxb_dom_node_t *n;
@@ -1120,7 +1160,7 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
        §10.1's third or fourth case, solved by §10.3.7 and §10.6.4, whose `auto` cases use the static
        position, so this consumes §9.4.1's flow layout. */
     if (css_computed_keyword_is(el, "position", CSS_KEYWORD_ABSOLUTE) || css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED))
-        return fp_abs_origin_ask(el, out);
+        return fp_abs_offset_ask(el, out);
     /* CSS 2 §9.5.1's placement for the root, the one float whose containing block (the initial containing
        block) holds no other box: "a floating box's outer top may not be higher than the top of its containing
        block" and "must be placed as high as possible", and "a left-floating box must be put as far to the left
@@ -1133,28 +1173,29 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
             p.x = css_px_sub(css_px_sub(fp_icb_width(el), used_value_px(el, "margin-right")),
                              used_value_border_edge_px(el, false));
         }
-        *out = p;
+        p.x = css_px_add(p.x, fp_icb_leading(el, false));
+        *out = (FlowOffset){ .by = p };
         return true;
     }
-    if (block_flow_is_floated(el)) return fp_float_origin(el, out);
+    if (block_flow_is_floated(el)) return fp_float_offset(el, out);
     fp_require_horizontal_tb(el);
     /* §9.4's two normal-flow contexts are alternatives chosen by level, so a box on a line leaves through
        §9.4.2 here, like floats and out-of-flow boxes above. */
-    if (fp_is_on_a_line_box(el)) return fp_line_box_origin(el, out);
+    if (fp_is_on_a_line_box(el)) return fp_line_box_offset(el, out);
     /* CSS 2.1 §17.5 Visual layout of table contents places row, cell and row group boxes, which must not fall
        through to §9.4.1's rules; all go through `fp_table_grid_origin`. The three row group displays are
        tested as keywords rather than routed through `table_box_kind_is_row_group`'s enum. */
-    if (css_computed_display_is(el, CSS_KEYWORD_TABLE_ROW)) return fp_table_row_origin(el, out);
-    if (css_computed_display_is(el, CSS_KEYWORD_TABLE_CELL)) return fp_table_cell_origin(el, out);
+    if (css_computed_display_is(el, CSS_KEYWORD_TABLE_ROW)) return fp_table_row_offset(el, out);
+    if (css_computed_display_is(el, CSS_KEYWORD_TABLE_CELL)) return fp_table_cell_offset(el, out);
     if (css_computed_display_is(el, CSS_KEYWORD_TABLE_ROW_GROUP) ||
         css_computed_display_is(el, CSS_KEYWORD_TABLE_HEADER_GROUP) ||
         css_computed_display_is(el, CSS_KEYWORD_TABLE_FOOTER_GROUP))
-        return fp_table_row_group_origin(el, out);
+        return fp_table_row_group_offset(el, out);
     if (css_computed_display_is(el, CSS_KEYWORD_TABLE_COLUMN) || css_computed_display_is(el, CSS_KEYWORD_TABLE_COLUMN_GROUP))
-        return fp_table_column_origin(el, out);
-    if (css_computed_display_is(el, CSS_KEYWORD_TABLE_CAPTION)) return fp_caption_origin(el, out);
-    if (fp_is_flex_item(el)) return fp_flex_item_origin(el, out);
-    if (fp_is_grid_item(el)) return fp_grid_item_origin(el, out);
+        return fp_table_column_offset(el, out);
+    if (css_computed_display_is(el, CSS_KEYWORD_TABLE_CAPTION)) return fp_caption_offset(el, out);
+    if (fp_is_flex_item(el)) return fp_flex_item_offset(el, out);
+    if (fp_is_grid_item(el)) return fp_grid_item_offset(el, out);
     fp_require_placeable(el);
 
     /* §10.1's first case, §9.4.1's base case: the root's containing block is the ICB, "anchored at the canvas
@@ -1164,13 +1205,13 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
     if (fp_is_root(n)) {
         /* §9.4.1's vertical rule at the top of the containing block, with §8.3.1's root-element exception. */
         if (!used_value_offset_operands_ask(el, false) || !used_value_px_ask(el, "margin-top", &p.y)) return false;
-        p.x = fp_left_offset(el, fp_icb_width(el));
-        *out = p;
+        p.x = css_px_add(fp_left_offset(el, fp_icb_width(el)), fp_icb_leading(el, false));
+        *out = (FlowOffset){ .by = p };
         return true;
     }
 
     /* §10.1's second case, §9.4.1's inductive step: the containing block is "the content edge of the nearest
-       block container ancestor box", so the origin is that box's origin plus its leading border and padding
+       block container ancestor box", so the offset is that box's leading border and padding
        (§8.1) plus §9.4.1's offsets: horizontally the same touching rule over the containing block's width,
        vertically core/layout/block_flow.h's stack (preceding in-flow siblings' used heights with §8.3.1's
        collapsing). It terminates at the root, whose containing block (the ICB) is no element's box. */
@@ -1181,7 +1222,7 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
            "not the root. The two tests are the same test (a node whose parent is the Document), so they have "
            "come apart",
            box_subject(el, nbuf, sizeof nbuf), box_subject_node(n->parent, vbuf, sizeof vbuf));
-    if (!flow_content_origin_ask(cb, &o) || !block_flow_child_top_ask(el, &top) ||
+    if (!fp_content_inset_ask(cb, &o) || !block_flow_child_top_ask(el, &top) ||
         !used_value_offset_operands_ask(el, false) ||
         !flow_inline_shift_ask(box_tree_parent(box_tree_child_of_node(n)), cb, shift))
         return false;
@@ -1189,8 +1230,78 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
        translation also affects the block-level box contained in the inline box." */
     p.x = css_px_add(css_px_add(o.x, shift[0]), fp_left_offset(el, used_value_containing_block_width(el)));
     p.y = css_px_add(css_px_add(o.y, shift[1]), top);
-    /* The one arm with a second route to its number, reported through `*cb_out`; the others leave it NULL. */
-    *cb_out = cb;
+    *out = (FlowOffset){ .from = cb, .by = p, .stacked = true };
+    return true;
+}
+
+bool flow_offset_ask(lxb_dom_element_t *el, FlowOffset *out)
+{
+    const LayoutQuestion q = layout_question(LAYOUT_Q_OFFSET, el, 1u);
+    LayoutAnswer a;
+
+    LAYOUT_QUESTION_REPEAT_CHECK(q,
+        "A box's offset asked for itself: a term of its own placement read the offset being derived. Fix it at the rule that "
+        "re-enters, never by a limit.");
+    if (!cssom_style_ask(el) || !layout_job_ask(q, &a)) return false;
+    *out = a.offset;
+    return true;
+}
+
+bool flow_position_offset_question_run(LayoutQuestion q, LayoutAnswer *a)
+{
+    lxb_dom_element_t *el = q.element;
+    FlowOffset o;
+
+    DCHECKF(q.kind == LAYOUT_Q_OFFSET && el != NULL && q.code == 1u,
+            "a border-box offset body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
+    if (!fp_relative_offset_ask(el) || !fp_border_box_offset_compute(el, &o)) return false;
+    /* CSS 2.2 §9.4.3 "Relative positioning", applied once here because it shifts any placement: "Once a box has
+       been laid out according to the normal flow or floated, it may be shifted relative to this position."
+       What is placed from this box is moved with it, so descendants inherit the translation through §10.1's second case, and a
+       `position: absolute` child of a relative parent moves too.
+       "Offsetting a box (B1) in this way has no effect on the box (B2) that follows" holds because
+       `block_flow_child_top_ask` derives from used heights and §8.3.1 and calls nothing in this file; a stack walk
+       that read a border-box origin would break it without this file changing.
+       Table-internal boxes take the term too: §9.3.1 says "The effect of 'position:relative' on
+       table-row-group, table-header-group, table-footer-group, table-row, table-column-group, table-column,
+       table-cell, and table-caption elements is undefined", which permits it, as browsers do. */
+    o.by.x = css_px_add(o.by.x, fp_relative_offset(el, false));
+    o.by.y = css_px_add(o.by.y, fp_relative_offset(el, true));
+    a->offset = o;
+    return true;
+}
+
+/* Whether what `n` is placed from is asked before `frame` is, in climbing both to a box they share. */
+static bool fp_climbs_first(const lxb_dom_element_t *n, const lxb_dom_element_t *frame)
+{
+    if (n == NULL) return false;
+    return frame == NULL || !flat_tree_is_descendant(lxb_dom_interface_node((lxb_dom_element_t *)frame),
+                                                     lxb_dom_interface_node((lxb_dom_element_t *)n));
+}
+
+bool flow_origin_within_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, FlowPoint *out)
+{
+    FlowPoint p = { css_px(0.0), css_px(0.0) };
+    FlowOffset o;
+
+    DCHECK(el != NULL && out != NULL, "a box's place in another was asked for with no element or no out");
+    if (frame == NULL) return flow_border_box_origin_ask(el, out);
+    /* A float is placed from its context's root and a cell from its table, past boxes they are in: such a box's own place from there
+       is taken off. */
+    while (el != frame) {
+        if (fp_climbs_first(el, frame)) {
+            if (!flow_offset_ask(el, &o)) return false;
+            p.x = css_px_add(p.x, o.by.x);
+            p.y = css_px_add(p.y, o.by.y);
+            el = o.from;
+        } else {
+            DCHECK(frame != NULL, "two boxes' places were climbed past the initial containing block");
+            if (!flow_offset_ask(frame, &o)) return false;
+            p.x = css_px_sub(p.x, o.by.x);
+            p.y = css_px_sub(p.y, o.by.y);
+            frame = o.from;
+        }
+    }
     *out = p;
     return true;
 }
@@ -1246,32 +1357,21 @@ bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
 
 bool flow_position_origin_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
-    lxb_dom_element_t       *el = q.element;
-    const lxb_dom_element_t *cb = NULL;
-    FlowPoint                p;
+    lxb_dom_element_t *el = q.element;
+    FlowOffset         o;
+    FlowPoint          p = { css_px(0.0), css_px(0.0) };
 
     DCHECKF(q.kind == LAYOUT_Q_ORIGIN && el != NULL && q.code == 1u,
             "a border-box origin body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    if (!fp_relative_offset_ask(el) || !fp_border_box_origin_compute(el, &cb, &p)) return false;
+    if (!flow_offset_ask(el, &o) || (o.from != NULL && !flow_border_box_origin_ask(o.from, &p))) return false;
     /* A trial of a scroll container's bars this question asked for may have placed the box, and recorded it. */
     if (flow_placement_origin_ask(el, &p, NULL)) {
         a->origin = p;
         return true;
     }
-    /* CSS 2.2 §9.4.3 "Relative positioning", applied once here because it shifts any placement: "Once a box has
-       been laid out according to the normal flow or floated, it may be shifted relative to this position."
-       The record carries the shifted point, so descendants inherit the translation through §10.1's second
-       case, and a `position: absolute` child of a relative parent moves too (`fp_abs_cb_leading_ask` reads that
-       parent's `flow_padding_box_origin`).
-       "Offsetting a box (B1) in this way has no effect on the box (B2) that follows" holds because
-       `block_flow_child_top_ask` derives from used heights and §8.3.1 and calls nothing in this file; a stack walk
-       that read a border-box origin would break it without this file changing.
-       Table-internal boxes take the term too: §9.3.1 says "The effect of 'position:relative' on
-       table-row-group, table-header-group, table-footer-group, table-row, table-column-group, table-column,
-       table-cell, and table-caption elements is undefined", which permits it, as browsers do. */
-    p.x = css_px_add(p.x, fp_relative_offset(el, false));
-    p.y = css_px_add(p.y, fp_relative_offset(el, true));
-    flow_placement_origin_record(el, p, cb);
+    p.x = css_px_add(p.x, o.by.x);
+    p.y = css_px_add(p.y, o.by.y);
+    flow_placement_origin_record(el, p, o.stacked ? o.from : NULL);
     a->origin = p;
     return true;
 }

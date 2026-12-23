@@ -810,6 +810,10 @@ METRIC(timer_holders_unread, "timerHoldersUnread", GAUGE, "member", AGENT, "solv
    of the census walk; the second is at most the first. */
 METRIC(drives_undispatched, "drivesUndispatched", GAUGE, "member", AGENT, "solver/cold.c", INT)
 METRIC(drives_undispatched_framed, "drivesUndispatchedFramed", GAUGE, "member", AGENT, "solver/cold.c", INT)
+METRIC(journal_entries, "journalEntries", GAUGE, "entry", AGENT, "solver/cold.c", INT)
+METRIC(journal_entries_max, "journalEntriesMax", GAUGE, "entry", AGENT, "solver/cold.c", INT)
+METRIC(journal_rows, "journalRows", GAUGE, "row", AGENT, "solver/journal.c", INT)
+METRIC(journal_bytes, "journalBytes", GAUGE, "byte", AGENT, "solver/journal.c", INT)
 /* The delivery arm's half: the same predicate asked before an arrival already answered (timer_race_arrival). */
 METRIC(clock_deadline_arrival_race_asked_life, "clockDeadlineArrivalRaceAskedLife", LIFETIME, "ask", PROCESS, "core/timing/event_loop.c", INT)
 /* `outOfPrograms` separates a member inside its last program from one past the last row, which

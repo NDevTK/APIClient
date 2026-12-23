@@ -1499,6 +1499,19 @@ bool block_flow_node_precedes(const lxb_dom_node_t *a, const lxb_dom_node_t *b)
     return false;
 }
 
+size_t block_flow_floats_before(lxb_dom_element_t *const *v, size_t n, const lxb_dom_node_t *of)
+{
+    size_t lo = 0, hi = n;
+
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+
+        if (block_flow_node_precedes(lxb_dom_interface_node(v[mid]), of)) lo = mid + 1;
+        else                                                              hi = mid;
+    }
+    return lo;
+}
+
 /* §9.4.1's OWN question about the box list, asked ONCE rather than per run: has the box whose position was
    requested turned out to be INLINE-LEVEL, and therefore inside one of §9.2.1.1's anonymous boxes rather than
    on the stack? The runs partition the container's content, so an inline-level CHILD is in exactly one of them
@@ -1686,7 +1699,7 @@ static BfBox bf_table_box(lxb_dom_element_t *table)
 static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBaseline pass, BfBox *b)
 {
     lxb_dom_element_t **v = NULL;
-    size_t n, i;
+    size_t n;
     CssPx h;
     char nbuf[160];
 
@@ -1699,9 +1712,9 @@ static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBaseline 
     /* CSS 2.2 §9.5: "The border box of a table … must not overlap the margin box of any floats in the same block
        formatting context". */
     if (!block_flow_context_floats_ask(el, &v, &n)) return false;
-    for (i = 0; i < n && !block_flow_node_precedes(lxb_dom_interface_node(v[i]), t.first); i++) {}
+    n = block_flow_floats_before(v, n, t.first);
     layout_job_scratch_free(v);
-    if (i != 0)
+    if (n != 0)
         DFAILF("%s: an anonymous table follows a float in its block formatting context. BUILD its placement "
                "beside the floats over a TableRef, as bf_avoidance_ask places a table element's",
                box_subject_node(t.first, nbuf, sizeof nbuf));
@@ -2042,6 +2055,21 @@ static bool bf_top_run_before_walk_ask(lxb_dom_element_t *ce, BfRun *out, bool *
     return true;
 }
 
+/* `el`'s top content edge where a child has clearance, which its margins are resolved at: `at`, before that child's. A walk
+   that ran before recorded it, and one with a child that has none another. */
+static void bf_frame_at_clearance(lxb_dom_element_t *el, const BfWalk *w, CssPx at, bool *has_frame, CssPx *frame_top)
+{
+    char buf[160];
+
+    DCHECKF(!w->escaping || !*has_frame || css_px_sub(*frame_top, at).px == 0.0,
+            "%s: its walk recorded a top content edge while its margins still escaped, and not the one clearance resolves",
+            box_subject(el, buf, sizeof buf));
+    if (*has_frame) return;
+    flow_placement_bfc_frame_record(el, at);
+    *frame_top = at;
+    *has_frame = true;
+}
+
 /* CSS 2.2 §9.5.2 "Controlling flow next to floats: the clear property" for child `ce` of `el`'s stack, whose
    top margin run `ce_top` (§8.3.1, its own margin and those escaping into it) the walk `w` is about to place. `*cleared` is whether `ce` has clearance and `*top` is then
    its top border edge in the context root's frame: "the bottom outer edge" of the lowest float it clears. Each
@@ -2060,7 +2088,6 @@ static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, BfRun
     lxb_dom_element_t **v;
     CssPx hyp, bottom = css_px(0.0), frame_clear;
     size_t n, i, last = 0;
-    char cbuf[160];
 
     *cleared = false;
     if (!block_flow_clear_sides(ce, &left, &right)) return true;
@@ -2069,23 +2096,17 @@ static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, BfRun
     hyp = w->escaping ? bf_frame_top(el, e, bf_run_merge(w->run, ce_top))
                       : css_px_add(css_px_add(*frame_top, w->pos), bf_run_value(bf_run_merge(w->run, ce_top)));
     /* `last` ends the floats this box clears and every float before them, which placing them places. */
-    for (i = 0; i < n && block_flow_node_precedes(lxb_dom_interface_node(v[i]), lxb_dom_interface_node(ce)); i++) {
+    n = block_flow_floats_before(v, n, lxb_dom_interface_node(ce));
+    for (i = 0; i < n; i++) {
         if (!(block_flow_float_is_right(v[i]) ? right : left)) continue;
         last = i + 1;
         if (w->escaping && block_flow_static_position_containing_block(v[i]) == el) held_float = true;
     }
-    if (held_float && !*has_frame) {
-        flow_placement_bfc_frame_record(el, frame_clear);
-        *frame_top = frame_clear;
-        *has_frame = true;
-    }
+    if (held_float) bf_frame_at_clearance(el, w, frame_clear, has_frame, frame_top);
     if (!bf_require_floats_placeable(el, ce, v, last, NULL)) {
         layout_job_scratch_free(v);
         return true;
     }
-    DCHECKF(!w->escaping || !*has_frame || css_px_sub(*frame_top, frame_clear).px == 0.0,
-            "%s: its walk recorded a top content edge for its parent while the margins still escaped, and not the "
-            "one clearance resolves", box_subject(ce, cbuf, sizeof cbuf));
     for (i = 0; i < last; i++) {
         FlowFloatBox fb;
         CssPx edge;
@@ -2101,11 +2122,7 @@ static bool bf_clearance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, BfRun
     }
     layout_job_scratch_free(v);
     if (!any || (!held_float && hyp.px >= bottom.px)) return true;
-    if (!*has_frame) {
-        flow_placement_bfc_frame_record(el, frame_clear);
-        *frame_top = frame_clear;
-        *has_frame = true;
-    }
+    bf_frame_at_clearance(el, w, frame_clear, has_frame, frame_top);
     *cleared = true;
     *top = bottom;
     return true;
@@ -2236,7 +2253,8 @@ static bool bf_avoidance_ask(lxb_dom_element_t *el, lxb_dom_element_t *ce, const
     if (!block_flow_avoids_floats(ce)) return true;
     if (!block_flow_context_floats_ask(el, &v, &n)) return false;
     clears = block_flow_clear_sides(ce, &clear_left, &clear_right);
-    for (; last < n && block_flow_node_precedes(lxb_dom_interface_node(v[last]), lxb_dom_interface_node(ce)); last++)
+    n = block_flow_floats_before(v, n, lxb_dom_interface_node(ce));
+    for (; last < n; last++)
         if (w->escaping && block_flow_static_position_containing_block(v[last]) == el) {
             held_float = true;
             if (clears && (block_flow_float_is_right(v[last]) ? clear_right : clear_left)) held_cleared = true;
@@ -2359,7 +2377,8 @@ static bool bf_avoidance_verify(lxb_dom_element_t *el, lxb_dom_element_t *ce, Cs
     cb_left = float_placement_content_left(el, root);
     left = css_px_add(cb_left, block_flow_band_margin_px(ce, "margin-left"));
     right = css_px_sub(css_px_add(cb_left, right), block_flow_band_margin_px(ce, "margin-right"));
-    for (i = 0; i < n && block_flow_node_precedes(lxb_dom_interface_node(v[i]), lxb_dom_interface_node(ce)); i++) {
+    n = block_flow_floats_before(v, n, lxb_dom_interface_node(ce));
+    for (i = 0; i < n; i++) {
         FlowFloatBox fb;
 
         if (!float_placement_ask(v[i], &fb)) {
@@ -3380,6 +3399,7 @@ static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
     [LAYOUT_Q_FLEX_PLACE]       = flex_position_question_run,
     [LAYOUT_Q_INTRINSIC_INLINE] = intrinsic_size_question_run,
     [LAYOUT_Q_CONTENT_BOX]      = used_value_content_question_run,
+    [LAYOUT_Q_OFFSET]           = flow_position_offset_question_run,
     [LAYOUT_Q_ORIGIN]           = flow_position_origin_question_run,
     [LAYOUT_Q_FLEX_MAIN_BLOCK]  = flex_intrinsic_main_block_question_run,
     [LAYOUT_Q_USED_VALUE_PX]    = used_value_px_question_run,
@@ -3390,6 +3410,8 @@ static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
     [LAYOUT_Q_CB_EXTENT]        = used_value_cb_question_run,
     [LAYOUT_Q_BASELINE]         = box_baseline_question_run,
     [LAYOUT_Q_PERCENTAGE_HEIGHT] = percentage_height_question_run,
+    [LAYOUT_Q_OVERFLOW_REACH]   = scrolling_area_reach_question_run,
+    [LAYOUT_Q_OVERFLOWS]        = scrolling_area_overflows_question_run,
     [LAYOUT_Q_SCROLLING_AREA]   = scrolling_area_question_run,
     [LAYOUT_Q_SCROLL_BARS]      = scroll_bars_question_run,
 };
@@ -3592,6 +3614,10 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
        containment. */
     if (layout_text_control_default_size(el, &inline_size, out)) return true;
     if (list_box_is(el)) return list_box_content_block_size_ask(el, out);
+    if (used_value_height_is_none_in_sized_cell(el)) {
+        *out = css_px(0.0);
+        return true;
+    }
     if (!scroll_bars_measure_begin(&m, el)) return false;
     done = bf_auto_height_ask(el, out);
     scroll_bars_measure_end(&m);

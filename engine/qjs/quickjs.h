@@ -527,6 +527,9 @@ static inline bool JS_VALUE_IS_NAN(JSValue v)
    world and has not named yet (an unknown record's member, JSConcolicHooks.own_key_mint), so [[Extensible]]
    does not refuse it — a record made non-extensible before its first enumeration held the member already. */
 #define JS_PROP_MATERIALIZE      (1 << 20)
+/* internal use, only in a COW delta's descriptor of an Array's `length`: the elements stood dense
+   (JS_ArrayStorage). */
+#define JS_PROP_DENSE_STORAGE    (1 << 21)
 
 #ifndef JS_DEFAULT_STACK_SIZE
 #define JS_DEFAULT_STACK_SIZE (1024 * 1024)
@@ -2996,6 +2999,13 @@ JS_EXTERN int  JS_IsArrayDenseSlot(JSValueConst obj, JSAtom atom, uint32_t *idx)
 /* Remove the dense elements from `count` up — the COUNT and never the `length`, which is a slot with its own
    entry (arr_append captures it). A length write is a different operation and it removes these elements too. */
 JS_EXTERN void JS_ArrayTruncateDense(JSContext *ctx, JSValueConst obj, uint32_t count);
+/* How an Array holds its elements, asked and put back at its `length` slot, whose delta entry carries it: the
+   builtins' dense paths take other steps than the property paths, so the storage is part of the state a path's
+   work is counted over and each flow stands on its own. -1 where the slot is no Array's length, else whether the
+   elements are dense. The write is a swap's: to properties before the flow's slots are applied, and back to dense
+   once the baseline's are restored. Its cost is the array's elements, once per switch of a flow that converted it. */
+JS_EXTERN int  JS_ArrayStorage(JSContext *ctx, JSValueConst obj, JSAtom atom);
+JS_EXTERN void JS_ArraySetStorage(JSContext *ctx, JSValueConst obj, bool dense);
 JS_EXTERN void JS_SetTimeTravelHooks(const JSTimeTravelHooks *hooks);
 /* Per-flow generator-state COW: swap a shared generator object's execution-state pointer and own clones by
    refcount (see JSTimeTravelHooks.gen_fork). The clone is opaque to the host (JSGeneratorData is engine-internal). */
@@ -3454,6 +3464,9 @@ typedef struct JSConcolicHooks {
     /* Whether IsCallable(Get(v, key)) is false for every value the unknown `v` can be — 1 when the host can say
        so, 0 when it cannot. 27.5.1.3 step 2.i asks it of an unknown resolution with no example for `then`. */
     int (*member_never_callable)(JSContext *ctx, JSValueConst v, JSAtom key);
+    /* Whether neither `link`, an unknown prototype, nor any link above it holds an enumerable String key in every world:
+       14.7.5.10.2.1's walk is then over at it whatever it is. 0 when the host cannot say. */
+    int (*link_enumerates_nothing)(JSContext *ctx, JSValueConst link);
     /* Whether Get(v, key) completes normally for every value the unknown `v` can be — 1 when the host can say so,
        0 when it cannot. 27.5.1.3 step 2.g's abrupt `then` read is a completion only where this answers 0. */
     int (*member_get_never_throws)(JSContext *ctx, JSValueConst v, JSAtom key);
@@ -3725,7 +3738,7 @@ typedef struct JSConcolicHooks {
 #define JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(X) \
     X(derived) X(example) X(call) X(type_fix) X(type_facet) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
-    X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
+    X(string_length_reached) X(json_parse) X(member_never_callable) X(link_enumerates_nothing) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
     X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(base_nullish) X(global_bound) X(global_unbound) X(key_owner) \
     X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array) X(add) X(cmp) X(rel)     \

@@ -42,7 +42,8 @@ void dom_cow_set_attr_hook(void (*fn)(JSContext *ctx, lxb_dom_element_t *el, con
    sites write character data and one would remember. */
 void dom_cow_set_cdata_hook(void (*fn)(JSContext *ctx, lxb_dom_node_t *node, const char *old, size_t old_len));
 
-/* Whether a delta entry is being restored (a context switch's unapply or apply) — tree writes no flow performs. */
+/* Whether a delta entry is being restored (a context switch's unapply or apply), or a document a finished flow made is
+   released: tree writes no flow performs. */
 bool dom_cow_restoring(void);
 
 /* Where a write is captured: lexbor's own mutators record the tree's structure and character data before they

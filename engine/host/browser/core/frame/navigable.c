@@ -729,7 +729,7 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
        document is `ctx`'s, the realm performing this navigation, same-origin by the assert above. */
     if (body)
         encoding = document_load_decode(&decoded, &decoded_len, response_headers, body, body_len,
-                                        document_encoding(ctx));
+                                        document_load_type_of(computed_type) == DOC_LOAD_XML, document_encoding(ctx));
     dom = dom_document_create();
     /* What fills the heap when this fires is usually not documents: read the realm census beside it. */
     CHECK(dom != NULL,
@@ -933,6 +933,9 @@ enum {
 
 /* The load makes the document an attack opens again (document_attacker_opened): a reload of it, or the second open. */
 #define NAV_LOAD_OPENED 8u
+/* The load is the attacker's open of another page of this origin, which reads what this one stored
+   (solver/state_chain.h): nothing of its address is an input, since one attack chooses one address's parts. */
+#define NAV_LOAD_READER 16u
 
 /* The job's operand `i`, borrowed. Both entries of the machine are closures over the same captures: the job
    task, called with nothing, and the response task, called with the trusted zone's answer. */
@@ -1297,7 +1300,7 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
     /* The incoming Document's name, minted from the document it supersedes: the one the fetch stated, or a new
        one for a destination that fetched nothing. */
     const uint32_t incoming = JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_INCOMING_DOCUMENT))
-                                  ? world_mint_doc(window_proxy_doc(proxy))
+                                  ? world_mint_doc(window_proxy_doc(proxy), /*next*/ true)
                                   : nav_load_incoming(ctx, s);
 
     NavigableNesting nest;
@@ -1415,7 +1418,7 @@ static int nav_load_fetch_unaddressed(JSContext *ctx, NavLoadState *s, JSValueCo
     DCHECK(JS_IsNull(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE)),
            "a document load to an unknown address carries a document resource — navigable_navigate_unknown "
            "states none");
-    incoming = world_mint_doc(window_proxy_doc(proxy));
+    incoming = world_mint_doc(window_proxy_doc(proxy), /*next*/ true);
     op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), shape, NULL);
     deliver = nav_load_response_closure(ctx, s, incoming, NULL);
     engine_host_request_unaddressed_async(ctx, op, address, deliver);
@@ -1484,6 +1487,16 @@ static bool nav_load_refused(JSContext *ctx, const NavLoadState *s, JSValueConst
     return r;
 }
 
+/* Whether the load `s` is the attacker's open of a reader's page, which sends no referrer. */
+static bool nav_load_of_reader(JSContext *ctx, const NavLoadState *s)
+{
+    uint32_t attackers = 0;
+
+    CHECK(JS_ToUint32(ctx, &attackers, nav_load_arg(s, NAV_LOAD_ARG_ATTACKERS)) == 0,
+          "navigable: a document load does not say what of it is the attacker's");
+    return attackers & NAV_LOAD_READER;
+}
+
 /* The address of the Document of `cctx` that the load `s` of `addr` made at `dest_url`: the value the page computed it from
    and what of it is the attacker's, while it is still that address, since a redirect gives it the responding server's. A
    page the run navigated the attack's traversable to is one an attack can open too, by an address of its own, so it is
@@ -1502,7 +1515,7 @@ static void nav_load_state_address(JSContext *cctx, const NavLoadState *s, JSVal
     CHECK(JS_ToUint32(cctx, &attackers, nav_load_arg(s, NAV_LOAD_ARG_ATTACKERS)) == 0,
           "navigable: a document load does not say what of it is the attacker's");
     bits = same ? attackers & DOCUMENT_URL_NAV_ALL : 0;
-    if (attackers) document_state_attacker_opened(cctx);
+    if (attackers & NAV_LOAD_OPENED) document_state_attacker_opened(cctx);
     if (computed || bits) {
         document_set_url(cctx, computed ? JS_DupValue(cctx, url) : document_url_value(cctx), bits);
         session_history_set_active_entry_address(cctx);
@@ -1608,7 +1621,7 @@ static void nav_load_script_result(JSContext *ctx, NavLoadState *s, JSValueConst
     mime_type_init(&computed);
     document_load_computed_type(&computed, &headers, (const uint8_t *)body, body_len);
     policy = serialized_policy_container_of(document_policy(ctx));
-    doc = world_mint_doc(window_proxy_doc(proxy));
+    doc = world_mint_doc(window_proxy_doc(proxy), /*next*/ true);
     world_doc_adopt(doc);
     cctx = nav_create(ctx, doc, document_url(ctx), window_proxy_top_level_url(proxy), window_proxy_origin(proxy),
                       window_proxy_top_level_origin(proxy), window_proxy_opener_policy(proxy), "replace",
@@ -1843,7 +1856,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     /* What CSP, Mixed Content and Port blocking say of this request was asked when the navigation began
        (navigation_request.h), and is asked of each redirect's target below. */
     if (fetches && !nav_load_responded(s)) {
-        const uint32_t incoming = world_mint_doc(window_proxy_doc(proxy));
+        const uint32_t incoming = world_mint_doc(window_proxy_doc(proxy), /*next*/ true);
         char *op = nav_load_fetch_op(ctx, s, proxy, world_doc_name(incoming), addr, NULL);
         JSValue deliver = nav_load_response_closure(ctx, s, incoming, NULL);
 
@@ -2194,7 +2207,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             doc = nav_load_incoming(ctx, s);   /* the name the fetch stated */
             world_doc_adopt(doc);
         } else if (window_proxy_materialized(proxy)) {
-            doc = world_mint_doc(window_proxy_doc(proxy));
+            doc = world_mint_doc(window_proxy_doc(proxy), /*next*/ true);
             world_doc_adopt(doc);
         } else {
             doc = window_proxy_doc(proxy);   /* §7.4 minted and adopted it when it created the navigable */
@@ -2225,8 +2238,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                                      &created_dom, &created_load, &s->entity);
 
         nav_load_state_address(cctx, s, proxy, dest_url, addr);
-        /* A reload keeps the referrer, and the attack that opens its page again opens it from where it did before. */
-        document_state_referrer(cctx, document_attacker_opened(document_associated(cctx))
+        /* A reload keeps the referrer, and the attack that opens its page again opens it from where it did before; a page
+           it goes on to states none. */
+        document_state_referrer(cctx, nav_load_of_reader(cctx, s) ? ""
+                                      : document_attacker_opened(document_associated(cctx))
                                           ? document_referrer(document_associated(ctx)) : referrer ? referrer : "");
         session_history_document_navigated(cctx, handling);
         JS_FreeCString(ctx, handling);
@@ -3500,7 +3515,8 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
     }
 }
 
-/* The document-load job of a fresh open of this page (core/frame/open_again.h), on this realm's own navigable.
+/* The document-load job of a fresh open of this page, or of a page that reads its state where `reader`
+   (core/frame/open_again.h), on this realm's own navigable.
    Its request states the running path's marks (nav_path_marks): the open is the attacker's act the tool
    performs, so its request is the tool's at egress. Its referrer policy is the attacker page's, which the
    zone's referrer derivation reads.
@@ -3508,7 +3524,7 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
    origin opened it. Next diff builds: ATTACKER_PAGE's origin record as the initiator once the open is hosted in
    its own browsing context group's instance. Absence shows as: a second load's request carrying same-origin
    initiator facts a real cross-site open does not send. */
-void navigable_open_again_load(JSContext *ctx, const char *addr)
+void navigable_open_again_load(JSContext *ctx, const char *addr, bool reader)
 {
     JSValueConst proxy = document_window_proxy(ctx);
 
@@ -3516,7 +3532,7 @@ void navigable_open_again_load(JSContext *ctx, const char *addr)
            "a fresh open of the page was enqueued for a realm with no local navigable, or for no fetchable address");
     navigable_load_enqueue(ctx, proxy, addr, origin_agent(), serialized_policy_container_of(document_policy(ctx)),
                            NULL, NULL, /*post*/ NULL, REFERRER_ATTACKER_POLICY, nav_snapshot_sandbox_flags(ctx, proxy),
-                           "replace", NAV_LOAD_OPENED | DOCUMENT_URL_NAV_ALL);
+                           "replace", reader ? NAV_LOAD_READER : NAV_LOAD_OPENED | DOCUMENT_URL_NAV_ALL);
 }
 
 int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSValue **out_cb, int *out_argc)
@@ -3947,7 +3963,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
     }
     /* Named from the creating document, not the instance root, since one agent holds many documents that create
        children. */
-    child = world_mint_doc(document_doc(ctx));
+    child = world_mint_doc(document_doc(ctx), /*next*/ false);
     /* A child navigable's `parent` is this Window and it has no opener. An auxiliary one is its own top, linked
        back only by `opener`. */
     /* A noopener traversable is created "given null" (§7.3.1.7 step 8.3.7), so it is in a new browsing context

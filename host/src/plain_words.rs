@@ -60,6 +60,15 @@ pub fn stopped(why: &str) -> &str {
     }
 }
 
+/// How a search that has more to try stands, by whether the solver `works`.
+pub fn open_search(works: bool) -> &'static str {
+    if works {
+        "still being tried"
+    } else {
+        "not finished"
+    }
+}
+
 /// What stopped search `s` over `sink`, where it says: `stopped`'s words, with the characters the browser encodes named.
 pub fn stopped_search(s: &ParkedSearch, sink: &str) -> Option<String> {
     let why = s.why.as_deref().filter(|_| s.missing.is_empty())?;
@@ -104,15 +113,21 @@ pub fn missing(m: &Missing, origin: &str) -> String {
     let what = source(&m.of.name, origin);
     match m.of.kind.as_str() {
         "state" => {
-            let by: Vec<&str> = m
+            let by: Vec<String> = m
                 .by
                 .iter()
-                .map(|w| match w.as_str() {
-                    "sibling-subdomain" => "a page of another subdomain of the site could set it",
-                    "plain-http" => {
-                        "whoever controls the network and answers the site's plain HTTP could set it"
+                .map(|w| match (w.as_str(), w.strip_prefix("page:")) {
+                    (_, Some(page)) => format!(
+                        "{page} stores an attacker's text there, and no run has taken it from that page to this one"
+                    ),
+                    ("sibling-subdomain", _) => {
+                        "a page of another subdomain of the site could set it".to_owned()
                     }
-                    word => word,
+                    ("plain-http", _) => {
+                        "whoever controls the network and answers the site's plain HTTP could set it"
+                            .to_owned()
+                    }
+                    (word, _) => word.to_owned(),
                 })
                 .collect();
             let who = if by.is_empty() {
@@ -128,7 +143,7 @@ pub fn missing(m: &Missing, origin: &str) -> String {
         "caller" => "a call of a function of the page that nothing seen calls".to_owned(),
         "peer" => "another page of the site doing by itself what the solver made it do".to_owned(),
         "address" => format!("a page nobody can open by its address, {}", m.of.name),
-        "input-arm" => format!("{what}, which no step of the attack sets"),
+        "input-arm" => format!("{what}: no text that passes this test was found"),
         "absent-arm" if !m.of.name.starts_with(ORDER) => {
             format!("{what} to be other than on this visit")
         }

@@ -43,17 +43,6 @@
  * direction property." So a `margin-top` query in a vertical writing mode resolves through the block axis and
  * never reads a direction, and only an inline-axis query reaches the direction (css_logical.c states why that
  * is the computed one).
- *
- * WHAT IS NOT COVERED — css-logical-1 §4.6 "Flow-Relative Corner Rounding"'s `border-start-start-radius` and
- * its three siblings are absent from the table below, and they are absent because they are a different SHAPE
- * rather than because nobody transcribed them: §4.6's own sentence gives the composition — "with the first
- * start/end giving the block axis side, and the second the inline-axis side" — so a corner is a PAIR of
- * abstract sides where every row here is one side or one dimension, and the physical name it composes to is a
- * pair of physical sides (`border-top-left-radius`). WHAT THE NEXT DIFF BUILDS: a corner role beside the side
- * and dimension roles, mapping each of its two halves through the same §6.4 table and joining them into the
- * physical corner name. HOW ITS ABSENCE WOULD SHOW: a declaration of a flow-relative corner radius is carried
- * by the cascade and read by nothing, so an element whose only rounding is declared that way renders with
- * square corners while `getComputedStyle` reports the physical radius as the initial `0`.
  */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_LOGICAL_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_LOGICAL_H
@@ -80,6 +69,10 @@ typedef enum {
     CSS_LOGICAL_GROUP_MIN_SIZE,
     CSS_LOGICAL_GROUP_MAX_SIZE,
     CSS_LOGICAL_GROUP_OVERFLOW,
+    CSS_LOGICAL_GROUP_SCROLL_MARGIN,    /* css-scroll-snap-1 §5.1 */
+    CSS_LOGICAL_GROUP_SCROLL_PADDING,   /* css-scroll-snap-1 §4.2 */
+    CSS_LOGICAL_GROUP_OVERSCROLL,       /* css-overscroll-1 §4.3 and §4.4 */
+    CSS_LOGICAL_GROUP_BORDER_RADIUS,    /* css-logical-1 §4.6 */
 } CssLogicalGroup;
 
 /* The css-logical-1 §4 group `longhand` belongs to, and its MAPPING LOGIC — "The type of directional or axis

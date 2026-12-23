@@ -153,11 +153,12 @@ typedef enum BCTagEnum {
 } BCTagEnum;
 
 /* The span section's own format byte, refused by the reader when it is not this one. */
-#define BC_AB_SPAN_FORMAT 1
+#define BC_AB_SPAN_FORMAT 2
 /* A span's sub-values, as bits of its mask byte, in the order they follow the section. */
 #define BC_AB_SPAN_HAS_UNKNOWN 1
 #define BC_AB_SPAN_HAS_INDEX   2
 #define BC_AB_SPAN_HAS_IMAGE   4
+#define BC_AB_SPAN_STORED      8
 
 /* THE LONGEST INTERFACE IDENTIFIER BC_TAG_SERIALIZABLE CARRIES. It is a bound on a NAME and not on a graph,
    so it is not the kind of cap that truncates work: Web IDL §2.4 Interfaces gives an interface an identifier,
@@ -968,6 +969,7 @@ static int JS_WriteArrayBuffer(BCWriterState *s, JSValueConst obj)
         if (!JS_IsUninitialized(sp->unknown)) mask |= BC_AB_SPAN_HAS_UNKNOWN;
         if (!JS_IsUninitialized(sp->index)) mask |= BC_AB_SPAN_HAS_INDEX;
         if (!JS_IsUninitialized(sp->image)) mask |= BC_AB_SPAN_HAS_IMAGE;
+        if (sp->stored) mask |= BC_AB_SPAN_STORED;
         bc_put_u8(s, sp->kind);
         bc_put_leb128(s, sp->offset);
         bc_put_leb128(s, sp->extent);

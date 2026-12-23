@@ -48,7 +48,7 @@ typedef union LjAnswer {
    took it back or staged it. `ctx` is the sizing context the question was asked in, which its body runs in wherever a drive
    computes it; `outer` is the context the job returns to when the body answers or suspends, and `v` which of the question's
    memo slots is its own. `reads` is what the body's runs asked of the context (core/layout/sizing_context.h), and `storage`
-   what its current run holds of its answer, owned. */
+   what is held of its answer, owned, from `held` on what the staged walk holds and above it the current run's. */
 typedef struct {
     LayoutQuestion q;
     LjState        state;
@@ -56,7 +56,7 @@ typedef struct {
     SizingContext  ctx, outer;
     unsigned       v;
     SizingReads    reads;
-    LjStorage     *storage;
+    LjStorage     *storage, *held;
     LayoutWalkCursor cur;
 } LjEntry;
 
@@ -194,6 +194,8 @@ struct LayoutJob {
     LjInputs            inputs;      /* what its answers read, as its last activation ended; meaningful where `left` */
     bool                left;        /* an activation ended since it was made or restarted */
     uint64_t            takes;       /* how many steps took it from its flow */
+    bool                picture;     /* layout_job_take_for_picture's, until layout_job_take takes it */
+    bool                provisional, supposed;   /* layout_job_provisional's */
     const Flow         *flow;        /* the flow whose step entered it, NULL before its first activation */
 };
 
@@ -298,9 +300,10 @@ static void lj_memo_grow(LayoutJob *job)
     job->memo_cap = cap;
 }
 
-static void lj_storage_free(LjStorage *b)
+/* The blocks of `b` before `end`, freed. */
+static void lj_storage_free(LjStorage *b, const LjStorage *end)
 {
-    while (b != NULL) {
+    while (b != end) {
         LjStorage *next = b->next;
 
         free(b);
@@ -348,7 +351,7 @@ static void lj_answers_free(LayoutJob *job, bool shed)
         if (s->gen != job->gen) continue;
         if (shed && s->a != NULL) s->was = layout_answer_digest(s->kind, s->a);
         s->a = NULL;
-        lj_storage_free(s->storage);
+        lj_storage_free(s->storage, NULL);
         s->storage = NULL;
     }
     for (i = 0; i < job->answer_chunks; i++) free(job->answers[i]);
@@ -377,7 +380,7 @@ static void lj_entry_push(LayoutJob *job, LayoutQuestion q, unsigned v)
     job->stack[job->n].ctx = job->stack[job->n].outer = job->sizing.current;
     job->stack[job->n].v = v;
     job->stack[job->n].reads = 0;
-    job->stack[job->n].storage = NULL;
+    job->stack[job->n].storage = job->stack[job->n].held = NULL;
     job->n++;
 }
 
@@ -431,7 +434,7 @@ static void lj_reopen(LayoutJob *job, LjSlot *s)
         job->answer_free = cell;
         s->a = NULL;
     }
-    LJ_KEPT(job, lj_storage_free(s->storage));
+    LJ_KEPT(job, lj_storage_free(s->storage, NULL));
     s->storage = NULL;
     LJ_COUNT(job, asked_again, 1);
     s->paid = false;
@@ -473,6 +476,7 @@ static void lj_release(LayoutJob *job)
     layout_marks_release(&job->marks);
     kept_paint_release(&job->paint);
     lj_answers_free(job, false);
+    for (size_t i = 0; i < job->n; i++) lj_storage_free(job->stack[i].storage, NULL);
     free(job->stack);
     free(job->memo);
     free(job->bars);
@@ -491,7 +495,7 @@ static void lj_restart(LayoutJob *job)
     LayoutJob *prev = job->alive_prev, *next = job->alive_next;
     const Flow *flow = job->flow;
     int64_t own = job->own;
-    bool after_change = job->cascade.after_change;
+    bool after_change = job->cascade.after_change, picture = job->picture;
 
     DCHECK(job != g_entered, "a layout job was restarted while its activation holds the thread");
     DCHECKF(lj_all_suspended(job) && job->drives == 0 && !job->resting,
@@ -507,6 +511,7 @@ static void lj_restart(LayoutJob *job)
     job->flow = flow;
     job->own = job->held = own;
     job->cascade.after_change = after_change;
+    job->picture = picture;
 }
 
 static LayoutJob *lj_new(void)
@@ -593,19 +598,38 @@ bool layout_job_kept(void)
     return slot != NULL && *slot != NULL && lj_may_keep() && lj_inputs_stand(*slot);
 }
 
-LayoutJob *layout_job_take(void)
+static LayoutJob *lj_take(bool picture)
 {
     LayoutJob **slot = flow_running_layout(), *job;
 
-    if (!layout_job_kept()) {
+    if (!layout_job_kept() || ((*slot)->provisional && !picture)) {
         flow_running_layout_drop();
-        return lj_new();
+        job = lj_new();
+    } else {
+        job = *slot;
+        *slot = NULL;
+        job->takes++;
+        METRIC_ADD(jobs_kept, 1);
     }
-    job = *slot;
-    *slot = NULL;
-    job->takes++;
-    METRIC_ADD(jobs_kept, 1);
+    job->picture = picture;
     return job;
+}
+
+LayoutJob *layout_job_take(void) { return lj_take(false); }
+LayoutJob *layout_job_take_for_picture(void) { return lj_take(true); }
+
+bool layout_job_for_picture(void) { return g_entered != NULL && g_entered->picture; }
+
+void layout_job_provisional(bool supposed)
+{
+    DCHECK(g_entered != NULL && g_entered->picture, "a test was answered for the picture under a layout page code asked for");
+    g_entered->provisional = true;
+    if (supposed) g_entered->supposed = true;
+}
+
+void layout_job_told_page(void)
+{
+    if (g_entered != NULL && g_entered->supposed) flow_mark_supposed();
 }
 
 CssCascadeRecord *layout_job_cascade_of(LayoutJob *job) { return &job->cascade; }
@@ -615,6 +639,7 @@ LayoutJob *layout_job_take_after_change(void)
     LayoutJob *job = lj_new();
 
     job->cascade.after_change = true;
+    job->picture = true;   /* a style change event is the document's own, whoever caused it */
     return job;
 }
 
@@ -665,6 +690,17 @@ bool layout_job_boxes_written(LayoutJob *job, const ElementTable *reached)
     for (size_t i = 0; i < reached->cap; i++)
         if (reached->v[i] != NULL && !layout_job_box_written(job, reached->v[i])) return false;
     return true;
+}
+
+bool layout_job_kept_names(const lxb_dom_element_t *el)
+{
+    const LayoutJob *job;
+
+    DCHECK(layout_job_kept(), "what a kept layout names was asked with none kept");
+    job = *flow_running_layout();
+    return css_cascade_record_names(&job->cascade, el) || layout_marks_name(&job->marks, el) ||
+           style_write_log_names(&job->style_writes, el) || element_table_has(&job->paint.written, el) ||
+           element_table_has(&job->paint.above, el);
 }
 
 KeptPaint *layout_job_kept_paint(LayoutJob *job) { return &job->paint; }
@@ -761,6 +797,7 @@ static void *lj_step_clone(JSContext *ctx, void *root, void **cursors[], int ncu
        cascade mode, plus the kept predicate: the fork the sibling answers at its next entry. */
     copy = lj_new();
     copy->cascade.after_change = src->cascade.after_change;
+    copy->picture = src->picture;
     if (src->kept.held) {
         copy->kept = src->kept;
         copy->kept.over = JS_DupValue(ctx, src->kept.over);
@@ -977,10 +1014,27 @@ bool layout_job_deferred(void)
     return job->n > job->base && job->stack[job->n - 1].state == LJ_SUSPENDED;
 }
 
+#if APICLIENT_DEV
+/* How many bodies ran in the page's jobs and in the checks of them (lj_check_served), and what the second may come to while the
+   check under way goes on. */
+STATIC_INSTRUMENT static long long g_bodies, g_bodies_checking, g_bodies_may_check;
+#endif
+
+/* Whether `job` computes a check that has run for as long as it may, which is given up between two bodies. */
+static bool lj_check_spent(const LayoutJob *job)
+{
+#if APICLIENT_DEV
+    return job->checking && job->drives == 1 && g_bodies_checking >= g_bodies_may_check;
+#else
+    (void)job;
+    return false;
+#endif
+}
+
 bool layout_job_drive_spent(const LayoutJobDrive *d)
 {
     DCHECK(d->job == lj_current(), "a drive was asked about under a job other than the one it began on");
-    return d->rests && lj_allowance_spent(d->job);
+    return d->rests ? lj_allowance_spent(d->job) : lj_check_spent(d->job);
 }
 
 /* Whether a box is deferred because a resting drive spent its allowance. Only while the resting drive is the
@@ -1217,7 +1271,7 @@ void layout_job_drive_end(LayoutJobDrive *d)
     DCHECKF(!d->rests || job->n == job->base || lj_allowance_spent(job),
             "a resting drive ended with %zu questions suspended and every allowance unspent, so its step would "
             "rest over a deferral nothing computes", job->n - job->base);
-    DCHECKF((d->rests ? lj_all_suspended(job) : job->n == job->base) && job->nest == 0,
+    DCHECKF((d->rests || lj_check_spent(job) ? lj_all_suspended(job) : job->n == job->base) && job->nest == 0,
             "a drive ended with %zu entries above its mark and %u bodies computing — a drive returns only "
             "after its own walk answered, which leaves nothing it deferred, and a resting drive leaves only "
             "suspended questions", job->n - job->base, job->nest);
@@ -1235,16 +1289,20 @@ void layout_job_drive_end(LayoutJobDrive *d)
 /* Re-derives paid question `q` of memo slot `v`, whose answer a shed released, inside a residency span: a
    drive nested at the ask computes `q` and every question its body defers, takes no allowance (only the job's outermost
    drive spends) and retires nothing on the flow's clock, so the asker goes on as its no-pressure twin did. The span
-   rests at the host's turn its charges offer (thread_work_charge), with the drive on the stack. */
+   rests at the host's turn its charges offer (thread_work_charge), with the drive on the stack. It is computed in the context it
+   was in, which asks what it asked then: one served by the bars found for its container may hold here before they are. */
 static void lj_rederive(LayoutJob *job, LayoutQuestion q, unsigned v)
 {
+    const SizingContext outer = job->sizing.current;
     LayoutJobDrive d;
 
     thread_work_residency_begin();
     layout_job_drive_begin(&d);
+    job->sizing.current = lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
     lj_push_stacked(job, q, v);
     (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
+    job->sizing.current = outer;
     thread_work_residency_end();
 }
 
@@ -1252,8 +1310,9 @@ static void lj_rederive(LayoutJob *job, LayoutQuestion q, unsigned v)
 /* Whether `held`, the memo's answer of `q` under node `cost`, is what a job that holds nothing answers in the current
    context, and in `costs` what it costs here and there, the same where that cannot be told. One computed from an answer that
    tells of scroll bars may cost otherwise: a container's trials each compute their own, and whose a box's place is read off
-   (flow_placement.c) is a matter of what the path asked first. `placed` is whether the walks above its box go first there. */
-static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAnswer *held, LayoutCostNode cost, bool placed,
+   (flow_placement.c) is a matter of what the path asked first. The walks above its box go first there: one asked for a part of
+   itself would meet that part under way. `told` is false of a check given up (lj_check_spent), which tells nothing. */
+static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAnswer *held, LayoutCostNode cost, bool *told,
                                 uint64_t costs[2])
 {
     LayoutJob *fresh;
@@ -1268,16 +1327,17 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
         fresh->checked = job;
         fresh->flow = job->flow;
         fresh->cascade.after_change = job->cascade.after_change;
+        fresh->picture = job->picture;
         fresh->costs.unpriced = APICLIENT_UNPRICED_DEPTH();
         g_entered = fresh;
         sizing_context_enter_as(&job->sizing, job->sizing.current);
         layout_job_drive_begin(&d);
         /* A question the walks above its box ask is asked after what they write for it, or, for a box's part of a stack, by them. */
-        while (!((!placed || block_flow_placed_ask(q.element, lj_is_bf(q.kind))) && layout_job_ask(q, &a)))
-            (void)block_flow_drive_deferred(&d);
+        while (!(*told = block_flow_placed_ask(q.element, lj_is_bf(q.kind)) && layout_job_ask(q, &a)) &&
+               block_flow_drive_deferred(&d)) {}
         layout_job_drive_end(&d);
-        same = layout_answer_same(q.kind, held, &a);
-        if (!layout_cost_under(&job->costs, cost, &costs[0], &bars[0]) ||
+        same = !*told || layout_answer_same(q.kind, held, &a);
+        if (!*told || !layout_cost_under(&job->costs, cost, &costs[0], &bars[0]) ||
             !layout_cost_under(&fresh->costs, lj_find(fresh, q, &v)->cost, &costs[1], &bars[1]) || bars[0] || bars[1])
             costs[0] = costs[1] = 0;
         fresh->sizing.current = 0;
@@ -1287,20 +1347,28 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
     return same;
 }
 
-STATIC_INSTRUMENT static long long g_served_elsewhere, g_served_kept, g_served_stood, g_check_stood;
+/* How many answers were served that a context, a step or a write stands between, and which of each is checked next. */
+STATIC_INSTRUMENT static long long g_served_elsewhere, g_served_kept, g_served_stood, g_check_elsewhere, g_check_kept, g_check_stood;
+/* The bodies of the checks are at most one for this many of the page's own. */
+#define LJ_BODIES_PER_CHECKED 16
+/* How many a check is to have before it: twice what the last had where it was given up, and else half, down to the least. */
+#define LJ_CHECK_LEAST 16
+STATIC_INSTRUMENT static long long g_check_wants = LJ_CHECK_LEAST;
 #endif
 
-/* A dev build answers `q` afresh the first time, the second, the fourth and so on that a context is served an answer
-   `s` another computed, and that a step is served one an earlier step computed; and, about eight times for as many as the job
-   holds, one that stood over a write. A read or a write that a context decides and that did not count itself, a write of an input
-   that did not call layout_input_written, and a read of another box that was not stated show here. */
+/* A dev build answers `q` afresh, as far as the checks' share of the work goes (LJ_BODIES_PER_CHECKED): the first time, the second,
+   the fourth and so on that a context is served an answer `s` another computed, and that a step is served one an earlier step
+   computed; and, about eight times for as many as the job holds, one that stood over a write. A read or a write that a context
+   decides and that did not count itself, a write of an input that did not call layout_input_written, and a read of another box that
+   was not stated show here. */
 static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
 {
 #if APICLIENT_DEV
     const bool elsewhere = s->at != job->sizing.current, earlier = s->take != job->takes, stood = s->write != layout_marks_now();
     char abuf[LAYOUT_QUESTION_ASK_CAP];
     uint64_t costs[2] = { 0, 1 };
-    long long n;
+    long long *served, *next;
+    bool told;
 
     if ((!elsewhere && !earlier && !stood) || job->checking || APICLIENT_UNPRICED_OPEN() || thread_work_residency_open()) return;
     /* A pseudo-element's record is the job's that holds it, so an empty one cannot be asked of it. Nor may one resolve a style
@@ -1308,14 +1376,12 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
     if (pseudo_element_from(q.element) != NULL || cssom_match_is_building()) return;
     /* Nor is a stack asked before the walks above it wrote its place (block_flow.c's bf_stack_ask), which alone is the check. */
     if (!stood && q.kind == LAYOUT_Q_BF_WALK) return;
-    if (stood) {
-        if (++g_served_stood < g_check_stood) return;
-        g_check_stood = g_served_stood + 1 + (long long)(job->memo_used / 8);
-    } else {
-        n = elsewhere ? ++g_served_elsewhere : ++g_served_kept;
-        if ((n & (n - 1)) != 0) return;
-    }
-    DCHECKF(lj_answers_as_fresh(job, q, s->a, s->cost, stood, costs),
+    served = stood ? &g_served_stood : elsewhere ? &g_served_elsewhere : &g_served_kept;
+    next = stood ? &g_check_stood : elsewhere ? &g_check_elsewhere : &g_check_kept;
+    g_bodies_may_check = g_bodies / LJ_BODIES_PER_CHECKED;
+    if (++*served < *next || g_bodies_may_check - g_bodies_checking < g_check_wants) return;
+    *next = stood ? *served + 1 + (long long)(job->memo_used / 8) : *served * 2;
+    DCHECKF(lj_answers_as_fresh(job, q, s->a, s->cost, &told, costs),
             "%s was answered in sizing context %u %s, and answers otherwise in context %u: %s",
             layout_question_ask(q, abuf, sizeof abuf), (unsigned)s->at,
             stood ? "before a write" : elsewhere ? "with reads this one answers alike" : "for an earlier step",
@@ -1323,6 +1389,7 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
             stood ? "its computation read of a box outside its element's what it did not state (core/layout/layout_cost.h)"
             : elsewhere ? "its body found out what a context sizes by another way than core/layout/sizing_context.h"
                         : "a write of what it reads did not call layout_input_written");
+    g_check_wants = !told ? g_check_wants * 2 : g_check_wants > LJ_CHECK_LEAST ? g_check_wants / 2 : g_check_wants;
     /* What the walks above it wrote decides what an answer that stood over a write reads of them, and so what it costs. */
     if (stood) return;
     DCHECKF(costs[0] == costs[1], "%s, served, costs %llu units and %llu where nothing else was asked before: a charge its "
@@ -1488,6 +1555,27 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
     return false;
 }
 
+/* The context `q`, answered in memo slot `v`, is asked again in for an answer that read it and is checked in the current one: that
+   one, where the slot is what `q` finds there, as a computation of the answer there would ask; and else its own, as a container's
+   bars are, which are not asked where they are tried. */
+static SizingContext lj_reask_at(const LayoutJob *job, LayoutQuestion q, unsigned v)
+{
+    unsigned found;
+
+    if (q.kind != LAYOUT_Q_SCROLL_BARS && lj_find(job, q, &found) != NULL && found == v) return job->sizing.current;
+    return lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
+}
+
+bool layout_job_reask_is_open(LayoutQuestion q, unsigned v)
+{
+    const LayoutJob *job = lj_current();
+    const SizingContext at = lj_reask_at(job, q, v);
+
+    for (size_t i = job->n; i > 0; i--)
+        if (job->stack[i - 1].ctx == at && layout_question_same(job->stack[i - 1].q, q)) return true;
+    return false;
+}
+
 bool layout_job_reask(LayoutQuestion q, unsigned v)
 {
     LayoutJob *job = lj_current();
@@ -1498,8 +1586,8 @@ bool layout_job_reask(LayoutQuestion q, unsigned v)
     FlowFloatBox b;
     bool done;
 
-    /* In its own context, with nothing it reads or costs stated of who found that it does not stand. */
-    job->sizing.current = lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
+    /* With nothing it reads or costs stated of who found that it does not stand. */
+    job->sizing.current = lj_reask_at(job, q, v);
     sizing_frame_begin(&frame, &unused, true);
     layout_cost_open_none();
     switch (q.kind) {
@@ -1611,8 +1699,8 @@ static void lj_suspend(LayoutJob *job, size_t at)
     DCHECKF(job->sizing.current == job->stack[at].ctx, "a layout body suspended in sizing context %u, asked in %u; a "
             "sizing its body began ends before the body returns", (unsigned)job->sizing.current,
             (unsigned)job->stack[at].ctx);
-    LJ_KEPT(job, lj_storage_free(job->stack[at].storage));
-    job->stack[at].storage = NULL;
+    LJ_KEPT(job, lj_storage_free(job->stack[at].storage, job->stack[at].held));
+    job->stack[at].storage = job->stack[at].held;
     job->stack[at].state = LJ_SUSPENDED;
     job->nest--;
     job->sizing.current = job->stack[at].outer;
@@ -1819,6 +1907,8 @@ void layout_job_body_run(LayoutQuestion q, size_t at, LayoutBody body)
     run.costs = layout_cost_depth();
     thread_work_begin(&tw);
 #if APICLIENT_DEV
+    if (job->checking) g_bodies_checking++;
+    else g_bodies++;
     run.live = lj_live(job);
     run.kept = job->kept_bytes;
 #endif
@@ -1877,6 +1967,7 @@ void layout_job_walk_stage(LayoutQuestionKind kind, const lxb_dom_element_t *el,
     LjEntry *e = lj_body(lj_current(), kind, el);
 
     e->cur = *c;
+    e->held = e->storage;
     e->staged = e->resumed = true;
 }
 

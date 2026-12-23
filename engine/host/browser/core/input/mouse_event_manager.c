@@ -49,6 +49,7 @@
 #include "core/input/scrollbar_press.h"
 #include "core/frame/viewport.h"
 #include "core/layout/layout_job.h"
+#include "core/timing/event_loop.h"
 #include "solver/act_record.h"
 #include "solver/flow.h"
 #include "solver/solve.h"
@@ -603,7 +604,7 @@ again:
         if (r) return r;
         in = JS_UNDEFINED;
         PTR_NEXT(PTR_POINTER);
-        if (kind == ENGINE_POINTER_LEAVE) return JS_STEP_DONE;
+        if (kind == ENGINE_POINTER_LEAVE) PTR_LAST();
     }
     if (s->hdr.stage == PTR_POINTER) {
         const char *type = s->chorded || kind == ENGINE_POINTER_MOVE ? "pointermove"
@@ -845,6 +846,7 @@ again:
     }
     DCHECK(s->hdr.stage == PTR_CURSOR, "a pointer act resumed at a stage PTR_STAGES does not name");
     JS_FreeValue(ctx, in);
+    if (kind == ENGINE_POINTER_LEAVE) scrollbar_press_over(ctx, JS_NULL, 0);
     /* A corner being dragged keeps the cursor it was taken with. */
     if (s->listener || s->recorded || kind == ENGINE_POINTER_LEAVE || element_resize_running(ctx) || scrollbar_press_holding(ctx))
         return JS_STEP_DONE;
@@ -861,8 +863,18 @@ static const JSTrampStepDef click_def = {
     .host_steps = 1   /* minted only by mouse_event_manager_click_new, never reachable from page code */
 };
 
+static int person_pointer_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    PointerState *s = st;
+    const int r = ptr_step(ctx, st, cb_result, out_cb, out_argc);
+
+    if (r == JS_STEP_DONE)
+        event_loop_input_turn(ctx, s->act.kind == ENGINE_POINTER_PRESS || s->act.kind == ENGINE_POINTER_RELEASE);
+    return r;
+}
+
 static const JSTrampStepDef pointer_def = {
-    sizeof(PointerState), ptr_step, NULL, 0, .visit = ptr_visit,   /* its completion is undefined */
+    sizeof(PointerState), person_pointer_step, NULL, 0, .visit = ptr_visit,   /* its completion is undefined */
     .algorithm = "the person's pointer act: the hit test, the boundary events, then Pointer Events' native mouse move, "
                  "down or up",
     .steps = PTR_STEPS,

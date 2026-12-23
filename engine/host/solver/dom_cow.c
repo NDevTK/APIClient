@@ -11,6 +11,7 @@
 #include "core/dom/document.h"   /* document_record_release — a destroyed document hands back its record */
 #include "core/layout/layout_job.h"   /* a layout job's memo, which every write below may invalidate */
 #include "core/css/attribute_change.h"
+#include "core/css/child_change.h"
 #include "core/css/css_cascade_pass.h"   /* the running flow's cascade input generation, which every write raises */
 #include "core/dom/attr_list.h"   /* §4.9's attribute-list algorithms — what the delta restores an attribute THROUGH */
 #include "core/dom/name_intern.h"   /* a node's names are per-DOCUMENT state, so kind 8 moves them with the pointer */
@@ -342,6 +343,12 @@ static int g_dom_capturing;
     DOM_WRITE_CHECK(); \
     css_cascade_tree_written(n); \
 } while (0)
+
+/* …and of one of a node's children, which is weighed (core/css/child_change.h); one of a node no parent holds moves none. */
+static void dom_child_written(lxb_dom_node_t *parent, lxb_dom_node_t *node)
+{
+    if (parent != NULL) child_change_written(parent, node);
+}
 
 static void dom_capture_begin(void) {
     DCHECK(g_dom_capturing == 0,
@@ -1767,6 +1774,9 @@ static void dom_release_created_owned(DomUndo *e, int n)
     }
 }
 
+/* Depth of a delta entry being restored (unapply or apply) or a document released: the tree writes it makes are the
+   scheduler's, not any flow's act, so work they cause is charged to no flow. */
+static int g_dom_restoring;
 static void dom_release_created_all(DomUndo *e, int n)
 {
     int i;
@@ -1784,7 +1794,9 @@ static void dom_release_created_all(DomUndo *e, int n)
     for (i = 0; i < n; i++) {
         if (e[i].kind != 5 || !e[i].doc)
             continue;
+        g_dom_restoring++;   /* a tree a finished flow made comes apart in no path's act */
         dom_cow_destroy_document(e[i].doc);
+        g_dom_restoring--;
         e[i].doc = NULL;   /* the entry has spent its claim; nothing may act on it twice */
     }
 }
@@ -2316,7 +2328,8 @@ void lxb_dom_capture_character_data(lxb_dom_character_data_t *cd) {
     DomUndo u;
 
     if (dom_cow_restoring()) return;
-    DOM_WRITE_OUTSIDE_LAYOUT(lxb_dom_interface_node(cd));
+    DOM_WRITE_CHECK();
+    dom_child_written(lxb_dom_interface_node(cd)->parent, lxb_dom_interface_node(cd));
     if (!g_dom_capture) return;
     if (dom_node_is_flows(lxb_dom_interface_node(cd))) {
         DOM_KEYED_ARM(DOM_KEYED_TEXT, g_dom_keyed_own);
@@ -2348,7 +2361,8 @@ void lxb_dom_capture_insert(lxb_dom_node_t *parent, lxb_dom_node_t *node) {
     DomUndo u;
 
     if (dom_cow_restoring()) return;
-    DOM_WRITE_OUTSIDE_LAYOUT(parent);
+    DOM_WRITE_CHECK();
+    dom_child_written(parent, node);
     DCHECK(parent != NULL && node != NULL,
            "lexbor linked a node under no parent, or linked nothing — there is no position beside a tree's root");
     DCHECKF(!dom_is_attached(node) && node->prev == NULL && node->next == NULL,
@@ -2372,8 +2386,9 @@ void lxb_dom_capture_remove(lxb_dom_node_t *node) {
     DomUndo u;
 
     if (dom_cow_restoring()) return;
-    DOM_WRITE_OUTSIDE_LAYOUT(node);
+    DOM_WRITE_CHECK();
     DCHECK(node != NULL, "lexbor unlinked no node");
+    dom_child_written(node->parent, node);
     if (!dom_is_attached(node)) {
         DCHECK(node->prev == NULL && node->next == NULL,
                "lexbor unlinked a node with siblings and no parent whose child list holds it");
@@ -2724,9 +2739,6 @@ void dom_cow_discard_baseline(lxb_dom_node_t *node) {
  * which walks the document down to the deepest segment that actually survives. ONE path, exercised by every
  * flow that finishes rather than only by an eviction no test reaches. */
 /* per-entry UNAPPLY (flow -> parked): stash the flow's value into cur, restore the baseline. */
-/* Depth of a delta entry being restored (unapply or apply): the tree writes it makes are the scheduler's switch,
-   not any flow's act, so work they cause is charged to no flow. */
-static int g_dom_restoring;
 bool dom_cow_restoring(void) { return g_dom_restoring > 0; }
 
 /* A restore links an entry's node where the delta's order leaves it in no tree, beside a reference child of the

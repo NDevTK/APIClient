@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use apiclient_sandbox::frame::FrameBuffer;
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
-use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
+use apiclient_sandbox::{CodeFile, END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
 
 use super::abi::{InitFacts, RequestIdentity};
 use super::ahead::{Ahead, FrameMark};
@@ -86,6 +86,10 @@ pub struct EngineProcess {
     frames: FrameBuffer,
     /// The answer the process owes for the call that is out.
     owed: Option<AnswerType>,
+    /// Whether the zone's driver takes that answer from its pump (`leave_owed`), so the process can wait for room meanwhile.
+    driven: bool,
+    /// The bytes the instance was refused and waits for (`Event::RoomWant`), until `give_room`.
+    wanted: Option<u64>,
     broken: Option<EngineFailure>,
     /// The sandbox's pids the process's `@PROCESS` record named, which its `@ENDED` record names again; empty
     /// before its first Ready.
@@ -116,14 +120,14 @@ impl ConsoleTap {
 
 impl EngineProcess {
     /// Starts an engine process of this binary in `pump`, in `role`'s sandbox (the engine's or the chrome's),
-    /// and sends it `compiled` (module_cache::compiled's answer). It returns at once; the first call takes the
+    /// and gives it `compiled` (module_cache::compiled's answer). It returns at once; the first call takes the
     /// process's `Ready` before its own answer, so several processes load their modules together. `limits`
     /// bound the instance (Limits).
     pub fn spawn(
         pump: &Pump,
         role: Role,
         priority: Priority,
-        compiled: &[u8],
+        compiled: &CodeFile,
         limits: Limits,
     ) -> Result<EngineProcess, Refused> {
         let me = std::env::current_exe().unwrap_or_else(|e| {
@@ -135,7 +139,7 @@ impl EngineProcess {
             priority,
             &me,
             &[OsStr::new("apiclient-engine"), OsStr::new(switch_of(role))],
-            compiled,
+            Some(compiled),
             limits,
         )
     }
@@ -163,10 +167,11 @@ impl EngineProcess {
             args: &[program.as_os_str(), OsStr::new(switch_of(role))],
             env: &[],
             read: &[],
+            code: None,
             channel: child_end,
             priority,
         });
-        EngineProcess::serve(pump, role, child, chan, &[], limits)
+        EngineProcess::serve(pump, role, child, chan, None, limits)
     }
 
     /// Test only: an engine process of `program`, a stand-in that speaks (or breaks) the protocol.
@@ -174,7 +179,7 @@ impl EngineProcess {
         pump: &Pump,
         program: &Path,
         args: &[&OsStr],
-        compiled: &[u8],
+        compiled: Option<&CodeFile>,
     ) -> Result<EngineProcess, Refused> {
         EngineProcess::start(
             pump,
@@ -202,6 +207,7 @@ impl EngineProcess {
             args,
             env: &[],
             read: &[],
+            code: None,
             channel: child_end,
             priority: Priority::UserBlocking,
         };
@@ -211,7 +217,7 @@ impl EngineProcess {
             Role::Engine,
             child,
             chan,
-            &[],
+            None,
             Limits::default(),
         ))
     }
@@ -222,7 +228,7 @@ impl EngineProcess {
         priority: Priority,
         program: &Path,
         args: &[&OsStr],
-        compiled: &[u8],
+        compiled: Option<&CodeFile>,
         limits: Limits,
     ) -> Result<EngineProcess, Refused> {
         let (chan, child_end) = apiclient_sandbox::channel();
@@ -232,6 +238,7 @@ impl EngineProcess {
             args,
             env: &[],
             read: &[],
+            code: compiled,
             channel: child_end,
             priority,
         })?;
@@ -246,7 +253,7 @@ impl EngineProcess {
         role: Role,
         child: Sandboxed,
         chan: apiclient_sandbox::Channel,
-        compiled: &[u8],
+        compiled: Option<&CodeFile>,
         limits: Limits,
     ) -> EngineProcess {
         let ceiling = limits.ram_ceiling.unwrap_or(u64::MAX);
@@ -258,7 +265,7 @@ impl EngineProcess {
         };
         let spill = SpillStore::new(limits.tier, standing);
         let module = Call::Module {
-            compiled: compiled.to_vec(),
+            compiled: compiled.map(CodeFile::sent).unwrap_or_default(),
             room: room_share(&spill, &peer),
             ceiling,
         };
@@ -269,6 +276,8 @@ impl EngineProcess {
             peer: Some(peer),
             frames: frames_from_engine(),
             owed: module.answer_type(),
+            driven: false,
+            wanted: None,
             broken: None,
             pids: Vec::new(),
             console: None,
@@ -425,8 +434,19 @@ impl EngineProcess {
                         ));
                     }
                 }
+                // Named residual. Not covered: a call the zone waits for in place (a paint, an act handed over) that needs more
+                // than session.rs's PAGE_RESERVE, which is given what there is while a solver may hold more. Next diff
+                // builds: the paint's answer left owed as a step's is. Its absence shows as a page that is lost inside
+                // `qjs_paint` while a solver holds memory.
+                Ok(Event::RoomWant(bytes)) => {
+                    self.wanted = Some(bytes);
+                    if !self.driven {
+                        self.give_room(0);
+                    }
+                }
                 Ok(e) if e.answer_type() == Some(want) => {
                     self.owed = None;
+                    self.driven = false;
                     if want == AnswerType::Ready {
                         // The program has run since it sent Ready, so its pid is in its sandbox's list.
                         let peer = self.peer.as_ref().expect("a live process has its peer");
@@ -455,14 +475,26 @@ impl EngineProcess {
             .send(call.encode());
     }
 
-    /// One call: the answer still owed (the module's `Ready`) first, then the call's frame out and its answer.
+    /// The module's `Ready` taken, the one answer owed with no call out. Any other is the zone's driver's to take from its
+    /// pump (`step_event`, `ahead_event`), which would wait for it without end were it taken here.
+    fn settled(&mut self) -> Result<(), EngineFailure> {
+        debug_assert!(
+            matches!(self.owed, None | Some(AnswerType::Ready)),
+            "the engine process was called while it owes the {:?} answer a driver waits for",
+            self.owed
+        );
+        if self.owed.is_some() {
+            self.answer()?;
+        }
+        Ok(())
+    }
+
+    /// One call: its frame out and its answer.
     fn call(&mut self, call: Call) -> Result<Event, EngineFailure> {
         if let Some(f) = &self.broken {
             return Err(f.clone());
         }
-        if self.owed.is_some() {
-            self.answer()?;
-        }
+        self.settled()?;
         self.owed = Some(
             call.answer_type()
                 .expect("the zone calls the process with calls that have answers"),
@@ -595,9 +627,7 @@ impl EngineProcess {
         if let Some(f) = &self.broken {
             return Err(f.clone());
         }
-        if self.owed.is_some() {
-            self.answer()?;
-        }
+        self.settled()?;
         let room = room_share(
             &self.spill,
             self.peer.as_ref().expect("a live process has its peer"),
@@ -614,14 +644,47 @@ impl EngineProcess {
         if let Some(f) = &self.broken {
             return Err(f.clone());
         }
-        if self.owed.is_some() {
-            self.answer()?;
-        }
+        self.settled()?;
         self.leave_owed(Call::PaintAhead(u64::from(margin)));
         Ok(())
     }
 
+    /// The bytes the instance waits for inside the call that is out, which goes on at `give_room`.
+    pub fn room_wanted(&self) -> Option<u64> {
+        self.wanted
+    }
+
+    /// Whether the room there is now holds `bytes` more of the instance's memory.
+    pub fn room_fits(&self, bytes: u64) -> bool {
+        self.room_left() >= HOST_HEADROOM_BYTES.saturating_add(bytes)
+    }
+
+    /// All the platform would still commit to this process.
+    fn room_left(&self) -> u64 {
+        let peer = self.peer.as_ref().expect("a live process has its peer");
+        apiclient_sandbox::platform::commit_room().min(peer.commit_room())
+    }
+
+    /// Answers `room_wanted` with the room there is: all of it for one that serves the person, which has nothing to give back, and
+    /// its part for another; `kept` bytes less than that.
+    pub fn give_room(&mut self, kept: u64) {
+        let wanted = self.wanted.take();
+        debug_assert!(
+            wanted.is_some(),
+            "room was given to an instance that waits for none"
+        );
+        let room = match self.spill.standing() {
+            Standing::Served => self.room_left(),
+            Standing::Working | Standing::Resting => room_share(
+                &self.spill,
+                self.peer.as_ref().expect("a live process has its peer"),
+            ),
+        };
+        self.send(Call::RoomGrant(room.saturating_sub(kept)));
+    }
+
     fn leave_owed(&mut self, call: Call) {
+        self.driven = true;
         self.owed = call.answer_type();
         self.send(call);
     }
@@ -948,13 +1011,13 @@ impl EngineProcess {
         })
     }
 
-    /// Whether a move handed still waits for its document's next task; between steps, after `qjs_begin`.
-    pub fn qjs_person_move_waiting(&mut self) -> Result<bool, EngineFailure> {
-        match self.i32_call(Call::PersonMoveWaiting)? {
+    /// Whether a move or a wheel handed still waits for its turn; between steps, after `qjs_begin`.
+    pub fn qjs_person_gathered_waiting(&mut self) -> Result<bool, EngineFailure> {
+        match self.i32_call(Call::PersonGatheredWaiting)? {
             0 => Ok(false),
             1 => Ok(true),
             v => Err(EngineFailure(format!(
-                "qjs_person_move_waiting answered {v}, neither yes nor no"
+                "qjs_person_gathered_waiting answered {v}, neither yes nor no"
             ))),
         }
     }
@@ -1026,6 +1089,12 @@ impl EngineProcess {
     /// attack_set_seen). After `qjs_init` and before `qjs_begin`.
     pub fn qjs_set_seen(&mut self, seen: &str) -> Result<(), EngineFailure> {
         self.unit_call(Call::SetSeen(seen.as_bytes().to_vec()))
+    }
+
+    /// The pages that use what the root document stores (solver/state_chain.h's state_chain_set_readers). After `qjs_init`
+    /// and before `qjs_begin`.
+    pub fn qjs_set_readers(&mut self, lines: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetReaders(lines.as_bytes().to_vec()))
     }
 
     /// The `data-intent` the person's newest act hit, empty for none: the element of the zone's chrome document
@@ -1102,18 +1171,23 @@ impl EngineProcess {
         }
     }
 
-    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels. A frame is
-    /// immutable, so one whose serial was already taken need not be read again.
-    pub fn qjs_paint_serial(&mut self, doc: Option<&str>) -> Result<FrameMark, EngineFailure> {
+    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels, and the
+    /// document's title as JSON. A frame is immutable, so one whose serial was already taken need not be read again.
+    pub fn qjs_paint_serial(
+        &mut self,
+        doc: Option<&str>,
+    ) -> Result<(FrameMark, String), EngineFailure> {
         let line = self.bytes_call(Call::PaintSerial(
             doc.unwrap_or_default().as_bytes().to_vec(),
         ))?;
-        FrameMark::parse(&line).ok_or_else(|| {
-            EngineFailure(format!(
-                "qjs_paint_serial answered {:?}, no frame's mark",
-                String::from_utf8_lossy(&line)
-            ))
-        })
+        FrameMark::parse(&line)
+            .map(|(mark, title)| (mark, title.to_owned()))
+            .ok_or_else(|| {
+                EngineFailure(format!(
+                    "qjs_paint_serial answered {:?}, no frame's mark",
+                    String::from_utf8_lossy(&line)
+                ))
+            })
     }
 
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.

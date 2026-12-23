@@ -134,6 +134,8 @@ static Verify *append(const char *key, const char *src, const char *payload, con
 /* One further source onto `v`, each field copied (`head` NULL for none). */
 static void gate_append(Verify *v, const char *src, const char *val, const char *head) {
     DCHECK(src && *src && val && *val, "a verification's further source has no name or value");
+    for (int i = 0; i < v->ng; i++)
+        DCHECKF(!concolic_same_gate(v->gsrc[i], src), "a verification sets one value twice, at `%s` and at `%s`", v->gsrc[i], src);
     if (v->ng >= v->gcap) {
         int nc = v->gcap ? v->gcap * 2 : 2;
         char **s = realloc(v->gsrc, (size_t)nc * sizeof *s), **l, **h;

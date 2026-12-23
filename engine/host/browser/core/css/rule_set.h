@@ -36,6 +36,9 @@ typedef enum { RULE_SET_STATE_FOCUS, RULE_SET_STATE_FOCUS_VISIBLE, RULE_SET_STAT
    written (core/css/pseudo_state_change.h). */
 typedef enum {
     RULE_FEATURE_HOVER, RULE_FEATURE_ACTIVE, RULE_FEATURE_FOCUS, RULE_FEATURE_FOCUS_VISIBLE, RULE_FEATURE_FOCUS_WITHIN,
+    /* What an element's children decide: `:empty`, and `:has()`, which anything below or after it does
+       (core/css/child_change.h). */
+    RULE_FEATURE_EMPTY, RULE_FEATURE_HAS,
     RULE_FEATURE_STATES
 } RuleFeatureState;
 
@@ -88,6 +91,11 @@ const uint16_t *rule_set_hashes(const RuleSet *s, const RuleData *d);
    states are, from its id, classes, attributes and local name. */
 const RuleFeature *rule_set_features(const RuleSet *s, RuleFeatureState state, uint32_t *n);
 bool rule_feature_admits(const RuleFeature *f, lxb_dom_element_t *el);
+/* Whether `el` coming or going may decide what `:has()` number `has` of the set's features asks, being what a compound of its
+   argument admits; and whether the argument asks where an element stands among its siblings or whether one is empty, which any
+   change of children may decide. */
+bool rule_set_has_admits(const RuleSet *s, uint32_t has, lxb_dom_element_t *el);
+bool rule_set_has_structure(const RuleSet *s, uint32_t has);
 /* The places an attribute's name or a class is named, `kind` and `hash` being its key's: `*n` of them from the number answered on,
    each read by it; and whether `el`, whose attribute is being
    written, may match those compounds before or after, and the place's own simple selector only one of the times. */

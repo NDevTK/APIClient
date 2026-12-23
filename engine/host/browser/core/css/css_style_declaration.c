@@ -214,7 +214,7 @@ static int g_set_css_text_id = -1, g_get_prop_id = -1, g_remove_prop_id = -1, g_
 /* The bound on this engine's OWN supported properties — the half of the id space below that the vendored
    registry does not provide. Declared here because the setter-id array spans the whole space; the list itself
    and why it exists are at `cssd_own_init`. */
-#define CSSD_OWN_MAX 128
+#define CSSD_OWN_MAX 192
 static int g_property_set_id[LXB_CSS_PROPERTY__LAST_ENTRY + CSSD_OWN_MAX];
 static int g_property_get_id[LXB_CSS_PROPERTY__LAST_ENTRY + CSSD_OWN_MAX];
 /* CSSOM §6.6.1's id space resolved to ONE name — defined beside the list it reads, forward-declared here
@@ -909,9 +909,9 @@ static bool cssd_has_math_function(const char *value)
    whose grammar says which position is which, and that grammar lives in the component that owns the shorthand;
    a value that is nonetheless one lone math function is still decided here, because a `{1,4}` repetition or an
    omitted optional makes the one-component spelling legal (`border-image-width: calc(1px)`). */
-/* The longhands lexbor's registry types whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
+/* The longhands whose whole `Value:` line is `<color>`: css-color-4 §3.2 "Foreground
    Color: the color property", css-backgrounds-3 §2.2 "Base Color: the background-color property" and §3.1
-   "Line Colors: the border-color properties", css-text-decor-4 §2.3 "Text Decoration Color: the
+   "Line Colors: the border-color properties" with css-logical-1 §4.5.3's of the flow-relative sides, css-text-decor-4 §2.3 "Text Decoration Color: the
    text-decoration-color property", SVG 2 §14.2.4.2 "Properties"' stop-color, and css-ui-4 §3.4 "Outline
    Colors: the outline-color property".
    Named residual: this is a hand list, so a `<color>`-valued longhand not on it (column-rule-color,
@@ -923,6 +923,7 @@ bool css_property_value_is_color(const char *name)
     static const char *const COLOR_LONGHANDS[] = {
         "color", "background-color", "border-top-color", "border-right-color", "border-bottom-color",
         "border-left-color", "text-decoration-color", "stop-color", "outline-color", "-webkit-text-fill-color",
+        "border-block-start-color", "border-block-end-color", "border-inline-start-color", "border-inline-end-color",
     };
     size_t i;
 
@@ -947,6 +948,8 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
        the revert-rule keyword", so which CSS-wide keywords survive its parse depends on which properties it
        happens to type — a wrong answer per property rather than a missing capability. */
     if (css_wide_keyword(value)) return true;
+    /* A keyword of Chrome's that lexbor's grammar of the property has not. */
+    if (css_shorthand_is_own_keyword(name, value)) return true;
     /* css-values-5: "If a property value contains one or more arbitrary substitution functions, and all of
        those functions are themselves syntactically valid according to their argument grammars, THE ENTIRE
        VALUE'S GRAMMAR MUST BE ASSUMED TO BE VALID AT PARSE TIME." That is the same question the two arms
@@ -2102,10 +2105,10 @@ static void cssd_ua_pseudo_collect(lxb_dom_element_t *el, CssCascadedStyle *s, u
 
 /* The pseudo-elements that generate boxes from their own style, whose rules css_match_result_pseudo_styled
    records on the originating element's match (css-pseudo-4 §4.1's ::before and ::after, css-lists-3 §3.1's
-   ::marker). */
+   ::marker), and Chrome's ::-webkit-scrollbar, which a bar of a page's own drawing needs a rule for that holds in any state. */
 static const lxb_css_selector_pseudo_element_id_t CSSD_BOXED_PSEUDO[] = {
     LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER,
-    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER,
+    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR,
 };
 
 static bool cssd_pseudo_is_boxed(lxb_css_selector_pseudo_element_id_t id)
@@ -2137,13 +2140,13 @@ typedef struct {
     SelectorUndet undet;                    /* the first test that was not determined */
 } CssdRuleMatch;
 
-/* Matches one selector of a rule for `id` in the scope `on` and adds its answer to `a`. With `keeps` false a test
+/* Matches one selector of a rule for `id`, which is in `state` where it is a scroll bar's part, in the scope `on` and adds its answer to `a`. With `keeps` false a test
    that is not determined ends in selector_match_node's own abort.
    Named residual. Not covered: a scoped style rule for a shadow host, a slotted element or a part, which is not matched. Next diff:
    core/css/css_scope.h's match over a SelectorTree. Absence shows as `@scope { :host { } }` of a shadow tree styling
    nothing. */
 static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sheet, const RuleData *d,
-                               lxb_css_selector_pseudo_element_id_t id, bool keeps, CssdRuleMatch *a)
+                               lxb_css_selector_pseudo_element_id_t id, uint32_t state, bool keeps, CssdRuleMatch *a)
 {
     const CssScope *scope = sheet->view.scope[d->rule];
     lxb_css_selector_specificity_t spec = 0;
@@ -2151,6 +2154,7 @@ static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sh
     SelectorUndet u = { 0 };
     bool hit;
 
+    selector_match_scrollbar_state(state);
     /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as `:scope`, and carries
        §3.1's Scope Proximity. */
     if (scope != NULL)
@@ -2159,6 +2163,7 @@ static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sh
                               sheet->implicit_scope_root, d->selector, &spec, &proximity, keeps ? &u : NULL) == CSS_SCOPE_HIT;
     else
         hit = selector_match_in(on->node, &on->in, d->selector, id, &spec, keeps ? &u : NULL);
+    selector_match_scrollbar_state(0);
     if (hit && (!a->hit || spec > a->specificity || (spec == a->specificity && proximity < a->proximity))) {
         a->hit = true;
         a->specificity = (uint32_t)spec;
@@ -2214,6 +2219,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     lxb_css_selector_pseudo_element_id_t pseudo;
     lxb_dom_element_t *origin = cssd_match_origin(subject, &pseudo, &tree_root);
     const bool element = pseudo_element_from(subject) == NULL;
+    const uint32_t state = element ? 0 : pseudo_element_from(subject)->scrollbar_state;
     uint32_t nscopes;
     const CssMatchScope *scopes = css_match_result_scopes(m, &nscopes);
     const uint32_t matched = pseudo_element_anonymous(subject) != NULL ? 0 : nscopes;
@@ -2279,11 +2285,11 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     if (d->pseudo != pseudo) {
                         CssdRuleMatch styled = { 0 };
 
-                        cssd_selector_test(on, sheet, d, d->pseudo, true, &styled);
+                        cssd_selector_test(on, sheet, d, d->pseudo, 0, true, &styled);
                         if (styled.hit || styled.undet.undetermined) css_match_result_pseudo_styled_add(m, d->pseudo);
                         continue;
                     }
-                    cssd_selector_test(on, sheet, d, pseudo, rests, &a);
+                    cssd_selector_test(on, sheet, d, pseudo, state, rests, &a);
                 }
                 /* A resting build keeps Kleene's third answer: the job's step machine forks on the predicate
                    (layout_job_decline) and the build parks at this rule, which the next run tests again with
@@ -2293,6 +2299,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     goto out;
                 }
                 if (!a.hit) continue;
+                if (!element && pseudo != LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF) css_match_result_pseudo_styled_add(m, pseudo);
                 /* CSS Conditional 5 §5.4: "Style declarations within the @container rule are filtered by its
                    condition to only match when the container query is true for their element's query
                    container." */
@@ -4463,6 +4470,19 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
                                     k++, UA_DEFAULT[i].value);
     }
     k = cssd_ua_rules_collect(el, s, seq, k);
+    /* Blink's svg.css: `text, foreignObject { display: block }` and `text { white-space: nowrap }`. */
+    if (lxb_dom_interface_node(el)->ns == LXB_NS_SVG) {
+        const bool text = n == 4 && memcmp(tag, "text", 4) == 0;
+
+        if (text || (n == 13 && memcmp(tag, "foreignObject", 13) == 0)) {
+            css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "block");
+            table_display = true;
+        }
+        if (text) {
+            css_cascaded_style_add_held(s, "white-space-collapse", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "collapse");
+            css_cascaded_style_add_held(s, "text-wrap-mode", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "nowrap");
+        }
+    }
     /* The values below are the static tables' too. */
     /* The initial `inline` is declared only where no UA rule declares `display`: the table, the conditional
        rules, or the form-control rules (meter and progress, which have no table row). */
@@ -4571,6 +4591,15 @@ static void cssd_ua_table_check(void)
 static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNREGISTERED[] = {
     { "border-top-width", "medium" }, { "border-right-width", "medium" },
     { "border-bottom-width", "medium" }, { "border-left-width", "medium" },
+    /* css-logical-1 §4.5's and §4.6's, "Initial: Same as" the physical ones'. */
+    { "border-block-start-width", "medium" }, { "border-block-end-width", "medium" },
+    { "border-inline-start-width", "medium" }, { "border-inline-end-width", "medium" },
+    { "border-block-start-style", "none" }, { "border-block-end-style", "none" },
+    { "border-inline-start-style", "none" }, { "border-inline-end-style", "none" },
+    { "border-block-start-color", "currentcolor" }, { "border-block-end-color", "currentcolor" },
+    { "border-inline-start-color", "currentcolor" }, { "border-inline-end-color", "currentcolor" },
+    { "border-start-start-radius", "0px" }, { "border-start-end-radius", "0px" },
+    { "border-end-start-radius", "0px" }, { "border-end-end-radius", "0px" },
     /* css-fonts-4 §2.7 "Shorthand font property: the font property" resets these to their `Initial:` lines before
        a `font` declaration sets anything; lexbor's registry carries none of the five.
          css-fonts-4 §2.6  Relative sizing: the font-size-adjust property                    -> none
@@ -4631,6 +4660,29 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "aspect-ratio", "auto" },
     /* Pointer Events 4 §7.1 "The touch-action CSS property", `Initial: auto`; lexbor's registry has none. */
     { "touch-action", "auto" },
+    /* css-scrollbars-1 §2's scrollbar-color and css-overflow-3 §5.2's scrollbar-gutter, each `Initial: auto`; lexbor's registry
+       has neither. */
+    { "scrollbar-color", "auto" }, { "scrollbar-gutter", "auto" },
+    /* css-overscroll-1 §4.3 and §4.4, each `Initial: auto`; lexbor's registry has none. */
+    { "overscroll-behavior-x", "auto" }, { "overscroll-behavior-y", "auto" },
+    { "overscroll-behavior-inline", "auto" }, { "overscroll-behavior-block", "auto" },
+    /* css-viewport-1 §4 "The zoom property", `Initial: 1`; lexbor's registry has none. */
+    { "zoom", "1" },
+    /* SVG 2 §11.10.1.1 "Text alignment, the ‘text-anchor’ property", `Initial: start`; lexbor's registry has none. */
+    { "text-anchor", "start" },
+    /* css-images-3 §4.6 "Positioning Objects: the object-position property", `Initial: 50% 50%`; lexbor's registry has
+       none. */
+    { "object-position", "50% 50%" },
+    /* css-scroll-snap-1 §5.1 "Scroll Snapping Area: the scroll-margin property", `Initial: 0`, and
+       css-scroll-snap-1 §4.2 "Scroll Snapport: the scroll-padding property", `Initial: auto`; lexbor's registry has neither. */
+    { "scroll-margin-top", "0px" }, { "scroll-margin-right", "0px" },
+    { "scroll-margin-bottom", "0px" }, { "scroll-margin-left", "0px" },
+    { "scroll-margin-block-start", "0px" }, { "scroll-margin-block-end", "0px" },
+    { "scroll-margin-inline-start", "0px" }, { "scroll-margin-inline-end", "0px" },
+    { "scroll-padding-top", "auto" }, { "scroll-padding-right", "auto" },
+    { "scroll-padding-bottom", "auto" }, { "scroll-padding-left", "auto" },
+    { "scroll-padding-block-start", "auto" }, { "scroll-padding-block-end", "auto" },
+    { "scroll-padding-inline-start", "auto" }, { "scroll-padding-inline-end", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the
        text-shadow property", each `Initial: none`; lexbor's registry carries neither. */
     { "box-shadow", "none" }, { "text-shadow", "none" },
@@ -5474,7 +5526,22 @@ static CssomChangeEffect cssd_sheet_attribute_change(const CssdSheetParse *p, co
    cssd_inline_change_effect reads of the write it is inside of. */
 STATIC_ACTIVATION static const CssDecls *g_declarations_put;
 
-/* What the declarations of a `style` attribute that are in one of its two values and not in the other reach on `el`. */
+/* The declaration of `d` before its `at`th in the same css-logical-1 §4 property group, NULL for none and for a property in no
+   group: "the declarations of both properties" that set one side are cascaded "together as one". */
+static const char *cssd_before_in_group(const CssDecls *d, unsigned at)
+{
+    bool physical;
+    const CssLogicalGroup group = css_logical_group_of(d->v[at].name, &physical);
+
+    while (group != CSS_LOGICAL_GROUP_NONE && at-- > 0)
+        if (css_logical_group_of(d->v[at].name, &physical) == group) return d->v[at].name;
+    return NULL;
+}
+
+static bool cssd_same_name(const char *a, const char *b) { return a == b || (a != NULL && b != NULL && strcmp(a, b) == 0); }
+
+/* What the declarations of a `style` attribute that are in one of its two values and not in the other, or that follow another of
+   their group in it, reach on `el`. */
 static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const RuleAttributeChange *a)
 {
     CssomChangeEffect effect = CSSOM_CHANGE_NONE;
@@ -5499,7 +5566,9 @@ static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const 
             CssomChangeEffect here = CSSOM_CHANGE_ANY;
 
             /* A value the block holds and has no bytes for is a source's. */
-            if (x->exact != NULL && y != NULL && y->exact != NULL && y->important == x->important && strcmp(y->exact, x->exact) == 0)
+            if (x->exact != NULL && y != NULL && y->exact != NULL && y->important == x->important &&
+                strcmp(y->exact, x->exact) == 0 && cssd_same_name(cssd_before_in_group(of[side], i),
+                                                                  cssd_before_in_group(of[!side], (unsigned)k)))
                 continue;
             if (x->exact != NULL && (y == NULL || y->exact != NULL))
                 here = css_property_effect_reach(x->name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;
@@ -5519,6 +5588,53 @@ CssomChangeEffect cssom_attribute_change_effect(lxb_dom_element_t *el, const Rul
     own = cssd_inline_change_effect(el, change);
     if (own != CSSOM_CHANGE_NONE) (void)element_table_put(reached, el);
     return own > effect ? own : effect;
+}
+
+typedef struct {
+    lxb_dom_element_t *parent;
+    lxb_dom_node_t    *node;
+} CssdChildChange;
+
+static bool cssd_has_reads(const CssdSheetParse *p, uint32_t has, lxb_dom_node_t *node)
+{
+    if (rule_set_has_structure(p->set, has)) return true;
+    for (lxb_dom_node_t *n = node; n != NULL; n = node_next_in(n, node))
+        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && rule_set_has_admits(p->set, has, lxb_dom_interface_element(n))) return true;
+    return false;
+}
+
+static CssomChangeEffect cssd_sheet_child_change(const CssdSheetParse *p, const CssRuleCascadeSheet *view, void *change,
+                                                 ElementTable *reached)
+{
+    const CssdChildChange *c = change;
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE, here;
+    uint32_t n;
+    const RuleFeature *f = rule_set_features(p->set, RULE_FEATURE_EMPTY, &n);
+
+    for (uint32_t i = 0; i < n; i++) {
+        if (f[i].rule >= view->n || !rule_feature_admits(&f[i], c->parent)) continue;
+        here = cssd_feature_effect(p, view, &f[i], c->parent, reached);
+        if (here > effect) effect = here;
+    }
+    f = rule_set_features(p->set, RULE_FEATURE_HAS, &n);
+    for (uint32_t i = 0; i < n; i++) {
+        if (f[i].rule >= view->n || !cssd_has_reads(p, i, c->node)) continue;
+        /* Its argument is asked below the element it is of, or after it (selectors-4 §3.6.2 "Relative Selectors"). */
+        for (lxb_dom_node_t *a = lxb_dom_interface_node(c->parent); a != NULL; a = a->parent)
+            for (lxb_dom_node_t *b = a; b != NULL; b = b->prev) {
+                if (b->type != LXB_DOM_NODE_TYPE_ELEMENT || !rule_feature_admits(&f[i], lxb_dom_interface_element(b))) continue;
+                here = cssd_feature_effect(p, view, &f[i], lxb_dom_interface_element(b), reached);
+                if (here > effect) effect = here;
+            }
+    }
+    return effect;
+}
+
+CssomChangeEffect cssom_child_change_effect(lxb_dom_element_t *parent, lxb_dom_node_t *node, ElementTable *reached)
+{
+    CssdChildChange c = { parent, node };
+
+    return cssd_change_effect(cssd_sheet_child_change, &c, reached);
 }
 
 CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)

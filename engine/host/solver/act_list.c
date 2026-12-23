@@ -162,7 +162,7 @@ static char *message_act(const Flow *f, int k, char **refused, int *unsolved, ch
     return act;
 }
 
-int act_list_n(const Flow *f) { return flow_drives_called(f) + f->user_acts_n; }
+int act_list_n(const Flow *f) { return flow_drives_called(f) + f->user_acts_n + f->gestures.n; }
 
 int act_list_drivable(const Flow *f)
 {
@@ -175,23 +175,38 @@ int act_list_drivable(const Flow *f)
     return 1;
 }
 
+/* The person's gestures of `f` from the `*g`th on that stand before its modelled act `modelled` and its called member
+   `drives`, appended. */
+static void acts_append_gestures(const Flow *f, int *g, int drives, int modelled, JsonBuf *b, int *first)
+{
+    for (; *g < f->gestures.n && f->gestures.v[*g].drives <= drives && f->gestures.v[*g].modelled <= modelled; ++*g) {
+        char *act = person_gesture_json(&f->gestures.v[*g]);
+
+        acts_append(b, first, act);
+        free(act);
+    }
+}
+
 /* The acts of `f`'s first `upto` called members in performance order, with the user acts performed before the last
    of them and, where `after`, those performed after it too; act_list_json's other arguments. */
 static char *acts_json(const Flow *f, int upto, int after, int *no_act, int *unsolved, char **refused, char **dl)
 {
-    int k, s = 0, first = 1;
+    int k, s = 0, g = 0, first = 1;
     JsonBuf b = { 0 };
     BookSpan span;
 
     for (k = 0; k < upto; k++)
         if (!f->orphan_acts[k]) { *no_act = 1; return NULL; }
     BOOK_BEGIN(&span, BOOK_ACT_LIST);
-    BOOK_UNITS(&span, upto + f->user_acts_n);
+    BOOK_UNITS(&span, upto + f->user_acts_n + f->gestures.n);
     json_buf_raw(&b, "[");
     /* In performance order: a user act performed after `user_act_at` called members stands before that member. */
     for (k = 0; k <= upto; k++) {
-        for (; s < f->user_acts_n && f->user_act_at[s] <= k && (after || k < upto); s++)
+        for (; s < f->user_acts_n && f->user_act_at[s] <= k && (after || k < upto); s++) {
+            acts_append_gestures(f, &g, k, s, &b, &first);
             acts_append(&b, &first, f->user_acts[s]);
+        }
+        if (after || k < upto) acts_append_gestures(f, &g, k, s, &b, &first);
         if (k == upto) break;
         if (strstr(f->orphan_acts[k], "\"kind\":\"message\"")) {
             char *act = message_act(f, k, refused, unsolved, dl);
@@ -222,7 +237,7 @@ char *act_list_json(const Flow *f, int *no_act, int *unsolved, char **refused, c
     DCHECK(!f->orphan || called > 0 || (f->orphan_want && f->orphan_claim_at == 0),
            "an act list was asked of a drive whose chain has no called member and which is not a resumed drive "
            "waiting for its first call — the mark and the chain are written together at the seed and at the claim");
-    if (called == 0 && f->user_acts_n == 0) return NULL;
+    if (act_list_n(f) == 0) return NULL;
     return acts_json(f, called, 1, no_act, unsolved, refused, dl);
 }
 
@@ -272,11 +287,12 @@ static char *act_path_of(const char *act, const char *key)
 
 void act_list_each_post(const Flow *f, ActPostFn fn, void *ud)
 {
-    int called = flow_drives_called(f), k, s = 0, before = 0;
+    int called = flow_drives_called(f), k, s = 0, g = 0, before = 0;
 
     if (!act_list_drivable(f)) return;
     for (k = 0; k <= called; k++) {
         for (; s < f->user_acts_n && f->user_act_at[s] <= k; s++) before++;
+        for (; g < f->gestures.n && f->gestures.v[g].drives <= k; g++) before++;
         if (k == called) break;
         if (!strstr(f->orphan_acts[k], "\"kind\":\"message\"")) { before++; continue; }
         {

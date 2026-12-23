@@ -20,6 +20,7 @@
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/pseudo_element.h"
+#include "core/dom/shadow_root.h"   /* the shadow-including root */
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
 #include "core/rendering/visual_update.h"   /* an element state's write is a visible effect */
@@ -37,6 +38,7 @@ typedef struct CpElement {
     PseudoElement            *pseudo;     /* this element's pseudo-elements asked about, a list */
     uint32_t                  pseudo_styled;   /* the closed match's css_match_result_pseudo_styled, kept by a shed */
     bool                      match_made, cascaded_made;   /* held closed or held once, whatever a shed released */
+    LayoutCostLook            look;
     bool                      priced, paid;   /* `units` stand; the path has paid for them and what is above and under them */
     bool                      matched;        /* …and are of the match since the last restyle */
     uint32_t                  units;
@@ -46,6 +48,7 @@ typedef struct CpElement {
     uint8_t                   subtree_boxes;   /* css_cascade_pass_subtree_boxes_hold's answer plus one, 0 for none */
     uint8_t                   containing;      /* css_cascade_pass_containing_block_hold's case plus one, 0 for none, */
     lxb_dom_element_t        *containing_of;   /* and its element */
+    uint8_t                   sticky;          /* css_cascade_pass_sticky_hold's answer plus one, 0 for none */
     unsigned                  containers_asked;   /* one more than the sizing context css_cascade_pass_containers_hold
                                                      was last called in, 0 for none */
 } CpElement;
@@ -228,6 +231,7 @@ static void cp_element_restyle(CpElement *e)
     e->match_made = e->cascaded_made = e->paid = e->matched = false;
     e->subtree_boxes = 0;
     e->containing = 0;
+    e->sticky = 0;
     e->containers_asked = 0;
 }
 
@@ -238,6 +242,8 @@ static CpElement *cp_slot_of(const CssCascadeRecord *r, const lxb_dom_element_t 
 
     return slot != NULL && slot->el != NULL ? slot : NULL;
 }
+
+bool css_cascade_record_names(const CssCascadeRecord *r, const lxb_dom_element_t *el) { return cp_slot_of(r, el) != NULL; }
 
 /* `el`'s answers and those of its pseudo-elements, a pseudo-element's own among them. */
 static void cp_tree_restyle(CssCascadeRecord *r, const lxb_dom_element_t *el)
@@ -402,14 +408,20 @@ bool css_cascade_pass_animations_apply(void) { return !cp_held()->after_change; 
 
 void css_cascade_input_written(void) { flow_running_cascade_written(); }
 
+bool css_cascade_tree_is_shown(const lxb_dom_node_t *n)
+{
+    const lxb_dom_node_t *doc;
+
+    DCHECK(n != NULL, "a tree was asked of at no node");
+    doc = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? n : lxb_dom_interface_node(n->owner_document);
+    return document_active_realm_of(doc) != NULL && shadow_root_shadow_including_root((lxb_dom_node_t *)n) == doc;
+}
+
 void css_cascade_tree_written(const lxb_dom_node_t *n)
 {
     const ElementTable none = { 0 };
-    const lxb_dom_node_t *doc;
 
-    DCHECK(n != NULL, "a tree was written at no node");
-    doc = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? n : lxb_dom_interface_node(n->owner_document);
-    if (document_active_realm_of(doc) != NULL && node_is_connected(n)) css_cascade_input_written();
+    if (css_cascade_tree_is_shown(n)) css_cascade_input_written();
     else flow_running_cascade_reach_written(&none, false);
 }
 
@@ -656,8 +668,8 @@ void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned whic
     d->held |= 1u << which;
 }
 
-lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating,
-                                                  lxb_css_selector_pseudo_element_id_t id)
+lxb_dom_element_t *css_cascade_pass_scrollbar_part(lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id,
+                                                   uint32_t state)
 {
     CssCascadeRecord *r = cp_held();
     CpElement *slot = cp_slot(r, originating);
@@ -665,13 +677,20 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
     PseudoElement *pe;
 
     for (pe = slot->pseudo; pe != NULL; pe = pe->next)
-        if (pe->corresponding == NULL && pe->cell_first == NULL && pe->id == id) return lxb_dom_interface_element(&pe->element);
+        if (pe->corresponding == NULL && pe->cell_first == NULL && pe->id == id && pe->scrollbar_state == state)
+            return lxb_dom_interface_element(&pe->element);
     layout_job_commit_begin(&commit, NULL, NULL);
     pe = pseudo_element_create(originating, id);
     layout_job_commit_end(&commit);
+    pe->scrollbar_state = state;
     pe->next = slot->pseudo;
     slot->pseudo = pe;
     return lxb_dom_interface_element(&pe->element);
+}
+
+lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id)
+{
+    return css_cascade_pass_scrollbar_part(originating, id, 0);
 }
 
 lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent)
@@ -780,8 +799,8 @@ struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)
 
     if (r == NULL) return NULL;
     cp_valid(r);
-    layout_cost_look(el);
     slot = cp_slot(r, el);
+    layout_cost_look(el, &slot->look);
     if (slot->match_made && !slot->paid) layout_cost_read_style(el);
     if (slot->style == NULL) {
         LayoutJobCommit commit;
@@ -823,6 +842,19 @@ void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned whic
     DCHECK(which < UINT8_MAX, "a containing block's case does not fit its record");
     slot->containing = (uint8_t)(which + 1u);
     slot->containing_of = of;
+}
+
+bool css_cascade_pass_sticky_held(lxb_dom_element_t *el, bool *out)
+{
+    const CpElement *slot = cp_slot(cp_held(), el);
+
+    *out = slot->sticky == 2;
+    return slot->sticky != 0;
+}
+
+void css_cascade_pass_sticky_hold(lxb_dom_element_t *el, bool moved)
+{
+    cp_slot(cp_held(), el)->sticky = moved ? 2 : 1;
 }
 
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el)

@@ -155,6 +155,11 @@ bool concolic_is_json_value(JSValueConst v);
 /* Predicates + accessors — the ONLY concolic test is this domain-carrying one (never a binary know-nothing). */
 int         concolic_is(JSValueConst v);              /* 1 iff v is a concolic value */
 const char *concolic_shape_c(JSValueConst v);         /* display shape (NULL if not concolic) */
+/* The name of the member read the unknown `v` is, or is computed from alone: `id` for `state.user.id`, for `String(m.id)`
+   and for a byte of its encoding. NULL where it is no member's, or an array's item's. Borrowed. */
+const char *concolic_read_name_c(JSValueConst v);
+/* The spelling of that read, up to its name; NULL for no member's. Borrowed. */
+const char *concolic_read_c(JSValueConst v);
 /* Why a value's identity is absent: the kind of the operand no name source named, recorded on the value at its
    mint and carried to every value composed from it. */
 typedef enum ConcolicNameless {
@@ -685,6 +690,9 @@ void        concolic_tuple_facet(JSValueConst list, const char *name, int holds,
 /* The branch over a comparison of a search result (an occurrence index, JS_FunctionSearchResult) with a Number,
    on its arm `arm`: narrows the result's set on this path and files what the set proves about the receiver. */
 void        concolic_search_facet(JSValueConst cond, int arm);
+/* The branch over `cond` was decided, `against` the arm its example takes or with no example: the value it asks of is listed
+   among the pieces of the source it was computed from. */
+void        concolic_pieces_asked(JSValueConst cond, int against);
 /* Asked after the two above, on an arm this visit's values do not take: the String the search or the match was over, where
    it is derived of browser state (concolic_declare_source_state), is what a proof's state step must hold, so the state
    is composed from it. */
@@ -715,6 +723,15 @@ void        concolic_set_deliveries(char *const *srcs, char *const *vals, int n)
    derivation of a second source's read stating no value for that source. */
 int         concolic_path_gates(const char *root,
                                 void (*cb)(void *ud, const char *src, const char *equals, int composable), void *ud);
+/* Each base source other than `root`'s of whose read the running path asked nothing, but of values it computed from it, where
+   an arm went against the visit's own: handed to `cb` with the text input_text_for finds for what it decided of them, as the
+   source's read answers it, or for the arms against the visit alone where no text takes them all. The text is a guess a
+   candidate delivers beside its payload: its run takes the arms the page takes, so a wrong one leaves the route
+   (docs/spec/at-s-poc.md). A source no text was found for is not handed out. Answers how many such sources there are.
+   Named residual. Not covered: a value computed by an operation that changes the text (a reversal, a table read). Next diff
+   builds: the text's place found by running the operation on a marked text. Absence shows as: an `input-arm` over such a
+   value among a search's `missing`. */
+int         concolic_path_asks(const char *root, void (*cb)(void *ud, const char *src, const char *text), void *ud);
 /* The attacker sources other than `root`'s base whose whole value a gate can carry (an address component or
    the navigable's name) that the running flow filed facets on (a substring facet on the read, a tuple facet on
    its list) and pinned no whole value of, each handed to `cb` with the composition of the value that meets those
@@ -962,6 +979,10 @@ const char *concolic_source_identity(const char *src);
    page that walks such a list hands every element to one use, and its length is unknown, so the elements are one
    sequence of values to a search (solve.c's sighting_of_search), whatever the finding is named by. */
 char       *concolic_source_sequence(const char *src);
+/* `text`, a display, with each name of the event `src` is delivered by spelled as its sequence (concolic_source_identity) and
+   the digest of a cut one left out, malloc'd, so the writes two events of one sequence reach the same way spell alike. NULL where
+   it names another event of that sequence; `text` itself for a `src` that is no event. */
+char       *concolic_event_normal(const char *text, const char *src);
 /* One pin this flow made on a principal: the sender identity a delivery must present. `tok` and `kind` are the
    operand the page compared against, `loose` whether the equality was §7.2.13 IsLooselyEqual ( x, y ) rather
    than §7.2.14 IsStrictlyEqual ( x, y ). `subject` is the injection identity of the value compared, which is the
@@ -1140,6 +1161,9 @@ const char *concolic_delivery_base(const char *root);
 /* Whether `a` and `b` name reads of one base whole, its own row or a getter's over it (`url.query` and
    `location.search`): a value delivered at one is the other's too, so a delivery holds one of them. */
 int concolic_same_component(const char *a, const char *b);
+/* Whether a gate on `a` and one on `b` set one value: one source, or one component. Asked wherever a gate joins a list
+   (solve.c's search, endpoint.c's delivery, witness_verify.c's queue), whose first one stands. */
+int concolic_same_gate(const char *a, const char *b);
 
 /* Comparison constraint domain: `x === 'admin'` on a concolic must FORK (not collapse to concrete false), and
    the taken arm pins/negates. An inequality is the negation of its equality (concolic_cmp_hook), so no
@@ -1745,6 +1769,10 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
                                    unsigned over, const char *open);
 /* …and on a request nobody sent, which the path went on over (engine.c): `request` its `METHOD address`. */
 void concolic_note_unsent(const char *request, int answered);
+/* The running path's decisions over attackers' sources, the arms it assumed of them and the values it pinned them to, as one
+   digest: equal for two paths that decided the same of them, in whatever order. For a `src` that is one event of a sequence
+   its own event is read as the sequence (concolic_event_normal) and the other events' decisions are left out. */
+uint64_t    concolic_attacker_arms(const char *src);
 /* The conditions a proof on the running flow's path holds under beside its priced decisions (flow_priced_each): every arm
    no observation of this visit picked, by the kind noted with it, and every value the path pinned on such an arm at a
    source no gate delivers. `name` is

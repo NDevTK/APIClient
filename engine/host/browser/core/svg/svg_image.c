@@ -160,7 +160,7 @@ uint8_t *svg_image_raster(JSContext *ctx, JSValueConst img, double w, double h, 
 
     if (pw <= 0 || ph <= 0 || !(w > 0.0) || !(h > 0.0)) return NULL;
     display_list_init(&dl);
-    svg_paint_image(svg_image_root(ctx, img), &n, box, &dl);
+    svg_paint_image(svg_image_root(ctx, img), &n, 1.0, box, &dl);
     raster_surface_init(&s, pw, ph);
     display_list_raster(&dl, pw / w, &s, &count);
     display_list_free(&dl);

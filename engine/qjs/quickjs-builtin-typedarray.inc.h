@@ -111,6 +111,7 @@ static JSValue js_typed_array_get_byteLength(JSContext *ctx, JSValueConst this_v
         r = g_concolic.derived(ctx, "23.2.3.3 get %TypedArray%.prototype.byteLength", ops, 2,
                                js_int64((int64_t)p->u.array.count << typed_array_size_log2(p->class_id)));
         DCHECK(!JS_IsUninitialized(r), "a view's unknown length derived no unknown byte length");
+        g_concolic.type_fix(ctx, r, JS_LANG_TYPE_NUMBER);
         return r;
     }
     if (!ta->track_rab)
@@ -214,8 +215,8 @@ bool JS_IsDetachedBufferSource(JSValueConst obj)
 static size_t js_buffer_view_byte_length(JSObject *p);
 
 /* The most recent span still describing byte `b`, or NULL — the recency and witness rules js_ab_span_get
-   applies, asked per byte. */
-static const JSArrayBufferSpan *js_ab_span_owner(const JSArrayBuffer *abuf, uint32_t b)
+   applies, asked per byte; `examples` asks it of the world every unknown offset is its example in. */
+static const JSArrayBufferSpan *js_ab_span_owner(const JSArrayBuffer *abuf, uint32_t b, bool examples)
 {
     int i;
 
@@ -224,8 +225,11 @@ static const JSArrayBufferSpan *js_ab_span_owner(const JSArrayBuffer *abuf, uint
 
         if (b < s->offset || (uint64_t)b >= (uint64_t)s->offset + s->extent)
             continue;
-        if (s->kind == JS_AB_SPAN_ANY)
+        if (s->kind == JS_AB_SPAN_ANY) {
+            if (examples && s->stored)
+                continue;
             return s;
+        }
         if (s->kind == JS_AB_SPAN_IMAGE) {
             if (abuf->data[b] == str8(JS_VALUE_GET_STRING(s->image))[b - s->offset])
                 return s;
@@ -239,9 +243,10 @@ static const JSArrayBufferSpan *js_ab_span_owner(const JSArrayBuffer *abuf, uint
 }
 
 /* The unknown pieces of bytes [lo, hi) of `abuf` (whose object is `bufobj`), each run of bytes one span still
-   describes, with offsets relative to `lo`; *ppieces is owned by the caller (JS_FreeBufferUnknowns). */
+   describes, with offsets relative to `lo`; *ppieces is owned by the caller (JS_FreeBufferUnknowns). `examples` is
+   js_ab_span_owner's. */
 static int js_ab_unknown_pieces(JSContext *ctx, const JSArrayBuffer *abuf, JSObject *bufobj, uint32_t lo,
-                                uint32_t hi, JSUnknownPiece **ppieces)
+                                uint32_t hi, JSUnknownPiece **ppieces, bool examples)
 {
     JSUnknownPiece *pieces = NULL;
     uint32_t b, e;
@@ -251,11 +256,11 @@ static int js_ab_unknown_pieces(JSContext *ctx, const JSArrayBuffer *abuf, JSObj
     if (abuf->n_span == 0 || abuf->detached || abuf->data == NULL)
         return 0;
     for (b = lo; b < hi; b = e) {
-        const JSArrayBufferSpan *s = js_ab_span_owner(abuf, b);
+        const JSArrayBufferSpan *s = js_ab_span_owner(abuf, b, examples);
         JSUnknownPiece *u;
 
         e = b + 1;
-        while (e < hi && js_ab_span_owner(abuf, e) == s)
+        while (e < hi && js_ab_span_owner(abuf, e, examples) == s)
             e++;
         if (!s)
             continue;
@@ -328,8 +333,7 @@ static int js_ta_window_at_unknown_offset(JSContext *ctx, const JSTypedArray *ta
     return 1;
 }
 
-/* see quickjs-step.h */
-int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **ppieces)
+static int js_buffer_source_unknowns(JSContext *ctx, JSValueConst obj, bool examples, JSUnknownPiece **ppieces)
 {
     JSArrayBuffer *abuf = js_buffer_source_buffer(obj);
     JSObject *p = JS_VALUE_GET_OBJ(obj), *bufobj = p;
@@ -357,8 +361,8 @@ int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **p
         hi = lo + (uint32_t)js_buffer_view_byte_length(p);
         extent = js_dup(ta->length_unknown);
     }
-    n = abuf->data == NULL ? 0 : js_ab_unknown_pieces(ctx, abuf, bufobj, lo, hi, ppieces);
-    if (ta && !JS_IsUninitialized(ta->offset_unknown) && hi > lo)
+    n = abuf->data == NULL ? 0 : js_ab_unknown_pieces(ctx, abuf, bufobj, lo, hi, ppieces, examples);
+    if (ta && !JS_IsUninitialized(ta->offset_unknown) && hi > lo && !(examples && js_concolic_held(ta->offset_unknown)))
         n = js_ta_window_at_unknown_offset(ctx, ta, hi - lo, ppieces, n);
     if (JS_IsUninitialized(extent))
         return n;
@@ -386,6 +390,34 @@ int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **p
     JS_FreeValue(ctx, extent);
     *ppieces = pieces;
     return n + 1;
+}
+
+/* see quickjs-step.h */
+int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **ppieces)
+{
+    return js_buffer_source_unknowns(ctx, obj, false, ppieces);
+}
+
+int JS_BufferSourceExampleUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **ppieces)
+{
+    return js_buffer_source_unknowns(ctx, obj, true, ppieces);
+}
+
+JSValue JS_NewArrayBufferOfSource(JSContext *ctx, JSValueConst obj)
+{
+    const JSArrayBuffer *src = js_buffer_source_buffer(obj);
+    JSObject *p = JS_VALUE_GET_OBJ(obj);
+    const bool whole = p->class_id == JS_CLASS_ARRAY_BUFFER || p->class_id == JS_CLASS_SHARED_ARRAY_BUFFER;
+    const uint32_t at = whole ? 0 : p->u.typed_array->offset;
+    uint32_t n = 0;
+    JSValue r;
+
+    if (!src->detached && src->data)
+        n = whole ? (uint32_t)src->byte_length : (uint32_t)js_buffer_view_byte_length(p);
+    r = JS_NewArrayBufferCopy(ctx, n ? src->data + at : (const uint8_t *)"", n);
+    if (!JS_IsException(r))
+        js_ab_spans_copy(ctx, js_buffer_source_buffer(r), 0, src, at, n);
+    return r;
 }
 
 void JS_FreeBufferUnknowns(JSContext *ctx, JSUnknownPiece *pieces, int n)
@@ -1695,7 +1727,8 @@ static void js_ta_set_span_at(JSContext *ctx, JSTAIdx *s, JSObject *p, int64_t k
     ops[1] = js_int64(k);
     at = g_concolic.derived(ctx, step, ops, 2, s->off_have ? js_int64(s->idx + k) : JS_UNDEFINED);
     DCHECK(!JS_IsUninitialized(at), "an unknown targetOffset derived no unknown target index");
-    js_ab_span_set_any(ctx, p->u.typed_array->buffer, at, js_value_is_concolic(v) ? v : JS_UNINITIALIZED);
+    js_ab_span_set_any(ctx, p->u.typed_array->buffer, at, js_value_is_concolic(v) ? v : JS_UNINITIALIZED,
+                       s->off_have);
     JS_FreeValue(ctx, at);
 }
 
@@ -1725,6 +1758,23 @@ static int js_ta_set_arraylike_store(JSContext *ctx, JSTAIdx *s, JSValue v)
     js_ta_set_span_at(ctx, s, p, s->i, v, "23.2.3.26.1 step 8.3 (targetIndex is targetOffset + k)");
     JS_FreeValue(ctx, v);
     return 0;
+}
+
+/* The elements of `sp` from `k` on, stored from element `at` of `p`, a view of the same type whose unknown length is
+   longer than its example's block there. */
+static void js_ta_set_past_example(JSContext *ctx, JSObject *p, int64_t at, JSObject *sp, int64_t k)
+{
+    const int shift = typed_array_size_log2(p->class_id);
+    JSTypedArray *const ta = p->u.typed_array;
+
+    for (; k < sp->u.array.count; k++) {
+        JSValue v;
+        const bool got = js_get_fast_array_element(ctx, sp, (uint32_t)k, &v);
+
+        DCHECK(got, "a source element below its stored count has no value");
+        js_ab_span_set(ctx, ta->buffer, ta->offset + (uint32_t)((at + k) << shift), 1 << shift, v);
+        JS_FreeValue(ctx, v);
+    }
 }
 
 /* 23.2.3.26.2 SetTypedArrayFromTypedArray where js_ta_set_from_ta_unknown_asks holds. Step 14's RangeError is a
@@ -1785,12 +1835,14 @@ static int js_ta_set_from_ta_unknown(JSContext *ctx, JSTAIdx *s, JSValue cb_resu
         s->off_have = s->off_have && n <= (int64_t)p->u.array.count - s->idx;
         n = min_int64(n, p->u.array.count);
     } else if (n > (int64_t)p->u.array.count - s->idx) {
-        if (!JS_IsUninitialized(ta->length_unknown)) {
-            DFAIL("23.2.3.26.2 steps 21-22 past an unknown-length target's example bytes: build a store past the "
-                  "example window that a read past it answers");
-            return -1;
-        }
-        n = max_int64((int64_t)p->u.array.count - s->idx, 0);   /* this arm bounds the source's length */
+        /* This arm bounds the source's length, or its target is longer than the example, and the elements past the
+           example's block are kept as spans. Named residual. Not covered: a source of another element type, whose
+           elements there would be converted, and a target whose length is unknown over a buffer's stated bytes.
+           Next diff builds: the conversion of an element with no block to store it in. How its absence shows: such
+           an element is read back as an unknown of the target's length and not as the one stored. */
+        if (!JS_IsUninitialized(ta->length_unknown) && p->class_id == sp->class_id)
+            js_ta_set_past_example(ctx, p, s->idx, sp, max_int64((int64_t)p->u.array.count - s->idx, 0));
+        n = max_int64((int64_t)p->u.array.count - s->idx, 0);
     }
     vals = js_malloc(ctx, sizeof(*vals) * (size_t)max_int64(n, 1));
     if (!vals) return -1;
@@ -1798,17 +1850,37 @@ static int js_ta_set_from_ta_unknown(JSContext *ctx, JSTAIdx *s, JSValue cb_resu
         bool got = js_get_fast_array_element(ctx, sp, (uint32_t)k, &vals[k]);
         DCHECK(got, "a source element below its stored count has no value");
     }
-    for (k = 0; k < n; k++) {
-        if (!JS_IsUninitialized(s->offset_v))
-            js_ta_set_span_at(ctx, s, p, k, vals[k], ta_index_step);
-        if (!JS_IsUninitialized(s->offset_v) && !s->off_have) {
-            JS_FreeValue(ctx, vals[k]);
-        } else if (JS_SetPropertyValue(ctx, js_object_value(p), js_int64(s->idx + k), vals[k], JS_PROP_THROW) < 0) {
-            for (k++; k < n; k++) JS_FreeValue(ctx, vals[k]);
-            js_free(ctx, vals);
-            return -1;
+    if (!JS_IsUninitialized(s->offset_v)) {
+        /* A run of known elements is one write at an unknown place. */
+        for (k = 0; k < n; k++)
+            if (k == 0 || js_value_is_concolic(vals[k]) || js_value_is_concolic(vals[k - 1]))
+                js_ta_set_span_at(ctx, s, p, k, vals[k], ta_index_step);
+    }
+    if (JS_IsUninitialized(s->offset_v) || s->off_have) {
+        if (p->class_id == sp->class_id && JS_IsUninitialized(sta->offset_unknown) &&
+            JS_IsUninitialized(ta->offset_unknown) && !typed_array_is_immutable(p)) {
+            /* step 21's byte copy, with what the source's bytes are of */
+            const int shift = typed_array_size_log2(p->class_id);
+            JSArrayBuffer *to = ta->buffer->u.array_buffer, *of = sta->buffer->u.array_buffer;
+
+            cow_capture_bytes(ctx, p);
+            js_ab_spans_copy(ctx, to, ta->offset + (uint32_t)(s->idx << shift), of, sta->offset, (uint32_t)(n << shift));
+            if (n > 0)
+                memmove(to->data + ta->offset + (s->idx << shift), of->data + sta->offset, (size_t)n << shift);
+        } else {
+            for (k = 0; k < n; k++) {
+                const JSValue el = vals[k];
+
+                vals[k] = JS_UNDEFINED;
+                if (JS_SetPropertyValue(ctx, js_object_value(p), js_int64(s->idx + k), el, JS_PROP_THROW) < 0) {
+                    for (; k < n; k++) JS_FreeValue(ctx, vals[k]);
+                    js_free(ctx, vals);
+                    return -1;
+                }
+            }
         }
     }
+    for (k = 0; k < n; k++) JS_FreeValue(ctx, vals[k]);
     js_free(ctx, vals);
     if (!JS_IsUninitialized(sta->length_unknown) && n == sp->u.array.count) {
         v = js_ta_get_past_example(ctx, sp, (uint32_t)n);
@@ -1817,7 +1889,7 @@ static int js_ta_set_from_ta_unknown(JSContext *ctx, JSTAIdx *s, JSValue cb_resu
                 js_ta_set_span_at(ctx, s, p, n, v, ta_index_step);
             } else {
                 at = js_ta_byte_index(ctx, ta, (s->idx + n) << typed_array_size_log2(p->class_id));
-                js_ab_span_set_any(ctx, ta->buffer, at, v);
+                js_ab_span_set_any(ctx, ta->buffer, at, v, true);   /* the example's source ends before it */
                 JS_FreeValue(ctx, at);
             }
         }
@@ -2683,6 +2755,8 @@ static JSValue js_ta_view_finish(JSContext *ctx, JSValue obj, JSTAViewPlan *pl);
    reads are two stages rather than one stage asked twice. */
 #define TACTOR_STAGES(X) \
     X(TAC_START,       "23.2.5.1 steps 1-6.a (NewTarget is not undefined; firstArgument)") \
+    X(TAC_OBJECT_TEST, "23.2.5.1 step 7 over an unknown firstArg (firstArg is an Object)") \
+    X(TAC_OBJECT_ARM,  "23.2.5.1 step 7.b over an unknown firstArg that is one (the walk, as a [[Construct]])") \
     X(TAC_PROTO_EARLY, "23.2.5.1 step 6.b.i via 23.2.5.1.1 step 1 (proto is GetPrototypeFromConstructor(newTarget))") \
     X(TAC_OFFSET,      "23.2.5.1.3 step 2 (offset is ToIndex(byteOffset))") \
     X(TAC_OFFSET_FORK, "23.2.5.1.3 steps 2-3 over an unknown offset (ToIndex's interval and the alignment fork)") \
@@ -2800,6 +2874,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         s->off_example = 0;
         s->count_pred = JS_UNINITIALIZED;
         s->count_fork = 0;
+        s->walk[0] = s->walk[1] = JS_UNDEFINED;
         s->plan.in_range = false;
         s->plan.offset_unknown = false;
         s->plan.len_unknown = false;
@@ -2808,7 +2883,12 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             s->argp[i] = js_dup(step_arg(&s->hdr, i));
         DCHECK(ta_buffer_ctor_ready(ctx, (JSValueConst *)s->argp, s->hdr.argc > 0 ? s->hdr.argc : 1),
                "the TypedArray view entry was reached with a source the consume walk owns");
-        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[0])) || js_ta_first_arg_count_unknown(ctx, s->argp[0])) {
+        s->count_unknown = js_value_is_concolic(s->argp[0]);
+        if (s->count_unknown && js_ta_first_arg(s->argp[0]) == TA_FIRST_ARG_EITHER) {
+            s->hdr.stage = TAC_OBJECT_TEST;
+            STEP_JUMP(TAC_OBJECT_TEST);
+        }
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[0])) || s->count_unknown) {
             /* step 6.c: ToIndex(firstArgument) THEN AllocateTypedArray. The argument is already primitive, so
                that ToIndex invokes nothing and the plan in the tail performs it, or TAC_COUNT_FORK where it is an
                unknown. */
@@ -2818,6 +2898,45 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         s->is_copy = is_typed_array(JS_VALUE_GET_OBJ(s->argp[0])->class_id);
         s->hdr.stage = TAC_PROTO_EARLY;
         cb_result = JS_UNDEFINED;
+        STEP_JUMP(TAC_PROTO_EARLY);
+    }
+    STEP_ARM(TAC_OBJECT_TEST);
+    {
+        const unsigned objects = JS_LANG_TYPE_OBJECT | JS_LANG_TYPE_FUNCTION;
+        bool is_object;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        r = js_step_is_object(ctx, &s->hdr, s->argp[0], "23.2.5.1 step 7 (firstArg is an Object)", &is_object);
+        if (r) return r < 0 ? -1 : r;
+        g_concolic.type_facet(ctx, s->argp[0], is_object ? objects : JS_LANG_TYPE_ALL & ~objects);
+        if (!is_object) {
+            s->hdr.stage = TAC_OFFSET;
+            goto have_length;
+        }
+        /* The walk is the constructor's other entry, which this arm asks for with an argument that is an Object in every
+           world left. A value no facet can be filed for is stated to be one. */
+        if (js_ta_first_arg(s->argp[0]) != TA_FIRST_ARG_OBJECT) {
+            JSValue ex = js_concolic_held(s->argp[0]) ? js_concolic_operand(ctx, s->argp[0]) : JS_UNDEFINED, o;
+
+            if (!JS_IsObject(ex)) { JS_FreeValue(ctx, ex); ex = JS_UNDEFINED; }
+            o = g_concolic.derived(ctx, "Object", (JSValueConst *)&s->argp[0], 1, ex);
+            DCHECK(!JS_IsUninitialized(o), "an unknown first argument derived no unknown Object");
+            g_concolic.type_fix(ctx, o, objects);
+            JS_FreeValue(ctx, s->argp[0]);
+            s->argp[0] = o;
+        }
+        s->hdr.ctor_ntgt = js_dup(s->hdr.this_val);
+        s->hdr.stage = TAC_OBJECT_ARM;
+    }
+    STEP_ARM(TAC_OBJECT_ARM);
+    {
+        r = step_construct_run(ctx, &s->walk_phase, s->walk, countof(s->walk), s->hdr.func_obj, 1,
+                               (JSValueConst *)&s->argp[0], cb_result, &s->result, out_cb, out_argc);
+        if (r) return r;
+        JS_FreeValue(ctx, s->hdr.ctor_ntgt);
+        s->hdr.ctor_ntgt = JS_UNINITIALIZED;
+        return 0;
     }
     STEP_ARM(TAC_PROTO_EARLY);
     {
@@ -2904,7 +3023,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
  have_length:
     s->hdr.stage = TAC_COUNT_FORK;
     STEP_ARM(TAC_COUNT_FORK);
-    if (!s->is_copy && js_ta_first_arg_count_unknown(ctx, s->argp[0])) {
+    if (!s->is_copy && s->count_unknown) {
         /* 23.2.5.1 step 9 over unknown input: 7.1.24 ToIndex's interval forks and its failing arm throws the
            RangeError; the passing arm allocates at the integer's example (0 where it has none, or its example
            leaves the interval), and the integer becomes [[ArrayLength]] (the tail, from len_unknown). */
@@ -2959,6 +3078,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             JS_FreeValue(ctx, ex);
             JS_FreeValue(ctx, s->argp[0]);
             s->argp[0] = js_float64(d);
+            s->count_unknown = 0;
         }
     }
     /* 23.2.5.1.3 step 5.a ToIndex(length) over unknown input: the view is built at the length's example and the
@@ -3176,6 +3296,8 @@ static void js_ta_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->off_unknown);
     v->val(ctx, &s->off_pred);
     v->val(ctx, &s->count_pred);
+    v->val(ctx, &s->walk[0]);
+    v->val(ctx, &s->walk[1]);
     if (s->planned) v->val(ctx, &s->plan.buffer);
 }
 

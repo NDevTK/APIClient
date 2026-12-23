@@ -776,6 +776,8 @@ typedef struct JSStepHdr {
    whose "not started" reads as its own first value is one that re-names the member it has already named every
    time the wrapper is re-entered. Beside the field it is the sentinel for, so the two cannot drift. */
 #define KEYS_PROBE_UNASKED (-1)
+/* `keys_pred` asks whether the record is undefined or null, before whether it holds a member. */
+#define KEYS_PROBE_NULLISH (-2)
     /* the [[GetOwnProperty]] sub-sequence's own cursor, for the same reason keys_phase has one: Web IDL's
        record<> conversion asks for a key's DESCRIPTOR and then READS that key, so the two are in flight in the
        same stage and a shared phase would answer one at the other's call site. */
@@ -1425,6 +1427,12 @@ JS_EXTERN int JS_BufferSourceUnknowns(JSContext *ctx, JSValueConst obj, JSUnknow
    undefined, -1 with a throw live (allocation). Runs no page code. */
 JS_EXTERN int JS_StringToBigIntDefined(JSContext *ctx, JSValueConst str);
 JS_EXTERN void JS_FreeBufferUnknowns(JSContext *ctx, JSUnknownPiece *pieces, int n);
+/* The same in the world every unknown is its example in: a write at an unknown offset stands where the offset's example puts
+   it, over what stood there, and covers no other byte. */
+JS_EXTERN int JS_BufferSourceExampleUnknowns(JSContext *ctx, JSValueConst obj, JSUnknownPiece **ppieces);
+/* An ArrayBuffer of its own holding the window of the buffer source `obj`, with the unknowns its bytes are of. The same
+   requirement as JS_BufferSourceUnknowns. */
+JS_EXTERN JSValue JS_NewArrayBufferOfSource(JSContext *ctx, JSValueConst obj);
 /* A Uint8Array holding `buf`, recorded as `codec`'s output over the unknown `unknown` (whose example `buf` was
    computed from), so each element reads as an unknown derived from it. `codec` is a static string. A NULL
    `buf` with `len` 0 is the output over an unknown with no primitive example: no example bytes, and its length

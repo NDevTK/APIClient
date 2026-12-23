@@ -58,7 +58,7 @@ QJS_EXPORT void qjs_set_presented(void);
 QJS_EXPORT void qjs_person_pointer(const char *doc, int kind, double client_x, double client_y, double screen_x,
                                    double screen_y, double movement_x, double movement_y, int button, int buttons,
                                    int modifiers, int clicks, unsigned act);
-QJS_EXPORT int qjs_person_move_waiting(void);
+QJS_EXPORT int qjs_person_gathered_waiting(void);
 /* The person turned a mouse wheel over that document (main.c). */
 QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client_y, double screen_x,
                                  double screen_y, double delta_x, double delta_y, int modifiers);
@@ -69,6 +69,7 @@ QJS_EXPORT void qjs_person_command(const char *command);
 QJS_EXPORT void qjs_watch_proof(const char *marker);
 QJS_EXPORT void qjs_seat_history_entry(const char *record);
 QJS_EXPORT void qjs_set_seen(const char *differs);
+QJS_EXPORT void qjs_set_readers(const char *lines);
 /* The person pressed or released a key in the presenting window (main.c). */
 QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, const char *text, int location,
                                int key_code, int modifiers, int repeat);
@@ -262,8 +263,9 @@ QJS_EXPORT unsigned qjs_paint_bytes(void);
 QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc);
 /* Which frame that would read, without rasterizing it (main.c). */
 QJS_EXPORT const char *qjs_paint_serial(const char *doc);
-/* The page past the window's edges, for the zone to scroll before the page is painted again (main.c states the bytes). */
-QJS_EXPORT const uint8_t *qjs_paint_ahead(unsigned margin);
+/* The page past the window's edges, for the zone to scroll before the page is painted again (main.c states the bytes),
+   in a block the caller frees. */
+QJS_EXPORT uint8_t *qjs_paint_ahead(unsigned margin);
 QJS_EXPORT unsigned qjs_paint_ahead_bytes(void);
 QJS_EXPORT const char *qjs_paint_layers(void);
 QJS_EXPORT const uint8_t *qjs_paint_picture(unsigned k);
@@ -271,10 +273,6 @@ QJS_EXPORT const uint8_t *qjs_paint_picture(unsigned k);
    the standing world (core/paint/painted_frame.h), and a world no rendering opportunity painted has none: a NULL
    image is that, or a frame with no rendered region, and this entry is the bit that tells the two apart. */
 QJS_EXPORT int qjs_paint_framed(void);
-/* The title of the document the picture is of, as its painted frame captured it (HTML §3.1.7's getter steps), which
-   the host's tab shows: a scalar value string, a pointer and a length because it may hold U+0000. */
-QJS_EXPORT const char *qjs_paint_title(void);
-QJS_EXPORT unsigned qjs_paint_title_bytes(void);
 /* Whether that document was completely loaded (HTML §7.5.8) in the world the picture was read in. */
 QJS_EXPORT int qjs_paint_loaded(void);
 /* The colour of its canvas, 0xRRGGBB, for wherever the window has no pixel of the picture. */
