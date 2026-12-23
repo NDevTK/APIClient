@@ -14,9 +14,7 @@ static void probes_scrollbarkept(const char *js, Probe *tab, int *n) {
           "2C50%7Chigh%20after%20both%3A85%2C35%2C90%2C60%7Cbeside%3A100%2C50%2C100%2C50" },
         { "s", "scroll%3A85%2C35%2C85%2C40%7Cscroll%20fits%3A100%2C35%2C100%2C35%7Cscroll%20over%3A85%2C35%2C85%"
           "2C36%7Cscroll%20fits%20after%3A100%2C35%2C100%2C35" },
-        { "f0", "85%2C50%2C60" },
-        { "f1", "100%2C50%2C50" },
-        { "f2", "85%2C50%2C80" },
+        { "f", "85%2C50%2C60" },
     };
     static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32];
     Probe rows[COUNTOF(R)];

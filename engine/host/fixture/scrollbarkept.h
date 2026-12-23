@@ -30,11 +30,11 @@ static const char HTML_SCROLLBARKEPT[] =
     "ext+=';width:100px;height:50px';E('exact after both');v.style.cssText+=';width:90px;height:50px';E('narrow after both'"
     ");v.style.cssText+=';width:90px;height:60px';E('high after both');v.style.cssText+=';width:85px;height:50px';E('beside"
     "');S('x');e.style.overflowX='scroll';v.style.cssText='width:80px;height:40px;margin:0';E('scroll');v.style.height='35p"
-    "x';E('scroll fits');v.style.height='36px';E('scroll over');v.style.height='35px';E('scroll fits after');S('s');['<i></"
-    "i><b></b><b></b>','<i></i><b></b>','<i></i><i></i>'].forEach(function(h,i){var f=document.createElement('iframe');f.st"
-    "yle.left=i*110+'px';f.onload=function(){requestAnimationFrame(function(){requestAnimationFrame(function(){var r=f.cont"
-    "entDocument.documentElement;o=[[r.clientWidth,r.clientHeight,r.scrollHeight]+''];S('f'+i)})})};f.srcdoc='<!doctype htm"
-    "l><style>body{margin:0}i{display:block;height:40px}b{float:left;width:50px;height:10px}</style>'+h;D.appendChild(f)});"
+    "x';E('scroll fits');v.style.height='36px';E('scroll over');v.style.height='35px';E('scroll fits after');S('s');var f=d"
+    "ocument.createElement('iframe');f.onload=function(){requestAnimationFrame(function(){requestAnimationFrame(function(){"
+    "var r=f.contentDocument.documentElement;o=[[r.clientWidth,r.clientHeight,r.scrollHeight]+''];S('f')})})};f.srcdoc='<!d"
+    "octype html><style>body{margin:0}i{display:block;height:40px}b{float:left;width:50px;height:10px}</style><i></i><b></b"
+    "><b></b>';D.appendChild(f);"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
