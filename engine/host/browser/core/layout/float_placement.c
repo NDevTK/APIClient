@@ -232,7 +232,8 @@ bool float_placement_ask(lxb_dom_element_t *f, FlowFloatBox *out)
                box_subject(f, fbuf, sizeof fbuf));
         return true;
     }
-    if (!block_flow_float_top_ask(f, &start)) return false;
+    /* That walk's place in the context may be another's to state, which asks this float too. */
+    if (!block_flow_float_top_ask(f, &start) || !flow_placement_bfc_frame_settle_ask(cb)) return false;
     LAYOUT_QUESTION_REPEAT_CHECK(q,
         "A float's placement asked for itself: a measurement or the stack position it starts from read the float's "
         "own margin box. Fix it at the rule that re-enters, never by a limit.");

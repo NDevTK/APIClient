@@ -22,7 +22,7 @@
 #include "core/url/url.h"              /* a host name is the domain the URL parser reads it as */
 #include "core/platform_object_name.h"  /* a DOM node or a realm's singleton as an operand */
 #include "solver/c_alloc.h"   /* a parked constraint's own blocks, for the RAM floor's census */
-#include "solver/input_text.h"
+#include "solver/input_map.h"
 #include "solver/mint_examples.h"   /* a dev build checks each identity names one example per path */
 #include "solver/mint_count.h"      /* the creation ordinals a path has minted, per stem */
 #include "check.h"
@@ -171,8 +171,8 @@ typedef struct {
        decide.c files the arm as that operand's type facet (concolic_equality_facet) rather than a pin. Owned. */
     char *typeof_of;
     char *cmp_typeof_of;
-    /* Whether this value is a typeof result (`is_typeof`), or an equality whose subject is one (`cmp_typeof`),
-       whatever its operand: a typeof outcome is a fact about its operand's type, never a value to pin. */
+    /* Which name of its operand's type this value is (a TYPE_NAME_* kind, `is_typeof`), or the one an equality's subject is
+       (`cmp_typeof`), 0 for neither, whatever the operand: a typeof outcome is a fact about its operand's type, never a value to pin. */
     signed char is_typeof, cmp_typeof;
     /* The CONCOLIC_TYF_* types its mint states the compared value takes (`subj_types`, on an equality; for a
        typeof subject, its operand's), and on a typeof result its operand's (`typeof_types`): what §13.15.3's
@@ -207,8 +207,12 @@ typedef struct {
     uint32_t read_at;
     /* On a member read, the parent's `src` where the parent owns it, so a call through the member can narrow
        the parent's type facet (concolic_call_hook); on an ordering whose subject owns its `src`, that `src`,
-       narrowed on the arm (concolic_ordering_facet). NULL otherwise. Owned. */
+       narrowed on the arm (concolic_ordering_facet); on a type test, the value tested (`true_types`). NULL
+       otherwise. Owned. */
     char *facet_src;
+    /* The types (CONCOLIC_TYF_*) the value `facet_src` names takes wherever this predicate is truthy, as a type test's
+       operand does; 0 for no such predicate. */
+    unsigned short true_types;
     /* The call predicate's fields, a third class beside the equality's and the ordering's: a call determines
        neither a value nor an interval and still narrows. Written together by pred_set_strpred and read together
        by concolic_strpred; `sp_meth` is the presence test, as `rel_op != REL_NONE` is the ordering's. */
@@ -332,6 +336,9 @@ typedef struct {
     char *kept_op;
     JSValue *kept;
     int kept_n;
+    /* On a text JSON.stringify wrote with one structure in every world, what it wrote with each unknown as its example or
+       null (JSConcolicHooks.json_template), a String; JS_UNINITIALIZED on every other value. */
+    JSValue json_text;
     /* ECMAScript §6.1 ECMAScript Language Types: the set of types this value takes in every world, as CTY_*
        bits. Stated only by a mint whose algorithm fixes its result's type (concolic_type_state), and asserted
        there against the example; 0 is unstated, never "no type", so a value no mint typed stays unknown-typed. */
@@ -435,9 +442,10 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     { offsetof(Concolic, match_prog), JS_REC_POD_ARRAY, 1, c_match_prog_len, NULL },
 };
 #undef C_CSTR
-static const uint16_t CONCOLIC_VALS[] = { offsetof(Concolic, example), offsetof(Concolic, proto) };
+static const uint16_t CONCOLIC_VALS[] = { offsetof(Concolic, example), offsetof(Concolic, proto),
+                                         offsetof(Concolic, json_text) };
 static const JSRecordLayout CONCOLIC_LAYOUT = {
-    sizeof(Concolic), CONCOLIC_VALS, 2, CONCOLIC_FIELDS, (int)(sizeof CONCOLIC_FIELDS / sizeof CONCOLIC_FIELDS[0]),
+    sizeof(Concolic), CONCOLIC_VALS, 3, CONCOLIC_FIELDS, (int)(sizeof CONCOLIC_FIELDS / sizeof CONCOLIC_FIELDS[0]),
     NULL
 };
 
@@ -599,6 +607,9 @@ static char *ident_digest(char *spelled, size_t len)
     return out;
 }
 
+/* The probe the running world reads components as (input_map.h), borrowed; NULL outside a probe's run. */
+static InputProbe *g_probed;
+
 char *concolic_ident_compose(const char *tag, const char *const *fields, int n)
 {
     size_t len, at;
@@ -620,8 +631,8 @@ char *concolic_ident_compose(const char *tag, const char *const *fields, int n)
     for (i = 0; i < n; i++) at = ident_field_put(out, at, fields[i]);
     out[at] = '\0';
     DCHECK(at == len, "an identity was composed to a different length than it was measured for");
-    if (len > CONCOLIC_IDENT_SPELL_MAX)
-        return ident_digest(out, len);
+    if (len > CONCOLIC_IDENT_SPELL_MAX) out = ident_digest(out, len);
+    if (g_probed) input_probe_composed(g_probed, out, fields, n);
     return out;
 }
 
@@ -3220,10 +3231,12 @@ static char *base_read_ident(int row);
 
 /* This path decided something of a value `recv`, of injection identity `of`, that it derived of a source an attack or the
    visit's state gives one text (`root`'s row): listed once under that source's read in filing order, as entries whose `tok`
-   is `of`, `vid` is `recv` and `holds` whether an arm went against the visit's own (`against`). Browser state is composed from them (compose_capture): a page reads a cookie as one piece of
+   is `of`, `vid` is `recv`, `holds` whether an arm went against the visit's own (`against`), and `lo` and `hi` the two halves
+   of the place it was first asked at (`site`, the call path's hash). Browser state is
+   composed from them (compose_capture): a page reads a cookie as one piece of
    `document.cookie`, so what it asks is asked of the piece. A component of the address has them where nothing was asked of
    the read itself (concolic_path_asks). */
-static void piece_file(const char *root, const char *recv, const char *of, int against)
+static void piece_file(const char *root, const char *recv, const char *of, int against, uint64_t site)
 {
     int row = root && root_declared_count(root) == 1 ? root_declared_row(root) : -1, n;
     char *ident, *key;
@@ -3241,7 +3254,8 @@ static void piece_file(const char *root, const char *recv, const char *of, int a
     a = realloc(c->sub, (size_t)(n + 1) * sizeof *a);
     CHECK(a, "concolic: OOM recording a derived String's facet");
     c->sub = a;
-    a[n] = (SubFacet){ .tok = reclaim_strdup(of), .holds = against, .vid = reclaim_strdup(recv) };
+    a[n] = (SubFacet){ .tok = reclaim_strdup(of), .holds = against, .vid = reclaim_strdup(recv),
+                       .lo = (double)(uint32_t)(site >> 32), .hi = (double)(uint32_t)site };
     CHECK(a[n].tok && a[n].vid, "concolic: OOM recording a derived String's facet");
     c->nsub++;
 }
@@ -3258,17 +3272,38 @@ static const SubFacet *pieces_filed(int row, int *n)
     return *n ? c->sub : NULL;
 }
 
-void concolic_pieces_asked(JSValueConst cond, int against)
+/* The place piece_file filed `p` under. */
+static uint64_t piece_site(const SubFacet *p) { return (uint64_t)p->lo << 32 | (uint64_t)p->hi; }
+
+void concolic_pieces_asked(JSContext *ctx, JSValueConst cond, int against, int eq_holds)
 {
     const Concolic *c = JS_GetConcolicRecord(cond);
+    const char *of;
+    uint64_t site = 0;
+    int row;
 
-    if (!c || !c->root || row_is_state(root_declared_count(c->root) == 1 ? root_declared_row(c->root) : -1)) return;
-    piece_file(c->root,
-               c->rel_op != REL_NONE     ? c->rel_subj
-               : c->cmp_op != OPCMP_NONE ? c->cmp_subj
-               : c->match_recv           ? c->match_recv
-                                         : concolic_ident_c(cond),
-               c->match_recv ? c->match_of : CSRC(c), against);
+    if (!c || !c->root) return;
+    row = root_declared_count(c->root) == 1 ? row_base(root_declared_row(c->root)) : -1;
+    if (!cobase_row(row)) return;
+    (void)JS_RunningCallPathHash(ctx, &site);
+    of = c->rel_op != REL_NONE     ? c->rel_subj
+         : c->cmp_op != OPCMP_NONE ? c->cmp_subj
+         : c->match_recv           ? c->match_recv
+                                   : concolic_ident_c(cond);
+    if (g_probed && of) input_probe_tested(g_probed, concolic_delivery_base(c->root), of, site);
+    piece_file(c->root, of, c->match_recv ? c->match_of : CSRC(c), against, site);
+    if (eq_holds && c->cmp_subj && c->cmp_tok) {
+        char *key = DOMAIN_KEY("piece equals", c->cmp_subj);
+        Cons *e = cons_entry(key);
+
+        free(key);
+        if (e->nsub) return;
+        e->sub = reclaim_calloc(1, sizeof *e->sub);
+        CHECK(e->sub, "concolic: OOM recording what a tested value equals");
+        e->sub[0] = (SubFacet){ .tok = reclaim_strdup(c->cmp_tok), .holds = 1 };
+        CHECK(e->sub[0].tok, "concolic: OOM recording what a tested value equals");
+        e->nsub = 1;
+    }
 }
 
 void concolic_state_asked(JSValueConst cond, int arm)
@@ -3276,12 +3311,12 @@ void concolic_state_asked(JSValueConst cond, int arm)
     const Concolic *c = JS_GetConcolicRecord(cond);
     int n = 0;
 
-    if (c && c->match_recv && arm) piece_file(c->root, c->match_recv, c->match_of, 1);
+    if (c && c->match_recv && arm) piece_file(c->root, c->match_recv, c->match_of, 1, 0);
     if (c && c->search_recv) {
         const SubFacet *fs = sub_read(c->search_recv, &n);
 
         for (int i = 0; i < n; i++)
-            if (fs[i].holds) { piece_file(c->root, c->search_recv, c->search_of, 1); break; }
+            if (fs[i].holds) { piece_file(c->root, c->search_recv, c->search_of, 1, 0); break; }
     }
 }
 
@@ -5831,47 +5866,28 @@ static int derived_of(const char *at, const char *of)
     return !strncmp(at, of, n) || concolic_src_within(at, of, n);
 }
 
-static InputFact input_fact_of(int row, const char *src, const char *ident);
+static InputFact input_fact_of(const char *src, const char *ident);
+static int g_probed_n;
+static int probed_row(const char *src);
+static void probed_read(const char *src);
+static void probed_see(JSContext *ctx, const char *ident, JSValueConst example);
 /* The text the comparisons the path made of a tuple's value `vid` ask it to have (solver/input_text.h), malloc'd; NULL where it
    made none that an empty value fails, or asked a program or a search of it too, which its string domain answers. */
-static char *tuple_value_asked(int row, const char *vid)
+static char *tuple_value_asked(const char *vid)
 {
     int n = 0, nr = 0;
     InputFact f;
     char *text;
 
     if (!vid || sub_read(vid, &n) || rx_read(vid, &nr)) return NULL;
-    f = input_fact_of(row, "", vid);
-    text = input_text_for(&f, 1, 0);
+    f = input_fact_of("", vid);
+    text = input_text_of(&f, 1, 0);
     if (text && !*text) { free(text); return NULL; }
     return text;
 }
 
-/* The first piece of the address component row `row` a program or a search was asked of, borrowed, where nothing was asked of
-   its read itself; NULL for none. */
-static const SubFacet *piece_searched(int row)
-{
-    char *ident = base_read_ident(row);
-    int n = 0, nr = 0, np = 0, nt = 0;
-    const SubFacet *ps, *found = NULL;
-
-    (void)sub_read(ident, &n);
-    (void)rx_read(ident, &nr);
-    (void)tuple_read(g_srcs[row].src, &nt);
-    free(ident);
-    if (row_is_state(row) || n || nr || nt || !(ps = pieces_filed(row, &np))) return NULL;
-    for (int i = 0; i < np && !found; i++) {
-        int k = 0, r = 0;
-
-        (void)sub_read(ps[i].vid, &k);
-        (void)rx_read(ps[i].vid, &r);
-        if (ps[i].holds && (k || r)) found = &ps[i];
-    }
-    return found;
-}
-
 /* The identity of the String base row `row` is composed as: its own read, or for a state row the first of its pieces
-   (piece_file), with `at` the longest that `at` is derived of, or a component's piece_searched. Owned. */
+   (piece_file), with `at` the longest that `at` is derived of. Owned. */
 static char *composed_read_ident(int row, const char *at)
 {
     char *ident = base_read_ident(row), *out;
@@ -5885,7 +5901,6 @@ static char *composed_read_ident(int row, const char *at)
         if (at && !derived_of(at, ps[i].tok)) continue;
         if (best < 0 || (at && len > strlen(ps[best].tok))) best = i;
     }
-    if (best < 0 && (ps = piece_searched(row)) != NULL) best = 0;
     if (best < 0) return ident;
     free(ident);
     out = reclaim_strdup(ps[best].vid);
@@ -5922,8 +5937,7 @@ static ConcolicCompose *compose_capture(int row, const char *root, int open_tail
 {
     int nt = 0;
     const SubFacet *ts;
-    /* A piece stands as the component, whose delimiter the page is taken to have cut off. */
-    char pre = piece_searched(row) ? 0 : g_srcs[row].prefix, *ident = composed_read_ident(row, at);
+    char pre = g_srcs[row].prefix, *ident = composed_read_ident(row, at);
     uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
     /* A path's `/` is in every value, so it is a unit the String must begin with; the other delimiters are the
        domain's lead, which an empty component leaves out. */
@@ -5961,7 +5975,7 @@ static ConcolicCompose *compose_capture(int row, const char *root, int open_tail
             if (g_srcs[k].key && g_srcs[k].parent && !strcmp(g_srcs[k].parent, g_srcs[row].src) &&
                 !strcmp(g_srcs[k].key, ts[i].tok))
                 pin = cons_find(g_srcs[k].src);
-        char *asked = pin && pin->val ? NULL : tuple_value_asked(row, ts[i].vid);
+        char *asked = pin && pin->val ? NULL : tuple_value_asked(ts[i].vid);
         const char *text = pin && pin->val && pin->valkind == (signed char)CONCOLIC_LIT_STRING ? pin->val : asked;
 
         if (text) {
@@ -6548,7 +6562,7 @@ static int base_faceted(int row, int *prog)
     (void)tuple_read(g_srcs[row].src, &nt);
     if (prog) *prog = nr > 0;
     if (row_is_state(row)) return pieces_filed(row, &np) != NULL;
-    return n || nr || nt || piece_searched(row) != NULL;
+    return n || nr || nt;
 }
 
 /* The base row a URL-carried `root`, or one over browser state, is delivered through, or -1. */
@@ -7067,45 +7081,39 @@ int concolic_path_heads(const char *root, void (*cb)(void *ud, const char *src, 
     return found;
 }
 
-/* What the running path decided of the value `ident`, whose display is `src`, computed from base row `row`. */
-static InputFact input_fact_of(int row, const char *src, const char *ident)
+/* What the running path decided of the value `ident`, whose injection identity is `src`; its strings borrowed from the
+   constraint. */
+static InputFact input_fact_of(const char *src, const char *ident)
 {
-    InputFact f = { src, input_read_of(src), 0, concolic_value_truth(ident) };
+    InputFact f = { INPUT_TEXT, concolic_value_truth(ident) };
     const Cons *pin = cons_find(src);
-    const char *read = g_srcs[facet_row(row)].src;
-    const size_t n = strlen(read);
     ConcolicBound b;
     char *key;
 
-    /* The getter's own answer, whole or by its length, begins with the delimiter. */
-    if (g_srcs[row].prefix && src[0] == '{' && !strncmp(src + 1, read, n) && src[n + 1] == '}' &&
-        (!src[n + 2] || !strcmp(src + n + 2, ".length")))
-        f.lead = 1;
     f.not_equal = concolic_excluded(ident, &f.n_not_equal);
     if (concolic_bound_read(ident, &b)) {
         f.has_lo = b.has_lo; f.lo_incl = b.lo_incl; f.lo = b.lo;
         f.has_hi = b.has_hi; f.hi_incl = b.hi_incl; f.hi = b.hi;
-        if (f.read == INPUT_TEXT) f.read = INPUT_NUMBER;   /* §7.2.12 compares it with a Number */
+        f.read = INPUT_NUMBER;   /* §7.2.12 compares it with a Number */
     }
-    /* A String and the number read of it share a display, and the pin is of one of them. */
-    if (pin && pin->val && (pin->valkind != (signed char)CONCOLIC_LIT_STRING || f.read == INPUT_TEXT)) f.equals = pin->val;
-    key = DOMAIN_KEY("looseeq", ident);
-    if ((pin = cons_find(key)) && pin->nleq && !f.equals) f.equals = pin->leq[0].tok;
+    if (pin && pin->val) f.equals = pin->val;
+    key = DOMAIN_KEY("piece equals", ident);
+    if (!f.equals && (pin = cons_find(key)) && pin->nsub) f.equals = pin->sub[0].tok;
     free(key);
     return f;
 }
 
-int concolic_path_asks(const char *root, void (*cb)(void *ud, const char *src, const char *text), void *ud)
+int concolic_path_asks(const char *root, void (*cb)(void *ud, InputAsk *ask), void *ud)
 {
     const int own = row_base(root ? root_declared_row(root) : -1);
+    const uint32_t any[2] = { 0x20, 0x7E };
     int found = 0;
 
-    DCHECK(cb != NULL, "the texts of a path's other sources were composed for no one to take them");
+    DCHECK(cb != NULL, "the tests a path made of other sources' pieces were taken for no one");
     for (int i = 0; i < g_srcs_n; i++) {
         const SubFacet *ps;
         const char *src = g_srcs[facet_row(i)].src;
-        InputFact *f;
-        char *text, *read;
+        InputAsk a = { .lead = g_srcs[facet_row(i)].getter ? g_srcs[i].prefix : 0 };
         int n = 0, against = 0;
 
         if (i == own || !cobase_row(i) || base_faceted(i, NULL) || concolic_src_pinned(src) ||
@@ -7113,28 +7121,86 @@ int concolic_path_asks(const char *root, void (*cb)(void *ud, const char *src, c
             continue;
         for (int k = 0; k < n; k++) against |= ps[k].holds;
         if (!against) continue;   /* the visit's own text takes these arms */
-        f = reclaim_malloc((size_t)n * sizeof *f);
-        CHECK(f, "concolic: OOM reading what a path decided of a source");
-        for (int k = 0; k < n; k++) f[k] = input_fact_of(i, ps[k].tok, ps[k].vid);
-        text = input_text_for(f, n, g_srcs[i].prefix);
-        if (!text) {
-            /* Independent tests: an arm the visit's own text takes need not be taken again for the write to be reached. */
-            int m = 0;
+        a.src = reclaim_strdup(src);
+        a.base = reclaim_strdup(g_srcs[i].src);
+        a.p = reclaim_calloc((size_t)n, sizeof *a.p);
+        CHECK(a.src && a.base && a.p, "concolic: OOM taking the tests of a component");
+        for (; a.n < n; a.n++) {
+            InputPiece *p = &a.p[a.n];
+            int ns = 0, nr = 0, unread = 0;
+            LREDomain *d;
 
-            for (int k = 0; k < n; k++) if (ps[k].holds) f[m++] = f[k];
-            if (m < n) text = input_text_for(f, m, g_srcs[i].prefix);
+            p->ident = reclaim_strdup(ps[a.n].vid);
+            CHECK(p->ident, "concolic: OOM naming a tested value");
+            p->against = ps[a.n].holds;
+            p->site = piece_site(&ps[a.n]);
+            p->f = input_fact_of(ps[a.n].tok, ps[a.n].vid);
+            input_piece_own(p);
+            (void)sub_read(p->ident, &ns);
+            (void)rx_read(p->ident, &nr);
+            if (!(p->searched = ns || nr) || p->f.equals) continue;
+            d = domain_of(p->ident, LRE_DOMAIN_NO_LEAD, 0, any, 1, DOMAIN_UNITS, &unread, NULL, NULL);
+            if (!d || unread) { lre_domain_free(d); continue; }
+            p->compose = reclaim_calloc(1, sizeof *p->compose);
+            CHECK(p->compose, "concolic: OOM capturing a tested value's text");
+            p->compose->base = d;
         }
-        free(f);
         found++;
-        if (text && *text) {
-            read = shapef("%.*s%s", g_srcs[facet_row(i)].getter && g_srcs[i].prefix ? 1 : 0, &g_srcs[i].prefix, text);
-            CHECK(read, "concolic: OOM spelling a source's text");
-            cb(ud, src, read);
-            free(read);
-        }
-        free(text);
+        cb(ud, &a);
     }
     return found;
+}
+
+static char *const *g_probed_src;
+
+void concolic_set_probed(char *const *srcs, int n, InputProbe *p)
+{
+    g_probed_src = srcs;
+    g_probed_n = n;
+    g_probed = n ? p : NULL;
+}
+
+void concolic_probe_gone(const InputProbe *p) { if (g_probed == p) g_probed = NULL; }
+
+/* The base row of the probed component `src` is the read of or the getter's answer to, or -1. */
+static int probed_row(const char *src)
+{
+    int row = src ? src_row(src, strlen(src)) : -1;
+
+    if (row >= 0) row = row_base(row);
+    for (int i = 0; row >= 0 && i < g_probed_n; i++)
+        if ((!strcmp(g_srcs[row].src, src) || !strcmp(g_srcs[facet_row(row)].src, src)) &&
+            !strcmp(g_probed_src[i], g_srcs[facet_row(row)].src))
+            return row;
+    return -1;
+}
+
+/* `src` is about to be read: where it is a probed component, the probe is filed as its example, for its read and its
+   getter's alike (concolic_propose_step's own filing). */
+static void probed_read(const char *src)
+{
+    const int row = probed_row(src);
+    const Cons *e = row >= 0 ? cons_find(g_srcs[row].src) : NULL;
+    char *text;
+
+    if (row < 0 || (e && e->prop)) return;
+    text = input_probe_read(0);
+    prop_file(g_srcs[row].src, text);
+    if (facet_row(row) != row) prop_file(g_srcs[facet_row(row)].src, input_probe_read(g_srcs[row].prefix));
+    g_prop_any = 1;
+    flow_mark_pinned_value();
+}
+
+/* A value was minted in a probe's run. */
+static void probed_see(JSContext *ctx, const char *ident, JSValueConst example)
+{
+    const char *text = JS_IsString(example) ? JS_ToCString(ctx, example) : NULL;
+    double number = 0;
+
+    CHECK(text || !JS_IsString(example), "concolic: OOM reading a tested value");
+    if (!text && (!JS_IsNumber(example) || JS_ToFloat64(ctx, &number, example) < 0)) return;
+    input_probe_made(g_probed, ident, text, number);
+    if (text) JS_FreeCString(ctx, text);
 }
 
 char *concolic_gate_beside(const char *own, const char *src, const char *payload)
@@ -8764,6 +8830,32 @@ static unsigned tyf_of_typeof(const char *name)
     return 0;
 }
 
+/* What names a value's type in a String. */
+enum { TYPE_NAME_TYPEOF = 1, TYPE_NAME_TAG };   /* §13.5.3 typeof; §20.1.3.6 Object.prototype.toString */
+
+/* The types with a value whose name of `kind` is `name`, and in `*only` those whose every value has it. A tag's Object may
+   be any, since a page names its @@toStringTag, and a primitive's is its own type's.
+   Named residual. Not covered: a page that writes @@toStringTag into a primitive's prototype, whose tag is then not its
+   type's. Next diff builds: the realm's @@toStringTag of that prototype read into the name. Absence shows as: an arm of a
+   tag's equality on a page that defines Symbol.toStringTag on Number.prototype that no value takes. */
+static unsigned tyf_of_name(int kind, const char *name, unsigned *only)
+{
+    static const struct { const char *tag; unsigned tyf; } PRIMITIVE[] = {
+        { "[object Undefined]", CONCOLIC_TYF_UNDEFINED }, { "[object Null]", CONCOLIC_TYF_NULL },
+        { "[object Boolean]", CONCOLIC_TYF_BOOLEAN }, { "[object String]", CONCOLIC_TYF_STRING },
+        { "[object Symbol]", CONCOLIC_TYF_SYMBOL }, { "[object Number]", CONCOLIC_TYF_NUMBER },
+        { "[object BigInt]", CONCOLIC_TYF_BIGINT },
+    };
+    size_t n = strlen(name);
+
+    if (kind == TYPE_NAME_TYPEOF) return *only = tyf_of_typeof(name);
+    DCHECK(kind == TYPE_NAME_TAG, "a type's name was read under no kind");
+    *only = 0;
+    for (size_t i = 0; i < sizeof PRIMITIVE / sizeof PRIMITIVE[0]; i++)
+        if (!strcmp(PRIMITIVE[i].tag, name)) *only = PRIMITIVE[i].tyf;
+    return *only | (!strncmp(name, "[object ", 8) && name[n - 1] == ']' ? TYF_OBJECTS : 0u);
+}
+
 /* The facet bits a type set covers (every bit for the empty set, which states nothing), and back. */
 static unsigned tyf_of_cty(unsigned ty)
 {
@@ -8971,9 +9063,30 @@ void concolic_ordering_facet(JSValueConst cond, int holds)
                                         ~(holds ? CONCOLIC_TYF_UNDEFINED : 0u));
 }
 
+/* JSConcolicHooks.true_only_of. */
+static void concolic_true_only_of_hook(JSValueConst r, JSValueConst subject, unsigned lang_types)
+{
+    Concolic *p = JS_GetConcolicRecord(r);
+    const Concolic *c = JS_GetConcolicRecord(subject);
+
+    DCHECK(p != NULL && c != NULL && lang_types != 0, "a type test over no unknown, or one no type passes, was stated");
+    DCHECK(p->facet_src == NULL, "a type test was stated on a value that is an ordering or a member's read");
+    if (c->src_own != 1 || !CSRC(c)) return;
+    p->facet_src = reclaim_strdup(CSRC(c));
+    CHECK(p->facet_src, "concolic: OOM naming a type test's subject");
+    p->true_types = (unsigned short)lang_types;
+}
+
+void concolic_type_test_facet(JSValueConst cond, int arm)
+{
+    const Concolic *c = JS_GetConcolicRecord(cond);
+
+    if (arm && c && c->true_types) type_facet_narrow(c->facet_src, c->true_types);
+}
+
 /* The types the equality `c` admits for the value it compares on the arm where it `holds`, and in `*subject`
-   the `src` whose facet holds that value's types (NULL where it owns none): a typeof outcome by §13.5.3.1's
-   row for its operand, a `==` by §7.2.13, any other equality by §7.2.14. */
+   the `src` whose facet holds that value's types (NULL where it owns none): a type's name by the types that have
+   it (tyf_of_name), a `==` by §7.2.13, any other equality by §7.2.14. */
 static unsigned eq_admitted(JSContext *ctx, const Concolic *c, int holds, const char **subject)
 {
     double num = 0;
@@ -8981,10 +9094,10 @@ static unsigned eq_admitted(JSContext *ctx, const Concolic *c, int holds, const 
 
     *subject = NULL;
     if (c->cmp_typeof) {
-        unsigned row = c->cmp_kind == CONCOLIC_LIT_STRING ? tyf_of_typeof(c->cmp_tok) : 0;
+        unsigned only = 0, some = c->cmp_kind == CONCOLIC_LIT_STRING ? tyf_of_name(c->cmp_typeof, c->cmp_tok, &only) : 0;
 
         *subject = c->cmp_typeof_of;
-        return holds ? row : CONCOLIC_TYF_ALL & ~row;
+        return holds ? some : CONCOLIC_TYF_ALL & ~only;
     }
     if (c->cmp_src_own == 1 && CSRC(c)) *subject = CSRC(c);
     if (c->cmp_algo != JS_CONCOLIC_EQ_LOOSE) return tyf_strict((ConcolicLit)c->cmp_kind, c->cmp_tok, holds);
@@ -9480,9 +9593,10 @@ static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
     if (s->cut_recv && !s->cut_list) cut_record(d, s->cut_recv, s->cut_tok, s->cut_stop, 0);
     d->rel_op  = s->rel_op;
     d->rel_num = s->rel_num;
-    if (s->rel_op != REL_NONE && s->facet_src) {
+    if ((s->rel_op != REL_NONE || s->true_types) && s->facet_src) {
         d->facet_src = reclaim_strdup(s->facet_src);
-        CHECK(d->facet_src, "concolic: OOM carrying an ordering's subject through a negation");
+        CHECK(d->facet_src, "concolic: OOM carrying a predicate's subject through a negation");
+        d->true_types = s->true_types;
     }
     if (s->rel_tok) {
         d->rel_tok = reclaim_strdup(s->rel_tok);
@@ -11199,6 +11313,25 @@ int concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out)
     return c->kept_n;
 }
 
+/* JSConcolicHooks' json_template_set and json_template. */
+static void concolic_json_template_set(JSValueConst v, JSValue text)
+{
+    Concolic *c = JS_GetConcolicRecord(v);
+
+    DCHECK(c && c->kept_op && !strcmp(c->kept_op, "JSON.stringify") && JS_IsString(text) && !JS_IsString(c->json_text),
+           "a text's structure was stated of a value JSON.stringify did not just write");
+    c->json_text = text;
+}
+
+static int concolic_json_template(JSValueConst v, JSValueConst *text, const JSValue **ops)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+
+    if (!c || !JS_IsString(c->json_text)) return 0;
+    *text = c->json_text;
+    return concolic_kept_operands(v, "JSON.stringify", ops);
+}
+
 int concolic_concat_sides(JSValueConst v, JSValueConst side[2], const char **lit)
 {
     const Concolic *c = JS_GetConcolicRecord(v);
@@ -12451,15 +12584,15 @@ static JSValue key_read_derived(JSContext *ctx, JSValueConst obj, JSValueConst k
     return r;
 }
 
+static JSValue type_name_mint(JSContext *ctx, JSValueConst v, int kind, JSValue example);
+
 /* `typeof` an unknown is unknown. A concolic is a host object of a callable class (so `x.indexOf(...)` works),
    so a plain typeof would answer "function" and `typeof x === "function"` would take an arm decided by the
    solver's representation. The answer is a concolic carrying the operand's root, so the comparison after it
    forks. Its example is the operator run on the operand's example, where the operand holds one this flow has
    not contradicted: a session sending that value gets that type, and an address composed from it is sent. */
 JSValue concolic_typeof_hook(JSContext *ctx, JSValueConst v) {
-    const char *sh, *f[1];
-    char *shape, *ident;
-    JSValue r, example = JS_UNDEFINED;
+    JSValue example = JS_UNDEFINED;
     ConcolicExState st;
 
     DCHECK(concolic_is(v), "concolic_typeof_hook was asked of a value that is not unknown; the engine asks it only on "
@@ -12480,21 +12613,40 @@ JSValue concolic_typeof_hook(JSContext *ctx, JSValueConst v) {
         JS_FreeValue(ctx, ex);
         CHECK(!JS_IsException(example), "concolic: OOM spelling the type of an unknown's example");
     }
+    return type_name_mint(ctx, v, TYPE_NAME_TYPEOF, example);
+}
+
+/* JSConcolicHooks.type_tag. */
+static JSValue concolic_type_tag_hook(JSContext *ctx, JSValueConst v, JSValue text)
+{
+    DCHECK(concolic_is(v), "Object.prototype.toString's tag was asked over a value that is not unknown");
+    return type_name_mint(ctx, v, TYPE_NAME_TAG, text);
+}
+
+/* The unknown String naming the type of `v` as `kind` does, `example` (consumed) its value over v's example or
+   JS_UNDEFINED. */
+static JSValue type_name_mint(JSContext *ctx, JSValueConst v, int kind, JSValue example)
+{
+    const char *sh, *f[1];
+    char *shape, *ident;
+    JSValue r;
+
     /* The operand's shape, not its src: every derivation off one source inherits the src, so `typeof (x+1)`
        and `typeof (x+2)` would share a shape over two identities, and the page wrote typeof of the derived
        value. */
     sh = concolic_shape_c(v);
-    shape = shape_cat("typeof ", sh ? sh : "{}");
+    shape = kind == TYPE_NAME_TYPEOF ? shape_cat("typeof ", sh ? sh : "{}")
+                                     : shape_cat("Object.prototype.toString.call(", sh ? sh : "{}", ")");
     f[0] = concolic_ident_c(v);
-    ident = concolic_ident_compose("typeof", f, 1);
+    ident = concolic_ident_compose(kind == TYPE_NAME_TYPEOF ? "typeof" : "typeTag", f, 1);
     r = concolic_derived(ctx, shape, shape, concolic_root_c(v), root_whose_of(v), ident, example);
     free(shape);
-    concolic_type_state(r, CTY_STRING);   /* §13.5.3.1's every row is a String */
+    concolic_type_state(r, CTY_STRING);
     {
         const Concolic *oc = JS_GetConcolicRecord(v);
         Concolic *rc = JS_GetConcolicRecord(r);
 
-        if (rc) rc->is_typeof = 1;
+        if (rc) rc->is_typeof = (signed char)kind;
         if (rc) rc->typeof_types = (unsigned short)tyf_stated(oc);
         if (rc && oc->src_own == 1 && CSRC(oc)) {
             rc->typeof_of = reclaim_strdup(CSRC(oc));
@@ -12560,6 +12712,7 @@ JSValue concolic_isarray_hook(JSContext *ctx, JSValueConst v) {
     ident = concolic_ident_compose("isArray", f, 1);
     r = concolic_alloc(ctx, shape, concolic_src_c(v), concolic_root_c(v), root_whose_of(v), ident, example);
     free(shape);
+    concolic_true_only_of_hook(r, v, CONCOLIC_TYF_OBJECT);
     return r;
 }
 
@@ -14307,7 +14460,9 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
     /* Nobody has asked for this value's prototype yet, a state rather than a zero (see the field), written at
        the one mint every concolic goes through. */
     c->proto = JS_UNINITIALIZED;
+    c->json_text = JS_UNINITIALIZED;
     c->rel_op = REL_NONE;   /* reclaim_calloc already zeroes it; stated beside cmp_op so the two stay one act */
+    if (g_probed && ident) probed_see(ctx, ident, example);
     obj = JS_NewConcolic(ctx, c);
     CHECK(!JS_IsException(obj), "concolic: the value object could not be allocated — a dropped concolic "
                                 "collapses a branch to a concrete arm and deletes everything behind the other");
@@ -14429,7 +14584,10 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
        After the candidate test: a re-fire delivering the attacker's bytes at this source must not be shadowed
        by a pin. */
     if (!src_delivered(src)) {
-        JSValue pv = src ? pin_of(ctx, src) : JS_UNINITIALIZED;
+        JSValue pv = JS_UNINITIALIZED;
+
+        if (g_probed_n) probed_read(src);
+        if (src) pv = pin_of(ctx, src);
         if (!JS_IsUninitialized(pv)) {
             JS_FreeValue(ctx, example);
             return pv;
@@ -14459,7 +14617,7 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
            the String), which is read here as its example. Next diff builds: the composition (compose_capture) composing a value
            inside the bound. Absence shows as: a parked search with co-sources whose candidates' runway stops at a
            relational branch over a co-source. */
-        if (co_find(src) >= 0) {
+        if (co_find(src) >= 0 && (!g_probed_n || probed_row(src) < 0)) {
             size_t len;
             const char *b;
             int wrote;
@@ -16272,7 +16430,9 @@ static JSValue census_call(JSContext *ctx, JSValueConst callee, JSValueConst thi
 
 static JSConcolicHooks g_hooks = {
     .add = census_add, .cmp = census_cmp,
-    .rel = census_rel, .type_of = census_type_of, .is_array = concolic_isarray_hook,
+    .rel = census_rel, .type_of = census_type_of, .is_array = concolic_isarray_hook, .type_tag = concolic_type_tag_hook,
+    .true_only_of = concolic_true_only_of_hook,
+    .json_template_set = concolic_json_template_set, .json_template = concolic_json_template,
     .json_parse = concolic_new_json_parse, .member_never_callable = concolic_member_never_callable,
     .link_enumerates_nothing = concolic_link_enumerates_nothing,
     .member_get_never_throws = concolic_member_get_never_throws, .import_namespace = concolic_import_namespace,

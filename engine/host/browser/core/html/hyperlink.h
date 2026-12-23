@@ -23,6 +23,8 @@ void hyperlink_free(void);
    contract of event_target.h's EventActivationRun without `pre_state`, since a link has no legacy-pre-activation
    behavior. activation_behavior.c calls both. */
 bool hyperlink_has_activation(JSContext *ctx, JSValueConst el);
+/* The attribute a link `n` states its address in: `href`, or an SVG `a`'s `xlink:href` (SVG 2 §16.1.6). Borrowed. */
+const char *hyperlink_href_name(const lxb_dom_node_t *n);
 int hyperlink_run_activation(JSContext *ctx, JSStepHdr *h, JSValueConst el, JSValueConst ev, uint8_t *phase,
                              uint8_t *ua_phase, uint8_t *call_phase, JSValue *cb, int cb_cap, JSValue in,
                              uint32_t *proposed, JSValue **out_cb, int *out_argc);

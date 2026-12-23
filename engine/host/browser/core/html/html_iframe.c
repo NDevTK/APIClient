@@ -17,6 +17,7 @@
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/html/html_iframe.h"
+#include "core/frame/navigation_url.h"
 #include "core/html/parse_url.h"
 #include "core/html/referrer_policy_attribute.h"
 #include "core/dom/element.h"
@@ -55,6 +56,11 @@ bool iframe_element_is(const lxb_dom_node_t *n)
     if (!n || n->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
     q = lxb_dom_element_qualified_name(lxb_dom_interface_element((lxb_dom_node_t *)n), &qn);
     return q && qn == 6 && !strncasecmp((const char *)q, "iframe", 6);
+}
+
+bool frame_owner_element_is(const lxb_dom_node_t *n)
+{
+    return iframe_element_is(n) || (n && lxb_html_tree_node_is((lxb_dom_node_t *)n, LXB_TAG_FRAME));
 }
 
 /* §7.1.6 "iframe element referrer policy"; see html_iframe.h. */
@@ -140,7 +146,7 @@ bool iframe_has_navigable(JSContext *ctx, JSValueConst wrap)
    the value and not of its bytes, since it can be unknown. */
 static bool iframe_has_srcdoc(JSContext *ctx, JSValueConst wrap)
 {
-    JSValue v = element_attr_get_value(ctx, wrap, "srcdoc");
+    JSValue v = iframe_element_is(node_of(wrap)) ? element_attr_get_value(ctx, wrap, "srcdoc") : JS_NULL;
     bool present = !JS_IsNull(v) && !JS_IsException(v);
 
     JS_FreeValue(ctx, v);
@@ -195,7 +201,7 @@ static IframeDestination iframe_destination(JSContext *ctx, JSValueConst wrap, b
     v = element_attr_get_value(ctx, wrap, "src");
     CHECK(!JS_IsException(v), "§4.8.5: OOM reading an `<iframe>`'s `src`");
     if (JS_IsNull(v)) return d;
-    if (announce) d.measured = solve_url_sink(ctx, v);
+    if (announce) d.measured = navigation_url_handed(ctx, v, solve_write_site_here(ctx), NULL);
     if (concolic_is(v)) {
         JSValue r = concolic_rederive(ctx, v);   /* over its holes' proposals (iframe_destination_propose) */
 
@@ -222,7 +228,7 @@ bool iframe_destination_propose(JSContext *ctx, lxb_dom_node_t *n, unsigned *ask
     JSValue wrap, v;
     bool pending;
 
-    if (!iframe_element_is(n)) return false;
+    if (!frame_owner_element_is(n)) return false;
     wrap = node_wrap(ctx, n);
     if (iframe_has_srcdoc(ctx, wrap)) {
         JS_FreeValue(ctx, wrap);
@@ -267,7 +273,7 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
     name = element_attr_get(ctx, wrap, "name");
     /* §7.1.5's iframe sandboxing flag set. An absent attribute is the empty set, and an empty one sets nearly
        every flag. */
-    sandbox = element_attr_get(ctx, wrap, "sandbox");
+    sandbox = iframe_element_is(node_of(wrap)) ? element_attr_get(ctx, wrap, "sandbox") : NULL;
     iframe_flags = sandbox ? sandbox_parse_directive(sandbox, strlen(sandbox)) : 0;
     proxy = navigable_create(ctx, folded ? d.url : NULL, name, true, NULL, iframe_flags, wrap,
                              folded ? d.resource : NULL, /*post*/ NULL, iframe_element_referrer_policy(wrap),
@@ -479,9 +485,9 @@ void iframe_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, 
 
     if (ns && *ns) return;
     DCHECK(local != NULL, "§4.8.5 was asked about an attribute change with no attribute name");
-    if (!iframe_element_is(n)) return;
+    if (!frame_owner_element_is(n)) return;
     is_srcdoc = strcmp(local, "srcdoc") == 0;
-    if (!is_srcdoc && strcmp(local, "src")) return;
+    if (is_srcdoc ? !iframe_element_is(n) : strcmp(local, "src") != 0) return;
     wrap = node_wrap(ctx, n);
     if (!iframe_has_navigable(ctx, wrap)) { JS_FreeValue(ctx, wrap); return; }
     if (!is_srcdoc && iframe_has_srcdoc(ctx, wrap)) { JS_FreeValue(ctx, wrap); return; }
@@ -542,7 +548,7 @@ void iframe_post_connection_steps(JSContext *ctx, lxb_dom_node_t *n)
     DCHECK(ctx != NULL && n != NULL && document_realm_of(n) == ctx,
            "§4.8.5's post-connection steps ran outside the inserted node's document's realm — DOM §4.2.3's steps "
            "belong to the node document, whichever realm performed the insert");
-    if (!iframe_element_is(n)) return;
+    if (!frame_owner_element_is(n)) return;
     /* Step 1: a document no navigable presents (createHTMLDocument's, a DOMParser's) has no browsing context. */
     if (document_active_realm_of(lxb_dom_interface_node(n->owner_document)) == NULL) return;
     w = node_wrap(ctx, n);
@@ -560,7 +566,7 @@ void iframe_document_parsed(JSContext *ctx)
 
     for (n = root; n; n = node_next_in(n, root)) {
 #if APICLIENT_DEV
-        if (iframe_element_is(n)) {
+        if (frame_owner_element_is(n)) {
             JSValue w = node_wrap(ctx, n);
 
             DCHECK(!iframe_has_navigable(ctx, w),

@@ -20,6 +20,7 @@
 #include "core/frame/navigable.h"
 #include "core/frame/navigation.h"
 #include "core/frame/session_history.h"
+#include "core/frame/location.h"
 #include "core/frame/viewport.h"
 #include "core/layout/block_flow.h"   /* the drive loop the restore's viewport open asks under */
 #include "solver/rest_unit.h"
@@ -686,8 +687,15 @@ bool session_history_is_fragment_navigation(JSContext *ctx, const char *url)
           "session history: §7.4.2.2's destination is not a URL — every caller hands over a SERIALIZATION of a "
           "record the parser produced, and a serialized URL re-parses");
     entry = sh_active_entry(ctx);
-    active_url = sh_entry_url(ctx, entry);
-    CHECK(url_parse(&active, active_url, strlen(active_url), NULL),
+    /* An address an attack opened is the entry's URL at the components it gave, which the entry holds the visit's bytes of. */
+    if (document_url_nav(ctx) != 0) {
+        JSValue opened = location_address_value(ctx);
+
+        if (JS_IsString(opened)) { JS_FreeValue(ctx, entry); entry = opened; }
+        else JS_FreeValue(ctx, opened);
+    }
+    active_url = JS_IsString(entry) ? JS_ToCString(ctx, entry) : sh_entry_url(ctx, entry);
+    CHECK(active_url != NULL && url_parse(&active, active_url, strlen(active_url), NULL),
           "session history: the active entry's URL is not a URL — every writer of the field serialized a URL "
           "record");
     bare_target = url_serialize(&target, /*exclude_fragment*/ true);

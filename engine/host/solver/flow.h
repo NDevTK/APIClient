@@ -260,7 +260,7 @@ enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_N
        FLOW_ROW_ALL = 31 };
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
-    X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, agent_rest, 0, 1) X(int, in_compile, 0, 1) \
+    X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, agent_rest, 0, 1) X(int, land_wait, 0, 1) X(int, in_compile, 0, 1) \
     X(int, reporting, 0, FLOW_REPORTING_JAVASCRIPT_NAV) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, handler_compile, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
@@ -349,8 +349,9 @@ typedef struct PersonPath { struct ActTakes *takes; int n, list, done, yielded; 
    there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
    the path's sink writes before the write its route was frozen at. The candidate reads every write of its search's
    call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate, and
-   `taken` which of the paths the search has replayed is this one's (Cand's `taken`), 0 for a resumed one. */
-typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search, taken; } FlowCandWrite;
+   `taken` which of the paths the search has replayed is this one's (Cand's `taken`), 0 for a resumed one. `probes`: some
+   gate of it is the probe, which its world reads as an example (cand_install). */
+typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search, taken; bool probes; } FlowCandWrite;
 
 /* A member of the frontier. Its fields stand in four classes, by what a rebuild by re-execution (flow_rebuild_begin)
    does with them; a new field is placed in the class that is true of it, and no code lists a class by name.
@@ -1124,6 +1125,9 @@ typedef struct Flow {
        Not parked: it describes a step this session took. */
     StepUnit step_unit;
     int cur_agent;
+    /* A task of the path asked for an answer whose due point the path has reached and the host still owes
+       (engine_parser_script_take): the flow rests mid-task until it has landed. */
+    int land_wait;
     int agent_rest;   /* the path has given the selected agent a quantum inside its unit, so the next step's start may
                          select another (flow_agent_next) */
     /* Whether this flow stands inside the compile of the row at `script_i`: a stint of it ran in this flow and

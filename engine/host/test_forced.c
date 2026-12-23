@@ -2471,6 +2471,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/splitunits.h"
 #include "fixture/xhrtext.h"
 #include "fixture/isarraytype.h"
+#include "fixture/typetag.h"
+#include "fixture/storedjson.h"
 #include "fixture/mixinunknown.h"
 #include "fixture/griditem.h"
 #include "fixture/contentsflex.h"
@@ -2647,6 +2649,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/routeclean.h"
 #include "fixture/inputtests.h"
 #include "fixture/inputpieces.h"
+#include "fixture/inputmaps.h"
+#include "fixture/inputreverse.h"
+#include "fixture/urlsinks.h"
+#include "fixture/selfnavigate.h"
 #include "fixture/routemessage.h"
 #include "fixture/routelater.h"
 #include "fixture/listraised.h"
@@ -3193,6 +3199,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cellref.h"
 #include "fixture/ownrun.h"
 #include "fixture/firstvisit.h"
+#include "fixture/headerlist.h"
 #include "fixture/pagerun.h"
 #include "fixture/looplen.h"
 #include "fixture/ownsplit.h"
@@ -3338,6 +3345,7 @@ TF_DOCS[] = {
     { "dwspin", HTML_DWSPIN },
     { "ownrun", HTML_OWNRUN },
     { "firstvisit", HTML_FIRSTVISIT },
+    { "headerlist", HTML_HEADERLIST },
     { "pagerun", HTML_PAGERUN },
     { "looplen", HTML_LOOPLEN },
     { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
@@ -3463,6 +3471,8 @@ TF_DOCS[] = {
     { "splitunits", HTML_SPLITUNITS },
     { "xhrtext", HTML_XHRTEXT },
     { "isarraytype", HTML_ISARRAYTYPE },
+    { "typetag", HTML_TYPETAG },
+    { "storedjson", HTML_STOREDJSON },
     { "mixinunknown", HTML_MIXINUNKNOWN },
     { "griditem", HTML_GRIDITEM },
     { "contentsflex", HTML_CONTENTSFLEX },
@@ -4170,6 +4180,13 @@ TF_DOCS[] = {
     { "routeclean", HTML_ROUTECLEAN },
     { "inputtests", HTML_INPUTTESTS },
     { "inputpieces", HTML_INPUTPIECES },
+    { "inputmaps", HTML_INPUTMAPS },
+    { "inputreverse", HTML_INPUTREVERSE },
+    { "selfnavigate", HTML_SELFNAVIGATE },
+    { "urlbase", HTML_URLBASE },
+    { "urlframe", HTML_URLFRAME },
+    { "urlsvga", HTML_URLSVGA },
+    { "urlsvgscript", HTML_URLSVGSCRIPT },
     { "routemessage", HTML_ROUTEMESSAGE },
     { "routelater", HTML_ROUTELATER },
     { "listraised", HTML_LISTRAISED },
@@ -8894,6 +8911,7 @@ static int hostreq_answer_all(JSContext *ctx)
                 for (ak = 0; ak + 8 <= ask_len && !ifrunk; ak++) ifrunk = !memcmp(asked + ak, "/ifrunk/", 8);
                 for (ak = 0; ak + 13 <= ask_len && !second; ak++) second = !memcmp(asked + ak, "/secondpage-b", 13);
                 for (ak = 0; ak + 10 <= ask_len && !chain; ak++) chain = !memcmp(asked + ak, "/chainread", 10);
+                const bool chain_tab = chain && ak + 13 <= ask_len && !memcmp(asked + ak + 9, "?tab", 4);
                 for (ak = 0; ak + 8 <= ask_len && !locenc; ak++) locenc = !memcmp(asked + ak, "/locenc/", 8);
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
                    status 200, no headers but a framing row's (the bytes come out of a string literal), the document's
@@ -8902,13 +8920,13 @@ static int hostreq_answer_all(JSContext *ctx)
                     const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
                                      : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
                                      : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B
-                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B : chain ? CHAINREAD
+                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B : chain_tab ? CHAINREAD_TAB : chain ? CHAINREAD
                                      : framing_doc ? FRAMING_BODY : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
                                 : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
                                 : fpaint_b ? sizeof FRAMEPAINT_B - 1 : ifrunk ? sizeof IFRUNK_CHILD - 1
-                                : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1 : chain ? sizeof CHAINREAD - 1
+                                : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1 : chain_tab ? sizeof CHAINREAD_TAB - 1 : chain ? sizeof CHAINREAD - 1
                                 : framing_doc ? sizeof FRAMING_BODY - 1 : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
 

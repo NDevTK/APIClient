@@ -965,18 +965,21 @@ int lre_want_yield(void *opaque)
    Absence shows as: the census's per-unit CPU on regexp-heavy steps drifting from its per-opcode price. */
 int lre_compile_poll(void *opaque, size_t bytes, bool ask)
 {
+    uint64_t units;
+
     (void)opaque;
     DCHECK_PRICED("an assert's condition or a dev build's second derivation compiled a regexp — its pattern bytes "
                   "are work a release build does not retire. Check the compiled program, not a second compile");
     if (g_flow_analysis_depth != 0) return 0;   /* the solver's own program (quickjs.h's JS_FlowAnalysisBegin) */
     g_regexp_compile_bytes += bytes;
+    units = ((uint64_t)bytes * g_flow_control.parse_units_per_ki + 1023) >> 10;
     /* A literal's compile inside a script's compile stint is that compile's work, as its tokenizer's is. */
     if (g_compile_stint) {
-        js_compile_charge((uint64_t)bytes * g_flow_control.parse_units_per_byte, &g_work_regexp_compile);
+        js_compile_charge(units, &g_work_regexp_compile);
     } else {
-        g_work_regexp_compile += (uint64_t)bytes * g_flow_control.parse_units_per_byte;
-        g_flow_work_retired += (uint64_t)bytes * g_flow_control.parse_units_per_byte;
-        js_flow_stand_retire((uint64_t)bytes * g_flow_control.parse_units_per_byte);
+        g_work_regexp_compile += units;
+        g_flow_work_retired += units;
+        js_flow_stand_retire(units);
     }
     return ask && js_step_rest_offer(JS_PREEMPT_BACKEDGE);
 }

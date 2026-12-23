@@ -130,6 +130,11 @@ bool css_transform_lays_plane(lxb_dom_element_t *el);
    children's computed values, which the caller has asked. */
 bool css_transform_paints_apart(lxb_dom_element_t *el);
 
+/* `el`'s own matrix alone, with its parent's perspective, flattened into its parent's plane: a map between places measured from
+   the corner of `frame`'s border box, a box around it or NULL for the initial containing block. False ("not yet") with the
+   question suspended. */
+bool css_transform_matrix_own_ask(lxb_dom_element_t *el, lxb_dom_element_t *frame, CssTransformMatrix *out);
+
 /* The layout the matrix above reads, asked under a resting drive (core/layout/layout_job.h): for each element
    on the chain, its reference box size where a percentage reads it and, where the origin bracket survives, its
    border box corner. False ("not yet") with the question suspended for the caller's drive. */

@@ -1,4 +1,4 @@
-//! The network process protocol, version 15: a message crosses a pipe as frames, each a u32 little-endian payload
+//! The network process protocol, version 18: a message crosses a pipe as frames, each a u32 little-endian payload
 //! length and the payload: a byte saying whether another piece of the message follows (1) or not (0), and the
 //! piece. A message is the magic `ACNP`, the version as a u16, a kind byte and the kind's fields; an integer is
 //! little-endian, a byte string its u64 length and its bytes. The zone's first message is one Configure. Every
@@ -8,7 +8,7 @@
 //! written (Written). A Send's body, if any, follows in UploadChunk messages, each in one frame, the last marked.
 //! A CONNECT a proxy answers 407 states its challenge (ProxyAuthChallenge), its connection kept, and the zone
 //! answers once: RestartWithAuth, CancelAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP
-//! authentication).
+//! authentication). A send the zone gives up (Cancel) is answered too, by an Error the zone drops.
 //!
 //! Each side refuses a message that does not decode to exactly one well-formed message. The process asserts on
 //! the zone's frames, which this codebase computed; the zone refuses the process's frames as input, since the
@@ -25,7 +25,7 @@ pub use apiclient_net_stack::socket::transport_client_socket_pool::{
 };
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 17;
+pub const VERSION: u16 = 18;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -122,6 +122,10 @@ pub enum ToProcess {
     /// The zone's answer to send `id`'s ProxyAuthChallenge when no identity answers it (CancelAuth): the 407 is
     /// the send's response, whose body Read refuses with ERR_TUNNEL_CONNECTION_FAILED.
     CancelAuth { id: u64 },
+    /// Send `id` has no reader any more (URLLoader's disconnect, URLRequest::Cancel): it leaves the process as it stands, a
+    /// request that waits for a connection never written, and one on the wire has its connection or stream closed. The
+    /// process answers it ERR_ABORTED once its connect job is over, unless its answer crossed this message.
+    Cancel { id: u64 },
 }
 
 /// A message from the network process to the zone.
@@ -171,6 +175,7 @@ const CONFIGURE: u8 = 4;
 const RESTART_WITH_AUTH: u8 = 5;
 const PROXY_AUTH_FAILED: u8 = 6;
 const CANCEL_AUTH: u8 = 7;
+const CANCEL: u8 = 8;
 
 /// A Send's body kinds.
 const NO_BODY: u8 = 0;
@@ -608,6 +613,11 @@ impl ToProcess {
                 w.u64(*id);
                 w.frame()
             }
+            ToProcess::Cancel { id } => {
+                let mut w = Writer::new(CANCEL);
+                w.u64(*id);
+                w.frame()
+            }
         }
     }
 
@@ -717,6 +727,7 @@ impl ToProcess {
                 error: i32::from_le_bytes(r.take(4)?.try_into().expect("four bytes")),
             },
             CANCEL_AUTH => ToProcess::CancelAuth { id: r.u64()? },
+            CANCEL => ToProcess::Cancel { id: r.u64()? },
             k => return Err(Malformed(format!("zone message kind {k:#x}"))),
         };
         r.end()?;
@@ -1017,6 +1028,7 @@ mod tests {
             },
             ToProcess::ProxyAuthFailed { id: 9, error: -407 },
             ToProcess::CancelAuth { id: 9 },
+            ToProcess::Cancel { id: 9 },
             ToProcess::Connected {
                 id: 8,
                 socket: Err(NoConnection {

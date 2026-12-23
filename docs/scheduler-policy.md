@@ -30,6 +30,8 @@ The member dispatched keeps the thread for a turn: one work quantum (ENGINE_QUAN
 
 A rebuilt member dispatched before the point its park or sale took it at keeps the thread until it stands there or waits for the host, against any rival: its replay is charged to nobody and ends at a point its record fixes, and the moves it still owes there may retire no work. Evidence: the fixture msgorigin at ef096ee8b, resumed under another build, held 42 of 1,460 members one move short of their park for as long as it ran (150 s and 41,016 flows), all of them drive rows, which have no turn, behind the newer paths of the session; with this rule all 1,459 stood at their park after 82,458 events. No site has been read.
 
+A turn that re-executed its member's path lasts, past that, as long as the re-execution did, and at least a quantum; the shares' clock waits for the same. Memory pressure sells the member a turn ends on, so where two members do not fit beside each other every turn re-executes a path before it goes on, and with turns of one length the re-executions sum to the square of the path. Evidence: the fixture ceupsale (two arms that each build 400,000 objects under a one per mille share of memory) sold 81 members in 159 s at 57566c13c, more than 288 in 420 s once a rebuilt member kept the thread to its park (63408ebf7), and took 20 s with turns this long, one run each. No site has been read.
+
 A turn is one pull of the code site its member was dispatched at: what the member runs until the turn ends is that site's service, and a member that keeps the thread past its turn is charged where it stands. Charged to each site the turn passes, a member dispatched at a cheap site raised the count of every site it ran through while it left arms there it did not run, so those arms stood behind service none of them had received. Evidence: the fixture srcstring at ede65f2b7, whose loop over a split's unknown length passed the page's last read in 3,755 worlds and ran none of the arms that hold its value in 271,000 events (420 s); no site has been read.
 
 The choices a task boundary offers beside the path's own work (an act on each listener's target, a scroll, a close request, an open of the address again, and a call of each function the page never called) stand as one member, a drive row, and not as a world each. A row makes one choice a dispatch, a world beside it, and acts and calls take turns while it holds both. It is ranked by a sixteenth of the drives that stand waiting, the share a waiting drive is ranked again by, so it makes the next one when those before it have run and not ahead of them, and it has no turn. A path leaves a row each time the count of programs and jobs it ran has doubled and once more where it has nothing left to run, and a function born since the path's last row is called before one an earlier row held. Evidence: at 37cdb25ae, which had turns and no rows, a world kept its turn to mint the calls of its page's functions, twitch 76,087 in 90 s against 13,575 before, and its call sites fell from 184 to 145 (one run each); the doubling and the sixteenth rest on fixtures (msgchain, actstimer, driverow).
@@ -53,6 +55,29 @@ Evidence (release host at 43ed782ac, eight seeds, two alternating rounds of 60 s
 | notion | 178, 178 | 181, 181 | 228, 228 |
 
 Starting assumed flows earlier cost observed endpoints on twitch in both arms, and on slack and bbc in arm B, which started the most; notion gained in arm B. linear, vercel and airbnb were level. So the price stands, and its size stays a placeholder.
+
+## What a unit of work costs
+
+`core/timing/thread_work.h` prices each kind of engine work in the opcode unit. The rates come from the solver's thread on three saved sites (helix, linear, react.dev), sampled every 10 ms of its CPU, one release run of 150 s each at 63408ebf7 with a load of 6 to 11, on 2026-12-23. The interpreter, with the property reads, calls and concolic operations its opcodes make, came to 0.12 to 0.26 us a unit; 0.2 is the divisor.
+
+| kind | helix | linear | react.dev | units before | units now |
+|---|---|---|---|---|---|
+| compile, us a source byte or codegen input | 0.046 | 0.068 | 0.084 | 1 | 0.33 |
+| HTML parse, us a byte | 0.034 | 0.013 | 0.026 | 0.076 | 0.12 |
+| CSS parse, us a byte | 0.021 | 0.028 | 0.025 | 0.48 | 0.12 |
+| CSSOM build, us a byte | 0.086 | 0.22 | 0.25 | 0.35 | 0.92 |
+| XML parse, us a byte | | | 0.089 | 0.36 | 0.44 |
+| decode, us a byte | 0.005 | 0.010 | 0.008 | 0.04 | 0.04 |
+| layout question, us each | | 73 | 120 | 191 | 480 |
+| text shape, us a code point | | 0.51 | 0.47 | 1 | 2.4 |
+| style ask, us each | | 37 | 95 | 1 | 300 |
+| sheet emission, us a rule | 1.8 | 1.4 | 2.4 | 4.5 | 9 |
+| image decode, us an encoded byte | | | 0.035 | 0.09 | 0.18 |
+| Intl question, us a byte | | 0.29 | | 0.71 | 1.5 |
+| orphan take, us an entry | 0.26 | 0.19 | | 0.26 | 1.1 |
+| string domain, us a word | | | 0.003 | 0.026 | 0.016 |
+
+The collector took 0.035 us a unit of its work, 0.18 units where 0.23 was charged; its work per birth was 8 and 14 units on two of the sites and 293 on helix, so a birth is charged 1.9 units where 0.38 was. The style ask is the CPU of the style change event's walk over the asks charged. A fork took 23, 72 and 380 us (react.dev, linear, helix, whose worlds stand on deep async frames), 117 to 1900 units, against the 64 charged; that charge is also how the path's length counts, so it stands until the two are told apart. Not measured on a site: a sale's items, a park's bytes and visits, a box read, a header pair, a canvas pixel.
 
 ## Level 1: documents, site then document
 

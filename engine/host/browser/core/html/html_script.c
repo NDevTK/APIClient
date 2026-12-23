@@ -33,6 +33,7 @@
 #include "core/html/script_blocking_style_sheet.h"   /* HTML §4.2.7 */
 #include "core/url/url.h"        /* HTML §4.12.1.1's "encoding-parsing a URL given src, relative to el's node document" */
 #include "core/loader/data_block.h"
+#include "core/html/html_base_element.h"
 #include "core/html/parse_url.h"
 #include "core/html/document_open.h"
 #include "core/loader/document_scripts.h"   /* HTML §4.12.1.1's type-string steps, asked ONCE for both halves */
@@ -760,15 +761,19 @@ static void script_children_changed(JSContext *ctx, lxb_dom_node_t *parent)
 void html_script_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local,
                               const char *val)
 {
-    if (!html_script_is(lxb_dom_interface_node(el))) return;
-    if (ns != NULL || !local) return;   /* "If namespace is not null, then return." */
+    const bool svg = lxb_dom_interface_node(el)->ns == LXB_NS_SVG;
+
+    if (!html_script_is(lxb_dom_interface_node(el)) || !local) return;
+    /* "If namespace is not null, then return." SVG 2 §16.1.6 "Deprecated XLink URL reference attributes" reads
+       `xlink:href` for `href`. */
+    if (ns != NULL && !(svg && !strcmp(ns, "http://www.w3.org/1999/xlink") && !strcmp(local, "href"))) return;
     /* HTML §4.12.1.1 "Processing model"'s attribute change steps FOR `script` ELEMENTS — the family is DOM
        §4.9 "Interface Element"'s and this standard states this element's: "If localName is `src`, value is not
        null, and element is connected, then run the script HTML element post-connection steps, given
        element." REMOVING `src` is not one of
        them — the step asks for a non-null value — so a page that clears the attribute loads nothing, which is
        what it does in a browser. */
-    if (!strcmp(local, "src")) {
+    if (!strcmp(local, svg ? "href" : "src")) {
         if (val) {
             lxb_dom_node_t *n = lxb_dom_interface_node(el);
             JSContext *realm = document_realm_of(n);
@@ -979,6 +984,7 @@ static void script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_in
     size_t n_len = 0;
     const lxb_char_t *src;
     ScriptSchedule sched;
+    const char *src_name;   /* `src`, or an SVG script's `href` */
     bool has_src;
     /* THE ELEMENT'S TYPE OUTLIVES THE STEPS THAT COMPUTE IT, because §4.12.1.1 asks it TWICE: once to decide
        whether anything runs at all, and again at "execute the script element", whose whole body is a switch on
@@ -1023,7 +1029,8 @@ static void script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_in
        XHTML document writes its program in IS part of this concatenation. core/dom/text_content.h answers both
        halves once; a nodeType-keyed walk answered "" here and took step 6's return for a page that had a
        program. */
-    has_src = lxb_dom_element_has_attribute(el, (const lxb_char_t *)"src", 3);
+    src_name = script_src_attribute(el);
+    has_src = src_name != NULL;
     {
         char *probe = has_src ? NULL : script_source_text(n, given, given_n, &n_len);
 
@@ -1214,7 +1221,7 @@ static void script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_in
     }
     /* An UNKNOWN src is a URL this engine cannot fetch, but it is still a request the page makes — recorded so
        it reaches the @H surface as the shape it is, rather than disappearing. */
-    t = dom_cow_attr_taint(el, "src");
+    t = has_src ? dom_cow_attr_taint(el, src_name) : JS_UNDEFINED;
     if (!JS_IsUndefined(t)) {
         /* AND IT IS A REQUEST RUNNING CODE BUILT, WHICH IS ASSERTED RATHER THAN ASSUMED. `observed` — the one
            grade `engine_prov_of_running_path` cannot answer — is "a real load of this document makes exactly
@@ -1247,7 +1254,7 @@ static void script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_in
     if (has_src) {
         char *u;
 
-        src = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"src", 3, &n_len);
+        src = lxb_dom_element_get_attribute(el, (const lxb_char_t *)src_name, strlen(src_name), &n_len);
         /* "IF SRC IS THE EMPTY STRING, THEN QUEUE AN ELEMENT TASK ON THE DOM MANIPULATION TASK SOURCE GIVEN EL
            TO FIRE AN EVENT NAMED ERROR AT EL, AND RETURN." `has_src` was answered by `has_attribute`, so `src` is
            the attribute's value and never NULL. */
@@ -1271,6 +1278,19 @@ static void script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_in
 
             CHECK(!JS_IsException(sv), "§4.12.1.1: OOM naming a script's src for the request class");
             endpoint_candidate_request(ctx, sv, EPD_SCRIPT_ELEMENT, solve_write_site_here(ctx));
+            /* A relative one is the attacker's to answer where the base element's address is. The page's own request for the
+               example's address goes on. */
+            {
+                const char *base = document_fallback_base_url_of(document_associated(ctx));
+                JSValue by_base = html_base_element_decides(ctx, sv);
+
+                if (concolic_is(by_base) && url_unknown_host_open(ctx, by_base, base)) {
+                    endpoint_record(ctx, "GET", sv, NULL, 0, NULL, engine_prov_of_running_path(),
+                                    engine_driven_of_running_path(), EPD_SCRIPT_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
+                    solve_attacker_program_unknown(ctx, by_base, base, solve_write_site_here(ctx));
+                }
+                JS_FreeValue(ctx, by_base);
+            }
             JS_FreeValue(ctx, sv);
         }
         /* FETCH §4.3 SCHEME FETCH IS ASKED BY WHICHEVER PARK THIS URL REACHES, AND NEITHER DESTINATION BELOW
@@ -1724,6 +1744,7 @@ int html_script_exec_wait(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr)
     if (x->stage == SX_FETCH) {
         int taken = engine_parser_script_take(ctx, x->slot, &x->reply);
 
+        if (taken == ENGINE_PARSER_SCRIPT_OWED) return JS_STEP_YIELD;
         if (taken == 0) {
             x->spun = true;
             return step_spin_run(ctx, hdr, x->slot);

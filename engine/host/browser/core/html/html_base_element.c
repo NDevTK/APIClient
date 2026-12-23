@@ -209,6 +209,31 @@ static void base_element_process(lxb_dom_document_t *document, lxb_dom_element_t
     set_the_frozen_base_url(realm, first);
 }
 
+JSValue html_base_element_decides(JSContext *ctx, JSValueConst url)
+{
+    lxb_dom_document_t *document = document_associated(ctx);
+    lxb_dom_element_t *base = document && document_frozen_base_element(document) ? first_base_with_href(document) : NULL;
+    const char *s;
+    size_t n = 0;
+    UrlRecord rec;
+    JSValue href;
+    bool own;
+
+    if (!base || !JS_IsString(url)) return JS_UNDEFINED;
+    s = JS_ToCStringLen(ctx, &n, url);
+    CHECK(s != NULL, "base element: OOM reading a request's address");
+    own = url_parse(&rec, s, n, NULL) || (n > 1 && (s[0] == '/' || s[0] == '\\') && (s[1] == '/' || s[1] == '\\'));
+    url_record_free(&rec);
+    JS_FreeCString(ctx, s);
+    if (own) return JS_UNDEFINED;
+    href = dom_cow_attr_taint(base, "href");
+    if (concolic_is(href)) return JS_DupValue(ctx, href);
+    s = (const char *)lxb_dom_element_get_attribute(base, (const lxb_char_t *)"href", 4, &n);
+    href = JS_NewStringLen(ctx, s ? s : "", s ? n : 0);
+    CHECK(!JS_IsException(href), "base element: OOM reading a base element's address");
+    return href;
+}
+
 void html_base_element_removing_steps(lxb_dom_node_t *n)
 {
     DCHECK(n != NULL && n->owner_document != NULL, "a base element's removing steps ran for no node or one in no "

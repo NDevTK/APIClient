@@ -3265,6 +3265,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "center", "text-align", "-webkit-center" },
     { "div", "display", "block" },   { "figure", "display", "block" },
     { "figcaption", "display", "block" }, { "footer", "display", "block" },
+    { "frame", "display", "block" }, { "frameset", "display", "block" },
     { "form", "display", "block" },  { "header", "display", "block" },
     { "hr", "display", "block" },    { "legend", "display", "block" },
     { "listing", "display", "block" }, { "main", "display", "block" },
