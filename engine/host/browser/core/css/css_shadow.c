@@ -169,7 +169,7 @@ static void sh_each_specified(const ShadowItem *it, ShadowBuf *b, void *ctx)
         sh_puts(b, " ");
     }
     for (i = 0; i < it->lengths; i++) {
-        char *len = css_shorthand_length_specified(it->len[i], it->len_n[i], false);
+        char *len = css_shorthand_length_specified(it->len[i], it->len_n[i], false, LXB_CSS_NUMBER_FORM_CSSOM);
 
         CHECK(len != NULL, "a shadow length the grammar admitted is no <length> when serialized");
         if (i > 0) sh_puts(b, " ");
