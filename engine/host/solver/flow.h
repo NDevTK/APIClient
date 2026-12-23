@@ -387,6 +387,8 @@ typedef struct Flow {
        (flow_stand_at). `resume_armed` is 0 for every other member. */
     FlowPathCounters resume_pc;
     int resume_armed, resume_met, resume_restored;
+    unsigned char resume_past;       /* the steps closed since the series met, at most 2: the second opened past the
+                                        parked point and is the first whose work is new (flow_resume_step_closed) */
     unsigned char resume_observed;   /* whether it was of the observed class when its rebuild began, its class until
                                         its replay ends */
     /* The lineage a host tagged this member or an ancestor it was assembled from with (solver/lineage.h), 0 for
