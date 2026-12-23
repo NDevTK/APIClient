@@ -30,8 +30,10 @@ static int tf_rt_same(int i, const char *method, const char *occurrence, const c
            !strcmp(url, g_tf_rt.pair[i][7]);
 }
 
+/* An owed answer waits for the sale of the members it is owed to (replyrecord_act), so a run that sells none, a resumed
+   one, is answered at once. */
 static int tf_rt_hold(const char *abs, const char *const pair[8]) {
-    if ((strcmp(abs, TF_RTOWED_URL) && strcmp(abs, TF_RWOWED_URL)) || g_tf_rt.paid) return 0;
+    if ((strcmp(abs, TF_RTOWED_URL) && strcmp(abs, TF_RWOWED_URL)) || g_tf_rt.paid || g_tf_pressure_none) return 0;
     g_tf_rt.held++;
     g_tf_rt.abs = !strcmp(abs, TF_RTOWED_URL) ? TF_RTOWED_URL : TF_RWOWED_URL;
     for (int i = 0; i < g_tf_rt.n; i++)
