@@ -29,6 +29,7 @@
 #include "core/layout/flex_cross_size.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
+#include "core/layout/grid_subgrid.h"
 #include "core/layout/grid_track.h"
 #include "core/layout/flex_position.h"
 #include "core/layout/flow_placement.h"
@@ -1976,6 +1977,7 @@ static CssKeyword uv_grid_item_self(lxb_dom_element_t *el, lxb_dom_element_t *co
 {
     CssAlign self = css_computed_align(el, vertical ? "align-self" : "justify-self");
 
+    if (grid_subgrid_parent(el, vertical) != NULL) return CSS_KEYWORD_STRETCH;
     if (self.value == CSS_KEYWORD_AUTO) self = css_computed_align(container, vertical ? "align-items" : "justify-items");
     return self.value == CSS_KEYWORD_LEGACY && !self.legacy ? CSS_KEYWORD_NORMAL : self.value;
 }
@@ -1994,6 +1996,7 @@ static bool uv_grid_item_fits_content(lxb_dom_element_t *el, lxb_dom_element_t *
 {
     CssKeyword self = uv_grid_item_self(el, container, vertical);
 
+    if (grid_subgrid_parent(el, vertical) != NULL) return false;
     if (uv_grid_item_has_auto_margin(el, vertical)) return true;
     return !(self == CSS_KEYWORD_STRETCH || (self == CSS_KEYWORD_NORMAL && !(vertical && uv_has_ratio(el))));
 }
@@ -2207,6 +2210,7 @@ static bool uv_item_stretches(lxb_dom_element_t *el, UvBox box, bool vertical)
 
     if (box != UV_BOX_ITEM) return false;
     grid = uv_grid_item_container(el);
+    if (grid != NULL && grid_subgrid_parent(el, vertical) != NULL) return true;
     if (grid != NULL)
         return css_computed_length_is(el, vertical ? "height" : "width", CSS_KEYWORD_AUTO) &&
                !uv_grid_item_has_auto_margin(el, vertical) &&
@@ -5340,6 +5344,31 @@ static void uv_sized_again(lxb_dom_element_t *el, UvBox box, bool vertical, CssP
     r->used = uv_pass_size(el, uv_len_px(px), box, vertical);
 }
 
+/* css-grid-2 §9: a subgrid "is always stretched in its subgridded dimension(s): the align-self/justify-self properties on it are
+   ignored, as are any specified width/height constraints". False for a box that is none on the axis. */
+static bool uv_subgrid_size(lxb_dom_element_t *el, UvBox box, bool vertical, CssPx *out)
+{
+    CssPx area, margins;
+    UvSurround s;
+
+    if (box != UV_BOX_ITEM || grid_subgrid_parent(el, vertical) == NULL || (vertical && sizing_context_has(uv_grid_item_container(el))))
+        return false;
+    s = uv_surround(el, vertical);
+    if (vertical) {
+        const bool definite = used_value_containing_block_height(el, &area);
+
+        DCHECK(definite, "a grid area's height came back indefinite; css-grid-1 §11 makes it definite");
+        margins = css_px_add(used_value_px(el, "margin-top"), used_value_px(el, "margin-bottom"));
+    } else {
+        area = used_value_containing_block_width(el);
+        margins = css_px_add(uv_grid_item_sizing_margin(el, "margin-left", "margin-right", box),
+                             uv_grid_item_sizing_margin(el, "margin-right", "margin-left", box));
+    }
+    *out = css_px_max(css_px_sub(css_px_sub(area, uv_surround_total(s)), margins), css_px(0.0));
+    if (uv_is_border_box(el)) *out = css_px_add(*out, uv_surround_total(s));
+    return true;
+}
+
 /* The body's algorithm. `len` is the computed size step 1 runs with (uv_sized_len), and `cyc` the pass whose cyclic
    percentages the limits resolve as (css-sizing-3 §5.2.1). */
 static LayoutSized uv_sized_compute(lxb_dom_element_t *el, UvBox box, bool vertical, CssLength len, UvCyclic cyc)
@@ -5366,7 +5395,7 @@ static LayoutSized uv_sized_compute(lxb_dom_element_t *el, UvBox box, bool verti
     {
         CssPx flexed;
 
-        if (uv_flex_item_main_size(el, box, vertical, &flexed)) {
+        if (uv_flex_item_main_size(el, box, vertical, &flexed) || uv_subgrid_size(el, box, vertical, &flexed)) {
             r.substituted = true;
             r.len = r.used = flexed;
             return r;

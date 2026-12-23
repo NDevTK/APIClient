@@ -9,6 +9,7 @@
 #include "core/layout/flex_line.h"   /* flex_line_order_compare */
 #include "core/layout/grid_explicit_tracks.h"
 #include "core/layout/grid_placement.h"
+#include "core/layout/grid_subgrid.h"
 #include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -43,10 +44,12 @@ static long gp_count(const CssGridLine *l)
 }
 
 /* One axis of the explicit grid (§7.1 "The Explicit Grid"): its track count, the template whose areas name its
-   lines, and the track list whose `<line-names>` name them (NULL for a `none` list). */
+   lines, and the track list whose `<line-names>` name them (NULL for a `none` list), with the areas a subgrid has of its
+   parents. */
 typedef struct {
     const CssGridTemplateAreas *areas;
     const CssGridTrackList *lines;
+    const GridExplicitTracks *tracks;
     bool rows;
     size_t explicit_tracks;
 } GpAxis;
@@ -64,20 +67,22 @@ static int gp_long_cmp(const void *a, const void *b)
    implicitly-assigned line names are created", `foo-start` on its start lines and `foo-end` on its end lines. */
 static size_t gp_named_lines(const GpAxis *ax, const char *name, long **out)
 {
-    size_t i, n = strlen(name), have = 0, cap = (ax->lines ? ax->lines->nnames : 0) + ax->areas->n, w;
+    size_t i, n = strlen(name), have = 0, cap = (ax->lines ? ax->lines->nnames : 0) + ax->areas->n + ax->tracks->nareas, w;
     long *at = layout_job_scratch_alloc((cap ? cap : 1) * sizeof *at);
 
     CHECK(at != NULL, "css-grid-1 §8.3: out of memory collecting a grid line's name");
     for (i = 0; ax->lines != NULL && i < ax->lines->nnames; i++)
         if (strcmp(ax->lines->names[i].name, name) == 0) at[have++] = (long)ax->lines->names[i].line;
-    for (i = 0; i < ax->areas->n; i++) {
-        const CssGridArea *a = &ax->areas->areas[i];
-        size_t k = strlen(a->name);
+    for (i = 0; i < ax->areas->n + ax->tracks->nareas; i++) {
+        const CssGridArea *own = i < ax->areas->n ? &ax->areas->areas[i] : NULL;
+        const GridNamedSpan *up = own == NULL ? &ax->tracks->areas[i - ax->areas->n] : NULL;
+        const char *area = own != NULL ? own->name : up->name;
+        size_t k = strlen(area);
 
-        if (n == k + 6 && strncmp(name, a->name, k) == 0 && strcmp(name + k, "-start") == 0)
-            at[have++] = (long)(ax->rows ? a->row_start : a->col_start);
-        else if (n == k + 4 && strncmp(name, a->name, k) == 0 && strcmp(name + k, "-end") == 0)
-            at[have++] = (long)(ax->rows ? a->row_end : a->col_end);
+        if (n == k + 6 && strncmp(name, area, k) == 0 && strcmp(name + k, "-start") == 0)
+            at[have++] = (long)(own == NULL ? up->start : ax->rows ? own->row_start : own->col_start);
+        else if (n == k + 4 && strncmp(name, area, k) == 0 && strcmp(name + k, "-end") == 0)
+            at[have++] = (long)(own == NULL ? up->end : ax->rows ? own->row_end : own->col_end);
     }
     qsort(at, have, sizeof *at, gp_long_cmp);
     for (i = 0, w = 0; i < have; i++)
@@ -139,6 +144,17 @@ static long gp_span_from(const GpAxis *ax, const CssGridLine *l, long from, bool
     return (from < 0 ? from : 0) - (want - have);
 }
 
+/* css-grid-2 §9: "each grid item's grid area is clamped to the subgrid's explicit grid (using the same procedure as for clamping
+   placement in an overly-large grid)", which cuts an area at the grid's edge and moves one past it into its last track. */
+static void gp_clamp(long tracks, long *a, long *b)
+{
+    if (*a >= tracks) *a = tracks - 1;
+    if (*b <= 0) *b = 1;
+    if (*a < 0) *a = 0;
+    if (*b > tracks) *b = tracks;
+    if (*b <= *a) *b = *a + 1;
+}
+
 /* One axis's placement: its span, and whether its start track is definite. §8.3.1 "Grid Placement Conflict
    Handling" first: "If the start line is further end-ward than the end line, swap the two lines. If the start
    line is equal to the end line, remove the end line. If the placement contains two spans, remove the one
@@ -148,7 +164,7 @@ static long gp_span_from(const GpAxis *ax, const CssGridLine *l, long from, bool
 static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *track, size_t *span)
 {
     CssGridLine s, e;
-    long a = 0, b = 1;
+    long a = 0, b = 1, automatic = 1;   /* the grid span of an item whose placement names none */
     bool definite = true;
     char buf[160];
 
@@ -160,6 +176,7 @@ static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *tra
     /* §8.3's longhands, which the cascade has already set from §8.4's shorthands (core/css/css_grid_placement.h). */
     s = css_computed_grid_line(el, ax->rows ? CSS_PROPERTY_GRID_ROW_START : CSS_PROPERTY_GRID_COLUMN_START);
     e = css_computed_grid_line(el, ax->rows ? CSS_PROPERTY_GRID_ROW_END : CSS_PROPERTY_GRID_COLUMN_END);
+    if (grid_subgrid_parent(el, ax->rows) != NULL) automatic = (long)grid_subgrid_automatic_span(el, ax->rows);
     if (s.kind == CSS_GRID_LINE_SPAN && e.kind == CSS_GRID_LINE_SPAN) e.kind = CSS_GRID_LINE_AUTO;
     if (s.kind == CSS_GRID_LINE_LINE && e.kind == CSS_GRID_LINE_LINE) {
         a = gp_line_at(ax, &s, false);
@@ -168,16 +185,17 @@ static bool gp_axis_resolve(lxb_dom_element_t *el, const GpAxis *ax, size_t *tra
         if (b == a) b = a + 1;
     } else if (s.kind == CSS_GRID_LINE_LINE) {
         a = gp_line_at(ax, &s, false);
-        b = e.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &e, a, true) : a + 1;
+        b = e.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &e, a, true) : a + automatic;
     } else if (e.kind == CSS_GRID_LINE_LINE) {
         b = gp_line_at(ax, &e, true);
-        a = s.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &s, b, false) : b - 1;
+        a = s.kind == CSS_GRID_LINE_SPAN ? gp_span_from(ax, &s, b, false) : b - automatic;
     } else {
         const CssGridLine *sp = s.kind == CSS_GRID_LINE_SPAN ? &s : &e;
 
         definite = false;
-        b = sp->kind == CSS_GRID_LINE_SPAN && sp->name == NULL ? gp_count(sp) : 1;
+        b = sp->kind != CSS_GRID_LINE_SPAN ? automatic : sp->name == NULL ? gp_count(sp) : 1;
     }
+    if (ax->tracks->subgrid) gp_clamp((long)ax->explicit_tracks, &a, &b);
     if (definite && a < 0)
         DFAILF("%s is placed before the explicit grid's first line, which css-grid-1 §8.5 meets by adding implicit "
                "tracks at the start. BUILD those tracks", box_subject(el, buf, sizeof buf));
@@ -268,6 +286,7 @@ static size_t gp_explicit_tracks(lxb_dom_element_t *container, const CssGridTemp
     size_t n = 0, from_areas = rows ? areas->rows : areas->columns;
 
     if (grid_explicit_tracks(container, rows, intrinsic, t)) n = t->list.n;
+    if (t->subgrid) return n;
     return n > from_areas ? n : from_areas;
 }
 
@@ -318,6 +337,8 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     row_axis.areas = col_axis.areas = &areas;
     row_axis.lines = &row_tracks.list;
     col_axis.lines = &col_tracks.list;
+    row_axis.tracks = &row_tracks;
+    col_axis.tracks = &col_tracks;
     row_axis.rows = true;
     col_axis.rows = false;
     row_axis.explicit_tracks = explicit_rows;
@@ -431,6 +452,13 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     for (i = 0; i < n; i++) {
         DCHECK(it[i].major_def && it[i].minor_def && it[i].minor + it[i].minor_span <= minors,
                "css-grid-1 §8.5 left a grid item unplaced or past the implicit grid's minor tracks");
+        if ((flow.column ? &col_tracks : &row_tracks)->subgrid) {
+            long a = (long)it[i].major, b = a + (long)it[i].major_span;
+
+            gp_clamp((long)majors, &a, &b);
+            it[i].major = (size_t)a;
+            it[i].major_span = (size_t)(b - a);
+        }
         if (it[i].major + it[i].major_span > majors) majors = it[i].major + it[i].major_span;
         out->cells[seq[i].at] = flow.column
             ? (GridCell){ it[i].minor, it[i].major, it[i].minor_span, it[i].major_span }
