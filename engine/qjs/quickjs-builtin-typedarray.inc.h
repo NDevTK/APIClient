@@ -2318,6 +2318,7 @@ static int js_ta_sort_vstep(JSContext *ctx, void *st, JSValue cb_result, JSValue
                its COPY, which already holds the receiver's elements. */
             JSObject *d = JS_VALUE_GET_OBJ(s->obj);
             elt_size = 1 << typed_array_size_log2(d->class_id);
+            cow_capture_bytes(ctx, d);   /* the sort moves raw bytes in place — see cow_capture_bytes */
             rqsort(d->u.array.u.ptr, (size_t)s->len, elt_size, js_ta_rawcmp(d->class_id), NULL);
             return 0;
         }
