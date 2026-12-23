@@ -493,6 +493,43 @@ pub fn answer(
         ),
     };
     let top_level = (!top_level_navigable).then(|| seated.top_level_site.clone());
+    // The attacker's page of a chain opens the next page: the person's own request for it is made again, so its record answers
+    // and nothing is sent. What the attack's request has otherwise is stated beside the act (`notAsked`).
+    let opened = role == Role::Solving
+        && reg.opens(at, d.url)
+        && top_level_navigable
+        && method == "GET"
+        && d.driven == Driven::Driven
+        // solver/concolic.h's REFERRER_ATTACKER_POLICY
+        && d.referrer_policy == ReferrerPolicy::UnsafeUrl;
+    if let Some(person) = opened
+        .then(|| zone.navigation(d.url).and_then(|n| n.person.clone()))
+        .flatten()
+    {
+        let id = zone.begin(
+            net,
+            FetchRequest {
+                provenance: d.provenance,
+                pinned: d.pinned,
+                driven: d.driven,
+                actor: Actor::Tool,
+                asker: role.into(),
+                asks_redirects: true,
+                not_before,
+                ..person
+            },
+            None,
+        );
+        return Ok(Asked::Fetching(
+            id,
+            Rendezvous {
+                req,
+                reach,
+                url: d.url.to_owned(),
+                kind: Kind::Document(d.document.to_owned()),
+            },
+        ));
+    }
     let id = zone.begin(
         net,
         FetchRequest {
