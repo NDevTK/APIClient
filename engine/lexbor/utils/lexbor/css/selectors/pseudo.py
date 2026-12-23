@@ -52,17 +52,20 @@ pseudo_classes = {
     # https://html.spec.whatwg.org/multipage/semantics-other.html#pseudo-classes
     "defined": ELEMENT_BACKED, "popover-open": ELEMENT_BACKED, "modal": ELEMENT_BACKED,
     "open": ELEMENT_BACKED,
-    "playing": [], "paused": [], "muted": [], "seeking": [], "stalled": [], "buffering": [], "volume-locked": [],
-    "autofill": [], "picture-in-picture": [], "active-view-transition": [], "xr-overlay": [],
+    "playing": ELEMENT_BACKED, "paused": ELEMENT_BACKED, "muted": ELEMENT_BACKED, "seeking": ELEMENT_BACKED,
+    "stalled": ELEMENT_BACKED, "buffering": ELEMENT_BACKED, "volume-locked": ELEMENT_BACKED,
+    "autofill": ELEMENT_BACKED, "picture-in-picture": ELEMENT_BACKED, "active-view-transition": ELEMENT_BACKED,
+    "xr-overlay": ELEMENT_BACKED,
 
     # https://drafts.csswg.org/css-overflow-5/
-    "target-current": [], "target-before": [], "target-after": [],
+    "target-current": ELEMENT_BACKED, "target-before": ELEMENT_BACKED, "target-after": ELEMENT_BACKED,
 
     # Chrome's own names, `-webkit-any-link`, `-webkit-autofill` and `-webkit-full-screen` being second ones; the last lines are
     # the states of a scrollbar's parts, valid and matching nothing on an element.
-    "-webkit-any-link": ELEMENT_BACKED, "-webkit-autofill": [], "-webkit-full-screen": ELEMENT_BACKED,
-    "-webkit-full-screen-ancestor": [], "-webkit-full-page-media": [], "-webkit-drag": [],
-    "window-inactive": ["SCROLLBAR", "SELECTION"], "horizontal": ["SCROLLBAR"], "vertical": ["SCROLLBAR"],
+    "-webkit-any-link": ELEMENT_BACKED, "-webkit-autofill": ELEMENT_BACKED,
+    "-webkit-full-screen": ELEMENT_BACKED, "-webkit-full-screen-ancestor": ELEMENT_BACKED,
+    "-webkit-full-page-media": ELEMENT_BACKED, "-webkit-drag": ELEMENT_BACKED,
+    "window-inactive": ["SCROLLBAR", "SELECTION"] + ELEMENT_BACKED, "horizontal": ["SCROLLBAR"], "vertical": ["SCROLLBAR"],
     "start": ["SCROLLBAR"], "end": ["SCROLLBAR"], "increment": ["SCROLLBAR"], "decrement": ["SCROLLBAR"],
     "single-button": ["SCROLLBAR"], "double-button": ["SCROLLBAR"], "no-button": ["SCROLLBAR"],
     "corner-present": ["SCROLLBAR"]
@@ -159,7 +162,10 @@ unknown_webkit = [False, "USER_ACTION", None, ["PART"]]
 pseudo_element_functions_dict = {
     # https://drafts.csswg.org/css-shadow-1/#slotted-pseudo, which only a tree-abiding pseudo-element may follow
     # (state.c's lxb_css_selectors_state_pseudo_slotted).
-    "slotted": [lxb_css_selectors_state_function_compound, False, "CLOSE", False, False, []]
+    "slotted": [lxb_css_selectors_state_function_compound, False, "CLOSE", False, False, []],
+    # https://drafts.csswg.org/css-shadow-parts-1/#part, which what may follow ::details-content may (state.c's
+    # lxb_css_selectors_state_pseudo_part)
+    "part": [lxb_css_selectors_state_function_end, False, "CLOSE", False, False, []]
 }
 
 FAMILIES = ["LOGICAL", "USER_ACTION", "ELEMENT_BACKED", "SCROLLBAR", "SELECTION", "SEARCH_TEXT",

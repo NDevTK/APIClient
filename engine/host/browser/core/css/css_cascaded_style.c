@@ -56,7 +56,7 @@ typedef enum {
 struct CssCascadedStyle {
     lxb_dom_element_t *el;
     CssLayerOrder    **layers;        /* owned array, a scope's order each */
-    uint32_t           trees;
+    uint32_t           trees, outer;  /* css_cascade_create's */
     CsdDecl           *v;
     uint32_t           n, cap;
     CsdRef            *by_name;       /* `n` long once collection closes */
@@ -75,7 +75,10 @@ CssCascadedStyle *css_cascaded_style_create(lxb_dom_element_t *el, const CssMatc
     s->el = el;
     s->layers = lexbor_malloc(n * sizeof *s->layers);
     CHECK(s->layers != NULL, "css-cascaded-style-oom: an element's layer orders could not be allocated");
-    for (uint32_t i = 0; i < n; i++) s->layers[i] = css_author_sheets_order((CssAuthorSheets *)scopes[i].sheets);
+    for (uint32_t i = 0; i < n; i++) {
+        s->layers[i] = css_author_sheets_order((CssAuthorSheets *)scopes[i].sheets);
+        s->outer += scopes[i].in.part != NULL;
+    }
     s->trees = n;
     return s;
 }
@@ -252,7 +255,7 @@ static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start
 static char *csd_cascade(const CssCascadedStyle *s, const char *name, uint32_t start, uint32_t len,
                          uint32_t pstart, uint32_t plen, CssOrigin *origin, const char **base)
 {
-    CssCascade *c = css_cascade_create(s->layers, s->trees);
+    CssCascade *c = css_cascade_create(s->layers, s->trees, s->outer);
     unsigned hints = 0, uas = 0;
     char *out;
 

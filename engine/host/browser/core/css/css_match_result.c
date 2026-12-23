@@ -11,6 +11,7 @@
 #include "core/css/css_layer_order.h"
 #include "core/css/css_match_result.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include "solver/reclaim.h"
 
 struct CssMatchResult {
     lxb_dom_element_t     *el;
@@ -37,6 +38,11 @@ CssMatchResult *css_match_result_create(lxb_dom_element_t *el, const CssMatchSco
     m->scopes = lexbor_malloc(n * sizeof *m->scopes);
     CHECK(m->scopes != NULL, "css-match-result-oom: an element's scopes could not be allocated");
     memcpy(m->scopes, scopes, n * sizeof *m->scopes);
+    for (uint32_t i = 0; i < n; i++)
+        if (scopes[i].in.part_names != NULL) {
+            m->scopes[i].in.part_names = reclaim_strdup(scopes[i].in.part_names);
+            CHECK(m->scopes[i].in.part_names != NULL, "css-match-result-oom: a part's names could not be copied");
+        }
     m->nscopes = n;
     return m;
 }
@@ -48,6 +54,7 @@ void css_match_result_free(CssMatchResult *m)
     DCHECK(m != NULL, "a match result was freed through nothing");
     for (i = 0; i < m->nblocks; i++) css_matched_block_unref(m->blocks[i]);
     lexbor_free(m->blocks);
+    for (i = 0; i < m->nscopes; i++) free((char *)m->scopes[i].in.part_names);
     lexbor_free(m->scopes);
     free(m->v);
     free(m);

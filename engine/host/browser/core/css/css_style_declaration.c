@@ -96,6 +96,7 @@
 #include "core/idl_indexed.h"   /* §6.6.1's `getter CSSOMString item(unsigned long index)` — the getter half */
 #include "quickjs-step.h"
 #include "core/realm.h"
+#include "core/dom/attr_list.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/document.h"
@@ -2155,7 +2156,7 @@ typedef struct {
 
 /* Matches one selector of a rule for `id` in the scope `on` and adds its answer to `a`. With `keeps` false a test
    that is not determined ends in selector_match_node's own abort.
-   Named residual. Not covered: a scoped style rule for a shadow host or a slotted element, which is not matched. Next diff:
+   Named residual. Not covered: a scoped style rule for a shadow host, a slotted element or a part, which is not matched. Next diff:
    core/css/css_scope.h's match over a SelectorTree. Absence shows as `@scope { :host { } }` of a shadow tree styling
    nothing. */
 static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sheet, const RuleData *d,
@@ -2170,7 +2171,7 @@ static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sh
     /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as `:scope`, and carries
        §3.1's Scope Proximity. */
     if (scope != NULL)
-        hit = !on->in.as_host && on->in.slotted == NULL &&
+        hit = !on->in.as_host && on->in.slotted == NULL && on->in.part == NULL &&
               css_scope_match(css_cascade_pass_scopes(), scope, lxb_dom_interface_element(on->node), id,
                               sheet->implicit_scope_root, d->selector, &spec, &proximity, keeps ? &u : NULL) == CSS_SCOPE_HIT;
     else
@@ -2204,8 +2205,8 @@ static void cssd_collected_check(ElementRuleCollector *c, const CssMatchScope *o
             next = element_rule_collector_next(c);
             continue;
         }
-        /* A rule for the element's own tree may match a slot, about which another tree's sheet asks nothing but ::slotted(). */
-        if (on->in.slotted != NULL) continue;
+        /* Another tree's sheet asks nothing of an element but ::slotted() at its slot and ::part() at its host. */
+        if (on->in.slotted != NULL || on->in.part != NULL) continue;
         DCHECKF(!selector_match_in(on->node, &on->in, d->selector, d->pseudo, &spec, &u),
                 "rule %u of a sheet matches an element its rule set does not answer it for: the key it is filed under, or an "
                 "ancestor identifier it was hashed with, is one a match does not need", d->rule);
@@ -4244,6 +4245,9 @@ static const struct {
       { { "display", "list-item" }, { "counter-increment", "list-item 0" }, { "list-style-position", "inside" } } },
     { "details > summary:first-of-type", false, { { "list-style-type", "disclosure-closed" } } },
     { "details[open] > summary:first-of-type", false, { { "list-style-type", "disclosure-open" } } },
+    /* SVG 2 §6.8 "User agent style sheet", and `foreignObject` as Chrome 159 has it. */
+    { "svg:not(:root), image, marker, pattern, symbol, foreignObject", false,
+      { { "overflow-x", "hidden" }, { "overflow-y", "hidden" } } },
 };
 
 /* The rules' compiled selectors, by row, and their rule set; the agent's, read only. */
@@ -4800,11 +4804,12 @@ static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
     return node_root(lxb_dom_interface_node(pe == NULL ? el : pe->corresponding != NULL ? pe->corresponding : pe->originating));
 }
 
-/* The trees whose sheets an element's match asks (css-shadow-1 §3.2), from the outermost in: its own; that of each slot it is
-   assigned to after flattening, whose ::slotted() rules it is asked; and the shadow tree it hosts, whose :host rules it is.
-   Named residual. Not covered: ::part(), which css-shadow-parts-1 lets an outer tree's rule name. Next diff builds: its
-   parse, and a scope for the host's tree and each its `exportparts` leads to. Absence shows as: a rule with ::part() is
-   dropped as invalid. */
+/* The trees whose sheets an element's match asks, as css_match_result_create takes them (css-shadow-1 §3.2): its own; that of
+   each slot it is assigned to after flattening, whose ::slotted() rules it is asked; the shadow tree it hosts, whose :host
+   rules it is; and each tree its part names are exposed in, whose ::part() rules it is (css-shadow-parts-1 §3).
+   Named residual. Not covered: `:host::part()` of the element's own tree, and part names the flow has not determined. Next
+   diff builds: a scope of the own tree with the host as its node, and a fork on the names. Absence shows as
+   `:host::part(a) { }` styling nothing. */
 typedef struct {
     CssMatchScope *v;   /* `held`, or owned once there are more */
     uint32_t       n, cap;
@@ -4813,6 +4818,7 @@ typedef struct {
 
 static void cssd_scopes_free(CssdScopes *s)
 {
+    for (uint32_t i = 0; i < s->n; i++) free((char *)s->v[i].in.part_names);
     if (s->v != s->held) lexbor_free(s->v);
     s->v = s->held;
     s->n = 0;
@@ -4830,6 +4836,104 @@ static void cssd_scopes_add(CssdScopes *s, const CssAuthorSheets *sheets, lxb_do
         s->cap *= 2;
     }
     s->v[s->n++] = (CssMatchScope){ sheets, node, in };
+}
+
+/* The value of `el`'s attribute `name` as an owned string, or NULL where it has none or the flow has not determined it. */
+static char *cssd_part_attribute(const lxb_dom_node_t *el, const char *name)
+{
+    const lxb_dom_attr_t *a = dom_attr_get_ns(lxb_dom_interface_element((lxb_dom_node_t *)el), NULL, name);
+    const lxb_char_t *v;
+    size_t n;
+    char *out;
+
+    if (a == NULL || a->value == NULL || !selector_attr_value(a, &v, &n)) return NULL;
+    out = lexbor_malloc(n + 1);
+    CHECK(out != NULL, "cssom: OOM reading an element's part names");
+    memcpy(out, v, n);
+    out[n] = '\0';
+    return out;
+}
+
+/* Whether the `n` bytes at `s` are one of the white-space-separated `names`. */
+static bool cssd_part_named(const char *names, const char *s, size_t n)
+{
+    static const char WS[] = " \t\n\f\r";
+
+    for (names += strspn(names, WS); *names != '\0'; names += strspn(names, WS)) {
+        size_t len = strcspn(names, WS);
+
+        if (len == n && memcmp(names, s, n) == 0) return true;
+        names += len;
+    }
+    return false;
+}
+
+/* css-shadow-parts-1 §4.2 "Exporting Parts": the names `names` of a tree are exposed under in the tree of its host, whose
+   `exportparts` attribute is `map`, by the rules for parsing part mappings; or NULL for none. */
+static char *cssd_part_exported(const char *names, const char *map)
+{
+    static const char WS[] = " \t\n\f\r";
+    CssBuf out = { 0 };
+
+    while (*map != '\0') {
+        const size_t whole = strcspn(map, ",");
+        const char *const end = map + whole, *inner = map + strspn(map, WS), *at, *outer;
+        size_t in = strcspn(inner, " \t\n\f\r,:"), on;
+
+        at = inner + in;
+        at += strspn(at, WS);
+        outer = inner;
+        on = in;
+        if (at < end && *at == ':') {
+            outer = at + 1 + strspn(at + 1, WS);
+            on = strcspn(outer, " \t\n\f\r,:");
+            at = outer + on;
+            at += strspn(at, WS);
+        }
+        if (in != 0 && on != 0 && at == end && cssd_part_named(names, inner, in)) {
+            char *one = lexbor_malloc(on + 2);
+
+            CHECK(one != NULL, "cssom: OOM mapping an exported part");
+            memcpy(one, outer, on);
+            memcpy(one + on, " ", 2);
+            css_buf_add(&out, one);
+            free(one);
+        }
+        map = *end == ',' ? end + 1 : end;
+    }
+    return out.s;
+}
+
+/* The scopes of the trees that see `node`, an element with a `part` attribute in a shadow tree; false where a sheet set
+   parked. */
+static bool cssd_part_scopes_ask(CssdScopes *s, lxb_dom_node_t *node, bool rests)
+{
+    lxb_dom_node_t *root = node_root(node);
+    char *names = shadow_root_is(root) ? cssd_part_attribute(node, "part") : NULL;
+
+    while (names != NULL) {
+        lxb_dom_node_t *host = lxb_dom_interface_node(shadow_root_host(root));
+        CssAuthorSheets *sheets = host != NULL ? cssd_author_sheets(node_root(host), rests) : NULL;
+        char *map;
+
+        if (sheets == NULL) {
+            free(names);
+            return host == NULL;
+        }
+        root = node_root(host);
+        map = shadow_root_is(root) ? cssd_part_attribute(host, "exportparts") : NULL;
+        if (css_author_sheets_count(sheets) > 0) {
+            cssd_scopes_add(s, sheets, host, (SelectorTree){ .part = node, .part_names = names });
+            names = map != NULL ? cssd_part_exported(names, map) : NULL;
+        } else {
+            char *next = map != NULL ? cssd_part_exported(names, map) : NULL;
+
+            free(names);
+            names = next;
+        }
+        free(map);
+    }
+    return true;
 }
 
 /* `s` filled with `el`'s scopes; false, with nothing held, when `rests` and a sheet set parked. A tree that has no rule is
@@ -4861,6 +4965,7 @@ static bool cssd_scopes_ask(CssdScopes *s, lxb_dom_element_t *el, bool rests)
         if ((sheets = cssd_author_sheets(shadow, rests)) == NULL) goto parked;
         if (css_author_sheets_count(sheets) > 0) cssd_scopes_add(s, sheets, node, (SelectorTree){ .as_host = true });
     }
+    if (!cssd_part_scopes_ask(s, node, rests)) goto parked;
     return true;
 parked:
     cssd_scopes_free(s);

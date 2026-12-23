@@ -25,7 +25,8 @@ typedef struct {
     size_t row, col, rows, cols;
 } GridCell;
 
-/* Every item's cell, in order-modified document order; `columns` and `rows` count the implicit grid's tracks,
+/* Every item's cell, in the order grid_item_next answers the items, which §8.5 places in order-modified document order
+   (css-display-3 §3 "Display Order: the order property"); `columns` and `rows` count the implicit grid's tracks,
    the explicit ones included. `cells` is owned and released by `grid_placement_free`. */
 typedef struct {
     GridCell *cells;

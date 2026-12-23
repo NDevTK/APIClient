@@ -260,6 +260,56 @@ lxb_css_selectors_state_pseudo_element_function_slotted(lxb_css_parser_t *parser
     return lxb_css_selectors_state_pseudo_class_function_is(parser, token, ctx);
 }
 
+/* css-shadow-parts-1 §3.1 "Selecting Parts": `::part() = ::part( <ident>+ )`, kept as the names between single spaces: a name
+   with white space in it, which an escape can write, names no part. */
+bool
+lxb_css_selectors_state_pseudo_element_function_part(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lexbor_str_t *names, name = {0};
+    lexbor_mraw_t *mraw = parser->memory->mraw;
+    lxb_css_selectors_t *selectors = parser->selectors;
+
+    names = lexbor_mraw_calloc(mraw, sizeof(lexbor_str_t));
+    if (names == NULL || lexbor_str_init(names, mraw, 16) == NULL) {
+        return lxb_css_parser_memory_fail(parser);
+    }
+
+    selectors->list_last->last->u.pseudo.data = names;
+
+    for (;;) {
+        if (token->type == LXB_CSS_SYNTAX_TOKEN_WHITESPACE) {
+            lxb_css_syntax_parser_consume(parser);
+            lxb_css_parser_token_m(parser, token);
+        }
+
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+            break;
+        }
+
+        if (lxb_css_syntax_token_string_dup(lxb_css_syntax_token_string(token), &name, mraw) != LXB_STATUS_OK
+            || (names->length != 0 && lexbor_str_append_one(names, mraw, ' ') == NULL)
+            || lexbor_str_append(names, mraw, name.data, name.length) == NULL)
+        {
+            return lxb_css_parser_memory_fail(parser);
+        }
+
+        lexbor_mraw_free(mraw, name.data);
+        lxb_css_syntax_parser_consume(parser);
+        lxb_css_parser_token_m(parser, token);
+    }
+
+    selectors->list = NULL;
+
+    if (names->length == 0) {
+        selectors->list_last = NULL;
+
+        return lxb_css_parser_failed(parser);
+    }
+
+    return lxb_css_selectors_state_pseudo_argument_end(parser);
+}
+
 bool
 lxb_css_selectors_state_pseudo_element_function__undef(lxb_css_parser_t *parser,
                                 const lxb_css_syntax_token_t *token, void *ctx)
