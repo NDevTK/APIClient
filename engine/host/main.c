@@ -1442,10 +1442,10 @@ QJS_EXPORT void qjs_person_pointer(const char *doc, int kind, double client_x, d
     engine_person_pointer(world_doc_intern(doc), &a);
 }
 
-/* Whether a move the zone handed still waits for its timeline (engine_person_move_waiting). Host time, between steps. */
-QJS_EXPORT int qjs_person_move_waiting(void)
+/* Whether a move or a wheel the zone handed still waits for its timeline (engine_person_gathered_waiting). Host time, between steps. */
+QJS_EXPORT int qjs_person_gathered_waiting(void)
 {
-    return engine_person_move_waiting();
+    return engine_person_gathered_waiting();
 }
 
 /* The person turned a mouse wheel by (`delta_x`, `delta_y`) CSS pixels over document `doc`, at qjs_person_pointer's point

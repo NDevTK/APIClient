@@ -94,7 +94,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
         "qjs_person_pointer",
         "(i64,i32,f64,f64,f64,f64,f64,f64,i32,i32,i32,i32,i32)",
     ),
-    ("qjs_person_move_waiting", "i32()"),
+    ("qjs_person_gathered_waiting", "i32()"),
     ("qjs_person_wheel", "(i64,f64,f64,f64,f64,f64,f64,i32)"),
     ("qjs_person_traverse", "(i32)"),
     ("qjs_person_fragment", "(i64)"),
@@ -712,10 +712,10 @@ impl EngineInstance {
         self.release_args(&[name]);
     }
 
-    /// qjs_person_move_waiting: whether a move handed waits for its document's next task.
-    pub fn qjs_person_move_waiting(&mut self) -> i32 {
+    /// qjs_person_gathered_waiting: whether a move or a wheel handed waits for its turn.
+    pub fn qjs_person_gathered_waiting(&mut self) -> i32 {
         let mut r = [Val::I32(0)];
-        self.call("qjs_person_move_waiting", &[], &mut r);
+        self.call("qjs_person_gathered_waiting", &[], &mut r);
         i32_of(&r[0])
     }
 
