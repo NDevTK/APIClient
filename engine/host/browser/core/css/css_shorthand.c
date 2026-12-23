@@ -2265,6 +2265,7 @@ void css_shorthand_init(void)
 #endif
 
     if (g_rows_n != 0) return;   /* process data over immutable rows; a later instance finds it built */
+    css_keyword_init();
     css_sh_rows_build();
 #if APICLIENT_DEV
     for (i = 0; i < g_rows_n; i++) {

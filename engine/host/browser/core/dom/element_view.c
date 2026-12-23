@@ -14,6 +14,7 @@
 #include "core/animation/style_change_event.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_style.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_style_declaration.h"   /* the author matches the box tests read, asked resting */
@@ -302,14 +303,11 @@ static bool ev_in_replaced_content(const lxb_dom_node_t *n)
     return false;
 }
 
-bool element_view_subtree_has_boxes(const lxb_dom_node_t *n)
+/* The derivation, a walk to the root, for a node of a presented document. */
+static bool ev_subtree_has_boxes(const lxb_dom_node_t *n)
 {
     const lxb_dom_node_t *a;
 
-    DCHECK(n && n->type == LXB_DOM_NODE_TYPE_ELEMENT,
-           "css-display-3 §2.5's subtree question was asked about a node that is not an element — the two "
-           "keywords it is stated over are values of `display`, and only an element has one");
-    if (!ev_in_presented_document(n)) return false;
     /* AND THE COMPUTED `display`, which is the property this question was always about. This walk used to look
        for the `hidden` CONTENT ATTRIBUTE, which is one UA-stylesheet rule for one of the values `display` can
        take — so an author `display: none`, the rule for `<head>` and `<script>`, and a page's own
@@ -330,6 +328,22 @@ bool element_view_subtree_has_boxes(const lxb_dom_node_t *n)
        for the flat tree only. */
     if (a == NULL) return false;
     return !ev_in_replaced_content(n);
+}
+
+bool element_view_subtree_has_boxes(const lxb_dom_node_t *n)
+{
+    lxb_dom_element_t *el = lxb_dom_interface_element((lxb_dom_node_t *)n);
+    bool has;
+
+    DCHECK(n && n->type == LXB_DOM_NODE_TYPE_ELEMENT,
+           "css-display-3 §2.5's subtree question was asked about a node that is not an element — the two "
+           "keywords it is stated over are values of `display`, and only an element has one");
+    if (!ev_in_presented_document(n)) return false;
+    /* Every box, scroll container and clip question asks it of the same elements, so the job's record holds it. */
+    if (css_cascade_pass_subtree_boxes_held(el, &has)) return has;
+    has = ev_subtree_has_boxes(n);
+    css_cascade_pass_subtree_boxes_hold(el, has);
+    return has;
 }
 
 /* The author matches element_view_has_box reads, each inclusive ancestor's for its computed `display`, asked

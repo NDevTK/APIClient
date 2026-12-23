@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "core/css/css_defaulting.h"
+#include "core/css/css_property_id.h"
 
 /* An ASCII case-insensitive comparison against a keyword, over a value with the surrounding whitespace lexbor's
    serialization may leave on it. CSS Syntax makes a keyword ASCII case-insensitive, so `INHERIT` and `inherit`
@@ -150,8 +151,12 @@ bool css_property_inherited(const char *name)
 
 CssDefaulting css_defaulting_of(const char *name, const char *cascaded)
 {
+    CssPropertyId id;
+
     DCHECK(name != NULL, "CSS Cascade §7's defaulting step was asked about no property");
-    return css_defaulting_with(css_property_inherited(name), cascaded);
+    id = css_property_id_of(name);
+    return css_defaulting_with(id != CSS_PROPERTY_INVALID ? css_property_id_inherited(id) : css_property_inherited(name),
+                               cascaded);
 }
 
 CssDefaulting css_defaulting_with(bool inherited, const char *cascaded)
