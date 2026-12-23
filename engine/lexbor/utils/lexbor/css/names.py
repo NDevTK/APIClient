@@ -278,7 +278,6 @@ styles = {
     "line-break": {"values": ["auto", "loose", "normal", "strict", "anywhere"], "initial": "&(lxb_css_property_line_break_t) {.type = LXB_CSS_LINE_BREAK_AUTO}"},
     "hyphens": {"values": ["none", "manual", "auto"], "initial": "&(lxb_css_property_hyphens_t) {.type = LXB_CSS_HYPHENS_MANUAL}"},
     "overflow-wrap": {"values": ["normal", "break-word", "anywhere"], "initial": "&(lxb_css_property_overflow_wrap_t) {.type = LXB_CSS_OVERFLOW_WRAP_NORMAL}"},
-    "word-wrap": {"values": ["normal", "break-word", "anywhere"], "initial": "&(lxb_css_property_word_wrap_t) {.type = LXB_CSS_WORD_WRAP_NORMAL}"},
     "word-spacing": {"values": ["normal", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_word_spacing_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "letter-spacing": {"values": ["normal", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_letter_spacing_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "hanging-punctuation": {"values": ["none", "first", "force-end", "allow-end", "last"], "initial": "&(lxb_css_property_hanging_punctuation_t) {.type_first = LXB_CSS_HANGING_PUNCTUATION_NONE}"},
@@ -382,8 +381,8 @@ styles = {
     # https://drafts.csswg.org/css-gaps-1/ §2.1 "Row and Column Gutters: the row-gap and column-gap properties"
     # and §2.2 "Gap Shorthand: the gap property". §2.1's <line-width> alternative is left out because Chrome
     # 155 refuses it in all four names. §2.4 "Legacy Gap Properties" makes each grid-* name a legacy name alias
-    # (css-cascade-5 §3.1 "Property Aliasing"): "name_aliases" are further names of the row's one property.
-    "row-gap": {"values": ["normal", "_length", "_percentage", "_math"], "name_aliases": ["grid-row-gap"], "initial": "&(lxb_css_property_row_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    # (css-cascade-5 §3.1 "Property Aliasing"), which the table read below holds.
+    "row-gap": {"values": ["normal", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_row_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "column-width": {"values": ["auto", "_length", "_math"], "initial": "&(lxb_css_property_column_width_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "column-count": {"values": ["auto", "_integer", "_math"], "initial": "&(lxb_css_property_column_count_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "column-height": {"values": ["auto", "_length", "_math"], "initial": "&(lxb_css_property_column_height_t) {.type = LXB_CSS_VALUE_AUTO}"},
@@ -391,8 +390,8 @@ styles = {
     "columns": {"values": ["auto"], "longhands": ["column-width", "column-count", "column-height", "column-wrap"], "initial": "&(lxb_css_property_columns_t) {.width = {.type = LXB_CSS_VALUE_AUTO}, .count = {.type = LXB_CSS_VALUE_AUTO}, .height = {.type = LXB_CSS_VALUE_AUTO}}"},
     "column-span": {"values": ["none", "all"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"},
     "column-fill": {"values": ["balance", "auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_BALANCE}"},
-    "column-gap": {"values": ["normal", "_length", "_percentage", "_math"], "name_aliases": ["grid-column-gap"], "initial": "&(lxb_css_property_column_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
-    "gap": {"values": [], "longhands": ["row-gap", "column-gap"], "name_aliases": ["grid-gap"], "initial": "&(lxb_css_property_gap_t) {.row = {.type = LXB_CSS_VALUE_NORMAL}, .column = {.type = LXB_CSS_VALUE_NORMAL}}"},
+    "column-gap": {"values": ["normal", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_column_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "gap": {"values": [], "longhands": ["row-gap", "column-gap"], "initial": "&(lxb_css_property_gap_t) {.row = {.type = LXB_CSS_VALUE_NORMAL}, .column = {.type = LXB_CSS_VALUE_NORMAL}}"},
 
     # https://drafts.csswg.org/css-inline/
 
@@ -478,13 +477,20 @@ styles = {
     "stop-color": {"values": [], "initial": "&(lxb_css_property_stop_color_t) {.type = LXB_CSS_COLOR_BLACK}"},
     "stop-opacity": {"values": ["_number", "_percentage"], "initial": "&(lxb_css_property_stop_opacity_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 1, .is_float = false}}}"},
 
-    # css-ui-4 §6.1 "Switching appearance: the appearance property", with its legacy name alias
-    # `-webkit-appearance`. Chrome 155.0.8059.84 parses none, auto, base-select, textfield, menulist-button and
-    # the <compat-auto> keywords, and refuses `base` and the non-standard push-button, square-button,
-    # slider-horizontal, inner-spin-button, media-* and searchfield-cancel-button (CSS.supports false under both
+    # css-ui-4 §6.1 "Switching appearance: the appearance property". Chrome 155.0.8059.84 parses none, auto,
+    # base-select, textfield, menulist-button and the <compat-auto> keywords, and refuses `base` and the
+    # non-standard push-button, square-button, slider-horizontal, inner-spin-button, media-* and searchfield-cancel-button (CSS.supports false under both
     # names; paint11-chrome/appkw-chrome155.txt, lane scratchpad).
-    "appearance": {"values": ["none", "auto", "base-select", "textfield", "menulist-button", "searchfield", "textarea", "checkbox", "radio", "menulist", "listbox", "meter", "progress-bar", "button"], "keyword": True, "name_aliases": ["-webkit-appearance"], "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"}
+    "appearance": {"values": ["none", "auto", "base-select", "textfield", "menulist-button", "searchfield", "textarea", "checkbox", "radio", "menulist", "listbox", "meter", "progress-bar", "button"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NONE}"}
 }
+
+# css-cascade-5 §3.1 "Property Aliasing": the legacy names of the properties above, which are further keys of the row's one
+# property. engine/csspropgen.mjs writes the table they are read from, the followed Chrome's own.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                       "../../../../host/browser/core/css/css_legacy_name_alias.c")) as aliases_c:
+    for alias, target in re.findall(r'\{ "([a-z-]+)", "([a-z-]+)" \}', aliases_c.read()):
+        if target in styles:
+            styles[target].setdefault("name_aliases", []).append(alias)
 
 compiles = [
     ["at_rule", at_rules, False],
