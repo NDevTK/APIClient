@@ -2020,6 +2020,14 @@ static void dec_note_priced(JSValueConst subject, int forced_arm, int from) {
     else if (dec_subject_environment(subject)) flow_note_env_slot(slot, dec_priced_name(subject));
 }
 
+/* An arm over `v` that the path's own run did not take (`forced_arm`), or that nothing it read decides, is one an attacker's
+   source in `v` is needed for. */
+static void dec_note_needed(JSValueConst v, int forced_arm, int real) {
+    const char *root = forced_arm || real == REAL_ARM_UNOBSERVED ? concolic_root_c(v) : NULL;
+
+    if (root) concolic_note_needed(root);
+}
+
 /* What an arm over `v` assumes about, as concolic.h's ConcolicOver bits: a member of its root declaring a
    precondition the observed world does not hold (application state: absent.c's record members, served or
    missing, and the origin's own stores), a delivery (an attacker source), or a hole a drive minted (the drive's
@@ -2521,6 +2529,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
 
     forced_arm = decide_note_forced_arm(cond, real, arm);
     dec_note_priced(cond, forced_arm, slot);
+    dec_note_needed(cond, forced_arm, real);
 
     /* The source equals tok on the arm that makes the equality true (arm 1; `!==` arrives as `===`). The root
        travels with the pin, read off the comparison result (pred_new gives it the tested operand's root): whose
@@ -2930,7 +2939,12 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
         /* The arm this flow ends on, against the machine's declaration, as decide_branch does, before the forked
            bit (a message to the driver, not part of the arm) is composed. Only a question asked before `real` is
            eliminated can fire it. */
-        dec_note_priced(over, decide_note_forced_arm(over, real_arm, arm), slot);
+        {
+            const int forced_arm = decide_note_forced_arm(over, real_arm, arm);
+
+            dec_note_priced(over, forced_arm, slot);
+            dec_note_needed(over, forced_arm, real_arm);
+        }
         if (arm == 1) {
             /* The answer, written under every name it has (see outcome_settle), after decide_note_forced_arm,
                which may have taken this operand's example away, and on the arm that ended the walk, which also
