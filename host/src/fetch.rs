@@ -188,7 +188,8 @@ impl Paused {
 
 /// How a hop ends its fetch before a response: the zone's refusal, or Fetch's network error with whether the
 /// request left (Outcome's two arms, without a response's size).
-enum Stop {
+#[derive(Clone, Debug)]
+pub enum Stop {
     Declined(String),
     NetworkError { how: &'static str, why: String },
 }
@@ -1382,7 +1383,6 @@ impl ZoneFetch {
             };
             self.record_passive(id, leg, &x, ObservedOutcome::NetworkError(why));
         }
-        self.release_behind(net, &x.act);
         let stop = match e {
             SendError::Refused(why) => Stop::NetworkError {
                 how: "answered-locally",
@@ -1393,6 +1393,10 @@ impl ZoneFetch {
                 why,
             },
         };
+        if x.answerer == Answerer::Person {
+            self.record.keep_stop(&x.act, stop.clone());
+        }
+        self.release_behind(net, &x.act);
         self.answered(net, id, leg, Err(stop));
     }
 
@@ -1414,7 +1418,8 @@ impl ZoneFetch {
 
     /// The record that answers exchange `x`, the tool's or a re-execution, if one does, with the grant the send
     /// that produced it relied on.
-    fn recorded_for(&self, x: &Exchange) -> Option<(Answer, Option<String>)> {
+    #[allow(clippy::type_complexity)]
+    fn recorded_for(&self, x: &Exchange) -> Option<(Result<Answer, Stop>, Option<String>)> {
         self.record.reply_for(&x.act, x.answerer)
     }
 
@@ -1502,9 +1507,9 @@ impl ZoneFetch {
     /// browser would send them; one identical to it answered meanwhile answers it.
     fn start(&mut self, net: &mut NetProcess, id: FetchId, leg: Leg, mut x: Exchange) {
         if matches!(x.answerer, Answerer::Tool | Answerer::Record) {
-            if let Some((a, grant)) = self.recorded_for(&x) {
+            if let Some((r, grant)) = self.recorded_for(&x) {
                 self.relied(id, grant.as_ref());
-                return self.answered(net, id, leg, Ok((a, None)));
+                return self.answered(net, id, leg, r.map(|a| (a, None)));
             }
             if self.sends.values().any(|o| {
                 o.x.act == x.act
@@ -1529,6 +1534,8 @@ impl ZoneFetch {
             match x.answerer {
                 Answerer::Person => {
                     self.record_passive(id, leg, &x, ObservedOutcome::Declined(token.clone()));
+                    self.record.keep_stop(&x.act, Stop::Declined(token.clone()));
+                    self.release_behind(net, &x.act);
                 }
                 Answerer::Tool => self.record_refused(id, leg, &x, refusal),
                 // The panel that asked shows the person why.
@@ -2747,15 +2754,24 @@ pub(crate) mod tests {
             exchange(Answerer::Tool, Some(grant)),
             exchange(Answerer::Record, None),
         );
-        let served = |z: &ZoneFetch, x: &Exchange| z.recorded_for(x).map(|(a, g)| (a.status, g));
+        let served = |z: &ZoneFetch, x: &Exchange| {
+            let (r, g) = z.recorded_for(x)?;
+            Some((r.map(|a| a.status).map_err(|_| "stopped"), g))
+        };
         assert!(z.recorded_for(&tool).is_none());
         z.keep_answer(&tool, &answer(201));
-        assert_eq!(served(&z, &tool), Some((201, Some(grant.to_owned()))));
+        assert_eq!(served(&z, &tool), Some((Ok(201), Some(grant.to_owned()))));
         assert!(z.recorded_for(&replay).is_none());
-        z.keep_answer(&exchange(Answerer::Person, None), &answer(200));
+        // The person's act that failed is a re-execution's answer, and none of the tool's.
+        let person = exchange(Answerer::Person, None);
+        z.record
+            .keep_stop(&person.act, Stop::Declined("no".to_owned()));
+        assert_eq!(served(&z, &replay), Some((Err("stopped"), None)));
+        assert_eq!(served(&z, &tool), Some((Ok(201), Some(grant.to_owned()))));
+        z.keep_answer(&person, &answer(200));
         z.keep_answer(&tool, &answer(202));
-        assert_eq!(served(&z, &tool), Some((200, None)));
-        assert_eq!(served(&z, &replay), Some((200, None)));
+        assert_eq!(served(&z, &tool), Some((Ok(200), None)));
+        assert_eq!(served(&z, &replay), Some((Ok(200), None)));
     }
 
     /// A refused request is kept once per act and refusing value: a repeat is a sighting, a new judgement a
