@@ -2415,7 +2415,7 @@ Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why);
 /* Whether `held`, whose turn lasts, gives the thread to `rival` of its share: a member worth a finding more, as one
    whose family has just emitted is. The optimism of a site no path has run is at most 1 (flow.c's site_optimism), so
    standing at a new site ends no other's turn. A drive row has no turn: each choice it makes is a world, and those
-   wait beside it. */
+   wait beside it. A replay not yet where its park took it gives way to none (flow_short_of_park). */
 #define FLOW_TURN_MARGIN 1.0
 bool  flow_turn_yields(const Flow *held, const Flow *rival);
 /* …and by how much a rival has to stand above it, for a caller that holds both weights. */
@@ -2708,6 +2708,9 @@ int   flow_in_prefix(const Flow *f);
 /* Whether `f` has yet to stand where its parked path stood: below the parked coordinate, or at it with a move or a wait
    that path made there still to come. What its record does not hold (an act or an arrival after the park) waits for it. */
 bool  flow_replays(const Flow *f);
+/* Whether the rebuilt member `f` stands before the point its park or sale took it at: below its recorded work, or at it
+   with moves of its stand still to make, which retire none. */
+bool  flow_short_of_park(const Flow *f);
 /* A new @H/@S from the running flow: raise reward, reset aging. Answers 1 when an account was paid and 0 on the
    dropped arm (no flow holds the thread). */
 int   flow_credit_emit(double v);
