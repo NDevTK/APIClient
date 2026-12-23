@@ -89,7 +89,7 @@ font-size: 13px; color: #202124; }\
 #tab { width: 240px; height: 28px; background: #ffffff; border-radius: 8px 8px 0 0; display: flex; \
 align-items: center; padding: 0 10px; }\
 #tab-title { overflow: hidden; white-space: nowrap; }\
-#spinner { width: 10px; height: 10px; border-radius: 5px; background: #1a73e8; margin-right: 8px; }\
+#spinner { width: 10px; height: 10px; border-radius: 5px; background: #1a73e8; margin-right: 8px; flex: none; }\
 #spinner.idle { background: #9aa0a6; }\
 #spinner.crashed { background: #d93025; }\
 #crashed { height: 28px; line-height: 28px; margin-left: 12px; color: #5f6368; }\
