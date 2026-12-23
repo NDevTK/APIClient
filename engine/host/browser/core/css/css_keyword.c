@@ -205,6 +205,9 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        159.0.8154.112 refuses. */
     case CSS_KEYWORDS_TEXT_WRAP_STYLE:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_BALANCE || k == CSS_KEYWORD_STABLE || k == CSS_KEYWORD_PRETTY;
+    /* css-text-4 §7.5 "Justification Method: the text-justify property", without the `ruby` Chrome 159.0.8154.112 refuses. */
+    case CSS_KEYWORDS_TEXT_JUSTIFY:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_INTER_WORD || k == CSS_KEYWORD_INTER_CHARACTER;
     /* css-text-4 §6.1 "Breaking Rules for Letters: the word-break property": `normal | break-all | keep-all | manual |
        auto-phrase | break-word`, of which Chrome 159.0.8154.112 refuses `manual`. */
     case CSS_KEYWORDS_WORD_BREAK:

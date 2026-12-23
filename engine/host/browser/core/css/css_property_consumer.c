@@ -217,7 +217,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "text-decoration-style", CSS_CONSUMER_PAINT, NULL, true },
     { "text-decoration-thickness", CSS_CONSUMER_PAINT, NULL, true },
     { "text-indent", CSS_CONSUMER_LAYOUT, "css_computed_text_indent", true },
-    { "text-justify", CSS_CONSUMER_NONE_YET, NULL, true },
+    { "text-justify", CSS_CONSUMER_LAYOUT, NULL, true },
     { "text-orientation", CSS_CONSUMER_NONE_YET, NULL, true },
     { "text-overflow", CSS_CONSUMER_LAYOUT, NULL, true },
     { "text-rendering", CSS_CONSUMER_FONT, NULL, true },

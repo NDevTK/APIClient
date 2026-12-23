@@ -235,9 +235,6 @@ LXB_API bool
 lxb_css_property_state_padding_inline_end(lxb_css_parser_t *parser,
                                           const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API LXB_API bool
-lxb_css_property_state_text_justify(lxb_css_parser_t *parser,
-                                    const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
 lxb_css_property_state_text_indent(lxb_css_parser_t *parser,
                                    const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool

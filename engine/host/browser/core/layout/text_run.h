@@ -78,6 +78,7 @@
 #include "core/fonts/font_matching.h"
 #include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/run_segmenter.h"
+#include "core/layout/justification_opportunity.h"
 #include "core/layout/line_break.h"
 #include "core/layout/line_break_tailoring.h"
 #include "core/layout/shaped_string.h"
@@ -419,11 +420,15 @@ void text_run_measure_release(TextRunMeasure *m);
    their inline size after css-text-3 §4.1.2 "Phase II: Trimming and Positioning" trims its ends. The range is
    over items because CSS 2.2 §10.8's step 3 is over the boxes on the line, and a box is on a line exactly when
    one of its items is. A `hyphenated` line ends after its last item's U+00AD and shows its hyphen, which `size`
-   holds; a `forced` one ends at a forced break, and an `emergency` one at a break only `overflow-wrap` allows. */
+   holds; a `forced` one ends at a forced break, and an `emergency` one at a break only `overflow-wrap` allows. A line
+   css-text-4 §7.1 justifies is expanded by `room` beyond `size` over so many `opportunities`; none has any until
+   `text_run_justify_step` counted them. */
 typedef struct {
     size_t from, to;
     CssPx size;
     bool hyphenated, forced, emergency;
+    size_t opportunities;
+    CssPx room;
 } TextRunLine;
 
 /* `line.size` without the line's indent: zero where the line holds nothing that takes room. */
@@ -490,6 +495,21 @@ bool text_run_breaks_step(TextRunBreakWalk *w, const TextRunMeasure *m, TextRunB
 void text_run_line_begin(TextRunLineSum *s, const TextRunMeasure *m, const TextRunLine *line);
 bool text_run_line_step(TextRunLineSum *s, const TextRunMeasure *m, TextRunLine *line);
 
+/* The places css-text-4 §7.5 "Justification Method: the text-justify property" lets line `line` be expanded at, one item per
+   step, true once every one is counted: the line then holds them, and the `room` its line box has over its size, unless it
+   has no place or no room, where it stays as it is. */
+typedef struct {
+    JustificationContext context;
+    size_t i, end, count;
+    bool content;            /* an item the line keeps was reached */
+    lxb_dom_element_t *of;   /* the box `method` was read for */
+    CssKeyword method;
+} TextRunJustifyWalk;
+void text_run_justify_begin(TextRunJustifyWalk *w, const TextRunMeasure *m, const TextRunLine *line);
+bool text_run_justify_step(TextRunJustifyWalk *w, const TextRunMeasure *m, TextRunLine *line, CssPx room);
+/* A line's inline size with its expansion. */
+CssPx text_run_line_extent(TextRunLine line);
+
 /* css-text-4 §9.1's indent of the line that starts at item `from`. */
 CssPx text_run_measure_indent(const TextRunMeasure *m, size_t from);
 /* Whether the run holds a preserved tab, whose width is the line's it lands on. */
@@ -536,6 +556,7 @@ typedef struct {
     TextRunLine line;
     CssPx *left, *right;   /* per item of the line: its extent's visual left and right edges; owned */
     bool *rtl;             /* per item: laid right to left (an odd level); owned */
+    CssPx *lead;           /* per item of a justified line, how much of it is expansion before its ink, or NULL; owned */
     bool reordered;        /* some piece moved or is right to left; when false each item lies at its logical
                               offsets, `text_run_measure_line_offset`'s values themselves */
 } TextRunVisualLine;
@@ -547,6 +568,7 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
 CssPx text_run_visual_line_left(const TextRunVisualLine *v, size_t i);
 CssPx text_run_visual_line_right(const TextRunVisualLine *v, size_t i);
 bool text_run_visual_line_rtl(const TextRunVisualLine *v, size_t i);
+CssPx text_run_visual_line_lead(const TextRunVisualLine *v, size_t i);
 void text_run_visual_line_release(TextRunVisualLine *v);
 
 /* The element whose computed properties item `i` has: a character's inline box, or an edge's box. Every kind

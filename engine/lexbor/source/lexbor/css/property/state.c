@@ -1889,6 +1889,12 @@ lxb_css_property_state__keyword(lxb_css_parser_t *parser,
         type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
                                      lxb_css_syntax_token_ident(token)->length);
 
+        if (type == LXB_CSS_VALUE_DISTRIBUTE
+            && declar->type == LXB_CSS_PROPERTY_TEXT_JUSTIFY)
+        {
+            type = LXB_CSS_VALUE_INTER_CHARACTER;
+        }
+
         for (i = 0; i < entry->keywords_length; i++) {
             if (entry->keywords[i] == type) {
                 break;
@@ -3196,42 +3202,6 @@ lxb_css_property_state_max_block_size(lxb_css_parser_t *parser,
                                       const lxb_css_syntax_token_t *token, void *ctx)
 {
     return lxb_css_property_state_max_width(parser, token, ctx);
-}
-
-bool
-lxb_css_property_state_text_justify(lxb_css_parser_t *parser,
-                                    const lxb_css_syntax_token_t *token, void *ctx)
-{
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_TEXT_JUSTIFY_AUTO:
-        case LXB_CSS_TEXT_JUSTIFY_NONE:
-        case LXB_CSS_TEXT_JUSTIFY_INTER_WORD:
-        case LXB_CSS_TEXT_JUSTIFY_INTER_CHARACTER:
-            declar->u.text_justify->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
 }
 
 bool

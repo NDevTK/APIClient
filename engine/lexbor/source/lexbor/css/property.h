@@ -249,11 +249,6 @@ typedef lxb_css_value_length_percentage_t lxb_css_property_inset_block_end_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_inset_inline_end_t;
 
 typedef struct {
-    lxb_css_text_justify_type_t type;
-}
-lxb_css_property_text_justify_t;
-
-typedef struct {
     lxb_css_value_length_percentage_t length;
     lxb_css_text_indent_type_t        type;
     lxb_css_text_indent_type_t        hanging;
@@ -1574,19 +1569,6 @@ lxb_css_property_columns_longhand(lxb_css_memory_t *memory, const void *style, s
 
 LXB_API lxb_status_t
 lxb_css_property_columns_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
-
-/* Text-justify. */
-
-LXB_API void *
-lxb_css_property_text_justify_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_text_justify_destroy(lxb_css_memory_t *memory,
-                                      void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_text_justify_serialize(const void *style,
-                                        lexbor_serialize_cb_f cb, void *ctx);
 
 /* Text-indent. */
 
