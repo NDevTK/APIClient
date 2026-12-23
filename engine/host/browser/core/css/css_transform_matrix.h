@@ -105,7 +105,8 @@ CssTransformMatrix css_transform_matrix_within(lxb_dom_element_t *el, lxb_dom_el
 /* The same map with every box where the scroll positions put it: each matrix applies to its element's box after what scrolls
    inside it and before what it scrolls in, so a scaled box in a scroll container is scrolled by the container's own pixels. It
    answers in the layout's coordinates of `stop` with `stop`'s own displacement not taken off, or for NULL in those of the
-   initial containing block, which the window's scroll moves. */
+   initial containing block, which the window's scroll moves. The caller has asked `el`'s displacement
+   (core/layout/sticky_position.h) beside css_transform_matrix_current_ask. */
 CssTransformMatrix css_transform_matrix_shown(lxb_dom_element_t *el, lxb_dom_element_t *stop);
 
 /* Whether `el`'s own matrix can be more than a translation of its plane, so its box is painted on a plane of its own

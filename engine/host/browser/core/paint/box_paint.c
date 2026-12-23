@@ -68,6 +68,7 @@
 #include "core/layout/layout_text_control.h"
 #include "core/layout/layout_theme.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_placement.h"
 #include "core/layout/object_fit.h"
@@ -140,6 +141,18 @@ typedef struct {
     SelectionPoints selection;
     bool  has_caret;            /* a caret the person edits at stands at the start of `selection` */
 } BpState;
+
+/* How far inline box `box` stands from its place on the lines of `style`: the relative translations and the sticky shifts of it
+   and of the inline boxes around it. */
+static void bp_inline_shift(lxb_dom_element_t *box, lxb_dom_element_t *style, CssPx out[2])
+{
+    CssPx in[2], at[2];
+
+    flow_inline_shift(box, style, out);
+    sticky_position_shift(box, in);
+    sticky_position_shift(style, at);
+    for (int a = 0; a < 2; a++) out[a] = css_px_add(out[a], css_px_sub(in[a], at[a]));
+}
 
 /* The plane marks are being laid on, NULL for the client coordinates. */
 static const ElementViewFrame *bp_frame(const BpState *st) { return paint_property_tree_frame(st->tree); }
@@ -1989,7 +2002,7 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
            "from — its own contract is that `*establishing` receives that container in both of CSS 2.2 "
            "§9.2.1.1's shapes, so a NULL here is that entry and this caller disagreeing about the frame");
     bp_scrolled_content_origin(st, establishing, &ox, &oy);
-    flow_inline_shift(el, establishing, shift);
+    bp_inline_shift(el, establishing, shift);
     ox = css_px_add(ox, shift[0]);
     oy = css_px_add(oy, shift[1]);
     for (i = 0; i < n && ok; i++) {
@@ -2022,7 +2035,7 @@ typedef struct {
     bool past_end;             /* whether the walk has met it, AT ANY DEPTH */
     bool mute;                 /* the walk is in a box another offer lays, and only counts its characters */
     CssPx origin_x, origin_y;  /* the CONTENT BOX ORIGIN of the box holding this context, in CLIENT coords, moved by the
-                                  relative translation of the inline boxes the walk is in (flow_inline_shift) */
+                                  translation of the inline boxes the walk is in (bp_inline_shift) */
     CssPx content_x, content_y;   /* that origin unmoved */
     lxb_dom_element_t *style;  /* the establishing box, its run and the width its lines were filled at */
     BlockFlowRun run;
@@ -2253,7 +2266,7 @@ static void bp_run_shift(BpRun *r, lxb_dom_element_t *box)
 {
     CssPx shift[2];
 
-    flow_inline_shift(box, r->style, shift);
+    bp_inline_shift(box, r->style, shift);
     r->origin_x = css_px_add(r->content_x, shift[0]);
     r->origin_y = css_px_add(r->content_y, shift[1]);
 }
@@ -2594,7 +2607,7 @@ static bool bp_page_selection(BpState *st, lxb_dom_element_t *style, BlockFlowRu
         if (!in[i]) continue;
         if (v[j - 1].forced_break || (j == n && page_place_goes_on(p, &v[n - 1])))
             right = css_px_add(right, css_font_space_px(style));
-        flow_inline_shift(bp_char_box(&v[i]), style, shift);
+        bp_inline_shift(bp_char_box(&v[i]), style, shift);
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_FILL_RECT;
         m.color = bp_selection_color();

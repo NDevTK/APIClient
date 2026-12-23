@@ -359,6 +359,13 @@ void display_list_seal(DisplayList *dl)
         dl->place = v;
         dl->place_cap = dl->place_n;
     }
+    if (dl->sticky_n < dl->sticky_cap) {
+        DisplaySticky *v = dl->sticky_n ? lexbor_realloc(dl->sticky, dl->sticky_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->sticky_n == 0, "a display list could not give back its spare sticky capacity");
+        if (dl->sticky_n == 0) free(dl->sticky);
+        dl->sticky = v;
+        dl->sticky_cap = dl->sticky_n;
+    }
     if (dl->clip_n < dl->clip_cap) {
         DisplayClip *v = dl->clip_n ? lexbor_realloc(dl->clip, dl->clip_n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->clip_n == 0, "a display list could not give back its spare clip capacity");
@@ -390,6 +397,8 @@ void display_list_init(DisplayList *dl)
     dl->on_plane = 0;
     dl->place = NULL;
     dl->place_n = dl->place_cap = 0;
+    dl->sticky = NULL;
+    dl->sticky_n = dl->sticky_cap = 0;
     dl->clip = NULL;
     dl->clip_n = dl->clip_cap = 0;
     dl->open_group = 0;
@@ -440,6 +449,9 @@ void display_list_free(DisplayList *dl)
     free(dl->place);
     dl->place = NULL;
     dl->place_n = dl->place_cap = 0;
+    free(dl->sticky);
+    dl->sticky = NULL;
+    dl->sticky_n = dl->sticky_cap = 0;
     free(dl->clip);
     dl->clip = NULL;
     dl->clip_n = dl->clip_cap = 0;
@@ -758,6 +770,7 @@ uint32_t display_list_add_scroller(DisplayList *dl)
 uint32_t display_list_add_place(DisplayList *dl, const DisplayPlace *place)
 {
     DCHECKF(place->parent <= dl->place_n && place->matrix <= dl->matrix_n && place->scroller <= dl->scroller_n &&
+                place->sticky <= dl->sticky_n && (place->matrix == 0 || place->sticky == 0) &&
                 isfinite(place->at[0]) && isfinite(place->at[1]),
             "a place under place %u of %zu, with matrix %u of %zu, moved by scroller %u of %u, stands at (%g, %g): each is "
             "numbered before what names it", place->parent, dl->place_n, place->matrix, dl->matrix_n, place->scroller,
@@ -765,6 +778,20 @@ uint32_t display_list_add_place(DisplayList *dl, const DisplayPlace *place)
     dl->place = dl_grow(dl->place, dl->place_n, &dl->place_cap, sizeof *dl->place);
     dl->place[dl->place_n++] = *place;
     return (uint32_t)dl->place_n;
+}
+
+uint32_t display_list_add_sticky(DisplayList *dl, const DisplaySticky *sticky)
+{
+    for (int k = 0; k < 2; k++)
+        DCHECKF(sticky->outer[k] <= dl->place_n && (sticky->scroller[k] <= dl->scroller_n || sticky->scroller[k] == DISPLAY_STICKY_UNMOVED) &&
+                    !isnan(sticky->axis[k].start) && !isnan(sticky->axis[k].end) && sticky->axis[k].back >= 0.0 &&
+                    sticky->axis[k].on >= 0.0,
+                "a sticky box pushed by scroller %u of %u inside sticky place %u of %zu has the rule (%g, %g, %g, %g)",
+                sticky->scroller[k], dl->scroller_n, sticky->outer[k], dl->place_n, sticky->axis[k].start, sticky->axis[k].end,
+                sticky->axis[k].back, sticky->axis[k].on);
+    dl->sticky = dl_grow(dl->sticky, dl->sticky_n, &dl->sticky_cap, sizeof *dl->sticky);
+    dl->sticky[dl->sticky_n++] = *sticky;
+    return (uint32_t)dl->sticky_n;
 }
 
 uint32_t display_list_add_clip(DisplayList *dl, const DisplayClip *clip)

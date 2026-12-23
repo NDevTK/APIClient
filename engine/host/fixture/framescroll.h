@@ -4,7 +4,8 @@
    containers inside their clips, an absolutely positioned box that leaves a container it is written in, and a fixed one. A dev
    build paints some of those frames all the same and compares their pixels, over a rounded clip, a clip on one axis, a list
    marker, a textarea, an opacity group that holds a container, a box beside it and a fixed one, a `clip` that cuts a fixed
-   box, a gradient that scrolls with its container, a container on the plane of a scaled box, and a turned box inside one. Every edge is on a whole pixel, so no browser value is asserted. One of
+   box, a gradient that scrolls with its container, a container on the plane of a scaled box, a turned box inside one, and sticky
+   boxes in the window and in containers, one in another. Every edge is on a whole pixel, so no browser value is asserted. One of
    test_forced.c's exploring documents (its TF_DOCS table), run as the person's world with its frames shown. */
 #ifndef ENGINE_HOST_FIXTURE_FRAMESCROLL_H
 #define ENGINE_HOST_FIXTURE_FRAMESCROLL_H
@@ -28,12 +29,14 @@ static const char HTML_FRAMESCROLL[] =
     "#l > div { height: 400px; background: linear-gradient(#123456, #654321) } #z { position: absolute; top: 300px;"
     "left: 500px; width: 60px; height: 50px; transform: scale(2); background: linear-gradient(#ffeedd, #ddeeff) }"
     "#v { width: 50px; height: 40px; overflow: auto } #v > p { height: 300px } #y { width: 60px; margin: 9px;"
-    "transform: rotate(20deg); background: #ffcc00 }</style></head><body>"
-    "<div id=a><p>held</p><div id=r></div><div id=b><div id=q>inner</div></div></div>"
+    "transform: rotate(20deg); background: #ffcc00 } .h { position: sticky; top: 5px; height: 20px; background: #008080 }</style></head><body>"
+    "<div class=h style='margin: 0 0 -20px 600px'>top</div><div id=a><p>held</p><div class=h style='width: 25px; margin: -400px 0 0 120px'>"
+    "</div><div id=r></div><div id=b><div id=q>inner</div></div></div>"
     "<div id=z><div id=v><p>scaled</p></div></div><div id=c><p id=y>turned</p><p>contents</p><div id=e></div><div id=f></div></div>"
     "<div id=g><ul id=u><li>one<li>two<li>three<li>four<li>five<li>six</ul>beside<i style='position: fixed; top: 60px;"
     "left: 400px'>fixed</i></div><div id=x>cut off on one axis</div><div id=k>cut<i>fixed</i></div>"
-    "<textarea id=t>1\n2\n3\n4\n5\n6\n7\n8\n9</textarea><div id=l><div>shade</div></div>"
+    "<textarea id=t>1\n2\n3\n4\n5\n6\n7\n8\n9</textarea><div id=l><div>shade<div class=h><b class=h>in</b></div></div></div>"
+    "<div class=h style='top: auto; bottom: 7px; margin: 900px 0 0 700px'>end</div>"
     "<script>var n = 0, bad = 0, N = ['a', 'b', 'c', 'u', 't', 'l', 'v'], el = N.map(function (i) { return"
     " document.getElementById(i) }), a = el[0], b = el[1];"
     "function at(x, y, c, top, bottom) { if ((paintedFramePixel(x, y) === c) !== (y >= top && y < bottom)) bad++ }"

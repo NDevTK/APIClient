@@ -37,6 +37,7 @@
 #include "core/layout/control_text.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/list_box.h"
@@ -1428,7 +1429,12 @@ static void ev_client_rect_px(const EvTarget *t, lxb_dom_element_t *el, const Cs
                                   : css_px_sub(out[a], css_px(viewport_window_scroll(t->dctx, a == 1)));
 }
 
-bool element_view_layout_point_ask(lxb_dom_element_t *el) { return css_transform_matrix_current_ask(el); }
+bool element_view_layout_point_ask(lxb_dom_element_t *el)
+{
+    CssPx shift[2];
+
+    return css_transform_matrix_current_ask(el) && sticky_position_shift_ask(el, shift);
+}
 
 /* ev_client_rect_px's steps undone, last first. */
 void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2])
@@ -1567,11 +1573,11 @@ static bool ev_client_rects_ask(const EvTarget *t)
     lxb_dom_element_t *el = lxb_dom_interface_element(t->node);
     ElementViewFragments kind;
     FlowPoint o;
-    CssPx w, h;
+    CssPx w, h, shift[2];
 
     if (!t->has_box || ev_has_svg_layout_box(t->node)) return true;
     /* Step 3's first constraint maps every rectangle through the transforms that apply (ev_client_rect_px). */
-    if (!css_transform_matrix_current_ask(el)) return false;
+    if (!css_transform_matrix_current_ask(el) || !sticky_position_shift_ask(el, shift)) return false;
     kind = element_view_fragment_kind(el);
     if (kind == ELEMENT_VIEW_FRAGMENTS_LINE_BOXES) {
         FlowRect *frags = NULL;
@@ -1640,13 +1646,15 @@ bool element_view_text_rects_ask(const lxb_dom_node_t *text, uint32_t start, uin
 {
     lxb_dom_node_t *p = ev_text_parent(text);
     FlowRect *r = NULL;
+    CssPx shift[2];
     size_t n = 0;
     bool done;
 
     if (!element_view_box_tests_ask(p)) return false;
     if (!element_view_subtree_has_boxes(p)) return true;
     done = flow_text_fragment_rects_ask(text, start, end, &r, &n) &&
-           css_transform_matrix_current_ask(lxb_dom_interface_element(p));
+           css_transform_matrix_current_ask(lxb_dom_interface_element(p)) &&
+           sticky_position_shift_ask(lxb_dom_interface_element(p), shift);
     layout_job_scratch_free(r);
     if (done) return true;
     DCHECK(layout_job_drive_spent(d) || layout_job_drive_pending(d),

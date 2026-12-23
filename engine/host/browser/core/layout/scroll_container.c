@@ -172,6 +172,11 @@ lxb_dom_element_t *scroll_container_nearest_for_axis(lxb_dom_element_t *el, bool
             return NULL;
         c = used_value_containing_block_link(c).element;
         if (c == NULL) return NULL;
-        if (scroll_container_is(c) && sc_axis_value_is_scrollable(c, vertical)) return c;
+        if (scroll_container_scrolls_axis(c, vertical)) return c;
     }
+}
+
+bool scroll_container_scrolls_axis(lxb_dom_element_t *el, bool vertical)
+{
+    return scroll_container_is(el) && sc_axis_value_is_scrollable(el, vertical);
 }
