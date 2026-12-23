@@ -80,6 +80,7 @@
                                          the cascade does not hold for a table box under either border model */
 #include "core/paint/box_paint.h"
 #include "core/paint/clip_chain.h"
+#include "core/paint/clip_path.h"
 #include "core/paint/display_list.h"
 #include "core/paint/svg_paint.h"
 #include "core/paint/paint_order.h"
@@ -3223,6 +3224,49 @@ static void bp_mask(BpState *st, lxb_dom_element_t *el)
     bp_mask_group(st, false, DISPLAY_GROUP_MASK, false);
 }
 
+/* css-masking-1 §5.1's clipping region of `el` over the open group: the region as opaque marks in a mask group, whose coverage
+   cuts the group's own. */
+static void bp_clip_path(BpState *st, lxb_dom_element_t *el)
+{
+    CssBasicShapeUsed shape;
+    DisplayMark m;
+    DisplayPath path;
+
+    if (!clip_path_used(el, &shape, BP_ASKER)) return;
+    memset(&m, 0, sizeof m);
+    m.color.space = CSS_COLOR_SPACE_SRGB;
+    m.color.a = 1.0;
+    bp_mask_group(st, true, DISPLAY_GROUP_MASK, false);
+    if (!shape.is_path) {
+        m.kind = DISPLAY_MARK_FILL_RECT;
+        for (int k = 0; k < 4; k++) {
+            m.rect[k] = display_px(css_px(shape.rect[k]));
+            m.radii[k][0] = display_px(css_px(shape.radii[k][0]));
+            m.radii[k][1] = display_px(css_px(shape.radii[k][1]));
+        }
+        display_list_append(st->out, &m);
+    } else if (shape.path.n > 0) {
+        double b[4];
+
+        memset(&path, 0, sizeof path);
+        path.v = shape.path.v;
+        path.ops = (uint32_t)shape.path.n;
+        path.m[0] = path.m[3] = 1.0;
+        path.fill_rule = shape.evenodd ? RASTER_FILL_EVENODD : RASTER_FILL_NONZERO;
+        if (raster_path_control_bounds(&shape.path, b)) {
+            m.kind = DISPLAY_MARK_PATH;
+            m.rect[0] = display_px(css_px(b[0]));
+            m.rect[1] = display_px(css_px(b[1]));
+            m.rect[2] = display_px(css_px(b[2] - b[0]));
+            m.rect[3] = display_px(css_px(b[3] - b[1]));
+            m.path = display_list_add_path(st->out, &path);
+            display_list_append(st->out, &m);
+        }
+    }
+    bp_mask_group(st, false, DISPLAY_GROUP_MASK, false);
+    clip_path_free(&shape);
+}
+
 /* Whether `step` lays its element's own box and nothing a descendant could answer for. */
 static bool bp_step_is_own_box(PaintStep step)
 {
@@ -3349,7 +3393,11 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
         memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
         mark.kind = step == PAINT_STEP_GROUP_BEGIN ? DISPLAY_MARK_GROUP_BEGIN : DISPLAY_MARK_GROUP_END;
         if (step == PAINT_STEP_GROUP_BEGIN) mark.opacity = css_computed_opacity(el);
-        else if (css_computed_has_mask(el)) bp_mask(st, el);
+        else {
+            bp_clip_path(st, el);
+            /* A hidden box paints no mask, and one that is not painted masks nothing (Chrome 159.0.8154.112). */
+            if (css_computed_has_mask(el) && css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) bp_mask(st, el);
+        }
         display_list_append(st->out, &mark);
         return bp_offer_done(st, step, before, true);
     }

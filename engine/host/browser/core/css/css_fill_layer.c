@@ -8,6 +8,7 @@
 #include "check.h"
 #include "core/css/css_fill_layer.h"
 #include "core/css/css_image.h"
+#include "core/css/css_serialize.h"
 #include "core/css/css_length.h"
 #include "core/css/css_math.h"
 #include "core/css/css_position_value.h"
@@ -267,12 +268,16 @@ unsigned css_fill_layer_match_size(const char *const *w, const size_t *wl, unsig
     return two ? 2 : 1;
 }
 
-/* `<image> | none`, as written. */
+/* `<image> | none`, a url in its serialized form (CSSOM §2.1's serialize a URL), any other image as written. */
 unsigned css_fill_layer_match_image(const char *const *w, const size_t *wl, unsigned n, char **out)
 {
+    char *url;
+
     if (n == 0) return 0;
     if (word_is(w[0], wl[0], "none")) { *out = css_fill_layer_strdup("none"); return 1; }
     if (!css_image_is_image(w[0], wl[0])) return 0;
-    *out = css_fill_layer_dupn(w[0], wl[0]);
+    url = css_image_kind(w[0], wl[0]) == CSS_IMAGE_URL ? css_image_url(w[0], wl[0]) : NULL;
+    *out = url != NULL ? css_serialize_url(url, strlen(url)) : css_fill_layer_dupn(w[0], wl[0]);
+    free(url);
     return 1;
 }

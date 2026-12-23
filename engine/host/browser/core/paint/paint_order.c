@@ -444,7 +444,8 @@ static void po_push_context(PaintOrderCursor *c, lxb_dom_element_t *ce, bool pse
     f.pseudo = pseudo;
     /* A pseudo-context forms no stacking context, so its opacity is 1 (css-color-4 §3.3: "less than 1, it forms
        a stacking context"). */
-    f.group = !pseudo && (css_computed_opacity(ce) < 1.0 || css_computed_has_mask(ce));
+    f.group = !pseudo && (css_computed_opacity(ce) < 1.0 || css_computed_has_mask(ce) ||
+                          !css_computed_clip_path_is_none(ce));
     f.phase = f.group ? PO_CTX_GROUP : PO_CTX_ROOT;
     po_push_frame(c, &f);
 }

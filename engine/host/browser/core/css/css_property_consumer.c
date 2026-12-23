@@ -69,7 +69,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "caption-side", CSS_CONSUMER_LAYOUT, NULL, true },
     { "clear", CSS_CONSUMER_LAYOUT, NULL, true },
     { "clip", CSS_CONSUMER_LAYOUT, NULL, true },
-    { "clip-path", CSS_CONSUMER_NONE_YET, NULL, false },
+    { "clip-path", CSS_CONSUMER_PAINT, NULL, true },
     { "color", CSS_CONSUMER_PAINT, NULL, true },
     { "color-scheme", CSS_CONSUMER_PAINT, "css_element_color_scheme", true },
     { "column-count", CSS_CONSUMER_LAYOUT, NULL, true },
