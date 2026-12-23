@@ -2741,6 +2741,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/varspace.h"
+#include "fixture/zoom.h"
 #include "fixture/flowborder.h"
 #include "fixture/overscroll.h"
 #include "fixture/objectposition.h"
@@ -3714,6 +3715,7 @@ TF_DOCS[] = {
     { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "varspace", HTML_VARSPACE },
+    { "zoom", HTML_ZOOM },
     { "flowborder", HTML_FLOWBORDER },
     { "overscroll", HTML_OVERSCROLL },
     { "objectposition", HTML_OBJECTPOSITION },
@@ -15308,7 +15310,7 @@ TF_UNIT void display_list_gradient_selftest(void)
         { "linear-gradient(red, 30%, blue)", 30, 4,
           { 0x2600D8, 0x2700D9, 0x2600D8, 0x2700D9, 0x2600D8, 0x2700D9, 0x2600D8, 0x2600D8, 0x2700D9 } },
     };
-    CssFontMetrics font = { tf_grad_font, NULL, NULL };
+    CssFontMetrics font = { tf_grad_font, NULL, NULL, 1.0 };
     CssColor black = tf_dlr_srgb(0, 0, 0, 1);
     CssGradientContext ctx = { NULL, &font, &black, CSS_COLOR_SCHEME_LIGHT };
     size_t c, k;

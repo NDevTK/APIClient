@@ -313,8 +313,8 @@ static void svg_viewport_of(lxb_dom_element_t *v, double *vw, double *vh)
     }
     if (svg_is_outermost(v)) {
         /* SVG 2 §8.12: the outermost svg's viewport is its CSS content box. */
-        *vw = used_value_content_px(v, false).px;
-        *vh = used_value_content_px(v, true).px;
+        *vw = css_unscaled_px(v, used_value_content_px(v, false)).px;
+        *vh = css_unscaled_px(v, used_value_content_px(v, true)).px;
         return;
     }
     svg_geometry_viewport_size(v, &pw, &ph);
