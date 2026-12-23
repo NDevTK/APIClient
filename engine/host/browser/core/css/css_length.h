@@ -588,6 +588,9 @@ CssPx css_length_resolve_pct_at(CssLength len, CssPx basis, const char *file, in
 #define CSS_LENGTH_SITE           __FILE__, __LINE__
 #define CSS_LENGTH_SITE_INTERNAL  "core/css/css_length.c (an internal path with no caller site to carry)", -1
 #define css_length_resolve_pct(len, basis) css_length_resolve_pct_at((len), (basis), CSS_LENGTH_SITE)
+/* A computed `<length-percentage>`'s used value where its percentages are of `basis`. Not a keyword's. */
+#define css_length_against(len, basis) \
+    ((len).kind == CSS_LENGTH_ABSOLUTE ? (len).px : css_length_resolve_pct((len), (basis)))
 
 /* CSSOM §6.7.2 "Serializing CSS Values" for an absolute length and for a percentage: the number, then `px` or
    `%`. OWNED: the caller frees. */
