@@ -40,6 +40,7 @@
 #include "solver/paged.h"   /* the generator-fork stash and the refusal walks' collected ids */
 #include "solver/c_alloc.h"   /* the C heap's running total, RAM pressure's reading */
 #include "solver/ram_limit.h"   /* the limit RAM pressure is a share of */
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the resting layout jobs RAM pressure sheds before it sells */
 #include "solver/solve.h"
 #include "solver/attacker_window.h"
@@ -13540,7 +13541,7 @@ static int preempt_hook(int kind) {
        offers; `g_gap_last_work` is opened at the turn's bracket, so the first stretch is the one before the first
        offer. */
     {
-        int64_t gap_now = g_service_work + (int64_t)JS_FlowPeekRetiredWork();
+        int64_t gap_now = engine_thread_work();
         int64_t gap = gap_now - g_gap_last_work;
         if (gap > g_gap_max_work) g_gap_max_work = gap;
         g_gap_last_work = gap_now;
@@ -20614,8 +20615,9 @@ int engine_runnable(void) {
 }
 
 int64_t engine_service_work(void) { return g_service_work; }
-void engine_slice_spend(uint64_t units) { g_slice_walk += (int64_t)units; }
+void engine_slice_spend(int64_t units) { g_slice_walk += units; }
 int64_t engine_work_retired(void) { return g_service_work + (int64_t)JS_FlowPeekRetiredWork(); }
+int64_t engine_thread_work(void) { return engine_work_retired() + layout_cost_ahead(); }
 
 #if APICLIENT_DEV
 /* A printable, bounded excerpt of page bytes for a diagnostic. The source is whatever the page shipped, so a message
@@ -20897,7 +20899,7 @@ static int engine_sched_slice(void) {
             /* The gap census opens from the number the overrun test subtracts from, reset here rather than at
                `t0`, as `pa_slice0` is: a gap measured from the pick would include a span in which no offer was
                possible and read as a missing seam (solver/engine.h's `over_gap_arms`). */
-            g_gap_max_work = 0; g_gap_last_work = step_work0;
+            g_gap_max_work = 0; g_gap_last_work = engine_thread_work();
             stretch_turn_open();
             {
                 uint64_t b = flow_birth_seq(cur);
@@ -20942,7 +20944,7 @@ static int engine_sched_slice(void) {
             g_step_unit_runs[g_step_unit]++;
             /* The turn's tail stretch, to its close on the counter the offers read: residue a finished flow left
                unbanked was retired in this turn. */
-            stretch_turn_close(g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_gap_last_work, g_step_unit);
+            stretch_turn_close(engine_thread_work() - g_gap_last_work, g_step_unit);
             DCHECKF(g_step_clock_asks == step_unit_below_clock(g_step_unit),
                     "a step recorded `%s`, declared %s the clock boundary in solver/step_unit.h, and asked the "
                     "rendering rung %d time(s) — a unit at or below the rung is written only after one ask and any "
@@ -21161,8 +21163,8 @@ static int engine_sched_slice(void) {
                        `g_step_unit_over_seamless`, and one row holding a turn's worst gap and its length could not
                        be read for either. */
                     {
-                        int64_t gap = g_service_work - g_gap_last_work > g_gap_max_work
-                                      ? g_service_work - g_gap_last_work : g_gap_max_work;
+                        const int64_t tail = engine_thread_work() - g_gap_last_work;
+                        int64_t gap = tail > g_gap_max_work ? tail : g_gap_max_work;
                         /* The headroom is asked before the narrowing, for the ask row's reason against a
                            different horizon: this row is a maximum, so the `long` it must be overflows only for one
                            turn whose worst no-offer stretch exceeds two billion units on a 32-bit host, about 40000

@@ -108,6 +108,12 @@ static bool lc_muted(const LayoutCosts *c)
     return thread_work_residency_open() || APICLIENT_UNPRICED_DEPTH() != c->unpriced;
 }
 
+/* Whether an answer read now reaches the path. A dev build's check pays for none. */
+static bool lc_reaches_path(const LayoutCosts *c)
+{
+    return c->nscope == 0 && c->unpriced == 0 && !lc_muted(c);
+}
+
 static void lc_push(LayoutCosts *c, struct LcScope s)
 {
     c->scope = lc_grow(c->scope, c->nscope, &c->scope_cap, sizeof *c->scope);
@@ -197,7 +203,7 @@ void layout_cost_read(LayoutCostNode k)
     const struct LcScope *s;
 
     if (c->nscope == 0) {
-        if (!v->paid && !lc_muted(c)) lc_pay(c, k);
+        if (!v->paid && lc_reaches_path(c)) lc_pay(c, k);
         return;
     }
     s = &c->scope[c->nscope - 1];
@@ -224,14 +230,14 @@ void layout_cost_read_style(lxb_dom_element_t *el)
 {
     LayoutCosts *c = lc_held();
 
-    if (c->nscope == 0 && !lc_muted(c)) lc_settle(css_cascade_pass_style_owed(el));
+    if (lc_reaches_path(c)) lc_settle(css_cascade_pass_style_owed(el));
 }
 
 void layout_cost_read_sheets(struct CssAuthorSheets *sheets)
 {
     LayoutCosts *c = lc_held();
 
-    if (c->nscope == 0 && !lc_muted(c)) lc_settle(css_author_sheets_owed(sheets, false));
+    if (lc_reaches_path(c)) lc_settle(css_author_sheets_owed(sheets, false));
 }
 
 bool layout_cost_take(uint64_t units)

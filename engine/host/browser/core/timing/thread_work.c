@@ -6,6 +6,7 @@
 #include "core/timing/event_loop.h"
 #include "core/layout/layout_cost.h"
 #include "core/timing/thread_work.h"
+#include "solver/engine.h"   /* engine_slice_spend */
 #include "solver/quantum.h"
 #include "solver/rest_unit.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
@@ -180,7 +181,7 @@ void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
         if (APICLIENT_UNPRICED_OPEN()) return;
         g_charged_input[kind] += bytes;
         rest_unit_charged();
-        engine_slice_spend(units);
+        engine_slice_spend((int64_t)units);
         quantum_step_turn_point(QUANTUM_TURN_HOST_WORK, units);
         return;
     }
@@ -212,7 +213,7 @@ void thread_work_pay(uint64_t units)
     g_charged_input[THREAD_WORK_LAYOUT] += units;
     g_charged_units[THREAD_WORK_LAYOUT] += units;
     JS_FlowRetireWork(units);
-    quantum_step_turn_point(QUANTUM_TURN_HOST_WORK, units);
+    engine_slice_spend(-(int64_t)units);
 }
 
 void thread_work_note_discarded(uint64_t units) { g_discarded += units; }

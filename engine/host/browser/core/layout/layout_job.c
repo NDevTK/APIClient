@@ -132,7 +132,7 @@ struct LayoutJob {
     unsigned  drives;    /* drives open on this job */
     size_t    rules;     /* style rules a resting drive's author matches may still test in this activation */
     size_t    emits;     /* rules its author origin's emission may still write in this activation */
-    int64_t   work_end;     /* the count of the thread's work (lj_work) at which a resting drive's activation has spent its own */
+    int64_t   work_end;     /* the count of the thread's work (engine_thread_work) at which a resting drive's activation has spent its own */
     bool      resting;   /* a resting drive is open, as the job's outermost */
     bool      undrained; /* …and its begin spent an allowance computing the last activation's questions */
     LjSlot   *memo;
@@ -922,12 +922,6 @@ bool layout_job_flex_lines_sizing(const lxb_dom_element_t *container)
 
 /* ---- the drive ------------------------------------------------------------------------------------------ */
 
-/* The work the thread has done: what paths retired, and what was computed for answers none has paid for. */
-static int64_t lj_work(void)
-{
-    return engine_work_retired() + layout_cost_ahead();
-}
-
 void layout_job_drive_begin_at(LayoutJobDrive *d, const char *file, int line, struct apiclient_gap_site *gap)
 {
     LayoutJob *job = lj_current();
@@ -974,7 +968,7 @@ bool layout_job_drive_begin_resting(LayoutJobDrive *d)
     job->drives++;
     job->rules = rest_unit_items(REST_UNIT_CASCADE_RULES);
     job->emits = rest_unit_items(REST_UNIT_CASCADE_EMITS);
-    job->work_end = lj_work() + (int64_t)rest_unit_items(REST_UNIT_LAYOUT_WORK);
+    job->work_end = engine_thread_work() + (int64_t)rest_unit_items(REST_UNIT_LAYOUT_WORK);
     job->resting = true;
     job->undrained = !block_flow_drive_deferred(d);
     return !job->undrained;
@@ -985,7 +979,7 @@ bool layout_job_drive_begin_resting(LayoutJobDrive *d)
    (core/timing/thread_work.h), so an activation rests at the first check after it has charged its allowance. */
 static bool lj_allowance_spent(const LayoutJob *job)
 {
-    return job->rules == 0 || job->emits == 0 || layout_job_declined(job) || lj_work() >= job->work_end;
+    return job->rules == 0 || job->emits == 0 || layout_job_declined(job) || engine_thread_work() >= job->work_end;
 }
 
 bool layout_job_drive_pending(const LayoutJobDrive *d)
@@ -1287,8 +1281,9 @@ static void lj_contexts_enter_as(const LayoutJob *job, unsigned ctx)
     }
 }
 
-/* Whether `held`, the memo's answer of `q`, is what a job that holds nothing answers in the current context. */
-static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAnswer *held)
+/* Whether `held`, the memo's answer of `q` under node `cost`, is what a job that holds nothing answers in the current
+   context, and in `*costs` whether it costs the same there. */
+static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAnswer *held, LayoutCostNode cost, bool *costs)
 {
     LayoutJob *fresh;
     LayoutJobDrive d;
@@ -1307,6 +1302,7 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
         while (!layout_job_ask(q, &a)) (void)block_flow_drive_deferred(&d);
         layout_job_drive_end(&d);
         same = layout_answer_same(q.kind, held, &a);
+        *costs = layout_cost_under(&job->costs, cost) == layout_cost_under(&fresh->costs, lj_find(fresh, q)->cost);
         fresh->ctx = 0;
         g_entered = job;
         layout_job_discard(fresh);
@@ -1325,6 +1321,7 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
 #if APICLIENT_DEV
     const bool elsewhere = s->ctx == LJ_ANY_CTX && s->at != job->ctx, earlier = s->take != job->takes;
     char abuf[LAYOUT_QUESTION_ASK_CAP];
+    bool costs = false;
     long long n;
 
     if ((!elsewhere && !earlier) || job->checking || APICLIENT_UNPRICED_OPEN() || thread_work_residency_open()) return;
@@ -1334,12 +1331,15 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
     if (q.kind == LAYOUT_Q_BF_WALK || pseudo_element_from(q.element) != NULL || cssom_match_is_building()) return;
     n = elsewhere ? ++g_served_elsewhere : ++g_served_kept;
     if ((n & (n - 1)) != 0) return;
-    DCHECKF(lj_answers_as_fresh(job, q, s->a),
+    DCHECKF(lj_answers_as_fresh(job, q, s->a, s->cost, &costs),
             "%s was answered in sizing context %u %s, and answers otherwise in context %u: %s",
             layout_question_ask(q, abuf, sizeof abuf), s->at,
             elsewhere ? "with no read a context decides" : "for an earlier step", job->ctx,
             elsewhere ? "a read or a write its body made does not call layout_job_context_taint"
                       : "a write of what it reads did not call layout_input_written");
+    DCHECKF(costs, "%s, served, costs what it does not where nothing else was asked before: a charge its computation makes "
+            "depends on what the job held already, or is made in no account of its own (core/layout/layout_cost.h)",
+            layout_question_ask(q, abuf, sizeof abuf));
 #else
     (void)job; (void)q; (void)s;
 #endif
