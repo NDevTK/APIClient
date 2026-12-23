@@ -21,11 +21,13 @@
 #include "core/css/css_length.h"
 #include "core/css/css_property_id.h"
 #include "core/css/css_shorthand.h"
+#include "core/css/css_style_declaration.h"
 #include "core/css/css_time_value.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 
 static JSRuntime *g_rt;
 static JSClassID g_class;              /* CSSTransition's prototype slot; instances are Animation's class */
@@ -80,6 +82,17 @@ static JSValue ct_keys(JSContext *ctx, JSValueConst set)
         JS_DefinePropertyValueUint32(ctx, out, i, JS_AtomToString(ctx, tab[i].atom), JS_PROP_C_W_E);
     JS_FreePropertyEnum(ctx, tab, n);
     return out;
+}
+
+/* Level 2 §3.2's transition generation of the transitions this event starts on the element: one past the last. */
+static void ct_generation_next(JSContext *ctx, JSValueConst rec)
+{
+    JSValue g = ct_get(ctx, rec, "generation");
+    int32_t gen = 0;
+
+    JS_ToInt32(ctx, &gen, g);
+    JS_FreeValue(ctx, g);
+    JS_SetPropertyStr(ctx, rec, "generation", JS_NewInt32(ctx, gen + 1));
 }
 
 static void ct_delete(JSContext *ctx, JSValueConst set, const char *k)
@@ -138,41 +151,29 @@ static double ct_combined(const CtLists *l, int i, double *duration, double *del
     return fmax(*duration, 0) + *delay;
 }
 
-static void ct_match_one(JSContext *ctx, JSValueConst match, const char *prop, int i)
-{
-    if (css_computed_models(prop) && css_interpolation_property_interpolable(prop))
-        JS_SetPropertyStr(ctx, match, prop, JS_NewInt32(ctx, i));
-}
-
-/* Level 1 §3's matching transition-property value of every longhand, as property -> item index: the last item
-   naming it (Level 1 §2.1: `all` names every property, a shorthand its longhands). A longhand whose items all
-   have a combined duration of 0s or less is left out, since no transition can start from it, as is one Chrome
-   does not interpolate, which is never transitionable without `allow-discrete`.
+/* Level 1 §3's matching transition-property value of `prop` as its item's index, or -1: the last item naming it (Level 1
+   §2.1: `all` names every property, a shorthand its longhands). An item with a combined duration of 0s or less is left
+   out, since no transition can start from it.
    Named residual. Not covered: a discrete property with `allow-discrete`, and a custom property. Next diff:
    discrete transitions (Level 2 §2.5 "The transition-behavior Property"). Its absence shows as no CSSTransition
-   for such a property. OWNED. */
-static JSValue ct_match(JSContext *ctx, const CtLists *l)
+   for such a property. */
+static int ct_matching(const CtLists *l, const char *prop)
 {
-    JSValue match = JS_NewObjectProto(ctx, JS_NULL);
     int i;
-    unsigned k, n;
 
-    CHECK(!JS_IsException(match), "an element's matching transition-property values could not be allocated");
-    for (i = 0; i < l->property.n; i++) {
-        const char *item = l->property.v[i], *all;
+    for (i = l->property.n - 1; i >= 0; i--) {
+        const char *item = l->property.v[i];
         const char *const *lh;
         double duration, delay;
+        unsigned n = 0, k;
 
         if (strcmp(item, "none") == 0 || ct_combined(l, i, &duration, &delay) <= 0) continue;
-        if (strcmp(item, "all") == 0) {
-            for (k = 0; (all = css_interpolation_property_at(k)) != NULL; k++) ct_match_one(ctx, match, all, i);
-            continue;
-        }
+        if (strcmp(item, "all") == 0 || strcmp(item, prop) == 0) return i;
         lh = css_shorthand_longhands(item, &n);
-        if (lh == NULL) { ct_match_one(ctx, match, item, i); continue; }
-        for (k = 0; k < n; k++) ct_match_one(ctx, match, lh[k], i);
+        for (k = 0; lh != NULL && k < n; k++)
+            if (strcmp(lh[k], prop) == 0) return i;
     }
-    return match;
+    return -1;
 }
 
 /* `prop`'s computed value on `el` as the text Level 1 §3 compares, a length's being its example, which is what C
@@ -184,58 +185,195 @@ static char *ct_value(lxb_dom_element_t *el, const char *prop)
 
 /* ---- the before-change style ------------------------------------------------------------------------------- */
 
-/* Level 1 §3's before-change style is "the computed values of all properties on the element as of the previous
-   style change event". Only an interpolable longhand starts a transition (ct_match), so an element the event
-   found rendered holds, on its wrapper, the computed value of each longhand css_interpolation_property_at lists
-   and this engine computes (empty for one it does not), in that order, each preceded by CT_FIELD: a control
-   character CSSOM's serialize a string escapes, so no computed value holds it. The text is written only when it
-   changed, so an event writes the elements whose values it changed. */
+/* Level 1 §3's before-change style is "the computed values of all properties on the element as of the previous style
+   change event". Only an interpolable longhand starts a transition, so an element the event found rendered holds, on its
+   wrapper, one text of the longhands css_interpolation_property_at lists that this engine computes: in that order, a field
+   per property whose value its declarations and its inheritance decide. A property with no field is one that is not
+   inherited and that nothing on the element declares, whose value is the initial one computed
+   (css_cascade_pass_initial_box).
+   A field is CT_FIELD, the property's index in two digits of base 64, and the computed value as CSSOM serializes it;
+   CT_FIELD is a control character CSSOM's serialize a string escapes, so no value holds it. */
 #define CT_FIELD '\x1f'
+#define CT_DIGIT '0'
 
-/* The before-change style text this event leaves for `el`. OWNED. */
-static char *ct_style_text(lxb_dom_element_t *el)
+/* A set of the listed properties, by index. */
+typedef struct { uint64_t w[CSS_INTERPOLATION_WORDS]; } CtSet;
+
+static void ct_set_add(CtSet *s, size_t k) { s->w[k / 64] |= UINT64_C(1) << (k % 64); }
+static bool ct_set_has(const CtSet *s, size_t k) { return (s->w[k / 64] >> (k % 64)) & 1u; }
+
+static bool ct_set_empty(const CtSet *s)
 {
-    size_t len = 0, cap = 1024, k, n;
-    char *out = malloc(cap);
-    const char *p;
+    size_t i;
 
-    CHECK(out != NULL, "CSS Transitions: OOM taking an element's before-change style");
-    for (k = 0; (p = css_interpolation_property_at(k)) != NULL; k++) {
-        char *v = css_computed_models(p) ? ct_value(el, p) : NULL;
-
-        n = v != NULL ? strlen(v) : 0;
-        DCHECKF(v == NULL || strchr(v, CT_FIELD) == NULL, "`%s` computed to a value holding the field separator", p);
-        if (len + n + 2 > cap) {
-            cap = (len + n + 2) * 2;
-            out = realloc(out, cap);
-            CHECK(out != NULL, "CSS Transitions: OOM taking an element's before-change style");
-        }
-        out[len++] = CT_FIELD;
-        if (n) memcpy(out + len, v, n);
-        len += n;
-        free(v);
-    }
-    out[len] = '\0';
-    return out;
+    for (i = 0; i < CSS_INTERPOLATION_WORDS; i++)
+        if (s->w[i] != 0) return false;
+    return true;
 }
 
-/* Field `k` of a before-change style text, which holds one per listed property. OWNED. */
-static char *ct_style_field(const char *style, int k)
-{
-    const char *f = style, *end;
-    char *v;
-    int i;
+typedef struct { char *v; size_t n, cap; } CtText;
 
-    DCHECK(k >= 0, "a before-change value was asked for a property that does not interpolate");
-    for (i = 0; i <= k; i++) {
-        f = strchr(f, CT_FIELD);
-        DCHECKF(f != NULL, "a before-change style text holds fewer fields than property %d needs", k);
-        f++;
+static void ct_text_put(CtText *t, const char *v, size_t n)
+{
+    if (t->n + n + 1 > t->cap) {
+        t->cap = (t->n + n + 1) * 2;
+        t->v = realloc(t->v, t->cap);
+        CHECK(t->v != NULL, "CSS Transitions: OOM taking an element's before-change style");
     }
-    end = strchr(f, CT_FIELD);
-    v = end != NULL ? strndup(f, (size_t)(end - f)) : strdup(f);
-    CHECK(v != NULL, "CSS Transitions: OOM reading a before-change value");
-    return v;
+    memcpy(t->v + t->n, v, n);
+    t->n += n;
+    t->v[t->n] = '\0';
+}
+
+/* A field of a style text: its property's index and its value, `n` bytes, borrowed. */
+typedef struct { size_t at; const char *v; size_t n; } CtField;
+
+/* Reads the field `*p` stands at and moves past it; false at the text's end. */
+static bool ct_field_next(const char **p, CtField *f)
+{
+    const char *s = *p;
+
+    if (*s == '\0') return false;
+    DCHECK(s[0] == CT_FIELD && s[1] >= CT_DIGIT && s[2] >= CT_DIGIT, "a before-change style text is not a run of fields");
+    f->at = (size_t)(s[1] - CT_DIGIT) * 64 + (size_t)(s[2] - CT_DIGIT);
+    f->v = s + 3;
+    f->n = strcspn(f->v, "\x1f");
+    *p = f->v + f->n;
+    return true;
+}
+
+static void ct_field_put(CtText *t, const CtField *f)
+{
+    const char head[3] = { CT_FIELD, (char)(CT_DIGIT + f->at / 64), (char)(CT_DIGIT + f->at % 64) };
+
+    ct_text_put(t, head, sizeof head);
+    ct_text_put(t, f->v, f->n);
+}
+
+/* The listed property whose computed value reads the undeclared property's own neighbour `name`: css-backgrounds-3 §3.3's
+   border widths are 0 under a style of `none`, and a `font-size` a generic family sets reads `font-family`. NULL for a
+   property no other reads. */
+static const char *ct_reader_of(const char *name)
+{
+    static const char *const READS[][2] = {
+        { "border-top-style", "border-top-width" },       { "border-right-style", "border-right-width" },
+        { "border-bottom-style", "border-bottom-width" }, { "border-left-style", "border-left-width" },
+        { "font-family", "font-size" },
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof READS / sizeof READS[0]; i++)
+        if (strcmp(READS[i][0], name) == 0) return READS[i][1];
+    return NULL;
+}
+
+/* The listed properties whose value on `el` its own declarations decide. */
+static void ct_declared(lxb_dom_element_t *el, CtSet *own)
+{
+    const char *name;
+    uint32_t at = 0;
+
+    while (cssom_cascaded_next(el, &at, &name)) {
+        const char *reader = ct_reader_of(name);
+        int k = css_interpolation_property_index(name);
+
+        if (k >= 0 && css_computed_models(name)) ct_set_add(own, (size_t)k);
+        if (reader != NULL) ct_set_add(own, (size_t)css_interpolation_property_index(reader));
+    }
+}
+
+/* The before-change style text this event leaves for `el`, whose parent element on the flattened tree holds `parent`, or NULL
+   where it holds none: an inherited property nothing on `el` declares has the parent's field. OWNED. */
+static char *ct_style_text(lxb_dom_element_t *el, const char *parent)
+{
+    CtText t = { NULL, 0, 0 };
+    CtSet own = { { 0 } };
+    CtField up = { 0 }, f;
+    const char *p, *name;
+    bool more;
+
+    ct_declared(el, &own);
+    for (f.at = 0; parent == NULL && (name = css_interpolation_property_at(f.at)) != NULL; f.at++)
+        if (css_computed_models(name) && css_property_id_inherited(css_property_id_of(name))) ct_set_add(&own, f.at);
+    p = parent != NULL ? parent : "";
+    more = ct_field_next(&p, &up);
+    ct_text_put(&t, "", 0);
+    for (f.at = 0; (name = css_interpolation_property_at(f.at)) != NULL; f.at++) {
+        while (more && up.at < f.at) more = ct_field_next(&p, &up);
+        if (ct_set_has(&own, f.at)) {
+            char *v = ct_value(el, name);
+
+            f.v = v;
+            f.n = strlen(v);
+            DCHECKF(strchr(v, CT_FIELD) == NULL, "`%s` computed to a value holding the field separator", name);
+            ct_field_put(&t, &f);
+            free(v);
+        } else if (more && up.at == f.at && css_property_id_inherited(css_property_id_of(name))) {
+            ct_field_put(&t, &up);
+        }
+    }
+    return t.v;
+}
+
+/* The value of the listed property `k` in the style text `style` of `el`. OWNED. */
+static char *ct_style_value(lxb_dom_element_t *el, const char *style, size_t k)
+{
+    const char *p = style, *name = css_interpolation_property_at(k);
+    CtField f;
+    char *v;
+
+    while (ct_field_next(&p, &f)) {
+        if (f.at != k) continue;
+        v = strndup(f.v, f.n);
+        CHECK(v != NULL, "CSS Transitions: OOM reading a before-change value");
+        return v;
+    }
+    DCHECKF(!css_property_id_inherited(css_property_id_of(name)), "a before-change style holds no value of `%s`, which is "
+            "inherited", name);
+    return ct_value(css_cascade_pass_initial_box(el), name);
+}
+
+/* Adds the properties whose field differs between the texts `a` and `b`, or that one of them has none of. */
+static void ct_style_differs(const char *a, const char *b, CtSet *out)
+{
+    CtField x, y;
+    bool in_a = ct_field_next(&a, &x), in_b = ct_field_next(&b, &y);
+
+    while (in_a || in_b) {
+        bool take_a = in_a && (!in_b || x.at <= y.at), take_b = in_b && (!in_a || y.at <= x.at);
+
+        if (!take_a || !take_b || x.n != y.n || memcmp(x.v, y.v, x.n) != 0) ct_set_add(out, take_a ? x.at : y.at);
+        if (take_a) in_a = ct_field_next(&a, &x);
+        if (take_b) in_b = ct_field_next(&b, &y);
+    }
+}
+
+/* A dev build reads every listed property of the first, second, fourth, ... element an event updates and compares: a computed
+   value that depends on another property of its element, which ct_reader_of does not name, shows here. */
+static void ct_style_check(lxb_dom_element_t *el, const char *style)
+{
+#if APICLIENT_DEV
+    STATIC_INSTRUMENT static unsigned long long n;
+    const char *name;
+    size_t k;
+
+    n++;
+    if ((n & (n - 1)) != 0) return;
+    APICLIENT_UNPRICED_BLOCK
+        for (k = 0; (name = css_interpolation_property_at(k)) != NULL; k++) {
+            char *now, *held;
+
+            if (!css_computed_models(name)) continue;
+            now = ct_value(el, name);
+            held = ct_style_value(el, style, k);
+            DCHECKF(strcmp(now, held) == 0, "a before-change style says `%s: %s` where the element computes `%s`: name what "
+                    "the value reads in ct_reader_of", name, held, now);
+            free(now);
+            free(held);
+        }
+#else
+    (void)el; (void)style;
+#endif
 }
 
 /* The before-change style `wrap` holds, or NULL for an element the previous event did not find rendered in the
@@ -480,7 +618,7 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb
             JS_ToInt32(ctx, &gen, g);
             JS_FreeValue(ctx, g);
             ct_delete(ctx, completed, prop);
-            JS_SetPropertyStr(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, b, after, gen, b, 1));
+            ct_run(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, b, after, gen, b, 1));
         } else if (c != NULL && strcmp(c, after) != 0) {
             ct_delete(ctx, completed, prop);
         }
@@ -498,8 +636,8 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb
     JS_FreeValue(ctx, running);
 }
 
-/* Adds every key of `set` to `into` (property -> -1) that `into` does not hold. */
-static void ct_union(JSContext *ctx, JSValueConst into, JSValueConst set)
+/* Adds the properties a record's set holds. */
+static void ct_set_add_keys(JSContext *ctx, CtSet *into, JSValueConst set)
 {
     JSValue keys = ct_keys(ctx, set), len = JS_GetPropertyStr(ctx, keys, "length");
     uint32_t n = 0, i;
@@ -507,10 +645,14 @@ static void ct_union(JSContext *ctx, JSValueConst into, JSValueConst set)
     JS_ToUint32(ctx, &n, len);
     for (i = 0; i < n; i++) {
         JSValue k = JS_GetPropertyUint32(ctx, keys, i);
-        JSAtom a = JS_ValueToAtom(ctx, k);
+        const char *p = JS_ToCString(ctx, k);
+        int at;
 
-        if (JS_HasProperty(ctx, into, a) == 0) JS_SetProperty(ctx, into, a, JS_NewInt32(ctx, -1));
-        JS_FreeAtom(ctx, a);
+        CHECK(p != NULL, "CSS Transitions: OOM reading a transition's property");
+        at = css_interpolation_property_index(p);
+        DCHECKF(at >= 0, "an element's transitions name `%s`, which does not interpolate", p);
+        ct_set_add(into, (size_t)at);
+        JS_FreeCString(ctx, p);
         JS_FreeValue(ctx, k);
     }
     JS_FreeValue(ctx, len);
@@ -631,11 +773,12 @@ void css_transitions_update_unrendered(lxb_dom_element_t *el)
 void css_transitions_update(lxb_dom_element_t *el)
 {
     JSContext *ctx = ct_realm(el);
-    JSValue wrap, rec, match, keys = JS_UNDEFINED, len = JS_UNDEFINED, running = JS_UNDEFINED;
-    const char *held;
+    JSValue wrap, rec;
+    lxb_dom_element_t *parent;
+    JSValueConst up;
+    const char *held, *inherited = NULL;
     char *style;
-    CtLists l;
-    uint32_t n = 0, i;
+    CtSet asked = { { 0 } };
 
     DCHECK(g_rt != NULL, "an element's CSS transitions were updated before CSSTransition was declared");
     DCHECK(!css_cascade_pass_transitions_apply(), "an element's CSS transitions were updated from a cascade that "
@@ -644,79 +787,63 @@ void css_transitions_update(lxb_dom_element_t *el)
         css_transitions_update_unrendered(el);
         return;
     }
+    /* The parent was updated before `el` in tree order; one the event does not walk (a slot) holds no style. */
+    parent = css_parent_element(el);
+    up = parent != NULL ? node_wrap_peek(lxb_dom_interface_node(parent)) : JS_UNDEFINED;
+    if (JS_IsObject(up)) inherited = ct_style_held(ctx, up);
     wrap = node_wrap(ctx, lxb_dom_interface_node(el));
     rec = ct_record(ctx, wrap, false);
     held = ct_style_held(ctx, wrap);
-    style = ct_style_text(el);
-    css_computed_list(el, "transition-property", &l.property);
-    css_computed_list(el, "transition-duration", &l.duration);
-    css_computed_list(el, "transition-timing-function", &l.timing);
-    css_computed_list(el, "transition-delay", &l.delay);
-    match = ct_match(ctx, &l);
-    if (!JS_IsObject(rec)) {
-        JSValue mk = ct_keys(ctx, match), ml = JS_GetPropertyStr(ctx, mk, "length");
-        uint32_t mn = 0;
+    style = ct_style_text(el, inherited);
+    ct_style_check(el, style);
+    if (held != NULL) ct_style_differs(held, style, &asked);
+    if (JS_IsObject(rec)) {
+        JSValue running = ct_get(ctx, rec, "running"), completed = ct_get(ctx, rec, "completed");
 
-        JS_ToUint32(ctx, &mn, ml);
-        JS_FreeValue(ctx, ml);
-        JS_FreeValue(ctx, mk);
-        /* Most elements carry the initial `all 0s` and hold no record. */
-        if (mn == 0) {
-            JS_FreeValue(ctx, match);
-            css_computed_list_free(&l.property);
-            css_computed_list_free(&l.duration);
-            css_computed_list_free(&l.timing);
-            css_computed_list_free(&l.delay);
-            goto out;
-        }
-        rec = ct_record(ctx, wrap, true);
-    }
-    running = ct_get(ctx, rec, "running");
-    {
-        JSValue completed = ct_get(ctx, rec, "completed"), g = ct_get(ctx, rec, "generation");
-        int32_t gen = 0;
-
-        ct_union(ctx, match, running);
-        ct_union(ctx, match, completed);
+        ct_set_add_keys(ctx, &asked, running);
+        ct_set_add_keys(ctx, &asked, completed);
         JS_FreeValue(ctx, completed);
-        /* Level 2 §3.2: the generation a transition this event starts carries, one past the last. */
-        JS_ToInt32(ctx, &gen, g);
-        JS_FreeValue(ctx, g);
-        JS_SetPropertyStr(ctx, rec, "generation", JS_NewInt32(ctx, gen + 1));
+        JS_FreeValue(ctx, running);
     }
-    keys = ct_keys(ctx, match);
-    len = JS_GetPropertyStr(ctx, keys, "length");
-    JS_ToUint32(ctx, &n, len);
-    for (i = 0; i < n; i++) {
-        JSValue k = JS_GetPropertyUint32(ctx, keys, i), ix;
-        const char *p = JS_ToCString(ctx, k);
-        int at = css_interpolation_property_index(p);
-        char *after = ct_style_field(style, at), *b = held != NULL ? ct_style_field(held, at) : NULL;
-        int32_t idx = -1;
+    /* Level 1 §3 decides nothing for a property whose value did not change and that has neither a running nor a completed
+       transition. */
+    if (!ct_set_empty(&asked)) {
+        const char *p;
+        CtLists l;
+        size_t k;
 
-        ix = ct_get(ctx, match, p);
-        JS_ToInt32(ctx, &idx, ix);
-        JS_FreeValue(ctx, ix);
-        DCHECKF(after[0] != '\0', "`%s`, which a transition names, computed to no value", p);
-        ct_property(ctx, wrap, rec, el, &l, p, b, after, idx);
-        free(b);
-        free(after);
-        JS_FreeCString(ctx, p);
-        JS_FreeValue(ctx, k);
+        css_computed_list(el, "transition-property", &l.property);
+        css_computed_list(el, "transition-duration", &l.duration);
+        css_computed_list(el, "transition-timing-function", &l.timing);
+        css_computed_list(el, "transition-delay", &l.delay);
+        if (JS_IsObject(rec)) ct_generation_next(ctx, rec);
+        for (k = 0; (p = css_interpolation_property_at(k)) != NULL; k++) {
+            char *before, *after;
+            int idx;
+
+            if (!ct_set_has(&asked, k)) continue;
+            idx = ct_matching(&l, p);
+            if (!JS_IsObject(rec)) {
+                if (idx < 0) continue;
+                rec = ct_record(ctx, wrap, true);
+                ct_generation_next(ctx, rec);
+            }
+            before = held != NULL ? ct_style_value(el, held, k) : NULL;
+            after = ct_value(el, p);
+            ct_property(ctx, wrap, rec, el, &l, p, before, after, idx);
+            free(before);
+            free(after);
+        }
+        css_computed_list_free(&l.property);
+        css_computed_list_free(&l.duration);
+        css_computed_list_free(&l.timing);
+        css_computed_list_free(&l.delay);
     }
-    JS_FreeValue(ctx, match);
-    css_computed_list_free(&l.property);
-    css_computed_list_free(&l.duration);
-    css_computed_list_free(&l.timing);
-    css_computed_list_free(&l.delay);
-out:
     /* The after-change style is the next event's before-change style. */
-    if (style != NULL && (held == NULL || strcmp(held, style) != 0)) ct_style_hold(ctx, wrap, style);
+    if (held == NULL || strcmp(held, style) != 0) ct_style_hold(ctx, wrap, style);
     free(style);
     JS_FreeCString(ctx, held);
-    JS_FreeValue(ctx, len);
-    JS_FreeValue(ctx, keys);
-    JS_FreeValue(ctx, running);
+    JS_FreeCString(ctx, inherited);
     JS_FreeValue(ctx, rec);
     JS_FreeValue(ctx, wrap);
 }

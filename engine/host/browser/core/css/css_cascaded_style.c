@@ -337,6 +337,18 @@ static void csd_resolve_grouped(CssCascadedStyle *s)
     s->phase = CSD_RESOLVED;
 }
 
+/* Runs phase two where no grouped property was asked yet. The record keeps what the pairing writes, whichever layout body asks
+   first. */
+static void csd_settle_grouped(CssCascadedStyle *s)
+{
+    LayoutJobCommit commit;
+
+    if (s->phase != CSD_UNGROUPED_DONE) return;
+    layout_job_commit_begin(&commit, NULL, NULL);
+    csd_resolve_grouped(s);
+    layout_job_commit_end(&commit);
+}
+
 static const CsdValue *csd_resolved(CssCascadedStyle *s, const char *name)
 {
     bool physical, grouped;
@@ -351,14 +363,7 @@ static const CsdValue *csd_resolved(CssCascadedStyle *s, const char *name)
             "`%s`'s cascaded value was asked while its element's logical groups are being paired. css-logical-1 "
             "§4 asks only `writing-mode`, `direction` and `text-orientation` mid-pairing, and those are in no "
             "group, so this is a pairing step that reads its own element's unfinished answers", name);
-    if (grouped && s->phase == CSD_UNGROUPED_DONE) {
-        LayoutJobCommit commit;
-
-        /* The record keeps what the pairing writes, whichever layout body asks first. */
-        layout_job_commit_begin(&commit, NULL, NULL);
-        csd_resolve_grouped(s);
-        layout_job_commit_end(&commit);
-    }
+    if (grouped) csd_settle_grouped(s);
     i = csd_probe(s->tab, s->tab_cap, name);
     return &s->tab[i];
 }
@@ -366,6 +371,21 @@ static const CsdValue *csd_resolved(CssCascadedStyle *s, const char *name)
 const char *css_cascaded_style_value(CssCascadedStyle *s, const char *name)
 {
     return csd_resolved(s, name)->value;
+}
+
+bool css_cascaded_style_next(CssCascadedStyle *s, uint32_t *at, const char **name)
+{
+    DCHECK(s != NULL && at != NULL && name != NULL && (s->phase == CSD_UNGROUPED_DONE || s->phase == CSD_RESOLVED),
+           "an element's cascaded values were enumerated while they were being resolved");
+    csd_settle_grouped(s);
+    while (*at < s->tab_cap) {
+        const CsdValue *v = &s->tab[(*at)++];
+
+        if (v->name == NULL || v->value == NULL) continue;
+        *name = v->name;
+        return true;
+    }
+    return false;
 }
 
 bool css_cascaded_style_from_author(CssCascadedStyle *s, const char *name)
