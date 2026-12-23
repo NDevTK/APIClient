@@ -969,10 +969,10 @@ impl EngineProcess {
         self.unit_call(Call::WatchProof(marker.as_bytes().to_vec()))
     }
 
-    /// The root document is the recorded reply to a navigation another document began, whose request `differs` from the
-    /// attacker's own open of the address (solver/attack.h's attack_set_navigated). After `qjs_init` and before `qjs_begin`.
-    pub fn qjs_set_navigated(&mut self, differs: &str) -> Result<(), EngineFailure> {
-        self.unit_call(Call::SetNavigated(differs.as_bytes().to_vec()))
+    /// How the server was `seen` to tell the root document's load from an attack's open of it (solver/attack.h's
+    /// attack_set_seen). After `qjs_init` and before `qjs_begin`.
+    pub fn qjs_set_seen(&mut self, seen: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SetSeen(seen.as_bytes().to_vec()))
     }
 
     /// The `data-intent` the person's newest act hit, empty for none: the element of the zone's chrome document

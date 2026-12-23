@@ -50,7 +50,7 @@ enum {
     K_PERSON_LEAVE, K_SET_REPLAYS_PERSON, K_PERSON_ACT, K_PERSON_ENDED, K_PERSON_NAVIGATE, K_PERSON_DISPLAY,
     K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED, K_PERSON_WHEEL, K_PAINT_SERIAL,
     K_PERSON_FRAGMENT, K_WATCH_PROOF,
-    K_PERSON_MOVE_WAITING, K_PARK_ROOM, K_PERSON_COMMAND, K_SET_NAVIGATED,
+    K_PERSON_MOVE_WAITING, K_PARK_ROOM, K_PERSON_COMMAND, K_SET_SEEN,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -738,7 +738,7 @@ int engine_process_main(void)
         }
         case K_PERSON_FRAGMENT: qjs_person_fragment(take_str(&c, "the person's fragment address")); answer_unit(); break;
         case K_PERSON_COMMAND: qjs_person_command(take_str(&c, "the person's command")); answer_unit(); break;
-        case K_SET_NAVIGATED: qjs_set_navigated(take_str(&c, "how the root was navigated to")); answer_unit(); break;
+        case K_SET_SEEN: qjs_set_seen(take_str(&c, "how the root was asked for")); answer_unit(); break;
         case K_WATCH_PROOF: qjs_watch_proof(take_str(&c, "a proof's marker")); answer_unit(); break;
         case K_PERSON_KEY: {
             int pressed = take_flag(&c, "the person's key's pressed flag");

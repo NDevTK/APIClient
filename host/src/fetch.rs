@@ -117,31 +117,23 @@ pub struct FetchRequest {
     pub asks_redirects: bool,
 }
 
-/// The person's newest load of a top-level document by GET: its request, and where a document of the person's began it,
-/// the headers in which it differs from the attacker's own open of the address.
+/// The newest load of a top-level document by GET that was not an attack's own open of the address.
 #[derive(Clone)]
-pub struct PersonNavigation {
-    pub request: FetchRequest,
-    pub differs: Option<Vec<HeaderDiffers>>,
+pub struct Navigation {
+    /// The request, where the person's world made it.
+    pub person: Option<FetchRequest>,
+    pub outside: Vec<OutsideHeader>,
 }
 
-/// A request header field the person's navigation sent with another value than an attack's open sends: `None` for a field
-/// not sent, a `Cookie` by its cookies' names. `varies` says that the response's `Vary` names it (RFC 9110 §12.5.5 Vary), so
-/// that the server itself says its answer may be another.
+/// A request header field by which the server was seen to tell the load from an attack's: one the reply's `Vary` names (RFC
+/// 9110 §12.5.5 Vary), or `Cookie`, as the names of the cookies. `opened` and `framed` are what the attacker's page sends when
+/// it opens the address and when it frames it; None for a field not sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HeaderDiffers {
-    pub name: &'static str,
+pub struct OutsideHeader {
+    pub name: String,
     pub sent: Option<String>,
     pub opened: Option<String>,
-    pub varies: bool,
-}
-
-/// `differs` as solver/attack.h's attack_set_navigated takes it.
-pub fn differs_text(differs: &[HeaderDiffers]) -> String {
-    let rows = differs.iter().map(|d| {
-        serde_json::json!({"name": d.name, "sent": d.sent, "opened": d.opened, "varies": d.varies})
-    });
-    serde_json::Value::Array(rows.collect()).to_string()
+    pub framed: Option<String>,
 }
 
 /// A reply the engine reads: the final response, its URL list, its filtered type and computed MIME type.
@@ -940,8 +932,8 @@ pub struct ZoneFetch {
     refused_revision: u64,
     next: u64,
     fetches: BTreeMap<FetchId, Fetch>,
-    /// The person's top-level documents by the response's address, without its fragment.
-    navigations: HashMap<String, PersonNavigation>,
+    /// Top-level documents by the response's address, without its fragment.
+    navigations: HashMap<String, Navigation>,
     /// The sends out, by the network process's id.
     sends: HashMap<u64, Out>,
     /// Exchanges waiting on a key another observed send is writing.
@@ -987,50 +979,73 @@ impl ZoneFetch {
         }
     }
 
-    /// The person's newest load of the document at `address`, a parsed URL, or None where they loaded none.
-    pub fn person_navigation(&self, address: &str) -> Option<&PersonNavigation> {
+    /// The newest load of the document at `address`, a parsed URL, that was not an attack's open, or None for none.
+    pub fn navigation(&self, address: &str) -> Option<&Navigation> {
         self.navigations.get(&without_fragment(address))
     }
 
-    /// How the request of `f`'s hop `h`, whose reply has stored no cookie yet, differs from an attack's open: a cross-site
-    /// navigation with no referrer, by a click, which sends no `SameSite=Strict` cookie (RFC 6265bis-22 §5.8.3 Retrieval
-    /// Algorithm). `varies` is the reply's to say.
-    fn differs_from_open(&mut self, f: &Fetch, h: &Hop) -> Vec<HeaderDiffers> {
-        let names = |c: Vec<Vec<u8>>| {
-            let c: Vec<String> = c.iter().map(|n| isomorphic(n)).collect();
-            (!c.is_empty()).then(|| c.join("; "))
-        };
-        let mut cookies = |same_site: bool| {
-            let mut f = f.clone();
-            f.hop = Some(Hop {
-                same_site,
-                ..h.clone()
-            });
-            names(f.cookie_names(&mut self.jar))
-        };
-        let sent_site = h
-            .fetch_metadata
-            .iter()
-            .find(|(n, _)| *n == "Sec-Fetch-Site")
-            .map(|(_, v)| v.clone());
-        [
-            ("Referer", h.referer.clone(), None),
-            (
-                "Sec-Fetch-Site",
-                sent_site.clone(),
-                sent_site.as_ref().map(|_| "cross-site".to_owned()),
-            ),
-            ("Cookie", cookies(h.same_site), cookies(false)),
-        ]
-        .into_iter()
-        .filter(|(_, sent, opened)| sent != opened)
-        .map(|(name, sent, opened)| HeaderDiffers {
-            name,
-            sent,
-            opened,
-            varies: false,
+    /// Whether the egress policy lets the tool ask for `address` as an attack opens it.
+    pub fn asks_outside(&mut self, address: &str) -> bool {
+        Url::parse(address).is_ok_and(|u| {
+            let mut f = Fetch::new(crate::pay::outside_request(address, "document"), None, u);
+            self.hop_facts(&mut f)
+                .is_ok_and(|(h, _)| h.refusal.is_none())
         })
-        .collect()
+    }
+
+    /// The header fields of `f`'s hop as it leaves now, its cookies by their names.
+    fn fields_sent(&mut self, f: &Fetch) -> BTreeMap<String, String> {
+        let mut sent: BTreeMap<String, String> = f
+            .composed(None, &[])
+            .headers
+            .iter()
+            .map(|(n, v)| (isomorphic(n), isomorphic(v)))
+            .collect();
+        let cookies: Vec<String> = f
+            .cookie_names(&mut self.jar)
+            .iter()
+            .map(|n| isomorphic(n))
+            .collect();
+        if !cookies.is_empty() {
+            sent.insert("Cookie".to_owned(), cookies.join("; "));
+        }
+        sent
+    }
+
+    /// The header fields in which the request of `f`'s hop `h`, whose reply has stored no cookie yet, differs from the ones the
+    /// attacker's page makes for the address. Whether a click made the navigation (`Sec-Fetch-User`) is the attack's to choose.
+    fn differs_outside(&mut self, f: &Fetch, h: &Hop) -> Vec<OutsideHeader> {
+        let mut own = f.clone();
+        own.hop = Some(h.clone());
+        let sent = self.fields_sent(&own);
+        let mut outside = |destination: &str| {
+            let r = crate::pay::outside_request(h.current.as_str(), destination);
+            let top = (destination != "document").then(|| crate::pay::ATTACKER_SITE.to_owned());
+            let mut f = Fetch::new(r, top, h.current.clone());
+            let Ok((hop, _)) = self.hop_facts(&mut f) else {
+                return BTreeMap::new();
+            };
+            f.hop = Some(hop);
+            self.fields_sent(&f)
+        };
+        let (opened, framed) = (outside("document"), outside("iframe"));
+        let names: BTreeSet<&String> = sent
+            .keys()
+            .chain(opened.keys())
+            .chain(framed.keys())
+            .filter(|n| *n != "Sec-Fetch-User")
+            .collect();
+        let of = |m: &BTreeMap<String, String>, n: &str| m.get(n).cloned();
+        names
+            .into_iter()
+            .map(|n| OutsideHeader {
+                name: n.clone(),
+                sent: of(&sent, n),
+                opened: of(&opened, n),
+                framed: of(&framed, n),
+            })
+            .filter(|d| d.sent != d.opened || d.sent != d.framed)
+            .collect()
     }
 
     /// The [URL, set-cookie-string] pairs (JSON) of what a document at `url` may see of the store (cookie_jar's
@@ -2134,10 +2149,13 @@ impl ZoneFetch {
         let how = f.how;
         let grants = f.grants_text();
         let h = f.hop.take().expect("an answered hop is the fetch's hop");
-        let by_person = f.r.asker == Asker::Instance(Role::Person)
-            && f.r.destination == "document"
-            && f.method == "GET";
-        let differs = (by_person && f.r.client.is_some()).then(|| self.differs_from_open(f, &h));
+        let by_person = f.r.asker == Asker::Instance(Role::Person);
+        // A load answered from a record says nothing new of the server, and an attack's own open differs in nothing.
+        let outside = (f.r.destination == "document"
+            && f.method == "GET"
+            && (by_person || network.is_some())
+            && !crate::pay::from_outside(&f.r))
+        .then(|| self.differs_outside(f, &h));
         // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
         if let (true, Some(reply)) = (h.include_credentials, &network) {
             for c in reply
@@ -2330,24 +2348,14 @@ impl ZoneFetch {
             });
         }
         let computed_type = computed_type(&headers, &reply.body);
-        if by_person {
-            let differs = differs.map(|rows| {
-                let vary = vary_names(&headers);
-                rows.into_iter()
-                    .map(|d| HeaderDiffers {
-                        varies: vary
-                            .iter()
-                            .any(|v| v == "*" || v.eq_ignore_ascii_case(d.name)),
-                        ..d
-                    })
-                    .collect()
-            });
+        if let Some(mut outside) = outside {
+            let vary = vary_names(&headers);
+            let varies = |n: &str| vary.iter().any(|v| v == "*" || v.eq_ignore_ascii_case(n));
+            outside.retain(|d| d.name == "Cookie" || varies(&d.name));
+            let person = by_person.then(|| f.r.clone());
             self.navigations.insert(
                 without_fragment(current.as_str()),
-                PersonNavigation {
-                    request: f.r.clone(),
-                    differs,
-                },
+                Navigation { person, outside },
             );
         }
         Next::Done(Outcome::Response(Response {
@@ -2841,23 +2849,25 @@ pub(crate) mod tests {
         }
     }
 
-    /// The person's load of a page another page of theirs led to is kept with the request it made, so a solving root that
-    /// makes it again makes the same act, and with what an attack's open would send otherwise.
+    /// The person's load of a page is kept with the request it made, so a solving root that makes it again makes the same act,
+    /// and with the headers by which its server was seen to tell it from the attacker's page's.
     #[test]
-    fn a_navigation_is_re_executed_as_it_was_made() {
+    fn a_load_is_kept_with_what_an_attack_sends_otherwise() {
         let mut z = zone_fetch();
         let at = Url::parse("https://a.test/b?q#here").expect("a URL");
-        let from = Source::Http {
-            same_site: true,
-            top_level_navigation: true,
+        let store = |z: &mut ZoneFetch, c: &[u8]| {
+            let from = Source::Http {
+                same_site: true,
+                top_level_navigation: true,
+            };
+            let _ = z.jar.receive(jar_uri(&at), c, from, now());
         };
-        for c in [&b"strict=1; SameSite=Strict; Secure"[..], b"lax=1; Secure"] {
-            let _ = z.jar.receive(jar_uri(&at), c, from.clone(), now());
-        }
-        let mut r = crate::pay::seed_request(at.as_str(), CacheMode::Default);
-        r.actor = Actor::Page;
-        r.referrer = "https://a.test/a".to_owned();
-        r.client = Some(DocumentRecord {
+        store(&mut z, b"lax=1; Secure");
+        let typed = crate::pay::seed_request(at.as_str(), CacheMode::Default);
+        let mut clicked = typed.clone();
+        clicked.actor = Actor::Page;
+        clicked.referrer = "https://a.test/a".to_owned();
+        clicked.client = Some(DocumentRecord {
             name: "p1".to_owned(),
             url: "https://a.test/a".to_owned(),
             origin: origin_of_url(&at),
@@ -2867,47 +2877,63 @@ pub(crate) mod tests {
                 pinned: false,
             },
         });
-        let asked = |z: &mut ZoneFetch, r: FetchRequest| {
-            let first = Url::parse(&r.url).unwrap();
-            let mut f = Fetch::new(r, None, first);
+        let asked = |z: &mut ZoneFetch, r: &FetchRequest| {
+            let mut f = Fetch::new(r.clone(), None, Url::parse(&r.url).unwrap());
             let Ok((h, _)) = z.hop_facts(&mut f) else {
                 panic!("a navigation was not judged");
             };
             f.hop = Some(h);
             f
         };
-        let mut f = asked(&mut z, r);
-        let mut a = answer(200);
-        a.headers.push(Header {
-            name: b"Vary".to_vec(),
-            value: b"Accept, sec-fetch-site".to_vec(),
-        });
-        let act = f.act();
-        let _ = z.after_actual(&mut f, a, None);
-        let kept = z
-            .person_navigation("https://a.test/b?q")
-            .expect("the person's load was not kept")
-            .clone();
-        let row = |name, sent: &str, opened: Option<&str>, varies| HeaderDiffers {
-            name,
-            sent: Some(sent.to_owned()),
-            opened: opened.map(str::to_owned),
-            varies,
+        let load = |z: &mut ZoneFetch, r: &FetchRequest, vary: &[u8]| {
+            let mut f = asked(z, r);
+            let act = f.act();
+            let mut a = answer(200);
+            a.headers.push(Header {
+                name: b"Vary".to_vec(),
+                value: vary.to_vec(),
+            });
+            let _ = z.after_actual(&mut f, a, None);
+            let kept = z.navigation("https://a.test/b?q").expect("a load is kept");
+            (act, kept.clone())
         };
+        let row = |name: &str, [sent, opened, framed]: [&str; 3]| {
+            let of = |v: &str| (!v.is_empty()).then(|| v.to_owned());
+            OutsideHeader {
+                name: name.to_owned(),
+                sent: of(sent),
+                opened: of(opened),
+                framed: of(framed),
+            }
+        };
+        // A frame loses the cookie a top-level opening keeps, and a header that only differs is nothing the server said.
+        let framed = row("Cookie", ["lax", "lax", ""]);
+        assert_eq!(load(&mut z, &typed, b"Accept").1.outside, [framed]);
+        store(&mut z, b"strict=1; SameSite=Strict; Secure");
+        let (act, kept) = load(&mut z, &clicked, b"Accept, sec-fetch-site, Referer");
+        let site = "cross-site";
         assert_eq!(
-            kept.differs.expect("a page began it"),
+            kept.outside,
             [
-                row("Referer", "https://a.test/a", None, false),
-                row("Sec-Fetch-Site", "same-origin", Some("cross-site"), true),
-                row("Cookie", "strict; lax", Some("lax"), false),
+                row("Cookie", ["lax; strict", "lax", ""]),
+                row("Referer", ["https://a.test/a", "", ""]),
+                row("Sec-Fetch-Site", ["same-origin", site, site]),
             ]
         );
-        let mut again = kept.request;
+        let mut again = kept.person.expect("the person made it");
         again.asker = Role::Solving.into();
         again.actor = Actor::Tool;
         again.driven = Driven::Driven;
-        let g = asked(&mut z, again);
+        let g = asked(&mut z, &again);
         assert!(g.act() == act && g.hop().answerer == Answerer::Tool);
+        assert!(!z.asks_outside(at.as_str()));
+        // The attack's own open is no sighting of the page as another request sees it.
+        let mut own = asked(
+            &mut z,
+            &crate::pay::outside_request("https://a.test/c", "document"),
+        );
+        let _ = z.after_actual(&mut own, answer(200), None);
+        assert!(z.navigation("https://a.test/c").is_none());
     }
 
     /// An act already answered is answered from that record, which states the grant its send relied on: the

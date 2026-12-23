@@ -36,11 +36,13 @@ struct Flow;
    can: `state-not-stated`, a state the payload stands in at a value no step sets whole, or that its store cannot hold;
    `input-not-stated`, an attacker's source the path asks something of that no step sets; and `address-not-openable`, an opened document whose address no attacker opens. `*what` names the state or the address,
    malloc'd. */
-/* This instance's root document answered another document's navigation to it, whose request differs from the attack's own
-   open in `differs`, the zone's JSON array of `{"name":H,"sent":V,"opened":V,"varies":B}`: the header H each of them has (null
-   for none), and whether the response's `Vary` names it. Every open step then claims that the server sends the document there
-   too, and states these as `answeredTo`. Stated before the frontier is seeded; attack_free drops it. */
-void attack_set_navigated(const char *differs);
+/* The root document's load was not an attack's own open of its address, which every open step then says (`"opening":"untried"`).
+   `seen` is how the server was seen to tell the two apart, in the zone's lines: `H<TAB>name<TAB>sent<TAB>opened<TAB>framed`,
+   a header the load had as `sent` and the attacker's page sends as `opened` when it opens the address and as `framed` when it
+   frames it, each empty for none; and `O` where the zone asks the server for the attack's open. An attack that sends such a
+   header otherwise, or that the zone asks for, claims that the server sends the document there too, with those headers as
+   `answeredTo`. Stated before the frontier is seeded; attack_free drops it. */
+void attack_set_seen(const char *seen);
 void attack_free(void);
 const char *attack_unstated(JSContext *ctx, const struct Flow *f, const char *root, char **what);
 /* The record is also a resume recipe across builds: a step names what it delivers by source, component and bytes, and

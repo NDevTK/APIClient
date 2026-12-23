@@ -5,6 +5,7 @@
  * the engine proved, posts the messages it delivered, and composes nothing of its own.
  *
  * A finding is a proof only where these steps and the person's acts alone perform it (attack_unstated). */
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -170,21 +171,82 @@ static void attack_input_check(void *ud, const char *kind, const char *name)
     CHECK(*what, "attack: OOM naming an input no step sets");
 }
 
-/* attack_set_navigated's statement, or NULL. Owned, written once before a flow runs. */
-static char *g_navigated;
+/* attack_set_seen's statement, or NULL. Owned, written once before a flow runs. */
+static char *g_seen;
 
-void attack_set_navigated(const char *differs)
+void attack_set_seen(const char *seen)
 {
-    DCHECK(g_navigated == NULL && differs[0] == '[' && differs[1] == '{',
-           "the navigation the root document answered was stated twice, or with nothing in which it differs");
-    g_navigated = strdup(differs);
-    CHECK(g_navigated != NULL, "attack: OOM keeping how the root document was navigated to");
+    DCHECK(g_seen == NULL, "how the root document was asked for was stated twice");
+    g_seen = strdup(seen);
+    CHECK(g_seen != NULL, "attack: OOM keeping how the root document was asked for");
 }
 
 void attack_free(void)
 {
-    free(g_navigated);
-    g_navigated = NULL;
+    free(g_seen);
+    g_seen = NULL;
+}
+
+/* The tab-separated field `k` of the line at `line`, its length in `*n`. */
+static const char *seen_field(const char *line, int k, size_t *n)
+{
+    for (; k > 0; k--) {
+        line += strcspn(line, "\t\n");
+        CHECK(*line == '\t', "attack: the zone's line of a header has too few fields");
+        line++;
+    }
+    *n = strcspn(line, "\t\n");
+    return line;
+}
+
+/* `key`, a member's key with the comma before it, and its value `v` of `n` bytes, null for none. */
+static void seen_member(JsonBuf *b, const char *key, const char *v, size_t n)
+{
+    char *s = reclaim_strndup(v, n);
+
+    CHECK(s, "attack: OOM reading a header");
+    json_buf_raw(b, key);
+    if (n) json_buf_str(b, s); else json_buf_raw(b, "null");
+    free(s);
+}
+
+/* The headers of g_seen the attacker's page sends otherwise than the load had them, framing the page where `framed` and
+   opening it where not, as `answeredTo`'s members onto `rows`. Whether the server's word for the page is a claim: such a
+   header, or the attack's open being asked of the server. */
+static bool attack_seen_otherwise(bool framed, JsonBuf *rows)
+{
+    bool claim = false, any = false;
+
+    for (const char *l = g_seen ? g_seen : ""; *l; l += strcspn(l, "\n") + 1) {
+        size_t nn, ns, na;
+        const char *name, *sent, *attack;
+        char *own;
+
+        if (*l == 'O') { claim = true; continue; }
+        CHECK(l[0] == 'H' && l[1] == '\t', "attack: the zone stated a line of no known kind");
+        name = seen_field(l, 1, &nn);
+        sent = seen_field(l, 2, &ns);
+        attack = seen_field(l, framed ? 4 : 3, &na);
+        if (ns == na && !memcmp(sent, attack, ns)) continue;
+        claim = true;
+        own = reclaim_strndup(name, nn);
+        CHECK(own, "attack: OOM reading a header");
+        json_buf_raw(rows, any ? ",{" : "{"); json_buf_key(rows, "name"); json_buf_str(rows, own);
+        seen_member(rows, ",\"sent\":", sent, ns);
+        seen_member(rows, ",\"opened\":", attack, na);
+        json_buf_raw(rows, "}");
+        any = true;
+        free(own);
+    }
+    return claim;
+}
+
+/* Whether a message act of the world is posted to the page by a frame's route, so that the attacker's page frames it. */
+static void attack_frames(void *ud, int after, const char *route, const char *origin, const char *owned,
+                          const char *data, const char *frames, const char *windows)
+{
+    (void)after; (void)origin; (void)owned; (void)data; (void)frames; (void)windows;
+    if (!strcmp(route, "frame")) *(bool *)ud = true;
 }
 
 /* The address the attacker opens to reach `ctx`'s document: the one the traversable was opened at, not that of a document
@@ -222,7 +284,8 @@ const char *attack_unstated(JSContext *ctx, const Flow *f, const char *root, cha
 
 char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
 {
-    JsonBuf b = { 0 };
+    JsonBuf b = { 0 }, headers = { 0 };
+    bool framed = false, claim;
     const char *answered = attack_opened_address(ctx);
     AttackOpen o = { .address = reclaim_strdup(answered), .answered = answered };
     char *out;
@@ -238,14 +301,20 @@ char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
     json_buf_raw(&b, "{");
     json_buf_key(&b, "step"); json_buf_str(&b, "open");
     json_buf_raw(&b, ","); json_buf_key(&b, "address"); json_buf_str(&b, o.address);
-    if (g_navigated || attack_moves_path(answered, o.address, f->cand_payload)) {
+    act_list_each_post(f, attack_frames, &framed);
+    claim = attack_seen_otherwise(framed, &headers);
+    if (g_seen) { json_buf_raw(&b, ","); json_buf_key(&b, "opening"); json_buf_str(&b, "untried"); }
+    if (claim || attack_moves_path(answered, o.address, f->cand_payload)) {
         json_buf_raw(&b, ","); json_buf_key(&b, "serverClaim"); json_buf_str(&b, "same-document");
         if (claimed) {
             *claimed = reclaim_strdup(o.address);
             CHECK(*claimed != NULL, "attack: OOM keeping the address a PoC claims the server answers");
         }
     }
-    if (g_navigated) { json_buf_raw(&b, ","); json_buf_key(&b, "answeredTo"); json_buf_raw(&b, g_navigated); }
+    if (claim) {
+        json_buf_raw(&b, ","); json_buf_key(&b, "answeredTo");
+        json_buf_raw(&b, "["); json_buf_splice(&b, &headers); json_buf_raw(&b, "]");
+    }
     if (o.name) { json_buf_raw(&b, ","); json_buf_key(&b, "name"); json_buf_str(&b, o.name); }
     if (o.referrer) { json_buf_raw(&b, ","); json_buf_key(&b, "referrer"); json_buf_str(&b, o.referrer); }
     json_buf_raw(&b, "}");

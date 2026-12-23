@@ -1514,15 +1514,14 @@ QJS_EXPORT void qjs_watch_proof(const char *marker)
     solve_watch_proof(marker);
 }
 
-/* This instance's root document is the reply to a navigation another document began, which the zone answered from its record,
-   and the attacker's own open of the address differs from that request in `differs` (solver/attack.h's
-   attack_set_navigated). Stated after qjs_init and before qjs_begin. */
-QJS_EXPORT void qjs_set_navigated(const char *differs)
+/* This instance's root document was not loaded by an attack's own open of its address, and `seen` is how its server was seen to
+   tell the two apart (solver/attack.h's attack_set_seen). Stated after qjs_init and before qjs_begin. */
+QJS_EXPORT void qjs_set_seen(const char *seen)
 {
     DCHECK(g_ctx != NULL && !g_begun && !g_observed_world,
-           "a navigated root was stated of the person's world, or after its frontier was seeded");
-    CHECK(differs != NULL && *differs, "the zone stated a navigation that differs in nothing");
-    attack_set_navigated(differs);
+           "how a root was asked for was stated of the person's world, or after its frontier was seeded");
+    CHECK(seen != NULL, "the zone stated nothing of how a root was asked for");
+    attack_set_seen(seen);
 }
 
 /* The person pressed (`pressed` 1) or released (0) a key in the window presenting this instance, solver/engine.h's

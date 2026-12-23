@@ -73,8 +73,8 @@ use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Grant, Outcome, Paused, Preview, Response, SentBy,
-    UNASKED_REDIRECT, ZoneFetch, differs_text, header_block, isomorphic, origin_of_url,
-    site_of_origin, site_of_url,
+    UNASKED_REDIRECT, ZoneFetch, header_block, isomorphic, origin_of_url, site_of_origin,
+    site_of_url,
 };
 use crate::gap_list::GapList;
 use crate::level1::{self, Level1, Pick};
@@ -283,6 +283,17 @@ enum Clears {
     Req(u32),
 }
 
+/// Whose request a waiting route's load makes (`load_route`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RouteAsk {
+    /// The attack's own open of a claimed address.
+    Outside,
+    /// The person's navigation from another page, made again.
+    Navigated,
+    /// A person typing the address.
+    Typed,
+}
+
 /// How a document's load ended, as seating reads it: the zone's refusal, Fetch's network error, or the
 /// response's URL, header list and bytes (fetched now, or held from the instance's own load).
 enum Load {
@@ -435,8 +446,8 @@ enum Then {
         address: String,
         record: DocRecord,
         claim: Option<(String, Identity)>,
-        /// How the person's navigation this load re-executes differs from an attack's open (fetch.rs's differs_text).
-        navigated: Option<String>,
+        /// How it is asked for.
+        ask: RouteAsk,
     },
     /// Shows the reply of the person's send of this number in the solver panel's form.
     PersonSend(u64),
@@ -2043,11 +2054,10 @@ pub fn seat_document(
     }
     inst.qjs_set_referenced(referenced)?;
     inst.qjs_set_arrival(arrival)?;
-    // The attacker's site where the person configured none: RFC 2606's `attacker.test`, which no victim lists
-    // and no server answers. Named residual. Not covered: a site the person configures, and its check (one
+    // The attacker's site where the person configured none. Named residual. Not covered: a site the person configures, and its check (one
     // uncredentialed GET of a fresh name under it, no redirect followed). Next diff builds the setting in the
     // host's chrome and that check through the zone's fetch. Its absence shows as every run stating this site.
-    inst.qjs_set_attacker_site(b"attacker.test")?;
+    inst.qjs_set_attacker_site(pay::ATTACKER_SITE.as_bytes())?;
     inst.qjs_set_binary_digest(begin.digest)?;
     for blob in begin.blobs {
         inst.qjs_park_blob_put(blob)?;
@@ -2055,8 +2065,8 @@ pub fn seat_document(
     if let Some(marker) = begin.proof {
         inst.qjs_watch_proof(marker)?;
     }
-    if let Some(differs) = begin.navigated {
-        inst.qjs_set_navigated(differs)?;
+    if let Some(seen) = begin.seen {
+        inst.qjs_set_seen(seen)?;
     }
     inst.qjs_begin(begin.recipes, begin.writer)
 }
@@ -2070,8 +2080,9 @@ pub struct Begin<'a> {
     pub writer: &'a [u8],
     /// The marker of the proof the person opened in the document.
     pub proof: Option<&'a str>,
-    /// How the navigation the document answered differs from an attack's open (pay.rs's Navigated).
-    pub navigated: Option<&'a str>,
+    /// How the server was seen to tell the document's load from an attack's open of it (pay.rs's seen_text); None for a
+    /// document that open loaded.
+    pub seen: Option<&'a str>,
 }
 
 impl<'a> Begin<'a> {
@@ -2083,7 +2094,7 @@ impl<'a> Begin<'a> {
             blobs: &[],
             writer: b"",
             proof: None,
-            navigated: None,
+            seen: None,
         }
     }
 
@@ -2096,7 +2107,7 @@ impl<'a> Begin<'a> {
                 blobs: &r.blobs,
                 writer: r.writer.as_bytes(),
                 proof: None,
-                navigated: None,
+                seen: None,
             },
             None => Begin::fresh(digest),
         }
@@ -4613,8 +4624,8 @@ impl Session {
                         address,
                         record,
                         claim,
-                        navigated,
-                    } => self.seat_route(&name, &address, record, claim, navigated, outcome)?,
+                        ask,
+                    } => self.seat_route(&name, &address, record, claim, ask, outcome)?,
                 }
             }
         }
@@ -4834,7 +4845,8 @@ impl Session {
             header_block,
             body: crate::error_page::document(address, why),
             record: record.clone(),
-            navigated: None,
+            referrer: None,
+            outside: false,
         };
         self.seat_root(&doc, record, Role::Person, false)
     }
@@ -5193,9 +5205,7 @@ impl Session {
             // Named residual. Not covered: the referrer of an entry the person goes back to or reloads, which its
             // document state keeps (HTML §7.4.1.2) and the entries of navigation_controller.rs do not. Next diff keeps
             // it there and sends the request with it. Absence shows as: document.referrer empty after Back.
-            doc.navigated
-                .as_ref()
-                .map_or(&b"-"[..], |n| n.referrer.as_bytes()),
+            doc.referrer.as_ref().map_or(&b"-"[..], |r| r.as_bytes()),
         );
         // An opaque origin's document reads no cookie: HTML §3.1.4 Resource metadata management's cookie getter
         // throws a "SecurityError" DOMException for it.
@@ -5204,6 +5214,9 @@ impl Session {
             Origin::Tuple { .. } => self.zone.document_view_pairs(&doc.url, true),
         };
         let digest = self.digest.clone();
+        let seen = (replays && !doc.outside)
+            .then(|| self.seen_as(&doc.url))
+            .flatten();
         let view = self.view.as_ref().filter(|_| !replays);
         let proof = view
             .and_then(|v| v.proof.as_ref())
@@ -5220,7 +5233,7 @@ impl Session {
             Some(cookies.as_bytes()),
             &Begin {
                 proof: proof.as_deref(),
-                navigated: doc.navigated.as_ref().map(|n| n.differs.as_str()),
+                seen: seen.as_deref(),
                 ..Begin::of(digest.as_bytes(), residue)
             },
         )?;
@@ -5237,6 +5250,14 @@ impl Session {
         if !replays && let Some(v) = &mut self.view {
             v.crashed();
         }
+    }
+
+    /// What a solving instance of the document at `url` is told of how its server tells the load from an attack's open
+    /// (pay.rs's seen_text), or None where no load of it is known.
+    fn seen_as(&mut self, url: &str) -> Option<String> {
+        let outside = self.zone.navigation(url)?.outside.clone();
+        let asked = self.zone.asks_outside(url);
+        Some(pay::seen_text(&outside, asked))
     }
 
     /// The residue kept under `key` for an instance about to be seated, where it is a solving one (`solving`): the
@@ -6440,22 +6461,24 @@ impl Session {
             .remove(&n)
             .expect("a picked route is one still waiting");
         let name = self.route_name(&r.address);
-        // The person's own load of the page is re-executed as it was made, so its record answers it and nothing is sent. A
-        // claimed address is what an attack opens, so it is asked for as a person typing it would.
-        let person = r
-            .claim
-            .is_none()
-            .then(|| self.zone.person_navigation(&r.address).cloned())
-            .flatten();
-        let navigated = person
-            .as_ref()
-            .and_then(|p| p.differs.clone())
-            .filter(|d| !d.is_empty())
-            .map(|d| differs_text(&d));
-        let mut request = person.map_or_else(
-            || pay::seed_request(&r.address, CacheMode::Default),
-            |p| p.request,
-        );
+        // A claimed address is asked for as the attack opens it. The person's own load of a page is made again as it was, so
+        // its record answers it and nothing is sent; any other page is asked for as a person typing its address does.
+        let person = self
+            .zone
+            .navigation(&r.address)
+            .and_then(|n| n.person.clone());
+        let (ask, mut request) = match person {
+            _ if r.claim.is_some() => (
+                RouteAsk::Outside,
+                pay::outside_request(&r.address, "document"),
+            ),
+            Some(p) if p.client.is_some() => (RouteAsk::Navigated, p),
+            Some(p) => (RouteAsk::Typed, p),
+            None => (
+                RouteAsk::Typed,
+                pay::seed_request(&r.address, CacheMode::Default),
+            ),
+        };
         request.provenance = r.provenance;
         request.driven = r.driven;
         request.pinned = r.pinned;
@@ -6467,7 +6490,7 @@ impl Session {
         eprintln!(
             "[host] @ROUTESEED {}",
             serde_json::json!({"from": r.from.0, "issuer": r.issuer, "address": r.address,
-                               "document": name, "fetch": id.number(), "navigated": navigated})
+                               "document": name, "fetch": id.number(), "ask": format!("{ask:?}")})
         );
         self.waiting.insert(
             id,
@@ -6477,7 +6500,7 @@ impl Session {
                 address: r.address,
                 record: r.record,
                 claim: r.claim,
-                navigated,
+                ask,
             },
         );
     }
@@ -6500,7 +6523,7 @@ impl Session {
         address: &str,
         record: DocRecord,
         claim: Option<(String, Identity)>,
-        navigated: Option<String>,
+        ask: RouteAsk,
         outcome: Outcome,
     ) -> Result<(), EngineFailure> {
         if let (Some(c), Outcome::Declined(_)) = (claim, &outcome) {
@@ -6512,7 +6535,8 @@ impl Session {
         };
         match pay::loaded_document(address, name, record, outcome) {
             Ok(mut doc) => {
-                doc.navigated = navigated.map(|differs| pay::Navigated { referrer, differs });
+                doc.referrer = (ask == RouteAsk::Navigated).then_some(referrer);
+                doc.outside = ask == RouteAsk::Outside;
                 let r = doc.record.clone();
                 if r.url != address {
                     self.route_landed.insert(address.to_owned(), r.url.clone());
@@ -7485,6 +7509,7 @@ impl Session {
             d.seated.record.origin.clone(),
         );
         let asked = self.named_by(d.by, &name);
+        let top_level = matches!(d.seated.navigable, Navigable::TopLevel(_));
         // Named residual. Not covered: a page that goes to an origin another instance of its group already hosts, which is
         // seated apart from it: the document it left there, or a popup's or a frame's. Next diff joins it to that
         // instance and has it present the joined document. Absence shows as: a page back at an origin whose popup is still
@@ -7527,6 +7552,9 @@ impl Session {
         let (reporter, known) = self.reporter(&origin);
         // A solving instance of a group re-executing the person's world takes the acts on its documents.
         let replays = !observed && self.replays_person(d.group);
+        let seen = (!observed && top_level)
+            .then(|| self.seen_as(&url))
+            .flatten();
         let seated = learn(&mut process, &known).and_then(|()| {
             if d.presented {
                 process.qjs_set_presented()?;
@@ -7541,7 +7569,10 @@ impl Session {
                 d.referenced,
                 arrival.as_bytes(),
                 d.cookies.as_deref().map(str::as_bytes),
-                &Begin::of(digest.as_bytes(), residue.as_ref()),
+                &Begin {
+                    seen: seen.as_deref(),
+                    ..Begin::of(digest.as_bytes(), residue.as_ref())
+                },
             )
         });
         if let Err(f) = seated {

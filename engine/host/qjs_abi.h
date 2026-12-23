@@ -67,7 +67,7 @@ QJS_EXPORT void qjs_person_fragment(const char *url);
 QJS_EXPORT void qjs_person_command(const char *command);
 /* The person opened a finding's proof here; its marker is watched for (main.c). */
 QJS_EXPORT void qjs_watch_proof(const char *marker);
-QJS_EXPORT void qjs_set_navigated(const char *differs);
+QJS_EXPORT void qjs_set_seen(const char *differs);
 /* The person pressed or released a key in the presenting window (main.c). */
 QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, const char *text, int location,
                                int key_code, int modifiers, int repeat);

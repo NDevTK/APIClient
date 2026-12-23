@@ -364,8 +364,8 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_command(&command);
             Event::Unit
         }
-        Call::SetNavigated(differs) => {
-            inst.qjs_set_navigated(&differs);
+        Call::SetSeen(seen) => {
+            inst.qjs_set_seen(&seen);
             Event::Unit
         }
         Call::WatchProof(marker) => {
