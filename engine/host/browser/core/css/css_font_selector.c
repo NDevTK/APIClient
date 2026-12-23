@@ -113,26 +113,30 @@ static void sel_key(const uint8_t *v, size_t len, char key[65])
 }
 
 /* One step of `file`'s decode, of one rest unit's work, charged at an image's rate: the bytes come out of a deflate or Brotli
-   stream as a PNG's do. The one step that ends the decode with a font makes its face, by its `key`. */
-static FontContainerStatus sel_decode_step(FontContainer *file, char key[65])
+   stream as a PNG's do. */
+static FontContainerStatus sel_decode_step(FontContainer *file)
 {
-    size_t unit = rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES), len;
-    FontContainerStatus st;
-    LayoutJobCommit commit;
-    uint8_t *sfnt;
+    size_t unit = rest_unit_items(REST_UNIT_IMAGE_DECODE_BYTES);
+    FontContainerStatus st = font_container_step(file, unit);
 
-    rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
-    st = font_container_step(file, unit);
     thread_work_charge(THREAD_WORK_IMAGE_DECODE, unit);
-    rest_unit_end();
-    if (st != FONT_CONTAINER_DECODED) return st;
-    sfnt = font_container_take(file, &len);
+    return st;
+}
+
+/* The face of the decoded `file` with its `key`, FONT_ID_NONE where the file holds none. */
+static FontId sel_make_face(FontContainer *file, char key[65])
+{
+    LayoutJobCommit commit;
+    size_t len;
+    uint8_t *sfnt = font_container_take(file, &len);
+    FontId f;
+
     sel_key(sfnt, len, key);
     thread_work_charge(THREAD_WORK_DECODE, len);
     layout_job_commit_begin(&commit, NULL, NULL);
-    if (font_data_web_add(key, sfnt, len) == FONT_ID_NONE) st = FONT_CONTAINER_INVALID;
+    f = font_data_web_add(key, sfnt, len);
     layout_job_commit_end(&commit);
-    return st;
+    return f;
 }
 
 /* The face of `key`, whose file the reply body `body` holds. The table of faces is the process's and the record the path's, so a
@@ -143,18 +147,19 @@ static FontId sel_face(JSContext *ctx, const char *key, JSValueConst body)
     FontId f = font_data_web(key);
     FontContainerStatus st;
     FontContainer *file;
-    char made[65];
+    char made[65] = "";
     size_t n;
 
     if (f != FONT_ID_NONE) return f;
     file = font_container_new(fetch_body_bytes(ctx, body, &n), n);
     thread_work_residency_begin();
-    do st = sel_decode_step(file, made); while (st == FONT_CONTAINER_DECODING);
+    do st = sel_decode_step(file); while (st == FONT_CONTAINER_DECODING);
+    if (st == FONT_CONTAINER_DECODED) f = sel_make_face(file, made);
     thread_work_residency_end();
     font_container_free(file);
-    DCHECKF(st == FONT_CONTAINER_DECODED && strcmp(made, key) == 0, "the file of the loaded font %s decodes to %s; a decode is a "
-            "function of its bytes, which the record holds", key, st == FONT_CONTAINER_DECODED ? made : "no font");
-    return font_data_web(key);
+    DCHECKF(f != FONT_ID_NONE && strcmp(made, key) == 0, "the file of the loaded font %s decodes to the font `%s`; a decode is a "
+            "function of its bytes, which the record holds", key, made);
+    return f;
 }
 
 /* The state in `ctx`'s document of the resource css_font_src_resource names `name`, and a loaded one's face. */
@@ -303,16 +308,19 @@ static int font_reply_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
             s->file = font_container_new(fetch_body_bytes(ctx, s->body, &n), n);
             thread_work_residency_begin();
             for (k = 0; k < s->steps; k++) {
-                st = sel_decode_step(s->file, key);
+                st = sel_decode_step(s->file);
                 DCHECK(st == FONT_CONTAINER_DECODING, "a font file's decode replayed to the step its path stood at ended "
                                                       "before it; a decode is a function of its bytes");
                 (void)st;
             }
             thread_work_residency_end();
         }
-        st = sel_decode_step(s->file, key);
+        rest_unit_begin(REST_UNIT_IMAGE_DECODE_BYTES);
+        st = sel_decode_step(s->file);
+        rest_unit_end();
         s->steps++;
         if (st == FONT_CONTAINER_DECODING) return JS_STEP_YIELD;
+        if (st == FONT_CONTAINER_DECODED && sel_make_face(s->file, key) == FONT_ID_NONE) st = FONT_CONTAINER_INVALID;
         font_container_free(s->file);
         s->file = NULL;
         sel_loaded(ctx, &s->hdr, st == FONT_CONTAINER_DECODED ? key : NULL, s->body);
