@@ -4590,7 +4590,7 @@ CssResolvedKind css_resolved_kind(const char *name)
     if (strcmp(name, "fill") == 0 || strcmp(name, "stroke") == 0) return CSS_RESOLVED_PAINT;
     /* The same sentence for a property whose whole value is a <color> outside §9's list (SVG 2 §14.2.4.2's
        stop-color): "The resolved value of a <color> is its used value". */
-    if (strcmp(name, "stop-color") == 0) return CSS_RESOLVED_USED;
+    if (strcmp(name, "stop-color") == 0 || strcmp(name, "-webkit-text-fill-color") == 0) return CSS_RESOLVED_USED;
     if (strcmp(name, "filter") == 0 || strcmp(name, "backdrop-filter") == 0) return CSS_RESOLVED_USED;
     /* And for the <color> inside a <shadow> (css-text-decor-4 §4's `text-shadow`, which §9 does not list beside
        `box-shadow`). Chrome 155 resolves it the same way: `currentcolor 3px 4px` under `color: red` reads

@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <unicode/uchar.h>
+#include <unicode/uscript.h>
+
 #include <lexbor/dom/dom.h>
 #include <lexbor/encoding/decode.h>
 
@@ -3032,14 +3035,27 @@ static void lb_push_glyph(LineBoxGlyph **v, size_t *n, size_t *cap, LineBoxGlyph
 
 /* The glyphs of `s`, a string `style` marks a line with, whose left end is at `x`. */
 static void lb_push_string(LineBoxGlyph **v, size_t *n, size_t *cap, const ShapedString *s, lxb_dom_element_t *style,
-                           CssPx x, CssPx baseline)
+                           size_t line, CssPx x, CssPx baseline)
 {
     for (size_t k = 0; k < s->n; k++)
         lb_push_glyph(v, n, cap,
                       (LineBoxGlyph){ .glyph = s->v[k].glyph, .style = style, .face = s->v[k].face,
                                       .synthetic_bold = s->v[k].synthetic_bold, .font_size = css_font_size_px(style),
                                       .origin_x = css_px_add(x, css_px(s->v[k].x)),
-                                      .baseline_y = css_px_sub(baseline, css_px(s->v[k].y)) });
+                                      .baseline_y = css_px_sub(baseline, css_px(s->v[k].y)), .left = x,
+                                      .right = css_px_add(x, s->width), .line = line, .line_skips_ink = true });
+}
+
+/* Whether an underline stops at a character's ink under `text-decoration-skip-ink: auto`: css-text-decor-4 §2.10.4 lets it
+   run on under ideographs, as Blink's IsSkipInkException does for them, kana and hangul. */
+static bool lb_line_skips_ink(uint32_t cp)
+{
+    UErrorCode err = U_ZERO_ERROR;
+    UScriptCode sc = uscript_getScript((UChar32)cp, &err);
+
+    CHECKF(U_SUCCESS(err), "ICU's uscript_getScript failed on U+%04X (%s)", (unsigned)cp, u_errorName(err));
+    return sc != USCRIPT_HAN && sc != USCRIPT_HIRAGANA && sc != USCRIPT_KATAKANA && sc != USCRIPT_HANGUL &&
+           sc != USCRIPT_BOPOMOFO && !u_hasBinaryProperty((UChar32)cp, UCHAR_IDEOGRAPHIC);
 }
 
 void line_box_text_free(LineBoxText *t)
@@ -3048,6 +3064,20 @@ void line_box_text_free(LineBoxText *t)
     free(t->ellipses);
     free(t->hidden);
     *t = (LineBoxText){ 0 };
+}
+
+CssPx line_box_text_baseline(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t line,
+                             lxb_dom_element_t *el)
+{
+    LbFill *f = lb_layout(style, run, avail);
+    const LbLineFacts *facts = lb_fill_facts(f, style);
+    CssPx baseline;
+
+    DCHECKF(line < f->n, "a baseline was asked on line %zu of %zu", line, f->n);
+    baseline = css_px_add(facts[line].top, facts[line].e.above);
+    for (size_t k = facts[line].shift_from; k < facts[line].shift_to; k++)
+        if (f->shifts.v[k].el == el) return css_px_sub(baseline, f->shifts.v[k].abs);
+    return baseline;
 }
 
 void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxText *out)
@@ -3094,15 +3124,15 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
             else lb_overflow_string(style, &mark);
             cut = lb_cut_line(&f->m, &vis, f->lines[i], css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL),
                               lb_line_width(f, i), mark.width);
-            lb_push_string(&out->ellipses, &out->ellipses_n, &ellipses_cap, &mark, style,
+            lb_push_string(&out->ellipses, &out->ellipses_n, &ellipses_cap, &mark, style, i,
                            css_px_add(lb_fill_align(f, style, i), cut.at), baseline);
         }
         for (j = f->lines[i].from; j < f->lines[i].to; j++) {
-            CssPx align, at, y;
+            CssPx align, at, y, right;
             const HarfBuzzGlyph *hb;
             size_t k, nh;
             double pen = 0.0;
-            bool rtl;
+            bool rtl, cuts_line;
 
             /* The other three kinds are refused by `text_run_measure_item_cp`, whose message says what a forced
                break's U+000A and an atomic's U+FFFC are for; this is the test every line walk makes. */
@@ -3134,10 +3164,12 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
             y = css_px_sub(baseline, shift);
             /* The hyphen of a line that ends after U+00AD is that character's ink. */
             if (f->lines[i].hyphenated && j + 1 == f->lines[i].to) {
-                lb_push_string(&out->glyphs, &out->n, &cap, text_run_measure_line_hyphen(&f->m, f->lines[i]), shift_of, at,
-                               y);
+                lb_push_string(&out->glyphs, &out->n, &cap, text_run_measure_line_hyphen(&f->m, f->lines[i]), shift_of, i,
+                               at, y);
                 continue;
             }
+            right = css_px_add(align, text_run_visual_line_right(&vis, j));
+            cuts_line = lb_line_skips_ink(text_run_measure_item_cp(&f->m, j));
             for (k = 0; k < nh; k++) {
                 const HarfBuzzGlyph *g = &hb[rtl ? nh - 1 - k : k];
 
@@ -3151,7 +3183,8 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
                                                               : css_px_add(at, css_px((pen + g->x_offset) / 65536.0)),
                                               .baseline_y = g->y_offset == 0
                                                                 ? y
-                                                                : css_px_sub(y, css_px(g->y_offset / 65536.0)) });
+                                                                : css_px_sub(y, css_px(g->y_offset / 65536.0)),
+                                              .left = at, .right = right, .line = i, .line_skips_ink = cuts_line });
                 pen += g->x_advance;
             }
         }
@@ -4421,13 +4454,10 @@ bool line_box_inline_margin_span_ask(lxb_dom_element_t *el, lxb_dom_element_t **
         *hi = css_px_add(frags[n - 1].inline_end, used_value_px(el, "margin-right"));
         for (i = 1; i < n; i++) *lo = css_px_min(*lo, frags[i].inline_start);
         for (i = 0; i + 1 < n; i++) *hi = css_px_max(*hi, frags[i].inline_end);
+        /* A negative margin wider than the box leaves its margin box no width. */
+        *hi = css_px_max(*hi, *lo);
     }
     layout_job_scratch_free(frags);
-    DCHECK(css_px_sub(*hi, *lo).px >= 0.0,
-           "an inline box's margin span reported an ENDING edge before its BEGINNING edge. Both are extremes "
-           "over the SAME fragment array, each of whose rectangles `line_box_inline_fragments` asserts is "
-           "non-inverted on the inline axis and derives on the block axis from one baseline plus a "
-           "non-negative ascent and descent — so an inverted pair is the two edges having been taken over "
-           "different fragment sets");
+    DCHECKF(hi->px >= lo->px, "an inline box's margin span ends at %g, before its beginning at %g", hi->px, lo->px);
     return true;
 }

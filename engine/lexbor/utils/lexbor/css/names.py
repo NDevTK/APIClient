@@ -466,7 +466,13 @@ styles = {
     "text-decoration-line": {"values": ["none", "underline", "overline", "line-through", "blink"], "initial": "&(lxb_css_property_text_decoration_line_t) {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}"},
     "text-decoration-style": {"values": ["solid", "double", "dotted", "dashed", "wavy"], "initial": "&(lxb_css_property_text_decoration_style_t) {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}"},
     "text-decoration-color": {"values": [], "initial": "&(lxb_css_property_text_decoration_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
-    "text-decoration": {"values": [], "longhands": ["text-decoration-line", "text-decoration-style", "text-decoration-color"], "initial": "&(lxb_css_property_text_decoration_t) {.line = {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}, .style = {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}, .color = {.type = LXB_CSS_COLOR_CURRENTCOLOR}}"},
+    # css-text-decor-4 §2.4 "Text Decoration Line Thickness: the text-decoration-thickness property" and §2.8 "Text Underline
+    # Offset: the text-underline-offset property", with Chrome's `-webkit-text-fill-color`.
+    "text-decoration-thickness": {"values": ["auto", "from-font", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_text_decoration_thickness_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "text-underline-offset": {"values": ["auto", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_text_underline_offset_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "text-decoration-skip-ink": {"values": ["auto", "none", "all"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "-webkit-text-fill-color": {"values": [], "initial": "&(lxb_css_property__webkit_text_fill_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
+    "text-decoration": {"values": [], "longhands": ["text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"], "initial": "&(lxb_css_property_text_decoration_t) {.line = {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}, .thickness = {.type = LXB_CSS_VALUE_AUTO}, .style = {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}, .color = {.type = LXB_CSS_COLOR_CURRENTCOLOR}}"},
 
     # https://svgwg.org/svg2-draft/painting.html — SVG 2 §13.4 "Fill properties" and §13.5 "Stroke properties".
     # stroke-linejoin keeps the three keywords Chrome 155 parses (`miter-clip` and `arcs` fail CSS.supports).

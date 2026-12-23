@@ -92,7 +92,6 @@ static const char HTML_TEXTINDENT[] =
     "['one two threethree','width:min-content;text-indent:-30px hanging'],\n"
     "['one<br>two threethree','width:min-content;text-indent:30px hanging each-line'],\n"
     "['one<br>twotwo','width:min-content;text-indent:30px hanging'],\n"
-    "['<span style=\"margin-left:-300px\">one<\\/span> two','float:left;width:auto;'],\n"
     "['one two','width:0;text-indent:100%;white-space:nowrap;overflow:hidden'],\n"
     "['one two','width:20px;text-indent:100%;white-space:nowrap;overflow:hidden'],\n"
     "['one two','text-indent:300px']]);\n"

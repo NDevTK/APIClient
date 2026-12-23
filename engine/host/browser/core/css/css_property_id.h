@@ -108,6 +108,10 @@ typedef enum {
     X(COLUMN_HEIGHT,       "column-height",       LXB_CSS_PROPERTY_COLUMN_HEIGHT,  LENGTH, NON_NEGATIVE, COLUMN_SIZE) \
     X(LETTER_SPACING,      "letter-spacing",      LXB_CSS_PROPERTY_LETTER_SPACING, LENGTH, ALL, TEXT_SPACING)     \
     X(WORD_SPACING,        "word-spacing",        LXB_CSS_PROPERTY_WORD_SPACING,   LENGTH, ALL, TEXT_SPACING)     \
+    X(TEXT_DECORATION_THICKNESS, "text-decoration-thickness", LXB_CSS_PROPERTY_TEXT_DECORATION_THICKNESS, LENGTH, ALL, \
+      TEXT_DECORATION_THICKNESS) \
+    X(TEXT_UNDERLINE_OFFSET, "text-underline-offset", LXB_CSS_PROPERTY_TEXT_UNDERLINE_OFFSET, LENGTH, ALL, \
+      TEXT_UNDERLINE_OFFSET) \
     X(LINE_HEIGHT,         "line-height",         LXB_CSS_PROPERTY_LINE_HEIGHT,    LINE_HEIGHT, NON_NEGATIVE, NONE) \
     X(BORDER_SPACING,      "border-spacing",      LXB_CSS_PROPERTY__UNDEF,         BORDER_SPACING, NON_NEGATIVE, NONE) \
     X(TAB_SIZE,            "tab-size",            LXB_CSS_PROPERTY_TAB_SIZE,       TAB_SIZE, NON_NEGATIVE, NONE)  \
@@ -149,6 +153,8 @@ typedef enum {
     X(LINE_BREAK,          "line-break",          LXB_CSS_PROPERTY_LINE_BREAK,     KEYWORD, ALL, LINE_BREAK)      \
     X(HYPHENS,             "hyphens",             LXB_CSS_PROPERTY_HYPHENS,        KEYWORD, ALL, HYPHENS)         \
     X(OVERFLOW_WRAP,       "overflow-wrap",       LXB_CSS_PROPERTY_OVERFLOW_WRAP,  KEYWORD, ALL, OVERFLOW_WRAP)   \
+    X(TEXT_DECORATION_SKIP_INK, "text-decoration-skip-ink", LXB_CSS_PROPERTY_TEXT_DECORATION_SKIP_INK, KEYWORD, ALL, \
+      TEXT_DECORATION_SKIP_INK) \
     X(WEBKIT_BOX_ORIENT,   "-webkit-box-orient",  LXB_CSS_PROPERTY__WEBKIT_BOX_ORIENT, KEYWORD, ALL, WEBKIT_BOX_ORIENT) \
     X(WEBKIT_BOX_DIRECTION, "-webkit-box-direction", LXB_CSS_PROPERTY__WEBKIT_BOX_DIRECTION, KEYWORD, ALL, WEBKIT_BOX_DIRECTION) \
     X(WEBKIT_BOX_ALIGN,    "-webkit-box-align",   LXB_CSS_PROPERTY__WEBKIT_BOX_ALIGN, KEYWORD, ALL, WEBKIT_BOX_ALIGN) \
@@ -212,6 +218,7 @@ typedef enum {
     X(BORDER_LEFT_COLOR,   "border-left-color",   LXB_CSS_PROPERTY_BORDER_LEFT_COLOR, COLOR, ALL, UNTYPED)        \
     X(OUTLINE_COLOR,       "outline-color",       LXB_CSS_PROPERTY_OUTLINE_COLOR,  COLOR, ALL, UNTYPED)           \
     X(TEXT_DECORATION_COLOR, "text-decoration-color", LXB_CSS_PROPERTY_TEXT_DECORATION_COLOR, COLOR, ALL, UNTYPED) \
+    X(WEBKIT_TEXT_FILL_COLOR, "-webkit-text-fill-color", LXB_CSS_PROPERTY__WEBKIT_TEXT_FILL_COLOR, COLOR, ALL, UNTYPED) \
     X(FILL,                "fill",                LXB_CSS_PROPERTY_FILL,           TEXT, ALL, UNTYPED)            \
     X(FILL_RULE,           "fill-rule",           LXB_CSS_PROPERTY_FILL_RULE,      TEXT, ALL, UNTYPED)            \
     X(FILL_OPACITY,        "fill-opacity",        LXB_CSS_PROPERTY_FILL_OPACITY,   TEXT, ALL, UNTYPED)            \
