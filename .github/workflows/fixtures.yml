@@ -75,7 +75,7 @@ jobs:
         run: |
           cd engine/host
           prlimit --core=1:1 timeout 300 ./out/qjs-native-none --doc csident > "$RUNNER_TEMP/one.log" 2>&1 \
-            || { grep -a '^@WHY' "$RUNNER_TEMP/one.log" | cut -c1-1500; tail -n 5 "$RUNNER_TEMP/one.log" | cut -c1-500; exit 1; }
+            || { { grep -aE '^@(WHY|E) ' "$RUNNER_TEMP/one.log" || true; } | cut -c1-1500; tail -n 5 "$RUNNER_TEMP/one.log" | cut -c1-500; exit 1; }
       - name: Documents
         id: lists
         shell: bash
