@@ -1378,6 +1378,14 @@ static void proxy_adopt_realm(JSContext *ctx, JSValueConst proxy, JSContext *rea
     wp_set(ctx, proxy, p, &p->window, JS_GetGlobalObject(realm));
 }
 
+void window_proxy_no_creator_url(JSValueConst proxy)
+{
+    ProxyData *p = JS_GetOpaque(proxy, g_proxy_class);
+
+    DCHECK(p != NULL && p->realm == NULL, "a navigable's creation was restated after its document was built");
+    p->creator_url = NULL;
+}
+
 JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Origin *origin, const char *name,
                          bool is_popup, SandboxFlags creation_sandbox_flags, OpenerPolicyValue opener_policy,
                          SerializedPolicyContainer creator_policy, const char *creator_base_url,
