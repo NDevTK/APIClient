@@ -6,8 +6,9 @@
  * fonts defined via @font-face rules and then among available installed fonts". The `@font-face` half and the load it starts are
  * core/css/css_font_selector.h's, which adds a loaded web face to the list at its family's place. Each installed family gives the
  * one face the platform has nearest the element's weight, width and slope, which is not §5.2's narrowing. A character takes the
- * first face of the list whose character map contains it, then for a bold or an italic element the first family's upright regular
- * face, then the platform's font for the character, then the missing glyph of the first available font. */
+ * first face of the list whose character map contains it, the standard font being its last, then for a bold or an italic element
+ * the first family's upright regular face, then the platform's font for the character, then the missing glyph of the first
+ * available font. */
 /* Chrome's synthetic bold (Blink's FontPlatformData synthetic_bold) applies to a family face whose weight is more than 200 below
  * the element's (font_cache_skia.cc CreateFontPlatformData), and to a regular face either fallback step answers when the weight is
  * 600 or more (FallbackOnStandardFontStyle, font_cache_linux.cc PlatformFallbackFontForCharacter). A family without a slanted face
@@ -50,8 +51,8 @@ typedef struct {
     CssUnicodeRangeSet range;    /* owned; unread where `all` */
 } FontFallbackWebFace;
 
-/* The faces a computed `font-family` names, in list order: the distinct installed ones, or the default font alone when it names
-   none, and between them the web faces loaded, which font_matching_add_web_face adds. font_fallback_list_free releases it. */
+/* The faces a computed `font-family` names, in list order: the distinct installed ones, then the default font, and
+   between them the web faces loaded, which font_matching_add_web_face adds. font_fallback_list_free releases it. */
 typedef struct {
     unsigned n, cap;
     FontFallbackFace *face;

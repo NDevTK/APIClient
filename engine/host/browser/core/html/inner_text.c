@@ -16,6 +16,7 @@
 #include "core/animation/style_change_event.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_style_declaration.h"
+#include "core/display_lock/display_lock.h"
 #include "core/dom/element.h"
 #include "core/dom/element_view.h"
 #include "core/dom/flat_tree.h"
@@ -826,6 +827,9 @@ static ItStep it_step(JSContext *ctx, ItState *s)
         if (rendered && (!it_holds(lxb_dom_interface_element(p), n) ||
                          (n->ns == LXB_NS_SVG && !svg_geometry_renderable(el))))
             rendered = false;
+        /* css-contain-2 §4.5, 8: skipped contents "do not contribute"; in Chrome 159.0.8154.112 the element gives no line break
+           either. */
+        if (rendered && display_lock_skips(el)) rendered = false;
         if (!rendered) {
             it_advance(s);
             return IT_MORE;
@@ -892,6 +896,7 @@ static bool it_begin(JSContext *ctx, ItState *s, lxb_dom_element_t *el)
 
         s->raw = !it_holds(pe, n) || (p->ns == LXB_NS_SVG && !svg_geometry_renderable(pe));
     }
+    if (!s->raw && (display_lock_skips(el) || display_lock_over(s->root, false) != NULL)) return true;
     if (!s->raw && lxb_html_tree_node_is(s->root, LXB_TAG_SELECT)) {
         it_emit_options(ctx, s, s->root);
         return true;

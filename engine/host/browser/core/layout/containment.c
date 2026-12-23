@@ -8,6 +8,7 @@
 #include "core/css/css_contain.h"
 #include "core/css/css_container.h"
 #include "core/css/css_display.h"
+#include "core/display_lock/display_lock.h"
 #include "core/dom/document.h"
 #include "core/layout/containment.h"
 #include "core/layout/replaced_element.h"
@@ -30,7 +31,7 @@ static bool ct_shared_exclusion(lxb_dom_element_t *el, CssDisplay d)
 
 /* §3.1's list: the shared clauses, "its inner display type is table" and "its principal box is an internal
    table box". §3.2 applies "size containment to the inline-axis sizing", so it is decided by the same list. */
-static bool ct_size_applies(lxb_dom_element_t *el)
+bool containment_size_applies(lxb_dom_element_t *el)
 {
     CssDisplay d = css_computed_display(el);
     TableBoxKind kind = table_box_kind(d);
@@ -50,29 +51,33 @@ bool containment_layout_paint_applies(lxb_dom_element_t *el)
     return !table_box_kind_is_internal(kind) || kind == TABLE_BOX_CELL;
 }
 
-/* The containment types in effect by declaration: the computed `contain`, and what CSS Conditional 5 §5.1
+/* The containment types on by the element's own style: the computed `contain`, and what CSS Conditional 5 §5.1
    "Creating Query Containers: the container-type property" applies — `size` "applies style containment and
    size containment to the principal box", and `inline-size` "applies style containment and inline-size
-   containment". `scroll-state` applies none. */
-static unsigned ct_declared(lxb_dom_element_t *el)
+   containment". `scroll-state` applies none. css-contain-2 §4 changes the used value of `contain` the same way: a
+   content-visibility other than `visible` turns on layout, style and paint containment, and size containment where the
+   element skips its contents. */
+static unsigned ct_used(lxb_dom_element_t *el)
 {
     unsigned bits = css_computed_contain(el), type = css_computed_container_type(el);
 
     if (type & CSS_CONTAINER_TYPE_SIZE) bits |= CSS_CONTAIN_SIZE | CSS_CONTAIN_STYLE;
     if (type & CSS_CONTAINER_TYPE_INLINE_SIZE) bits |= CSS_CONTAIN_INLINE_SIZE | CSS_CONTAIN_STYLE;
+    if (display_lock_contains(el))
+        bits |= CSS_CONTAIN_LAYOUT | CSS_CONTAIN_STYLE | CSS_CONTAIN_PAINT | (display_lock_skips(el) ? CSS_CONTAIN_SIZE : 0);
     return bits;
 }
 
 bool containment_size(lxb_dom_element_t *el)
 {
     DCHECK(el != NULL, "css-contain-2 §3.1's size containment was asked of no element");
-    return (ct_declared(el) & CSS_CONTAIN_SIZE) && ct_size_applies(el);
+    return (ct_used(el) & CSS_CONTAIN_SIZE) && containment_size_applies(el);
 }
 
 bool containment_inline_size(lxb_dom_element_t *el)
 {
     DCHECK(el != NULL, "css-contain-2 §3.2's inline-size containment was asked of no element");
-    return (ct_declared(el) & (CSS_CONTAIN_SIZE | CSS_CONTAIN_INLINE_SIZE)) && ct_size_applies(el);
+    return (ct_used(el) & (CSS_CONTAIN_SIZE | CSS_CONTAIN_INLINE_SIZE)) && containment_size_applies(el);
 }
 
 bool containment_query_container_formatting_context(lxb_dom_element_t *el)
@@ -85,20 +90,32 @@ bool containment_query_container_formatting_context(lxb_dom_element_t *el)
 bool containment_layout(lxb_dom_element_t *el)
 {
     DCHECK(el != NULL, "css-contain-2 §3.3's layout containment was asked of no element");
-    return (css_computed_contain(el) & CSS_CONTAIN_LAYOUT) && containment_layout_paint_applies(el);
+    return (ct_used(el) & CSS_CONTAIN_LAYOUT) && containment_layout_paint_applies(el);
 }
 
 bool containment_paint(lxb_dom_element_t *el)
 {
     DCHECK(el != NULL, "css-contain-2 §3.5's paint containment was asked of no element");
-    return (css_computed_contain(el) & CSS_CONTAIN_PAINT) && containment_layout_paint_applies(el);
+    return (ct_used(el) & CSS_CONTAIN_PAINT) && containment_layout_paint_applies(el);
+}
+
+bool containment_intrinsic_size(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    DCHECK(vertical ? containment_size(el) : containment_inline_size(el),
+           "css-sizing-4 §5.1's explicit intrinsic inner size was asked on an axis with no size containment");
+    return display_lock_intrinsic_size(el, vertical, out);
+}
+
+bool containment_style(lxb_dom_element_t *el)
+{
+    return (ct_used(el) & CSS_CONTAIN_STYLE) != 0;
 }
 
 /* Whether any containment type is in effect on `el`. Style containment (§3.4) has no effect only where "the
    element does not generate a principal box". */
 static bool ct_any_active(lxb_dom_element_t *el)
 {
-    unsigned bits = ct_declared(el);
+    unsigned bits = ct_used(el);
     CssDisplay d;
 
     if (bits == 0) return false;

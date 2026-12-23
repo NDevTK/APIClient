@@ -7,6 +7,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
+#include "core/display_lock/display_lock.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
@@ -653,8 +654,8 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
                one is a CSS box to fold, walk root included (an `svg`'s children are laid out by SVG).
                A box clipped by `overflow` alone is still descended into, so a positioned descendant that
                escapes the clip is found, but its own line boxes and anonymous block boxes are clipped content
-               and are not folded (`sa_clipped` above for its own box). */
-            if (replaced_element_is(d) || (n != root && (containment_layout(d) || containment_paint(d)))) {
+               and are not folded (`sa_clipped` above for its own box). What the walk root itself skips is no part of it. */
+            if (replaced_element_is(d) || display_lock_skips(d) || (n != root && (containment_layout(d) || containment_paint(d)))) {
                 descend = false;
             } else if (n != root && (scroll_container_content_clip_axis_is(d, w->vertical) ||
                                      sa_clipped(w, d))) {

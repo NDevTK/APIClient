@@ -102,11 +102,12 @@ static const char *fm_generic(const char *generic, UScriptCode script)
     return generic;
 }
 
-/* One item of the list: exactly one of `generic` and `name` is non-NULL. */
+/* One item of the list: exactly one of `generic` and `name` is non-NULL. A generic whose setting names no family there is is asked by
+   its keyword, as FontFallbackList::GetFontData asks FontCache after its FontSelector. */
 static bool fm_item(const char *generic, const char *name, UScriptCode script, FontPlatformStyle style, FontPlatformFace *out)
 {
-    if (generic != NULL) name = fm_generic(generic, script);
-    return fm_platform_family(name, style, out);
+    if (generic != NULL && fm_platform_family(fm_generic(generic, script), style, out)) return true;
+    return fm_platform_family(generic != NULL ? generic : name, style, out);
 }
 
 /* `face` as the family walk answers it (CreateFontPlatformData). */
@@ -170,12 +171,11 @@ void font_matching_resolve(const char *computed_family, const char *lang, size_t
         if (fm_item(list.v[i].generic, list.v[i].name, script, style, &face)) fm_push(out, fm_family_face(face, want));
     }
     css_font_family_list_free(&list);
-    /* A list that matched nothing renders with the default font, its characters included, before the platform is asked. */
+    /* The standard font ends every list, before the platform is asked for a character, and is all of one that matched nothing. */
     out->named = out->n != 0;
-    if (out->named) return;
-    CHECK(fm_platform_family(FM_STANDARD, style, &face) || font_platform_match("sans", style, &face),
-          "the platform has no font at all: neither the standard one nor the one it gives any name");
-    fm_push(out, fm_family_face(face, want));
+    if (fm_platform_family(FM_STANDARD, style, &face) || (!out->named && font_platform_match("sans", style, &face)))
+        fm_push(out, fm_family_face(face, want));
+    CHECK(out->n != 0, "the platform has no font at all: neither the standard one nor the one it gives any name");
 }
 
 void font_fallback_list_free(FontFallbackList *l)
