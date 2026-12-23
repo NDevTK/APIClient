@@ -1,8 +1,8 @@
 /* The rows an item's minimum contribution sizes (`gridrowmin`): css-grid-1 §11.5 "Resolve Intrinsic Track Sizes" and §6.6
  * "Automatic Minimum Size of Grid Items" on the block axis, over items of a content height the grid has no room for: a scroll
  * container and one with a `min-height`, whose `1fr` row then fills the grid and no more; one with neither; fixed maxima, edges,
- * definite and percentage heights, percentage and calc() minima, spans, and grids of automatic height under a `max-height` or over a `min-height`, against
- * which §11.7 redoes its step. A row is the grid's height; the item's top, height and
+ * definite and percentage heights, percentage and calc() minima, spans, and grids of automatic height under
+ * a `max-height` or over a `min-height`, against which §11.7 redoes its step. A row is the grid's height; the item's top, height and
  * client width; its first child's height; the grid's scrollHeight; the used rows; and the grid's width, which percentage
  * minimum widths leave to the container; Chrome 159.0.8154.112's. One of test_forced.c's exploring documents (its TF_DOCS
  * table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
