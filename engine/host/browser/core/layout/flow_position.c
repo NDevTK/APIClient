@@ -806,11 +806,9 @@ bool flow_content_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
    absolutely positioned box's offsets are stated against, in the ICB's space. The extent is the caller's
    (`used_value_containing_block_width`, or §10.6.4's block-axis twin). False ("not yet") when the fourth
    case's ancestor origin was deferred; `*out` is then unwritten. */
-static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, bool for_static_position, CssPx *out)
+static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
     lxb_dom_element_t *anc = NULL;
-    lxb_dom_node_t *n;
-    JSContext *dctx;
     char nbuf[160];
 
     switch (used_value_abs_containing_block(el, &anc)) {
@@ -820,31 +818,13 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, bool for
         return true;
     case USED_VALUE_ABS_CB_VIEWPORT:
         /* css-position-3 §2.1 "Containing Blocks of Positioned Boxes": a fixed box's containing block is "the
-           layout viewport … as a result, fixed boxes do not move when the document is scrolled", and CSSOM
-           View §4's `scrollX` is "relative to the initial containing block origin, of the left of the
-           viewport". So the viewport's leading edge is the scroll position.
-           For a static position §10.3.7 says instead "the containing block of fixed positioned elements is the
-           initial containing block instead of the viewport, and all scrollable boxes should be assumed to be
-           scrolled to their origin": the ICB has "the dimensions of the viewport", so that is
-           `for_static_position` returning the origin. Its second half holds already:
-           `flow_padding_box_origin` subtracts no ancestor scroll offset. */
-        if (for_static_position) {
-            *out = css_px(0.0);
-            return true;
-        }
-        n = lxb_dom_interface_node(el);
-        DCHECKF(n->owner_document != NULL,
-               "%s: §10.1's third case was asked for an element whose node has no owner document — every node "
-               "this engine mints belongs to the document that created it",
-               box_subject(el, nbuf, sizeof nbuf));
-        dctx = document_active_realm_of(lxb_dom_interface_node(n->owner_document));
-        DCHECKF(dctx != NULL && viewport_exists(dctx),
-               "%s: §10.1's third case is the VIEWPORT and this element's document is presented in none. "
-               "core/dom/element_view.h's has-a-box predicate is where an element outside a rendered tree "
-               "leaves, and the two answers have come apart",
-               box_subject(el, nbuf, sizeof nbuf));
-        layout_job_read_viewport_scroll();
-        *out = css_px(viewport_window_scroll(dctx, vertical));
+           layout viewport … as a result, fixed boxes do not move when the document is scrolled". Its place is
+           stated where the viewport stands before any scroll, at the initial containing block, whose "dimensions
+           of the viewport" it has, and no reader takes the window's scroll from it
+           (core/dom/element_scroll_position.h). §10.3.7 has the static position there in its own words: "the
+           containing block of fixed positioned elements is the initial containing block instead of the viewport,
+           and all scrollable boxes should be assumed to be scrolled to their origin". */
+        *out = css_px(0.0);
         return true;
     case USED_VALUE_ABS_CB_PADDING_EDGE: {
         /* §10.1's fourth case: "the containing block is formed by the padding edge of the ancestor", which
@@ -906,7 +886,7 @@ bool flow_static_position_ask(lxb_dom_element_t *el, bool vertical, StaticPositi
         *out = css_px(0.0);
         return true;
     }
-    if (!fp_abs_cb_leading_ask(el, vertical, true, &cb_edge)) return false;
+    if (!fp_abs_cb_leading_ask(el, vertical, &cb_edge)) return false;
     if (block_flow_is_flex_or_grid_container(spcb)) {
         /* css-position-3 §3.5.3's Flex and Grid Layout: the margin box is aligned in the static-position
            rectangle, so the position is the rectangle's edge or centre that `edge` names. */
@@ -1001,7 +981,7 @@ static bool fp_abs_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
     if (!used_value_abs_solve_ask(el, false) || !used_value_abs_solve_ask(el, true) ||
         !used_value_px_ask(el, "margin-left", &ml) || !used_value_px_ask(el, "margin-top", &mt))
         return false;
-    if (!fp_abs_cb_leading_ask(el, false, false, &x0) || !fp_abs_cb_leading_ask(el, true, false, &y0))
+    if (!fp_abs_cb_leading_ask(el, false, &x0) || !fp_abs_cb_leading_ask(el, true, &y0))
         return false;
     out->x = css_px_add(css_px_add(x0, used_value_abs_offset_px(el, false)), ml);
     out->y = css_px_add(css_px_add(y0, used_value_abs_offset_px(el, true)), mt);

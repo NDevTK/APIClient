@@ -2189,7 +2189,7 @@ static int submit_request(JSContext *ctx, JSSubmitState *s)
             DCHECK(action != NULL, "step 12 named the attribute it read and answered no value for it");
             v = !JS_IsUndefined(taint) ? JS_DupValue(ctx, taint) : JS_NewStringLen(ctx, action, alen);
             if (JS_IsException(v)) return JS_STEP_ABRUPT;
-            measured = solve_url_sink(ctx, v);
+            measured = solve_url_sink_of(ctx, v, solve_write_site_of(ctx, from, aname));
             JS_FreeValue(ctx, v);
             if (measured) return JS_STEP_YIELD;
         }

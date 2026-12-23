@@ -793,11 +793,11 @@ static JSValue js_svg_resource_state(JSContext *ctx, JSValueConst this_val, int 
    child navigable's active document now) at the viewport's device ratio, as "rrggbb" hex; null where no rendering
    opportunity has painted the document, it has no rendered region, or the point lies outside it. A fixture's
    own surface. The last raster answers for its frame until another is asked of, since a frame is immutable
-   (document_paint_serial), unless it shows a child navigable. */
+   (painted_frame_shown's serial), unless it shows a child navigable. */
 static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     static RasterSurface out;
     static uint64_t held;
-    const DocumentPaintFrame *frame = painted_frame_last(ctx);
+    PaintedFrame shown;
     DocumentPaintCount count;
     double x, y, dpr = viewport_device_pixel_ratio(ctx);
     uint8_t px[4];
@@ -821,13 +821,13 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     }
     if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
-    if (frame == NULL) return JS_NULL;
-    if (held != document_paint_serial(frame)) {
-        const DisplayList *dl = document_paint_list(frame);
+    if (!painted_frame_shown(ctx, &shown)) return JS_NULL;
+    if (held != shown.serial) {
+        const DisplayList *dl = document_paint_list(shown.frame);
 
         raster_surface_free(&out);
-        document_paint_raster(frame, &out, &count);
-        held = document_paint_serial(frame);
+        document_paint_raster(shown.frame, shown.moved, &out, &count);
+        held = shown.serial;
         for (size_t i = 0; i < dl->n; i++)
             if (dl->v[i].kind == DISPLAY_MARK_SURFACE) held = 0;
     }
@@ -2400,6 +2400,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/observerrest.h"
 #include "fixture/keptlayout.h"
 #include "fixture/framestands.h"
+#include "fixture/framemoves.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2548,6 +2549,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/requestsink.h"
 #include "fixture/scriptsrc.h"
 #include "fixture/hostappend.h"
+#include "fixture/attrsink.h"
+#include "fixture/storednamed.h"
+#include "fixture/framesink.h"
+#include "fixture/stateattack.h"
+#include "fixture/firecond.h"
+#include "fixture/xhrsink.h"
 #include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
@@ -2578,6 +2585,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/reopen.h"
 #include "fixture/personslow.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
@@ -2641,6 +2649,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gridtight.h"
 #include "fixture/varspace.h"
 #include "fixture/varpaint.h"
+#include "fixture/transformpaint.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
@@ -3329,6 +3338,7 @@ TF_DOCS[] = {
     { "paintrest", HTML_PAINTREST },
     { "observerrest", HTML_OBSERVERREST },
     { "framestands", HTML_FRAMESTANDS },
+    { "framemoves", HTML_FRAMEMOVES },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
@@ -3519,6 +3529,7 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "reopen", HTML_REOPEN },
     { "personslow", HTML_PERSONSLOW },
     { "personslowrelay", HTML_PERSONSLOWRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
@@ -3583,6 +3594,7 @@ TF_DOCS[] = {
     { "gridtight", HTML_GRIDTIGHT },
     { "varspace", HTML_VARSPACE },
     { "varpaint", HTML_VARPAINT },
+    { "transformpaint", HTML_TRANSFORMPAINT },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
@@ -3968,6 +3980,12 @@ TF_DOCS[] = {
     { "requestsink", HTML_REQUESTSINK },
     { "scriptsrc", HTML_SCRIPTSRC },
     { "hostappend", HTML_HOSTAPPEND },
+    { "attrsink", HTML_ATTRSINK },
+    { "storednamed", HTML_STOREDNAMED },
+    { "framesink", HTML_FRAMESINK },
+    { "stateattack", HTML_STATEATTACK },
+    { "firecond", HTML_FIRECOND },
+    { "xhrsink", HTML_XHRSINK },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },
     { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },
@@ -14403,7 +14421,7 @@ TF_UNIT void display_list_surface_selftest(void)
     display_list_append(&dl, &m);
     display_list_seal(&dl);
     raster_surface_init(&s, 60, 60);
-    display_list_raster_embedding(&dl, 1.0, &SRC, &s, &c);
+    display_list_raster_embedding(&dl, 1.0, (const int[2]){ 0, 0 }, &SRC, &s, &c);
     CHECKF(c.marks == dl.n, "@SURFACE counted %zu of %zu marks", c.marks, dl.n);
     tf_surface_expect(&s, 25, 25, 0, 0, 255, "the child's picture is not at its content box");
     tf_surface_expect(&s, 10, 10, 0, 128, 0, "the picture is not clipped to the content edge's curve");
@@ -14451,7 +14469,7 @@ TF_UNIT void display_list_surface_selftest(void)
         m.rect[3].px = 30;
         display_list_append(&dl, &m);
         display_list_seal(&dl);
-        display_list_raster_layers(&dl, 1.0, &SRC, 0, 0, 60, 60, &layers, &c);
+        display_list_raster_layers(&dl, 1.0, (const int[2]){ 0, 0 }, &SRC, 0, 0, 60, 60, &layers, &c);
         CHECKF(layers.n == COUNTOF(WANT) && c.marks == dl.n, "@SURFACE layers: %zu layers for %zu marks (%zu "
                "counted), want %zu", layers.n, dl.n, c.marks, COUNTOF(WANT));
         for (size_t k = 0; k < layers.n; k++)
@@ -16037,7 +16055,7 @@ static bool tf_document_paint(JSContext *ctx, lxb_html_document_t *dom, RasterSu
     document_paint_finish(frame);
     layout_job_leave(job);
     layout_job_release(job);
-    drew = document_paint_raster(frame, out, count);
+    drew = document_paint_raster(frame, (const double[2]){ 0.0, 0.0 }, out, count);
     document_paint_frame_free(frame);
     return drew;
 }
@@ -16678,8 +16696,8 @@ TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *d
     g2 = JS_FlowGraphWrite(ctx, back, 1, 0);
     n1 = JS_FlowGraphBytes(g1, &b1); n2 = JS_FlowGraphBytes(g2, &b2);
     same = n1 == n2 && !memcmp(b1, b2, n1);
-    d1 = document_paint_raster(painted_frame_of(obj), &s1, &c1);
-    d2 = document_paint_raster(painted_frame_of(back[0]), &s2, &c2);
+    d1 = document_paint_raster(painted_frame_of(obj), (const double[2]){ 0.0, 0.0 }, &s1, &c1);
+    d2 = document_paint_raster(painted_frame_of(back[0]), (const double[2]){ 0.0, 0.0 }, &s2, &c2);
     for (size_t k = 0; d1 && k < (size_t)s1.width * (size_t)s1.height; k++)
         shown += s1.px[4 * k] == 255 && s1.px[4 * k + 1] == 0 && s1.px[4 * k + 2] == 0 && s1.px[4 * k + 3] == 255;
     l1 = document_paint_list(painted_frame_of(obj));

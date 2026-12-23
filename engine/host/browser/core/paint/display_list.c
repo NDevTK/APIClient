@@ -12,6 +12,7 @@
 #include "core/css/css_length.h"
 #include "core/canvas/canvas_path.h"      /* the op stream a path mark's geometry is spelled in */
 #include "core/css/font_metrics.h"        /* a glyph's outline, whose control points bound its ink */
+#include "core/graphics/raster_warp.h"
 #include "core/graphics/raster_path.h"
 #include "core/graphics/rasterizer.h"     /* RasterFillRule */
 #include "core/graphics/raster_stroke.h"  /* RasterLineCap, RasterLineJoin */
@@ -338,6 +339,13 @@ void display_list_seal(DisplayList *dl)
         dl->effect = v;
         dl->effect_cap = dl->effect_n;
     }
+    if (dl->matrix_n < dl->matrix_cap) {
+        DisplayMatrix *v = dl->matrix_n ? lexbor_realloc(dl->matrix, dl->matrix_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->matrix_n == 0, "a display list could not give back its spare matrix capacity");
+        if (dl->matrix_n == 0) lexbor_free(dl->matrix);
+        dl->matrix = v;
+        dl->matrix_cap = dl->matrix_n;
+    }
     if (dl->rrect_n < dl->rrect_cap) {
         DisplayRRect *v = dl->rrect_n ? lexbor_realloc(dl->rrect, dl->rrect_n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->rrect_n == 0, "a display list could not give back its spare rounded clip capacity");
@@ -364,8 +372,11 @@ void display_list_init(DisplayList *dl)
     dl->tile_n = dl->tile_cap = 0;
     dl->effect = NULL;
     dl->effect_n = dl->effect_cap = 0;
+    dl->matrix = NULL;
+    dl->matrix_n = dl->matrix_cap = 0;
     dl->open_group = 0;
     dl->clip = (DisplayClip){ 0 };
+    dl->on_plane = 0;
 }
 
 /* RELEASES BOTH ARRAYS — the marks and the PIXELS THE LIST OWNS. display_list.h's ownership paragraph says
@@ -399,6 +410,9 @@ void display_list_free(DisplayList *dl)
     lexbor_free(dl->effect);
     dl->effect = NULL;
     dl->effect_n = dl->effect_cap = 0;
+    lexbor_free(dl->matrix);
+    dl->matrix = NULL;
+    dl->matrix_n = dl->matrix_cap = 0;
     free(dl->rrect);
     dl->rrect = NULL;
     dl->rrect_n = dl->rrect_cap = 0;
@@ -708,6 +722,16 @@ static void dl_track_groups(DisplayList *dl, size_t at)
             }
         }
         if (dl->open_group == 0) return;
+        if (g->matrix != 0) {
+            const DisplayMatrix *map = &dl->matrix[g->matrix - 1];
+            const double own[4] = { g->rect[0].px, g->rect[1].px, g->rect[0].px + g->rect[2].px, g->rect[1].px + g->rect[3].px };
+            double inverse[9];
+
+            if (!(own[2] > own[0] && own[3] > own[1]) || !raster_warp_invert(map->m, inverse)) return;
+            if (raster_warp_bounds(map->m, own, r)) dl_group_unite(&dl->v[dl->open_group - 1], r, g->rect[0].env | map->env);
+            else dl->v[dl->open_group - 1].group_unbounded = 1;
+            return;
+        }
         if (g->group_unbounded) dl->v[dl->open_group - 1].group_unbounded = 1;
         if (!(g->rect[2].px > 0.0 && g->rect[3].px > 0.0)) return;
         r[0] = g->rect[0].px;
@@ -751,6 +775,38 @@ static void dl_rrect_push(DisplayList *dl, const DisplayRRect *r)
     }
     CHECK(dl->rrect_n < UINT32_MAX, "a display list holds more rounded clips than a mark can name");
     dl->rrect[dl->rrect_n++] = *r;
+}
+
+bool display_list_set_held(DisplayList *dl, bool held)
+{
+    const bool prior = dl->held != 0;
+
+    dl->held = held;
+    return prior;
+}
+
+void display_list_cut_to_window(DisplayList *dl) { dl->window_cut = 1; }
+
+void display_list_set_page(DisplayList *dl, int x, int y)
+{
+    dl->page[0] = x;
+    dl->page[1] = y;
+}
+
+bool display_list_moves(const DisplayList *dl)
+{
+    size_t depth = 0;
+    uint8_t outer = 0;
+
+    if (dl->window_cut) return false;
+    for (size_t i = 0; i < dl->n; i++) {
+        const DisplayMark *m = &dl->v[i];
+
+        if (depth > 0 && m->held != outer && m->kind != DISPLAY_MARK_FILL_CANVAS) return false;
+        if (m->kind == DISPLAY_MARK_GROUP_BEGIN && depth++ == 0) outer = m->held;
+        if (m->kind == DISPLAY_MARK_GROUP_END) depth--;
+    }
+    return true;
 }
 
 void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n)
@@ -853,6 +909,47 @@ uint32_t display_list_add_effects(DisplayList *dl, const FilterEffect *e, uint32
     return (uint32_t)(dl->effect_n - n);
 }
 
+void display_list_set_plane(DisplayList *dl, const double at[2], double ratio)
+{
+    dl->on_plane = at != NULL;
+    if (at == NULL) return;
+    dl->plane_at[0] = at[0];
+    dl->plane_at[1] = at[1];
+    dl->plane_ratio = ratio;
+}
+
+/* The edges of box mark `m` at whole pixels of its layout, which leaves the rasterizer none to move. */
+static void dl_snap_to_layout(const DisplayList *dl, DisplayMark *m)
+{
+    const double k = dl->plane_ratio;
+
+    for (int a = 0; a < 2 && m->kind != DISPLAY_MARK_SHADOW; a++) {
+        const double lo = (m->rect[a].px - dl->plane_at[a]) * k, hi = lo + m->rect[a + 2].px * k;
+        const double from = floor(lo + 0.5), to = floor(hi + 0.5);
+
+        m->rect[a].px = from / k + dl->plane_at[a];
+        m->rect[a + 2].px = (to == from && hi - lo > 4.0 / 64.0 ? 1.0 : to - from) / k;
+    }
+    m->whole_px = 0;
+}
+
+uint32_t display_list_add_matrix(DisplayList *dl, const DisplayMatrix *matrix)
+{
+    for (int k = 0; k < 9; k++)
+        DCHECKF(isfinite(matrix->m[k]), "entry %d of a transformed group's matrix is %g", k, matrix->m[k]);
+    if (dl->matrix_n == dl->matrix_cap) {
+        size_t cap = dl->matrix_cap ? dl->matrix_cap * 2 : 4;
+        DisplayMatrix *v = lexbor_realloc(dl->matrix, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing a display list's matrices");
+        dl->matrix = v;
+        dl->matrix_cap = cap;
+    }
+    CHECK(dl->matrix_n < UINT32_MAX, "a display list holds more matrices than a mark can name");
+    dl->matrix[dl->matrix_n++] = *matrix;
+    return (uint32_t)dl->matrix_n;
+}
+
 uint32_t display_list_add_shadow_box(DisplayList *dl, const DisplayRRect *box)
 {
     DCHECK(dl != NULL && box != NULL, "a shadow's box was laid with an operand missing");
@@ -928,6 +1025,9 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
                 (size_t)mark->effect + mark->effect_n <= dl->effect_n,
             "a display mark of kind %d names %u effects from %u of a list that holds %zu; display_list_add_effects answers the "
             "first", (int)mark->kind, mark->effect_n, mark->effect, dl->effect_n);
+    DCHECKF(mark->matrix <= (mark->kind == DISPLAY_MARK_GROUP_BEGIN ? dl->matrix_n : 0),
+            "a display mark of kind %d names matrix %u of %zu; a group names one display_list_add_matrix answered",
+            (int)mark->kind, mark->matrix, dl->matrix_n);
     DCHECK(mark->kind != DISPLAY_MARK_BACKDROP || (dl->open_group > 0 && dl->open_group == dl->n),
            "a backdrop's image is not the first mark of an open group, whose own marks it would take for its backdrop");
     DCHECKF((mark->kind == DISPLAY_MARK_SHADOW) == (mark->shadow_box != 0) && mark->shadow_box <= dl->rrect_n,
@@ -1038,9 +1138,11 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
             mark->rect[3].px, mark->group_parent, mark->group_unbounded);
     laid = &dl->v[dl->n++];
     *laid = *mark;
-    if (dl->clip.on && mark->kind != DISPLAY_MARK_GROUP_BEGIN && mark->kind != DISPLAY_MARK_GROUP_END &&
+    if (dl->clip.on && (mark->kind != DISPLAY_MARK_GROUP_BEGIN || mark->matrix != 0) && mark->kind != DISPLAY_MARK_GROUP_END &&
         mark->kind != DISPLAY_MARK_FILL_CANVAS)
         laid->clip = dl->clip;
+    laid->held = dl->held;
+    if (dl->on_plane && laid->whole_px) dl_snap_to_layout(dl, laid);
     dl_track_groups(dl, dl->n - 1);
 }
 
@@ -1135,6 +1237,8 @@ CssEnvSet display_list_env(const DisplayList *dl)
            statement that this ink is the same ink under every arm, made about ink that re-wraps. */
         /* A group's opacity is a computed value, a function of the cascade alone. */
         case DISPLAY_MARK_GROUP_BEGIN:
+            if (dl->v[i].matrix != 0) env |= dl->matrix[dl->v[i].matrix - 1].env;
+            break;
         case DISPLAY_MARK_GROUP_END:
             break;
         case DISPLAY_MARK_GLYPH:
@@ -1186,6 +1290,7 @@ uint64_t display_list_ink(const DisplayList *dl)
         h = dl_ink(h, &m->blend, sizeof m->blend);
         h = dl_ink(h, dl->effect + m->effect, m->effect_n * sizeof *dl->effect);
         h = dl_ink_px(h, &m->blur, 1);
+        if (m->matrix != 0) h = dl_ink(h, dl->matrix[m->matrix - 1].m, sizeof dl->matrix[m->matrix - 1].m);
         if (m->clip.on) h = dl_ink_px(h, m->clip.rect, 4);
         if (m->kind == DISPLAY_MARK_BORDER)
             for (int k = 0; k < 4; k++) {

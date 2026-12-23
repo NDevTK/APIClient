@@ -423,7 +423,7 @@ void grid_axis_sizing_begin(GridAxisSizing *g, lxb_dom_element_t *container, boo
     }
     g->gap = gt_used_gap(g, constraint == GRID_SIZING_AVAILABLE);
     gt_tracks_init(g);
-    if (vertical) g->outer_ctx = layout_job_grid_rows_enter(container);
+    if (vertical) g->outer_ctx = sizing_context_enter(container);
 }
 
 /* §6.6's track conditions over the item's spanned tracks `[start, start + span)`: "it spans at least one track
@@ -468,7 +468,7 @@ static bool gt_contributions_ask(const GridAxisSizing *g, lxb_dom_node_t *named,
     CssPx area_max;
     char buf[160], cbuf[160];
 
-    DCHECKF(!g->vertical || layout_job_grid_rows_sizing(g->container),
+    DCHECKF(!g->vertical || sizing_context_has(g->container),
             "%s's row contribution was asked outside %s's grid row context, so a percentage cyclic through its "
             "grid area would resolve against the rows being sized",
             box_subject_node(named, buf, sizeof buf), box_subject(g->container, cbuf, sizeof cbuf));
@@ -1081,7 +1081,7 @@ bool grid_axis_sizing_done(const GridAxisSizing *g)
 void grid_axis_sizing_end(GridAxisSizing *g)
 {
     DCHECK(g != NULL, "css-grid-1 §11.3's tracks were released with no state");
-    if (g->vertical) layout_job_grid_rows_leave(g->container, g->outer_ctx);
+    if (g->vertical) sizing_context_leave(g->container, g->outer_ctx);
     layout_job_scratch_free(g->tracks);
     g->tracks = NULL;
     g->ntracks = g->capacity = 0;
@@ -1361,7 +1361,7 @@ CssPx grid_item_area_block_size(lxb_dom_element_t *container, lxb_dom_node_t *it
     char buf[160], cbuf[160];
 
     DCHECK(item != NULL, "a grid area's block size was asked for no item");
-    DCHECKF(!layout_job_grid_rows_sizing(container),
+    DCHECKF(!sizing_context_has(container),
             "%s's grid area block size was asked while %s's rows are being sized, which is the size those rows "
             "compute; css-sizing-3 §5.2.1 makes a percentage cyclic through it behave as auto there, which "
             "used_value.c's grid area arms answer before asking",
@@ -1386,7 +1386,7 @@ bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_node_t *it
     const struct GridAxisAnswer *c, *r;
 
     DCHECK(item != NULL && w != NULL && h != NULL, "a grid area's extents were asked for with nowhere to put them");
-    DCHECK(!layout_job_grid_rows_sizing(container),
+    DCHECK(!sizing_context_has(container),
            "a grid area's block extent was asked while its container's rows are being sized, which is the size "
            "those rows compute");
     if (!gt_axis_ask(container, false, GRID_SIZING_AVAILABLE, false, &c)) return false;

@@ -2076,19 +2076,19 @@ QJS_EXPORT const uint8_t *qjs_paint_document(const char *doc)
 }
 
 /* What `qjs_paint_document(doc)` would read ("" for `qjs_paint`'s document), as `<serial> <loaded>`: the frame's
-   document_paint_serial, 0 where the world holds none, and whether the document is completely loaded. It rasterizes
+   serial (core/paint/painted_frame.h), 0 where the world holds none, and whether the document is completely loaded. It rasterizes
    nothing, so the zone asks it after each step and the picture only for a serial it has not taken. Valid until the
    next ask. */
 QJS_EXPORT const char *qjs_paint_serial(const char *doc)
 {
     static char line[32];
     JSContext *docctx;
-    const DocumentPaintFrame *frame;
+    PaintedFrame shown;
 
     DCHECK(g_ctx != NULL && doc != NULL, "a frame's serial was asked of an uninitialised instance, or of no name");
     docctx = *doc ? paint_realm(doc) : paint_page_realm();
-    frame = docctx ? painted_frame_last(docctx) : NULL;
-    snprintf(line, sizeof line, "%llu %d", (unsigned long long)(frame ? document_paint_serial(frame) : 0),
+    snprintf(line, sizeof line, "%llu %d",
+             docctx != NULL && painted_frame_shown(docctx, &shown) ? (unsigned long long)shown.serial : 0ull,
              docctx != NULL && document_completely_loaded(docctx));
     return line;
 }
@@ -2158,6 +2158,7 @@ static char *paint_layers_text(const DisplayLayers *l)
 static const uint8_t *paint_document(JSContext *docctx)
 {
     const DocumentPaintFrame *frame;
+    PaintedFrame shown;
     bool region;
     Flow *f;
 
@@ -2184,7 +2185,7 @@ static const uint8_t *paint_document(JSContext *docctx)
     /* What that timeline's appearance is worth, on the adjacent line from the same read, since the two are one
        artifact. */
     g_paint_forced = paint_forced_word(f);
-    frame = docctx != NULL ? painted_frame_last(docctx) : NULL;
+    frame = docctx != NULL && painted_frame_shown(docctx, &shown) ? shown.frame : NULL;
     g_paint_framed = frame != NULL;
     g_paint_loaded = docctx != NULL && document_completely_loaded(docctx);
     g_paint_canvas_color = frame != NULL ? document_paint_canvas_color(frame) : 0xffffffu;
@@ -2202,7 +2203,7 @@ static const uint8_t *paint_document(JSContext *docctx)
                 "core/paint/document_paint.c's capture converts it to", n);
     }
     if (frame != NULL) {
-        region = document_paint_raster_layers(frame, &g_layers, &g_paint_count);
+        region = document_paint_raster_layers(frame, shown.moved, &g_layers, &g_paint_count);
         DCHECK(!region || (g_layers.n > 0 && g_layers.v[0].kind == DISPLAY_LAYER_PICTURE),
                "a frame's layers do not open with a picture: a cut ends the picture before it, so the first is one");
         if (region) g_paint = g_layers.v[0].picture;

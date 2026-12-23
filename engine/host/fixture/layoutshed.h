@@ -1,5 +1,7 @@
-/* The layout shed document: a page that forks on `location.hash` and in each arm reads a box (CSSOM View §6
-   getBoundingClientRect) whose block layout takes many of a resting drive's activations, then reports its top.
+/* The layout shed document: a page that forks on `location.hash` and in each arm reads the boxes of its blocks (CSSOM View
+   §6 getBoundingClientRect), whose layout takes many of a resting drive's activations, down to the last, then reports that
+   one's top. Each read pays for what it was answered by, so the arms take turns with a layout held in each, and the first
+   row's inline-block is read again at each, so one read finds its measurement shed.
    test_forced.c arms its forced pressure act (TF_DOCS's `shed`): at every slice's pressure point every resting
    layout job pressure may shed is shed (engine_force_layout_shed), so each arm re-derives what its job had laid out.
    Run with `--pressure-act none` it is its own no-pressure twin, whose schedule and work must be the act's.
@@ -24,7 +26,12 @@ static const char HTML_LAYOUTSHED[] =
     "<div id=lsLast>ls</div>"
     "<script>"
     "var lsArm = location.hash === '#ls' ? 'a' : 'b';"
-    "var lsTop = document.getElementById('lsLast').getBoundingClientRect().top;"
+    "var lsTop, lsAll = document.querySelectorAll('div'), lsSpan = document.querySelector('span');"
+    "for (var lsI = 7; lsI < lsAll.length; lsI += 8) {"
+    "  lsTop = lsAll[lsI].getBoundingClientRect().top;"
+    "  lsTop = lsSpan.getBoundingClientRect().top;"
+    "}"
+    "lsTop = document.getElementById('lsLast').getBoundingClientRect().top;"
     "fetch('/api/ls-top?arm=' + lsArm + '&y=' + Math.round(lsTop));"
     "</script>"
     TF_CANVAS_INK

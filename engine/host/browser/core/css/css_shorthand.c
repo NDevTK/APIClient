@@ -34,6 +34,7 @@
 #include "core/css/css_property_id.h"
 #include "core/css/css_component_value.h"
 #include "core/css/css_shorthand.h"
+#include "core/css/css_style_declaration.h"
 #include "core/css/css_value_parse.h"
 #include "core/css/css_var.h"
 #include "solver/reclaim.h"
@@ -373,6 +374,13 @@ static int border_image_index(const char *longhand)
     for (i = 0; i < sizeof(BORDER_IMAGE_LONGHANDS) / sizeof(BORDER_IMAGE_LONGHANDS[0]); i++)
         if (strcmp(BORDER_IMAGE_LONGHANDS[i], longhand) == 0) return (int)i;
     return -1;
+}
+
+const char *css_shorthand_unsupported_value(const char *longhand)
+{
+    int i = border_image_index(longhand);
+
+    return i >= 0 && cssom_supported_css_property_named(longhand) == NULL ? BORDER_IMAGE_INITIAL[i] : NULL;
 }
 
 /* css-backgrounds-3 §3.4's THREE TERMS, in the order its `<line-width> || <line-style> || <color>` states

@@ -18,23 +18,27 @@ until you allow it for that origin. `SECURITY.md` has the full model.
 
 ## The window
 
-The toolbar has back, forward, reload and an address bar. The page takes your clicks and typing. The count at the right
-of the address bar, or F12, opens the solver panel, which fills in while the run goes on:
+The toolbar has back, forward, reload or stop, and an address bar. The page takes your clicks, typing and scrolling. The
+count at the right of the address bar, or F12, opens the solver panel, which fills in while the run goes on:
 
 | Tab | What it lists |
 |---|---|
-| Surface | Every request, entry point and finding, in four classes: plain API, security-relevant API, request findings and sink findings. Filter by class, by fact or by value, and sort by any column. |
-| Egress | The requests that were worked out but not sent, by origin and the reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
+| Findings | Attacks the solver ran in this browser and saw work, then the places attacker input reached where no payload has run yet. The second does not mean they are safe. |
+| API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit; the events someone else can cause; and the pages it leads to. **attacker** leaves only what an attacker chooses a part of. |
+| Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
-| Unsolved | Places attacker input reached a dangerous sink and no attack has worked yet. This does not mean they are safe. |
 
-A record opens to its details: the request, what an attacker controls, the state it assumed, and the steps that
-reproduce it.
+A record opens to its details: the request with the values to fill in, where each value comes from, what an attacker
+controls, and the steps that lead there. A request can be copied as an address, `curl`, `fetch()` or HTTP, or filled in and
+sent from the panel.
 
-![A proven finding, with the address that reproduces it](docs/screenshots/solver-panel-record.png)
+![A proven finding, with the steps that reproduce it](docs/screenshots/solver-panel-record.png)
 
-Not built yet: more than one tab, scrolling the page, back and forward entries for the links and forms a
-page follows itself, and a view of the worlds a run forked.
+**PoC page** copies the steps as one HTML file an attacker would host. Its buttons open the page and post the messages. What
+the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
+test. Its first lines say whether the attack has fired, what it rests on and where the file has to be hosted.
+
+Not built yet: more than one tab, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 
