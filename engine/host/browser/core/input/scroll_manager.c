@@ -2,7 +2,7 @@
  * Chromium's: the scroll chain runs from the node outwards over the scroll containers the person may scroll, then the
  * viewport, then the container's document, and the first box the distance would move takes all of it. The move is
  * §3.1's perform a scroll, so `scroll` and `scrollend` follow as for a script's. Distances as Chrome 159.0.8154.112
- * measured them: a line is 40 pixels, a page 0.875 of the box's extent, truncated.
+ * measured them: a line is 40 pixels, a page 0.875 of the box's optimal viewing region, truncated.
  * Named residual. Not covered: css-overscroll-behavior-1's `contain` and `none`, which the cascade does not compute,
  * and Chrome's animated scroll, which fires `scroll` in each frame on the way. Next diff builds: the property and the
  * chain's stop at a box declaring it. Absence shows as: a modal's list, scrolled past its end, moving the page behind
@@ -60,7 +60,8 @@ static double scroll_distance(const ScrollManagerRun *r, bool vertical)
     switch ((ScrollGranularity)r->granularity) {
     case SCROLL_BY_PIXEL:    return d;
     case SCROLL_BY_LINE:     return d * 40.0;
-    case SCROLL_BY_PAGE:     return d * fmax(1.0, trunc(b->extent[vertical].px * 0.875));
+    case SCROLL_BY_PAGE:
+        return d * fmax(1.0, trunc((b->view_hi[vertical].px - b->view_lo[vertical].px) * 0.875));
     case SCROLL_BY_DOCUMENT: return d * b->area[vertical].px;
     }
     DFAIL("a scroll's granularity is none of ScrollGranularity's");
