@@ -198,9 +198,6 @@ int  decide_value_arm(JSValueConst cond);
 /* Decisions taken on THIS run so far (the replay/extend cursor) — the scheduler reads it to know how far a
    re-run got before forking. */
 int  decide_cursor(void);
-/* Whether the running flow owes the answer of an order its record passed over (dec_slot_owed): the arm it took there is
-   its path's, and the mark that arm raises comes where the order is asked again. */
-int  decide_order_owed(void);
 
 /* WHAT IS GROWING THE FRONTIER — the most-forked key, its hits, the total number of forks and how many
    distinct sites have produced one. A frontier that grows without stopping is growing at ONE place, and every
