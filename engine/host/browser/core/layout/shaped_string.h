@@ -17,7 +17,7 @@
 typedef struct {
     uint16_t glyph;
     FontId face;
-    bool synthetic_bold;
+    FontSynthesis synthesis;
     double x, y;         /* its origin from the string's left end and above its baseline, in CSS pixels */
 } ShapedStringGlyph;
 

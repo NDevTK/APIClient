@@ -287,7 +287,12 @@ enum { EH_GLOBAL = 1, EH_WINDOW = 2, EH_DOCUMENT = 4, EH_SIGNAL = 8, EH_PORT = 1
        /* HTML §9.2.2 "The EventSource interface"'s three: `onopen`, `onmessage`, `onerror`. Its own bit because
           the interface includes no handler mixin. */
        EH_EVENT_SOURCE = 33554432,
-       EH_PERFORMANCE = 67108864   /* Resource Timing §3.5's onresourcetimingbufferfull */ };
+       EH_PERFORMANCE = 67108864,   /* Resource Timing §3.5's onresourcetimingbufferfull */
+       /* No mixin, and installed by none: a GlobalEventHandlers name Chrome 159 has as an IDL attribute alone. HTML
+          §8.1.8.2's `onbeforematch` and CSS Transitions §6.3's four are content attributes too in their standards;
+          in Chrome 159.0.8154.112 `setAttribute` with one leaves the handler null, so a page keeps the attribute and
+          no script comes of it. */
+       EH_NO_CONTENT_ATTRIBUTE = 134217728 };
 /* HTML §6.5 Activation behavior of elements' click() — whose step 4, "Fire a synthetic pointer event named
    click at this element, with the not trusted flag set", IS DOM §2.9 dispatch, so it is the same machine under
    a second entry rather than a second implementation of it. The method's other four steps ride that entry:

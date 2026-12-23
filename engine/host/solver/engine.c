@@ -5278,6 +5278,13 @@ int engine_prov_of_running_path(void)
     return f != NULL && flow_path_forced(f) ? PROV_FORCED : PROV_DERIVED;
 }
 
+int engine_path_explored(void)
+{
+    const Flow *f = flow_running();
+
+    return f != NULL && (flow_path_forced(f) || (flow_path_driven(f) && !flow_path_victim_act(f)));
+}
+
 const char *engine_provenance_of_running_path(void)
 {
     return engine_provenance_token(engine_prov_of_running_path());

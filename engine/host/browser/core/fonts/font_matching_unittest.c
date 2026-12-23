@@ -34,7 +34,7 @@ static void font_matching_language_selftest(void)
         FontFallbackList l;
         InstalledFont got[3];
 
-        font_matching_resolve(family, ROW[i].lang, strlen(ROW[i].lang), 400.0, &l);
+        font_matching_resolve(family, ROW[i].lang, strlen(ROW[i].lang), 400.0, 0.0, &l);
         got[0] = font_matching_font_for_character(&l, 0x9AA8, NULL);
         got[1] = font_matching_font_for_character(&l, 0x3042, NULL);
         got[2] = font_matching_font_for_character(&l, 0xAC00, NULL);
@@ -57,7 +57,7 @@ TF_SELFTEST(font_matching_language_selftest);
 static void font_matching_weight_selftest(void)
 {
     static const struct {
-        const char *family; double weight; uint32_t cp; InstalledFont want; bool synthetic;
+        const char *family; double weight; uint32_t cp; InstalledFont want; bool synthetic; double slope; bool leans;
     } ROW[] = {
         { "sans-serif", 100, 'H', INSTALLED_FONT_LIBERATION_SANS, false },
         { "sans-serif", 500, 'H', INSTALLED_FONT_LIBERATION_SANS, false },
@@ -85,22 +85,37 @@ static void font_matching_weight_selftest(void)
         { "\"Noto Sans CJK JP\"", 549, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP, false },
         { "\"Noto Sans CJK JP\"", 550, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP_BOLD, false },
         { "\"Liberation Sans\"", 700, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP, true },
+        /* The computed `font-style` as an angle, in Chrome for Testing 159.0.8154.112. */
+        { "serif", 400, 'f', INSTALLED_FONT_LIBERATION_SERIF_ITALIC, false, 14, false },
+        { "serif", 700, 'f', INSTALLED_FONT_LIBERATION_SERIF_BOLD_ITALIC, false, 14, false },
+        { "serif", 400, 'f', INSTALLED_FONT_LIBERATION_SERIF_ITALIC, false, 1, false },
+        { "serif", 400, 'f', INSTALLED_FONT_LIBERATION_SERIF, false, -14, false },
+        { "sans-serif", 700, 'f', INSTALLED_FONT_LIBERATION_SANS_BOLD_ITALIC, false, 40, false },
+        { "monospace", 400, 'f', INSTALLED_FONT_DEJAVU_SANS_MONO_OBLIQUE, false, 14, false },
+        { "monospace", 700, 'f', INSTALLED_FONT_DEJAVU_SANS_MONO_BOLD_OBLIQUE, false, 14, false },
+        { "system-ui", 400, 'f', INSTALLED_FONT_DEJAVU_SANS, false, 14, true },
+        { "system-ui", 700, 'f', INSTALLED_FONT_DEJAVU_SANS_BOLD, false, 14, true },
+        { "system-ui", 400, 'f', INSTALLED_FONT_DEJAVU_SANS, false, 15, false },
+        { "\"Liberation Sans\"", 700, 0x2031, INSTALLED_FONT_DEJAVU_SANS, true, 14, true },
+        { "\"Liberation Sans\"", 400, 0x2031, INSTALLED_FONT_DEJAVU_SANS, false, 40, false },
+        { "\"Liberation Sans\"", 400, 0x65E5, INSTALLED_FONT_NOTO_SANS_CJK_JP, false, 14, true },
     };
     InstalledFont face;
 
     for (size_t i = 0; i < COUNTOF(ROW); i++) {
         FontFallbackList l;
         InstalledFont got;
-        bool synthetic;
+        FontSynthesis synthetic;
 
-        font_matching_resolve(ROW[i].family, NULL, 0, ROW[i].weight, &l);
+        font_matching_resolve(ROW[i].family, NULL, 0, ROW[i].weight, ROW[i].slope, &l);
         got = font_matching_font_for_character(&l, ROW[i].cp, &synthetic);
         printf("@FONTWEIGHT {\"family\":%s,\"weight\":%g,\"cp\":\"%04X\",\"got\":\"%s\",\"synthetic\":%s}\n",
                ROW[i].family[0] == '"' ? ROW[i].family : "\"generic\"", ROW[i].weight, (unsigned)ROW[i].cp,
-               installed_font_full_name(got), synthetic ? "true" : "false");
-        CHECKF(got == ROW[i].want && synthetic == ROW[i].synthetic,
-               "`font: %g %s` draws U+%04X with %s (synthetic bold %d) where Chrome 155 draws %s (%d)", ROW[i].weight, ROW[i].family, (unsigned)ROW[i].cp, installed_font_full_name(got), synthetic,
-               installed_font_full_name(ROW[i].want), ROW[i].synthetic);
+               installed_font_full_name(got), synthetic.bold ? "true" : "false");
+        CHECKF(got == ROW[i].want && synthetic.bold == ROW[i].synthetic && synthetic.italic == ROW[i].leans,
+               "`font: %g %s` at %gdeg draws U+%04X with %s (synthetic bold %d, slant %d) where Chrome draws %s (%d, %d)",
+               ROW[i].weight, ROW[i].family, ROW[i].slope, (unsigned)ROW[i].cp, installed_font_full_name(got),
+               synthetic.bold, synthetic.italic, installed_font_full_name(ROW[i].want), ROW[i].synthetic, ROW[i].leans);
     }
     /* Synthetic bold thickens the outline by FreeType's strength, 42/64 px at 16px, keeping the left and bottom
        edges (FT_Outline_EmboldenXY moves each point outward by half and the whole outline right and up by half). */
@@ -111,8 +126,8 @@ static void font_matching_weight_selftest(void)
 
         raster_path_init(&plain);
         raster_path_init(&bold);
-        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, h, 16.0, 0.0, 0.0, false, &plain);
-        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, h, 16.0, 0.0, 0.0, true, &bold);
+        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, h, 16.0, 0.0, 0.0, (FontSynthesis){ false, false }, &plain);
+        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, h, 16.0, 0.0, 0.0, (FontSynthesis){ true, false }, &bold);
         CHECK(raster_path_control_bounds(&plain, a) && raster_path_control_bounds(&bold, b),
               "DejaVu Sans's H drew no outline");
         printf("@FONTWEIGHT {\"embolden\":[%.4f,%.4f,%.4f,%.4f]}\n", b[0] - a[0], b[1] - a[1], b[2] - a[2],

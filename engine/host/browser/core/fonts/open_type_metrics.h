@@ -83,7 +83,7 @@ typedef struct {
     bool     has_os2;
     int16_t  os2_avg_char_width;   /* xAvgCharWidth, in design units; 0 where the face states none */
     uint16_t os2_weight_class;     /* usWeightClass as the bytes state it (OpenType allows 1..1000) */
-    uint16_t os2_fs_selection;     /* bit 7 is USE_TYPO_METRICS */
+    uint16_t os2_fs_selection;     /* bit 0 is ITALIC, bit 7 USE_TYPO_METRICS */
     int16_t  os2_typo_ascender;
     int16_t  os2_typo_descender;
     int16_t  os2_typo_line_gap;

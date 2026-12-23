@@ -59,7 +59,7 @@
    A row counts occurrences so a report is revocable: `standing` were reported and not taken back, `retracted`
    were taken back, and their sum is how many were reported. A row at standing 0 is a pair named and withdrawn,
    a different fact from a pair never recorded (no row). `unforced` counts the occurrences reported on a path
-   engine_prov_of_running_path did not answer forced; a retraction does not lower it, since which occurrence it
+   engine_path_explored did not answer for; a retraction does not lower it, since which occurrence it
    took back is unknown and the cheap error is to call the pair the page's.
    One array of rows rather than parallel columns, so a growth failure cannot leave a half-grown row. */
 typedef struct {
@@ -143,10 +143,9 @@ void result_set_page_error_hook(void (*fn)(const char *msg, const char *filename
 void result_page_errors_ride_the_document(void) { g_err_route_declared = 1; }
 
 void result_page_error(const char *msg, const char *filename) {
-    /* The occurrence's provenance, read off the standing flow at the report: HTML §8.1.4.6 and §8.1.4.7 report
-       in the flow whose script or checkpoint raised it, and a report outside any flow answers derived, which
-       files the pair as the page's. */
-    int forced = engine_prov_of_running_path() == PROV_FORCED;
+    /* Whose occurrence it is, read off the standing flow at the report: HTML §8.1.4.6 and §8.1.4.7 report in the
+       flow whose script or checkpoint raised it, and a report outside any flow is the page's. */
+    int explored = engine_path_explored();
 
     if (!msg || !*msg) return;
     /* Never NULL: "" is §8.1.4.6's answer for no backtrace, and NULL would be a caller that never asked. */
@@ -172,10 +171,10 @@ void result_page_error(const char *msg, const char *filename) {
                retraction, because the retraction was the stream's last word on this pair. */
             int was_standing = row->standing;
             /* The classification falling, before the latch, so a STANDS printed below is asked after it. */
-            int owned_now = !forced && row->unforced == 0 && !explored_declared(msg, filename);
+            int owned_now = !explored && row->unforced == 0 && !explored_declared(msg, filename);
 
             row->standing++;
-            if (!forced) row->unforced++;
+            if (!explored) row->unforced++;
             if (owned_now && g_err_hook) g_err_hook(msg, filename, RESULT_PAGE_ERROR_OWNED);
             if (!was_standing && g_err_hook) g_err_hook(msg, filename, RESULT_PAGE_ERROR_STANDS);
             return;
@@ -199,7 +198,7 @@ void result_page_error(const char *msg, const char *filename) {
     g_errs[g_errs_n].at = reclaim_strdup(filename);
     g_errs[g_errs_n].standing = 1;
     g_errs[g_errs_n].retracted = 0;
-    g_errs[g_errs_n].unforced = !forced;
+    g_errs[g_errs_n].unforced = !explored;
     if (g_errs[g_errs_n].msg && g_errs[g_errs_n].at) {
         g_errs_n++;
     } else {

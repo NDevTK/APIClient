@@ -9,6 +9,7 @@
 #include "core/animation/animation_time.h"
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
+#include "core/animation/css_transition_events.h"
 #include "core/animation/css_transitions.h"
 #include "core/animation/document_animations.h"
 #include "core/events/event.h"
@@ -290,9 +291,10 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
         JSValue a = JS_GetPropertyUint32(docctx, as, i);
 
         animation_frame_service(docctx, a);
-        /* "Queueing animation events for any such animations": CSS Animations Level 2 §5.1's, compared across
-           this new animation frame now that no pending task is left. */
+        /* "Queueing animation events for any such animations": CSS Animations Level 2 §5.1's and CSS Transitions
+           Level 2 §5.1's, compared across this new animation frame now that no pending task is left. */
         css_animations_frame_events(docctx, a);
+        css_transitions_frame_events(docctx, a);
         JS_FreeValue(docctx, a);
     }
     animation_hold_finish_notifications(JS_UNDEFINED);

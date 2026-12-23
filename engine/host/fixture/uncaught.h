@@ -2,6 +2,7 @@
    rest, one made in a frame's realm), an interval's and an idle callback's. Web IDL's "invoke a callback function"
    with "report" fires `error` at the global of the callback's realm before the next microtask runs, with the message
    Chrome 159 gives. The log is that Chrome's.
+   A function the page never calls sets a timer that throws, which is an error of the exploration and not the page's.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_UNCAUGHT_H
@@ -24,6 +25,7 @@ static const char HTML_UNCAUGHT[] =
     "setTimeout(ueF.contentWindow.Function('throw new Error(\"frame\")'), 15);"
     "var ueI = setInterval(function () { setTimeout(ueIdle, 0); throw new Error('every'); }, 20);"
     "function ueIdle() { requestIdleCallback(function () { setTimeout(function () { fetch('/api/uncaught?log=' + ueL.join('.')); }, 50); throw new Error('idle'); }); }"
+    "function ueNever() { setTimeout(function () { throw new Error('uninvited'); }, 0); }"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

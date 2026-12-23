@@ -30,17 +30,17 @@ void shaped_string(lxb_dom_element_t *style, const uint32_t *cps, size_t n, Shap
     for (i = 0; i < n; i = j) {
         /* The runs of one face, laid from the left: in the string's order, or from its end where it is right to left. */
         size_t at = rtl ? n - 1 - i : i, lo = at, hi = at + 1, k, m;
-        bool bold;
-        FontId face = font_matching_font_for_character(&faces, cps[at], &bold);
+        FontSynthesis synthesis;
+        FontId face = font_matching_font_for_character(&faces, cps[at], &synthesis);
         HarfBuzzGlyph *g;
         ShapedStringGlyph *grown;
         double start = pen;
 
         for (j = i + 1; j < n; j++) {
-            bool b;
+            FontSynthesis b;
             size_t next = rtl ? n - 1 - j : j;
 
-            if (font_matching_font_for_character(&faces, cps[next], &b) != face || b != bold) break;
+            if (font_matching_font_for_character(&faces, cps[next], &b) != face || !font_synthesis_same(b, synthesis)) break;
             if (rtl) lo = next;
             else hi = next + 1;
         }
@@ -53,7 +53,7 @@ void shaped_string(lxb_dom_element_t *style, const uint32_t *cps, size_t n, Shap
         for (k = 0; k < m; k++) {
             const HarfBuzzGlyph *h = &g[rtl ? m - 1 - k : k];
 
-            out->v[out->n++] = (ShapedStringGlyph){ h->glyph, face, bold, pen + h->x_offset / 65536.0,
+            out->v[out->n++] = (ShapedStringGlyph){ h->glyph, face, synthesis, pen + h->x_offset / 65536.0,
                                                     h->y_offset / 65536.0 };
             pen += h->x_advance / 65536.0;
         }
