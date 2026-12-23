@@ -187,8 +187,8 @@ pub(crate) fn engine() -> Engine {
 
 /// The compiler of the engine module: `runtime_config` for every machine of this host's platform, never for the CPU it
 /// runs on, so one compiled module serves them all: on x86-64 one with SSE4.2 and POPCNT, which Windows 11 24H2
-/// asks for (the engine's bit sets are counted at every style lookup), and on AArch64 one with no extension. The engine process that loads the module checks its CPU against it
-/// (Module::deserialize).
+/// asks for (the engine's bit sets are counted at every style lookup), and on AArch64 one with no extension. The engine
+/// process that loads the module checks its CPU against it (Module::deserialize).
 pub(crate) fn compiler() -> Engine {
     let mut config = runtime_config();
     config
@@ -197,7 +197,13 @@ pub(crate) fn compiler() -> Engine {
     #[cfg(target_arch = "x86_64")]
     // SAFETY: each states a CPU feature, which the process that loads the module checks its CPU has.
     unsafe {
-        for feature in ["has_sse3", "has_ssse3", "has_sse41", "has_sse42", "has_popcnt"] {
+        for feature in [
+            "has_sse3",
+            "has_ssse3",
+            "has_sse41",
+            "has_sse42",
+            "has_popcnt",
+        ] {
             config.cranelift_flag_enable(feature);
         }
     }
