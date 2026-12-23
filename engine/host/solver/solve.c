@@ -113,8 +113,9 @@ typedef struct { const char *directive; char *policy, *poc; } PolicyBlock;
 
 /* What a search's route stands on, the cheaper proof first: no drive, so a candidate may start at the snapshot before
    its source read (source_cut.h); drives an act calls, each candidate of which runs the page again; or a drive no act of
-   a page user calls, on which every fire counts in `fired_no_act` and none is a PoC (act_list_drivable). */
-typedef enum { ROUTE_UNDRIVEN, ROUTE_DRIVEN, ROUTE_NO_ACT } RouteRank;
+   a page user calls, on which every fire counts in `fired_no_act` and none is a PoC (act_list_drivable). Last, a path a
+   candidate left before it reached any write there: what it delivered does not take that path. */
+typedef enum { ROUTE_UNDRIVEN, ROUTE_DRIVEN, ROUTE_NO_ACT, ROUTE_LEFT } RouteRank;
 
 /* The verdict on what a search's frozen path demanded of an attacker's principal: whether it pinned one (the
    evidence is `pp`). A test that pins nothing is not stated here: the candidates deliver origins composed from
@@ -398,6 +399,7 @@ typedef struct {
     int route_on_drive;
     /* What a later detection may supersede the route for: see RouteRank. */
     RouteRank route_rank;
+    int taken;   /* how many paths it has replayed, the standing one included */
     /* Whether that frozen path pinned an attacker's principal, captured beside the path
        (cand_learn_principal_gates) because every candidate replays that one path; see PrincipalDemand. */
     PrincipalDemand pg_demand;
@@ -2025,6 +2027,7 @@ static void cand_learn_path(Cand *e) {
         return;  /* a solved search seeds no further candidates — see record_sink */
     }
     e->route_rank = rank;
+    e->taken++;
     /* A resumed search's probe may read further writes of its own route, whose contexts its candidates need too. */
     e->end = f->pc.sink_writes;
     if (f->cand_src && f->cand_write.end > e->end) e->end = f->cand_write.end;
@@ -4648,7 +4651,7 @@ static void cand_delivery_fix(Flow *f, const Cand *e)
 {
     DCHECK(f->cand_gn == 0 && f->cand_con == 0 && f->cand_lead == 0 && !f->cand_head,
            "a candidate's delivery was fixed over one it already holds");
-    f->cand_write = (FlowCandWrite){ e->at.frames, e->at.path, e->route, e->end, (int)(e - g_pending) + 1 };
+    f->cand_write = (FlowCandWrite){ e->at.frames, e->at.path, e->route, e->end, (int)(e - g_pending) + 1, e->taken };
     for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
     for (int i = 0; i < e->nco; i++) flow_cosource_add(f, e->co_src[i]);
     f->cand_lead = e->lead;
@@ -5217,6 +5220,13 @@ int solve_candidate_short_of_write(const Flow *f) {
     Cand *e = flow_search(f);
 
     return e && e->at.frames > 0 && !f->cand_at_write;
+}
+
+void solve_candidate_left(const Flow *f) {
+    Cand *e = flow_search(f);
+
+    if (e && e->reinject && e->taken == f->cand_write.taken && solve_candidate_short_of_write(f))
+        e->route_rank = ROUTE_LEFT;
 }
 
 void solve_flow_forked(const Flow *sib) {
