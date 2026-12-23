@@ -23,6 +23,10 @@ static void probes_typetag(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no flow found the parsed value to be an integer");
     fold_row(&arm_tt, &arm_why, param_value_count_of(js, "/api/ty-yes", "is", "other") == 0,
              "a value that is an integer was no Number");
+    fold_row(&str_tt, &str_why, param_value_count_of(js, "/api/ty-is", "v", "a") > 0 && emitted_record_has(js, "/api/ty-isnot", "\"door\":\"fetch\""),
+             "Object.is over an unknown String lost an arm, or did not fix the String it holds for");
+    fold_row(&num_tt, &num_why, emitted_record_has(js, "/api/ty-right", "\"provenance\":\"derived\""),
+             "the page's own run found the time it read to be NaN, a buffer's view or no value of itself");
     const Probe rows[] = {
         { "type-tag-number", num_tt, "/api/ty-int", SESS_EXPLORE, num_why },
         { "type-tag-string", str_tt, "/api/ty-str", SESS_EXPLORE, str_why },

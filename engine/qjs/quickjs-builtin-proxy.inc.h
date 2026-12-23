@@ -1122,7 +1122,7 @@ int JS_AddIntrinsicProxy(JSContext *ctx)
     return -1;
 }
 
-bool JS_IsProxy(JSValueConst val)
+bool (JS_IsProxy)(JSValueConst val)
 {
     if (js_tag_is_object_cell(JS_VALUE_GET_TAG(val))) {
         JSObject *p = JS_VALUE_GET_OBJ(val);

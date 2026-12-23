@@ -1246,7 +1246,7 @@ JSValue JS_NewDate(JSContext *ctx, double epoch_ms)
     return obj;
 }
 
-bool JS_IsDate(JSValueConst v)
+bool (JS_IsDate)(JSValueConst v)
 {
     if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(v)))
         return false;
