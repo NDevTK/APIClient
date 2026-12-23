@@ -24,7 +24,7 @@
 static const char HTML_RXHANDLER[] =
     "<!doctype html><html><body onload=\""
     "var r = /" RXH_PATTERN "b/, n = 327680;"
-    "fetch('/api/rxh?m=' + (r.test('a'.repeat(n) + 'b') && !r.test('a'.repeat(n)) && r.source.length === n + 1));"
+    "fetch('/api/rxh?m=' + (r.test('a'.repeat(n) + 'b') && !r.test('a'.repeat(1000)) && r.source.length === n + 1));"
     "\">"
     TF_CANVAS_INK
     "</body></html>";

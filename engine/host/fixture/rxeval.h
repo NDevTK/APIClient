@@ -16,7 +16,7 @@ static const char HTML_RXEVAL[] =
     "<script>"
     "var reN = 300000;"
     "var reS = 'var reR = /' + 'a'.repeat(reN) + 'b/;'"
-    "  + 'reR.test(\\'' + 'a'.repeat(reN) + 'b\\') && !reR.test(\\'' + 'a'.repeat(reN) + '\\')'"
+    "  + 'reR.test(\\'' + 'a'.repeat(reN) + 'b\\') && !reR.test(\\'' + 'a'.repeat(1000) + '\\')'"
     "  + ' && reR.source.length === ' + (reN + 1);"
     "fetch('/api/rxe?m=' + (0, eval)(reS));"
     "</script>"

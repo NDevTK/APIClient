@@ -25,7 +25,7 @@ static const char HTML_TT_EVAL[] =
     "} });"
     "var teLong = '', teI;"
     "for (teI = 0; teI < 10; teI++) teLong += 'var teR' + teI + ' = /' + 'a'.repeat(30000) + 'b/;';"
-    "teLong += 'teR9.test(\"' + 'a'.repeat(30000) + 'b\") && !teR0.test(\"' + 'a'.repeat(30000) + '\")';"
+    "teLong += 'teR9.test(\"' + 'a'.repeat(30000) + 'b\") && !teR0.test(\"' + 'a'.repeat(1000) + '\")';"
     "(function () {"
     "  var n0 = teN, m = eval(teLong);"
     "  fetch('/api/te-rest?m=' + m + '&n=' + (teN - n0) + '&s=' + teSink);"

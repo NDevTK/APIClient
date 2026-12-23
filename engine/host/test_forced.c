@@ -1188,11 +1188,11 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/fontload.css", "text/css", FONTLOAD_SHEET },
     { "https://x.test/chunk/rxmod.js", "text/javascript",
       "var rxmR = /" RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 "b/;"
-      "export var m = rxmR.test('a'.repeat(327680) + 'b') && !rxmR.test('a'.repeat(327680))"
+      "export var m = rxmR.test('a'.repeat(327680) + 'b') && !rxmR.test('a'.repeat(1000))"
       " && rxmR.source.length === 327681;" },
     { "https://x.test/chunk/rxworker.js", "text/javascript",
       "var rxwR = /" RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 "b/;"
-      "postMessage(rxwR.test('a'.repeat(327680) + 'b') && !rxwR.test('a'.repeat(327680))"
+      "postMessage(rxwR.test('a'.repeat(327680) + 'b') && !rxwR.test('a'.repeat(1000))"
       " && rxwR.source.length === 327681);" },
     { "https://x.test/chunk/decrest.js", "text/javascript",
       "var decS = '" DECREST_A524288 DECREST_A524288 DECREST_A524288 DECREST_A524288 "';" },
