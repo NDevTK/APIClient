@@ -47,6 +47,7 @@
 #include "core/html/html_meta_default_style.h"
 #include "core/html/html_meta_referrer.h"  /* §4.2.5.1's `referrer`: the referrer policy one `<meta>` sets */
 #include "core/url/url.h"                  /* §2.4.3's fallback base URL asks whether an address matches about: */
+#include "core/frame/fragment_scroll.h"
 #include "core/frame/ancestor_throttle.h"
 #include "core/dom/dom_token_list.h"
 #include "core/dom/collections.h"
@@ -2750,6 +2751,7 @@ static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
     STEP_ARM(DOC_LOAD_FINISH);
         completely_finish_loading(ctx);                                          /* step 11.12 */
         navigation_timing_queue(ctx);                                            /* step 11.13 */
+        fragment_scroll_try(ctx, /*loaded*/ true);
         return JS_STEP_DONE;
 }
 
@@ -2833,7 +2835,9 @@ static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
     STEP_ARM(DOC_DCL_STYLE);
         JS_FreeValue(ctx, cb_result);
         r = style_change_event_run(ctx, &s->hdr, &s->walk, ctx);
-        return r ? r : JS_STEP_DONE;
+        if (r != 0) return r;
+        fragment_scroll_try(ctx, /*loaded*/ false);
+        return JS_STEP_DONE;
 }
 
 static const JSTrampStepDef doc_dcl_def = {
@@ -3123,16 +3127,6 @@ lxb_dom_node_t *document_body_of(const lxb_dom_node_t *doc)
     if (!doc || doc->type != LXB_DOM_NODE_TYPE_DOCUMENT)
         return NULL;
     return lxb_dom_interface_node(lxb_html_document_body_element(lxb_html_interface_document((lxb_dom_node_t *)doc)));
-}
-
-/* HTML §7.4.6.4 "Scrolling to a fragment"'s target element. See document.h for why it is always NULL. */
-lxb_dom_node_t *document_target_element(JSContext *ctx)
-{
-    DCHECK(ctx != NULL,
-           "HTML §7.4.6.4's TARGET ELEMENT was asked for with no realm — it is a field of ONE Document, and the "
-           "realm is which document is being asked about; a caller with no realm has no document either");
-    (void)ctx;
-    return NULL;
 }
 
 /* The three nodes of DOM §2.7's default passive value. The fourth target, the Window, is answered where the
