@@ -1232,6 +1232,15 @@ static void cow_note_engine_write(JSValueConst obj)
 #endif
 }
 
+void cow_memo_filled(JSValueConst obj)
+{
+#if APICLIENT_DEV
+    if (cow_audit_on()) cow_audit_engine_wrote(JS_VALUE_GET_PTR(obj));
+#else
+    (void)obj;
+#endif
+}
+
 void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     COW_REFUSE_RELEASE_WRITE("a property slot");
     COW_CHECK_COMPILE_STINT(obj, "a property slot");
