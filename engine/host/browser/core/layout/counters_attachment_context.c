@@ -14,7 +14,6 @@
 #include "check.h"
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
-#include "core/css/css_contain.h"
 #include "core/css/css_display.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_value_parse.h"
@@ -22,6 +21,7 @@
 #include "core/dom/pseudo_element.h"
 #include "core/html/integer_microsyntax.h"
 #include "core/layout/box_subject.h"
+#include "core/layout/containment.h"
 #include "core/layout/counters_attachment_context.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/layout_job.h"
@@ -406,11 +406,6 @@ static void ca_list_item_ordinal(struct CaWalk *w, lxb_dom_element_t *obj, const
                             item != NULL && item->increment ? &increment : NULL);
 }
 
-static bool ca_contains_style(lxb_dom_element_t *el)
-{
-    return (css_computed_contain(el) & CSS_CONTAIN_STYLE) != 0;
-}
-
 /* Blink's EnterObject over a box: its directives, then the implicit `list-item` counter, then, for a box with
    style containment, a boundary on every counter's stack (EnterStyleContainmentScope), after the box's own
    counters because "the element itself is not included in the style containment scope". */
@@ -424,7 +419,7 @@ static void ca_enter(struct CaWalk *w, lxb_dom_element_t *obj)
     for (i = 0; i < ds.n; i++) ca_process(w, obj, &ds.d[i]);
     if (ca_html_list_counter(obj) && !ca_has_list_item_directive(&ds)) ca_list_item_counter(w, obj);
     ca_directives_end(&ds);
-    if (ca_contains_style(obj))
+    if (containment_style(obj))
         for (i = 0; i < w->nstacks; i++) ca_push(&w->stacks[i], NULL, 0);
 }
 
@@ -436,7 +431,7 @@ static void ca_leave(struct CaWalk *w, lxb_dom_element_t *obj)
     CaDirectives ds;
     size_t i;
 
-    if (ca_contains_style(obj))
+    if (containment_style(obj))
         for (i = 0; i < w->nstacks; i++) {
             CaStack *s = &w->stacks[i];
 
@@ -596,7 +591,7 @@ static bool ca_step(struct CaWalk *w, bool ask)
         /* An element with style containment is a scope of Blink's StyleContainmentScopeTree, whose quotes start
            at the depth before it and leave the depth after it as it was, whether or not it generates a box
            (css18-chrome/sc2.html: a display: contents one scopes its quotes, a ::before's own does not). */
-        if (ca_contains_style(e)) w->quote_depth = f->quote_depth;
+        if (containment_style(e)) w->quote_depth = f->quote_depth;
         w->nframes--;
         return true;
     }

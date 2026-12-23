@@ -52,6 +52,8 @@ void intersection_observer_install_proto(JSContext *ctx);
 void intersection_observer_install(JSContext *ctx, JSValueConst global);
 void intersection_observer_free(JSRuntime *rt);
 
+struct LayoutJobDrive;
+
 /* §3.2.1's initialize a new IntersectionObserver for an observer the user agent creates rather than the page (HTML
    §2.5.7's lazy load intersection observer, whose intention is the original constructor): the implicit root,
    `root_margin` and `scroll_margin` as §2.2 parses them (the caller's own CSS text, which must parse), the one
@@ -94,6 +96,12 @@ lxb_dom_element_t *intersection_observer_target_out_of_view(JSContext *ctx,
    leaves after this document's clips and its viewport, written to `out` (x, y, width, height) in the child
    viewport's coordinates. False when none of it shows. `ctx` is `container`'s document's realm. */
 bool intersection_observer_frame_shown(JSContext *ctx, lxb_dom_element_t *container, double out[4]);
+/* Whether `el`'s box is in the viewport of `docctx`'s document dilated by `share` of its own extents on each side, clipped by
+   every box around it as far outside that box's edges, `*near`: one with no area where it touches it. It is what Chrome's
+   DisplayLockDocumentState asks its observer (core/display_lock/display_lock.h). Asked under the caller's resting drive, false
+   being "not yet"; nothing is observed or reported. */
+bool intersection_observer_near_ask(JSContext *docctx, lxb_dom_element_t *el, double share, struct LayoutJobDrive *d, bool *near);
+
 /* §3.2.10 "Run the Update Intersection Observations Steps" over one document, for HTML §8.1.7.3 update the rendering
    step 19, as a walk its machine resumes. It runs no author code, and its reads are the page's targets' geometry, so
    it rests as a layout step does (core/layout/layout_job.h), on the job it owns.
