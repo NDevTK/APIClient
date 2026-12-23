@@ -38,7 +38,7 @@ pub struct Host {
     pub output: fn(u8, &[u8]),
     pub storage: Storage,
     /// The zone's last grant of the platform's room and the heap size it was made at (`grant_room`).
-    room: Option<RoomGrant>,
+    pub(crate) room: Option<RoomGrant>,
     /// The most the instance's linear memory may hold, as the zone last stated it.
     ceiling: u64,
 }
@@ -55,12 +55,14 @@ pub(crate) const HOST_HEADROOM_BYTES: u64 = 128 << 20;
 /// instance's memory and the channel, so the process allocates nothing beside them however large the blob,
 /// since a write is a sale's at the RAM floor: `write` sends `parts` as one blob and answers its key, 0 where
 /// the zone refused; `read` hands `sink` the `len` bytes at `off` of blob `key` in order and answers false,
-/// having handed none, where the zone refused; `drop` is unanswered.
+/// having handed none, where the zone refused; `drop` is unanswered. The platform's room is asked for the same way.
 #[derive(Clone, Copy)]
 pub struct Storage {
     pub write: fn(parts: &[&[u8]]) -> u64,
     pub read: SpillRead,
     pub drop: fn(key: u64, len: u64),
+    /// Asks the zone for room for `bytes` more, waiting for it, and answers what the process may commit now.
+    pub room: fn(bytes: u64) -> u64,
 }
 
 pub type SpillRead = fn(key: u64, off: u64, len: u64, sink: &mut dyn FnMut(&[u8])) -> bool;
@@ -425,6 +427,7 @@ pub(crate) const NO_STORAGE: Storage = Storage {
     write: |_| 0,
     read: |_, _, _, _| false,
     drop: |_, _| {},
+    room: |_| 0,
 };
 
 /// Test only: a store limited as an instance's is, over a module whose memory grows when asked, for a stand-in

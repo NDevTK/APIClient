@@ -43,6 +43,10 @@ static uint64_t g_rl_refused_at;
 static uint64_t rl_granted(void);
 static bool rl_ceiling_explains(uint64_t request);
 
+/* What is asked of the host for `request` bytes where the instance holds `now`: a sixteenth of that beside them, so one that
+   grows by small pieces asks a few times over its life and not at each. */
+static uint64_t rl_want_bytes(uint64_t request, uint64_t now) { return request + now / 16; }
+
 void ram_limit_refused(uint64_t request)
 {
     if (!rl_ceiling_explains(request)) g_rl_refused_at = rl_granted();
@@ -71,6 +75,8 @@ static void rl_refused_bound(RamLimit *out, uint64_t granted, uint64_t nonheap)
    host's probe can say. */
 EM_JS(double, rl_platform_room_js, (double cap), { return Module.platformRoom(cap); });
 EM_JS(int, rl_platform_room_stated, (void), { return typeof Module.platformRoom === "function"; });
+/* The room above, once the host made what it can of `bytes` more. */
+EM_JS(void, rl_room_want_js, (double bytes), { Module.platformRoomWant(bytes); });
 
 /* Whether the host measures the room, and its last reading: the heap size it was taken at and the room then, with
    `g_rl_room_known` false for a room above what the probe can say, which bounds nothing below the maximum, and
@@ -105,6 +111,22 @@ static uint64_t rl_platform_ceiling(uint64_t now, uint64_t max)
         g_rl_room = (uint64_t)fabs(room);
     }
     return g_rl_room_known ? g_rl_room_heap + g_rl_room : max;
+}
+
+void ram_limit_want(uint64_t request)
+{
+    const uint64_t now = (uint64_t)emscripten_get_heap_size();
+
+    if (!g_rl_room_on || rl_ceiling_explains(request)) return;   /* more than its memory may ever hold */
+    rl_room_want_js((double)rl_want_bytes(request, now));
+    g_rl_refused_at = 0;   /* the refusal was of another room */
+    g_rl_room_heap = 0;    /* read again */
+}
+
+void ram_limit_want_host(void (*ask)(uint64_t bytes))
+{
+    (void)ask;
+    DFAIL("a native host's ask for room was stated in the wasm build, whose host states Module.platformRoomWant");
 }
 
 void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
@@ -342,6 +364,21 @@ void ram_limit_platform_room_state(void)
 {
     DFAIL("a native host stated the WASM renderer's measure of the platform's room — the native limit is read from "
           "its address-space limit and memory cgroups");
+}
+
+static void (*g_rl_want)(uint64_t bytes);
+
+void ram_limit_want_host(void (*ask)(uint64_t bytes))
+{
+    CHECK(ask != NULL && g_rl_want == NULL, "a native host stated its ask for room twice, or stated none");
+    g_rl_want = ask;
+}
+
+void ram_limit_want(uint64_t request)
+{
+    if (g_rl_want == NULL) return;
+    g_rl_want(rl_want_bytes(request, rl_granted()));
+    g_rl_refused_at = 0;   /* the refusal was of another room */
 }
 
 uint64_t ram_limit_host_ceiling(uint64_t bytes)

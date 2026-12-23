@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use wasmtime::{Caller, Error, Extern, Linker, Memory, Result, Store, WasmBacktrace};
 
-use super::instance::{Host, guest_c_string, guest_range, guest_range_mut};
+use super::instance::{Host, RoomGrant, guest_c_string, guest_range, guest_range_mut};
 use super::protocol::ENGINE_HEAP_MAX;
 
 const WASM_PAGE: u64 = 65_536;
@@ -298,6 +298,21 @@ fn platform_room(mut caller: Caller<'_, Host>, cap: f64) -> f64 {
     room.min(cap)
 }
 
+/// ram_limit.c's rl_room_want_js, asked where the heap was refused `bytes`: the zone makes room for them, for which it may first
+/// take it from other instances while this one waits, and grants what there is.
+fn room_want(mut caller: Caller<'_, Host>, bytes: f64) {
+    assert!(
+        bytes > 0.0 && bytes == bytes.trunc(),
+        "ram_limit.c asked for {bytes} bytes of room, which is no count of any"
+    );
+    let heap = memory(&mut caller).data_size(&caller) as u64;
+    let granted = (caller.data().storage.room)(bytes as u64);
+    caller.data_mut().room = Some(RoomGrant {
+        bytes: granted,
+        heap,
+    });
+}
+
 /// WASI environ_sizes_get over the instance's process environment, which is empty: the engine takes every
 /// environment value it reads (the locale, the time zone, navigator's fields) from its pins and the ABI, so no
 /// variable of the host's own process reaches it. emscripten's libc asks it once to build `environ`; a count and
@@ -371,6 +386,7 @@ pub const IMPORTS: &[&str] = &[
     "env.emscripten_get_heap_max i64()",
     "env.rl_platform_room_stated i32()",
     "env.rl_platform_room_js f64(f64)",
+    "env.rl_room_want_js (f64)",
     "env.spill_js_stated i32()",
     "env.spill_js_suspends i32()",
     "env.__asyncjs__spill_js_write i32(i64,i32,i64)",
@@ -484,6 +500,11 @@ pub fn define(l: &mut Linker<Host>) {
         l.func_wrap(ENV, "rl_platform_room_js", platform_room),
         ENV,
         "rl_platform_room_js",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "rl_room_want_js", room_want),
+        ENV,
+        "rl_room_want_js",
     );
     define_or_die(
         l.func_wrap(ENV, "spill_js_stated", || 1i32),
