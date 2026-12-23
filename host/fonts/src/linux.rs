@@ -452,6 +452,26 @@ impl Machine {
         })
     }
 
+    /// The configuration's own pattern of the font `p` is, which FcFontMatch answered with. A rule on what is matched may state
+    /// the weight or the slant asked for as the font's (fontconfig's 90-synthetic.conf), and Chrome takes those a font first came
+    /// with, which is its upright regular text's: SkFontMgr_FCI keeps one typeface of a file and an index.
+    fn of_configuration(&self, p: *const Pattern) -> *const Pattern {
+        let key = |p| {
+            (
+                self.fc.string(p, c"file", 0),
+                self.fc.integer(p, c"index").unwrap_or(0),
+            )
+        };
+        let of = key(p);
+        [0, 1]
+            .into_iter()
+            // SAFETY: the configuration is live, and its sets are not changed.
+            .flat_map(|set| patterns_of(unsafe { (self.fc.FcConfigGetFonts)(self.config, set) }))
+            .map(|&own| own.cast_const())
+            .find(|&own| key(own) == of)
+            .unwrap_or(p)
+    }
+
     /// The configuration's rules and fontconfig's defaults on `p`.
     fn substitute(&self, p: &Own) {
         // SAFETY: the configuration and the pattern are live.
@@ -498,7 +518,7 @@ impl Machine {
         if !direct.is_null() {
             let direct = Own(fc, direct);
             if self.is_acceptable(direct.1, name, &configured) {
-                return self.face(direct.1);
+                return self.face(self.of_configuration(direct.1));
             }
         }
         // SAFETY: the configuration and the pattern are live, and no set of covered characters is asked for.

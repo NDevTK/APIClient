@@ -12,7 +12,6 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/animation/style_change_event.h"
-#include "core/display_lock/display_lock.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_style.h"
 #include "core/css/css_cascade_pass.h"
@@ -930,7 +929,9 @@ static char *ev_scroll_keyword(JSContext *ctx, JSValueConst v, const char *membe
  * Steps 1 to 4 are the four defaults the IDL also writes (`"auto"`, `"start"`, `"nearest"`, a null
  * container), so they are the initialisers below. Step 7 is the common termination: "if the element does not
  * have any associated box, or is not available to user-agent features, then return a resolved Promise and
- * abort the remaining steps". Its second disjunct is css-contain-2 §4's: what a `content-visibility: hidden` ancestor skips.
+ * abort the remaining steps". Its second disjunct is a property of skipped contents (css-contain-2 §4
+ * "Suppressing An Element's Contents Entirely: the content-visibility property"), and this cascade carries no
+ * `content-visibility`, so nothing is skipped; a DCHECK fires the day the property enters the cascade.
  * Step 9 is optional in the spec's own word and there is no user to attend. Step 10's promise is resolved
  * for core/dom/element_scrolling.h's reason: every scroll here is an instant one. */
 
@@ -1059,15 +1060,19 @@ static int js_ev_scroll_into_view_step(JSContext *ctx, JSStepHdr *hdr, void *st,
         rc = layout_job_fork(ctx, hdr, s->job);
         if (rc) return rc;
         /* Step 7 */
+        DCHECK(!css_computed_models("content-visibility"),
+               "css-contain-2's `content-visibility` is in this engine's cascade now, so CSSOM VIEW §6's "
+               "`scrollIntoView` step 7 has a disjunct this member does not decide: \"or IS NOT AVAILABLE TO "
+               "USER-AGENT FEATURES\", which css-contain-2 §4 \"Suppressing An Element's Contents Entirely: the "
+               "content-visibility property\" states over SKIPPED CONTENTS. BUILD the flat-tree walk over the "
+               "computed value and terminate here for a skipped element; §6's `checkVisibility` wants the same "
+               "walk");
         rest_unit_begin(REST_UNIT_LAYOUT_WORK);
         layout_job_enter(s->job);
         matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(element_of_value(hdr->this_val)));
         /* Read inside the job, so the box tests' cascade is held by the job's records for step 8's walk, and
            the walk is begun there too: its entry asserts the target's box over the same records. */
-        if (matched) {
-            ev_target(hdr->this_val, &t);
-            t.has_box = t.has_box && display_lock_over(t.node, true) == NULL;
-        }
+        if (matched) ev_target(hdr->this_val, &t);
         if (matched && t.has_box)
             element_scrolling_into_view_begin(&s->walk, lxb_dom_interface_element(t.node), s->block, s->inline_pos,
                                               s->container);
@@ -1120,84 +1125,6 @@ JSValue element_view_scroll_into_view_function(JSContext *ctx)
     DCHECK(g_id_scroll_into_view >= 0, "scrollIntoView was asked for before element_view declared it");
     return idl_step_function(ctx, "scrollIntoView", g_id_scroll_into_view);
 }
-
-/* ---- §6's `checkVisibility(options)` ------------------------------------------------------------------------ */
-
-#define EV_VISIBLE_STAGES(X) \
-    X(EV_VISIBLE_ASK, "CSSOM VIEW §6 \"Extensions to the Element Interface\" checkVisibility(options) steps 1-6 (the computed " \
-                      "values of the element and its flat-tree ancestors, asked under a resting drive)")
-enum { IDL_STEP_STAGE_BASE(EV_VISIBLE_STAGES) EV_VISIBLE_STAGES(JS_STEP_STAGE_ENUM) };
-static const char *const EV_VISIBLE_STEPS[] = { EV_VISIBLE_STAGES(JS_STEP_STAGE_LABEL) NULL };
-
-typedef struct {
-    StyleChangeWalk *walk;   /* a cache */
-    LayoutJob *job;          /* owned */
-} EvVisibleState;
-
-static void ev_visible_visit(JSContext *ctx, void *st, JSStepVisit *v)
-{
-    EvVisibleState *s = st;
-
-    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
-    v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
-}
-
-/* The six steps, over an element whose styles and its ancestors' are asked. */
-static bool ev_visible(JSContext *ctx, lxb_dom_element_t *el, JSValueConst options)
-{
-    const bool opacity = idl_dict_bool(ctx, options, "opacityProperty") || idl_dict_bool(ctx, options, "checkOpacity");
-    const bool visibility = idl_dict_bool(ctx, options, "visibilityProperty") || idl_dict_bool(ctx, options, "checkVisibilityCSS");
-    lxb_dom_node_t *n = lxb_dom_interface_node(el), *p;
-
-    if (!element_view_has_box(n) || display_lock_over(n, true) != NULL) return false;
-    for (p = n; opacity && p != NULL; p = flat_tree_parent(p))
-        if (p->type == LXB_DOM_NODE_TYPE_ELEMENT && css_computed_opacity(lxb_dom_interface_element(p)) == 0) return false;
-    if (visibility && !css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) return false;
-    return !idl_dict_bool(ctx, options, "contentVisibilityAuto") || display_lock_over(n, false) == NULL;
-}
-
-static int js_ev_check_visibility_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv, JSValue cb_result,
-                                       JSValue *presult, JSValue **out_cb, int *out_argc)
-{
-    EvVisibleState *s = st;
-    lxb_dom_element_t *el = element_of_value(hdr->this_val);
-    LayoutJobDrive d;
-    bool matched;
-    int rc;
-
-    (void)cb_result; (void)out_cb; (void)out_argc;
-    STEP_DISPATCH(EV_VISIBLE_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
-
-    STEP_ARM(EV_VISIBLE_ASK);
-    DCHECK(argc == 1, "checkVisibility's one dictionary is made by its declaration");
-    if (s->job == NULL) {
-        rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
-        if (rc) return rc;
-        s->job = layout_job_take();
-    }
-    rc = layout_job_fork(ctx, hdr, s->job);
-    if (rc) return rc;
-    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
-    layout_job_enter(s->job);
-    matched = layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el));
-    if (matched) *presult = JS_NewBool(ctx, ev_visible(ctx, el, argv[0]));
-    layout_job_drive_end(&d);
-    layout_job_leave(s->job);
-    rest_unit_end();
-    if (matched) return JS_STEP_DONE;
-    if (layout_job_declined(s->job)) {
-        rc = layout_job_fork(ctx, hdr, s->job);
-        return rc ? rc : JS_STEP_YIELD;
-    }
-    layout_job_rested(s->job);
-    return JS_STEP_YIELD;
-}
-
-static const IdlStepDecl EV_CHECK_VISIBILITY_STEP = {
-    js_ev_check_visibility_step, sizeof(EvVisibleState), ev_visible_visit, NULL,
-    "CSSOM VIEW §6 \"Extensions to the Element Interface\" checkVisibility(options)", EV_VISIBLE_STEPS
-};
-static int g_id_check_visibility = -1;
 
 /* ---- §6's `scrollWidth` and `scrollHeight` --------------------------------------------------------------- */
 
@@ -2542,18 +2469,6 @@ void element_view_init(JSContext *ctx)
        ordering claim is corrected at that function. */
     idl_returns_promise();
     idl_optional_from(0);
-    {
-        static const IdlArgType ONE_DICT[1] = { IDL_DICT };
-        static const IdlDictMember OPTIONS[] = {
-            { "checkOpacity", IDL_BOOLEAN }, { "checkVisibilityCSS", IDL_BOOLEAN }, { "contentVisibilityAuto", IDL_BOOLEAN },
-            { "opacityProperty", IDL_BOOLEAN }, { "visibilityProperty", IDL_BOOLEAN },
-        };
-
-        g_id_check_visibility = idl_method_id_step(ctx, ONE_DICT, 1, OPTIONS, (int)(sizeof OPTIONS / sizeof OPTIONS[0]),
-                                                   &EV_CHECK_VISIBILITY_STEP, 0);
-        idl_this_iface(element_is, "Element");
-        idl_optional_from(0);
-    }
 }
 
 void element_view_install(JSContext *ctx, JSValueConst proto)
@@ -2587,7 +2502,6 @@ void element_view_install(JSContext *ctx, JSValueConst proto)
     /* §3.7.7's `length` is 0 — the one argument is `optional`, so `Element.prototype.scrollIntoView.length` is
        0 in a browser and a feature detector reading it is reading the declaration. */
     idl_install_method(ctx, proto, "scrollIntoView", g_id_scroll_into_view);
-    idl_install_method(ctx, proto, "checkVisibility", g_id_check_visibility);
 }
 
 void element_view_free(void)
@@ -2595,6 +2509,6 @@ void element_view_free(void)
     /* The member ids are the AGENT's, and the pool they live in goes with the runtime. */
     g_id_set_scroll_top = g_id_set_scroll_left = -1;
     g_id_client_rects = g_id_bounding_rect = -1;
-    g_id_scroll = g_id_scroll_by = g_id_scroll_into_view = g_id_check_visibility = -1;
+    g_id_scroll = g_id_scroll_by = g_id_scroll_into_view = -1;
     for (int m = EV_SCROLL_TOP; m <= EV_CURRENT_ZOOM; m++) g_id_view[m] = -1;
 }

@@ -8,7 +8,6 @@
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
-#include "core/display_lock/display_lock.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/pseudo_element.h"
 #include "core/css/css_computed_value.h"
@@ -3096,9 +3095,8 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
     }
     /* A replaced box has no in-flow content to walk: its automatic height is CSS 2.1 §10.6.2 "Inline replaced
        elements, block-level replaced elements in normal flow, 'inline-block' replaced elements in normal flow and
-       floating replaced elements"', and its margins never meet through it. It holds no line box. Nor has one that skips its
-       contents (css-contain-2 §4), whose layout containment makes it a formatting context. */
-    if (replaced_element_is(el) || display_lock_skips(el)) {
+       floating replaced elements"', and its margins never meet through it. It holds no line box. */
+    if (replaced_element_is(el)) {
         if (!used_value_border_edge_ask(el, true, &b.border_h)) return false;
         *result = b;
         return true;
@@ -3174,17 +3172,8 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
         /* css-contain-2 §3.1: a size containment box's content height is that of an empty box, while the walk
            above still lays its content out and decides collapse-through over it (Chrome 155 collapses an
            empty size containment box's margins through and does not collapse one holding content). */
-        CssPx content = b.content_h, inline_size, block_size;
+        CssPx content = containment_size(el) ? css_px(0.0) : b.content_h, inline_size, block_size;
 
-        /* css-sizing-4 §5.1's explicit intrinsic inner size, "instead of what was calculated in layout". */
-        if (containment_size(el)) {
-            if (containment_intrinsic_size(el, true, &content)) {
-                b.border_h = used_value_border_edge_from_content_px(el, content, true);
-                *result = b;
-                return true;
-            }
-            content = css_px(0.0);
-        }
         if (layout_text_control_default_size(el, &inline_size, &block_size)) content = block_size;
         else if (list_box_is(el) && !list_box_content_block_size_ask(el, &content)) return false;
 
@@ -3559,12 +3548,9 @@ static bool bf_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
        if the element had no content, following the same logic as when sizing as if empty". A block container
        or a flex container with no content has a content height of zero; a grid container's explicit rows and
        gutters still size an empty grid, which its arm below answers. */
-    if (containment_size(el)) {
-        if (containment_intrinsic_size(el, true, out)) return true;
-        if (container || flex) {
-            *out = css_px(0.0);
-            return true;
-        }
+    if (containment_size(el) && (container || flex)) {
+        *out = css_px(0.0);
+        return true;
     }
     /* THE FLEX DISPATCH IS NOT AN `if` IN FRONT OF THIS WALK, IT IS A ROUTE THAT MAY ANSWER. A `row`
        container's auto height is css-flexbox-1 §9.6 "Cross-Axis Alignment"' content-based cross size and

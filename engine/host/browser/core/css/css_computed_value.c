@@ -26,7 +26,6 @@
 #include "core/css/css_basic_shape.h"
 #include "core/css/css_paint.h"
 #include "core/css/css_contain.h"
-#include "core/css/css_contain_intrinsic_size.h"
 #include "core/css/css_container.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_display.h"
@@ -2555,73 +2554,6 @@ static CssTextIndent cv_text_indent(lxb_dom_element_t *el)
     return out;
 }
 
-/* `spec` by css-sizing-4 §5.1's grammar. CONSUMES `spec`. FALSE outside it, which only a substitution can produce. */
-static bool cv_contain_intrinsic_of(lxb_dom_element_t *el, const char *name, char *spec, CssContainIntrinsic *out)
-{
-    char *axis[2];
-    CssLength size;
-
-    const bool ok = css_contain_intrinsic_specified(spec, 1, LXB_CSS_NUMBER_FORM_CSSOM, axis);
-
-    free(spec);
-    if (!ok) return false;
-    out->remembers = strncmp(axis[0], "auto ", 5) == 0;
-    spec = css_cv_strdup(axis[0] + (out->remembers ? 5 : 0));
-    free(axis[0]);
-    out->size = css_px(0.0);
-    out->none = strcmp(spec, "none") == 0;
-    if (out->none) {
-        free(spec);
-        return true;
-    }
-    if (!computed_length(el, name, spec, &size)) return false;
-    DCHECKF(size.kind == CSS_LENGTH_ABSOLUTE, "`%s` admits no percentage and computed to one", name);
-    out->size = size.px;
-    return true;
-}
-
-static CssContainIntrinsic cv_contain_intrinsic_declared(lxb_dom_element_t *el, CssPropertyId id)
-{
-    const char *name = css_property_name(id);
-    CssContainIntrinsic out;
-    CssDefaulting defaulting;
-    char *cascaded;
-    bool ok;
-
-    css_cv_modelled(el, name);
-    cascaded = css_cv_cascaded(el, name);
-    defaulting = css_defaulting_of(name, cascaded);
-    if (defaulting == CSS_DEFAULTING_DECLARED) {
-        if (cv_contain_intrinsic_of(el, name, cascaded, &out)) return out;
-        defaulting = css_defaulting_of(name, "unset");
-    } else {
-        free(cascaded);
-    }
-    if (defaulting == CSS_DEFAULTING_INHERITED) {
-        lxb_dom_element_t *parent = css_parent_element(el);
-
-        if (parent != NULL) return css_computed_style_held(parent, id).contain_intrinsic;
-    }
-    ok = cv_contain_intrinsic_of(el, name, cssom_initial_value(name), &out);
-    DCHECKF(ok, "`%s`'s initial value is not css-sizing-4 §5.1's `none`", name);
-    return out;
-}
-
-/* Beside `content-visibility: auto` the computed value holds the `auto` keyword whether it was declared or not: Chrome
-   159.0.8154.112 answers `auto 9px` for `contain-intrinsic-size: 9px`. */
-static CssContainIntrinsic cv_contain_intrinsic(lxb_dom_element_t *el, CssPropertyId id)
-{
-    CssContainIntrinsic v = cv_contain_intrinsic_declared(el, id);
-
-    v.remembers = v.remembers || css_computed_keyword_is(el, "content-visibility", CSS_KEYWORD_AUTO);
-    return v;
-}
-
-CssContainIntrinsic css_computed_contain_intrinsic(lxb_dom_element_t *el, bool vertical)
-{
-    return cv_value(el, vertical ? CSS_PROPERTY_CONTAIN_INTRINSIC_HEIGHT : CSS_PROPERTY_CONTAIN_INTRINSIC_WIDTH).contain_intrinsic;
-}
-
 CssTextIndent css_computed_text_indent(lxb_dom_element_t *el)
 {
     return cv_value(el, CSS_PROPERTY_TEXT_INDENT).text_indent;
@@ -4697,16 +4629,6 @@ static char *cv_serialize(CssPropertyId id, CssComputedValue v)
         return css_transform_origin_serialize(v.origin);
     case CSS_COMPUTED_SHAPE_ZOOM:
         return css_length_serialize_number(v.zoom.own, "");
-    case CSS_COMPUTED_SHAPE_CONTAIN_INTRINSIC: {
-        char *size = v.contain_intrinsic.none ? css_cv_strdup("none") : css_length_serialize_px(v.contain_intrinsic.size.px), *out;
-        const size_t n = strlen(size) + sizeof "auto ";
-
-        out = lexbor_malloc(n);
-        CHECK(out != NULL, "cssom: out of memory serializing a contain-intrinsic size");
-        snprintf(out, n, "%s%s", v.contain_intrinsic.remembers ? "auto " : "", size);
-        free(size);
-        return out;
-    }
     case CSS_COMPUTED_SHAPE_PERSPECTIVE:
         return v.perspective.none ? css_cv_strdup("none") : css_length_serialize_px(v.perspective.depth.px);
     }
@@ -5127,7 +5049,6 @@ static CssComputedValue cv_derive(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_COMPUTED_SHAPE_ORIGIN:         v.origin = cv_origin(el, id); return v;
     case CSS_COMPUTED_SHAPE_PERSPECTIVE:    v.perspective = cv_perspective(el); return v;
     case CSS_COMPUTED_SHAPE_ZOOM:           v.zoom = cv_zoom(el); return v;
-    case CSS_COMPUTED_SHAPE_CONTAIN_INTRINSIC: v.contain_intrinsic = cv_contain_intrinsic(el, id); return v;
     }
     CHECK_FAIL("a property's row states none of core/css/css_property_id.h's shapes");
 }

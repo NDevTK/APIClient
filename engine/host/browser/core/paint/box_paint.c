@@ -11,7 +11,6 @@
 #include <lexbor/html/html.h>   /* lxb_html_tree_node_is — the ELEMENT TYPE test CSS 2.1 §14.2 is stated over */
 
 #include "check.h"
-#include "core/display_lock/display_lock.h"
 #include "core/html/focus.h"
 #include "core/html/global_attributes.h"
 #include "core/dom/node.h"
@@ -1923,7 +1922,6 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
            "component having come apart");
     /* An svg's own shapes answer for themselves (core/paint/svg_paint.c), one of them visible in a hidden svg. */
     if (n->ns != LXB_NS_SVG && bp_hidden(st, el)) return true;
-    if (display_lock_skips(el)) return true;
     if (pseudo_element_from(el) != NULL) {   /* an inside marker drawn as a symbol, whose box lies on the baseline */
         ListMarkerImage image;
         CssPx right, bottom;

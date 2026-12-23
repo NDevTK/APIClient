@@ -447,9 +447,6 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        the pair as core/css/css_scrollbar.h writes it. */
     case CSS_KEYWORDS_SCROLLBAR_GUTTER:
         return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_STABLE || k == CSS_KEYWORD_STABLE_BOTH_EDGES;
-    /* css-contain-2 §4 "Suppressing An Element's Contents Entirely: the content-visibility property": `visible | auto | hidden`. */
-    case CSS_KEYWORDS_CONTENT_VISIBILITY:
-        return k == CSS_KEYWORD_VISIBLE || k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_HIDDEN;
     /* css-overscroll-1 §4.3 "Physical Longhands for overscroll-behavior": `contain | none | auto | chain`. */
     case CSS_KEYWORDS_OVERSCROLL_BEHAVIOR:
         return k == CSS_KEYWORD_CONTAIN || k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_CHAIN;

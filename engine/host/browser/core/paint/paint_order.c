@@ -12,7 +12,6 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_transform_matrix.h"
-#include "core/display_lock/display_lock.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/replaced_element.h"
@@ -213,7 +212,6 @@ static bool po_offers_content(lxb_dom_element_t *el)
 {
     TableBoxKind k = table_box_kind(css_computed_display(el));
 
-    if (display_lock_skips(el)) return false;
     if (table_box_kind_is_tabular_container(k)) {
         lxb_dom_element_t **cells;
         size_t n = table_box_anonymous_cells(el, &cells);
@@ -224,9 +222,8 @@ static bool po_offers_content(lxb_dom_element_t *el)
     return !table_box_kind_is_internal(k) || k == TABLE_BOX_CELL;
 }
 
-/* What is in a replaced element is not in the box tree (CSS 2.2 §3.1): an `svg`'s `text` is SVG's to paint. And what an element
-   skips is not painted (core/display_lock/display_lock.h). */
-static bool po_holds_no_boxes(lxb_dom_element_t *el) { return replaced_element_of(el).replaced || display_lock_skips(el); }
+/* What is in a replaced element is not in the box tree (CSS 2.2 §3.1): an `svg`'s `text` is SVG's to paint. */
+static bool po_holds_no_boxes(lxb_dom_element_t *el) { return replaced_element_of(el).replaced; }
 
 static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
 {
