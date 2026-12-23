@@ -2746,7 +2746,10 @@ static CssPx lb_align_offset(lxb_dom_element_t *style, const TextRunMeasure *m, 
     /* §7.1's overflow sentence. A negative slack is a line "too long to fit within it", and its contents are
        start-aligned whatever the property said. */
     if (slack.px < 0.0) return rtl ? slack : css_px(0.0);
-    if (centered) return css_px_scale(slack, 0.5);
+    /* Blink halves a LayoutUnit, which drops the half of an odd 1/64 px. */
+    if (centered)
+        return css_px_atom_enclosed("Blink LayoutUnit / 2: floor(slack * 32) / 64", css_px_scale(slack, 0.5), -1.0 / 64.0, 0.0,
+                                    floor(slack.px * 32.0) / 64.0);
     return to_left ? css_px(0.0) : slack;
 }
 

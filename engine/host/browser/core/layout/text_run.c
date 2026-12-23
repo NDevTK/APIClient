@@ -951,10 +951,8 @@ static CssPx tr_line_indent(const TextRunMeasure *m, size_t lo)
 }
 
 /* The indent is "a margin applied to the start edge of the line box", so every size and position on the line has it. */
-static void tr_line_sum_open(const TextRunMeasure *m, TextRunLineSum *s, size_t lo)
+static void tr_line_sum_open_at(TextRunLineSum *s, size_t lo, CssPx indent)
 {
-    CssPx indent = tr_line_indent(m, lo);
-
     s->lo = lo;
     s->at = lo;
     s->content = false;
@@ -962,6 +960,11 @@ static void tr_line_sum_open(const TextRunMeasure *m, TextRunLineSum *s, size_t 
     css_px_sum_add(&s->sum.closed, indent);
     s->hung = s->sum;
     s->size = s->sum;
+}
+
+static void tr_line_sum_open(const TextRunMeasure *m, TextRunLineSum *s, size_t lo)
+{
+    tr_line_sum_open_at(s, lo, tr_line_indent(m, lo));
 }
 
 /* Add item `s->at` to the line. A sized item closes the open run and is summed wherever it lands; a forced
@@ -1328,9 +1331,11 @@ static void tr_style_tailor_at(TextRunMeasure *m, size_t i)
    size (e.g. due to the use of negative margins) the effective max-content size is floored by the min-content
    size." A negative margin box (an atomic inline's, or an inline box edge) lowers a max-content line's sum and
    not the widest min-content segment, so the floor is live on page input. Both answers are maxima over lines
-   from text_run_measure_init's zero, so a line of negative extent answers zero. */
+   from text_run_measure_init's zero, so a line of negative extent answers zero. Under a negative `text-indent` the smaller
+   answer is both, as in Chrome 159.0.8154.112: a float around `one two` indented by -300px is 0px wide. */
 static void tr_floor_max_content(TextRunMeasure *m)
 {
+    if (m->indent.size.px < 0.0) m->min_content = css_px_min(m->min_content, m->max_content);
     m->max_content = css_px_max(m->max_content, m->min_content);
 }
 
@@ -1740,7 +1745,9 @@ void text_run_measure_finish_step(TextRunMeasure *m)
         CssPx size = tr_line_sum_size(m, &m->min_line);
 
         m->min_content = css_px_max(m->min_content, h != NULL ? css_px_add(size, h->text.width) : size);
-        tr_line_sum_open(m, &m->min_line, at);
+        /* A `hanging` indent does not widen a line a soft wrap opens, as in Chrome 159.0.8154.112: `one two` hanging by 30px
+           is 26.7px wide at min-content. */
+        tr_line_sum_open_at(&m->min_line, at, forced ? tr_line_indent(m, at) : css_px(0.0));
     }
     if (i < m->ncps) return;
     DCHECK(m->max_line.lo == m->count && m->min_line.lo == m->count,
