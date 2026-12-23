@@ -3217,29 +3217,24 @@ bool css_computed_transform_style_is_preserve_3d(lxb_dom_element_t *el)
     return preserve;
 }
 
-/* css-multicol-2 §4.3 "The Number of Columns: the column-count property": `Computed value: specified value`, a math
-   function resolved to the nearest integer (css-values-4 §10.9) and clamped to the row's `[1,∞]`. CONSUMES `spec`.
-   `-webkit-line-clamp` and `-webkit-box-ordinal-group` have the same `<integer [1,∞]>`. */
-static char *css_cv_column_count(lxb_dom_element_t *el, const char *name, char *spec)
+/* A property whose value is one `<number>` or `<integer>` beside keywords, and whose `Computed value:` line is the
+   specified value: a math function is resolved, an `<integer>`'s to the nearest one (css-values-4 §10.9 "Type
+   Checking"), and clamped to the property's range, which starts at `lo`. CONSUMES `spec`. */
+static char *css_cv_number(lxb_dom_element_t *el, const char *name, char *spec, bool integer, double lo)
 {
     CssCvFontCtx slot;
     CssFontMetrics font;
     double v;
-    char *out;
 
     if (strchr(spec, '(') == NULL) return spec;
     font = css_cv_font_metrics(&slot, el, name);
     if (!css_length_math_number(css_cv_realm(el), &font, spec, &v)) {
-        DFAILF("`%s: %s` was parsed as an integer math function and resolves to no number", name, spec);
+        DFAILF("`%s: %s` was parsed as a number's math function and resolves to no number", name, spec);
         return spec;
     }
-    v = floor(v + 0.5);
-    if (!(v >= 1.0)) v = 1.0;
-    if (v > (double)INT_MAX) v = (double)INT_MAX;
     free(spec);
-    CHECK((out = malloc(16)) != NULL, "out of memory for a computed count");
-    snprintf(out, 16, "%d", (int)v);
-    return out;
+    if (integer) v = fmin(fmax(floor(v + 0.5), (double)INT_MIN), (double)INT_MAX);
+    return css_length_serialize_number(fmax(v, lo), "");
 }
 
 /* css-color-4 §3.3 "Transparency: the opacity property": `<opacity-value> = <number> | <percentage>`, with
@@ -4455,15 +4450,20 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        not tell them apart could place neither. */
     case CSS_PROPERTY_FLOAT:
     case CSS_PROPERTY_WHITE_SPACE:
+        return spec;
     case CSS_PROPERTY_Z_INDEX:
+        return css_cv_number(el, name, spec, true, -INFINITY);
     /* A `<number>` is carried as text with nothing lost, so the consumer compares the number, never the text:
        `0.0` and `0e0` are zero. */
     case CSS_PROPERTY_FLEX_GROW:
     case CSS_PROPERTY_FLEX_SHRINK:
+        return css_cv_number(el, name, spec, false, 0.0);
     case CSS_PROPERTY_WEBKIT_BOX_FLEX:
+        return css_cv_number(el, name, spec, false, -INFINITY);
     /* css-display-3 §3 "Display Order: the order property", `Computed value: specified integer`, an
        `<integer>` carried as text; core/layout/flex_line.c parses it for order-modified document order. */
     case CSS_PROPERTY_ORDER:
+        return css_cv_number(el, name, spec, true, -INFINITY);
     /* css-lists-3 §3.4 "Text-based Markers: the list-style-type property" (`Computed value: specified value`,
        which lexbor's row serializes). core/layout/list_marker.h
        reads it off the originating element, after `list-style-image`, which §3.2 "Generating Marker
@@ -4486,7 +4486,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_COLUMN_COUNT:
     case CSS_PROPERTY_WEBKIT_LINE_CLAMP:
     case CSS_PROPERTY_WEBKIT_BOX_ORDINAL_GROUP:
-        return css_cv_column_count(el, name, spec);
+        return css_cv_number(el, name, spec, true, 1.0);
     case CSS_PROPERTY_FONT_VARIANT_LIGATURES:
     case CSS_PROPERTY_FONT_VARIANT_NUMERIC:
     case CSS_PROPERTY_FONT_VARIANT_EAST_ASIAN:

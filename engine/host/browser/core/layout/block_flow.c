@@ -2954,6 +2954,8 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
                            : !is_anon_table && !line_clamp_run_ask(el, anon_run, &w.clamped, &line, &bottom))
                 return false;
             w.clamp = css_px_add(w.pos, bottom);
+            /* The lines of a run after the cut take no room: Chrome 159.0.8154.112 puts the next block at the cut. */
+            if (w.clamped && ce == NULL) b.border_h = bottom;
         }
         w.pos = css_px_add(w.pos, b.border_h);
         w.run = b.bottom;
