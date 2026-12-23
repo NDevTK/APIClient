@@ -2732,6 +2732,7 @@ bool css_computed_grid_track_list(lxb_dom_element_t *el, const char *name, CssGr
     out->n = 0;
     out->names = NULL;
     out->nnames = 0;
+    out->subgrid = false;
     cascaded = css_cv_cascaded(el, name);
     switch (css_defaulting_of(name, cascaded)) {
     case CSS_DEFAULTING_DECLARED:
@@ -2747,6 +2748,20 @@ bool css_computed_grid_track_list(lxb_dom_element_t *el, const char *name, CssGr
     }
     free(cascaded);
     return parsed;
+}
+
+bool css_computed_grid_is_subgrid(lxb_dom_element_t *el, bool rows)
+{
+    const char *name = rows ? "grid-template-rows" : "grid-template-columns";
+    char *cascaded = css_cv_cascaded(el, name);
+    bool may = cascaded != NULL && css_defaulting_of(name, cascaded) == CSS_DEFAULTING_DECLARED && strcasestr(cascaded, "subgrid");
+    CssGridTrackList list;
+
+    free(cascaded);
+    if (!may || !css_computed_grid_track_list(el, name, &list)) return false;
+    may = list.subgrid;
+    css_grid_track_list_free(&list);
+    return may;
 }
 
 void css_computed_grid_auto_tracks(lxb_dom_element_t *el, const char *name, CssGridTrackList *out)
