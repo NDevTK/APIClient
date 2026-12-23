@@ -92,6 +92,21 @@ void session_history_new_document_activated(JSContext *ctx);
  * The entries before and after it stay with the Documents that made them: a traversal to one is the zone's where a
  * window presents the traversable (`history.go`). */
 void session_history_follow_document(JSContext *ctx, JSContext *outgoing, const char *handling);
+
+/* The entry the presented traversable's first Document stands at, as the zone keeps it across instances: the record
+ * `<length>\t<index>\t<auto|manual>\t<scroll x>\t<scroll y>\t<serialized classic state, base64>`, the last three empty for
+ * an entry that has none. It is taken before the Document runs any script. */
+void session_history_seat_entry(JSContext *ctx, const char *record);
+/* The traversable's entry `entry` of `ctx`'s Document stated to the zone, the current one there, as `history.entry` with
+ * the record's last four fields; nothing for a Document no window presents. The first form states the active entry, with
+ * the viewport's position saved into it (§7.4.6.5). */
+void session_history_state_active_entry(JSContext *ctx);
+/* The scroll position the seated entry kept, where the Document's load is still to scroll there. It is the load's and
+ * not the active entry's: Chrome 159.0.8154.112 restores it where a script has replaced the entry, pushed another or
+ * scrolled since. Dropped once the load has ended, or when the person scrolls the viewport (§7.4.6.5's "has been
+ * scrolled by the user"). */
+bool session_history_kept_scroll(JSContext *ctx, double *x, double *y);
+void session_history_drop_kept_scroll(JSContext *ctx);
 /* HTML §7.4.2.3.1 "Finalize a cross-document navigation", for the traversable a window presents, whose entries the zone
  * keeps: `ctx`'s Document, which its navigation has just made that traversable's active one, stated to the zone by name
  * with the navigation's `handling` ("push", "replace", or "reload" for §7.4.3's) as `history.load`. Any other

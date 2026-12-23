@@ -8,10 +8,8 @@
 //! replaces; `entries` is empty then.
 //!
 //! Named residual. Not covered: entries the active document's instance does not hold (its document state's entries
-//! from before a traversal or reload repopulated it), and how many entries precede and follow the one an instance is
-//! seated with. Next diff hands an instance its document state's entries and its place among the others when it is
-//! seated. How its absence would show: Back to such an entry loading the document anew where Chrome fires `popstate`,
-//! and `history.length` counted from one in a document the person or a link to another origin led to.
+//! from before a traversal or reload repopulated it). Next diff hands an instance its document state's entries when it
+//! is seated. How its absence would show: Back to such an entry loading the document anew where Chrome fires `popstate`.
 
 use crate::fetch::DocumentRecord;
 
@@ -68,6 +66,21 @@ struct Entry {
     url: String,
     document_state: u64,
     source: Source,
+    /// Its scroll restoration mode, scroll position and serialized state, as its document's instance stated them last
+    /// (`history.entry`): text the zone hands to the next document at the entry and does not read.
+    kept: Option<String>,
+}
+
+impl Entry {
+    /// The entry's document was populated again, from `url`, its response's. Another origin's is handed nothing the
+    /// first one's stated.
+    fn moved(&mut self, url: &str) {
+        let origin = |u: &str| url::Url::parse(u).map(|u| u.origin());
+        if origin(url) != origin(&self.url) {
+            self.kept = None;
+        }
+        url.clone_into(&mut self.url);
+    }
 }
 
 pub struct NavigationController {
@@ -214,6 +227,7 @@ impl NavigationController {
             url: url.to_owned(),
             document_state: self.minted,
             source: source.clone().unwrap_or_default(),
+            kept: None,
         };
         let step = match (application, self.current) {
             (Application::Replace, Some(c)) => {
@@ -231,14 +245,14 @@ impl NavigationController {
                 0
             }
             (Application::Reload, Some(c)) => {
-                self.entries[c].url = url.to_owned();
+                self.entries[c].moved(url);
                 if let Some(source) = source {
                     self.entries[c].source = source;
                 }
                 c
             }
             (Application::Traverse(t), Some(_)) => {
-                self.entries[t].url = url.to_owned();
+                self.entries[t].moved(url);
                 t
             }
             (Application::Reload | Application::Traverse(_), None) => {
@@ -294,6 +308,7 @@ impl NavigationController {
                     url: url.to_owned(),
                     document_state,
                     source,
+                    kept: None,
                 });
                 self.current = Some(c + 1);
                 self.held = self.held.start..c + 2;
@@ -316,6 +331,21 @@ impl NavigationController {
             }
         }
         Ok(())
+    }
+
+    /// What the current entry's document stated of it (`Entry::kept`).
+    pub fn stated(&mut self, kept: String) {
+        if let Some(c) = self.current {
+            self.entries[c].kept = Some(kept);
+        }
+    }
+
+    /// The record the current entry's document is seated with (core/frame/session_history.h's
+    /// session_history_seat_entry), once there is one.
+    pub fn seat_record(&self) -> Option<String> {
+        let c = self.current?;
+        let kept = self.entries[c].kept.as_deref().unwrap_or("auto\t\t\t");
+        Some(format!("{}\t{c}\t{kept}", self.entries.len()))
     }
 
     /// The current entry's URL, which the omnibox shows.
@@ -374,6 +404,22 @@ mod tests {
 
     fn urls(h: &NavigationController) -> Vec<&str> {
         h.entries.iter().map(|e| e.url.as_str()).collect()
+    }
+
+    #[test]
+    fn an_entry_is_seated_with_what_its_document_stated() {
+        let mut h = NavigationController::new();
+        assert_eq!(h.seat_record(), None);
+        go(&mut h, "https://a.test/x");
+        assert_eq!(h.seat_record().as_deref(), Some("1\t0\tauto\t\t\t"));
+        h.stated("auto\t0\t700\tAA==".to_owned());
+        go(&mut h, "https://a.test/y");
+        assert_eq!(h.seat_record().as_deref(), Some("2\t1\tauto\t\t\t"));
+        back_across(&mut h, -1);
+        assert_eq!(h.seat_record().as_deref(), Some("2\t0\tauto\t0\t700\tAA=="));
+        let r = h.reload();
+        h.finalize(r, "https://b.test/x");
+        assert_eq!(h.seat_record().as_deref(), Some("2\t0\tauto\t\t\t"));
     }
 
     #[test]

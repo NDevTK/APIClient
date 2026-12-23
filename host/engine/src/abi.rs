@@ -100,6 +100,7 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_fragment", "(i64)"),
     ("qjs_person_command", "(i64)"),
     ("qjs_watch_proof", "(i64)"),
+    ("qjs_seat_history_entry", "(i64)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
     ("qjs_person_key", "(i32,i64,i64,i64,i32,i32,i32,i32)"),
@@ -782,6 +783,13 @@ impl EngineInstance {
     pub fn qjs_watch_proof(&mut self, marker: &[u8]) {
         let a = [self.str_arg(marker)];
         self.call("qjs_watch_proof", &a, &mut []);
+        self.release_args(&a);
+    }
+
+    /// qjs_seat_history_entry: the session history entry the zone seats the root document at.
+    pub fn qjs_seat_history_entry(&mut self, record: &[u8]) {
+        let a = [self.str_arg(record)];
+        self.call("qjs_seat_history_entry", &a, &mut []);
         self.release_args(&a);
     }
 

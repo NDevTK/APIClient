@@ -140,6 +140,7 @@ static JSClassID g_slot = JS_INVALID_CLASS_ID;
    is: a static is one number for the whole agent, so two arms of a fork minting an entry at the same source
    line would get DIFFERENT keys, which is precisely what the determinism exists to prevent. */
 #define SH_R_UUID    "uuidCounter"
+#define SH_R_KEPT    "keptScroll"   /* the {x, y} the Document's load scrolls to (session_history_kept_scroll) */
 
 static void sh_list_put(JSContext *ctx, JSValueConst list, uint32_t i, JSValue v);
 
@@ -824,6 +825,58 @@ static void sh_save_persisted_state(JSContext *ctx, JSValueConst entry)
     JS_SetPropertyStr(ctx, entry, SH_E_SCROLLDATA, data);
 }
 
+/* Entry `entry`, the zone's current one, stated to it (session_history.h).
+ * Named residual. Not covered: the entry's navigation API key, ID and state, and the entries of the frames under the
+ * traversable. Next diff builds: those fields and each frame's record beside this one's. Absence shows as:
+ * `navigation.currentEntry.key` new after Back across instances, and a frame at its first address there. */
+static void sh_state_entry(JSContext *ctx, JSValueConst entry)
+{
+    JSValue mode_v = JS_GetPropertyStr(ctx, entry, SH_E_SCROLL), data = JS_GetPropertyStr(ctx, entry, SH_E_SCROLLDATA);
+    JSValue state = JS_GetPropertyStr(ctx, entry, SH_E_CLASSIC);
+    const char *mode = JS_ToCString(ctx, mode_v);
+    char at[2][32] = { "", "" }, *b64, *op;
+    size_t len = 0, cap, n;
+    uint8_t *bytes = JS_GetArrayBuffer(ctx, &len, state);
+
+    CHECK(mode != NULL, "session history: an entry's scroll restoration mode could not be read");
+    DCHECK(bytes != NULL, "§7.4.1.1's classic history API state held something that is not the serialized bytes");
+    for (int k = 0; k < 2 && JS_IsObject(data); k++) {
+        JSValue v = JS_GetPropertyStr(ctx, data, k == 0 ? "x" : "y");
+        double d = 0;
+
+        JS_ToFloat64(ctx, &d, v);
+        snprintf(at[k], sizeof at[k], "%.17g", d);
+    }
+    cap = JS_Base64EncodedSize(len) + 1;
+    b64 = malloc(cap);
+    CHECK(b64 != NULL, "session history: OOM stating an entry to the zone");
+    n = JS_Base64Encode(b64, cap, bytes, len);
+    b64[n] = '\0';
+    {
+        const char *const fields[] = { mode, at[0], at[1], b64 };
+
+        op = engine_notice_build("history.entry", fields, sizeof fields / sizeof fields[0]);
+    }
+    engine_host_notify(ctx, op);
+    free(op);
+    free(b64);
+    JS_FreeCString(ctx, mode);
+    JS_FreeValue(ctx, mode_v);
+    JS_FreeValue(ctx, data);
+    JS_FreeValue(ctx, state);
+}
+
+void session_history_state_active_entry(JSContext *ctx)
+{
+    JSValue entry;
+
+    if (!engine_presents(ctx)) return;
+    entry = sh_active_entry(ctx);
+    sh_save_persisted_state(ctx, entry);
+    sh_state_entry(ctx, entry);
+    JS_FreeValue(ctx, entry);
+}
+
 /* §7.4.6.5's restore persisted state from a session history entry, up to the scroll itself: whether there is a
  * position to restore, written into `a` for the two restore stages. "If entry's scroll restoration mode is
  * 'auto', and [the] navigation API's suppress normal scroll restoration during ongoing navigation is false" —
@@ -882,6 +935,7 @@ static void sh_activate_history_entry(JSContext *ctx, JSValueConst entry)
         JSValue active = sh_active_entry(ctx);
 
         sh_save_persisted_state(ctx, active);   /* "save persisted state to the navigable's active session history entry" */
+        if (engine_presents(ctx)) sh_state_entry(ctx, active);
         JS_FreeValue(ctx, active);
     }
     /* "Assert: newDocument's is initial about:blank is false, i.e., we never traverse back to the initial
@@ -1228,6 +1282,7 @@ static void sh_notify_applied(JSContext *ctx, const char *navigation_type, uint3
     }
     engine_host_notify(ctx, op);
     free(op);
+    sh_state_entry(top, target);
     JS_FreeCString(ctx, url);
     JS_FreeValue(ctx, target);
 }
@@ -1758,6 +1813,12 @@ void session_history_url_update_begin(JSContext *ctx, SessionHistoryUrlUpdate *w
        replaceState() call". */
     if (sh_is_initial_about_blank(ctx)) push = false;
     w->push = push;
+    /* Chrome 159.0.8154.112 saves the position of the entry a push leaves, where the standard saves at a traversal alone:
+       after `scrollTo(0, 700); history.pushState(...)`, Back scrolls to 700. */
+    if (push) {
+        sh_save_persisted_state(ctx, active);
+        if (engine_presents(ctx)) sh_state_entry(ctx, active);
+    }
     /* STEP 5. */
     w->to_replace = push ? JS_NULL : JS_DupValue(ctx, active);
 
@@ -2064,6 +2125,11 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
         /* STEP 7: "let entryToReplace be navigable's active session history entry if historyHandling is
            'replace', otherwise null." */
         w->to_replace = strcmp(w->history_handling, "replace") == 0 ? JS_DupValue(ctx, active) : JS_NULL;
+        /* As in the URL and history update steps. */
+        if (JS_IsNull(w->to_replace)) {
+            sh_save_persisted_state(ctx, active);
+            if (engine_presents(ctx)) sh_state_entry(ctx, active);
+        }
         /* STEPS 8-11. The history object's index and length are read BEFORE they are adjusted, which is what
            makes them §7.4.4 step 6's "temporary best-guess values for immediate synchronous access" — a
            `popstate` listener really does observe them, because step 14 below runs it. Step 11's THREE
@@ -2662,7 +2728,93 @@ void session_history_set_scroll_restoration(JSContext *ctx, const char *mode)
            "have — the member declares IDL_ENUM, so Web IDL §3.7.6's setter returns before this for any other string");
     e = sh_active_entry(ctx);
     JS_SetPropertyStr(ctx, e, SH_E_SCROLL, JS_NewString(ctx, mode));
+    if (engine_presents(ctx)) sh_state_entry(ctx, e);
     JS_FreeValue(ctx, e);
+}
+
+/* The next field of a seated entry's record, ended in place. */
+static char *sh_field(char **at)
+{
+    char *field = *at, *end = field != NULL ? strchr(field, '\t') : NULL;
+
+    CHECK(field != NULL, "the zone seated a Document with a history entry that has a field too few");
+    if (end != NULL) *end = '\0';
+    *at = end != NULL ? end + 1 : NULL;
+    return field;
+}
+
+void session_history_seat_entry(JSContext *ctx, const char *record)
+{
+    char *own = strdup(record), *at = own, *mode, *x, *y, *b64;
+    JSValue rec = sh_record(ctx), entry = sh_active_entry(ctx);
+    uint32_t length, index;
+
+    CHECK(own != NULL, "session history: OOM seating an entry");
+    length = (uint32_t)strtoul(sh_field(&at), NULL, 10);
+    index = (uint32_t)strtoul(sh_field(&at), NULL, 10);
+    mode = sh_field(&at);
+    x = sh_field(&at);
+    y = sh_field(&at);
+    b64 = sh_field(&at);
+    CHECK(at == NULL && index < length && (!strcmp(mode, "auto") || !strcmp(mode, "manual")) && (*x != '\0') == (*y != '\0'),
+          "the zone seated a Document with a history entry that is not one");
+    DCHECK(session_history_entry_count(ctx) == 1 && window_proxy_is_top_level(document_window_proxy(ctx)),
+           "a history entry was seated in a traversable that has made entries of its own, or in a frame");
+    rec_set_uint(ctx, rec, SH_R_STEPS, length);
+    rec_set_uint(ctx, rec, SH_R_STEP, index);
+    rec_set_uint(ctx, entry, SH_E_STEP, index);
+    sh_set_length_and_index(ctx, index);
+    JS_SetPropertyStr(ctx, entry, SH_E_SCROLL, JS_NewString(ctx, mode));
+    if (*x != '\0') {
+        JSValue data = JS_NewObjectProto(ctx, JS_NULL);
+
+        CHECK(!JS_IsException(data), "session history: OOM seating an entry's scroll position");
+        JS_SetPropertyStr(ctx, data, "x", JS_NewFloat64(ctx, strtod(x, NULL)));
+        JS_SetPropertyStr(ctx, data, "y", JS_NewFloat64(ctx, strtod(y, NULL)));
+        JS_SetPropertyStr(ctx, entry, SH_E_SCROLLDATA, data);
+        if (!strcmp(mode, "auto")) JS_SetPropertyStr(ctx, rec, SH_R_KEPT, JS_DupValue(ctx, data));
+    }
+    if (*b64 != '\0') {
+        size_t n = strlen(b64), cap = JS_Base64DecodedMax(n) + 1;
+        uint8_t *bytes = malloc(cap);
+        int err = 0;
+
+        CHECK(bytes != NULL, "session history: OOM seating an entry's state");
+        n = JS_Base64Decode(bytes, cap, b64, n, &err);
+        CHECK(!err, "the zone seated a history entry whose state is not base64");
+        JS_SetPropertyStr(ctx, entry, SH_E_CLASSIC, JS_NewArrayBufferCopy(ctx, bytes, n));
+        free(bytes);
+        sh_restore_history_object_state(ctx, entry);
+    }
+    JS_FreeValue(ctx, entry);
+    JS_FreeValue(ctx, rec);
+    free(own);
+}
+
+bool session_history_kept_scroll(JSContext *ctx, double *x, double *y)
+{
+    JSValue rec = sh_record(ctx), kept = JS_GetPropertyStr(ctx, rec, SH_R_KEPT);
+    const bool keeps = JS_IsObject(kept);
+
+    if (keeps) {
+        JSValue vx = JS_GetPropertyStr(ctx, kept, "x"), vy = JS_GetPropertyStr(ctx, kept, "y");
+
+        JS_ToFloat64(ctx, x, vx);
+        JS_ToFloat64(ctx, y, vy);
+        JS_FreeValue(ctx, vx);
+        JS_FreeValue(ctx, vy);
+    }
+    JS_FreeValue(ctx, kept);
+    JS_FreeValue(ctx, rec);
+    return keeps;
+}
+
+void session_history_drop_kept_scroll(JSContext *ctx)
+{
+    JSValue rec = sh_record(ctx);
+
+    JS_SetPropertyStr(ctx, rec, SH_R_KEPT, JS_UNDEFINED);
+    JS_FreeValue(ctx, rec);
 }
 
 /* ---- what §7.2.6's navigation API reads off a §7.4.1.1 entry ------------------------------------------------ */
@@ -2883,6 +3035,14 @@ void session_history_follow_document(JSContext *ctx, JSContext *outgoing, const 
     const bool push = !strcmp(handling, "push");
     const uint32_t step = rec_uint(outgoing, from, SH_R_STEP) + (push ? 1 : 0);
 
+    /* The outgoing Document's entry, whose position the zone keeps for a traversal back to it. */
+    if (engine_presents(ctx)) {
+        JSValue left = sh_active_entry(outgoing);
+
+        sh_save_persisted_state(outgoing, left);
+        sh_state_entry(outgoing, left);
+        JS_FreeValue(outgoing, left);
+    }
     DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)) && session_history_entry_count(ctx) == 1,
            "a traversable's Document followed another as a frame's, or with entries of its own");
     rec_set_uint(ctx, rec, SH_R_STEPS, push ? step + 1 : rec_uint(outgoing, from, SH_R_STEPS));
@@ -2932,6 +3092,7 @@ void session_history_document_left(JSContext *ctx, const char *handling, uint32_
     const char *const fields[] = { handling, world_doc_name(incoming) };
     char *op = engine_notice_build("history.leave", fields, sizeof fields / sizeof fields[0]);
 
+    session_history_state_active_entry(ctx);
     engine_host_notify(ctx, op);
     free(op);
 }
