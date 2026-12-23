@@ -44,6 +44,7 @@
 #include "core/input/context_menu.h"
 #include "core/input/mouse_event_manager.h"
 #include "core/input/mouse_pointer.h"
+#include "core/input/pointer_cursor.h"
 #include "core/frame/viewport.h"
 #include "core/layout/layout_job.h"
 #include "solver/act_record.h"
@@ -73,7 +74,8 @@
     X(PTR_SELECTED,    "the end of the selection, after the click") \
     X(PTR_PRIMARY,     "the selected text to PRIMARY, or the middle button's paste of it") \
     X(PTR_OUT,         "Pointer Events boundary events after a pointer capture ended or an element was removed") \
-    X(PTR_MOUSE_OUT,   "UI Events boundary events after a pointer capture ended or an element was removed")
+    X(PTR_MOUSE_OUT,   "UI Events boundary events after a pointer capture ended or an element was removed") \
+    X(PTR_CURSOR,      "css-ui-4 §5.1.1's cursor where the act left the pointer, for the window that shows it")
 enum { PTR_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const PTR_STEPS[] = { PTR_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -108,6 +110,7 @@ typedef struct {
     JSValue       selected;       /* the control a release ends selecting in, JS_NULL for the page (owned) */
     bool          selects;        /* a release ends selecting */
     bool          pastes;         /* `editor` was begun */
+    PointerCursorRun cursor;      /* PTR_CURSOR's */
     uint8_t       selecting;      /* 1 while `select` runs, 2 while `page` does */
 } PointerState;
 
@@ -147,6 +150,7 @@ static void ptr_visit(JSContext *ctx, void *st, JSStepVisit *v)
     editor_run_visit(ctx, &s->editor, v);
     v->val(ctx, &s->selected);
     popover_hide_popovers_until_visit(ctx, &s->dismiss, v);
+    pointer_cursor_visit(ctx, &s->cursor, v);
 }
 
 /* ---- the events ---------------------------------------------------------------------------------------------------- */
@@ -279,6 +283,12 @@ static double ptr_arg(JSContext *ctx, PointerState *s, int i)
     return d;
 }
 
+/* Goes on to the act's last stage. */
+#define PTR_LAST() do { \
+        STEP_GOTO(s->hdr.stage, PTR_CURSOR, &s->fphase, NULL); \
+        goto again; \
+    } while (0)
+
 static const JSTrampStepDef click_def;
 
 static void ptr_start(JSContext *ctx, PointerState *s)
@@ -293,6 +303,7 @@ static void ptr_start(JSContext *ctx, PointerState *s)
     page_selection_init(&s->page);
     primary_selection_init(&s->primary);
     editor_run_init(&s->editor);
+    pointer_cursor_init(&s->cursor);
     STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
     if (s->hdr.def == &click_def) {
         s->listener = true;
@@ -511,8 +522,7 @@ again:
             }
             /* A document with no root element is pointed at nowhere. */
             if (JS_IsNull(s->target) && kind != ENGINE_POINTER_LEAVE) return ptr_done(ctx, in);
-            if ((kind == ENGINE_POINTER_MOVE || kind == ENGINE_POINTER_LEAVE) && !ptr_is_observable(ctx, s))
-                return ptr_done(ctx, in);
+            if ((kind == ENGINE_POINTER_MOVE || kind == ENGINE_POINTER_LEAVE) && !ptr_is_observable(ctx, s)) PTR_LAST();
             ptr_record(ctx, s);
         }
         DCHECK(JS_IsNull(s->target) ? kind == ENGINE_POINTER_LEAVE
@@ -638,7 +648,7 @@ again:
         /* A canceled mousedown selects nothing. */
         if ((kind != ENGINE_POINTER_PRESS || (s->focus && !s->chorded)) && (r = ptr_select(ctx, s, &in, out_cb, out_argc)))
             return r;
-        if (kind == ENGINE_POINTER_MOVE) return ptr_done(ctx, in);
+        if (kind == ENGINE_POINTER_MOVE) PTR_LAST();
         PTR_NEXT(PTR_CONTEXTMENU);
     }
     if (s->hdr.stage == PTR_CONTEXTMENU) {
@@ -649,7 +659,7 @@ again:
                 if (s->not_canceled) context_menu_open(ctx, s->to, s->act.client_x, s->act.client_y);
             }
         }
-        if (!s->listener) return ptr_done(ctx, in);
+        if (!s->listener) PTR_LAST();
         /* The listener act's release, at the element its press left the pointer over. */
         s->act.kind = ENGINE_POINTER_RELEASE;
         s->act.buttons = 0;
@@ -712,7 +722,7 @@ again:
         /* The click is over, whatever button it was: another's release still to come has none. */
         mouse_pointer_set(ctx, MOUSE_POINTER_DOWN, JS_NULL);
         mouse_pointer_set_fact(ctx, MOUSE_POINTER_CLICKS, 0);
-        if (s->chorded) return ptr_done(ctx, in);
+        if (s->chorded) PTR_LAST();
         /* The element released on may have gone since; the designation followed it. */
         if (!JS_IsNull(s->target) && !node_is_connected(node_of(s->target))) {
             JS_FreeValue(ctx, s->target);
@@ -759,8 +769,17 @@ again:
         in = JS_UNDEFINED;
         PTR_NEXT(PTR_MOUSE_OUT);
     }
-    DCHECK(s->hdr.stage == PTR_MOUSE_OUT, "a pointer act resumed at a stage PTR_STAGES does not name");
-    r = boundary_event_run(ctx, &s->over, MOUSE_POINTER_MOUSE_OVER, s->target, ptr_event, s, in, out_cb, out_argc);
+    if (s->hdr.stage == PTR_MOUSE_OUT) {
+        r = boundary_event_run(ctx, &s->over, MOUSE_POINTER_MOUSE_OVER, s->target, ptr_event, s, in, out_cb, out_argc);
+        if (r) return r;
+        in = JS_UNDEFINED;
+        PTR_LAST();
+    }
+    DCHECK(s->hdr.stage == PTR_CURSOR, "a pointer act resumed at a stage PTR_STAGES does not name");
+    JS_FreeValue(ctx, in);
+    if (s->listener || s->recorded || kind == ENGINE_POINTER_LEAVE) return JS_STEP_DONE;
+    r = pointer_cursor_run(ctx, &s->hdr, &s->cursor, s->target, s->act.client_x, s->act.client_y,
+                           s->act.buttons != 0 && selection_controller_selecting(ctx));
     return r ? r : JS_STEP_DONE;
 }
 

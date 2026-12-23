@@ -141,6 +141,10 @@ typedef enum {
     X(COLUMN_SPAN,         "column-span",         LXB_CSS_PROPERTY_COLUMN_SPAN,    KEYWORD, ALL, COLUMN_SPAN)     \
     X(COLUMN_FILL,         "column-fill",         LXB_CSS_PROPERTY_COLUMN_FILL,    KEYWORD, ALL, COLUMN_FILL)     \
     X(TEXT_TRANSFORM,      "text-transform",      LXB_CSS_PROPERTY_TEXT_TRANSFORM, KEYWORD, ALL, TEXT_TRANSFORM)  \
+    X(WORD_BREAK,          "word-break",          LXB_CSS_PROPERTY_WORD_BREAK,     KEYWORD, ALL, WORD_BREAK)      \
+    X(LINE_BREAK,          "line-break",          LXB_CSS_PROPERTY_LINE_BREAK,     KEYWORD, ALL, LINE_BREAK)      \
+    X(HYPHENS,             "hyphens",             LXB_CSS_PROPERTY_HYPHENS,        KEYWORD, ALL, HYPHENS)         \
+    X(OVERFLOW_WRAP,       "overflow-wrap",       LXB_CSS_PROPERTY_OVERFLOW_WRAP,  KEYWORD, ALL, OVERFLOW_WRAP)   \
     X(OVERFLOW_X,          "overflow-x",          LXB_CSS_PROPERTY_OVERFLOW_X,     KEYWORD, ALL, OVERFLOW)        \
     X(OVERFLOW_Y,          "overflow-y",          LXB_CSS_PROPERTY_OVERFLOW_Y,     KEYWORD, ALL, OVERFLOW)        \
     X(ALIGN_CONTENT,       "align-content",       LXB_CSS_PROPERTY_ALIGN_CONTENT,  ALIGN, ALL, NONE)              \

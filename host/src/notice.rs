@@ -393,6 +393,8 @@ pub enum Effect {
     ClipboardWrite(Selection, String),
     /// `contextmenu`: a right click the page left alone, whose menu the window opens for such an act alone.
     ContextMenu(Place),
+    /// `cursor`: what the pointer looks like over a document, whose record page_cursor.rs reads.
+    Cursor(String),
     /// `person.act`: an act of the person this instance's world states it performed, which the zone relays to the
     /// instance re-executing that world only as one it handed (attest_person_act).
     PersonAct(PersonActNotice),
@@ -1351,6 +1353,12 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
     // are told apart by (chrome.rs); a page's changes nothing of the zone's.
     if verb == "field.value" {
         return Ok(Effect::None);
+    }
+    if verb == "cursor" {
+        let record = f.get(1).filter(|_| f.len() == 2);
+        return record
+            .map(|r| Effect::Cursor((*r).to_owned()))
+            .ok_or_else(|| EngineFailure(format!("a cursor notice is not one record: {line:?}")));
     }
     if verb == "contextmenu" {
         let place = f.get(1).filter(|_| f.len() == 2);

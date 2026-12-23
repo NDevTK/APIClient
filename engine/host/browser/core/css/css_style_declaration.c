@@ -3954,6 +3954,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     cssd_form_set(f, "text-align", "start", false);
     if (textarea) {
         cssd_form_set(f, "white-space", "pre-wrap", false);
+        cssd_form_set(f, "overflow-wrap", "break-word", false);
         cssd_form_set(f, "font-family", "monospace", false);
         cssd_form_border(f, "1px", "solid", FIELD_BORDER);
         cssd_form_set(f, "background-color", "Field", false);
@@ -4391,12 +4392,52 @@ static const char *cssd_ua_svg_transform_origin(lxb_dom_element_t *el, const lxb
     return plen == 13 && memcmp(ptag, "foreignObject", 13) == 0 ? NULL : "0 0";
 }
 
+/* The `cursor` of Chrome 159.0.8154.112's own sheet, by getComputedStyle: a link's, and the controls'; NULL for no rule. */
+static const char *cssd_ua_cursor(lxb_dom_element_t *el, const lxb_char_t *tag, size_t taglen)
+{
+    lxb_dom_node_t *node = lxb_dom_interface_node(el);
+    bool text = false, kind;
+
+    if (node->ns != LXB_NS_HTML) return NULL;
+    if (cssd_ua_any_link(el, tag, taglen)) return "pointer";
+    switch (node->local_name) {
+    case LXB_TAG_TEXTAREA:
+        text = true;
+        break;
+    case LXB_TAG_BUTTON:
+    case LXB_TAG_SELECT:
+    case LXB_TAG_LABEL:
+        return "default";
+    case LXB_TAG_INPUT:
+        switch (html_form_input_state(node)) {
+        case INPUT_STATE_IMAGE:
+            return "pointer";
+        case INPUT_STATE_TEXT:
+        case INPUT_STATE_SEARCH:
+        case INPUT_STATE_TEL:
+        case INPUT_STATE_URL:
+        case INPUT_STATE_EMAIL:
+        case INPUT_STATE_PASSWORD:
+        case INPUT_STATE_NUMBER:
+            text = true;
+            break;
+        default:
+            break;
+        }
+        break;
+    default:
+        return NULL;
+    }
+    return text && !html_element_actually_disabled(document_active_realm_of(lxb_dom_interface_node(node->owner_document)),
+                                                   node, &kind) ? "text" : "default";
+}
+
 static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq)
 {
     size_t n = 0;
     const lxb_char_t *tag = lxb_dom_element_local_name(el, &n);
     const lxb_dom_node_t *document = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
-    const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi;
+    const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi, *cursor;
     bool display_important = false, table_display = false;
     CssdUaForm form;
     uint32_t k = 0;
@@ -4479,6 +4520,8 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     "underline");
     }
+    cursor = cssd_ua_cursor(el, tag, n);
+    if (cursor != NULL) css_cascaded_style_add_held(s, "cursor", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, cursor);
     svg_origin = cssd_ua_svg_transform_origin(el, tag, n);
     if (svg_origin != NULL)
         css_cascaded_style_add_held(s, "transform-origin", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,

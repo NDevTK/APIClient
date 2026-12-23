@@ -761,8 +761,7 @@ static CssDisplay cv_display_specified(lxb_dom_element_t *el)
         if (parent != NULL) return css_computed_style_held(parent, CSS_PROPERTY_DISPLAY).display;
     }
     /* css-display-3 §2's `Initial: inline`. */
-    d = (CssDisplay){ CSS_DISPLAY_PAIR, CSS_KEYWORD_INLINE, CSS_KEYWORD_FLOW, false, CSS_KEYWORD_INVALID };
-    return d;
+    return css_display_pair(CSS_KEYWORD_INLINE, CSS_KEYWORD_FLOW, false);
 }
 
 static CssDisplay cv_display(lxb_dom_element_t *el)
@@ -809,7 +808,7 @@ CssDisplay css_computed_display(lxb_dom_element_t *el)
 
     if (d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_GRID) &&
         cv_control_owns_its_box(el))
-        d.inner = CSS_KEYWORD_FLOW_ROOT;
+        return css_display_pair(d.outer, CSS_KEYWORD_FLOW_ROOT, d.list_item);
     return d;
 }
 
@@ -3783,6 +3782,25 @@ static char *computed_background_image(lxb_dom_element_t *el, char *spec)
     return json_buf_take(&b);
 }
 
+/* A computed `cursor` with its images' addresses absolute (css-values-4 §4.5.1 "Relative URLs"). CONSUMES `v`. */
+static char *computed_cursor_images(lxb_dom_element_t *el, char *v)
+{
+    const char *at = v, *start = v;
+    CssCursorImage image;
+    JsonBuf b = { 0 };
+
+    while (css_cursor_next_image(&at, &image)) {
+        computed_image_item(el, "cursor", image.item, strlen(image.item), &b);
+        start += strlen(image.item);
+        json_buf_raw_n(&b, start, (size_t)(at - start));
+        start = at;
+        free(image.item);
+    }
+    json_buf_raw(&b, at);
+    free(v);
+    return json_buf_take(&b);
+}
+
 /* The next top-level comma-separated item of a computed list at `*pos`, trimmed. `*pos` starts at 0 and is
    SIZE_MAX once the last item is taken, after which this answers false. */
 static bool cv_list_next(const char *s, size_t *pos, const char **item, size_t *len)
@@ -4105,7 +4123,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
         char *out = css_cursor_computed(spec, css_element_color_scheme(el));
 
         free(spec);
-        return out;
+        return computed_cursor_images(el, out);
     }
     /* CSS Animations 1 §4.1-§4.8: each a list, `animation-duration` and `animation-delay` "each item a duration",
        the easing functions computed and the other five their specified items; core/css/css_animation_shorthand.h

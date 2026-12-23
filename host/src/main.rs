@@ -34,6 +34,7 @@ mod menu_surface;
 mod navigation_controller;
 mod notice;
 mod operations;
+mod page_cursor;
 mod panel_document;
 mod panel_width;
 mod park_store;
@@ -73,6 +74,7 @@ use apiclient_engine::spill_store::DiskTier;
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
+use apiclient_window::Cursor;
 
 use url::Url;
 
@@ -459,6 +461,7 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
     let ui_to_panel = to_panel.clone();
     let (dock, docked) = std::sync::mpsc::channel();
     let (say, said) = std::sync::mpsc::channel();
+    let (to_pointer, cursors) = std::sync::mpsc::channel();
     let (ask, asks) = std::sync::mpsc::channel();
     let (answer, answers) = std::sync::mpsc::channel();
     let (to_session, acts) = std::sync::mpsc::channel();
@@ -534,6 +537,20 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
             }
         };
         let repaint = waker.clone();
+        // What the pointer looks like over each area, as that area's documents say.
+        let dress = |area: pointer::Area| {
+            let (to, waker) = (to_pointer.clone(), waker.clone());
+            move |c: Cursor| {
+                if to.send((area, c)).is_ok() {
+                    waker.wake();
+                }
+            }
+        };
+        let (dress_page, dress_chrome, dress_panel) = (
+            dress(pointer::Area::Page),
+            dress(pointer::Area::Chrome),
+            dress(pointer::Area::Panel),
+        );
         // The person's world's pictures, or None while it has none (a crashed tab).
         let show = {
             let (to, waker) = (to_ui, waker);
@@ -572,6 +589,9 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
                         raise: Box::new(move || {
                             raiser.raise();
                         }),
+                        dress: Box::new(dress_page),
+                        dress_chrome: Box::new(dress_chrome),
+                        dress_panel: Box::new(dress_panel),
                         show_chrome: Box::new(show_chrome),
                         chrome: (to_chrome, chrome_inputs),
                         show_panel: Box::new(show_panel),
@@ -591,7 +611,7 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
                 .expect("the OS refused the zone's thread"),
         );
         ui::Ui::new(
-            (pages, chromes, said),
+            (pages, chromes, said, cursors),
             to_zone,
             ui::ActLink {
                 acts: to_session,
@@ -733,6 +753,10 @@ struct Window {
     close: Box<dyn FnOnce()>,
     /// Brings it to the person's front.
     raise: Box<dyn Fn()>,
+    /// What the pointer looks like over the page, the chrome and the panel.
+    dress: Box<dyn Fn(Cursor)>,
+    dress_chrome: Box<dyn Fn(Cursor) + Send>,
+    dress_panel: Box<dyn Fn(Cursor) + Send>,
     /// What the window says until its toolbar is drawn.
     starting: Box<dyn Fn(&'static str)>,
     /// The chrome thread's inputs: the zone's end, which hands it states, and the thread's.
@@ -909,18 +933,18 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
             limits,
             document: chrome_document::document(),
         };
-        let show_chrome = w.show_chrome;
+        let (show_chrome, dress) = (w.show_chrome, w.dress_chrome);
         let zone_waker = chrome_waker;
         // The chrome thread ends at the zone's `End`, after the session; a failure of its instance ends that
         // instance only (chrome.rs).
         let thread = std::thread::Builder::new()
             .name("chrome".to_owned())
-            .spawn(move || chrome::run(e, inputs, to_zone, zone_waker, show_chrome))
+            .spawn(move || chrome::run(e, inputs, to_zone, zone_waker, show_chrome, dress))
             .expect("the OS refused the chrome's thread");
         chrome_thread = Some((to_chrome.clone(), thread));
         let (to_panel, panel_inputs) = w.panel;
         let (panel_to_zone, panel_intents) = std::sync::mpsc::channel();
-        let mut show_panel = w.show_panel;
+        let (mut show_panel, dress) = (w.show_panel, w.dress_panel);
         let thread = std::thread::Builder::new()
             .name("panel".to_owned())
             .spawn(move || {
@@ -930,6 +954,7 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
                     panel_to_zone,
                     panel_waker,
                     move |p, _| show_panel(p),
+                    dress,
                 )
             })
             .expect("the OS refused the panel's thread");
@@ -939,6 +964,7 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
                 show: w.show,
                 close: w.close,
                 raise: w.raise,
+                dress: w.dress,
             },
             session::PageDisplay {
                 environment: w.environment.page,

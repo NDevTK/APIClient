@@ -283,3 +283,28 @@ char *css_cursor_computed(const char *specified, CssColorScheme scheme)
             specified);
     return out;
 }
+
+bool css_cursor_next_image(const char **at, CssCursorImage *out)
+{
+    const char *s = *at, *end;
+    char *rest;
+
+    if (strncmp(s, "url(\"", 5) != 0) return false;
+    for (end = s + 5; *end != '"'; end++) {
+        if (*end == '\\') end++;
+        DCHECK(*end != '\0', "a computed cursor's url has no end; css_cursor_computed writes it as CSSOM's serialize-a-URL");
+    }
+    end += strlen("\")");
+    *out = (CssCursorImage){ .item = lexbor_malloc((size_t)(end - s) + 1) };
+    CHECK(out->item != NULL, "css-ui-4 §5.1.1: OOM copying a cursor url");
+    memcpy(out->item, s, (size_t)(end - s));
+    out->item[end - s] = '\0';
+    if (*end == ' ') {
+        out->x = (int)strtol(end + 1, &rest, 10);
+        out->y = (int)strtol(rest, &rest, 10);
+        end = rest;
+    }
+    DCHECK(strncmp(end, ", ", 2) == 0, "a computed cursor's image is followed by no other cursor");
+    *at = end + 2;
+    return true;
+}

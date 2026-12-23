@@ -183,6 +183,21 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
        `normal | <length-percentage>`. */
     case CSS_KEYWORDS_TEXT_SPACING:
         return k == CSS_KEYWORD_NORMAL;
+    /* css-text-4 §6.1 "Breaking Rules for Letters: the word-break property": `normal | break-all | keep-all | manual |
+       auto-phrase | break-word`, of which Chrome 159.0.8154.112 refuses `manual`. */
+    case CSS_KEYWORDS_WORD_BREAK:
+        return k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_BREAK_ALL || k == CSS_KEYWORD_KEEP_ALL ||
+               k == CSS_KEYWORD_AUTO_PHRASE || k == CSS_KEYWORD_BREAK_WORD;
+    /* css-text-4 §6.2 "Line Breaking Strictness: the line-break property": `auto | loose | normal | strict | anywhere`. */
+    case CSS_KEYWORDS_LINE_BREAK:
+        return k == CSS_KEYWORD_AUTO || k == CSS_KEYWORD_LOOSE || k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_STRICT ||
+               k == CSS_KEYWORD_ANYWHERE;
+    /* css-text-4 §6.3.1 "Hyphenation Control: the hyphens property": `none | manual | auto`. */
+    case CSS_KEYWORDS_HYPHENS:
+        return k == CSS_KEYWORD_NONE || k == CSS_KEYWORD_MANUAL || k == CSS_KEYWORD_AUTO;
+    /* css-text-4 §6.4 "Overflow Wrapping: the overflow-wrap (word-wrap) property": `normal | break-word | anywhere`. */
+    case CSS_KEYWORDS_OVERFLOW_WRAP:
+        return k == CSS_KEYWORD_NORMAL || k == CSS_KEYWORD_BREAK_WORD || k == CSS_KEYWORD_ANYWHERE;
     /* css-text-4 §2.1 "Case Transforms: the text-transform property". Chrome 159.0.8154.112 refuses its
        `full-width` and `full-size-kana`. */
     case CSS_KEYWORDS_TEXT_TRANSFORM:
