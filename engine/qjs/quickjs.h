@@ -2524,10 +2524,10 @@ typedef struct JSFlowControlHooks {
      * floating-point moment as it arrives: addition is not associative, so a folded moment would depend on how
      * the batches were SPLIT, and the split is the schedule-dependent poll count above. */
     void (*work)(JSContext *ctx, uint64_t units);
-    /* Work the tokenizer retires, in the same unit: each source byte the script or JSON tokenizer consumes is
-       this many units, added to the count `work` receives. 0 retires none. The conversion is the host's
-       (core/timing/thread_work.h states it), so the interpreter holds no rate of its own. */
-    uint32_t parse_units_per_byte;
+    /* Work a compile retires, in the same unit: 1024 source bytes the script or JSON tokenizer consumes, or units of a
+       codegen pass's input, are this many units, added to the count `work` receives. 0 retires none. The conversion is
+       the host's (core/timing/thread_work.h states it), so the interpreter holds no rate of its own. */
+    uint32_t parse_units_per_ki;
     /* The running flow's path has reached a rest of its stand: the work JS_FlowStandArm armed has been retired
        under a page frame. Called from the interpreter's yield poll at the first dispatch after the
        crossing, so where it is called is a function of the path, after `work` has banked and before `preempt` is
