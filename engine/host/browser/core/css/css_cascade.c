@@ -121,16 +121,15 @@ void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool eleme
    Important user declarations. Important author declarations. Animation declarations. Normal author
    declarations. Normal user declarations. Normal user agent declarations." §6.5 inserts one more, the author
    presentational hint origin, "between the regular user origin and the author origin".
-   THE UNOCCUPIED BANDS ARE NAMED, because their numbers are what put the occupied ones where §6.1 puts them:
-   the gap between important author (5) and normal author (3) is the ANIMATION origin, and it is the gap
-   §7.3.5's note is about ("the animation origin is not collapsed with the author origin for this purpose as it
-   is for revert, and thus effectively forms its own cascade layer"). */
+   The unoccupied user bands are named, because their numbers put the occupied ones where §6.1 puts them. §7.3.5's
+   note is about the animation band: "the animation origin is not collapsed with the author origin for this purpose as
+   it is for revert, and thus effectively forms its own cascade layer". */
 enum {
     CASCADE_BAND_NORMAL_UA = 0,
     CASCADE_BAND_NORMAL_USER,             /* no user style sheet in this engine */
     CASCADE_BAND_NORMAL_HINT,             /* §6.5, "between the regular user origin and the author origin" */
     CASCADE_BAND_NORMAL_AUTHOR,
-    CASCADE_BAND_ANIMATION,               /* [css-animations-1]; nothing here generates one */
+    CASCADE_BAND_ANIMATION,               /* [css-animations-1] and Web Animations 1 §5.4.5's composited results */
     CASCADE_BAND_IMPORTANT_AUTHOR,
     CASCADE_BAND_IMPORTANT_USER,
     CASCADE_BAND_IMPORTANT_UA,
@@ -144,6 +143,11 @@ static unsigned cascade_band(unsigned origin, bool important)
         DCHECK(!important, "a CSS transition's current value was declared important; §6.1 gives the transition "
                            "origin one band, above every important one");
         return CASCADE_BAND_TRANSITION;
+    }
+    if (origin == CSS_ORIGIN_ANIMATION) {
+        DCHECK(!important, "an animated value was declared important; §6.1 gives the animation origin one band, below "
+                           "every important one");
+        return CASCADE_BAND_ANIMATION;
     }
     if (important) {
         /* §6.3: "Author and user style sheets may contain important declarations ... User-agent style sheets

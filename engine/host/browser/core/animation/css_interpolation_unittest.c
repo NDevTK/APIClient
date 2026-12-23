@@ -1,5 +1,6 @@
 #include "core/animation/css_interpolation.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -7,7 +8,9 @@
 #include "quickjs.h"
 #include "test_forced_selftest.h"
 
-/* Each row is a transition Chrome for Testing 155.0.8059.84 ran with a linear easing, paused at `p` (the
+/* The rows of the individual transforms are of 159.0.8154.112's paused CSS animations
+   (fixture/keyframes.h), and a `transform`'s the list this engine computes, whose matrix Chrome shows.
+   Each other row is a transition Chrome for Testing 155.0.8059.84 ran with a linear easing, paused at `p` (the
    commit that added css_interpolation.c has the page and its readings): the pair's computed values, and what
    getComputedStyle read, or NULL where Chrome started no CSSTransition. Values Chrome resolves past the
    computed value (line-height's px) are written as computed. */
@@ -53,24 +56,29 @@ static void css_interpolation_selftest(JSContext *ctx)
         { "clip", "rect(0px, 10px, auto, 0px)", "rect(10px, 30px, auto, 4px)", 0.25, "rect(2.5px, 15px, auto, 1px)" },
         { "clip", "rect(0px, 1px, 1px, 0px)", "rect(0px, 2px, 2px, 0px)", 0.3333333, "rect(0px, 1.33333px, 1.33333px, 0px)" },
         { "clip", "rect(0px, 10px, auto, 0px)", "rect(10px, 30px, 20px, 4px)", 0.25, NULL },
+        { "transform", "none", "translateY(-40px) scale(2)", 0.25, "translateY(-10px) scale(1.25)" },
+        { "transform", "translate(-50%, 0px)", "translate(50%, 20px)", 0.25, "translate(-25%, 5px)" },
+        { "transform", "rotate(90deg)", "translateX(40px)", 0.5, "matrix3d(0.707107, 0.707107, 0, 0, -0.707107, 0.707107, 0, 0, 0, 0, 1, 0, 20, 0, 0, 1)" },
+        { "transform", "scale(0)", "matrix(0, 0, 0, 0, 0, 0)", 0.25, NULL },
+        { "rotate", "none", "80deg", 0.25, "20deg" },
+        { "scale", "none", "2 3", 0.25, "1.25 1.5" },
+        { "translate", "none", "40px 20px", 0.25, "10px 5px" },
         { "clip", "auto", "rect(10px, 30px, 20px, 4px)", 0.25, NULL },
     };
-    size_t i;
+    size_t i, wrong = 0;
 
-    (void)ctx;
     for (i = 0; i < COUNTOF(ROW); i++) {
-        bool merges = css_interpolation_merges(ROW[i].prop, ROW[i].a, ROW[i].b);
-        char *v;
+        char *v = css_interpolation_merges(ctx, ROW[i].prop, ROW[i].a, ROW[i].b)
+                      ? css_interpolation_at(ctx, ROW[i].prop, ROW[i].a, ROW[i].b, ROW[i].p, &BLACK) : NULL;
 
-        CHECKF(merges == (ROW[i].out != NULL), "`%s` from `%s` to `%s` %s, where Chrome 155 %s", ROW[i].prop,
-               ROW[i].a, ROW[i].b, merges ? "merges" : "does not merge",
-               ROW[i].out ? "starts a transition" : "starts none");
-        if (!merges) continue;
-        v = css_interpolation_at(ROW[i].prop, ROW[i].a, ROW[i].b, ROW[i].p, &BLACK);
-        CHECKF(strcmp(v, ROW[i].out) == 0, "`%s` from `%s` to `%s` at %g is `%s`, not Chrome 155's `%s`",
-               ROW[i].prop, ROW[i].a, ROW[i].b, ROW[i].p, v, ROW[i].out);
+        if ((v == NULL) != (ROW[i].out == NULL) || (v != NULL && strcmp(v, ROW[i].out) != 0)) {
+            wrong++;
+            fprintf(stderr, "`%s` from `%s` to `%s` at %g is `%s`, and Chrome's is `%s`\n", ROW[i].prop, ROW[i].a, ROW[i].b,
+                    ROW[i].p, v != NULL ? v : "no transition", ROW[i].out != NULL ? ROW[i].out : "no transition");
+        }
         free(v);
     }
+    CHECKF(wrong == 0, "%zu interpolated values are not Chrome's; each is named above", wrong);
 }
 
 TF_SELFTEST_CTX(css_interpolation_selftest);

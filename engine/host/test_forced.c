@@ -2547,6 +2547,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/twinread.h"
 #include "fixture/requestsink.h"
 #include "fixture/scriptsrc.h"
+#include "fixture/hostappend.h"
 #include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
@@ -2622,10 +2623,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
 #include "fixture/percentheight.h"
+#include "fixture/keyframes.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
+#include "fixture/resolvedmargin.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -2969,6 +2972,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/recread.h"
 #include "fixture/msgchain.h"
 #include "fixture/msgorigin.h"
+#include "fixture/msgregexp.h"
 #include "fixture/libstate.h"
 #include "fixture/mixedroot.h"
 #include "fixture/envsink.h"
@@ -3535,10 +3539,12 @@ TF_DOCS[] = {
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
     { "percentheight", HTML_PERCENTHEIGHT },
+    { "keyframes", HTML_KEYFRAMES },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
+    { "resolvedmargin", HTML_RESOLVEDMARGIN },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
@@ -3910,6 +3916,7 @@ TF_DOCS[] = {
     { "onceread", HTML_ONCEREAD },
     { "requestsink", HTML_REQUESTSINK },
     { "scriptsrc", HTML_SCRIPTSRC },
+    { "hostappend", HTML_HOSTAPPEND },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },
     { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },
@@ -3930,6 +3937,7 @@ TF_DOCS[] = {
     { "recread", HTML_RECREAD },
     { "msgchain", HTML_MSGCHAIN },
     { "msgorigin", HTML_MSGORIGIN },
+    { "msgregexp", HTML_MSGREGEXP },
     { "libstate", HTML_LIBSTATE },
     { "mixedroot", HTML_MIXEDROOT },
     { "envsink", HTML_ENVSINK },

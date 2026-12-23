@@ -79,12 +79,14 @@ bool url_parse_from_base(UrlRecord *out, const char *input, size_t len, const Ur
 
 /* The §4.4 state the basic URL parser is in when its pointer reaches the end of `prefix` (resolved against `base`,
    with no trailing strip, since a prefix is not the input's end): the parse context of whatever bytes follow.
-   FAILED is a prefix that fails before its end, which fails whatever follows it. */
+   FAILED is a prefix that fails before its end, which fails whatever follows it. The host and port states are none
+   of them: §4.4's authority state enters them only once the authority has ended, and until then a later `@` makes
+   every byte of it credentials. */
 typedef enum {
     URL_PREFIX_FAILED, URL_PREFIX_SCHEME_START, URL_PREFIX_SCHEME, URL_PREFIX_NO_SCHEME,
     URL_PREFIX_SPECIAL_RELATIVE_OR_AUTHORITY, URL_PREFIX_PATH_OR_AUTHORITY, URL_PREFIX_RELATIVE,
     URL_PREFIX_RELATIVE_SLASH, URL_PREFIX_SPECIAL_AUTHORITY_SLASHES, URL_PREFIX_SPECIAL_AUTHORITY_IGNORE_SLASHES,
-    URL_PREFIX_AUTHORITY, URL_PREFIX_HOST, URL_PREFIX_PORT, URL_PREFIX_FILE, URL_PREFIX_FILE_SLASH,
+    URL_PREFIX_AUTHORITY, URL_PREFIX_FILE, URL_PREFIX_FILE_SLASH,
     URL_PREFIX_FILE_HOST, URL_PREFIX_PATH_START, URL_PREFIX_PATH, URL_PREFIX_OPAQUE_PATH, URL_PREFIX_QUERY,
     URL_PREFIX_FRAGMENT,
 } UrlPrefixState;
@@ -92,8 +94,8 @@ UrlPrefixState url_prefix_state(const char *prefix, size_t len, const UrlRecord 
 /* url_prefix_state with the record the prefix's bytes built left in `out` (initialised here; the caller frees), whose
    scheme a state past the scheme state is under. */
 UrlPrefixState url_prefix_record(const char *prefix, size_t len, const UrlRecord *base, UrlRecord *out);
-/* Has a prefix ending in `s` decided the scheme and host? Past the authority (port, path start, path, opaque
-   path, query, fragment) no later byte returns the machine to the scheme or host states; a failed prefix
+/* Has a prefix ending in `s` decided the scheme and host? Past the authority (path start, path, opaque path,
+   query, fragment) no later byte returns the machine to the scheme or host states; a failed prefix
    decides that no request is made. */
 bool url_prefix_decides_host(UrlPrefixState s);
 

@@ -213,6 +213,10 @@ typedef enum {
     CSSOM_BLOCK_POSITION_TRY,
 } CssomBlockContext;
 
+/* cssom_block_exact_declarations of a block kept as text in `context`: its longhands, custom properties included, and
+   nothing its context refuses. */
+void cssom_text_exact_declarations(const char *text, size_t len, CssomBlockContext context, CssomExactDeclarations *out);
+
 /* CSSOM §6.6's SERIALIZE A CSS DECLARATION BLOCK over the text a backing keeps — the declarations that parsing
  * `text` produces, with §6.6's shorthand consolidation loop applied, joined by a single SPACE and each closed
  * by a semicolon, RESTRICTED to what `context`'s rule may hold. OWNED. NULL for a block that declares nothing,

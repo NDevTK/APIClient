@@ -2603,6 +2603,8 @@ void  flow_recipe_act_entail(Flow *f, const char *key, int arm);
    the value `f` delivers at `src`, NULL for none; copy `src`'s deliveries onto `dst`, which has none. */
 void  flow_delivery_add(Flow *f, const char *src, const char *val);
 const char *flow_delivery_of(const Flow *f, const char *src);
+/* `val` in place of what `f` delivers at `src`, which it asserts `f` does (both copied). */
+void  flow_delivery_replace(Flow *f, const char *src, const char *val);
 void  flow_deliveries_copy(Flow *dst, const Flow *src);
 /* The deliveries as one length-prefixed text (`<n>:<src><n>:<val>…`, malloc'd; NULL for none), and back onto
    `f`, which has none: the cold tier's field for them. */

@@ -650,6 +650,15 @@ int concolic_head_is_payloads(const char *head);
    the component's prefix. NULL where no program facet is filed on the read or a member holds a unit the
    component's alphabet cannot spell. A proposal, decided by re-execution. */
 ConcolicCompose *concolic_compose_value(const char *root);
+/* The compositions of an origin the attacker can own that meets what the running flow filed on its read of the
+   principal `src` (a message's `origin`), a match against a RegExp among it, each handed to `cb` in the order they are
+   to be tried, owned by it: a host under the attacker's site, then a registrable domain with a letter the page's own
+   program names nowhere, so its check admits that domain beside the one it was written for; under `https:`, then
+   `http:`. Answers how many: 0, calling nothing, where no program is filed there.
+   Named residual. Not covered: a public suffix of more than one label (`example.co.uk`), whose last two labels no
+   one registers. Next diff builds: the registrable domain read off the Public Suffix List the host already holds.
+   Absence shows as: a message proof posted from a two-label name that is a public suffix. */
+int         concolic_path_origins(const char *src, void (*cb)(void *ud, ConcolicCompose *c), void *ud);
 /* Runs `c`'s next units as the running flow's work, each charged (THREAD_WORK_STRING_DOMAIN) and followed by a
    rest offer: 1 composed, 0 when the policy took the thread. Asserts `c` is not composed. */
 int         concolic_compose_step(ConcolicCompose *c);
@@ -1397,6 +1406,10 @@ typedef struct { JSValueConst read; char prefix; char led; char *bytes; } Concol
    of them or holds any other unknown (a slice, another source). concolic_parts_free frees the parts' bytes. */
 int         concolic_component_parts(JSValueConst v, ConcolicPart *parts, int cap);
 void        concolic_parts_free(ConcolicPart *parts, int n);
+/* What an unknown's value holds after the page's own bytes at its start (concolic_page_prefix), in every world: its end
+   or a unit of `delims` (ASCII), the same behind the spelling of one or more Numbers, or in some world other units. */
+typedef enum { CONCOLIC_REST_ENDS, CONCOLIC_REST_NUMBER, CONCOLIC_REST_ANY } ConcolicRest;
+ConcolicRest concolic_rest_after_prefix(JSValueConst v, const char *delims);
 /* The value of the first tuple named `name` in the application/x-www-form-urlencoded list (URL §5.1) parsed from
    the unknown string `list`, as `op` reads it. Where `list` is a declared query's own bytes or a derivation of an
    address component, the value is its own identity and delivery root, `<list's shape>[key]`, a keyed row
