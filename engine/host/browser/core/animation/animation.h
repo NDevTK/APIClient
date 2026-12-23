@@ -7,12 +7,12 @@
  * associated effect's first frame and the timeline is active. That is the next update animations and send events
  * for the timeline's Document (core/animation/document_animations.h), whose `now` is the ready time.
  *
- * The associated effect is held as its timing alone (§4.6's start delay, iteration duration, iteration count, end
- * delay, fill mode and direction): what §4.5's algorithms and §4.6.7's relevance read of it.
+ * The associated effect is held as a record: its timing (§4.6's start delay, iteration duration, iteration count, end
+ * delay, fill mode and direction), which §4.5's algorithms and §4.6.7's relevance read, and its keyframes and composite
+ * operation, which core/animation/effect_stack.h reads.
  * Named residual: no AnimationEffect or KeyframeEffect object exists, so §6.4's `effect` attribute and
- * `commitStyles()` are not installed and an effect's keyframes and target properties are not modelled. The next
- * diff builds §6.5 "The AnimationEffect interface" and §6.6 "The KeyframeEffect interface" over the timing record
- * this file holds. Its absence shows as `animation.effect` reading undefined. */
+ * `commitStyles()` are not installed. The next diff builds §6.5 "The AnimationEffect interface" and §6.6 "The
+ * KeyframeEffect interface" over that record. Its absence shows as `animation.effect` reading undefined. */
 #ifndef ENGINE_HOST_BROWSER_CORE_ANIMATION_ANIMATION_H
 #define ENGINE_HOST_BROWSER_CORE_ANIMATION_ANIMATION_H
 
@@ -58,6 +58,8 @@ void animation_frame_service(JSContext *ctx, JSValueConst animation);
 /* Does this animation owe its Document another update animations and send events: a pending task, or a running
    playback whose end the timeline has not reached? */
 bool animation_needs_frame(JSContext *ctx, JSValueConst animation);
+/* Does it owe that frame, and has its effect keyframes, so that the frame shows another style? */
+bool animation_moves_style(JSContext *ctx, JSValueConst animation);
 /* Can an update animations and send events that services this animation run the page's code: a listener on it, a
    reaction on a promise it would settle, or CSS animation events on its owning element's path? */
 bool animation_runs_page_code(JSContext *ctx, JSValueConst animation);

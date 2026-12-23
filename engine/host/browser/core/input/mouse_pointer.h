@@ -23,6 +23,7 @@ typedef enum {
     MOUSE_POINTER_HOVER,         /* the element designated: `:hover` */
     MOUSE_POINTER_ACTIVE,        /* the element being activated: `:active` */
     MOUSE_POINTER_SELECTING,     /* the text control a held press selects in (core/editing/selection_controller.h) */
+    MOUSE_POINTER_RESIZING,      /* the box whose corner a held press drags (core/input/element_resize.h) */
     MOUSE_POINTER_SLOTS
 } MousePointerSlot;
 
@@ -33,6 +34,8 @@ typedef enum {
     MOUSE_POINTER_SELECT_UNIT,   /* what that press selects by, selection_controller.c's UNIT_*; 0 for no such press */
     MOUSE_POINTER_SELECT_FROM,   /* the unit it began at, in the control's code units */
     MOUSE_POINTER_SELECT_TO,
+    MOUSE_POINTER_RESIZE_X,      /* what that drag adds to the pointer's place for the box's size, in 1/64 px */
+    MOUSE_POINTER_RESIZE_Y,
     MOUSE_POINTER_FACTS
 } MousePointerFact;
 

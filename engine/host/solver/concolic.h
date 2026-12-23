@@ -685,6 +685,10 @@ void        concolic_tuple_facet(JSValueConst list, const char *name, int holds,
 /* The branch over a comparison of a search result (an occurrence index, JS_FunctionSearchResult) with a Number,
    on its arm `arm`: narrows the result's set on this path and files what the set proves about the receiver. */
 void        concolic_search_facet(JSValueConst cond, int arm);
+/* Asked after the two above, on an arm this visit's values do not take: the String the search or the match was over, where
+   it is derived of browser state (concolic_declare_source_state), is what a proof's state step must hold, so the state
+   is composed from it. */
+void        concolic_state_asked(JSValueConst cond, int arm);
 /* The branch over the truthiness of a RegExp match's result (`cond`, or its negation), on its arm `arm`: files
    the compiled program on the subject as matching it on the true arm and as not matching it on the false arm
    (none for a match begun at a lastIndex the page set), the string domain's members (concolic_compose_head). */
@@ -747,8 +751,8 @@ ConcolicInputClass concolic_input_class_of(const char *src);
    with it; answers how many. */
 int         concolic_input_constrained_each(void (*cb)(void *ud, const char *src, ConcolicInputClass cls), void *ud);
 /* The precondition token of the first declared precondition source (concolic_declare_source_precondition, an
-   observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or
-   NULL: a path that took the arm where app state holds a value. */
+   observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or that a
+   gate of its world delivers, or NULL: a path that took the arm where app state holds a value. */
 const char *concolic_path_precondition(void);
 /* Whether the running candidate's bytes enter as the whole value of a source an attack's step sets: a declared
    delivery's, a browser state's, or a member's of the state the application holds. */

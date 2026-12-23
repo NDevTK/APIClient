@@ -4,14 +4,14 @@
 static void probes_firecond(const char *js, Probe *tab, int *n) {
     static const struct { const char *src, *row, *want; } ROW[] = {
         { "[plain]", "fc-none", "\"assumes\":[]," },
-        { "[absent]", "fc-absent", "\"assumes\":[{\"kind\":\"absent-arm\",\"name\":\"window.FC_STAFF\"}]," },
+        { "[absent]", "fc-absent", "\"assumes\":[{\"kind\":\"absent-arm\",\"name\":\"FC_STAFF\"}]," },
         { "[screen]", "fc-environment", "\"assumes\":[{\"kind\":\"environment-arm\",\"name\":\"screen.width\"}]," },
-        { "[held]", "fc-held", "\"assumes\":[{\"kind\":\"held-arm\",\"name\":\"" },
+        { "[held]", "fc-held", "\"assumes\":[{\"kind\":\"held-arm\",\"name\":\"RegExp.test({cookieStore[rootc; Path=/p]}, \\\"^9\\\", \\\"\\\") is true\"}]," },
         { "[failed]", "fc-failed",
           "\"assumes\":[{\"kind\":\"request-failed\",\"name\":\"PUT https://x.test/api/decl-failed\"}]," },
         { "[sent]", "fc-answered",
           "\"assumes\":[{\"kind\":\"request-answered\",\"name\":\"PUT https://x.test/api/decl-sent\"}]," },
-        { "[unread]", "fc-unread", "\"assumes\":[{\"kind\":\"unread-arm\",\"name\":\"" },
+        { "[unread]", "fc-unread", "\"assumes\":[{\"kind\":\"unread-arm\",\"name\":\"{state}.fcMode is true\"}]," },
         { "[input]", "fc-input", "\"why\":\"input-not-stated\"" },
     };
     char src[256];

@@ -8,7 +8,8 @@ struct Flow;
 /* The running candidate world `f`'s attack as a JSON array, malloc'd. Its first step is `{"step":"open",
    "address":A,"name":N,"referrer":R}`: A is the address that the navigation of the document the attacker opens to
    reach `ctx`'s (attacker_window_opened) answered, with every declared address source the world delivered placed in its component, N the window name of a window-name delivery, and R the
-   attacker document's address of a referrer delivery, each from the bytes those reads answered. An open step whose
+   attacker document's address of a referrer delivery, each from the bytes those reads answered. A step without R opens
+   the page with no referrer (`no-referrer`), which is what the world's reads of it answered. An open step whose
    address has another path than the document's, the witness marker apart, also carries `"serverClaim":"same-document"`, since no fire here
    decides whether the server answers it with this document; `*claimed`, where `claimed` is given, is then that
    address (malloc'd), else NULL. */

@@ -1,21 +1,9 @@
 // Opens the attacks an analysis recorded as proven in real Chrome and says which of them fire there.
 //
-// Each attack is performed from what its record states and nothing else. The attacker's hosts are served by a local
-// HTTPS server, so an attacker page is a real document of its own origin; the page opens the victim with
-// `window.open` in a real mouse click, posts the recorded messages and listens for the payload's marker. The
-// person's acts on the victim are browser input (the wheel until the target stands in the window, then the mouse).
-// No script runs on the victim's origin but its own. A finding whose record names state that must already stand
-// (`{"step":"state"}`) has that state written to the browser's store before the victim is opened.
-//
-// An attack fired when the marker reached the attacker's page from the victim, or, for a request class, when the
-// recorded request reached the attacker's server. An API record's verified witness fired when the victim's page made a
-// request by the record's method that carries the witness's own bytes, which Chrome's network log shows as it leaves.
-// Every other outcome names what the run saw. Only the hosts of HOSTS are opened: a check never sends to a live site.
-//
 // Usage: node testing/poc_chrome.mjs <chrome> <out.json> [--all] [--only <substring>] <result file or directory>...
 //   A result is an analysis's result document, `*.result.json.gz` or `.json`; a directory is searched for them.
 //   Without --all, one finding stands for each group a page has with one sink, source kind and fire; the rest are
-//   counted, never reported as opened.
+//   counted, never reported as opened. Only the hosts of HOSTS are opened: a check never sends to a live site.
 "use strict";
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -26,6 +14,14 @@ import { basename, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { launchChrome } from './chrome_launch.mjs';
 
+// Each attack is performed from what its record states and nothing else. The attacker's hosts are served by a local
+// HTTPS server, so an attacker page is a real document of its own origin: it opens the victim in a real mouse click,
+// posts the recorded messages and listens for the payload's marker. The person's acts are browser input, and no script
+// runs on the victim's origin but its own. State the record asks for is written to the browser before the open.
+//
+// It fired when the marker reached the attacker's page from the victim; for a request class, when the recorded request
+// reached the attacker's server; for an API record's verified witness, when the victim's page made a request by the
+// record's method that carries the witness's own bytes, which Chrome's network log shows as it leaves.
 const ATTACKER_SITE = 'attacker.test';
 const HOSTS = ['public-firing-range.appspot.com', 'localhost', '127.0.0.1'];   // the range's own pages and our fixtures
 const WITNESS = 'apiclientverify';   // the bytes a witness verification delivers (solver/witness_verify.h)
@@ -113,7 +109,8 @@ const personActs = (f) => (f.acts ?? []).filter((a) => a.kind !== 'message');
 
 // The attacker's document: a button whose click opens the victim, then the messages in order.
 function attackerPage(plan) {
-  return `<!doctype html><meta charset=utf-8><meta name=referrer content=unsafe-url><title>attacker</title>
+  // A record that states no referrer was proven with an empty one.
+  return `<!doctype html><meta charset=utf-8><meta name=referrer content=${plan.referrer ? 'unsafe-url' : 'no-referrer'}><title>attacker</title>
 <button id=go style="position:fixed;left:0;top:0;width:200px;height:200px">go</button><script>
 const plan = ${JSON.stringify(plan).replace(/</g, '\\u003c')};
 const tell = (what) => fetch('/__tell/' + plan.id, { method: 'POST', body: JSON.stringify(what) });
@@ -319,7 +316,7 @@ async function perform(o, attacker, serverPort, row, id) {
   if (no) return { fired: false, performed: false, why: no };
   const marker = markerOf(f.poc), posts = f.attack.filter((s) => s.step === 'post');
   const page = open.referrer ?? (posts.length && posts[0].origin ? posts[0].origin + '/' : `https://${ATTACKER_SITE}/start`);
-  const plan = { id, page: new URL(page).href, address: open.address, name: open.name, posts: posts.map(({ data, after, windows = [] }) => ({ data, after, windows })),
+  const plan = { id, page: new URL(page).href, address: open.address, name: open.name, referrer: !!open.referrer, posts: posts.map(({ data, after, windows = [] }) => ({ data, after, windows })),
                  serves: f.attack.filter((s) => s.step === 'serve') };
   if (!marker && !/^(request-observed|witness-request)$/.test(f.firesOn)) throw new Error(`${row.page}: a payload with no marker: ${f.poc}`);
   attacker.start(plan);

@@ -417,6 +417,21 @@ typedef struct {
 
 void css_rule_counter_style_free(CssRuleCounterStyle *c);
 
+/* One applying CSS Animations 1 §3 `@keyframes` rule: its <keyframes-name>, its `<keyframe-block>`s in the rule's order,
+   each its selector list as `keyText` serializes it (percentages alone) and its declaration block, and the cascade layer
+   it is declared in, the walk's order's. The strings and the blocks are owned. */
+typedef struct {
+    char *selectors, *block;
+} CssRuleKeyframe;
+typedef struct {
+    char               *name;
+    CssRuleKeyframe    *v;
+    uint32_t            n;
+    const CssLayerNode *layer;
+} CssRuleKeyframes;
+
+void css_rule_keyframes_free(CssRuleKeyframes *k);
+
 struct ContainerQuery;
 typedef struct {
     char                *text;    /* the flattened sheet. OWNED. NULL when the sheet emitted nothing. */
@@ -440,7 +455,7 @@ typedef struct {
     uint32_t             n;       /* how many rules were emitted, and how long `layer` is */
     CssPropertyRegistrationEntry *regs;   /* the sheet's `@property` registrations in document order. OWNED. */
     uint32_t             nregs;
-    char               **keyframes;       /* the sheet's applying `@keyframes` names in document order. OWNED. */
+    CssRuleKeyframes    *keyframes;       /* the sheet's applying `@keyframes` rules in document order. OWNED. */
     uint32_t             nkeyframes;
     CssRuleFontFace     *font_faces;      /* the sheet's applying `@font-face` rules in document order. OWNED. */
     uint32_t             nfont_faces;

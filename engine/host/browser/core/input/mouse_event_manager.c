@@ -42,6 +42,7 @@
 #include "core/html/user_activation.h"
 #include "core/input/input_hit_test.h"
 #include "core/input/context_menu.h"
+#include "core/input/element_resize.h"
 #include "core/input/mouse_event_manager.h"
 #include "core/input/mouse_pointer.h"
 #include "core/input/pointer_cursor.h"
@@ -54,6 +55,7 @@
 #define PTR_STAGES(X) \
     X(PTR_HIT,         "the act's hit test at its point (CSSOM View §5's \"a box in the viewport that would be a " \
                        "target for hit testing\", one resting drive per activation)") \
+    X(PTR_DRAG,        "css-ui-4 §4.1's resizing: a move of the corner a press took") \
     X(PTR_CAPTURE,     "Pointer Events process pending pointer capture before the event (fire gotpointercapture)") \
     X(PTR_OVER,        "Pointer Events boundary events (pointerout, pointerleave, pointerover, pointerenter)") \
     X(PTR_MOUSE_OVER,  "UI Events boundary events (mouseout, mouseleave, mouseover, mouseenter)") \
@@ -61,6 +63,7 @@
                        "pointer event)") \
     X(PTR_MOUSE,       "Pointer Events mapping for devices that support hover (dispatch the mouse event unless PREVENT " \
                        "MOUSE EVENT is set)") \
+    X(PTR_RESIZE,      "css-ui-4 §4.1's resizing: a press on a box's corner takes it") \
     X(PTR_FOCUS,       "Pointer Events handle native mouse down (run HTML §6.6.4's focusing steps at a click " \
                        "focusable target, else at its document's viewport)") \
     X(PTR_SELECT,      "the selection a press or a drag makes in a text control, after its events") \
@@ -112,6 +115,7 @@ typedef struct {
     bool          selects;        /* a release ends selecting */
     bool          pastes;         /* `editor` was begun */
     PointerCursorRun cursor;      /* PTR_CURSOR's */
+    ElementResizeRun resize;      /* PTR_DRAG's and PTR_RESIZE's */
     uint8_t       selecting;      /* 1 while `select` runs, 2 while `page` does */
 } PointerState;
 
@@ -152,6 +156,7 @@ static void ptr_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->selected);
     popover_hide_popovers_until_visit(ctx, &s->dismiss, v);
     pointer_cursor_visit(ctx, &s->cursor, v);
+    element_resize_visit(ctx, &s->resize, v);
 }
 
 /* ---- the events ---------------------------------------------------------------------------------------------------- */
@@ -350,7 +355,7 @@ static bool ptr_is_observable(JSContext *ctx, PointerState *s)
 
     if (boundary_event_due(ctx, MOUSE_POINTER_OVER, s->target) || boundary_event_due(ctx, MOUSE_POINTER_MOUSE_OVER, s->target) ||
         !ptr_slot_is(ctx, MOUSE_POINTER_HOVER, s->target) ||
-        selection_controller_selecting(ctx) ||
+        selection_controller_selecting(ctx) || element_resize_running(ctx) ||
         (s->act.buttons == 0 && (mouse_pointer_pressed(ctx) || mouse_pointer_fact(ctx, MOUSE_POINTER_PREVENTED))))
         return true;
     pending = mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
@@ -404,6 +409,7 @@ static void ptr_apply(JSContext *ctx, PointerState *s)
             mouse_pointer_set(ctx, MOUSE_POINTER_ACTIVE, JS_NULL);
             mouse_pointer_set(ctx, MOUSE_POINTER_PENDING, JS_NULL);
             mouse_pointer_set_fact(ctx, MOUSE_POINTER_PREVENTED, 0);
+            element_resize_end(ctx);
         }
         break;
     }
@@ -525,7 +531,7 @@ again:
             if (JS_IsNull(s->target) && kind != ENGINE_POINTER_LEAVE) return ptr_done(ctx, in);
             if ((kind == ENGINE_POINTER_MOVE || kind == ENGINE_POINTER_LEAVE) && !ptr_is_observable(ctx, s)) PTR_LAST();
             ptr_record(ctx, s);
-        } else if (s->listener && kind == ENGINE_POINTER_PRESS && solve_candidate_payload() != NULL) {
+        } else if (s->listener && kind == ENGINE_POINTER_PRESS && solve_click_proves()) {
             /* A proof's click is one a person can perform. An exploring path clicks an element that has no box yet, since
                what its handler reaches is the app's whatever would show it. */
             bool reachable = false;
@@ -544,6 +550,14 @@ again:
                "a pointer act is performed at no element: the hit test answers one, a record names one, and "
                "listener_act_target answers one whose path reaches the listener");
         ptr_apply(ctx, s);
+        STEP_GOTO(s->hdr.stage, PTR_DRAG, &s->fphase, NULL);
+    }
+    if (s->hdr.stage == PTR_DRAG) {
+        if (kind == ENGINE_POINTER_MOVE && element_resize_running(ctx) &&
+            (r = element_resize_move_run(ctx, &s->hdr, &s->resize, s->act.client_x, s->act.client_y)) != 0) {
+            JS_FreeValue(ctx, in);
+            return r;
+        }
         STEP_GOTO(s->hdr.stage, PTR_CAPTURE, &s->fphase, NULL);
     }
     if (s->hdr.stage == PTR_CAPTURE) {
@@ -611,13 +625,24 @@ again:
             JS_FreeValue(ctx, s->captured);
             s->captured = mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
             if (!s->chorded) {
+                element_resize_end(ctx);
                 mouse_pointer_set(ctx, MOUSE_POINTER_PENDING, JS_NULL);
                 mouse_pointer_set_fact(ctx, MOUSE_POINTER_PREVENTED, 0);
             }
             PTR_NEXT(PTR_SETTLE);
         } else {
-            PTR_NEXT(PTR_FOCUS);
+            PTR_NEXT(PTR_RESIZE);
         }
+    }
+    if (s->hdr.stage == PTR_RESIZE) {
+        if (s->focus && !s->chorded && !s->listener && s->act.button == 0 && !JS_IsNull(s->target) &&
+            (r = element_resize_press_run(ctx, &s->hdr, &s->resize, s->target, s->act.client_x, s->act.client_y)) != 0) {
+            JS_FreeValue(ctx, in);
+            return r;
+        }
+        /* The press that took a corner focuses and selects nothing. */
+        if (element_resize_running(ctx)) PTR_NEXT(PTR_CONTEXTMENU);
+        else PTR_NEXT(PTR_FOCUS);
     }
     if (s->hdr.stage == PTR_FOCUS) {
         JSValue area = JS_UNDEFINED;
@@ -791,7 +816,8 @@ again:
     }
     DCHECK(s->hdr.stage == PTR_CURSOR, "a pointer act resumed at a stage PTR_STAGES does not name");
     JS_FreeValue(ctx, in);
-    if (s->listener || s->recorded || kind == ENGINE_POINTER_LEAVE) return JS_STEP_DONE;
+    /* A corner being dragged keeps the cursor it was taken with. */
+    if (s->listener || s->recorded || kind == ENGINE_POINTER_LEAVE || element_resize_running(ctx)) return JS_STEP_DONE;
     r = pointer_cursor_run(ctx, &s->hdr, &s->cursor, s->target, s->act.client_x, s->act.client_y,
                            s->act.buttons != 0 && selection_controller_selecting(ctx));
     return r ? r : JS_STEP_DONE;

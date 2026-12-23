@@ -237,6 +237,9 @@ void css_computed_border_radius(lxb_dom_element_t *el, int corner, CssLength out
 /* The computed value of any row's property as the text CSSOM §6.7.2 writes, from the typed value. A length is its
    example, so the facts it derives from are the caller's to carry (CSSOM §9's resolved value does). OWNED. */
 char *css_computed_serialize(lxb_dom_element_t *el, CssPropertyId id);
+/* The computed value of any longhand or custom property as text: css_computed_serialize's where this engine models it, and
+   otherwise its specified value. OWNED; NULL for a custom property with css-variables-1 §2.2's guaranteed-invalid value. */
+char *css_computed_text(lxb_dom_element_t *el, const char *name);
 
 /* THE COMPUTED VALUE of a LENGTH-VALUED property on `el` — CSS 2.1 §8.3, §8.4, §10.2 and §10.5's one line,
    "the percentage as specified or the absolute length", plus css-backgrounds-3 §3.3's snapped border widths.

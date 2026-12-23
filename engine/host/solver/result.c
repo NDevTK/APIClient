@@ -861,6 +861,8 @@ int result_wfq_json(JsonBuf *b) {
     }
     METRIC_SET(scan_next_runs, flow_scan_runs(FLOW_SCAN_NEXT));
     METRIC_SET(scan_next_weights, flow_scan_weights(FLOW_SCAN_NEXT));
+    METRIC_SET(seed_visits, solve_seed_visits());
+    METRIC_SET(seed_ready, solve_seed_ready());
     METRIC_SET(scan_rival_runs, flow_scan_runs(FLOW_SCAN_RIVAL));
     METRIC_SET(scan_rival_weights, flow_scan_weights(FLOW_SCAN_RIVAL));
     METRIC_SET(scan_other_runs, flow_scan_runs(FLOW_SCAN_OTHER));

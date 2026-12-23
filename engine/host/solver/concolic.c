@@ -3206,10 +3206,10 @@ static int row_is_state(int row);
 static int row_base(int row);
 static char *base_read_ident(int row);
 
-/* This path filed a facet that holds on a String derived of browser state (`root`'s row, SRC_DELIVER_STATE): the
-   derived String's identity `recv` and its injection identity `of`, listed once under the state's read in filing order
-   as entries whose `tok` is `of` and `vid` is `recv`. The state is composed from them (compose_capture): a page reads a
-   cookie as one piece of `document.cookie`, so what it asks is asked of the piece. */
+/* This path took an arm this visit's state does not take over a String `recv` derived of browser state (`root`'s row,
+   SRC_DELIVER_STATE), of injection identity `of`: listed once under the state's read in filing order, as entries whose
+   `tok` is `of` and `vid` is `recv`. The state is composed from them (compose_capture): a page reads a cookie as one
+   piece of `document.cookie`, so what it asks is asked of the piece. */
 static void piece_file(const char *root, const char *recv, const char *of)
 {
     int row = root ? root_declared_row(root) : -1, n;
@@ -3219,7 +3219,6 @@ static void piece_file(const char *root, const char *recv, const char *of)
 
     if (!row_is_state(row) || !of) return;
     ident = base_read_ident(row_base(row));
-    if (!strcmp(ident, recv)) { free(ident); return; }
     key = DOMAIN_KEY("pieces", ident);
     free(ident);
     c = cons_entry(key);
@@ -3243,6 +3242,20 @@ static const SubFacet *pieces_filed(int row, int *n)
     free(key);
     *n = c ? c->nsub : 0;
     return *n ? c->sub : NULL;
+}
+
+void concolic_state_asked(JSValueConst cond, int arm)
+{
+    const Concolic *c = JS_GetConcolicRecord(cond);
+    int n = 0;
+
+    if (c && c->match_recv && arm) piece_file(c->root, c->match_recv, c->match_of);
+    if (c && c->search_recv) {
+        const SubFacet *fs = sub_read(c->search_recv, &n);
+
+        for (int i = 0; i < n; i++)
+            if (fs[i].holds) { piece_file(c->root, c->search_recv, c->search_of); break; }
+    }
 }
 
 void concolic_search_facet(JSValueConst cond, int arm)
@@ -3312,10 +3325,7 @@ void concolic_search_facet(JSValueConst cond, int arm)
         double lo = c->search_last ? r->lo : fmax(r->lo, c->search_start);
         double hi = c->search_last ? fmin(r->hi, c->search_start) : r->hi;
 
-        if (lo <= hi) {
-            sub_file(c->search_recv, c->search_tok, 1, c->search_last, c->search_start, lo, hi);
-            piece_file(c->root, c->search_recv, c->search_of);
-        }
+        if (lo <= hi) sub_file(c->search_recv, c->search_tok, 1, c->search_last, c->search_start, lo, hi);
     } else if (r->hi <= -1) {
         sub_file(c->search_recv, c->search_tok, 0, c->search_last, c->search_start, -1, -1);
     }
@@ -3369,7 +3379,6 @@ void concolic_match_facet(JSValueConst cond, int arm)
     if (!c || !c->match_recv) return;
     DCHECK(arm == 0 || arm == 1, "a match's facet was filed for an arm that is neither taken nor not-taken");
     if (arm || !c->match_from_index) rx_file(c->match_recv, c->match_prog, c->match_prog_len, arm, NULL, c->match_name);
-    if (arm) piece_file(c->root, c->match_recv, c->match_of);
 }
 
 /* The occurrence `v` stands at: the first of `*tok` in `*recv`, plus `*off`. */
@@ -4340,6 +4349,41 @@ static void read_keys_free(ReadKeys *k)
 
 static SourceDelivery *g_srcs;
 static int g_srcs_n, g_srcs_cap;
+/* The rows by the FNV-1a hash of `src`, open addressing over a power of two at least twice the rows: one past the row's
+   index, 0 for an empty slot. A page's message acts each declare a source of their own. */
+static int *g_src_ix;
+static size_t g_src_ix_cap;
+
+static size_t src_slot(const char *p, size_t n)
+{
+    uint64_t h = 14695981039346656037ULL;
+    size_t i;
+
+    for (size_t k = 0; k < n; k++) h = (h ^ (unsigned char)p[k]) * 1099511628211ULL;
+    for (i = (size_t)(h ^ h >> 32) & (g_src_ix_cap - 1); g_src_ix[i]; i = (i + 1) & (g_src_ix_cap - 1)) {
+        const char *s = g_srcs[g_src_ix[i] - 1].src;
+
+        if (!strncmp(s, p, n) && s[n] == '\0') break;
+    }
+    return i;
+}
+
+/* The declared row for one member, matched over the slice whole: `location.hash` is no row of `location.hashish`. */
+static int src_row(const char *p, size_t n)
+{
+    return g_srcs_n ? g_src_ix[src_slot(p, n)] - 1 : -1;
+}
+
+/* Indexes the rows afresh, where one left or the table is to grow. */
+static void src_index(void)
+{
+    while (g_src_ix_cap < (size_t)(g_srcs_n + 1) * 2) g_src_ix_cap = g_src_ix_cap ? g_src_ix_cap * 2 : 32;
+    g_src_ix = reclaim_realloc(g_src_ix, g_src_ix_cap * sizeof *g_src_ix);
+    CHECK(g_src_ix != NULL, "concolic: OOM indexing the declared sources");
+    memset(g_src_ix, 0, g_src_ix_cap * sizeof *g_src_ix);
+    for (int i = 0; i < g_srcs_n; i++) g_src_ix[src_slot(g_srcs[i].src, strlen(g_srcs[i].src))] = i + 1;
+}
+
 /* The operation concolic_new_component_serialized keeps its component read under. */
 #define COMPONENT_SERIALIZED_OP "URL §4.5 component"
 /* The precondition rows (concolic.h): a second array beside the delivery rows rather than a column of them,
@@ -4377,17 +4421,6 @@ static int root_member(const char *root, int i, const char **p, size_t *n)
     *p = at;
     *n = s ? (size_t)(s - at) : strlen(at);
     return 1;
-}
-
-/* The declared row for one member, matched over the slice. The terminator test is half the comparison:
-   `strncmp` alone would match `location.hash` against a declared `location.hashish`. */
-static int src_row(const char *p, size_t n)
-{
-    int i;
-
-    for (i = 0; i < g_srcs_n; i++)
-        if (!strncmp(g_srcs[i].src, p, n) && g_srcs[i].src[n] == '\0') return i;
-    return -1;
 }
 
 /* Whether row `row`'s bytes are browser state the attack finds standing (SRC_DELIVER_STATE) and no attacker's
@@ -4586,18 +4619,17 @@ void concolic_declare_source(const char *component, const char *src, const char 
     DCHECK((deliver == SRC_DELIVER_ADDRESS) == (prefix != 0),
            "a source's delivery mechanism and its address component disagree — only a value carried in the "
            "victim's own address has a component, and it always has one");
-    for (i = 0; i < g_srcs_n; i++)
-        if (!strcmp(g_srcs[i].src, src)) {
-            /* Who already owns it says what went wrong: the same component twice is a declaration that ran
-               twice or a dynamic claimant that did not ask first; a different component is two claimants
-               over one source, either of whose release takes a row it does not own. */
-            DFAILF("a source declared its browser delivery twice — `%s` is already declared by %s, and one "
-                   "component owns one source in BOTH directions. A second declaration by that same "
-                   "component is a claimant with dynamic rows that did not ask concolic_source_declared_by "
-                   "first; a declaration by any other is two claimants over one row, whichever of them "
-                   "releases first taking a row it does not own", src, g_srcs[i].component);
-            return;
-        }
+    if ((i = src_row(src, strlen(src))) >= 0) {
+        /* Who already owns it says what went wrong: the same component twice is a declaration that ran
+           twice or a dynamic claimant that did not ask first; a different component is two claimants
+           over one source, either of whose release takes a row it does not own. */
+        DFAILF("a source declared its browser delivery twice — `%s` is already declared by %s, and one "
+               "component owns one source in BOTH directions. A second declaration by that same "
+               "component is a claimant with dynamic rows that did not ask concolic_source_declared_by "
+               "first; a declaration by any other is two claimants over one row, whichever of them "
+               "releases first taking a row it does not own", src, g_srcs[i].component);
+        return;
+    }
     if (g_srcs_n == g_srcs_cap) {
         int c = g_srcs_cap ? g_srcs_cap * 2 : 8;
         SourceDelivery *a = reclaim_realloc(g_srcs, (size_t)c * sizeof *a);
@@ -4623,6 +4655,8 @@ void concolic_declare_source(const char *component, const char *src, const char 
     g_srcs[g_srcs_n].read = NULL;
     CHECK(g_srcs[g_srcs_n].src && g_srcs[g_srcs_n].encode, "concolic: OOM declaring a source's delivery");
     g_srcs_n++;
+    if (g_src_ix_cap < (size_t)g_srcs_n * 2) src_index();
+    else g_src_ix[src_slot(src, strlen(src))] = g_srcs_n;
 }
 
 /* The claim, given back by the component that made it (core/platform.h): a declared row's storage is this
@@ -4637,7 +4671,7 @@ void concolic_declare_source(const char *component, const char *src, const char 
  * rows are dynamic. */
 void concolic_undeclare_sources(const char *component)
 {
-    int i = 0;
+    int i = 0, removed = 0;
 
     DCHECK(component != NULL && *component,
            "the source registry was asked to give back the claims of no component — the claim is keyed by its "
@@ -4656,7 +4690,9 @@ void concolic_undeclare_sources(const char *component)
            walk's order must not depend on which unrelated component released first. */
         memmove(&g_srcs[i], &g_srcs[i + 1], (size_t)(g_srcs_n - i - 1) * sizeof *g_srcs);
         g_srcs_n--;
+        removed = 1;
     }
+    if (removed) src_index();
     /* …and its precondition rows, the same claim in the second array. */
     i = 0;
     while (i < g_pres_n) {
@@ -4675,16 +4711,15 @@ int concolic_source_declared_by(const char *component, const char *src)
            "the source registry was asked whether a component owns a row, with no component or no source — "
            "the answer decides whether a claimant declares a second time, so a half-formed question would "
            "either drop a source or trip the duplicate assert");
-    for (i = 0; i < g_srcs_n; i++)
-        if (!strcmp(g_srcs[i].src, src)) {
-            /* The duplicate assert seen from the other end: a claimant asking about a source another component
-               declared is about to skip a declaration it owes or give back a row it does not own. */
-            DCHECK(strcmp(g_srcs[i].component, component) == 0,
-                   "a component asked whether it owns an attacker source that a DIFFERENT component declared "
-                   "— one source is owned by one component in both directions, so this is either a source "
-                   "identity two components spell the same way or a claimant reaching into another's rows");
-            return 1;
-        }
+    if ((i = src_row(src, strlen(src))) >= 0) {
+        /* The duplicate assert seen from the other end: a claimant asking about a source another component
+           declared is about to skip a declaration it owes or give back a row it does not own. */
+        DCHECK(strcmp(g_srcs[i].component, component) == 0,
+               "a component asked whether it owns an attacker source that a DIFFERENT component declared "
+               "— one source is owned by one component in both directions, so this is either a source "
+               "identity two components spell the same way or a claimant reaching into another's rows");
+        return 1;
+    }
     return 0;
 }
 
@@ -4698,15 +4733,14 @@ void concolic_declare_source_principal(const char *component, const char *src)
     DCHECK(component != NULL && *component && src != NULL,
            "a source was declared a PRINCIPAL by no component, or with no identity — the property rides the "
            "row, and the row is a claim whose claimant releases it");
-    for (i = 0; i < g_srcs_n; i++)
-        if (!strcmp(g_srcs[i].src, src)) {
-            DCHECK(strcmp(g_srcs[i].component, component) == 0,
-                   "a component declared an attacker source a PRINCIPAL that a DIFFERENT component owns — one "
-                   "source is owned by one component in both directions, and a property written onto another "
-                   "claimant's row outlives every release this component makes");
-            g_srcs[i].principal = 1;
-            return;
-        }
+    if ((i = src_row(src, strlen(src))) >= 0) {
+        DCHECK(strcmp(g_srcs[i].component, component) == 0,
+               "a component declared an attacker source a PRINCIPAL that a DIFFERENT component owns — one "
+               "source is owned by one component in both directions, and a property written onto another "
+               "claimant's row outlives every release this component makes");
+        g_srcs[i].principal = 1;
+        return;
+    }
     DFAIL("a source was declared a PRINCIPAL before its delivery was declared. The property is a COLUMN of the "
           "delivery row, so there is nothing here to write it onto — and a registry that grew a row for it "
           "would hold a source whose browser delivery nothing states, which the reproduction envelope reads as "
@@ -5253,8 +5287,7 @@ static char *deliver_value(const char *src, const char *root, const char *payloa
     const char *encode;                /* …and the root's percent-encode set, which every derivation inherits */
     char *out;
 
-    for (int i = 0; i < g_srcs_n; i++)
-        if (src && !strcmp(g_srcs[i].src, src)) { at = &g_srcs[i]; break; }
+    if (src && src_row(src, strlen(src)) >= 0) at = &g_srcs[src_row(src, strlen(src))];
     encode = concolic_source_encodes(root);
     /* The root's declaring member, not the whole root, because a root may name a set: `location.hash +
        {state}.region` has two members of which only the fragment declares anything, and a whole-string
@@ -5660,21 +5693,27 @@ struct ConcolicCompose {
     DomainCapture cap;    /* a template's alone (concolic_compose_around): the capture its payload is read by */
 };
 
-/* The identity of the String base row `row` is composed as: its own read, or for a state row whose read holds no facet
-   the first of its pieces (piece_file), with `at` the longest that `at` is derived of. Owned. */
+/* Whether injection identity `at` is derived of the String whose own is `of`: a source's name, or a derivation's shape. */
+static int derived_of(const char *at, const char *of)
+{
+    size_t n = strlen(of);
+
+    return !strncmp(at, of, n) || concolic_src_within(at, of, n);
+}
+
+/* The identity of the String base row `row` is composed as: its own read, or for a state row the first of its pieces
+   (piece_file), with `at` the longest that `at` is derived of. Owned. */
 static char *composed_read_ident(int row, const char *at)
 {
     char *ident = base_read_ident(row), *out;
     const SubFacet *ps = NULL;
-    int n = 0, ns = 0, nr = 0, best = -1;
+    int n = 0, best = -1;
 
     if (row_is_state(row)) ps = pieces_filed(row, &n);
-    (void)sub_read(ident, &ns);
-    (void)rx_read(ident, &nr);
-    for (int i = 0; !ns && !nr && i < n; i++) {
+    for (int i = 0; i < n; i++) {
         size_t len = strlen(ps[i].tok);
 
-        if (at && strncmp(at, ps[i].tok, len)) continue;
+        if (at && !derived_of(at, ps[i].tok)) continue;
         if (best < 0 || (at && len > strlen(ps[best].tok))) best = i;
     }
     if (best < 0) return ident;
@@ -5703,8 +5742,8 @@ void concolic_compose_free(ConcolicCompose *c)
    the facets the path filed on the value get(name) answered (`vid`), else a filler. With a `root` the payload
    rides this base, so a tuple the delivery itself carries is left out (tuple_delivered); with none, every held
    tuple is composed. NULL where a member holds a unit the alphabet cannot spell, which admits no value.
-   Browser state (SRC_DELIVER_STATE) whose read holds no facet is composed as the one derived String that holds some
-   (composed_read_ident): the state standing as that piece alone.
+   Browser state (SRC_DELIVER_STATE) is composed as one String its path asked something of that this visit's state does
+   not answer (composed_read_ident): the state standing as that piece alone.
    Named residual. Not covered: state of which the path asks two pieces (two cookies, two members of one item). Next
    diff builds: the store's own separator between their compositions. Absence shows as: a search over a cookie, with
    `substituted` over 0 and `sinkStrings` 0, on a page that reads two. */
@@ -6321,20 +6360,20 @@ char *concolic_compose_ident(const ConcolicCompose *c)
     return out;
 }
 
-/* Whether the running flow filed any facet on base row `row`'s own read (`*prog` set where a program is among
+/* Whether the running flow filed any facet on the String base row `row` is composed as (`*prog` set where a program is among
    them) or on its list's tuples. */
 static int base_faceted(int row, int *prog)
 {
-    char *ident = base_read_ident(row);
+    char *ident = composed_read_ident(row, NULL);
     int n = 0, nr = 0, nt = 0, np = 0;
 
     (void)sub_read(ident, &n);
     (void)rx_read(ident, &nr);
     free(ident);
     (void)tuple_read(g_srcs[row].src, &nt);
-    if (row_is_state(row)) (void)pieces_filed(row, &np);
     if (prog) *prog = nr > 0;
-    return n || nr || nt || np;
+    if (row_is_state(row)) return pieces_filed(row, &np) != NULL;
+    return n || nr || nt;
 }
 
 /* The base row a URL-carried `root`, or one over browser state, is delivered through, or -1. */
@@ -6682,7 +6721,7 @@ int concolic_path_gates(const char *root,
         if ((g_srcs[i].key || (g_srcs[i].deliver == SRC_DELIVER_ADDRESS && !g_srcs[i].parent) || row_is_state(i)) &&
             c->valkind == (signed char)CONCOLIC_LIT_NULL)
             continue;
-        if (row_is_state(i) && g_srcs[i].refuses && !*c->val) continue;
+        if (row_is_state(i) && (!c->val_assumed || (g_srcs[i].refuses && !*c->val))) continue;
         found++;
         if (cb) cb(ud, g_srcs[i].src, c->val, gate_composable(i, c) && gate_beside(i, own_row));
     }
@@ -6875,6 +6914,7 @@ const char *concolic_path_precondition(void)
     for (int j = 0; j < g_pres_n; j++) {
         const Cons *c = g_pres[j].observed ? NULL : cons_find(g_pres[j].src);
 
+        if (gbase_find(g_pres[j].src) >= 0) return precondition_token(g_pres[j].kind);   /* a gate delivers it */
         /* A null or undefined pin is the state's absence, which a victim who never ran this app's own write
            holds; only a present value is a link the PoC rests on. */
         if (c && c->val && c->valkind != (signed char)CONCOLIC_LIT_NULL &&
@@ -13034,6 +13074,9 @@ void concolic_free(JSContext *ctx)
     g_lists_n = g_lists_cap = 0;
     hash_index_free(&g_lists_index);
     free(g_srcs);
+    free(g_src_ix);
+    g_src_ix = NULL;
+    g_src_ix_cap = 0;
     g_srcs = NULL;
     g_srcs_n = g_srcs_cap = 0;
 #if APICLIENT_DEV

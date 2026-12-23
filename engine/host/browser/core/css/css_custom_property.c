@@ -26,6 +26,7 @@
 #include "core/css/css_transform_function.h"
 #include "core/css/css_var.h"
 #include "core/dom/document.h"
+#include "core/dom/pseudo_element.h"
 #include "solver/static_guard.h"   /* STATIC_ACTIVATION */
 
 static char *cp_copy(const char *s, size_t n)
@@ -94,7 +95,7 @@ static CssPx cp_metric(void *ctx, CssFontMetric which)
     if (which == CSS_FONT_METRIC_REM || which == CSS_FONT_METRIC_REX || which == CSS_FONT_METRIC_RCH ||
         which == CSS_FONT_METRIC_RIC || which == CSS_FONT_METRIC_RCAP || which == CSS_FONT_METRIC_RLH)
         root = lxb_dom_document_element(lxb_dom_interface_node(el)->owner_document);
-    if (root != NULL) el = root;
+    if (root != NULL && root != pseudo_element_restyled_of(el)) el = root;
     if (css_computed_style_deriving(el, CSS_PROPERTY_FONT_SIZE) ||
         (lh && css_computed_style_deriving(el, CSS_PROPERTY_LINE_HEIGHT))) {
         d->cyclic = true;

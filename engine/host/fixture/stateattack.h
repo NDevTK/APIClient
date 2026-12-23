@@ -1,4 +1,4 @@
-/* Sinks fed by the browser's own state: a cookie picked out of `document.cookie` by a check of its name, a whole storage
+/* Sinks fed by the browser's own state: cookies picked out of `document.cookie` by a RegExp, a search and a loop, a whole storage
    item, and a member of a storage item's JSON. Each proof states the whole value the state must hold, which every check of
    the page's ran on, and who can put it there. */
 #ifndef ENGINE_HOST_FIXTURE_STATEATTACK_H
@@ -13,9 +13,12 @@ static const char HTML_STATEATTACK[] =
     "  var parts = document.cookie.split(/\\s*;\\s*/), eq = name + '=';"
     "  for (var i = 0; i < parts.length; i++) if (parts[i].indexOf(eq) == 0) return parts[i].substr(eq.length);"
     "}"
-    "var saC = saCookie('saTheme'); if (saC) eval(saC);"
+    "var saM = document.cookie.match(/(?:^|; )saMatch=([^;]*)/); if (saM) eval(saM[1]);"
+    "var saJar = document.cookie, saAt = saJar.indexOf('saSlice=');"
+    "if (saAt >= 0) eval(saJar.slice(saAt + 8).split(';')[0]);"
     "var saItem = localStorage.getItem('saItem'); if (saItem) document.getElementById('saOut').innerHTML = saItem;"
-    "var saText = localStorage.getItem('saJson'); if (saText) { var saJson = JSON.parse(saText); setTimeout(saJson.run, 0); }"
+    "var saText = localStorage.getItem('saJson'); if (saText) { var saJson = JSON.parse(saText); eval(saJson.run); }"
+    "var saC = saCookie('saTheme'); if (saC) eval(saC);"
     "</script>" TF_CANVAS_INK "</body></html>";
 
 #endif

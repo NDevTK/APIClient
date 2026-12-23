@@ -63,6 +63,8 @@ lxb_dom_node_t *flat_tree_parent(const lxb_dom_node_t *n)
     /* css-pseudo-4 §4.1: ::before and ::after generate boxes "as if they were immediate children of their
        originating element", so a pseudo-element's parent is that element on this axis alone; its place among
        the children is core/layout/box_tree.h's. */
+    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
+        n = lxb_dom_interface_node(pseudo_element_restyled_of((const lxb_dom_element_t *)n));
     if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && pseudo_element_from((const lxb_dom_element_t *)n) != NULL)
         return lxb_dom_interface_node(pseudo_element_from((const lxb_dom_element_t *)n)->originating);
     p = n->parent;

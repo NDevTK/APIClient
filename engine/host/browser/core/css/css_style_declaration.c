@@ -113,7 +113,7 @@
 #include "core/css/container_query.h"
 #include "core/css/container_selector.h"
 #include "core/css/css_cascade.h"
-#include "core/animation/css_transitions.h"   /* CSS Transitions Level 1 §4's transition origin */
+#include "core/animation/effect_stack.h"   /* CSS Transitions Level 1 §4's transition origin */
 #include "core/animation/style_change_event.h"   /* the style change event a computed value read runs first */
 #include "core/css/css_cascade_pass.h"   /* the cascade's per-element answers, held by a layout job */
 #include "core/css/css_cascaded_style.h"   /* css-cascade-5 §4.2's values, one resolution per element */
@@ -5136,6 +5136,9 @@ static void cssd_match_rederive(lxb_dom_element_t *el, const CssdScopes *scopes)
    pairing asks this element's `writing-mode` and `direction` back mid-resolution. */
 static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
 {
+    /* A restyled subject has the rules of the one it restyles, whose match and query containers were asked before it. */
+    const PseudoElement *restyled = pseudo_element_restyled_from(el);
+    lxb_dom_element_t *ruled = pseudo_element_restyled_of(el);
     CssdScopes scopes;
     CssMatchResult *match;
     CssCascadedStyle *s;
@@ -5154,19 +5157,20 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
            "css-logical-1 §4's pairing is the one nested resolution an element's cascade makes, and it runs "
            "after collection; a nested read added inside the collection is what this crash names");
     g_collecting_sheets = true;
-    if (!cssd_scopes_ask(&scopes, el, false)) DFAIL("a sheet set asked with no resting drive parked");
+    if (!cssd_scopes_ask(&scopes, ruled, false)) DFAIL("a sheet set asked with no resting drive parked");
     /* CSS Conditional 5 §5.4's conditions read the query containers' styles and layout, which are other
        elements' collections, so they are resolved before this one begins. No rule is matched for an anonymous box. */
-    for (uint32_t i = 0; i < scopes.n && pseudo_element_anonymous(el) == NULL; i++) queries = queries || css_author_sheets_container_queries(scopes.v[i].sheets);
+    for (uint32_t i = 0; i < scopes.n && restyled == NULL && pseudo_element_anonymous(el) == NULL; i++)
+        queries = queries || css_author_sheets_container_queries(scopes.v[i].sheets);
     if (queries) {
         g_collecting_sheets = false;
         container_selector_extents(el);
         g_collecting_sheets = true;
     }
     order = css_author_sheets_order((CssAuthorSheets *)scopes.v[0].sheets);
-    if (!css_cascade_pass_match_ask(el, scopes.v[0].sheets, &match) && match == NULL && css_cascade_pass_match_paid(el)) {
-        cssd_match_rederive(el, &scopes);
-        if (!css_cascade_pass_match_ask(el, scopes.v[0].sheets, &match))
+    if (!css_cascade_pass_match_ask(ruled, scopes.v[0].sheets, &match) && match == NULL && css_cascade_pass_match_paid(ruled)) {
+        cssd_match_rederive(ruled, &scopes);
+        if (!css_cascade_pass_match_ask(ruled, scopes.v[0].sheets, &match))
             DFAIL("a paid match result re-derived in a residency span did not answer as the hit");
     }
     if (match == NULL || !css_match_result_closed(match)) {
@@ -5177,7 +5181,7 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
             DFAIL("an element's style was read under a resting drive without a cssom_style_ask that answered it, so "
                   "its author match runs whole inside one step. The reading step asks the style first (for a box "
                   "tree step, core/layout/box_tree.h's ask mode) and rests on \"not yet\"");
-        if (match == NULL) match = css_match_result_create(el, scopes.v, scopes.n);
+        if (match == NULL) match = css_match_result_create(ruled, scopes.v, scopes.n);
         if (!cssd_match_result_run(match, false))
             DFAIL("an author match built with no resting drive stopped before the set's end — only a resting "
                   "build takes rules from an allowance");
@@ -5203,7 +5207,7 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
         cssd_ua_pseudo_collect(el, s, ++seq);
     } else {
         const PseudoElement *pe = pseudo_element_from(el);
-        lxb_dom_element_t *of = pe != NULL ? pe->corresponding : el;   /* whose attributes and name `el` has */
+        lxb_dom_element_t *of = pe != NULL ? pe->corresponding : ruled;   /* whose attributes and name `el` has */
 
         cssd_inline_collect(of, s, order, ++seq);
         hints.s = s;
@@ -5211,9 +5215,14 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
         hints.k = 0;
         css_presentational_hints_collect(of, cssd_hint_add, &hints);
         cssd_ua_collect(of, s, ++seq);
-        /* CSS Transitions Level 1 §4: a running transition's current value, at the transition origin. */
-        if (pe == NULL && css_cascade_pass_transitions_apply()) css_transitions_collect(el, s, ++seq);
+        /* css-cascade-5 §6.2 "Cascading Origins"' animation and transition origins. */
+        if (pe == NULL && restyled == NULL && css_cascade_pass_animations_apply()) {
+            effect_stack_collect(el, s, ++seq);
+        }
     }
+    for (size_t i = 0; restyled != NULL && i < restyled->declared_n; i += 2)
+        css_cascaded_style_add_held(s, restyled->declared[i], CSS_ORIGIN_ANIMATION, false, false, NULL, 0, seq + 1,
+                                    (uint32_t)(i / 2), restyled->declared[i + 1]);
     css_cascade_pass_cascaded_hold(s);
     css_cascaded_style_resolve(s);
     return s;
@@ -5765,35 +5774,53 @@ static bool cssd_decls_load(JSContext *ctx, JSValueConst block, const char *cur,
     return true;
 }
 
+/* `d`'s declarations moved into `*out`. */
+static void cssd_exact_declarations(CssDecls *d, CssomExactDeclarations *out)
+{
+    uint32_t i;
+
+    out->n = d->n;
+    if (d->n > 0) {
+        out->name = calloc(d->n, sizeof *out->name);
+        out->value = calloc(d->n, sizeof *out->value);
+        out->important = calloc(d->n, sizeof *out->important);
+        CHECK(out->name != NULL && out->value != NULL && out->important != NULL,
+              "cssom: OOM handing a block's stored declarations to the cascade");
+    }
+    for (i = 0; i < d->n; i++) {
+        out->name[i] = d->v[i].name;
+        out->value[i] = d->v[i].exact;
+        out->important[i] = d->v[i].important;
+        d->v[i].name = d->v[i].exact = NULL;
+    }
+    cssd_decls_free(d);
+}
+
 bool cssom_block_exact_declarations(JSContext *ctx, JSValueConst style, const char *text, size_t len,
                                     CssomExactDeclarations *out)
 {
     CssDecls d = { 0 };
     JSValue block = cssd_block_peek(ctx, style);
     bool loaded;
-    uint32_t i;
 
     DCHECK(JS_IsObject(block), "a rule's `style` is not a declaration block this file minted");
     memset(out, 0, sizeof *out);
     loaded = JS_IsObject(block) && cssd_decls_load(ctx, block, text, len, &d);
     JS_FreeValue(ctx, block);
     if (!loaded) return false;
-    out->n = d.n;
-    if (d.n > 0) {
-        out->name = calloc(d.n, sizeof *out->name);
-        out->value = calloc(d.n, sizeof *out->value);
-        out->important = calloc(d.n, sizeof *out->important);
-        CHECK(out->name != NULL && out->value != NULL && out->important != NULL,
-              "cssom: OOM handing a block's stored declarations to the cascade");
-    }
-    for (i = 0; i < d.n; i++) {
-        out->name[i] = d.v[i].name;
-        out->value[i] = d.v[i].exact;
-        out->important[i] = d.v[i].important;
-        d.v[i].name = d.v[i].exact = NULL;
-    }
-    cssd_decls_free(&d);
+    cssd_exact_declarations(&d, out);
     return true;
+}
+
+void cssom_text_exact_declarations(const char *text, size_t len, CssomBlockContext context, CssomExactDeclarations *out)
+{
+    CssDecls d = { 0 };
+
+    DCHECK(g_ready, "a declaration block was read before cssom_init built the parser it goes through");
+    memset(out, 0, sizeof *out);
+    d.context = context;
+    cssd_decls_from_text(text, len, &d);
+    cssd_exact_declarations(&d, out);
 }
 
 void cssom_exact_declarations_free(CssomExactDeclarations *d)
@@ -7177,7 +7204,7 @@ static void cssd_own_init(void)
         cssd_own_add(CSS_BACKGROUND_SHORTHAND_LONGHANDS[i]);
     for (i = 0; i < CSS_MASK_SHORTHAND_N; i++)
         cssd_own_add(CSS_MASK_SHORTHAND_LONGHANDS[i]);
-    for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
+    for (i = 0; i < CSS_ANIMATION_LONGHAND_N; i++)
         cssd_own_add(CSS_ANIMATION_SHORTHAND_LONGHANDS[i]);
     for (i = 0; i < CSS_TRANSITION_SHORTHAND_N; i++)
         cssd_own_add(CSS_TRANSITION_SHORTHAND_LONGHANDS[i]);
@@ -7322,7 +7349,7 @@ const char *cssom_supported_css_property_named(const char *name)
         if (strcmp(CSS_MASK_SHORTHAND_LONGHANDS[i], name) == 0)
             return CSS_MASK_SHORTHAND_LONGHANDS[i];
     /* CSS Animations 1 §4's eight, asked of the component that owns their grammars. */
-    for (i = 0; i < CSS_ANIMATION_SHORTHAND_N; i++)
+    for (i = 0; i < CSS_ANIMATION_LONGHAND_N; i++)
         if (strcmp(CSS_ANIMATION_SHORTHAND_LONGHANDS[i], name) == 0)
             return CSS_ANIMATION_SHORTHAND_LONGHANDS[i];
     /* CSS Transitions' five, asked of the component that owns their grammars. */
@@ -8674,6 +8701,18 @@ void cssom_install_style_attribute(JSContext *ctx, JSValueConst proto)
 {
     DCHECK(g_ready, "the style attribute was installed before cssom_init ran");
     idl_install_accessor(ctx, proto, "style", js_el_get_style, 0, g_put_forwards_id);
+}
+
+void cssom_set_inline_property(JSContext *ctx, JSValueConst el, const char *name, const char *value)
+{
+    JSValue style = js_el_get_style(ctx, el, 0), block;
+
+    CHECK(!JS_IsException(style), "cssom: OOM reaching an element's style attribute");
+    block = cssd_block(ctx, style);
+    CHECK(!JS_IsException(block), "cssom: an element's style attribute has no declaration block");
+    cssd_write_declaration(ctx, block, name, CSSD_WRITE_VALUE, value, false, JS_UNDEFINED);
+    JS_FreeValue(ctx, block);
+    JS_FreeValue(ctx, style);
 }
 
 void cssom_install(JSContext *ctx, JSValueConst global)
