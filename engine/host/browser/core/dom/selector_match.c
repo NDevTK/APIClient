@@ -8,12 +8,15 @@
 #include "core/crypto/secure_hash.h"   /* the predicate key's digest */
 #include "core/dom/attr_list.h"
 #include "core/dom/document.h"
+#include "core/dom/element_language.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/selector_match.h"
 #include "core/dom/shadow_root.h"
 #include "core/fullscreen/fullscreen.h"
+#include "core/html/control_pseudo_class.h"
 #include "core/html/custom_elements.h"
+#include "core/html/directionality.h"
 #include "core/html/focus.h"
 #include "core/html/html_dialog.h"
 #include "core/html/html_form.h"
@@ -135,9 +138,6 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
         return mouse_pointer_designates(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER ? MOUSE_POINTER_HOVER
                                                                                   : MOUSE_POINTER_ACTIVE, node);
     }
-    DCHECK(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL ||
-               id == LXB_CSS_SELECTOR_PSEUDO_CLASS_OPEN,
-           "lexbor asked the host about a pseudo-class HTML §4.16.3 does not define over an element state");
     /* `:open`: "details elements that have an open attribute", "dialog elements that have an open attribute",
        "select elements that are a drop-down box and whose drop-down boxes are open" and "input elements that
        support a picker and whose pickers are open". No `select` here has a drop-down box (it is no component
@@ -148,13 +148,22 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
                lxb_dom_element_has_attribute(lxb_dom_interface_element((lxb_dom_node_t *)node),
                                              (const lxb_char_t *)"open", 4);
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN) return popover_open_matches(node);
-    /* `:modal`: "dialog elements whose is modal is true" and "elements whose fullscreen flag is true". Both
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET) {
+        realm = node->owner_document != NULL
+                    ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
+        return realm != NULL && document_target_element(realm) == node;
+    }
+    if (id != LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL && id != LXB_CSS_SELECTOR_PSEUDO_CLASS_FULLSCREEN &&
+        id != LXB_CSS_SELECTOR_PSEUDO_CLASS__WEBKIT_FULL_SCREEN)
+        return control_pseudo_class_matches(document_realm_of((lxb_dom_node_t *)node), (lxb_dom_node_t *)node, id);
+    /* `:fullscreen`: the elements whose fullscreen flag is set. `:modal`: "dialog elements whose is modal is true" and "elements whose fullscreen flag is true". Both
        are slots on the element's wrapper; an element with none was never made modal or fullscreened, and
        neither can one in a document with no active realm (each algorithm requires a fully active document). */
     wrap = node_wrap_peek(node);
     realm = node->owner_document != NULL
                 ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
     if (JS_IsUndefined(wrap) || realm == NULL) return false;
+    if (id != LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL) return fullscreen_flag_is_set(realm, wrap);
     return html_dialog_is_modal(realm, wrap) || fullscreen_flag_is_set(realm, wrap);
 }
 
@@ -614,7 +623,33 @@ static lxb_dom_node_t *host_shadow_host(const lxb_dom_node_t *root, void *ctx)
     return shadow_root_is(root) ? lxb_dom_interface_node(shadow_root_host(root)) : NULL;
 }
 
-static const lxb_selectors_host_cb_t HOST_CB = { host_element_state, host_attr_value_read, host_shadow_host };
+/* `:lang()`: the element's language is the argument, or begins with it and a `-`, by ASCII case-insensitive comparison (the
+   |= Chrome 159.0.8154.112 applies, where Selectors 4 §7.2 has RFC 4647's extended filtering). `:dir()`: its directionality,
+   an argument that is neither keyword matching nothing. */
+static bool host_element_text(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_function_id_t id,
+                              const lexbor_str_t *arg, void *ctx)
+{
+    lxb_dom_element_t *el = lxb_dom_interface_element((lxb_dom_node_t *)node);
+    JSContext *realm;
+    const char *lang;
+    size_t n;
+
+    (void)ctx;
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_LANG) {
+        lang = element_language(el, &n);
+        return lang != NULL && n >= arg->length &&
+               lexbor_str_data_ncasecmp((const lxb_char_t *)lang, arg->data, arg->length) &&
+               (n == arg->length || lang[arg->length] == '-');
+    }
+    DCHECK(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_DIR,
+           "lexbor asked the host about a functional pseudo-class that is neither :lang() nor :dir()");
+    realm = document_realm_of((lxb_dom_node_t *)node);
+    return realm != NULL && arg->length == 3 &&
+           lexbor_str_data_ncasecmp((const lxb_char_t *)directionality_name(directionality_of(realm, el)), arg->data, 3);
+}
+
+static const lxb_selectors_host_cb_t HOST_CB = { host_element_state, host_attr_value_read, host_element_text,
+                                                 host_shadow_host };
 
 bool selector_match_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_id_t id)
 {

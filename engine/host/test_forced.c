@@ -2579,6 +2579,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/listmarker.h"
 #include "fixture/listimage.h"
 #include "fixture/ruleset.h"
+#include "fixture/selectoredge.h"
+#include "fixture/controlstate.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
 #include "fixture/groupedreplaced.h"
@@ -3435,6 +3437,8 @@ TF_DOCS[] = {
     { "listmarker", HTML_LISTMARKER },
     { "listimage", HTML_LISTIMAGE },
     { "ruleset", HTML_RULESET },
+    { "selectoredge", HTML_SELECTOREDGE },
+    { "controlstate", HTML_CONTROLSTATE },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
     { "adoptedfork", HTML_ADOPTEDFORK },
