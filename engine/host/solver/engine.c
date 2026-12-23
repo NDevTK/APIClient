@@ -13584,8 +13584,8 @@ static int preempt_hook(int kind) {
             "fall, so a credit to its family's reward (flow_credit_emit) or another writer lost its rank-change "
             "raise, or flow_order_key composes a term that moves without a write",
             g_rival_w, flow_weight(g_rival), (long long)g_rival_fam_coord_notch, (long long)flow_family_notch(g_rival));
-    if (cur && g_rival && flow_weight(g_rival) > flow_weight(cur) &&   /* value yield */
-        !(engine_turn_lasts() && !flow_turn_yields(cur, g_rival))) {
+    if (cur && g_rival && flow_weight(g_rival) - flow_weight(cur) >
+                              (engine_turn_lasts() ? flow_turn_margin(cur) : 0.0)) {   /* value yield */
         /* The value yield may fire only on a rank change: a flow picked to run, against which nothing has changed,
            must still be running ("a top-ranked flow runs on at ~zero switch cost"). What can change the answer is
            exactly what is snapshotted at switch-in: the frontier generation (a fork or finish, and an emission, bump
@@ -18658,6 +18658,7 @@ static void engine_owners_walk(EngineOwners *w) {
 }
 
 static void engine_floor_census(void) { engine_owners_walk(&g_floor); }
+static long g_floor_walked;   /* g_reclaim_floor at the last of them */
 
 /* `w`'s owners as KiB rows, `unnamed` the remainder, so the rows sum to `w->live` in KiB exactly. */
 static void engine_owners_json(const EngineOwners *w, char *buf, size_t cap) {
@@ -19559,7 +19560,12 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
         g_reclaim_floor++;
         g_floor_wanted = wanted;
         g_floor_largest = c_alloc_largest(c_alloc_footprint());
-        engine_floor_census();
+        /* The walk reads the whole heap. An allocation that failed is explained by the heap it failed in; an ask at
+           rest asks again every slice while the frontier stands at the floor, so it walks as the asks double. */
+        if (wanted > 0 || g_reclaim_floor >= 2 * g_floor_walked) {
+            engine_floor_census();
+            g_floor_walked = g_reclaim_floor;
+        }
         return 0;
     }
     /* The sharper statement: flow_worst is constructed to exclude the flow the scheduler is switched into, and
@@ -19608,6 +19614,7 @@ static int engine_reclaim_edge(JSRuntime *rt, void *opaque, size_t wanted) {
     if (run && run->delta) cow_delta_head_stats(run->delta, &heap_n, &bytes);
     if (run) dom_buf_current(&dom_n, NULL);
     cow_engine_write_begin();
+    static_guard_route(0);   /* the pager runs for the session: its writer's statics are no flow's write */
     JS_SetFlowGen(0);
     g_dom_capture = 0;
     r = engine_reclaim_tail(rt, opaque, wanted);
@@ -19623,6 +19630,7 @@ static int engine_reclaim_edge(JSRuntime *rt, void *opaque, size_t wanted) {
             heap_n_after, dom_n, dom_n_after);
     g_dom_capture = dom_capture;
     JS_SetFlowGen(gen);
+    static_guard_route(route != NULL);
     cow_engine_write_end();
     return r;
 }
@@ -20299,7 +20307,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        live one set here would stamp everything created before the first step (the host reads qjs_bundle_id, pulls
        the pending list, provides replies it already had) as belonging to a flow that has not run. This call and
        cold_resume above create at baseline. */
-    g_slice_flow_gen = JS_FLOW_GEN_COMPILE + 1;
+    g_slice_flow_gen = COW_GEN_RESTORED + 1;
     /* And no flow is running yet, so the first slice opens with captures routed nowhere. Stated rather than left
        to zero-initialisation, because a second session in one process would otherwise start on the delta the
        previous session's last slice left, a pointer into a released frontier. */

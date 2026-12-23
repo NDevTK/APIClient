@@ -2349,6 +2349,8 @@ Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why);
    wait beside it. */
 #define FLOW_TURN_MARGIN 1.0
 bool  flow_turn_yields(const Flow *held, const Flow *rival);
+/* …and by how much a rival has to stand above it, for a caller that holds both weights. */
+double flow_turn_margin(const Flow *held);
 
 /* The best flow that could use the thread other than `cur`: what the preempt hook compares the running flow
  * against, hence it excludes rather than seeds. The same scan, so the hook and the pick never disagree. */
