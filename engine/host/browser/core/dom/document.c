@@ -234,6 +234,8 @@ typedef struct Document {
     /* HTML §3.1.4's referrer, one of the interned texts, written once by the creator: "" for none, and NULL for a document
        that no document navigated to, whose referrer is whoever's will. */
     const char          *referrer;
+    /* document_attacker_opened. Written by the creator. */
+    bool                 attacker_opened;
     /* HTML §7.7's split `X-Frame-Options` header, NULL when there was none; `xfo_stated` once the creator has
        said which. Owned, set once. */
     char               **xfo;
@@ -1929,6 +1931,16 @@ const char *document_referrer(const lxb_dom_document_t *dom)
     DCHECK(d != NULL, "the referrer of a document with no record was asked");
     return d->referrer;
 }
+
+bool document_attacker_opened(const lxb_dom_document_t *dom)
+{
+    const Document *d = doc_rec(dom);
+
+    DCHECK(d != NULL, "a document with no record was asked whether the attacker opened it");
+    return d->attacker_opened;
+}
+
+void document_state_attacker_opened(JSContext *ctx) { doc_here(ctx)->attacker_opened = true; }
 
 bool document_embeddable_cross_origin(JSContext *ctx, const UrlRecord *ancestor)
 {
@@ -4701,7 +4713,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
     d->addr->bytes = doc_addr_intern(d, url ? url : "");
     d->addr->value = JS_NewString(ctx, url ? url : "");
     CHECK(!JS_IsException(d->addr->value), "document: OOM naming a document's address");
-    d->addr->nav = DOCUMENT_URL_NAV_ALL;
+    d->addr->nav = 0;
     doc_addr_assert_agrees(ctx, d);
     /* §7.4's about base URL, which has no setter: the parse asks for a base URL at the first `<base>` or
        `<iframe>` it inserts. No flow can read it yet, so nothing is captured. */
@@ -5139,6 +5151,10 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     doc = node_wrap(ctx, lxb_dom_interface_node(dom));
     CHECK(JS_IsObject(doc), "the Document wrapper allocation failed");
     d->impl = dom_implementation_new(ctx, doc);
+    if (window_proxy_attacker_opens(nav_proxy, url)) {
+        d->attacker_opened = true;
+        d->addr->nav = DOCUMENT_URL_NAV_ALL;   /* before the first session history entry, which copies it */
+    }
     /* At the install, so it is baseline and not some flow's. */
     d->selection = selection_new(ctx, doc);
 

@@ -11,6 +11,7 @@
 #include "check.h"
 #include "core/dom/document.h"
 #include "core/frame/location.h"
+#include "core/frame/window_proxy.h"
 #include "core/json_buf.h"
 #include "core/loader/cookie_jar.h"
 #include "core/url/url.h"
@@ -150,6 +151,16 @@ int attack_reaches(Flow *f)
     return act_list_drivable(f) && !f->path_supposed && flow_assumed(f) == 0 && !flow_against_env_chosen(f);
 }
 
+/* The address the attacker opens to reach `ctx`'s document: the one the traversable was opened at, not that of a document
+   the run navigated it to, which the recorded acts reach. Borrowed. */
+static const char *attack_opened_address(JSContext *ctx)
+{
+    JSContext *window = attacker_window_opened(ctx);
+    const char *opened = window_proxy_opened_address(document_window_proxy(window));
+
+    return opened ? opened : document_creation_url(window);
+}
+
 typedef struct { AttackMissing *e; int n; const UrlRecord *opened; JSContext *ctx; } MissingList;
 static AttackMissing *missing_push(MissingList *l, const char *kind, const char *name)
 {
@@ -177,7 +188,7 @@ static void missing_state(void *ud, const char *src, const char *kind, const cha
 AttackMissing *attack_missing(JSContext *ctx, Flow *f, const char *root, int *n)
 {
     static const char ABSENT[] = "absent-arm";
-    const char *answered = document_creation_url(attacker_window_opened(ctx));
+    const char *answered = attack_opened_address(ctx);
     UrlRecord opened;
     MissingList l = { NULL, 0, &opened, ctx };
     char **priced;
@@ -249,9 +260,7 @@ void attack_missing_json(JsonBuf *b, const AttackMissing *m, int n)
 char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
 {
     JsonBuf b = { 0 };
-    /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
-       answered, and a page that rewrote its URL before the fire rewrote it after that open. */
-    const char *answered = document_creation_url(attacker_window_opened(ctx));
+    const char *answered = attack_opened_address(ctx);
     AttackOpen o = { .address = reclaim_strdup(answered) };
     char *out;
 
