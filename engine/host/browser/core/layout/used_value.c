@@ -2237,6 +2237,7 @@ bool used_value_height_is_ratio_dependent(lxb_dom_element_t *el)
  * of declarations above it, and §4.1 "Percentage Sizing"'s own worked example says so — a percentage height "is
  * itself definite because it's a percentage resolved against a definite length". A size-computing answer would
  * re-run each ancestor's layout once per level. */
+static bool uv_height_is_definite(lxb_dom_element_t *el);
 static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical);
 static bool uv_grid_replaced_stretches(lxb_dom_element_t *el, const ReplacedElement *rep, bool vertical);
 
@@ -2244,7 +2245,6 @@ bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
 {
     CssLength h;
     UvCb cb;
-    UsedAspectRatio ratio;
 
     DCHECK(el != NULL, "the behaves-as-auto question was asked with no element");
     h = css_computed_length(el, "height");
@@ -2315,8 +2315,52 @@ bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
        css-sizing-4 §4.2: a containing block whose height is ratio-dependent has a definite height, computed
        through its preferred aspect ratio (`uv_ratio_percentage_basis`). Chrome 155 resolves against it under a float's
        shrink-to-fit width too, so its width's definiteness is not asked. */
-    if (!used_value_height_behaves_as_auto(cb.element)) return false;
-    return !uv_ratio(cb.element, uv_box_kind(cb.element), &ratio);
+    return !uv_height_is_definite(cb.element);
+}
+
+static lxb_dom_element_t *uv_definite_stretching_container(lxb_dom_element_t *el);
+
+/* Whether `column` item `el`'s main size is its definite flex basis whatever the container's: css-flexbox-1 §9.8 makes "a
+   fully inflexible item with a definite flex basis" definite. */
+static bool uv_item_is_inflexible(lxb_dom_element_t *el)
+{
+    return flex_item_flexibility_factor(el, "flex-grow") == 0.0 && flex_item_flexibility_factor(el, "flex-shrink") == 0.0 &&
+           css_computed_length(el, "flex-basis").kind == CSS_LENGTH_ABSOLUTE;
+}
+
+/* Whether `el`'s automatic height is one its container gives it, against which its content's percentages resolve: a grid
+   item's stretched over its area; and css-flexbox-1 §9.8's, a stretched item's cross size, from the start where the
+   single-line container's is definite and else once its lines are sized, and a `column` item's flexed main size where the
+   container's is definite or the item is inflexible. In the container's lines context (core/layout/percentage_height.h)
+   neither is known. */
+static bool uv_height_is_given(lxb_dom_element_t *el)
+{
+    UvBox box = uv_box_kind(el);
+    lxb_dom_element_t *flex = uv_flex_item_container(el, box), *grid;
+
+    if (box != UV_BOX_ITEM) return false;
+    if (flex == NULL) {
+        grid = uv_grid_item_container(el);
+        if (grid == NULL || uv_grid_item_fits_content(el, grid, true)) return false;
+        layout_job_context_taint();
+        return !layout_job_grid_rows_sizing(grid);
+    }
+    if (uv_column_container(el, box) != NULL) {
+        if (!uv_height_is_definite(flex) && !uv_item_is_inflexible(el)) return false;
+    } else {
+        if (!uv_item_stretches(el, box, true)) return false;
+        if (uv_definite_stretching_container(el) != NULL) return true;
+    }
+    layout_job_context_taint();
+    return !layout_job_flex_lines_sizing(flex);
+}
+
+/* css-sizing-3 §2.1's "definite" of `el`'s height, which a percentage of its content resolves against: a declared one, one
+   solved from both insets, one its preferred aspect ratio gives (css-sizing-4 §4.2), or one its container gives. */
+static bool uv_height_is_definite(lxb_dom_element_t *el)
+{
+    return !used_value_height_behaves_as_auto(el) || uv_abs_height_from_insets(el) || uv_has_ratio(el) ||
+           uv_height_is_given(el);
 }
 
 /* §10.1's RECTANGLE ON THE BLOCK AXIS — the HEIGHT half of the pair whose width
@@ -2423,7 +2467,7 @@ static bool uv_cb_height_compute(lxb_dom_element_t *el, CssPx *out)
         *out = uv_ratio_percentage_basis(cb.element, &ratio);
         return true;
     }
-    if (used_value_height_behaves_as_auto(cb.element) && !uv_abs_height_from_insets(cb.element)) return false;
+    if (!uv_height_is_definite(cb.element)) return false;
     *out = uv_content_size(cb.element, true, uv_surround(cb.element, true));
     return true;
 }
@@ -2590,7 +2634,13 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
                                                                 intrinsic_border_padding(el, INTRINSIC_AXIS_HORIZONTAL),
                                                                 intrinsic_border_padding(el, INTRINSIC_AXIS_VERTICAL), true));
             }
-            else if (vertical) m = used_value_block_level_content_px(el, true);
+            else if (vertical) {
+                /* The size the item had for its rows, whose percentages its stretched height is no basis of. */
+                unsigned outer = layout_job_grid_rows_enter(grid);
+
+                m = used_value_block_level_content_px(el, true);
+                layout_job_grid_rows_leave(grid, outer);
+            }
             else m = grid_item_content_size_suggestion_inline(grid, el);
         }
         if (uv_is_border_box(el)) m = css_px_add(m, uv_surround_total(uv_surround(el, vertical)));
@@ -4168,6 +4218,16 @@ static bool uv_flex_item_main_size(lxb_dom_element_t *el, UvBox box, bool vertic
        Items"' anonymous block container flex item — and that entry therefore names every item by its FIRST
        NODE. For an element item that node IS this element, so the cast is the whole of the difference and
        there is no second spelling of the question. */
+    if (vertical && !used_value_height_behaves_as_auto(el)) {
+        /* While the lines are sized a percentage of the item's content resolves against the declared size, which the
+           measurement is of. */
+        layout_job_context_taint();
+        if (layout_job_flex_lines_sizing(container)) {
+            content = used_value_block_level_content_px(el, true);
+            *out = uv_is_border_box(el) ? css_px_add(content, uv_surround_total(uv_surround(el, true))) : content;
+            return true;
+        }
+    }
     content = flex_line_used_main_size(container, lxb_dom_interface_node(el));
     /* css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing property"' conversion, run HERE because this is
        the boundary that exposes a used value: §9.7 "Resolving Flexible Lengths" is stated over content boxes
