@@ -3407,6 +3407,24 @@ bool css_computed_filter_is_none(lxb_dom_element_t *el, const char *name)
     return none;
 }
 
+FilterEffect *css_computed_filter_effects(lxb_dom_element_t *el, const char *name, uint32_t *n)
+{
+    char *v = css_computed_value(el, name);
+    CssCvFontCtx slot;
+    CssFontMetrics font = css_cv_font_metrics(&slot, el, name);
+    FilterEffect *out;
+    CssColor current;
+    bool ok = css_used_color(el, "color", &current);
+
+    DCHECKF(v != NULL && ok, "the computed `%s` or the used `color` of an element came back as none", name);
+    if (strstr(v, "url(") != NULL)
+        DFAILF("filter-effects-1 §5's reference to a `filter` element in `%s` applies nothing: BUILD the element's primitives as "
+               "effects", name);
+    out = css_filter_effects(css_cv_realm(el), &font, v, ok ? &current : NULL, n);
+    free(v);
+    return out;
+}
+
 bool css_computed_clip_path_is_none(lxb_dom_element_t *el)
 {
     char *v = css_computed_value(el, "clip-path");
@@ -4579,6 +4597,7 @@ CssResolvedKind css_resolved_kind(const char *name)
     /* The same sentence for a property whose whole value is a <color> outside §9's list (SVG 2 §14.2.4.2's
        stop-color): "The resolved value of a <color> is its used value". */
     if (strcmp(name, "stop-color") == 0) return CSS_RESOLVED_USED;
+    if (strcmp(name, "filter") == 0 || strcmp(name, "backdrop-filter") == 0) return CSS_RESOLVED_USED;
     /* And for the <color> inside a <shadow> (css-text-decor-4 §4's `text-shadow`, which §9 does not list beside
        `box-shadow`). Chrome 155 resolves it the same way: `currentcolor 3px 4px` under `color: red` reads
        `rgb(255, 0, 0) 3px 4px 0px`, and a child inherits the keyword and reads its own `color`. */
@@ -4934,7 +4953,8 @@ static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, Css
            "list. That list is this file's own table, read from §9's text, so a name outside it is a caller "
            "asking a question §9 answers somewhere else — `width` resolves to a used value only IF RENDERED, "
            "`top` only IF POSITIONED, and anything else resolves to its COMPUTED value");
-    DCHECK(strcmp(name, "box-shadow") != 0 && strcmp(name, "text-shadow") != 0,
+    DCHECK(strcmp(name, "box-shadow") != 0 && strcmp(name, "text-shadow") != 0 && strcmp(name, "filter") != 0 &&
+               strcmp(name, "backdrop-filter") != 0,
            "CSSOM §9's used colour was asked for a shadow, whose value is a list of `<shadow>`s and not one "
            "`<color>`: css_shadow_resolved answers it in `css_resolved_value`'s own arm");
     return cv_used_color_derive(el, name, out);
@@ -5342,7 +5362,9 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         CssColor color;
         char text[CSS_COLOR_FUNCTION_MAX];
 
-        if (strcmp(name, "box-shadow") == 0 || strcmp(name, "text-shadow") == 0) {
+        const bool filter = strcmp(name, "filter") == 0 || strcmp(name, "backdrop-filter") == 0;
+
+        if (filter || strcmp(name, "box-shadow") == 0 || strcmp(name, "text-shadow") == 0) {
             /* The computed lengths are absolute already, so what the used value adds is each `currentcolor`
                resolved against the used `color`. */
             char *v = css_computed_value(el, name), *text;
@@ -5352,7 +5374,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
                 free(v);
                 break;
             }
-            text = css_shadow_resolved(v, &color);
+            text = filter ? css_filter_resolved(v, &color) : css_shadow_resolved(v, &color);
             free(v);
             {
                 JSValue r = JS_NewString(ctx, text);

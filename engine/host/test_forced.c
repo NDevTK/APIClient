@@ -2612,6 +2612,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/svgimage.h"
 #include "fixture/svgimagepaint.h"
 #include "fixture/clippath.h"
+#include "fixture/cssfilter.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
@@ -3496,6 +3497,7 @@ TF_DOCS[] = {
     { "svgimage", HTML_SVGIMAGE },
     { "svgimagepaint", HTML_SVGIMAGEPAINT },
     { "clippath", HTML_CLIPPATH },
+    { "cssfilter", HTML_CSSFILTER },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
@@ -3947,20 +3949,12 @@ TF_DOCS[] = {
 /* The documents that read the grammar, the cascade or the CSSOM of a property nothing applies yet. A row goes with the diff that
    builds the property's effect. */
 static const char *const TF_UNAPPLIED[][2] = {
-    { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
+    { "csstransition", "transition-behavior" },
     { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
     { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
     { "scrollbarwidth", "scrollbar-width" },
 };
-
-/* The stacking contexts below are asked of these three, whose own effects are not painted. */
-static void tf_effects_excuse(bool on)
-{
-    static const char *const NAME[] = { "backdrop-filter", "filter", "mix-blend-mode" };
-
-    for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
-}
 #endif
 
 /* The member named `name`. Refuses a name that is no member, since the run would answer for no document. */
@@ -17328,9 +17322,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
         off += (size_t)snprintf(doc + off, sizeof doc - off, "<div style=\"%s\"></div>", cs[i].style);
     if (off < sizeof doc) off += (size_t)snprintf(doc + off, sizeof doc - off, "</body></html>");
     CHECKF(off < sizeof doc, "the %s stacking document outgrew its buffer", label);
-#if APICLIENT_DEV
-    tf_effects_excuse(true);
-#endif
     root = lxb_dom_document_element(lxb_dom_interface_document(bp_scratch_document(ctx, doc)));
     CHECKF(root != NULL, "the %s stacking document parsed with no root element", label);
     job = tf_job_enter();
@@ -17346,9 +17337,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
     }
     CHECKF(i == n, "the %s stacking document has fewer body children than it was written with", label);
     tf_job_leave(job);
-#if APICLIENT_DEV
-    tf_effects_excuse(false);
-#endif
     printf("@STACK %s ok=1\n", label);
 }
 

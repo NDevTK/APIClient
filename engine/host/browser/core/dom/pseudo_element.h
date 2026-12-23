@@ -1,21 +1,15 @@
-/* css-pseudo-4 §1 "Introduction"'s pseudo-element as a style subject: "Each pseudo-element is associated with an
- * originating element", and its style is the cascade's answer for that pair. Blink's PseudoElement under its own
- * name: an element-shaped record, so every computed-value entry that takes an element takes it unchanged. It is in no tree. Its node has no parent, sibling, child or attribute, so no DOM walk, selector match or
- * script reaches it, and every reader that needs its place in the element tree (inheritance, the box parent, the
- * sheets and query containers it is styled under) asks pseudo_element_from for its originating element;
- * core/dom/flat_tree.h's parent axis answers it too, as Blink's FlatTreeTraversal::Parent does. Its
- * local name is LXB_TAG__UNDEF, which no element lexbor creates holds, so no tag-keyed rule names it and the
- * test below is one field. Owned by the layout job's cascade record (core/css/css_cascade_pass.h), which creates
- * it at the first ask of its pair and destroys it at release, so it lives exactly as long as the answers keyed
- * by it.
- *
- * SVG 2 §5.5.1 The use-element shadow tree's instance of a referenced element is the same record with `corresponding`
- * set: a style subject that takes the attributes of the element it copies and the rules that match it inside that tree,
- * and inherits from `originating`, the use element or the instance it stands in.
- *
- * CSS 2.1 §17.2.1 "Anonymous table objects"' anonymous table cell is the same record with `cell_first` set: a box no rule
- * names, whose inherited properties are its container's and whose others are initial but `display: table-cell`. Its content
- * is a run of its container's members (core/layout/box_tree.h). */
+/* css-pseudo-4 §1 "Introduction"'s pseudo-element as a style subject, Blink's PseudoElement: an element-shaped record, so every
+ * computed-value entry that takes an element takes it. It is in no tree: its node has no parent, sibling, child or attribute, so
+ * no DOM walk, selector match or script reaches it, and a reader that needs its place in the element tree asks
+ * pseudo_element_from for its originating element (core/dom/flat_tree.h's parent axis answers it too). Its local name is
+ * LXB_TAG__UNDEF, which no element lexbor creates holds. The layout job's cascade record (core/css/css_cascade_pass.h) owns it,
+ * creating it at the first ask of its pair and destroying it at release.
+ * With `corresponding` set it is SVG 2 §5.5.1 "The use-element shadow tree"'s instance of a referenced element: it takes the
+ * attributes of the element it copies and the rules that match it inside that tree, and inherits from `originating`, the use
+ * element or the instance it stands in.
+ * With `cell_first` set it is CSS 2.1 §17.2.1 "Anonymous table objects"' anonymous table cell: a box no rule names, whose
+ * inherited properties are its container's and whose others are initial but `display: table-cell`, and whose content is a run of
+ * its container's members (core/layout/box_tree.h). */
 #ifndef ENGINE_HOST_BROWSER_CORE_DOM_PSEUDO_ELEMENT_H
 #define ENGINE_HOST_BROWSER_CORE_DOM_PSEUDO_ELEMENT_H
 

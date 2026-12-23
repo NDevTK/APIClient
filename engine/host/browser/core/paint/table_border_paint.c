@@ -29,22 +29,27 @@ static const TableCollapsedBorder *tbp_edge(const TbpTable *t, bool vertical, pt
     return vertical ? &t->b->vertical[band * lines + line] : &t->b->horizontal[line * bands + band];
 }
 
-static bool tbp_same(const TableCollapsedBorder *p, const TableCollapsedBorder *q)
+/* Which of two borders that meet at a joint is the stronger, 1 for `p`, -1 for `q` and 0 for neither: §17.6.2.1's rules 3 and 4
+   over what is painted. */
+static int tbp_compare(const TableCollapsedBorder *p, const TableCollapsedBorder *q)
 {
-    return p->el != NULL && p->el == q->el && p->side == q->side;
+    if (p->el == NULL || q->el == NULL) return (p->el != NULL) - (q->el != NULL);
+    if (p->width.px != q->width.px) return p->width.px > q->width.px ? 1 : -1;
+    if (p->style != q->style) return p->style < q->style ? 1 : -1;
+    return (p->order < q->order) - (p->order > q->order);
 }
 
-/* How far a border along an axis reaches past the joint at its end `band` (its own band is `band - 1` or `band`, `own`) on line
-   `line`: half the widest crossing border where it, or the border it goes on as, is the widest there, and less by that where
-   the crossing one takes the joint. */
-static double tbp_reach(const TbpTable *t, bool vertical, ptrdiff_t line, ptrdiff_t band, const TableCollapsedBorder *own,
-                        const TableCollapsedBorder *beyond)
+/* How far the border of line `line` over `band` reaches past its end at `joint`, one of its band's two lines: half the crossing
+   borders' width, and less by that where a stronger one takes the joint. Of equals each takes it. */
+static double tbp_reach(const TbpTable *t, bool vertical, ptrdiff_t line, ptrdiff_t band, ptrdiff_t joint)
 {
-    const TableCollapsedBorder *before = tbp_edge(t, !vertical, band, line - 1), *after = tbp_edge(t, !vertical, band, line);
-    const double cross = fmax(before->width.px, after->width.px), along = fmax(own->width.px, beyond->width.px);
+    const TableCollapsedBorder *own = tbp_edge(t, vertical, line, band);
+    const TableCollapsedBorder *beyond = tbp_edge(t, vertical, line, joint == band ? band - 1 : band + 1);
+    const TableCollapsedBorder *before = tbp_edge(t, !vertical, joint, line - 1), *after = tbp_edge(t, !vertical, joint, line);
+    const TableCollapsedBorder *cross = tbp_compare(before, after) == 1 ? before : after;
+    const bool wins = tbp_compare(own, beyond) != -1 && tbp_compare(own, cross) != -1;
 
-    /* Of borders of one width the horizontal one takes the joint. */
-    return (vertical ? along > cross : along >= cross) && own->width.px >= beyond->width.px ? cross / 2.0 : -cross / 2.0;
+    return wins ? cross->width.px / 2.0 : -cross->width.px / 2.0;
 }
 
 /* One border from `from` to `to` along its axis, centred on `at`. */
@@ -75,7 +80,6 @@ static bool tbp_mark(const TbpTable *t, bool vertical, double at, double from, d
     return true;
 }
 
-/* Every border along one axis, each run of one border over several bands as one mark, so its dashes go on across them. */
 static bool tbp_axis(const TbpTable *t, bool vertical)
 {
     const ptrdiff_t lines = (ptrdiff_t)(vertical ? t->b->ncols : t->b->nrows) + 1;
@@ -85,27 +89,15 @@ static bool tbp_axis(const TbpTable *t, bool vertical)
     for (ptrdiff_t line = 0; line < lines; line++)
         for (ptrdiff_t band = 0; band < bands; band++) {
             const TableCollapsedBorder *e = tbp_edge(t, vertical, line, band);
-            const ptrdiff_t first = band;
-            double from, to, before, after;
+            double first = along[band], last = along[band + 1], before, after;
+            const double way = first <= last ? 1.0 : -1.0;
 
             if (e->el == NULL) continue;
-            while (tbp_same(e, tbp_edge(t, vertical, line, band + 1)) &&
-                   tbp_reach(t, vertical, line, band + 1, e, e) >= 0.0)
-                band++;
-            before = tbp_reach(t, vertical, line, first, e, tbp_edge(t, vertical, line, first - 1));
-            after = tbp_reach(t, vertical, line, band + 1, e, tbp_edge(t, vertical, line, band + 1));
-            from = along[first];
-            to = along[band + 1];
-            if (from <= to) {
-                from -= before;
-                to += after;
-            } else {
-                double end = from + before;
-
-                from = to - after;
-                to = end;
-            }
-            if (!tbp_mark(t, vertical, across[line], from, to, e)) return false;
+            before = tbp_reach(t, vertical, line, band, band);
+            after = tbp_reach(t, vertical, line, band, band + 1);
+            first -= way * before;
+            last += way * after;
+            if (!tbp_mark(t, vertical, across[line], fmin(first, last), fmax(first, last), e)) return false;
         }
     return true;
 }

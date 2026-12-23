@@ -231,7 +231,7 @@ bool canvas_filter_effects(JSContext *realm, const char *value, const char *font
     DCHECK(size != NULL, "a context's font is no `font` value");
     base.size = cf_size(&base, size);
     free(size);
-    *out = css_filter_effects(realm, &metrics, specified, n);
+    *out = css_filter_effects(realm, &metrics, specified, NULL, n);
     free(specified);
     return true;
 }
