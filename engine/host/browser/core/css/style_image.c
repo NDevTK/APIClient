@@ -282,7 +282,7 @@ static void si_load_cursors(JSContext *ctx, lxb_dom_element_t *el)
 
     CHECK(v != NULL, "css-images: OOM reading `cursor`");
     while (css_cursor_next_image(&at, &image)) {
-        si_load_item(ctx, el, "cursor", image.item);
+        si_load_item(ctx, el, "cursor", image.item, false);
         free(image.item);
     }
     free(v);
