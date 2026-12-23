@@ -225,7 +225,7 @@ void act_replay_took(Flow *f)
 /* Whether a path that logged `h` holds answers back at its point `here`, `landed` of them being on it. */
 static bool hold_stands(const ActHold *h, uint32_t landed, ActPoint here)
 {
-    return h->from != 0 && landed >= h->from - 1 &&
+    return h->landed != 0 && landed >= h->landed - 1 && here.clock >= h->from_clock && here.cursor >= h->from_cursor &&
            (h->until_clock < 0 || here.clock < h->until_clock || here.cursor < h->until_cursor);
 }
 
@@ -238,10 +238,12 @@ bool act_replay_holds_answers(JSContext *ctx, Flow *f)
     if (k < 0 || p->yielded == k + 1) return false;
     if (solve_refire_recipe(f)) return act_replay_input_consumed(ctx, f, k);
     if (k < p->n) return hold_stands(&p->takes->at[k].hold, f->answers_landed, here);
-    if (flow_in_prefix(f) || (p->hold.from != 0 && p->hold.until_clock >= 0))
+    if (flow_in_prefix(f) || (p->hold.landed != 0 && p->hold.until_clock >= 0))
         return hold_stands(&p->hold, f->answers_landed, here);
     if (!act_replay_input_consumed(ctx, f, k)) return false;
-    if (p->hold.from == 0) p->hold = (ActHold){ (int64_t)f->answers_landed + 1, -1, 0 };
+    if (p->hold.landed == 0)
+        p->hold = (ActHold){ .landed = (int64_t)f->answers_landed + 1, .from_clock = here.clock,
+                             .from_cursor = here.cursor, .until_clock = -1 };
     return true;
 }
 
@@ -280,6 +282,7 @@ void act_replay_path_share(PersonPath *dst, const PersonPath *src, int done)
            "a path took another's performed acts over ones it holds, or performed more than it took");
     *dst = *src;
     dst->done = done;
+    dst->yielded = 0;
     if (dst->takes) dst->takes->refs++;
 }
 
@@ -296,13 +299,14 @@ void act_replay_path_release(PersonPath *p)
 
 void act_replay_route_owed(Flow *f, const PersonPath *route)
 {
-    const int done = f->person.done;
+    const int done = f->person.done, yielded = f->person.yielded;
 
     DCHECKF(f->person.n <= route->n && (f->person.n == 0 || f->person.list == route->list),
             "a candidate's snapshot took %d of the person's acts where its route took %d of list %d", f->person.n,
             route->n, route->list);
     act_replay_path_release(&f->person);
     act_replay_path_share(&f->person, route, done);
+    f->person.yielded = yielded;
 }
 
 bool act_replay_parked(const Flow *f) { return !solve_refire_recipe(f) && act_replay_list_n(f->person.list) > 0; }

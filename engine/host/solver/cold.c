@@ -1473,12 +1473,13 @@ static void park_rows_put(char **buf, size_t *len, char kind, const char *a, con
 }
 static int park_row_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-/* The hold of a person's act (flow.h's ActHold), `,<from>,<until clock>,<until cursor>`, into `out`. */
-#define PARK_ACT_HOLD_MAX 64
+/* The hold of a person's act (flow.h's ActHold), `,<landed>,<from clock>,<from cursor>,<until clock>,<until cursor>`,
+   into `out`. */
+#define PARK_ACT_HOLD_MAX 96
 static void park_act_hold(char *out, size_t cap, const ActHold *h)
 {
-    const int n = snprintf(out, cap, ",%lld,%lld,%d", (long long)h->from, (long long)h->until_clock,
-                           h->until_cursor);
+    const int n = snprintf(out, cap, ",%lld,%lld,%d,%lld,%d", (long long)h->landed, (long long)h->from_clock,
+                           h->from_cursor, (long long)h->until_clock, h->until_cursor);
 
     CHECK(n > 0 && (size_t)n < cap, "cold: an act's hold outgrew its bytes");
 }
@@ -5664,7 +5665,9 @@ static ActHold park_act_hold_read(const char **q, const char *end)
 {
     ActHold h;
 
-    h.from = park_next_i64(q, end, 0, (int64_t)UINT32_MAX + 1);
+    h.landed = park_next_i64(q, end, 0, (int64_t)UINT32_MAX + 1);
+    h.from_clock = park_next_i64(q, end, 0, INT64_MAX);
+    h.from_cursor = (int)park_next_i64(q, end, 0, INT32_MAX);
     h.until_clock = park_next_i64(q, end, -1, INT64_MAX);
     h.until_cursor = (int)park_next_i64(q, end, 0, INT32_MAX);
     return h;

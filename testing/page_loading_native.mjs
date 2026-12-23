@@ -51,24 +51,24 @@ port = server.address().port;
 const click = (x, y) => [`move ${x} ${y}`, 'press', 'release'];
 const BACK = click(22, 54), FORWARD = click(54, 54), RELOAD = click(86, 54), STOP = RELOAD, LINK = click(200, 220), BUTTON = click(200, 420);
 const JAR = 'cookie=strict=1; lax=1';
-// What a step is, its acts, what the server is told in answer, and whether it holds every answer from then on.
+// What a step is, its presses, what the server is told in answer, and whether it holds every answer from then on.
 const STEPS = [
   ['the address given', [], ['GET near/a referer=- site=none cookie=-', 'reads/- 1 null 0']],
-  ['a reload of it', RELOAD, [`GET near/a referer=- site=none ${JAR}`, 'reads/- 1 null 0']],
-  ['a link', LINK, [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 2 null 0']],
-  ["the page's button", BUTTON, ['lives/b']],
-  ['a reload of its page', RELOAD, [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 2 {"of":"b"} 700']],
-  ['a link to another site', LINK, ['GET far/c referer=near/ site=cross-site cookie=-', 'reads/near/ 3 null 0']],
-  ['a reload there', RELOAD, ['GET far/c referer=near/ site=cross-site cookie=lax=1', 'reads/near/ 3 null 0']],
-  ['Back', BACK, [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 3 {"of":"b"} 700']],
-  ['Back again', BACK, [`GET near/a referer=- site=none ${JAR}`, 'reads/- 3 null 0']],
-  ['Forward', FORWARD, [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 3 {"of":"b"} 700']],
-  ['Forward again', FORWARD, ['GET far/c referer=near/ site=cross-site cookie=lax=1', 'reads/near/ 3 null 0']],
-  ['a link that is not answered', LINK, [`GET far/held referer=far/c site=same-origin ${JAR}`]],
-  ['Stop, and the page answers', [...STOP, ...BUTTON], ['lives/c']],
-  ['a reload that is not answered', RELOAD, ['GET far/c referer=near/ site=cross-site cookie=lax=1'], true],
-  ['Stop, and the page left answers', [...STOP, ...BUTTON], ['lives/c'], false],
-  ['Back from it', BACK, [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 3 {"of":"b"} 700']],
+  ['a reload of it', [RELOAD], [`GET near/a referer=- site=none ${JAR}`, 'reads/- 1 null 0']],
+  ['a link', [LINK], [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 2 null 0']],
+  ["the page's button", [BUTTON], ['lives/b']],
+  ['a reload of its page', [RELOAD], [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 2 {"of":"b"} 700']],
+  ['a link to another site', [LINK], ['GET far/c referer=near/ site=cross-site cookie=-', 'reads/near/ 3 null 0']],
+  ['a reload there', [RELOAD], ['GET far/c referer=near/ site=cross-site cookie=lax=1', 'reads/near/ 3 null 0']],
+  ['Back', [BACK], [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 3 {"of":"b"} 700']],
+  ['Back again', [BACK], [`GET near/a referer=- site=none ${JAR}`, 'reads/- 3 null 0']],
+  ['Forward', [FORWARD], [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 3 {"of":"b"} 700']],
+  ['Forward again', [FORWARD], ['GET far/c referer=near/ site=cross-site cookie=lax=1', 'reads/near/ 3 null 0']],
+  ['a link that is not answered', [LINK], [`GET far/held referer=far/c site=same-origin ${JAR}`]],
+  ['Stop, and the page answers', [STOP, BUTTON], ['lives/c']],
+  ['a reload that is not answered', [RELOAD], ['GET far/c referer=near/ site=cross-site cookie=lax=1'], true],
+  ['Stop, and the page left answers', [STOP, BUTTON], ['lives/c'], false],
+  ['Back from it', [BACK], [`GET near/b?q=1 referer=near/a site=same-origin ${JAR}`, 'reads/near/a 3 {"of":"b"} 700']],
 ];
 const dir = mkdtempSync(join(tmpdir(), 'page-loading-'));
 const net = join(dirname(args.host), 'apiclient-net-process' + (process.platform === 'win32' ? '.exe' : ''));
@@ -88,7 +88,11 @@ const rows = [];
 let at = 0, shows = 0;
 for (const [what, acts, told, hold] of STEPS) {
   if (hold !== undefined) holds = hold;
-  host.stdin.write(acts.map((a) => a + '\n').join(''));
+  // Each press after a person's pause: the toolbar has drawn the button the last one left, and the zone has taken it.
+  for (const press of acts) {
+    await new Promise((r) => setTimeout(r, 500));
+    host.stdin.write(press.map((a) => a + '\n').join(''));
+  }
   at += told.length;
   // A page is pressed on once the window shows it.
   if (told.some((t) => t.startsWith('reads/'))) shows++;

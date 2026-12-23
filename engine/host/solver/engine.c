@@ -8154,6 +8154,7 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     decline_log_fork(sib, parent);
     /* And the person's acts the path performed. */
     act_replay_path_share(&sib->person, &parent->person, parent->person.done);
+    sib->person.yielded = parent->person.yielded;
     /* The arm now holds every question its parent held, queued or started, without engine_perform attaching it
        there; counted, so the park's holder count is bounded by attaches plus inheritances. Asked after both
        copies (the row tokens above, the queue on the line before). */
@@ -11280,7 +11281,8 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
 
     /* Named residual. Not covered: a due point holds from the first boundary after its `after` input, so an act
        the person's world took after more tasks of its own (its parse's fills, a timer) is performed before them,
-       or wherever this path stands when the zone relays it, a later answer landed included. Next diff builds: the
+       or wherever this path stands when the zone relays it, a later answer landed included; and an act whose target
+       waits for a frame that joins past a held answer's due point is taken after that answer. Next diff builds: the
        person's world's reply clock at the act carried in its `person.act` record, the act due once this path's clock
        reaches it. Absence shows as: a relayed close of a loading document firing none of the listeners its first
        script registered.

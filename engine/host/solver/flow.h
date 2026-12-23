@@ -326,10 +326,12 @@ typedef enum {
    relayed to this instance, else a resumed park's), the points it took them at, shared with every path that took the
    same ones, `n` of them this path's, and how many this run has performed. A rebuild by re-execution sets `done` to 0
    and performs each at its point. `hold` is the hold of answers for the first act it has not taken
-   (act_replay_holds_answers), and `yielded` one more than the act this run gave a hold up for, 0 for none. */
-/* Where a path began to hold back the answers not landed on it for an act, one more than the answers that had landed
-   (0 for no hold), and where it gave that up with the act not taken, `until_clock` -1 where it did not. */
-typedef struct ActHold { int64_t from, until_clock; int until_cursor; } ActHold;
+   (act_replay_holds_answers), and `yielded` one more than the act this run gave a hold up for, 0 for none: a fact of
+   the run, which a fork carries and a path taken over does not. */
+/* Where a path held back the answers not landed on it for an act: from its reply clock and decision cursor when it
+   began, `landed` one more than the answers on it then (0 for no hold), to where it gave that up with the act not taken,
+   `until_clock` -1 where it did not. */
+typedef struct ActHold { int64_t landed, from_clock, until_clock; int from_cursor, until_cursor; } ActHold;
 typedef struct PersonPath { struct ActTakes *takes; int n, list, done, yielded; ActHold hold; } PersonPath;
 
 /* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
