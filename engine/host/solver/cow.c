@@ -773,6 +773,9 @@ void cow_set_current(CowDelta *d) {
     DCHECK(g_engine_write_depth == 0,
            "the running flow's delta was swapped inside an engine-bookkeeping write — the bracket would put "
            "the OUTGOING flow's delta back and the incoming flow would run with captures pointed at it");
+    DCHECKF(d == NULL || JS_FlowGen() <= JS_FLOW_GEN_COMPILE || d->fork_gen < JS_FlowGen(),
+            "a flow that last forked at generation %u runs at generation %u, so what it creates reads as shared with its "
+            "siblings", (unsigned)(d ? d->fork_gen : 0), (unsigned)JS_FlowGen());
     g_current = d; JS_SetFlowForkGen(d ? d->fork_gen : 0);
     static_guard_route(d != NULL);
 }
