@@ -3,6 +3,7 @@
    Level 1 §4.3.5 Numeric Factory Functions' partial namespace, which is sixty-three of this object's members
    and ONE algorithm. */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -263,7 +264,9 @@ static bool css_supports_condition_text(const char *text, size_t len)
 static bool css_supports_property_value(const char *property, const char *value)
 {
     const char *canonical;
-    char *parsed;
+    char *parsed, *declaration;
+    size_t n;
+    bool supported;
 
     DCHECK(property != NULL && value != NULL,
            "§7.5's two-argument supports() was asked with no property name or no value — both positions are "
@@ -283,7 +286,13 @@ static bool css_supports_property_value(const char *property, const char *value)
     if (parsed == NULL)
         return false;
     free(parsed);
-    return true;
+    n = strlen(canonical) + strlen(value) + sizeof ":";
+    declaration = malloc(n);
+    CHECK(declaration != NULL, "css-conditional-3 §7.5: OOM composing the declaration a page asks about");
+    snprintf(declaration, n, "%s:%s", canonical, value);
+    supported = cssom_supports_declaration(declaration, n - 1);
+    free(declaration);
+    return supported;
 }
 
 /* §7.5 over two strings already in hand: the one-argument list at `argc` 1 and the two-argument list at 2.

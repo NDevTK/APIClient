@@ -914,11 +914,10 @@ static void js_fd_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v)
     form_entry_list_visit(ctx, &s->entries, v);
 }
 
-/* HTML §4.10.22.4 step 8's flag of a run a throw abandoned, which is no reference js_fd_ctor_visit can name. A released
-   flow's flag is an entry of its own delta and goes with it. */
+/* HTML §4.10.22.4 step 8's flag of a run a throw abandoned, which is no reference js_fd_ctor_visit can name. */
 static void js_fd_ctor_release(JSContext *ctx, void *st)
 {
-    if (!JS_StepReleased()) form_entry_list_unlock(ctx, &((JSFormDataCtorState *)st)->entries);
+    form_entry_list_unlock(ctx, &((JSFormDataCtorState *)st)->entries);
 }
 
 static int js_fd_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,

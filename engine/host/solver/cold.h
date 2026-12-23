@@ -25,6 +25,7 @@
 
 #include "quickjs.h"
 #include "solver/flow.h"   /* the park's unit is ONE member of the frontier */
+#include "core/json_buf.h"   /* the census's composed rows */
 
 /* WHAT THE FRONTIER'S SNAPSHOTS ARE MADE OF. Every `*_bytes` is host `malloc` unless the row says otherwise:
    the runtime's own allocations (the frame chains, the step machines) are counted by quickjs and reported in
@@ -525,7 +526,7 @@ void cold_census_release(ColdCensus *out);
  *                                 refuses it BY NAME rather than reading it as a shorter chain of arms that
  *                                 would all be plausible and all be unverifiable.
  *     f<seg-id|->,<val>           a flow standing on that segment, carrying its WFQ reward
- *     c<seg-id|->,<val>,<sink>,<src-hex>,<root-hex>,<chain-hex|->,<inputs-hex|->,<dl-hex|->,<gates-hex|->,<lead>,<co-hex|->,<head-hex|->,<composition-hex|->,<write>,<refire|->,<payload>
+ *     c<seg-id|->,<val>,<sink>,<src-hex>,<root-hex>,<serve|->,<chain-hex|->,<inputs-hex|->,<dl-hex|->,<gates-hex|->,<lead>,<co-hex|->,<head-hex|->,<composition-hex|->,<write>,<refire|->,<payload>
  *                                 an @S CANDIDATE SESSION: an 'f' record PLUS the substitution that makes it a
  *                                 candidate rather than an exploration flow. A candidate is an ordinary member
  *                                 of the one frontier, so it branches and is preempted like anything else and
@@ -971,9 +972,8 @@ void cold_park_cross(ColdParkCross *out);
 /* How many objects this document's park wrote by content in its born records ('b') that `is` answers true for:
    each is named in another process of the same build by its ordinal there. */
 long cold_park_born_count(bool (*is)(JSValueConst v));
-/* …its `gaps` as a JSON object, `{}` for none; the caller frees it. Composed between steps: NULL when the
-   allocator refuses it. */
-char *cold_park_cross_gaps_json(void);
+/* …its `gaps` as a JSON object, `{}` for none, composed into `b`'s pages: a page of many object kinds has a gap of each. */
+void cold_park_cross_gaps_json(JsonBuf *b);
 /* A frozen heap segment (cow.c) or DOM segment (dom_cow.c) is being freed: the park document's names for it are
    forgotten, since the park keys a written segment by its address and an allocation can reuse it. */
 void cold_heap_seg_freed(const void *seg);

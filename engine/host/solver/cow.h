@@ -448,6 +448,9 @@ bool      cow_gen_is_running_flows(uint32_t gen);
  * where the write is made rather than by a generational accident that a later fork invalidates.
  * Nestable, and asserted balanced: an unclosed bracket would silently stop capturing the PAGE's writes. */
 void      cow_engine_write_begin(void);
+/* A field of `obj`'s own record was filled with an answer that is one and the same in every world, by the first world to
+   ask. Told to an audited turn (solver/cow_audit.h), which takes any other such change for a leak; no state moves. */
+void      cow_memo_filled(JSValueConst obj);
 void      cow_engine_write_end(void);
 
 /* The capture census over composing classes (JS_ClassComposesOwnProperty): rows by class id, `rows()` of them;
@@ -553,6 +556,12 @@ void        cow_state_kind_stats(int kind, long *asks, long *made);
 /* What the delta swaps have cost so far: how many chain installs, how many entries they touched in total, and
    the worst single one. A switch is supposed to be O(divergence); this says what the divergence actually is. */
 void cow_swap_stats(long *count, long *total, long *max);
+/* One install in 64: how many were read, the entries they touched, and the distinct slots those entries name. An
+   entry that names no slot (a coroutine's swap, a collection's record) counts as one of its own. */
+typedef struct { long installs, entries, slots; } CowSwapSample;
+CowSwapSample cow_swap_sample(void);
+/* The entries a switch to `d` touches from the chain now installed: what cow_apply of it counts, and its head's. */
+long cow_install_cost(const CowDelta *d);
 
 /* WHICH COROUTINE-ACTIVATION SWAPS THE SESSION REACHED AND WHICH IT RECORDED — the `is_gendata` entry kind,
    split by its two sub-kinds (a GENERATOR object and an async resolve/reject CLOSURE) and by whether the

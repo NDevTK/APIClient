@@ -528,6 +528,10 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
     long wrote = tf_result_long(js, "soldRestores");
     long restored = tf_result_long(js, "restored");
     long named = tf_result_long(js, "soldNamed");
+    /* A session whose stated RAM share stands below its live bytes at every ask has every written stub's snapshot
+       shed, so a sold member comes back by its recipe and `restored` stays 0. */
+    const bool all_shed = tf_result_long(js, "ramShare") < ENGINE_RAM_SHARE_DEFAULT && wrote > 0 &&
+                          tf_result_long(js, "snapsShed") == wrote && tf_result_long(js, "rebuilt") > 0;
     int ft = 1, ot = 1, ct = 1, lt = 1, yt = 1, kt = 1, rt = 1, ht = 1, pr = 1, pm = 1, pl = 1, pt = 1;
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
@@ -573,7 +577,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&ft, &fwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
              "the act sold nothing: no bill listed /api/sl-forced-owed with a member to sell beside the one "
              "switched in, so the row's premise did not arise");
-    fold_row(&ft, &fwhy, wrote > 0 && restored > 0,
+    fold_row(&ft, &fwhy, (wrote > 0 && restored > 0) || all_shed,
              "NOT REACHED: no sold member was restored from its written bytes (`soldRestores`, `restored`): the sale wrote "
              "nothing a pick could rehydrate, or no pick reached a written stub");
     fold_row(&ft, &fwhy, param_value_is(js, "/api/sl-forced-done", "b", "22"),
@@ -1305,7 +1309,7 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
     int st = 1;
     fold_row(&st, &stwhy, tf_census_row(js, "_cold", "soldSpilled") >= 1,
              "NOT ARMED: no reclaim moved a written stub's bytes to the disk tier (`soldSpilled`)");
-    fold_row(&st, &stwhy, tf_census_row(js, "_cold", "restoredSpilled") >= 1,
+    fold_row(&st, &stwhy, tf_census_row(js, "_cold", "restoredSpilled") >= 1 || all_shed,
              "the spilled stub was not read back from the disk tier within the session (`restoredSpilled`)");
     fold_row(&st, &stwhy, param_value_is(js, "/api/sl-forced-done", "b", "22"),
              "NOT REACHED: the owing member did not report within the session after a written stub's bytes went "
@@ -1383,11 +1387,11 @@ static void probes_sale(const char *js, Probe *tab, int *n) {
     /* …and the member a sale wrote and a restore read back is credited with what it reports after its return. */
     const char *rcwhy3 = NULL;
     int rc3 = 1;
-    fold_row(&rc3, &rcwhy3, restored > 0 && param_value_is(js, "/api/sl-forced-done", "b", "22"),
+    fold_row(&rc3, &rcwhy3, (restored > 0 || all_shed) && param_value_is(js, "/api/sl-forced-done", "b", "22"),
              "NOT ARMED: no sold member was restored, or the restored member did not report");
-    fold_row(&rc3, &rcwhy3, tf_census_row(js, "_cold", "restoredCredits") > 0,
-             "the restored member's report was credited to no member the census counts as restored "
-             "(`restoredCredits`)");
+    fold_row(&rc3, &rcwhy3, tf_census_row(js, "_cold", all_shed ? "rebuiltCredits" : "restoredCredits") > 0,
+             "the sold member's report was credited to no member the census counts as come back (`restoredCredits`, or "
+             "`rebuiltCredits` where every snapshot was shed)");
     fold_row(&mh, &mhwhy, mh_n == 0 || mh_in > 0,
              "no member was born while its parent still had programs to run (`memberBorn.inPrograms`), though the "
              "page's one script forks on location.hash");

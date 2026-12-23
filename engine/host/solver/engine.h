@@ -1397,13 +1397,13 @@ typedef struct {
        the same on every host, while `step_us` prices it on this one. `step_work <= service_work` is asserted. */
     int64_t step_work;
     int64_t service_work;
-    /* The split of step_us: `slice_us` is the step's own bracket and `sched_us` everything else in the turn,
-     * which, because charges telescope, includes the previous turn's tail (checkpoint, finish). A step that
-     * overruns the slice points at the quantum's transport; a large pick and swap points at the frontier's
-     * shape. Two rows rather than a subtraction, so `slice_us + sched_us == step_us` (asserted) breaks when a
-     * phase is added. */
+    /* The split of step_us: `slice_us` is the step's own bracket and `between_steps_us` everything else in the
+     * turn: the pick, the swap and, because charges telescope, the previous turn's tail (checkpoint, finish). Where
+     * the clock is wall time (quantum_measure, the shipped wasm engine) it also holds every wait that falls there,
+     * so it bounds what the scheduler costs and does not state it; a sampled profile does. Two rows rather than a
+     * subtraction, so `slice_us + between_steps_us == step_us` (asserted) breaks when a phase is added. */
     int64_t slice_us;
-    int64_t sched_us;
+    int64_t between_steps_us;
     /* Thread measure since this instance's dispatch loop first ran, on the same clock as `step_us`, so
      * `step_us / instance_us` is the share of the engine's thread spent in turns; `step_us / steps` alone
      * cannot tell cheap turns from a loop barely entered. Taken in the same reading as `steps` and `step_us`;
@@ -1586,6 +1586,12 @@ typedef struct {
 } EngineLadderTaskCensus;
 void engine_ladder_task_census(EngineLadderTaskCensus *out);
 
+/* The switches by what became of the member the thread left: it ended, it waits, or it could run on and a member that
+   ranks above it took the thread, apart where it had forked since it was dispatched. `turns_repeated`: the turns that
+   ended at a question the member had forked at in the same turn. Lifetime. */
+typedef struct { long ended, waiting, unseated, unseated_forked, turns_repeated; } EngineSwitchCensus;
+EngineSwitchCensus engine_switch_census(void);
+
 /* The frontier's own numbers as one reading, filled in one call so no caller assembles them from two instants;
  * solver/result.c renders it onto the result document, so every host sees it, not only run_scheduler's line.
  * Rows are lifetime counts of this instance unless stated. Deliberately absent: the orphan drive count
@@ -1673,6 +1679,7 @@ typedef struct {
     long host_answered;      /* …and the one delivery that settled each: `answered <= asked` is asserted */
     long answer_standbys;    /* standbys left before a peer answer was taken (flow_answer_standby) */
     long answer_standbys_retired; /* flows retired on a peer's exhaustion (engine_host_exhausted) */
+    long drive_rows_retired;      /* drive rows retired with every choice made (flow.h's `row`) */
     long cands_contradicted;      /* candidates retired because their delivery contradicted a recorded arm */
     long cands_measured;          /* candidates retired once they emitted their search's measurement */
     long cuts_shed;               /* held snapshots released (engine_shed_standby, solver/source_cut.h) */

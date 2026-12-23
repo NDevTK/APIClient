@@ -182,7 +182,7 @@ uint64_t thread_work_price(ThreadWorkKind kind, uint64_t bytes);
    the record that held it (core/layout/layout_job.h's paid keys). While one is open a charge retires nothing on
    the flow's clock and counts in no census row of this file; its units are banked as residency work
    (`residency_units`, lifetime, read into solver/engine.h's engine_residency_work), so a run that shed nothing
-   and a run that shed retire the same work. A script compile's charges are made inside quickjs, so quickjs keeps
+   and a run that shed retire the same work; a JS object made inside is no birth of the path's either. A script compile's charges are made inside quickjs, so quickjs keeps
    the span's depth (JS_FlowResidencyBegin) and the compile work it withheld, which `residency_units` includes.
    Spans nest; `end` asserts one is open. */
 void thread_work_residency_begin(void);

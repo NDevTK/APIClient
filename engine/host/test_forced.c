@@ -121,6 +121,7 @@
 #include "core/css/css_at_rule_prelude.h"
 #include "core/css/css_computed_value.h"   /* css-display-3 §2.8's root rule, asserted where a page could otherwise abort the engine */
 #include "core/css/css_logical.h"   /* css-writing-modes-4 §6.4's table — the one component that answers in a vertical writing mode */
+#include "core/css/css_property_consumer.h"
 #include "core/css/css_property_syntax.h"
 #include "core/css/css_var.h"   /* css-variables-1 §3's var() substitution, the syntax half */
 #include "core/css/css_pending_substitution.h"   /* css-values-5 "Substitution in Shorthand Properties" */
@@ -196,6 +197,7 @@
 #include "solver/witness_verify.h"   /* `strdomrest`'s act and rows: a composing verification sold and resumed */
 #include "solver/delivery_compose.h"  /* …and the compositions' census */
 #include "solver/fire_target.h"
+#include "solver/cow_audit.h"
 #include <lexbor/html/html.h>
 #include <lexbor/dom/dom.h>
 #include <math.h>     /* css-values-4 §10.9.2's signed zero and infinity, which only `signbit`/`isinf` can see */
@@ -802,7 +804,21 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     char hex[7];
     int dx, dy;
 
-    (void)this_val;
+    /* A coordinate that is unknown (a driven function's argument) derives an unknown pixel, read at the example where both
+       coordinates have one. */
+    if (argc >= 2 && (concolic_is(argv[0]) || concolic_is(argv[1]))) {
+        JSValueConst unk[2];
+        JSValue at[2], real = JS_UNDEFINED;
+        int n = 0;
+
+        for (int k = 0; k < 2; k++) {
+            if (concolic_is(argv[k])) unk[n++] = argv[k];
+            at[k] = concolic_is(argv[k]) ? concolic_example(ctx, argv[k]) : JS_DupValue(ctx, argv[k]);
+        }
+        if (!JS_IsUndefined(at[0]) && !JS_IsUndefined(at[1])) real = js_painted_frame_pixel(ctx, this_val, 2, (JSValueConst *)at);
+        for (int k = 0; k < 2; k++) JS_FreeValue(ctx, at[k]);
+        return JS_IsException(real) ? real : concolic_new_derived(ctx, "paintedFramePixel", unk, n, real);
+    }
     if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (frame == NULL) return JS_NULL;
@@ -1681,7 +1697,7 @@ static int tf_provider_holds(const char *line) {
 }
 
 
-/* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
+/* `--pressure-act none`, or a resumed session: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
    schedule and work are the act's run's (engine/build.mjs's pressure parity stage compares the two). */
 int g_tf_pressure_none;
@@ -2325,6 +2341,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/opensel.h"
 #include "fixture/tplowner.h"
 #include "fixture/fdfork.h"
+#include "fixture/resumeshapes.h"
+#include "fixture/writeshapes.h"
 #include "fixture/shadowattachrest.h"
 #include "fixture/htmlbytesrest.h"
 #include "fixture/compilestrrest.h"
@@ -2505,6 +2523,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
+#include "fixture/driverow.h"
+#include "fixture/drivenname.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -2587,6 +2607,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
 #include "fixture/hiddenpaint.h"
+#include "fixture/namealias.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -2739,6 +2760,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/docreferrer.h"
+#include "fixture/tablehints.h"
+#include "fixture/flowhints.h"
+#include "fixture/embeddedhints.h"
+#include "fixture/quirkhints.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3183,6 +3208,9 @@ TF_DOCS[] = {
     { "opensel", HTML_OPENSEL },
     { "tplowner", HTML_TPLOWNER },
     { "fdfork", HTML_FDFORK },
+    { "resumeshapes", HTML_RESUMESHAPES },
+    { "writeshapes", HTML_WRITESHAPES },
+    { "writeshapesdom", HTML_WRITESHAPESDOM },
     { "shadowattachrest", HTML_SHADOWATTACHREST },
     { "htmlbytesrest", HTML_HTMLBYTESREST },
     { "compilestrrest", HTML_COMPILESTRREST },
@@ -3375,6 +3403,8 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
+    { "driverow", HTML_DRIVEROW },
+    { "drivenname", HTML_DRIVENNAME },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -3454,6 +3484,7 @@ TF_DOCS[] = {
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
     { "hiddenpaint", HTML_HIDDENPAINT },
+    { "namealias", HTML_NAMEALIAS },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -3614,6 +3645,10 @@ TF_DOCS[] = {
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
     { "docreferrer", HTML_DOCREFERRER },
+    { "tablehints", HTML_TABLEHINTS },
+    { "flowhints", HTML_FLOWHINTS },
+    { "embeddedhints", HTML_EMBEDDEDHINTS },
+    { "quirkhints", HTML_QUIRKHINTS },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3893,6 +3928,26 @@ TF_DOCS[] = {
     { "gapsite", HTML_GAPSITE },
 #endif
 };
+
+#if APICLIENT_DEV
+/* The documents that read the grammar, the cascade or the CSSOM of a property nothing applies yet. A row goes with the diff that
+   builds the property's effect. */
+static const char *const TF_UNAPPLIED[][2] = {
+    { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
+    { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
+    { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
+    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
+    { "scrollbarwidth", "scrollbar-width" },
+};
+
+/* The stacking contexts below are asked of these four, whose own effects are not painted. */
+static void tf_effects_excuse(bool on)
+{
+    static const char *const NAME[] = { "backdrop-filter", "clip-path", "filter", "mix-blend-mode" };
+
+    for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
+}
+#endif
 
 /* The member named `name`. Refuses a name that is no member, since the run would answer for no document. */
 TF_UNIT const char *tf_doc_named(const char *name) {
@@ -17259,6 +17314,9 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
         off += (size_t)snprintf(doc + off, sizeof doc - off, "<div style=\"%s\"></div>", cs[i].style);
     if (off < sizeof doc) off += (size_t)snprintf(doc + off, sizeof doc - off, "</body></html>");
     CHECKF(off < sizeof doc, "the %s stacking document outgrew its buffer", label);
+#if APICLIENT_DEV
+    tf_effects_excuse(true);
+#endif
     root = lxb_dom_document_element(lxb_dom_interface_document(bp_scratch_document(ctx, doc)));
     CHECKF(root != NULL, "the %s stacking document parsed with no root element", label);
     job = tf_job_enter();
@@ -17274,6 +17332,9 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
     }
     CHECKF(i == n, "the %s stacking document has fewer body children than it was written with", label);
     tf_job_leave(job);
+#if APICLIENT_DEV
+    tf_effects_excuse(false);
+#endif
     printf("@STACK %s ok=1\n", label);
 }
 
@@ -18395,6 +18456,9 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
 
     LayoutJob *job;
 
+#if APICLIENT_DEV
+    css_property_consumer_excuse("text-orientation", true);
+#endif
     vert = tf_ib_box(d, body, "p", "writing-mode:vertical-rl");
     horz = tf_ib_box(d, body, "p", NULL);
     vrtl = tf_ib_box(d, body, "p", "writing-mode:vertical-rl;direction:rtl");
@@ -18536,6 +18600,9 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
        so a vertical element still in this document would abort the next row that paints it. The discard
        destroys every one, so no later walk can reach them. */
     tf_job_leave(job);
+#if APICLIENT_DEV
+    css_property_consumer_excuse("text-orientation", false);
+#endif
     dom_cow_discard_baseline(lxb_dom_interface_node(vert));
     dom_cow_discard_baseline(lxb_dom_interface_node(horz));
     dom_cow_discard_baseline(lxb_dom_interface_node(vrtl));
@@ -21513,6 +21580,9 @@ int main(int argc, char **argv) {
        write what it parks again (`--cold-repark`). Without `--doc` the round trip is HTML_COLD's. */
     int doc_round_trip = doc_name && (cold_park_path || cold_resume_path);
     int resumed_doc = doc_round_trip && cold_resume_path;
+    /* A resumed session states that the residue replays, so it performs no act: `sale`'s host owes a reply until its
+       act has sold, and an act whose moment the residue is past would hold a member's replay for good. */
+    g_tf_pressure_none |= resumed_doc;
     const char *park_at = arg_val(argc, argv, "--park-at-events");
     if (park_at) {
         char *end;
@@ -21534,6 +21604,12 @@ int main(int argc, char **argv) {
        and the host's writer record both name another digest, so every member replays from its recipe. A residue
        another binary parked reads so without it. */
     int resume_other_build = arg_has(argc, argv, "--cold-resume-other-build");
+    /* Every flow's turn audited for a write to shared state no delta holds (solver/cow_audit.h). */
+    int audit_cow = arg_has(argc, argv, "--audit-cow");
+
+#if APICLIENT_DEV
+    if (audit_cow) cow_audit_enable();
+#endif
     int cold_doc = !doc_name && (cold_park_path || cold_resume_path || cold_whole_path);
     char *cold_residue = NULL;
     /* ONE OF THE TWO PER INVOCATION. The product's steady state is a session that resumes a residue AND
@@ -21962,6 +22038,10 @@ int main(int argc, char **argv) {
     tf_host_begin();
     /* A document that reads its painted frame is one whose frames are shown; every other one solves. */
     if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFrame")) rendering_shows_frames();
+#if APICLIENT_DEV
+    for (size_t i = 0; doc_name != NULL && i < COUNTOF(TF_UNAPPLIED); i++)
+        if (strcmp(TF_UNAPPLIED[i][0], doc_name) == 0) css_property_consumer_excuse(TF_UNAPPLIED[i][1], true);
+#endif
     {
         ThreadWorkCensus at_run;
 
@@ -22168,6 +22248,26 @@ int main(int argc, char **argv) {
         }
     }
 
+#if APICLIENT_DEV
+    long leaks = audit_cow ? cow_audit_report(ctx) : 0;
+#else
+    long leaks = 0;
+#endif
+    /* What the zone was shown of a named document's requests, each distinct address with the marks it is judged by
+       once: engine/replaygate.mjs holds a resumed session's to the uninterrupted one's. */
+    if (doc_name)
+        for (int i = 0; i < g_tf_seen_n; i++) {
+            JsonBuf b = JSON_BUF_AT_REST;
+            char *line;
+
+            json_buf_raw(&b, "{\"url\":");
+            json_buf_str(&b, g_tf_seen[i].url);
+            json_buf_raw(&b, "}");
+            line = json_buf_take(&b);
+            CHECK(line != NULL, "the fixture could not write an address the zone was shown");
+            printf("@SHOWN %s %s %s %s\n", g_tf_seen[i].prov, g_tf_seen[i].pinned, g_tf_seen[i].driven, line);
+            free(line);
+        }
     /* The lineages this session tagged (solver/lineage.h): the members at the park moment, or a resume's restored
        members, each as its identity and the requests its lineage parked after the tag. */
     /* The zone's in-flight request: lines shown, held at the session's end, answered after the moment, sent. */
@@ -22210,7 +22310,7 @@ int main(int argc, char **argv) {
        statement is that the residue was read, the members a pick rebuilt or restored were handed their parked
        counters, every one whose series reached the parked move count agreed with it, and the moment came. Those
        are the moment's counts; the park after it moves no series. */
-    long rs_armed = 0, rs_met = 0, rs_left = 0;
+    long rs_armed = 0, rs_met = 0, rs_left = 0, rs_rest = 0;
     int h_ok;
     /* A residue whose every member stands owed a request the zone refused (or held) is rebuilt and never picked: the
        pick passes host-owed members, so the session stalls at its first step and parks them again. Its stand series
@@ -22220,6 +22320,13 @@ int main(int argc, char **argv) {
        moment: each armed member met its series, so it answers as the moment would have. */
 
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
+    /* A member read back whole stands at its coordinate from the start; one that waits there for a request the zone
+       refused is never picked, and its series is not asked. */
+    for (int i = 0; resumed_doc && flow_at(i); i++) {
+        const Flow *f = flow_at(i);
+
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
+    }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&
                     rs_armed >= g_resumed_doc_stand.armed,
@@ -22234,15 +22341,15 @@ int main(int argc, char **argv) {
     h_ok = lifecycle ? 1
          : g_park_at_events ? engine_frontier_paged()
          : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 &&
-                                           (g_resumed_doc_moment || rs_met == rs_armed))
+                                           (g_resumed_doc_moment || rs_met + rs_rest == rs_armed))
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
     if (lifecycle || resumed_doc || g_park_at_events) unasked[0] = 0;
     if (g_park_at_events && !h_ok)
         snprintf(unanswered, sizeof unanswered, "park-at-events (the document drained at %ld events, before %ld)",
                  engine_sched_events(), g_park_at_events);
     if (resumed_doc && !h_ok)
-        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, moment %d)",
-                 g_cr.refused, rs_armed, rs_met, rs_left, g_resumed_doc_moment);
+        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, at rest %ld, moment %d)",
+                 g_cr.refused, rs_armed, rs_met, rs_left, rs_rest, g_resumed_doc_moment);
 
     /* The PASS sentence names what this invocation measured: a cold session runs none of the @H/@S rows. */
     /* Three outcomes. NOT ASKED: every row this host could put was answered and the named rows could not be put
@@ -22542,5 +22649,7 @@ int main(int argc, char **argv) {
        "to null"), so a parameter for one would be a fact this call could only state wrongly. */
     tf_selftest_run_str("second_agent_selftest", TF_ORIGIN);
     /* `h_ok` is the conjunction over the rows this run could ask, so an unaskable row still exits 1. */
-    return (h_ok && !unasked[0] && !rs_unrunnable) ? 0 : 1;
+    if (leaks)
+        printf("[test-forced] the copy-on-write audit met %ld kinds of write no delta holds (@COWLEAK above)\n", leaks);
+    return (h_ok && !unasked[0] && !rs_unrunnable && !leaks) ? 0 : 1;
 }

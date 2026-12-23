@@ -32,7 +32,7 @@ void css_cascaded_style_free(CssCascadedStyle *s);
 lxb_dom_element_t *css_cascaded_style_element(const CssCascadedStyle *s);
 
 /* One declaration of the longhand `name`, as css_cascade_add takes it; `name` and `value` are copied. Only
-   before `resolve`. The hint and UA origins declare a property at most once each. */
+   before `resolve`. The UA origin declares a property at most once. */
 void css_cascaded_style_add(CssCascadedStyle *s, const char *name, CssOrigin origin, bool important,
                             bool element_attached, const CssLayerNode *layer, uint32_t specificity, uint32_t seq,
                             uint32_t decl_order, const char *value);

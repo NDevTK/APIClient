@@ -1758,8 +1758,7 @@ static JSValue js_submit_fini(JSContext *ctx, void *st, bool take_result)
 
     (void)take_result;
     /* The form's two flags, which are no reference js_submit_visit can name: step 5.4's negative return and a run a
-       throw abandoned leave them set. A released flow's flags are entries of its own delta and go with it. */
-    if (JS_StepReleased()) return JS_UNDEFINED;
+       throw abandoned leave them set. */
     if (s->firing_set) {
         form_firing_set(ctx, s->form, false);
         s->firing_set = 0;

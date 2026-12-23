@@ -2402,7 +2402,8 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     /* The gates the fired candidate delivered, which its search may have outgrown since its seed. */
     for (int i = 0; i < f->cand_gn; i++) recipe_add_gate(r, f->cand_gsrc[i], f->cand_gval[i]);
     for (int i = 0; i < f->cand_con; i++) recipe_add_cosource(r, f->cand_co[i]);
-    if (e->serve_url) recipe_add_serve(r, e->serve_method, e->serve_url, concolic_delivery_base(e->root));
+    if (f->cand_serve_url)
+        recipe_add_serve(r, f->cand_serve_method, f->cand_serve_url, f->cand_serve_src);
     recipe_of_world(ctx, f, r);
     fd->recipe = recipe_write(r, &fd->recipe_len);
     recipe_digest_hex(fd->recipe, fd->recipe_len, fd->digest);
@@ -3801,27 +3802,22 @@ static int search_link(Cand *e) {
 }
 
 /* The serve act the running world's candidate holds for `src`, a re-fire's from its recipe's `S` entries: the
-   index into `rf`'s entries, or for a search's own, -1 with `*e` its search; -2 for none. */
-static int serve_of(const Flow *f, const char *src, Cand **ep) {
+   index into its entries, or for the candidate's own (`cand_serve_url`), -1; -2 for none. */
+static int serve_of(const Flow *f, const char *src) {
     Refire *rf;
 
-    *ep = NULL;
     if (!f || !f->cand_src || f->fire.kind != FIRE_SINK) return -2;
     if ((rf = refire_of(f))) {
         for (int i = 0; i < rf->r->nserve; i++)
             if (!strcmp(rf->r->serve[i].src, src)) return i;
         return -2;
     }
-    *ep = flow_search(f);
-    CHECK(*ep != NULL, "solve: a candidate world names no search");
-    if (!(*ep)->serve_url || strcmp(concolic_delivery_base((*ep)->root), src)) return -2;
-    return -1;
+    return f->cand_serve_url && !strcmp(f->cand_serve_src, src) ? -1 : -2;
 }
 
 const char *solve_attacker_serve(const char *method, const char *url) {
     const Flow *f = flow_running();
     Refire *rf;
-    Cand *e;
 
     DCHECK(method && *method && url && *url, "the attacker's server was asked to answer a request with no method "
                                             "or no URL");
@@ -3832,16 +3828,13 @@ const char *solve_attacker_serve(const char *method, const char *url) {
                 return rf->r->serve[i].src;
         return NULL;
     }
-    e = flow_search(f);
-    CHECK(e != NULL, "solve: a candidate world names no search");
-    if (!e->serve_url || strcmp(e->serve_method, method) || strcmp(e->serve_url, url)) return NULL;
-    return concolic_delivery_base(e->root);
+    if (!f->cand_serve_url || strcmp(f->cand_serve_method, method) || strcmp(f->cand_serve_url, url)) return NULL;
+    return f->cand_serve_src;
 }
 
 const char *solve_attacker_serve_url(const char *src, const char **method) {
     const Flow *f = flow_running();
-    Cand *e;
-    int i = serve_of(f, src, &e);
+    int i = serve_of(f, src);
 
     if (i == -2) return NULL;
     if (i >= 0) {
@@ -3850,8 +3843,8 @@ const char *solve_attacker_serve_url(const char *src, const char **method) {
         *method = rf->r->serve[i].method;
         return rf->r->serve[i].url;
     }
-    *method = e->serve_method;
-    return e->serve_url;
+    *method = f->cand_serve_method;
+    return f->cand_serve_url;
 }
 
 /* The six sink entries, each run inside an analysis span (core/timing/thread_work.h): what a detection or a
@@ -4488,7 +4481,7 @@ static const char *cut_refusal(const Cand *e, const char *dl, const DeliveryComp
 
 /* A sink candidate `f` of `e`, just seeded, takes the write its search's route ends at and the delivery its search
    holds now as its own for its life: the gates, the lead, the co-sources and the head (flow.h's `cand_write`,
-   `cand_gsrc`, `cand_lead`, `cand_co`, `cand_head`). */
+   `cand_gsrc`, `cand_lead`, `cand_co`, `cand_head`), with the request its server answers (`cand_serve_url`). */
 static void cand_delivery_fix(Flow *f, const Cand *e)
 {
     DCHECK(f->cand_gn == 0 && f->cand_con == 0 && f->cand_lead == 0 && !f->cand_head,
@@ -4501,6 +4494,7 @@ static void cand_delivery_fix(Flow *f, const Cand *e)
         f->cand_head = reclaim_strdup(e->url_head);
         CHECK(f->cand_head, "solve: OOM fixing a candidate's head");
     }
+    if (e->serve_url) flow_serve_set(f, e->serve_method, e->serve_url, concolic_delivery_base(e->root));
 }
 
 /* The tag of the last composition a candidate was handed (cand_compose_first): session-unique, never 0. */

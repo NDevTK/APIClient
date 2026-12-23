@@ -483,6 +483,10 @@ int decide_arrival_held(const char *why, uint64_t what);
 /* The running flow is that fork's sibling here (a drive building the call its seed minted it for): consumes the
    recorded arm 1, or past its record writes arm 1 as its own slot. */
 void decide_arrival_taken(const char *why, uint64_t what);
+/* The arrival the running flow declined last, with nothing but declined arrivals answered since, is one it takes after
+   all: its record ends in front of that answer, for decide_arrival_taken to write the other. False, and nothing
+   moved, where the record behind the cursor does not end so. */
+bool decide_arrival_take_back(const char *why, uint64_t what);
 /* The running flow cannot follow its recorded path from the cursor on (its record holds an arrival arm this flow
    cannot take): it leaves the path there, counted as any divergence is. Requires a recorded slot at the cursor. */
 void decide_leave_path(void);

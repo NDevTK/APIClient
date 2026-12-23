@@ -205,10 +205,9 @@ enum {
     LXB_CSS_PROPERTY_WIDTH                      = 0x00b7,
     LXB_CSS_PROPERTY_WORD_BREAK                 = 0x00b8,
     LXB_CSS_PROPERTY_WORD_SPACING               = 0x00b9,
-    LXB_CSS_PROPERTY_WORD_WRAP                  = 0x00ba,
-    LXB_CSS_PROPERTY_WRITING_MODE               = 0x00bb,
-    LXB_CSS_PROPERTY_Z_INDEX                    = 0x00bc,
-    LXB_CSS_PROPERTY__LAST_ENTRY                = 0x00bd
+    LXB_CSS_PROPERTY_WRITING_MODE               = 0x00ba,
+    LXB_CSS_PROPERTY_Z_INDEX                    = 0x00bb,
+    LXB_CSS_PROPERTY__LAST_ENTRY                = 0x00bc
 };
 typedef uintptr_t lxb_css_property_type_t;
 
@@ -2140,13 +2139,6 @@ enum {
     LXB_CSS_WORD_SPACING__MATH       = LXB_CSS_VALUE__MATH
 };
 typedef unsigned int lxb_css_word_spacing_type_t;
-
-enum {
-    LXB_CSS_WORD_WRAP_NORMAL     = LXB_CSS_VALUE_NORMAL,
-    LXB_CSS_WORD_WRAP_BREAK_WORD = LXB_CSS_VALUE_BREAK_WORD,
-    LXB_CSS_WORD_WRAP_ANYWHERE   = LXB_CSS_VALUE_ANYWHERE
-};
-typedef unsigned int lxb_css_word_wrap_type_t;
 
 enum {
     LXB_CSS_WRITING_MODE_HORIZONTAL_TB = LXB_CSS_VALUE_HORIZONTAL_TB,
