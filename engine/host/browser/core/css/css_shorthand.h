@@ -158,6 +158,9 @@ const char *const *css_shorthand_longhands(const char *shorthand, unsigned *pn);
    and not for CSS: a reader who takes it as "is a CSS shorthand" gets a wrong answer for every shorthand
    outside it. */
 bool css_shorthand_is_shorthand(const char *name);
+/* The value a shorthand gives `longhand` where this engine does not support that property, which nothing else can then set:
+   `border` resets css-backgrounds-3 §6's border-image longhands. NULL for every other name. */
+const char *css_shorthand_unsupported_value(const char *longhand);
 
 /* THE SAME TABLE ASKED FOR A NAME RATHER THAN A YES, because CSSOM §2's "supported CSS property" is a SET whose
    members have a canonical spelling and a caller that matched one has to store it. It is the same row and the
@@ -276,8 +279,5 @@ unsigned css_shorthand_shorthands_of(const char *property, const char **out, uns
 char *css_shorthand_serialize_value(const char *shorthand, const char *const *values);
 /* The same, a lexbor registry row's numbers written in `form` (lexbor/css/value.h). */
 char *css_shorthand_serialize_value_in(const char *shorthand, const char *const *values, lxb_css_number_form_t form);
-/* The value a shorthand gives `longhand` where this engine does not support that property, which nothing else can then set:
-   `border` resets css-backgrounds-3 §6's border-image longhands. NULL for every other name. */
-const char *css_shorthand_unsupported_value(const char *longhand);
 
 #endif
