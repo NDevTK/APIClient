@@ -336,6 +336,9 @@ typedef struct {
     char *kept_op;
     JSValue *kept;
     int kept_n;
+    /* On a text JSON.stringify wrote with one structure in every world, what it wrote with each unknown as its example or
+       null (JSConcolicHooks.json_template), a String; JS_UNINITIALIZED on every other value. */
+    JSValue json_text;
     /* ECMAScript §6.1 ECMAScript Language Types: the set of types this value takes in every world, as CTY_*
        bits. Stated only by a mint whose algorithm fixes its result's type (concolic_type_state), and asserted
        there against the example; 0 is unstated, never "no type", so a value no mint typed stays unknown-typed. */
@@ -439,9 +442,10 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     { offsetof(Concolic, match_prog), JS_REC_POD_ARRAY, 1, c_match_prog_len, NULL },
 };
 #undef C_CSTR
-static const uint16_t CONCOLIC_VALS[] = { offsetof(Concolic, example), offsetof(Concolic, proto) };
+static const uint16_t CONCOLIC_VALS[] = { offsetof(Concolic, example), offsetof(Concolic, proto),
+                                         offsetof(Concolic, json_text) };
 static const JSRecordLayout CONCOLIC_LAYOUT = {
-    sizeof(Concolic), CONCOLIC_VALS, 2, CONCOLIC_FIELDS, (int)(sizeof CONCOLIC_FIELDS / sizeof CONCOLIC_FIELDS[0]),
+    sizeof(Concolic), CONCOLIC_VALS, 3, CONCOLIC_FIELDS, (int)(sizeof CONCOLIC_FIELDS / sizeof CONCOLIC_FIELDS[0]),
     NULL
 };
 
@@ -11251,6 +11255,25 @@ int concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out)
     return c->kept_n;
 }
 
+/* JSConcolicHooks' json_template_set and json_template. */
+static void concolic_json_template_set(JSValueConst v, JSValue text)
+{
+    Concolic *c = JS_GetConcolicRecord(v);
+
+    DCHECK(c && c->kept_op && !strcmp(c->kept_op, "JSON.stringify") && JS_IsString(text) && !JS_IsString(c->json_text),
+           "a text's structure was stated of a value JSON.stringify did not just write");
+    c->json_text = text;
+}
+
+static int concolic_json_template(JSValueConst v, JSValueConst *text, const JSValue **ops)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+
+    if (!c || !JS_IsString(c->json_text)) return 0;
+    *text = c->json_text;
+    return concolic_kept_operands(v, "JSON.stringify", ops);
+}
+
 int concolic_concat_sides(JSValueConst v, JSValueConst side[2], const char **lit)
 {
     const Concolic *c = JS_GetConcolicRecord(v);
@@ -14379,6 +14402,7 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
     /* Nobody has asked for this value's prototype yet, a state rather than a zero (see the field), written at
        the one mint every concolic goes through. */
     c->proto = JS_UNINITIALIZED;
+    c->json_text = JS_UNINITIALIZED;
     c->rel_op = REL_NONE;   /* reclaim_calloc already zeroes it; stated beside cmp_op so the two stay one act */
     obj = JS_NewConcolic(ctx, c);
     CHECK(!JS_IsException(obj), "concolic: the value object could not be allocated — a dropped concolic "
@@ -16346,6 +16370,7 @@ static JSConcolicHooks g_hooks = {
     .add = census_add, .cmp = census_cmp,
     .rel = census_rel, .type_of = census_type_of, .is_array = concolic_isarray_hook, .type_tag = concolic_type_tag_hook,
     .true_only_of = concolic_true_only_of_hook,
+    .json_template_set = concolic_json_template_set, .json_template = concolic_json_template,
     .json_parse = concolic_new_json_parse, .member_never_callable = concolic_member_never_callable,
     .link_enumerates_nothing = concolic_link_enumerates_nothing,
     .member_get_never_throws = concolic_member_get_never_throws, .import_namespace = concolic_import_namespace,
