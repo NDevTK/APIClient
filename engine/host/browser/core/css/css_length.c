@@ -64,8 +64,11 @@ typedef struct {
 } CssPxAtomDef;
 static const CssPxEnclosure CSS_PX_UNENCLOSED = { false, 0.0, 0.0 };
 
+/* A form and its hash. The form is allocated as long as its monomials. */
+typedef struct { uint64_t hash; CssPxForm *form; } CssPxFormSlot;
+
 typedef struct {
-    CssPxForm    **slot;        /* open-addressed, a power of two long, at most half full; NULL is empty; OWNED */
+    CssPxFormSlot *slot;        /* open-addressed, a power of two long, at most half full; a NULL form is empty; OWNED */
     size_t         cap, n;
     CssPxAtomSlot *atoms;       /* the same shape over atom keys; each key OWNED */
     size_t         atoms_cap;
@@ -91,7 +94,7 @@ static void css_px_form_table_finalizer(JSRuntime *rt, JSValue v)
     (void)rt;
     DCHECK(t != NULL, "a realm's form table was finalized with no record — its one mint attaches the record "
                       "before anything can collect");
-    for (i = 0; i < t->cap; i++) free(t->slot[i]);
+    for (i = 0; i < t->cap; i++) free(t->slot[i].form);
     free(t->slot);
     for (i = 0; i < t->atoms_cap; i++) free(t->atoms[i].key);
     free(t->atoms);
@@ -142,33 +145,38 @@ void css_length_free(void)
     g_css_px_form_table_class = 0;
 }
 
+/* `h` over the `n` bytes at `p`, a word at a time: every length the layout adds or compares is looked up by it. */
+static uint64_t css_px_hash(uint64_t h, const void *p, size_t n)
+{
+    const unsigned char *b = p;
+    uint64_t w;
+
+    for (; n >= sizeof w; b += sizeof w, n -= sizeof w) {
+        memcpy(&w, b, sizeof w);
+        h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 32;
+    }
+    if (n > 0) {
+        w = 0;
+        memcpy(&w, b, n);
+        h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 32;
+    }
+    return h;
+}
+
 /* A form's identity, over exactly the fields equality reads: the constant and each monomial's atom, exponents
    and coefficient, a zero of either sign hashed as one. */
 static uint64_t css_px_form_hash(const CssPxForm *f)
 {
-    uint64_t h = 1469598103934665603ull;
-    int i;
+    double k = f->c == 0.0 ? 0.0 : f->c;
+    uint64_t h = css_px_hash((uint64_t)f->n, &k, sizeof k);
 
-#define CSS_PX_HASH_BYTES(p_, n_)                                                    \
-    do {                                                                             \
-        const unsigned char *b_ = (const unsigned char *)(p_);                       \
-        size_t j_;                                                                   \
-        for (j_ = 0; j_ < (n_); j_++) h = (h ^ b_[j_]) * 1099511628211ull;           \
-    } while (0)
-#define CSS_PX_HASH_DOUBLE(d_)                                                       \
-    do {                                                                             \
-        double x_ = (d_) == 0.0 ? 0.0 : (d_);                                        \
-        CSS_PX_HASH_BYTES(&x_, sizeof x_);                                           \
-    } while (0)
-    CSS_PX_HASH_BYTES(&f->n, sizeof f->n);
-    CSS_PX_HASH_DOUBLE(f->c);
-    for (i = 0; i < f->n; i++) {
-        CSS_PX_HASH_BYTES(&f->m[i].atom, sizeof f->m[i].atom);
-        CSS_PX_HASH_BYTES(f->m[i].e, sizeof f->m[i].e);
-        CSS_PX_HASH_DOUBLE(f->m[i].k);
+    for (int i = 0; i < f->n; i++) {
+        k = f->m[i].k == 0.0 ? 0.0 : f->m[i].k;
+        h = css_px_hash(h ^ f->m[i].atom, f->m[i].e, sizeof f->m[i].e);
+        h = css_px_hash(h, &k, sizeof k);
     }
-#undef CSS_PX_HASH_DOUBLE
-#undef CSS_PX_HASH_BYTES
     return h;
 }
 
@@ -258,40 +266,51 @@ static CssPxFormTable *css_px_realm_table(JSContext *realm)
     return t;
 }
 
+/* The slot of `form`, or the empty one it goes in, in a table of `cap`. */
+static size_t css_px_form_slot(const CssPxFormSlot *slot, size_t cap, uint64_t hash, const CssPxForm *form)
+{
+    size_t i = hash & (cap - 1);
+
+    while (slot[i].form != NULL && !(slot[i].hash == hash && css_px_form_equal(slot[i].form, form))) i = (i + 1) & (cap - 1);
+    return i;
+}
+
 /* `realm`'s one copy of the known form `f`. */
 static const CssPxForm *css_px_form_intern(JSContext *realm, const CssPxForm *f)
 {
     LayoutJobCommit commit;
     CssPxFormTable *t;
-    size_t i;
+    uint64_t hash;
+    size_t i = 0, size;
 
     DCHECK(realm != NULL && f->known, "a form was interned with no realm to own it, or opaque");
     t = css_px_realm_table(realm);
-    for (i = css_px_form_hash(f) & (t->cap - 1); t->cap != 0 && t->slot[i]; i = (i + 1) & (t->cap - 1))
-        if (css_px_form_equal(t->slot[i], f)) return t->slot[i];
+    hash = css_px_form_hash(f);
+    if (t->cap != 0) {
+        i = css_px_form_slot(t->slot, t->cap, hash, f);
+        if (t->slot[i].form != NULL) return t->slot[i].form;
+    }
     /* The table is the realm's and outlives a layout job whose arithmetic grows it. */
     layout_job_commit_begin(&commit, NULL, NULL);
     if (2 * (t->n + 1) > t->cap) {
         size_t cap = t->cap ? 2 * t->cap : 64, j;
-        CssPxForm **grown = lexbor_calloc(cap, sizeof *grown);
+        CssPxFormSlot *grown = lexbor_calloc(cap, sizeof *grown);
 
         CHECK(grown != NULL, "css_length: OOM growing a realm's form table");
-        for (j = 0; j < t->cap; j++) {
-            if (t->slot[j] == NULL) continue;
-            for (i = css_px_form_hash(t->slot[j]) & (cap - 1); grown[i]; i = (i + 1) & (cap - 1)) {}
-            grown[i] = t->slot[j];
-        }
+        for (j = 0; j < t->cap; j++)
+            if (t->slot[j].form != NULL) grown[css_px_form_slot(grown, cap, t->slot[j].hash, t->slot[j].form)] = t->slot[j];
         free(t->slot);
         t->slot = grown;
         t->cap = cap;
+        i = css_px_form_slot(t->slot, t->cap, hash, f);
     }
-    for (i = css_px_form_hash(f) & (t->cap - 1); t->slot[i]; i = (i + 1) & (t->cap - 1)) {}
-    t->slot[i] = lexbor_malloc(sizeof *f);
-    CHECK(t->slot[i] != NULL, "css_length: OOM interning a form");
-    *t->slot[i] = *f;
+    size = offsetof(CssPxForm, m) + (size_t)f->n * sizeof f->m[0];
+    t->slot[i] = (CssPxFormSlot){ hash, lexbor_malloc(size) };
+    CHECK(t->slot[i].form != NULL, "css_length: OOM interning a form");
+    memcpy(t->slot[i].form, f, size);
     t->n++;
     layout_job_commit_end(&commit);
-    return t->slot[i];
+    return t->slot[i].form;
 }
 
 /* ---- the CSS pixel, and the environment fact it may derive from (see css_length.h) ------------------------ */
@@ -419,13 +438,7 @@ static int css_px_mono_cmp(const void *x, const void *y)
    of the function and not of this realm's number; a nested atom enters as its own digest, so a key is the size
    of one definition however deep definitions nest, and its digest is what another session names the atom by.
    Interned in the realm's table, since its operands are forms over that realm's facts. */
-static size_t css_px_atom_hash(const unsigned char *k, size_t n)
-{
-    size_t h = 1469598103934665603u, i;
-
-    for (i = 0; i < n; i++) h = (h ^ k[i]) * 1099511628211u;
-    return h;
-}
+static size_t css_px_atom_hash(const unsigned char *k, size_t n) { return (size_t)css_px_hash(n, k, n); }
 
 /* An atom's name as bytes: the fields the definition is made of, each at its own width, so two definitions
    share a name exactly when every field is bitwise equal. Composed in `inline_` and moved to the heap only if
@@ -765,7 +778,6 @@ static bool css_px_form_normal(CssPx *out, CssPxPoly *p, CssPxForm *f)
         css_px_key_end(&key);
         return false;
     }
-    memset(f, 0, sizeof *f);
     f->known = true;
     f->n = n;
     f->c = p->c;
@@ -924,55 +936,90 @@ static const struct { double lo, hi; } CSS_ENV_RANGE[CSS_ENV_FACT_COUNT] = {
 #undef CSS_ENV_FONT_FACT_RANGE
 };
 
-/* The bounds of `c + Σ m` over every world. An atom whose op states an enclosure is its recorded expansion, which
-   keeps the facts beneath it beside the form's other monomials and lets them cancel; an atom whose op states none
-   and survives the merge is a function the form cannot bound. */
-static void css_px_poly_range(JSContext *realm, double c, const CssPxMonomial *m, int n, double *lo, double *hi)
+/* One monomial of a sum whose coefficient is `k` there. */
+typedef struct { const CssPxMonomial *m; double k; } CssPxTerm;
+
+/* The bounds of `m` over every world with a coefficient of 1; it names no atom. */
+static void css_px_mono_range(const CssPxMonomial *m, double *lo, double *hi)
+{
+    static const unsigned char NONE[sizeof(uint64_t)];
+
+    *lo = *hi = 1.0;
+    for (int f = 0; f < CSS_ENV_FACT_COUNT; f++) {
+        if (f + (int)sizeof NONE <= CSS_ENV_FACT_COUNT && memcmp(m->e + f, NONE, sizeof NONE) == 0) {
+            f += (int)sizeof NONE - 1;
+            continue;
+        }
+        if (!m->e[f]) continue;
+        DCHECK(CSS_ENV_RANGE[f].lo >= 0.0, "a fact's range reaches below zero, so its monomials are not "
+                                           "monotone and their ranges are not their facts' products");
+        *lo *= pow(CSS_ENV_RANGE[f].lo, m->e[f]);
+        *hi *= pow(CSS_ENV_RANGE[f].hi, m->e[f]);
+    }
+}
+
+/* Adds `t` to `lo` and `hi`, the bounds of what it is a term of. */
+static void css_px_term_range(CssPxTerm t, double *lo, double *hi)
+{
+    double mlo, mhi;
+
+    css_px_mono_range(t.m, &mlo, &mhi);
+    *lo += t.k > 0.0 ? t.k * mlo : t.k * mhi;
+    *hi += t.k > 0.0 ? t.k * mhi : t.k * mlo;
+}
+
+/* The bounds of `c + Σ v` over every world. An atom whose op states an enclosure is its recorded expansion, which
+   keeps the facts beneath it beside the sum's other terms and lets them cancel; an atom whose op states none
+   and survives the merge is a function the sum cannot bound. */
+static void css_px_sum_range(JSContext *realm, double c, const CssPxTerm *v, int n, double *lo, double *hi)
 {
     CssPxExpansion x = { NULL, 0, 0, c, 0.0, 0.0 };
     const CssPxFormTable *t = css_px_realm_table(realm);
-    int i, f;
+    bool enclosed = false, bounded = true;
+    int i;
 
-    for (i = 0; i < n; i++) css_px_expansion_term(&x, t, &m[i], m[i].k);
-    css_px_expansion_merge(&x);
-    *lo = x.c + x.ilo;
-    *hi = x.c + x.ihi;
-    for (i = 0; i < x.n; i++) {
-        double k = x.m[i].k, mlo = 1.0, mhi = 1.0;
-
-        if (x.m[i].atom) {
-            *lo = -INFINITY;
-            *hi = INFINITY;
-            break;
-        }
-        for (f = 0; f < CSS_ENV_FACT_COUNT; f++) {
-            if (!x.m[i].e[f]) continue;
-            DCHECK(CSS_ENV_RANGE[f].lo >= 0.0, "a fact's range reaches below zero, so its monomials are not "
-                                               "monotone and their ranges are not their facts' products");
-            mlo *= pow(CSS_ENV_RANGE[f].lo, x.m[i].e[f]);
-            mhi *= pow(CSS_ENV_RANGE[f].hi, x.m[i].e[f]);
-        }
-        *lo += k > 0.0 ? k * mlo : k * mhi;
-        *hi += k > 0.0 ? k * mhi : k * mlo;
+    for (i = 0; i < n; i++) {
+        if (v[i].m->atom == 0) continue;
+        if (t->atom_defs[v[i].m->atom - 1].enc.enclosed) enclosed = true;
+        else bounded = false;
     }
+    if (enclosed) {
+        for (i = 0; i < n; i++) css_px_expansion_term(&x, t, v[i].m, v[i].k);
+        css_px_expansion_merge(&x);
+        n = x.n;
+        for (bounded = true, i = 0; i < n; i++) bounded = bounded && x.m[i].atom == 0;
+    }
+    *lo = bounded ? x.c + x.ilo : -INFINITY;
+    *hi = bounded ? x.c + x.ihi : INFINITY;
+    for (i = 0; bounded && i < n; i++) css_px_term_range(enclosed ? (CssPxTerm){ &x.m[i], x.m[i].k } : v[i], lo, hi);
     free(x.m);
 }
 
-/* The bounds of `a - b` over every world, both operands known. */
+/* The bounds of `a - b` over every world, both operands known. The difference is a question and not a length, so it is given no
+   interned form: both forms' monomials are in one order, and are taken together. */
 static void css_px_diff_range(CssPx a, CssPx b, double *lo, double *hi)
 {
-    CssPx d;
+    CssPxTerm v[2 * CSS_PX_FORM_MAX];
+    const int na = a.env != CSS_ENV_NONE ? a.form->n : 0, nb = b.env != CSS_ENV_NONE ? b.form->n : 0;
+    int i = 0, j = 0, n = 0;
 
     /* Forms are interned, so one form is one pointer and the difference is zero in every world. */
     if (a.env != CSS_ENV_NONE && a.form == b.form) {
         *lo = *hi = 0.0;
         return;
     }
-    d = css_px_sub(a, b);
-    *lo = *hi = css_px_form_c(d);
-    if (d.env == CSS_ENV_NONE) return;
-    DCHECK(d.form->known, "the difference of two known lengths has an opaque form");
-    css_px_poly_range(d.realm, d.form->c, d.form->m, d.form->n, lo, hi);
+    while (i < na || j < nb) {
+        const int order = i == na ? 1 : j == nb ? -1 : css_px_mono_cmp(&a.form->m[i], &b.form->m[j]);
+        const CssPxTerm t = order < 0 ? (CssPxTerm){ &a.form->m[i], a.form->m[i].k }
+                          : order > 0 ? (CssPxTerm){ &b.form->m[j], -b.form->m[j].k }
+                                      : (CssPxTerm){ &a.form->m[i], a.form->m[i].k - b.form->m[j].k };
+
+        i += order <= 0;
+        j += order >= 0;
+        if (t.k != 0.0) v[n++] = t;
+    }
+    *lo = *hi = css_px_form_c(a) - css_px_form_c(b);
+    if (n > 0) css_px_sum_range(a.env != CSS_ENV_NONE ? a.realm : b.realm, *lo, v, n, lo, hi);
 }
 
 /* css-values-4 §10.9.2 Infinities, NaN, and Signed Zero: "When comparing 0⁺ and 0⁻, 0⁻ is less than 0⁺". C

@@ -376,7 +376,7 @@ static void engine_parse_begin(QjsPendingDocument *p, const char *html, size_t h
        parent encoding: §13.2.3.2's container-document step is for a document whose navigable has a parent, and
        this is the instance's root; the child navigable's entry passes its container's. */
     p->encoding = document_load_decode(&p->decoded, &p->decoded_n, response_headers, html, html_n,
-                                       /*parent_encoding*/-1);
+                                       document_load_type_of(&p->computed) == DOC_LOAD_XML, /*parent_encoding*/-1);
     p->dom = dom_document_create();
     CHECK(p->dom != NULL, "the document allocation failed");
     /* Shared: this is the active document, whose tree is the baseline every flow reads, so §13.2.6's writes are
