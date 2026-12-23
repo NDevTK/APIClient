@@ -115,7 +115,8 @@ struct LayoutJob {
     size_t    emits;     /* rules its author origin's emission may still write in this activation */
     int64_t   work_end;     /* the count of the thread's work (engine_thread_work) at which a resting drive's activation has spent its own */
     bool      resting;   /* a resting drive is open, as the job's outermost */
-    bool      undrained; /* …and its begin spent an allowance computing the last activation's questions */
+    bool      undrained; /* …and its begin spent an allowance computing the last activation's questions, or the styles a restyle
+                            let go */
     LjSlot   *memo;
     LayoutAnswer **answers;   /* chunks of LJ_ANSWER_CHUNK answers, owned */
     size_t    answer_chunks, answer_cap, answer_used;
@@ -522,11 +523,11 @@ void layout_job_release(LayoutJob *job)
     *slot = job;
 }
 
-void layout_job_restyled(LayoutJob *job)
+void layout_job_restyled(LayoutJob *job, lxb_dom_element_t *el)
 {
     DCHECK(job != g_entered && job->left && job->n == 0,
            "a layout job was restyled that is entered or holds a question; a flow keeps one with neither");
-    css_cascade_record_restyle(&job->cascade);
+    css_cascade_record_restyle(&job->cascade, el);
     flow_placement_record_restyled(&job->placement);
     job->inputs = lj_inputs_now();
 }
@@ -792,7 +793,7 @@ bool layout_job_drive_begin_resting(LayoutJobDrive *d)
     job->emits = rest_unit_items(REST_UNIT_CASCADE_EMITS);
     job->work_end = engine_thread_work() + (int64_t)rest_unit_items(REST_UNIT_LAYOUT_WORK);
     job->resting = true;
-    job->undrained = !block_flow_drive_deferred(d);
+    job->undrained = !(block_flow_drive_deferred(d) && cssom_restyled_ask());
     return !job->undrained;
 }
 

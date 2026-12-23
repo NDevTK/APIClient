@@ -2526,6 +2526,9 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
 void  flow_running_cascade_written(void);
 /* The same of an input no answer of layout's reads: the layout the flow keeps stays, its styles let go. */
 void  flow_running_cascade_ink_written(void);
+/* A value of `el`'s effect stack that no answer of layout's reads was written: a layout input, which starts no style change
+   event. The layout the flow keeps stays, and the styles of `el` and of what is below it in the flat tree are let go. */
+void  flow_running_effect_ink_written(lxb_dom_element_t *el);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
 /* The slot the running flow keeps its layout in, NULL with no flow running; its layout freed; and a write to what
    layout reads beside the cascade, which counts and frees it. A write to a cascade input frees it too. */

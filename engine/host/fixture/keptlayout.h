@@ -40,6 +40,21 @@ static const char HTML_KEPTSTATE[] =
            "}"
            "k[2].focus(); t = e.getBoundingClientRect().top; k[1].focus();"
            "fetch('/api/keptstate?s=' + s + '&c=' + c + '&t=' + t + '&u=' + e.getBoundingClientRect().top);");
+/* keptanim: an animation of a colour is moved on twenty times, and the box is read off the layout kept while the element and what
+   inherits from it have the new colour each time; then one of a margin moves the box. */
+static const char HTML_KEPTANIM[] =
+    "<div id=k style='position:absolute'><i id=in>1</i></div>"
+    KL_DOC("var k = document.getElementById('k'), n = document.getElementById('in'), c = 0, t, a, b;"
+           "a = k.animate([{ color: 'rgb(0, 0, 0)' }, { color: 'rgb(200, 0, 0)' }], { duration: 100, fill: 'both' }); a.pause();"
+           "for (; i < 20; i++) {"
+           "  a.currentTime = i * 5; s += e.getBoundingClientRect().top;"
+           "  c += getComputedStyle(n).color === 'rgb(' + i * 10 + ', 0, 0)' ? 1 : 0;"
+           "  c += getComputedStyle(k).color === 'rgb(' + i * 10 + ', 0, 0)' ? 1 : 0;"
+           "}"
+           "b = e.animate([{ marginTop: '0px' }, { marginTop: '40px' }], { duration: 100, fill: 'both' }); b.pause();"
+           "b.currentTime = 50; t = e.getBoundingClientRect().top; b.cancel(); a.cancel();"
+           "c += getComputedStyle(n).color === 'rgb(0, 0, 0)' ? 1 : 0;"
+           "fetch('/api/keptanim?s=' + s + '&c=' + c + '&t=' + t + '&u=' + e.getBoundingClientRect().top);");
 #undef KL_DOC
 #undef KL_ROW
 #undef KL_4

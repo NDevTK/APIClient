@@ -75,6 +75,8 @@ bool animation_moves_style(JSContext *ctx, JSValueConst animation);
    record says, so the element shows something else: false through a delay, a plateau between two keyframes, a step of an
    easing and a fill. */
 bool animation_sample(JSContext *ctx, JSValueConst animation);
+/* The values `animation`'s effect gives its target were written, and a frame is owed that shows them where `shown`. */
+void animation_effect_written(JSContext *ctx, JSValueConst animation, bool shown);
 /* Can an update animations and send events that services this animation run the page's code: a listener on it, a
    reaction on a promise it would settle, or CSS animation events on its owning element's path? */
 bool animation_runs_page_code(JSContext *ctx, JSValueConst animation);
