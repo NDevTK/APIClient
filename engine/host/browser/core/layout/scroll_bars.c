@@ -288,6 +288,15 @@ bool scroll_bars_measure_begin(ScrollBarsMeasure *m, lxb_dom_element_t *el)
     return true;
 }
 
+bool scroll_bars_are_tried(lxb_dom_element_t *el)
+{
+    SbStyle style;
+
+    if (!sb_is_container(el)) return false;
+    style = sb_style(el, false);
+    return (style.asks.x || style.asks.y) && sizing_context_tries(lxb_dom_interface_node(el));
+}
+
 void scroll_bars_measure_end(ScrollBarsMeasure *m)
 {
     if (m->entered) sizing_context_try_end(m->outer);

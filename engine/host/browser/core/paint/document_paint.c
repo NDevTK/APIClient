@@ -192,7 +192,7 @@ static void dp_window_bars(DocumentPaintFrame *f)
     const double scroll[2] = { viewport_window_scroll(f->ctx, false), viewport_window_scroll(f->ctx, true) };
     ScrollbarSet bars;
 
-    LAYOUT_READ(paint_layer_scrollbars_ask(NULL, doc, window, &bars));
+    LAYOUT_READ(paint_layer_scrollbars_ask(NULL, doc, window, false, &bars));
     scrollable_area_paint(&f->dl, &bars, (DisplayState){ 0, 0 }, 0, scroll, css_element_color_scheme(f->root) == CSS_COLOR_SCHEME_DARK);
 }
 

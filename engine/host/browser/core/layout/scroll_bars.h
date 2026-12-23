@@ -51,6 +51,9 @@ typedef struct { CssPx room; uint32_t outer; bool entered; } ScrollBarsMeasure;
 bool scroll_bars_measure_begin(ScrollBarsMeasure *m, lxb_dom_element_t *el);
 void scroll_bars_measure_end(ScrollBarsMeasure *m);
 
+/* Whether the current context finds out the bars of `el`, a question the computation asks. */
+bool scroll_bars_are_tried(lxb_dom_element_t *el);
+
 /* The body of LAYOUT_Q_SCROLL_BARS (core/layout/layout_job.h's LayoutBody). */
 bool scroll_bars_question_run(LayoutQuestion q, LayoutAnswer *a);
 /* What the job has found of one bar of `of`, an element or a document's node, in the current context; false where it has not. And
