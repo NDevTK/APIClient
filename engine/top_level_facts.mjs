@@ -84,6 +84,7 @@ function statement(url, creationSandboxFlags) {
     frameOwner: '-,-',   // HTML §15.3.2: a document nothing embeds has no container frame element
     creationSandboxFlags,
     aboutBaseUrl: '',   // HTML §7.4.5: a document created from a response has none
+    referrer: '-',   // no document navigated to it (qjs_init)
   };
 }
 
