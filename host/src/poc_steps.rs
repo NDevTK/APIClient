@@ -265,10 +265,10 @@ mod tests {
             {"kind":"message","target":"window","type":"message","route":"opener"},
             {"kind":"scroll","target":"document","type":"scroll"},
             {"kind":"input","target":"#q","type":"change"}]"##;
-        let attack = r#"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
+        let attack = r##"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
             {"step":"open","address":"https://v.test/#p"},
             {"step":"post","route":"opener","origin":"https://a.test","originOwned":"attacker-site",
-             "data":{"k":1},"frames":["#f"],"after":1}]"#;
+             "data":{"k":1},"frames":["#f"],"after":1}]"##;
         let s = steps(Some(acts), Some(attack)).unwrap();
         assert_eq!(
             texts(&s),
