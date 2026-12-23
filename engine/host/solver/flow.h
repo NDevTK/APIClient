@@ -17,6 +17,7 @@
 #include <stdint.h>   /* int64_t: lifetime counts are 64-bit because `long` is 32 bits in wasm */
 #include <lexbor/dom/dom.h>
 
+#include "solver/person_gesture.h"
 #include "core/dom/element_table.h"
 #include "quickjs.h"
 #include "solver/world.h"
@@ -724,6 +725,7 @@ typedef struct Flow {
        rebuild drops them, since its replay records each again at the rung it re-reaches. */
     struct FlowAct *recipe_acts;
     int             recipe_acts_n;
+    PersonGestures  gestures;   /* the person's of them as an act list states them, in an exploring session; owned the same way */
     /* The person's acts this path performs as recorded inputs (solver/act_replay.h). */
     PersonPath person;
     /* solver/act_replay.c's reading of this path's reply trail for relayed act `act_seen_for - 1` (0 for none): the

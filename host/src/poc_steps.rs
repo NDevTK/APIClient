@@ -87,6 +87,11 @@ fn in_frame(step: &Value) -> String {
     }
 }
 
+/// Field `name` of what the window relayed of an act of the person's.
+fn detail<'a>(o: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+    o.get("detail")?.get(name)
+}
+
 /// The step an act of the `acts` array states, or None for a message act, which is the attacker's post.
 fn act_step(act: &Value) -> Option<Step> {
     let raw = || Step {
@@ -135,6 +140,38 @@ fn act_step(act: &Value) -> Option<Step> {
         }
         // engine.c's OPEN_AGAIN_ACT: the attacker's page opens the address only with transient activation.
         "open" => person("Click the attacker's page: its click opens the address again".to_owned()),
+        // person_gesture.c: what the person did in the visit the solver ran again.
+        "keys" => person(format!(
+            "Type {} into {at}",
+            get(o, "text").unwrap_or_default()
+        )),
+        "wheel" => person(format!("Scroll {at} with the wheel")),
+        "traverse" => person(
+            if detail(o, "delta").and_then(Value::as_i64) < Some(0) {
+                "Go back"
+            } else {
+                "Go forward"
+            }
+            .to_owned(),
+        ),
+        "fragment" => person(format!(
+            "Go to {} from the address field",
+            detail(o, "url").map(text).unwrap_or_default()
+        )),
+        "command" => person(format!(
+            "Use the {} command",
+            detail(o, "command").map(text).unwrap_or_default()
+        )),
+        "resize" => person("Resize the window".to_owned()),
+        "navigate" | "leave" | "quit" => person("Leave the page".to_owned()),
+        "unload-prompt" => person(
+            if detail(o, "confirmed") == Some(&Value::Bool(true)) {
+                "Choose Leave when the page asks"
+            } else {
+                "Choose Stay when the page asks"
+            }
+            .to_owned(),
+        ),
         _ => match cause(&kind, &get(o, "type").unwrap_or_default(), &at) {
             Some(t) => person(t),
             None => Some(raw()),
@@ -351,6 +388,18 @@ mod tests {
             ]
         );
         assert_eq!(steps(Some("not json"), None), None);
+        let did = |act: &str| steps(Some(&format!("[{act}]")), None).unwrap().remove(0);
+        assert_eq!(
+            did(r##"{"kind":"keys","target":"#q","text":"ab<Enter>","by":"person"}"##).text,
+            "Type ab<Enter> into the element #q"
+        );
+        assert_eq!(
+            did(r#"{"kind":"traverse","target":"window","detail":{"delta":-1},"by":"person"}"#),
+            Step {
+                actor: Actor::Person,
+                text: "Go back".to_owned()
+            }
+        );
         let onward = |window: &str| {
             let act = format!(
                 r#"[{{"kind":"open","target":"address","address":"https://v.test/b","window":"{window}"}}]"#
