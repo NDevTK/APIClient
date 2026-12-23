@@ -66,7 +66,7 @@ async function session() {
   const code = await new Promise((r) => host.on('close', (c, sig) => r(sig || c)));
   clearTimeout(stop);
   const said = (mark) => err.split('\n').filter((l) => l.includes(mark));
-  return { code, err, widths, moved, resumed: said('@RESIDUE').length, waited: said('@PARKSTORETAKEN').length,
+  return { code, err, widths, moved, pages: said('@PAGE'), resumed: said('@RESIDUE').length, waited: said('@PARKSTORETAKEN').length,
            lost: said('@INSTANCEGONE').concat(said('@E ')).map((l) => l.slice(0, 400)) };
 }
 
@@ -89,6 +89,7 @@ runs.forEach((r, k) => {
   // The panel takes room from the page and the window shrinks, so the page saw two widths.
   rows.push([`${name}'s page saw the panel open and the window resized`, new Set(r.widths).size === 2,
              `widths ${JSON.stringify(r.widths)}`]);
+  rows.push([`${name} shows the linked page`, r.pages.length === 1 && r.pages[0].includes('/linked"'), r.pages.join('; ')]);
   rows.push([`${name}'s linked page saw the mouse move`, r.moved === 1, `${r.moved} request(s)`]);
   rows.push([k === 0 ? `${name} resumes nothing` : `${name} resumes the last one's solving`, (r.resumed > 0) === (k > 0),
              `${r.resumed} residue(s)`]);

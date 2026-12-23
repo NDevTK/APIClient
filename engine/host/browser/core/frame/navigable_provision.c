@@ -9,6 +9,7 @@
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 #include "core/frame/navigable_provision.h"
+#include "core/frame/session_history.h"
 #include "core/frame/remote_object.h"
 #include "core/frame/viewport.h"
 #include "core/frame/window_proxy.h"
@@ -27,6 +28,7 @@ enum {
     COMMIT_URL,          /* the address the incoming Document is at */
     COMMIT_ORIGIN,       /* its origin, as origin_id's handle: an opaque origin does not survive a serialization */
     COMMIT_NAVIGATION,   /* §7.4.2.2's navigationId */
+    COMMIT_HANDLING,     /* its historyHandling */
     COMMIT_N
 };
 
@@ -94,6 +96,23 @@ static int commit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **ou
     if (window_proxy_ongoing_navigation(proxy) != commit_u32(ctx, s, COMMIT_NAVIGATION) ||
         window_proxy_browsing_context_null(ctx, proxy))
         return JS_STEP_DONE;
+    /* The presented traversable's Document is unloaded before the navigable moves on (window_proxy_go_to_successor). */
+    if (window_proxy_materialized(proxy) && engine_presents(window_proxy_realm(ctx, proxy))) {
+        const char *handling = JS_ToCString(ctx, JS_StepClosureData(&s->hdr, COMMIT_HANDLING));
+
+        CHECK(handling != NULL, "navigable_provision: OOM reading a navigation's history handling");
+        if (kind == NAVIGABLE_COMMIT_TO_PEER) {
+            const char *url = JS_ToCString(ctx, JS_StepClosureData(&s->hdr, COMMIT_URL));
+
+            CHECK(url != NULL, "navigable_provision: OOM reading the incoming Document's address");
+            window_proxy_succeeded_by_peer(ctx, proxy, incoming, url, origin_by_id(commit_u32(ctx, s, COMMIT_ORIGIN)));
+            JS_FreeCString(ctx, url);
+        }
+        session_history_document_left(ctx, handling, incoming);
+        JS_FreeCString(ctx, handling);
+        window_proxy_navigation_ended(proxy, commit_u32(ctx, s, COMMIT_NAVIGATION));
+        return JS_STEP_DONE;
+    }
     if (kind == NAVIGABLE_COMMIT_SWAP) {
         /* §7.1.3.2 step 10's note: "browsingContext will not be used by the new Document that we are about to
            create". Per flow, through the WindowProxy record's capture. */
@@ -140,7 +159,8 @@ void navigable_provision_forget(void)
 }
 
 void navigable_provision_ask(JSContext *ctx, JSValueConst proxy, NavigableCommit commit, const char *op,
-                             uint32_t incoming, const char *url, const Origin *origin, uint32_t navigation_id)
+                             uint32_t incoming, const char *url, const Origin *origin, uint32_t navigation_id,
+                             const char *handling)
 {
     JSValue data[COMMIT_N], deliver;
 
@@ -156,7 +176,9 @@ void navigable_provision_ask(JSContext *ctx, JSValueConst proxy, NavigableCommit
     data[COMMIT_URL] = JS_NewString(ctx, url);
     data[COMMIT_ORIGIN] = JS_NewUint32(ctx, origin_id(origin));
     data[COMMIT_NAVIGATION] = JS_NewUint32(ctx, navigation_id);
-    CHECK(!JS_IsException(data[COMMIT_URL]), "navigable_provision: OOM capturing the incoming Document's address");
+    data[COMMIT_HANDLING] = JS_NewString(ctx, handling);
+    CHECK(!JS_IsException(data[COMMIT_URL]) && !JS_IsException(data[COMMIT_HANDLING]),
+          "navigable_provision: OOM capturing the incoming Document's address");
     deliver = JS_NewStepClosure(ctx, g_commit_stepid, 1, COMMIT_N, data);
     CHECK(!JS_IsException(deliver), "navigable_provision: the provision's delivery could not be allocated");
     for (int i = 0; i < COMMIT_N; i++) JS_FreeValue(ctx, data[i]);

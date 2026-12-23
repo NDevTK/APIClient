@@ -1244,7 +1244,7 @@ static void sh_apply_history_step_done(JSContext *ctx, const char *navigation_ty
     rec_set_uint(ctx, trec, SH_R_STEP, step);
     JS_FreeValue(ctx, trec);
     sh_set_length_and_index(ctx, step);
-    if (engine_presented()) sh_notify_applied(ctx, navigation_type, begin, step);
+    if (engine_presents(sh_traversable_realm(ctx))) sh_notify_applied(ctx, navigation_type, begin, step);
 }
 
 static int sh_apply_history_step_finish(JSContext *ctx, JSStepHdr *hdr, SessionHistoryApply *a, JSValue in,
@@ -2334,6 +2334,31 @@ static void js_sh_traverse_visit(JSContext *ctx, void *st, JSStepVisit *v)
     navigate_event_fire_work_visit(ctx, &s->fire, v);
 }
 
+/* Whether the traversable's active Document made the entry at `step`. */
+static bool sh_step_is_held(JSContext *ctx, uint32_t step)
+{
+    JSContext *top = sh_traversable_realm(ctx);
+    JSValue e = sh_target_history_entry(top, step);
+    const bool held = JS_IsObject(e);
+
+    JS_FreeValue(top, e);
+    return held;
+}
+
+/* The page's own traversal of the presented traversable by `delta`, to no entry its Document holds, stated to the zone
+   (`history.go`). */
+static void sh_notify_elsewhere(JSContext *ctx, int32_t delta)
+{
+    char number[16];
+    const char *const fields[] = { number };
+    char *op;
+
+    snprintf(number, sizeof number, "%d", (int)delta);
+    op = engine_notice_build("history.go", fields, sizeof fields / sizeof fields[0]);
+    engine_host_notify(ctx, op);
+    free(op);
+}
+
 /* Whether the traversal's step changes navigable `nav`, whose realm is `*prealm` then: its target entry is not its active
    one. False for one this agent no longer holds, and for one with no entry at that step (sh_target_history_entry). */
 static bool sh_traverse_changes(JSContext *ctx, JSValueConst nav, uint32_t step, JSContext **prealm)
@@ -2353,27 +2378,31 @@ static bool sh_traverse_changes(JSContext *ctx, JSValueConst nav, uint32_t step,
 
 /* §7.4.6.1 step 3: whether the initiator may navigate every navigable the step changes. A script's traversal carries its
    document's source snapshot params as the job's last three arguments (sh_traverse_callee), the browser UI's none. */
-static bool sh_traverse_initiator_allowed(JSContext *ctx, const SHTraverseState *s)
+static bool sh_traverse_initiator_may(JSContext *ctx, const SHTraverseState *s, JSValueConst nav)
 {
     JSValueConst source = step_arg(&s->hdr, 2);
-    uint32_t flags, n = list_len(ctx, s->navigables), i;
-    bool allowed = true;
+    uint32_t flags;
 
     if (JS_IsNull(source)) return true;
     JS_ToUint32(ctx, &flags, step_arg(&s->hdr, 3));
+    switch (navigation_sandboxing_allowed_from(ctx, source, (SandboxFlags)flags, nav)) {
+    case NAVIGATION_SANDBOXING_ALLOWED: return true;
+    case NAVIGATION_SANDBOXING_DISALLOWED: return false;
+    case NAVIGATION_SANDBOXING_ASK_ACTIVATION: break;
+    }
+    return navigation_sandboxing_flags_allow((SandboxFlags)flags, JS_ToBool(ctx, step_arg(&s->hdr, 4)));
+}
+
+static bool sh_traverse_initiator_allowed(JSContext *ctx, const SHTraverseState *s)
+{
+    uint32_t n = list_len(ctx, s->navigables), i;
+    bool allowed = true;
+
     for (i = 0; i < n && allowed; i++) {
         JSValue nav = JS_GetPropertyUint32(ctx, s->navigables, i);
         JSContext *realm;
 
-        if (sh_traverse_changes(ctx, nav, s->target, &realm)) {
-            switch (navigation_sandboxing_allowed_from(ctx, source, (SandboxFlags)flags, nav)) {
-            case NAVIGATION_SANDBOXING_ALLOWED: break;
-            case NAVIGATION_SANDBOXING_DISALLOWED: allowed = false; break;
-            case NAVIGATION_SANDBOXING_ASK_ACTIVATION:
-                allowed = navigation_sandboxing_flags_allow((SandboxFlags)flags, JS_ToBool(ctx, step_arg(&s->hdr, 4)));
-                break;
-            }
-        }
+        allowed = !sh_traverse_changes(ctx, nav, s->target, &realm) || sh_traverse_initiator_may(ctx, s, nav);
         JS_FreeValue(ctx, nav);
     }
     return allowed;
@@ -2424,9 +2453,12 @@ static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         s->involvement = (uint8_t)involvement;
         DCHECK(delta != 0, "§7.4.3's traversal job was enqueued with a delta of 0 — §7.2.5's delta traverse "
                            "step 4 answers that with a RELOAD and returns before it ever reaches §7.4.3");
-        if (!sh_resolve_delta(ctx, delta, &target)) {
-            /* STEP 4.4: "if allSteps[targetStepIndex] does not exist, then ABORT THESE STEPS." `back()` at the
-               first entry and `forward()` at the last both land here, and both are no-ops in every browser. */
+        if (!sh_resolve_delta(ctx, delta, &target) || !sh_step_is_held(ctx, target)) {
+            /* STEP 4.4: "if allSteps[targetStepIndex] does not exist, then ABORT THESE STEPS." A step another Document
+               of the traversable made is one the zone knows, which keeps a presented traversable's entries. */
+            if (engine_presents(sh_traversable_realm(ctx)) &&
+                sh_traverse_initiator_may(ctx, s, document_window_proxy(sh_traversable_realm(ctx))))
+                sh_notify_elsewhere(ctx, delta);
             JS_FreeValue(ctx, cb_result);
             return JS_STEP_DONE;
         }
@@ -2766,10 +2798,11 @@ static void session_history_install_realm(JSContext *ctx)
 /* The step of a Document's first entry. A traversable's is 0; a child navigable's is its parent's target entry's
    (§7.3.1.3 "Child navigables"' create a new child navigable), and a Document that replaces another in one takes that
    one's active entry's. Never past the traversable's step: one created past it is shown at it.
-   Named residual. Not covered: a navigation of a navigable that has a Document, which is a push of a new step and
-   keeps the entries before it. Next diff builds: the outgoing entries and the history handling handed to this install
-   with §7.4.6.1's cross-document arm, which a traversal back to them needs. Absence shows as: `history.length` not
-   growing when a page or a frame of it navigates. */
+   Named residual. Not covered: a frame's navigation, which is a push of a new step and keeps the entries before it, and
+   the entries a traversable's earlier Documents made (session_history_follow_document). Next diff builds: the outgoing
+   entries handed to this install with §7.4.6.1's cross-document arm, which a traversal back to them needs. Absence
+   shows as: `history.length` not growing when a frame navigates, and a solving path ending at a `history.back()` to
+   the Document before. */
 static uint32_t sh_first_entry_step(JSContext *ctx)
 {
     JSValueConst nav = document_window_proxy(ctx);
@@ -2856,6 +2889,22 @@ void session_history_install_document(JSContext *ctx)
     JS_FreeValue(ctx, rec);
 }
 
+void session_history_follow_document(JSContext *ctx, JSContext *outgoing, const char *handling)
+{
+    JSValue from = sh_record(outgoing), rec = sh_record(ctx), entry = sh_active_entry(ctx);
+    const bool push = !strcmp(handling, "push");
+    const uint32_t step = rec_uint(outgoing, from, SH_R_STEP) + (push ? 1 : 0);
+
+    DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)) && session_history_entry_count(ctx) == 1,
+           "a traversable's Document followed another as a frame's, or with entries of its own");
+    rec_set_uint(ctx, rec, SH_R_STEPS, push ? step + 1 : rec_uint(outgoing, from, SH_R_STEPS));
+    rec_set_uint(ctx, rec, SH_R_STEP, step);
+    rec_set_uint(ctx, entry, SH_E_STEP, step);
+    JS_FreeValue(ctx, entry);
+    JS_FreeValue(ctx, rec);
+    JS_FreeValue(outgoing, from);
+}
+
 void session_history_new_document_activated(JSContext *ctx)
 {
     JSValue for_nav, active;
@@ -2877,6 +2926,26 @@ void session_history_new_document_activated(JSContext *ctx)
     navigation_initialize_entries(ctx, for_nav, active);
     JS_FreeValue(ctx, active);
     JS_FreeValue(ctx, for_nav);
+}
+
+void session_history_document_navigated(JSContext *ctx, const char *handling)
+{
+    const char *const fields[] = { handling, world_doc_name(document_doc(ctx)), document_url(ctx) };
+    char *op;
+
+    if (!engine_presents(ctx)) return;
+    op = engine_notice_build("history.load", fields, sizeof fields / sizeof fields[0]);
+    engine_host_notify(ctx, op);
+    free(op);
+}
+
+void session_history_document_left(JSContext *ctx, const char *handling, uint32_t incoming)
+{
+    const char *const fields[] = { handling, world_doc_name(incoming) };
+    char *op = engine_notice_build("history.leave", fields, sizeof fields / sizeof fields[0]);
+
+    engine_host_notify(ctx, op);
+    free(op);
 }
 
 void session_history_init(JSContext *ctx)

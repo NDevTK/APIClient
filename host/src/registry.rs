@@ -16,7 +16,7 @@ use url::Url;
 use fetch_metadata::Origin;
 
 use apiclient_zone::document_name::name_parent;
-use apiclient_zone::egress_policy::Role;
+use apiclient_zone::egress_policy::{DocRecord, Role};
 
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_url};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
@@ -243,20 +243,34 @@ impl Registry {
         self.instances.get(&id).map(|i| i.group)
     }
 
-    /// The instance a document seated under exactly the name `name` is in, if one is.
-    pub fn seated(&self, name: &str) -> Option<InstanceId> {
-        self.instances
-            .iter()
-            .find(|(_, i)| i.documents.iter().any(|d| d.record.name == name))
-            .map(|(id, _)| *id)
-    }
-
-    /// `seated` within browsing context group `group`, whose document names are unique within it.
+    /// The instance a document of browsing context group `group` seated under exactly the name `name` is in, if one is; a
+    /// name is unique within its group only.
     pub fn seated_in(&self, group: GroupId, name: &str) -> Option<InstanceId> {
         self.instances
             .iter()
             .find(|(_, i)| i.group == group && i.documents.iter().any(|d| d.record.name == name))
             .map(|(id, _)| *id)
+    }
+
+    /// A path of `group` made the document `name` again, under `record`: false where none of that name is seated. The
+    /// paths of one instance share the document's name and so its record, which holds only the marks each of them has.
+    pub fn reached_again(&mut self, group: GroupId, name: &str, record: DocRecord) -> bool {
+        let seated = self
+            .instances
+            .values_mut()
+            .filter(|i| i.group == group)
+            .flat_map(|i| &mut i.documents)
+            .find(|d| d.record.name == name);
+        let Some(d) = seated else {
+            return false;
+        };
+        let held = &mut d.record.record;
+        *held = DocRecord {
+            reach: held.reach.min(record.reach),
+            driven: held.driven && record.driven,
+            pinned: held.pinned && record.pinned,
+        };
+        true
     }
 
     /// The instance holding the document `name`: the one a document seated under that name, or under the
@@ -318,6 +332,12 @@ impl Registry {
                 minted: BTreeMap::new(),
             },
         );
+    }
+
+    /// The agent cluster `cluster` of `group` is held by no instance any more: the next document of it is seated in a
+    /// new one.
+    pub fn release_cluster(&mut self, group: GroupId, cluster: &AgentClusterKey) {
+        self.clusters.remove(&(group, cluster.clone()));
     }
 
     /// The origin instance `id`'s documents are of; None for an id the registry does not hold.
@@ -403,12 +423,6 @@ impl Registry {
             .flat_map(|i| &i.documents)
     }
 
-    /// The name of instance `id`'s first document, the one its qjs_paint paints.
-    pub fn first_document(&self, id: InstanceId) -> Option<&str> {
-        let i = self.instances.get(&id)?;
-        i.documents.first().map(|d| d.record.name.as_str())
-    }
-
     /// The zone's record an asking document of instance `id` is judged by: a document seated in that instance,
     /// or the nearest one it was minted from (solver/world.c's world_mint_doc names a document
     /// `<creator>.<ordinal>-<sixteen hex digits>`). None for a name no document of the instance accounts for,
@@ -428,7 +442,9 @@ impl Registry {
     /// not a document the zone seated.
     pub fn mintable(&self, id: InstanceId, name: &str) -> bool {
         name_parent(name).is_some_and(|p| self.asker(id, p).is_some())
-            && self.seated(name).is_none()
+            && self
+                .group(id)
+                .is_some_and(|g| self.seated_in(g, name).is_none())
     }
 
     /// Instance `id`'s fetch for the document `name` it minted was answered with a response of `origin` whose
@@ -544,7 +560,9 @@ impl Registry {
                     ..
                 }) => return Ok(o.clone()),
                 Some(_) => {}
-                None if self.seated(n).is_some() => return Err("blocked-asker:opener-elsewhere"),
+                None if self.seated_in(inst.group, n).is_some() => {
+                    return Err("blocked-asker:opener-elsewhere");
+                }
                 None => {}
             }
             n = name_parent(n).ok_or("blocked-asker:opener-unprovisioned")?;
@@ -614,8 +632,8 @@ mod tests {
         // Another instance's documents answer nothing for this one.
         assert!(r.asker(InstanceId(2), "d1").is_none());
         assert_eq!(r.holder("d1.3-0123456789abcdef"), Some(InstanceId(1)));
-        assert_eq!(r.seated("d1.3-0123456789abcdef"), None);
-        assert_eq!(r.seated("d1"), Some(InstanceId(1)));
+        assert_eq!(r.seated_in(g, "d1.3-0123456789abcdef"), None);
+        assert_eq!(r.seated_in(g, "d1"), Some(InstanceId(1)));
         assert_eq!(r.holder("d2"), None);
         assert_eq!(r.cluster(g, &k), Some(InstanceId(1)));
         assert_eq!(r.cluster(h, &k), None);
