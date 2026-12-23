@@ -252,7 +252,8 @@ static void csd_add_run(const CssCascadedStyle *s, CssCascade *c, uint32_t start
 /* The cascade over one run, or over a group pair's two runs together (css-logical-1 §4: "This shared value is
    determined by cascading the declarations of both properties together as one"). Owned. */
 static char *csd_cascade(const CssCascadedStyle *s, const char *name, uint32_t start, uint32_t len,
-                         uint32_t pstart, uint32_t plen, CssOrigin *origin, const char **base)
+                         uint32_t pstart, uint32_t plen, const CssRollback *replaced, unsigned nreplaced,
+                         CssOrigin *origin, const char **base)
 {
     CssCascade *c = css_cascade_create(s->layers, s->trees, s->outer);
     unsigned uas = 0;
@@ -266,7 +267,7 @@ static char *csd_cascade(const CssCascadedStyle *s, const char *name, uint32_t s
     DCHECKF(uas <= 1,
             "`%s`: the UA sheet's type rows declare it %u times across its css-logical-1 §4 group pair on one element; "
             "give the table an order over its rows and pass it as the declaration position", name, uas);
-    out = css_cascade_value(c, origin, base);
+    out = css_cascade_value(c, replaced, nreplaced, origin, base);
     css_cascade_free(c);
     return out;
 }
@@ -299,7 +300,7 @@ void css_cascaded_style_resolve(CssCascadedStyle *s)
 
         csd_run(s, name, &len);
         if (css_logical_group_of(name, &physical) != CSS_LOGICAL_GROUP_NONE) continue;
-        value = csd_cascade(s, name, i, len, 0, 0, &origin, &base);
+        value = csd_cascade(s, name, i, len, 0, 0, NULL, 0, &origin, &base);
         csd_store(s, name, value, origin, base);
     }
     s->phase = CSD_UNGROUPED_DONE;
@@ -330,7 +331,7 @@ static void csd_resolve_grouped(CssCascadedStyle *s)
                 "different mapping logic, so a grouped property always has a partner and is never its own",
                 name, partner != NULL ? "itself" : "no partner");
         pstart = csd_run(s, partner, &plen);
-        value = csd_cascade(s, name, i, len, pstart, plen, &origin, &base);
+        value = csd_cascade(s, name, i, len, pstart, plen, NULL, 0, &origin, &base);
         csd_store(s, name, value, origin, base);
         csd_store(s, partner, value != NULL ? csd_strdup(value) : NULL, origin, base);
     }
@@ -371,6 +372,21 @@ static const CsdValue *csd_resolved(CssCascadedStyle *s, const char *name)
 const char *css_cascaded_style_value(CssCascadedStyle *s, const char *name)
 {
     return csd_resolved(s, name)->value;
+}
+
+char *css_cascaded_style_rolled_back(CssCascadedStyle *s, const char *name, const CssRollback *replaced, unsigned n)
+{
+    const char *partner = NULL, *base = NULL;
+    uint32_t start, len, pstart = 0, plen = 0;
+    CssOrigin origin = CSS_ORIGIN_UA;
+    bool physical;
+
+    DCHECK(n > 0, "a cascade was rolled back by no substituted value");
+    (void)csd_resolved(s, name);
+    start = csd_run(s, name, &len);
+    if (css_logical_group_of(name, &physical) != CSS_LOGICAL_GROUP_NONE) partner = css_logical_partner_of(s->el, name);
+    if (partner != NULL) pstart = csd_run(s, partner, &plen);
+    return csd_cascade(s, name, start, len, pstart, plen, replaced, n, &origin, &base);
 }
 
 bool css_cascaded_style_next(CssCascadedStyle *s, uint32_t *at, const char **name)

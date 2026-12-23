@@ -183,6 +183,7 @@ fn found(solver: Solver, n: usize) -> String {
     let (now, none) = match solver {
         Solver::Waiting => ("Waiting", "nothing yet"),
         Solver::Running => ("Working", "nothing yet"),
+        Solver::Page => ("Page working", "nothing found"),
         Solver::Done => ("Done", "nothing found"),
         Solver::Stopped => ("Stopped", "nothing found"),
     };

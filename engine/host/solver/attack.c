@@ -186,7 +186,7 @@ AttackMissing *attack_missing(JSContext *ctx, Flow *f, const char *root, int *n)
     CHECK(url_parse(&opened, answered, strlen(answered), NULL), "attack: a document's address does not parse");
     if (!concolic_candidate_stated()) (void)missing_push(&l, "state", root);
     concolic_delivered_each(missing_state, &l);
-    for (int k = 0; k < act_list_called(f); k++) {
+    for (int k = 0; k < flow_drives_called(f); k++) {
         char hash[17];
 
         if (f->orphan_acts[k]) continue;

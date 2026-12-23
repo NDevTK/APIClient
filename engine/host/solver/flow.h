@@ -218,11 +218,11 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    replies_taken: the replies taken (flow_deliver_one_reply), which name the arrival slots a replay takes them at.
    entries_pushed: register entries pushed (flow_entry_next); an ordinal names the arrival a deadline races.
    cascade_inputs: the cascade inputs written (core/css/css_cascade_pass.h), a layout record's stamp and a Document's
-     style change event's (document_animations_style_stale). layout_inputs, viewport_scrolls: layout's (layout_job.h). */
+     style change event's (document_animations_style_stale). layout_inputs: layout's (layout_job.h). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, viewport_scrolls) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -332,10 +332,13 @@ typedef enum {
    and performs each at its point. `hold` is the hold of answers for the first act it has not taken
    (act_replay_holds_answers), and `yielded` one more than the act this run gave a hold up for, 0 for none: a fact of
    the run, which a fork carries and a path taken over does not. */
-/* Where a path held back the answers not landed on it for an act: from its reply clock and decision cursor when it
-   began, `landed` one more than the answers on it then (0 for no hold), to where it gave that up with the act not taken,
-   `until_clock` -1 where it did not. */
-typedef struct ActHold { int64_t landed, from_clock, until_clock; int from_cursor, until_cursor; } ActHold;
+/* A point of a path: the work it retired up to there, its reply clock and its decision cursor. Each only climbs, and the
+   clock and the cursor can move while the work stands still, so a point is reached once all three are. */
+typedef struct PathPoint { int64_t work, clock; int cursor; } PathPoint;
+/* Where a path held back the answers not landed on it for an act: from the point it began at, `landed` one more than the
+   answers on it then (0 for no hold), to where it gave that up with the act not taken, a point of work -1 where it did
+   not. */
+typedef struct ActHold { int64_t landed; PathPoint from, until; } ActHold;
 typedef struct PersonPath { struct ActTakes *takes; int n, list, done, yielded; ActHold hold; } PersonPath;
 
 /* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
@@ -807,6 +810,9 @@ typedef struct Flow {
        answers would declare the frontier stalled while runnable siblings were never asked. Cleared only by an
        event on this member's own register or timeline (flow_clear_host_owed, flow_wake_owed_holding). */
     unsigned char owed;
+    /* It rested on the host when the open park, having written it, made it a stub (engine_park_give_back), whose
+       own `owed` a sale clears. */
+    unsigned char park_owed;
     /* The moment of this timeline's clock, in milliseconds, whose timer or frame it waits for while it is host-owed
        in an instance whose clock is paced (engine.h's engine_pace_clock); 0 while it waits for no moment. Written at
        the rest and read by the host after the step, so it is no path state. */
@@ -1961,8 +1967,8 @@ typedef struct {
     int64_t br_empty_work; /* lifetime work: received by buckets still taken and holding none */
     int64_t br_retired_work; /* lifetime work received by buckets whose subtree has wholly departed */
     int64_t charged_work; /* lifetime work the scheduler has charged at all — the identity's total */
-    /* Lifetime: two shares of `charged_work`, a compile's (the script tokenizer and codegen) and the part that ran
-       with no page frame standing, and the work charged to code sites, which is all of it. */
+    /* Lifetime: two shares of what the charged steps' paths retired, a compile's (the script tokenizer and codegen) and the
+       part that ran with no page frame standing, and the work charged to code sites, which is all of `charged_work`. */
     int64_t compile_work, frameless_work, site_work;
     /* Gauge: how deep in the fork tree the deepest live member sits (0 at a root). It ranks nothing; it says
        whether the fork tree is a star (a root walk is O(1) amortised) or a chain (quadratic). Real bundles read
@@ -2427,7 +2433,7 @@ Flow *flow_worst(const Flow *exclude);
    since a marked flow is out of the pick and a second report means its mark was cleared without an event. */
 void  flow_set_host_owed(Flow *f);
 
-/* How many members have reported themselves host-owed. Beside the census's `blocked` (which asks the register),
+/* How many members have reported themselves host-owed, those a park made stubs of included (`park_owed`). Beside the census's `blocked` (which asks the register),
    a gap means marks are cleared faster than the sweep lays them; equal numbers on a stalled frontier is
    healthy. */
 int   flow_host_owed_count(void);
@@ -2436,6 +2442,8 @@ int   flow_host_owed_count(void);
    weighed it, which a caller comparing its incumbent against the scan's maximum needs; published so that the
    mark keeps one writer rather than being inferred from the step code. */
 int   flow_host_owed(const Flow *f);
+/* The same of a member a park may have made a stub of since. */
+int   flow_stood_owed(const Flow *f);
 
 /* The host answered this flow, so it is askable again. One clear per event, on the flow the event reached: a
  * reply provided into its register, an answer delivered, a record or operation attached to it. Tied to the
@@ -2523,8 +2531,6 @@ const Flow *flow_running_cascade_writes(uint64_t *gen);
 struct LayoutJob **flow_running_layout(void);
 void  flow_running_layout_drop(void);
 void  flow_running_layout_written(void);
-void  flow_running_viewport_scrolled(void);
-uint64_t flow_running_viewport_scrolls(void);   /* 0 with no flow running */
 /* The same of the style sheets: a write raises `sheet_writes` and `cascade_inputs`, and gives the path a new state. */
 void  flow_running_sheets_written(void);
 /* Which state of the style sheets the running flow reads, a name for sharing what is derived from them: two asks of one name
@@ -2666,6 +2672,9 @@ bool  flow_act_asked(const Flow *f, const char *key);
 void  flow_acts_asked_release(Flow *f);
 /* Whether `f` re-executes below the coordinate its rebuild recorded (`resume_pc`): a replay of its own path. */
 int   flow_in_prefix(const Flow *f);
+/* Whether `f` has yet to stand where its parked path stood: below the parked coordinate, or at it with a move or a wait
+   that path made there still to come. What its record does not hold (an act or an arrival after the park) waits for it. */
+bool  flow_replays(const Flow *f);
 /* A new @H/@S from the running flow: raise reward, reset aging. Answers 1 when an account was paid and 0 on the
    dropped arm (no flow holds the thread). */
 int   flow_credit_emit(double v);
@@ -2810,7 +2819,10 @@ void  flow_mark_pinned_value(void);
 int   flow_path_pinned(const Flow *f);
 /* Did another instance's flow's pin, held in that instance's store, reach this timeline? */
 int   flow_path_peer_pinned(const Flow *f);
-/* Is this flow this tool's own act: a drive of a function the page never called (`orphan`), a modelled user act
+/* How many drives of `orphan_chain` this flow's path has called. A rebuilt drive waits for its first call where its parked path
+   made it, and what it re-executes before that is the page's own run. */
+int   flow_drives_called(const Flow *f);
+/* Is this flow this tool's own act: a drive of a function the page never called (flow_drives_called), a modelled user act
    (`user_acts_n`: a scroll or a close request), a candidate session re-running the document with a payload this
    engine chose (`cand_src`, an @S sink candidate or a witness verification), or a timeline that took a delivery
    from such a flow (`path_peer_driven`)? All four are inherited by every fork. Read at the park and at every act, beside
@@ -2839,7 +2851,7 @@ int   flow_path_victim_act(const Flow *f);
    A step a rebuilt member begins below its recorded coordinate (`resume_pc.path_work`) is re-execution: it moves
    the path's counters and charges no account or site, counted apart (flow_prefix_work_lifetime). Answers whether
    the step was charged. */
-int   flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t frameless);
+int   flow_age_running(int64_t us, int64_t retired, int64_t compile, int64_t composed, int64_t frameless);
 /* Lifetime: the work of re-execution steps below a rebuilt member's recorded coordinate, charged to nothing, and
    its share run standing at compile sites. */
 int64_t flow_prefix_work_lifetime(void);

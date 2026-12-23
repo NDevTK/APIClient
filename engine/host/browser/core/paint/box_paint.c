@@ -24,6 +24,7 @@
 #include "core/css/css_image.h"
 #include "core/css/css_length.h"
 #include "core/css/css_shadow.h"
+#include "core/css/css_transform_matrix.h"
 #include "core/css/style_image.h"
 #include "core/css/font_metrics.h"   /* a face's underline position, from its 'post' table */
 #include "core/fonts/font_data.h"
@@ -67,6 +68,7 @@
 #include "core/layout/layout_text_control.h"
 #include "core/layout/layout_theme.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_placement.h"
 #include "core/layout/object_fit.h"
@@ -89,6 +91,7 @@
 #include "core/paint/text_decoration.h"
 #include "core/paint/clip_chain.h"
 #include "core/paint/clip_path.h"
+#include "core/paint/paint_property_tree_builder.h"
 #include "core/paint/display_list.h"
 #include "core/paint/svg_paint.h"
 #include "core/paint/paint_order.h"
@@ -100,6 +103,9 @@
 #include "solver/rest_unit.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 #include "quickjs.h"
+
+/* The offer's element's client rectangles are asked by box_paint_ready before its step reads them. */
+#define BP_ASKER "core/paint/box_paint.c's box_paint_ready"
 
 /* A mark laid before its pixels exist: the bitmap slot it names, filled once the element's image decodes or its canvas is
    painted (box_paint_ready), as Blink's paint records an image that raster decodes. */
@@ -116,6 +122,7 @@ typedef struct { char *url; uint32_t bitmap; } BpStyleImage;
 typedef struct {
     JSContext      *ctx;
     DisplayList    *out;
+    PaintPropertyTreeBuilder *tree;   /* owned: the places and the clips of `out` */
     BoxPaintCensus *census;
     BpPendingImage *pending;    /* owned, `npending` of `pending_cap`, in the order the marks were laid */
     size_t          npending, pending_cap;
@@ -129,10 +136,34 @@ typedef struct {
        producer happened to run last. The header states the same thing from the consumer's side. */
     unsigned        why;
     bool  selected;   /* the text is laid as Chrome lays a selected one, in white */
+    lxb_dom_element_t *only;    /* the inline box step 6 is laying (paint_order_is_inline_context), or NULL at step 7 */
     bool  has_selection;        /* the document's own text is selected, as `selection` */
     SelectionPoints selection;
     bool  has_caret;            /* a caret the person edits at stands at the start of `selection` */
 } BpState;
+
+/* How far inline box `box` stands from its place on the lines of `style`: the relative translations and the sticky shifts of it
+   and of the inline boxes around it. */
+static void bp_inline_shift(lxb_dom_element_t *box, lxb_dom_element_t *style, CssPx out[2])
+{
+    CssPx in[2], at[2];
+
+    flow_inline_shift(box, style, out);
+    sticky_position_shift(box, in);
+    sticky_position_shift(style, at);
+    for (int a = 0; a < 2; a++) out[a] = css_px_add(out[a], css_px_sub(in[a], at[a]));
+}
+
+/* The plane marks are being laid on, NULL for the client coordinates. */
+static const ElementViewFrame *bp_frame(const BpState *st) { return paint_property_tree_frame(st->tree); }
+
+/* States to the list the plane marks are being laid on. */
+static void bp_plane_stand(BpState *st)
+{
+    const ElementViewFrame *f = bp_frame(st);
+
+    display_list_set_plane(st->out, f != NULL ? f->corner : NULL, viewport_device_pixel_ratio(st->ctx));
+}
 
 /* ONE REASON THIS OFFER LAID NOTHING, RECORDED WHERE THE DECISION IS MADE. Every caller is a producer that
    has just decided NOT to append, and each states its own reason in the one place holding the operand it
@@ -155,12 +186,9 @@ static void bp_decline(BpState *st, BoxPaintDecline why)
     st->why |= 1u << (unsigned)why;
 }
 
-/* THE TWO REASONS THAT MAKE AN OFFER `BOX_PAINT_UNBUILT` RATHER THAN `BOX_PAINT_SILENT`, spelled from the
-   enum rather than restated as a number: a step this painter has no arm for, and a replaced element whose
-   content this agent cannot composite. Every other reason is a box that WAS looked at and correctly had no
-   ink, which is a fact about the DOCUMENT; these two are facts about THIS ENGINE and name a capability. */
-#define BP_WHY_UNBUILT ((1u << (unsigned)BOX_PAINT_DECLINE_UNBUILT_REPLACED) | \
-                        (1u << (unsigned)BOX_PAINT_DECLINE_UNBUILT_STEP))
+/* The reason that makes an offer BOX_PAINT_UNBUILT rather than BOX_PAINT_SILENT: a replaced element whose content this agent
+   cannot composite. Every other one is a fact about the document. */
+#define BP_WHY_UNBUILT (1u << (unsigned)BOX_PAINT_DECLINE_UNBUILT_REPLACED)
 
 /* css-display-4 §6 "Invisibility: the visibility property": the boxes of an element whose used `visibility` is not `visible`
    are laid out and lay no ink of their own, while a visible descendant's inside them do. True with the decline stated. The
@@ -385,7 +413,11 @@ static bool bp_canvas_background(BpState *st, lxb_dom_element_t *root)
         display_list_append(st->out, &mark);
     }
     /* css-backgrounds-3 §2.11.2: the canvas's image layers are positioned as for the root element. */
-    element_view_bounding_box_served_px(root, box, "core/paint/box_paint.c's box_paint_ready");
+    element_view_bounding_box_served_px(bp_frame(st), root, box, "core/paint/box_paint.c's box_paint_ready");
+    /* Named residual. Not covered: a canvas with an image, whose tiles are cut to the region here. Next diff builds: the
+       canvas's tiles laid over an unbounded area, as its colour is, and cut by the rasterizer. Absence shows as: a page
+       with a background image on its root painting all its boxes at each scroll of the window. */
+    if (!no_images) display_list_bind_scroll(st->out, paint_property_tree_page(st->tree));
     return bp_background_images(st, src, root, box, region);
 }
 
@@ -769,7 +801,7 @@ static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValu
     if (bp_visible_tiles(mark->rect[0].px, mark->rect[2].px, &at[0], tile[2], step[0]) <= 1.0 &&
         bp_visible_tiles(mark->rect[1].px, mark->rect[3].px, &at[1], tile[3], step[1]) <= 1.0) {
         const CssPx box[4] = { css_px(at[0]), css_px(at[1]), css_px(tile[2]), css_px(tile[3]) };
-        const DisplayClip prior = display_list_clip(st->out);
+        const DisplayState prior = st->out->state;
         ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
         DisplayRRect edge;
 
@@ -777,7 +809,7 @@ static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValu
         memcpy(edge.radii, mark->radii, sizeof edge.radii);
         display_list_narrow_clip(st->out, &edge);
         svg_paint_image(svg_image_root(st->ctx, img), &natural, box, st->out);
-        display_list_restore_clip(st->out, prior);
+        (void)display_list_set_state(st->out, prior);
         return;
     }
     if (!bp_svg_tile(st, url, img, tile[2], tile[3], &mark->image.bitmap)) return;
@@ -792,19 +824,24 @@ static void bp_layer_svg(BpState *st, DisplayMark *mark, const char *url, JSValu
 
 /* §2.5 "Affixing Images: the background-attachment property": the positioning area `area` of a `fixed` layer is the
    viewport, and a `local` one's moves with the contents of the box that scrolls. False where no viewport presents. */
-static bool bp_layer_attach(lxb_dom_element_t *box, const char *attach, double area[4])
+static bool bp_layer_attach(BpState *st, lxb_dom_element_t *box, const char *attach, double area[4])
 {
     CssPx region[4];
+    uint32_t inside;
 
+    if (!strcmp(attach, "fixed") && bp_frame(st) != NULL) return true;   /* css-transforms-1 §2: "treated as if it had a value of scroll" */
     if (!strcmp(attach, "fixed")) {
         if (!bp_canvas_region(box, region)) return false;
         for (int k = 0; k < 4; k++) area[k] = region[k].px;
+        for (uint32_t p = st->out->state.place; p != 0; p = st->out->place[p - 1].parent) display_list_bind_scroll(st->out, p);
     } else if (!strcmp(attach, "local")) {
         /* Named residual. Not covered: a `local` layer is positioned in the box's padding box, not in its scrollable
            overflow area. Next: core/layout/scrolling_area.h's extents, asked in box_paint_ready. Absence shows as: a
            `local` image sized or placed by a percentage of the visible box where Chrome takes the contents'. */
         area[0] -= element_scroll_position(box, /*vertical*/ false);
         area[1] -= element_scroll_position(box, /*vertical*/ true);
+        inside = paint_property_tree_state(st->tree, box, CLIP_CHAIN_CONTENTS, BP_ASKER).place;
+        if (inside != st->out->state.place) display_list_bind_scroll(st->out, inside);
     } else {
         DCHECKF(!strcmp(attach, "scroll"), "`%s` is not a §2.5 attachment keyword", attach);
     }
@@ -902,7 +939,7 @@ static void bp_layer_image(BpState *st, const BpLayerProperties *p, size_t i, lx
     area[1] = rect[1].px + ins[0];
     area[2] = fmax(0.0, rect[2].px - ins[1] - ins[3]);
     area[3] = fmax(0.0, rect[3].px - ins[0] - ins[2]);
-    paints = bp_layer_attach(box, attach, area);
+    paints = bp_layer_attach(st, box, attach, area);
     bp_layer_size(src, size, area + 2, &nat, tile + 2);
     placed = bp_components(position, pos, &k);
     DCHECKF(k == 2, "a computed background-position item `%s` is not two offsets", position);
@@ -999,9 +1036,6 @@ static bool bp_background_images(BpState *st, lxb_dom_element_t *src, lxb_dom_el
     return true;
 }
 
-/* The offer's element's client rectangles are asked by box_paint_ready before its step reads them. */
-#define BP_ASKER "core/paint/box_paint.c's box_paint_ready"
-
 /* css-borders-4 §3 "Corners"' adjusted radius dimension: a radius under an outset, sharper the smaller it is. */
 static double bp_outset_radius(double coverage, double radius, double outset)
 {
@@ -1097,7 +1131,7 @@ static bool bp_background_color(BpState *st, lxb_dom_element_t *el)
 {
     CssPx rect[4];
 
-    element_view_border_box_served_px(el, rect, BP_ASKER);
+    element_view_border_box_served_px(bp_frame(st), el, rect, BP_ASKER);
     /* css-backgrounds-3 §6.1.3: "the outer box-shadows of an element are drawn immediately below the background of that
        element, and the inner shadows of an element are drawn immediately above the background". */
     if (!bp_shadows(st, el, rect, false) || !bp_background_color_at(st, el, rect, true)) return false;
@@ -1240,7 +1274,7 @@ static void bp_resizer(BpState *st, lxb_dom_element_t *el)
     double left, top;
 
     if (!bp_resizer_drawn(el)) return;
-    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
     box_resizer_corner(el, rect, &left, &top);
     native_theme_paint_resizer(st->out, left, top, box_resizer_on_left(el));
 }
@@ -1273,7 +1307,7 @@ static bool bp_outline(BpState *st, lxb_dom_element_t *el)
             (unsigned)offset.kind);
     w = ring ? css_px(2.0) : width.px;
     memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
-    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
     if (ring && (rect[2].px == 0.0 || rect[3].px == 0.0)) { bp_decline(st, BOX_PAINT_DECLINE_NO_OUTLINE); return true; }
     used_value_border_radii_px(el, rect[2], rect[3], radii);
     grow = ring ? css_px_add(offset.px, css_px(1.0)) : css_px_add(offset.px, w);
@@ -1317,7 +1351,7 @@ static bool bp_border(BpState *st, lxb_dom_element_t *el)
 {
     CssPx rect[4];
 
-    element_view_border_box_served_px(el, rect, BP_ASKER);
+    element_view_border_box_served_px(bp_frame(st), el, rect, BP_ASKER);
     return bp_border_at(st, el, rect);
 }
 
@@ -1362,7 +1396,7 @@ static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
     default:
         return bp_background_color(st, el) && bp_border(st, el);
     }
-    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
     s = bp_theme_state(st, el);
     if (rect[2].px < 1 || rect[3].px < 1) bp_decline(st, BOX_PAINT_DECLINE_NO_BORDER_AREA);
     /* The theme's part stands for the background and border, over the shadow; the two appearances above laid their own. */
@@ -1406,11 +1440,11 @@ static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
    the INITIAL CONTAINING BLOCK's space and every rectangle a mark carries is in CLIENT space, which
    core/dom/element_view.c reaches by subtracting the window scroll — so composing the two spaces here would
    be this file re-deriving that subtraction. */
-static void bp_content_box_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
+static void bp_content_box_origin(const BpState *st, lxb_dom_element_t *el, CssPx *x, CssPx *y)
 {
     CssPx box[4], width[4];
 
-    element_view_bounding_box_served_px(el, box, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, box, BP_ASKER);
     used_value_border_widths_px(el, width);
     *x = css_px_add(box[0], css_px_add(width[3], used_value_px(el, "padding-left")));
     *y = css_px_add(box[1], css_px_add(width[0], used_value_px(el, "padding-top")));
@@ -1418,11 +1452,11 @@ static void bp_content_box_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
 
 /* Where `el`'s in-flow content starts, which its line boxes and the fragments they hold are measured from: its
    border box moved inward by core/layout/flow_position.h's content inset. */
-static void bp_in_flow_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
+static void bp_in_flow_content_origin(const BpState *st, lxb_dom_element_t *el, CssPx *x, CssPx *y)
 {
     CssPx box[4];
 
-    element_view_bounding_box_served_px(el, box, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, box, BP_ASKER);
     *x = css_px_add(box[0], flow_content_inset(el, false));
     *y = css_px_add(box[1], flow_content_inset(el, true));
 }
@@ -1445,17 +1479,17 @@ static void bp_in_flow_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
  * `overflow-clip-margin: content-box` is the clip here). Next diff builds: `overflow-clip-margin` and the UA
  * rule, with this clip read from them. How its absence would show: an object under `overflow: visible` cut at
  * its content box. */
-static void bp_object_box(lxb_dom_element_t *el, const double own[2], CssPx obj[4], DisplayRRect *edge)
+static void bp_object_box(const BpState *st, lxb_dom_element_t *el, const double own[2], CssPx obj[4], DisplayRRect *edge)
 {
     static const char *const PAD[4] = { "padding-top", "padding-right", "padding-bottom", "padding-left" };
     CssPx box[4], border[4], in[4], radii[4][2];
 
-    bp_content_box_origin(el, &box[0], &box[1]);
+    bp_content_box_origin(st, el, &box[0], &box[1]);
     box[2] = used_value_content_px(el, false);
     box[3] = used_value_content_px(el, true);
     object_fit_rect(el, box, css_px(own[0]), css_px(own[1]), obj);
     /* css-backgrounds-3 §4.3 "Corner Clipping": replaced content is "always trimmed to the content edge curve". */
-    element_view_bounding_box_served_px(el, border, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, border, BP_ASKER);
     used_value_border_widths_px(el, in);
     for (int k = 0; k < 4; k++) in[k] = css_px_add(in[k], used_value_px(el, PAD[k]));
     used_value_inner_radii_px(el, border[2], border[3], in, radii);
@@ -1471,7 +1505,7 @@ static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, u
 {
     const bool swap = orientation >= IMAGE_ORIENTATION_LEFT_TOP;
     const double own[2] = { swap ? h : w, swap ? w : h };
-    const DisplayClip prior = display_list_clip(st->out);
+    const DisplayState prior = st->out->state;
     DisplayRRect edge;
     DisplayMark m;
     CssPx obj[4];
@@ -1479,7 +1513,7 @@ static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, u
     memset(&m, 0, sizeof m);
     m.kind = DISPLAY_MARK_IMAGE;
     m.whole_px = 1;
-    bp_object_box(el, own, obj, &edge);
+    bp_object_box(st, el, own, obj, &edge);
     for (int k = 0; k < 4; k++) m.rect[k] = display_px(obj[k]);
     /* THE PIXELS ENTER THE LIST BEFORE THE MARK THAT NAMES THEM, which is the order core/paint/display_list.h
        forces and the only one that works: `display_list_add_bitmap` ANSWERS the index, so a mark built first
@@ -1490,7 +1524,7 @@ static void bp_image_mark(BpState *st, lxb_dom_element_t *el, uint32_t bitmap, u
     m.image.filter = bp_image_filter(el);
     display_list_narrow_clip(st->out, &edge);
     display_list_append(st->out, &m);
-    display_list_restore_clip(st->out, prior);
+    (void)display_list_set_state(st->out, prior);
 }
 
 static void bp_composite_content_box(BpState *st, lxb_dom_element_t *el, const uint8_t *rgba, uint32_t w,
@@ -1520,7 +1554,7 @@ static ImageOrientation bp_image_orientation(JSContext *ctx, lxb_dom_element_t *
 static bool bp_svg_image(BpState *st, lxb_dom_element_t *el, JSValueConst img)
 {
     const ImageNaturalSize natural = svg_image_natural_size(st->ctx, img);
-    const DisplayClip prior = display_list_clip(st->out);
+    const DisplayState prior = st->out->state;
     const bool none[2] = { false, false };
     const double content[2] = { used_value_content_px(el, false).px, used_value_content_px(el, true).px };
     DisplayRRect edge;
@@ -1529,11 +1563,11 @@ static bool bp_svg_image(BpState *st, lxb_dom_element_t *el, JSValueConst img)
     size_t marks;
 
     image_concrete_size(&natural, none, content, content, own);
-    bp_object_box(el, own, obj, &edge);
+    bp_object_box(st, el, own, obj, &edge);
     if (!(obj[2].px > 0) || !(obj[3].px > 0)) return false;
     display_list_narrow_clip(st->out, &edge);
     marks = svg_paint_image(svg_image_root(st->ctx, img), &natural, obj, st->out);
-    display_list_restore_clip(st->out, prior);
+    (void)display_list_set_state(st->out, prior);
     return marks > 0;
 }
 
@@ -1618,7 +1652,7 @@ static bool bp_replaced_iframe(BpState *st, lxb_dom_element_t *el)
     mark.kind = DISPLAY_MARK_SURFACE;
     mark.surface = window_proxy_navigable_document(proxy);
     JS_FreeValue(st->ctx, proxy);
-    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
     for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
     bp_radii(el, rect, &mark);
     bp_clip_to_area(el, rect, 2, &mark);
@@ -1797,7 +1831,7 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
         ListMarkerImage image;
         CssPx right, bottom;
 
-        element_view_bounding_box_served_px(el, rect, BP_ASKER);
+        element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
         right = css_px_add(rect[0], rect[2]);
         bottom = css_px_add(rect[1], rect[3]);
         if (!list_marker_image(el, &image)) return bp_marker_symbol(st, el, rect[0], right, bottom);
@@ -1820,7 +1854,7 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
     if (n->ns == LXB_NS_SVG) {
         CssPx box[4];
 
-        bp_content_box_origin(el, &box[0], &box[1]);
+        bp_content_box_origin(st, el, &box[0], &box[1]);
         box[2] = used_value_content_px(el, false);
         box[3] = used_value_content_px(el, true);
         if (svg_paint_outermost(el, box, st->out) == 0) bp_decline(st, BOX_PAINT_DECLINE_NO_REPLACED_CONTENT);
@@ -1853,6 +1887,7 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
    this component counts is an offer this component owes an outcome for, so the enumeration reaches the same
    tail `bp_visit` does rather than a second one. See the definition for the four outcomes and their order. */
 static bool bp_offer_done(BpState *st, PaintStep step, size_t marks_before, bool ok);
+static void bp_scrolled_content_origin(const BpState *st, lxb_dom_element_t *el, CssPx *x, CssPx *y);
 
 /* ---- CSS 2.1 §E.2's STEP 7.2.1 — THE BOXES IN A LINE BOX, AND THE MARKS EACH OF THEM LAYS ------------------ */
 
@@ -1931,7 +1966,7 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
     LineBoxFragment *frag = NULL;
     CssColor color;
     char *shadow;
-    CssPx width[4], ox, oy;
+    CssPx width[4], shift[2], ox, oy;
     size_t n, i;
     int side;
     bool ink = false, ok = true;
@@ -1966,7 +2001,10 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
            "core/layout/line_box.h reported an inline box's fragments with no block container to measure them "
            "from — its own contract is that `*establishing` receives that container in both of CSS 2.2 "
            "§9.2.1.1's shapes, so a NULL here is that entry and this caller disagreeing about the frame");
-    bp_in_flow_content_origin(establishing, &ox, &oy);
+    bp_scrolled_content_origin(st, establishing, &ox, &oy);
+    bp_inline_shift(el, establishing, shift);
+    ox = css_px_add(ox, shift[0]);
+    oy = css_px_add(oy, shift[1]);
     for (i = 0; i < n && ok; i++) {
         CssPx rect[4];
 
@@ -1995,7 +2033,10 @@ typedef struct {
     size_t cursor;             /* how many this walk has laid — ONE monotone pass, interleaved with the boxes */
     lxb_dom_node_t *end;       /* §9.2.1.1's next in-flow block-level box: the run's EXCLUSIVE end */
     bool past_end;             /* whether the walk has met it, AT ANY DEPTH */
-    CssPx origin_x, origin_y;  /* the CONTENT BOX ORIGIN of the box holding this context, in CLIENT coords */
+    bool mute;                 /* the walk is in a box another offer lays, and only counts its characters */
+    CssPx origin_x, origin_y;  /* the CONTENT BOX ORIGIN of the box holding this context, in CLIENT coords, moved by the
+                                  translation of the inline boxes the walk is in (bp_inline_shift) */
+    CssPx content_x, content_y;   /* that origin unmoved */
     lxb_dom_element_t *style;  /* the establishing box, its run and the width its lines were filled at */
     BlockFlowRun run;
     LineBoxAvailableWidth avail;
@@ -2182,39 +2223,23 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user);
 
 /* The clips over the marks `step` lays for its element (core/paint/clip_chain.h). A replaced element's object is cut to
    its content box where it is laid. */
-static ClipChain bp_clip_chain(PaintStep step)
+static ClipChain bp_clip_chain(PaintStep step, lxb_dom_element_t *el)
 {
+    if (step == PAINT_STEP_GROUP_BEGIN) return css_transform_paints_apart(el) ? CLIP_CHAIN_PLANE : CLIP_CHAIN_BOX;
     /* A group's end lays its clipping path and mask, which a descendant's box is under wherever it is. */
     if (step == PAINT_STEP_GROUP_END) return CLIP_CHAIN_CSS;
     return step == PAINT_STEP_LINE_BOXES ? CLIP_CHAIN_CONTENTS : CLIP_CHAIN_BOX;
 }
 
-/* One offer painted under its clips. A nested offer, of an atomic inline-level box in the open offer's line boxes, is
-   under every clip of the open one, whose clip stands again after it. */
+/* One offer painted where its box stands, under its clips. A nested offer, of an atomic inline-level box in the open offer's
+   line boxes, leaves the open one's as it found them. */
 static bool bp_offer(PaintStep step, lxb_dom_element_t *el, BpState *st)
 {
-    const DisplayClip prior = display_list_clip(st->out);
-    ClipRegion region;
-    bool ok;
+    const DisplayState prior =
+        display_list_set_state(st->out, paint_property_tree_state(st->tree, el, bp_clip_chain(step, el), BP_ASKER));
+    const bool ok = bp_visit(step, el, st);
 
-    if (clip_chain_region(el, bp_clip_chain(step), &region, BP_ASKER)) {
-        DisplayPx rect[4];
-        DisplayRRect *rounded = region.rounded_n ? calloc(region.rounded_n, sizeof *rounded) : NULL;
-
-        CHECK(rounded != NULL || region.rounded_n == 0, "out of memory laying a box's rounded clips");
-        for (int k = 0; k < 4; k++) rect[k] = display_px(region.rect[k]);
-        for (size_t i = 0; i < region.rounded_n; i++)
-            for (int k = 0; k < 4; k++) {
-                rounded[i].rect[k] = display_px(region.rounded[i].rect[k]);
-                rounded[i].radii[k][0] = display_px(region.rounded[i].radii[k][0]);
-                rounded[i].radii[k][1] = display_px(region.rounded[i].radii[k][1]);
-            }
-        display_list_set_clip(st->out, rect, rounded, region.rounded_n);
-        free(rounded);
-        clip_region_free(&region);
-    }
-    ok = bp_visit(step, el, st);
-    display_list_restore_clip(st->out, prior);
+    (void)display_list_set_state(st->out, prior);
     return ok;
 }
 
@@ -2234,6 +2259,16 @@ static bool bp_atomic_inline_context(BpState *st, lxb_dom_element_t *box)
     paint_order_free(c);
     st->why = outer_why;
     return ok;
+}
+
+/* The walk is in inline box `box`, or at the lines' own box. */
+static void bp_run_shift(BpRun *r, lxb_dom_element_t *box)
+{
+    CssPx shift[2];
+
+    bp_inline_shift(box, r->style, shift);
+    r->origin_x = css_px_add(r->content_x, shift[0]);
+    r->origin_y = css_px_add(r->content_y, shift[1]);
 }
 
 static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxTreeChild from)
@@ -2281,13 +2316,15 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             while (to < r->n && r->g[to].style == own) to++;
             size_t from = r->cursor;
 
-            if (to > from && !bp_hidden(st, own) && !bp_text(st, r, parent, own, from, to)) return false;
+            if (to > from && !r->mute && !bp_hidden(st, own) && !bp_text(st, r, parent, own, from, to)) return false;
             r->cursor = to;
             continue;
         }
         if (child->type == LXB_DOM_NODE_TYPE_ELEMENT) {
             lxb_dom_element_t *box = lxb_dom_interface_element(child);
             PaintInlineKind kind;
+            const bool mute = r->mute;
+            bool context;
 
             /* A CHILD THAT CONTRIBUTES NO BOX IS NOT A MEMBER OF THIS LINE AND IS NOT ASKED ANYTHING ELSE.
                The paragraph above says every element child is descended into and only a non-atomic inline box
@@ -2319,8 +2356,12 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             /* ITEMS 1-3, which CSS 2.1 §E.2 states for every box in the line box: an inline box's over each of
                its fragments, an atomic box's over its one border box. */
             /* The text of a selection laid again is laid alone. */
-            if ((st->selected || bp_cut_off(r, box)) && kind == PAINT_INLINE_ATOMIC) continue;
-            if (kind == PAINT_INLINE_NON_ATOMIC && !st->selected && !bp_inline_box_marks(st, box)) return false;
+            if ((r->mute || st->selected || bp_cut_off(r, box)) && kind == PAINT_INLINE_ATOMIC) continue;
+            context = kind == PAINT_INLINE_NONE && paint_order_is_inline_context(box);
+            if (context) r->mute = st->only != box;
+            if (context && r->mute) bp_decline(st, BOX_PAINT_DECLINE_NO_CHARACTERS);
+            if ((kind == PAINT_INLINE_NON_ATOMIC || context) && !r->mute && !st->selected && !bp_inline_box_marks(st, box))
+                return false;
             if (kind == PAINT_INLINE_ATOMIC && !bp_hidden(st, box) && !bp_box_decoration(st, box)) return false;
             /* ITEM 4's SECOND LIST: a non-replaced atomic box is painted as its own pseudo-context, whose text is
                its own formatting context's, so the walk does not descend into it with this run's cursor. */
@@ -2365,7 +2406,17 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             /* An atomic box in a positioned layer (stacking_order.h) is painted whole at that layer's step, and its
                characters are in no run of this context. */
             if (kind == PAINT_INLINE_NONE && !css_computed_display_is(box, CSS_KEYWORD_INLINE)) continue;
-            if (!bp_step_7_2_1(st, r, box, box_tree_first_child(box))) return false;
+            if (!context) {
+                if (!bp_step_7_2_1(st, r, box, box_tree_first_child(box))) return false;
+            } else {
+                const CssPx x = r->origin_x, y = r->origin_y;
+
+                bp_run_shift(r, box);
+                if (!bp_step_7_2_1(st, r, box, box_tree_first_child(box))) return false;
+                r->origin_x = x;
+                r->origin_y = y;
+            }
+            r->mute = mute;
             /* THE END MET INSIDE THIS BOX ENDS THE WALK AT EVERY DEPTH ABOVE IT TOO. §9.2.1.1 makes the
                block-level box that ends a run "a sibling of those anonymous boxes" while leaving it a child of
                the inline box it broke, so the node that stops this run is reached BELOW the depth the run was
@@ -2383,6 +2434,15 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
    this codebase computed, so a character the fill placed and the walk never reached is those two components
    disagreeing about which nodes the context holds. It is checked only on a TRUE return, because a painter that
    stopped at an operand it could not compute is meant to keep its prefix. */
+/* The nearest box that lays its own lines (paint_order_is_inline_context) of `el` and its box ancestors below `style`, the
+   container of those lines, or NULL. */
+static lxb_dom_element_t *bp_inline_context_of(lxb_dom_element_t *el, lxb_dom_element_t *style)
+{
+    for (; el != NULL && el != style; el = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el))))
+        if (paint_order_is_inline_context(el)) return el;
+    return NULL;
+}
+
 static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                             CssPx origin_x, CssPx origin_y)
 {
@@ -2439,8 +2499,10 @@ static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun 
     r.cursor = 0;
     r.end = run.end;
     r.past_end = false;
-    r.origin_x = origin_x;
-    r.origin_y = origin_y;
+    r.mute = bp_inline_context_of(open, style) != st->only;
+    r.content_x = origin_x;
+    r.content_y = origin_y;
+    bp_run_shift(&r, open);
     if (n == 0) bp_decline(st, BOX_PAINT_DECLINE_NO_CHARACTERS);
 
     for (;;) {
@@ -2461,6 +2523,8 @@ static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun 
                "boxes up to the container itself, and this chain does not reach it");
         at = box_tree_next_sibling(up, box_tree_child_of_node(open_node));
         open = up;
+        bp_run_shift(&r, open);
+        r.mute = bp_inline_context_of(open, style) != st->only;
     }
 
     DCHECKF(!ok || r.cursor == n,
@@ -2483,7 +2547,7 @@ static bool bp_context_text(BpState *st, lxb_dom_element_t *style, BlockFlowRun 
            "line boxes, and the extra ones get their own offers as well. The run's end is a node "
            "core/layout/block_flow.h's own content order produced, so either that order and this walk descend "
            "differently or the tree changed under the walk");
-    if (ok && text.ellipses_n > 0 && !bp_hidden(st, style)) {
+    if (ok && st->only == NULL && text.ellipses_n > 0 && !bp_hidden(st, style)) {
         CssShadow *shadow;
         size_t shadows;
 
@@ -2503,13 +2567,19 @@ static CssColor bp_selection_color(void)
     return css_color_make(CSS_COLOR_SPACE_SRGB, 0x33 / 255.0, 0x67 / 255.0, 0xD1 / 255.0, 1, 0, true);
 }
 
+/* The box character `c` is in. */
+static lxb_dom_element_t *bp_char_box(const LineBoxCharacter *c)
+{
+    return box_tree_parent(box_tree_child_of_node((lxb_dom_node_t *)c->node));
+}
+
 /* The part of the document's selection on the lines of one inline formatting context: over each stretch of characters a box
    as tall as its line, and the text again in white. Where the selection goes on after a line's break or the context's end,
    the stretch is a space wider. The residual at bp_selection is this one's too. */
 static bool bp_page_selection(BpState *st, lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                               CssPx origin_x, CssPx origin_y)
 {
-    const DisplayClip prior = display_list_clip(st->out);
+    const DisplayState prior = st->out->state;
     const SelectionPoints *p = &st->selection;
     LineBoxCharacter *v;
     size_t n, i, j;
@@ -2520,13 +2590,16 @@ static bool bp_page_selection(BpState *st, lxb_dom_element_t *style, BlockFlowRu
     in = layout_job_scratch_calloc(n + 1, sizeof *in);
     if (page_place_selected(p, v, n, in) == 0) n = 0;
     for (i = 0; i < n; i++)
-        if (in[i] && bp_hidden(st, lxb_dom_interface_element(flat_tree_parent(v[i].node)))) in[i] = false;
+        if (in[i] && (bp_hidden(st, lxb_dom_interface_element(flat_tree_parent(v[i].node))) ||
+                      bp_inline_context_of(bp_char_box(&v[i]), style) != st->only))
+            in[i] = false;
     for (i = 0; i < n && ok; i = j) {
-        CssPx left = v[i].left, right = v[i].right;
+        CssPx left = v[i].left, right = v[i].right, shift[2];
         DisplayRRect edge;
         DisplayMark m;
 
         for (j = i + 1; j < n && in[j] == in[i] && v[j].line == v[i].line &&
+                        bp_inline_context_of(bp_char_box(&v[j]), style) == bp_inline_context_of(bp_char_box(&v[i]), style) &&
                         (fabs(v[j].left.px - right.px) < 1.0 / 64 || fabs(v[j].right.px - left.px) < 1.0 / 64); j++) {
             left = css_px_min(left, v[j].left);
             right = css_px_max(right, v[j].right);
@@ -2534,11 +2607,12 @@ static bool bp_page_selection(BpState *st, lxb_dom_element_t *style, BlockFlowRu
         if (!in[i]) continue;
         if (v[j - 1].forced_break || (j == n && page_place_goes_on(p, &v[n - 1])))
             right = css_px_add(right, css_font_space_px(style));
+        bp_inline_shift(bp_char_box(&v[i]), style, shift);
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_FILL_RECT;
         m.color = bp_selection_color();
-        m.rect[0] = display_px(css_px_add(origin_x, left));
-        m.rect[1] = display_px(css_px_add(origin_y, v[i].top));
+        m.rect[0] = display_px(css_px_add(css_px_add(origin_x, shift[0]), left));
+        m.rect[1] = display_px(css_px_add(css_px_add(origin_y, shift[1]), v[i].top));
         m.rect[2] = display_px(css_px_sub(right, left));
         m.rect[3] = display_px(css_px_sub(v[i].bottom, v[i].top));
         display_list_append(st->out, &m);
@@ -2548,7 +2622,7 @@ static bool bp_page_selection(BpState *st, lxb_dom_element_t *style, BlockFlowRu
         st->selected = true;
         ok = bp_context_text(st, style, run, avail, origin_x, origin_y);
         st->selected = false;
-        display_list_restore_clip(st->out, prior);
+        (void)display_list_set_state(st->out, prior);
     }
     layout_job_scratch_free(in);
     layout_job_scratch_free(v);
@@ -2671,23 +2745,6 @@ static bool bp_context_step_7_2_1(BpState *st, lxb_dom_element_t *style, BlockFl
  * background, while the same span declaring a colour beside the image paints the colour and none of the image.
  * RETIREMENT: this record goes when `bp_inline_box_marks` appends a mark for §E.2's step 7.2.1 item 2.
  *
- * NAMED RESIDUAL — A BOX §E.2 REACHES BY ANOTHER STEP STILL HAS ITS CHARACTERS LAID HERE.
- * WHAT IS NOT COVERED: `bp_step_7_2_1` descends into EVERY element child to keep the glyph cursor in step, and
- * lays marks only where `paint_order_inline_kind` answers `PAINT_INLINE_NON_ATOMIC`. A POSITIONED inline box is
- * therefore walked THROUGH — its characters are laid at this block's step 7.2 offer — while §E.2 puts them in
- * its step 8 or step 9, inside that box's own pseudo-context or stacking context. That is not a change this
- * diff made: `line_box_text` reports one formatting context's characters whoever owns them, and laying them
- * here is what this file did before the enumeration existed. What the enumeration adds is that such a box gets
- * NO background and NO border here, which is the half §E.2 would otherwise have put at the wrong stack level.
- * WHAT THE NEXT DIFF BUILDS: the characters' removal from this context, which is core/layout/line_box.h's
- * question and not this file's — a positioned box is out of flow, so whether its items belong to the run at all
- * is `lb_fill`'s partition to state, and until it states one there is nothing here to route.
- * HOW ITS ABSENCE WOULD BE OBSERVED: `<p>a <span style="position:relative; z-index:1">b</span></p>` over a
- * later positioned box paints "b" UNDER it, where a browser puts "b" on top — the text is drawn, at the
- * enclosing block's stack level rather than at its own.
- * RETIREMENT: this record goes when the characters of a box §E.2 reaches by another step are not in the
- * establishing context's glyph list.
- *
  * Named residual. Not covered: `LineBoxGlyph.style` is the only delimiter between two runs of text, so two runs of one
  * parent with an inline box between them that places no character (`<p>A <span style="background:yellow"><img></span> B</p>`)
  * are laid together at the first, and that box's background and border after both. Next diff builds: the text node on
@@ -2696,9 +2753,9 @@ static bool bp_context_step_7_2_1(BpState *st, lxb_dom_element_t *style, BlockFl
 /* The origin `el`'s own line boxes are laid from: where its in-flow content starts, less its own scroll position,
    because a scroll container's content scrolls within it (CSS Overflow 3 §2.3 "Scrolling Overflow"). An element
    that is not a scroll container holds no position and reads zero. */
-static void bp_scrolled_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y)
+static void bp_scrolled_content_origin(const BpState *st, lxb_dom_element_t *el, CssPx *x, CssPx *y)
 {
-    bp_in_flow_content_origin(el, x, y);
+    bp_in_flow_content_origin(st, el, x, y);
     *x = css_px_sub(*x, css_px(element_scroll_position(el, /*vertical*/ false)));
     *y = css_px_sub(*y, css_px(element_scroll_position(el, /*vertical*/ true)));
 }
@@ -2736,7 +2793,7 @@ static bool bp_anon_flex_line_boxes(BpState *st, lxb_dom_element_t *el)
     bool ok = true, any = false;
 
     LAYOUT_READ(bp_anon_flex_line_boxes_ask(el));
-    bp_scrolled_content_origin(el, &x0, &y0);
+    bp_scrolled_content_origin(st, el, &x0, &y0);
     n = flex_line_members(el, &m);
     for (i = 0; i < n && ok; i++) {
         if (!m[i].anonymous) continue;
@@ -2780,7 +2837,7 @@ static bool bp_anon_grid_line_boxes(BpState *st, lxb_dom_element_t *el)
 
     LAYOUT_READ(bp_anon_grid_line_boxes_ask(el));
     c = flex_container_first_child(el);
-    bp_scrolled_content_origin(el, &x0, &y0);
+    bp_scrolled_content_origin(st, el, &x0, &y0);
     while (ok && (item = grid_item_next(el, &c)) != NULL) {
         if (grid_item_element(el, item) != NULL) continue;
         any = true;
@@ -2812,7 +2869,7 @@ static bool bp_container_line_boxes(BpState *st, lxb_dom_element_t *el)
            because there is no box between them. */
         whole.after = NULL;
         whole.end = NULL;
-        bp_scrolled_content_origin(el, &x, &y);
+        bp_scrolled_content_origin(st, el, &x, &y);
         return bp_context_step_7_2_1(st, el, whole, line_box_available_width_derived(), x, y);
     }
     n = block_flow_anonymous_boxes(el, &v);
@@ -2828,12 +2885,24 @@ static bool bp_container_line_boxes(BpState *st, lxb_dom_element_t *el)
        frame needs it told apart from a context that ran and found no ink, which `BOX_PAINT_DECLINE_
        NO_CHARACTERS` is. */
     if (n == 0) { layout_job_scratch_free(v); bp_decline(st, BOX_PAINT_DECLINE_NO_INLINE_CONTEXT); return true; }
-    bp_scrolled_content_origin(el, &x, &y);
+    bp_scrolled_content_origin(st, el, &x, &y);
     for (i = 0; i < n && ok; i++)
         ok = bp_context_step_7_2_1(st, el, v[i].run, line_box_available_width_derived(), css_px_add(x, v[i].content_x),
                                    css_px_add(y, v[i].content_y));
     layout_job_scratch_free(v);
     return ok;
+}
+
+/* The box whose line boxes inline box `el` is on. */
+static lxb_dom_element_t *bp_lines_container(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *box = el;
+
+    do {
+        box = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(box)));
+        DCHECK(box != NULL, "an inline box has no box ancestor that holds its line boxes; the root element is blockified");
+    } while (css_computed_display_is(box, CSS_KEYWORD_INLINE));
+    return box;
 }
 
 /* A table part's line boxes are its anonymous cells' (CSS 2.1 §17.2.1), which paint_order.c offers the part for. */
@@ -2868,8 +2937,10 @@ static bool bp_outside_marker(BpState *st, lxb_dom_element_t *el)
     if (st->selected || !list_marker_is_outside(el)) return true;
     marker = list_marker_pseudo_element(el);
     if (bp_hidden(st, marker)) return true;
-    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
     rtl = css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
+    /* It is laid out inside the item, and scrolls with what the item holds. */
+    for (int k = 0; k < 2; k++) rect[k] = css_px_sub(rect[k], css_px(element_scroll_position(el, k == 1)));
     edge = rtl ? css_px_add(rect[0], rect[2]) : rect[0];
     rise = css_font_ascent_px(marker);
     lead = css_px_sub(css_used_line_height_px(marker), css_px_add(rise, css_font_descent_px(marker)));
@@ -2920,7 +2991,7 @@ static bool bp_empty_host_caret(BpState *st, lxb_dom_element_t *el)
     if (!st->has_caret || st->selection.start_node != lxb_dom_interface_node(el) || el->node.first_child != NULL) return true;
     a = css_font_ascent_px(el);
     lead = css_px_sub(css_used_line_height_px(el), css_px_add(a, css_font_descent_px(el)));
-    bp_scrolled_content_origin(el, &x, &y);
+    bp_scrolled_content_origin(st, el, &x, &y);
     y = css_px_add(y, css_px_atom("Blink CalculateLeadingSpace: floor(leading / 2)", &lead, 1, floor(lead.px / 2.0)));
     return bp_caret_mark(st, el, x, css_px_add(y, a));
 }
@@ -2934,13 +3005,13 @@ static bool bp_caret(BpState *st, lxb_dom_element_t *el)
     bool upstream;
 
     if (!control_text_caret(st->ctx, el, &at, &upstream)) return true;
-    bp_scrolled_content_origin(el, &x, &y);
+    bp_scrolled_content_origin(st, el, &x, &y);
     if (block_flow_establishes_inline_context_served(el, "core/paint/box_paint.c's box_paint_ready") &&
         line_box_sequence_caret(el, whole, line_box_available_width_derived(), at, upstream, &dx, &dy)) {
         x = css_px_add(x, dx);
         y = css_px_add(y, dy);
     } else if (layout_text_control_baseline(el, &dy)) {
-        bp_content_box_origin(el, &x, &y);
+        bp_content_box_origin(st, el, &x, &y);
         y = css_px_add(y, dy);
     } else {
         y = css_px_add(y, a);   /* an empty textarea's first line */
@@ -2955,7 +3026,7 @@ static bool bp_caret(BpState *st, lxb_dom_element_t *el)
    selection colours ignored in a field. */
 static bool bp_selection(BpState *st, lxb_dom_element_t *el)
 {
-    const DisplayClip prior = display_list_clip(st->out);
+    const DisplayState prior = st->out->state;
     BlockFlowRun whole = { 0 };
     LineBoxAvailableWidth avail = line_box_available_width_derived();
     LineBoxSequenceLine *v;
@@ -2966,7 +3037,7 @@ static bool bp_selection(BpState *st, lxb_dom_element_t *el)
     if (!control_text_selected(st->ctx, el, &from, &to) ||
         !block_flow_establishes_inline_context_served(el, "core/paint/box_paint.c's box_paint_ready"))
         return true;
-    bp_scrolled_content_origin(el, &x, &y);
+    bp_scrolled_content_origin(st, el, &x, &y);
     n = line_box_sequence_lines(el, whole, avail, &v);
     for (i = 0; i < n && ok; i++) {
         size_t lo = from > v[i].from ? from : v[i].from, hi = to < v[i].to ? to : v[i].to;
@@ -2993,7 +3064,7 @@ static bool bp_selection(BpState *st, lxb_dom_element_t *el)
         st->selected = true;
         ok = bp_line_boxes(st, el);
         st->selected = false;
-        display_list_restore_clip(st->out, prior);
+        (void)display_list_set_state(st->out, prior);
     }
     layout_job_scratch_free(v);
     return ok;
@@ -3010,7 +3081,7 @@ static bool bp_color_swatch(BpState *st, lxb_dom_element_t *el)
     int i;
 
     if (w.px <= 0 || h.px <= 0) return true;
-    bp_content_box_origin(el, &x, &y);
+    bp_content_box_origin(st, el, &x, &y);
     for (i = 0; i < 2; i++) {
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_FILL_RECT;
@@ -3032,7 +3103,8 @@ static bool bp_content(BpState *st, lxb_dom_element_t *el)
 {
     ControlTextKind kind = control_text_kind(el);
     bool well = html_form_input_state(lxb_dom_interface_node(el)) == INPUT_STATE_COLOR;
-    const DisplayClip prior = display_list_clip(st->out);
+    /* The control's box, whose clip cuts its contents and does not scroll with them. */
+    const DisplayState contents = st->out->state, box = paint_property_tree_state(st->tree, el, CLIP_CHAIN_BOX, BP_ASKER);
     DisplayRRect edge;
     CssPx rect[4];
     DisplayMark area;
@@ -3044,13 +3116,15 @@ static bool bp_content(BpState *st, lxb_dom_element_t *el)
     if (well) return bp_color_swatch(st, el);
     memset(&area, 0, sizeof area);
     memset(&edge, 0, sizeof edge);
-    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
     for (int k = 0; k < 4; k++) area.rect[k] = display_px(rect[k]);
     bp_clip_to_area(el, rect, kind == CONTROL_TEXT_AREA ? 1 : 2, &area);
     memcpy(edge.rect, area.rect, sizeof edge.rect);
+    (void)display_list_set_state(st->out, (DisplayState){ box.place, contents.clip });
     display_list_narrow_clip(st->out, &edge);
+    (void)display_list_set_state(st->out, (DisplayState){ contents.place, st->out->state.clip });
     ok = bp_line_boxes(st, el) && bp_selection(st, el) && bp_caret(st, el);
-    display_list_restore_clip(st->out, prior);
+    (void)display_list_set_state(st->out, contents);
     return ok;
 }
 
@@ -3148,7 +3222,7 @@ static void bp_mask(BpState *st, lxb_dom_element_t *el)
     size_t n = bp_layer_count(el, BP_MASK.image);
     CssPx rect[4];
 
-    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
     bp_mask_group(st, true, DISPLAY_GROUP_MASK, false);
     for (size_t i = n; i-- > 0;) {
         char *composite = bp_layer_value(el, "mask-composite", i), *mode = bp_layer_value(el, "mask-mode", i),
@@ -3177,7 +3251,7 @@ static void bp_clip_path(BpState *st, lxb_dom_element_t *el)
     DisplayMark m;
     DisplayPath path;
 
-    if (!clip_path_used(el, &shape, BP_ASKER)) return;
+    if (!clip_path_used(bp_frame(st), el, &shape, BP_ASKER)) return;
     memset(&m, 0, sizeof m);
     m.color.space = CSS_COLOR_SPACE_SRGB;
     m.color.a = 1.0;
@@ -3292,7 +3366,7 @@ static bool bp_table_level(BpState *st, lxb_dom_element_t *el)
             const TableGridCell *k = &grid.cells[i];
 
             if (k->box.element == NULL || !bp_table_level_holds(&grid, &boxes, k, el)) continue;
-            element_view_bounding_box_served_px(k->box.element, cell, BP_ASKER);
+            element_view_bounding_box_served_px(bp_frame(st), k->box.element, cell, BP_ASKER);
             if (pass == 0) {
                 /* The level's box: the cells' it holds, of which a spanning one reaches outside it. */
                 if (!any) memcpy(level, cell, sizeof level);
@@ -3304,7 +3378,7 @@ static bool bp_table_level(BpState *st, lxb_dom_element_t *el)
                 }
                 any = true;
             } else {
-                const DisplayClip prior = display_list_clip(st->out);
+                const DisplayState prior = st->out->state;
                 DisplayRRect edge;
                 DisplayMark m;
 
@@ -3318,7 +3392,7 @@ static bool bp_table_level(BpState *st, lxb_dom_element_t *el)
                 display_list_narrow_clip(st->out, &edge);
                 for (size_t l = bp_layer_count(el, BP_BACKGROUND.image); l-- > 0;)
                     bp_layer_image(st, &BP_BACKGROUND, l, el, el, level, NULL);
-                display_list_restore_clip(st->out, prior);
+                (void)display_list_set_state(st->out, prior);
             }
         }
     table_column_boxes_release(&boxes);
@@ -3328,7 +3402,7 @@ static bool bp_table_level(BpState *st, lxb_dom_element_t *el)
 
 /* The client coordinate of each grid line of `table` into `x` and `y` (table_border_paint.h), from its first cell's box. False
    where it has no cell. */
-static bool bp_grid_lines(TableRef table, const TableGrid *grid, double *x, double *y)
+static bool bp_grid_lines(const BpState *st, TableRef table, const TableGrid *grid, double *x, double *y)
 {
     const double dir = css_computed_keyword_is(table_ref_inherited_style(table), "direction", CSS_KEYWORD_RTL) ? -1.0 : 1.0;
     const TableGridCell *k = NULL;
@@ -3340,7 +3414,7 @@ static bool bp_grid_lines(TableRef table, const TableGrid *grid, double *x, doub
     for (size_t i = 0; i < grid->ncells && k == NULL; i++)
         if (grid->cells[i].box.element != NULL) k = &grid->cells[i];
     if (k == NULL) return false;
-    element_view_bounding_box_served_px(k->box.element, r, BP_ASKER);
+    element_view_bounding_box_served_px(bp_frame(st), k->box.element, r, BP_ASKER);
     table_widths(table, grid, &widths);
     table_heights(table, grid, &heights);
     x[0] = y[0] = 0.0;
@@ -3372,7 +3446,7 @@ static bool bp_table_borders(BpState *st, lxb_dom_element_t *el)
     x = lexbor_malloc((grid.ncols + 1) * sizeof *x);
     y = lexbor_malloc((grid.nrows + 1) * sizeof *y);
     CHECK(x != NULL && y != NULL, "paint: OOM placing a table's grid lines");
-    if (bp_grid_lines(table, &grid, x, y)) {
+    if (bp_grid_lines(st, table, &grid, x, y)) {
         table_collapsed_borders(table, &grid, &borders);
         ok = table_border_paint(&borders, x, y, st->out);
         table_collapsed_borders_release(&borders);
@@ -3404,12 +3478,17 @@ static bool bp_group_begin(BpState *st, lxb_dom_element_t *el)
         DCHECKF(op != COMPOSITE_OPERATOR_COUNT, "`mix-blend-mode: %s` is no compositing operator", blend);
         m.blend = op != COMPOSITE_OPERATOR_COUNT ? (uint8_t)op : COMPOSITE_SOURCE_OVER;
     }
+    if (css_transform_paints_apart(el)) m.plane = paint_property_tree_plane_enter(st->tree, el, BP_ASKER);
     display_list_append(st->out, &m);
+    if (m.plane != 0) {
+        (void)display_list_set_state(st->out, (DisplayState){ m.plane, 0 });
+        bp_plane_stand(st);
+    }
     if (!css_computed_filter_is_none(el, "backdrop-filter") && css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) {
         effects = css_computed_filter_effects(el, "backdrop-filter", &n);
         memset(&m, 0, sizeof m);
         m.kind = DISPLAY_MARK_BACKDROP;
-        element_view_bounding_box_served_px(el, rect, BP_ASKER);
+        element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
         for (int k = 0; k < 4; k++) m.rect[k] = display_px(rect[k]);
         bp_radii(el, rect, &m);
         m.effect = display_list_add_effects(st->out, effects, n);
@@ -3483,7 +3562,7 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
            reader who cannot see it is left to read the suppression as a transparent box. */
         if (bp_is_root_element(el)) {
             bp_decline(st, BOX_PAINT_DECLINE_ROOT_BACKGROUND);
-            element_view_bounding_box_served_px(el, root_box, BP_ASKER);
+            element_view_bounding_box_served_px(bp_frame(st), el, root_box, BP_ASKER);
             return bp_offer_done(st, step, before, bp_shadows(st, el, root_box, false) &&
                                                    bp_shadows(st, el, root_box, true) && bp_border(st, el));
         }
@@ -3514,18 +3593,16 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
         return bp_offer_done(st, step, before, bp_table_level(st, el));
     case PAINT_STEP_TABLE_BORDERS:
         return bp_offer_done(st, step, before, bp_table_borders(st, el));
-    /* STILL NO MARK. `PAINT_STEP_INLINE_LINE_BOXES` is CSS 2.1 §E.2's step 6 — the line boxes an INLINE
-       stacking context is in — and its sub-list is the same step 7.2.1 `bp_step_7_2_1` performs below; what
-       it waits on is the ENTRY into that walk for a box that is ON a line rather than one that establishes
-       the lines. See box_paint.h's residual for the triple it needs.
-       THIS ARM USED TO CARRY `PAINT_STEP_REPLACED_CONTENT` BESIDE IT, under a sentence calling that step a
-       SURFACE rather than a mark and saying this vocabulary had no word for it. That was true when it was
-       written and had stopped being true: `DISPLAY_MARK_IMAGE` is the word, and core/paint/display_list.h's
-       own residual had already recorded the mark as landed while this sentence went on denying it. The step
-       is laid below. */
-    case PAINT_STEP_INLINE_LINE_BOXES:
-        bp_decline(st, BOX_PAINT_DECLINE_UNBUILT_STEP);
-        return bp_offer_done(st, step, before, true);
+    /* CSS 2.1 §E.2's step 6: "For each line box that the element is in: Jump to 7.2.1 for the box(es) of the element in that
+       line box (in tree order)", over the lines of the container that holds them. */
+    case PAINT_STEP_INLINE_LINE_BOXES: {
+        bool ok;
+
+        st->only = el;
+        ok = bp_line_boxes(st, bp_lines_container(el));
+        st->only = NULL;
+        return bp_offer_done(st, step, before, ok);
+    }
     /* CSS 2.1 §E.2's STEP 7.1 — "If the element is a block-level replaced element, then: the replaced
        content, atomically". The ONE producer `bp_replaced_content` is also what item 4's third arm of step
        7.2.1 reaches for an INLINE-level replaced element, and core/paint/paint_order.c's `po_offer_content`
@@ -3551,6 +3628,10 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
         bp_clip_path(st, el);
         /* A hidden box paints no mask, and one that is not painted masks nothing (Chrome 159.0.8154.112). */
         if (css_computed_has_mask(el) && css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) bp_mask(st, el);
+        if (bp_frame(st) != NULL && bp_frame(st)->root == el) {
+            (void)display_list_set_state(st->out, paint_property_tree_plane_leave(st->tree, el));
+            bp_plane_stand(st);
+        }
         display_list_append(st->out, &mark);
         return bp_offer_done(st, step, before, true);
     }
@@ -3611,6 +3692,7 @@ BoxPaintWalk *box_paint_begin(JSContext *ctx, lxb_dom_element_t *context_el, Dis
                           focus_element_has_the_focus(ctx, lxb_dom_interface_node(host));
     }
     w->st.out = out;
+    w->st.tree = paint_property_tree_builder_begin(ctx, out);
     w->st.census = census;
     w->st.why = 0u;
     w->before = out->n;
@@ -3671,6 +3753,14 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
    pseudo-context's offers read. The walk follows the in-flow inline-level members bp_step_7_2_1 reaches. */
 static bool bp_atomic_inlines_ask(lxb_dom_element_t *el, LayoutJobDrive *d);
 
+/* What step 6's offer of inline box `el` reads. */
+static bool bp_inline_line_boxes_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
+{
+    lxb_dom_element_t *container = bp_lines_container(el);
+
+    return element_view_client_rects_ask(container, d) && bp_line_boxes_ask(container) && bp_atomic_inlines_ask(el, d);
+}
+
 /* `bp_atomic_inlines_ask`'s question for member `m` of `el`'s sequence. */
 static bool bp_atomic_inline_member_ask(lxb_dom_element_t *el, BoxTreeChild m, LayoutJobDrive *d)
 {
@@ -3690,9 +3780,10 @@ static bool bp_atomic_inline_member_ask(lxb_dom_element_t *el, BoxTreeChild m, L
         bool ready = true;
 
         while (ready && paint_order_next(c, &step, &o))
-            ready = element_view_client_rects_ask(o, d) && clip_chain_ask(o, bp_clip_chain(step), d) &&
+            ready = element_view_client_rects_ask(o, d) && clip_chain_ask(o, bp_clip_chain(step, o), d) &&
                     bp_table_step_ask(step, o, d) &&
-                    (step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(o) && bp_atomic_inlines_ask(o, d)));
+                    (step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(o) && bp_atomic_inlines_ask(o, d))) &&
+                    (step != PAINT_STEP_INLINE_LINE_BOXES || bp_inline_line_boxes_ask(o, d));
         paint_order_free(c);
         if (!ready) return false;
     }
@@ -3802,9 +3893,10 @@ bool box_paint_ready(BoxPaintWalk *w)
     ready = layout_job_drive_begin_resting(&d) &&
             ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el) && !bp_resizer_drawn(w->el)) ||
              element_view_client_rects_ask(w->el, &d)) &&
-            clip_chain_ask(w->el, bp_clip_chain(w->step), &d) &&
+            clip_chain_ask(w->el, bp_clip_chain(w->step, w->el), &d) &&
             bp_table_step_ask(w->step, w->el, &d) &&
-            (w->step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(w->el) && bp_atomic_inlines_ask(w->el, &d)));
+            (w->step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(w->el) && bp_atomic_inlines_ask(w->el, &d))) &&
+            (w->step != PAINT_STEP_INLINE_LINE_BOXES || bp_inline_line_boxes_ask(w->el, &d));
     layout_job_drive_end(&d);
     rest_unit_end();
     return ready;
@@ -3828,6 +3920,11 @@ bool box_paint_step(BoxPaintWalk *w)
     w->held = false;
     w->ok = bp_offer(w->step, w->el, &w->st);
     return w->ok;
+}
+
+lxb_dom_element_t *const *box_paint_scrollers(const BoxPaintWalk *w, size_t *n)
+{
+    return paint_property_tree_scrollers(w->st.tree, n);
 }
 
 bool box_paint_end(BoxPaintWalk *w)
@@ -3884,6 +3981,7 @@ bool box_paint_end(BoxPaintWalk *w)
                 w->st.census->offers, i, w->st.census->decline[i]);
     ok = w->ok;
     paint_order_free(w->order);
+    paint_property_tree_builder_free(w->st.tree);
     image_decoder_free(w->decoder);
     canvas_flush_destroy(w->st.ctx, w->flush);
     for (size_t k = 0; k < w->st.npending; k++) free(w->st.pending[k].url);

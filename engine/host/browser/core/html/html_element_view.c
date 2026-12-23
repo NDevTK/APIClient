@@ -24,6 +24,7 @@
 #include "core/layout/block_flow.h"
 #include "core/layout/containment.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
@@ -258,13 +259,18 @@ static JSValue hev_offset_position(JSContext *ctx, const HevTarget *t, bool vert
 {
     lxb_dom_element_t *el = lxb_dom_interface_element(t->node);
     lxb_dom_element_t *op;
+    CssPx shift[2];
     FlowPoint o;
 
     /* step 1 */
     if (t->is_body || !t->has_extent) return element_view_length_long(ctx, css_px(0.0));
-    /* step 2 */
+    /* step 2. A sticky box is where the scroll positions have shifted it, as in Chrome, and so are the boxes in it; the offset
+       parent's own shift is taken off again below. */
     op = hev_offset_parent(t);
     o = flow_border_box_origin(el);
+    sticky_position_shift(el, shift);
+    o.x = css_px_add(o.x, shift[0]);
+    o.y = css_px_add(o.y, shift[1]);
     if (op == NULL) return element_view_length_long(ctx, vertical ? o.y : o.x);
     /* Known interop divergence from step 3, taken deliberately: with the body element as offsetParent and not
        positioned, Gecko (`Element::GetOffsetRect`, which adds the body's own position) and Blink
@@ -276,10 +282,11 @@ static JSValue hev_offset_position(JSContext *ctx, const HevTarget *t, bool vert
     if (document_body_of(lxb_dom_interface_node(t->node->owner_document)) == lxb_dom_interface_node(op) &&
         !hev_establishes_abspos_containing_block(op))
         return element_view_length_long(ctx, vertical ? o.y : o.x);
+    sticky_position_shift(op, shift);
     /* step 3. Both edges contain the offset parent's border width, an atom named by its definition, so it
        cancels however many derivations the two edges took. */
     return element_view_length_long(ctx, css_px_sub(vertical ? o.y : o.x,
-                                                    hev_padding_edge_origin(op, vertical)));
+                                                    css_px_add(hev_padding_edge_origin(op, vertical), shift[vertical])));
 }
 
 /* ---- §7's `offsetWidth` and `offsetHeight` --------------------------------------------------------------- */
@@ -355,7 +362,7 @@ static bool hev_member_ask(const HevTarget *t, HtmlElementViewMember member)
     FlowPoint o;
     FlowRect *frags = NULL;
     size_t n;
-    CssPx px;
+    CssPx px, shift[2];
     bool ok;
 
     switch (member) {
@@ -364,9 +371,9 @@ static bool hev_member_ask(const HevTarget *t, HtmlElementViewMember member)
     case HEV_OFFSET_TOP:
     case HEV_OFFSET_LEFT:
         if (t->is_body || !t->has_extent) return true;
-        if (!flow_border_box_origin_ask(el, &o)) return false;
+        if (!flow_border_box_origin_ask(el, &o) || !sticky_position_shift_ask(el, shift)) return false;
         op = hev_offset_parent(t);
-        return op == NULL || flow_border_box_origin_ask(op, &o);
+        return op == NULL || (flow_border_box_origin_ask(op, &o) && sticky_position_shift_ask(op, shift));
     case HEV_OFFSET_WIDTH:
     case HEV_OFFSET_HEIGHT:
         if (!t->has_extent) return true;

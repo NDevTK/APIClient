@@ -554,8 +554,9 @@ CssPx text_run_measure_line_offset(const TextRunMeasure *m, TextRunLine line, si
    margin, border or padding on a mixed-direction line whose content sits one edge away from Chrome's. */
 typedef struct {
     TextRunLine line;
-    CssPx *left, *right;   /* per item of the line: its extent's visual left and right edges; owned */
-    bool *rtl;             /* per item: laid right to left (an odd level); owned */
+    CssPx *left, *right;   /* per item of the line: its extent's visual left and right edges; owned, `right` being
+                              `left` one item on where neither `reordered` nor `lead` */
+    bool *rtl;             /* per item: laid right to left (an odd level); owned, NULL where not `reordered` */
     CssPx *lead;           /* per item of a justified line, how much of it is expansion before its ink, or NULL; owned */
     bool reordered;        /* some piece moved or is right to left; when false each item lies at its logical
                               offsets, `text_run_measure_line_offset`'s values themselves */
@@ -576,6 +577,8 @@ void text_run_visual_line_release(TextRunVisualLine *v);
    exposed: every other field belongs to one kind, and the kind-checking accessors are what catch a walk that
    lost track of which kind it holds. */
 lxb_dom_element_t *text_run_measure_item_style(const TextRunMeasure *m, size_t i);
+/* States the style of every item as one the answer being computed is computed from (core/layout/layout_cost.h). */
+void text_run_measure_cost_styles(const TextRunMeasure *m);
 
 /* Whether item `i` is a character. CSS 2.2 §9.4.2's zero-height rule opens "line boxes that contain no text";
    a forced break is not text for it (it is the next entry's conjunct). */

@@ -13,11 +13,12 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_basic_shape.h"
+#include "core/dom/element_view.h"
 
-/* The clipping region of `el`'s computed `clip-path` in client coordinates into `out`, which the caller frees
+/* The clipping region of `el`'s computed `clip-path` in the coordinates of `frame` into `out`, which the caller frees
    (clip_path_free). False, with nothing to free, where it clips nothing. `el`'s client rects are asked already, for `asker` (the
    caller's site, as core/dom/element_view.h's served read names it). */
-bool clip_path_used(lxb_dom_element_t *el, CssBasicShapeUsed *out, const char *asker);
+bool clip_path_used(const ElementViewFrame *frame, lxb_dom_element_t *el, CssBasicShapeUsed *out, const char *asker);
 void clip_path_free(CssBasicShapeUsed *shape);
 
 /* Whether the client point (x, y) is inside `shape`. */

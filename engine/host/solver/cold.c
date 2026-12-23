@@ -43,6 +43,38 @@
    signature. The generation record states it, so a document written at another width is refused whole. */
 #define PARK_DEC_SLOT_CHARS 17
 
+/* The census of the frontier as it stood when the open park, or the one this session ended in, began to write. */
+static ColdCensus g_park_stood;
+static bool g_park_stood_read;
+
+/* A histogram of the stood census, copied for a reader that releases its own; false where the allocator refuses. */
+static bool stood_rows(long **rows, int n)
+{
+    long *own = reclaim_calloc((size_t)n, sizeof *own);
+
+    if (own) memcpy(own, *rows, (size_t)n * sizeof *own);
+    *rows = own;
+    return own != NULL;
+}
+
+static bool cold_stood_census(ColdCensus *out)
+{
+    bool cursors, ahead;
+
+    *out = g_park_stood;
+    cursors = stood_rows(&out->program_cursors, out->program_cursor_n);
+    ahead = stood_rows(&out->programs_ahead, out->programs_ahead_n);
+    if (cursors && ahead) return true;
+    cold_census_release(out);
+    return false;
+}
+
+static void cold_stood_drop(void)
+{
+    if (g_park_stood_read) cold_census_release(&g_park_stood);
+    g_park_stood_read = false;
+}
+
 /* THE WALK IS OVER THE FRONTIER, not over an allocator. Every row below is asked of the component that owns
    that part of a snapshot, because that is the only place the size is known without restating a private
    `sizeof` — and a restated one drifts silently the next time an entry kind is added, which is exactly the
@@ -53,6 +85,7 @@ bool cold_census(ColdCensus *out)
     int i;
 
     DCHECK(out != NULL, "the snapshot census was asked to fill nothing");
+    if (g_park_stood_read && (engine_parking() || engine_frontier_paged())) return cold_stood_census(out);
     memset(out, 0, sizeof *out);
 
     flow_shares_census_begin();   /* a table or paid list several members share is counted once */
@@ -1473,15 +1506,22 @@ static void park_rows_put(char **buf, size_t *len, char kind, const char *a, con
 }
 static int park_row_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-/* The hold of a person's act (flow.h's ActHold), `,<landed>,<from clock>,<from cursor>,<until clock>,<until cursor>`,
-   into `out`. */
-#define PARK_ACT_HOLD_MAX 96
-static void park_act_hold(char *out, size_t cap, const ActHold *h)
+/* A person's act as a path took it (flow.h's PathPoint and ActHold), into `out`, which holds PARK_ACT_MAX bytes: the
+   point `at`, `,<work>,<reply clock>,<decision cursor>`, or none where it is NULL, for the act not taken yet, and the
+   hold for it, `,<landed>` and the points it stands from and until. */
+#define PARK_ACT_MAX 192
+static void park_act_taken(char *out, const PathPoint *at, const ActHold *h)
 {
-    const int n = snprintf(out, cap, ",%lld,%lld,%d,%lld,%d", (long long)h->landed, (long long)h->from_clock,
-                           h->from_cursor, (long long)h->until_clock, h->until_cursor);
+    const PathPoint *const points[] = { at, &h->from, &h->until };
+    size_t len = 0;
 
-    CHECK(n > 0 && (size_t)n < cap, "cold: an act's hold outgrew its bytes");
+    for (size_t i = 0; i < 3; i++) {
+        if (points[i])
+            len += (size_t)snprintf(out + len, PARK_ACT_MAX - len, ",%lld,%lld,%d", (long long)points[i]->work,
+                                    (long long)points[i]->clock, points[i]->cursor);
+        if (i == 0) len += (size_t)snprintf(out + len, PARK_ACT_MAX - len, ",%lld", (long long)h->landed);
+        CHECK(len < PARK_ACT_MAX, "cold: an act outgrew its bytes");
+    }
 }
 
 /* One flow's 'r' rows, sorted since their order carries nothing, then its 'm' rows in queue order, which the
@@ -1563,16 +1603,13 @@ static char *park_rows_text(const Flow *f)
         park_rows_put(&out, &len, 'D', at, f->decl_why[k]);
     }
     for (k = 0; act_replay_parked(f) && k < f->person.n; k++) {
-        char list[16], at[2 * PARK_ACT_HOLD_MAX];
-        int64_t clock;
-        int cursor, wrote;
+        char list[16], taken[PARK_ACT_MAX];
         ActHold hold;
+        const PathPoint at = act_replay_point(&f->person, k, &hold);
 
-        act_replay_point(&f->person, k, &clock, &cursor, &hold);
         snprintf(list, sizeof list, "%d", f->person.list);
-        wrote = snprintf(at, sizeof at, "%lld,%d", (long long)clock, cursor);
-        park_act_hold(at + wrote, sizeof at - (size_t)wrote, &hold);
-        park_rows_put(&out, &len, 'A', list, at);
+        park_act_taken(taken, &at, &hold);
+        park_rows_put(&out, &len, 'A', list, taken);
     }
     return out;
 }
@@ -3824,13 +3861,12 @@ static int *g_park_acts;
 static int g_park_acts_n;
 
 /* The person's acts `f`'s path re-executes: each of its list no earlier member's record named, as
-   `L<list>,<act hex>` in order (act_replay_list_add), then `A<list><hold>[,<reply clock>,<decision
-   cursor><hold>]...`: the hold for its next (park_act_hold) and where the path took each it performed, with its
-   hold. A member its own instance's list holds no act for writes nothing. */
+   `L<list>,<act hex>` in order (act_replay_list_add), then `A<list>`, the hold for its next and each it performed with
+   the point it took it at (park_act_taken). A member its own instance's list holds no act for writes nothing. */
 static void park_rec_acts(const Flow *f)
 {
     const int list = f->person.list;
-    char rec[2 * PARK_ACT_HOLD_MAX];
+    char rec[16 + PARK_ACT_MAX];
     int wrote;
 
     if (!act_replay_parked(f)) return;
@@ -3848,16 +3884,13 @@ static void park_rec_acts(const Flow *f)
     }
     park_open_rec();
     wrote = snprintf(rec, sizeof rec, "A%d", list);
-    park_act_hold(rec + wrote, sizeof rec - (size_t)wrote, &f->person.hold);
+    park_act_taken(rec + wrote, NULL, &f->person.hold);
     park_str(rec);
     for (int k = 0; k < f->person.n; k++) {
-        int64_t clock;
-        int cursor;
         ActHold hold;
+        const PathPoint at = act_replay_point(&f->person, k, &hold);
 
-        act_replay_point(&f->person, k, &clock, &cursor, &hold);
-        wrote = snprintf(rec, sizeof rec, ",%lld,%d", (long long)clock, cursor);
-        park_act_hold(rec + wrote, sizeof rec - (size_t)wrote, &hold);
+        park_act_taken(rec, &at, &hold);
         park_str(rec);
     }
     g_parked_census.acts++;
@@ -4377,6 +4410,8 @@ void cold_park_begin(void)
     g_park_run.open = true;
     g_park_run.cross_before = g_cross;
     g_park_run.restorable_asked = APICLIENT_DEV && g_preview_census.asks_restorable > 0;
+    cold_stood_drop();
+    g_park_stood_read = cold_census(&g_park_stood);
     cold_park_preview(&g_park_run.would);
     cold_parked(&g_park_run.before);
     /* The heap and the document show the baseline while members are written, so a shared object's body is written
@@ -5662,16 +5697,23 @@ static void park_act_read(const char *p, const char *end, ParkActsIn *in, ColdRe
     free(text);
     c->acts++;
 }
-/* A hold as park_act_hold writes it. */
+/* A point and a hold as park_act_taken writes them. */
+static PathPoint park_point_read(const char **q, const char *end)
+{
+    PathPoint at;
+
+    at.work = park_next_i64(q, end, -1, INT64_MAX);
+    at.clock = park_next_i64(q, end, 0, INT64_MAX);
+    at.cursor = (int)park_next_i64(q, end, 0, INT32_MAX);
+    return at;
+}
 static ActHold park_act_hold_read(const char **q, const char *end)
 {
     ActHold h;
 
     h.landed = park_next_i64(q, end, 0, (int64_t)UINT32_MAX + 1);
-    h.from_clock = park_next_i64(q, end, 0, INT64_MAX);
-    h.from_cursor = (int)park_next_i64(q, end, 0, INT32_MAX);
-    h.until_clock = park_next_i64(q, end, -1, INT64_MAX);
-    h.until_cursor = (int)park_next_i64(q, end, 0, INT32_MAX);
+    h.from = park_point_read(q, end);
+    h.until = park_point_read(q, end);
     return h;
 }
 /* An 'A' record: the list `f`'s path performs, and where it took each act it performed. */
@@ -5684,11 +5726,9 @@ static void park_acts_path_read(const char *p, const char *end, const ParkActsIn
     CHECK(at < in->n && in->list[at], "cold: an 'A' record names a list no 'L' record before it opened");
     act_replay_path_resumed(f, in->list[at], park_act_hold_read(&q, end));
     for (; q < end; n++) {
-        const int64_t clock = park_next_i64(&q, end, 0, INT64_MAX);
+        const PathPoint at = park_point_read(&q, end);
 
-        const int cursor = (int)park_next_i64(&q, end, 0, INT32_MAX);
-
-        act_replay_point_resumed(f, clock, cursor, park_act_hold_read(&q, end));
+        act_replay_point_resumed(f, at, park_act_hold_read(&q, end));
     }
     CHECK(n <= act_replay_list_n(in->list[at]), "cold: an 'A' record took more acts than its list holds");
     c->acts++;
@@ -8073,6 +8113,7 @@ void cold_free(void)
     free(g_park_blob); g_park_blob = NULL; g_park_blob_n = g_park_blob_cap = 0;
     g_park_blob_bytes = 0;
     g_park_room = UINT64_MAX;
+    cold_stood_drop();
     g_park_was_cut = false;
     memset(&g_park_run, 0, sizeof g_park_run);
     free(g_park_blob_page); g_park_blob_page = NULL; g_park_blob_page_cap = 0;

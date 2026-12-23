@@ -793,11 +793,11 @@ static JSValue js_svg_resource_state(JSContext *ctx, JSValueConst this_val, int 
    child navigable's active document now) at the viewport's device ratio, as "rrggbb" hex; null where no rendering
    opportunity has painted the document, it has no rendered region, or the point lies outside it. A fixture's
    own surface. The last raster answers for its frame until another is asked of, since a frame is immutable
-   (document_paint_serial), unless it shows a child navigable. */
+   (painted_frame_shown's serial), unless it shows a child navigable. */
 static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     static RasterSurface out;
     static uint64_t held;
-    const DocumentPaintFrame *frame = painted_frame_last(ctx);
+    PaintedFrame shown;
     DocumentPaintCount count;
     double x, y, dpr = viewport_device_pixel_ratio(ctx);
     uint8_t px[4];
@@ -821,13 +821,13 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     }
     if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
-    if (frame == NULL) return JS_NULL;
-    if (held != document_paint_serial(frame)) {
-        const DisplayList *dl = document_paint_list(frame);
+    if (!painted_frame_shown(ctx, &shown)) return JS_NULL;
+    if (held != shown.serial) {
+        const DisplayList *dl = document_paint_list(shown.frame);
 
         raster_surface_free(&out);
-        document_paint_raster(frame, &out, &count);
-        held = document_paint_serial(frame);
+        document_paint_raster(shown.frame, shown.scroll, &out, &count);
+        held = shown.serial;
         for (size_t i = 0; i < dl->n; i++)
             if (dl->v[i].kind == DISPLAY_MARK_SURFACE) held = 0;
     }
@@ -2400,6 +2400,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/observerrest.h"
 #include "fixture/keptlayout.h"
 #include "fixture/framestands.h"
+#include "fixture/framemoves.h"
+#include "fixture/framescroll.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2549,6 +2551,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/scriptsrc.h"
 #include "fixture/hostappend.h"
 #include "fixture/attrsink.h"
+#include "fixture/storednamed.h"
 #include "fixture/framesink.h"
 #include "fixture/stateattack.h"
 #include "fixture/firecond.h"
@@ -2583,6 +2586,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/reopen.h"
 #include "fixture/personslow.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
@@ -2645,6 +2649,15 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
 #include "fixture/varspace.h"
+#include "fixture/varpaint.h"
+#include "fixture/transformpaint.h"
+#include "fixture/sticky.h"
+#include "fixture/scrollextent.h"
+#include "fixture/inlinecontext.h"
+#include "fixture/inlineshift.h"
+#include "fixture/gridintrinsic.h"
+#include "fixture/varrollback.h"
+#include "fixture/mathnumber.h"
 #include "fixture/gridlisting.h"
 #include "fixture/escapedname.h"
 #include "fixture/tightvalues.h"
@@ -2725,6 +2738,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/flexanonbase.h"
 #include "fixture/flexitembase.h"
 #include "fixture/flexratio.h"
+#include "fixture/flexshorthand.h"
+#include "fixture/flexcolumn.h"
 #include "fixture/rangetext.h"
 #include "fixture/willchange.h"
 #include "fixture/csstextderived.h"
@@ -3326,6 +3341,8 @@ TF_DOCS[] = {
     { "paintrest", HTML_PAINTREST },
     { "observerrest", HTML_OBSERVERREST },
     { "framestands", HTML_FRAMESTANDS },
+    { "framemoves", HTML_FRAMEMOVES },
+    { "framescroll", HTML_FRAMESCROLL },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
@@ -3516,6 +3533,7 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "reopen", HTML_REOPEN },
     { "personslow", HTML_PERSONSLOW },
     { "personslowrelay", HTML_PERSONSLOWRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
@@ -3579,6 +3597,15 @@ TF_DOCS[] = {
     { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
     { "varspace", HTML_VARSPACE },
+    { "varpaint", HTML_VARPAINT },
+    { "transformpaint", HTML_TRANSFORMPAINT },
+    { "sticky", HTML_STICKY },
+    { "scrollextent", HTML_SCROLLEXTENT },
+    { "inlinecontext", HTML_INLINECONTEXT },
+    { "inlineshift", HTML_INLINESHIFT },
+    { "gridintrinsic", HTML_GRIDINTRINSIC },
+    { "varrollback", HTML_VARROLLBACK },
+    { "mathnumber", HTML_MATHNUMBER },
     { "gridlisting", HTML_GRIDLISTING },
     { "escapedname", HTML_ESCAPEDNAME },
     { "tightvalues", HTML_TIGHTVALUES },
@@ -3664,6 +3691,8 @@ TF_DOCS[] = {
     { "flexanonbase", HTML_FLEXANONBASE },
     { "flexitembase", HTML_FLEXITEMBASE },
     { "flexratio", HTML_FLEXRATIO },
+    { "flexshorthand", HTML_FLEXSHORTHAND },
+    { "flexcolumn", HTML_FLEXCOLUMN },
     { "rangetext", HTML_RANGETEXT },
     { "willchange", HTML_WILLCHANGE },
     { "csstextderived", HTML_CSSTEXTDERIVED },
@@ -3958,6 +3987,7 @@ TF_DOCS[] = {
     { "scriptsrc", HTML_SCRIPTSRC },
     { "hostappend", HTML_HOSTAPPEND },
     { "attrsink", HTML_ATTRSINK },
+    { "storednamed", HTML_STOREDNAMED },
     { "framesink", HTML_FRAMESINK },
     { "stateattack", HTML_STATEATTACK },
     { "firecond", HTML_FIRECOND },
@@ -14397,7 +14427,7 @@ TF_UNIT void display_list_surface_selftest(void)
     display_list_append(&dl, &m);
     display_list_seal(&dl);
     raster_surface_init(&s, 60, 60);
-    display_list_raster_embedding(&dl, 1.0, &SRC, &s, &c);
+    display_list_raster_embedding(&dl, 1.0, NULL, &SRC, &s, &c);
     CHECKF(c.marks == dl.n, "@SURFACE counted %zu of %zu marks", c.marks, dl.n);
     tf_surface_expect(&s, 25, 25, 0, 0, 255, "the child's picture is not at its content box");
     tf_surface_expect(&s, 10, 10, 0, 128, 0, "the picture is not clipped to the content edge's curve");
@@ -14445,7 +14475,7 @@ TF_UNIT void display_list_surface_selftest(void)
         m.rect[3].px = 30;
         display_list_append(&dl, &m);
         display_list_seal(&dl);
-        display_list_raster_layers(&dl, 1.0, &SRC, 0, 0, 60, 60, &layers, &c);
+        display_list_raster_layers(&dl, 1.0, NULL, &SRC, 0, 0, 60, 60, &layers, &c);
         CHECKF(layers.n == COUNTOF(WANT) && c.marks == dl.n, "@SURFACE layers: %zu layers for %zu marks (%zu "
                "counted), want %zu", layers.n, dl.n, c.marks, COUNTOF(WANT));
         for (size_t k = 0; k < layers.n; k++)
@@ -16031,9 +16061,18 @@ static bool tf_document_paint(JSContext *ctx, lxb_html_document_t *dom, RasterSu
     document_paint_finish(frame);
     layout_job_leave(job);
     layout_job_release(job);
-    drew = document_paint_raster(frame, out, count);
-    document_paint_frame_free(frame);
+    drew = document_paint_raster(frame, NULL, out, count);
+    document_paint_frame_free(ctx, frame);
     return drew;
+}
+
+/* Lays `m`, a mark of another list, on `dl` in the window, whose places and clips are `dl`'s own. */
+static void tf_append_unplaced(DisplayList *dl, const DisplayMark *m)
+{
+    DisplayMark one = *m;
+
+    one.place = one.clip = 0;
+    display_list_append(dl, &one);
 }
 
 /* @GRAPHRT over a published paint frame: the fixture's document, given a red 4x3 canvas, is painted and its
@@ -16672,8 +16711,8 @@ TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *d
     g2 = JS_FlowGraphWrite(ctx, back, 1, 0);
     n1 = JS_FlowGraphBytes(g1, &b1); n2 = JS_FlowGraphBytes(g2, &b2);
     same = n1 == n2 && !memcmp(b1, b2, n1);
-    d1 = document_paint_raster(painted_frame_of(obj), &s1, &c1);
-    d2 = document_paint_raster(painted_frame_of(back[0]), &s2, &c2);
+    d1 = document_paint_raster(painted_frame_of(obj), NULL, &s1, &c1);
+    d2 = document_paint_raster(painted_frame_of(back[0]), NULL, &s2, &c2);
     for (size_t k = 0; d1 && k < (size_t)s1.width * (size_t)s1.height; k++)
         shown += s1.px[4 * k] == 255 && s1.px[4 * k + 1] == 0 && s1.px[4 * k + 2] == 0 && s1.px[4 * k + 3] == 255;
     l1 = document_paint_list(painted_frame_of(obj));
@@ -17019,7 +17058,7 @@ TF_UNIT void box_paint_selftest(JSContext *ctx, lxb_html_document_t *dom)
         /* THE CANVAS MARK ALONE, so that every number below is a function of the DOCUMENT and not of the
            seed this file planted above — which another lane is free to change. */
         display_list_init(&one);
-        display_list_append(&one, &dl.v[1]);
+        tf_append_unplaced(&one, &dl.v[1]);
         raster_surface_init(&surf, dw, dh);
         display_list_raster(&one, dpr, &surf, &rc);
         CHECKF(rc.marks == 1 && rc.spans == (size_t)dh &&
@@ -17060,8 +17099,8 @@ TF_UNIT void box_paint_selftest(JSContext *ctx, lxb_html_document_t *dom)
            CONTENT and not about compositing, and it held only while every document this fixture parsed was
            empty. The prefix carries the order claim for all four documents. */
         display_list_init(&pre);
-        display_list_append(&pre, &dl.v[0]);
-        display_list_append(&pre, &dl.v[1]);
+        tf_append_unplaced(&pre, &dl.v[0]);
+        tf_append_unplaced(&pre, &dl.v[1]);
         raster_surface_init(&surf, dw, dh);
         display_list_raster(&pre, dpr, &surf, &rc);
         sum_pre = raster_surface_checksum(&surf);
@@ -17419,12 +17458,11 @@ TF_UNIT void box_paint_scratch_selftest(JSContext *ctx)
            census.decline[BOX_PAINT_DECLINE_PROPAGATED_TO_CANVAS] == 0u &&
            census.decline[BOX_PAINT_DECLINE_NO_REPLACED_CONTENT] == 0u &&
            census.decline[BOX_PAINT_DECLINE_UNBUILT_REPLACED] == 0u &&
-           census.decline[BOX_PAINT_DECLINE_UNBUILT_STEP] == 0u &&
            census.decline[BOX_PAINT_DECLINE_NO_OUTLINE] == 3u,
            "CSS 2.1 §E.2 \"Painting order\"'s walk over a four-element document recorded %u transparent, %u "
            "root-background, %u no-border-area, %u no-inline-context, %u no-characters, %u "
-           "propagated-to-canvas, %u no-replaced-content, %u unbuilt-replaced, %u unbuilt-step and %u "
-           "no-outline against its ten offers, where the derivation above gives 2, 1, 3, 3, five zeros and 3. These do NOT sum to "
+           "propagated-to-canvas, %u no-replaced-content, %u unbuilt-replaced and %u "
+           "no-outline against its ten offers, where the derivation above gives 2, 1, 3, 3, four zeros and 3. These do NOT sum to "
            "the offers and are not meant to — one offer is one §E.2 STEP and a step's sub-list can decline "
            "twice, which offer 2 and offer 4 above each do",
            census.decline[BOX_PAINT_DECLINE_TRANSPARENT],
@@ -17435,7 +17473,6 @@ TF_UNIT void box_paint_scratch_selftest(JSContext *ctx)
            census.decline[BOX_PAINT_DECLINE_PROPAGATED_TO_CANVAS],
            census.decline[BOX_PAINT_DECLINE_NO_REPLACED_CONTENT],
            census.decline[BOX_PAINT_DECLINE_UNBUILT_REPLACED],
-           census.decline[BOX_PAINT_DECLINE_UNBUILT_STEP],
            census.decline[BOX_PAINT_DECLINE_NO_OUTLINE]);
     printf("@PAINT scratch-ink ok=%d offers=%u marks=%zu inked=%u silent=%u unbuilt=%u stopped=%u\n",
            ok ? 1 : 0, offers, dl.n, census.outcome[BOX_PAINT_INKED], census.outcome[BOX_PAINT_SILENT],
@@ -20479,7 +20516,7 @@ static void abi_paint(const char *dir, const char *doc_id, const char *url)
         static const char *const DECLINE_LABEL[] = {
             "transparent", "propagated-to-canvas", "root-background", "no-border-area",
             "no-inline-context", "no-characters", "no-replaced-content", "unbuilt-replaced",
-            "unbuilt-step", "hidden", "no-outline",
+            "hidden", "no-outline",
         };
         int put_n;
 
@@ -22580,7 +22617,7 @@ int main(int argc, char **argv) {
     for (int i = 0; resumed_doc && flow_at(i); i++) {
         const Flow *f = flow_at(i);
 
-        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_stood_owed(f);
     }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&

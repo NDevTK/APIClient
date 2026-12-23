@@ -440,7 +440,8 @@ typedef struct {
     long dec_seg_count, dec_seg_entries, dec_seg_bytes;  /* decide.c's frozen decision vector */
 } ColdCensus;
 
-/* Walk the frontier and fill `out`. Pure measurement of the components it reads: it takes no reference on
+/* Walk the frontier and fill `out`; once a park has begun to write, the frontier as it stood then, since each member
+   written becomes a stub (engine_park_give_back). Pure measurement of the components it reads: it takes no reference on
    anything it measures, mutates none of them, and is safe to call between scheduler steps (which is where the
    progress stream calls it).
    IT IS NOT ALLOCATION-FREE, AND THAT IS THE ONE THING A CALLER OWES IT. `program_cursors`' and

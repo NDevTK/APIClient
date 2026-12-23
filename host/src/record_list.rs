@@ -94,6 +94,8 @@ pub struct RecordList {
     /// And the rows each endpoint holds.
     held: HashMap<GroupKey, Vec<RowKey>>,
     words: Words,
+    /// Whether only what an attacker chooses a part of is listed.
+    attacker: bool,
     sort: Sort,
     /// The rows the filter passes, in list order.
     list: BTreeSet<Place>,
@@ -173,14 +175,22 @@ impl RecordList {
             grouped: HashMap::new(),
             held: HashMap::new(),
             words: Words::default(),
+            attacker: false,
             sort: Sort::Address,
             list: BTreeSet::new(),
-            // What names no endpoint is a heading with its count until the person looks into it.
+            // What names no endpoint, and what no attacker reaches, is a heading with its count until the person looks
+            // into it.
             page: None,
             folded: [
-                [Section::Pages, Section::Undetermined, Section::Assets]
-                    .map(all_of)
-                    .into(),
+                [
+                    Section::Forced,
+                    Section::Unreached,
+                    Section::Pages,
+                    Section::Undetermined,
+                    Section::Assets,
+                ]
+                .map(all_of)
+                .into(),
                 BTreeSet::new(),
             ],
             tallies: BTreeMap::new(),
@@ -243,12 +253,17 @@ impl RecordList {
         (h, r.not_asked, (by, r.learned), key.clone())
     }
 
+    /// Whether the person's filter and the attacker's one let `r` stand in the list.
+    fn passes(&self, r: &Record) -> bool {
+        self.words.pass(&r.text) && (!self.attacker || r.attacker)
+    }
+
     /// The list rebuilt from the rows, after the filter or the sort changed; the view returns to the top.
     fn rebuild(&mut self) {
         self.list = self
             .records
             .iter()
-            .filter(|(_, r)| self.words.pass(&r.text))
+            .filter(|(_, r)| self.passes(r))
             .map(|(k, r)| self.place(k, r))
             .collect();
         for t in self.tallies.values_mut() {
@@ -378,10 +393,10 @@ impl RecordList {
                     },
                     |o| o.learned,
                 );
-                let place = self.place(&key, &r);
+                let (place, passes) = (self.place(&key, &r), self.passes(&r));
                 let t = self.tallies.entry(place.0.clone()).or_default();
                 t.held += 1;
-                if self.words.pass(&r.text) {
+                if passes {
                     t.list(&r.said, true);
                     self.list.insert(place);
                 }
@@ -554,7 +569,7 @@ impl RecordList {
                     COPY_FORMS
                         .iter()
                         .map(|(f, _)| *f)
-                        .filter(|f| record_detail::copy(r, *f).is_some())
+                        .filter(|f| record_detail::copy(r, *f, speakers).is_some())
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -577,6 +592,7 @@ impl RecordList {
         });
         PanelState {
             sort: (self.tab == Tab::Api).then_some(self.sort),
+            attacker: (self.tab == Tab::Api).then_some(self.attacker),
             selected,
             first: self.first,
             total,
@@ -688,11 +704,13 @@ impl RecordList {
     }
 
     /// The copy the person asked for put on the clipboard, as the row stands in `feed`; whether there was one.
-    pub fn copied(&mut self, feed: &Feed) -> bool {
+    pub fn copied(&mut self, feed: &Feed, speakers: &[Speaker]) -> bool {
         let (Some(form), Some(key)) = (self.copy.take(), self.shown()) else {
             return false;
         };
-        let text = feed.get(key).and_then(|row| record_detail::copy(row, form));
+        let text = feed
+            .get(key)
+            .and_then(|row| record_detail::copy(row, form, speakers));
         self.said = match text.map(|t| clipboard::write_text(clipboard::Selection::Clipboard, &t)) {
             Some(Ok(())) => "copied".to_owned(),
             Some(Err(why)) => format!("not copied: {why}"),
@@ -731,11 +749,18 @@ impl RecordList {
                 }
                 self.open = true;
             }
-            PanelIntent::Sort | PanelIntent::Row(_) if !list_shown => {
+            PanelIntent::Sort | PanelIntent::Attacker | PanelIntent::Row(_) if !list_shown => {
                 return Err("the panel showed a detail, not the list".to_owned());
             }
             PanelIntent::Sort if seen.sort.is_none() => {
                 return Err("the panel offered no sort".to_owned());
+            }
+            PanelIntent::Attacker if seen.attacker.is_none() => {
+                return Err("the panel offered no such filter".to_owned());
+            }
+            PanelIntent::Attacker => {
+                self.attacker = !self.attacker;
+                self.rebuild();
             }
             PanelIntent::Sort => {
                 self.sort = match self.sort {
@@ -842,9 +867,9 @@ mod tests {
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, ApiRow, Domain, Example, FindingDelivery, FindingRow, LeftRequest, Param,
-        ParkedRow, Provenance, RecordClass, RequestPart, Root, Search, Segment, UrlAuthority,
-        Verification, Witness,
+        AddressRoot, ApiRow, Assumption, AttackerRoots, Domain, Example, FindingDelivery,
+        FindingRow, LeftRequest, Missing, Param, ParkedRow, ParkedSearch, Provenance, RecordClass,
+        RequestPart, Root, Search, Segment, UrlAuthority, Verification, Witness,
     };
 
     fn api(digest: u128, address: &str) -> Row {
@@ -1033,6 +1058,10 @@ mod tests {
     }
 
     fn parked_row(sink: &str) -> Row {
+        parked_with(sink, vec![])
+    }
+
+    fn parked_with(sink: &str, searches: Vec<ParkedSearch>) -> Row {
         Row::Parked(Box::new(ParkedRow {
             partition: "https://a.test".to_owned(),
             search: Search {
@@ -1040,7 +1069,7 @@ mod tests {
                 source: "location.hash".to_owned(),
             },
             class: RecordClass::SinkFinding,
-            searches: vec![],
+            searches,
         }))
     }
 
@@ -1062,6 +1091,81 @@ mod tests {
         assert!(v.rows[3].main.ends_with("Reached, not proven (1)"));
         assert!(v.rows[3].sub.contains("not mean"));
         assert_eq!(l.count(Section::Proven), (2, 2));
+    }
+
+    /// A payload that ran only with something forced stands apart from what an attacker reaches, folded, and is no
+    /// unproven search; one another run still searches for stays with those.
+    #[test]
+    fn what_ran_only_forced_stands_apart() {
+        let search = |missing: &[&str]| ParkedSearch {
+            tried: 1,
+            reached: 1,
+            over: !missing.is_empty(),
+            why: (!missing.is_empty()).then(|| "forced".to_owned()),
+            missing: missing
+                .iter()
+                .map(|name| Missing {
+                    of: Assumption {
+                        kind: "absent-arm".to_owned(),
+                        name: (*name).to_owned(),
+                    },
+                    by: vec![],
+                })
+                .collect(),
+            sender_demand: vec![],
+            policy_blocks: vec![],
+            delivery: FindingDelivery::default(),
+        };
+        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
+        let two = search(&["location.search", "navigator.webdriver"]);
+        feed.upsert(parked_with("eval", vec![two, search(&["location.search"])]));
+        feed.upsert(parked_with(
+            "innerHTML",
+            vec![search(&["location.search"]), search(&[])],
+        ));
+        l.fold(&feed);
+        assert_eq!(l.count(Section::Unproven).0, 1);
+        let v = l.view(room(10), &feed, &[]);
+        assert_eq!(v.rows.len(), 3, "{:?}", mains(&v));
+        assert!(v.rows[0].main.ends_with("Reached, not proven (1)"));
+        assert!(v.rows[1].main.contains("innerHTML") && v.rows[1].tone == RowTone::Attacker);
+        assert!(v.rows[2].main.ends_with("Not attacker reachable (1)"));
+        l.act(PanelIntent::Row(2), &v).unwrap();
+        let v = l.view(room(10), &feed, &[]);
+        assert_eq!(v.rows[3].tone, RowTone::Plain);
+        assert!(
+            v.rows[3].sub.starts_with("needs a check on "),
+            "{}",
+            v.rows[3].sub
+        );
+        assert!(!v.rows[3].sub.contains("webdriver"));
+    }
+
+    /// The attacker's filter leaves the requests an attacker chooses a part of, under what the person typed, and gives the
+    /// rest back.
+    #[test]
+    fn what_an_attacker_has_a_part_in_is_a_filter() {
+        let (mut feed, mut l) = (Feed::default(), api_list());
+        put(&mut feed, api(1, "/plain"));
+        let Row::Api(mut a) = api(2, "/chosen") else {
+            unreachable!()
+        };
+        a.attacker = Some(AttackerRoots {
+            address: Some("location.hash".to_owned()),
+            headers: vec![],
+            body: vec![],
+            victim_act: false,
+        });
+        put(&mut feed, Row::Api(a));
+        assert!(l.fold(&feed));
+        let v = l.view(room(10), &feed, &[]);
+        assert_eq!((v.attacker, v.rows.len()), (Some(false), 3));
+        l.act(PanelIntent::Attacker, &v).unwrap();
+        let v = l.view(room(10), &feed, &[]);
+        assert_eq!((v.attacker, v.rows.len()), (Some(true), 2));
+        assert!(v.rows[1].main.contains("/chosen"));
+        l.act(PanelIntent::Attacker, &v).unwrap();
+        assert_eq!(l.view(room(10), &feed, &[]).rows.len(), 3);
     }
 
     /// Rows sort by address, or in the order learned; a replaced row keeps its place in that order, and a removed one
@@ -1183,7 +1287,7 @@ mod tests {
         has("q", "a");
         has("status", "200");
         has("cookies", "session");
-        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl);
+        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl, &[]);
         assert_eq!(
             copied.as_deref(),
             Some("curl --globoff 'https://a.test/orders?q=b%20c' \\\n  -H 'x-key: k1'")

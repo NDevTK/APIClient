@@ -1,0 +1,179 @@
+/* See display_list_places.h. */
+#include <limits.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "check.h"
+#include "core/graphics/filter_surface.h"
+#include "core/graphics/raster_warp.h"
+#include "core/paint/display_list_places.h"
+
+const double *display_list_group_map(const DisplayList *dl, const DisplayMark *m)
+{
+    return m->plane != 0 ? dl->matrix[dl->place[m->plane - 1].matrix - 1].m : NULL;
+}
+
+double display_matrix_even_scale(const double m[9])
+{
+    if (m[2] != 0.0 || m[5] != 0.0 || m[6] != 0.0 || m[7] != 0.0 || m[8] != 1.0) return 0.0;
+    if (m[1] == 0.0 && m[3] == 0.0 && fabs(m[0]) == fabs(m[4])) return fabs(m[0]);
+    if (m[0] == 0.0 && m[4] == 0.0 && fabs(m[1]) == fabs(m[3])) return fabs(m[1]);
+    return 0.0;
+}
+
+/* The pixels ink of place `p` is drawn at for a CSS one, where that of `parent` is drawn at `outer`. */
+static double dlp_scale(const DisplayList *dl, const DisplayPlace *p, double outer)
+{
+    return p->matrix == 0 ? outer : outer * display_matrix_even_scale(dl->matrix[p->matrix - 1].m);
+}
+
+/* How far its own scroll container, or its own rule where it is sticky, has moved place `i` (an index) on axis `k`, in CSS pixels.
+   `stuck` holds how far each sticky place before it, by number, is shifted inside its scroll container, and takes `i`'s. */
+static double dlp_moved(const DisplayList *dl, size_t i, const double (*scroll)[2], double (*stuck)[2], int k)
+{
+    const DisplayPlace *p = &dl->place[i];
+    const DisplaySticky *s;
+    double base, own;
+
+    if (scroll == NULL || p->matrix != 0) return 0.0;
+    if (p->sticky == 0) return scroll[p->scroller][k] - p->at[k];
+    s = &dl->sticky[p->sticky - 1];
+    base = s->outer[k] != 0 ? stuck[s->outer[k]][k] : 0.0;
+    own = sticky_axis_shift(&s->axis[k], s->scroller[k] == DISPLAY_STICKY_UNMOVED ? 0.0 : scroll[s->scroller[k]][k], base);
+    stuck[i + 1][k] = base + own;
+    return -own - p->at[k];
+}
+
+bool display_list_draws_scroll(const DisplayList *dl, double s, const double (*scroll)[2])
+{
+    double *scale = malloc((dl->place_n + 1) * sizeof *scale), (*stuck)[2] = calloc(dl->place_n + 1, sizeof *stuck);
+    bool draws = true;
+
+    CHECK(scale != NULL && stuck != NULL, "out of memory placing a display list");
+    scale[0] = s;
+    for (size_t i = 0; i < dl->place_n && draws; i++) {
+        const DisplayPlace *p = &dl->place[i];
+
+        scale[i + 1] = dlp_scale(dl, p, scale[p->parent]);
+        for (int k = 0; k < 2; k++) {
+            const double moved = dlp_moved(dl, i, scroll, stuck, k), d = moved * scale[i + 1];
+
+            if (moved == 0.0) continue;
+            /* Between pixels the ink is another: its edges and its glyphs are placed on them. */
+            draws = draws && !p->bound && d != 0.0 && d == rint(d) && fabs(d) < INT_MAX / 4;
+        }
+    }
+    free(scale);
+    free(stuck);
+    return draws;
+}
+
+DisplayStand *display_list_stands(const DisplayList *dl, double s, const double (*scroll)[2])
+{
+    DisplayStand *stand = calloc(dl->place_n + 1, sizeof *stand);
+    double (*stuck)[2] = calloc(dl->place_n + 1, sizeof *stuck);
+
+    CHECK(stand != NULL && stuck != NULL, "out of memory placing a display list");
+    stand[0].scale = s;
+    for (size_t i = 0; i < dl->place_n; i++) {
+        const DisplayPlace *p = &dl->place[i];
+        const DisplayStand *in = &stand[p->parent];
+        DisplayStand *at = &stand[i + 1];
+
+        at->scale = dlp_scale(dl, p, in->scale);
+        at->plane = p->matrix != 0 ? (uint32_t)i + 1 : in->plane;
+        for (int k = 0; p->matrix == 0 && k < 2; k++) {
+            const double moved = dlp_moved(dl, i, scroll, stuck, k);
+
+            at->moved[k] = in->moved[k] + moved;
+            at->shift[k] = in->shift[k] + (int)lround(moved * at->scale);
+            at->page[k] = in->page[k] + (int)lround(p->at[k] * at->scale);
+        }
+        /* What a plane's ink is aligned to is its box's corner, which every scroll moves it by. */
+        for (int k = 0; p->matrix != 0 && k < 2; k++) at->page[k] = -(int)lround(p->at[k] * at->scale);
+    }
+    free(stuck);
+    return stand;
+}
+
+/* Unites `r` into `g`. */
+static void dlp_unite(DisplayGroupBounds *g, const double r[4])
+{
+    DCHECKF(isfinite(r[0]) && isfinite(r[1]) && isfinite(r[2]) && isfinite(r[3]) && r[0] <= r[2] && r[1] <= r[3],
+            "a visual rect (%g, %g)-(%g, %g) is not a finite box", r[0], r[1], r[2], r[3]);
+    if (!(r[2] > r[0] && r[3] > r[1])) return;
+    for (int k = 0; k < 4; k++) g->rect[k] = !g->any ? r[k] : k < 2 ? fmin(g->rect[k], r[k]) : fmax(g->rect[k], r[k]);
+    g->any = true;
+}
+
+DisplayGroupBounds *display_list_group_bounds(const DisplayList *dl, const DisplayStand *stand)
+{
+    /* The open groups, innermost last: each one's mark and its place in the answer. */
+    struct { size_t mark, at; } *open = NULL;
+    DisplayGroupBounds *v = NULL;
+    size_t n = 0, cap = 0, depth = 0, open_cap = 0;
+
+    for (size_t i = 0; i < dl->n; i++) {
+        const DisplayMark *m = &dl->v[i], *in;
+        const double *map;
+        double r[4] = { 0 }, back[9];
+        uint32_t to;
+        uint32_t place = m->place;
+        CssEnvSet env;
+        bool unbounded = false, ink;
+
+        if (m->kind == DISPLAY_MARK_GROUP_BEGIN) {
+            if (n == cap) {
+                cap = cap ? cap * 2 : 8;
+                v = realloc(v, cap * sizeof *v);
+                CHECK(v != NULL, "out of memory bounding a paint's groups");
+            }
+            if (depth == open_cap) {
+                open_cap = open_cap ? open_cap * 2 : 8;
+                open = realloc(open, open_cap * sizeof *open);
+                CHECK(open != NULL, "out of memory bounding a paint's groups");
+            }
+            v[n] = (DisplayGroupBounds){ .any = false };
+            open[depth].mark = i;
+            open[depth++].at = n++;
+            continue;
+        }
+        if (depth == 0) continue;
+        if (m->kind == DISPLAY_MARK_GROUP_END) {
+            DisplayGroupBounds *g = &v[open[--depth].at];
+
+            m = &dl->v[open[depth].mark];
+            /* A filtered group's image reaches past its marks, and its bounds are the image's. */
+            if (m->effect_n > 0 && g->any) {
+                const double out = filter_surface_outset(dl->effect + m->effect, m->effect_n);
+
+                for (int k = 0; k < 4; k++) g->rect[k] += k < 2 ? -out : out;
+            }
+            if (depth == 0) continue;
+            map = display_list_group_map(dl, m);
+            ink = g->any;
+            unbounded = g->unbounded;
+            place = m->place;
+            memcpy(r, g->rect, sizeof r);
+            /* A plane seen edge on shows nothing. */
+            if (ink && map != NULL && !raster_warp_invert(map, back)) ink = unbounded = false;
+            else if (ink && map != NULL && !raster_warp_bounds(map, g->rect, r)) {
+                ink = false;
+                unbounded = true;
+            }
+        } else {
+            ink = display_mark_visual_rect(m, r, &env, &unbounded);
+        }
+        in = &dl->v[open[depth - 1].mark];
+        to = in->plane != 0 ? in->plane : in->place;
+        DCHECKF(stand[place].plane == stand[to].plane, "display mark %zu is on plane %u in a group whose marks are on %u", i,
+                stand[place].plane, stand[to].plane);
+        for (int k = 0; ink && k < 4; k++) r[k] += stand[to].moved[k & 1] - stand[place].moved[k & 1];
+        if (ink) dlp_unite(&v[open[depth - 1].at], r);
+        v[open[depth - 1].at].unbounded = v[open[depth - 1].at].unbounded || unbounded;
+    }
+    DCHECKF(depth == 0, "%zu groups of a list that is drawn are still open", depth);
+    free(open);
+    return v;
+}

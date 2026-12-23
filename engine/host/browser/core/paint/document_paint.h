@@ -91,7 +91,7 @@ bool document_paint_step(DocumentPaintFrame *f);
 bool document_paint_ready(DocumentPaintFrame *f);
 void document_paint_finish(DocumentPaintFrame *f);
 bool document_paint_finished(const DocumentPaintFrame *f);
-void document_paint_frame_free(DocumentPaintFrame *f);
+void document_paint_frame_free(JSContext *ctx, DocumentPaintFrame *f);
 /* A finished frame's record layout, which the object that publishes it is declared with. */
 extern const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT;
 
@@ -115,16 +115,27 @@ uint32_t document_paint_canvas_color(const DocumentPaintFrame *f);
    index, whatever part of them the rendered region shows. */
 const DisplayList *document_paint_list(const DocumentPaintFrame *f);
 
-/* Rasterize `f` into `out`, writing what the paint and the raster did to `count`. False where the frame holds no
+/* Where the document `f` was painted of is scrolled to now, in CSS pixels: its window, then each scroll container of
+   document_paint_list's places by number, `*n` of them, the caller's to free. NULL where `f` with only its scroll positions
+   written is not what the document looks like there (display_list_draws_scroll), and it is painted again. */
+double (*document_paint_scroll_ask(const DocumentPaintFrame *f, JSContext *docctx, size_t *n))[2];
+
+/* A frame's serial (document_paint_serial) for one that is another at other scroll positions. */
+uint64_t document_paint_serial_next(void);
+
+/* Rasterize `f` into `out` at the scroll positions `scroll` (document_paint_scroll_ask's, or NULL for the ones it was painted
+   at), writing what the paint and the raster did to `count`. False where the frame holds no
    rendered region, and then `out` is a zero-area surface and every field of `count` is zero. `out` is
    initialised on every arm and is the caller's to free on every arm; it may not already hold pixels. */
-bool document_paint_raster(const DocumentPaintFrame *f, RasterSurface *out, DocumentPaintCount *count);
+bool document_paint_raster(const DocumentPaintFrame *f, const double (*scroll)[2], RasterSurface *out,
+                           DocumentPaintCount *count);
 /* `document_paint_raster` as the zone composes it: `out` (empty on entry, the caller's to free with
    display_layers_free) holds the frame's pictures over its device region cut around each child a peer instance
    paints (core/paint/display_list_raster.h's layers). False, with `out` empty, where there is no region.
    Named residual. Not covered: both run to completion when the host reads a frame, and charge no flow, however large a
    blur, an image or the region is. Next diff builds: a raster job that rests at the work quantum and charges its pixels.
    Absence shows as: one read holding the thread for longer than a quantum on a page with a wide blurred shadow. */
-bool document_paint_raster_layers(const DocumentPaintFrame *f, DisplayLayers *out, DocumentPaintCount *count);
+bool document_paint_raster_layers(const DocumentPaintFrame *f, const double (*scroll)[2], DisplayLayers *out,
+                                  DocumentPaintCount *count);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_DOCUMENT_PAINT_H */

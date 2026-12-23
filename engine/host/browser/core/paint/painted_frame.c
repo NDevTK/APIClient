@@ -9,6 +9,7 @@
 static JSClassID  g_class;                          /* a published frame: its opaque is the DocumentPaintFrame */
 static JSClassID  g_slot = JS_INVALID_CLASS_ID;      /* the per-realm record (a baseline object) */
 static JSAtom     g_atom_frame = JS_ATOM_NULL;
+static JSAtom     g_atom_scroll, g_atom_serial;      /* the scroll positions it is shown at, and its serial */
 static JSRuntime *g_rt;                              /* the runtime this component was declared in */
 
 /* This realm's record, OWNED. */
@@ -24,6 +25,14 @@ static JSValue pf_record(JSContext *docctx)
     return rec;
 }
 
+/* The frame of `rec` is shown at `scroll`, an ArrayBuffer of `double (*)[2]` or null, which the record takes. */
+static void pf_show(JSContext *docctx, JSValueConst rec, JSValue scroll, uint64_t serial)
+{
+    CHECK(!JS_IsException(scroll), "a document's scroll positions could not be held beside its painted frame");
+    JS_SetProperty(docctx, rec, g_atom_scroll, scroll);
+    JS_SetProperty(docctx, rec, g_atom_serial, JS_NewFloat64(docctx, (double)serial));
+}
+
 void painted_frame_publish(JSContext *docctx, DocumentPaintFrame *f)
 {
     JSValue rec, obj;
@@ -35,7 +44,40 @@ void painted_frame_publish(JSContext *docctx, DocumentPaintFrame *f)
     JS_SetOpaque(obj, f);
     rec = pf_record(docctx);
     JS_SetProperty(docctx, rec, g_atom_frame, obj);
+    pf_show(docctx, rec, JS_NULL, document_paint_serial(f));
     JS_FreeValue(docctx, rec);
+}
+
+void painted_frame_scroll(JSContext *docctx, const double (*scroll)[2], size_t n)
+{
+    JSValue rec = pf_record(docctx);
+
+    DCHECK(painted_frame_last(docctx) != NULL, "a document no frame was painted of was scrolled in its frame's place");
+    pf_show(docctx, rec, JS_NewArrayBufferCopy(docctx, (const uint8_t *)scroll, n * sizeof *scroll), document_paint_serial_next());
+    JS_FreeValue(docctx, rec);
+}
+
+bool painted_frame_shown(JSContext *docctx, PaintedFrame *out)
+{
+    JSValue rec, scroll, serial;
+    double number = 0.0;
+    size_t bytes;
+
+    out->frame = painted_frame_last(docctx);
+    if (out->frame == NULL) return false;
+    rec = pf_record(docctx);
+    /* The record still holds the buffer, whose bytes nothing writes again. */
+    scroll = JS_GetProperty(docctx, rec, g_atom_scroll);
+    out->scroll = JS_IsNull(scroll) ? NULL : (const double (*)[2])JS_GetArrayBuffer(docctx, &bytes, scroll);
+    CHECK(JS_IsNull(scroll) || (out->scroll != NULL && bytes == (document_paint_list(out->frame)->scroller_n + 1) * sizeof *out->scroll),
+          "a painted-frame record's scroll positions are not one for its window and each scroll container of its frame");
+    serial = JS_GetProperty(docctx, rec, g_atom_serial);
+    CHECK(JS_IsNumber(serial) && JS_ToFloat64(docctx, &number, serial) == 0, "a painted-frame record's serial is no number");
+    out->serial = (uint64_t)number;
+    JS_FreeValue(docctx, serial);
+    JS_FreeValue(docctx, scroll);
+    JS_FreeValue(docctx, rec);
+    return true;
 }
 
 JSValue painted_frame_object(JSContext *docctx)
@@ -77,11 +119,17 @@ void painted_frame_init(JSContext *ctx)
     JS_NewClassID(g_rt, &g_class);
     CHECK(JS_NewClass(g_rt, g_class, &def) == 0, "the painted frame's class could not be declared");
     g_atom_frame = JS_NewAtom(ctx, "paintedFrame");
-    CHECK(g_atom_frame != JS_ATOM_NULL, "the painted-frame key could not be interned");
+    g_atom_scroll = JS_NewAtom(ctx, "scroll");
+    g_atom_serial = JS_NewAtom(ctx, "serial");
+    CHECK(g_atom_frame != JS_ATOM_NULL && g_atom_scroll != JS_ATOM_NULL &&
+              g_atom_serial != JS_ATOM_NULL,
+          "the painted-frame keys could not be interned");
     g_slot = realm_value_declare(ctx, "HTML §8.1.7.3 step 22: a document's last painted frame");
     agent_state_ptr("painted_frame", &g_rt, "the runtime the painted-frame realm-value slot was declared in");
     agent_state_class("painted_frame", &g_class, "the class a published frame is held by");
     agent_state_atom("painted_frame", &g_atom_frame, "the per-realm record's key");
+    agent_state_atom("painted_frame", &g_atom_scroll, "the per-realm record's scroll positions");
+    agent_state_atom("painted_frame", &g_atom_serial, "the per-realm record's serial");
     agent_state_realm_slot("painted_frame", &g_slot, "the per-realm slot a document's last painted frame lives in");
     realm_declare_intrinsic(painted_frame_install);
 }
@@ -96,6 +144,7 @@ void painted_frame_install(JSContext *ctx)
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "a document's painted-frame record could not be allocated");
     JS_SetProperty(ctx, rec, g_atom_frame, JS_NULL);
+    pf_show(ctx, rec, JS_NULL, 0);
     realm_value_set(ctx, g_slot, rec);
 }
 
@@ -105,7 +154,9 @@ void painted_frame_free(JSRuntime *rt)
     DCHECK(g_rt == rt, "the painted frame was released against a runtime other than the one it was declared in");
     /* The records and the frames they hold are the realms' — each goes with its context. */
     JS_FreeAtomRT(rt, g_atom_frame);
-    g_atom_frame = JS_ATOM_NULL;
+    JS_FreeAtomRT(rt, g_atom_scroll);
+    JS_FreeAtomRT(rt, g_atom_serial);
+    g_atom_frame = g_atom_scroll = g_atom_serial = JS_ATOM_NULL;
     g_slot = JS_INVALID_CLASS_ID;
     g_class = 0;
     g_rt = NULL;

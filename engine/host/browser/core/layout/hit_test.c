@@ -6,6 +6,7 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/css/css_transform_matrix.h"
 #include "core/dom/element_view.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/pseudo_element.h"
@@ -14,10 +15,12 @@
 #include "core/layout/list_marker.h"
 #include "core/layout/hit_test.h"
 #include "core/layout/layout_job.h"
+#include "core/layout/scroll_container.h"
 #include "core/layout/used_value.h"
 #include "core/paint/clip_chain.h"
 #include "core/paint/clip_path.h"
 #include "core/paint/stacking_order.h"
+#include "core/timing/thread_work.h"
 
 void hit_test_begin(HitTest *h, const lxb_dom_node_t *root, double x, double y)
 {
@@ -85,49 +88,88 @@ static void hit_test_keep(JSContext *ctx, HitTest *h, lxb_dom_element_t *el)
     h->nhits++;
 }
 
+/* Where box `c` and the point are both told without the transforms over them: `c`'s own plane, or the client coordinates. */
+typedef struct {
+    ElementViewFrame frame;
+    bool             on_plane;
+    double           at[2];
+} HitPlace;
+
+static const ElementViewFrame *ht_frame(const HitPlace *p) { return p->on_plane ? &p->frame : NULL; }
+
+/* css-transforms-1 §2 "The Transform Rendering Model" lays a transformed box in its own coordinate system, so the point is taken to
+   that and not the box to a rectangle around where it is shown. False where the plane holds no such point. */
+static bool ht_place(HitTest *h, lxb_dom_element_t *c, HitPlace *out)
+{
+    lxb_dom_element_t *root = c, *up = css_parent_element(c);
+
+    /* A walk in tree order asks of siblings, whose parent's plane is one. */
+    if (!css_transform_paints_apart(c)) {
+        if (up != h->plane_of) {
+            h->plane_of = up;
+            for (h->plane = up; h->plane != NULL && !css_transform_paints_apart(h->plane);) h->plane = css_parent_element(h->plane);
+        }
+        root = h->plane;
+    }
+    out->on_plane = root != NULL;
+    out->at[0] = h->x;
+    out->at[1] = h->y;
+    return root == NULL || element_view_frame_point(root, h->x, h->y, &out->frame, out->at);
+}
+
 /* Whether one of `el`'s client rectangles (asked in this activation) contains the point, a box with one rectangle to
    its border's curve (css-backgrounds-3 §4.3 "Corner Clipping": "the area outside the curve of the border edge does not
    accept pointer events on behalf of the element"). Decided on the rectangles' examples, as every C comparison over a
    CssPx is. */
-static bool hit_test_contains(const HitTest *h, lxb_dom_element_t *el)
+static bool hit_test_contains(HitTest *h, lxb_dom_element_t *el)
 {
     CssPx (*r)[4] = NULL;
-    size_t n = element_view_client_rects_px(el, &r);
+    HitPlace p;
+    size_t n;
     bool in = false;
 
+    if (!ht_place(h, el, &p)) return false;
+    n = element_view_client_rects_in_px(ht_frame(&p), el, &r);
     for (size_t i = 0; i < n && !in; i++) {
         ClipRRect box = { 0 };
 
         memcpy(box.rect, r[i], sizeof box.rect);
-        in = clip_rrect_contains(&box, h->x, h->y);
+        in = clip_rrect_contains(&box, p.at[0], p.at[1]);
         if (in && n == 1) {
             used_value_border_radii_px(el, box.rect[2], box.rect[3], box.radii);
-            in = clip_rrect_contains(&box, h->x, h->y);
+            in = clip_rrect_contains(&box, p.at[0], p.at[1]);
         }
     }
     free(r);
     return in;
 }
 
-/* Whether the point is inside the clips over `el`'s box (core/paint/clip_chain.h, asked in this activation):
-   css-masking-1 §1.1 "Clipping": "there are no hits outside the clip region". */
-static bool hit_test_unclipped(const HitTest *h, lxb_dom_element_t *el)
+/* Whether the point is inside the clips over `el`'s box (core/paint/clip_chain.h, asked in this activation), each on the plane of
+   the box that makes it: css-masking-1 §1.1 "Clipping": "there are no hits outside the clip region". */
+static bool hit_test_unclipped(HitTest *h, lxb_dom_element_t *el)
 {
-    ClipRegion region;
-    ClipRRect rect = { 0 };
-    bool in;
+    static const char asker[] = "core/layout/hit_test.c's hit_test_ask";
+    ClipRRect edge;
+    HitPlace p;
 
-    if (!clip_chain_region(el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask")) return true;
-    memcpy(rect.rect, region.rect, sizeof rect.rect);
-    in = clip_rrect_contains(&rect, h->x, h->y);
-    for (size_t i = 0; i < region.rounded_n && in; i++) in = clip_rrect_contains(&region.rounded[i], h->x, h->y);
-    clip_region_free(&region);
-    return in;
+    for (lxb_dom_element_t *c = clip_chain_containing_block(el); c != NULL; c = clip_chain_containing_block(c)) {
+        if (!scroll_container_content_clip_is(c)) continue;
+        if (!ht_place(h, c, &p)) return false;
+        if (clip_chain_overflow_edge(ht_frame(&p), c, &edge, asker) && !clip_rrect_contains(&edge, p.at[0], p.at[1])) return false;
+    }
+    for (lxb_dom_node_t *n = lxb_dom_interface_node(el); n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT; n = flat_tree_parent(n)) {
+        lxb_dom_element_t *c = lxb_dom_interface_element(n);
+
+        if (!clip_chain_clips(c)) continue;
+        if (!ht_place(h, c, &p)) return false;
+        if (clip_chain_clip_edge(ht_frame(&p), c, &edge, asker) && !clip_rrect_contains(&edge, p.at[0], p.at[1])) return false;
+    }
+    return true;
 }
 
 /* Whether the point is inside the clipping region of every `clip-path` of `el` and its flat-tree ancestors. Asks the boxes of
    those that have one: false is "not yet" where `*in` is untouched. */
-static bool hit_test_clip_path_ask(const HitTest *h, lxb_dom_element_t *el, struct LayoutJobDrive *d, bool *in)
+static bool hit_test_clip_path_ask(HitTest *h, lxb_dom_element_t *el, struct LayoutJobDrive *d, bool *in)
 {
     bool inside = true;
 
@@ -135,11 +177,13 @@ static bool hit_test_clip_path_ask(const HitTest *h, lxb_dom_element_t *el, stru
          n = flat_tree_parent(n)) {
         lxb_dom_element_t *c = lxb_dom_interface_element(n);
         CssBasicShapeUsed shape;
+        HitPlace p;
 
         if (css_computed_clip_path_is_none(c) || !element_view_has_box(n)) continue;
         if (!element_view_client_rects_ask(c, d)) return false;
-        if (!clip_path_used(c, &shape, "core/layout/hit_test.c's hit_test_ask")) continue;
-        inside = clip_path_contains(&shape, h->x, h->y);
+        inside = ht_place(h, c, &p);
+        if (!inside || !clip_path_used(ht_frame(&p), c, &shape, "core/layout/hit_test.c's hit_test_ask")) continue;
+        inside = clip_path_contains(&shape, p.at[0], p.at[1]);
         clip_path_free(&shape);
     }
     *in = inside;
@@ -155,12 +199,15 @@ static bool ht_generated_asks(const lxb_dom_node_t *n)
            generated_content_box_ask(el, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER);
 }
 
-bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
+/* The walk on from its next node, counting in `*boxes` those it read. */
+static bool hit_test_walk(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d, uint64_t *boxes)
 {
+    h->plane_of = h->plane = NULL;   /* read again: a style may have been written since the walk last rested */
     while (h->at) {
         const lxb_dom_node_t *n = h->at;
         lxb_dom_element_t *el;
 
+        if (layout_job_allowance_spent()) return false;
         if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) {
             h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
             continue;
@@ -188,10 +235,26 @@ bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
                 if (in && h->every) hit_test_keep(ctx, h, el);
                 else if (in && (h->front == NULL || stacking_order_compare(h->front, el) < 0)) h->front = el;
             }
+            /* Over a layout that stands, no question the box was asked is computed, so none counts it. Charged once its
+               answers are whole: how often it was asked for them is the job's and not the path's. */
+            thread_work_charge(THREAD_WORK_BOX_READ, 1);
+            ++*boxes;
         }
         h->at = box_tree_next_in((lxb_dom_node_t *)n, (lxb_dom_node_t *)h->root, true);
     }
     return true;
+}
+
+bool hit_test_ask(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d)
+{
+    ThreadWorkSpan tw;
+    uint64_t boxes = 0;
+    bool done;
+
+    thread_work_begin(&tw);
+    done = hit_test_walk(ctx, h, d, &boxes);
+    thread_work_end(&tw, THREAD_WORK_BOX_READ, boxes);
+    return done;
 }
 
 /* The element a target box answers for. A generated box's target is its originating element, which is the event target a browser dispatches

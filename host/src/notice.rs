@@ -973,9 +973,12 @@ pub fn attest_person_act(
             }
     });
     let Some(at) = at else {
+        let held: Vec<&str> = handed.iter().map(|h| h.kind).collect();
         return Err(format!(
-            "the person's world stated a {} on {name:?} that the zone never handed it",
-            n.kind
+            "the person's world stated a {} on {name:?} that the zone never handed it: it was handed {held:?}, and holds \
+             that document: {}",
+            n.kind,
+            holds(&name)
         ));
     };
     let word = match n.kind.as_str() {

@@ -1,0 +1,47 @@
+/* Where the places of a display list (core/paint/display_list.h's DisplayPlace) stand once their boxes are scrolled, and
+ * what each group of the list holds then: Blink's GeometryMapper over its scroll translations. A list is painted once and
+ * drawn at any scroll position from this alone, by the rasterizer and by whoever places layers. */
+#ifndef ENGINE_HOST_BROWSER_CORE_PAINT_DISPLAY_LIST_PLACES_H
+#define ENGINE_HOST_BROWSER_CORE_PAINT_DISPLAY_LIST_PLACES_H
+
+#include <stdbool.h>
+
+#include "core/paint/display_list.h"
+
+/* Where one place stands on the plane it is in, the window's coordinates where it is in none: its ink is drawn `shift` device
+   pixels up and left of its coordinates, `moved` in CSS ones, and lies `page` down and right of them in the layer that scrolls,
+   which a dither is aligned to as Chrome's tiles are. */
+typedef struct {
+    double   moved[2];
+    int      shift[2], page[2];
+    uint32_t plane;    /* the plane, a place's number, or 0 */
+    double   scale;    /* the pixels its ink is drawn at for a CSS one; 0 on a plane whose scale the rasterizer chooses, on which
+                          nothing has moved */
+} DisplayStand;
+
+/* The map of the plane group mark `m` lays its marks on, NULL for a group of none. */
+const double *display_list_group_map(const DisplayList *dl, const DisplayMark *m);
+/* Whether `m` takes whole pixels to whole pixels at one scale, the answer: a scale by one factor, a mirroring or a quarter turn;
+   0 for any other map. */
+double display_matrix_even_scale(const double m[9]);
+
+/* Whether the list draws `scroll`, a scroll position in CSS pixels for the window and then for each of its scroll containers
+   by number: none of its ink is bound to the positions it was painted at, and each place moves by whole pixels of what its ink is
+   drawn onto, at `s` device pixels a CSS one. */
+bool display_list_draws_scroll(const DisplayList *dl, double s, const double (*scroll)[2]);
+/* Where each place stands at `scroll`, by number, 0 the window; NULL is where the list was painted. At a scale other than the
+   one display_list_draws_scroll answered for, each is at the nearest pixel. The caller's to free. */
+DisplayStand *display_list_stands(const DisplayList *dl, double s, const double (*scroll)[2]);
+
+/* What a group's image has to hold: the union of its marks' visual rects (display_mark_visual_rect) where they stand,
+   x0, y0, x1, y1 in CSS pixels of the coordinates of its plane, or of its own place where it has none, and the reach of its
+   effects; `any` is false where nothing inks, and `unbounded` is set by the canvas, whose area is infinite, and by a plane that
+   crosses the viewer's. */
+typedef struct {
+    double rect[4];
+    bool   any, unbounded;
+} DisplayGroupBounds;
+/* The bounds of each group, in the order of the GROUP_BEGIN marks; NULL for a list of none. The caller's to free. */
+DisplayGroupBounds *display_list_group_bounds(const DisplayList *dl, const DisplayStand *stand);
+
+#endif

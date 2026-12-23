@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 
 use Actor::Attacker;
 
+use crate::poc_page::ATTACKER_SITE;
+
 /// Who performs a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Actor {
@@ -27,7 +29,7 @@ pub struct Step {
 }
 
 /// A JSON value's text: a string as its own text, anything else as compact JSON.
-fn text(v: &Value) -> String {
+pub fn text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         v => v.to_string(),
@@ -128,10 +130,12 @@ fn act_step(act: &Value) -> Option<Step> {
 
 /// A message act of a world that has no attack: the post it stands for, whose bytes no fire composed.
 fn unsolved_post(act: &Value) -> Step {
-    let route = act.get("route").map(text).unwrap_or_default();
     Step {
         actor: Attacker,
-        text: format!("The attacker's page posts a message to the page by its {route} route"),
+        text: format!(
+            "The attacker's page posts a message to the page{}",
+            in_frame(act)
+        ),
     }
 }
 
@@ -175,14 +179,19 @@ fn attack_step(step: &Value) -> Step {
             };
             return Step { actor, text };
         }
-        Some("post") => format!(
-            "The attacker's page posts {}{} from {} ({}) by its {} route",
-            g("data").unwrap_or_default(),
-            in_frame(step),
-            g("origin").unwrap_or_default(),
-            g("originOwned").unwrap_or_default(),
-            g("route").unwrap_or_default()
-        ),
+        Some("post") => {
+            let registers = match g("originOwned").as_deref() {
+                Some("registered-domain") => ", a domain the attacker registers",
+                _ => "",
+            };
+            let origin = g("origin").filter(|o| o.strip_prefix("https://") != Some(ATTACKER_SITE));
+            format!(
+                "The attacker's page posts {} to it{}{}",
+                g("data").unwrap_or_default(),
+                in_frame(step),
+                origin.map_or_else(String::new, |o| format!(", from {o}{registers}"))
+            )
+        }
         _ => format!("Perform the attack step {step}"),
     };
     Step {
@@ -191,9 +200,19 @@ fn attack_step(step: &Value) -> Step {
     }
 }
 
-/// The steps of a PoC from its `acts` (None where the engine states none) and its `attack` (None for a witness
-/// no fire verified); None where a text does not parse as the array its grammar states.
-pub fn steps(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Step>> {
+/// One step as the engine states it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    /// An attack step (solver/attack.h).
+    Attack(Value),
+    /// An act (solver/act_list.h): a person's, the attacker's open, or the post of a world that has no attack.
+    Act(Value),
+}
+
+/// The steps of a PoC in the order they are performed, from its `acts` (None where the engine states none) and its
+/// `attack` (None for a witness no fire verified); None where a text does not parse as the array its grammar states.
+/// Its sentences (`steps`) and its page (poc_page.rs) are two renderings of this list.
+pub fn parts(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Part>> {
     let array = |s: &str| match serde_json::from_str::<Value>(s) {
         Ok(Value::Array(a)) => Some(a),
         _ => None,
@@ -203,33 +222,63 @@ pub fn steps(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Step>> {
         None => Vec::new(),
     };
     let Some(attack) = attack else {
-        return Some(
-            acts.iter()
-                .map(|a| act_step(a).unwrap_or_else(|| unsolved_post(a)))
-                .collect(),
-        );
+        return Some(acts.into_iter().map(Part::Act).collect());
     };
-    let attack = array(attack)?;
-    let mut out = Vec::new();
-    let (before, posts): (Vec<&Value>, Vec<&Value>) = attack
-        .iter()
-        .partition(|s| s.get("step").and_then(Value::as_str) != Some("post"));
-    out.extend(before.into_iter().map(attack_step));
+    let (posts, before): (Vec<Value>, Vec<Value>) = array(attack)?
+        .into_iter()
+        .partition(|s| s.get("step").and_then(Value::as_str) == Some("post"));
+    let mut out: Vec<Part> = before.into_iter().map(Part::Attack).collect();
     let mut posts = posts.into_iter().peekable();
     let mut done = 0u64;
-    for act in &acts {
-        let Some(step) = act_step(act) else {
+    for act in acts {
+        // A message act is one of the attack's posts.
+        if act_step(&act).is_none() {
             continue;
-        };
+        }
         while let Some(p) = posts.next_if(|p| p.get("after").and_then(Value::as_u64) <= Some(done))
         {
-            out.push(attack_step(p));
+            out.push(Part::Attack(p));
         }
-        out.push(step);
+        out.push(Part::Act(act));
         done += 1;
     }
-    out.extend(posts.map(attack_step));
+    out.extend(posts.map(Part::Attack));
     Some(out)
+}
+
+/// `part` as the person reads it.
+pub fn step_of(part: &Part) -> Step {
+    match part {
+        Part::Attack(s) => attack_step(s),
+        Part::Act(a) => act_step(a).unwrap_or_else(|| unsolved_post(a)),
+    }
+}
+
+/// The steps of a PoC (`parts`) as sentences. A page whose messages reach the target, or that opens it again, is the one
+/// that opened it, which its open step does not say.
+pub fn steps(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Step>> {
+    let parts = parts(acts, attack)?;
+    let word = |p: &Part, name: &str| match p {
+        Part::Attack(s) | Part::Act(s) => s.get(name).map(text).unwrap_or_default(),
+    };
+    let routes: Vec<String> = parts.iter().map(|p| word(p, "route")).collect();
+    let again = |p: &Part| matches!(p, Part::Act(_)) && word(p, "kind") == "open";
+    let opener = routes.iter().any(|r| !r.is_empty()) || parts.iter().any(again);
+    let framed = routes.iter().any(|r| r == "frame");
+    let said = parts.iter().map(|p| {
+        let step = step_of(p);
+        match (step.actor, step.text.strip_prefix("Open ")) {
+            (Actor::Person, Some(address)) if opener && word(p, "step") == "open" => Step {
+                actor: Attacker,
+                text: format!(
+                    "The attacker's page opens {address}{}",
+                    if framed { " in a frame" } else { "" }
+                ),
+            },
+            _ => step,
+        }
+    });
+    Some(said.collect())
 }
 
 #[cfg(test)]
@@ -259,11 +308,11 @@ mod tests {
                     Attacker,
                     "The attacker's server answers GET https://a.test/x with b"
                 ),
-                (Actor::Person, "Open https://v.test/#p"),
+                (Attacker, "The attacker's page opens https://v.test/#p"),
                 (Actor::Person, "Click the element #go"),
                 (
                     Attacker,
-                    "The attacker's page posts {\"k\":1} in the frame #f from https://a.test (attacker-site) by its opener route"
+                    "The attacker's page posts {\"k\":1} to it in the frame #f, from https://a.test"
                 ),
                 (Actor::Person, "Scroll the page"),
                 (
@@ -286,10 +335,7 @@ mod tests {
         assert_eq!(
             texts(&s),
             [
-                (
-                    Attacker,
-                    "The attacker's page posts a message to the page by its frame route"
-                ),
+                (Attacker, "The attacker's page posts a message to the page"),
                 (
                     Actor::Person,
                     "Perform the act {\"kind\":\"wave\",\"target\":\"#h\"}"

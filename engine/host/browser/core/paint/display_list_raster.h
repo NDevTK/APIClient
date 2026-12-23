@@ -182,14 +182,16 @@ typedef struct {
 void display_layers_free(DisplayLayers *layers);
 
 /* `dl` rasterized into `layers` (empty on entry), each picture a surface of `width` x `height` device pixels at
-   (x, y); with no foreign surface the result is one picture, the image `display_list_raster_embedding` draws. */
-void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px,
+   (x, y); with no foreign surface the result is one picture, the image `display_list_raster_embedding` draws. `scroll` is
+   where the window and each scroll container of the list are scrolled to, which display_list_draws_scroll answered for, or
+   NULL for where they were when it was painted (core/paint/display_list_places.h). */
+void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
                                 const DisplaySurfaceSource *surfaces, int x, int y, int width, int height,
                                 DisplayLayers *layers, DisplayListRasterCount *count);
 
 /* `display_list_raster` over a list that may embed surfaces, each resolved through `surfaces` and composited at
    its mark's place in the order. `display_list_raster` is this with no source, for a list that holds none. */
-void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px,
+void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
                                    const DisplaySurfaceSource *surfaces, RasterSurface *surface,
                                    DisplayListRasterCount *count);
 

@@ -2019,7 +2019,7 @@ static void cand_route_release(Cand *e) {
 /* The drives `f` has called (its chain's called members: each body's locator, its document's handle and its
    `orphan_again`) into owned copies at `*chain`, `*doc` and `*again`, answering their count; all NULL for 0. */
 static int chain_take(const Flow *f, uint64_t **chain, uint32_t **doc, unsigned char **again) {
-    int called = f && f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    int called = f ? flow_drives_called(f) : 0;
 
     *chain = NULL; *doc = NULL; *again = NULL;
     if (called <= 0) return 0;

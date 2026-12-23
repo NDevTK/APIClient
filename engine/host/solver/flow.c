@@ -458,10 +458,11 @@ static long g_acct_live;
    folding every bucket, before a second registry comes up. Microseconds received, never reset, unlike the members'
    turns. */
 static int64_t g_charged_work = 0;
-/* The work charged to code sites (flow_code_charge), which is all of that total, and two shares of it: a
-   compile's and the part that ran with no page frame standing: lifetime. */
+/* The work charged to code sites (flow_code_charge), which is all of that total; and two shares of what the charged steps'
+   paths retired (solver/engine.h's two accounts), a compile's and the part that ran with no page frame standing: lifetime. */
 static int64_t g_compile_work = 0;
 static int64_t g_frameless_work = 0;
+static int64_t g_charged_retired = 0;
 static int64_t g_site_work = 0;
 /* And the share of the code sites' work charged at compile sites (FLOW_SITE_COMPILE), which holds every row
    compile's (engine.c's engine_stand_entry asserts it). */
@@ -1864,15 +1865,6 @@ void flow_running_layout_written(void)
     flow_running_layout_drop();
 }
 
-void flow_running_viewport_scrolled(void)
-{
-    FlowPathCounters *pc = flow_written_counters();
-
-    if (pc != NULL) pc->viewport_scrolls++;
-}
-
-uint64_t flow_running_viewport_scrolls(void) { return g_running != NULL ? g_running->pc.viewport_scrolls : 0; }
-
 const Flow *flow_running_cascade_writes(uint64_t *gen)
 {
     DCHECK(gen != NULL, "the running flow's cascade input generation was asked with nowhere to put it");
@@ -2705,6 +2697,8 @@ int flow_in_prefix(const Flow *f) {
     return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
 }
 
+bool flow_replays(const Flow *f) { return f->resume_armed && (!f->resume_met || flow_in_prefix(f)); }
+
 /* Whether the pager's tail may not sell `f`: a stub is sold already, and a rebuilt member that has run nothing new
    holds only what its recipe rebuilds. Selling that one restarts its replay at the baseline, and the replay rests
    where it rested before, so a pressure that outlasts the replay would sell it at the same rest each time and it
@@ -3175,6 +3169,10 @@ void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     flow_observed_class_moved(f);
 }
 
+int flow_drives_called(const Flow *f) {
+    return !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
+}
+
 int flow_path_driven(const Flow *f) {
     DCHECK(f != NULL, "a flow was asked whether it is this tool's own act, of no flow");
     DCHECK(f->orphan == 0 || f->orphan == 1,
@@ -3188,7 +3186,7 @@ int flow_path_driven(const Flow *f) {
     DCHECK(f->path_peer_driven == 0 || f->path_peer_driven == 1,
            "a flow's peer drive mark is neither set nor clear — flow_take_peer_marks writes it as a bit");
     return flow_mark_held(f, f->resume_pc.driven_at,
-                          f->orphan || f->user_acts_n > 0 || f->cand_src != NULL || f->path_peer_driven);
+                          flow_drives_called(f) > 0 || f->user_acts_n > 0 || f->cand_src != NULL || f->path_peer_driven);
 }
 
 int flow_attacker_acts_only(const Flow *f) {
@@ -3197,7 +3195,7 @@ int flow_attacker_acts_only(const Flow *f) {
 
 int flow_path_victim_driven(const Flow *f) {
     DCHECK(f != NULL, "a flow was asked whether a victim act or a drive gates its path, of no flow");
-    return f->orphan || victim_acts(f) > 0 || f->cand_src != NULL || f->path_peer_driven;
+    return flow_drives_called(f) > 0 || victim_acts(f) > 0 || f->cand_src != NULL || f->path_peer_driven;
 }
 
 int flow_path_victim_act(const Flow *f) {
@@ -3719,21 +3717,21 @@ int flow_path_peer_pinned(const Flow *f) {
    No `if (g_running)` guard: the one caller charges between a switch-in and a finish, so a charge with nothing
    running means the scheduler lost track of which flow burned the time, and discarding it would stop a monopolizer
    aging. */
-int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t frameless) {
+int flow_age_running(int64_t us, int64_t retired, int64_t compile, int64_t composed, int64_t frameless) {
     DCHECK(g_running != NULL,
            "work was charged with no flow running — the scheduler charges the flow it just stepped");
-    DCHECK(compile >= 0 && composed >= 0 && compile + composed <= us,
+    DCHECK(compile >= 0 && composed >= 0 && compile + composed <= retired && compile + composed <= us,
            "a step's compile or composition work is negative or the two exceed the step's work — each is a "
            "difference of a counter the one step bracket reads");
-    DCHECKF(frameless >= 0 && frameless <= us - compile - composed,
+    DCHECKF(frameless >= 0 && frameless <= retired - compile - composed,
             "a step's frameless work (%lld) is negative or exceeds what it ran apart from its compile and its "
             "composition (%lld) — they are raised at disjoint retire sites of the counter the step's work is a "
-            "difference of", (long long)frameless, (long long)(us - compile - composed));
+            "difference of", (long long)frameless, (long long)(retired - compile - composed));
     /* What the step ran, apart from what it compiled and composed: the path's coordinate and the stand's clock. Its
-       service is all of `us`, the compile and the composition included, because a member's rank is credited at the site it stands at and its
+       service `us` (solver/engine.h's engine_service_work) has the compile and the composition in it, because a member's rank is credited at the site it stands at and its
        debit must land on the same account; a share left on the family alone is a common offset among its members,
        so a member receiving it would hold the thread with its rank unmoved. */
-    const int64_t ran = us - compile - composed;
+    const int64_t ran = retired - compile - composed;
     /* The scheduler's clock is monotonic, asserted where its reading arrives. A negative charge raises the flow's
        weight, so a flow burning the thread would climb to the top and stay; only a non-monotonic or wrapping clock
        at the call site produces one. */
@@ -3823,6 +3821,7 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
     g_charged_work += us;
     g_compile_work += compile;
     g_frameless_work += frameless;
+    g_charged_retired += retired;
     /* And the site the member stands at: Level 2's UCB count is the service its code site has received, in pulls of
        one quantum (Level 1's unit, a real number). Any charge reprices the site, which re-ranks every member
        standing there at once, so the site is re-filed and the order told. Service is all the step's work less what
@@ -8361,6 +8360,7 @@ static inline int64_t flow_silence_us_to_sink(const Flow *f, double floor) {
    engine.c's yield decision asks the same question of the incumbent; a second spelling there would drift the day a
    second site learns to mark. */
 int flow_host_owed(const Flow *f) { return f->owed; }
+int flow_stood_owed(const Flow *f) { return f->owed || f->park_owed; }
 
 /* The members out of the order's index because they are host-owed (`g_owed_head`), linked so a wake reads the marked
    members and not the frontier. A member is on this list exactly when flow_host_owed says so. */
@@ -8382,7 +8382,7 @@ static void flow_owed_unlink(Flow *f) {
 
 int flow_host_owed_count(void) {
     int n = 0;
-    for (int i = 0; i < g_flows_n; i++) if (flow_host_owed(FLOW_AT(i))) n++;
+    for (int i = 0; i < g_flows_n; i++) if (flow_stood_owed(FLOW_AT(i))) n++;
     return n;
 }
 
@@ -10303,12 +10303,13 @@ void flow_wfq_census(WfqCensus *out) {
     DCHECK(out->br_held_work + out->br_empty_work == out->br_work_sum,
            "the work of live and empty branch buckets does not sum to the time attributed to buckets — "
            "branch_take raises the two in the two arms of one condition");
-    DCHECKF(out->site_work - (g_running ? g_running->site_banked : 0) == out->charged_work &&
-                out->compile_work + out->frameless_work <= out->charged_work,
-            "the work charged to code sites (%lld, less what the open step banked) is not the work charged (%lld), or "
-            "its compile (%lld) and frameless (%lld) shares exceed it — a charge left a share on the family alone, "
-            "or bypassed flow_age_running", (long long)out->site_work, (long long)out->charged_work,
-            (long long)out->compile_work, (long long)out->frameless_work);
+    DCHECKF(out->site_work - (g_running ? g_running->site_banked : 0) == out->charged_work,
+            "the work charged to code sites (%lld, less what the open step banked) is not the work charged (%lld) — a "
+            "charge left a share on the family alone, or bypassed flow_age_running", (long long)out->site_work,
+            (long long)out->charged_work);
+    DCHECKF(out->compile_work + out->frameless_work <= g_charged_retired,
+            "the compile (%lld) and frameless (%lld) shares of the charged steps exceed what their paths retired (%lld)",
+            (long long)out->compile_work, (long long)out->frameless_work, (long long)g_charged_retired);
     DCHECK(out->br_work_sum + out->br_retired_work == out->charged_work,
            "the work attributed to branch buckets plus the retired term does not equal the time charged — "
            "every unit lands on one bucket, and a freed bucket's total is folded into the retired term");

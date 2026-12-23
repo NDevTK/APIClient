@@ -404,6 +404,11 @@ static CssPx fl_flex_base_size(lxb_dom_element_t *el, CssPx inner_main, CssPx su
             return measured.max_content;
         }
     }
+    /* css-flexbox-1 §7.2.3: "if that containing block's size is indefinite, the used value for flex-basis is content", as a
+       `column` container's of automatic height is, though its lines are filled at the size its items gave it. */
+    if (vertical && (basis.kind == CSS_LENGTH_PERCENTAGE || basis.kind == CSS_LENGTH_CALCULATED) &&
+        !used_value_containing_block_height(el, &v))
+        return measured.max_content;
     if (fl_declared_main_px(el, inner_main, "flex-basis", CSS_KEYWORD_AUTO, vertical, &v)) return v;
     return measured.max_content;
 }
@@ -636,13 +641,13 @@ bool flex_lines_context_enter(lxb_dom_element_t *container, bool vertical, FlexL
     DCHECK(container != NULL && c != NULL, "a flex container's lines context was entered with no container");
     *c = (FlexLinesContext){ .container = container };
     if (!fl_needs_context(container, vertical, &c->entered)) return false;
-    if (c->entered) c->outer = layout_job_flex_lines_enter(container);
+    if (c->entered) c->outer = sizing_context_enter(container);
     return true;
 }
 
 void flex_lines_context_leave(const FlexLinesContext *c)
 {
-    if (c->entered) layout_job_flex_lines_leave(c->container, c->outer);
+    if (c->entered) sizing_context_leave(c->container, c->outer);
 }
 
 /* fl_collect's measurements asked, over the same child list and the same two kinds, so the walk that follows

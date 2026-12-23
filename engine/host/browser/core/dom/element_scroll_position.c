@@ -12,6 +12,7 @@
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/node.h"
 #include "core/layout/scroll_container.h"
+#include "core/layout/sticky_position.h"
 #include "core/layout/used_value.h"
 #include "core/rendering/visual_update.h"
 
@@ -77,27 +78,42 @@ void element_scroll_position_set(JSContext *ctx, lxb_dom_element_t *el, double x
           JS_DefinePropertyValue(ctx, slots, g_atom_y, JS_NewFloat64(ctx, y), JS_PROP_C_W_E) >= 0,
           "an element's scroll position could not be written to its internal-slot record, which nothing but "
           "this engine can reach, freeze or give a prototype");
-    visual_update_element_ink_changed(el);
+    visual_update_element_scrolled(el);
 }
 
-void element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, double *dy)
+/* CSS 2.1 §10.1's chain, link by link: each is an element, or the initial containing block (NULL), where it ends. */
+static bool esp_containers(lxb_dom_element_t *c, double *dx, double *dy)
 {
-    lxb_dom_element_t *c = el;
-
-    DCHECK(el != NULL && dx != NULL && dy != NULL, "a box's scroll displacement was asked of no element or into "
-                                                   "nowhere");
     *dx = 0.0;
     *dy = 0.0;
-    /* CSS 2.1 §10.1's chain, link by link. A fixed box's containing block is the viewport, which no element
-       scrolls; every other link is an element or the initial containing block (NULL), where the chain ends. */
-    while (!css_computed_keyword_is(c, "position", CSS_KEYWORD_FIXED)) {
-        UsedValueCbLink link = used_value_containing_block_link(c);
-
-        c = link.element;
-        if (c == NULL) return;
+    while (!used_value_fixed_to_viewport(c)) {
+        c = used_value_containing_block_link(c).element;
+        if (c == NULL) return true;
         if (scroll_container_is(c)) {
             *dx += element_scroll_position(c, false);
             *dy += element_scroll_position(c, true);
         }
     }
+    return false;
+}
+
+bool element_scroll_position_displacement(lxb_dom_element_t *el, CssPx d[2])
+{
+    double dx, dy;
+    CssPx shift[2];
+    bool window;
+
+    DCHECK(el != NULL && d != NULL, "a box's scroll displacement was asked of no element or into nowhere");
+    window = esp_containers(el, &dx, &dy);
+    sticky_position_shift(el, shift);
+    d[0] = css_px_sub(css_px(dx), shift[0]);
+    d[1] = css_px_sub(css_px(dy), shift[1]);
+    return window;
+}
+
+bool element_scroll_position_window_moves(lxb_dom_element_t *el)
+{
+    double dx, dy;
+
+    return esp_containers(el, &dx, &dy);
 }
