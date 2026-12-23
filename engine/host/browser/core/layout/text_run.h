@@ -43,9 +43,7 @@
    value's spaces end a line); `pre-line` collapses as `normal` does and keeps its segment breaks. */
 
 /* §4.1.3's UA-defined choice takes the space branch ("in languages that use word separators, such as English
-   and Korean, 'unbreaking' a line requires joining the two lines with a space"); the no-separator branch needs
-   content-language tailoring through §5's controls (`word-break`, `line-break`, `overflow-wrap`, `hyphens`),
-   none of which the cascade computes, which text_run.c asserts.
+   and Korean, 'unbreaking' a line requires joining the two lines with a space"), as Chrome does in every language.
    The characters are core/layout/text_transform.h's, css-text-3 §2.1 "Case Transforms: the text-transform property"
    applied ahead of the white space processing. */
 
@@ -81,6 +79,7 @@
 #include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/run_segmenter.h"
 #include "core/layout/line_break.h"
+#include "core/layout/line_break_tailoring.h"
 #include "core/layout/text_transform.h"
 #include "core/layout/white_space.h"
 
@@ -172,6 +171,8 @@ typedef struct {
     /* css-text-3 §3's `nowrap` "suppresses line breaks (text wrapping) within the source" while leaving white
        space collapsible, so whether an opportunity exists is a second per-element fact (§5.5). */
     bool wraps;
+    /* css-text-4 §5's properties of its box, for the break after it (core/layout/line_break_tailoring.h). */
+    LineBreakStyle breaks;
     /* Which white space this character is, or NONE: the same U+0020 meets a line's ends four ways. */
     TextRunSpace space;
     /* The inline size this item occupies on its line, one per `TextRunSizeBasis`. An edge holds §2.2's outer
@@ -212,6 +213,17 @@ typedef struct {
     SmallCapsRun caps;              /* css-fonts-4 §6.6's `font-variant-caps` over these characters */
     bool has_upper;                 /* the last character's small_caps_has_upper */
 } TextRunShapeRun;
+
+/* css-text-4 §5.4 "Hyphenation: the hyphens property"'s hyphen a line shows that ends after the U+00AD of `item`: its
+   glyphs `[glyph_lo, glyph_lo + glyph_n)` in the measurement's, its face and its width, snapped alone as Blink's
+   HyphenResult is. */
+typedef struct {
+    size_t item;
+    FontId face;
+    bool synthetic_bold;
+    uint32_t glyph_lo, glyph_n;
+    CssPx width;
+} TextRunHyphen;
 
 /* css-text-3 §4.1.2's per-line sum over `[lo, at)`, taken forward one item at a time so a walk that is still
    deciding where a line ends pays for each item once. It is the one summation of a line's items: the line
@@ -288,12 +300,15 @@ typedef struct {
     uint32_t nsegs;
     HarfBuzzGlyph *glyphs;
     size_t nglyphs, glyphs_cap;
+    TextRunHyphen *hyphens;   /* one per U+00AD a line may end after, in item order; owned */
+    size_t nhyphens, hyphens_cap;
     struct TrCut *cut;
     LineBreakPass breaks;
     /* §2.1's walk over the code point positions: the next one (from 1), the code points it classifies, and the
        open line of each of the two partitions. `cps` is owned and freed when the walk completes. */
     size_t walk;
     uint32_t *cps;
+    uint8_t *classes;         /* each code point's tailored class, freed with [UAX14]'s pass; owned */
     TextRunLineSum max_line, min_line;
     /* The walk is complete, so the two answers and `splits` are written. */
     bool answered;
@@ -315,6 +330,8 @@ typedef struct {
     const lxb_char_t *data, *p, *end;       /* the node's bytes, and those still to decode */
     TextTransform transform;                /* read once per node */
     WhiteSpaceRules rules;                  /* css-text-3 §3's `white-space`, read once per node */
+    LineBreakStyle breaks;                  /* css-text-4 §5's properties, likewise */
+    bool language_known;                    /* `breaks.language` is resolved, at the first character that reads it */
     const lxb_dom_node_t *src;              /* the Text node, or NULL for supplied characters */
     uint32_t units;                         /* DOM code units of `src` decoded before `p` */
 } TextRunText;
@@ -387,10 +404,12 @@ void text_run_measure_release(TextRunMeasure *m);
 /* One line box of CSS 2.2 §9.4.2's distribution: the half-open range `[from, to)` of collected items on it and
    their inline size after css-text-3 §4.1.2 "Phase II: Trimming and Positioning" trims its ends. The range is
    over items because CSS 2.2 §10.8's step 3 is over the boxes on the line, and a box is on a line exactly when
-   one of its items is. */
+   one of its items is. A `hyphenated` line ends after its last item's U+00AD and shows its hyphen, which `size`
+   holds. */
 typedef struct {
     size_t from, to;
     CssPx size;
+    bool hyphenated;
 } TextRunLine;
 
 /* CSS 2.2 §9.4.2's distribution of an answered run across line boxes at one available width ("the width of a
@@ -398,12 +417,17 @@ typedef struct {
    positions held between steps. `available` is the open line's width, the establishing box's used content width
    unless the caller narrows it beside floats between steps. It is ignored, provably and asserted, when
    `text_run_measure_splits` is false. Greedy, as §9.4.2 is: the widest prefix that fits, or one segment when
-   nothing fits. The lines partition the items in order (a trailing box edge included), so every box has a line,
+   nothing fits. css-text-4 §5.5 lets an `overflow-wrap` break end a line only "if there are no otherwise-acceptable
+   break points in the line", so one is passed over once the line has another, and a line that ends before a passed
+   position walks from its end again. The lines partition the items in order (a trailing box edge included), so every box has a line,
    as CSSOM View §6's `getClientRects()` step 3 needs. The run must outlive the fill. */
 typedef struct {
     CssPx available;
     size_t walk;                  /* the next code point position, from 1 */
     size_t n, start, prev;        /* lines emitted; the open line's start; the last position taken */
+    size_t prev_walk;             /* `prev`'s code point position */
+    bool prev_emergency;          /* `prev` is an `overflow-wrap` break */
+    bool passed;                  /* a position after `prev` was passed over */
     TextRunLineSum line;          /* `[start, at)` */
     TextRunLineSum at_prev;       /* `[start, prev)`, the open line as it stood at `prev` */
     TextRunLineSum seg;           /* `[prev, at)`, the line that opens at `prev` if this one overflows */
@@ -539,6 +563,10 @@ bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i);
 /* The size in CSS pixels its glyphs are set at: its element's `font-size`, or core/fonts/small_caps.h's for a
    synthesized small capital. */
 CssPx text_run_measure_item_font_size(const TextRunMeasure *m, size_t i);
+
+/* The hyphen a hyphenated line of the fill ends with, drawn at its last item. */
+const TextRunHyphen *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line,
+                                                  const HarfBuzzGlyph **glyphs);
 
 /* Item `i`'s glyphs, for the character kind only: the cluster it begins, in logical order, stored at `*glyphs`
    (borrowed until the release); zero glyphs for a character inside a cluster or a tab. */

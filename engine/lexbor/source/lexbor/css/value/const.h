@@ -583,12 +583,13 @@ enum {
     LXB_CSS_VALUE_PRE_LINE                   = 0x0234,
     LXB_CSS_VALUE_KEEP_ALL                   = 0x0235,
     LXB_CSS_VALUE_BREAK_ALL                  = 0x0236,
-    LXB_CSS_VALUE_HORIZONTAL_TB              = 0x0237,
-    LXB_CSS_VALUE_VERTICAL_RL                = 0x0238,
-    LXB_CSS_VALUE_VERTICAL_LR                = 0x0239,
-    LXB_CSS_VALUE_SIDEWAYS_RL                = 0x023a,
-    LXB_CSS_VALUE_SIDEWAYS_LR                = 0x023b,
-    LXB_CSS_VALUE__LAST_ENTRY                = 0x023c
+    LXB_CSS_VALUE_AUTO_PHRASE                = 0x0237,
+    LXB_CSS_VALUE_HORIZONTAL_TB              = 0x0238,
+    LXB_CSS_VALUE_VERTICAL_RL                = 0x0239,
+    LXB_CSS_VALUE_VERTICAL_LR                = 0x023a,
+    LXB_CSS_VALUE_SIDEWAYS_RL                = 0x023b,
+    LXB_CSS_VALUE_SIDEWAYS_LR                = 0x023c,
+    LXB_CSS_VALUE__LAST_ENTRY                = 0x023d
 };
 typedef unsigned int lxb_css_value_type_t;
 
