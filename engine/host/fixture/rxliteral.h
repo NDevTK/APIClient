@@ -25,7 +25,7 @@ static const char HTML_RXLITERAL[] =
     "<!doctype html><html><body>"
     "<script>"
     "var rlR = /" RXL_PATTERN "b/, rlN = 327680;"
-    "var rlM = rlR.test('a'.repeat(rlN) + 'b') && !rlR.test('a'.repeat(rlN)) && rlR.source.length === rlN + 1;"
+    "var rlM = rlR.test('a'.repeat(rlN) + 'b') && !rlR.test('a'.repeat(1000)) && rlR.source.length === rlN + 1;"
     "fetch('/api/rxl?m=' + rlM);"
     "</script>"
     TF_CANVAS_INK

@@ -96,6 +96,7 @@
 #include "core/idl_indexed.h"   /* §6.6.1's `getter CSSOMString item(unsigned long index)` — the getter half */
 #include "quickjs-step.h"
 #include "core/realm.h"
+#include "core/dom/attr_list.h"
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/document.h"
@@ -138,7 +139,6 @@
 #include "core/css/css_value_parse.h"
 #include "core/css/css_page.h"
 #include "core/css/css_property_numeric.h"
-#include "core/css/css_flow_hints.h"
 #include "core/css/css_presentational_hints.h"
 #include "core/css/css_rule.h"
 #include "core/css/css_scope.h"
@@ -2156,7 +2156,7 @@ typedef struct {
 
 /* Matches one selector of a rule for `id` in the scope `on` and adds its answer to `a`. With `keeps` false a test
    that is not determined ends in selector_match_node's own abort.
-   Named residual. Not covered: a scoped style rule for a shadow host or a slotted element, which is not matched. Next diff:
+   Named residual. Not covered: a scoped style rule for a shadow host, a slotted element or a part, which is not matched. Next diff:
    core/css/css_scope.h's match over a SelectorTree. Absence shows as `@scope { :host { } }` of a shadow tree styling
    nothing. */
 static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sheet, const RuleData *d,
@@ -2171,7 +2171,7 @@ static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sh
     /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as `:scope`, and carries
        §3.1's Scope Proximity. */
     if (scope != NULL)
-        hit = !on->in.as_host && on->in.slotted == NULL &&
+        hit = !on->in.as_host && on->in.slotted == NULL && on->in.part == NULL &&
               css_scope_match(css_cascade_pass_scopes(), scope, lxb_dom_interface_element(on->node), id,
                               sheet->implicit_scope_root, d->selector, &spec, &proximity, keeps ? &u : NULL) == CSS_SCOPE_HIT;
     else
@@ -2205,8 +2205,8 @@ static void cssd_collected_check(ElementRuleCollector *c, const CssMatchScope *o
             next = element_rule_collector_next(c);
             continue;
         }
-        /* A rule for the element's own tree may match a slot, about which another tree's sheet asks nothing but ::slotted(). */
-        if (on->in.slotted != NULL) continue;
+        /* Another tree's sheet asks nothing of an element but ::slotted() at its slot and ::part() at its host. */
+        if (on->in.slotted != NULL || on->in.part != NULL) continue;
         DCHECKF(!selector_match_in(on->node, &on->in, d->selector, d->pseudo, &spec, &u),
                 "rule %u of a sheet matches an element its rule set does not answer it for: the key it is filed under, or an "
                 "ancestor identifier it was hashed with, is one a match does not need", d->rule);
@@ -2499,6 +2499,31 @@ static void cssd_serialize_begin(const CssDecls *d, CssdSerialize *z, lxb_css_nu
                            "write one declaration twice");
 }
 
+/* Named residual: the longhands a pending shorthand leaves in a block. Not covered: the order Chrome lists them in (its
+   property table's, `border-top-color` first), and `background-position-x`, `background-position-y` and
+   `text-decoration-thickness`, which are no longhands here. Next diff builds: those three, and the table's order beside the
+   grammar's. Absence shows as: `border: var(--b); border-left-color: blue` reading its empty longhands back in another
+   order. */
+/* Pending-substitution declaration `i` written as the shorthand it is of, with that shorthand's own value, and every
+   declaration from the same one marked. §6.6 writes a pending longhand no shorthand absorbs as the empty string, which a
+   text parsed again reads as no declaration: `font: var(--f); font-size: 2em` would keep the size alone. The list is in the
+   order of each property's last declaration, so what overrides a part of the shorthand comes after it here too. */
+static void cssd_serialize_pending(const CssDecls *d, CssdSerialize *z, unsigned i)
+{
+    const CssDecl *v = &d->v[i];
+    const char *original;
+    char *shorthand;
+    unsigned j;
+
+    if (!css_pending_split(v->exact, &shorthand, &original))
+        CHECK_FAIL("cssom: a pending-substitution value holds no shorthand; its test and its split have come apart");
+    cssd_append_declaration(&z->out, &z->first, shorthand, original, v->important);
+    free(shorthand);
+    for (j = i; j < d->n; j++)
+        if (d->v[j].exact != NULL && d->v[j].important == v->important && strcmp(d->v[j].exact, v->exact) == 0)
+            z->done[j] = true;
+}
+
 /* One iteration of the declaration loop: false once every declaration has been visited. */
 static bool cssd_serialize_step(const CssDecls *d, CssdSerialize *z)
 {
@@ -2516,6 +2541,10 @@ static bool cssd_serialize_step(const CssDecls *d, CssdSerialize *z)
 
         /* "If property is in already serialized, continue with the steps labeled declaration loop." */
         if (done[i]) return true;
+        if (z->form == LXB_CSS_NUMBER_FORM_EXACT && d->v[i].exact != NULL && css_pending_is(d->v[i].exact)) {
+            cssd_serialize_pending(d, z, i);
+            return true;
+        }
         /* "If property maps to one or more shorthand properties, let shorthands be an array of those shorthand
            properties, in preferred order." A property that maps to none — every shorthand, every custom
            property, and every longhand no recorded shorthand sets — answers 0 and goes straight out. */
@@ -2834,6 +2863,22 @@ static void cssd_pending_begin(CssomRulesRun *run, lxb_css_rule_t *r, void *pare
     p->next = list ? list->first : NULL;
 }
 
+/* A parsed rule's declarations with the important ones after the others, each part in its order, which is how Chrome
+   159.0.8154.112 keeps a block it parsed (`color: red !important; top: 0` reads back `top` first). */
+static void cssd_decls_important_last(CssDecls *d)
+{
+    CssDecl *v;
+    unsigned i, n = 0;
+
+    if (d->n < 2) return;
+    v = lexbor_malloc(d->n * sizeof *v);
+    CHECK(v != NULL, "cssom: OOM ordering a rule's declarations");
+    for (i = 0; i < d->n; i++) if (!d->v[i].important) v[n++] = d->v[i];
+    for (i = 0; i < d->n; i++) if (d->v[i].important) v[n++] = d->v[i];
+    memcpy(d->v, v, n * sizeof *v);
+    lexbor_free(v);
+}
+
 /* The pending block's collection, then its serialization, a declaration at a time, until `*worked` reaches
    `budget` or the block is whole; a whole block reports its rule. Each declaration's work is the bytes it
    took or wrote. */
@@ -2847,6 +2892,7 @@ static CssomEmit cssd_pending_continue(CssomRulesRun *run, CssomRuleFn cb, void 
     DCHECK(p->rule != NULL && cb != NULL, "a style rule's block was continued with none pending or no report");
     while (!p->serializing) {
         if (p->next == NULL) {
+            cssd_decls_important_last(&p->d);
             cssd_serialize_begin(&p->d, &p->z, LXB_CSS_NUMBER_FORM_EXACT);
             p->serializing = true;
             break;
@@ -3191,8 +3237,6 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
        the other attribute-conditional rules below. */
     { "address", "display", "block" }, { "blockquote", "display", "block" },
     { "center", "display", "block" }, { "dialog", "display", "block" },
-    /* "center text within themselves ... and to align descendants to the center", in Chrome's value for both. */
-    { "center", "text-align", "-webkit-center" },
     { "div", "display", "block" },   { "figure", "display", "block" },
     { "figcaption", "display", "block" }, { "footer", "display", "block" },
     { "form", "display", "block" },  { "header", "display", "block" },
@@ -3259,7 +3303,6 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "plaintext", "font-family", "monospace" }, { "plaintext", "white-space", "pre" },
     { "pre", "font-family", "monospace" },       { "pre", "white-space", "pre" },
     { "xmp", "font-family", "monospace" },       { "xmp", "white-space", "pre" },
-    { "nobr", "white-space", "nowrap" },
     /* HTML §15.3.4 Phrasing content's `code, kbd, samp, tt { font-family: monospace; }` */
     { "code", "font-family", "monospace" }, { "kbd", "font-family", "monospace" },
     { "samp", "font-family", "monospace" }, { "tt", "font-family", "monospace" },
@@ -3291,10 +3334,6 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     /* HTML §15.3.8 Tables — all nine box types, because a `<tbody>` reading `inline` is not a table this engine
        cannot lay out, it is a box CSS 2 §9.2 says exists nowhere in a table. */
     { "table", "display", "table" }, { "caption", "display", "table-caption" },
-    { "table", "box-sizing", "border-box" }, { "table", "border-spacing", "2px" }, { "table", "border-collapse", "separate" },
-    /* Chrome 159.0.8154.112's -webkit-center for the section's `caption` rule, and its `th`, which core/css/
-       css_computed_value.c computes. */
-    { "caption", "text-align", "-webkit-center" }, { "th", "text-align", "-internal-center" },
     { "colgroup", "display", "table-column-group" }, { "col", "display", "table-column" },
     { "thead", "display", "table-header-group" }, { "tbody", "display", "table-row-group" },
     { "tfoot", "display", "table-footer-group" }, { "tr", "display", "table-row" },
@@ -3359,13 +3398,35 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "td", "baseline-shift", "inherit" },
     { "th", "baseline-source", "inherit" }, { "th", "alignment-baseline", "inherit" },
     { "th", "baseline-shift", "inherit" },
-    /* HTML §15.3.11 "The hr element" */
-    { "hr", "color", "gray" },
-    { "hr", "border-top-style", "inset" }, { "hr", "border-top-width", "1px" },
-    { "hr", "border-right-style", "inset" }, { "hr", "border-right-width", "1px" },
-    { "hr", "border-bottom-style", "inset" }, { "hr", "border-bottom-width", "1px" },
-    { "hr", "border-left-style", "inset" }, { "hr", "border-left-width", "1px" },
-    { "hr", "overflow-x", "hidden" },         { "hr", "overflow-y", "hidden" },
+    /* HTML §15.3.11 "The hr element"' MARGINS, two of the six declarations that section states over the bare
+       type selector `hr`:
+         hr {
+           color: gray;
+           border-style: inset;
+           border-width: 1px;
+           margin-block: 0.5em;
+           margin-inline: auto;
+           overflow: hidden;
+         }
+       `auto` SURVIVES core/layout/used_value.c BECAUSE OF THE ROW THAT IS NOT HERE, which is worth stating
+       because it looks like luck: an `<hr>` is `display: block` with no `width` row, so CSS 2.1 §10.3.3
+       "Block-level, non-replaced elements in normal flow"' rule 5 applies — "if 'width' is set to 'auto', any
+       other 'auto' values become '0'" — and both inline margins are 0, which is what a browser gives a
+       full-width rule too. The arm that would abort is §10.3.7's, and only an ABSOLUTELY POSITIONED box
+       reaches it.
+       WHAT IS NOT COVERED — the section's `border-style: inset` and `border-width: 1px`, which are what a
+       browser PAINTS an `<hr>` as, and they are held out by the RASTERIZER rather than by this table:
+       core/paint/display_list_raster.c DFAILs by name on it, in that file's own words — "a `groove`,
+       `ridge`, `inset` or `outset` border side reached the rasterizer, which draws only CSS 2.1 §8.5.3's
+       `solid`" — so these two rows would abort every document containing an `<hr>` rather than draw one.
+       WHAT THE NEXT DIFF BUILDS: a lightening and a darkening entry in core/css/css_color.h, which that
+       crash names as the
+       missing thing and which this file cannot supply. HOW ITS ABSENCE WOULD SHOW: an `<hr>` occupies the
+       right amount of vertical space in a rendered document and paints no line in it, so a page divided by
+       rules reads as one column of prose with gaps at the divisions.
+       THE SPACE IS NOT THE LINE AND LANDING IT TAKES NOTHING AWAY — an `<hr>` had `margin: 0` and a 0 content
+       height, so it occupied no space at all and separated nothing; it now separates its neighbours by the
+       1em a browser gives them, and is still invisible. */
     { "hr", "margin-block-start", "0.5em" },  { "hr", "margin-block-end", "0.5em" },
     { "hr", "margin-inline-start", "auto" },  { "hr", "margin-inline-end", "auto" },
     /* HTML §15.3.10 Form controls, HTML §15.3.12 The fieldset and legend elements, and HTML §15.5's widget sections. An
@@ -4221,9 +4282,6 @@ static const struct {
     /* HTML §15.3.8 Tables, whose `vertical-align: middle` is css-inline-3 §4.2's three longhands. */
     { "table > tr", false,
       { { "baseline-source", "auto" }, { "alignment-baseline", "middle" }, { "baseline-shift", "0px" } } },
-    { "table", true, { { "font-weight", "initial" }, { "font-style", "initial" }, { "font-variant-caps", "initial" } } },
-    { "table", true, { { "font-size", "initial" }, { "line-height", "initial" }, { "text-align", "initial" } } },
-    { "table", true, { { "white-space", "initial" } } },
     { "li", true, { { "list-style-position", "inside" } } },
     { "li dir,li menu,li ol,li ul", true, { { "list-style-position", "outside" } } },
     { UA_IN_ITEMS " dir," UA_IN_ITEMS " menu," UA_IN_ITEMS " ol," UA_IN_ITEMS " ul," UA_IN_ITEMS " li", true,
@@ -4233,6 +4291,9 @@ static const struct {
       { { "display", "list-item" }, { "counter-increment", "list-item 0" }, { "list-style-position", "inside" } } },
     { "details > summary:first-of-type", false, { { "list-style-type", "disclosure-closed" } } },
     { "details[open] > summary:first-of-type", false, { { "list-style-type", "disclosure-open" } } },
+    /* SVG 2 §6.8 "User agent style sheet", and `foreignObject` as Chrome 159 has it. */
+    { "svg:not(:root), image, marker, pattern, symbol, foreignObject", false,
+      { { "overflow-x", "hidden" }, { "overflow-y", "hidden" } } },
 };
 
 /* The rules' compiled selectors, by row, and their rule set; the agent's, read only. */
@@ -4316,7 +4377,6 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
 {
     size_t n = 0;
     const lxb_char_t *tag = lxb_dom_element_local_name(el, &n);
-    const lxb_dom_node_t *document = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
     const char *display, *font_size, *margin_block, *svg_origin, *direction, *unicode_bidi;
     bool display_important = false, table_display = false;
     CssdUaForm form;
@@ -4384,19 +4444,8 @@ static void cssd_ua_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t
     if (unicode_bidi != NULL)
         css_cascaded_style_add_held(s, "unicode-bidi", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     unicode_bidi);
-    /* HTML §15.3.8's quirks rule `table { color: initial; }` as Chrome 159.0.8154.112 computes it: the page's `text`. */
-    if (n == 5 && memcmp(tag, "table", 5) == 0 && lxb_dom_interface_node(el)->ns == LXB_NS_HTML &&
-        lxb_dom_interface_node(el)->owner_document->compat_mode == LXB_DOM_DOCUMENT_CMODE_QUIRKS) {
-        char text[HTML_LEGACY_COLOR_MAX];
-        const bool own = css_flow_hints_page_color(document, "text", text);
-
-        css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? text : "initial");
-    }
     if (cssd_ua_any_link(el, tag, n)) {
-        char link[HTML_LEGACY_COLOR_MAX];
-        const bool own = css_flow_hints_page_color(document, "link", link);
-
-        css_cascaded_style_add(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, own ? link : "LinkText");
+        css_cascaded_style_add_held(s, "color", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++, "LinkText");
         css_cascaded_style_add_held(s, "text-decoration-line", CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                     "underline");
     }
@@ -4801,11 +4850,12 @@ static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
     return node_root(lxb_dom_interface_node(pe == NULL ? el : pe->corresponding != NULL ? pe->corresponding : pe->originating));
 }
 
-/* The trees whose sheets an element's match asks (css-shadow-1 §3.2), from the outermost in: its own; that of each slot it is
-   assigned to after flattening, whose ::slotted() rules it is asked; and the shadow tree it hosts, whose :host rules it is.
-   Named residual. Not covered: ::part(), which css-shadow-parts-1 lets an outer tree's rule name. Next diff builds: its
-   parse, and a scope for the host's tree and each its `exportparts` leads to. Absence shows as: a rule with ::part() is
-   dropped as invalid. */
+/* The trees whose sheets an element's match asks, as css_match_result_create takes them (css-shadow-1 §3.2): its own; that of
+   each slot it is assigned to after flattening, whose ::slotted() rules it is asked; the shadow tree it hosts, whose :host
+   rules it is; and each tree its part names are exposed in, whose ::part() rules it is (css-shadow-parts-1 §3).
+   Named residual. Not covered: `:host::part()` of the element's own tree, and part names the flow has not determined. Next
+   diff builds: a scope of the own tree with the host as its node, and a fork on the names. Absence shows as
+   `:host::part(a) { }` styling nothing. */
 typedef struct {
     CssMatchScope *v;   /* `held`, or owned once there are more */
     uint32_t       n, cap;
@@ -4814,6 +4864,7 @@ typedef struct {
 
 static void cssd_scopes_free(CssdScopes *s)
 {
+    for (uint32_t i = 0; i < s->n; i++) free((char *)s->v[i].in.part_names);
     if (s->v != s->held) lexbor_free(s->v);
     s->v = s->held;
     s->n = 0;
@@ -4831,6 +4882,104 @@ static void cssd_scopes_add(CssdScopes *s, const CssAuthorSheets *sheets, lxb_do
         s->cap *= 2;
     }
     s->v[s->n++] = (CssMatchScope){ sheets, node, in };
+}
+
+/* The value of `el`'s attribute `name` as an owned string, or NULL where it has none or the flow has not determined it. */
+static char *cssd_part_attribute(const lxb_dom_node_t *el, const char *name)
+{
+    const lxb_dom_attr_t *a = dom_attr_get_ns(lxb_dom_interface_element((lxb_dom_node_t *)el), NULL, name);
+    const lxb_char_t *v;
+    size_t n;
+    char *out;
+
+    if (a == NULL || a->value == NULL || !selector_attr_value(a, &v, &n)) return NULL;
+    out = lexbor_malloc(n + 1);
+    CHECK(out != NULL, "cssom: OOM reading an element's part names");
+    memcpy(out, v, n);
+    out[n] = '\0';
+    return out;
+}
+
+/* Whether the `n` bytes at `s` are one of the white-space-separated `names`. */
+static bool cssd_part_named(const char *names, const char *s, size_t n)
+{
+    static const char WS[] = " \t\n\f\r";
+
+    for (names += strspn(names, WS); *names != '\0'; names += strspn(names, WS)) {
+        size_t len = strcspn(names, WS);
+
+        if (len == n && memcmp(names, s, n) == 0) return true;
+        names += len;
+    }
+    return false;
+}
+
+/* css-shadow-parts-1 §4.2 "Exporting Parts": the names `names` of a tree are exposed under in the tree of its host, whose
+   `exportparts` attribute is `map`, by the rules for parsing part mappings; or NULL for none. */
+static char *cssd_part_exported(const char *names, const char *map)
+{
+    static const char WS[] = " \t\n\f\r";
+    CssBuf out = { 0 };
+
+    while (*map != '\0') {
+        const size_t whole = strcspn(map, ",");
+        const char *const end = map + whole, *inner = map + strspn(map, WS), *at, *outer;
+        size_t in = strcspn(inner, " \t\n\f\r,:"), on;
+
+        at = inner + in;
+        at += strspn(at, WS);
+        outer = inner;
+        on = in;
+        if (at < end && *at == ':') {
+            outer = at + 1 + strspn(at + 1, WS);
+            on = strcspn(outer, " \t\n\f\r,:");
+            at = outer + on;
+            at += strspn(at, WS);
+        }
+        if (in != 0 && on != 0 && at == end && cssd_part_named(names, inner, in)) {
+            char *one = lexbor_malloc(on + 2);
+
+            CHECK(one != NULL, "cssom: OOM mapping an exported part");
+            memcpy(one, outer, on);
+            memcpy(one + on, " ", 2);
+            css_buf_add(&out, one);
+            free(one);
+        }
+        map = *end == ',' ? end + 1 : end;
+    }
+    return out.s;
+}
+
+/* The scopes of the trees that see `node`, an element with a `part` attribute in a shadow tree; false where a sheet set
+   parked. */
+static bool cssd_part_scopes_ask(CssdScopes *s, lxb_dom_node_t *node, bool rests)
+{
+    lxb_dom_node_t *root = node_root(node);
+    char *names = shadow_root_is(root) ? cssd_part_attribute(node, "part") : NULL;
+
+    while (names != NULL) {
+        lxb_dom_node_t *host = lxb_dom_interface_node(shadow_root_host(root));
+        CssAuthorSheets *sheets = host != NULL ? cssd_author_sheets(node_root(host), rests) : NULL;
+        char *map;
+
+        if (sheets == NULL) {
+            free(names);
+            return host == NULL;
+        }
+        root = node_root(host);
+        map = shadow_root_is(root) ? cssd_part_attribute(host, "exportparts") : NULL;
+        if (css_author_sheets_count(sheets) > 0) {
+            cssd_scopes_add(s, sheets, host, (SelectorTree){ .part = node, .part_names = names });
+            names = map != NULL ? cssd_part_exported(names, map) : NULL;
+        } else {
+            char *next = map != NULL ? cssd_part_exported(names, map) : NULL;
+
+            free(names);
+            names = next;
+        }
+        free(map);
+    }
+    return true;
 }
 
 /* `s` filled with `el`'s scopes; false, with nothing held, when `rests` and a sheet set parked. A tree that has no rule is
@@ -4862,6 +5011,7 @@ static bool cssd_scopes_ask(CssdScopes *s, lxb_dom_element_t *el, bool rests)
         if ((sheets = cssd_author_sheets(shadow, rests)) == NULL) goto parked;
         if (css_author_sheets_count(sheets) > 0) cssd_scopes_add(s, sheets, node, (SelectorTree){ .as_host = true });
     }
+    if (!cssd_part_scopes_ask(s, node, rests)) goto parked;
     return true;
 parked:
     cssd_scopes_free(s);

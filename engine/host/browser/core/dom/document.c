@@ -1586,16 +1586,22 @@ static void doc_import_visit(JSContext *ctx, void *st, JSStepVisit *v)
     node_clone_visit_state(ctx, st, v);
 }
 
-/* Steps 2 to 5: `subtree`, and the refusal of a registry. True to go on, false with an exception live. */
-static bool doc_import_options(JSContext *ctx, JSValueConst this_val, JSValueConst options, bool *psubtree)
+/* Steps 2 to 6: `subtree`, and the registry, the receiver's where the options name none. `*pregistry` is OWNED. True to go on,
+   false with an exception live. */
+static bool doc_import_options(JSContext *ctx, JSValueConst this_val, JSValueConst options, bool *psubtree, JSValue *pregistry)
 {
     JSValue reg_v, registry, doc_reg;
     bool same;
 
     *psubtree = false;                                                 /* step 2: "Let subtree be false" */
+    *pregistry = JS_NULL;
     /* Step 4. An omitted argument arrives here as false, so the import is shallow; a null is the dictionary
        arm, which is deep. */
-    if (JS_IsBool(options)) { *psubtree = JS_ToBool(ctx, options) != 0; return true; }
+    if (JS_IsBool(options)) {
+        *psubtree = JS_ToBool(ctx, options) != 0;
+        *pregistry = custom_elements_node_registry(ctx, this_val);     /* step 6 */
+        return true;
+    }
     if (concolic_is(options)) {
         DFAIL("DOM §4.5's importNode reached step 4 with UNKNOWN EXTERNAL INPUT that Web IDL §3.2.25 \"Union "
               "types\" placed on the BOOLEAN arm of `(boolean or ImportNodeOptions)`, and step 4 reads that "
@@ -1641,7 +1647,7 @@ static bool doc_import_options(JSContext *ctx, JSValueConst this_val, JSValueCon
             return false;
         }
     }
-    JS_FreeValue(ctx, registry);
+    *pregistry = JS_IsObject(registry) ? registry : custom_elements_node_registry(ctx, this_val);   /* step 6 */
     return true;
 }
 
@@ -1659,6 +1665,7 @@ static int js_doc_import_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     {
         Document *d = doc_receiver(ctx, hdr->this_val);
         lxb_dom_node_t *n;
+        JSValue registry;
         bool subtree;
 
         /* The receiver was branded before the arguments were converted. */
@@ -1678,15 +1685,10 @@ static int js_doc_import_node(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
                                      : "a shadow root cannot be imported");
             return JS_STEP_ABRUPT;
         }
-        if (!doc_import_options(ctx, hdr->this_val, argv[1], &subtree))   /* steps 2-5 */
+        if (!doc_import_options(ctx, hdr->this_val, argv[1], &subtree, &registry))   /* steps 2-6 */
             return JS_STEP_ABRUPT;
         /* Step 7. */
-
-        /* Named residual. Not covered: step 6 and the fallbackRegistry of step 7, since node.c's clone takes no
-           registry. Next diff builds: the registry as an argument of node_clone_start, used where
-           clone_element_into creates the element. Absence shows as: an element imported with a scoped registry
-           upgraded by the document's definition. */
-        node_clone_start(hdr, s, n, lxb_dom_interface_document(d->dom), subtree, DIN_ROOT, DIN_RETURN);
+        node_clone_start(hdr, s, n, lxb_dom_interface_document(d->dom), subtree, registry, DIN_ROOT, DIN_RETURN);
         return JS_STEP_YIELD;
     }
 

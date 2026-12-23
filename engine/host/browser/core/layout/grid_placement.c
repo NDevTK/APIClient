@@ -6,6 +6,7 @@
 #include "core/css/css_computed_value.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/flex_item.h"
+#include "core/layout/flex_line.h"   /* flex_line_order_compare */
 #include "core/layout/grid_explicit_tracks.h"
 #include "core/layout/grid_placement.h"
 #include "core/layout/layout_job.h"
@@ -288,6 +289,16 @@ static void gp_tracks_release(void *tracks)
     grid_explicit_tracks_free(tracks);
 }
 
+/* An item by its `order` and its place among the container's items in document order. */
+typedef struct { long order; size_t at; } GpOrdered;
+
+static int gp_order_compare(const void *a, const void *b)
+{
+    const GpOrdered *x = a, *y = b;
+
+    return flex_line_order_compare(x->order, x->at, y->order, y->at);
+}
+
 void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if_empty, GridPlacement *out)
 {
     lxb_dom_node_t *c;
@@ -300,6 +311,7 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     size_t cursor_major = 0, cursor_minor = 0, *lock_cursor = NULL, lock_cursors = 0;
     lxb_dom_node_t **items = NULL, *item;
     GpItem *it;
+    GpOrdered *seq;
     GpOccupancy o = { NULL, 0, 0 };
 
     DCHECK(out != NULL, "a grid was placed with nowhere to put it");
@@ -331,13 +343,22 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
     }
     out->cells = layout_job_scratch_calloc(n ? n : 1, sizeof *out->cells);
     it = layout_job_scratch_calloc(n ? n : 1, sizeof *it);
-    CHECK(out->cells && it, "css-grid-1 §8.5: out of memory placing grid items");
+    seq = layout_job_scratch_calloc(n ? n : 1, sizeof *seq);
+    CHECK(out->cells && it && seq, "css-grid-1 §8.5: out of memory placing grid items");
     for (i = 0; i < n; i++) {
+        lxb_dom_element_t *el = grid_item_element(container, items[i]);
+
+        seq[i] = (GpOrdered){ el != NULL ? flex_item_order(el) : 0, i };
+    }
+    qsort(seq, n, sizeof *seq, gp_order_compare);
+    /* Item `i` of the steps below is the `i`th in order-modified document order. */
+    for (i = 0; i < n; i++) {
+        lxb_dom_element_t *el = grid_item_element(container, items[seq[i].at]);
         bool row_def, col_def;
         size_t row_at, col_at, rs, cs;
 
-        row_def = gp_axis_resolve(grid_item_element(container, items[i]), &row_axis, &row_at, &rs);
-        col_def = gp_axis_resolve(grid_item_element(container, items[i]), &col_axis, &col_at, &cs);
+        row_def = gp_axis_resolve(el, &row_axis, &row_at, &rs);
+        col_def = gp_axis_resolve(el, &col_axis, &col_at, &cs);
         it[i].major_def = flow.column ? col_def : row_def;
         it[i].minor_def = flow.column ? row_def : col_def;
         it[i].major = flow.column ? col_at : row_at;
@@ -419,16 +440,16 @@ void grid_placement_run(lxb_dom_element_t *container, bool intrinsic, bool as_if
         DCHECK(it[i].major_def && it[i].minor_def && it[i].minor + it[i].minor_span <= minors,
                "css-grid-1 §8.5 left a grid item unplaced or past the implicit grid's minor tracks");
         if (it[i].major + it[i].major_span > majors) majors = it[i].major + it[i].major_span;
-        out->cells[i].row = flow.column ? it[i].minor : it[i].major;
-        out->cells[i].col = flow.column ? it[i].major : it[i].minor;
-        out->cells[i].rows = flow.column ? it[i].minor_span : it[i].major_span;
-        out->cells[i].cols = flow.column ? it[i].major_span : it[i].minor_span;
+        out->cells[seq[i].at] = flow.column
+            ? (GridCell){ it[i].minor, it[i].major, it[i].minor_span, it[i].major_span }
+            : (GridCell){ it[i].major, it[i].minor, it[i].major_span, it[i].minor_span };
     }
     out->n = n;
     out->columns = flow.column ? majors : minors;
     out->rows = flow.column ? minors : majors;
     layout_job_scratch_free(items);
     layout_job_scratch_free(it);
+    layout_job_scratch_free(seq);
     layout_job_scratch_free(lock_cursor);
     layout_job_scratch_free(o.bits);
     grid_explicit_tracks_free(&row_tracks);

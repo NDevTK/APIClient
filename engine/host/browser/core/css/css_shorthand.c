@@ -2172,7 +2172,7 @@ char *css_shorthand_serialize_value_in(const char *shorthand, const char *const 
     {
         char *pending = NULL;
 
-        if (css_pending_serialize(values, row->n, &pending)) return pending;
+        if (css_pending_serialize(row->name, values, row->n, &pending)) return pending;
     }
     w = css_sh_wide_value(values, row->n, &wide);
     /* Chrome 155 writes `gap` over an `initial` longhand beside a value (`row-gap: initial; column-gap: 1px`

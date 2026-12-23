@@ -26,7 +26,6 @@
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_COLOR_H
 #include <stdbool.h>
 #include <stddef.h>
-#include <stdint.h>
 
 #include "core/css/css_color_convert.h"
 #include "core/css/css_color_scheme.h"
@@ -97,10 +96,6 @@ extern const CssColor CSS_COLOR_OPAQUE_BLACK;
    the initial values of the properties: `currentcolor` is `color`'s initial CanvasText, and the system colours
    and css-color-5 §7's light-dark() take `color-scheme`'s initial `normal`, the UA default light scheme. */
 bool css_color_parse(const char *text, size_t len, CssColor *out);
-
-/* CSS Color 4 §6.1's named colour the `len` bytes at `text` spell in any ASCII case, as 0xRRGGBB; false for any other
-   word, a system colour's and `transparent` included. */
-bool css_color_named_rgb(const char *text, size_t len, uint32_t *rgb);
 
 /* §4.5 for a caller that has a context element: `currentcolor`, anywhere in the value, is `*current` (§6.4 "The
    currentcolor keyword"'s used value of `color`), and the system colours and light-dark() resolve in the

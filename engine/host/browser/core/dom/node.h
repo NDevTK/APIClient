@@ -358,6 +358,7 @@ typedef struct NodeCloneState {
        tree. */
     bool deep;
     int  after;              /* the CALLER's stage this algorithm hands control back at, with `copy` filled */
+    JSValue fallback;        /* §4.4's fallbackRegistry, owned: null or a CustomElementRegistry */
     NodeCloneFrame *stack;   /* the levels above this one */
     int sp, scap;
 } NodeCloneState;
@@ -367,9 +368,9 @@ typedef struct NodeCloneState {
    the walk reads one field and step 1's assert is over the value the caller actually named. `base` is where the
    caller declared the algorithm's stage block and `after` is the caller's own stage it resumes at with
    `s->copy` filled in. Every field the walk reads is placed here, before the first step that can allocate or
-   throw. */
+   throw. `fallback` is §4.4's fallbackRegistry, JS_NULL or a CustomElementRegistry; the state takes it. */
 void node_clone_start(JSStepHdr *hdr, NodeCloneState *s, lxb_dom_node_t *node,
-                      lxb_dom_document_t *document, bool subtree, int base, int after);
+                      lxb_dom_document_t *document, bool subtree, JSValue fallback, int base, int after);
 /* ONE STAGE of it. JS_STEP_YIELD to rest, JS_STEP_ABRUPT having thrown; the finish sets `hdr->stage` to the
    caller's `after`, so a caller never tests for completion. */
 int  node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base);

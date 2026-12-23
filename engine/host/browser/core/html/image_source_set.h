@@ -82,9 +82,21 @@
  *     or that is not being rendered, needs none of it: §4.8.4.3.11's own next sentence is "If size is still
  *     auto, then it will be ignored", so the entry is skipped and the next one decides.
  *
- * What is absent and is no hole:
- *   - §4.8.4.3.9's "set el's dimension attribute source to child" is not stored: it is a pure function of the walk,
- *     which image_source_set_dimension_source runs again for its one reader, HTML §15.4.3's presentational hints.
+ * WHAT IS ABSENT AND IS NOT A HOLE, twice, because both look like skipped steps and neither is:
+ *   - §4.8.4.3.9's "set el's dimension attribute source to child" is not STORED. It is a pure function of this
+ *     walk — the child that matched, when that child has a `width` or `height` attribute, and `el` otherwise.
+ *     ITS CONSUMER IS NOT §4.8.3's `width` and `height`, which is what this header used to say and is wrong in
+ *     both halves: those two members are INSTALLED by core/html/html_image.c, and §4.8.3's determine the
+ *     dimensions never reads a dimension attribute source — the term does not occur in §4.8.3 at all. A reader
+ *     obeying the retired sentence would have wired this walk into an algorithm that has no operand for it.
+ *     THE CONSUMER IS HTML §15.4.3 "Attributes for embedded content and images", whose presentational hints
+ *     map "The width and height attributes on an img element's dimension attribute source" to the `width` and
+ *     `height` properties and to `aspect-ratio` — so what this walk owes is a fact about the RENDERING, and it
+ *     is answered in core/css/css_presentational_hints.c, which carries §15.3.2's and §15.3.8's hints and no
+ *     §15.4.3 mapping. Storing it before that mapping exists would be a field with no reader, which is the
+ *     mirror of the defect CLAUDE.md counts seven of. ITS ABSENCE SHOWS as `<picture>` whose selected
+ *     `<source>` carries `width`/`height`: the hint is taken from the `img` element, so the aspect-ratio
+ *     reserved before the image loads is the wrong one and the page reflows where a browser does not.
  *   - §4.8.4.3.13 "Reacting to environment changes" is a "may at any time" algorithm — a UA is not required to
  *     ever run it — and it is the SECOND caller of §4.8.4.3.7, not part of it. It belongs beside the resize
  *     steps that would trigger it, with the pending request half of §4.8.4.3.5 that it is written in terms of.
@@ -148,11 +160,6 @@ typedef struct {
    shape. */
 void image_source_set_select(JSContext *ctx, lxb_dom_element_t *el, const CssPx *auto_width, ImageSourceSet *out);
 void image_source_set_release(JSContext *ctx, ImageSourceSet *s);
-
-/* HTML §4.8.3's dimension attribute source of `img`, whose `width` and `height` are the hints HTML §15.4.3 maps: §4.8.4.3.9
-   step 5.9's `source`, where the one the walk takes has either attribute, and otherwise `img`; `img` too where an attribute
-   that decides the walk is a concolic value. `ctx` as image_source_set_select's. */
-lxb_dom_element_t *image_source_set_dimension_source(JSContext *ctx, lxb_dom_element_t *img);
 
 /* HTML §4.8.3's "an img element ALLOWS AUTO-SIZES": one of the conditions under which §4.8.4.3.11 "Parsing a
    sizes attribute" step 3.3 takes the concrete object size width of an `img`, so the caller that answers

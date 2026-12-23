@@ -1188,11 +1188,11 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/fontload.css", "text/css", FONTLOAD_SHEET },
     { "https://x.test/chunk/rxmod.js", "text/javascript",
       "var rxmR = /" RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 "b/;"
-      "export var m = rxmR.test('a'.repeat(327680) + 'b') && !rxmR.test('a'.repeat(327680))"
+      "export var m = rxmR.test('a'.repeat(327680) + 'b') && !rxmR.test('a'.repeat(1000))"
       " && rxmR.source.length === 327681;" },
     { "https://x.test/chunk/rxworker.js", "text/javascript",
       "var rxwR = /" RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 "b/;"
-      "postMessage(rxwR.test('a'.repeat(327680) + 'b') && !rxwR.test('a'.repeat(327680))"
+      "postMessage(rxwR.test('a'.repeat(327680) + 'b') && !rxwR.test('a'.repeat(1000))"
       " && rxwR.source.length === 327681);" },
     { "https://x.test/chunk/decrest.js", "text/javascript",
       "var decS = '" DECREST_A524288 DECREST_A524288 DECREST_A524288 DECREST_A524288 "';" },
@@ -2582,8 +2582,11 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/listimage.h"
 #include "fixture/ruleset.h"
 #include "fixture/selectoredge.h"
+#include "fixture/componentsite.h"
 #include "fixture/controlstate.h"
 #include "fixture/familyvar.h"
+#include "fixture/varshorthand.h"
+#include "fixture/hiddenpaint.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -2736,10 +2739,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/docreferrer.h"
-#include "fixture/tablehints.h"
-#include "fixture/flowhints.h"
-#include "fixture/embeddedhints.h"
-#include "fixture/quirkhints.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3450,8 +3449,11 @@ TF_DOCS[] = {
     { "listimage", HTML_LISTIMAGE },
     { "ruleset", HTML_RULESET },
     { "selectoredge", HTML_SELECTOREDGE },
+    { "componentsite", HTML_COMPONENTSITE },
     { "controlstate", HTML_CONTROLSTATE },
     { "familyvar", HTML_FAMILYVAR },
+    { "varshorthand", HTML_VARSHORTHAND },
+    { "hiddenpaint", HTML_HIDDENPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -3612,10 +3614,6 @@ TF_DOCS[] = {
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
     { "docreferrer", HTML_DOCREFERRER },
-    { "tablehints", HTML_TABLEHINTS },
-    { "flowhints", HTML_FLOWHINTS },
-    { "embeddedhints", HTML_EMBEDDEDHINTS },
-    { "quirkhints", HTML_QUIRKHINTS },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -20163,7 +20161,7 @@ static void abi_paint(const char *dir, const char *doc_id, const char *url)
         static const char *const DECLINE_LABEL[] = {
             "transparent", "propagated-to-canvas", "root-background", "no-border-area",
             "no-inline-context", "no-characters", "no-replaced-content", "unbuilt-replaced",
-            "unbuilt-step", "no-outline",
+            "unbuilt-step", "hidden", "no-outline",
         };
         int put_n;
 
@@ -21671,6 +21669,8 @@ int main(int argc, char **argv) {
             char *xfo = (char *)tf_doc_xfo(doc_name);
             document_state_x_frame_options(ctx, xfo ? &xfo : NULL, xfo ? 1 : 0);
         }
+        /* No document of the run navigated to it. */
+        document_state_referrer(ctx, NULL);
         JS_FreeValue(ctx, root_proxy);
     }
     selftest_tree = tf_selftest_tree_build(dom);

@@ -125,11 +125,12 @@ static RuleSetState rs_state(const lxb_css_selector_t *sel)
     }
 }
 
-/* The kind of a selector for a shadow host or a slotted element, which no element of the sheet's own tree matches, by a
+/* The kind of a selector for a shadow host, a slotted element or a part, which no element of the sheet's own tree matches, by a
    simple selector of its subject compound; RULE_KEY_KINDS for any other. */
 static RuleKeyKind rs_shadow_kind(const lxb_css_selector_t *sel)
 {
-    if (sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION) return RULE_KEY_SLOTTED;
+    if (sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION)
+        return sel->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_PART ? RULE_KEY_PART : RULE_KEY_SLOTTED;
     if (sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS && sel->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOST)
         return RULE_KEY_HOST;
     if (sel->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS_FUNCTION &&

@@ -24,8 +24,11 @@
  * because a hint the cascade drops is a declaration no read can reach and the property still has an initial
  * value to answer with.
  *
- * The attributes of an HTML element are read in css_flow_hints.c, css_table_hints.c and css_embedded_hints.c, through
- * css_hint_value.c; the page's margins, a list's `type` and SVG's presentation attributes in css_presentational_hints.c. */
+ * WHAT IS ABSENT IS ABSENT PER ATTRIBUTE, and the absence reads as the property being undeclared by this
+ * origin rather than as a wrong value. Some of what HTML's rendering section defines needs an algorithm before
+ * it needs a row — a `bgcolor` is the rules for parsing a legacy colour value, an `<img>` `width` is the rules
+ * for parsing dimension values, a `background` is encoding-parse-and-serialize — and a row written without one
+ * would be inventing the value rather than transcribing it. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_PRESENTATIONAL_HINTS_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_PRESENTATIONAL_HINTS_H
 #include <stdbool.h>
@@ -33,7 +36,7 @@
 #include <lexbor/dom/dom.h>
 
 /* Every declaration this origin gives `el`, handed to `sink` as a longhand and the text its specified value is
-   read from, each borrowed for the call. Of a longhand declared more than once the last stands. */
+   read from, each borrowed for the call. A longhand is declared at most once. */
 typedef void (*CssHintSink)(void *ud, const char *longhand, const char *value);
 void css_presentational_hints_collect(lxb_dom_element_t *el, CssHintSink sink, void *ud);
 
