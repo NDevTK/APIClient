@@ -263,8 +263,9 @@ enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_N
     X(int, orphan_argc, 0, INT32_MAX) X(int, dispatch_due, 0, 1) X(int, call_pos, 0, INT32_MAX) \
     X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1) \
     X(int64_t, orphan_news, 0, INT64_MAX - 1) X(int64_t, orphan_walked, 0, INT64_MAX) \
-    X(int, row, 0, FLOW_ROW_ALL) X(int64_t, row_acts_at, 0, INT64_MAX) X(int64_t, row_seeds_at, 0, INT64_MAX) \
-    X(int64_t, row_since, 0, INT64_MAX)
+    X(int, row, 0, FLOW_ROW_ALL) X(int64_t, page_units, 0, INT64_MAX - 1) \
+    X(int64_t, row_acts_at, 0, INT64_MAX) X(int64_t, row_seeds_at, 0, INT64_MAX) \
+    X(int64_t, row_news_at, 0, INT64_MAX) X(int64_t, row_since, 0, INT64_MAX)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads
@@ -731,10 +732,13 @@ typedef struct Flow {
        lands no answer. Its two kinds of choice take turns while it holds both, which is a function of its path. It
        ranks as a drive explored once for every FLOW_ROW_WAITING drives that stand made and undispatched, so the order
        has a few drives to choose from, each at its own rank, and no more are made while those wait.
-       `row_acts_at` and `row_seeds_at`: the page epoch, plus one, whose acts and whose bodies this path left to a
-       row last, 0 for none; `row_since`: the `row_seeds_at` before a row's own, which its fresh bodies are born past. */
+       `page_units`: the programs and calls that ended on this path and the jobs that began, a count no rest moves,
+       since a replay leaves its rows where its record did (`page_epoch` counts a program's resumes, which the
+       schedule places). `row_acts_at` and `row_seeds_at`: that count, plus one, where this path last left its acts
+       and its bodies to a row, 0 for none; `row_news_at`: its `orphan_news` at the latter; `row_since`: a row's, the
+       `row_news_at` before its own, which its fresh bodies are born past. */
     int row;
-    int64_t row_acts_at, row_seeds_at, row_since;
+    int64_t page_units, row_acts_at, row_seeds_at, row_news_at, row_since;
 
     /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
        writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a
@@ -2522,9 +2526,6 @@ void  flow_restored_census(FlowRestored *live, FlowRestored *gone);
 /* Members handed parked counters, and of those whose series reached the parked move count, the ones that agreed
    and the ones that left it. Lifetime. */
 void  flow_resume_stand(long *armed, long *met, long *left);
-/* Of the armed, the searches retired before their series reached the parked move count, their question answered by
-   another member (Flow.cand_measured, Flow.delivery_contradicted): no work is owed them, so no meeting is. Lifetime. */
-long  flow_resume_ended(void);
 /* Standing members of a resumed residue no pick has rebuilt or restored yet (`stubs`), and standing members handed
    parked counters whose stand series has not reached their move count (`unmet`). */
 void  flow_resume_standing(long *stubs, long *unmet);
