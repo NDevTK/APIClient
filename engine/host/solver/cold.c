@@ -1473,6 +1473,16 @@ static void park_rows_put(char **buf, size_t *len, char kind, const char *a, con
 }
 static int park_row_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
+/* The hold of a person's act (flow.h's ActHold), `,<from>,<until clock>,<until cursor>`, into `out`. */
+#define PARK_ACT_HOLD_MAX 64
+static void park_act_hold(char *out, size_t cap, const ActHold *h)
+{
+    const int n = snprintf(out, cap, ",%lld,%lld,%d", (long long)h->from, (long long)h->until_clock,
+                           h->until_cursor);
+
+    CHECK(n > 0 && (size_t)n < cap, "cold: an act's hold outgrew its bytes");
+}
+
 /* One flow's 'r' rows, sorted since their order carries nothing, then its 'm' rows in queue order, which the
    reader keeps, then its 'M' and 'J' rows in take order, its 'Q' rows in queue order and its 'D' rows in take order.
    malloc'd, the caller's. */
@@ -1552,13 +1562,15 @@ static char *park_rows_text(const Flow *f)
         park_rows_put(&out, &len, 'D', at, f->decl_why[k]);
     }
     for (k = 0; act_replay_parked(f) && k < f->person.n; k++) {
-        char list[16], at[48];
+        char list[16], at[2 * PARK_ACT_HOLD_MAX];
         int64_t clock;
-        int cursor;
+        int cursor, wrote;
+        ActHold hold;
 
-        act_replay_point(&f->person, k, &clock, &cursor);
+        act_replay_point(&f->person, k, &clock, &cursor, &hold);
         snprintf(list, sizeof list, "%d", f->person.list);
-        snprintf(at, sizeof at, "%lld,%d", (long long)clock, cursor);
+        wrote = snprintf(at, sizeof at, "%lld,%d", (long long)clock, cursor);
+        park_act_hold(at + wrote, sizeof at - (size_t)wrote, &hold);
         park_rows_put(&out, &len, 'A', list, at);
     }
     return out;
@@ -3811,12 +3823,14 @@ static int *g_park_acts;
 static int g_park_acts_n;
 
 /* The person's acts `f`'s path re-executes: each of its list no earlier member's record named, as
-   `L<list>,<act hex>` in order (act_replay_list_add), then `A<list>[,<reply clock>,<decision cursor>]...`, where the
-   path took each it performed. A member its own instance's list holds no act for writes nothing. */
+   `L<list>,<act hex>` in order (act_replay_list_add), then `A<list><hold>[,<reply clock>,<decision
+   cursor><hold>]...`: the hold for its next (park_act_hold) and where the path took each it performed, with its
+   hold. A member its own instance's list holds no act for writes nothing. */
 static void park_rec_acts(const Flow *f)
 {
     const int list = f->person.list;
-    char rec[48];
+    char rec[2 * PARK_ACT_HOLD_MAX];
+    int wrote;
 
     if (!act_replay_parked(f)) return;
     if (list >= g_park_acts_n) {
@@ -3832,14 +3846,17 @@ static void park_rec_acts(const Flow *f)
         g_parked_census.acts++;
     }
     park_open_rec();
-    snprintf(rec, sizeof rec, "A%d", list);
+    wrote = snprintf(rec, sizeof rec, "A%d", list);
+    park_act_hold(rec + wrote, sizeof rec - (size_t)wrote, &f->person.hold);
     park_str(rec);
     for (int k = 0; k < f->person.n; k++) {
         int64_t clock;
         int cursor;
+        ActHold hold;
 
-        act_replay_point(&f->person, k, &clock, &cursor);
-        snprintf(rec, sizeof rec, ",%lld,%d", (long long)clock, cursor);
+        act_replay_point(&f->person, k, &clock, &cursor, &hold);
+        wrote = snprintf(rec, sizeof rec, ",%lld,%d", (long long)clock, cursor);
+        park_act_hold(rec + wrote, sizeof rec - (size_t)wrote, &hold);
         park_str(rec);
     }
     g_parked_census.acts++;
@@ -5642,6 +5659,16 @@ static void park_act_read(const char *p, const char *end, ParkActsIn *in, ColdRe
     free(text);
     c->acts++;
 }
+/* A hold as park_act_hold writes it. */
+static ActHold park_act_hold_read(const char **q, const char *end)
+{
+    ActHold h;
+
+    h.from = park_next_i64(q, end, 0, (int64_t)UINT32_MAX + 1);
+    h.until_clock = park_next_i64(q, end, -1, INT64_MAX);
+    h.until_cursor = (int)park_next_i64(q, end, 0, INT32_MAX);
+    return h;
+}
 /* An 'A' record: the list `f`'s path performs, and where it took each act it performed. */
 static void park_acts_path_read(const char *p, const char *end, const ParkActsIn *in, Flow *f, ColdResumed *c)
 {
@@ -5650,11 +5677,13 @@ static void park_acts_path_read(const char *p, const char *end, const ParkActsIn
     int n = 0;
 
     CHECK(at < in->n && in->list[at], "cold: an 'A' record names a list no 'L' record before it opened");
-    act_replay_path_resumed(f, in->list[at]);
+    act_replay_path_resumed(f, in->list[at], park_act_hold_read(&q, end));
     for (; q < end; n++) {
         const int64_t clock = park_next_i64(&q, end, 0, INT64_MAX);
 
-        act_replay_point_resumed(f, clock, (int)park_next_i64(&q, end, 0, INT32_MAX));
+        const int cursor = (int)park_next_i64(&q, end, 0, INT32_MAX);
+
+        act_replay_point_resumed(f, clock, cursor, park_act_hold_read(&q, end));
     }
     CHECK(n <= act_replay_list_n(in->list[at]), "cold: an 'A' record took more acts than its list holds");
     c->acts++;
