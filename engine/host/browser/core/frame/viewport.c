@@ -622,6 +622,7 @@ void viewport_set_scroll_position(JSContext *ctx, double x, double y, const Elem
     JS_SetPropertyStr(ctx, rec, VP_POS_X, JS_NewFloat64(ctx, x));
     JS_SetPropertyStr(ctx, rec, VP_POS_Y, JS_NewFloat64(ctx, y));
     JS_FreeValue(ctx, rec);
+    layout_viewport_scrolled();
     visual_update_document_ink_changed(document_associated(ctx));
 }
 

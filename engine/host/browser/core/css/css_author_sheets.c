@@ -36,7 +36,7 @@ typedef struct {
     uint32_t            n, cap;
     CssPropertyRegistrationEntry *regs;   /* every applying sheet's `@property` registrations, in order, owned */
     uint32_t            nregs, regs_cap;
-    char              **keyframes;   /* every applying sheet's `@keyframes` names, in document order, owned */
+    CssRuleKeyframes   *keyframes;   /* every applying sheet's `@keyframes` rules, in document order, owned */
     uint32_t            nkeyframes, keyframes_cap;
     CssRuleFontFace    *font_faces;  /* every applying sheet's `@font-face` rules, in document order, owned */
     uint32_t            nfont_faces, font_faces_cap;
@@ -86,7 +86,7 @@ static void cas_body_unref(CasBody *b)
     }
     for (i = 0; i < b->nregs; i++) css_property_registration_entry_free(&b->regs[i]);
     free(b->regs);
-    for (i = 0; i < b->nkeyframes; i++) free(b->keyframes[i]);
+    for (i = 0; i < b->nkeyframes; i++) css_rule_keyframes_free(&b->keyframes[i]);
     free(b->keyframes);
     for (i = 0; i < b->nfont_faces; i++) css_rule_font_face_free(&b->font_faces[i]);
     free(b->font_faces);
@@ -186,7 +186,7 @@ static void cas_take_registrations(CasBody *s, CssRuleCascadeSheet *view)
     view->nregs = 0;
 }
 
-/* `view`'s `@keyframes` names moved onto the set's, after every earlier sheet's. */
+/* `view`'s `@keyframes` rules moved onto the set's, after every earlier sheet's. */
 static void cas_take_keyframes(CasBody *s, CssRuleCascadeSheet *view)
 {
     uint32_t i;
@@ -194,11 +194,11 @@ static void cas_take_keyframes(CasBody *s, CssRuleCascadeSheet *view)
     if (view->nkeyframes == 0) return;
     if (s->nkeyframes + view->nkeyframes > s->keyframes_cap) {
         uint32_t cap = s->keyframes_cap ? s->keyframes_cap : 8;
-        char **grown;
+        CssRuleKeyframes *grown;
 
         while (cap < s->nkeyframes + view->nkeyframes) cap *= 2;
         grown = lexbor_realloc(s->keyframes, (size_t)cap * sizeof *grown);
-        CHECK(grown != NULL, "cssom: OOM recording the author origin's `@keyframes` names");
+        CHECK(grown != NULL, "cssom: OOM recording the author origin's `@keyframes` rules");
         s->keyframes = grown;
         s->keyframes_cap = cap;
     }
@@ -589,14 +589,23 @@ bool css_author_sheets_registration(const CssAuthorSheets *s, const char *name, 
     return false;
 }
 
-bool css_author_sheets_keyframes(const CssAuthorSheets *s, const char *name)
+const CssRuleKeyframes *css_author_sheets_keyframes(const CssAuthorSheets *s, const char *name)
 {
+    const CssRuleKeyframes *best = NULL;
+    unsigned best_at = 0;
     uint32_t i;
 
     DCHECK(s != NULL && s->sealed && name != NULL, "a `@keyframes` name was asked of no sheet set or an open one");
-    for (i = 0; i < s->b->nkeyframes; i++)
-        if (strcmp(s->b->keyframes[i], name) == 0) return true;
-    return false;
+    for (i = 0; i < s->b->nkeyframes; i++) {
+        unsigned at;
+
+        if (strcmp(s->b->keyframes[i].name, name) != 0) continue;
+        at = css_layer_order_index(s->b->order, s->b->keyframes[i].layer);
+        if (best != NULL && at < best_at) continue;
+        best = &s->b->keyframes[i];
+        best_at = at;
+    }
+    return best;
 }
 
 const CssAuthorSheet *css_author_sheets_at(const CssAuthorSheets *s, uint32_t i)

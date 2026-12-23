@@ -3009,6 +3009,8 @@ bool css_shorthand_complete_for(const char *longhand)
         /* CSS Animations 1 §4.9's `animation`, in the table above, is the only shorthand over these eight. */
         "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
         "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name",
+        /* CSS Animations 2 §4.4 states no shorthand over it. */
+        "animation-composition",
         /* CSS Transitions 2 §2.6's `transition` is the only shorthand over these five. */
         "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
         "transition-behavior",

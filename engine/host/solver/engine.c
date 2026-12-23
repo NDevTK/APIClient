@@ -7768,9 +7768,6 @@ static void engine_arm_reask(Flow *f) {
 }
 
 static EngineSwitchCensus g_switch_census;
-/* What a fork costs, in engine work, on the open slice and the share of the member that makes it (docs/scheduler-
-   policy.md states how it was read). On no path's clock: a path that replays the decision makes no world. */
-#define FORK_WORK 64
 /* The turn of the member holding the thread, from its dispatch: it lasts until its share was charged a quantum of new
    work, forks and searches included, or the member asks again a question it forked at in this turn from the same call
    path, which is a loop's next iteration and reaches nothing the last one did not. The order ranks a fork's arms
@@ -7778,7 +7775,7 @@ static EngineSwitchCensus g_switch_census;
    install to come back (docs/scheduler-policy.md). `g_turn_asked` is a table by call path whose entries stand while
    `turn` is the current one; the forks a quantum pays for fill less than half of it. */
 #define TURN_ASKED_N 2048
-_Static_assert(ENGINE_QUANTUM_WORK / FORK_WORK < TURN_ASKED_N / 2, "a turn's forks fill less than half its table");
+_Static_assert(ENGINE_QUANTUM_WORK / FLOW_FORK_WORK < TURN_ASKED_N / 2, "a turn's forks fill less than half its table");
 static struct { uint64_t path; int64_t turn; } g_turn_asked[TURN_ASKED_N];
 static int64_t g_turn, g_turn_work0;
 static bool g_turn_repeats;
@@ -8234,8 +8231,8 @@ static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSVal
     sib->parked = parked;
     flow_assembly_end(sib, parent);   /* the sibling is fully assembled: it may be paged like any other member */
     if (parent == flow_running()) {
-        flow_share_spent(FORK_WORK);
-        g_slice_walk += FORK_WORK;
+        flow_share_spent(FLOW_FORK_WORK);
+        g_slice_walk += FLOW_FORK_WORK;
     }
     DCHECK(g_genfork_n == 0,
            "a fork finished with generator-state swaps still stashed — the sibling's cloned gen_data was never "
@@ -15220,6 +15217,14 @@ static int engine_owed_move_resume(JSContext *ctx, Flow *f) {
     return 0;
 }
 
+/* The step's return where the next deadline waits for real time: the member rests for the host, or goes on where a
+   record its recorded path was handed at that rest has come by the asks made since decision `asked`. */
+static int engine_paced_rest(const Flow *f, int asked)
+{
+    g_step_unit = STEP_UNIT_AWAIT_PACE;
+    return flow_deliver_came(f, asked, decide_cursor()) ? 0 : FLOW_STEP_OWED;
+}
+
 static int flow_step(JSContext *ctx, Flow *f) {
     g_drain_offered = 0;
     DCHECK_PRICED("a flow is being stepped inside an unpriced span — an APICLIENT_UNPRICED_BLOCK was left by "
@@ -15456,7 +15461,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                cross-agent operation's program is this engine's own classic text. */
             ScriptType stype = flow_dyn_type(f);
             /* Which of the orphan step's three outcomes happened, so the branch names its own work. */
-            int orphan_step;
+            int orphan_step, asked;
             /* The orphan gate's answer on this pass, GATE_NONE through GATE_UNINSPECTED once asked. */
             int gate = -1;
             /* The step unit of the act engine_acts_offer asked on this pass. */
@@ -15624,13 +15629,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 f->replies_landed++;
             }
             if (nu.arm == NEXT_DEADLINE_RACE || timer_raced) {
+                const int asked = decide_cursor();
                 EngineDeadlineRace raced = g_deadline_race_hook(ctx, timer_raced);
 
                 /* The deadline comes first and real time has not reached it: the arrival waits behind it. */
-                if (raced == ENGINE_RACE_PACED) {
-                    g_step_unit = STEP_UNIT_AWAIT_PACE;
-                    return FLOW_STEP_OWED;
-                }
+                if (raced == ENGINE_RACE_PACED) return engine_paced_rest(f, asked);
                 if (raced != ENGINE_RACE_ARRIVAL_FIRST) {
                     DCHECK(raced == ENGINE_RACE_TIMER || (raced == ENGINE_RACE_RENDERING && !timer_raced),
                            "the deadline race answered a source the ladder has no unit for, or a source other than "
@@ -15952,8 +15955,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
             else if (engine_land_due_now(f)) {
                 g_step_unit = STEP_UNIT_LAND_DUE_NOW; return 0; }
             /* A paced instance waits for real time before its clock moves to the next timer or frame. */
-            else if (event_loop_paced_wait(ctx)) {
-                g_step_unit = STEP_UNIT_AWAIT_PACE; return FLOW_STEP_OWED; }
+            else if (asked = decide_cursor(), event_loop_paced_wait(ctx)) return engine_paced_rest(f, asked);
             /* §8.1.7.3's in-parallel half, the first clock-driven source because it can defer: it compares the next
                rendering opportunity with the earliest timer expiry and yields to an earlier timer. Without it there
                is no requestAnimationFrame, ResizeObserver or IntersectionObserver delivery, no

@@ -132,6 +132,9 @@ void cssom_install(JSContext *ctx, JSValueConst global);
 /* §7.1's ElementCSSInlineStyle `[SameObject, PutForwards=cssText] readonly attribute CSSStyleProperties style`
    — installed by the html layer, because the attribute is HTMLElement's and the object is this component's. */
 void cssom_install_style_attribute(JSContext *ctx, JSValueConst proto);
+/* Declares `name`, a longhand's registry spelling, as `value` in the style attribute of element `el`, as setProperty() does:
+   what a user agent's own act writes there (a person's resizing). */
+void cssom_set_inline_property(JSContext *ctx, JSValueConst el, const char *name, const char *value);
 
 /* WHICH RULE'S DECLARATION BLOCK THIS IS — the one thing that decides which declarations it may HOLD, and
  * therefore an argument of the serialization below rather than a question any reader asks for itself.
@@ -212,6 +215,10 @@ typedef enum {
        its own property grammar, and never one carrying `!important`. */
     CSSOM_BLOCK_POSITION_TRY,
 } CssomBlockContext;
+
+/* cssom_block_exact_declarations of a block kept as text in `context`: its longhands, custom properties included, and
+   nothing its context refuses. */
+void cssom_text_exact_declarations(const char *text, size_t len, CssomBlockContext context, CssomExactDeclarations *out);
 
 /* CSSOM §6.6's SERIALIZE A CSS DECLARATION BLOCK over the text a backing keeps — the declarations that parsing
  * `text` produces, with §6.6's shorthand consolidation loop applied, joined by a single SPACE and each closed

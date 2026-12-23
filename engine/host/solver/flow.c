@@ -1864,6 +1864,15 @@ void flow_running_layout_written(void)
     flow_running_layout_drop();
 }
 
+void flow_running_viewport_scrolled(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc != NULL) pc->viewport_scrolls++;
+}
+
+uint64_t flow_running_viewport_scrolls(void) { return g_running != NULL ? g_running->pc.viewport_scrolls : 0; }
+
 const Flow *flow_running_cascade_writes(uint64_t *gen)
 {
     DCHECK(gen != NULL, "the running flow's cascade input generation was asked with nowhere to put it");
@@ -2709,7 +2718,7 @@ static int flow_mark_held(const Flow *f, int64_t at, int raised) {
 
     if (raised || !f->resume_armed || at == 0) return raised;
     now = engine_path_coord(f);
-    DCHECKF(now <= held,
+    DCHECKF(now <= held || (f == g_running && decide_order_owed()),
             "a rebuilt member's mark was read at path work %lld, past %lld where its parked path held it, and its "
             "replay had not raised it — a decision, a pin, an act or a peer's delivery it met raised no mark",
             (long long)now, (long long)held);
@@ -3194,7 +3203,9 @@ int flow_path_victim_act(const Flow *f) {
 }
 
 FlowPathMarks flow_path_marks(const Flow *f) {
-    FlowPathMarks m = { flow_path_forced(f), f->forced_by, flow_path_pinned(f) && !f->path_peer_pinned,
+    const int forced = flow_path_forced(f);
+    FlowPathMarks m = { forced, forced && !f->path_forced ? FLOW_FORCED_PARKED : f->forced_by,
+                        flow_path_pinned(f) && !f->path_peer_pinned,
                         f->path_peer_driven, f->path_peer_pinned,
                         -1, -1, NULL, FLOW_FORCED_NONE };
     return m;
@@ -3244,7 +3255,7 @@ const char *flow_forced_by_name(FlowForcedBy by) {
         [FLOW_FORCED_BRANCH_ROOTLESS] = "an arm over a value with no root",
         [FLOW_FORCED_UNSENT_REPLY] = "a reply no server sent", [FLOW_FORCED_DECLINE] = "a declined request's failure",
         [FLOW_FORCED_DELIVERY] = "a delivery",
-        [FLOW_FORCED_PEER] = "a forced peer",
+        [FLOW_FORCED_PEER] = "a forced peer", [FLOW_FORCED_PARKED] = "a mark of the path it re-executes",
     };
 
     DCHECK((int)by >= 0 && by < FLOW_FORCED_BY_N && NAME[by], "a forced mark's producer has no name");
@@ -4174,28 +4185,30 @@ void flow_assembly_begin(Flow *f) {
     g_flows_assembling++;
 }
 
-/* The member's date (FlowBirth) becomes `path`, its path's work at the fork it just made. */
+/* The member's date (FlowBirth) becomes `path`, its path's length at the fork it just made. */
 static void flow_redate(Flow *f, int64_t path) {
     const int in = f->ix_in;
 
     DCHECKF((FlowBirth)path << 64 >= (f->ix_t.seq >> 64) << 64,
-            "a member forked at path work %lld, behind the fork it was last dated at", (long long)path);
+            "a member forked at path length %lld, behind the fork it was last dated at", (long long)path);
     if (in) flow_ix_remove(f);
     f->ix_t.seq = (FlowBirth)path << 64 | (uint64_t)f->ix_t.seq;
     if (in) flow_ix_insert(f);
 }
 
 void flow_assembly_end(Flow *f, Flow *parent) {
+    const int64_t length = f->pc.path_work + FLOW_FORK_WORK * (f->dec_blob ? decide_blob_cursor(f->dec_blob) : 0);
+
     DCHECK(f != NULL && f->assembling && !f->ix_in && !flow_host_owed(f),
            "a sibling's assembly ended on a flow that was not being assembled, or one something indexed or marked "
            "host-owed mid-assembly");
     f->assembling = 0;
     g_flows_assembling--;
     DCHECK(f->ix_t.seq >> 64 == 0 && f->pc.path_work >= 0, "a member's birth was dated twice");
-    f->ix_t.seq |= (FlowBirth)f->pc.path_work << 64;
+    f->ix_t.seq |= (FlowBirth)length << 64;
     flow_observed_class_moved(f);   /* what the assembly copied after the site: the marks, a drive, a payload, the acts */
     flow_ix_insert(f);
-    flow_redate(parent, f->pc.path_work);
+    flow_redate(parent, length);
 }
 
 int flow_assembling(void) { return g_flows_assembling; }
@@ -5812,17 +5825,35 @@ void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *
     cow_engine_write_end();
 }
 
-FlowArrival flow_arrival_now(const Flow *f, int64_t due, int64_t sent)
+/* Where `f`'s path stands: its reply clock, and its decision cursor or, at its `end`, the length of the path it holds. */
+static FlowArrival flow_arrival_at(const Flow *f, bool end)
 {
     long slot = 0;
 
-    /* A resumed stub's counters are its parked path's and its replay starts at cursor 0, so what it is handed comes
-       at that path's end. */
-    if (f == flow_running()) slot = decide_cursor();
-    else if (f->dec_blob && f->resume_stub) decide_blob_stats(f->dec_blob, &slot, NULL);
-    else if (f->dec_blob) slot = decide_blob_cursor(f->dec_blob);
+    if (f == flow_running()) {
+        slot = decide_cursor();
+        if (end) decide_live_stats(&slot, NULL);
+    } else if (f->dec_blob && end) {
+        decide_blob_stats(f->dec_blob, &slot, NULL);
+    } else if (f->dec_blob) {
+        slot = decide_blob_cursor(f->dec_blob);
+    }
     DCHECK(slot >= 0 && slot <= 0x7fffffff, "a path is longer than a decision cursor counts");
-    return (FlowArrival){ due, sent, engine_reply_clock(f), (int)slot };
+    return (FlowArrival){ 0, 0, engine_reply_clock(f), (int)slot };
+}
+
+/* A path re-executed up to where it was parked is handed what comes meanwhile at that end, since the record it follows
+   took nothing of it: a resumed stub's counters are its parked path's already, and a rebuilt member's restart. */
+FlowArrival flow_arrival_now(const Flow *f, int64_t due, int64_t sent)
+{
+    const int64_t parked = f->resume_armed && !f->resume_met ? f->resume_pc.path_work + f->resume_pc.reply_skip : 0;
+    const bool below = parked > engine_reply_clock(f);
+    FlowArrival at = flow_arrival_at(f, below || (f != flow_running() && f->resume_stub));
+
+    if (below) at.came = parked;
+    at.due = due;
+    at.sent = sent;
+    return at;
 }
 
 int flow_deliver_here(const Flow *f)
@@ -5831,7 +5862,7 @@ int flow_deliver_here(const Flow *f)
     FlowArrival now;
 
     if (n == 0) return -1;
-    now = flow_arrival_now(f, 0, 0);
+    now = flow_arrival_at(f, false);
     for (int i = 0; i < n; i++) {
         JSValue e = flow_deliver_entry(f, i);
         const FlowArrival at = flow_deliver_entry_at(e);
@@ -5840,6 +5871,21 @@ int flow_deliver_here(const Flow *f)
         if (at.came < now.came || (at.came == now.came && at.came_slot <= now.came_slot)) return i;
     }
     return -1;
+}
+
+bool flow_deliver_came(const Flow *f, int from, int to)
+{
+    const int64_t now = engine_reply_clock(f);
+    bool came = false;
+
+    for (int i = 0, n = flow_deliver_pending(f); i < n && !came; i++) {
+        JSValue e = flow_deliver_entry(f, i);
+        const FlowArrival at = flow_deliver_entry_at(e);
+
+        JS_FreeValue(pending_ctx(), e);
+        came = at.came == now && at.came_slot > from && at.came_slot <= to;
+    }
+    return came;
 }
 
 /* Take entry `i`: the earliest-due that has come, which is why this is a queue: HTML §9.3.3 "Posting messages" ends the window post
