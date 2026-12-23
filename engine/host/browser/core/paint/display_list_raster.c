@@ -2664,7 +2664,8 @@ void display_list_raster_layers(const DisplaySequence *seq, double device_px_per
 /* The area a layer moving with `mover` is drawn over, onto an empty surface of it. */
 static void dlr_ahead_area(const DlrAhead *a, const DisplayMover *mover, RasterSurface *out)
 {
-    if (mover->kind == DISPLAY_MOVER_STILL) raster_surface_init_at(out, 0, 0, a->width, a->height);
+    if (mover->kind == DISPLAY_MOVER_STILL || mover->kind == DISPLAY_MOVER_THUMB)
+        raster_surface_init_at(out, 0, 0, a->width, a->height);
     else raster_surface_init_at(out, 0, -a->above, a->width, a->above + a->height + a->below);
 }
 

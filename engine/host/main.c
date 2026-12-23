@@ -2138,8 +2138,8 @@ static void paint_surface_fields(JsonBuf *b, const DisplayLayer *l)
    each picture's RGBA8 run in order. The lines are `ahead <content> <at> <end>` (qjs_paint_serial's two and how far down the
    person's input scrolls it), `held <mover> <x0> <y0> <x1> <y1>`, `picture <mover> <x> <y> <width> <height>` and `surface <mover>`
    with qjs_paint_layers' fields, each followed by a `clip <mover> <x0> <y0> <x1> <y1>` for every clip over it that moves apart
-   from it; a mover is `still`, `scroll` or `stick:<start>:<end>:<back>:<on>`, its rule in device pixels
-   (core/layout/sticky_position.h). Of a page that cannot be scrolled so, the one line `not <why>`. Valid until the next ask
+   from it; a mover is `still`, `scroll`, `stick:<start>:<end>:<back>:<on>`, its rule in device pixels
+   (core/layout/sticky_position.h), or `thumb:<start>:<range>:<travel>` (core/paint/scrollbar_theme.h). Of a page that cannot be scrolled so, the one line `not <why>`. Valid until the next ask
    or qjs_teardown. */
 static char  *g_ahead;
 static size_t g_ahead_n;
@@ -2156,6 +2156,9 @@ static void paint_ahead_mover(JsonBuf *b, const DisplayMover *m, double dpr)
     case DISPLAY_MOVER_STICKS:
         n = snprintf(word, sizeof word, " stick:%.17g:%.17g:%.17g:%.17g", m->rule.start * dpr, m->rule.end * dpr,
                      m->rule.back * dpr, m->rule.on * dpr);
+        break;
+    case DISPLAY_MOVER_THUMB:
+        n = snprintf(word, sizeof word, " thumb:%.17g:%.17g:%.17g", m->thumb.start, m->thumb.range, m->thumb.travel);
         break;
     case DISPLAY_MOVER_REPAINTS: DFAIL("a layer whose ink is another at another scroll position was handed to be scrolled"); return;
     }

@@ -67,19 +67,22 @@ bool display_list_lays_beside(const DisplayList *dl, const double (*scroll)[2]);
 
 /* How a place moves with the window's vertical scroll alone, by which whoever shows the picture scrolls it before it is painted
    again, as Chromium's compositor does its layers. A box stuck with `rule` is off by sticky_axis_shift's answers for the scroll
-   position it was drawn at and the one it is shown at, on top of what the page moves. */
+   position it was drawn at and the one it is shown at, on top of what the page moves; the thumb of the window's bar by
+   scrollbar_thumb_offset's, over what is fixed. */
 typedef enum {
     DISPLAY_MOVER_STILL = 0,   /* fixed to the window */
     DISPLAY_MOVER_SCROLLS,     /* with the page */
     DISPLAY_MOVER_STICKS,      /* with the page, but for its rule */
+    DISPLAY_MOVER_THUMB,       /* along the window's scroll bar */
     DISPLAY_MOVER_REPAINTS     /* its ink is another at another scroll position */
 } DisplayMoverKind;
 typedef struct {
     DisplayMoverKind kind;
-    uint32_t         stuck;      /* of STICKS, the sticky box's place */
-    uint32_t         scroller;   /* the innermost scroll container of the list it is in, 0 for none */
+    uint32_t         by;         /* of STICKS and THUMB, the place that is so moved */
+    uint32_t         scroller;   /* the innermost scroll container of the list it is in or shows the scroll of, 0 for none */
     bool             flat;       /* on no plane */
     StickyAxis       rule;       /* of STICKS */
+    ScrollbarThumb   thumb;      /* of THUMB */
 } DisplayMover;
 /* Of each place, by number, 0 the window. The caller's to free. */
 DisplayMover *display_list_movers(const DisplayList *dl);

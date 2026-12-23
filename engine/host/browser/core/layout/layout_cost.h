@@ -62,6 +62,9 @@ void layout_cost_unwind(uint32_t n);
 
 /* The answer of `k` is read: the open scope is computed from it, or, in none, the running path pays. */
 void layout_cost_read(LayoutCostNode k);
+/* The same, of an answer the open scope's was found to hold by and not computed from: which scroll bars a container has, whose
+   finding computes that answer too. The path pays for both, and layout_cost_under tells the one. */
+void layout_cost_read_aside(LayoutCostNode k);
 /* The open scope, a node's, is computed from `el`'s style. */
 void layout_cost_from_style(lxb_dom_element_t *el);
 /* `el`'s style, which is whole, is read. In no scope the running path pays for it. */

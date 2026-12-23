@@ -7,7 +7,8 @@
    border-box height with top padding. The `*2` rows are automatic heights under `max-height: 100px`, which
    Chrome makes the longest line (core/layout/flex_intrinsic_size.h): `min-height`, unequal items, a row gap, a
    tall item, a border-box padding, a block-level container, two lines of unequal length, `nowrap`, a margin,
-   and a percentage maximum. One of test_forced.c's exploring documents (its TF_DOCS table). Each row is a
+   and a percentage maximum; and `q2`, an automatic height with none, which grid columns are sized by, whose items'
+   heights turn on the width that is being measured. One of test_forced.c's exploring documents (its TF_DOCS table). Each row is a
    container's border box, WxH, with its offset in the viewport (@X_Y) for the width cases; Chrome for Testing
    155.0.8059.84 gives every value expected. No font metric is read.
    It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
@@ -24,6 +25,7 @@ static const char HTML_COLWRAP[] =
     ".f { display: inline-flex; flex-direction: column; flex-wrap: wrap; vertical-align: top; }"
     ".f > div, .j > div { width: 30px; height: 40px; flex-shrink: 0; }"
     ".j { display: flex; flex-flow: column wrap; height: 100px; }"
+    ".q { display: inline-block; width: 50px; height: 9px; }"
     "</style></head><body>"
     "<div class=\"c\"><div id=\"a\" class=\"f\" style=\"height: 100px\"><div></div><div></div><div></div></div></div>"
     "<div class=\"c\"><div id=\"b\" class=\"f\" style=\"max-height: 100px\"><div></div><div></div><div></div></div>"
@@ -67,12 +69,15 @@ static const char HTML_COLWRAP[] =
     "</div><div></div><div></div></div></div>"
     "<div class=\"c\"><div style=\"height: 150px\"><div id=\"p2\" class=\"f\" style=\"max-height: 100%\"><div></div>"
     "<div></div><div></div></div></div></div>"
+    "<div class=\"c\" style=\"display: grid; justify-items: start; width: 300px\"><div><div id=\"q2\" "
+    "style=\"display: flex; flex-flow: column wrap; gap: 3px\"><p style=\"margin: 0\"><a style=\"display: block; line-height: 0\">"
+    "<i class=\"q\"></i><i class=\"q\"></i></a></p><p style=\"margin: 0; line-height: 0\"><i class=\"q\"></i></p></div></div></div>"
     "<script>"
     "function R(i){var r=document.getElementById(i).getBoundingClientRect();"
     "return r.width+'x'+r.height+'@'+r.left+'_'+r.top;}"
     "function S(i){var r=document.getElementById(i).getBoundingClientRect();return r.width+'x'+r.height;}"
     "var q=[];['a','b','c','d','e','g','h','i','j','l','m','n'].forEach(function(k){q.push(k+'='+R(k));});"
-    "['c2','d2','e2','g2','h2','i2','k2','n2','o2','p2'].forEach(function(k){q.push(k+'='+S(k));});"
+    "['c2','d2','e2','g2','h2','i2','k2','n2','o2','p2','q2'].forEach(function(k){q.push(k+'='+S(k));});"
     "fetch('/api/colwrap?'+q.join('&'));"
     "</script>"
     TF_CANVAS_INK

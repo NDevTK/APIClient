@@ -46,8 +46,8 @@ static void probes_decoder(const char *js, Probe *tab, int *n) {
              "aborted or never ran");
     fold_row(&tdunk_tt, &tdunk_why,
              emitted_record_has_both(js, "/api/tdunknown",
-                                     "\"addressRoot\":\"" LOCATION_HASH_SRC "\",\"attackerRooted\":{\"address\":\""
-                                     LOCATION_HASH_SRC "\",\"victimAct\":false}",
+                                     "\"attackerRooted\":{\"address\":\"" LOCATION_HASH_SRC
+                                     "\",\"victimAct\":false}",
                                      "\"params\":[{\"name\":\"u\",\"location\":\"query\",\"valueClass\":\"unknown\""),
              "the decode that completed a sequence held from unknown bytes was not derived from the fragment, so "
              "the held bytes' identity was lost between the two calls");

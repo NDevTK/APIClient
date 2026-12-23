@@ -846,6 +846,7 @@ static DocumentPaintScroll g_tf_ahead_window;
 static int tf_ahead_moved(const DisplayMover *m, int at, int to)
 {
     if (m->kind == DISPLAY_MOVER_STILL) return 0;
+    if (m->kind == DISPLAY_MOVER_THUMB) return scrollbar_thumb_offset(&m->thumb, to) - scrollbar_thumb_offset(&m->thumb, at);
     return at - to + (m->kind == DISPLAY_MOVER_STICKS
                           ? (int)lround(sticky_axis_shift(&m->rule, to, 0.0) - sticky_axis_shift(&m->rule, at, 0.0)) : 0);
 }
@@ -2734,9 +2735,11 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/transformpaint.h"
 #include "fixture/sticky.h"
 #include "fixture/scrollextent.h"
+#include "fixture/scrollbars.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
+#include "fixture/gridrowmin.h"
 #include "fixture/varrollback.h"
 #include "fixture/mathnumber.h"
 #include "fixture/gridlisting.h"
@@ -2753,6 +2756,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
+#include "fixture/personscroll.h"
 #include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -3689,9 +3693,11 @@ TF_DOCS[] = {
     { "transformpaint", HTML_TRANSFORMPAINT },
     { "sticky", HTML_STICKY },
     { "scrollextent", HTML_SCROLLEXTENT },
+    { "scrollbars", HTML_SCROLLBARS },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
+    { "gridrowmin", HTML_GRIDROWMIN },
     { "varrollback", HTML_VARROLLBACK },
     { "mathnumber", HTML_MATHNUMBER },
     { "gridlisting", HTML_GRIDLISTING },
@@ -3709,6 +3715,7 @@ TF_DOCS[] = {
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
+    { "personscroll", HTML_PERSONSCROLL },
     { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
@@ -4183,7 +4190,6 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" },
     { "fontvariant", "font-variant-emoji" },
-    { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
 

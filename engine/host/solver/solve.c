@@ -4736,7 +4736,7 @@ static const char *cut_refusal(const Cand *e, const char *dl, const DeliveryComp
 /* A candidate is that detecting flow's arm at its source's read, so at each door into the queue its account and
    priced decisions are what a fork of the detecting flow would carry (flow.c's fork rank-neutrality, the terms
    that live on the account or the path rather than on the code site the member stands at). Expanded at each door.
-   witness_verify's seed is exempt by design: it is no search's and stands on its own account. A resumed
+   witness_verify's seed is asked nothing here: it is no search's, and joins its sighting's account itself. A resumed
    candidate's search holds no route, so that door is not asked.
    Named residual. Not covered: a finding's re-fire (solve_seed_candidates' last loop), which stands on the fired
    flow's account and whose finding keeps no priced count. Next diff builds: Finding.fired carrying the fired

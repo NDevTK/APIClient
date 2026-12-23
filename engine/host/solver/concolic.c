@@ -5471,6 +5471,21 @@ static int row_chain_walk(const char *root, char **bytes, int stop_at_key)
     return row;
 }
 
+/* The base of the declared source `src` where its read is that base's whole value, or -1. */
+static int src_whole_base(const char *src)
+{
+    const int row = src_row(src, strlen(src));
+
+    return row < 0 || g_srcs[row].key || g_srcs[row].path || g_srcs[row].json || g_srcs[row].principal ? -1 : row_base(row);
+}
+
+int concolic_same_component(const char *a, const char *b)
+{
+    const int base = src_whole_base(a);
+
+    return base >= 0 && base == src_whole_base(b);
+}
+
 const char *concolic_delivery_base(const char *root)
 {
     int row = root ? root_declared_row(root) : -1;
@@ -11182,8 +11197,8 @@ JSValue concolic_new_json_parse(JSContext *ctx, JSValueConst text, JSValue value
    component's prefix. URL §6.2's constructor strips a leading `?`, so a declared query's own bytes parse to that
    tuple; a derivation of a component (`location.hash.slice(1)`, the fragment parsed without its `#`) parses to it
    through the page's own transform, which the candidate's re-run applies and its fire verifies. The fragment's own
-   bytes are excluded, since their first name begins with `#`, and so is a derivation of a derived row, since a
-   keyed row's parent is a base component. A list rooted at two declaring components names no row, nor does one parsed
+   bytes are excluded, since their first name begins with `#`, and so are a derived row's and a derivation of them (a
+   tuple's value parsed as a list of its own), since a keyed row's parent is a base component. A list rooted at two declaring components names no row, nor does one parsed
    from the path, whose units no `&` divides.
    Named residual. Not covered: a derivation that is not the component's body after its prefix
    (`location.hash.split("?")[1]`), whose delivery needs the transform inverted. Next diff builds: the delivery
@@ -11199,7 +11214,7 @@ static int tuple_base_row(JSValueConst list)
     own = row >= 0 && psrc && !strcmp(psrc, g_srcs[row].src);
     if (row < 0 || !psrc || g_srcs[row].deliver != SRC_DELIVER_ADDRESS || g_srcs[row].prefix == '/' ||
         (own && g_srcs[row].prefix != '?') ||
-        (!own && g_srcs[row].parent && !g_srcs[row].getter))
+        (g_srcs[row].parent && !g_srcs[row].getter))
         return -1;
     /* A getter's answer is its component's bytes behind the `?` §6.2's constructor strips, so the tuples ride
        the component. */

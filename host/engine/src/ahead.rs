@@ -53,6 +53,12 @@ pub enum Mover {
         back: f64,
         on: f64,
     },
+    /// The thumb of the window's scroll bar (core/paint/scrollbar_theme.h's ScrollbarThumb).
+    Thumb {
+        start: f64,
+        range: f64,
+        travel: f64,
+    },
 }
 
 impl Mover {
@@ -62,8 +68,21 @@ impl Mover {
             "scroll" => return Some(Mover::Scrolls),
             _ => {}
         }
-        let mut v = word.strip_prefix("stick:")?.split(':');
+        let (kind, rule) = word.split_once(':')?;
+        let mut v = rule.split(':');
         let mut next = || v.next()?.parse::<f64>().ok();
+        if kind == "thumb" {
+            let (start, range, travel) = (next()?, next()?, next()?);
+            let sane = start.is_finite() && range.is_finite() && range > 0.0 && travel.is_finite();
+            return (sane && v.next().is_none()).then_some(Mover::Thumb {
+                start,
+                range,
+                travel,
+            });
+        }
+        if kind != "stick" {
+            return None;
+        }
         let (start, end, back, on) = (next()?, next()?, next()?, next()?);
         // Only an inset the box does not have is infinitely far, each on its own side.
         let sane =
@@ -91,11 +110,26 @@ impl Mover {
         shift + (start + scroll - shift).max(0.0).min((on - shift).max(0.0))
     }
 
+    /// How far a thumb is along its track where the window is scrolled down by `scroll` (scrollbar_thumb_offset).
+    fn along(&self, scroll: i32) -> i32 {
+        let Mover::Thumb {
+            start,
+            range,
+            travel,
+        } = *self
+        else {
+            return 0;
+        };
+        let at = ((f64::from(scroll) - start).clamp(0.0, range) * travel / range) as f32;
+        if at > 0.0 && at < 1.0 { 1 } else { at as i32 }
+    }
+
     /// How far down a layer drawn where the window was scrolled by `at` stands where it is scrolled by `to`.
     pub fn moved(&self, at: i32, to: i32) -> i32 {
         match self {
             Mover::Still => 0,
             Mover::Scrolls => at - to,
+            Mover::Thumb { .. } => self.along(to).saturating_sub(self.along(at)),
             Mover::Sticks { .. } => (f64::from(at) - f64::from(to) + self.pushed(f64::from(to))
                 - self.pushed(f64::from(at)))
             .round() as i32,
@@ -323,6 +357,18 @@ mod tests {
         assert_eq!(header.moved(400, 0), 250);
         assert_eq!(header.moved(300, 600), 0);
         assert_eq!(header.moved(300, 1000), -250);
+        let thumb = Mover::parse("thumb:0:900:300").expect("a thumb");
+        assert_eq!(thumb.moved(0, 1), 1);
+        assert_eq!(thumb.moved(0, 450), 150);
+        assert_eq!(thumb.moved(450, 2000), 150);
+        for bad in [
+            "thumb:0:0:300",
+            "thumb:0:900",
+            "thumb:0:900:inf",
+            "thumb:0:900:3:4",
+        ] {
+            assert_eq!(Mover::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]
