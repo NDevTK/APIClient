@@ -66,10 +66,11 @@ static void probes_recordrank(const char *js, Probe *tab, int *n) {
         const char *as_why = NULL;
         int as = 1;
 
+        fold_row(&as, &as_why, !!strstr(js, "\"/api/rr-me\""), "NOT REACHED: the arm that takes `__rrUser` as present did not run");
         fold_row(&as, &as_why, !s_rooted_source(js, "request", "location.hash", src, sizeof src),
                  "a request only a forced path sends is searched for as an attacker's");
         const Probe found[] = {
-            { "rr-me-forced", as, "__rrUser) fetch(location.hash", SESS_EXPLORE, as_why, .gate = "rr-me-assumes" },
+            { "rr-me-forced", as, "__rrUser) fetch(location.hash", SESS_EXPLORE, as_why },
         };
         probes_append(tab, n, found, (int)COUNTOF(found));
     }
