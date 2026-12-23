@@ -10667,10 +10667,6 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
  * flow_path_driven reads before one opcode runs; arm 0 keeps this flow's work. Asked only where the steps would act
  * (close_request_would_act); `close_req_asked` stands both arms in the answer until page code runs, and the arm
  * whose task closed something is asked again (§6.10.2 takes the last group), so no counter or cap.
- * Named residual. Not covered: a world whose watchers stay but refuse (a disabled dialog watcher) is asked again
- * after any page code, not only after a write to what the steps read. Next diff builds: the latch released by a
- * write to the close watcher manager, a member's enabled state or the fullscreen element. Absence shows as:
- * `model-a-potential-close-request` growing with a timer's task count on a page holding such a watcher.
  * Returns 1 when the question was asked; 0 when nothing is due or no fully active document is there to target. */
 static int engine_close_request_fork(JSContext *ctx, Flow *f) {
     lxb_dom_node_t *document;
