@@ -750,6 +750,11 @@ int         concolic_input_constrained_each(void (*cb)(void *ud, const char *src
    observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or
    NULL: a path that took the arm where app state holds a value. */
 const char *concolic_path_precondition(void);
+/* The first member of `root` that names state the victim's browser or the application must hold
+   (concolic_root_assumable_any) and that this world does not deliver, malloc'd, or NULL where it delivers each. */
+char       *concolic_state_undelivered(const char *root);
+/* The first such state whose present value the running flow's path pinned, malloc'd, or NULL. */
+char       *concolic_path_state_undelivered(void);
 /* The running flow's gates: further deliveries of the attacker sources its search's path pinned (`srcs` and the
    Strings `vals` they were pinned to, concolic_path_gates), or a witness verification's further sources
    (concolic_gate_beside), installed after its candidate and its deliveries at every switch-in. Each is composed
@@ -884,6 +889,10 @@ typedef enum {
        Carried verbatim: a body reader decodes the bytes the server sent and nothing transforms them on the way.
        The PoC states it as a serve act, the request and the bytes the attacker's server answers it with. */
     SRC_DELIVER_ATTACKER_SERVER,
+    /* No one delivers it to the victim: state of the victim's browser that must already stand when the attack opens
+       the page (concolic_declare_source_state). A candidate is delivered at the state's read, so that every check of
+       the page's runs on the whole value, and the attack states those bytes as a state step (attack.h). */
+    SRC_DELIVER_STATE,
 } SourceDeliverKind;
 /* AND EVERY ROW NAMES ITS CLAIMANT — the declare, the give-back and the ask-first below are one mechanism
    around that one field. A declaration here is core/platform.h's FOURTH paragraph exactly: the STORAGE is this component's array and
@@ -983,6 +992,12 @@ typedef enum {
 } SourcePreconditionKind;
 void        concolic_declare_source_precondition(const char *component, const char *src,
                                                  SourcePreconditionKind kind);
+/* As concolic_declare_source_precondition, for state of the victim's browser that a string sets (a cookie, a storage
+   item): a candidate is delivered at its read, and so is a value the path pinned or proposed for it, as a gate. The
+   source stays one no attacker delivers for every question of who writes it. `refuses` names the units the state cannot
+   hold. */
+void        concolic_declare_source_state(const char *component, const char *src, SourcePreconditionKind kind,
+                                          const char *refuses);
 /* As concolic_declare_source_precondition, for state whose value the observed world holds (a reply's bytes, which
    a server answered): a sink over it is that precondition's result (concolic_source_precondition), and an arm
    against its example takes nothing as present, so it is no input a witness lists (concolic_root_assumable_any),

@@ -13,10 +13,26 @@ struct Flow;
    decides whether the server answers it with this document; `*claimed`, where `claimed` is given, is then that
    address (malloc'd), else NULL. */
 /* Each message act follows in act order as `{"step":"post","route":R,"origin":O,"originOwned":W,"data":D,"after":k}`
-   (act_list_each_post), posted after the first k of the person's acts, with `"frames":[…]` where the document that
-   receives it is framed by the opened one. Each act of the attacker's server precedes the
+   (act_list_each_post), posted after the first k of the person's acts, with `"frames":[…]` and `"windows":[…]` (listener_act_frames,
+   listener_act_windows) where the document that receives it is framed by the opened one. Each act of the attacker's server precedes the
    open step as `{"step":"serve","method":M,"url":U,"body":B}`: the request M U under the attacker's site
    (solve_attacker_serve_url) answered with the bytes B the world's read of its body source answered. */
+/* Browser state the world delivered precedes those as `{"step":"state","source":S,"value":V,"by":[…]}`: S the state
+   as the engine names it (`document.cookie`, `localStorage["k"]`), V the whole value it must hold when the page opens
+   (for `document.cookie` its cookies as the page reads them, joined by "; "), and `by` who but the site's own pages can
+   put it there: `sibling-subdomain` (a page of another host under the site's registrable domain) and `plain-http`
+   (whoever answers the site's plain HTTP) for a cookie, and nobody, an empty list, for a storage item.
+   A payload a person hands the page is `{"step":"type","source":S,"text":V}` or `{"step":"file",…}`, after the open.
+
+   Named residual. Not covered: a storage item or a cookie the application itself writes from an attacker's value, which
+   an earlier visit's attack plants. Next diff builds: that visit's steps before the open, from the write whose value
+   carried a declared source. Absence shows as: a state step nobody sets on a site whose own code writes that item from
+   its address. */
+/* Why the attack of the running fire, whose delivery root is `root`, cannot be performed from its record alone, a token of search_why's, or NULL where it
+   can: `state-not-stated`, a state the path rests on and no step delivers, or one its store cannot hold, and
+   `address-not-openable`, an opened document whose address no attacker opens. `*what` names the state or the address,
+   malloc'd. */
+const char *attack_unstated(JSContext *ctx, const struct Flow *f, const char *root, char **what);
 /* The record is also a resume recipe across builds: a step names what it delivers by source, component and bytes, and
    an act by a spec-level anchor, never by a task ordinal, a code position or an ordinal over a mutable set. */
 char *attack_json(JSContext *ctx, const struct Flow *f, char **claimed);

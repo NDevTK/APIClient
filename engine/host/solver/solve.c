@@ -254,6 +254,11 @@ typedef struct {
     /* Fires whose run pinned an attacker source it did not deliver: each took an arm a delivery must decide,
        so none is a PoC. Emitted as `firedUnderUndeliveredSource`. */
     int fired_ungated;
+    /* Fires whose record would not perform them alone (attack_unstated): the first one's reason and the state or address
+       it names, `unstated` malloc'd. Emitted as `firedUnstated`, `why` and `missing`. */
+    int fired_unstated;
+    const char *unstated_why;
+    char *unstated;
     /* The runway position as its two halves, emitted as `runwayWalked`/`runwayOf`, so a best of 3/8000 is not
        rounded to 0 as it is in `replay_pm`. Ratcheted on itself by cross-multiplication (observe_runway), in
        integers. `replay_of` is dec_total() at that sample, not `reinject_len`: for an arm forked off a
@@ -718,6 +723,20 @@ static void fire_observed(JSContext *ctx, Flow *f) {
         heads_free(&h);
     }
     if (refire_fired(ctx, f, acts)) return;
+    /* A finding is stated as proven only where its record alone performs it. */
+    {
+        Cand *e = flow_search(f);
+        char *what = NULL;
+        const char *why = attack_unstated(ctx, f, e->root, &what);
+
+        if (why) {
+            e->fired_unstated++;
+            if (!e->unstated_why) { e->unstated_why = why; e->unstated = what; }
+            else free(what);
+            free(acts);
+            return;
+        }
+    }
     record_sink(ctx, sink_class_of_name(fire_target_sink(&f->fire)), f->cand_src, f->cand_payload, acts,
                 acts != NULL);
     /* The PoC is this candidate's output. */
@@ -2259,14 +2278,14 @@ static Cand *add_pending(const char *src, const char *root, int sink, SolveWrite
 }
 
 /* The precondition a fire proves its bytes rest on, owned, NULL for none: a fact of the fired run, never of the
-   detection that opened the search. The candidate's bytes are a precondition's where they were delivered at the
-   root's own identity rather than at a declared attacker source (concolic_candidate_at_root). The firing string
+   detection that opened the search. The candidate's bytes are a precondition's where no attacker source is among the
+   root's. The firing string
    holds the page's bytes and the candidate's, and state no attacker writes where a sink of this run measured a
    string unknown only through it (cand_sink_cstr, noted on the flow): the fire then rests on that state.
    The path's own arms count too: an arm the run took because app state held a value (a pinned precondition
    source) is a link the PoC rests on, so the fire is labelled with it whatever the root is. */
 static char *fired_precondition(const char *root) {
-    const char *pre = concolic_candidate_at_root(root) ? NULL : concolic_source_precondition(root);
+    const char *pre = concolic_root_delivered_any(root) ? NULL : concolic_source_precondition(root);
     const Flow *f = flow_running();
     char *out;
 
@@ -2285,8 +2304,9 @@ static void gate_json(void *ud, const char *src, const char *equals) {
     const char *kind = NULL, *key;
     char prefix = 0;
 
-    CHECK(concolic_source_delivery(src, &kind, &prefix) && kind,
-          "a gate the run delivered names a source that declares no browser delivery");
+    if (!concolic_source_delivery(src, &kind, &prefix)) kind = "state";
+    DCHECKF(prefix || strcmp(kind, "state") || concolic_source_precondition(src),
+            "the gate `%s` the run delivered is neither an attacker's source nor state", src);
     if (b->n > 1) json_buf_raw(b, ",");
     json_buf_raw(b, "{"); json_buf_key(b, "source"); json_buf_str(b, src);
     json_buf_raw(b, ","); json_buf_key(b, "equals"); json_buf_str(b, equals);
@@ -2532,12 +2552,30 @@ static void finding_free(Finding *f) {
     free(f->in);
 }
 
+/* What the running world's path assumed and its attack does not state: its priced decisions less those over state a step
+   delivers (attack.h), as flow_priced_set gives them. */
+static char **fired_assumes(int *n) {
+    static const char STATE[] = "absent-arm\x1f";
+    int all = 0, kept = 0;
+    char **set = flow_priced_set(flow_running(), &all);
+
+    for (int i = 0; i < all; i++) {
+        char *open = strncmp(set[i], STATE, sizeof STATE - 1) ? set[i] : concolic_state_undelivered(set[i] + sizeof STATE - 1);
+
+        if (!open) { free(set[i]); continue; }
+        if (open != set[i]) free(open);
+        set[kept++] = set[i];
+    }
+    *n = kept;
+    return set;
+}
+
 /* How many things the running world's fire relies on beside a claim about the server: the state its path assumed, the
    acts it performed, the sources delivered beside the root, and a precondition. The zone counts a stated finding by the
    same rule (finding_row.rs's relies_on). */
 static int world_relies_on(const char *root) {
     int n = 0;
-    char **assumes = flow_priced_set(flow_running(), &n);
+    char **assumes = fired_assumes(&n);
     char *pre = fired_precondition(root);
 
     for (int i = 0; i < n; i++) free(assumes[i]);
@@ -2658,7 +2696,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     Finding fresh, *f = &fresh;
     int nassumes = 0, nin = 0;
     char *claimed = NULL;
-    char **assumes = flow_priced_set(flow_running(), &nassumes);
+    char **assumes = fired_assumes(&nassumes);
     RouteInput *in = finding_inputs_of(twin, &nin);
     /* Born whole, for sink_search's reason: `g_sinks` is realloc'd and never zeroed. Every blank here is 0 or
        NULL, so the literal names only what is computed. */
@@ -5583,7 +5621,7 @@ static int row_furthest(int i) {
 /* The counts a row sums over its searches. */
 #define ROW_COUNTS(X) X(tried) X(resumed) X(resumed_withdrawn) X(reached) X(turns) X(ends) X(forked) X(contradicted) \
     X(measured) X(retired) X(served) X(substituted) X(sink_strings) X(cut_seeded) X(escaped) X(nwit) X(fired_no_act) \
-    X(fired_ungated) X(fired_unsolved_act)
+    X(fired_ungated) X(fired_unsolved_act) X(fired_unstated)
 static void row_counts_clear(Cand *r) {
 #define ROW_CLEAR(name) r->name = 0;
     ROW_COUNTS(ROW_CLEAR)
@@ -5591,6 +5629,8 @@ static void row_counts_clear(Cand *r) {
     r->snd = (SenderDemand){ 0 };
     r->refused_acts = NULL;
     r->composition_refused = NULL;
+    r->unstated_why = NULL;
+    r->unstated = NULL;
 }
 static void row_counts_add(Cand *r, const Cand *e) {
 #define ROW_ADD(name) r->name += e->name;
@@ -5598,6 +5638,7 @@ static void row_counts_add(Cand *r, const Cand *e) {
 #undef ROW_ADD
     DCHECK(!e->snd.n || !r->snd.n, "two searches of one identity hold senders — park_on_sender keeps one list");
     if (e->snd.n) r->snd = e->snd;
+    if (!r->unstated_why) { r->unstated_why = e->unstated_why; r->unstated = e->unstated; }
     if (!r->refused_acts) { r->refused_acts = e->refused_acts; r->composition_refused = e->composition_refused; }
 }
 
@@ -5636,6 +5677,7 @@ PAGED_DEFINE(SearchTallies, SearchTally)
 static const char *search_why(const Cand *r, int over, int policies) {
     DCHECK(!r->nav_why || !r->enc_why,
            "a navigation search states a delivery refusal — its derivation reports its own reason");
+    if (r->unstated_why) return r->unstated_why;
     if (r->origin_none) return "origin-not-ownable";
     if (r->click_none && r->reached == 0) return "not-clickable";
     if (r->nav_why || r->enc_why) return r->nav_why ? r->nav_why : r->enc_why;
@@ -5917,6 +5959,13 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             json_buf_raw(b, ","); json_buf_key(b, "firedUnderUndeliveredSource");
             snprintf(t, sizeof t, "%d", r.fired_ungated); json_buf_raw(b, t);
         }
+        if (r.fired_unstated) {
+            DCHECK(r.unstated_why && r.unstated, "a search counts a fire its record cannot perform and names nothing "
+                                                 "that is missing");
+            json_buf_raw(b, ","); json_buf_key(b, "firedUnstated");
+            snprintf(t, sizeof t, "%d", r.fired_unstated); json_buf_raw(b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "missing"); json_buf_str(b, r.unstated);
+        }
         if (r.fired_unsolved_act) {
             json_buf_raw(b, ","); json_buf_key(b, "firedUnderUnsolvedAct");
             snprintf(t, sizeof t, "%d", r.fired_unsolved_act); json_buf_raw(b, t);
@@ -5964,6 +6013,7 @@ void solve_free(void) {
         free(g_pending[i].chain_again);
         free(g_pending[i].refused_acts);
         free(g_pending[i].composition_refused);
+        free(g_pending[i].unstated);
         for (int k = 0; k < g_pending[i].nvf; k++) {
             free(g_pending[i].vf[k].payload);
             free(g_pending[i].vf[k].dl);
