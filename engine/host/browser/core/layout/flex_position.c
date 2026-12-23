@@ -570,6 +570,19 @@ struct FlexPlaceAnswer {
     CssPx                 *x, *y, *w, *h;
 };
 
+bool flex_place_answer_same(const struct FlexPlaceAnswer *a, const struct FlexPlaceAnswer *b)
+{
+    size_t i;
+
+    if (a->n != b->n) return false;
+    for (i = 0; i < a->n; i++)
+        if (a->first[i] != b->first[i] || !layout_example_same(a->x[i], b->x[i]) ||
+            !layout_example_same(a->y[i], b->y[i]) || !layout_example_same(a->w[i], b->w[i]) ||
+            !layout_example_same(a->h[i], b->h[i]))
+            return false;
+    return true;
+}
+
 /* §9.5 and §9.6 for every member of `container`, whose operands are answered: each line's main-axis placement
    once (fp_line_main), and each line's cross size and position once (fp_lines_place), so the placement of a
    container is linear in its members. */

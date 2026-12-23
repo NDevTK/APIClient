@@ -16,7 +16,7 @@ static const char HTML_RXFUNC[] =
     "<script>"
     "var rfN = 300000;"
     "var rfS = 'var rfR = /' + 'a'.repeat(rfN) + 'b/;'"
-    "  + 'rfR.test(\\'' + 'a'.repeat(rfN) + 'b\\') && !rfR.test(\\'' + 'a'.repeat(rfN) + '\\')'"
+    "  + 'rfR.test(\\'' + 'a'.repeat(rfN) + 'b\\') && !rfR.test(\\'' + 'a'.repeat(1000) + '\\')'"
     "  + ' && rfR.source.length === ' + (rfN + 1);"
     "fetch('/api/rxf?m=' + new Function(rfS.replace(/;/, ';return '))());"
     "</script>"

@@ -195,10 +195,12 @@ void browsing_context_group_release(void);
  * chose a witness, which the zone's navigation default reads. `issuer` too: HTML §7.4.2.2's sourceDocument by
  * its world name, off the same job, which the zone judges the navigation by. */
 /* `navigation_id` is §7.4.2.2's navigationId of the load that reached the swap: the discard waits on the zone's
- * answer (navigable_provision.h), and a later navigation of the navigable supersedes it. */
+ * answer (navigable_provision.h), and a later navigation of the navigable supersedes it. `handling` is its
+ * historyHandling. */
 void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, uint32_t navigation_id, const char *url,
                                  const Origin *origin, SandboxFlags final_sandbox_flags,
                                  const NavigableContainer *initiator, const char *provenance,
-                                 const char *driven, const char *pinned, const char *issuer, const char *held);
+                                 const char *driven, const char *pinned, const char *issuer, const char *held,
+                                 const char *handling);
 
 #endif

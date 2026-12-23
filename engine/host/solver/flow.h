@@ -256,7 +256,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(int, route_slots_end, 0, INT32_MAX) \
     X(int, orphan_claim_at, 0, INT32_MAX) X(int, orphan_want, 0, 1) X(int, orphan_seated, 0, 1) \
     X(int, orphan_argc, 0, INT32_MAX) X(int, dispatch_due, 0, 1) X(int, call_pos, 0, INT32_MAX) \
-    X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1)
+    X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1) \
+    X(int64_t, orphan_news, 0, INT64_MAX - 1) X(int64_t, orphan_walked, 0, INT64_MAX)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads
@@ -711,6 +712,11 @@ typedef struct Flow {
        is handed over once per task boundary, and again at a later one once that code has written state the body
        may read, as an act is offered again (`acts_asked`). */
     int64_t page_epoch;
+    /* What a walk of the heap for uncalled bodies (engine_orphan_seed) can find that this path's list does not hold
+       comes only of a closure the path makes and of a first run of a body that declares functions. `orphan_news`
+       counts both, and `orphan_walked` is one more than its value at the last walk that found nothing, 0 for none: a
+       path with no news since walks no more. */
+    int64_t orphan_news, orphan_walked;
 
     /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
        writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a
@@ -899,6 +905,10 @@ typedef struct Flow {
     int  *env_slots;
     const char **env_slot_names;
     int   env_slots_n;
+    /* The path's priced decisions as a set of the assumption log (flow_priced_log), over the first `slots` and `env`
+       of the two lists above; a decision that lands under one it holds makes it over the empty prefix. A cache over the
+       lists, fork-carried with them. */
+    struct { int set, slots, env; } priced_log;
     /* A candidate born on a route (flow_priced_take_route) holds the route's priced decisions before its replay
        re-meets them: one past the highest slot the route held, 0 for none, below which a replayed slot may arrive
        under the flow's last held slot. Fork-carried, and a cold-tier scalar (FLOW_RECORD_SCALARS). */
@@ -2637,8 +2647,9 @@ const char *flow_priced_token(FlowPricedKind kind);
 /* `f`'s priced decisions as one assumption set: entries `token \x1f name` (flow_priced_token's spelling), sorted
    bytewise, each once, `*n` of them; malloc'd, the caller frees each entry and the array; NULL for none. */
 char **flow_priced_set(const Flow *f, int *n);
-/* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. */
-int    flow_priced_log(const Flow *f);
+/* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. A call
+   adds the ones taken since the last. */
+int    flow_priced_log(Flow *f);
 /* Visits each of `f`'s priced decisions, each slot list in slot order, with its kind and
    name (borrowed, agent-lifetime); answers how many, which equals flow_assumed(f) + flow_against_env(f). */
 int   flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud);
@@ -2718,10 +2729,10 @@ int64_t flow_compile_work_lifetime(void);
 /* Lifetime: the work charged to compile sites (FLOW_SITE_COMPILE), every row compile's work among it. */
 int64_t flow_compile_site_work_lifetime(void);
 int64_t flow_frameless_work_lifetime(void);
-/* Charges the running flow's share of the thread, and no account or coordinate of the flow, with `units` its search
-   for code to drive read in one activation (engine.c's engine_orphan_take): the search retires nothing on the path,
-   and the halves are shares of the thread, which it holds. */
-void flow_share_search(int64_t units);
+/* Charges the running flow's share of the thread, and no account or coordinate of the flow, with `units` of work its
+   path does not retire: what a search for code to drive read in one activation (engine.c's engine_orphan_take), and a
+   fork. The shares are of the thread, which both hold. */
+void flow_share_spent(int64_t units);
 int64_t flow_charged_work_lifetime(void);
 /* Charge the running flow's site, mid-step, for the `us` units its step ran from there before the member moves to
    another site (a fork stands it at the decision). flow_age_running charges the step's remainder to the site the

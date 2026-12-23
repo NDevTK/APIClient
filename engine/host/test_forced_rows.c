@@ -1560,6 +1560,32 @@ int sq_witness_has(const char *js, const char *prefix, const char *with, const c
 
 
 
+int rows_count(const char *b, const char *end, const char *pat) {
+    int n = 0;
+
+    while ((b = memmem(b, (size_t)(end - b), pat, strlen(pat))) != NULL) { n++; b++; }
+    return n;
+}
+
+Sightings emitted_sightings(const char *js, const char *url, const char *grade) {
+    static const char KEY[] = "\"sightings\":";
+    EmittedRec r[EMITTED_REC_MAX];
+    Sightings s = { 0, 0 };
+    int n = emitted_records(js, url, r, EMITTED_REC_MAX);
+
+    for (int i = 0; i < n; i++) {
+        size_t gn;
+        const char *g = emitted_rec_grade(&r[i], &gn), *at;
+
+        if (grade && (gn != strlen(grade) || memcmp(g, grade, gn))) continue;
+        at = memmem(r[i].b, r[i].n, KEY, sizeof KEY - 1);
+        CHECK(at != NULL, "a record states no `sightings`");
+        s.asked += strtol(at + sizeof KEY - 1, NULL, 10);
+        s.kept += rows_count(r[i].b, r[i].b + r[i].n, "{\"verification\":");
+    }
+    return s;
+}
+
 typedef struct { char *b; size_t n, cap; } RowsText;
 static void rows_put(RowsText *t, const char *p, size_t n) {
     if (t->n + n + 1 > t->cap) {

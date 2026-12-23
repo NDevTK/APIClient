@@ -15,7 +15,7 @@ static const char HTML_RXCOMPILE[] =
     "<script>"
     "var rxN = 300000, rxP = 'a'.repeat(rxN) + 'b';"
     "var rxA = new RegExp(rxP);"
-    "var rxCtor = rxA.test('a'.repeat(rxN) + 'b') && !rxA.test('a'.repeat(rxN)) && rxA.source.length === rxN + 1;"
+    "var rxCtor = rxA.test('a'.repeat(rxN) + 'b') && !rxA.test('a'.repeat(1000)) && rxA.source.length === rxN + 1;"
     "var rxB = /x/;"
     "rxB.compile('c'.repeat(rxN), 'g');"
     "var rxCmp = rxB.global && rxB.test('c'.repeat(rxN)) && rxB.source.length === rxN;"

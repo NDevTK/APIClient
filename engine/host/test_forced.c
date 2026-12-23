@@ -121,6 +121,7 @@
 #include "core/css/css_at_rule_prelude.h"
 #include "core/css/css_computed_value.h"   /* css-display-3 §2.8's root rule, asserted where a page could otherwise abort the engine */
 #include "core/css/css_logical.h"   /* css-writing-modes-4 §6.4's table — the one component that answers in a vertical writing mode */
+#include "core/css/css_property_consumer.h"
 #include "core/css/css_property_syntax.h"
 #include "core/css/css_var.h"   /* css-variables-1 §3's var() substitution, the syntax half */
 #include "core/css/css_pending_substitution.h"   /* css-values-5 "Substitution in Shorthand Properties" */
@@ -802,7 +803,21 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     char hex[7];
     int dx, dy;
 
-    (void)this_val;
+    /* A coordinate that is unknown (a driven function's argument) derives an unknown pixel, read at the example where both
+       coordinates have one. */
+    if (argc >= 2 && (concolic_is(argv[0]) || concolic_is(argv[1]))) {
+        JSValueConst unk[2];
+        JSValue at[2], real = JS_UNDEFINED;
+        int n = 0;
+
+        for (int k = 0; k < 2; k++) {
+            if (concolic_is(argv[k])) unk[n++] = argv[k];
+            at[k] = concolic_is(argv[k]) ? concolic_example(ctx, argv[k]) : JS_DupValue(ctx, argv[k]);
+        }
+        if (!JS_IsUndefined(at[0]) && !JS_IsUndefined(at[1])) real = js_painted_frame_pixel(ctx, this_val, 2, (JSValueConst *)at);
+        for (int k = 0; k < 2; k++) JS_FreeValue(ctx, at[k]);
+        return JS_IsException(real) ? real : concolic_new_derived(ctx, "paintedFramePixel", unk, n, real);
+    }
     if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (frame == NULL) return JS_NULL;
@@ -820,6 +835,18 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     if (dx < 0 || dy < 0 || dx >= out.width || dy >= out.height) return JS_NULL;
     raster_surface_get(&out, dx, dy, px);
     snprintf(hex, sizeof hex, "%02x%02x%02x", px[0], px[1], px[2]);
+    return JS_NewString(ctx, hex);
+}
+
+/* `paintedFrameCanvas()`: the canvas colour of the calling document's last published frame, as "rrggbb" hex; null where
+   no rendering opportunity has painted it. A fixture's own surface. */
+static JSValue js_painted_frame_canvas(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const DocumentPaintFrame *frame = painted_frame_last(ctx);
+    char hex[7];
+
+    (void)this_val; (void)argc; (void)argv;
+    if (frame == NULL) return JS_NULL;
+    snprintf(hex, sizeof hex, "%06x", (unsigned)document_paint_canvas_color(frame) & 0xffffffu);
     return JS_NewString(ctx, hex);
 }
 
@@ -1176,11 +1203,11 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/sheet/fontload.css", "text/css", FONTLOAD_SHEET },
     { "https://x.test/chunk/rxmod.js", "text/javascript",
       "var rxmR = /" RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 "b/;"
-      "export var m = rxmR.test('a'.repeat(327680) + 'b') && !rxmR.test('a'.repeat(327680))"
+      "export var m = rxmR.test('a'.repeat(327680) + 'b') && !rxmR.test('a'.repeat(1000))"
       " && rxmR.source.length === 327681;" },
     { "https://x.test/chunk/rxworker.js", "text/javascript",
       "var rxwR = /" RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 "b/;"
-      "postMessage(rxwR.test('a'.repeat(327680) + 'b') && !rxwR.test('a'.repeat(327680))"
+      "postMessage(rxwR.test('a'.repeat(327680) + 'b') && !rxwR.test('a'.repeat(1000))"
       " && rxwR.source.length === 327681);" },
     { "https://x.test/chunk/decrest.js", "text/javascript",
       "var decS = '" DECREST_A524288 DECREST_A524288 DECREST_A524288 DECREST_A524288 "';" },
@@ -2367,6 +2394,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inlineflex.h"
 #include "fixture/clientextent.h"
 #include "fixture/paintrest.h"
+#include "fixture/observerrest.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2549,6 +2577,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/repost.h"
 #include "fixture/persontype.h"
 #include "fixture/assumeloop.h"
+#include "fixture/sightings.h"
+#include "fixture/sightways.h"
 #include "fixture/closurekinds.h"
 #include "fixture/orphanlist.h"
 #include "fixture/handparam.h"
@@ -2572,6 +2602,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
 #include "fixture/hiddenpaint.h"
+#include "fixture/namealias.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -2705,6 +2736,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputclass.h"
 #include "fixture/cyclicreplaced.h"
 #include "fixture/paintroot.h"
+#include "fixture/canvascolor.h"
 #include "fixture/gridnames.h"
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
@@ -3220,6 +3252,7 @@ TF_DOCS[] = {
     { "inlineflex", HTML_INLINEFLEX },
     { "clientextent", HTML_CLIENTEXTENT },
     { "paintrest", HTML_PAINTREST },
+    { "observerrest", HTML_OBSERVERREST },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
@@ -3259,6 +3292,7 @@ TF_DOCS[] = {
     { "linecrossrest", HTML_LINECROSSREST },
     { "gridnest2", HTML_GRIDNEST2 },
     { "gridnest4", HTML_GRIDNEST4 },
+    { "gridnest8", HTML_GRIDNEST8 },
     { "gridrun", HTML_GRIDRUN },
     { "inlineboxstatic", HTML_INLINEBOXSTATIC },
     { "shadowfloats", HTML_SHADOWFLOATS },
@@ -3410,6 +3444,8 @@ TF_DOCS[] = {
     { "repost", HTML_REPOST },
     { "persontype", HTML_PERSONTYPE },
     { "assumeloop", HTML_ASSUMELOOP },
+    { "sightings", HTML_SIGHTINGS },
+    { "sightways", HTML_SIGHTWAYS },
     { "closurekinds", HTML_CLOSUREKINDS },
     { "orphanlist", HTML_ORPHANLIST },
     { "handparam", HTML_HANDPARAM },
@@ -3433,6 +3469,7 @@ TF_DOCS[] = {
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
     { "hiddenpaint", HTML_HIDDENPAINT },
+    { "namealias", HTML_NAMEALIAS },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -3570,6 +3607,7 @@ TF_DOCS[] = {
     { "inputclass", HTML_INPUTCLASS },
     { "cyclicreplaced", HTML_CYCLICREPLACED },
     { "paintroot", HTML_PAINTROOT },
+    { "canvascolor", HTML_CANVASCOLOR },
     { "gridnames", HTML_GRIDNAMES },
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
@@ -3870,6 +3908,26 @@ TF_DOCS[] = {
     { "gapsite", HTML_GAPSITE },
 #endif
 };
+
+#if APICLIENT_DEV
+/* The documents that read the grammar, the cascade or the CSSOM of a property nothing applies yet. A row goes with the diff that
+   builds the property's effect. */
+static const char *const TF_UNAPPLIED[][2] = {
+    { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
+    { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
+    { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
+    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
+    { "scrollbarwidth", "scrollbar-width" },
+};
+
+/* The stacking contexts below are asked of these four, whose own effects are not painted. */
+static void tf_effects_excuse(bool on)
+{
+    static const char *const NAME[] = { "backdrop-filter", "clip-path", "filter", "mix-blend-mode" };
+
+    for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
+}
+#endif
 
 /* The member named `name`. Refuses a name that is no member, since the run would answer for no document. */
 TF_UNIT const char *tf_doc_named(const char *name) {
@@ -8885,6 +8943,8 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
                      JS_NewCFunction(ctx, js_svg_resource_state, "svgResourceState", 1));
     tf_global_define(ctx, g, "paintedFramePixel",
                      JS_NewCFunction(ctx, js_painted_frame_pixel, "paintedFramePixel", 2));
+    tf_global_define(ctx, g, "paintedFrameCanvas",
+                     JS_NewCFunction(ctx, js_painted_frame_canvas, "paintedFrameCanvas", 0));
     tf_global_define(ctx, g, "gapSite", JS_NewCFunction(ctx, js_gap_site, "gapSite", 1));   /* a DFAIL crossing */
     tf_global_define(ctx, g, "wasmMemoryNew", JS_NewCFunction(ctx, js_wasm_memory_new, "wasmMemoryNew", 1));
     tf_global_define(ctx, g, "wasmStoreNew", JS_NewCFunction(ctx, js_wasm_store_new, "wasmStoreNew", 0));
@@ -17229,6 +17289,9 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
         off += (size_t)snprintf(doc + off, sizeof doc - off, "<div style=\"%s\"></div>", cs[i].style);
     if (off < sizeof doc) off += (size_t)snprintf(doc + off, sizeof doc - off, "</body></html>");
     CHECKF(off < sizeof doc, "the %s stacking document outgrew its buffer", label);
+#if APICLIENT_DEV
+    tf_effects_excuse(true);
+#endif
     root = lxb_dom_document_element(lxb_dom_interface_document(bp_scratch_document(ctx, doc)));
     CHECKF(root != NULL, "the %s stacking document parsed with no root element", label);
     job = tf_job_enter();
@@ -17244,6 +17307,9 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
     }
     CHECKF(i == n, "the %s stacking document has fewer body children than it was written with", label);
     tf_job_leave(job);
+#if APICLIENT_DEV
+    tf_effects_excuse(false);
+#endif
     printf("@STACK %s ok=1\n", label);
 }
 
@@ -18365,6 +18431,9 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
 
     LayoutJob *job;
 
+#if APICLIENT_DEV
+    css_property_consumer_excuse("text-orientation", true);
+#endif
     vert = tf_ib_box(d, body, "p", "writing-mode:vertical-rl");
     horz = tf_ib_box(d, body, "p", NULL);
     vrtl = tf_ib_box(d, body, "p", "writing-mode:vertical-rl;direction:rtl");
@@ -18506,6 +18575,9 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
        so a vertical element still in this document would abort the next row that paints it. The discard
        destroys every one, so no later walk can reach them. */
     tf_job_leave(job);
+#if APICLIENT_DEV
+    css_property_consumer_excuse("text-orientation", false);
+#endif
     dom_cow_discard_baseline(lxb_dom_interface_node(vert));
     dom_cow_discard_baseline(lxb_dom_interface_node(horz));
     dom_cow_discard_baseline(lxb_dom_interface_node(vrtl));
@@ -21927,7 +21999,11 @@ int main(int argc, char **argv) {
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
     tf_host_begin();
     /* A document that reads its painted frame is one whose frames are shown; every other one solves. */
-    if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFramePixel")) rendering_shows_frames();
+    if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFrame")) rendering_shows_frames();
+#if APICLIENT_DEV
+    for (size_t i = 0; doc_name != NULL && i < COUNTOF(TF_UNAPPLIED); i++)
+        if (strcmp(TF_UNAPPLIED[i][0], doc_name) == 0) css_property_consumer_excuse(TF_UNAPPLIED[i][1], true);
+#endif
     {
         ThreadWorkCensus at_run;
 

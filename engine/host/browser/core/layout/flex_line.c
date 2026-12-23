@@ -907,6 +907,18 @@ struct FlexLinesAnswer {
     CssPx *target;
 };
 
+bool flex_lines_answer_same(const struct FlexLinesAnswer *a, const struct FlexLinesAnswer *b)
+{
+    size_t i;
+
+    if (a->n != b->n || a->lines != b->lines) return false;
+    for (i = 0; i < a->n; i++)
+        if (a->members[i].first != b->members[i].first || a->members[i].line != b->members[i].line ||
+            !layout_example_same(a->target[i], b->target[i]))
+            return false;
+    return true;
+}
+
 /* §9.3's steps 5 and 6 over measured operands, copied into the job's storage; `inner_main` is §9.2's step 2. */
 static const struct FlexLinesAnswer *fl_answer_of(lxb_dom_element_t *container, CssPx inner_main)
 {

@@ -69,6 +69,8 @@ display=()
 [ "${RUNNER_OS:-}" = "Linux" ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
 # The function goes in the command's text: xvfb-run's shell passes no exported function on.
 step "a second start on one profile" "${display[@]}" bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
+step "the window follows the page" node testing/page_navigation_native.mjs --host "$pkg/apiclient-host$exe" \
+  --engine "$pkg/qjs.cwasm"
 step "two sessions on one profile" node testing/two_sessions_native.mjs --host "$pkg/apiclient-host$exe" \
   --engine "$pkg/qjs.cwasm"
 report_close

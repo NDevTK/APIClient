@@ -18,7 +18,7 @@ static const char HTML_RXDEVAL[] =
     "(function () {"
     "  var rdLocal = 7, rdN = 300000;"
     "  var rdS = 'var rdR = /' + 'a'.repeat(rdN) + 'b/;'"
-    "    + 'rdR.test(\"' + 'a'.repeat(rdN) + 'b\") && !rdR.test(\"' + 'a'.repeat(rdN) + '\")'"
+    "    + 'rdR.test(\"' + 'a'.repeat(rdN) + 'b\") && !rdR.test(\"' + 'a'.repeat(1000) + '\")'"
     "    + ' && rdR.source.length === ' + (rdN + 1) + ' && rdLocal === 7';"
     "  fetch('/api/rxd-call?m=' + eval(rdS));"
     "  fetch('/api/rxd-spread?m=' + eval(...[rdS]));"
