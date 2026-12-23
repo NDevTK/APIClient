@@ -4272,6 +4272,33 @@ impl Session {
         Ok(())
     }
 
+    /// The presented page traverses the history by `delta` to an entry its document did not make, or to none, which the
+    /// zone's history says: the entry's document is loaded as for the person's Back.
+    fn page_traverses(&mut self, i: usize, delta: i32) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        refuse_unless(
+            self.instances[i].observed,
+            "a history.go from an instance no window presents".to_owned(),
+        )?;
+        let v = self
+            .view
+            .as_mut()
+            .expect("an observed instance runs under a window");
+        if v.root != Some(at) {
+            return Ok(());
+        }
+        match v.history.traverse_by_delta(delta) {
+            Some(Traversal::CrossDocument(id, url)) => {
+                self.navigate_person(&url, CacheMode::Default, id);
+                Ok(())
+            }
+            Some(Traversal::SameDocument(_)) => Err(EngineFailure(format!(
+                "history.go by {delta} is to an entry the page's own document made"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Whether the window presents a person's world that has not ended: it rests on the person's next act, so
     /// the session waits for that or for the stop. A gone one is presented as the crashed tab, which waits for
     /// the person's reload or navigation. After the person's stop no act comes, so nothing is presented to wait on.
@@ -5604,6 +5631,7 @@ impl Session {
                 document,
                 url,
             } => self.page_loaded(i, handling, document, &url),
+            Effect::HistoryGo(delta) => self.page_traverses(i, delta),
             Effect::HistoryLeave { handling, document } => self.page_left(i, handling, &document),
             Effect::UnloadChecked { canceled } => self.unload_checked(i, canceled),
             Effect::NavigationRestart => self.restart_navigation(i),

@@ -4,9 +4,8 @@
 //! Posting messages across instances), a `useractivation.notify` (HTML §6.4.2's activation notification for an
 //! ancestor another instance holds), a `world.gone` and the performing instance's `remoteop.*`. A load any of
 //! them needs is the zone's fetch, which asks the egress decision as every act does. A presented instance's
-//! `history.step` states a history step its document applied (core/frame/session_history.c's sh_notify_applied),
-//! its `history.load` that a navigation of the page's own made another document of the instance the page's,
-//! its `history.leave` that one made a document the zone seated in another instance the page's,
+//! `history.step` states a history step its document applied, its `history.load` and `history.leave` that a navigation of
+//! the page's own went on to another document, and its `history.go` a traversal to one (core/frame/session_history.c),
 //! its `unload.checked` that HTML §7.4.2.4's check if unloading is canceled ended for the person's navigation, an
 //! instance of the person's world's `quit.checked` that its checks for the person's request to close the browser
 //! ended, and the left instance's `unload.done` that the unload of the document the navigation replaced ended.
@@ -426,6 +425,8 @@ pub enum Effect {
         document: String,
         url: String,
     },
+    /// `history.go`: the presented page traverses the history by that many steps, to an entry its document did not make.
+    HistoryGo(i32),
     /// `history.leave`: a navigation of the presented page's own replaced its document by `document`, which the zone
     /// seated in another instance.
     HistoryLeave {
@@ -1255,6 +1256,15 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             delta,
             url: (*url).to_owned(),
         });
+    }
+    if verb == "history.go" {
+        let delta = f.get(1).and_then(|d| d.parse::<i32>().ok());
+        let (Some(delta @ (..=-1 | 1..)), 2) = (delta, f.len()) else {
+            return Err(EngineFailure(format!(
+                "a history.go notice is not a number of steps: {line:?}"
+            )));
+        };
+        return Ok(Effect::HistoryGo(delta));
     }
     if verb == "history.load" || verb == "history.leave" {
         // `history.load <push|replace|reload> <document> <url>`, `history.leave <push|replace|reload> <document>`.

@@ -8,10 +8,10 @@
 //! replaces; `entries` is empty then.
 //!
 //! Named residual. Not covered: entries the active document's instance does not hold (its document state's entries
-//! from before a traversal or reload repopulated it), and the page's own traversals to another document's entry. Next
-//! diff hands an instance its document state's entries when it is seated, and takes such a traversal as the
-//! traversable's. How its absence would show: Back to such an entry loading the document anew where Chrome fires
-//! `popstate`, and a page's own `history.back()` to one doing nothing.
+//! from before a traversal or reload repopulated it), and how many entries precede and follow the one an instance is
+//! seated with. Next diff hands an instance its document state's entries and its place among the others when it is
+//! seated. How its absence would show: Back to such an entry loading the document anew where Chrome fires `popstate`,
+//! and `history.length` counted from one in a document the person or a link to another origin led to.
 
 /// A navigation of the traversable (§7.4.2.1's navigation ID), which the zone mints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
