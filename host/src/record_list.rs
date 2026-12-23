@@ -1134,7 +1134,9 @@ mod tests {
         let v = l.view(room(10), &feed, &[]);
         assert_eq!(v.rows[3].tone, RowTone::Plain);
         assert!(
-            v.rows[3].sub.starts_with("needs a check on "),
+            v.rows[3]
+                .sub
+                .starts_with("needs the query of the page's address to be other"),
             "{}",
             v.rows[3].sub
         );
