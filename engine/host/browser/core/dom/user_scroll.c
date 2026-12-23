@@ -61,7 +61,7 @@ static int user_scroll_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         DCHECK(n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT,
                "the person's scroll was built over an argument that is not an element");
         /* Begun on the job, whose cascade record the walk's entry reads to assert the target has a box. */
-        s->job = layout_job_new();
+        s->job = layout_job_take();
         layout_job_enter(s->job);
         element_scrolling_into_view_begin(&s->walk, lxb_dom_interface_element(n), SCROLL_LOGICAL_NEAREST,
                                           SCROLL_LOGICAL_NEAREST, NULL);

@@ -1007,13 +1007,13 @@ static JSValue chain_related(JSContext *ctx, JSValueConst chain, uint32_t n, boo
    asks its own. Absence shows as: a slice overrun inside focus() or blur() with `_layoutJobRests` flat. */
 static bool focus_area_test(JSContext *ctx, JSValueConst el)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
     bool r;
 
     layout_job_enter(job);
     r = el_is_focusable_area(ctx, el);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     return r;
 }
 
@@ -1220,12 +1220,12 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                 JSValue v;
 
                 /* On a job of their own, as focus_area_test. */
-                LayoutJob *job = layout_job_new();
+                LayoutJob *job = layout_job_take();
 
                 layout_job_enter(job);
                 get_focusable_area(ctx, s->kind, s->target, &k, &v);
                 layout_job_leave(job);
-                layout_job_free(job);
+                layout_job_release(job);
                 JS_FreeValue(ctx, s->target);
                 s->target = v;
                 s->kind = (uint8_t)k;
@@ -1451,7 +1451,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
             DCHECK(magic == FOCUS_EL_FOCUS && s->fphase == 0 && JS_IsUndefined(s->ev),
                    "focus(options) step 4 was reached from an entry point that is not focus(), or with a focus "
                    "event still in flight");
-            if (s->job == NULL) s->job = layout_job_new();
+            if (s->job == NULL) s->job = layout_job_take();
             /* The arm a fork delivered is recorded before the drive runs again. */
             r = layout_job_fork(ctx, hdr, s->job);
             if (r) return r;

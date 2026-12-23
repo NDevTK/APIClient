@@ -526,11 +526,11 @@ static int flush_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
         }
         /* STEPS 5.9-5.10: target is the element, or the focusable area it yields, decided on a layout job this
            activation owns, so each candidate's box test reads its cascade record. */
-        job = layout_job_new();
+        job = layout_job_take();
         layout_job_enter(job);
         exists = focus_focusable_area_exists(elctx, el);
         layout_job_leave(job);
-        layout_job_free(job);
+        layout_job_release(job);
         if (!exists) {
             JS_FreeValue(ctx, el);
             JS_FreeValue(ctx, list);

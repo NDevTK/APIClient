@@ -338,7 +338,7 @@ static void ur_paint_destroy(JSContext *ctx, void *p)
     (void)ctx;
     /* NULL while the root's style ask rests: document_paint_begin has not run yet. */
     if (u->frame != NULL) document_paint_frame_free(u->frame);
-    layout_job_free(u->job);
+    layout_job_release(u->job);
     free(u);
 }
 
@@ -1358,13 +1358,13 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             docctx = doc_realm(ctx, s);
             if (s->cphase == 0) {
                 /* The condition's box test is asked on a layout job this machine owns for the activation. */
-                LayoutJob *job = layout_job_new();
+                LayoutJob *job = layout_job_take();
                 bool focusable;
 
                 layout_job_enter(job);
                 focusable = focus_focused_area_is_focusable(docctx);
                 layout_job_leave(job);
-                layout_job_free(job);
+                layout_job_release(job);
                 if (focusable) { s->i++; continue; }
                 /* THE STEP'S SECOND HALF: "and set doc's relevant global object's NAVIGATION API's `focus
                    changed during ongoing navigation` to false" (HTML §7.2.6.8's flag). It is INSIDE the branch,
@@ -1441,7 +1441,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             steps_20_and_21(docctx);
             u = lexbor_calloc(1, sizeof *u);
             CHECK(u != NULL, "update the rendering step 22 could not allocate its paint");
-            u->job = layout_job_new();
+            u->job = layout_job_take();
             s->paint = u;
         }
         g_updated = 1;
@@ -1482,7 +1482,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             if (rc) return rc;
         }
         s->paint = NULL;
-        layout_job_free(u->job);
+        layout_job_release(u->job);
         step_22_close_and_23(docctx);
         free(u);
     }

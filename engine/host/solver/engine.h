@@ -287,6 +287,8 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
  * declares its policy; a second copy could disagree with the hook table and mint frontier members inside a
  * verification. */
 int engine_session_forks(void);
+/* Whether page code stands on the running step's stack, its caller's frame included. */
+bool engine_page_code_on_stack(void);
 /* A decision that made or consumed a slot of the running member's vector in a forking session (decide.c's
    decide_arm) stands the member at the code it was asked at, named by the page frame standing there: a fork's
    parent before its arm copies its site, a replay where the fork that recorded the slot stood, so a path

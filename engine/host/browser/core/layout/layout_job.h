@@ -28,11 +28,11 @@
  * happens inside one: with none entered the read is refused (lj_current), and a computed value read with no
  * record held is refused (css_computed_style_require_record).
  *
- * Memo validity. An answer is a function of the document, the cascade and the viewport. No DOM write may
- * happen while a job's activation holds the thread (asserted at solver/dom_cow.c's write entries), and a
- * driven job rests only inside its own flow's member call, where that flow writes nothing and every other
- * flow's writes stay in that flow's delta. A host-time baseline write while a driven job is alive is
- * refused at solver/dom_cow.c for the same reason. */
+ * Memo validity. An answer is a function of the document, the cascade and what layout_job_take lists. No DOM write may
+ * happen while a job's activation holds the thread (asserted at solver/dom_cow.c's write entries). Between two
+ * activations the job is a step's or its flow's: a write of that flow frees the flow's, and one a step made while it
+ * held the job is refused at the next `layout_job_enter`; every other flow's writes stay in that flow's delta. A
+ * host-time baseline write while a job is alive is refused at solver/dom_cow.c. */
 /* NAMED RESIDUAL, the reads outside a body. Not covered: a read no body's run is beneath (a step machine's own frame,
  * after or beside its asks) drives its question in place, one drive above a step and never one above a body, and the
  * step cannot rest there. Next: those reads asked under the step's resting drive. How its absence shows: a flow's slice overrun inside a layout
@@ -154,10 +154,31 @@ union LayoutAnswer {
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
 
-/* A job a step machine owns across its activations, in its state or for one of its activations. `free` asserts
-   the job is not entered, no drive is open and no question is computing. */
-LayoutJob *layout_job_new(void);
-void layout_job_free(LayoutJob *job);
+/* The running flow's layout. A step takes it for its activations and releases it once it has read what it asked: the
+   flow keeps it between, so the next step asks what the last one answered and pays for no more than the rest. `take`
+   answers what the flow kept where no input was written since, and else an empty job; `release` keeps it, or frees it
+   where it may not be kept. Both are the one door in every world, and layout_job.c's lj_outlives_task the one place
+   that says how long it is kept. A step that takes one while another of its flow holds it gets an empty job, and the
+   last released is kept. `release` asserts the job is not entered, no drive is open and no question is computing.
+   What a path has paid for is in the job, so it is a function of the path: a replay charges the same, and a flow
+   holding one is re-executed and not written as a flow graph (solver/cold.c). */
+/* What the layout's answers read, beside the tree and the cascade: the initial containing block, an image's and a style image's
+   natural size, a font's face, a control's value and an option's selectedness, a shadow root and a slot's assigned
+   nodes, and an animation's effect at the timeline's time. Each write of one is a visual update
+   (core/rendering/visual_update.h) that is not `ink`, which calls layout_input_written.
+   NAMED RESIDUAL. Not covered: any write of one drops the whole layout. Next: the questions of the boxes a write
+   reaches dropped, as Blink's MarkContainerChainForLayout does. How its absence shows: `_layoutStackedDeferred` rising
+   by the page's boxes for a write to one of them. */
+LayoutJob *layout_job_take(void);
+void layout_job_release(LayoutJob *job);
+/* An empty job whose cascade record resolves CSS Transitions Level 1 §3's after-change style; never kept. */
+LayoutJob *layout_job_take_after_change(void);
+/* An input of layout was written that is no cascade input. */
+void layout_input_written(void);
+/* Whether the running flow keeps a layout the next step would take. */
+bool layout_job_kept(void);
+/* Frees `job` whatever it holds: a flow's kept one at a write or the flow's teardown (solver/flow.c). */
+void layout_job_discard(LayoutJob *job);
 
 /* Make `job` current for one activation, and give the thread back. `enter` asserts no job's activation
    holds the thread; `leave` asserts no drive is open and every entry left is suspended, which is what makes a
@@ -233,8 +254,6 @@ size_t layout_job_shed(LayoutJob *job);
 FlowPlacementRecord *layout_job_placement(void);
 /* The same for css-cascade-5 §4.2's cascaded-value record (core/css/css_cascade_pass.h). */
 CssCascadeRecord *layout_job_cascade(void);
-/* Makes `job`'s cascade record resolve CSS Transitions Level 1 §3's after-change style, before its first ask. */
-void layout_job_after_change(LayoutJob *job);
 /* The held job's counters walks (core/layout/counters_attachment_context.h), or NULL where no job is entered. */
 CountersAttachmentRecord *layout_job_counters(void);
 /* The texts the held job's form controls show (core/layout/control_text.h), or NULL where no job is entered. */

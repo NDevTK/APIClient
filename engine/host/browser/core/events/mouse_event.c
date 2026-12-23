@@ -390,7 +390,7 @@ static int js_md_offset_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         return JS_STEP_DONE;
     }
     if (s->job == NULL) {
-        s->job = layout_job_new();
+        s->job = layout_job_take();
         METRIC_ADD(mouse_offset_asks, 1);
     }
     /* A fork the job asked delivers here: its arm is recorded before the drive runs again. */

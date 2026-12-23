@@ -2063,6 +2063,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t sheets, const char *text
    second build. The bracket asserting the two do not nest is at the call, in `cssom_cascaded_value`, where the
    ordering that keeps them apart is written. */
 STATIC_ACTIVATION static bool g_collecting_sheets = false;
+bool cssom_match_is_building(void) { return g_collecting_sheets; }
 
 /* The UA origin's pseudo-element rules: HTML §15.3.4 Phrasing content's `q::before { content: open-quote; }` and
    `q::after { content: close-quote; }`, which Chrome 155.0.8059.84's html.css also declares, and html.css's
@@ -6548,7 +6549,7 @@ static int cssd_get_run(JSContext *ctx, JSStepHdr *hdr, CssdGetState *s, const c
     if (s->job == NULL) {
         rc = style_change_event_run_for(ctx, hdr, &s->walk, lxb_dom_interface_node(el));
         if (rc) return rc;
-        s->job = layout_job_new();
+        s->job = layout_job_take();
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, s->job);

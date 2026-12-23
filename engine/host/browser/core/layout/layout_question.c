@@ -8,6 +8,7 @@
 
 #include "check.h"
 #include "core/css/css_length.h"
+#include "core/dom/pseudo_element.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
@@ -32,6 +33,22 @@ bool layout_question_same(LayoutQuestion a, LayoutQuestion b)
 }
 
 bool layout_example_same(CssPx a, CssPx b) { return a.px == b.px || (a.px != a.px && b.px != b.px); }
+
+bool layout_node_same(const lxb_dom_node_t *a, const lxb_dom_node_t *b)
+{
+    while (a != b) {
+        const PseudoElement *x, *y;
+
+        if (a == NULL || b == NULL || a->type != LXB_DOM_NODE_TYPE_ELEMENT || b->type != LXB_DOM_NODE_TYPE_ELEMENT)
+            return false;
+        x = pseudo_element_from(lxb_dom_interface_element((lxb_dom_node_t *)a));
+        y = pseudo_element_from(lxb_dom_interface_element((lxb_dom_node_t *)b));
+        if (x == NULL || y == NULL || x->id != y->id || x->corresponding != y->corresponding) return false;
+        a = lxb_dom_interface_node(x->originating);
+        b = lxb_dom_interface_node(y->originating);
+    }
+    return true;
+}
 
 static bool px_all_same(const CssPx *a, const CssPx *b, size_t n)
 {

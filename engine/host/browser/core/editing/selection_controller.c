@@ -204,7 +204,7 @@ int selection_controller_run(JSContext *ctx, JSStepHdr *hdr, SelectionController
     int rc;
 
     if (!r->selected) {
-        if (r->job == NULL) r->job = layout_job_new();
+        if (r->job == NULL) r->job = layout_job_take();
         if ((rc = layout_job_fork(ctx, hdr, r->job))) return rc;
         editing_text_open(ctx, r->control, &t);
         rest_unit_begin(REST_UNIT_LAYOUT_WORK);
@@ -223,7 +223,7 @@ int selection_controller_run(JSContext *ctx, JSStepHdr *hdr, SelectionController
             layout_job_rested(r->job);
             return JS_STEP_YIELD;
         }
-        layout_job_free(r->job);
+        layout_job_release(r->job);
         r->job = NULL;
         r->selected = true;
         if (r->act.kind == ENGINE_POINTER_RELEASE) selecting_ends(ctx);
