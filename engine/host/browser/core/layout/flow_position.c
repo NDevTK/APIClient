@@ -763,10 +763,9 @@ static void fp_require_placeable(lxb_dom_element_t *el)
 bool flow_padding_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
 {
     FlowPoint p;
-    ScrollBars bars;
 
     if (!flow_border_box_origin_ask(el, &p)) return false;
-    if (!scroll_bars_ask(el, &bars)) return false;
+    if (!scroll_bars_leading_ask(el)) return false;
     p.x = css_px_add(css_px_add(p.x, used_value_leading_border_px(el, false)), scroll_bars_leading_px(el, false));
     p.y = css_px_add(css_px_add(p.y, used_value_leading_border_px(el, true)), scroll_bars_leading_px(el, true));
     *out = p;

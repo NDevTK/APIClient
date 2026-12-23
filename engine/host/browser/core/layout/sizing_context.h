@@ -30,10 +30,11 @@ typedef uint32_t SizingContext;
 /* A set of (question, answer), interned in its job; 0 is none. */
 typedef uint32_t SizingReads;
 
-/* What is asked of a context about `of`, an element or, of the window's bars, a document's node: whether it is being sized; and
-   whether it is tried with some bars, of which SIZING_BAR_X the one along its bottom and SIZING_BAR_Y the one down its side are.
-   The last two are asked, and answered, whether or not it is being tried: core/layout/scroll_bars.h answers them then. */
-typedef enum { SIZING_SIZED = 0, SIZING_TRIED, SIZING_BAR_X, SIZING_BAR_Y } SizingKind;
+/* What is asked of a context about `of`, an element or, of the window's bars, a document's node: whether it is being sized; whether
+   it is tried with some bars; and whether it has the one along its bottom, SIZING_BAR_X, and the one down its side, which
+   core/layout/scroll_bars.h answers where it is not tried. The innermost trial of a container is the one that counts, SIZING_TRIAL
+   and which bars it is made with: bit 0 the bottom one, bit 1 the side's. A context holds those and SIZING_SIZED. */
+typedef enum { SIZING_SIZED = 0, SIZING_TRIED, SIZING_BAR_X, SIZING_BAR_Y, SIZING_TRIAL } SizingKind;
 
 /* An open computation. `base` is the context it began in; `reads` what it asked of that one, kept at `held` between its
    activations, and `own` the containers it entered itself and asked about. `body` is whether what is read in it stays in it. */
@@ -75,14 +76,15 @@ void sizing_context_enter_as(const SizingContexts *from, SizingContext at);
 /* Whether `container` is being sized in the current context: a question the computation asks. */
 bool sizing_context_has(const lxb_dom_element_t *container);
 
-/* Adds that `of` is tried with bars `x` and `y`, in no context that tries it already, and the pair that ends it. */
+/* Adds that `of` is tried with bars `x` and `y`, the context around it, which `sizing_context_try_end` goes back to; nothing where
+   it is tried with those already. */
 SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y);
-void sizing_context_try_end(const lxb_dom_node_t *of, bool x, bool y, SizingContext outer);
+void sizing_context_try_end(SizingContext outer);
 /* Whether `of` is tried in the current context, a question the computation asks, and with which bars where it is, which is not
-   one: whoever goes on to use a bar, tried or found, states it with sizing_context_bars_read. */
+   one: whoever goes on to use a bar, tried or found, states it with sizing_context_bar_read. */
 bool sizing_context_tries(const lxb_dom_node_t *of);
 bool sizing_context_tried(const lxb_dom_node_t *of, bool *x, bool *y);
-void sizing_context_bars_read(const lxb_dom_node_t *of, bool x, bool y);
+void sizing_context_bar_read(const lxb_dom_node_t *of, bool side, bool has);
 
 /* Opens and closes an activation of a computation in the current context, `held` being where what all of them asked is kept.
    `end` gives a pass's to the frame around it. It ends in the frame that began it, or at the unwind of its body's run. */
@@ -91,6 +93,9 @@ void sizing_frame_end(SizingFrame *f);
 
 /* An answer with these reads is read: the innermost frame asked them. */
 void sizing_reads_read(SizingReads reads);
+/* The cost of finding the bars that `reads`, which hold here, tell of containers not tried here: the reader's, beside the answer's
+   own (core/layout/layout_cost.h's layout_cost_read_aside). */
+void sizing_reads_owe_bars(SizingReads reads);
 /* Whether the current context answers `reads` as the one they were asked in did. */
 bool sizing_reads_hold(SizingReads reads);
 /* What a fact written now is a function of: how the current context answers every question the open computation has asked,

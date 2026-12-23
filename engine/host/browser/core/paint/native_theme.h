@@ -1,7 +1,8 @@
 /* The web theme's control parts: Chromium's ui::NativeThemeBase (native_theme_base.cc at 159.0.8154.112), which
  * Blink's WebThemeEngine answers through on Linux, where NativeThemeAura overrides only the scrollbar parts.
+ * The scroll bars are core/paint/scrollbar_theme.h's.
  * Named residual. Not covered: the hovered and pressed colours, a customized accent (`accent-color`), the inner spin
- * button, a vertical slider, the progress bar and the scrollbar parts. Next diff builds: the state from :hover and :active and
+ * button, a vertical slider and the progress bar. Next diff builds: the state from :hover and :active and
  * those parts' painters. Absence shows as: a button under the pointer keeping its resting colour. */
 #ifndef ENGINE_HOST_BROWSER_CORE_PAINT_NATIVE_THEME_H
 #define ENGINE_HOST_BROWSER_CORE_PAINT_NATIVE_THEME_H
@@ -14,8 +15,6 @@
 typedef enum {
     NATIVE_THEME_PART_CHECKBOX = 0,
     NATIVE_THEME_PART_RADIO,
-    NATIVE_THEME_PART_SCROLLBAR_VERTICAL_TRACK,
-    NATIVE_THEME_PART_SCROLLBAR_VERTICAL_TRACK_THIN,
     NATIVE_THEME_PART_SCROLLBAR_UP_ARROW,
 } NativeThemePart;
 

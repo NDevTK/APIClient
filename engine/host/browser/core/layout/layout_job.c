@@ -63,9 +63,15 @@ typedef struct {
     uint64_t                 rest;
     uint64_t                 take;      /* the job's `takes` when it was answered */
     bool                     open, paid;
-    ScrollBars               bars;      /* a LAYOUT_Q_SCROLL_BARS answer's, which a shed leaves (layout_job_found_bars) */
+    bool                     bar;       /* a LAYOUT_Q_SCROLL_BARS answer, which a shed leaves (layout_job_found_bar) */
     LayoutAnswer            *a;
 } LjSlot;
+
+/* The slots of LAYOUT_Q_SCROLL_BARS whose holding is being told, innermost first (layout_job_found_bar). */
+typedef struct LjFinding {
+    const struct LjFinding *outer;
+    const LjSlot           *slot;
+} LjFinding;
 
 /* A layout temporary's block. `job` is the job whose running body it is linked to, so an unwind frees it, or NULL for
    one no run holds. */
@@ -133,6 +139,7 @@ struct LayoutJob {
     int64_t             kept_bytes;   /* the C heap bytes the commits and the job's own tables left live */
     const char *drive_file;   /* the innermost open drive's site */
     int         drive_line;
+    const LjFinding *finding;   /* on the C stack of who asks */
     SizingContexts sizing;   /* core/layout/sizing_context.h's, which the memo and the records below are read under */
     FlowPlacementRecord placement;   /* core/layout/flow_placement.h's three facts, for this job */
     CssCascadeRecord    cascade;     /* core/css/css_cascade_pass.h's cascaded values, for this job */
@@ -205,6 +212,19 @@ static LjSlot *lj_probe(LjSlot *tab, size_t cap, uint64_t gen, LayoutQuestion q,
     return &tab[i];
 }
 
+/* Whether paid slot `s`'s answer holds in the current context. */
+static bool lj_holds(const LayoutJob *job, const LjSlot *s)
+{
+    LjFinding f = { .outer = job->finding, .slot = s };
+    bool holds;
+
+    if (s->kind != LAYOUT_Q_SCROLL_BARS) return sizing_reads_hold(s->reads);
+    ((LayoutJob *)job)->finding = &f;
+    holds = sizing_reads_hold(s->reads);
+    ((LayoutJob *)job)->finding = f.outer;
+    return holds;
+}
+
 /* The slot of `q` in the current context: the one computing it here, else one whose answer holds here. NULL where there is
    neither, with `*v` the number a new one takes. */
 static LjSlot *lj_find(const LayoutJob *job, LayoutQuestion q, unsigned *v)
@@ -213,7 +233,7 @@ static LjSlot *lj_find(const LayoutJob *job, LayoutQuestion q, unsigned *v)
         LjSlot *s = lj_probe(job->memo, job->memo_cap, job->gen, q, *v);
 
         if (s->gen != job->gen) break;
-        if (s->open ? s->at == job->sizing.current : s->paid && sizing_reads_hold(s->reads)) return s;
+        if (s->open ? s->at == job->sizing.current : s->paid && lj_holds(job, s)) return s;
     }
     return NULL;
 }
@@ -1155,15 +1175,40 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
 #endif
 }
 
-bool layout_job_found_bars(LayoutQuestion q, ScrollBars *out)
+bool layout_job_found_bar(LayoutQuestion q, bool *out)
+{
+    const LayoutJob *job = lj_current();
+    unsigned v;
+    const LjSlot *s;
+
+    DCHECK(q.kind == LAYOUT_Q_SCROLL_BARS, "the bars a job has found were read of another question");
+    for (const LjFinding *f = job->finding; f != NULL; f = f->outer)
+        if (f->slot->el == q.element && f->slot->code == q.code) {
+            *out = f->slot->bar;
+            return true;
+        }
+    s = lj_find(job, q, &v);
+    if (s == NULL || s->open) return false;
+    *out = s->bar;
+    return true;
+}
+
+void layout_job_owe_bar(LayoutQuestion q)
 {
     unsigned v;
     const LjSlot *s = lj_find(lj_current(), q, &v);
 
-    DCHECK(q.kind == LAYOUT_Q_SCROLL_BARS, "the bars a job has found were read of another question");
-    if (s == NULL || s->open) return false;
-    *out = s->bars;
-    return true;
+    DCHECK(s != NULL && !s->open, "an answer that holds on a scroll bar was served where that is not found");
+    if (s != NULL) layout_cost_read_aside(s->cost);
+}
+
+/* `q`'s answer in slot `s`, which holds here, is read. */
+static void lj_read(LayoutQuestion q, const LjSlot *s)
+{
+    sizing_reads_read(s->reads);
+    sizing_reads_owe_bars(s->reads);
+    if (q.kind == LAYOUT_Q_SCROLL_BARS) layout_cost_read_aside(s->cost);
+    else layout_cost_read(s->cost);
 }
 
 bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out)
@@ -1176,8 +1221,7 @@ bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out)
            "a layout question was peeked with no element, no parameter or nowhere to put the answer");
     s = lj_find(job, q, &v);
     if (s == NULL || s->a == NULL) return false;
-    sizing_reads_read(s->reads);
-    layout_cost_read(s->cost);
+    lj_read(q, s);
     *out = *s->a;
     return true;
 }
@@ -1204,9 +1248,8 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
         METRIC_ADD(stacked_served, 1);
         if (bf) METRIC_ADD(bf_served, 1);
         if (s->rest < job->rests) METRIC_ADD(served_across_rest, 1);
-        sizing_reads_read(s->reads);
         lj_check_served(job, q, s);
-        layout_cost_read(s->cost);
+        lj_read(q, s);
         *out = *s->a;
         return true;
     }
@@ -1233,8 +1276,7 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
                "would see a miss its no-pressure twin did not");
         METRIC_ADD(stacked_served, 1);
         if (bf) METRIC_ADD(bf_served, 1);
-        sizing_reads_read(s->reads);
-        layout_cost_read(s->cost);
+        lj_read(q, s);
         *out = *s->a;
         return true;
     }
@@ -1300,7 +1342,7 @@ static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
     s->rest = job->rests;
     s->a = lj_answer_alloc(job);
     *s->a = *answer;
-    if (e->q.kind == LAYOUT_Q_SCROLL_BARS) s->bars = answer->scroll_bars;
+    if (e->q.kind == LAYOUT_Q_SCROLL_BARS) s->bar = answer->scroll_bar;
     job->n--;
     job->nest--;
     job->sizing.current = e->outer;

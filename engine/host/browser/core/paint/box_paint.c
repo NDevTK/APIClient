@@ -73,6 +73,7 @@
 #include "core/layout/grid_placement.h"
 #include "core/layout/object_fit.h"
 #include "core/layout/line_box.h"    /* line_box_text — CSS 2.1 §E.2 step 7.2.1's "the text", placed */
+#include "core/layout/scroll_container.h"
 #include "core/layout/table_box.h"
 #include "core/paint/table_border_paint.h"
 #include "core/layout/table_height.h"
@@ -91,10 +92,12 @@
 #include "core/paint/text_decoration.h"
 #include "core/paint/clip_chain.h"
 #include "core/paint/clip_path.h"
+#include "core/paint/paint_layer_scrollable_area.h"
 #include "core/paint/paint_property_tree_builder.h"
 #include "core/paint/display_list.h"
 #include "core/paint/svg_paint.h"
 #include "core/paint/paint_order.h"
+#include "core/paint/scrollable_area_painter.h"
 #include "core/paint/native_theme.h"
 #include "core/layout/layout_job.h"   /* the resting drive the next offer's asks are made under */
 #include "core/timing/thread_work.h"
@@ -1369,7 +1372,7 @@ static NativeThemeState bp_theme_state(BpState *st, lxb_dom_element_t *el)
 /* A box's background and border, items 1 to 3 of its step's list, or in their place the native theme's part for a form
    control whose appearance an author has not styled away, as Blink's BoxPainterBase asks ThemePainter first. A list box and
    the appearances the theme does not paint yet take the CSS arm. */
-static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
+static bool bp_box_background_and_border(BpState *st, lxb_dom_element_t *el)
 {
     LayoutThemeAppearance appearance = layout_theme_effective_appearance(el);
     NativeThemeState s;
@@ -1431,6 +1434,46 @@ static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
         native_theme_paint_button(st->out, rect, &s);
         return true;
     }
+}
+
+/* Whether `el` may have scroll bars. A box of no element holds no scroll position (element_scroll_position reads zero of it). */
+static bool bp_scrolls(lxb_dom_element_t *el)
+{
+    return scroll_container_is(el) && !replaced_element_is(el) && pseudo_element_from(el) == NULL;
+}
+
+/* `el`'s scroll bars, over its background and border and beside its contents. */
+static void bp_scroll_bars(BpState *st, lxb_dom_element_t *el)
+{
+    CssPx rect[4];
+    ScrollbarSet bars;
+    double scroll[2];
+
+    if (!bp_scrolls(el)) return;
+    element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
+    LAYOUT_READ(paint_layer_scrollbars_ask(el, lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), rect, &bars));
+    if (!bars.bar[0].shown && !bars.bar[1].shown) return;
+    for (int k = 0; k < 2; k++) scroll[k] = element_scroll_position(el, k == 1);
+    scrollable_area_paint(st->out, &bars, paint_property_tree_state(st->tree, el, CLIP_CHAIN_BOX, BP_ASKER),
+                          paint_property_tree_scroller(st->tree, el, BP_ASKER), scroll,
+                          css_element_color_scheme(el) == CSS_COLOR_SCHEME_DARK);
+}
+
+static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)
+{
+    if (!bp_box_background_and_border(st, el)) return false;
+    bp_scroll_bars(st, el);
+    return true;
+}
+
+/* What bp_scroll_bars reads, asked for a step that paints a box. */
+static bool bp_scroll_bars_ask(PaintStep step, lxb_dom_element_t *el)
+{
+    const CssPx box[4] = { css_px(0.0), css_px(0.0), css_px(0.0), css_px(0.0) };
+    ScrollbarSet unused;
+
+    return (step != PAINT_STEP_CONTEXT_BOX && step != PAINT_STEP_DESCENDANT_BOX) || !bp_scrolls(el) ||
+           paint_layer_scrollbars_ask(el, lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), box, &unused);
 }
 
 /* CSS 2 §8.1 "Box dimensions"' CONTENT BOX ORIGIN of `el`, in CLIENT COORDINATES — the border box corner
@@ -3895,6 +3938,7 @@ bool box_paint_ready(BoxPaintWalk *w)
              element_view_client_rects_ask(w->el, &d)) &&
             clip_chain_ask(w->el, bp_clip_chain(w->step, w->el), &d) &&
             bp_table_step_ask(w->step, w->el, &d) &&
+            bp_scroll_bars_ask(w->step, w->el) &&
             (w->step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(w->el) && bp_atomic_inlines_ask(w->el, &d))) &&
             (w->step != PAINT_STEP_INLINE_LINE_BOXES || bp_inline_line_boxes_ask(w->el, &d));
     layout_job_drive_end(&d);

@@ -19,19 +19,21 @@
 #include "core/css/css_length.h"
 #include "core/layout/layout_question.h"
 
-/* `x` is the bar along the bottom, which takes height, and `y` the one down the side, which takes width. */
-typedef struct { bool x, y; } ScrollBars;
-
-/* The bars of `el`, none for a box that is no scroll container, and those of the window over `doc`, which the overflow of the root
-   element or of `body` gives it (core/layout/scroll_container.h). False ("not yet") while a layout they depend on is deferred. */
-bool scroll_bars_ask(lxb_dom_element_t *el, ScrollBars *out);
-bool scroll_bars_window_ask(lxb_dom_node_t *doc, ScrollBars *out);
+/* Whether `el` has the bar down its `side`, or the one along its bottom; none for a box that is no scroll container. And the same of
+   the window over `doc`, which the overflow of the root element or of `body` gives it (core/layout/scroll_container.h). False ("not
+   yet") while a layout it depends on is deferred. */
+bool scroll_bar_ask(lxb_dom_element_t *el, bool side, bool *out);
+bool scroll_bar_window_ask(lxb_dom_node_t *doc, bool side, bool *out);
 /* The room they take on one axis, and what of it is before the content: the vertical bar's under `rtl`. */
 CssPx scroll_bars_px(lxb_dom_element_t *el, bool vertical);
 CssPx scroll_bars_leading_px(lxb_dom_element_t *el, bool vertical);
+bool scroll_bars_leading_ask(lxb_dom_element_t *el);
 /* The window's extent on one axis less its bars: the initial containing block layout is in. */
 bool scroll_bars_window_extent_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out);
 CssPx scroll_bars_window_extent_px(lxb_dom_node_t *doc, bool vertical);
+
+/* Whether the bars of `el`, or with NULL of the window over `doc`, are `scrollbar-width: thin`'s. */
+bool scroll_bars_are_thin(lxb_dom_element_t *el, lxb_dom_node_t *doc);
 
 /* The bars `overflow: scroll` alone gives, and the room they take: what a box adds to its container's measurement of it, which
    Blink makes before it knows whether an `auto` box needs a bar. */
@@ -42,16 +44,18 @@ CssPx scroll_bars_forced_px(lxb_dom_element_t *el, bool vertical);
 CssPx scroll_bars_window_forced_px(lxb_dom_node_t *doc, bool vertical);
 
 /* An `auto` container's own content height is measured in a trial with no bar down its side: a box as high as its content needs none,
-   and one held to less is that high whatever the measurement. `begin` enters it with `bars` the bars the measurement is made with
-   and `room` what the one along the bottom adds to it, and `end` leaves it, in the frame that began it. False is "not yet", with
+   and one held to less is that high whatever the measurement. `begin` enters it with `room` what the one along the bottom
+   adds to it, and `end` leaves it, in the frame that began it. False is "not yet", with
    none entered. */
-typedef struct { lxb_dom_element_t *el; ScrollBars bars; CssPx room; uint32_t outer; bool entered; } ScrollBarsMeasure;
+typedef struct { CssPx room; uint32_t outer; bool entered; } ScrollBarsMeasure;
 bool scroll_bars_measure_begin(ScrollBarsMeasure *m, lxb_dom_element_t *el);
 void scroll_bars_measure_end(ScrollBarsMeasure *m);
 
 /* The body of LAYOUT_Q_SCROLL_BARS (core/layout/layout_job.h's LayoutBody). */
 bool scroll_bars_question_run(LayoutQuestion q, LayoutAnswer *a);
-/* What the job has found of the bars of `of`, an element or a document's node, in the current context; false where it has not. */
-bool scroll_bars_found(const lxb_dom_node_t *of, bool *x, bool *y);
+/* What the job has found of one bar of `of`, an element or a document's node, in the current context; false where it has not. And
+   gives the finding's cost to who reads an answer that holds on it (core/layout/layout_job.h). */
+bool scroll_bars_found(const lxb_dom_node_t *of, bool side, bool *has);
+void scroll_bars_owe(const lxb_dom_node_t *of, bool side);
 
 #endif

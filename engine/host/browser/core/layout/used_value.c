@@ -5787,11 +5787,11 @@ static bool uv_content_question_ask(lxb_dom_element_t *el, bool vertical, Layout
 bool used_value_content_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     bool vertical = q.code == 2;
-    ScrollBars bars;
+    bool bar;
 
     DCHECKF(q.kind == LAYOUT_Q_CONTENT_BOX && q.element != NULL && (q.code == 1 || q.code == 2),
             "a content extent body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
-    if (!scroll_bars_ask(q.element, &bars)) return false;
+    if (!scroll_bar_ask(q.element, !vertical, &bar)) return false;
     a->content = uv_content_size(q.element, vertical, uv_surround(q.element, vertical));
     return true;
 }
@@ -5857,7 +5857,7 @@ static bool uv_cb_width_ask(lxb_dom_element_t *el)
 static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical)
 {
     LayoutAnswer a;
-    ScrollBars bars;
+    bool bar;
 
     if (vertical && uv_box_kind(el) == UV_BOX_TABLE && table_box_kind_is_row_group(uv_table_box_kind(el))) {
         const TableUsedHeights *heights;
@@ -5866,7 +5866,7 @@ static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical)
         return table_box_table_of_ask(el, &table) && table_heights_question_ask(table, true, &heights);
     }
     return uv_px_question_ask(el, vertical ? UV_PX_HEIGHT + 1u : UV_PX_WIDTH + 1u, &a) &&
-           used_value_surround_ask(el, vertical) && scroll_bars_ask(el, &bars);
+           used_value_surround_ask(el, vertical) && scroll_bar_ask(el, !vertical, &bar);
 }
 
 bool used_value_declared_margins_ask(lxb_dom_element_t *el, bool vertical, CssPx out[2])
