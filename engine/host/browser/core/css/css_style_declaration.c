@@ -5497,6 +5497,11 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
     return v != NULL ? cssd_strdup(v) : NULL;
 }
 
+char *cssom_cascaded_rolled_back(lxb_dom_element_t *el, const char *name, const CssRollback *replaced, unsigned n)
+{
+    return css_cascaded_style_rolled_back(cssd_cascaded_style_of(el), name, replaced, n);
+}
+
 bool cssom_cascaded_next(lxb_dom_element_t *el, uint32_t *at, const char **name)
 {
     return css_cascaded_style_next(cssd_cascaded_style_of(el), at, name);

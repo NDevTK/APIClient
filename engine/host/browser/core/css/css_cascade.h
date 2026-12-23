@@ -45,6 +45,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core/css/css_defaulting.h"
 #include "core/css/css_layer_order.h"
 
 /* §6.2's cascade origins, plus §6.5's — the ones a declaration in this engine can come from. */
@@ -96,7 +97,10 @@ void css_cascade_add(CssCascade *c, CssOrigin origin, bool important, bool eleme
 /* §6's CASCADED VALUE: the declaration §6.1 sorts highest, with §7.3's roll-backs discharged. OWNED. NULL when
    no declaration was added, which is §7.1 and §7.2's "unless the cascade results in a value" and a real answer
    rather than a missing one. The layer order must be sealed. With a value, `*origin` is the origin of the
-   declaration it came from, which Blink's CascadeResolver::CollectFlags keeps for the author's, and `*base` its base. */
-char *css_cascade_value(CssCascade *c, CssOrigin *origin, const char **base);
+   declaration it came from, which Blink's CascadeResolver::CollectFlags keeps for the author's, and `*base` its base.
+   `replaced` (`n` of them) is what the winners holding an arbitrary substitution function turned out to be, in the order they
+   win: css-values-5 "Invalid Substitution" determines a value that is one CSS-wide keyword after substitution "as if that
+   keyword were its specified value all along", so a roll-back found then is discharged here. */
+char *css_cascade_value(CssCascade *c, const CssRollback *replaced, unsigned n, CssOrigin *origin, const char **base);
 
 #endif

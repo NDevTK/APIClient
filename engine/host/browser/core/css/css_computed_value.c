@@ -342,16 +342,14 @@ static char *css_cv_specified(lxb_dom_element_t *el, const char *name)
    The next diff keeps lexbor's typed declaration beside the text for a registry-typed property and has
    css_computed_length read it, the first reader of many. Its absence shows as a computed or used value that
    differs from the declared one where only re-serializing the declaration changes it. */
-static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
+static char *cv_substituted(lxb_dom_element_t *el, const char *name, char *cascaded)
 {
-    char *cascaded = cssom_cascaded_value(el, name);
     char *shorthand = NULL;
     const char *original = NULL;
     char *sub, *out;
     bool physical;
 
-    DCHECK(name != NULL, "css-variables-1 §3's substitution step was asked for no property");
-    if (cascaded == NULL) return NULL;
+    DCHECK(name != NULL && cascaded != NULL, "css-variables-1 §3's substitution step was asked for no property or no value");
 
     /* css-values-5 "Appendix A: Arbitrary Substitution Functions" / "Substitution in Shorthand Properties" —
        AN APPENDIX, so the titles are the citation and no § is written beside them. THE SECOND HALF OF THE
@@ -419,6 +417,36 @@ static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
     }
     free(sub);
     return out != NULL ? out : css_cv_strdup("unset");
+}
+
+/* `name`'s cascaded value with its substitution functions replaced, NULL where the cascade has none. OWNED. A value that
+   becomes one roll-back keyword (WordPress writes `display: var(--x,revert-layer)`) rolls its own declaration back, and the
+   next to win is substituted in turn; each round takes a declaration out, so there are no more rounds than declarations.
+   Named residual. Not covered: cssom_cascaded_base and cssom_author_declares, which answer for the declaration that won
+   before the roll-back. Next diff builds: both read from css_cascaded_style_rolled_back's cascade. Absence shows as: a
+   relative URL a rolled-back declaration uncovers resolving against the other sheet's address. */
+static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
+{
+    char *cascaded = cssom_cascaded_value(el, name), *out = NULL;
+    CssRollback *replaced = NULL;
+    unsigned n = 0;
+
+    while (cascaded != NULL) {
+        const bool substitutes = css_var_references(cascaded) || css_pending_is(cascaded);
+        CssRollback rollback;
+
+        out = cv_substituted(el, name, cascaded);
+        rollback = substitutes ? css_rollback_keyword(cv_trimmed(out)) : CSS_ROLLBACK_NONE;
+        if (rollback == CSS_ROLLBACK_NONE) break;
+        free(out);
+        out = NULL;
+        replaced = lexbor_realloc(replaced, (n + 1) * sizeof *replaced);
+        CHECK(replaced != NULL, "css: OOM listing the roll-backs a property's substitutions made");
+        replaced[n++] = rollback;
+        cascaded = cssom_cascaded_rolled_back(el, name, replaced, n);
+    }
+    free(replaced);
+    return out;
 }
 
 /* ---- CSS Display §2.7 and §2.8's computed value ----------------------------------------------------------- */
