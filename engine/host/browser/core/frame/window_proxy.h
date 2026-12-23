@@ -146,6 +146,9 @@ void window_proxy_set_session_shed(JSContext *ctx, JSValueConst traversable, JSV
    policy obtained from the response that created it (core/frame/navigation_params.h). This is the one
    navigable §7.3.2.1 did not create, so there is nothing to inherit: the host states what the response said,
    exactly as it states the address and the header list it came from. */
+/* A navigable window_proxy_new just made has an initial about:blank with no referrer. */
+void window_proxy_no_creator_url(JSValueConst proxy);
+
 /* `parent` is HTML §7.3.1.3 "Child navigables"' PARENT NAVIGABLE, and it is an argument because it is the ONE
    fact about this navigable's place in a tree that the instance holding it cannot see. §7.3.1.3 defines the
    term over the link — a navigable "is a child navigable", "which means that its parent is non-null" — so a

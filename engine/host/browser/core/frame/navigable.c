@@ -673,6 +673,7 @@ static void nav_entity_destroy(JSContext *ctx, void *p)
  * reads (both owned by the caller), or both NULL for no response, whose about:blank is parsed and its parsed-tree
  * steps run before this returns. `time_origin` is the new environment's HR-TIME §4 time origin, or JS_UNDEFINED
  * for one created by this build (core/realm.h). */
+static bool url_matches_about_blank(JSContext *ctx, const char *url);
 static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, const char *top_level_url,
                              const Origin *origin, const Origin *top_level_origin,
                              OpenerPolicyValue opener_policy, const char *navigates,
@@ -3969,6 +3970,9 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                                  (is_child || (feat && feat->noopener)) ? JS_NULL
                                                                         : document_window_proxy(ctx));
         CHECK(!JS_IsException(proxy), "a navigable's WindowProxy could not be allocated");
+        /* Chrome 159.0.8154.112: created for `about:blank` with a fragment, the document has no referrer, where every other
+           initial about:blank has its creator's URL (fixture/docreferrer.h). */
+        if (addr != NULL && strchr(addr, '#') != NULL && url_matches_about_blank(ctx, addr)) window_proxy_no_creator_url(proxy);
         /* Read back where it was written: §7.2.2.5's six BarProps answer from it. */
         DCHECK(window_proxy_is_popup(proxy) == (feat != NULL && feat->is_popup),
                "a navigable did not keep §7.4's popup decision across its own creation");

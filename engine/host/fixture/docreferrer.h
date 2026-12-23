@@ -14,9 +14,10 @@ static const char HTML_DOCREFERRER[] =
     "<script>\n"
     "var drOwn = drB.contentDocument.referrer === document.URL;\n"
     "window.addEventListener('load', function () {\n"
-    "  var of = function (f) { return encodeURIComponent(f.contentDocument.referrer); };\n"
+    "  var said = function (r) { return r === '' ? 'none' : r === origin + '/' ? 'origin' : 'other'; };\n"
+    "  var of = function (f) { return said(f.contentDocument.referrer); };\n"
     "  fetch('/api/dr-done?frame=' + of(drF) + '&none=' + of(drN) + '&srcdoc=' + of(drS) + '&about=' + of(drA) + '&blank=' + drOwn\n"
-    "        + '&parsed=' + encodeURIComponent(new DOMParser().parseFromString('', 'text/html').referrer));\n"
+    "        + '&parsed=' + said(new DOMParser().parseFromString('', 'text/html').referrer));\n"
     "});\n"
     "</script>\n"
     TF_CANVAS_INK
