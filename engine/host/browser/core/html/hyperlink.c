@@ -462,7 +462,7 @@ enter:
         /* An href holding no example has its holes' string domains propose first, and the behavior is entered again.
            Then its arrival at the solver's URL sink, whose vector is a `javascript:` URL: asked whatever the taint,
            since a candidate's href is concrete. */
-        if (document_address_propose(hrefv, proposed) || solve_url_sink(ctx, hrefv)) {
+        if (document_address_propose(hrefv, proposed) || solve_url_sink_of(ctx, hrefv, solve_write_site_of(ctx, lxb_dom_interface_element(node_of(el)), "href"))) {
             JS_FreeValue(ctx, hrefv);
             return JS_STEP_YIELD;
         }
