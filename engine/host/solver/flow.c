@@ -93,9 +93,10 @@ static int64_t g_ready_picks_total = 0;
    "implementation-defined", and §8.1.7.1's example bounds that freedom ("keeping the interface responsive but not
    starving other task queues"). A fixed arm order starves when the arm above is fed by a set the page extends,
    while an item's stamp never changes and the items older than it are finite and fixed at its birth: an order, not
-   a budget. It starts at 1, so 0 (`dyn_id`'s default) names no item. It is not parked: the cold tier stores a recipe
+   a budget. It starts past
+   FLOW_WORK_SEQ_AHEAD, so 0 (`dyn_id`'s default) names no item. It is not parked: the cold tier stores a recipe
    and replays, so a resumed flow's rows and callbacks are rebuilt and restamped together. */
-static uint64_t g_work_seq = 1;
+static uint64_t g_work_seq = FLOW_WORK_SEQ_AHEAD + 1;
 
 uint64_t flow_work_seq_next(void) {
     /* The stamp is carried as a JS number on the job record, so it is only a name while it round-trips: past 2^53

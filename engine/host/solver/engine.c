@@ -1453,13 +1453,20 @@ static void engine_timer_take_turn(JSContext *ctx) {
    task on the rendering task source when a navigable has a rendering opportunity. Registered by the rendering
    component, like the timer step. It is asked immediately before the timer step and yields to a timer that
    expires first, so the one virtual clock runs its two sources in the order their moments fall. */
-static int (*g_rendering_hook)(JSContext *ctx, bool due_only);
-void engine_set_rendering_hook(int (*fn)(JSContext *ctx, bool due_only))
+static int (*g_rendering_hook)(JSContext *ctx);
+static bool (*g_rendering_starved_hook)(JSContext *ctx);
+static void (*g_rendering_ahead_hook)(JSContext *ctx);
+void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*starved)(JSContext *ctx),
+                                void (*queue_ahead)(JSContext *ctx))
 {
+    DCHECK((fn == NULL) == (starved == NULL) && (fn == NULL) == (queue_ahead == NULL),
+           "the rendering task source was claimed in part — its three steps are one component's");
     DCHECK(fn == NULL || g_rendering_hook == NULL,
            "a second component claimed §8.1.7.3's in-parallel half — there is one rendering task source per event "
            "loop, and a second claim would silently replace the first");
     g_rendering_hook = fn;
+    g_rendering_starved_hook = starved;
+    g_rendering_ahead_hook = queue_ahead;
 }
 
 /* The event loop's idle rung: Cooperative Scheduling of Background Tasks §5.1 and §5.2, registered by the
@@ -1494,7 +1501,7 @@ static int g_step_clock_asks;
 static int engine_clock_render_asked(JSContext *ctx) {
     g_clock_render_asks++;
     g_step_clock_asks++;
-    return g_rendering_hook != NULL && g_rendering_hook(ctx, false);
+    return g_rendering_hook != NULL && g_rendering_hook(ctx);
 }
 static int engine_clock_timer_asked(JSContext *ctx) {
     g_clock_timer_asks++;
@@ -14504,6 +14511,7 @@ typedef enum {
     NEXT_PARSE_END,
     NEXT_TIMER_ARRIVED,
     NEXT_AWAIT_DUE_REPLY,       /* a reply's due point is reached and its bytes have not arrived */
+    NEXT_RENDERING,             /* rendering is starved and another task is ready (RENDERING_STARVED_MS) */
     NEXT_SPIN_END,              /* the task that continues a parse whose spin has met its goal */
     NEXT_DEADLINE_RACE,         /* the deadline race is asked; its other answer is NEXT_DELIVER_REPLY */
     NEXT_DELIVER_REPLY,
@@ -14664,6 +14672,17 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     deliv_seq = stack_empty ? flow_pending_ready_next_seq(f) : 0;
     timer_seq = stack_empty && g_timer_due_hook ? g_timer_due_hook(ctx) : 0;
     spin_seq = stack_empty ? flow_spin_due(ctx, f, &nu.spin_key) : 0;
+    /* HTML §8.1.7.3 Processing model step 2.1's choice between a frame and a ready task, for every source: a spin's
+       continuation, a reply, a timer, the row at the cursor and a queued task. With none ready the rungs below
+       run-a-task move the clock to the next frame. A rendering task already put ahead waits where an act the
+       run-task rung offered first ran. */
+    if (stack_empty && !flow_task_precedes(f, FLOW_WORK_SEQ_AHEAD + 1) &&
+        (spin_seq != 0 || deliv_seq != 0 || timer_seq != 0 || flow_job_pending(f) > 0 ||
+         flow_row_class(f) == ROW_COMPILES || flow_row_class(f) == ROW_FAILED) &&
+        g_rendering_starved_hook != NULL && g_rendering_starved_hook(ctx)) {
+        nu.arm = NEXT_RENDERING;
+        return nu;
+    }
     /* The spin's continuation is a networking task, ordered by arrival against the queued tasks, the reply the
        delivery would take, a due timer task and the row at the cursor. */
     if (spin_seq != 0 && !flow_task_precedes(f, spin_seq) && (deliv_seq == 0 || spin_seq < deliv_seq)) {
@@ -15242,6 +15261,13 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_AWAIT_DUE_REPLY;
                 return FLOW_STEP_OWED;
             }
+            /* The rendering task goes to the head of the queue, and the run-task rung, which offers another party's
+               act first, takes it on the next step. */
+            if (nu.arm == NEXT_RENDERING) {
+                g_step_unit = STEP_UNIT_RENDERING_STARVED;
+                g_rendering_ahead_hook(ctx);
+                return 0;
+            }
             /* HTML §8.1.7.3 spin the event loop step 6's task for a parse whose goal is met: "replace the JavaScript
                execution context stack with old stack", the parse's parked continuation, and perform the steps
                after the spin. */
@@ -15478,21 +15504,15 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 /* HTML §13.2.7's execute the deferred scripts step 1.1, "Spin the event loop until the first script in the list of
                    scripts that will execute when the document has finished parsing has its ready to be
                    parser-executed set to true …", once per such row. §8.1.7.3's spin stops the parser's task and
-                   queues a new one to continue, so the row's arrival is re-minted, and a rendering task whose frame
-                   is due and goes ahead of a runnable task (core/rendering/rendering.c's RENDERING_STARVED_MS) is
-                   queued ahead of the re-mint, so the arrival comparison runs it before the row. Any other frame
-                   belongs after the continuation.
-                   Named residual. Not covered: a timer already due at the spin, and §13.2.6.4.8's spin for a
-                   parser-blocking script that is ready. Next diff builds: the timer source asked at the spin
-                   through the same due-only rule. How its absence would show: a `setTimeout(f, 0)` from a
+                   queues a new one to continue, so the row's arrival is re-minted.
+                   Named residual. Not covered: a timer already due at the spin. Next diff builds: the timer source
+                   asked at the spin for what is due on the clock. How its absence would show: a `setTimeout(f, 0)` from a
                    parser-inserted script running after a deferred script. */
                 if (nu.arm == NEXT_PARSE_SPIN) {
-                    int queued = g_rendering_hook != NULL && g_rendering_hook(ctx, true);
-
                     f->spin_row = f->dyn_id[f->script_i];
                     flow_rows_own(f);
                     f->dyn_run[f->script_i] = flow_work_seq_next();
-                    g_step_unit = queued ? STEP_UNIT_PARSE_SPIN_RENDERING : STEP_UNIT_PARSE_SPIN;
+                    g_step_unit = STEP_UNIT_PARSE_SPIN;
                     return 0;
                 }
                 engine_stand_unit(f, &nu);

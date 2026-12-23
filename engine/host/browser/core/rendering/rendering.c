@@ -45,6 +45,7 @@
 #include "core/timing/hr_time.h"
 #include "core/timing/timer.h"
 #include "solver/engine.h"
+#include "solver/flow.h"          /* FLOW_WORK_SEQ_AHEAD */
 #include "solver/rest_unit.h"   /* how many §E.2 offers step 22 paints per rest */
 #include "solver/metrics.h"     /* `_layoutPaintRests` */
 #include "solver/dom_cow.h"   /* the site-set census this half is asked from — see dom_cow_rendering_asked */
@@ -55,11 +56,16 @@
 #define RENDERING_REFRESH_HZ 60.0
 #define RENDERING_FRAME_MS   (1000.0 / RENDERING_REFRESH_HZ)
 
-/* How long after an update ended a rendering task goes ahead of another runnable task (HTML §8.1.7.3 Processing model
-   step 2.1 leaves the choice to the user agent). Blink's kDefaultRenderingStarvationThreshold
-   (platform/scheduler/main_thread/main_thread_scheduler_impl.h), below which its main-frame task has a normal
-   priority. Chrome 158.0.8127.88, twelve ready `defer` scripts of 30 ms under a requestAnimationFrame loop: one frame
-   per three or four scripts, never one per script. */
+/* How long rendering waits, since its last task ended, before its next goes ahead of every other ready task but the
+   user interaction's; until then the other sources go first. HTML §8.1.7.3 Processing model step 2.1 leaves the choice
+   to the user agent, and this is Blink's kDefaultRenderingStarvationThreshold
+   (platform/scheduler/main_thread/main_thread_scheduler_impl.h). It is counted in work on the flow's reply clock
+   (event_loop_since_rendering), never in time. Chrome 158.0.8127.88, sixteen ready tasks of 30 ms each behind frames of
+   60 ms, for window messages, port messages and timers alike: exactly one frame after every fourth task.
+   Named residual. Not covered: below the threshold Chrome's rendering task keeps its place by arrival, so a chain of
+   messages that posts its next one at a time gets a frame between any two; here it gets one per threshold. Next diff
+   builds: the rendering task queued where its frame falls due, with that arrival. Absence shows as: a
+   requestAnimationFrame callback called every sixth frame beside a MessageChannel loop. */
 #define RENDERING_STARVED_MS 100.0
 
 /* §8.1.7.1's LAST RENDER OPPORTUNITY TIME LIVES WITH THE CLOCK IT IS A MOMENT ON — core/timing/event_loop.c.
@@ -1432,7 +1438,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                 "ran %lld units of it — the frame-vs-arrival race takes such a frame as commuting with an "
                 "arrival (clause 2: the frame queues no page code), so the step that ran it belongs in that "
                 "predicate", (long long)(engine_framed_coord() - s->quiet_framed));
-        event_loop_rendering_ended(ctx);
+        event_loop_rendering_turn(ctx);
         return JS_STEP_DONE;
     }
     docctx = doc_realm(ctx, s);
@@ -1496,7 +1502,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
     }
     s->i++;
     if (s->i < s->ndocs) return JS_STEP_YIELD;
-    event_loop_rendering_ended(ctx);
+    event_loop_rendering_turn(ctx);
     return JS_STEP_DONE;
 }
 
@@ -1578,24 +1584,6 @@ static JSValue rendering_next_frame(JSContext *ctx, JSValueConst now)
     return next;
 }
 
-/* Whether a rendering task goes ahead of a runnable one at `now`: no opportunity has been taken yet, or the last update
-   ended RENDERING_STARVED_MS ago. */
-static bool rendering_starved(JSContext *ctx, JSValueConst now)
-{
-    JSValue end, ms, at;
-    bool starved;
-
-    if (event_loop_render_opportunities(ctx) == 0) return true;
-    end = event_loop_last_rendering_end(ctx);
-    ms = JS_NewFloat64(ctx, RENDERING_STARVED_MS);
-    at = event_loop_moment_plus(ctx, end, ms);
-    starved = !event_loop_before(ctx, now, at);
-    JS_FreeValue(ctx, at);
-    JS_FreeValue(ctx, ms);
-    JS_FreeValue(ctx, end);
-    return starved;
-}
-
 /* The frame at `next` against the arrivals still to come, the race the in-parallel step's move asks: forked, or,
    where its two orders are one outcome (event_loop_race_commutes), ordered with no fork. This merges nothing:
    where the orders cannot differ there is no fork to merge. */
@@ -1606,14 +1594,53 @@ static int rendering_frame_before_arrival(JSContext *ctx, JSValueConst next, con
          : event_loop_deadline_first(ctx, EVENT_LOOP_DEADLINE_RENDERING, next, name);
 }
 
-int rendering_run_opportunity(JSContext *ctx, bool due_only)
+/* HTML §8.1.7.3's in-parallel steps 2 and 3 for a frame that is due: the opportunity is taken at the clock's moment and
+   its rendering task queued. */
+static void rendering_queue(JSContext *ctx)
 {
-    JSValue now, next;
-    EventLoopDeadlineName name;
     JSContext *topctx;
     JSValue driver;
 
-    /* The ask, ahead of the four decline arms (rendering.h's RenderingDecline) — solver/dom_cow.h states why
+    event_loop_set_last_render(ctx);                 /* step 2 */
+
+    /* STEP 3: "For each navigable that has a rendering opportunity, queue a global task on the rendering task
+       source given navigable's active window to update the rendering". The navigables are those "whose active
+       document's relevant agent's event loop is eventLoop" (step 1), so the task is given the window of the
+       FIRST navigable of this agent's walk (core/frame/navigable.h's navigable_tree_order): the top-level
+       traversable when this agent holds it, and otherwise the root this instance holds under a peer's
+       navigable. One task covers them all, since the algorithm's own steps iterate every document of the
+       event loop in its realm; the spec's note calls the other tasks redundant. */
+    {
+        JSValue all = navigable_tree_order(ctx);
+        JSValue first = JS_GetPropertyUint32(ctx, all, 0);
+
+        DCHECK(window_proxy_is(first) && window_proxy_materialized(first),
+               "this agent's navigable walk listed no navigable whose document it holds — the document asking "
+               "for a rendering opportunity is one, so the walk and the asking realm have come apart");
+        topctx = window_proxy_realm(ctx, first);
+        JS_FreeValue(ctx, first);
+        JS_FreeValue(ctx, all);
+    }
+    driver = realm_value_get(topctx, g_driver_slot);
+    DCHECK(JS_IsFunction(topctx, driver),
+           "the rendering task source has no driver in this realm — rendering_install_driver is what mints "
+           "one, and a realm without it would queue a task nothing can run");
+    JS_EnqueueCallTask(topctx, driver, 0, NULL, TASK_SOURCE_RENDERING);
+    JS_FreeValue(topctx, driver);
+    /* AND THE GRANT, WITH THE STANDING FLOW'S SITE SET — the other half of solver/dom_cow.h's pair, and the
+       reason it is HERE rather than at the top: this is the moment §8.1.7.3's in-parallel list step 3 defines,
+       and the flow standing at it is the one whose document the frame is OF. Last in the function for
+       dom_site_note's reason — the census asks the allocator and an ask can SELL A FLOW, so it runs where
+       nothing this function still holds is dereferenced again. */
+    dom_cow_rendering_granted();
+}
+
+int rendering_run_opportunity(JSContext *ctx)
+{
+    JSValue now, next;
+    EventLoopDeadlineName name;
+
+    /* The ask, ahead of the decline arms (rendering.h's RenderingDecline) — solver/dom_cow.h states why
        the census is a pair. Each arm below is the machine working, so a census of grants alone could not tell
        a run whose scheduler never reached this rung from one whose gate always said no. */
     dom_cow_rendering_asked();
@@ -1632,14 +1659,6 @@ int rendering_run_opportunity(JSContext *ctx, bool due_only)
     }
     now = event_loop_now(ctx);
     next = rendering_next_frame(ctx, now);
-    /* A spin's ask: the continuation it waits for is runnable now, so a frame whose moment is still ahead, or that is
-       due while rendering is not yet starved, arrives after it. Where the clamp fired, `next` is `now` and the first
-       costs no predicate. */
-    if (due_only && (event_loop_before(ctx, now, next) || !rendering_starved(ctx, now))) {
-        JS_FreeValue(ctx, next);
-        JS_FreeValue(ctx, now);
-        return rendering_declined(RENDERING_DECLINE_FRAME_AHEAD);
-    }
     /* ONE CLOCK, TWO SOURCES. §8.1.7.3 step 2.1 gives the scheduler exactly one freedom — which task queue to
        take a task from — and it is not a freedom to run a task before the moment it becomes due. A timer that
        expires before the next frame is ahead of it on the same clock, so this yields and the timer source
@@ -1674,41 +1693,26 @@ int rendering_run_opportunity(JSContext *ctx, bool due_only)
        (JS_UNDEFINED is "no other source is due", which the `-1` sentinel used to say). The asks above are path
        work and can carry the clock to `next` themselves (event_loop_reach). */
     event_loop_reach(ctx, next, JS_UNDEFINED);
-    event_loop_set_last_render(ctx);                 /* step 2 */
     JS_FreeValue(ctx, next);
     JS_FreeValue(ctx, now);
-
-    /* STEP 3: "For each navigable that has a rendering opportunity, queue a global task on the rendering task
-       source given navigable's active window to update the rendering". The navigables are those "whose active
-       document's relevant agent's event loop is eventLoop" (step 1), so the task is given the window of the
-       FIRST navigable of this agent's walk (core/frame/navigable.h's navigable_tree_order): the top-level
-       traversable when this agent holds it, and otherwise the root this instance holds under a peer's
-       navigable. One task covers them all, since the algorithm's own steps iterate every document of the
-       event loop in its realm; the spec's note calls the other tasks redundant. */
-    {
-        JSValue all = navigable_tree_order(ctx);
-        JSValue first = JS_GetPropertyUint32(ctx, all, 0);
-
-        DCHECK(window_proxy_is(first) && window_proxy_materialized(first),
-               "this agent's navigable walk listed no navigable whose document it holds — the document asking "
-               "for a rendering opportunity is one, so the walk and the asking realm have come apart");
-        topctx = window_proxy_realm(ctx, first);
-        JS_FreeValue(ctx, first);
-        JS_FreeValue(ctx, all);
-    }
-    driver = realm_value_get(topctx, g_driver_slot);
-    DCHECK(JS_IsFunction(topctx, driver),
-           "the rendering task source has no driver in this realm — rendering_install_driver is what mints "
-           "one, and a realm without it would queue a task nothing can run");
-    JS_EnqueueCallTask(topctx, driver, 0, NULL, TASK_SOURCE_RENDERING);
-    JS_FreeValue(topctx, driver);
-    /* AND THE GRANT, WITH THE STANDING FLOW'S SITE SET — the other half of solver/dom_cow.h's pair, and the
-       reason it is HERE rather than at the top: this is the moment §8.1.7.3's in-parallel list step 3 defines,
-       and the flow standing at it is the one whose document the frame is OF. Last in the function for
-       dom_site_note's reason — the census asks the allocator and an ask can SELL A FLOW, so it runs where
-       nothing this function still holds is dereferenced again. */
-    dom_cow_rendering_granted();
+    rendering_queue(ctx);
     return 1;
+}
+
+bool rendering_starved(JSContext *ctx)
+{
+    double ms = event_loop_render_opportunities(ctx) == 0 ? RENDERING_FRAME_MS : RENDERING_STARVED_MS;
+
+    return (double)event_loop_since_rendering(ctx) >= ms * EVENT_LOOP_WORK_PER_MS && rendering_any_opportunity(ctx, NULL);
+}
+
+void rendering_queue_starved(JSContext *ctx)
+{
+    dom_cow_rendering_asked();
+    DCHECK(rendering_starved(ctx), "a rendering task was put ahead of the ready tasks while rendering was not starved");
+    engine_task_arrival(FLOW_WORK_SEQ_AHEAD);
+    rendering_queue(ctx);
+    engine_task_arrival(0);
 }
 
 /* The rendering task source as the event loop's deadline race reads it (event_loop.h's EventLoopDeadlineOps):
@@ -1727,12 +1731,10 @@ static int rendering_deadline(JSContext *ctx, JSValue *when, EventLoopDeadlineNa
     return 1;
 }
 
-static int rendering_run_idle(JSContext *ctx) { return rendering_run_opportunity(ctx, false); }
-
 static int rendering_deadline_runs_page_code(JSContext *ctx) { return rendering_frame_runs_page_code(ctx); }
 
 static const EventLoopDeadlineOps rendering_deadline_ops = { rendering_deadline_pending, rendering_deadline,
-                                                             rendering_run_idle, rendering_deadline_runs_page_code };
+                                                             rendering_run_opportunity, rendering_deadline_runs_page_code };
 
 void rendering_init(JSContext *ctx)
 {
@@ -1745,7 +1747,7 @@ void rendering_init(JSContext *ctx)
     /* THE DRIVER MUST ASK, so it is told where to — registered exactly as the timer step is, and for the same
        reason: the scheduler may not depend on the browser half by name. A host that drives its own pump asks
        rendering_run_opportunity directly. */
-    engine_set_rendering_hook(rendering_run_opportunity);
+    engine_set_rendering_hooks(rendering_run_opportunity, rendering_starved, rendering_queue_starved);
     event_loop_deadline_source_set(EVENT_LOOP_DEADLINE_RENDERING, &rendering_deadline_ops);
     agent_state_flag("rendering", &g_ready, "the declaration latch");
     agent_state_flag("rendering", &g_shows, "whether this agent's frames are read");
@@ -1788,7 +1790,7 @@ void rendering_free(JSRuntime *rt)
     /* §8.1.7.3'S IN-PARALLEL HALF IS GIVEN BACK BY THE COMPONENT THAT CLAIMED IT. The slot lives on the ONE
        frontier (solver/engine.c) and names `rendering_run_opportunity` in this file — the defect
        core/agent_state.h found in idb_transaction. solver_agent_free asserts it. */
-    engine_set_rendering_hook(NULL);
+    engine_set_rendering_hooks(NULL, NULL, NULL);
     event_loop_deadline_source_set(EVENT_LOOP_DEADLINE_RENDERING, NULL);
     /* AND THE STEP ID, which this release used to keep. It names a registration in the runtime that is going
        away with it, and a second agent's declaration would have re-registered over the top of a number issued

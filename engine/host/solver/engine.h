@@ -226,13 +226,15 @@ void engine_set_deadline_race_hooks(int (*pending)(JSContext *ctx),
 /* How many timers stand in the maps of active timers (core/timing/timer.h's timer_active_count), registered by
    the timer component beside the two above. */
 void engine_set_timer_active_hook(int (*fn)(JSContext *ctx));
-/* The next task this agent queues arrived at `seq` (a stamp flow_work_seq_next issued), so it is ordered by that
+/* The next task this agent queues arrived at `seq` (a stamp flow_work_seq_next issued, or FLOW_WORK_SEQ_AHEAD), so it is ordered by that
    arrival rather than by the enqueue. Named immediately before one enqueue and consumed by it; naming 0 after
    the enqueue asserts that it was. */
 void engine_task_arrival(uint64_t seq);
 /* HTML §8.1.7.3's in-parallel half, the rendering task source (rendering.h). Asked immediately before the timer
-   step: both are due on the one virtual clock, and this one defers to a timer that expires first. */
-void engine_set_rendering_hook(int (*fn)(JSContext *ctx, bool due_only));
+   step: both are due on the one virtual clock, and this one defers to a timer that expires first. `starved` reads
+   whether rendering goes ahead of a ready task, and `queue_ahead` queues its task there. */
+void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*starved)(JSContext *ctx),
+                                void (*queue_ahead)(JSContext *ctx));
 /* The event loop's idle rung: Cooperative Scheduling of Background Tasks §5.1 Start an idle period algorithm
    and §5.2 Invoke idle callbacks algorithm (core/scheduling/idle_callback.h). Asked below rendering and timers,
    because §5.1's note runs it when the event loop is "otherwise idle". Answers 1 when it started a period or

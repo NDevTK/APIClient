@@ -91,7 +91,8 @@
     X(SPIN_END,           "end-a-parsing-blocking-spin", ABOVE)                   \
     X(PARSE_END,          "the-end-readiness-interactive", ABOVE)                 \
     X(PARSE_SPIN,         "the-end-spin-before-a-deferred-script", ABOVE)         \
-    X(PARSE_SPIN_RENDERING, "the-end-spin-queued-a-rendering-opportunity", ABOVE) \
+    /* a frame ahead of a ready task (rendering.c's RENDERING_STARVED_MS)       */ \
+    X(RENDERING_STARVED,  "queue-a-rendering-opportunity-ahead-of-ready-tasks", ABOVE) \
     X(ROUTED_DELIVERY,    "routed-delivery", ABOVE)                               \
     X(ROUTED_NOT_MINE,    "routed-delivery-not-this-timeline", ABOVE)             \
     /* AND THE OTHER REFUSAL, WHICH IS A DIFFERENT FACT AND NOT A SHADE OF   */ \
