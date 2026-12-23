@@ -35,6 +35,7 @@ static void probes_colwrap(const char *js, Probe *tab, int *n) {
         { "n2", "30x100", "a `nowrap` column is not its sum clamped" },
         { "o2", "60x90", "an item's margin is not in its line" },
         { "p2", "30x120", "a percentage `max-height` does not resolve against a definite parent" },
+        { "q2", "100x21", "a column with room for every item is not as wide as its widest" },
     };
     const char *ch_why = NULL; int ch_tt = !!strstr(js, "\"/api/colwrap\"");
 
