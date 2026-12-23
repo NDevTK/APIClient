@@ -1,0 +1,36 @@
+/* Where a scroll container's bars are and what each shows: Blink's PaintLayerScrollableArea. Its painter
+ * (core/paint/scrollable_area_painter.h) and a person's press on a bar (core/input/scrollbar_press.h) read the same answer. */
+#ifndef ENGINE_HOST_BROWSER_CORE_PAINT_PAINT_LAYER_SCROLLABLE_AREA_H
+#define ENGINE_HOST_BROWSER_CORE_PAINT_PAINT_LAYER_SCROLLABLE_AREA_H
+
+#include <stdbool.h>
+
+#include <lexbor/dom/dom.h>
+
+#include "core/css/css_length.h"
+#include "core/paint/scrollbar_theme.h"
+
+/* One bar: its rectangle (x, y, width, height) in whole device pixels, `ratio` to a CSS one, of the coordinates its box was given
+   in; its parts, along it; and what moves its thumb. `visible` is what the box shows, in CSS pixels. Without `shown` there is
+   none. */
+typedef struct {
+    bool           shown;
+    int            frame[4];
+    ScrollbarParts parts;
+    ScrollbarThumb thumb;
+    double         visible;
+} Scrollbar;
+
+/* `bar` holds the one along the bottom, then the one down the side; `corner` is what is between two of them, or beside one of a box
+   that is resized by it, with no width where there is none. */
+typedef struct {
+    double    ratio;
+    Scrollbar bar[2];
+    int       corner[4];
+} ScrollbarSet;
+
+/* The bars of scroll container `el`, whose border box is `box` in CSS pixels, or with NULL those of the window over `doc`, whose
+   coordinates are the client's. False ("not yet") while a layout they read is deferred. */
+bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const CssPx box[4], ScrollbarSet *out);
+
+#endif

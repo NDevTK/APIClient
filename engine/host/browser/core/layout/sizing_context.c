@@ -12,8 +12,9 @@
 #include "core/timing/thread_work.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-/* The containers of context `parent` and one more. No container is in a context twice, so a job's contexts are finite by
-   construction, and a cycle through a sizing meets its own question. */
+/* The containers of context `parent` and one more. None is in a context twice for its sizing, and a trial of one is entered only
+   inside a trial of it with other bars, to measure it (core/layout/scroll_bars.h), so a job's contexts are finite by
+   construction, and a cycle through a sizing or a trial meets its own question. */
 struct ScContext {
     SizingContext parent;
     uint64_t      key;           /* a question whose answer is yes in it */
@@ -26,11 +27,11 @@ struct ScSet {
     uint64_t hash;
 };
 
-static uint64_t sc_key(const void *of, SizingKind kind) { return (uint64_t)(uintptr_t)of << 2 | (uint64_t)kind; }
+static uint64_t sc_key(const void *of, unsigned kind) { return (uint64_t)(uintptr_t)of << 3 | (uint64_t)kind; }
 static uint64_t sc_item(uint64_t key, bool in) { return key << 1 | (uint64_t)in; }
 static uint64_t sc_key_of(uint64_t item) { return item >> 1; }
-static SizingKind sc_kind(uint64_t key) { return (SizingKind)(key & 3); }
-static const void *sc_of(uint64_t key) { return (const void *)(uintptr_t)(key >> 2); }
+static unsigned sc_kind(uint64_t key) { return (unsigned)(key & 7); }
+static const void *sc_of(uint64_t key) { return (const void *)(uintptr_t)(key >> 3); }
 
 static uint64_t sc_mix(uint64_t h, uint64_t v)
 {
@@ -95,6 +96,14 @@ static bool sc_in(const SizingContexts *c, SizingContext at, uint64_t key)
     return false;
 }
 
+/* The innermost trial of `of` between contexts `at` and `base` around it, by its bars' bits, or -1. */
+static int sc_trial(const SizingContexts *c, SizingContext at, SizingContext base, const void *of)
+{
+    for (; at != base && at != 0; at = c->ctx[at - 1].parent)
+        if (sc_kind(c->ctx[at - 1].key) >= SIZING_TRIAL && sc_of(c->ctx[at - 1].key) == of) return (int)(sc_kind(c->ctx[at - 1].key) - SIZING_TRIAL);
+    return -1;
+}
+
 static uint32_t sc_context_slot(const SizingContexts *c, SizingContext parent, uint64_t key)
 {
     uint32_t i = (uint32_t)sc_mix(sc_mix(parent, key), 1) & (c->ctx_tab_cap - 1);
@@ -111,7 +120,8 @@ static SizingContext sc_enter(uint64_t key)
     uint32_t i;
 
     DCHECK(sc_of(key) != NULL, "a sizing context was entered for no container");
-    if (sc_in(c, outer, key)) return outer;
+    if (sc_kind(key) >= SIZING_TRIAL ? sc_trial(c, outer, 0, sc_of(key)) == (int)(sc_kind(key) - SIZING_TRIAL) : sc_in(c, outer, key))
+        return outer;
     if (c->nctx * 2 >= c->ctx_tab_cap) {
         c->ctx_tab = sc_table(c->ctx_tab, &c->ctx_tab_cap);
         for (i = 0; i < c->nctx; i++) c->ctx_tab[sc_context_slot(c, c->ctx[i].parent, c->ctx[i].key)] = i + 1;
@@ -130,21 +140,17 @@ SizingContext sizing_context_enter(const lxb_dom_element_t *container) { return 
 
 SizingContext sizing_context_try(const lxb_dom_node_t *of, bool x, bool y)
 {
-    const SizingContext outer = sc_held()->current;
-
-    DCHECK(!sc_in(sc_held(), outer, sc_key(of, SIZING_TRIED)), "a container was tried with bars inside a trial of it");
-    (void)sc_enter(sc_key(of, SIZING_TRIED));
-    if (x) (void)sc_enter(sc_key(of, SIZING_BAR_X));
-    if (y) (void)sc_enter(sc_key(of, SIZING_BAR_Y));
-    return outer;
+    return sc_enter(sc_key(of, SIZING_TRIAL + (x ? 1u : 0u) + (y ? 2u : 0u)));
 }
 
-void sizing_context_try_end(const lxb_dom_node_t *of, bool x, bool y, SizingContext outer)
+void sizing_context_try_end(SizingContext outer)
 {
     SizingContexts *c = sc_held();
 
-    DCHECKF(c->current != 0 && c->ctx[c->current - 1].key == sc_key(of, y ? SIZING_BAR_Y : x ? SIZING_BAR_X : SIZING_TRIED),
-            "a trial of a container's bars ended in sizing context %u, which is not the one it entered", (unsigned)c->current);
+    DCHECKF(c->current == outer || (c->current != 0 && sc_kind(c->ctx[c->current - 1].key) >= SIZING_TRIAL &&
+                                    c->ctx[c->current - 1].parent == outer),
+            "a trial of a container's bars ended in sizing context %u, which is not the one it entered from %u", (unsigned)c->current,
+            (unsigned)outer);
     c->current = outer;
 }
 
@@ -234,9 +240,24 @@ static bool sc_muted(void)
    between the two decides. */
 static bool sc_own(const SizingContexts *c, SizingContext base, uint64_t key)
 {
-    const uint64_t by = sc_kind(key) >= SIZING_BAR_X ? sc_key(sc_of(key), SIZING_TRIED) : key;
+    if (sc_kind(key) != SIZING_SIZED) return sc_trial(c, c->current, base, sc_of(key)) >= 0;
+    return sc_in(c, c->current, key) && !sc_in(c, base, key);
+}
 
-    return sc_in(c, c->current, by) && !sc_in(c, base, by);
+/* What the contexts themselves answer to `key`; false with `*in` unwritten for a bar of a container that is not tried. */
+static bool sc_answer(const SizingContexts *c, uint64_t key, bool *in)
+{
+    const unsigned kind = sc_kind(key);
+    int bars;
+
+    if (kind == SIZING_SIZED) {
+        *in = sc_in(c, c->current, key);
+        return true;
+    }
+    bars = sc_trial(c, c->current, 0, sc_of(key));
+    if (kind != SIZING_TRIED && bars < 0) return false;
+    *in = kind == SIZING_TRIED ? bars >= 0 : (bars >> (kind == SIZING_BAR_Y) & 1) != 0;
+    return true;
 }
 
 /* The innermost frame asked `key` and heard `in`. */
@@ -252,8 +273,10 @@ static void sc_note(SizingContexts *c, uint64_t key, bool in)
 static bool sc_ask(uint64_t key)
 {
     SizingContexts *c = sc_held();
-    const bool in = sc_in(c, c->current, key);
+    bool in = false;
 
+    DCHECK(sc_kind(key) <= SIZING_TRIED, "a scroll bar was asked of a sizing context, which knows it of a tried container alone");
+    (void)sc_answer(c, key, &in);
     if (!sc_muted()) sc_note(c, key, in);
     return in;
 }
@@ -265,19 +288,12 @@ bool sizing_context_tried(const lxb_dom_node_t *of, bool *x, bool *y)
 {
     const SizingContexts *c = sc_held();
 
-    if (!sc_in(c, c->current, sc_key(of, SIZING_TRIED))) return false;
-    *x = sc_in(c, c->current, sc_key(of, SIZING_BAR_X));
-    *y = sc_in(c, c->current, sc_key(of, SIZING_BAR_Y));
-    return true;
+    return sc_answer(c, sc_key(of, SIZING_BAR_X), x) && sc_answer(c, sc_key(of, SIZING_BAR_Y), y);
 }
 
-void sizing_context_bars_read(const lxb_dom_node_t *of, bool x, bool y)
+void sizing_context_bar_read(const lxb_dom_node_t *of, bool side, bool has)
 {
-    SizingContexts *c = sc_held();
-
-    if (sc_muted()) return;
-    sc_note(c, sc_key(of, SIZING_BAR_X), x);
-    sc_note(c, sc_key(of, SIZING_BAR_Y), y);
+    if (!sc_muted()) sc_note(sc_held(), sc_key(of, side ? SIZING_BAR_Y : SIZING_BAR_X), has);
 }
 
 void sizing_reads_read(SizingReads reads)
@@ -293,15 +309,26 @@ void sizing_reads_read(SizingReads reads)
     }
 }
 
+void sizing_reads_owe_bars(SizingReads reads)
+{
+    const SizingContexts *c = sc_held();
+    bool in;
+
+    for (uint32_t i = 0; i < sc_size(c, reads); i++) {
+        const uint64_t key = sc_key_of(c->item[c->set[reads - 1].at + i]);
+
+        if (sc_kind(key) >= SIZING_BAR_X && !sc_answer(c, key, &in)) scroll_bars_owe(sc_of(key), sc_kind(key) == SIZING_BAR_Y);
+    }
+}
+
 /* Whether the current context answers the question of `item` as `item` has it. */
 static bool sc_holds(const SizingContexts *c, uint64_t item)
 {
     const uint64_t key = sc_key_of(item);
-    bool x, y;
+    bool in;
 
-    if (sc_kind(key) < SIZING_BAR_X) return sc_in(c, c->current, key) == ((item & 1) != 0);
-    if (!sizing_context_tried(sc_of(key), &x, &y) && !scroll_bars_found(sc_of(key), &x, &y)) return false;
-    return (sc_kind(key) == SIZING_BAR_X ? x : y) == ((item & 1) != 0);
+    if (!sc_answer(c, key, &in) && !scroll_bars_found(sc_of(key), sc_kind(key) == SIZING_BAR_Y, &in)) return false;
+    return in == ((item & 1) != 0);
 }
 
 bool sizing_reads_hold(SizingReads reads)
@@ -325,12 +352,11 @@ SizingReads sizing_reads_now(void)
         for (int k = 0; k < 2; k++)
             for (uint32_t i = 0; i < sc_size(c, of[k]); i++) {
                 const uint64_t item = c->item[c->set[of[k] - 1].at + i], key = sc_key_of(item);
-                bool x, y, in = (item & 1) != 0;
+                bool in = (item & 1) != 0;
 
                 /* What it entered itself and has left decides nothing of the context it is in now. */
                 if (k != 0 && !sc_own(c, f->base, key)) continue;
-                if (sc_kind(key) < SIZING_BAR_X) in = sc_in(c, c->current, key);
-                else if (sizing_context_tried(sc_of(key), &x, &y)) in = sc_kind(key) == SIZING_BAR_X ? x : y;
+                (void)sc_answer(c, key, &in);
                 out = sc_with(c, out, sc_item(key, in));
             }
     }

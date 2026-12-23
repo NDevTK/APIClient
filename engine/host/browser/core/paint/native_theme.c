@@ -19,17 +19,6 @@ void native_theme_part_size(NativeThemePart part, CssPx *width, CssPx *height)
         *width = css_px(13.0);
         *height = css_px(13.0);
         return;
-    case NATIVE_THEME_PART_SCROLLBAR_VERTICAL_TRACK:
-        /* GetVerticalScrollbarButtonSize's 15x14 with its height taken to 0; NativeThemeAura keeps the width
-           where overlay scrollbars are off, as on desktop Linux. */
-        *width = css_px(15.0);
-        *height = css_px(0.0);
-        return;
-    case NATIVE_THEME_PART_SCROLLBAR_VERTICAL_TRACK_THIN:
-        /* css-scrollbars-1 §3's `thin`, as Chrome 159.0.8154.112 draws it on desktop Linux. */
-        *width = css_px(10.0);
-        *height = css_px(0.0);
-        return;
     case NATIVE_THEME_PART_SCROLLBAR_UP_ARROW:
         /* GetVerticalScrollbarButtonSize's 15x14. */
         *width = css_px(15.0);
