@@ -11,6 +11,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
+#include "core/display_lock/display_lock.h"
 #include "core/layout/layout_job.h"   /* the job the out-of-view question is read on */
 #include "quickjs.h"
 #include "quickjs-step.h"
@@ -1211,6 +1212,8 @@ static bool io_update_target(JSContext *ctx, IoUpdateRun *run, LayoutJobDrive *d
     layout_job_served_begin(&served, IO_ASKER);
     if (!skipped && rootn != NULL && rootn->type == LXB_DOM_NODE_TYPE_ELEMENT && !io_in_containing_chain(tn, rootn))
         skipped = true;                                                   /* step 2.2.6 */
+    /* css-contain-2 §4.5, 1: skipped contents "are never intersecting the intersection root". */
+    if (!skipped && display_lock_over(tn, false) != NULL) skipped = true;
     if (!skipped) {
         target_rect = io_bounding_box(tn);                                /* step 2.2.7 */
         /* step 2.2.8, and step 2.2.11's isIntersecting: "true if targetRect and rootBounds intersect or are
@@ -2333,6 +2336,44 @@ JSValue intersection_observer_new(JSContext *ctx, JSValueConst callback, const c
     io_push(rootctx, list, JS_DupValue(ctx, obj));
     JS_FreeValue(rootctx, list);
     return obj;
+}
+
+/* `r` with `x` more at each end across and `y` down. */
+static IoRect io_outset(IoRect r, CssPx x, CssPx y)
+{
+    return (IoRect){ css_px_sub(r.x, x), css_px_sub(r.y, y), css_px_add(r.w, css_px_add(x, x)), css_px_add(r.h, css_px_add(y, y)) };
+}
+
+bool intersection_observer_near_ask(JSContext *docctx, lxb_dom_element_t *el, double share, LayoutJobDrive *d, bool *near)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el), *doc = lxb_dom_interface_node(n->owner_document);
+    lxb_dom_element_t *c;
+    LayoutJobServed served;
+    IoRect view, box, r;
+    CssPx x, y, unused;
+    size_t links;
+    bool hit = true;
+
+    *near = false;
+    if (!viewport_exists(docctx)) return true;
+    if (!scroll_bars_window_extent_ask(doc, false, &unused) || !scroll_bars_window_extent_ask(doc, true, &unused) ||
+        !io_target_ask(n, doc, d, &links))
+        return false;
+    thread_work_charge(THREAD_WORK_DOM_WALK, links);
+    if (!element_view_has_box(n)) return true;
+    layout_job_served_begin(&served, IO_ASKER);
+    view = io_viewport_rect(docctx);
+    x = css_px_scale(view.w, share);
+    y = css_px_scale(view.h, share);
+    box = r = io_bounding_box(n);
+    for (c = used_value_containing_block_link(el).element; hit && c != NULL; c = used_value_containing_block_link(c).element)
+        if (scroll_container_content_clip_is(c))
+            hit = io_clip(&r, io_outset(io_clip_rect(c), x, y), scroll_container_content_clip_axis_is(c, false),
+                          scroll_container_content_clip_axis_is(c, true));
+    hit = hit && io_clip(&r, io_outset(view, x, y), true, true);
+    *near = hit && (css_px_mul(box.w, box.h).px == 0 || css_px_mul(r.w, r.h).px > 0);
+    layout_job_served_end(&served);
+    return true;
 }
 
 /* §2.4's `(Element or Document)?` — the union's NARROWING, beside the class the brand is stated with. Both arms

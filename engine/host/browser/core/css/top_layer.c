@@ -30,6 +30,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/css/top_layer.h"
+#include "core/display_lock/display_lock.h"
 #include "core/dom/node.h"
 
 /* The two sets' slot keys — Symbols, so neither set is a string property of this engine's invention sitting on
@@ -180,6 +181,7 @@ void top_layer_add(JSContext *ctx, JSValueConst el)
         tl_remove(ctx, pending, el);
     }
     tl_append(ctx, layer, el);                                                 /* step 3 */
+    display_lock_reveal(node_of(el));
     /* Step 4 is the UA !important `overlay: auto` rule. It is the latch this component's header describes: its
        one observable effect is on step 1 of process-top-layer-removals below, which asks it there of the
        parser that owns the answer rather than of a second copy of this membership. */

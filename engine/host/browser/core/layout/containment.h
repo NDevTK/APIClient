@@ -1,10 +1,8 @@
 /* css-contain-2 §3 "Types of Containment": which containment types are in effect on an element's principal
- * box. The computed `contain` (core/css/css_computed_value.h's `css_computed_contain`) and the containment a
- * computed `container-type` applies name the types the author asked for; each type's section then lists the boxes on which it "has no effect", and this component
- * applies those lists, so every reader asks whether a type is in effect rather than what was declared.
- *
- * Style containment (§3.4) is not answered here: it scopes counters and quote depth, and
- * core/layout/counters_attachment_context.c crashes on it where it would scope a counter. */
+ * box. The computed `contain` (core/css/css_computed_value.h's `css_computed_contain`), the containment a
+ * computed `container-type` applies and what §4's content-visibility turns on (core/display_lock/display_lock.h) name
+ * the types; each type's section then lists the boxes on which it "has no effect", and this component
+ * applies those lists, so every reader asks whether a type is in effect rather than what was declared. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_CONTAINMENT_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_CONTAINMENT_H
 
@@ -12,9 +10,16 @@
 
 #include <lexbor/dom/dom.h>
 
+#include "core/css/css_length.h"
+
 /* §3.1 "Size Containment": `el`'s box is a size containment box, whose intrinsic sizes in both axes are
    "determined as if the element had no content". */
 bool containment_size(lxb_dom_element_t *el);
+
+/* Whether size containment would take effect on `el` were it declared. */
+bool containment_size_applies(lxb_dom_element_t *el);
+/* css-sizing-4 §5.1: `el`, a size containment box on this physical axis, has an explicit intrinsic inner size, `*out`. */
+bool containment_intrinsic_size(lxb_dom_element_t *el, bool vertical, CssPx *out);
 
 /* §3.2 "Inline-Size Containment" or §3.1: `el`'s inline-axis intrinsic sizes are determined as if it had no
    content. True wherever `containment_size` is. */
@@ -28,6 +33,9 @@ bool containment_query_container_formatting_context(lxb_dom_element_t *el);
    context and both positioning containing blocks, creates a stacking context, has no baseline for anything
    outside it, and its overflow is ink overflow where `overflow` is `visible` or `clip`. */
 bool containment_layout(lxb_dom_element_t *el);
+
+/* §3.4 "Style Containment" is on `el`, which generates a box: counters and quotes below it are its own. */
+bool containment_style(lxb_dom_element_t *el);
 
 /* §3.5 "Paint Containment": `el`'s box is a paint containment box. Its contents are clipped to its overflow
    clip edge, and it establishes an independent formatting context and both positioning containing blocks and

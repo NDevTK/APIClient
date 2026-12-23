@@ -22,6 +22,7 @@
 #include "quickjs-step.h"
 #include "core/agent_state.h"
 #include "core/css/pseudo_state_change.h"
+#include "core/display_lock/display_lock.h"
 #include "core/rendering/visual_update.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
@@ -439,7 +440,8 @@ static bool el_is_focusable_area(JSContext *ctx, JSValueConst el)
     if (sr && shadow_root_flag(ctx, sr, SHADOW_ROOT_DELEGATES_FOCUS)) return false;
     if (html_form_control_is_disabled(ctx, el)) return false;   /* not actually disabled */
     if (node_is_inert(ctx, n)) return false;
-    return element_view_has_box(n);
+    /* css-contain-2 §4: what `content-visibility: hidden` skips is not "selectable or focusable"; what `auto` skips is. */
+    return element_view_has_box(n) && display_lock_over(n, true) == NULL;
 }
 
 /* Sequentially focusable: a focusable area whose tabindex value is not negative. */
@@ -1407,6 +1409,7 @@ static int focus_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSV
                        frame's document already had focused. */
                     navigation_set_focus_changed(realm, true);
                     focused_area_designate(realm, kind == FA_VIEWPORT ? JS_NULL : entry, s->visible);
+                    if (kind == FA_ELEMENT) display_lock_reveal(n);
                     if (kind == FA_ELEMENT && (html_form_is_textarea(n) || text_control_selection_has_cursor(n)))
                         selection_change_enter_control(realm, n);
                     else if (kind == FA_ELEMENT && html_element_is_editing_host(lxb_dom_interface_element(n)))
