@@ -956,13 +956,13 @@ impl EngineProcess {
         })
     }
 
-    /// Whether a move handed still waits for its document's next task; between steps, after `qjs_begin`.
-    pub fn qjs_person_move_waiting(&mut self) -> Result<bool, EngineFailure> {
-        match self.i32_call(Call::PersonMoveWaiting)? {
+    /// Whether a move or a wheel handed still waits for its turn; between steps, after `qjs_begin`.
+    pub fn qjs_person_gathered_waiting(&mut self) -> Result<bool, EngineFailure> {
+        match self.i32_call(Call::PersonGatheredWaiting)? {
             0 => Ok(false),
             1 => Ok(true),
             v => Err(EngineFailure(format!(
-                "qjs_person_move_waiting answered {v}, neither yes nor no"
+                "qjs_person_gathered_waiting answered {v}, neither yes nor no"
             ))),
         }
     }
