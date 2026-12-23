@@ -331,6 +331,13 @@ void display_list_seal(DisplayList *dl)
         dl->tile = v;
         dl->tile_cap = dl->tile_n;
     }
+    if (dl->effect_n < dl->effect_cap) {
+        FilterEffect *v = dl->effect_n ? lexbor_realloc(dl->effect, dl->effect_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->effect_n == 0, "a display list could not give back its spare effect capacity");
+        if (dl->effect_n == 0) lexbor_free(dl->effect);
+        dl->effect = v;
+        dl->effect_cap = dl->effect_n;
+    }
     if (dl->rrect_n < dl->rrect_cap) {
         DisplayRRect *v = dl->rrect_n ? lexbor_realloc(dl->rrect, dl->rrect_n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->rrect_n == 0, "a display list could not give back its spare rounded clip capacity");
