@@ -17,6 +17,7 @@
 #include "core/events/event_target.h"
 #include "core/events/listener_act.h"
 #include "core/frame/window_proxy.h"
+#include "core/html/activation_address.h"
 #include "core/html/html_form.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/input_value.h"
@@ -408,6 +409,7 @@ struct ListenerActWalk {
     char *act, *key;
     bool compiles;             /* the walk stops at a handler to compile, rather than passing it */
     char *compile_type;        /* its type, where it stopped at one */
+    bool activates;            /* it stopped at an element to click for its activation behaviour */
 };
 
 static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
@@ -472,6 +474,26 @@ JSContext *listener_act_walk_realm(const ListenerActWalk *w) { return w->ctx; }
 
 bool listener_act_walk_done(const ListenerActWalk *w) { return w->done; }
 
+/* A person's click on `u` for its activation behaviour alone, where the attacker writes the address it navigates to. */
+static bool act_walk_activation(ListenerActWalk *w, lxb_dom_node_t *u)
+{
+    char *loc, *act, *key;
+
+    if (!w->compiles || u->type != LXB_DOM_NODE_TYPE_ELEMENT ||
+        !activation_address_is_attackers(w->ctx, lxb_dom_interface_element(u)) || !(loc = node_locator(w->ctx, u, w->doc)))
+        return false;
+    act = click_key(loc);
+    key = click_key(loc);
+    free(loc);
+    if (w->skip(w->arg, JS_UNDEFINED, act, key)) { free(act); free(key); return false; }
+    w->fn = node_wrap(w->ctx, u);
+    CHECK(!JS_IsException(w->fn), "listener act: OOM wrapping an element to click");
+    w->act = act;
+    w->key = key;
+    w->activates = true;
+    return true;
+}
+
 static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
                           bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key), void *arg,
                           JSValue *fn, char **key, char **act)
@@ -496,6 +518,7 @@ static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
         w->u = u;
         w->read++;
         if (JS_IsObject(wrap)) found = event_target_listeners_each(w->ctx, target = wrap, act_walk_visit, w);
+        if (!found) found = act_walk_activation(w, u);
     }
     if (!found && w->next) {
         thread_work_charge(THREAD_WORK_DOM_WALK, w->read);
@@ -522,7 +545,7 @@ static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
     *act = w->act;
     w->fn = JS_UNDEFINED;
     w->key = w->act = NULL;
-    return found;
+    return w->activates ? LISTENER_ACT_ACTIVATE : found;
 }
 
 void listener_act_walk_free(ListenerActWalk *w)
@@ -647,4 +670,12 @@ char *listener_act_target_locator(JSContext *ctx, lxb_dom_node_t *n)
     loc = target_locator_read(ctx, n);
     thread_work_analysis_end(&span);
     return loc;
+}
+
+char *listener_act_click(JSContext *ctx, lxb_dom_node_t *n)
+{
+    char *loc = listener_act_target_locator(ctx, n), *act = loc ? click_key(loc) : NULL;
+
+    free(loc);
+    return act;
 }

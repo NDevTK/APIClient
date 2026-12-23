@@ -18,6 +18,7 @@
 #include "quickjs-step.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/solve.h"
 #include "solver/concolic.h"   /* the flattening forks over an unknown option */
 #include "core/dom/abort.h"
 #include "core/events/current_event.h"  /* DOM §2.3's `event`, which inner invoke writes */
@@ -79,6 +80,9 @@ static JSValue g_handler_marker;
    engine-made record with the source body under this private symbol. A page cannot forge the key, so no page
    value is ever taken for a body and compiled. */
 static JSValue g_uncompiled_key;
+/* The attacker's text of an uncompiled handler and of the function compiled from it (handler_attacker_text): its
+   concolic value, or in a candidate's world the String that holds the payload. */
+static JSValue g_attacker_text_key;
 /* Called when a handler IDL attribute is set (event_target_set_handler_hook). */
 static void (*g_handler_set_hook)(JSContext *ctx, JSValueConst target, const char *name);
 /* The questions HTML §8.1.8.1 asks of the DOM and HTML layers (event_target_set_handler_terms). */
@@ -140,8 +144,9 @@ void event_target_init(JSContext *ctx)
     g_handler_key = JS_NewPrivateSymbol(ctx, "eventHandlers");
     g_handler_marker = JS_NewObject(ctx);
     g_uncompiled_key = JS_NewPrivateSymbol(ctx, "internalRawUncompiledHandler");
+    g_attacker_text_key = JS_NewPrivateSymbol(ctx, "attackerText");
     CHECK(!JS_IsException(g_handler_key) && !JS_IsException(g_handler_marker) &&
-          !JS_IsException(g_uncompiled_key),
+          !JS_IsException(g_uncompiled_key) && !JS_IsException(g_attacker_text_key),
           "the event-handler key, marker or uncompiled-handler brand allocation failed");
     g_ready = 1;
     {
@@ -174,6 +179,7 @@ void event_target_init(JSContext *ctx)
     agent_state_value("event_target", &g_handler_key, "HTML §8.1.8.1's handler-map key");
     agent_state_value("event_target", &g_handler_marker, "HTML §8.1.8.1's handler placeholder in a listener list");
     agent_state_value("event_target", &g_uncompiled_key, "HTML §8.1.8.1's internal raw uncompiled handler brand");
+    agent_state_value("event_target", &g_attacker_text_key, "the attacker's text of an inline handler");
     agent_state_class("event_target", &g_et_class, "§2.7's interface prototype slot and brand");
     agent_state_id("event_target", &g_add_stepid, "§2.7's addEventListener machine");
     agent_state_id("event_target", &g_remove_stepid, "§2.7's removeEventListener machine");
@@ -348,7 +354,8 @@ void event_target_set_handler_terms(const EventHandlerTerms *terms)
            "the agent lands on");
     DCHECK(terms->is_body_or_frameset != NULL && terms->node_document_is_active != NULL &&
            terms->node_document_global != NULL && terms->is_element != NULL &&
-           terms->node_document != NULL && terms->form_owner != NULL && terms->scripts_refused != NULL,
+           terms->node_document != NULL && terms->form_owner != NULL && terms->scripts_refused != NULL &&
+           terms->element_of != NULL,
            "half of §8.1.8.1's defined terms were registered — determine the target's steps 1, 3 and 4 are one "
            "algorithm, and a host that can say an element is a body but not whether its node document is "
            "active would delegate a handler to a Window that its own step 3 forbids reaching; get the current "
@@ -391,6 +398,7 @@ void event_target_free(JSRuntime *rt)
     JS_FreeValueRT(rt, g_handler_key);
     JS_FreeValueRT(rt, g_handler_marker);
     JS_FreeValueRT(rt, g_uncompiled_key);
+    JS_FreeValueRT(rt, g_attacker_text_key);
     /* Last, because it nulls the slots asserted above. Each realm's prototype goes with its realm. */
     agent_state_undo("event_target");
 }
@@ -1416,6 +1424,47 @@ static JSValue handler_map(JSContext *ctx, JSValueConst target, int create)
     return map;
 }
 
+/* The attacker's text (g_attacker_text_key) of `h`, an uncompiled handler or a compiled one; owned, JS_UNDEFINED for
+   none. */
+static JSValue handler_attacker_text(JSContext *ctx, JSValueConst h)
+{
+    JSValue v;
+    JSAtom k;
+
+    if (!JS_IsObject(h)) return JS_UNDEFINED;
+    k = JS_ValueToAtom(ctx, g_attacker_text_key);
+    CHECK(k != JS_ATOM_NULL, "an inline handler: OOM reading its attacker's text");
+    if (JS_GetOwnSlot(ctx, &v, h, k) <= 0) v = JS_UNDEFINED;
+    JS_FreeAtom(ctx, k);
+    return v;
+}
+
+/* Records `text` (consumed) as `h`'s; JS_UNDEFINED records nothing. */
+static void handler_set_attacker_text(JSContext *ctx, JSValueConst h, JSValue text)
+{
+    JSAtom k;
+
+    if (JS_IsUndefined(text)) return;
+    k = JS_ValueToAtom(ctx, g_attacker_text_key);
+    CHECK(k != JS_ATOM_NULL && JS_DefinePropertyValue(ctx, h, k, text, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) >= 0,
+          "an inline handler: OOM recording its attacker's text");
+    JS_FreeAtom(ctx, k);
+}
+
+/* What the attacker writes of a handler attribute's value: `unknown` where a declared source is its root, or the bytes
+   where they hold the running candidate's payload. Owned; JS_UNDEFINED for the page's own text. */
+static JSValue attribute_attacker_text(JSContext *ctx, const char *body, size_t body_n, JSValueConst unknown)
+{
+    const char *payload = solve_candidate_payload(), *root = concolic_is(unknown) ? concolic_root_c(unknown) : NULL;
+    JSValue v;
+
+    if (root && concolic_root_declared_sources(root) > 0) return JS_DupValue(ctx, unknown);
+    if (!payload || !memmem(body, body_n, payload, strlen(payload))) return JS_UNDEFINED;
+    v = JS_NewStringLen(ctx, body, body_n);
+    CHECK(!JS_IsException(v), "an inline handler: OOM reading its attacker's text");
+    return v;
+}
+
 /* A new internal raw uncompiled handler (HTML §8.1.8.1) holding `body`. Owned, or JS_EXCEPTION.
 
    It carries no location, which only the report of step 3.7.3 would read. The attribute change steps would supply
@@ -1553,6 +1602,7 @@ typedef struct {
     JSValue       carrier;
     JSValue       accepted;
     JSValue       syntax_error;
+    JSValue       attacker;       /* handler_attacker_text of the handler compiled, until the function has it */
     ScriptCompile sc;
 } EhCompile;
 
@@ -1564,6 +1614,7 @@ static void eh_compile_init(EhCompile *c)
     c->carrier = JS_UNDEFINED;
     c->accepted = JS_UNDEFINED;
     c->syntax_error = JS_UNDEFINED;
+    c->attacker = JS_UNDEFINED;
     script_compile_init(&c->sc);
 }
 
@@ -1572,6 +1623,7 @@ static void eh_compile_visit(JSContext *ctx, EhCompile *c, JSStepVisit *v)
     v->val(ctx, &c->carrier);
     v->val(ctx, &c->accepted);
     v->val(ctx, &c->syntax_error);
+    v->val(ctx, &c->attacker);
     script_compile_visit(ctx, &c->sc, v);
 }
 
@@ -1639,6 +1691,23 @@ static int handler_current_run(JSContext *ctx, EhCompile *c, JSValueConst target
         }
         c->stage = 0;
         parsable = !JS_IsException(probe);
+        if (!parsable) {
+            JSValue unknown = handler_attacker_text(ctx, h);
+
+            /* The attacker writes the text, so whether it parses is not its display's to say: the handler stands with
+               an empty body, and what its text can be is asked where it runs (handler_announce). */
+            if (concolic_is(unknown)) {
+                JSAtom k = JS_ValueToAtom(ctx, g_uncompiled_key);
+
+                CHECK(k != JS_ATOM_NULL && JS_SetProperty(ctx, h, k, JS_NewString(ctx, "")) >= 0,
+                      "an inline handler: OOM standing an unknown body empty");
+                JS_FreeAtom(ctx, k);
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                parsable = true;
+                probe = JS_UNDEFINED;
+            }
+            JS_FreeValue(ctx, unknown);
+        }
         if (parsable) {
             JS_FreeValue(ctx, probe);
             JS_FreeValue(ctx, c->accepted);
@@ -1787,6 +1856,8 @@ static int handler_compile_run(JSContext *ctx, EhCompile *c, uint8_t *cphase, JS
            dispatchEvent runs first reads that realm's globals. */
         src = handler_source(ctx, body, five, layers, &n);
         JS_FreeValue(ctx, body);
+        DCHECK(JS_IsUndefined(c->attacker), "a handler's compile left its attacker's text to the next one");
+        c->attacker = handler_attacker_text(ctx, h);
         /* Step 3.9's OrdinaryFunctionCreate, performed as a global program whose completion value is the function.
            A global program compiles no string on the page's behalf (ECMA-262 §19.2.1.2
            "HostEnsureCanCompileStrings"), so an inline handler is not reported as a code-execution sink.
@@ -1817,6 +1888,8 @@ static int handler_compile_run(JSContext *ctx, EhCompile *c, uint8_t *cphase, JS
                   "accepted, and everything else in this source is fixed text this file wrote over a carrier "
                   "it built, so the two parses cannot disagree about one body");
             JS_FreeValue(ctx, in);   /* no request was issued to consume it */
+            JS_FreeValue(ctx, c->attacker);
+            c->attacker = JS_UNDEFINED;
             JS_ThrowInternalError(ctx, "HTML §8.1.8.1 step 3.9's compile failed on a body step 3.7 accepted");
             return -1;
         }
@@ -1838,6 +1911,8 @@ static int handler_compile_run(JSContext *ctx, EhCompile *c, uint8_t *cphase, JS
         return r;
     if (r < 0) {
         c->stage = 0;
+        JS_FreeValue(ctx, c->attacker);
+        c->attacker = JS_UNDEFINED;
         return -1;
     }
     c->stage = 0;
@@ -1846,6 +1921,8 @@ static int handler_compile_run(JSContext *ctx, EhCompile *c, uint8_t *cphase, JS
            "parenthesised FunctionExpression, under any scope heads step 3.9 asked for, and a program's "
            "completion value is its last ExpressionStatement's whether or not that statement is inside a "
            "`with` body, so anything else means a second source element got in");
+    handler_set_attacker_text(ctx, fn, c->attacker);
+    c->attacker = JS_UNDEFINED;
     /* Step 3.12. The callback context, step 3.6's settings object, is not stored, because nothing reads it. */
     {
         JSValue map = handler_map(ctx, target, 0);
@@ -1935,6 +2012,30 @@ JSValue *event_target_handler_compile_flow(JSContext *ctx, JSValueConst target, 
     JS_FreeValue(ctx, t);
     JS_FreeValue(ctx, fn);
     return base;
+}
+
+uint64_t event_target_handler_attacker_name(JSContext *ctx, JSValueConst fn)
+{
+    JSValue text = handler_attacker_text(ctx, fn);
+    bool is = !JS_IsUndefined(text);
+
+    JS_FreeValue(ctx, text);
+    return is ? UINT64_C(0x61747461636b6572) : 0;   /* no body's locator is this text's bytes but by collision */
+}
+
+/* An inline handler about to run is a program compiled from its attribute's text, so an attacker's text there is a
+   JS-context sink: announced here, where the event that runs it is on the path, and not at the attribute's write or at
+   the compile, which need none.
+   Named residual. Not covered: page code calling `el.onclick()` itself, which passes no dispatch. Next diff builds: the
+   announcement in the function's own call (a program call hook). Absence shows as: no search over an attribute the
+   attacker writes whose handler only the page calls. */
+static void handler_announce(JSContext *ctx, JSValueConst fn, JSValueConst target, int index)
+{
+    JSValue text = handler_attacker_text(ctx, fn);
+
+    if (!JS_IsUndefined(text))
+        solve_eval_sink_of(ctx, text, solve_write_site_of(ctx, g_handler_terms->element_of(ctx, target), EH_NAME[index]));
+    JS_FreeValue(ctx, text);
 }
 
 char *event_target_handler_text(JSContext *ctx, JSValueConst fn)
@@ -2223,6 +2324,12 @@ int event_target_handler_attribute_index(const char *name, size_t name_len)
     return -1;
 }
 
+const char *event_target_handler_attribute_name(int index)
+{
+    DCHECK(index >= 0 && index < EH_COUNT, "an event handler content attribute's name was asked for no row");
+    return EH_NAME[index];
+}
+
 /* Whether some element has `name` as an event handler content attribute. Not every row of EVENT_HANDLERS is one:
    `onreadystatechange` and `onloadend`, among others, are IDL attributes of interfaces that are not elements. */
 bool event_target_is_handler_attribute(const char *name)
@@ -2266,7 +2373,7 @@ void event_target_deactivate_handler(JSContext *ctx, JSValueConst target, int in
 }
 
 void event_target_set_uncompiled_handler(JSContext *ctx, JSValueConst target, int index,
-                                         const char *body, size_t body_n)
+                                         const char *body, size_t body_n, JSValueConst unknown)
 {
     JSValue map, rec;
 
@@ -2280,6 +2387,7 @@ void event_target_set_uncompiled_handler(JSContext *ctx, JSValueConst target, in
     if (!JS_IsObject(map)) { JS_FreeValue(ctx, map); return; }
     rec = uncompiled_new(ctx, body, body_n);
     if (JS_IsException(rec)) { JS_FreeValue(ctx, map); return; }
+    handler_set_attacker_text(ctx, rec, attribute_attacker_text(ctx, body, body_n, unknown));
     /* Step 5.5, which replaces whatever the entry held, a callback included. */
     JS_SetPropertyStr(ctx, map, EH_TYPE[index], rec);
     /* Step 5.6. */
@@ -3291,6 +3399,7 @@ compile_handler:
                     JS_FreeValue(ctx, s->lcb);
                     s->lcb = compiled;
                 }
+                handler_announce(ctx, s->lcb, s->cur, s->eh_index);
                 fn = JS_DupValue(ctx, s->lcb);
                 goto resume_listener;
             }

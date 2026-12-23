@@ -65,7 +65,7 @@ typedef enum {
        listener's later event, whose body an earlier drive called, else `first`. */
     RECIPE_DRIVE = 'O',
     /* A by kind document target detail after readiness: an act a person performed in the window presenting the session
-       (`by` is `person`), one the tool performed for the victim (`tool`: a scroll, a close request, an activation,
+       (`by` is `person`), one the tool performed for the victim (`tool`: a scroll, a click, a close request, an activation,
        which is HTML §6.4.2 Processing model's activation notification steps for the document's Window), or
        the attacker's own (`attacker`: opening the page's address again), in performed order. `kind` is the act's event
        (RECIPE_ACT_KINDS); `document` the document it targets, by its creation path below the seed (as `O`'s); `target`
@@ -105,7 +105,7 @@ typedef enum {
    each by its party, of its kind, at its target and with its detail, and no other act. A replay performs each act
    at the first task boundary where its due point holds and its target exists (solver/engine.c's
    engine_replayed_act), the tool's activation at its Window's first read of activation state where its due point
-   holds (core/html/user_activation.c), and the tool performs no scroll, close request or open the recipe does not
+   holds (core/html/user_activation.c), and the tool performs no scroll, click, close request or open the recipe does not
    state. A recorded answer the replay never asks is a premise that failed, so the run is new exploration and is
    never stated as resumed; a question the recipe does not answer forks as any question does; an anchor that never
    occurs is stated by name.
@@ -127,7 +127,7 @@ typedef struct { uint64_t locator; char *doc; bool again; } RecipeDrive;
 typedef struct { char *by, *kind, *doc, *target, *detail, *after, *readiness; } RecipeAct;
 /* The act kinds an `A` entry names, space-separated. */
 #define RECIPE_ACT_KINDS                                                                                        \
-    "move press release pointer-leave wheel key command scroll close-request activation traverse fragment navigate quit leave resize view-state open unload-prompt"
+    "move press release pointer-leave wheel key command scroll click close-request activation traverse fragment navigate quit leave resize view-state open unload-prompt"
 
 typedef struct { int frames; uint64_t path; uint32_t end; } RecipeWrite;   /* `frames` 0 for none */
 typedef struct { char *key; int arm; } RecipeAnswer;

@@ -3,6 +3,8 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_INPUT_INPUT_HIT_TEST_H
 #define ENGINE_HOST_BROWSER_CORE_INPUT_INPUT_HIT_TEST_H
 
+#include <stdbool.h>
+
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/layout/hit_test.h"
@@ -20,5 +22,7 @@ void input_hit_test_visit(JSContext *ctx, InputHitTest *h, JSStepVisit *v);
    it rests or forks, and 0 once `*target` is the element the pointer is over, a new reference, or JS_NULL where the
    document has no root element. */
 int input_hit_test_run(JSContext *ctx, JSStepHdr *hdr, InputHitTest *h, double x, double y, JSValue *target);
+/* The same machine for whether a person could point at `el` at all (hit_test_begin_anywhere): 0 once `*reachable` says. */
+int input_hit_test_reaches_run(JSContext *ctx, JSStepHdr *hdr, InputHitTest *h, JSValueConst el, bool *reachable);
 
 #endif

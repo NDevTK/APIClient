@@ -3,6 +3,7 @@
 #include "core/scripting.h"   /* §8.1.4.4's check if we can run script, asserted at a script element's row */
 #include "core/eventsource/event_source.h"
 #include "core/dom/document_name_index.h"   /* the name index recounted at a session's close */
+#include "core/html/activation_address.h"
 #include "core/events/listener_act.h"   /* the user act a driven listener is reached by, stated by a PoC */
 #include "core/html/input_value.h"      /* the person typing into a text control, a drive's typing act */
 #include "core/clipboard/data_transfer.h"   /* a drop act's drag data store */
@@ -9297,6 +9298,20 @@ static int engine_orphan_claim_open(void) {
    nobody claimed is held instead (engine_orphan_hold). Answers the mark to raise (quickjs.h's JSOrphanBornFn). */
 static int engine_orphan_hold(JSContext *ctx, JSValueConst fn);
 /* How many drives `f`'s path has called. */
+/* The names a drive's member is recorded and claimed by: JS_OrphanHash's of its body and JS_OrphanClosureName's of the
+   closure, but one name of its own for an inline handler whose text the attacker writes, whose bytes no two worlds
+   share. */
+static uint64_t engine_body_name(JSContext *ctx, JSValueConst fn) {
+    uint64_t own = event_target_handler_attacker_name(ctx, fn);
+
+    return own ? own : JS_OrphanHash(ctx, fn);
+}
+static uint64_t engine_closure_name(JSContext *ctx, JSValueConst fn) {
+    uint64_t own = event_target_handler_attacker_name(ctx, fn);
+
+    return own ? own : JS_OrphanClosureName(ctx, fn);
+}
+
 static int engine_drives_called(const Flow *f) {
     return f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
 }
@@ -9310,7 +9325,7 @@ static int engine_orphan_born(JSContext *ctx, JSValueConst fn, int argc, void *o
         /* The locator is this codebase's composition over page bytes, so its well-formedness is ours to assert:
            solver/cold.c refuses the same reserved value on the way in, and the ends must agree or a claim could
            never match. */
-        DCHECK(JS_OrphanHash(ctx, fn) != 0,
+        DCHECK(engine_body_name(ctx, fn) != 0,
                "a body this runtime has just built names itself with the value the cold tier writes to mean 'not a "
                "drive' — solver/cold.c refuses that locator when it reads a residue, so a claim could never match "
                "this body and the fold that produced it has collided with the one reserved answer");
@@ -9456,7 +9471,7 @@ static void engine_orphan_claim_lost(const Flow *f) {
 
 static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc) {
     /* A member a take minted is named by its closure, a listener act's by its body (engine_drive_named). */
-    const uint64_t body = JS_OrphanHash(ctx, fn), hash = JS_OrphanClosureName(ctx, fn);
+    const uint64_t body = engine_body_name(ctx, fn), hash = engine_closure_name(ctx, fn);
     Flow *fl;
     int i, open = 0, n = 0;
     uint32_t doc = 0;
@@ -9734,24 +9749,28 @@ static JSValue engine_attacker_drop_event(JSContext *ctx, uint64_t hash, int pos
     return ev;
 }
 
+/* A person's press and release at the element `target` of `realm`'s document (mouse_event_manager_click_new), as a call
+   frame. */
+static JSValue *engine_click_at(JSContext *ctx, JSContext *realm, JSValueConst target) {
+    JSValue click = mouse_event_manager_click_new(realm), *base = JS_FlowNewCall(ctx, click, JS_UNDEFINED, 1, &target, false);
+
+    CHECK(base != NULL, "engine: a click act's call frame could not be allocated");
+    JS_FreeValue(ctx, click);
+    return base;
+}
 /* A person's click on the target of the click listener `fn`: the trusted pointer and mouse events a click fires
    there and the click's activation behaviour (core/input/mouse_event_manager.h), run as this flow's call, so every
    listener on the path runs in capture, target and bubble order. */
 static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
     JSContext *realm = engine_listener_realm(ctx, fn);   /* where its act was read */
-    JSValue view, target = listener_act_target(realm, fn, &view), click, *base;
-    JSValueConst argv[1];
+    JSValue view, target = listener_act_target(realm, fn, &view), *base;
 
     DCHECK(JS_IsObject(target),
            "a click act's listener is held by no node of the world its call is built in, or by a node no "
            "element's event path reaches (a Document with no document element, a node that is not an element, "
            "Document or shadow root) — the act was read from that world's registrations, so the walk offered a "
            "click no person's pointer can perform there, and must not offer one where no element reaches it");
-    click = mouse_event_manager_click_new(realm);
-    argv[0] = target;
-    base = JS_FlowNewCall(ctx, click, JS_UNDEFINED, 1, argv, false);
-    CHECK(base != NULL, "engine: a click act's call frame could not be allocated");
-    JS_FreeValue(ctx, click);
+    base = engine_click_at(ctx, realm, target);
     JS_FreeValue(ctx, target);
     JS_FreeValue(ctx, view);
     return base;
@@ -10005,7 +10024,7 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, OrphanCallAt where) {
         /* The drive stands at its body before its call is built, as a minted drive stands there at its mint and
            builds the call at its first dispatch (engine_drive_dispatch): the build's work is the drive's own,
            on the same side of the move in both. */
-        engine_stand_running(f, FLOW_SITE_DRIVE, JS_OrphanHash(ctx, f->orphan_claim_fn));
+        engine_stand_running(f, FLOW_SITE_DRIVE, engine_body_name(ctx, f->orphan_claim_fn));
         base = engine_orphan_call(ctx, f->orphan_claim_fn, f->orphan_argc, hash,
                                   orphan_chain_position(f, f->orphan_claim_at), f->orphan_acts[f->orphan_claim_at]);
         /* This flow is the drive, so the person types in its own timeline now. */
@@ -10384,7 +10403,7 @@ static NoveltyId engine_drive_identity(const Flow *f) {
 
 /* See engine.h. */
 bool engine_drive_named(JSContext *ctx, JSValueConst fn, uint64_t hash) {
-    return JS_OrphanClosureName(ctx, fn) == hash || JS_OrphanHash(ctx, fn) == hash;
+    return engine_closure_name(ctx, fn) == hash || engine_body_name(ctx, fn) == hash;
 }
 
 /* The drive row `f` made a choice of one kind (`seed` a body, else an act), whatever became of it: the other kind's is
@@ -10447,7 +10466,7 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
        so one bundle at two addresses is one key. The count lowers this drive's optimism and never removes it.
        Written after the assembly's rank-neutral equality, because the drive is an arrival at the discoverer's
        coordinate and not a branch of its work. */
-    flow_stand_at(sib, FLOW_SITE_DRIVE, JS_OrphanHash(ctx, fn), sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
+    flow_stand_at(sib, FLOW_SITE_DRIVE, engine_body_name(ctx, fn), sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
     flow_set_orphan_seen(sib, (int64_t)novelty_drive_seen(engine_drive_identity(sib)));
     /* Where it enters the queue, asserted at the one entry that manufactures its own work: a drive entering at
        virtual time zero would carry the full optimism bonus ahead of the backlog, and a bundle has thousands of
@@ -10532,7 +10551,7 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
 
     /* What this closure is called across sessions: every drive must be parkable and the name is its recipe; the
        routing below reads the same number. */
-    hash = JS_OrphanClosureName(ctx, t.fn);
+    hash = engine_closure_name(ctx, t.fn);
 
     /* Whether a drive this session inherited was waiting for exactly this body. The recorded flow carries the
      * path, rank and arms but not the function (a heap reference dies with its session), so the take routes the
@@ -10670,8 +10689,13 @@ static char *listener_act_key(uint32_t doc, uint64_t hash, const char *act, cons
 /* Skips a listener act this flow was asked about since its page code last ran. */
 static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, const char *dispatched) {
     const ActSkip *k = arg;
-    char *key = listener_act_key(document_doc(k->ctx), JS_OrphanHash(k->ctx, fn), act, dispatched);
-    bool asked = flow_act_asked(k->f, key);
+    char *key;
+    bool asked;
+
+    /* A re-fire's member performs the clicks its recipe states (engine_replayed_act) and no other. */
+    if (JS_IsUndefined(fn) && solve_refire_recipe(k->f)) return true;
+    key = listener_act_key(document_doc(k->ctx), dispatched ? 0 : engine_body_name(k->ctx, fn), act, dispatched);
+    asked = flow_act_asked(k->f, key);
 
     free(key);
     return asked;
@@ -10695,6 +10719,37 @@ static void act_pass_note(Flow *f, uint64_t key) {
     own = reclaim_strdup(text);
     CHECK(own != NULL, "engine: OOM noting an act not taken");
     flow_act_asked_push(f, own);
+}
+
+/* A person's click at `target` for its activation behaviour alone (core/html/activation_address.h: a link, or a form's
+   button, whose address the attacker begins): a recorded two-armed choice, as engine_user_scroll's, whose arm 1 clicks
+   as its next frame and states the click. `act` (consumed) is its envelope, `key` its ask's name. */
+#define ACTIVATION_ACT_WHY "(a person clicks an element whose address the attacker writes — no predicate was asked)"
+static void engine_activation_click(JSContext *ctx, Flow *f, JSValueConst target, char *act, const char *key) {
+    lxb_dom_element_t *el = lxb_dom_interface_element(node_of(target));
+    const int at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    uint64_t named = UINT64_C(0xcbf29ce484222325);
+    void *dblob;
+    int arm;
+
+    for (const char *p = key; *p; p++) named = (named ^ (unsigned char)*p) * UINT64_C(0x100000001b3);
+    flow_act_asked_push(f, listener_act_key(document_doc(ctx), 0, act, key));   /* before the fork: both arms' answer */
+    engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LISTENER_ACT);
+    arm = decide_fork_arrival(ACTIVATION_ACT_WHY, named, &dblob);
+    if (arm == 1) {   /* a replay whose recorded path clicked */
+        DCHECK(dblob == NULL, "a recorded click handed back a sibling's decision state");
+        flow_user_act_push(f, act, at);
+        act_record(f, ctx, "tool", "click", el, NULL, "{}");
+        flow_install_base(f, ctx, engine_click_at(ctx, ctx, target));
+    } else if (dblob != NULL) {
+        MintCount *const mark = concolic_mint_mark();
+        Flow *sib = engine_act_arm_assemble_at(ctx, f, engine_click_at(ctx, ctx, target), dblob, mark, __LINE__);
+
+        flow_user_act_push(sib, act, at);
+        act_record(sib, ctx, "tool", "click", el, NULL, "{}");
+    } else {
+        free(act);   /* a replay whose recorded path did not click */
+    }
 }
 
 /* An act another party performs on a listener's target: the person's click, typing or drop, or the attacker's
@@ -10754,12 +10809,20 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
             free(act);
             return STEP_UNIT_HANDLER_COMPILE;
         }
+        if (found == LISTENER_ACT_ACTIVATE) {
+            engine_activation_click(ctx, f, fn, act, dispatched);
+            if (flow_frame(f) != NULL) engine_row_ends(f);   /* the row's replay is the click it made */
+            else engine_row_took(f, /*seed*/ false);
+            free(dispatched);
+            JS_FreeValue(ctx, fn);
+            return STEP_UNIT_LISTENER_ACT;
+        }
     }
     if (!act) return STEP_UNIT_NONE;
     DCHECK((dispatched != NULL) == (strstr(act, "\"kind\":\"click\"") != NULL),
            "a listener act's walk keyed a click per listener, or an act that calls one listener per target — "
            "engine_orphan_call dispatches exactly the click acts along their path");
-    hash = JS_OrphanHash(ctx, fn);
+    hash = engine_body_name(ctx, fn);
     engine_entry_note(ctx, hash, act, dispatched != NULL, NULL, NULL, 0);
     /* before the fork, so both arms stand in the answer */
     flow_act_asked_push(f, listener_act_key(document_doc(ctx), hash, act, dispatched));
@@ -11246,9 +11309,9 @@ static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t !=
    the path consumed the input its `after` names, the act's document is a fully active document of this agent at the
    recorded readiness or later (HTML §3.1.5), and its target exists there. A recorded input is no fork and marks
    nothing, as engine_person_act's act is not. A pointer act or a wheel is performed at the element its record names,
-   with the recorded point, rather than hit-tested again. The tool's scroll and close request are performed as the arms of
-   engine_user_scroll and engine_close_request_fork that take them, once the act would do what it did when recorded:
-   the target is an observed target out of view, or the close request steps would act; the attacker's open as
+   with the recorded point, rather than hit-tested again. The tool's scroll, click and close request are performed as the
+   arms of engine_user_scroll, engine_activation_click and engine_close_request_fork that take them, once the act would do what it did when recorded:
+   the target is an observed target out of view, or its address the attacker's, or the close request steps would act; the attacker's open as
    engine_open_again's arm that opens, once an open is available. The tool's activation is HTML §6.4.2 Processing
    model's activation notification steps, performed at the first read of its Window's activation state where its
    due point holds (core/html/user_activation.c's ua_flag_run), as the path it was recorded on took it there, so its
@@ -11277,12 +11340,12 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
        zone and the tool's where its recipe's `Q` entry answers the fork, so its entry waits for the prompt. */
     if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
     if (attacker ? strcmp(a->kind, "open")
-        : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
+        : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request") && strcmp(a->kind, "click")
                  : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "command") && strcmp(a->kind, "navigate") &&
                        strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
                        strcmp(a->kind, "fragment") && strcmp(a->kind, "resize") && strcmp(a->kind, "wheel")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's pointer acts, wheel, "
-               "key, command, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
+               "key, command, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, click, close request and "
                "activation, and the attacker's open: build its delivery here as engine_person_act or the act's "
                "modelled arm performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
@@ -11308,6 +11371,20 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         act_record(f, doc, "tool", "scroll", el, NULL, "{}");
         flow_install_base(f, doc, user_scroll_flow(doc, el));
         return STEP_UNIT_USER_SCROLL;
+    }
+    if (tool && !strcmp(a->kind, "click")) {
+        JSValue target;
+        char *act;
+
+        if (el == NULL || !document_fully_active(doc) || !activation_address_is_attackers(doc, el)) return STEP_UNIT_NONE;
+        act = listener_act_click(doc, lxb_dom_interface_node(el));
+        DCHECK(act != NULL, "a recorded click's target has no locator, which every clicked target had");
+        flow_user_act_push(f, act, at);
+        act_record(f, doc, "tool", "click", el, NULL, "{}");
+        target = node_wrap(doc, lxb_dom_interface_node(el));
+        flow_install_base(f, doc, engine_click_at(doc, doc, target));
+        JS_FreeValue(doc, target);
+        return STEP_UNIT_LISTENER_ACT;
     }
     if (tool) {
         char *act;
