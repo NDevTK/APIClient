@@ -2528,6 +2528,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/driverow.h"
 #include "fixture/drivenname.h"
 #include "fixture/parkmarks.h"
+#include "fixture/agentcompile.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -3434,6 +3435,7 @@ TF_DOCS[] = {
     { "driverow", HTML_DRIVEROW },
     { "drivenname", HTML_DRIVENNAME },
     { "parkmarks", HTML_PARKMARKS, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "agentcompile", HTML_AGENTCOMPILE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },

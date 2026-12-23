@@ -1299,22 +1299,21 @@ const char *flow_agent_atomic(JSContext *ctx, const Flow *f)
     return why ? why : JS_ParkedFlowsUnforkable(ctx);
 }
 
-/* Whether the selected agent stands inside a unit it can go on with: a frame, a continuation that can resume, a
-   checkpoint its task owes or a compile it has begun. */
+/* Whether the selected agent stands inside a unit it can go on with: a frame, a continuation that can resume (a
+   document's parse rests as one), a checkpoint its task owes, or a script whose decode or compile it has begun. A
+   window's script rests on its row's body, which every world shares, so a replay that finds it done never rests. */
 static int flow_agent_mid_unit(JSContext *ctx, const Flow *f)
 {
     const FlowAgent *a = &f->agents[f->cur_agent];
 
     return a->frame != NULL || JS_HasRunnableParkedFlow(JS_GetRuntime(ctx)) || flow_job_microtask(f) ||
-           a->program_compile != NULL;
+           a->program_compile != NULL ||
+           (f->cur_agent == 0 && (f->in_compile || f->step_unit == STEP_UNIT_DECODE_RESTED));
 }
 
 /* The agent whose turn is next. A step ends where the schedule ends it, which a replay does not repeat, so the thread
    passes to another agent only at a point of the path: between two units, or inside one where the path has given a
-   quantum of framed work (`agent_rest`, engine.c's engine_stand_rest).
-   Named residual. Not covered: a window agent's engine pass (a parse, a layout) that rests between two of its steps
-   while a worker can run, which reads as between units. Next diff builds: the pass's own completion as the unit's end.
-   Absence shows as: a member with a worker made while its page parses leaving its parked stand series on a rebuild. */
+   quantum of framed work (`agent_rest`, engine.c's engine_stand_rest). */
 int flow_agent_next(JSContext *ctx, const Flow *f)
 {
     int best = 0;
