@@ -1199,6 +1199,9 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-s.json", "application/json", JSONREST_BODY },
+    /* fixture/sheettransition.h's late sheet. */
+    { "https://x.test/sheet/st.css", "text/css",
+      ".t{opacity:0;width:200px;transition:all 10s}.u::before{content:\"b\";color:red;transition:color 10s}" },
     { "https://x.test/sheet/linkrest.css", "text/css", LINKREST_SHEET },
     { "https://x.test/sheet/linknest.css", "text/css", LINKNEST_SHEET },
     { "https://x.test/sheet/fontload.css", "text/css", FONTLOAD_SHEET },
@@ -2898,6 +2901,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/encodehole.h"
 #include "fixture/transitionhidden.h"
 #include "fixture/transitionstart.h"
+#include "fixture/sheettransition.h"
 #include "fixture/formsched.h"
 #include "fixture/jsframe.h"
 #include "fixture/datablock.h"
@@ -3860,6 +3864,7 @@ TF_DOCS[] = {
     { "encodehole", HTML_ENCODEHOLE },
     { "transitionhidden", HTML_TRANSITIONHIDDEN },
     { "transitionstart", HTML_TRANSITIONSTART },
+    { "sheettransition", HTML_SHEETTRANSITION },
     { "formsched", HTML_FORMSCHED },
     { "jsframe", HTML_JSFRAME },
     { "datablock", HTML_DATABLOCK },
