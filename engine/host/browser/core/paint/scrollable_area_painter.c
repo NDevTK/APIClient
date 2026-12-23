@@ -7,7 +7,7 @@
 #include "core/paint/scrollbar_theme.h"
 
 /* `x`, `y`, `w`, `h` device pixels from where the box of `set` begins, `radius` round at the corners. */
-static void sp_fill(DisplayList *out, const ScrollbarSet *set, int x, int y, int w, int h, double radius, uint32_t rgb)
+static void sp_fill(DisplayList *out, const ScrollbarSet *set, int x, int y, int w, int h, double radius, CssColor color)
 {
     DisplayMark mark;
     const double at[4] = { set->at[0] + x, set->at[1] + y, w, h };
@@ -17,34 +17,32 @@ static void sp_fill(DisplayList *out, const ScrollbarSet *set, int x, int y, int
     mark.kind = DISPLAY_MARK_FILL_RECT;
     for (int k = 0; k < 4; k++) mark.rect[k] = display_px(css_px(at[k] / set->ratio));
     for (int k = 0; radius > 0.0 && k < 4; k++) mark.radii[k][0] = mark.radii[k][1] = display_px(css_px(radius / set->ratio));
-    mark.color = css_color_make(CSS_COLOR_SPACE_SRGB, (rgb >> 16 & 0xff) / 255.0, (rgb >> 8 & 0xff) / 255.0, (rgb & 0xff) / 255.0,
-                                1.0, 0, true);
+    mark.color = color;
     display_list_append(out, &mark);
 }
 
 /* A rectangle of a bar, given along it and across it. */
 static void sp_part(DisplayList *out, const ScrollbarSet *set, const Scrollbar *b, bool vertical, int along, int across,
-                    int length, int breadth,
-                    double radius, uint32_t rgb)
+                    int length, int breadth, double radius, CssColor color)
 {
     sp_fill(out, set, b->frame[0] + (vertical ? across : along), b->frame[1] + (vertical ? along : across),
-            vertical ? breadth : length, vertical ? length : breadth, radius, rgb);
+            vertical ? breadth : length, vertical ? length : breadth, radius, color);
 }
 
-static void sp_arrow(DisplayList *out, const ScrollbarSet *set, const Scrollbar *b, bool vertical, bool forward, uint32_t rgb)
+static void sp_arrow(DisplayList *out, const ScrollbarSet *set, const Scrollbar *b, bool vertical, bool forward, CssColor color)
 {
     ScrollbarArrow a;
 
     scrollbar_theme_arrow(b->parts.thickness, b->parts.button, forward, &a);
     for (int k = 0; k < a.rows; k++)
         sp_part(out, set, b, vertical, forward ? b->parts.length - 1 - a.first - k : a.first + k, a.at[k][0], 1,
-                a.at[k][1], 0.0, rgb);
+                a.at[k][1], 0.0, color);
 }
 
 static void sp_bar(DisplayList *out, const ScrollbarSet *set, bool vertical, DisplayState s, uint32_t scroller,
-                   double scroll, bool dark)
+                   double scroll)
 {
-    const uint32_t track = scrollbar_theme_track_color(dark), ink = scrollbar_theme_thumb_color(dark);
+    const CssColor ink = set->color[0], track = set->color[1];
     const Scrollbar *b = &set->bar[vertical];
     const ScrollbarParts *p = &b->parts;
     DisplayThumb thumb;
@@ -72,13 +70,12 @@ static void sp_bar(DisplayList *out, const ScrollbarSet *set, bool vertical, Dis
     (void)display_list_set_state(out, s);
 }
 
-void scrollable_area_paint(DisplayList *out, const ScrollbarSet *set, DisplayState s, uint32_t scroller, const double scroll[2],
-                           bool dark)
+void scrollable_area_paint(DisplayList *out, const ScrollbarSet *set, DisplayState s, uint32_t scroller, const double scroll[2])
 {
     DCHECK(set->ratio > 0.0, "a scroll container's bars were painted at no scale");
     (void)display_list_set_state(out, s);
     for (int k = 0; k < 2; k++)
-        if (set->bar[k].shown) sp_bar(out, set, k == 1, s, scroller, scroll[k], dark);
+        if (set->bar[k].shown) sp_bar(out, set, k == 1, s, scroller, scroll[k]);
     if (set->bar[0].shown || set->bar[1].shown)
-        sp_fill(out, set, set->corner[0], set->corner[1], set->corner[2], set->corner[3], 0.0, scrollbar_theme_track_color(dark));
+        sp_fill(out, set, set->corner[0], set->corner[1], set->corner[2], set->corner[3], 0.0, set->color[1]);
 }

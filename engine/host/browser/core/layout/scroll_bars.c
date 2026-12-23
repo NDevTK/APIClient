@@ -30,8 +30,9 @@ enum { SB_MEASURED = 5 };
 /* `x` is the bar along the bottom, which takes height, and `y` the one down the side, which takes width. */
 typedef struct { bool x, y; } SbPair;
 
-/* Which bars the style settles, and which are left to the content. */
-typedef struct { SbPair has, asks; } SbStyle;
+/* Which bars the style settles, and which are left to the content; and how many gutters it keeps at the sides whichever bar there
+   is: one where the bar stands, or that and the one across. */
+typedef struct { SbPair has, asks; int gutters; } SbStyle;
 
 static void sb_axis(CssKeyword overflow, bool visible_asks, bool *has, bool *asks)
 {
@@ -39,8 +40,8 @@ static void sb_axis(CssKeyword overflow, bool visible_asks, bool *has, bool *ask
     *asks = overflow == CSS_KEYWORD_AUTO || (visible_asks && overflow == CSS_KEYWORD_VISIBLE);
 }
 
-/* The document element of `el`'s document, whose own `scrollbar-width` is the window's bars', whichever element its overflow is
-   from. */
+/* The document element of `el`'s document, whose own scroll bar properties are the window's bars', whichever element its overflow
+   is from. */
 static lxb_dom_element_t *sb_root_of(lxb_dom_element_t *el)
 {
     return lxb_dom_interface_element(document_document_element_of(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document)));
@@ -51,13 +52,19 @@ static lxb_dom_element_t *sb_root_of(lxb_dom_element_t *el)
    interpreted as hidden." */
 static SbStyle sb_style(lxb_dom_element_t *from, bool window)
 {
+    lxb_dom_element_t *bars = window ? sb_root_of(from) : from;
+    CssKeyword gutter;
     SbStyle s;
 
     memset(&s, 0, sizeof s);
     /* css-scrollbars-1 §3 "Scrollbar Thickness: the scrollbar-width property". */
-    if (css_computed_keyword_is(window ? sb_root_of(from) : from, "scrollbar-width", CSS_KEYWORD_NONE)) return s;
+    if (css_computed_keyword_is(bars, "scrollbar-width", CSS_KEYWORD_NONE)) return s;
     sb_axis(css_computed_keyword(from, "overflow-x"), window, &s.has.x, &s.asks.x);
     sb_axis(css_computed_keyword(from, "overflow-y"), window, &s.has.y, &s.asks.y);
+    /* css-overflow-3 §3.3 "Reserving space for the scrollbar: the scrollbar-gutter property". */
+    gutter = css_computed_keyword(bars, "scrollbar-gutter");
+    if (gutter != CSS_KEYWORD_AUTO && (window || s.has.y || s.asks.y || css_computed_keyword_is(from, "overflow-y", CSS_KEYWORD_HIDDEN)))
+        s.gutters = gutter == CSS_KEYWORD_STABLE ? 1 : 2;
     return s;
 }
 
@@ -208,37 +215,76 @@ static CssPx sb_thickness(lxb_dom_element_t *from)
     return css_px(scrollbar_theme_thickness(ratio, css_computed_keyword_is(from, "scrollbar-width", CSS_KEYWORD_THIN)) / ratio);
 }
 
-bool scroll_bars_are_thin(lxb_dom_element_t *el, lxb_dom_node_t *doc)
+lxb_dom_element_t *scroll_bars_style_of(lxb_dom_element_t *el, lxb_dom_node_t *doc)
 {
-    lxb_dom_element_t *from = el;
+    lxb_dom_element_t *from = el != NULL ? NULL : sb_window_from(doc);
 
-    if (el == NULL && (from = sb_window_from(doc)) != NULL) from = sb_root_of(from);
-    return from != NULL && css_computed_keyword_is(from, "scrollbar-width", CSS_KEYWORD_THIN);
+    return el != NULL ? el : from != NULL ? sb_root_of(from) : NULL;
+}
+
+/* How many bars' thicknesses are taken at the sides of `el`, or of the window over `doc`: a bar's, or the gutters'. */
+static bool sb_sides_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const SbStyle *style, int *out)
+{
+    bool has;
+
+    *out = style->gutters;
+    if (style->gutters != 0) return true;
+    if (!sb_ask(el != NULL ? lxb_dom_interface_node(el) : doc, style, true, &has)) return false;
+    *out = has ? 1 : 0;
+    return true;
+}
+
+bool scroll_bars_room_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    SbStyle style;
+    int n = 0;
+    bool has;
+
+    *out = css_px(0.0);
+    if (!sb_is_container(el)) return true;
+    style = sb_style(el, false);
+    if (vertical) {
+        if (!sb_ask(lxb_dom_interface_node(el), &style, false, &has)) return false;
+        n = has ? 1 : 0;
+    } else if (!sb_sides_ask(el, NULL, &style, &n)) {
+        return false;
+    }
+    if (n != 0) *out = css_px_scale(sb_thickness(el), n);
+    return true;
 }
 
 CssPx scroll_bars_px(lxb_dom_element_t *el, bool vertical)
 {
-    bool has;
+    CssPx out;
 
-    LAYOUT_READ(scroll_bar_ask(el, !vertical, &has));
-    return has ? sb_thickness(el) : css_px(0.0);
+    LAYOUT_READ(scroll_bars_room_ask(el, vertical, &out));
+    return out;
 }
 
-static bool sb_leads(lxb_dom_element_t *el)
+/* Whether `el` may have room taken at its left: beside its bar in `rtl`, and its other gutter in either direction. */
+static bool sb_leads(lxb_dom_element_t *el, SbStyle *style)
 {
-    return sb_is_container(el) && css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
+    if (!sb_is_container(el)) return false;
+    *style = sb_style(el, false);
+    return style->gutters == 2 || css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
 }
 
 CssPx scroll_bars_leading_px(lxb_dom_element_t *el, bool vertical)
 {
-    return !vertical && sb_leads(el) ? scroll_bars_px(el, false) : css_px(0.0);
+    SbStyle style;
+    int n;
+
+    if (vertical || !sb_leads(el, &style)) return css_px(0.0);
+    LAYOUT_READ(sb_sides_ask(el, NULL, &style, &n));
+    return n != 0 ? sb_thickness(el) : css_px(0.0);
 }
 
 bool scroll_bars_leading_ask(lxb_dom_element_t *el)
 {
-    bool unused;
+    SbStyle style;
+    int unused;
 
-    return !sb_leads(el) || scroll_bar_ask(el, true, &unused);
+    return !sb_leads(el, &style) || sb_sides_ask(el, NULL, &style, &unused);
 }
 
 CssPx scroll_bars_forced_px(lxb_dom_element_t *el, bool vertical)
@@ -247,6 +293,7 @@ CssPx scroll_bars_forced_px(lxb_dom_element_t *el, bool vertical)
 
     if (!sb_is_container(el)) return css_px(0.0);
     style = sb_style(el, false);
+    if (!vertical && style.gutters != 0) return css_px_scale(sb_thickness(el), style.gutters);
     return (vertical ? style.has.x : style.has.y) ? sb_thickness(el) : css_px(0.0);
 }
 
@@ -260,15 +307,49 @@ CssPx scroll_bars_window_forced_px(lxb_dom_node_t *doc, bool vertical)
     return (vertical ? style.has.x : style.has.y) ? sb_thickness(lxb_dom_interface_element(root)) : css_px(0.0);
 }
 
-bool scroll_bars_window_extent_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out)
+/* `taken` bars' thicknesses off the window's extent. */
+static CssPx sb_window_less(lxb_dom_node_t *doc, bool vertical, int taken)
 {
     JSContext *dctx = document_active_realm_of(doc);
+    CssPx extent = vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
+
+    if (taken == 0) return extent;
+    return css_px_max(css_px_sub(extent, css_px_scale(sb_thickness(sb_root_of(sb_window_from(doc))), taken)), css_px(0.0));
+}
+
+bool scroll_bars_window_client_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out)
+{
     bool has;
 
     if (!scroll_bar_window_ask(doc, !vertical, &has)) return false;
-    *out = vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
-    if (has) *out = css_px_max(css_px_sub(*out, sb_thickness(sb_root_of(sb_window_from(doc)))), css_px(0.0));
+    *out = sb_window_less(doc, vertical, has ? 1 : 0);
     return true;
+}
+
+bool scroll_bars_window_extent_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out)
+{
+    lxb_dom_element_t *from;
+    SbStyle style;
+    int n;
+
+    if (vertical) return scroll_bars_window_client_ask(doc, true, out);
+    if (!scrolling_area_viewport_ending_edge_ask(doc)) return false;
+    from = sb_window_from(doc);
+    if (from == NULL) {
+        n = 0;
+    } else {
+        style = sb_style(from, true);
+        if (!sb_sides_ask(NULL, doc, &style, &n)) return false;
+    }
+    *out = sb_window_less(doc, false, n);
+    return true;
+}
+
+CssPx scroll_bars_window_leading_px(lxb_dom_node_t *doc, bool vertical)
+{
+    lxb_dom_element_t *from = vertical ? NULL : sb_window_from(doc);
+
+    return from != NULL && sb_style(from, true).gutters == 2 ? sb_thickness(sb_root_of(from)) : css_px(0.0);
 }
 
 CssPx scroll_bars_window_extent_px(lxb_dom_node_t *doc, bool vertical)

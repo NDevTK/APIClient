@@ -7,6 +7,7 @@
 
 #include <lexbor/dom/dom.h>
 
+#include "core/css/css_color.h"
 #include "core/css/css_length.h"
 #include "core/paint/scrollbar_theme.h"
 
@@ -21,10 +22,12 @@ typedef struct {
 } Scrollbar;
 
 /* `ratio` is the device pixels of a CSS one, and `at` where the border box begins in those of the coordinates it was given
-   in. `bar` holds the one along the bottom, then the one down the side; `corner` is what is between two of them, or beside
+   in; `color` the thumb's, which the arrows have too, and the track's. `bar` holds the one along the bottom, then the one down
+   the side; `corner` is what is between two of them, or beside
    one of a box that is resized by it, with no width where there is none. */
 typedef struct {
     double    ratio, at[2];
+    CssColor  color[2];
     Scrollbar bar[2];
     int       corner[4];
 } ScrollbarSet;
