@@ -1456,8 +1456,7 @@ static void bp_scroll_bars(BpState *st, lxb_dom_element_t *el)
     if (!bars.bar[0].shown && !bars.bar[1].shown) return;
     for (int k = 0; k < 2; k++) scroll[k] = element_scroll_position(el, k == 1);
     scrollable_area_paint(st->out, &bars, paint_property_tree_state(st->tree, el, CLIP_CHAIN_BOX, BP_ASKER),
-                          paint_property_tree_scroller(st->tree, el, BP_ASKER), scroll,
-                          css_element_color_scheme(el) == CSS_COLOR_SCHEME_DARK);
+                          paint_property_tree_scroller(st->tree, el, BP_ASKER), scroll);
 }
 
 static bool bp_box_decoration(BpState *st, lxb_dom_element_t *el)

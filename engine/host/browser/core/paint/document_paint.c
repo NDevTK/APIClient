@@ -329,16 +329,14 @@ bool document_paint_ready(DocumentPaintFrame *f)
    of the walk, so a frame made from another lays its own. */
 static void dp_window_bars(DocumentPaintFrame *f)
 {
-    lxb_dom_node_t *doc = lxb_dom_interface_node(document_associated(f->ctx)), *root = document_document_element_of(doc);
+    lxb_dom_node_t *doc = lxb_dom_interface_node(document_associated(f->ctx));
     CssPx window[4] = { css_px(0.0), css_px(0.0), viewport_icb_width(f->ctx), viewport_icb_height(f->ctx) };
     const double scroll[2] = { viewport_window_scroll(f->ctx, false), viewport_window_scroll(f->ctx, true) };
     const uint32_t from = (uint32_t)f->dl.n;
     ScrollbarSet bars;
 
-    DCHECK(root != NULL, "a frame was walked over a document with no element");
     LAYOUT_READ(paint_layer_scrollbars_ask(NULL, doc, window, false, &bars));
-    scrollable_area_paint(&f->dl, &bars, (DisplayState){ 0, 0 }, 0, scroll,
-                          css_element_color_scheme(lxb_dom_interface_element(root)) == CSS_COLOR_SCHEME_DARK);
+    scrollable_area_paint(&f->dl, &bars, (DisplayState){ 0, 0 }, 0, scroll);
     if (document_paint_is_patched(f)) dp_place(f, 1, from, (uint32_t)f->dl.n);
 }
 

@@ -87,6 +87,7 @@
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 
+static bool cv_used_color_derive(lxb_dom_element_t *el, const char *name, CssColor *out);
 static char *css_cv_strdup(const char *s)
 {
     char *out = reclaim_strdup(s);
@@ -5570,7 +5571,7 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
 {
     CssPx px;
     FlowPoint o;
-    bool bar;
+    CssPx bars;
 
     name = css_resolved_physical(el, name);
     switch (css_resolved_kind(name)) {
@@ -5579,7 +5580,7 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;
         if (strcmp(name, "transform-origin") == 0) return css_transform_origin_used_ask(el);
         if (strcmp(name, "perspective-origin") == 0) return css_perspective_origin_used_ask(el);
-        if ((strcmp(name, "width") == 0 || strcmp(name, "height") == 0) && !scroll_bar_ask(el, strcmp(name, "width") == 0, &bar))
+        if ((strcmp(name, "width") == 0 || strcmp(name, "height") == 0) && !scroll_bars_room_ask(el, strcmp(name, "height") == 0, &bars))
             return false;
         return used_value_px_ask(el, name, &px) &&
                (strcmp(name, "height") != 0 || block_flow_table_captions_height_ask(el, &px));

@@ -75,7 +75,7 @@ static bool sp_hit_ask(lxb_dom_element_t *target, double x, double y, SpHit *h)
     memset(h, 0, sizeof *h);
     h->doc = lxb_dom_interface_node(lxb_dom_interface_node(target)->owner_document);
     if (!scroll_bars_window_extent_ask(h->doc, false, &w) || !scroll_bars_window_extent_ask(h->doc, true, &v)) return false;
-    if (x <= w.px && y <= v.px) {
+    if (x <= scroll_bars_window_leading_px(h->doc, false).px + w.px && y <= v.px) {
         if (!scroll_container_is(target) || replaced_element_is(target)) return true;
         h->el = target;
     }

@@ -1,9 +1,12 @@
 /* See paint_layer_scrollable_area.h. */
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "check.h"
+#include "core/css/css_color_scheme.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_scrollbar.h"
 #include "core/css/css_style_declaration.h"
 #include "core/dom/document.h"
 #include "core/frame/viewport.h"
@@ -22,6 +25,29 @@ static int pl_border(lxb_dom_element_t *el, const char *name, double ratio)
     return pl_round(css_computed_length(el, name).px.px * ratio);
 }
 
+/* A theme's colour. */
+static CssColor pl_theme_color(uint32_t rgb)
+{
+    return css_color_make(CSS_COLOR_SPACE_SRGB, (rgb >> 16 & 0xff) / 255.0, (rgb >> 8 & 0xff) / 255.0, (rgb & 0xff) / 255.0, 1.0,
+                          0, true);
+}
+
+/* css-scrollbars-1 §2 "Scrollbar Colors: the scrollbar-color property" of `of`, whose `auto` is the theme's under its colour
+   scheme. */
+static void pl_colors(lxb_dom_element_t *of, CssColor out[2])
+{
+    const bool dark = css_element_color_scheme(of) == CSS_COLOR_SCHEME_DARK;
+    char *value = css_computed_value(of, "scrollbar-color");
+    CssColor current;
+
+    out[0] = pl_theme_color(scrollbar_theme_thumb_color(dark));
+    out[1] = pl_theme_color(scrollbar_theme_track_color(dark));
+    DCHECK(value != NULL, "scrollbar-color came back as no value; css-scrollbars-1 §2 gives it an initial one");
+    if (strcmp(value, "auto") != 0 && css_used_color(of, "color", &current)) (void)css_scrollbar_color_used(value, &current, out);
+    free(value);
+    for (int k = 0; k < 2; k++) css_color_convert(&out[k], CSS_COLOR_SPACE_SRGB);
+}
+
 bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const CssPx box[4], bool on_plane, ScrollbarSet *out)
 {
     JSContext *dctx = document_active_realm_of(doc);
@@ -30,6 +56,7 @@ bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, cons
     CssPx area[2], room[2];
     int in[4], thickness;
     bool thin, corner, ends_low, left;
+    lxb_dom_element_t *of;
 
     memset(out, 0, sizeof *out);
     out->ratio = viewport_device_pixel_ratio(dctx);
@@ -45,7 +72,10 @@ bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, cons
     if (el == NULL && !scrolling_area_viewport_ending_edge_ask(doc)) return false;
     ends_low = el != NULL ? !scrolling_area_ending_edge_at_higher_coordinate(el, false)
                           : !scrolling_area_viewport_ending_edge_at_higher_coordinate(doc, false);
-    thin = scroll_bars_are_thin(el, doc);
+    of = scroll_bars_style_of(el, doc);
+    DCHECK(of != NULL, "a window with a scroll bar has no box to have it for");
+    thin = css_computed_keyword_is(of, "scrollbar-width", CSS_KEYWORD_THIN);
+    pl_colors(of, out->color);
     thickness = scrollbar_theme_thickness(out->ratio, thin);
     /* The rectangle inside the borders, which the bars are at the edges of. */
     for (int k = 0; k < 2; k++) {
