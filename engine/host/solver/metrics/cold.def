@@ -17,7 +17,7 @@
 METRIC(live, "live", GAUGE, "member", AGENT, "solver/cold.c", INT)
 METRIC(framed, "framed", GAUGE, "member", AGENT, "solver/cold.c", INT)
 METRIC(blocked, "blocked", GAUGE, "member", AGENT, "solver/cold.c", INT)
-METRIC(owed, "owed", GAUGE, "member", AGENT, "solver/flow.c", INT)
+METRIC(owed, "owed", GAUGE, "member", AGENT, "solver/engine.c", INT)
 /* `finished` and `sold` carry their two populations: an exploration flow retiring is coverage
    gained, a candidate member retiring is search spent on a payload that did not fire.
    `*Cands` count members, not sessions — engine_sibling_assemble copies the candidate identity
