@@ -218,7 +218,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(uint32_t, marks) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -228,10 +228,9 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path.
-   marks: the path's marks a request is judged by (FLOW_MARK_*: flow_path_forced, flow_path_pinned and the acts and
-     peers' drives of flow_path_driven). They only rise, so what a rebuilt path was parked with stands from its parked
-     coordinate on, whatever its replay raised. */
-enum { FLOW_MARK_FORCED = 1, FLOW_MARK_PINNED = 2, FLOW_MARK_DRIVEN = 4 };
+   forced_at, pinned_at, driven_at: one past the path work at which the path first held each mark a request is judged
+     by (flow_path_forced, flow_path_pinned and the acts and peers' drives of flow_path_driven), 0 while it holds none.
+     Marks only rise, so a rebuilt path holds each from there on, whatever its replay raised (flow_mark_held). */
 /* What the thread is shared between (flow.c's flow_share_dispatch): the observed class, whose paths the page's own
    run takes; the proof searches, the members that replay a path to a sink an attacker value reached with a payload in
    its place; and every other world. */
