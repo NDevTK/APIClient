@@ -262,6 +262,8 @@ enum Delivery {
     /// The person chose this editing command in the window's menu (qjs_person_command), written before the instance's next
     /// step.
     PersonCommand(&'static str),
+    /// The history entry of the document that became the page's, before its first script runs.
+    HistoryEntry(String),
     /// The person asked to close the browser (qjs_person_quit), written before the instance's next step.
     PersonQuit,
     PersonLeave,
@@ -2104,6 +2106,9 @@ pub fn seat_document(
     if let Some(marker) = begin.proof {
         inst.qjs_watch_proof(marker)?;
     }
+    if let Some(record) = begin.history {
+        inst.qjs_seat_history_entry(record)?;
+    }
     inst.qjs_begin(begin.recipes, begin.writer)
 }
 
@@ -2116,6 +2121,8 @@ pub struct Begin<'a> {
     pub writer: &'a [u8],
     /// The marker of the proof the person opened in the document.
     pub proof: Option<&'a str>,
+    /// The session history entry the document stands at (navigation_controller.rs's `seat_record`).
+    pub history: Option<&'a str>,
 }
 
 impl<'a> Begin<'a> {
@@ -2127,6 +2134,7 @@ impl<'a> Begin<'a> {
             blobs: &[],
             writer: b"",
             proof: None,
+            history: None,
         }
     }
 
@@ -2139,6 +2147,7 @@ impl<'a> Begin<'a> {
                 blobs: &r.blobs,
                 writer: r.writer.as_bytes(),
                 proof: None,
+                history: None,
             },
             None => Begin::fresh(digest),
         }
@@ -4403,6 +4412,24 @@ impl Session {
         }
     }
 
+    /// Instance `i` states what the traversable's current entry keeps: the document's that stands at it, whether the
+    /// person is leaving it or not.
+    fn history_entry(&mut self, i: usize, kept: String) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        refuse_unless(
+            self.instances[i].observed,
+            "a history.entry from an instance no window presents".to_owned(),
+        )?;
+        let v = self
+            .view
+            .as_mut()
+            .expect("an observed instance runs under a window");
+        if v.root == Some(at) || v.leaving.as_ref().is_some_and(|l| l.at == at) {
+            v.history.stated(kept);
+        }
+        Ok(())
+    }
+
     /// A history step instance `i` states its document applied: the presented document's moves the session
     /// history and the omnibox's address, a step the zone's record refutes fails the instance, and one of a
     /// document the person navigated away from is dropped, since that document is no longer the traversable's.
@@ -4538,6 +4565,9 @@ impl Session {
         v.owed.clear();
         v.owed.extend(a.resizes.into_iter().map(|r| (None, r)));
         v.shows(a.document, &a.url);
+        if let Some(record) = v.history.seat_record() {
+            self.deliver(a.at, Delivery::HistoryEntry(record));
+        }
         if !self.person_left(from) {
             self.unload_ended(from);
         }
@@ -4790,7 +4820,7 @@ impl Session {
                 return Ok(());
             }
         }
-        let doc = match pay::seed_document(seed, led, outcome) {
+        let mut doc = match pay::seed_document(seed, led, outcome) {
             Ok(doc) => doc,
             Err(why) if self.view.is_some() => {
                 return self.seat_error_document(seed, navigation, &why);
@@ -4803,6 +4833,7 @@ impl Session {
         if let Some(id) = navigation {
             let v = self.view.as_mut().expect("tested above");
             v.committed(id, &doc.url);
+            doc.history = v.history.seat_record();
         }
         let person = pay::observed_record(pay::PERSON_ROOT_NAME, &doc.url)
             .expect("the zone's response URL is a URL");
@@ -4956,6 +4987,7 @@ impl Session {
             header_block,
             body: crate::error_page::document(address, why),
             referrer: None,
+            history: self.view.as_ref().and_then(|v| v.history.seat_record()),
             record: record.clone(),
         };
         self.seat_root(&doc, record, Role::Person, false)
@@ -5337,6 +5369,7 @@ impl Session {
             Some(cookies.as_bytes()),
             &Begin {
                 proof: proof.as_deref(),
+                history: doc.history.as_deref(),
                 ..Begin::of(digest.as_bytes(), residue)
             },
         )?;
@@ -5450,6 +5483,7 @@ impl Session {
                     me.process.qjs_person_command(command)?;
                     self.handed_person(i, "command", None, serde_json::json!({"command": command}));
                 }
+                Delivery::HistoryEntry(record) => me.process.qjs_seat_history_entry(&record)?,
                 Delivery::PersonQuit => me.process.qjs_person_quit()?,
                 Delivery::PersonLeave => {
                     me.process.qjs_person_leave(false)?;
@@ -5958,6 +5992,7 @@ impl Session {
                 self.route(i, &record, &target, &marks, &sender, clock);
                 Ok(())
             }
+            Effect::HistoryEntry(kept) => self.history_entry(i, kept),
             Effect::HistoryStep { step, delta, url } => self.history_step(i, step, delta, &url),
             Effect::HistoryLoad {
                 handling,

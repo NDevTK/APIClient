@@ -963,6 +963,12 @@ impl EngineProcess {
         self.unit_call(Call::PersonCommand(command.as_bytes().to_vec()))
     }
 
+    /// The session history entry the zone seats the root document at, as core/frame/session_history.h's record: after
+    /// `qjs_init` and before the document's first script.
+    pub fn qjs_seat_history_entry(&mut self, record: &str) -> Result<(), EngineFailure> {
+        self.unit_call(Call::SeatHistoryEntry(record.as_bytes().to_vec()))
+    }
+
     /// The person opened a finding's proof, whose witness carries `marker`, in this instance: it states `proof.ran` when
     /// the page receives it. After `qjs_init` and before `qjs_begin`.
     pub fn qjs_watch_proof(&mut self, marker: &str) -> Result<(), EngineFailure> {
