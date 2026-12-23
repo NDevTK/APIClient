@@ -21,7 +21,9 @@
  * itself (core/layout/layout_marks.h); outside it is this node's constraint space, the node's `outside`, in the order it was read:
  * other nodes, facts another computation wrote beside its answer, and elements whose styles were read. So a node stands where its
  * element is unmarked since it was last found to, and nothing outside has come out differently since, and nothing inside it is
- * looked at. A node read that is inside another's subtree gives that one its own outside, as far as it is outside there too.
+ * looked at. A node read that is inside another's subtree gives that one its own outside, as far as it is outside there too. A
+ * computation states what it read alone; its outside is made of that when a write is first asked about, so a layout no write is kept
+ * over pays for none.
  * The outside is checked in the order it was read, up to the first that differs: what a computation would not have gone on to ask
  * is not asked. A node that comes out as it was before ends the matter for what is computed from it.
  *
@@ -47,31 +49,39 @@ typedef uint32_t LayoutCostFact;
 
 /* A layout job's nodes, owned by it. A zeroed one is empty. */
 struct LcNode;
-struct LcEdge;
+struct LcStyle;
+struct LcOutside;
 struct LcScope;
 struct LcFact;
 struct LcCheck;
 typedef struct {
     struct LcNode  *node;
     uint32_t        n, cap;
-    struct LcEdge  *edge;
-    uint32_t        nedge, edge_cap;
-    uint32_t        edge_free;  /* the first edge of a node computed again, as LcNode.edges */
+    struct LcStyle *style;
+    uint32_t        nstyle, style_cap;
+    uint32_t        style_free;  /* the first style of a node computed again, as LcNode.styles */
     struct LcFact  *fact;
     uint32_t        nfact, fact_cap;
-    uint32_t       *item;       /* every node's outside */
+    uint32_t       *item;       /* every node's reads */
     uint32_t        nitem, item_cap;
+    struct LcOutside *out;      /* and outside */
+    uint32_t        nout, out_cap;
+    uint32_t        closes;     /* how many nodes' outsides were made, */
+    uint32_t       *looked;     /* the last of them that met each element, by its mark, */
+    uint32_t        looked_cap;
+    LayoutCostNode *closing;    /* and those still to be, innermost last */
+    uint32_t        nclosing, closing_cap;
     uint32_t        runs;       /* how many times a node was begun */
     struct LcScope *scope;      /* the open scopes, innermost last */
     uint32_t        nscope, scope_cap;
-    LayoutCostNode *walk;       /* what a payment, or a node read, has still to visit */
+    LayoutCostNode *walk;       /* what a payment, or a closing, has still to visit */
     uint32_t        walk_cap;
     struct LcCheck *check;      /* the nodes being found to stand, innermost last */
     uint32_t        ncheck, check_cap;
     struct LcHeld  *held;       /* those that do where one still being found to does */
     uint32_t        nheld, held_cap;
-    uint32_t        look_run, style_run;   /* the run that looked at a style last, and at which, and that stated one last */
-    const lxb_dom_element_t *look_el, *style_el;
+    uint32_t        style_run;  /* the run that stated a style last, and which */
+    const lxb_dom_element_t *style_el;
     int             unpriced;   /* the unpriced spans open where the job is computed: 0, but for a dev build's check */
 } LayoutCosts;
 void layout_costs_release(LayoutCosts *c);
@@ -112,6 +122,9 @@ void layout_cost_same(LayoutCostNode k, uint32_t since);
    an ask's "not yet" does, and otherwise says that it cannot be told. */
 typedef enum { LAYOUT_COST_STANDS, LAYOUT_COST_STALE, LAYOUT_COST_NOT_YET } LayoutCostStanding;
 LayoutCostStanding layout_cost_stands(LayoutCostNode k, bool ask);
+/* The same of fact `f`, which stands with what its writer had read when it wrote it, whether or not the rest of its writer's answer
+   does: a float is placed from the edge the lines beside it state before they ask where it is. */
+LayoutCostStanding layout_cost_fact_stands(LayoutCostFact f, bool ask);
 
 /* The answer of `k` is read: the open scope is computed from it, or, in none, the running path pays. */
 void layout_cost_read(LayoutCostNode k);
@@ -122,8 +135,10 @@ void layout_cost_read_aside(LayoutCostNode k);
 void layout_cost_tells_of_bars(void);
 /* The open scope, a node's, is computed from `el`'s style. */
 void layout_cost_from_style(lxb_dom_element_t *el);
-/* The open scope looks at `el`'s style. */
-void layout_cost_look(const lxb_dom_element_t *el);
+/* The open scope looks at `el`'s style, whose record (core/css/css_cascade_pass.h) holds in `seen` which scope did last and `el`'s
+   mark; zeroed before the first. */
+typedef struct { uint32_t run; LayoutMarkOf mark; } LayoutCostLook;
+void layout_cost_look(const lxb_dom_element_t *el, LayoutCostLook *seen);
 /* `el`'s style, which is whole, is read. In no scope the running path pays for it. */
 void layout_cost_read_style(lxb_dom_element_t *el);
 /* The sheet set `sheets` is read for more than an element's style; the same. */

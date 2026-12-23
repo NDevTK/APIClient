@@ -175,6 +175,9 @@ bool flow_placement_bfc_entry_peek(const lxb_dom_element_t *el, FlowBfcEntry *ou
 void flow_placement_bfc_frame_record(const lxb_dom_element_t *el, CssPx top);
 bool flow_placement_bfc_frame_peek(const lxb_dom_element_t *el, CssPx *top);
 bool flow_placement_bfc_frame_read(const lxb_dom_element_t *el, CssPx *top);
+/* Asks the walk that recorded it again where it may not stand, so that a question the walk asks too can read it: false ("not
+   yet") with that suspended. */
+bool flow_placement_bfc_frame_settle_ask(const lxb_dom_element_t *el);
 
 /* CSS 2.2 §9.5's placement of a box that must not overlap the context's floats, written by its parent's walk
    before the box is asked: the band its border box takes, between the floats and its non-`auto` horizontal
