@@ -185,7 +185,7 @@ static bool ke_no_container(void *ctx, CssContainerAxis which, bool *vertical, C
 char *keyframe_easing_of(JSContext *ctx, const char *text)
 {
     static const char WS[] = " \t\n\f\r";
-    CssFontMetrics font = { ke_initial_metric, ctx, ke_no_container };
+    CssFontMetrics font = { ke_initial_metric, ctx, ke_no_container, 1.0 };
     CssLengthMathLeaves leaves = { ctx, &font };
     CssMathResolver res = { css_length_math_leaf, &leaves, ctx };
     const char *s = text + strspn(text, WS);

@@ -271,7 +271,7 @@ static JSValue hev_offset_position(JSContext *ctx, const HevTarget *t, bool vert
     sticky_position_shift(el, shift);
     o.x = css_px_add(o.x, shift[0]);
     o.y = css_px_add(o.y, shift[1]);
-    if (op == NULL) return element_view_length_long(ctx, vertical ? o.y : o.x);
+    if (op == NULL) return element_view_unscaled_long(ctx, el, vertical ? o.y : o.x);
     /* Known interop divergence from step 3, taken deliberately: with the body element as offsetParent and not
        positioned, Gecko (`Element::GetOffsetRect`, which adds the body's own position) and Blink
        (`LayoutBoxModelObject::AdjustedPositionRelativeTo`, which adds a non-positioned body's location) measure
@@ -281,12 +281,12 @@ static JSValue hev_offset_position(JSContext *ctx, const HevTarget *t, bool vert
        border. */
     if (document_body_of(lxb_dom_interface_node(t->node->owner_document)) == lxb_dom_interface_node(op) &&
         !hev_establishes_abspos_containing_block(op))
-        return element_view_length_long(ctx, vertical ? o.y : o.x);
+        return element_view_unscaled_long(ctx, el, vertical ? o.y : o.x);
     sticky_position_shift(op, shift);
     /* step 3. Both edges contain the offset parent's border width, an atom named by its definition, so it
        cancels however many derivations the two edges took. */
-    return element_view_length_long(ctx, css_px_sub(vertical ? o.y : o.x,
-                                                    css_px_add(hev_padding_edge_origin(op, vertical), shift[vertical])));
+    return element_view_unscaled_long(ctx, el, css_px_sub(vertical ? o.y : o.x,
+                                                          css_px_add(hev_padding_edge_origin(op, vertical), shift[vertical])));
 }
 
 /* ---- §7's `offsetWidth` and `offsetHeight` --------------------------------------------------------------- */
@@ -335,17 +335,17 @@ static JSValue hev_offset_extent(JSContext *ctx, const HevTarget *t, bool vertic
         layout_job_scratch_free(frags);
         element_view_enclosing_box_px((const CssPx (*)[4])r, n, box);
         free(r);
-        return element_view_length_long(ctx, vertical ? box[3] : box[2]);
+        return element_view_unscaled_long(ctx, el, vertical ? box[3] : box[2]);
     }
     /* A table element's principal box is CSS 2.1 §17.4's table wrapper box, one fragment, and its border box is
        its content box (the wrapper takes the initial border and padding): "The width of the table wrapper box
        is the border-edge width of the table box inside it", and its height is its stack of captions and table
        box. */
     if (kind == ELEMENT_VIEW_FRAGMENTS_TABLE)
-        return element_view_length_long(ctx, vertical ? block_flow_table_wrapper_height(el)
+        return element_view_unscaled_long(ctx, el, vertical ? block_flow_table_wrapper_height(el)
                                                       : used_value_border_edge_px(el, false));
     /* step 2, for a principal box of one fragment */
-    return element_view_length_long(ctx, used_value_border_edge_px(el, vertical));
+    return element_view_unscaled_long(ctx, el, used_value_border_edge_px(el, vertical));
 }
 
 /* ---- the members and the per-realm install --------------------------------------------------------------- */

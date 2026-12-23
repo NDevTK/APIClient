@@ -23,6 +23,7 @@
 #include "core/css/css_scroll_offset.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_text_size_adjust.h"
+#include "core/css/css_zoom.h"
 #include "core/css/css_user_select.h"
 #include "core/css/css_touch_action.h"
 #include "core/css/css_scrollbar.h"
@@ -1404,6 +1405,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "object-position") == 0) return true;
     /* css-scroll-snap-1's scroll-padding and scroll-margin; core/css/css_scroll_offset.h owns their grammar. */
     if (css_scroll_offset_is(longhand)) return true;
+    /* css-viewport-1 §4's `zoom`; core/css/css_zoom.h owns its grammar. */
+    if (strcmp(longhand, "zoom") == 0) return true;
     if (css_sh_own_keyword_longhand(longhand, &set)) return true;
     /* css-backgrounds-3 §6.1's `box-shadow` and css-text-decor-4 §4's `text-shadow`; core/css/css_shadow.h. */
     if (strcmp(longhand, "box-shadow") == 0 || strcmp(longhand, "text-shadow") == 0) return true;
@@ -1494,6 +1497,7 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
         kw = css_scrollbar_gutter_specified(value);
         return kw != NULL ? css_sh_strdup(kw) : NULL;
     }
+    if (strcmp(longhand, "zoom") == 0) return css_zoom_specified(value);
     if (strcmp(longhand, "object-position") == 0) return css_position_specified(value, strlen(value), false);
     if (css_sh_own_keyword_longhand(longhand, &set)) {
         if (css_shorthand_components(value, w, wl, 1) != 1) return NULL;
@@ -3062,6 +3066,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "resize", "text-rendering",
         /* css-masking-1 §5.1 and Appendix A, each declared standalone. */
         "clip-path", "clip",
+        /* css-viewport-1 §4, declared standalone. */
+        "zoom",
         /* css-ui-4 §5.1.1 and §6.1, each declared standalone. */
         "cursor", "user-select",
         /* css-size-adjust-1 §3, declared standalone. */
