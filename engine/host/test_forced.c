@@ -2528,6 +2528,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/driverow.h"
 #include "fixture/drivenname.h"
 #include "fixture/parkmarks.h"
+#include "fixture/agentcompile.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -2606,11 +2607,22 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ruleset.h"
 #include "fixture/selectoredge.h"
 #include "fixture/componentsite.h"
+#include "fixture/tableanon.h"
+#include "fixture/tablecolumns.h"
 #include "fixture/controlstate.h"
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
 #include "fixture/hiddenpaint.h"
 #include "fixture/namealias.h"
+#include "fixture/maskimage.h"
+#include "fixture/svgimage.h"
+#include "fixture/svgimagepaint.h"
+#include "fixture/clippath.h"
+#include "fixture/cssfilter.h"
+#include "fixture/varfont.h"
+#include "fixture/customprop.h"
+#include "fixture/cellalign.h"
+#include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -2747,6 +2759,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/paintroot.h"
 #include "fixture/canvascolor.h"
 #include "fixture/gridnames.h"
+#include "fixture/typedstyle.h"
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
 #include "fixture/ttsink.h"
@@ -2769,6 +2782,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/embeddedhints.h"
 #include "fixture/quirkhints.h"
 #include "fixture/linebreaks.h"
+#include "fixture/lineclamp.h"
+#include "fixture/textindent.h"
+#include "fixture/uasheet.h"
+#include "fixture/floatcaption.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -2988,6 +3005,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/compilejoin.h"
 #include "fixture/modpreload.h"
 #include "fixture/deferframe.h"
+#include "fixture/deferstarve.h"
+#include "fixture/framestarve.h"
 #include "fixture/slicelen.h"
 #include "fixture/strsearch.h"
 #include "fixture/rxsearch.h"
@@ -3275,6 +3294,7 @@ TF_DOCS[] = {
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
+    { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
@@ -3415,6 +3435,7 @@ TF_DOCS[] = {
     { "driverow", HTML_DRIVEROW },
     { "drivenname", HTML_DRIVENNAME },
     { "parkmarks", HTML_PARKMARKS, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "agentcompile", HTML_AGENTCOMPILE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -3490,11 +3511,22 @@ TF_DOCS[] = {
     { "ruleset", HTML_RULESET },
     { "selectoredge", HTML_SELECTOREDGE },
     { "componentsite", HTML_COMPONENTSITE },
+    { "tableanon", HTML_TABLEANON },
+    { "tablecolumns", HTML_TABLECOLUMNS },
     { "controlstate", HTML_CONTROLSTATE },
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
     { "hiddenpaint", HTML_HIDDENPAINT },
     { "namealias", HTML_NAMEALIAS },
+    { "maskimage", HTML_MASKIMAGE },
+    { "svgimage", HTML_SVGIMAGE },
+    { "svgimagepaint", HTML_SVGIMAGEPAINT },
+    { "clippath", HTML_CLIPPATH },
+    { "cssfilter", HTML_CSSFILTER },
+    { "varfont", HTML_VARFONT },
+    { "customprop", HTML_CUSTOMPROP },
+    { "cellalign", HTML_CELLALIGN },
+    { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -3635,6 +3667,7 @@ TF_DOCS[] = {
     { "paintroot", HTML_PAINTROOT },
     { "canvascolor", HTML_CANVASCOLOR },
     { "gridnames", HTML_GRIDNAMES },
+    { "typedstyle", HTML_TYPEDSTYLE },
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
     { "ttsink", HTML_TTSINK },
@@ -3661,6 +3694,10 @@ TF_DOCS[] = {
     { "embeddedhints", HTML_EMBEDDEDHINTS },
     { "quirkhints", HTML_QUIRKHINTS },
     { "linebreaks", HTML_LINEBREAKS },
+    { "lineclamp", HTML_LINECLAMP },
+    { "textindent", HTML_TEXTINDENT },
+    { "uasheet", HTML_UASHEET },
+    { "floatcaption", HTML_FLOATCAPTION },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3919,6 +3956,8 @@ TF_DOCS[] = {
     { "compilejoinclassic", HTML_COMPILEJOINCLASSIC },
     { "modpreload", HTML_MODPRELOAD },
     { "deferframe", HTML_DEFERFRAME },
+    { "deferstarve", HTML_DEFERSTARVE },
+    { "framestarve", HTML_FRAMESTARVE },
     { "candcontra", HTML_CANDCONTRA },
     { "candweak", HTML_CANDWEAK },
     { "candoutcome", HTML_CANDOUTCOME },
@@ -3945,20 +3984,17 @@ TF_DOCS[] = {
 /* The documents that read the grammar, the cascade or the CSSOM of a property nothing applies yet. A row goes with the diff that
    builds the property's effect. */
 static const char *const TF_UNAPPLIED[][2] = {
-    { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
-    { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
-    { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "cssshadow", "text-shadow" },
+    { "csstransition", "transition-behavior" },
+    { "multicol", "column-fill" },
+    { "multicol", "column-span" },
+    { "multicol", "column-wrap" },
+    { "fontvariant", "font-variant-alternates" },
+    { "fontvariant", "font-variant-emoji" },
+    { "fontvariant", "font-synthesis-style" },
+    { "varfont", "font-synthesis-style" },
+    { "customprop", "font-synthesis-style" },
     { "scrollbarwidth", "scrollbar-width" },
 };
-
-/* The stacking contexts below are asked of these four, whose own effects are not painted. */
-static void tf_effects_excuse(bool on)
-{
-    static const char *const NAME[] = { "backdrop-filter", "clip-path", "filter", "mix-blend-mode" };
-
-    for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
-}
 #endif
 
 /* The member named `name`. Refuses a name that is no member, since the run would answer for no document. */
@@ -16202,6 +16238,147 @@ TF_UNIT void box_paint_line_through_selftest(JSContext *ctx, lxb_html_document_t
     raster_surface_free(&s);
 }
 
+/* css-text-decor-4 §2's lines (core/paint/text_decoration.h): thickness, offset, style, skipped ink and colour. Each sample is
+   beside an edge, as Chrome 159.0.8154.112 paints it. */
+TF_UNIT void box_paint_decoration_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;font:16px Arial;line-height:20px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline|Hop, quay!",
+        "left:110px;top:10px;font:16px Arial;line-height:20px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-skip-ink:none|Hop, quay!",
+        "left:210px;top:10px;font:16px Arial;line-height:20px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-underline-offset:4px;text-decoration-thickness:3px|Hop, quay!",
+        "left:310px;top:10px;font:30px Arial;line-height:38px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-thickness:from-font|Hum",
+        "left:10px;top:45px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:double|Hums",
+        "left:80px;top:45px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:overline;text-decoration-style:double;text-decoration-thickness:2px|Hums",
+        "left:150px;top:45px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:line-through;text-decoration-style:double|   ",
+        "left:210px;top:45px;font:30px Arial;line-height:38px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dotted|Hums",
+        "left:300px;top:45px;font:30px Arial;line-height:38px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dotted;text-decoration-thickness:5px|Hums",
+        "left:10px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dashed|Hums",
+        "left:80px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dashed;text-decoration-thickness:1px|Hums",
+        "left:150px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dashed;text-decoration-thickness:4px|Hums",
+        "left:210px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:wavy|Humms",
+        "left:300px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:wavy;text-decoration-thickness:4px|Humms",
+        "left:10px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;letter-spacing:4px|Hu ",
+        "left:80px;top:160px;font:40px Arial;line-height:50px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-underline-offset:-5px;text-decoration-thickness:1px|HU",
+        "left:150px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration:underline;"
+        "color:#00ff00;-webkit-text-fill-color:#0000ff|Hums",
+        "left:230px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-thickness:20%|Hums",
+        "left:300px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline|漢字g",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 40, 64, 0xffffff, "a decoration line" }, { 92, 44, 0xff0000, "a decoration line" }, { 18, 55, 0xffffff, "a decoration line" },
+        { 56, 69, 0xff0000, "a decoration line" }, { 24, 67, 0xffffff, "a decoration line" }, { 118, 43, 0xffffff, "a decoration line" },
+        { 154, 60, 0xff0000, "a decoration line" }, { 112, 62, 0xffffff, "a decoration line" }, { 128, 26, 0xff0000, "a decoration line" },
+        { 112, 63, 0xffffff, "a decoration line" }, { 248, 28, 0xffffff, "a decoration line" }, { 240, 29, 0xff0000, "a decoration line" },
+        { 272, 75, 0xffffff, "a decoration line" }, { 218, 29, 0xff0000, "a decoration line" }, { 212, 32, 0xffffff, "a decoration line" },
+        { 321, 26, 0xffffff, "a decoration line" }, { 318, 41, 0xff0000, "a decoration line" }, { 336, 43, 0xffffff, "a decoration line" },
+        { 362, 42, 0xff0000, "a decoration line" }, { 354, 43, 0xffffff, "a decoration line" }, { 31, 70, 0xffffff, "a decoration line" },
+        { 22, 65, 0xff0000, "a decoration line" }, { 14, 70, 0xffffff, "a decoration line" }, { 15, 68, 0xff0000, "a decoration line" },
+        { 14, 67, 0xffffff, "a decoration line" }, { 126, 46, 0xffffff, "a decoration line" }, { 94, 41, 0xff0000, "a decoration line" },
+        { 110, 46, 0xffffff, "a decoration line" }, { 110, 41, 0xff0000, "a decoration line" }, { 84, 40, 0xffffff, "a decoration line" },
+        { 153, 62, 0xffffff, "a decoration line" }, { 164, 60, 0xff0000, "a decoration line" }, { 161, 62, 0xffffff, "a decoration line" },
+        { 154, 61, 0xff0000, "a decoration line" }, { 159, 62, 0xffffff, "a decoration line" }, { 212, 79, 0xffffff, "a decoration line" },
+        { 216, 76, 0xff0000, "a decoration line" }, { 255, 76, 0xffffff, "a decoration line" }, { 241, 76, 0xff0000, "a decoration line" },
+        { 251, 78, 0xffffff, "a decoration line" }, { 367, 40, 0xffffff, "a decoration line" }, { 347, 41, 0xff0000, "a decoration line" },
+        { 356, 43, 0xffffff, "a decoration line" }, { 349, 41, 0xff0000, "a decoration line" }, { 367, 43, 0xffffff, "a decoration line" },
+        { 14, 122, 0xffffff, "a decoration line" }, { 23, 120, 0xff0000, "a decoration line" }, { 62, 121, 0xffffff, "a decoration line" },
+        { 21, 121, 0xff0000, "a decoration line" }, { 16, 121, 0xffffff, "a decoration line" }, { 112, 114, 0xffffff, "a decoration line" },
+        { 131, 120, 0xff0000, "a decoration line" }, { 132, 120, 0xffffff, "a decoration line" }, { 81, 120, 0xff0000, "a decoration line" },
+        { 81, 121, 0xffffff, "a decoration line" }, { 149, 124, 0xffffff, "a decoration line" }, { 201, 121, 0xff0000, "a decoration line" },
+        { 191, 123, 0xffffff, "a decoration line" }, { 179, 121, 0xff0000, "a decoration line" }, { 150, 120, 0xffffff, "a decoration line" },
+        { 242, 114, 0xffffff, "a decoration line" }, { 242, 113, 0xffffff, "a decoration line" }, { 218, 110, 0xffffff, "a decoration line" },
+        { 217, 110, 0xffffff, "a decoration line" }, { 242, 115, 0xffffff, "a decoration line" }, { 305, 110, 0xffffff, "a decoration line" },
+        { 300, 127, 0xff0000, "a decoration line" }, { 308, 110, 0xffffff, "a decoration line" }, { 307, 110, 0xffffff, "a decoration line" },
+        { 41, 182, 0xffffff, "a decoration line" }, { 21, 181, 0xff0000, "a decoration line" }, { 24, 182, 0xffffff, "a decoration line" },
+        { 46, 181, 0xff0000, "a decoration line" }, { 43, 179, 0xffffff, "a decoration line" }, { 81, 195, 0xffffff, "a decoration line" },
+        { 107, 194, 0xff0000, "a decoration line" }, { 109, 195, 0xffffff, "a decoration line" }, { 110, 194, 0xff0000, "a decoration line" },
+        { 108, 193, 0xffffff, "a decoration line" }, { 164, 179, 0xffffff, "a decoration line" }, { 166, 181, 0x0000ff, "a decoration line" },
+        { 155, 170, 0xffffff, "a decoration line" }, { 181, 180, 0x0000ff, "a decoration line" }, { 185, 182, 0xffffff, "a decoration line" },
+        { 256, 185, 0xffffff, "a decoration line" }, { 274, 181, 0xff0000, "a decoration line" }, { 263, 180, 0xffffff, "a decoration line" },
+        { 230, 184, 0xff0000, "a decoration line" }, { 245, 180, 0xffffff, "a decoration line" }, { 323, 179, 0xffffff, "a decoration line" },
+        { 335, 181, 0xff0000, "a decoration line" }, { 324, 179, 0xffffff, "a decoration line" }, { 321, 181, 0xff0000, "a decoration line" },
+        { 327, 167, 0xffffff, "a decoration line" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "DECORATION");
+    raster_surface_free(&s);
+}
+
+/* css-text-decor-4 §4 "Text Shadows: the text-shadow property" over glyphs, decorations and an ellipsis, as Chrome
+   159.0.8154.112 paints them. */
+TF_UNIT void box_paint_text_shadow_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:3px 4px 0 #ff0000|HE",
+        "left:110px;top:10px;font:40px Arial;line-height:50px;white-space:pre;color:transparent;"
+        "text-shadow:0 0 3px #000000|HE",
+        "left:210px;top:10px;font:40px Arial;line-height:50px;white-space:pre;color:transparent;"
+        "text-shadow:0 0 12px #000000|HE",
+        "left:10px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 6px 0 #ff0000,0 12px 0 #00ff00;text-decoration:underline|HE",
+        "left:110px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 8px 4px #ff0000;text-decoration:underline|Hy",
+        "left:210px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:-5px 0 0 rgba(255,0,0,.5);letter-spacing:-20px|HH",
+        "left:300px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 8px 0;-webkit-text-fill-color:#00ff00|HE",
+        "left:110px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:#ffffff;"
+        "text-shadow:0 10px 4px #ff0000;text-decoration:underline wavy 3px|HE",
+        "left:210px;top:160px;font:40px Arial;line-height:50px;white-space:pre;width:60px;overflow:hidden;"
+        "text-overflow:ellipsis;text-shadow:0 5px 0 #ff0000;color:#0000ff|HEEEE",
+        "left:10px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 -6px 0 #ff0000;text-decoration:line-through|HE",
+        "left:300px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:transparent;"
+        "text-shadow:0 0 6px #ff0000;text-decoration:underline|HE",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 18, 54, 0xffffff, "a text's shadow" }, { 15, 44, 0x0000ff, "a text's shadow" }, { 52, 51, 0xff0000, "a text's shadow" },
+        { 37, 23, 0xffffff, "a text's shadow" }, { 46, 47, 0x0000ff, "a text's shadow" }, { 199, 25, 0xfefefe, "a text's shadow" },
+        { 114, 26, 0x3b3b3b, "a text's shadow" }, { 128, 36, 0x939393, "a text's shadow" }, { 154, 37, 0xcecece, "a text's shadow" },
+        { 147, 30, 0xd5d5d5, "a text's shadow" }, { 240, 8, 0xfefefe, "a text's shadow" }, { 270, 28, 0xfafafa, "a text's shadow" },
+        { 216, 15, 0xf6f6f6, "a text's shadow" }, { 252, 57, 0xf3f3f3, "a text's shadow" }, { 244, 25, 0xaeaeae, "a text's shadow" },
+        { 40, 117, 0xffffff, "a text's shadow" }, { 36, 122, 0x0000ff, "a text's shadow" }, { 53, 129, 0xff0000, "a text's shadow" },
+        { 34, 135, 0x00ff00, "a text's shadow" }, { 60, 138, 0xffffff, "a text's shadow" }, { 115, 105, 0x0000ff, "a text's shadow" },
+        { 137, 111, 0xffc1c1, "a text's shadow" }, { 147, 114, 0x0000ff, "a text's shadow" }, { 139, 118, 0xfff1f1, "a text's shadow" },
+        { 111, 123, 0x0000ff, "a text's shadow" }, { 246, 106, 0xffffff, "a text's shadow" }, { 233, 116, 0x0000ff, "a text's shadow" },
+        { 215, 120, 0xffffff, "a text's shadow" }, { 215, 106, 0x0000ff, "a text's shadow" }, { 234, 120, 0xffffff, "a text's shadow" },
+        { 327, 107, 0xffffff, "a text's shadow" }, { 334, 110, 0x00ff00, "a text's shadow" }, { 348, 125, 0x0000ff, "a text's shadow" },
+        { 345, 108, 0xffffff, "a text's shadow" }, { 305, 103, 0x00ff00, "a text's shadow" }, { 142, 215, 0xff8c8c, "a text's shadow" },
+        { 152, 220, 0xfff4f4, "a text's shadow" }, { 162, 219, 0xffc4c4, "a text's shadow" }, { 130, 187, 0xffbcbc, "a text's shadow" },
+        { 152, 190, 0xffe4e4, "a text's shadow" }, { 211, 187, 0xffffff, "a text's shadow" }, { 215, 174, 0x0000ff, "a text's shadow" },
+        { 233, 200, 0xff0000, "a text's shadow" }, { 255, 197, 0xffffff, "a text's shadow" }, { 215, 194, 0x0000ff, "a text's shadow" },
+        { 37, 170, 0xffffff, "a text's shadow" }, { 23, 181, 0xff0000, "a text's shadow" }, { 55, 185, 0x0000ff, "a text's shadow" },
+        { 11, 167, 0xffffff, "a text's shadow" }, { 30, 181, 0xff0000, "a text's shadow" }, { 298, 196, 0xffebeb, "a text's shadow" },
+        { 353, 208, 0xffe6e6, "a text's shadow" }, { 335, 208, 0xffdddd, "a text's shadow" }, { 326, 176, 0xffacac, "a text's shadow" },
+        { 351, 197, 0xffa3a3, "a text's shadow" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "TEXT_SHADOW");
+    raster_surface_free(&s);
+}
+
 /* css-backgrounds-3 §2.7 "Painting Area: the background-clip property" for the background colour, under §4.3's
    inner curves. Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/bgclip.html in the lane
    scratchpad); a translucent border shows whether the colour is under it. */
@@ -17326,9 +17503,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
         off += (size_t)snprintf(doc + off, sizeof doc - off, "<div style=\"%s\"></div>", cs[i].style);
     if (off < sizeof doc) off += (size_t)snprintf(doc + off, sizeof doc - off, "</body></html>");
     CHECKF(off < sizeof doc, "the %s stacking document outgrew its buffer", label);
-#if APICLIENT_DEV
-    tf_effects_excuse(true);
-#endif
     root = lxb_dom_document_element(lxb_dom_interface_document(bp_scratch_document(ctx, doc)));
     CHECKF(root != NULL, "the %s stacking document parsed with no root element", label);
     job = tf_job_enter();
@@ -17344,9 +17518,6 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
     }
     CHECKF(i == n, "the %s stacking document has fewer body children than it was written with", label);
     tf_job_leave(job);
-#if APICLIENT_DEV
-    tf_effects_excuse(false);
-#endif
     printf("@STACK %s ok=1\n", label);
 }
 
@@ -21857,6 +22028,8 @@ int main(int argc, char **argv) {
     box_paint_cell_context_selftest(ctx, dom);
     box_paint_overline_selftest(ctx, dom);
     box_paint_line_through_selftest(ctx, dom);
+    box_paint_decoration_selftest(ctx, dom);
+    box_paint_text_shadow_selftest(ctx, dom);
     tf_selftest_run("font_matching_language_selftest");
     tf_selftest_run("font_matching_weight_selftest");
     painted_frame_graph_selftest(ctx, dom);

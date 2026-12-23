@@ -3,52 +3,57 @@
 #include "check.h"
 #include "test_forced_selftest.h"
 
-/* css-variables-1 §3 "Using Cascading Variables: the var() notation" — the substitution, over a lookup that is
- * a table of custom properties and no element at all. The questions below are about strings, nesting, ident
- * boundaries and cycles, and every one of them is answerable before a runtime exists. What this fixture cannot
- * reach is the policy half — §7.2's inheritance of a custom property and the `unset` a failed substitution
- * becomes — because each of those needs a tree; they are exercised by a document.
- */
-static char *tf_var_lookup(void *ud, const char *name, size_t name_n)
-{
-    /* Every other name is css-variables-1 §2.2's guaranteed-invalid value, which is what an undeclared custom
-       property is. */
-    static const char *const TABLE[][2] = {
-        { "set", "rgb(1, 2, 3)" },     { "loop", "var(--loop)" },   { "self", "var(--self, 1)" },
-        { "one", "var(--two)" },       { "two", "var(--one)" },     { "via", "var(--set)" },
-        { "bad", "var(--unset)" },
-    };
-    size_t i;
-    char *v;
+/* css-variables-1 §3 "Using Cascading Variables: the var() notation" over a source that is two tables of custom properties, a
+ * parent's and its child's, and no element: strings, nesting, ident boundaries, scopes and cycles, which are answerable
+ * before a runtime exists. What an element's cascade and registrations make of them is a document's (fixture/customprop.h). */
+typedef struct { const char *name, *value; } TfVar;
+static const TfVar TF_PARENT[] = {
+    { "--set", "rgb(1, 2, 3)" }, { "--loop", "var(--loop)" },  { "--self", "var(--self, 1)" },
+    { "--one", "var(--two, 1)" }, { "--two", "var(--one, 2)" }, { "--via", "var(--set)" },
+    { "--bad", "var(--unset)" }, { "--n", "5" }, { "--e", "" }, { "--up", "var(--own)" }, { "--own", "up" },
+    { "--late", "var(--n, var(--late))" }, { "--spaced", "var(--unset,  a  b )x" }, { "--px", "var(--n)px" },
+    { "--quote", "\"a\"var(--n)" }, { "--note", "a/* it's var( */b" }, { "--esc", "var(--\\6e )" }, { NULL, NULL },
+};
+static const TfVar TF_CHILD[] = { { "--own", "down" }, { "--child", "var(--up) var(--own)" }, { NULL, NULL } };
 
-    (void)ud;
-    for (i = 0; i < COUNTOF(TABLE); i++)
-        if (strlen(TABLE[i][0]) == name_n && strncmp(name, TABLE[i][0], name_n) == 0) {
-            v = strdup(TABLE[i][1]);
-            CHECK(v != NULL, "OOM in the var() fixture's lookup");
-            return v;
-        }
-    return NULL;
+static CssVarValue tf_var_value(void *scope, const char *name)
+{
+    const TfVar *const from[2] = { scope, TF_PARENT };
+
+    for (size_t t = 0; t < 2; t++)
+        for (const TfVar *v = from[t]; v->name != NULL; v++)
+            if (strcmp(v->name, name) == 0) {
+                char *text = strdup(v->value);
+
+                CHECK(text != NULL, "OOM in the var() fixture's source");
+                return (CssVarValue){ .scope = (void *)from[t], .text = text };
+            }
+    return (CssVarValue){ .scope = scope, .computed = true };
+}
+
+static CssVarValue tf_var_computed(void *asked, void *scope, const char *name, char *text)
+{
+    (void)asked; (void)name;
+    return (CssVarValue){ .scope = scope, .text = text, .computed = true };
+}
+
+static const CssVarSource TF_SOURCE = { tf_var_value, tf_var_computed };
+
+static void tf_var_check(const char *in, char *got, const char *want)
+{
+    CHECKF((got == NULL) == (want == NULL) && (got == NULL || strcmp(got, want) == 0),
+           "css-variables-1 §3: `%s` is `%s` and was substituted to `%s`", in, want ? want : "(invalid)", got ? got : "(invalid)");
+    free(got);
 }
 
 static void tf_var_is(const char *in, const char *want)
 {
-    char *got = css_var_substitute(in, tf_var_lookup, NULL);
+    tf_var_check(in, css_var_substitute(in, &TF_SOURCE, (void *)TF_CHILD), want);
+}
 
-    if (want == NULL) {
-        CHECKF(got == NULL,
-               "css-variables-1 §3: `%s` must be INVALID AT COMPUTED-VALUE TIME and this substitution answered "
-               "`%s`. A NULL here is what core/css/css_computed_value.c turns into CSS Cascade 5 §7.3.3's "
-               "`unset`; a value instead would reach a property grammar that cannot parse it", in, got);
-        return;
-    }
-    CHECKF(got != NULL,
-           "css-variables-1 §3: `%s` must substitute to `%s` and answered INVALID AT COMPUTED-VALUE TIME. That "
-           "is the arm that makes a whole declaration fall to its initial value, so answering it for a value "
-           "that HAS a substitution is how a styled page renders unstyled", in, want);
-    CHECKF(strcmp(got, want) == 0,
-           "css-variables-1 §3: `%s` substituted to `%s` and must be `%s`", in, got, want);
-    free(got);
+static void tf_custom_is(const char *name, const char *want)
+{
+    tf_var_check(name, css_var_custom_computed(name, &TF_SOURCE, (void *)TF_CHILD), want);
 }
 
 static void css_var_selftest(void)
@@ -66,6 +71,9 @@ static void css_var_selftest(void)
     CHECK(!css_var_references("var(x)") && !css_var_references("var()") && !css_var_references("var(--x y)") &&
               !css_var_references("var(--)") && !css_var_references("var(--x, var(y))"),
           "a var() whose arguments are not its grammar's makes the value none of a substitution's");
+    CHECK(css_var_references("env(q 1 2, 3px)") && !css_var_references("env()") && !css_var_references("env(q x)") &&
+              !css_var_references("env(1q)") && !css_var_references("url(var(--x))") && !css_var_references("a/* var(--x) */"),
+          "an env() must be read by its grammar, and nothing in an unquoted url or a comment is a function");
 
     /* §3's two shapes, which is the whole of what this landing claims. */
     tf_var_is("var(--set)", "rgb(1, 2, 3)");
@@ -85,6 +93,26 @@ static void css_var_selftest(void)
     tf_var_is("var(--loop, red)", "red");
     tf_var_is("var(--self, 2)", "2");
     tf_var_is("var(--one, red)", "red");
+    tf_var_is("var(--two, red)", "red");
+    /* A fallback that is not used makes no cycle. */
+    tf_custom_is("--late", "5");
+
+    /* An inherited value's var()s are the declaring element's, not the reader's. */
+    tf_custom_is("--child", "up down");
+    tf_var_is("var(--up)", "up");
+
+    /* css-syntax-3 §9's comments, which a property that is not custom reads as spaces, and an escaped name. */
+    tf_custom_is("--px", "5/**/px");
+    tf_custom_is("--spaced", "a  b/**/x");
+    tf_custom_is("--quote", "\"a\"5");
+    tf_custom_is("--note", "a/* it's var( */b");
+    tf_custom_is("--esc", "5");
+    tf_var_is("var(--n)px", "5 px");
+    tf_var_is("var(--n)var(--e)var(--n) -var(--n)", "5 5 -var(--n)");
+
+    tf_var_is("calc(5px + env(safe-area-inset-top))", "calc(5px + 0px)");
+    tf_var_is("env(q 0, var(--set))", "rgb(1, 2, 3)");
+    tf_var_is("env(q)", NULL);
 
     /* SUBSTITUTION IS INTO A VALUE AND NOT OVER ONE, so the text around it survives and a var() inside a
        function is spliced where it stood. */

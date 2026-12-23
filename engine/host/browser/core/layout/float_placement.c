@@ -12,6 +12,7 @@
 #include "core/layout/float_placement.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/item_edges.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 #include "core/timing/thread_work.h"
@@ -92,8 +93,11 @@ static bool get_measure_ask(lxb_dom_element_t *f, lxb_dom_element_t *cb, lxb_dom
     char fbuf[160];
 
     if (!float_placement_margin_width_ask(f, w) || !used_value_margin_edge_ask(f, true, h) ||
-        !float_placement_content_left_ask(cb, root) || !used_value_content_ask(cb, false, cb_w))
+        !item_edges_wrapper_extent_ask(f) || !float_placement_content_left_ask(cb, root) ||
+        !used_value_content_ask(cb, false, cb_w))
         return false;
+    /* CSS 2.1 §17.4 floats a table's wrapper box, whose captions are part of its height. */
+    *h = css_px_add(*h, item_edges_wrapper_extent(f, true));
     DCHECKF(!used_value_containing_block_width_held(f, &rec_w) || rec_w.px == cb_w->px,
             "%s: §10.1's recorded containing-block width (%g) is not its static-position containing block's content "
             "width (%g); a float's containing block is the nearest block container ancestor's content edge",
@@ -177,17 +181,16 @@ static void get_place_from(lxb_dom_element_t *f, lxb_dom_element_t *cb, lxb_dom_
    then held. */
 static bool get_earlier_ask(lxb_dom_element_t *f, lxb_dom_element_t **root, size_t *k, FlowFloatBox **boxes)
 {
-    lxb_dom_node_t *parent;
-    lxb_dom_element_t **v;
+    lxb_dom_element_t *parent, **v;
     FlowFloatBox last;
     size_t n, i;
     char fbuf[160], ebuf[160];
 
-    parent = flat_tree_parent(lxb_dom_interface_node(f));
-    DCHECKF(parent != NULL && parent->type == LXB_DOM_NODE_TYPE_ELEMENT, "%s floats with no element parent",
+    parent = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(f)));
+    DCHECKF(parent != NULL, "%s floats with no element parent",
             box_subject(f, fbuf, sizeof fbuf));
-    *root = block_flow_context_root(lxb_dom_interface_element(parent));
-    if (!block_flow_context_floats_ask(lxb_dom_interface_element(parent), &v, &n)) return false;
+    *root = block_flow_context_root(parent);
+    if (!block_flow_context_floats_ask(parent, &v, &n)) return false;
     for (*k = 0; *k < n && v[*k] != f; (*k)++) {}
     CHECKF(*k < n, "%s floats and is not among its context's floats", box_subject(f, fbuf, sizeof fbuf));
     if (*k > 0 && !float_placement_ask(v[*k - 1], &last)) {

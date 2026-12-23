@@ -16,6 +16,7 @@
 #include "core/graphics/rasterizer.h"     /* RasterFillRule */
 #include "core/graphics/raster_stroke.h"  /* RasterLineCap, RasterLineJoin */
 #include "core/paint/display_list.h"
+#include "core/graphics/filter_surface.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* IS THIS ONE OF THE KINDS THIS COMPONENT DEFINES — A SWITCH AND NOT A RANGE TEST, SO THE COMPILER ASKS THE
@@ -45,6 +46,7 @@ static bool dl_kind_is_defined(DisplayMarkKind kind)
     case DISPLAY_MARK_IMAGE:
     case DISPLAY_MARK_SHADOW:
     case DISPLAY_MARK_SURFACE:
+    case DISPLAY_MARK_BACKDROP:
         return true;
     }
     return false;
@@ -86,6 +88,7 @@ static bool dl_colors_are_srgb(const DisplayMark *m)
     case DISPLAY_MARK_GRADIENT:
     /* A surface's colours are the child document's own frame's. */
     case DISPLAY_MARK_SURFACE:
+    case DISPLAY_MARK_BACKDROP:
         return true;
     }
     return false;
@@ -115,6 +118,7 @@ static bool dl_alphas_are_in_range(const DisplayMark *m)
     case DISPLAY_MARK_GRADIENT:
     /* A surface's colours are the child document's own frame's. */
     case DISPLAY_MARK_SURFACE:
+    case DISPLAY_MARK_BACKDROP:
         return true;
     }
     return false;
@@ -237,6 +241,7 @@ static bool dl_kind_has_rect(DisplayMarkKind kind)
     case DISPLAY_MARK_SHADOW:
     /* A surface's rectangle is its container's content box, the child navigable's viewport. */
     case DISPLAY_MARK_SURFACE:
+    case DISPLAY_MARK_BACKDROP:
         return true;
     case DISPLAY_MARK_GLYPH:
     case DISPLAY_MARK_GROUP_BEGIN:
@@ -326,6 +331,13 @@ void display_list_seal(DisplayList *dl)
         dl->tile = v;
         dl->tile_cap = dl->tile_n;
     }
+    if (dl->effect_n < dl->effect_cap) {
+        FilterEffect *v = dl->effect_n ? lexbor_realloc(dl->effect, dl->effect_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->effect_n == 0, "a display list could not give back its spare effect capacity");
+        if (dl->effect_n == 0) lexbor_free(dl->effect);
+        dl->effect = v;
+        dl->effect_cap = dl->effect_n;
+    }
     if (dl->rrect_n < dl->rrect_cap) {
         DisplayRRect *v = dl->rrect_n ? lexbor_realloc(dl->rrect, dl->rrect_n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->rrect_n == 0, "a display list could not give back its spare rounded clip capacity");
@@ -350,6 +362,8 @@ void display_list_init(DisplayList *dl)
     dl->rrect_n = dl->rrect_cap = 0;
     dl->tile = NULL;
     dl->tile_n = dl->tile_cap = 0;
+    dl->effect = NULL;
+    dl->effect_n = dl->effect_cap = 0;
     dl->open_group = 0;
     dl->clip = (DisplayClip){ 0 };
 }
@@ -382,6 +396,9 @@ void display_list_free(DisplayList *dl)
     free(dl->tile);
     dl->tile = NULL;
     dl->tile_n = dl->tile_cap = 0;
+    lexbor_free(dl->effect);
+    dl->effect = NULL;
+    dl->effect_n = dl->effect_cap = 0;
     free(dl->rrect);
     dl->rrect = NULL;
     dl->rrect_n = dl->rrect_cap = 0;
@@ -596,6 +613,7 @@ size_t display_list_bitmap_count(const DisplayList *dl)
 
 bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env, bool *unbounded)
 {
+    const double soft = DISPLAY_SHADOW_REACH * m->blur.px;
     RasterPath p;
     bool any;
 
@@ -611,14 +629,9 @@ bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env,
     case DISPLAY_MARK_GRADIENT:
     case DISPLAY_MARK_PATH:
     case DISPLAY_MARK_SURFACE:
-        for (int k = 0; k < 4; k++) *env |= m->rect[k].env;
-        r[0] = m->rect[0].px;
-        r[1] = m->rect[1].px;
-        r[2] = m->rect[0].px + m->rect[2].px;
-        r[3] = m->rect[1].px + m->rect[3].px;
-        return m->rect[2].px > 0.0 && m->rect[3].px > 0.0;
+    case DISPLAY_MARK_BACKDROP:
     case DISPLAY_MARK_SHADOW: {
-        double out = m->shadow_inset ? 0.0 : DISPLAY_SHADOW_REACH * m->blur.px;
+        const double out = m->shadow_inset ? 0.0 : soft;
 
         for (int k = 0; k < 4; k++) *env |= m->rect[k].env;
         r[0] = m->rect[0].px - out;
@@ -635,6 +648,8 @@ bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env,
                                    m->glyph.origin_y.px, m->glyph.synthetic_bold, &p);
         any = raster_path_control_bounds(&p, r);
         raster_path_free(&p);
+        *env |= m->blur.env;
+        for (int k = 0; any && k < 4; k++) r[k] += k < 2 ? -soft : soft;
         return any;
     case DISPLAY_MARK_GROUP_BEGIN:
     case DISPLAY_MARK_GROUP_END:
@@ -683,6 +698,15 @@ static void dl_track_groups(DisplayList *dl, size_t at)
         DCHECKF(dl->open_group > 0, "display mark %zu closes a paint group none opened", at);
         g = &dl->v[dl->open_group - 1];
         dl->open_group = g->group_parent;
+        /* A filtered group's image reaches past its marks, and its bounds are the image's. */
+        if (g->effect_n > 0 && g->rect[2].px > 0.0 && g->rect[3].px > 0.0) {
+            double out = filter_surface_outset(dl->effect + g->effect, g->effect_n);
+
+            for (int k = 0; k < 2; k++) {
+                g->rect[k].px -= out;
+                g->rect[k + 2].px += 2.0 * out;
+            }
+        }
         if (dl->open_group == 0) return;
         if (g->group_unbounded) dl->v[dl->open_group - 1].group_unbounded = 1;
         if (!(g->rect[2].px > 0.0 && g->rect[3].px > 0.0)) return;
@@ -701,6 +725,7 @@ static void dl_track_groups(DisplayList *dl, size_t at)
     case DISPLAY_MARK_IMAGE:
     case DISPLAY_MARK_SHADOW:
     case DISPLAY_MARK_SURFACE:
+    case DISPLAY_MARK_BACKDROP:
         break;
     }
     if (dl->open_group == 0) return;
@@ -812,6 +837,22 @@ uint32_t display_list_add_tile(DisplayList *dl, const DisplayTile *t)
     return (uint32_t)dl->tile_n;
 }
 
+uint32_t display_list_add_effects(DisplayList *dl, const FilterEffect *e, uint32_t n)
+{
+    if (dl->effect_n + n > dl->effect_cap) {
+        size_t cap = (dl->effect_n + n) * 2;
+        FilterEffect *v = lexbor_realloc(dl->effect, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing a display list's filter effects");
+        dl->effect = v;
+        dl->effect_cap = cap;
+    }
+    CHECK(dl->effect_n + n < UINT32_MAX, "a display list holds more filter effects than a mark can name");
+    if (n > 0) memcpy(dl->effect + dl->effect_n, e, n * sizeof *e);
+    dl->effect_n += n;
+    return (uint32_t)(dl->effect_n - n);
+}
+
 uint32_t display_list_add_shadow_box(DisplayList *dl, const DisplayRRect *box)
 {
     DCHECK(dl != NULL && box != NULL, "a shadow's box was laid with an operand missing");
@@ -868,7 +909,7 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
            "box");
     DCHECKF((mark->kind == DISPLAY_MARK_FILL_RECT || mark->kind == DISPLAY_MARK_BORDER ||
              mark->kind == DISPLAY_MARK_GRADIENT || mark->kind == DISPLAY_MARK_SHADOW || mark->tile != 0 ||
-             mark->kind == DISPLAY_MARK_SURFACE) ? dl_radii_fit(mark)
+             mark->kind == DISPLAY_MARK_SURFACE || mark->kind == DISPLAY_MARK_BACKDROP) ? dl_radii_fit(mark)
                                                    : dl_radii_are_zero(mark),
             "a display mark of kind %d carries corner radii that are negative, non-finite or past §4.5's scaling "
             "for a %g x %g box, or radii on a kind that has no corners. used_value_border_radii_px derives them",
@@ -876,16 +917,27 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
     DCHECKF((mark->kind == DISPLAY_MARK_SURFACE) == (mark->surface != 0),
             "a display mark of kind %d names child document %u: a surface names the document it embeds and no "
             "other kind names one", (int)mark->kind, mark->surface);
-    DCHECKF(mark->kind == DISPLAY_MARK_GROUP_BEGIN ? mark->opacity >= 0.0 && mark->opacity < 1.0
-                                                   : mark->opacity == 0.0,
-            "a display mark of kind %d carries opacity %g: a group composites at an opacity in [0, 1), which "
-            "css-color-4 §3.3 clamps to and an opacity of 1 forms no group, and no other kind has one",
-            (int)mark->kind, mark->opacity);
-    DCHECKF((mark->kind == DISPLAY_MARK_SHADOW) == (mark->shadow_box != 0) && mark->shadow_box <= dl->rrect_n &&
-            isfinite(mark->blur.px) && mark->blur.px >= 0.0,
-            "a display mark of kind %d names shadow box %u of %zu with blur %g: a shadow, and no other kind, names one "
-            "display_list_add_shadow_box answered, and its blur radius is finite and not negative", (int)mark->kind,
-            mark->shadow_box, dl->rrect_n, mark->blur.px);
+    DCHECKF(mark->kind == DISPLAY_MARK_GROUP_BEGIN
+                ? mark->opacity >= 0.0 && mark->opacity <= 1.0 && mark->group_op <= DISPLAY_GROUP_MASK_EXCLUDE &&
+                  (mark->group_op == DISPLAY_GROUP_OVER || (mark->opacity == 1.0 && dl->open_group > 0))
+                : mark->opacity == 0.0 && mark->group_op == 0 && mark->group_luminance == 0 && mark->blend == 0,
+            "a display mark of kind %d carries opacity %g and group operator %d: a group's opacity is in [0, 1], a mask's "
+            "group is inside the one it masks, and no other kind has either",
+            (int)mark->kind, mark->opacity, (int)mark->group_op);
+    DCHECKF((mark->kind == DISPLAY_MARK_GROUP_BEGIN || mark->kind == DISPLAY_MARK_BACKDROP || mark->effect_n == 0) &&
+                (size_t)mark->effect + mark->effect_n <= dl->effect_n,
+            "a display mark of kind %d names %u effects from %u of a list that holds %zu; display_list_add_effects answers the "
+            "first", (int)mark->kind, mark->effect_n, mark->effect, dl->effect_n);
+    DCHECK(mark->kind != DISPLAY_MARK_BACKDROP || (dl->open_group > 0 && dl->open_group == dl->n),
+           "a backdrop's image is not the first mark of an open group, whose own marks it would take for its backdrop");
+    DCHECKF((mark->kind == DISPLAY_MARK_SHADOW) == (mark->shadow_box != 0) && mark->shadow_box <= dl->rrect_n,
+            "a display mark of kind %d names shadow box %u of %zu: a shadow, and no other kind, names one "
+            "display_list_add_shadow_box answered", (int)mark->kind, mark->shadow_box, dl->rrect_n);
+    DCHECKF(isfinite(mark->blur.px) && mark->blur.px >= 0.0 &&
+                (mark->blur.px == 0.0 || mark->kind == DISPLAY_MARK_SHADOW || mark->kind == DISPLAY_MARK_GLYPH ||
+                 mark->kind == DISPLAY_MARK_PATH),
+            "a display mark of kind %d is blurred by %g: a box's shadow and a text's are, by a finite radius that is not "
+            "negative", (int)mark->kind, mark->blur.px);
     DCHECKF(mark->tile <= (mark->kind == DISPLAY_MARK_IMAGE ? dl->tile_n : 0), "a display mark of kind %d names tile %u of "
             "%zu; an image of a background layer names one display_list_add_tile answered", (int)mark->kind, mark->tile,
             dl->tile_n);
@@ -1036,6 +1088,7 @@ CssEnvSet display_list_env(const DisplayList *dl)
         case DISPLAY_MARK_IMAGE:
         /* A surface's lengths are its embedding's; the child's own ink is in the child's frame. */
         case DISPLAY_MARK_SURFACE:
+        case DISPLAY_MARK_BACKDROP:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
             for (k = 0; k < 8; k++) env |= dl->v[i].radii[k / 2][k % 2].env;
             if (dl->v[i].tile != 0) {
@@ -1065,6 +1118,7 @@ CssEnvSet display_list_env(const DisplayList *dl)
         /* A path's geometry is placed by its viewport, whose box is `rect`. */
         case DISPLAY_MARK_PATH:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
+            env |= dl->v[i].blur.env;
             break;
         case DISPLAY_MARK_BORDER:
             for (k = 0; k < 4; k++) env |= dl->v[i].rect[k].env;
@@ -1086,7 +1140,7 @@ CssEnvSet display_list_env(const DisplayList *dl)
         case DISPLAY_MARK_GLYPH:
             env |= dl->v[i].glyph.origin_x.env;
             env |= dl->v[i].glyph.origin_y.env;
-            env |= dl->v[i].glyph.em.env;
+            env |= dl->v[i].glyph.em.env | dl->v[i].blur.env;
             break;
         }
     }
@@ -1129,6 +1183,9 @@ uint64_t display_list_ink(const DisplayList *dl)
         h = dl_ink_color(h, &m->color);
         h = dl_ink(h, &m->opacity, sizeof m->opacity);
         h = dl_ink(h, &m->surface, sizeof m->surface);
+        h = dl_ink(h, &m->blend, sizeof m->blend);
+        h = dl_ink(h, dl->effect + m->effect, m->effect_n * sizeof *dl->effect);
+        h = dl_ink_px(h, &m->blur, 1);
         if (m->clip.on) h = dl_ink_px(h, m->clip.rect, 4);
         if (m->kind == DISPLAY_MARK_BORDER)
             for (int k = 0; k < 4; k++) {

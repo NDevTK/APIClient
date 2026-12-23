@@ -32,8 +32,23 @@ typedef enum {
     CSS_COMPUTED_SHAPE_ALIGN,
     /* css-text-3 §4.2 "Tab Character Size: the tab-size property": "the specified number or absolute length" */
     CSS_COMPUTED_SHAPE_TAB_SIZE,
+    /* css-text-4 §9.1 "First Line Indentation: the text-indent property": "computed
+       <length-percentage> value, plus any specified keywords", a CssTextIndent */
+    CSS_COMPUTED_SHAPE_TEXT_INDENT,
     /* CSS Color 4 §15's computed `<color>`: a colour, or the keyword `currentcolor`, a `CssStyleColor` */
-    CSS_COMPUTED_SHAPE_COLOR
+    CSS_COMPUTED_SHAPE_COLOR,
+    /* css-grid-1 §8.3's "specified keyword, identifier, and/or integer": a CssGridLine (core/css/css_grid_placement.h) */
+    CSS_COMPUTED_SHAPE_GRID_LINE,
+    /* css-grid-1 §7.7's "specified keyword(s)": a CssGridAutoFlow */
+    CSS_COMPUTED_SHAPE_GRID_AUTO_FLOW,
+    /* css-transforms-1 §3's `none` or `<transform-list>` with lengths absolute: a CssTransformList */
+    CSS_COMPUTED_SHAPE_TRANSFORM_LIST,
+    /* css-transforms-2 §5's `none` or the one function translate, rotate or scale equals: a CssTransformFunction */
+    CSS_COMPUTED_SHAPE_TRANSFORM_FUNCTION,
+    /* css-transforms-1 §4's and css-transforms-2 §9's position with a Z offset: a CssTransformOrigin */
+    CSS_COMPUTED_SHAPE_ORIGIN,
+    /* css-transforms-2 §8's "the keyword none or an absolute length": a CssPerspective */
+    CSS_COMPUTED_SHAPE_PERSPECTIVE
 } CssComputedShape;
 
 /* The range a property's grammar admits for its numeric values, which css-values-4 §9.1 "Numeric Functions"
@@ -93,9 +108,14 @@ typedef enum {
     X(COLUMN_HEIGHT,       "column-height",       LXB_CSS_PROPERTY_COLUMN_HEIGHT,  LENGTH, NON_NEGATIVE, COLUMN_SIZE) \
     X(LETTER_SPACING,      "letter-spacing",      LXB_CSS_PROPERTY_LETTER_SPACING, LENGTH, ALL, TEXT_SPACING)     \
     X(WORD_SPACING,        "word-spacing",        LXB_CSS_PROPERTY_WORD_SPACING,   LENGTH, ALL, TEXT_SPACING)     \
+    X(TEXT_DECORATION_THICKNESS, "text-decoration-thickness", LXB_CSS_PROPERTY_TEXT_DECORATION_THICKNESS, LENGTH, ALL, \
+      TEXT_DECORATION_THICKNESS) \
+    X(TEXT_UNDERLINE_OFFSET, "text-underline-offset", LXB_CSS_PROPERTY_TEXT_UNDERLINE_OFFSET, LENGTH, ALL, \
+      TEXT_UNDERLINE_OFFSET) \
     X(LINE_HEIGHT,         "line-height",         LXB_CSS_PROPERTY_LINE_HEIGHT,    LINE_HEIGHT, NON_NEGATIVE, NONE) \
     X(BORDER_SPACING,      "border-spacing",      LXB_CSS_PROPERTY__UNDEF,         BORDER_SPACING, NON_NEGATIVE, NONE) \
     X(TAB_SIZE,            "tab-size",            LXB_CSS_PROPERTY_TAB_SIZE,       TAB_SIZE, NON_NEGATIVE, NONE)  \
+    X(TEXT_INDENT,         "text-indent",         LXB_CSS_PROPERTY_TEXT_INDENT,    TEXT_INDENT, ALL, NONE)        \
     X(POSITION,            "position",            LXB_CSS_PROPERTY_POSITION,       KEYWORD, ALL, POSITION)        \
     X(DISPLAY,             "display",             LXB_CSS_PROPERTY_DISPLAY,        DISPLAY, ALL, DISPLAY)         \
     X(BOX_SIZING,          "box-sizing",          LXB_CSS_PROPERTY_BOX_SIZING,     KEYWORD, ALL, BOX_SIZING)      \
@@ -133,6 +153,12 @@ typedef enum {
     X(LINE_BREAK,          "line-break",          LXB_CSS_PROPERTY_LINE_BREAK,     KEYWORD, ALL, LINE_BREAK)      \
     X(HYPHENS,             "hyphens",             LXB_CSS_PROPERTY_HYPHENS,        KEYWORD, ALL, HYPHENS)         \
     X(OVERFLOW_WRAP,       "overflow-wrap",       LXB_CSS_PROPERTY_OVERFLOW_WRAP,  KEYWORD, ALL, OVERFLOW_WRAP)   \
+    X(TEXT_DECORATION_SKIP_INK, "text-decoration-skip-ink", LXB_CSS_PROPERTY_TEXT_DECORATION_SKIP_INK, KEYWORD, ALL, \
+      TEXT_DECORATION_SKIP_INK) \
+    X(WEBKIT_BOX_ORIENT,   "-webkit-box-orient",  LXB_CSS_PROPERTY__WEBKIT_BOX_ORIENT, KEYWORD, ALL, WEBKIT_BOX_ORIENT) \
+    X(WEBKIT_BOX_DIRECTION, "-webkit-box-direction", LXB_CSS_PROPERTY__WEBKIT_BOX_DIRECTION, KEYWORD, ALL, WEBKIT_BOX_DIRECTION) \
+    X(WEBKIT_BOX_ALIGN,    "-webkit-box-align",   LXB_CSS_PROPERTY__WEBKIT_BOX_ALIGN, KEYWORD, ALL, WEBKIT_BOX_ALIGN) \
+    X(WEBKIT_BOX_PACK,     "-webkit-box-pack",    LXB_CSS_PROPERTY__WEBKIT_BOX_PACK, KEYWORD, ALL, WEBKIT_BOX_PACK) \
     X(OVERFLOW_X,          "overflow-x",          LXB_CSS_PROPERTY_OVERFLOW_X,     KEYWORD, ALL, OVERFLOW)        \
     X(OVERFLOW_Y,          "overflow-y",          LXB_CSS_PROPERTY_OVERFLOW_Y,     KEYWORD, ALL, OVERFLOW)        \
     X(ALIGN_CONTENT,       "align-content",       LXB_CSS_PROPERTY_ALIGN_CONTENT,  ALIGN, ALL, NONE)              \
@@ -149,6 +175,20 @@ typedef enum {
     X(SCROLLBAR_WIDTH,     "scrollbar-width",     LXB_CSS_PROPERTY_SCROLLBAR_WIDTH, KEYWORD, ALL, SCROLLBAR_WIDTH) \
     X(RESIZE,              "resize",              LXB_CSS_PROPERTY_RESIZE,         KEYWORD, ALL, RESIZE)          \
     X(TEXT_RENDERING,      "text-rendering",      LXB_CSS_PROPERTY_TEXT_RENDERING, KEYWORD, ALL, TEXT_RENDERING)  \
+    X(TRANSFORM_BOX,       "transform-box",       LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, TRANSFORM_BOX)       \
+    X(TRANSFORM_STYLE,     "transform-style",     LXB_CSS_PROPERTY__UNDEF,        KEYWORD, ALL, TRANSFORM_STYLE)     \
+    X(TRANSFORM,           "transform",           LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_LIST, ALL, NONE)         \
+    X(TRANSLATE,           "translate",           LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_FUNCTION, ALL, NONE)     \
+    X(ROTATE,              "rotate",              LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_FUNCTION, ALL, NONE)     \
+    X(SCALE,               "scale",               LXB_CSS_PROPERTY__UNDEF,        TRANSFORM_FUNCTION, ALL, NONE)     \
+    X(TRANSFORM_ORIGIN,    "transform-origin",    LXB_CSS_PROPERTY__UNDEF,        ORIGIN, ALL, NONE)                 \
+    X(PERSPECTIVE_ORIGIN,  "perspective-origin",  LXB_CSS_PROPERTY_PERSPECTIVE_ORIGIN, ORIGIN, ALL, NONE)                 \
+    X(PERSPECTIVE,         "perspective",         LXB_CSS_PROPERTY__UNDEF,        PERSPECTIVE, NON_NEGATIVE, NONE)   \
+    X(GRID_ROW_START,      "grid-row-start",      LXB_CSS_PROPERTY__UNDEF,         GRID_LINE, ALL, NONE)          \
+    X(GRID_ROW_END,        "grid-row-end",        LXB_CSS_PROPERTY__UNDEF,         GRID_LINE, ALL, NONE)          \
+    X(GRID_COLUMN_START,   "grid-column-start",   LXB_CSS_PROPERTY__UNDEF,         GRID_LINE, ALL, NONE)          \
+    X(GRID_COLUMN_END,     "grid-column-end",     LXB_CSS_PROPERTY__UNDEF,         GRID_LINE, ALL, NONE)          \
+    X(GRID_AUTO_FLOW,      "grid-auto-flow",      LXB_CSS_PROPERTY__UNDEF,         GRID_AUTO_FLOW, ALL, NONE)     \
     CSS_PROPERTY_TEXT_LIST(X)
 
 /* The text-shaped rows. Which `Computed value:` line each derives, and which algorithm reads it, is stated at
@@ -158,19 +198,14 @@ typedef enum {
     X(WHITE_SPACE,         "white-space",         LXB_CSS_PROPERTY_WHITE_SPACE,    TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN,          "text-align",          LXB_CSS_PROPERTY_TEXT_ALIGN,     TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN_LAST,     "text-align-last",     LXB_CSS_PROPERTY_TEXT_ALIGN_LAST, TEXT, ALL, UNTYPED)            \
-    X(TRANSFORM,           "transform",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(WEBKIT_LINE_CLAMP,   "-webkit-line-clamp",  LXB_CSS_PROPERTY__WEBKIT_LINE_CLAMP, TEXT, ALL, UNTYPED)         \
+    X(WEBKIT_BOX_FLEX,     "-webkit-box-flex",    LXB_CSS_PROPERTY__WEBKIT_BOX_FLEX, TEXT, ALL, UNTYPED)           \
+    X(WEBKIT_BOX_ORDINAL_GROUP, "-webkit-box-ordinal-group", LXB_CSS_PROPERTY__WEBKIT_BOX_ORDINAL_GROUP, TEXT, ALL, UNTYPED) \
+    X(TEXT_OVERFLOW,       "text-overflow",       LXB_CSS_PROPERTY_TEXT_OVERFLOW,  TEXT, ALL, UNTYPED)            \
     X(CONTAIN,             "contain",             LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(WILL_CHANGE,         "will-change",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(CONTAINER_TYPE,      "container-type",      LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(CONTAINER_NAME,      "container-name",      LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(TRANSFORM_BOX,       "transform-box",       LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(TRANSFORM_ORIGIN,    "transform-origin",    LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(TRANSLATE,           "translate",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(ROTATE,              "rotate",              LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(SCALE,               "scale",               LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(PERSPECTIVE,         "perspective",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
-    X(PERSPECTIVE_ORIGIN,  "perspective-origin",  LXB_CSS_PROPERTY_PERSPECTIVE_ORIGIN, TEXT, ALL, UNTYPED)        \
-    X(TRANSFORM_STYLE,     "transform-style",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(OPACITY,             "opacity",             LXB_CSS_PROPERTY_OPACITY,        TEXT, ALL, UNTYPED)            \
     X(UNICODE_BIDI,        "unicode-bidi",        LXB_CSS_PROPERTY_UNICODE_BIDI,   TEXT, ALL, UNTYPED)            \
     X(TEXT_DECORATION_LINE, "text-decoration-line", LXB_CSS_PROPERTY_TEXT_DECORATION_LINE, TEXT, ALL, UNTYPED) \
@@ -183,6 +218,7 @@ typedef enum {
     X(BORDER_LEFT_COLOR,   "border-left-color",   LXB_CSS_PROPERTY_BORDER_LEFT_COLOR, COLOR, ALL, UNTYPED)        \
     X(OUTLINE_COLOR,       "outline-color",       LXB_CSS_PROPERTY_OUTLINE_COLOR,  COLOR, ALL, UNTYPED)           \
     X(TEXT_DECORATION_COLOR, "text-decoration-color", LXB_CSS_PROPERTY_TEXT_DECORATION_COLOR, COLOR, ALL, UNTYPED) \
+    X(WEBKIT_TEXT_FILL_COLOR, "-webkit-text-fill-color", LXB_CSS_PROPERTY__WEBKIT_TEXT_FILL_COLOR, COLOR, ALL, UNTYPED) \
     X(FILL,                "fill",                LXB_CSS_PROPERTY_FILL,           TEXT, ALL, UNTYPED)            \
     X(FILL_RULE,           "fill-rule",           LXB_CSS_PROPERTY_FILL_RULE,      TEXT, ALL, UNTYPED)            \
     X(FILL_OPACITY,        "fill-opacity",        LXB_CSS_PROPERTY_FILL_OPACITY,   TEXT, ALL, UNTYPED)            \
@@ -216,6 +252,14 @@ typedef enum {
     X(BACKGROUND_SIZE,    "background-size",       LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_REPEAT,  "background-repeat",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BACKGROUND_ATTACHMENT, "background-attachment", LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_IMAGE,        "mask-image",          LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_POSITION,     "mask-position",       LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_SIZE,         "mask-size",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_REPEAT,       "mask-repeat",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_ORIGIN,       "mask-origin",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_CLIP,         "mask-clip",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_COMPOSITE,    "mask-composite",      LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(MASK_MODE,         "mask-mode",           LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(ANIMATION_NAME,            "animation-name",            LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_DURATION,        "animation-duration",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_TIMING_FUNCTION, "animation-timing-function", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
@@ -248,7 +292,10 @@ typedef enum {
     X(FONT_FAMILY,         "font-family",         LXB_CSS_PROPERTY_FONT_FAMILY,    TEXT, ALL, UNTYPED)            \
     X(FONT_WEIGHT,         "font-weight",         LXB_CSS_PROPERTY_FONT_WEIGHT,    TEXT, ALL, UNTYPED)            \
     X(FONT_STYLE,          "font-style",          LXB_CSS_PROPERTY_FONT_STYLE,     TEXT, ALL, UNTYPED)            \
-    X(FONT_STRETCH,        "font-stretch",        LXB_CSS_PROPERTY_FONT_STRETCH,   TEXT, ALL, UNTYPED)
+    X(FONT_STRETCH,        "font-stretch",        LXB_CSS_PROPERTY_FONT_STRETCH,   TEXT, ALL, UNTYPED)            \
+    X(FONT_FEATURE_SETTINGS, "font-feature-settings", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED)               \
+    X(FONT_VARIATION_SETTINGS, "font-variation-settings", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED)           \
+    X(FONT_OPTICAL_SIZING, "font-optical-sizing", LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)
 
 typedef enum {
 #define CSS_PROPERTY_ID_ROW(id, name, lxb, shape, range, keywords) CSS_PROPERTY_##id,
@@ -267,11 +314,36 @@ void css_property_id_init(void);
 /* The row `name` names, or CSS_PROPERTY_INVALID. One hash probe and one string compare. */
 CssPropertyId css_property_id_of(const char *name);
 
+/* The row of a name a caller asks a computed value of: `name` must have one, which is always checked, since the id indexes
+   the rows. */
+CssPropertyId css_property_id_asked(const char *name);
+
+/* The row a string literal names, found by the compiler: each comparison folds, so a call site costs a constant. A literal
+   no row has does not compile. */
+CssPropertyId css_property_literal_has_no_row(void)
+    __attribute__((error("this property has no row in core/css/css_property_id.h: build its computed value there")));
+static inline __attribute__((always_inline)) CssPropertyId css_property_id_literal(const char *name)
+{
+#define CSS_PROPERTY_LITERAL_ROW(id, row, lxb, shape, range, keywords) \
+    if (__builtin_strcmp(name, row) == 0) return CSS_PROPERTY_##id;
+    CSS_PROPERTY_LIST(CSS_PROPERTY_LITERAL_ROW)
+#undef CSS_PROPERTY_LITERAL_ROW
+    return css_property_literal_has_no_row();
+}
+#define CSS_PROPERTY_ID_OF(name) \
+    __builtin_choose_expr(__builtin_constant_p(name), css_property_id_literal(name), css_property_id_asked(name))
+
 /* A row's name, shape, range and keyword set. `id` must be a row. */
 const char *css_property_name(CssPropertyId id);
 CssComputedShape css_property_shape(CssPropertyId id);
 CssValueRange css_property_range(CssPropertyId id);
 CssKeywordSet css_property_keywords(CssPropertyId id);
+
+/* css-cascade-5 §7.2 "Inheritance"'s `Inherited:` line of the row. */
+bool css_property_id_inherited(CssPropertyId id);
+
+/* css-cascade-5 §7.1 "Initial Values"' value of a KEYWORD row. */
+CssKeyword css_property_initial_keyword(CssPropertyId id);
 
 /* Does lexbor's property registry parse the row's declarations? FALSE for a row whose registry column is
    __UNDEF, whose declarations reach the cascade as raw tokens for core/css/css_shorthand.c to validate. */

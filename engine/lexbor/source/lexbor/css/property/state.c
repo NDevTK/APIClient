@@ -2024,6 +2024,8 @@ lxb_css_property_state_display(lxb_css_parser_t *parser,
         case LXB_CSS_DISPLAY_INLINE_TABLE:
         case LXB_CSS_DISPLAY_INLINE_FLEX:
         case LXB_CSS_DISPLAY_INLINE_GRID:
+        case LXB_CSS_DISPLAY__WEBKIT_BOX:
+        case LXB_CSS_DISPLAY__WEBKIT_INLINE_BOX:
             display->a = type;
             goto done;
 
@@ -5553,6 +5555,20 @@ lxb_css_property_state_text_overflow(lxb_css_parser_t *parser,
     lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
 
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_STRING) {
+        const lxb_css_syntax_token_string_t *str = lxb_css_syntax_token_string(token);
+
+        if (lexbor_str_init_append(&declar->u.text_overflow->string, parser->memory->mraw,
+                                   str->data, str->length) == NULL)
+        {
+            return lxb_css_parser_memory_fail(parser);
+        }
+
+        declar->u.text_overflow->type = LXB_CSS_VALUE__STRING;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
     if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
         return lxb_css_parser_failed(parser);
     }
@@ -5784,10 +5800,39 @@ lxb_css_property_state_text_decoration_color(lxb_css_parser_t *parser,
 }
 
 bool
+lxb_css_property_state__webkit_text_fill_color(lxb_css_parser_t *parser,
+                                               const lxb_css_syntax_token_t *token, void *ctx)
+{
+    return lxb_css_property_state_color(parser, token, ctx);
+}
+
+/* `auto`, `from_font` where it is asked for, or a `<length-percentage>`. False without consuming for another token. */
+static bool
+lxb_css_property_state_text_line_length(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token, bool from_font,
+                                        lxb_css_value_length_percentage_t *length)
+{
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
+        lxb_css_value_type_t type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                                          lxb_css_syntax_token_ident(token)->length);
+
+        if (type != LXB_CSS_VALUE_AUTO && !(from_font && type == LXB_CSS_VALUE_FROM_FONT)) {
+            return false;
+        }
+
+        length->type = type;
+        lxb_css_syntax_parser_consume(parser);
+
+        return true;
+    }
+
+    return lxb_css_property_state_length_percentage(parser, token, length);
+}
+
+bool
 lxb_css_property_state_text_decoration(lxb_css_parser_t *parser,
                                        const lxb_css_syntax_token_t *token, void *ctx)
 {
-    bool res, line, style, color;
+    bool res, line, style, color, thickness;
     lxb_status_t status;
     lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
@@ -5819,8 +5864,9 @@ lsc:
     line = false;
     style = false;
     color = false;
+    thickness = false;
 
-    for (size_t i = 0; i < 3; i++) {
+    for (size_t i = 0; i < 4; i++) {
         if (!line) {
             status = lxb_css_property_state_text_decoration_line_h(parser, token,
                                                                    &td->line);
@@ -5836,6 +5882,13 @@ lsc:
             else if (status != LXB_STATUS_NEXT) {
                 return lxb_css_parser_memory_fail(parser);
             }
+        }
+
+        if (!thickness && lxb_css_property_state_text_line_length(parser, token, true, &td->thickness)) {
+            token = lxb_css_syntax_parser_token_wo_ws(parser);
+            lxb_css_property_state_check_token(parser, token);
+
+            thickness = true;
         }
 
         if (!style) {
@@ -5867,7 +5920,7 @@ lsc:
         }
     }
 
-    if (!line && !style && !color) {
+    if (!line && !style && !color && !thickness) {
         return lxb_css_parser_failed(parser);
     }
 
@@ -7523,6 +7576,42 @@ lxb_css_property_state_letter_spacing(lxb_css_parser_t *parser,
     return lxb_css_property_state_spacing(parser, token, declar->u.letter_spacing);
 }
 
+/* css-text-decor-4 §2.4's text-decoration-thickness and §2.8's text-underline-offset. */
+static bool
+lxb_css_property_state_text_line_length_only(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                             bool from_font, lxb_css_value_length_percentage_t *length)
+{
+    lxb_css_value_type_t wide = lxb_css_property_state_css_wide(token);
+
+    if (wide != LXB_CSS_VALUE__UNDEF) {
+        length->type = wide;
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    return lxb_css_property_state_text_line_length(parser, token, from_font, length) ? lxb_css_parser_success(parser)
+                                                                                      : lxb_css_parser_failed(parser);
+}
+
+bool
+lxb_css_property_state_text_decoration_thickness(lxb_css_parser_t *parser,
+                                                 const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_text_line_length_only(parser, token, true, declar->u.text_decoration_thickness);
+}
+
+bool
+lxb_css_property_state_text_underline_offset(lxb_css_parser_t *parser,
+                                             const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state_text_line_length_only(parser, token, false, declar->u.text_underline_offset);
+}
+
 /* CSS Gaps 1 §2.2 "Gap Shorthand: the gap property": `<'row-gap'> <'column-gap'>?`. A CSS-wide keyword is the
    whole value (Chrome 155 refuses `gap: inherit 1px`) and is held in the row gap alone, as an omitted column gap
    is, so the declaration serializes as the keyword and parses back. */
@@ -8263,4 +8352,75 @@ lxb_css_property_state_font_variant(lxb_css_parser_t *parser,
     while (token->type != LXB_CSS_SYNTAX_TOKEN__END);
 
     return lxb_css_parser_success(parser);
+}
+
+/* A number of either sign: `-webkit-box-flex`, whose value is flex-grow's but for the range. */
+bool
+lxb_css_property_state__webkit_box_flex(lxb_css_parser_t *parser,
+                                        const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property__webkit_box_flex_t *flex = declar->u._webkit_box_flex;
+    lxb_css_value_type_t wide = lxb_css_property_state_css_wide(token);
+    bool res;
+
+    if (wide != LXB_CSS_VALUE__UNDEF) {
+        flex->type = wide;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    if (lxb_css_property_state_value_math(parser, token, LXB_CSS_MATH_PRODUCTION_NUMBER, &flex->type, &flex->math,
+                                          &res)) {
+        return res;
+    }
+
+    if (!lxb_css_property_state_number(parser, token, &flex->number)) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    flex->type = LXB_CSS_VALUE__NUMBER;
+
+    return lxb_css_parser_success(parser);
+}
+
+/* `<integer [1,∞]>`, column-count's component, or a CSS-wide keyword; an identifier `auto` is none of them. */
+static bool
+lxb_css_property_state__webkit_count(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                     lxb_css_value_integer_type_t *count)
+{
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_property_state_css_wide(token) == LXB_CSS_VALUE__UNDEF)
+    {
+        return lxb_css_parser_failed(parser);
+    }
+
+    return lxb_css_property_state_columns_longhand(parser, token, NULL, count, &count->type);
+}
+
+bool
+lxb_css_property_state__webkit_box_ordinal_group(lxb_css_parser_t *parser,
+                                                 const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state__webkit_count(parser, token, declar->u._webkit_box_ordinal_group);
+}
+
+bool
+lxb_css_property_state__webkit_line_clamp(lxb_css_parser_t *parser,
+                                          const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NONE)
+    {
+        declar->u._webkit_line_clamp->type = LXB_CSS_VALUE_NONE;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    return lxb_css_property_state__webkit_count(parser, token, declar->u._webkit_line_clamp);
 }

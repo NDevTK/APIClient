@@ -41,6 +41,7 @@
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_width.h"
+#include "core/layout/table_column_box.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_height.h"
 #include "core/layout/table_width.h"
@@ -113,7 +114,7 @@ static bool uv_display_is_table(CssDisplay d)
    PARENT to decide whether this box is an ITEM and of the box ITSELF to decide whether it is a CONTAINER. */
 static bool uv_display_is_flex_or_grid(CssDisplay d)
 {
-    return css_display_spells(d, CSS_KEYWORD_FLEX) || css_display_spells(d, CSS_KEYWORD_INLINE_FLEX) ||
+    return css_display_is_flex(d) ||
            css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
 }
 
@@ -200,6 +201,7 @@ static UvBox uv_box_kind(lxb_dom_element_t *el)
         case CSS_KEYWORD_FLOW_ROOT: return UV_BOX_INLINE_BLOCK;
         /* §5.2: an inline-level container "is sized as an atomic inline-level box (such as an inline-block)". */
         case CSS_KEYWORD_FLEX:
+        case CSS_KEYWORD_WEBKIT_BOX:
         case CSS_KEYWORD_GRID:      return UV_BOX_INLINE_FLEX_GRID;
         default:
             DFAILF("computed `display: %s` is an inline-level pair whose inner type no arm takes; `table` and "
@@ -363,9 +365,8 @@ static CssLength uv_len_px(CssPx px)
  *     between a declared border and half a resolved one.
  *   - A CELL under §17.6.2 keeps its padding (§17.5's "Cells have padding as well" is not about the model) and
  *     loses the same half: §17.6.2 centres each border on the grid line between two cells, so a cell carries
- *     half of the resolved border at each INTERIOR line and none at all at the table's perimeter, where the
- *     table box above carries it. That is `table_collapsed_cell_edges`, which is where the two halves are
- *     stated once and therefore cannot fail to meet at the line.
+ *     half of the resolved border at each line it abuts, the table box above carrying the perimeter's outer
+ *     halves. That is `table_collapsed_cell_edges`.
  * A CAPTION IS NOT ONE OF THE FIVE and takes the declared arm like any other block box: §17.4 Tables in the
  * visual formatting model renders it "as normal block boxes inside the table wrapper box", §8.4's Applies-to
  * line does not exclude it, and neither border model says anything about it.
@@ -825,49 +826,6 @@ static CssPx uv_table_row_used_width(lxb_dom_element_t *el)
     return w;
 }
 
-/* THE TABLE BOXES WHOSE USED WIDTH IS STILL UNANSWERED, which after the cell's route and the row's is ONE
-   question and no longer two — the COLUMN axis's, so the crash names the box and says which section owns it. It
-   is ONE function called from the declared arm and the `auto` arm because for the kind below the DECLARATION IS
-   NOT THE ANSWER either way, so two copies would be two places for that to stop being true silently.
-   A CAPTION IS NOT ONE OF THEM AND ITS ARM IS DELETED RATHER THAN LEFT STANDING. `uv_box_kind` no longer
-   classifies a `table-caption` as `UV_BOX_TABLE` at all — §17.4 Tables in the visual formatting model renders
-   it as a normal block box in the WRAPPER, so §10.3.3's constraint equation over §10.1's containing block is
-   its section and `used_value_containing_block_width` answers that rectangle from §17.4's own sentence. The
-   arm that stood here told its reader to build the wrapper as a box §10.1 can name; that is what the walk
-   below now answers, so the instruction is retired with the code it guarded.
-   THE SITE TRAVELS AS THE BOX AND NOT AS A LINE: `box_subject` prints the element and its computed `display`,
-   which is the address a reader of this abort needs — the file and line would name this helper for both. */
-static void uv_table_non_cell_width_fail(lxb_dom_element_t *el, TableBoxKind kind)
-{
-    char nbuf[160];
-
-    DCHECK(kind != TABLE_BOX_CAPTION,
-           "a CAPTION box reached CSS 2.1 §17.5's refusals. §17.4 Tables in the visual formatting model takes "
-           "it out of the table box — \"rendered as normal block boxes inside the table wrapper box\" — and "
-           "`uv_box_kind` classifies it as block-level in normal flow for exactly that reason, so it can no "
-           "longer be a `UV_BOX_TABLE` and no arm of §17.5 can be asked for its width. A caption here is that "
-           "classification and core/layout/table_box.h's ten box types having come apart");
-    DCHECK(kind != TABLE_BOX_ROW && !table_box_kind_is_row_group(kind),
-           "a ROW box or a ROW GROUP box reached CSS 2.1 §17.5's width refusals. `uv_pass_size` answers both "
-           "of them before `len` is looked at, exactly as it answers a cell — §17.5 Visual layout of table "
-           "contents' rules 1 and 2 give each the whole grid row and that section's last paragraph puts its "
-           "edges at the end cells' border edges — so a box here is that route having stopped answering, and "
-           "the extent this function would refuse is one core/layout/table_width.h already holds every term "
-           "of. The crash that stood here told its reader to build that sum; `uv_table_row_used_width` above "
-           "is it, so the instruction is retired with the code it guarded");
-    DFAILF("%s: a COLUMN box's or COLUMN GROUP box's used width, which CSS 2.1 §17.5 Visual layout of table "
-           "contents' rules 3 and 4 state as a PLACEMENT and not as a size — \"A column box occupies one or "
-           "more columns of grid cells\" and \"A column group box occupies the same grid cells as the columns "
-           "it contains\" — and which core/layout/table_grid.h states outright that it does not place. So the "
-           "used width is the sum of the grid columns the box covers once something assigns them, and the "
-           "assignment is the missing piece rather than the arithmetic. §17.2 The CSS table model is why this "
-           "is not urgent and is also why it must not be answered with a guess: these boxes \"are not "
-           "rendered (exactly as if they had 'display: none')\", so nothing paints this rectangle and the "
-           "only consumer of the number is a reader asking CSSOM for it, which is exactly the reader a "
-           "fabricated width would mislead",
-           box_subject(el, nbuf, sizeof nbuf));
-}
-
 /* CSS 2.1 §17.5.3 Table height algorithms, as the one thing §10.6 has to say about a TABLE box's height:
    nothing. §17.5.2's handover sentence is written about widths — "this section overrides the rules that apply
    to calculating widths as described in section 10.3" — and §17.5.3 needs no such sentence because it simply
@@ -1125,55 +1083,42 @@ static CssPx uv_table_row_group_extent(lxb_dom_element_t *el)
     return h;
 }
 
-/* THE TABLE BOXES WHOSE USED HEIGHT IS STILL UNANSWERED, which after §17.5.3's own three routes is two
-   different questions and not one leftover — so the crash NAMES the box and says which section owns it. It is
-   ONE function reached from the one place the block axis is decided, for the reason its inline twin is one:
-   for every kind below the DECLARATION IS NOT THE ANSWER either way.
-   A CAPTION IS NOT ONE OF THEM, for the reason its inline twin above states: §17.4 Tables in the visual
-   formatting model renders it as a normal block box in the WRAPPER, so its height is §10.6.3's ordinary
-   content-based one and `uv_box_kind` no longer routes it here at all. The arm that stood here was right that
-   the height needed no rule of its own and wrong about what was blocking it — it named the wrapper as a box
-   §10.1 cannot name, and the walk below now names it.
-   THE SITE TRAVELS AS THE BOX AND NOT AS A LINE: `box_subject` prints the element and its computed `display`,
-   which is the address a reader of this abort needs — the file and line would name this helper for both. */
-static void uv_table_non_cell_height_fail(lxb_dom_element_t *el, TableBoxKind kind)
+/* A column or column group box's extent on one axis: CSS 2.1 §17.5's rules 3 and 4 give it the grid cells of its columns in
+   every row, and CSS 2.1 defines no used `width` or `height` of its own. Chrome 159.0.8154.112 resolves both properties to this
+   extent, as it resolves a row group's to rule 2's. A box past the grid's columns has none. */
+static CssPx uv_table_column_extent(lxb_dom_element_t *el, bool vertical)
 {
-    char nbuf[160];
+    TableRef table = table_box_table_of(el);
+    CssPx sum = css_px(0.0);
+    TableColumnBoxMap boxes;
+    TableGrid grid;
 
-    DCHECK(kind != TABLE_BOX_CAPTION,
-           "a CAPTION box reached CSS 2.1 §17.5.3 Table height algorithms' refusals. §17.4 Tables in the "
-           "visual formatting model renders it as a normal block box in the table wrapper box, so §10.6.3's "
-           "content-based height is its section and `uv_box_kind` classifies it as block-level in normal flow "
-           "— a caption here is that classification and core/layout/table_box.h's ten box types having come "
-           "apart");
-    if (kind == TABLE_BOX_ROW || table_box_kind_is_row_group(kind))
-        DFAILF("%s: a ROW GROUP box's used height, which CSS 2.1 §17.5.3 Table height algorithms DECLINES TO "
-               "DEFINE in its own words: \"CSS 2.1 does not define the meaning of 'height' on row groups.\" "
-               "This is therefore NOT a missing algorithm and must not be built as one — it is a case with no "
-               "answer in this standard, and a number returned here would be this engine deciding it. WHAT "
-               "CSS 2.1 DOES SAY about the box is where it sits: §17.5 Visual layout of table contents' rule 2 "
-               "gives it the grid rows of the rows it contains (\"A row group occupies the same grid cells as "
-               "the rows it contains\"), so its EXTENT is the sum of those rows' heights plus the "
-               "`border-spacing` between them — the same reading `table_cell_used_border_box_height` takes for "
-               "a row-spanning cell, over a group's rows instead. THAT IS A PLACEMENT AND NOT A USED `height`, "
-               "and the difference is the whole reason this crashes rather than answering: reporting the "
-               "extent as the used value of `height` would answer a CSSOM reader with a number no cascade "
-               "produced. A ROW reaches this arm only if `uv_pass_size`'s own route above stopped answering "
-               "for it, since §17.5.3 states a row's height outright",
-               box_subject(el, nbuf, sizeof nbuf));
-    DFAILF("%s: a COLUMN box's or COLUMN GROUP box's used height, which CSS 2.1 §17.5 Visual layout of table "
-           "contents' rules 3 and 4 state as a PLACEMENT and not as a size — \"A column box occupies one or "
-           "more columns of grid cells\" and \"A column group box occupies the same grid cells as the columns "
-           "it contains\" — and which core/layout/table_grid.h states outright that it does not place. §10.7 "
-           "\"Minimum and maximum heights: 'min-height' and 'max-height'\" excludes these two boxes from its "
-           "own Applies-to line by name (\"all elements but non-replaced inline elements, table columns, and "
-           "column groups\"), which is the standard treating them as boxes with no block-axis size question at "
-           "all. §17.2 The CSS table model is why this is not urgent and is also why it must not be answered "
-           "with a guess: these boxes \"are not rendered (exactly as if they had 'display: none')\", so "
-           "nothing paints this rectangle and the only consumer of the number is a reader asking CSSOM for "
-           "it, which is exactly the reader a fabricated height would mislead",
-           box_subject(el, nbuf, sizeof nbuf));
+    table_grid_build(table, &grid);
+    if (vertical) {
+        TableUsedHeights heights;
+
+        table_heights(table, &grid, &heights);
+        for (size_t r = 0; r < heights.nrows; r++)
+            sum = css_px_add(css_px_add(sum, heights.rows[r]), r > 0 ? heights.spacing : css_px(0.0));
+        table_heights_release(&heights);
+    } else {
+        TableUsedWidths widths;
+        bool any = false;
+
+        table_widths(table, &grid, &widths);
+        table_column_boxes_build(table, grid.ncols, &boxes);
+        for (size_t k = 0; k < widths.ncols; k++) {
+            if (boxes.cols[k].column != el && boxes.cols[k].column_group != el) continue;
+            sum = css_px_add(css_px_add(sum, widths.columns[k]), any ? widths.spacing : css_px(0.0));
+            any = true;
+        }
+        table_column_boxes_release(&boxes);
+        table_widths_release(&widths);
+    }
+    table_grid_release(&grid);
+    return sum;
 }
+
 
 /* ---- CSS 2.1 §10.1's CONTAINING BLOCK ---------------------------------------------------------------------
    Every percentage in §8.3, §8.4 and §10.2 and every `auto` §10.3.3 solves for is stated against this one
@@ -1258,8 +1203,7 @@ typedef enum {
     UV_CB_TABLE_WRAPPER,    /* §17.4's TABLE WRAPPER BOX, generated by the table element `element`. */
     UV_CB_ANON_TABLE_WRAPPER, /* the wrapper of CSS 2.1 §17.2.1's anonymous table in `element`'s sequence, which
                                  inherits `element`'s properties (CSS 2 §9.2.1.1) */
-    UV_CB_GRID_AREA,        /* css-grid-1 §3.3's GRID AREA of the item, inside the grid container `element`. */
-    UV_CB_ANON_CELL         /* CSS 2.1 §17.2.1's anonymous cell in `element`'s sequence that holds `member` */
+    UV_CB_GRID_AREA         /* css-grid-1 §3.3's GRID AREA of the item, inside the grid container `element`. */
 } UvCbBox;
 
 /* THE TAG IS WHICH EDGE AS WELL AS WHICH BOX, WHICH §10.1's FOURTH CASE IS WHAT MAKES LOAD-BEARING. Every
@@ -1273,8 +1217,6 @@ typedef struct {
     UvCbBox box;
     lxb_dom_element_t *element;   /* NULL exactly for UV_CB_INITIAL and UV_CB_VIEWPORT, whose rectangles are
                                      no element's box */
-    lxb_dom_node_t *member;       /* UV_CB_ANON_CELL's member of `element`'s sequence, as box_tree.h's position
-                                     node, that the box is in; NULL for every other tag */
 } UvCb;
 
 /* ---- css-position-3 §2.1 "Containing Blocks of Positioned Boxes": what establishes §10.1's third and fourth
@@ -1407,18 +1349,14 @@ static UvCb uv_cb(lxb_dom_element_t *el)
        them is inside its §17.4 wrapper, which is the block container. A box with no box (`contents`) keeps the
        flag; any other box clears it. */
     bool from_internal = table_box_kind_is_internal(uv_table_box_kind(el));
-    /* The nearest node on the climb that generates a box: the member of the next box ancestor's sequence the
-       subject is in, which names the anonymous cell an ancestor table part wraps it in. */
-    lxb_dom_node_t *last_box;
+    lxb_dom_element_t *anc;
     bool fixed;
     char nbuf[160], abuf[160];
 
     r.box = UV_CB_INITIAL;
     r.element = NULL;
-    r.member = NULL;
     DCHECK(el != NULL, "§10.1's containing block was asked for with no element");
     n = lxb_dom_interface_node(el);
-    last_box = n;
     if (uv_is_root(n)) return r;
     /* §10.1's THIRD case, SUPERSEDED BY css-position-3 §2.1 AND ANSWERED THROUGH IT RATHER THAN THROUGH THE
        SENTENCE IT REPLACES. CSS 2.1 says a fixed box's containing block "is established by the viewport in
@@ -1519,9 +1457,11 @@ static UvCb uv_cb(lxb_dom_element_t *el)
        WHICH ANCESTORS ARE STEPPED OVER AND WHICH CRASH IS DECIDED PER `display`, NEVER BY AN `else`, because
        the ancestors that are not block container boxes are not one problem. Two of them ARE this case's answer
        by another module's own sentence, two need a box the ELEMENT tree does not name, and one has no subject
-       at all — and an `else` here would return a rectangle for every one of them. */
-    for (a = flat_tree_parent(n); a != NULL && a->type == LXB_DOM_NODE_TYPE_ELEMENT; a = flat_tree_parent(a)) {
-        lxb_dom_element_t *anc = lxb_dom_interface_element(a);
+       at all — and an `else` here would return a rectangle for every one of them. The climb is over box parents, so a
+       `contents` ancestor is passed and a table part's anonymous cell (CSS 2.1 §17.2.1) is met as the block container
+       it is. */
+    for (anc = box_tree_parent(box_tree_child_of_node(n)); anc != NULL;
+         anc = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(anc)))) {
         CssDisplay d = css_computed_display(anc);
         bool container = block_flow_display_is_block_container(d);
         /* css-flexbox-1 §3 "Flex Containers: the flex and inline-flex display values" — "Flex containers form a
@@ -1532,7 +1472,7 @@ static UvCb uv_cb(lxb_dom_element_t *el)
            of a grid container, which is why the two are split here rather than sharing
            `uv_display_is_flex_or_grid`'s single predicate — that predicate answers
            `is this box a flex or grid CONTAINER`, a question with one answer, and this is a question with two. */
-        bool flex = css_display_spells(d, CSS_KEYWORD_FLEX) || css_display_spells(d, CSS_KEYWORD_INLINE_FLEX);
+        bool flex = css_display_is_flex(d);
         bool grid = css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
         /* `table-cell` and `table-caption` are block containers (CSS 2 §9.2.1: "non-replaced inline blocks and
            non-replaced table cells are block containers but not block-level boxes") and are returned above, so
@@ -1542,14 +1482,8 @@ static UvCb uv_cb(lxb_dom_element_t *el)
            over "a table box" loosely, so the test is core/layout/table_box.h's own two-value predicate. */
         bool anc_table_box = table_box_kind_generates_table_box(table_box_kind(d));
         bool none = css_display_is_box(d, CSS_KEYWORD_NONE);
-        /* THE TWO VALUES THE WALK STEPS OVER, for two different reasons that both end in "this ancestor is not
-           the box §10.1 is asking about". css-display-3 §2.5 Box Generation: the none and contents keywords
-           gives `contents` no box at all ("The element itself does not generate any boxes, but its children
-           and pseudo-elements still generate boxes and text sequences as normal"), and §10.1 asks which BOX
-           the rectangle is the content edge of; `inline` generates a box and it is simply not a block
-           container one, which the section's own example above resolves. */
-        bool contents = css_display_is_box(d, CSS_KEYWORD_CONTENTS);
-        bool step_over = contents || css_display_spells(d, CSS_KEYWORD_INLINE);
+        /* An inline box is no block container, and the section's own example above passes it. */
+        bool step_over = css_display_spells(d, CSS_KEYWORD_INLINE);
 
         /* §17.4's WRAPPER, WHICH IS THE ONE BOX THIS WALK ANSWERS THAT IS NOT AN ANCESTOR ELEMENT'S PRINCIPAL
            ONE. §17.2.1 Anonymous table objects decides it at the caption's own box parent and nowhere else —
@@ -1566,7 +1500,7 @@ static UvCb uv_cb(lxb_dom_element_t *el)
            what this walk already returns for a table element — it starts at the table's parent — so a reader
            who "fixes" that by returning the wrapper for its own table would resolve every table percentage
            against the box the table box is inside, which is the one rectangle §17.4 rules out by name. */
-        if (caption && !contents && !none) {
+        if (caption && !none) {
             if (anc_table_box) {
                 r.box = UV_CB_TABLE_WRAPPER;
                 r.element = anc;
@@ -1579,7 +1513,7 @@ static UvCb uv_cb(lxb_dom_element_t *el)
         }
         /* An internal box whose box parent chain reaches a box that is neither a table box nor a row or column
            machinery box is inside the anonymous table §17.2.1's third stage generates in that box's sequence. */
-        if (from_internal && !contents && !none && !anc_table_box &&
+        if (from_internal && !none && !anc_table_box &&
             !(table && table_box_kind_is_internal(table_box_kind(d)) && table_box_kind(d) != TABLE_BOX_CELL)) {
             r.box = UV_CB_ANON_TABLE_WRAPPER;
             r.element = anc;
@@ -1617,24 +1551,14 @@ static UvCb uv_cb(lxb_dom_element_t *el)
                   "that reached here is that predicate and its own has-a-box test having come apart, since "
                   "every layout walk in this engine descends only through boxes that exist",
                   box_subject(el, nbuf, sizeof nbuf), box_subject(anc, abuf, sizeof abuf));
-        /* CSS 2.1 §17.2.1's second stage wraps a box a table, row group or row does not: "If a child C of a
-           'table-row' box is not a 'table-cell', then generate an anonymous 'table-cell' box around C and all
-           consecutive siblings of C that are not 'table-cell' boxes", a table or row group generating an
-           anonymous row around it first. That cell is a block container (CSS 2 §9.2.1), the nearest one, and
-           no element names it, so the answer is the cell holding the member of `anc`'s sequence this box is
-           in. A column's or column group's child generates no box (the first stage's first two rules). */
+        /* A table, row group or row holds this box in an anonymous cell, met before it. A column's or column group's child
+           generates no box (CSS 2.1 §17.2.1's first stage). */
         if (table) {
-            TableBoxKind ak = table_box_kind(d);
-
-            if (!table_box_kind_is_tabular_container(ak))
-                DFAILF("%s, whose ancestor %s is a column or column group: CSS 2.1 §17.2.1's first stage treats "
-                       "this box \"as if it had 'display: none'\", so §10.1 has no subject",
-                       box_subject(el, nbuf, sizeof nbuf), box_subject(anc, abuf, sizeof abuf));
-            DCHECK(box_tree_parent(box_tree_child_of_node(last_box)) == anc,
-                   "§10.1's walk reached a table part whose sequence does not hold the box it climbed from");
-            r.box = UV_CB_ANON_CELL;
+            DFAILF("%s, whose ancestor %s is a column or column group: CSS 2.1 §17.2.1's first stage treats "
+                   "this box \"as if it had 'display: none'\", so §10.1 has no subject",
+                   box_subject(el, nbuf, sizeof nbuf), box_subject(anc, abuf, sizeof abuf));
+            r.box = UV_CB_PRINCIPAL;
             r.element = anc;
-            r.member = last_box;
             return r;
         }
         /* css-grid-1 §3.3 "Grid Areas": "A grid item's grid area forms the containing block into which it is laid
@@ -1662,14 +1586,11 @@ static UvCb uv_cb(lxb_dom_element_t *el)
                   "rectangle (crash naming that module). An `else` that picked one of the three would answer "
                   "every future spelling the same way",
                   box_subject(el, nbuf, sizeof nbuf), box_subject(anc, abuf, sizeof abuf));
-        if (!contents) {
-            from_internal = false;
-            last_box = a;
-        }
+        from_internal = false;
         /* css-display-3 §2.8 The Root Element's Principal Box: "The root element's display type is always
            blockified", and "Additionally, a display of contents computes to block on the root element" — so
            the root is a block container however it was declared and the walk stops AT it, never over it. */
-        DCHECKF(!uv_is_root(a),
+        DCHECKF(!uv_is_root(lxb_dom_interface_node(anc)),
                "%s: "
                "the containing-block walk stepped OVER the ROOT ELEMENT. css-display-3 §2.8 The Root Element's "
                "Principal Box forbids it twice — the root's display type \"is always blockified\", and a "
@@ -1829,10 +1750,6 @@ lxb_dom_element_t *used_value_containing_block(lxb_dom_element_t *el)
         DFAILF("%s: its containing block is css-grid-1 §3.3's grid area inside %s, which is no element's content "
                "edge. A caller placing a grid item asks core/layout/grid_track.h's `grid_item_area_origin_ask`",
                box_subject(el, nbuf, sizeof nbuf), box_subject(cb.element, abuf, sizeof abuf));
-    if (cb.box == UV_CB_ANON_CELL)
-        DFAILF("%s: its containing block is CSS 2.1 §17.2.1's anonymous cell in %s, which is no element's "
-               "principal box. BUILD the caller's question over the cell (core/layout/table_grid.h's TableGridCell)",
-               box_subject(el, nbuf, sizeof nbuf), box_subject(cb.element, abuf, sizeof abuf));
     return cb.element;
 }
 
@@ -1854,7 +1771,6 @@ static bool uv_cb_width_is_definite(lxb_dom_element_t *el)
     case UV_CB_TABLE_WRAPPER:
     case UV_CB_ANON_TABLE_WRAPPER:
     case UV_CB_GRID_AREA:
-    case UV_CB_ANON_CELL:
         /* A caption's wrapper is as wide as its table, a grid area is its tracks' sizing and a cell its columns':
            content-based. */
         return false;
@@ -1926,19 +1842,6 @@ UsedValueCbLink used_value_containing_block_link(lxb_dom_element_t *el)
               "anchors it to the layout viewport, which does not move when the document scrolls). Decide what "
               "INTERSECTION OBSERVER §3.2.7 step 3 does at that link and give it a tag of its own",
               box_subject(el, nbuf, sizeof nbuf));
-    /* An anonymous cell names no element, and as an internal table box its own containing block is its table's
-       §17.4 wrapper (`uv_cb`'s internal arm), so the chain's next named link is that wrapper: the table
-       element's, or an anonymous table's in its container's sequence, which the wrapper arms name by that
-       container. */
-    if (cb.box == UV_CB_ANON_CELL) {
-        TableRef t = table_box_kind_generates_table_box(uv_table_box_kind(cb.element))
-                         ? table_ref_of_element(cb.element)
-                         : table_box_table_of(cb.element);
-
-        l.element = t.element != NULL ? t.element : t.container;
-        l.table_wrapper = t.element != NULL;
-        return l;
-    }
     l.element = cb.element;
     l.table_wrapper = cb.box == UV_CB_TABLE_WRAPPER;
     return l;
@@ -2027,32 +1930,6 @@ static bool uv_grid_item_fits_content(lxb_dom_element_t *el, lxb_dom_element_t *
     return !(self == CSS_KEYWORD_STRETCH || (self == CSS_KEYWORD_NORMAL && !(vertical && uv_has_ratio(el))));
 }
 
-/* The used content width of CSS 2.1 §17.2.1's anonymous cell `cb` names (UV_CB_ANON_CELL), over the columns
-   `uv_table_cell_used_width` reads an element cell's from. */
-static CssPx uv_anon_cell_width(UvCb cb)
-{
-    TableRef table;
-    TableGrid grid;
-    TableUsedWidths widths;
-    const TableGridCell *cell;
-    CssPx w;
-    char nbuf[160];
-
-    table = table_box_kind_generates_table_box(uv_table_box_kind(cb.element)) ? table_ref_of_element(cb.element)
-                                                                              : table_box_table_of(cb.element);
-    table_grid_build(table, &grid);
-    cell = table_grid_anonymous_cell_holding(&grid, cb.element, box_tree_member_at(cb.member));
-    DCHECKF(cell != NULL,
-            "%s: §10.1's walk answered an anonymous cell of this table part, and §17.5's grid places none holding "
-            "the member it climbed from; the two walks over §17.2.1's box generation have come apart",
-            box_subject(cb.element, nbuf, sizeof nbuf));
-    table_widths(table, &grid, &widths);
-    w = cell != NULL ? table_anonymous_cell_used_content_width(table, &widths, cell) : css_px(0.0);
-    table_widths_release(&widths);
-    table_grid_release(&grid);
-    return w;
-}
-
 /* The containing block's width: §10.1's first case answered by the viewport, its second by the content edge of the
    ancestor box, and §17.4's wrapper by §17.4's own sentence. The body of LAYOUT_Q_CB_EXTENT's inline axis. */
 static CssPx uv_cb_width_compute(lxb_dom_element_t *el)
@@ -2132,7 +2009,6 @@ static CssPx uv_cb_width_compute(lxb_dom_element_t *el)
                "those three is now the wrapper's, this composition is measuring the wrong box");
         return used_value_border_edge_px(cb.element, false);
     }
-    if (cb.box == UV_CB_ANON_CELL) return uv_anon_cell_width(cb);
     return uv_content_size(cb.element, false, uv_surround(cb.element, false));
 }
 
@@ -2423,8 +2299,6 @@ bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
         UV_WRAPPER_SUBJECT_IS_NOT_INTERNAL(el, "whether its height behaves as auto");
         return true;
     }
-    /* An anonymous cell's `height` is the initial `auto` (CSS 2 §9.2.1.1), css-sizing-3 §3.2.1's first arm. */
-    if (cb.box == UV_CB_ANON_CELL) return true;
     if (cb.box == UV_CB_TABLE_WRAPPER) {
         UV_WRAPPER_SUBJECT_IS_NOT_INTERNAL(el, "whether its height behaves as auto");
         DCHECK(!table_wrapper_owns_property("height"),
@@ -2506,8 +2380,6 @@ static bool uv_cb_height_compute(lxb_dom_element_t *el, CssPx *out)
         UV_WRAPPER_SUBJECT_IS_NOT_INTERNAL(el, "its height");
         return false;
     }
-    /* An anonymous cell's height is §17.5.3's over its content, never specified explicitly. */
-    if (cb.box == UV_CB_ANON_CELL) return false;
     /* §10.7's SENTENCE HAS A SECOND CONJUNCT AND THESE TWO TAGS ARE IT: "If the height of the containing
        block is not specified explicitly (i.e., it depends on content height), AND THIS ELEMENT IS NOT
        ABSOLUTELY POSITIONED, the percentage value is treated as '0' … or 'none'". Both tags are reached only
@@ -2710,7 +2582,14 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
         {
             ReplacedElement rep = replaced_element_of(el);
 
-            if (rep.replaced) m = used_value_replaced_content_based_minimum(el, &rep, vertical);
+            if (rep.replaced) {
+                m = used_value_replaced_content_based_minimum(el, &rep, vertical);
+                /* A percentage `max-width` is definite here, the column having its width. */
+                if (vertical && rep.has_ratio && uv_limit(el, box, false, true, UV_CYCLIC_NONE, &mx))
+                    m = css_px_min(m, replaced_element_transfer(&rep, mx,
+                                                                intrinsic_border_padding(el, INTRINSIC_AXIS_HORIZONTAL),
+                                                                intrinsic_border_padding(el, INTRINSIC_AXIS_VERTICAL), true));
+            }
             else if (vertical) m = used_value_block_level_content_px(el, true);
             else m = grid_item_content_size_suggestion_inline(grid, el);
         }
@@ -4911,6 +4790,7 @@ static CssPx uv_pass_size(lxb_dom_element_t *el, CssLength len, UvBox box, bool 
         if (kind == TABLE_BOX_CELL) return uv_table_cell_used_width(el);
         if (kind == TABLE_BOX_ROW || table_box_kind_is_row_group(kind))
             return uv_table_row_used_width(el);
+        if (!table_box_kind_generates_table_box(kind)) return uv_table_column_extent(el, false);
     }
     /* AND THE WHOLE BLOCK AXIS OF A TABLE BOX IS ANSWERED HERE, WHICH IS ONE ROUTE WHERE THE INLINE AXIS NEEDS
        THREE. CSS 2.1 §17.5.3 Table height algorithms admits the declaration and the `auto` value into the SAME
@@ -4949,7 +4829,8 @@ static CssPx uv_pass_size(lxb_dom_element_t *el, CssLength len, UvBox box, bool 
         if (table_box_kind_generates_table_box(kind)) return uv_table_used_height(el);
         if (kind == TABLE_BOX_CELL) return uv_table_cell_used_height(el);
         if (kind == TABLE_BOX_ROW) return uv_table_row_used_height(el);
-        uv_table_non_cell_height_fail(el, kind);
+        if (table_box_kind_is_row_group(kind)) return uv_table_row_group_extent(el);
+        return uv_table_column_extent(el, true);
     }
     if (pct && !vertical) {
         basis = used_value_containing_block_width(el);
@@ -5015,7 +4896,7 @@ static CssPx uv_pass_size(lxb_dom_element_t *el, CssLength len, UvBox box, bool 
                    "algorithms: the 'table-layout' property's arm is that route having been lost, and the "
                    "number it would answer with is this box's WIDTH reported as its height");
             if (table_box_kind_generates_table_box(kind)) return uv_table_used_width(el);
-            uv_table_non_cell_width_fail(el, kind);
+            DFAILF("a table box of kind %d was sized as a table; uv_pass_size answers every other kind", (int)kind);
         }
         /* A TABLE BOX's, a ROW's and a CELL's declared `height` NEVER REACH THIS ARM — `uv_pass_size`
            answered all three above, because CSS 2.1 §17.5.3 Table height algorithms takes the
@@ -5255,7 +5136,7 @@ static CssPx uv_pass_size(lxb_dom_element_t *el, CssLength len, UvBox box, bool 
                "algorithms: the 'table-layout' property's arm is that route having been lost, and the "
                "number it would answer with is this box's WIDTH reported as its height");
         if (table_box_kind_generates_table_box(kind)) return uv_table_used_width(el);
-        uv_table_non_cell_width_fail(el, kind);
+        DFAILF("a table box of kind %d was sized as a table; uv_pass_size answers every other kind", (int)kind);
     }
     /* A FLEX ITEM NEVER REACHES THIS LINE: `uv_flex_item_main_size` and `uv_flex_item_cross_axis` answer both of
        its axes from its box-tree container. So an item here is one of two things, told apart by the container

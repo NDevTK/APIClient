@@ -739,7 +739,7 @@ typedef struct {
     /* 'q' and 'n': the path constraint in the cross-session form (cold.c's park_pins) — frozen segments, once per
        document, and members' blobs, a field of the flow record before it, one per member that holds one. */
     long pinsegs, pinblobs;
-    long registers;   /* 'e': members' pending registers (cold.c's park_register), one per member that holds one */
+    long registers;   /* 'e': the standings of the registers members' heads hold (cold.c's park_register_standing) */
     long scalars;     /* 'u': the flow record's scalars (park_rec_scalars), one per parked flow, after its 'k' */
     long assumed;     /* 'a': its assumptions (park_rec_assumed), after its 'u', one per flow that holds any */
     /* 'y'/'Y'/'K' and 'z': program bodies (decoded, a reply still decoding, or a parser-executed script's) and source
@@ -1056,16 +1056,16 @@ typedef struct {
     /* …and the 'q' and 'n' records, the path constraint's segments and members' blobs, whose outcomes are
        summands of the same four: read, written again (concolic_pins_seg_write) and compared. */
     long pin_segs, pin_blobs;
-    long registers;   /* …and the 'e' records, members' pending registers, read as a 'p' is */
+    long registers;   /* the 'e' records: the standings of the registers members' heads hold */
     long cross_identical, cross_differs, cross_refused, cross_skipped;
     /* The 'h' and 'p' records read under the same build, as deltas: each rebuilt into a segment or a head
        (cow_seg_cross_read) and walked again as the park walked it, handing the values its read built or not, or
        unread (a refused read, a segment below it unread, or an entry no reader takes). The three sum to the two
        kinds. */
     long deltas_identical, deltas_differs, deltas_unread;
-    /* The 'e' records read under the same build, as the register standing they state: the read register is the
-       one its standing describes (park_standing_same) or not, or unread (its read was refused). The three sum to
-       `registers`. */
+    /* The 'e' records read under the same build: the register its member's head built is the
+       one its standing describes (park_standing_same) or not, or unread (its head's read was refused). The three sum
+       to `registers`. */
     long standings_same, standings_differ, standings_unread;
     /* The 'u' records read, one per flow: each read within its fields' bounds, then written again identical to the
        record's bytes or not. The two sum to `scalars`. */

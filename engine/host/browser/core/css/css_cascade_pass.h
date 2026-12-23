@@ -66,6 +66,10 @@ void css_cascade_record_release(CssCascadeRecord *r);
    A parked build stays, so a resting build goes on where it stopped. What was completed stays paid: the asks
    below answer a paid one as the hit after re-deriving it in a residency span (core/timing/thread_work.h). */
 void css_cascade_record_shed(CssCascadeRecord *r);
+/* Lets every element's answers go for good, paid or not, and keeps the sheet sets and the pseudo-elements' records, whose
+   addresses layout's answers name: the inputs of every match moved and the sheets did not. The next ask stamps the
+   record again. */
+void css_cascade_record_restyle(CssCascadeRecord *r);
 /* The same release of `el`'s answers alone, in the held record, by a job that has no more questions of `el`. The caller
    holds nothing borrowed from them. */
 void css_cascade_pass_element_shed(lxb_dom_element_t *el);
@@ -75,6 +79,8 @@ struct CssScopeFrames *css_cascade_pass_scopes(void);
 /* Whether the held record sealed `root`'s sheet set, closed `el`'s match result or held `el`'s cascaded style
    (the job's path paid for it), whatever a shed has released since. */
 bool css_cascade_pass_author_paid(const lxb_dom_node_t *root);
+/* The `i`th root whose sheet set was sealed in the held record, or NULL past the last. */
+const lxb_dom_node_t *css_cascade_pass_author_paid_at(size_t i);
 bool css_cascade_pass_match_paid(const lxb_dom_element_t *el);
 bool css_cascade_pass_cascaded_paid(const lxb_dom_element_t *el);
 
@@ -99,6 +105,11 @@ void css_cascade_sheets_written(void);
    opportunity. The tree version does not move for such a write, so this is the only thing that tells. */
 void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *file, int line);
 #define css_cascade_element_state_written(n) css_cascade_element_state_written_at((n), __FILE__, __LINE__)
+
+/* The same where the change reaches ink alone (core/css/pseudo_state_change.h): the running flow keeps its layout, whose
+   styles are resolved again. */
+void css_cascade_element_ink_state_written_at(const lxb_dom_node_t *n, const char *file, int line);
+#define css_cascade_element_ink_state_written(n) css_cascade_element_ink_state_written_at((n), __FILE__, __LINE__)
 
 /* The author origin's sheet set for `root` (core/css/css_author_sheets.h). `ask` answers the held sealed set,
    borrowed, or false; on false `*out` is the open set a resting build parked, now the caller's again, or
@@ -137,6 +148,13 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
 /* The instance of `corresponding` under `parent` (core/dom/pseudo_element.h), one record per pair held as those are. */
 lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent);
 
+/* The anonymous cell of `container` whose content opens at the member `first` of kind `kind` (core/dom/pseudo_element.h), one
+   record per cell held as those are. */
+lxb_dom_element_t *css_cascade_pass_anonymous_cell(lxb_dom_element_t *container, lxb_dom_node_t *first, int kind);
+/* The held cell of `container` whose first or last found member (core/dom/pseudo_element.h's `cell_seen`) is `member`, or
+   NULL. */
+struct PseudoElement *css_cascade_pass_anonymous_cell_known(lxb_dom_element_t *container, const lxb_dom_node_t *member, int kind);
+
 /* Whether a rule whose subject names `originating`'s pseudo-element `id` may apply to it, from its closed author
    match (core/css/css_match_result.h's pseudo_styled bits, which also carry the UA origin's pseudo-element
    rules); its match is closed in this job (asserted). */
@@ -147,6 +165,12 @@ bool css_cascade_pass_pseudo_styled(const lxb_dom_element_t *originating, lxb_cs
    here), so a read of the style of `el`'s child meets no unanswered layout question. */
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el);
 void css_cascade_pass_containers_hold(lxb_dom_element_t *el);
+
+/* Whether boxes are generated anywhere in `el`'s subtree, as core/dom/element_view.h's element_view_subtree_has_boxes
+   derived it from the computed `display` of `el` and every ancestor, a drop-down list box and replaced content above it.
+   `held` answers false where the record holds none yet. */
+bool css_cascade_pass_subtree_boxes_held(lxb_dom_element_t *el, bool *out);
+void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has);
 
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. */

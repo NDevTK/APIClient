@@ -81,6 +81,8 @@
 #include "core/css/css_keyword.h"
 #include "core/css/css_gradient.h"
 #include "core/css/css_length.h"
+#include "core/graphics/filter_effect.h"
+#include "core/css/css_property_id.h"
 #include "core/css/css_transform_function.h"
 #include "core/css/css_transform_origin.h"
 #include "core/css/font_metrics.h"
@@ -91,11 +93,25 @@
    of the properties this component models and must NOT be one whose computed value is a length — the two
    entries are split by the property's own `Computed value:` line (see the header above), and each crashes when
    asked the other's question rather than answering it in a shape that cannot carry the answer. */
-char *css_computed_value(lxb_dom_element_t *el, const char *name);
+char *css_computed_value_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_value(el, name) css_computed_value_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* css-contain-2 §2's computed `contain` of `el` as core/css/css_contain.h's set of containment types: `strict`
    and `content` are their expansions and `none` is the empty set. */
 unsigned css_computed_contain(lxb_dom_element_t *el);
+
+/* Which element's fonts a font-relative unit means (css-values-4 §6.1.1), a parse's storage for
+   css_computed_font_metrics. */
+typedef struct {
+    lxb_dom_element_t *el;
+    bool affecting;      /* the property is font-affecting: `em` and its like are the parent's */
+    bool lh_affecting;   /* or `line-height`, whose `lh` is the parent's too */
+} CssComputedFont;
+/* The metrics of `el` for a value of its property `name`; `slot` outlives them. */
+CssFontMetrics css_computed_font_metrics(CssComputedFont *slot, lxb_dom_element_t *el, const char *name);
+
+/* The computed value of the `<url>` `item` of `el`'s `property` (css-values-4 §4.5.1). OWNED. */
+char *css_computed_image_url(lxb_dom_element_t *el, const char *property, const char *item, size_t len);
 
 /* `n` of `unit` absolutized on `el`'s computed values, as in a property that affects no font: CSS Conditional 5
    §6.1's "relative length units ... in container query conditions are evaluated based on the computed values
@@ -105,6 +121,8 @@ bool css_computed_length_on(lxb_dom_element_t *el, double n, const char *unit, C
 /* A computed `<length-percentage>` text (`10px`, `20%`, `calc(20% + 10px)`) read back on `el`, as a painter
    reads a background longhand's computed list. False for text that is not one. */
 bool css_computed_length_text_on(lxb_dom_element_t *el, const char *text, CssLength *out);
+/* The same of a `<position>` text: its offsets from the top left corner, horizontal then vertical. */
+bool css_computed_position_text_on(lxb_dom_element_t *el, const char *text, size_t len, CssLength out[2]);
 
 /* The computed value of the gradient `item` (one `<image>` of `el`'s `property`), its currentcolor resolved
    to `el`'s used `color` and its lengths on `el`'s font. False for an item that is not a gradient or whose
@@ -125,17 +143,23 @@ bool css_computed_will_change_names(lxb_dom_element_t *el, const char *property)
 bool css_computed_transform_box_is_content(lxb_dom_element_t *el);
 
 /* css-transforms-1 §4 "The transform-origin Property"'s computed value of `el`: two offsets from §5's reference
-   box corner, percentages left unresolved, and a Z offset. */
-CssTransformOrigin css_computed_transform_origin(lxb_dom_element_t *el);
+   box corner, percentages left unresolved, and a Z offset. Borrowed from `el`'s computed style. */
+const CssTransformOrigin *css_computed_transform_origin(lxb_dom_element_t *el);
 
 /* css-color-4 §3.3 "Transparency: the opacity property"'s computed value of `el`, a number in [0,1]. */
 double css_computed_opacity(lxb_dom_element_t *el);
 
 /* Whether the computed `filter` or `backdrop-filter` (`name`) of `el` is `none` (filter-effects-1 §5). */
 bool css_computed_filter_is_none(lxb_dom_element_t *el, const char *name);
+/* The effects of `el`'s computed `name`, `filter` or `backdrop-filter`, in CSS pixels: `*n` of them, lexbor_free'd by the caller,
+   and NULL for `none`. */
+FilterEffect *css_computed_filter_effects(lxb_dom_element_t *el, const char *name, uint32_t *n);
 
 /* Whether css-masking-1 §5.1 "Clipping Shape: the clip-path property"'s computed value of `el` is `none`. */
 bool css_computed_clip_path_is_none(lxb_dom_element_t *el);
+
+/* Whether a layer of `el`'s computed `mask-image` (css-masking-1 §7.1) is not `none`. */
+bool css_computed_has_mask(lxb_dom_element_t *el);
 
 /* css-masking-1 Appendix A's clipping region of `el` whose border box is `box` (client coordinates): false where
    `clip` does not clip it, which is a computed `auto` and any box that is not absolutely positioned ("The clip
@@ -145,34 +169,24 @@ bool css_computed_clip_region(lxb_dom_element_t *el, const CssPx box[4], CssPx o
 /* Whether css-transforms-2 §7 "The transform-style Property"'s computed value of `el` is `preserve-3d`. */
 bool css_computed_transform_style_is_preserve_3d(lxb_dom_element_t *el);
 
-/* css-transforms-2 §8 "The perspective Property"'s computed value of `el`, an absolute length; false for
-   `none`. */
-bool css_computed_perspective(lxb_dom_element_t *el, CssPx *out);
+/* css-transforms-2 §8 "The perspective Property"'s computed value: `none`, or an absolute length. */
+typedef struct {
+    bool  none;
+    CssPx depth;   /* zero under `none` */
+} CssPerspective;
+CssPerspective css_computed_perspective(lxb_dom_element_t *el);
 
-/* css-transforms-2 §9 "The perspective-origin Property"'s computed value of `el`: two offsets from the
-   reference box corner, percentages left unresolved, and a Z of 0. */
-CssTransformOrigin css_computed_perspective_origin(lxb_dom_element_t *el);
+/* css-transforms-2 §9 "The perspective-origin Property"'s computed value of `el`: two offsets from the reference box
+   corner, percentages left unresolved, and a Z of 0. Borrowed from `el`'s computed style. */
+const CssTransformOrigin *css_computed_perspective_origin(lxb_dom_element_t *el);
 
-/* css-transforms-2 §5's computed `translate`, `rotate` or `scale` (`name`) of `el` as the one function §5 makes
-   it equivalent to; false for `none`. */
-bool css_computed_individual_transform(lxb_dom_element_t *el, const char *name, CssTransformFunction *out);
+/* css-transforms-2 §5's computed `translate`, `rotate` or `scale` (`id`) of `el` as the one function §5 makes it
+   equivalent to, borrowed from its computed style; NULL for `none`, which a value outside the grammar computes to. */
+const CssTransformFunction *css_computed_individual_transform(lxb_dom_element_t *el, CssPropertyId id);
 
-/* css-transforms-1 §3 "The transform Property"'s COMPUTED VALUE AS THE PARSED LIST — the THIRD shape this
-   component answers, and it is an entry for the same reason `css_computed_line_height` and
-   `css_computed_border_spacing` are: text cannot carry it. §3's `Computed value:` line is "as specified, but
-   with lengths made absolute", and an absolutized length is a `CssPx` whose ENVIRONMENT SET (css_length.h) is
-   what `transform: translateX(10vw)` derives from — so handing a caller the SERIALIZATION and letting it
-   re-parse would drop the domain behind the number, which is the same fork `getComputedStyle(el).width < 768`
-   shares with `innerWidth < 768`. It is also the shape every consumer wants: §3.2 "Resolved value of
-   transform" post-multiplies the functions, §2 "The Transform Rendering Model" brackets that product with the
-   transform-origin, and INTERSECTION OBSERVER §3.2.9 "Calculate a target's Effective Transformation Matrix"
-   accumulates the result up a chain — none of the three wants a string.
-   FALSE IS §3's OTHER ARM AND A REAL ANSWER RATHER THAN A FAILURE: `none` is the `Initial:` value every
-   element no declaration reached computes, and it is also what CSS Syntax §2.2 "Error Handling" leaves behind
-   when a declaration does not match §7 "The Transform Functions"' grammar. The two are ONE answer here because
-   they are one computed value. TRUE with `*out` owned by the caller — release it with
-   `css_transform_list_free`. */
-bool css_computed_transform_list(lxb_dom_element_t *el, CssTransformList *out);
+/* css-transforms-1 §3 "The transform Property"'s computed value on `el`, "as specified, but with lengths made absolute",
+   borrowed from its computed style; NULL for `none`, which a value outside §7's grammar also computes to. */
+const CssTransformList *css_computed_transform_list(lxb_dom_element_t *el);
 
 /* css-grid-1 §7.2's computed track list of `name` — `grid-template-columns` or `grid-template-rows` — on `el`:
    lengths absolutized, percentages kept (§7.2.5 "Computed Value of a Track Listing"). False for `none`, its
@@ -200,10 +214,10 @@ typedef struct {
 } CssGridAutoFlow;
 CssGridAutoFlow css_computed_grid_auto_flow(lxb_dom_element_t *el);
 
-/* css-grid-1 §8.3's computed `name` — one of its four line-based placement properties — on `el`: "specified
+/* css-grid-1 §8.3's computed `id` — one of its four line-based placement properties — on `el`: "specified
    keyword, identifier, and/or integer", an `<integer>` math function resolved. The initial `auto`, which an
-   invalid declaration also computes to, is CSS_GRID_LINE_AUTO. `*out` owns its name: css_grid_line_free. */
-void css_computed_grid_line(lxb_dom_element_t *el, const char *name, CssGridLine *out);
+   invalid declaration also computes to, is CSS_GRID_LINE_AUTO. Its name is borrowed from `el`'s computed style. */
+CssGridLine css_computed_grid_line(lxb_dom_element_t *el, CssPropertyId id);
 
 /* The used letter and word spacing of `el`'s text: css-text-4 §8.2 "Tracking: the letter-spacing property" and §8.1
    "Word Spacing: the word-spacing property", zero for `normal`. */
@@ -220,6 +234,10 @@ bool css_computed_gap(lxb_dom_element_t *el, bool rows, CssLength *out);
    `corner` is 0 to 3 in the shorthand's order: top-left, top-right, bottom-right, bottom-left. */
 void css_computed_border_radius(lxb_dom_element_t *el, int corner, CssLength out[2]);
 
+/* The computed value of any row's property as the text CSSOM §6.7.2 writes, from the typed value. A length is its
+   example, so the facts it derives from are the caller's to carry (CSSOM §9's resolved value does). OWNED. */
+char *css_computed_serialize(lxb_dom_element_t *el, CssPropertyId id);
+
 /* THE COMPUTED VALUE of a LENGTH-VALUED property on `el` — CSS 2.1 §8.3, §8.4, §10.2 and §10.5's one line,
    "the percentage as specified or the absolute length", plus css-backgrounds-3 §3.3's snapped border widths.
    Every relative unit is ABSOLUTIZED here (that is what makes this the computed value rather than the specified
@@ -229,7 +247,8 @@ void css_computed_border_radius(lxb_dom_element_t *el, int corner, CssLength out
    and the core/css/css_keyword.h ID, as specified. Nothing is owned. The answer is the element's
    computed style record's (core/css/css_computed_style.h), as `css_computed_line_height`'s and
    `css_computed_border_spacing`'s are. */
-CssLength css_computed_length(lxb_dom_element_t *el, const char *name);
+CssLength css_computed_length_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_length(el, name) css_computed_length_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* IS THAT COMPUTED LENGTH THE KEYWORD `keyword` — the question CSS 2.1 §10 "Visual formatting model details"'s
    rules ask of a length-valued property far oftener than they ask for its number. CSS 2.1 §10.3.3
@@ -242,15 +261,18 @@ CssLength css_computed_length(lxb_dom_element_t *el, const char *name);
    IT IS EXPORTED SO NO LAYOUT FILE SPELLS ITS OWN: the text entry, `css_computed_value`, aborts for a
    length-valued property rather than drop its environment fact, and a per-file copy of this test is one more
    place the keyword arm can be read as the whole of a computed length. */
-bool css_computed_length_is(lxb_dom_element_t *el, const char *name, CssKeyword keyword);
+bool css_computed_length_is_by(lxb_dom_element_t *el, CssPropertyId id, CssKeyword keyword);
+#define css_computed_length_is(el, name, keyword) css_computed_length_is_by((el), CSS_PROPERTY_ID_OF(name), (keyword))
 
 /* THE COMPUTED VALUE of a KEYWORD-shaped property on `el` — a row whose `Computed value:` line is "specified
    keyword" (core/css/css_property_id.h) — as its core/css/css_keyword.h ID, with CSS Cascade §7's defaulting
    applied. A declaration whose keyword is outside the row's set is invalid at computed-value time. */
-CssKeyword css_computed_keyword(lxb_dom_element_t *el, const char *name);
+CssKeyword css_computed_keyword_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_keyword(el, name) css_computed_keyword_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* Is it `keyword`? `keyword` must be in `name`'s set, which is asserted, for `css_computed_length_is`'s reason. */
-bool css_computed_keyword_is(lxb_dom_element_t *el, const char *name, CssKeyword keyword);
+bool css_computed_keyword_is_by(lxb_dom_element_t *el, CssPropertyId id, CssKeyword keyword);
+#define css_computed_keyword_is(el, name, keyword) css_computed_keyword_is_by((el), CSS_PROPERTY_ID_OF(name), (keyword))
 
 /* Does this component DERIVE `name`'s computed value from the cascade's specified value? */
 bool css_computed_models(const char *name);
@@ -323,7 +345,8 @@ bool css_computed_display_is(lxb_dom_element_t *el, CssKeyword k);
 /* One of css-align-3's six alignment properties' COMPUTED value on `el` (core/css/css_align.h): §7's defaulting
    and the property's grammar, with `justify-items`' `legacy` rule. A declaration outside the grammar is invalid
    at computed-value time. `name` must be one of the six rows. */
-CssAlign css_computed_align(lxb_dom_element_t *el, const char *name);
+CssAlign css_computed_align_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_align(el, name) css_computed_align_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* CSSOM §9's own split, per property. */
 typedef enum {
@@ -380,7 +403,8 @@ typedef struct {
 } CssStyleColor;
 
 /* The computed colour of the COLOR-shaped (core/css/css_property_id.h) `name` on `el`. */
-CssStyleColor css_computed_color(lxb_dom_element_t *el, const char *name);
+CssStyleColor css_computed_color_by(lxb_dom_element_t *el, CssPropertyId id);
+#define css_computed_color(el, name) css_computed_color_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* css-inline-3 §5.1 "Line Spacing: the line-height property" — THE THIRD SHAPE A COMPUTED VALUE COMES IN, and
  * the reason this property gets an entry of its own rather than a row in either list above. §5.1's
@@ -430,6 +454,17 @@ typedef struct {
 
 /* §4.2's computed value on `el`, with CSS Cascade §7's defaulting applied (the property is inherited). */
 CssTabSize css_computed_tab_size(lxb_dom_element_t *el);
+
+/* css-text-4 §9.1 "First Line Indentation: the text-indent property"'s `[ <length-percentage> ] && hanging? &&
+   each-line?` on `el`, with CSS Cascade §7's defaulting applied (the property is inherited). A percentage "refers
+   to block container's own inline-axis inner size", which its consumer knows. */
+typedef struct {
+    CssLength length;
+    bool      hanging, each_line;
+} CssTextIndent;
+CssTextIndent css_computed_text_indent(lxb_dom_element_t *el);
+/* The keywords of a text-indent as they follow its length in a serialization. */
+const char *css_text_indent_keywords(CssTextIndent t);
 
 /* THE THREE TERMS CSS 2.2 §10.8 "Line height calculations: the 'line-height' and 'vertical-align' properties"
  * AND §10.8.1 "Leading and half-leading" ARE ARITHMETIC OVER, each for ONE element.

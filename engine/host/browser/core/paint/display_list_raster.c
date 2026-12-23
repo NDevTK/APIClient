@@ -9,6 +9,7 @@
 #include "check.h"
 #include "core/css/css_color.h"
 #include "core/css/css_length.h"
+#include "core/graphics/filter_effect.h"
 #include "core/css/font_metrics.h"   /* the face each glyph mark names, the one its advance was measured in */
 #include "core/graphics/raster_path.h"
 #include "core/graphics/raster_stroke.h"
@@ -16,6 +17,7 @@
 #include "core/graphics/rasterizer.h"
 #include "core/paint/display_list.h"
 #include "core/paint/display_list_raster.h"
+#include "core/graphics/filter_surface.h"
 
 void display_list_raster_region_size(const DisplayPx region[4], double device_px_per_css_px,
                                      int *width, int *height)
@@ -932,6 +934,97 @@ static void dlr_border(const DisplayMark *m, double s, RasterSurface *surface,
  * multiplied in, or it does not arrive". An empty outline (U+0020's) fills nothing. */
 static bool dlr_ink_within(const double b[4], const RasterSurface *target, const RasterSurface *layer);
 
+/* A span clipped to a device rectangle: each pixel's coverage is scaled by the fraction of it inside, and the
+   clipped runs go to `sink`. */
+typedef struct {
+    RasterSpanFn sink;
+    void *user;
+    double x0, y0, x1, y1;
+} DlrClip;
+
+/* A coverage mask: one byte a pixel of the device box `w` by `h` at (`x`, `y`). */
+typedef struct {
+    uint8_t *px;
+    int x, y, w, h;
+    size_t spans, pixels;
+} DlrCoverage;
+
+static void dlr_coverage_span(void *user, int y, int x, int len, double coverage)
+{
+    DlrCoverage *k = user;
+
+    CHECKF(y >= k->y && y - k->y < k->h && x >= k->x && len >= 1 && x - k->x <= k->w - len,
+           "a mask span outside its mask: row %d, columns %d..%d of %dx%d at (%d, %d)", y, x, x + len - 1, k->w, k->h, k->x,
+           k->y);
+    k->spans++;
+    k->pixels += (size_t)len;
+    if (k->px != NULL)
+        memset(k->px + (size_t)(y - k->y) * (size_t)k->w + (size_t)(x - k->x), (int)floor(coverage * 255.0 + 0.5), (size_t)len);
+}
+
+static void dlr_clip_span(void *user, int y, int x, int len, double coverage);
+static void dlr_over_straight(uint8_t *q, const double c[3], double as);
+static float *dlr_mask_kernel(double sigma, int *radius);
+
+/* Whether a text's shadow is blurred at all: Skia blurs no mask whose Gaussian reaches a pixel or less. */
+static bool dlr_text_blurs(const DisplayMark *m, double s) { return 1.5 * m->blur.px * s > 1.0; }
+
+/* The shape `e` fills, cut by `clip` where there is one, with its coverage blurred by `m`'s radius and then painted: each
+   glyph and each line of a text's shadow is one, as Skia blurs a mask apiece, so two that overlap darken each other. */
+static void dlr_fill_blurred(const DisplayMark *m, double s, const RasterEdges *e, RasterFillRule rule, DlrClip *clip,
+                             RasterSurface *surface, DisplayListRasterCount *count)
+{
+    DlrCoverage k = { 0 };
+    int radius;
+    double b[4] = { INFINITY, INFINITY, -INFINITY, -INFINITY };
+    float *kernel = dlr_mask_kernel(m->blur.px * s * 0.5, &radius);
+    uint8_t *across;
+
+    for (size_t i = 0; i < e->n; i++) {
+        b[0] = fmin(b[0], fmin(e->v[i].x0, e->v[i].x1));
+        b[1] = fmin(b[1], fmin(e->v[i].y0, e->v[i].y1));
+        b[2] = fmax(b[2], fmax(e->v[i].x0, e->v[i].x1));
+        b[3] = fmax(b[3], fmax(e->v[i].y0, e->v[i].y1));
+    }
+    /* What can reach the surface: the shape and its blur, no further from the surface than the blur reaches. */
+    b[0] = fmax(floor(b[0]) - radius, (double)surface->x - radius);
+    b[1] = fmax(floor(b[1]) - radius, (double)surface->y - radius);
+    b[2] = fmin(ceil(b[2]) + radius, (double)surface->x + surface->width + radius);
+    b[3] = fmin(ceil(b[3]) + radius, (double)surface->y + surface->height + radius);
+    if (!(b[2] > b[0]) || !(b[3] > b[1])) {
+        lexbor_free(kernel);
+        return;
+    }
+    k.x = (int)b[0];
+    k.y = (int)b[1];
+    k.w = (int)(b[2] - b[0]);
+    k.h = (int)(b[3] - b[1]);
+    if (surface->px != NULL) {
+        k.px = lexbor_calloc((size_t)k.w * (size_t)k.h, 1);
+        CHECK(k.px != NULL, "out of memory blurring a text's shadow");
+    }
+    if (clip != NULL) {
+        clip->sink = dlr_coverage_span;
+        clip->user = &k;
+    }
+    raster_fill(e, rule, k.x, k.y, k.w, k.h, clip != NULL ? dlr_clip_span : dlr_coverage_span, clip != NULL ? (void *)clip : &k);
+    count->spans += k.spans;
+    count->pixels += k.pixels;
+    if (k.px != NULL && k.spans > 0) {
+        across = lexbor_malloc((size_t)k.w * (size_t)k.h);
+        CHECK(across != NULL, "out of memory blurring a text's shadow");
+        for (int y = 0; y < k.h; y++) filter_effect_blur_line(across, k.px, k.w, k.h, 1, kernel, radius, false, y);
+        for (int x = 0; x < k.w; x++) filter_effect_blur_line(k.px, across, k.w, k.h, 1, kernel, radius, true, x);
+        lexbor_free(across);
+        for (int y = surface->y > k.y ? surface->y : k.y; y < k.y + k.h && y < surface->y + surface->height; y++)
+            for (int x = surface->x > k.x ? surface->x : k.x; x < k.x + k.w && x < surface->x + surface->width; x++)
+                dlr_over_straight(raster_surface_at(surface, x, y), m->color.c,
+                                  m->color.a * k.px[(size_t)(y - k.y) * (size_t)k.w + (size_t)(x - k.x)] / 255.0);
+    }
+    lexbor_free(k.px);
+    lexbor_free(kernel);
+}
+
 static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface, const RasterSurface *target,
                       DisplayListRasterCount *count)
 {
@@ -947,7 +1040,16 @@ static void dlr_glyph(const DisplayMark *m, double s, RasterSurface *surface, co
             "glyph %u's outline reaches outside the %dx%d group surface at (%d, %d) it is drawn into; the "
             "group's bounds are the list's union of its marks' visual rects", (unsigned)m->glyph.glyph,
             surface->width, surface->height, surface->x, surface->y);
-    dlr_fill(&p, &m->color, surface, count);
+    if (dlr_text_blurs(m, s)) {
+        RasterEdges e;
+
+        raster_edges_init(&e);
+        raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
+        dlr_fill_blurred(m, s, &e, RASTER_FILL_NONZERO, NULL, surface, count);
+        raster_edges_free(&e);
+    } else {
+        dlr_fill(&p, &m->color, surface, count);
+    }
     raster_path_free(&p);
 }
 
@@ -1111,14 +1213,6 @@ static void dlr_image_span(void *user, int y, int x, int len, double coverage)
    A ZERO-AREA DESTINATION LAYS NO INK AND IS NOT AN ERROR: a replaced element whose used width or height is
    zero is a legitimate box CSS 2.1 §10.3 admits, and `raster_fill` would emit no span for it anyway — the
    early return is what keeps the division in the sampler above from being asked about a zero extent. */
-/* A span clipped to a device rectangle: each pixel's coverage is scaled by the fraction of it inside, and the
-   clipped runs go to `sink`. */
-typedef struct {
-    RasterSpanFn sink;
-    void *user;
-    double x0, y0, x1, y1;
-} DlrClip;
-
 static double dlr_overlap(double a0, double a1, double b0, double b1)
 {
     double lo = a0 > b0 ? a0 : b0, hi = a1 < b1 ? a1 : b1;
@@ -1269,6 +1363,11 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
     clip.y0 = m->rect[1].px * s;
     clip.x1 = (m->rect[0].px + m->rect[2].px) * s;
     clip.y1 = (m->rect[1].px + m->rect[3].px) * s;
+    if (dlr_text_blurs(m, s)) {
+        dlr_fill_blurred(m, s, &e, p->stroke ? RASTER_FILL_NONZERO : (RasterFillRule)p->fill_rule, &clip, surface, count);
+        raster_edges_free(&e);
+        return;
+    }
     raster_fill(&e, p->stroke ? RASTER_FILL_NONZERO : (RasterFillRule)p->fill_rule, surface->x, surface->y,
                 surface->width, surface->height, dlr_clip_span, &clip);
     raster_edges_free(&e);
@@ -1529,6 +1628,21 @@ static DlrBlur dlr_blur_of(double sigma, bool plain)
         for (int k = 0; k < b.taps; k++) b.tap[k] /= sum;
     }
     return b;
+}
+
+/* The weights of a mask's blur from the middle one out, `*radius` + 1 of them, freed with lexbor_free. */
+static float *dlr_mask_kernel(double sigma, int *radius)
+{
+    DlrBlur b;
+    float *k;
+
+    if (sigma >= 2.0) return filter_effect_blur_kernel(sigma, true, radius);
+    b = dlr_blur_of(sigma, false);
+    k = lexbor_malloc((size_t)b.taps * sizeof *k);
+    CHECK(k != NULL, "a blur's kernel could not be allocated");
+    for (int i = 0; i < b.taps; i++) k[i] = (float)b.tap[i];
+    *radius = b.taps - 1;
+    return k;
 }
 
 /* How far from an edge the blur reaches. */
@@ -1796,21 +1910,64 @@ static bool dlr_ink_within(const double b[4], const RasterSurface *target, const
    bits. With it, every pixel the group holds has the coverage an unbounded surface would give it. */
 #define DLR_GROUP_MARGIN_PX 2.0
 
+/* `g` cut to the pixels `under` has. */
+static void dlr_crop(RasterSurface *g, const RasterSurface *under)
+{
+    const int x0 = g->x > under->x ? g->x : under->x, y0 = g->y > under->y ? g->y : under->y;
+    const int x1 = g->x + g->width < under->x + under->width ? g->x + g->width : under->x + under->width;
+    const int y1 = g->y + g->height < under->y + under->height ? g->y + g->height : under->y + under->height;
+    RasterSurface out;
+
+    if (x0 == g->x && y0 == g->y && x1 == g->x + g->width && y1 == g->y + g->height) return;
+    raster_surface_init_at(&out, x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0);
+    for (int y = out.y; y < out.y + out.height && out.width > 0; y++)
+        memcpy(raster_surface_at(&out, out.x, y), raster_surface_at(g, out.x, y), (size_t)out.width * 4);
+    raster_surface_free(g);
+    *g = out;
+}
+
+/* Puts a closed group's image onto the one it is painted into. An opacity is an 8-bit alpha, rounded: Chrome 155.0.8059.84
+   composites a 0.5 group of black over white at 127 and a 0.3 one at 178, 255 - round(255 x opacity).
+   Named residual. Not covered: a same-origin iframe's group, which Chrome composites one step darker than a div's at the same
+   opacity, and the mask of a group the zone blends (`layered`), whose pictures are cut apart at a frame of another process.
+   Next diff builds: a layer kind that holds a mask. Absence shows as: a masked box around a cross-origin iframe painted whole. */
+static void dlr_group_put(const DisplayList *dl, double s, RasterSurface *under, RasterSurface *group, const DisplayMark *m,
+                          bool layered)
+{
+    static const RasterAlphaOp OP[] = { [DISPLAY_GROUP_MASK] = RASTER_ALPHA_INTERSECT, [DISPLAY_GROUP_MASK_ADD] = RASTER_ALPHA_ADD,
+                                        [DISPLAY_GROUP_MASK_SUBTRACT] = RASTER_ALPHA_SUBTRACT,
+                                        [DISPLAY_GROUP_MASK_INTERSECT] = RASTER_ALPHA_INTERSECT,
+                                        [DISPLAY_GROUP_MASK_EXCLUDE] = RASTER_ALPHA_EXCLUDE };
+
+    if (m->effect_n > 0) {
+        filter_surface_apply(group, dl->effect + m->effect, m->effect_n, s, false);
+        dlr_crop(group, under);
+    }
+    if (m->group_luminance) raster_surface_luminance_to_alpha(group);
+    if (m->group_op == DISPLAY_GROUP_OVER && m->blend != COMPOSITE_SOURCE_OVER)
+        filter_surface_blend(under, group, (CompositeOperator)m->blend, m->opacity);
+    else if (m->group_op == DISPLAY_GROUP_OVER) raster_surface_composite(under, group, floor(m->opacity * 255.0 + 0.5) / 255.0);
+    else if (!layered) raster_surface_combine_alpha(under, group, OP[m->group_op]);
+}
+
 /* A group's offscreen image, as Skia's saveLayer bounds a layer by its bounds intersected with the clip: the
    list's union of the group's visual rects in device pixels, within `target`, so memory scales with what the
    group holds rather than with the target. A group holding the canvas covers `target`. */
-static void dlr_group_surface(const DisplayMark *m, double s, const RasterSurface *target, RasterSurface *out)
+static void dlr_group_surface(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *target,
+                              RasterSurface *out)
 {
+    const double reach = m->effect_n > 0 ? ceil(filter_surface_outset(dl->effect + m->effect, m->effect_n) * s) : 0.0;
     double x0, y0, x1, y1;
 
     if (m->group_unbounded) {
         raster_surface_init_at(out, target->x, target->y, target->width, target->height);
         return;
     }
-    x0 = fmax(floor(m->rect[0].px * s) - DLR_GROUP_MARGIN_PX, (double)target->x);
-    y0 = fmax(floor(m->rect[1].px * s) - DLR_GROUP_MARGIN_PX, (double)target->y);
-    x1 = fmin(ceil((m->rect[0].px + m->rect[2].px) * s) + DLR_GROUP_MARGIN_PX, (double)target->x + target->width);
-    y1 = fmin(ceil((m->rect[1].px + m->rect[3].px) * s) + DLR_GROUP_MARGIN_PX, (double)target->y + target->height);
+    /* A filtered group holds the ink outside the target that its effects bring in (dlr_crop then cuts it). */
+    x0 = fmax(floor(m->rect[0].px * s) - DLR_GROUP_MARGIN_PX, (double)target->x - reach);
+    y0 = fmax(floor(m->rect[1].px * s) - DLR_GROUP_MARGIN_PX, (double)target->y - reach);
+    x1 = fmin(ceil((m->rect[0].px + m->rect[2].px) * s) + DLR_GROUP_MARGIN_PX, (double)target->x + target->width + reach);
+    y1 = fmin(ceil((m->rect[1].px + m->rect[3].px) * s) + DLR_GROUP_MARGIN_PX, (double)target->y + target->height + reach);
     if (!(m->rect[2].px > 0.0 && m->rect[3].px > 0.0) || !(x1 > x0 && y1 > y0)) {
         raster_surface_init_at(out, target->x, target->y, 0, 0);
         return;
@@ -1932,6 +2089,46 @@ static void dlr_clip_put(const DisplayList *dl, const DisplayMark *m, double s, 
             u[i] = (uint8_t)(u[i] + (k[i] - u[i]) * a[i / 4] + 0.5f);
     }
     free(all);
+}
+
+/* A BACKDROP mark: the pixels of `under`, what the open group is painted over, through the mark's effects onto `dst`, the group's
+   image, inside the mark's rounded rectangle. */
+static void dlr_backdrop(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *under, RasterSurface *dst)
+{
+    DisplayRRect rr;
+    RasterSurface image;
+    DlrRRect b;
+    DlrMask cover;
+    RasterPath p;
+    RasterEdges e;
+    int x0, y0, x1, y1;
+
+    memcpy(rr.rect, m->rect, sizeof rr.rect);
+    memcpy(rr.radii, m->radii, sizeof rr.radii);
+    b = dlr_clip_rrect(&rr, s);
+    x0 = (int)fmax(b.x0, under->x);
+    y0 = (int)fmax(b.y0, under->y);
+    x1 = (int)fmin(b.x1, (double)under->x + under->width);
+    y1 = (int)fmin(b.y1, (double)under->y + under->height);
+    if (x1 <= x0 || y1 <= y0) return;
+    raster_surface_init_at(&image, x0, y0, x1 - x0, y1 - y0);
+    dlr_copy_rows(under, &image, false);
+    filter_surface_apply(&image, dl->effect + m->effect, m->effect_n, s, true);
+    cover = (DlrMask){ calloc((size_t)image.width * image.height, sizeof *cover.v), x0, y0, image.width };
+    CHECK(cover.v != NULL, "out of memory for a backdrop's coverage");
+    raster_path_init(&p);
+    dlr_rrect_contour(&p, &b);
+    raster_edges_init(&e);
+    raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
+    raster_fill(&e, RASTER_FILL_NONZERO, x0, y0, image.width, image.height, dlr_mask_span, &cover);
+    raster_edges_free(&e);
+    raster_path_free(&p);
+    for (size_t i = 0; i < (size_t)image.width * image.height; i++)
+        image.px[i * 4 + 3] = raster_surface_quantize(image.px[i * 4 + 3] / 255.0 * cover.v[i]);
+    free(cover.v);
+    dlr_crop(&image, dst);
+    raster_surface_composite(dst, &image, 1.0);
+    raster_surface_free(&image);
 }
 
 /* Narrows the clip window `w` to the pixels mark `m` may ink, with a group's margin around its visual rect. False where
@@ -2110,7 +2307,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
        `base`; the array moves as it grows, so no pointer into it is kept across marks. */
     RasterSurface *const base = surface;
     RasterSurface *group = NULL;
-    double *group_opacity = NULL;
+    const DisplayMark **group_mark = NULL;
     size_t i, depth = 0, cap = 0, layer_depth = 0;
     uint8_t *promoted = layers != NULL ? dlr_promoted_groups(dl, surfaces) : NULL;
 
@@ -2171,20 +2368,16 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             if (depth == cap) {
                 cap = cap ? cap * 2 : 4;
                 group = realloc(group, cap * sizeof *group);
-                group_opacity = realloc(group_opacity, cap * sizeof *group_opacity);
-                CHECK(group != NULL && group_opacity != NULL, "out of memory growing the open paint groups");
+                group_mark = realloc(group_mark, cap * sizeof *group_mark);
+                CHECK(group != NULL && group_mark != NULL, "out of memory growing the open paint groups");
             }
-            dlr_group_surface(m, s, dst, &group[depth]);
-            /* The group's opacity as an 8-bit alpha, rounded: Chrome 155 composites a 0.5 group of black over
-               white at 127 and a 0.3 one at 178, 255 - round(255 × opacity) at each of ten opacities from 0.01
-               to 0.99 (paint7-pages/paint9-alpha.html's divs, paint9-chrome/alpha-chrome155.png, lane
-               scratchpad). css-color-4 §3.3 states the blend and no precision.
-               Named residual. Not covered: a same-origin iframe's group, which Chrome 155 composites one step
-               darker than a div's at the same opacity (126 for 0.5 black over white; the same file's iframe
-               row). Next diff builds: the iframe's own composited layer, measured against that row. Absence
-               shows as: a same-origin iframe at opacity reading one unit lighter than Chrome's. */
-            group_opacity[depth] = floor(m->opacity * 255.0 + 0.5) / 255.0;
+            dlr_group_surface(dl, m, s, dst, &group[depth]);
+            group_mark[depth] = m;
             depth++;
+            count->marks++;
+            break;
+        case DISPLAY_MARK_BACKDROP:
+            dlr_backdrop(dl, m, s, depth > 1 ? &group[depth - 2] : base, dst);
             count->marks++;
             break;
         case DISPLAY_MARK_GROUP_END:
@@ -2202,7 +2395,8 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
             DCHECKF(depth > 0, "display mark %zu closes a paint group none opened", i);
             if (depth == 0) { count->marks++; break; }
             depth--;
-            raster_surface_composite(depth > 0 ? &group[depth - 1] : base, &group[depth], group_opacity[depth]);
+            under = depth > 0 ? &group[depth - 1] : base;
+            dlr_group_put(dl, s, under, &group[depth], group_mark[depth], depth == 0 && layer_depth > 0);
             raster_surface_free(&group[depth]);
             count->marks++;
             break;
@@ -2305,7 +2499,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const D
     while (depth > 0) raster_surface_free(&group[--depth]);
     free(promoted);
     free(group);
-    free(group_opacity);
+    free(group_mark);
     DCHECKF(count->marks == dl->n,
             "a display list of %zu mark(s) was rasterized and %zu of them were counted. `marks` is this "
             "rasterizer's count of marks it HAD AN ARM FOR AND PROCESSED, and core/paint/display_list.h "

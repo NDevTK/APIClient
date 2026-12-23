@@ -39,6 +39,7 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/list_marker.h"
 #include "core/layout/line_box.h"
+#include "core/layout/line_clamp.h"
 #include "core/layout/list_box.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
@@ -190,6 +191,11 @@ bool block_flow_is_flex_or_grid_container(lxb_dom_element_t *el)
            css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
 }
 
+bool block_flow_run_is_first(lxb_dom_element_t *el, BlockFlowRun run)
+{
+    return run.after == NULL || block_flow_is_flex_or_grid_container(el);
+}
+
 /* Whether `el`'s box is a flex or grid item: its box parent is a flex or grid container. */
 static bool bf_is_flex_or_grid_item(lxb_dom_element_t *el)
 {
@@ -334,7 +340,8 @@ static lxb_dom_element_t *bf_context_root(lxb_dom_element_t *el)
         lxb_dom_element_t *e = lxb_dom_interface_element(n);
 
         if (bf_is_context_root(e)) return e;
-        DCHECKF(flat_tree_parent(n) != NULL && flat_tree_parent(n)->type == LXB_DOM_NODE_TYPE_ELEMENT,
+        e = box_tree_parent(box_tree_child_of_node(n));
+        DCHECKF(e != NULL,
                 "%s: CSS 2.2 §9.4.1's walk for the block formatting context this box's contents are in left "
                 "the element tree without reaching a root element, so there is no outermost context for it to "
                 "stop at. css-display-3 §2.8 \"The Root Element's Principal Box\" makes the root's own box the "
@@ -342,7 +349,7 @@ static lxb_dom_element_t *bf_context_root(lxb_dom_element_t *el)
                 "a box in no formatting context at all — which is a DETACHED subtree being laid out, and "
                 "core/dom/element_view.h's has-a-box predicate is the caller's step that declines one",
                 box_subject_node(n, nbuf, sizeof nbuf));
-        n = flat_tree_parent(n);
+        n = lxb_dom_interface_node(e);
     }
 }
 
@@ -365,15 +372,14 @@ lxb_dom_element_t *block_flow_context_root(lxb_dom_element_t *el)
    side. The float's own box establishes a context, so the question is asked of its PARENT. */
 static void bf_require_float_in_context(lxb_dom_element_t *f, lxb_dom_element_t *root)
 {
-    lxb_dom_node_t *fp = flat_tree_parent(lxb_dom_interface_node(f));
+    lxb_dom_element_t *fp = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(f))), *up;
     char fbuf[160], rbuf[160], ubuf[160];
-    lxb_dom_element_t *up;
 
-    DCHECKF(fp != NULL && fp->type == LXB_DOM_NODE_TYPE_ELEMENT,
+    DCHECKF(fp != NULL,
             "%s: CSS 2.2 §9.5's float was found with no element parent, so there is no box whose formatting "
             "context it participates in", box_subject(f, fbuf, sizeof fbuf));
-    if (fp == NULL || fp->type != LXB_DOM_NODE_TYPE_ELEMENT) return;
-    up = bf_context_root(lxb_dom_interface_element(fp));
+    if (fp == NULL) return;
+    up = bf_context_root(fp);
     DCHECKF(up == root,
             "%s: CSS 2.2 §9.4.1's membership was reached two ways and they disagree — the walk DOWN from %s "
             "reported this float as belonging to that context, and the walk UP from its parent stops at %s "
@@ -673,7 +679,7 @@ bool block_flow_text_child_generates_box(const lxb_dom_node_t *n)
 static bool bf_display_is_block_level(CssDisplay d)
 {
     return d.kind == CSS_DISPLAY_PAIR && d.outer == CSS_KEYWORD_BLOCK &&
-           (d.inner == CSS_KEYWORD_FLOW || d.inner == CSS_KEYWORD_FLOW_ROOT || d.inner == CSS_KEYWORD_FLEX ||
+           (d.inner == CSS_KEYWORD_FLOW || d.inner == CSS_KEYWORD_FLOW_ROOT || css_display_is_flex(d) ||
             d.inner == CSS_KEYWORD_GRID);
 }
 
@@ -1015,12 +1021,8 @@ typedef struct {
        under one pass keeps the frame single and keeps `has_line_box` meaning the same thing for both. */
     CssPx baseline;
     bool  has_line_box;
-    /* CSS 2.1 §17.4 Tables in the visual formatting model's TABLE WRAPPER BOX, reported because ONE reader
-       needs to tell it from every other box on the stack and reading `display` a second time to do so would be
-       one property answered from two places. CSS 2.1 §17.5.3 Table height algorithms is that reader: a cell's
-       baseline is "the baseline of the first in-flow line box in the cell, OR THE FIRST IN-FLOW TABLE-ROW IN
-       THE CELL, whichever comes first", so a wrapper reached before any line box is the OTHER arm of that
-       sentence and not a box to walk past. It is written on every path, like the two above. */
+    /* The box is CSS 2.1 §17.4's table wrapper box, whose content edge is its border edge and whose baseline on a FIRST pass is
+       its table's first row's: §17.5.3's "the first in-flow table-row in the cell". */
     bool  is_table_wrapper;
 } BfBox;
 
@@ -1420,56 +1422,6 @@ bool block_flow_run_generates_box(lxb_dom_element_t *el, BlockFlowRun run)
     }
 }
 
-/* CSS 2.1 §17.2.1's anonymous cell's content as a run — see block_flow.h. */
-BlockFlowRun block_flow_anonymous_cell_run(const TableBoxCell *cell)
-{
-    BlockFlowRun run;
-    BoxTreeChild prev, c;
-    char nbuf[160], cbuf[160];
-
-    DCHECK(cell != NULL && cell->element == NULL && cell->container != NULL && box_tree_child_exists(cell->first),
-           "CSS 2.1 §17.2.1's anonymous cell was asked for its content with no cell, an element's cell, no "
-           "container or an empty range; the second stage wraps at least one member");
-    DCHECK(!box_tree_child_is_generated(cell->end),
-           "CSS 2.1 §17.2.1's anonymous cell ends at a generated member; its range ends at the next cell, the "
-           "next proper table child or the end of its container's sequence, each a source-document member");
-    /* `BlockFlowRun` names its start by the member before it (NULL at the head), as css-flexbox-1 §4's text
-       sequence does: an anonymous table member is named by its run's first part (box_tree.h's
-       `box_tree_member_at`), and a marker or a text sequence never precedes another member of a row's, a row
-       group's or a table's sequence. */
-    prev = box_tree_prev_sibling(cell->container, cell->first);
-    DCHECK(!box_tree_child_is_marker(prev) && !box_tree_child_is_text(prev),
-           "CSS 2.1 §17.2.1's anonymous cell opens after a marker or a text sequence, which only a list item's "
-           "sequence or a generated box's whole content holds");
-    run.after = prev.node;
-    run.end = cell->end.node;
-    for (c = cell->first; box_tree_child_exists(c) && !box_tree_child_same(c, cell->end);
-         c = box_tree_next_sibling(cell->container, c)) {
-        switch (block_flow_child_kind(cell->container, c)) {
-        case BLOCK_FLOW_CHILD_INLINE:
-        case BLOCK_FLOW_CHILD_NO_BOX:
-            break;
-        case BLOCK_FLOW_CHILD_BLOCK:
-            DFAILF("%s, in an anonymous cell of %s, is block-level: CSS 2.1 §17.2.1's anonymous cell is then a "
-                   "block container holding block-level boxes, whose CSS 2.2 §9.4.1 stack and §9.2.1.1 "
-                   "anonymous block boxes are built over an element's content only. BUILD the block container "
-                   "over a range of its container's sequence",
-                   box_subject_node(c.node, nbuf, sizeof nbuf), box_subject(cell->container, cbuf, sizeof cbuf));
-            break;
-        case BLOCK_FLOW_CHILD_FLOAT:
-            DFAILF("%s, in an anonymous cell of %s, floats: CSS 2.2 §9.4.1 makes a table cell establish a block "
-                   "formatting context, and the floats of one are gathered per element "
-                   "(`block_flow_context_floats_ask`). BUILD that context for a cell no element names",
-                   box_subject_node(c.node, nbuf, sizeof nbuf), box_subject(cell->container, cbuf, sizeof cbuf));
-            break;
-        case BLOCK_FLOW_CHILD_OUTSIDE_MARKER:
-            DFAIL("an outside marker in an anonymous cell's range; a marker opens only a list item's sequence");
-            break;
-        }
-    }
-    return run;
-}
-
 static lxb_dom_node_t *bf_next_block_box(lxb_dom_element_t *el, lxb_dom_node_t *after, bool *inline_seen)
 {
     DCHECK(el != NULL, "CSS 2.2 §9.2.1.1's box list was enumerated with no container");
@@ -1504,9 +1456,14 @@ static int bf_generated_place(const lxb_dom_node_t *n)
    in. An ancestor precedes its descendants. */
 bool block_flow_node_precedes(const lxb_dom_node_t *a, const lxb_dom_node_t *b)
 {
+    const PseudoElement *cell = b->type == LXB_DOM_NODE_TYPE_ELEMENT
+                                    ? pseudo_element_anonymous_cell((const lxb_dom_element_t *)b) : NULL;
     const lxb_dom_node_t *x, *y;
     size_t da = 0, db = 0;
 
+    /* An anonymous cell stands where its first member does. */
+    if (cell != NULL) b = cell->cell_first;
+    if (cell != NULL && a == b) return false;
     for (x = a; flat_tree_parent(x) != NULL; x = flat_tree_parent(x)) da++;
     for (y = b; flat_tree_parent(y) != NULL; y = flat_tree_parent(y)) db++;
     DCHECK(x == y, "tree order was asked of two nodes in different trees");
@@ -1710,7 +1667,7 @@ static BfBox bf_table_box(lxb_dom_element_t *table)
    is `none`; it establishes a block formatting context, so nothing collapses through it, and with no caption its
    height is the table box's border edge (§17.5.3 "Table height algorithms"). False ("not yet") when a question
    beneath was deferred. */
-static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBox *b)
+static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBaseline pass, BfBox *b)
 {
     lxb_dom_element_t **v = NULL;
     size_t n, i;
@@ -1741,18 +1698,19 @@ static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBox *b)
     b->baseline = css_px(0.0);
     b->has_line_box = false;
     b->is_table_wrapper = true;
-    return true;
+    return pass != BF_BASELINE_FIRST || table_first_row_baseline_ask(t, &b->baseline, &b->has_line_box);
 }
 
 /* The stack walk's loop state: the enumeration's place (`prev`, `brk`, `at_run`, and `wi` on a wrapper's
    stack), the running position, the open run, and the run escaping through the top edge. `run_inline` is
    whether the enumeration passed an inline-level box between `prev` and `brk`. `ifc` is the walk
-   having taken §9.4.2's branch, once `classified` says it chose one. */
+   having taken §9.4.2's branch, once `classified` says it chose one. `clamped` is the last line a line clamp container shows
+   standing in a box placed so far, and `clamp` that box's bottom border edge or the line's own (line_clamp.h). */
 typedef struct {
     lxb_dom_node_t *prev, *brk;
     size_t wi;
-    bool   classified, ifc, at_run, run_inline, escaping, placed;
-    CssPx  pos;
+    bool   classified, ifc, at_run, run_inline, escaping, placed, clamped;
+    CssPx  pos, clamp;
     BfRun  run, esc_run;
 } BfWalk;
 
@@ -1771,6 +1729,8 @@ static void bf_walk_stage(lxb_dom_element_t *el, const BfWalk *w, const BfBox *o
     c.run_inline = w->run_inline;
     c.escaping = w->escaping;
     c.placed = w->placed;
+    c.clamped = w->clamped;
+    c.clamp = w->clamp;
     c.pos = w->pos;
     c.run_pos = w->run.pos;
     c.run_neg = w->run.neg;
@@ -1796,6 +1756,8 @@ static bool bf_walk_resume(lxb_dom_element_t *el, BfWalk *w, BfBox *out)
     w->run_inline = c.run_inline;
     w->escaping = c.escaping;
     w->placed = c.placed;
+    w->clamped = c.clamped;
+    w->clamp = c.clamp;
     w->pos = c.pos;
     w->run.pos = c.run_pos;
     w->run.neg = c.run_neg;
@@ -1905,12 +1867,10 @@ static bool bf_float_bottom_ask(lxb_dom_element_t *el, CssPx *bottom, bool *any)
 }
 
 /* Whether `a` is `el` or one of its ancestors. */
-static bool bf_is_inclusive_ancestor(const lxb_dom_element_t *a, const lxb_dom_element_t *el)
+static bool bf_is_inclusive_ancestor(const lxb_dom_element_t *a, lxb_dom_element_t *el)
 {
-    const lxb_dom_node_t *x;
-
-    for (x = lxb_dom_interface_node(el); x != NULL; x = flat_tree_parent(x))
-        if (x == lxb_dom_interface_node(a)) return true;
+    for (; el != NULL; el = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el))))
+        if (el == a) return true;
     return false;
 }
 
@@ -2475,7 +2435,9 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
     lxb_dom_element_t **wl = NULL;
     size_t wn = 0;
     BfBox out;
-    bool held = flow_placement_is_held(), has_frame = false, has_float_bottom = false, marker;
+    bool held = flow_placement_is_held(), has_frame = false, has_float_bottom = false, marker, clamped = false;
+    CssPx clamp = css_px(0.0);
+    size_t clamp_line;
     FlowBfcEntry entry = { css_px(0.0), css_px(0.0), css_px(0.0), false };
     CssPx frame_top = css_px(0.0), float_bottom = css_px(0.0);
     char nbuf[160];
@@ -2517,6 +2479,8 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
     w.run_inline = false;
     w.escaping = esc_top;
     w.placed = false;
+    w.clamped = false;
+    w.clamp = css_px(0.0);
     w.pos = css_px(0.0);
     w.run = bf_run_empty();
     w.esc_run = bf_run_empty();
@@ -2592,8 +2556,10 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
                 return false;   /* "not yet": deferred, or the fill rested */
             h = line_box_content_height(el, whole, line_box_available_width_derived(),
                                         &any_line_box, &first_baseline, &last_baseline);
+            if (!line_clamp_run_ask(el, whole, &clamped, &clamp_line, &clamp)) return false;
         }
-        if (content_h && bf_is_context_root(el) && !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
+        if (content_h && bf_is_context_root(el) && !line_clamp_is_container(el) &&
+            !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
             return false;
         /* WHICH of the two the caller asked for — this box establishes the ONE inline formatting context here,
            so both of §9.4.2's ends are inside it and the pass is the whole of the choice. */
@@ -2614,6 +2580,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
                    "are illegal\" — so a negative maximum is a declaration that should have been dropped by "
                    "css-values-4 §5.1's range restriction reaching the arithmetic");
             out.content_h = has_float_bottom ? css_px_max(h, float_bottom) : h;
+            if (clamped) out.content_h = clamp;
             *result = out;
             return true;
         }
@@ -2727,7 +2694,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
             w.at_run = false;
         } else if (is_anon_table) {
             anon_table = table_ref_of_member(el, bm);
-            if (!bf_anon_table_box_ask(el, anon_table, &b)) return false;
+            if (!bf_anon_table_box_ask(el, anon_table, pass, &b)) return false;
             w.prev = w.brk;
             w.brk = bf_next_block_box(el, w.prev, &w.run_inline);
             w.at_run = true;
@@ -2887,46 +2854,23 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
            are added here. §9.2.1.1's anonymous block box has neither — "the margins will be 0" and every other
            non-inherited property is at its initial value — so its two edges are one and its term is a literal
            zero, the same identity `bf_anon_record` above relies on for the position. */
-        /* CSS 2.1 §17.5.3 Table height algorithms' OTHER ARM, refused where it would otherwise be walked past
-           in silence. The cell baseline that section defines is "the baseline of the first in-flow line box in
-           the cell, or the first in-flow table-row in the cell, WHICHEVER COMES FIRST" — so a table wrapper
-           standing on this stack ahead of every line box IS the answer, and it is not one this walk can give:
-           a table's line boxes are inside its cells' own formatting contexts, so `bf_box` reports no line box
-           for it (which is right for §10.8.1, whose "last line box in the normal flow" does not reach into a
-           nested formatting context) and a first-baseline pass would sail past it to a LATER line box.
-           BUILD it as §17.5.3's own recursion — the first ROW's baseline, "the maximum distance between the
-           top of the cell box and the baseline over all cells that have 'vertical-align: baseline'" applied to
-           that row, which core/layout/table_height.h computes the row heights of and which CSS 2.2 §10.8 asks
-           for in the same words for an atomic inline ("The baseline of an 'inline-table' is the baseline of
-           the first row of the table") — and report it on `BfBox` beside `baseline`, in this same frame.
-           IT IS ONLY EVER ASKED ON THE FIRST-BASELINE PASS AND ONLY BEFORE A LINE BOX IS MET, which is what
-           keeps an ordinary `<td>text<table>…</table></td>` out of it: that cell's first in-flow line box does
-           come first, so §17.5.3's own "whichever comes first" is decided by the line box and the wrapper
-           below it is never consulted. */
-        if (pass == BF_BASELINE_FIRST && !out.has_line_box && b.is_table_wrapper)
-            DFAILF("%s: CSS 2.1 §17.5.3 Table height algorithms' CELL BASELINE is \"the baseline of the first "
-                   "in-flow line box in the cell, or the first in-flow table-row in the cell, whichever comes "
-                   "first\", and CSS 2 §9.4.1's stack reached a TABLE WRAPPER BOX (printed above) before any "
-                   "line box — so the SECOND arm is the one that applies here and this walk has only the "
-                   "first. It must not skip the wrapper: a table's line boxes live in its cells' own "
-                   "formatting contexts, so taking a line box further down the stack would answer with a "
-                   "baseline from a box that is not the first in-flow thing in this cell at all, and the row "
-                   "height built on it would be too SHORT with nothing to say so. BUILD §17.5.3's own "
-                   "recursion — the first ROW's baseline, which is that section's \"maximum distance between "
-                   "the top of the cell box and the baseline over all cells that have 'vertical-align: "
-                   "baseline'\" over the rows core/layout/table_height.h already answers — and report it on "
-                   "`BfBox` beside `baseline` in this same frame. CSS 2.2 §10.8 \"Line height calculations: "
-                   "the 'line-height' and 'vertical-align' properties\" wants the identical number for an "
-                   "atomic inline (\"The baseline of an 'inline-table' is the baseline of the first row of the "
-                   "table\"), so ONE component answers both and neither reader derives it",
-                   is_anon_table ? box_subject_node(anon_table.first, nbuf, sizeof nbuf)
-                                 : box_subject(ce, nbuf, sizeof nbuf));
         if (pass != BF_BASELINE_NONE && b.has_line_box &&
             !(pass == BF_BASELINE_FIRST && out.has_line_box)) {
-            CssPx inner = ce != NULL ? bf_content_top_from_border_edge(ce) : css_px(0.0);
+            CssPx inner = ce != NULL && !b.is_table_wrapper ? bf_content_top_from_border_edge(ce) : css_px(0.0);
 
             out.baseline = css_px_add(css_px_add(w.pos, inner), b.baseline);
             out.has_line_box = true;
+        }
+        if (!wrapper && !w.clamped) {
+            CssPx bottom = b.border_h;
+            size_t line;
+
+            if (ce != NULL ? !line_clamp_child_ask(el, ce, &w.clamped)
+                           : !is_anon_table && !line_clamp_run_ask(el, anon_run, &w.clamped, &line, &bottom))
+                return false;
+            w.clamp = css_px_add(w.pos, bottom);
+            /* The lines of a run after the cut take no room: Chrome 159.0.8154.112 puts the next block at the cut. */
+            if (w.clamped && ce == NULL) b.border_h = bottom;
         }
         w.pos = css_px_add(w.pos, b.border_h);
         w.run = b.bottom;
@@ -2938,10 +2882,16 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
        each a formatting context root, so no float is on its stack. */
     if (held && !has_frame) flow_placement_bfc_frame_record(el, bf_frame_top(el, &entry, w.run));
     marker = !wrapper && content_h && list_marker_is_outside(el);
-    if (!wrapper && content_h && bf_is_context_root(el) &&
+    if (!wrapper && content_h && bf_is_context_root(el) && !line_clamp_is_container(el) &&
         !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
         return false;
 
+    if (w.placed && w.clamped) {
+        if (esc_top) out.top = bf_run_merge(out.top, w.esc_run);
+        out.content_h = css_px_max(w.clamp, css_px(0.0));
+        *result = out;
+        return true;
+    }
     if (w.placed) {
         if (esc_top) out.top = bf_run_merge(out.top, w.esc_run);
         if (esc_bottom) {
@@ -3071,15 +3021,22 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
        which is not the table box. §17.4 uses the table element's `margin-*` on the wrapper (read above) and its
        border, padding and `height` on the table box, so the wrapper's border box is its content box, whose
        height is §10.6.3's over its own children: the captions and the table box (`bf_wrapper_boxes`). It reports
-       no line box: §10.8.1's "last line box in the normal flow" does not reach into the captions' or the cells'
-       own formatting contexts, and `is_table_wrapper` lets CSS 2.1 §17.5.3's cell-baseline reader name what it
-       needs instead. */
+       no last line box: §10.8.1's "last line box in the normal flow" does not reach into the captions' or the cells'
+       own formatting contexts. */
     if (wrapper) {
         BfBox w;
 
         if (!bf_stack_ask(el, BF_BASELINE_NONE, &w)) return false;
         b.content_h = w.content_h;
         b.border_h = w.content_h;
+        if (pass == BF_BASELINE_FIRST) {
+            CssPx top;
+
+            if (!block_flow_table_box_top_ask(el, &top) ||
+                !table_first_row_baseline_ask(table_ref_of_element(el), &b.baseline, &b.has_line_box))
+                return false;
+            b.baseline = css_px_add(top, b.baseline);
+        }
         *result = b;
         return true;
     }
@@ -3498,7 +3455,7 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
     DCHECK(el != NULL, "a content-based height was asked for with no element");
     d = css_computed_display(el);
     container = block_flow_display_is_block_container(d);
-    flex = css_display_spells(d, CSS_KEYWORD_FLEX) || css_display_spells(d, CSS_KEYWORD_INLINE_FLEX);
+    flex = css_display_is_flex(d);
     grid = css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
     /* css-contain-2 §3.1 "Size Containment": "The intrinsic sizes of the size containment box are determined as
        if the element had no content, following the same logic as when sizing as if empty". A block container
@@ -3897,7 +3854,7 @@ static lxb_dom_node_t *bf_static_run_after(lxb_dom_element_t *cb, lxb_dom_node_t
 
 lxb_dom_element_t *block_flow_static_position_containing_block(lxb_dom_element_t *el)
 {
-    lxb_dom_node_t *n;
+    lxb_dom_element_t *a;
     char nbuf[160];
 
     DCHECK(el != NULL && flat_tree_parent(lxb_dom_interface_node(el)) != NULL &&
@@ -3913,14 +3870,9 @@ lxb_dom_element_t *block_flow_static_position_containing_block(lxb_dom_element_t
 
         if (p != NULL && block_flow_is_flex_or_grid_container(p)) return p;
     }
-    for (n = flat_tree_parent(lxb_dom_interface_node(el)); n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT;
-         n = flat_tree_parent(n)) {
-        lxb_dom_element_t *a = lxb_dom_interface_element(n);
-        CssDisplay d = css_computed_display(a);
-        bool container = block_flow_display_is_block_container(d);
-
-        if (container) return a;
-    }
+    for (a = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(el))); a != NULL;
+         a = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(a))))
+        if (block_flow_display_is_block_container(css_computed_display(a))) return a;
     DFAILF("%s: CSS 2.1 §10.3.7 states the static position against \"the containing block of a hypothetical "
            "box that would have been the first box of the element if its specified `position` value had been "
            "`static`\", and §10.1's SECOND case makes that \"the content edge of the nearest BLOCK CONTAINER "

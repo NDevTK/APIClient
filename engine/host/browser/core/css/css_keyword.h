@@ -33,6 +33,11 @@
     X(FIXED,       "fixed")                \
     X(CONTENT_BOX, "content-box")          \
     X(BORDER_BOX,  "border-box")           \
+    X(FILL_BOX,    "fill-box")             \
+    X(STROKE_BOX,  "stroke-box")           \
+    X(VIEW_BOX,    "view-box")             \
+    X(FLAT,        "flat")                 \
+    X(PRESERVE_3D, "preserve-3d")          \
     X(INLINE_START, "inline-start")        \
     X(INLINE_END,  "inline-end")           \
     X(BLOCK_START, "block-start")          \
@@ -192,10 +197,17 @@
     X(KEEP_ALL,           "keep-all") \
     X(BREAK_WORD,         "break-word") \
     X(AUTO_PHRASE,        "auto-phrase") \
+    X(FROM_FONT,          "from-font") \
     X(ANYWHERE,           "anywhere") \
     X(LOOSE,              "loose") \
     X(STRICT,             "strict") \
-    X(MANUAL,             "manual")
+    X(MANUAL,             "manual") \
+    X(WEBKIT_BOX,         "-webkit-box") \
+    X(WEBKIT_INLINE_BOX,  "-webkit-inline-box") \
+    X(INLINE_AXIS,        "inline-axis") \
+    X(BLOCK_AXIS,         "block-axis") \
+    X(REVERSE,            "reverse") \
+    X(JUSTIFY,            "justify")
 
 /* INVALID is zero so a zeroed value that is not a keyword holds no keyword. */
 typedef enum {
@@ -230,11 +242,18 @@ typedef enum {
     CSS_KEYWORDS_COLUMN_SPAN,
     CSS_KEYWORDS_COLUMN_FILL,
     CSS_KEYWORDS_TEXT_SPACING,
+    CSS_KEYWORDS_TEXT_DECORATION_THICKNESS,
+    CSS_KEYWORDS_TEXT_UNDERLINE_OFFSET,
+    CSS_KEYWORDS_TEXT_DECORATION_SKIP_INK,
     CSS_KEYWORDS_TEXT_TRANSFORM,
     CSS_KEYWORDS_WORD_BREAK,
     CSS_KEYWORDS_LINE_BREAK,
     CSS_KEYWORDS_HYPHENS,
     CSS_KEYWORDS_OVERFLOW_WRAP,
+    CSS_KEYWORDS_WEBKIT_BOX_ORIENT,
+    CSS_KEYWORDS_WEBKIT_BOX_DIRECTION,
+    CSS_KEYWORDS_WEBKIT_BOX_ALIGN,
+    CSS_KEYWORDS_WEBKIT_BOX_PACK,
     CSS_KEYWORDS_POSITION,
     CSS_KEYWORDS_BOX_SIZING,
     CSS_KEYWORDS_CLEAR,
@@ -275,8 +294,13 @@ typedef enum {
     CSS_KEYWORDS_OBJECT_FIT,
     CSS_KEYWORDS_SCROLLBAR_WIDTH,
     CSS_KEYWORDS_RESIZE,
-    CSS_KEYWORDS_TEXT_RENDERING
+    CSS_KEYWORDS_TEXT_RENDERING,
+    CSS_KEYWORDS_TRANSFORM_BOX,
+    CSS_KEYWORDS_TRANSFORM_STYLE
 } CssKeywordSet;
+
+/* Builds the spelling index, once per process: each component that looks a keyword up in its own init calls it. */
+void css_keyword_init(void);
 
 /* The keyword `ident` (its first `n` bytes) spells, ASCII case-insensitively, or CSS_KEYWORD_INVALID when it
    spells none of the list. */

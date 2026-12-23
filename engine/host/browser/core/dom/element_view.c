@@ -14,6 +14,7 @@
 #include "core/animation/style_change_event.h"
 #include "core/dom/flat_tree.h"
 #include "core/css/css_computed_style.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_style_declaration.h"   /* the author matches the box tests read, asked resting */
@@ -260,12 +261,12 @@ static JSValue ev_env_long(JSContext *ctx, const EvTarget *t, const char *member
 /* Whether `n` is in a document a viewport presents, the half of the subtree question no `display` decides. */
 static bool ev_in_presented_document(const lxb_dom_node_t *n)
 {
-    const PseudoElement *pe = n->type == LXB_DOM_NODE_TYPE_ELEMENT ? pseudo_element_from((const lxb_dom_element_t *)n)
-                                                                   : NULL;
+    const PseudoElement *pe;
     JSContext *dctx;
 
     /* A pseudo-element is in no tree; it is presented where its originating element is. */
-    if (pe != NULL) n = lxb_dom_interface_node(pe->originating);
+    while (n->type == LXB_DOM_NODE_TYPE_ELEMENT && (pe = pseudo_element_from((const lxb_dom_element_t *)n)) != NULL)
+        n = lxb_dom_interface_node(pe->originating);
 
     /* A node whose root is not a document has no boxes in any user agent. */
     if (!node_is_connected(n)) return false;
@@ -302,14 +303,11 @@ static bool ev_in_replaced_content(const lxb_dom_node_t *n)
     return false;
 }
 
-bool element_view_subtree_has_boxes(const lxb_dom_node_t *n)
+/* The derivation, a walk to the root, for a node of a presented document. */
+static bool ev_subtree_has_boxes(const lxb_dom_node_t *n)
 {
     const lxb_dom_node_t *a;
 
-    DCHECK(n && n->type == LXB_DOM_NODE_TYPE_ELEMENT,
-           "css-display-3 §2.5's subtree question was asked about a node that is not an element — the two "
-           "keywords it is stated over are values of `display`, and only an element has one");
-    if (!ev_in_presented_document(n)) return false;
     /* AND THE COMPUTED `display`, which is the property this question was always about. This walk used to look
        for the `hidden` CONTENT ATTRIBUTE, which is one UA-stylesheet rule for one of the values `display` can
        take — so an author `display: none`, the rule for `<head>` and `<script>`, and a page's own
@@ -330,6 +328,22 @@ bool element_view_subtree_has_boxes(const lxb_dom_node_t *n)
        for the flat tree only. */
     if (a == NULL) return false;
     return !ev_in_replaced_content(n);
+}
+
+bool element_view_subtree_has_boxes(const lxb_dom_node_t *n)
+{
+    lxb_dom_element_t *el = lxb_dom_interface_element((lxb_dom_node_t *)n);
+    bool has;
+
+    DCHECK(n && n->type == LXB_DOM_NODE_TYPE_ELEMENT,
+           "css-display-3 §2.5's subtree question was asked about a node that is not an element — the two "
+           "keywords it is stated over are values of `display`, and only an element has one");
+    if (!ev_in_presented_document(n)) return false;
+    /* Every box, scroll container and clip question asks it of the same elements, so the job's record holds it. */
+    if (css_cascade_pass_subtree_boxes_held(el, &has)) return has;
+    has = ev_subtree_has_boxes(n);
+    css_cascade_pass_subtree_boxes_hold(el, has);
+    return has;
 }
 
 /* The author matches element_view_has_box reads, each inclusive ancestor's for its computed `display`, asked
@@ -371,6 +385,7 @@ bool element_view_has_box(const lxb_dom_node_t *n)
     if (pseudo_element_from((const lxb_dom_element_t *)n) != NULL) {
         const PseudoElement *pe = pseudo_element_from((const lxb_dom_element_t *)n);
 
+        if (pe->cell_first != NULL) return true;
         if (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER)
             return list_marker_inside(pe->originating) == (const lxb_dom_element_t *)n;
         return (pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE || pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER) &&
@@ -1402,7 +1417,7 @@ static void ev_map_through_transforms(lxb_dom_element_t *el, CssPx *x, CssPx *y,
 /* §6's step 3 for one box fragment — "a DOMRect describing its border area": CSS 2 §8.1's border box, its two
    extents (core/layout/used_value.h) at its position (core/layout/flow_position.h), in the initial containing
    block's space. An inline box's border area is not an extent at a position (CSS 2 §10.3.1 and §10.6.1 say
-   `width` and `height` do not apply), so its fragments come from `flow_inline_fragment_rects` instead. */
+   `width` and `height` do not apply), so its fragments come from `flow_inline_box_rects` instead. */
 static void ev_border_area_px(lxb_dom_element_t *el, CssPx out[4])
 {
     ElementViewFragments kind = element_view_fragment_kind(el);
@@ -1412,7 +1427,7 @@ static void ev_border_area_px(lxb_dom_element_t *el, CssPx out[4])
 
     DCHECK(kind != ELEMENT_VIEW_FRAGMENTS_LINE_BOXES,
            "a border area was assembled as an extent at a position for an inline box, whose rectangles are its "
-           "line fragments (`flow_inline_fragment_rects`)");
+           "line fragments (`flow_inline_box_rects`)");
     out[0] = o.x;
     out[1] = o.y;
     out[2] = used_value_border_edge_px(el, false);
@@ -1597,12 +1612,12 @@ static size_t ev_client_rects_px(const EvTarget *t, CssPx (**out)[4])
     if (phrasing_break_of(el) == PHRASING_BREAK_OPPORTUNITY) return 0;
     kind = element_view_fragment_kind(el);
     /* Step 3's count, "one for each box fragment", "in content order". An inline box has one per line box it
-       spans, which `flow_inline_fragment_rects` reports in fill order: CSS 2 §9.4.2 distributes the run in
+       spans, which `flow_inline_box_rects` reports in fill order: CSS 2 §9.4.2 distributes the run in
        document order and stacks the lines downward. */
     if (kind == ELEMENT_VIEW_FRAGMENTS_LINE_BOXES) {
         FlowRect *frags = NULL;
 
-        n = flow_inline_fragment_rects(el, &frags);
+        n = flow_inline_box_rects(el, &frags);
         DCHECK(n > 0, "an inline box with a box reported no line fragment; flow_position.h answers its origin "
                       "from the first");
         r = lexbor_malloc(n * sizeof *r);
@@ -1677,7 +1692,7 @@ static bool ev_client_rects_ask(const EvTarget *t)
     if (kind == ELEMENT_VIEW_FRAGMENTS_LINE_BOXES) {
         FlowRect *frags = NULL;
         size_t n = 0;
-        bool done = flow_inline_fragment_rects_ask(el, &frags, &n);
+        bool done = flow_inline_box_rects_ask(el, &frags, &n);
 
         layout_job_scratch_free(frags);
         return done;
@@ -1949,6 +1964,22 @@ void element_view_bounding_box_px(lxb_dom_element_t *el, CssPx out[4])
         out[0] = out[1] = out[2] = out[3] = css_px(0.0);
     else
         element_view_bounding_box_of((const CssPx (*)[4])r, n, out);
+    free(r);
+}
+
+void element_view_border_box_served_px(lxb_dom_element_t *el, CssPx out[4], const char *asker)
+{
+    LayoutJobServed s;
+    CssPx (*r)[4] = NULL;
+
+    if (element_view_fragment_kind(el) != ELEMENT_VIEW_FRAGMENTS_TABLE) {
+        element_view_bounding_box_served_px(el, out, asker);
+        return;
+    }
+    layout_job_served_begin(&s, asker);
+    if (element_view_client_rects_px(el, &r) > 0) memcpy(out, r[0], sizeof r[0]);   /* ev_table_fragments' first */
+    else out[0] = out[1] = out[2] = out[3] = css_px(0.0);
+    layout_job_served_end(&s);
     free(r);
 }
 

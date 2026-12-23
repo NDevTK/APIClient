@@ -133,12 +133,17 @@ static void svg_points(RasterPath *p, const char *s, bool close)
     if (close && !first) raster_path_close_path(p);
 }
 
+void svg_geometry_path_data(const char *d, RasterPath *p)
+{
+    static const SvgPathSink SINK = { sp_move, sp_line, sp_quad, sp_cubic, sp_ellipse, sp_close };
+
+    svg_path_data_walk(d, &SINK, p);
+}
+
 /* `el`'s equivalent path (SVG 2 §9 "Paths" and §10 "Basic Shapes") into `p`, in its user units. False when the
    shape is not rendered (a zero or negative size, or no path data). */
 bool svg_geometry_equivalent_path(lxb_dom_element_t *el, double vw, double vh, RasterPath *p)
 {
-    static const SvgPathSink SINK = { sp_move, sp_line, sp_quad, sp_cubic, sp_ellipse, sp_close };
-
     if (svg_geometry_name_is(el, "path")) {
         /* Named residual: SVG 2 §9.3.2 makes `d` a property; the attribute is read, not the computed value. The
            next diff maps the `d` presentation attribute and types the property; its absence shows as a `d`
@@ -146,7 +151,7 @@ bool svg_geometry_equivalent_path(lxb_dom_element_t *el, double vw, double vh, R
         char *d = svg_attr(el, "d");
 
         if (d == NULL) return false;
-        svg_path_data_walk(d, &SINK, p);
+        svg_geometry_path_data(d, p);
         free(d);
     } else if (svg_geometry_name_is(el, "rect")) {
         double x = svg_geometry_length(el, "x", SVG_AXIS_X, vw, vh, 0), y = svg_geometry_length(el, "y", SVG_AXIS_Y, vw, vh, 0);
@@ -343,8 +348,6 @@ bool svg_geometry_reference_box_ask(lxb_dom_element_t *el)
     lxb_dom_element_t *v = svg_nearest_viewport(el);
     double vb[4];
     CssPx unused;
-    char *kw;
-    bool view;
 
     /* The viewport chain: a nested svg's computed width and height, up to a viewBox or the outermost content
        box. */
@@ -358,10 +361,7 @@ bool svg_geometry_reference_box_ask(lxb_dom_element_t *el)
         v = svg_nearest_viewport(v);
     }
     if (!cssom_style_ask(el)) return false;
-    kw = css_computed_value(el, "transform-box");
-    view = kw != NULL && strcmp(kw, "view-box") == 0;
-    free(kw);
-    return view || svg_subtree_style_ask(el);
+    return css_computed_keyword_is(el, "transform-box", CSS_KEYWORD_VIEW_BOX) || svg_subtree_style_ask(el);
 }
 
 /* SVG 2 §8.10's object bounding box of `el` as x0, y0, x1, y1 in its user units, or false for an element with no
@@ -418,25 +418,22 @@ static bool svg_object_bounding_box(lxb_dom_element_t *el, double vw, double vh,
 
 void svg_geometry_reference_box(lxb_dom_element_t *el, double vw, double vh, double box[4])
 {
-    char *kw = css_computed_value(el, "transform-box");
+    CssKeyword kw = css_computed_keyword(el, "transform-box");
     double b[4];
     bool fill;
 
-    DCHECK(kw != NULL, "css-transforms-1 §5's computed `transform-box` came back as no value; its row derives one");
     box[0] = box[1] = box[2] = box[3] = 0;
-    if (strcmp(kw, "view-box") == 0) {
+    if (kw == CSS_KEYWORD_VIEW_BOX) {
         /* "Uses the nearest SVG viewport as reference box", "positioned at the origin of the coordinate system
            established by the viewBox attribute" (Chrome 155.0.8059.84 places it at user space's origin whatever
            the viewBox's min-x and min-y, css19-chrome/tb2 in the lane scratchpad). */
         box[2] = vw;
         box[3] = vh;
-        free(kw);
         return;
     }
     /* "For SVG elements without associated CSS layout box, the used value for content-box is fill-box and for
        border-box is stroke-box." */
-    fill = strcmp(kw, "fill-box") == 0 || strcmp(kw, "content-box") == 0;
-    free(kw);
+    fill = kw == CSS_KEYWORD_FILL_BOX || kw == CSS_KEYWORD_CONTENT_BOX;
     if (!fill) {
         char *stroke = css_computed_value(el, "stroke");
 

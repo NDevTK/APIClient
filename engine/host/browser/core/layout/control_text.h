@@ -43,6 +43,10 @@ bool control_text_is_placeholder(lxb_dom_element_t *el);
    line before for `*upstream`. */
 bool control_text_caret(JSContext *ctx, lxb_dom_element_t *el, size_t *at, bool *upstream);
 
+/* Whether `el` has the focus: such a field shows its text uncut (Blink's TextControlElement::ValueForTextOverflow). A
+   drop-down box's text is cut either way. */
+bool control_text_has_focus(lxb_dom_element_t *el);
+
 /* The characters `[*from, *to)` of the shown text the selection of `el` holds, where `el` has the focus and the selection is
    not empty. */
 bool control_text_selected(JSContext *ctx, lxb_dom_element_t *el, size_t *from, size_t *to);

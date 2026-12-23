@@ -1138,7 +1138,7 @@ int result_swap_json(JsonBuf *b) {
                  /* The declines by arm (core/rendering/rendering.h's RenderingCensus), lifetime counts whose sum
                     with the grants is at least the asks; and for step 1's declines, the documents its walk set
                     aside by clause and the declines that found no navigable at all. */
-                 "\"renderingDeclinedNoOpportunity\":%ld,\"renderingDeclinedFrameAhead\":%ld,"
+                 "\"renderingDeclinedNoOpportunity\":%ld,"
                  "\"renderingDeclinedTimerFirst\":%ld,\"renderingDeclinedReplyOwed\":%ld,"
                  "\"renderingStep1NoNavigable\":%ld,\"renderingStep1Hidden\":%ld,"
                  "\"renderingStep1RenderBlocked\":%ld,\"renderingStep1NoWork\":%ld,"
@@ -1170,7 +1170,7 @@ int result_swap_json(JsonBuf *b) {
                  ka[0], ko[0], kh[0], kp[0], ka[1], ko[1], kh[1], kp[1],
                  ka[2], ko[2], kh[2], kp[2], ka[3], ko[3], kh[3], kp[3],
                  roa, rog, ros, rod,
-                 rc.declines[RENDERING_DECLINE_NO_OPPORTUNITY], rc.declines[RENDERING_DECLINE_FRAME_AHEAD],
+                 rc.declines[RENDERING_DECLINE_NO_OPPORTUNITY],
                  rc.declines[RENDERING_DECLINE_TIMER_FIRST], rc.declines[RENDERING_DECLINE_REPLY_OWED],
                  rc.step1_no_navigable, rc.step1_hidden, rc.step1_render_blocked, rc.step1_no_work,
                  gc, gm, ac, am, agc, agm, asks, made, sites, composing);

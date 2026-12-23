@@ -70,7 +70,7 @@ static CssColorScheme cs_preference(const lxb_dom_node_t *doc)
     CssColorScheme pref = CSS_COLOR_SCHEME_LIGHT;
 
     if (css_cascade_pass_color_scheme_ask(doc, 1, &held)) return (CssColorScheme)held;
-    ctx = document_active_realm_of(doc);
+    ctx = document_style_realm_of(doc);
     if (ctx != NULL) {
         set = media_query_parse("(prefers-color-scheme: dark)");
         CHECK(set != NULL, "media queries: OOM parsing the colour-scheme preference query");

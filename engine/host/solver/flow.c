@@ -94,9 +94,10 @@ static int64_t g_ready_picks_total = 0;
    "implementation-defined", and §8.1.7.1's example bounds that freedom ("keeping the interface responsive but not
    starving other task queues"). A fixed arm order starves when the arm above is fed by a set the page extends,
    while an item's stamp never changes and the items older than it are finite and fixed at its birth: an order, not
-   a budget. It starts at 1, so 0 (`dyn_id`'s default) names no item. It is not parked: the cold tier stores a recipe
+   a budget. It starts past
+   FLOW_WORK_SEQ_AHEAD, so 0 (`dyn_id`'s default) names no item. It is not parked: the cold tier stores a recipe
    and replays, so a resumed flow's rows and callbacks are rebuilt and restamped together. */
-static uint64_t g_work_seq = 1;
+static uint64_t g_work_seq = FLOW_WORK_SEQ_AHEAD + 1;
 
 uint64_t flow_work_seq_next(void) {
     /* The stamp is carried as a JS number on the job record, so it is only a name while it round-trips: past 2^53
@@ -1014,11 +1015,12 @@ static long share_sum(const long n[FLOW_SHARES_N]) {
     return s;
 }
 /* One division of the thread between two sides, 0 and 1 (flow_share_dispatch): the side served last, whether both
-   could run then, the work side 0 received beyond side 1, the largest step either was charged, what the side in
-   service ran since it took the thread, re-executions apart, and the re-executions with the most one turn ran. */
+   could run then, the work side 0 received beyond side 1, what was charged since that dispatch (a step, its forks and
+   its searches) with the most one dispatch was, what the side in service ran since it took the thread, re-executions
+   apart, and the re-executions with the most one turn ran. */
 typedef struct {
     int now, contended;
-    int64_t lead, step_max, turn_new, turn_replay, replay_max;
+    int64_t lead, step, step_max, turn_new, turn_replay, replay_max;
 } ShareClock;
 static ShareClock g_share_own, g_share_rest;   /* the page's own run and the rest; in the rest, proofs and worlds */
 static int64_t g_share_work[FLOW_SHARES_N], g_share_contended_work[FLOW_SHARES_N];   /* lifetime */
@@ -1297,22 +1299,21 @@ const char *flow_agent_atomic(JSContext *ctx, const Flow *f)
     return why ? why : JS_ParkedFlowsUnforkable(ctx);
 }
 
-/* Whether the selected agent stands inside a unit it can go on with: a frame, a continuation that can resume, a
-   checkpoint its task owes or a compile it has begun. */
+/* Whether the selected agent stands inside a unit it can go on with: a frame, a continuation that can resume (a
+   document's parse rests as one), a checkpoint its task owes, or a script whose decode or compile it has begun. A
+   window's script rests on its row's body, which every world shares, so a replay that finds it done never rests. */
 static int flow_agent_mid_unit(JSContext *ctx, const Flow *f)
 {
     const FlowAgent *a = &f->agents[f->cur_agent];
 
     return a->frame != NULL || JS_HasRunnableParkedFlow(JS_GetRuntime(ctx)) || flow_job_microtask(f) ||
-           a->program_compile != NULL;
+           a->program_compile != NULL ||
+           (f->cur_agent == 0 && (f->in_compile || f->step_unit == STEP_UNIT_DECODE_RESTED));
 }
 
 /* The agent whose turn is next. A step ends where the schedule ends it, which a replay does not repeat, so the thread
    passes to another agent only at a point of the path: between two units, or inside one where the path has given a
-   quantum of framed work (`agent_rest`, engine.c's engine_stand_rest).
-   Named residual. Not covered: a window agent's engine pass (a parse, a layout) that rests between two of its steps
-   while a worker can run, which reads as between units. Next diff builds: the pass's own completion as the unit's end.
-   Absence shows as: a member with a worker made while its page parses leaving its parked stand series on a rebuild. */
+   quantum of framed work (`agent_rest`, engine.c's engine_stand_rest). */
 int flow_agent_next(JSContext *ctx, const Flow *f)
 {
     int best = 0;
@@ -1826,6 +1827,17 @@ void flow_running_cascade_written(void)
     if (pc == NULL) return;
     pc->cascade_inputs++;
     flow_running_layout_drop();
+}
+
+void flow_running_cascade_ink_written(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+    bool kept = layout_job_kept();
+
+    if (pc == NULL) return;
+    pc->cascade_inputs++;
+    if (kept) layout_job_restyled(g_running->layout);
+    else flow_running_layout_drop();
 }
 
 static void flow_layout_drop(Flow *f)
@@ -3265,6 +3277,7 @@ static int share_clock_dispatch(ShareClock *c, int first, int second) {
     if (!first && c->lead < 0) c->lead = 0;
     if (!second && c->lead > 0) c->lead = 0;
     c->contended = first && second;
+    c->step = 0;
     if (!c->contended) c->now = !first;
     else if (c->turn_new >= ENGINE_QUANTUM_WORK) {
         if (c->lead <= 0) c->now = 0;
@@ -3284,7 +3297,8 @@ static FlowShare flow_share_dispatch(void) {
 }
 
 static void share_clock_charge(ShareClock *c, int64_t us, int replay) {
-    if (us > c->step_max) c->step_max = us;
+    c->step += us;
+    if (c->step > c->step_max) c->step_max = c->step;
     if (replay) {
         c->turn_replay += us;
         if (c->turn_replay > c->replay_max) c->replay_max = c->turn_replay;

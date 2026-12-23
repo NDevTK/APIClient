@@ -25,21 +25,32 @@ static const struct { CssKeyword shortk, outer, inner; } CSS_DISPLAY_SHORT[] = {
     { CSS_KEYWORD_GRID,         CSS_KEYWORD_BLOCK,  CSS_KEYWORD_GRID },
     { CSS_KEYWORD_INLINE_GRID,  CSS_KEYWORD_INLINE, CSS_KEYWORD_GRID },
     { CSS_KEYWORD_RUBY,         CSS_KEYWORD_INLINE, CSS_KEYWORD_RUBY },
+    { CSS_KEYWORD_WEBKIT_BOX,        CSS_KEYWORD_BLOCK,  CSS_KEYWORD_WEBKIT_BOX },
+    { CSS_KEYWORD_WEBKIT_INLINE_BOX, CSS_KEYWORD_INLINE, CSS_KEYWORD_WEBKIT_BOX },
 };
 
 #define CSS_DISPLAY_N(t) (sizeof(t) / sizeof((t)[0]))
 #define CSS_DISPLAY_MAX_TOKENS 3
 
-static CssDisplay css_display_pair(CssKeyword outer, CssKeyword inner, bool list_item)
+CssDisplay css_display_pair(CssKeyword outer, CssKeyword inner, bool list_item)
 {
-    CssDisplay d = { CSS_DISPLAY_PAIR, outer, inner, list_item, CSS_KEYWORD_INVALID };
+    CssDisplay d = { CSS_DISPLAY_PAIR, outer, inner, list_item, false, CSS_KEYWORD_INVALID };
+    unsigned k;
 
+    /* §2.3's `list-item` alone is `block flow list-item`. */
+    if (list_item) {
+        if (outer == CSS_KEYWORD_BLOCK && inner == CSS_KEYWORD_FLOW) d.keyword = CSS_KEYWORD_LIST_ITEM;
+        return d;
+    }
+    for (k = 0; k < CSS_DISPLAY_N(CSS_DISPLAY_SHORT); k++)
+        if (CSS_DISPLAY_SHORT[k].outer == outer && CSS_DISPLAY_SHORT[k].inner == inner)
+            d.keyword = CSS_DISPLAY_SHORT[k].shortk;
     return d;
 }
 
 static CssDisplay css_display_keyword(CssDisplayKind kind, CssKeyword k)
 {
-    CssDisplay d = { kind, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false, k };
+    CssDisplay d = { kind, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false, false, k };
 
     return d;
 }
@@ -65,8 +76,7 @@ static int css_display_tokens(const char *text, CssKeyword *out)
     }
 }
 
-/* §2's `Value:` line over `n` keywords already identified, so the one-keyword comparison below runs the grammar
-   with no text to read. */
+/* §2's `Value:` line over `n` keywords already identified. */
 static bool css_display_parse_keywords(const CssKeyword *t, int n, CssDisplay *out)
 {
     CssKeyword outer = CSS_KEYWORD_INVALID, inner = CSS_KEYWORD_INVALID;
@@ -136,9 +146,10 @@ CssDisplay css_display_blockify(CssDisplay d)
        blockified, it becomes a block box (losing its flow-root nature). For consistency, a run-in flow-root box
        also blockifies to a block box." */
     case CSS_DISPLAY_PAIR:
-        if (d.inner == CSS_KEYWORD_FLOW_ROOT && d.outer != CSS_KEYWORD_BLOCK) d.inner = CSS_KEYWORD_FLOW;
-        d.outer = CSS_KEYWORD_BLOCK;
-        return d;
+        return css_display_pair(CSS_KEYWORD_BLOCK,
+                                d.inner == CSS_KEYWORD_FLOW_ROOT && d.outer != CSS_KEYWORD_BLOCK ? CSS_KEYWORD_FLOW
+                                                                                                 : d.inner,
+                                d.list_item);
     }
     DFAILF("a display value of kind %u, none of the three css_display.h declares", (unsigned)d.kind);
     return d;
@@ -155,7 +166,6 @@ static char *css_display_strdup(const char *s)
 char *css_display_serialize(CssDisplay d)
 {
     char buf[64];
-    unsigned k;
 
     switch (d.kind) {
     case CSS_DISPLAY_INTERNAL:
@@ -165,6 +175,7 @@ char *css_display_serialize(CssDisplay d)
         break;
     }
     DCHECK(d.kind == CSS_DISPLAY_PAIR, "a display value of a kind css_display.h does not declare was serialized");
+    if (d.keyword != CSS_KEYWORD_INVALID) return css_display_strdup(css_keyword_name(d.keyword));
     if (d.list_item) {
         /* §2.3's defaults are omitted, `list-item` last, as the table's `list-item` and `inline list-item`. */
         snprintf(buf, sizeof buf, "%s%s%s%slist-item",
@@ -174,12 +185,14 @@ char *css_display_serialize(CssDisplay d)
                  d.inner != CSS_KEYWORD_FLOW ? " " : "");
         return css_display_strdup(buf);
     }
-    for (k = 0; k < CSS_DISPLAY_N(CSS_DISPLAY_SHORT); k++)
-        if (CSS_DISPLAY_SHORT[k].outer == d.outer && CSS_DISPLAY_SHORT[k].inner == d.inner)
-            return css_display_strdup(css_keyword_name(CSS_DISPLAY_SHORT[k].shortk));
     /* `block ruby`, and a `run-in` box of an inner type other than flow: no single keyword says them. */
     snprintf(buf, sizeof buf, "%s %s", css_keyword_name(d.outer), css_keyword_name(d.inner));
     return css_display_strdup(buf);
+}
+
+bool css_display_is_flex(CssDisplay d)
+{
+    return d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_WEBKIT_BOX);
 }
 
 bool css_display_is_box(CssDisplay d, CssKeyword k)
@@ -191,13 +204,9 @@ bool css_display_is_box(CssDisplay d, CssKeyword k)
 
 bool css_display_spells(CssDisplay d, CssKeyword k)
 {
-    CssDisplay v = css_display_keyword(CSS_DISPLAY_BOX, CSS_KEYWORD_INVALID);
-    bool ok = css_keyword_set_has(CSS_KEYWORDS_DISPLAY, k) && css_display_parse_keywords(&k, 1, &v);
-
-    DCHECKF(ok, "keyword %u was asked of a display value, and it is not a one-keyword `display` value",
-            (unsigned)k);
-    return ok && v.kind == d.kind && v.outer == d.outer && v.inner == d.inner && v.list_item == d.list_item &&
-           v.keyword == d.keyword;
+    DCHECKF(css_keyword_set_has(CSS_KEYWORDS_DISPLAY, k),
+            "keyword %u was asked of a display value, and it is not a one-keyword `display` value", (unsigned)k);
+    return d.keyword == k;
 }
 
 const char *css_display_name(CssDisplay d, char *buf, size_t cap)

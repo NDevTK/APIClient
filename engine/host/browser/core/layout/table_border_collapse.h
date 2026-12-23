@@ -7,24 +7,18 @@
  * What a cell is charged. §17.6.2's equation "which holds for every row of the table":
  *   row-width = (0.5 * border-width_0) + padding-left_1 + width_1 + padding-right_1 + border-width_1 +
  *               padding-left_2 +...+ padding-right_n + (0.5 * border-width_n)
- * charges interior lines once in full and the outermost two at half, and the next paragraph names those halves
- * the table's own: "The left border width of the table is half of the first cell's collapsed left border". So a
- * cell is charged half the resolved border at each interior line it abuts and nothing on the perimeter (the
- * outer half "spills into the margin area of the table"). Column widths (cells' border boxes) then sum to the
- * table's content width, as with §17.6.1's spacing, and a spanning cell needs no extra term. "In this model, a
+ * runs from the centre of the first border to the centre of the last, and each cell is charged the half of every border it abuts
+ * that lies inside its grid lines, the outermost two's with the rest. The other halves of those are the table's own borders ("The
+ * left border width of the table is half of the first cell's collapsed left border") and lie outside its content box. Column
+ * widths (cells' border boxes) then sum to the table's content width, as with §17.6.1's spacing. "In this model, a
  * table does not have padding (but does have margins)", so the four widths below are its whole surround. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LAYOUT_TABLE_BORDER_COLLAPSE_H
 #define ENGINE_HOST_BROWSER_CORE_LAYOUT_TABLE_BORDER_COLLAPSE_H
 
-/* Only the width is resolved, exactly: zero if any box meeting the edge has `border-*-style: hidden` (rule 1,
-   "Any border with this value suppresses all borders at this location"), else the maximum computed
-   `border-*-width` (rule 3, "narrow borders are discarded in favor of wider ones"). Rule 2 needs no arm: a
-   `none` border computes to width 0 (CSS 2.1 §8.5.1: "'0' if the border style is 'none' or 'hidden'"). Rule 3's
-   style order and rule 4 ("If border styles differ only in color") choose among equal widths.
-   Named residual: which border is painted. Not covered: rule 3's style order and rule 4's origin order, which
-   decide the style and colour drawn. Next: the same candidate walk answering the winning box, for a painting
-   component (none exists; core/layout/ answers geometry). Absence shows as two equal-width borders of
-   different style at one line being indistinguishable; no width or rectangle changes. */
+/* The width is zero if any box meeting the edge has `border-*-style: hidden` (rule 1, "Any border with this value suppresses all
+   borders at this location"), else the maximum computed `border-*-width` (rule 3, "narrow borders are discarded in favor of
+   wider ones"). Rule 2 needs no arm: a `none` border computes to width 0 (CSS 2.1 §8.5.1: "'0' if the border style is 'none' or
+   'hidden'"). Rule 3's style order and rule 4 choose among equal widths the border that is painted. */
 
 /* Which boxes meet at an edge, which §17.6.2.1 names but does not place; derived from §17.5's box extents. A
    vertical line over one grid row: the cells left and right; a column or column-group box only at the first
@@ -43,6 +37,7 @@
 
 #include "core/css/css_length.h"
 #include "core/layout/table_box.h"
+#include "core/layout/table_grid.h"
 
 /* §17.6's `border-collapse` read as the model it selects: "The value 'separate' selects the separated borders
    border model. The value 'collapse' selects the collapsing borders model." A third keyword crashes; the
@@ -58,8 +53,28 @@ typedef struct {
     CssPx left;
 } TableCollapsedEdges;
 
-/* What one cell box is charged: half the resolved border at each interior grid line it abuts, zero on the
-   table's perimeter. `cell` must generate a 'table-cell' box CSS 2.1 §17.5's grid places. Zero is a real
+/* The border painted along one grid edge: `width` wide in the colour and style of `el`'s border on `side` (0 top, 1 right,
+   2 bottom, 3 left); no element where none is. `style` is its style's place in §17.6.2.1 rule 3's order, the preferred one
+   0, and `order` its box's in rule 4's: the cells, the rows, the row groups, the columns, the column groups, the table. */
+typedef struct {
+    CssPx width;
+    lxb_dom_element_t *el;
+    int side, style;
+    size_t order;
+} TableCollapsedBorder;
+
+/* §17.6.2.1's resolution at every grid edge of a table: `vertical` holds the `ncols + 1` lines of each of `nrows` rows, and
+   `horizontal` the `ncols` columns of each of `nrows + 1` lines, in core/layout/table_grid.h's logical column order. */
+typedef struct {
+    size_t nrows, ncols;
+    TableCollapsedBorder *vertical, *horizontal;
+} TableCollapsedBorders;
+
+/* The resolution of `table`, whose grid is `grid` and whose model is the collapsing one. Released by the caller. */
+void table_collapsed_borders(TableRef table, const TableGrid *grid, TableCollapsedBorders *out);
+void table_collapsed_borders_release(TableCollapsedBorders *b);
+
+/* What one cell box is charged: half the resolved border at each grid line it abuts. `cell` must generate a 'table-cell' box CSS 2.1 §17.5's grid places. Zero is a real
    answer (a corner cell's outer sides; an all-`none` table).
    A route: it finds the table box (core/layout/table_box.h), builds §17.5's grid and rules 3 and 4, and reads
    the resolution, per call. Nothing is cached (layout is per-flow state solver/dom_cow.h does not swap). The

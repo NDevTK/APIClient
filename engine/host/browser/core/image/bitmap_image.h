@@ -7,6 +7,9 @@
  * bytes the decode has revealed, the decode's path coordinate) and, once the decode has ended, `pixels` (the
  * frame as non-premultiplied RGBA8 in its encoded orientation, top row first, or null when the decoder produced
  * none).
+ * An SVG image's record (core/svg/svg_image.h) holds `document` for `bytes`, and its frame is the document painted at its size.
+ * Named residual. Not covered: one step paints that whole document. Next diff builds: a paint walk that rests at the work
+ * quantum. Absence shows as: drawImage() of a large SVG image holding the thread for longer than a quantum.
  * The decoder is a re-derivable cache over `bytes` and `revealed` (image_decoder_at), held by whoever steps it
  * and never copied: one whose coordinate is not the record's (after a fork, a park or a shed) is rebuilt by
  * revealing the paid bytes again in a residency span, so the decode charges each byte once on the flow's path. */

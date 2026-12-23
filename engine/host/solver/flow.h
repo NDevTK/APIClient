@@ -1566,6 +1566,9 @@ void flow_job_push_arrived(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSV
    the two share a clock: an order over arrival is the one §8.1.7.1 "Definitions" and §8.1.7.3 "Processing
    model" step 2.1 admit that no page can starve. Not a bound; only two stamps are ever compared. */
 uint64_t flow_work_seq_next(void);
+/* The stamp of a task put ahead of every arrival (HTML §8.1.7.3 step 2.1's choice of a queue, made for a starved
+   source); no item is issued it by the clock, and one flow's queue holds one such task at a time. */
+#define FLOW_WORK_SEQ_AHEAD ((uint64_t)1)
 /* The clock moved past `stamp`, one a member the cold tier restores carries from the session that issued it, so
    every stamp issued after it is younger than all of that member's. */
 void flow_work_seq_past(uint64_t stamp);
@@ -2479,6 +2482,8 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    read with the flow it belongs to. With no flow running (host time: a parse before the first flow, a paint) the write raises
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
+/* The same of an input no answer of layout's reads: the layout the flow keeps stays, its styles let go. */
+void  flow_running_cascade_ink_written(void);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
 /* The slot the running flow keeps its layout in, NULL with no flow running; its layout freed; and a write to what
    layout reads beside the cascade, which counts and frees it. A write to a cascade input frees it too. */

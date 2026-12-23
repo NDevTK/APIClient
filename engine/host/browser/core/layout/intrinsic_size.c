@@ -1168,8 +1168,12 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
 
         if (layout_job_allowance_spent()) return false;
         if (k->walk.done && !k->in_text) {
+            const CssTextIndent indent = css_computed_text_indent(el);
+            const bool first = block_flow_run_is_first(el, run);
+
             IS_COMMIT(h, {
                 inline_run_walk_end(&k->walk);
+                text_run_measure_set_indent(&k->m, indent, first, css_px(0.0));
                 text_run_measure_finish_begin(&k->m);
                 k->collected = true;
             });
@@ -1781,18 +1785,9 @@ static bool is_table_steps(TableRef table, IsHeld *h)
     t = h->table;
     while (t->at < t->grid.ncells + t->ncaptions) {
         const TableBoxCell *cell = t->at < t->grid.ncells ? &t->grid.cells[t->at].box : NULL;
-        bool ready;
 
         if (layout_job_allowance_spent()) return false;
-        /* A caption or an element cell is measured as its element; §17.2.1's anonymous cell as its range's
-           run of its container's content (core/layout/block_flow.h's `block_flow_anonymous_cell_run`). */
-        if (cell == NULL)
-            ready = intrinsic_inline_sizes_ask(t->captions[t->at - t->grid.ncells]);
-        else if (cell->element != NULL)
-            ready = intrinsic_inline_sizes_ask(cell->element);
-        else
-            ready = intrinsic_inline_run_sizes_ask(cell->container, block_flow_anonymous_cell_run(cell));
-        if (!ready) return false;
+        if (!intrinsic_inline_sizes_ask(cell != NULL ? cell->element : t->captions[t->at - t->grid.ncells])) return false;
         t->at++;
         layout_job_line_items_charge(1);
     }

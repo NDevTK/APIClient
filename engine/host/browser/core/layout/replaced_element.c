@@ -72,6 +72,22 @@ static ReplacedElement rep_sized(double w, double h)
     return r;
 }
 
+/* A replaced element whose object has `n`, whose two dimensions make its ratio where it has both. */
+static ReplacedElement rep_natural(const ImageNaturalSize *n)
+{
+    ReplacedElement r;
+
+    if (n->has_width && n->has_height) return rep_sized(n->width, n->height);
+    r = rep_bare();
+    r.has_width = n->has_width;
+    r.has_height = n->has_height;
+    r.has_ratio = n->has_ratio;
+    r.width = css_px(n->width);
+    r.height = css_px(n->height);
+    r.ratio = n->ratio;
+    return r;
+}
+
 /* ---- HTML §4.8.3 "The img element": what an img element represents ---------------------------------------
    §15.4.2's rule list is written in these terms. "What an img element represents depends on the src attribute
    and the alt attribute"; the cases below follow §4.8.3's order. */
@@ -143,8 +159,8 @@ static ReplacedElement rep_img(JSContext *ctx, lxb_dom_element_t *el)
        needs only to "determine image request's image's width and height" (core/image/image_decoder.h). They are
        asked of core/html/html_image.h, which applies §4.8.4.3's pixel-density correction; not re-derived here. */
     if (represents == IMG_REPRESENTS_IMAGE) {
-        double w = 0.0, h = 0.0;
-        bool have = html_image_natural_dimensions(ctx, el, &w, &h);
+        ImageNaturalSize natural;
+        bool have = html_image_natural_size(ctx, el, &natural);
 
         /* Rule 1 is reached when rep_img_represents saw an available state, and the dimensions exist when
            html_image.c saw one: two reads of one record, asserted to agree. */
@@ -153,7 +169,7 @@ static ReplacedElement rep_img(JSContext *ctx, lxb_dom_element_t *el)
                "reports NO density-corrected natural width and height — §4.8.4.3 defines the two available "
                "states as having obtained \"at least the image dimensions\", so representing an image and "
                "having them are the same fact read through two components, and this is those two disagreeing");
-        return rep_sized(w, h);
+        return rep_natural(&natural);
     }
 
     /* Rule 2: "If the element does not represent an image and either: the user agent has reason to believe the
@@ -214,9 +230,9 @@ typedef enum { REP_BUTTON_IMAGE, REP_BUTTON_BARE, REP_BUTTON_LABEL } RepButtonRu
 
 static JSContext *rep_scripting_realm(lxb_dom_node_t *n);
 
-static RepButtonRule rep_image_button_rule(JSContext *ctx, lxb_dom_element_t *el, double *w, double *h)
+static RepButtonRule rep_image_button_rule(JSContext *ctx, lxb_dom_element_t *el, ImageNaturalSize *natural)
 {
-    ImageInputImage image = image_input_image(ctx, el, w, h);
+    ImageInputImage image = image_input_image(ctx, el, natural);
 
     /* Rule 1: the element represents an image; its natural dimensions are the image header's. */
     if (image == IMAGE_INPUT_AVAILABLE && rep_attr_present(el, "src")) return REP_BUTTON_IMAGE;
@@ -243,12 +259,12 @@ static const lxb_char_t *rep_alt(lxb_dom_element_t *el, size_t *len)
 
 static ReplacedElement rep_image_button(JSContext *ctx, lxb_dom_element_t *el)
 {
-    double w = 0.0, h = 0.0;
+    ImageNaturalSize natural;
     const lxb_char_t *alt;
     size_t len = 0;
 
-    switch (rep_image_button_rule(ctx, el, &w, &h)) {
-    case REP_BUTTON_IMAGE: return rep_sized(w, h);
+    switch (rep_image_button_rule(ctx, el, &natural)) {
+    case REP_BUTTON_IMAGE: return rep_natural(&natural);
     case REP_BUTTON_BARE:  return rep_bare();
     case REP_BUTTON_LABEL: break;
     }
@@ -265,7 +281,7 @@ bool replaced_element_label_ask(lxb_dom_element_t *el)
 {
     lxb_dom_node_t *n;
     JSContext *dctx;
-    double w = 0.0, h = 0.0;
+    ImageNaturalSize natural;
     const lxb_char_t *alt;
     size_t len = 0;
     CssPx px;
@@ -276,7 +292,7 @@ bool replaced_element_label_ask(lxb_dom_element_t *el)
         html_form_input_state(n) != INPUT_STATE_IMAGE)
         return true;
     dctx = rep_scripting_realm(n);
-    if (dctx == NULL || rep_image_button_rule(dctx, el, &w, &h) != REP_BUTTON_LABEL) return true;
+    if (dctx == NULL || rep_image_button_rule(dctx, el, &natural) != REP_BUTTON_LABEL) return true;
     alt = rep_alt(el, &len);
     return intrinsic_label_width_ask(el, alt, len, &px);
 }

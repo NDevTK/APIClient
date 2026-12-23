@@ -344,18 +344,13 @@ bool block_flow_child_breaks_inline_box(lxb_dom_element_t *parent, BoxTreeChild 
    that skipped the question there would be a second box list that happens to agree, and is free to stop. */
 bool block_flow_run_generates_box(lxb_dom_element_t *el, BlockFlowRun run);
 
-/* CSS 2.2 §9.2.1 "Block-level elements and block boxes": "non-replaced table cells are block containers", so
-   CSS 2.1 §17.2.1's anonymous cell (`cell->element == NULL`, core/layout/table_box.h) holds one block container's
-   content, `[first, end)` of `cell->container`'s sequence, and inherits from that container (§9.2.1.1: "The
-   properties of anonymous boxes are inherited from the enclosing non-anonymous box"). Where every member
-   generates an inline-level box or none, the cell "contains no block-level boxes" and establishes one §9.4.2
-   inline formatting context, answered as the run of the container's content its range is, which the intrinsic
-   sizes, the line boxes and the paint of that context take with the container as their style. A block-level
-   member or a float crashes naming the block container over a range it needs; an inline box broken around a
-   block-level box crashes in the walk that meets it. The members' styles are the container's sequence's
-   (core/layout/table_box.h's `table_box_ask`). */
-BlockFlowRun block_flow_anonymous_cell_run(const TableBoxCell *cell);
-
+/* Whether the run's first line is the first formatted line of a block container (css-pseudo-4 §2.1.1 "Finding the
+   First Formatted Line"): the start of `el`'s content, or a flex or grid container's run, each of which is an anonymous
+   block container of its own (css-flexbox-1 §4 "Flex Items").
+   Named residual. Not covered: the run after a fieldset's rendered legend, which HTML §15.3.12 "The fieldset and legend
+   elements" puts in an anonymous content box. Next diff builds: that box. Absence shows as: `text-indent` missing from
+   text that follows a legend directly. */
+bool block_flow_run_is_first(lxb_dom_element_t *el, BlockFlowRun run);
 
 /* CSS 2.2 §9.4.2's condition over `el`'s whole content: "an inline formatting context is established by a block
    container box that contains no block-level boxes". It names the one shape of §9.4.2's context that has an
