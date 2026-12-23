@@ -266,17 +266,28 @@ static bool lj_holds(const LayoutJob *job, const LjSlot *s)
     return holds;
 }
 
-/* The slot of `q` in the current context: the one computing it here, else one whose answer holds here. NULL where there is
-   neither, with `*v` the number a new one takes. */
+/* The slot of `q` in the current context: the one computing it here, else the first whose answer holds here. NULL where there is
+   neither, with `*v` the number a new one takes. In a residency span several may hold whose answers a shed released: one that
+   was computed here is taken before one that was not, since computing another's again asks for what is open around this one. */
 static LjSlot *lj_find(const LayoutJob *job, LayoutQuestion q, unsigned *v)
 {
+    LjSlot *other = NULL;
+    unsigned at = 0;
+
     for (*v = 0; job->memo_cap != 0; ++*v) {
         LjSlot *s = lj_probe(job->memo, job->memo_cap, job->gen, q, *v);
 
         if (s->gen != job->gen) break;
-        if (s->open ? s->at == job->sizing.current : s->paid && lj_holds(job, s)) return s;
+        if (s->open ? s->at != job->sizing.current : !s->paid || !lj_holds(job, s)) continue;
+        if (s->open && other != NULL) continue;
+        if (s->open || s->a != NULL || s->at == job->sizing.current || !thread_work_residency_open()) return s;
+        if (other == NULL) {
+            other = s;
+            at = *v;
+        }
     }
-    return NULL;
+    if (other != NULL) *v = at;
+    return other;
 }
 
 /* The two §9.4.1 kinds, which the `_layoutBf*` census counts among the `_layoutStacked*` asks. */
@@ -414,12 +425,16 @@ static lxb_dom_element_t *lj_about(LayoutQuestion q)
 static void lj_push_stacked(LayoutJob *job, LayoutQuestion q, unsigned v)
 {
     LjSlot *s = lj_slot_for_write(job, q, v);
+    const SizingContext asked = job->sizing.current;
 
     DCHECK(!s->open && s->a == NULL, "a stacked layout question was pushed that is on the stack or answered already");
     s->open = true;
-    s->at = job->sizing.current;
+    /* A paid one whose answer a shed released is computed in the context it was in, whoever asks for it (lj_rederive). */
+    if (!s->paid) s->at = asked;
     if (s->cost == 0) s->cost = layout_cost_question(q, v, lj_about(q));
+    job->sizing.current = s->at;
     lj_entry_push(job, q, v);
+    job->sizing.current = asked;
 }
 
 /* The answered question of `s` does not stand after a write: it is asked again in its slot, and its next answer is compared with
