@@ -13,6 +13,7 @@
 
 #include "core/css/rule_set.h"
 #include "core/css/selector_filter.h"
+#include "core/dom/selector_match.h"
 
 typedef struct {
     RuleKeyKind       kind;
@@ -29,7 +30,8 @@ typedef struct {
 #define ELEMENT_RULE_KEYS_INLINE 24
 
 typedef struct {
-    const lxb_dom_node_t *node, *tree_root;
+    const lxb_dom_node_t *node;
+    SelectorTree          in;
     ElementRuleKey       *key;          /* `keys` of them, in `held` until they outgrow it */
     uint32_t              keys, keys_cap;
     unsigned              unknown;      /* element_names_each's answer */
@@ -42,9 +44,9 @@ typedef struct {
     ElementRuleKey        held[ELEMENT_RULE_KEYS_INLINE];
 } ElementRuleCollector;
 
-/* A collector for `node`, an element, in the tree whose root is `tree_root` where it is one (selector_match_instance's).
+/* A collector for `node`, an element, as `in` puts it to the sheets (core/dom/selector_match.h), or in its own tree for NULL.
    Nothing of the element, its ancestors or the running flow changes before the end. */
-void element_rule_collector_begin(ElementRuleCollector *c, const lxb_dom_node_t *node, const lxb_dom_node_t *tree_root);
+void element_rule_collector_begin(ElementRuleCollector *c, const lxb_dom_node_t *node, const SelectorTree *in);
 void element_rule_collector_end(ElementRuleCollector *c);
 
 /* Opens `set` at rule index `rule`; `next` then answers each selector of that rule or a later one that may match, once, in

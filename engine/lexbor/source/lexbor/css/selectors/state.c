@@ -1513,13 +1513,21 @@ lxb_css_selectors_state_pseudo_scope(const lxb_css_selector_t *selector)
     }
 }
 
+/* css-shadow-1 §3.2.4 "Selecting Slot-Assigned Content": a tree-abiding pseudo-element may follow ::slotted(), and no
+   pseudo-class. */
+static const lxb_css_selectors_pseudo_element_data_t lxb_css_selectors_state_pseudo_slotted = {
+    .sub = LXB_CSS_SELECTOR_SUB_SLOTTED
+};
+
 /* The table row of the pseudo-element `scope`, which pseudo_scope answered. */
 static const lxb_css_selectors_pseudo_element_data_t *
 lxb_css_selectors_state_pseudo_data(const lxb_css_selector_t *scope)
 {
-    DCHECK(scope->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT,
-           "a functional pseudo-element originated a selector, and none parses yet: give "
-           "lxb_css_selectors_pseudo_data_pseudo_element_function its follow and sub columns first");
+    if (scope->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION) {
+        DCHECK(scope->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_SLOTTED,
+               "a functional pseudo-element other than ::slotted() originated a selector: give it a row of its own");
+        return &lxb_css_selectors_state_pseudo_slotted;
+    }
 
     return lxb_css_selector_pseudo_element_by_id(scope->u.pseudo.type);
 }
@@ -1657,6 +1665,8 @@ lxb_css_selectors_state_pseudo_class_function(lxb_css_parser_t *parser,
 
             return lxb_css_parser_unexpected_status(parser);
 
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST_CONTEXT:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_CHILD:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_LAST_CHILD:
             lxb_css_selectors_state_specificity_add(selectors, 0, 1, 0);
@@ -1757,6 +1767,7 @@ lxb_css_selectors_state_pseudo_element_function(lxb_css_parser_t *parser,
 
     selectors = parser->selectors;
 
+    lxb_css_selectors_state_specificity_add(selectors, 0, 0, 1);
     lxb_css_selectors_state_append(parser, selectors, selector);
     selector->type = LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION;
 
@@ -1764,7 +1775,9 @@ lxb_css_selectors_state_pseudo_element_function(lxb_css_parser_t *parser,
 
     func = lxb_css_selector_pseudo_element_function_by_name(selector->name.data,
                                                             selector->name.length);
-    if (func == NULL) {
+    if (func == NULL || selector->list->parent != NULL
+        || lxb_css_selectors_state_pseudo_scope(selector) != NULL)
+    {
         return lxb_css_parser_unexpected_status(parser);
     }
 
@@ -1852,6 +1865,47 @@ empty:
     (void) lxb_css_log_format(parser->log, LXB_CSS_LOG_SYNTAX_ERROR,
                               "%s. Pseudo function can't be empty: %S()",
                               lxb_css_selectors_module_name, &selector->name);
+
+    lxb_css_selector_remove(selector);
+    lxb_css_selector_destroy(selector);
+
+    lxb_css_parser_failed_set_by_id(parser, -1, true);
+    selectors->err_in_function = true;
+
+    return LXB_STATUS_OK;
+}
+
+/* The end of a function whose argument is a <compound-selector>: a list, or a selector with a combinator, is invalid. */
+lxb_status_t
+lxb_css_selectors_state_function_compound(lxb_css_parser_t *parser,
+                                          const lxb_css_syntax_token_t *token,
+                                          void *ctx, bool failed)
+{
+    bool compound = true;
+    lxb_css_selector_t *selector;
+    const lxb_css_selector_t *part;
+    const lxb_css_selector_list_t *arg;
+    lxb_css_selectors_t *selectors = parser->selectors;
+    lxb_status_t status = lxb_css_selectors_state_function_end(parser, token, ctx, failed);
+
+    if (status != LXB_STATUS_OK || selectors->err_in_function || selectors->list_last == NULL) {
+        return status;
+    }
+
+    selector = selectors->list_last->last;
+    arg = selector != NULL ? selector->u.pseudo.data : NULL;
+
+    if (arg == NULL) {
+        return LXB_STATUS_OK;
+    }
+
+    for (part = arg->first->next; part != NULL; part = part->next) {
+        compound = compound && part->combinator == LXB_CSS_SELECTOR_COMBINATOR_CLOSE;
+    }
+
+    if (compound && arg->next == NULL) {
+        return LXB_STATUS_OK;
+    }
 
     lxb_css_selector_remove(selector);
     lxb_css_selector_destroy(selector);
@@ -2117,6 +2171,7 @@ lxb_css_selectors_state_function_error(lxb_css_parser_t *parser,
     selectors->err_in_function = false;
 
     if (cy) {
+        selectors->dropped = true;
         lxb_css_selector_list_selectors_remove(selectors, list);
         lxb_css_selector_list_destroy(list);
 

@@ -11,6 +11,7 @@
 #include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/selector_match.h"
+#include "core/dom/shadow_root.h"
 #include "core/fullscreen/fullscreen.h"
 #include "core/html/custom_elements.h"
 #include "core/html/focus.h"
@@ -607,7 +608,13 @@ bool selector_attr_value(const lxb_dom_attr_t *attr, const lxb_char_t **v, size_
     return true;
 }
 
-static const lxb_selectors_host_cb_t HOST_CB = { host_element_state, host_attr_value_read };
+static lxb_dom_node_t *host_shadow_host(const lxb_dom_node_t *root, void *ctx)
+{
+    (void)ctx;
+    return shadow_root_is(root) ? lxb_dom_interface_node(shadow_root_host(root)) : NULL;
+}
+
+static const lxb_selectors_host_cb_t HOST_CB = { host_element_state, host_attr_value_read, host_shadow_host };
 
 bool selector_match_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseudo_class_id_t id)
 {
@@ -672,6 +679,27 @@ SelectorList *selector_list_compile(const char *sel)
     return sl;
 }
 
+bool selector_supported(const char *sel)
+{
+    lxb_css_parser_t *parser = lxb_css_parser_create();
+    lxb_css_selector_list_t *list;
+    bool is;
+
+    CHECK(parser != NULL && lxb_css_parser_init(parser, NULL) == LXB_STATUS_OK,
+          "the CSS selector parser could not be initialised");
+    parser->selectors = lxb_css_selectors_create();
+    CHECK(lxb_css_selectors_init(parser->selectors) == LXB_STATUS_OK, "OOM asking whether a selector is supported");
+    list = lxb_css_selectors_parse(parser, (const lxb_char_t *)sel, strlen(sel));
+    is = list != NULL && list->next == NULL && !parser->selectors->dropped;
+    for (const lxb_css_selector_t *s = is ? list->first : NULL; s != NULL; s = s->next)
+        is = is && !(s->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT &&
+                     s->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNKNOWN_WEBKIT);
+    if (list != NULL) lxb_css_selector_list_destroy_memory(list);
+    parser->selectors = lxb_css_selectors_destroy(parser->selectors, true);
+    lxb_css_parser_destroy(parser, true);
+    return is;
+}
+
 void selector_list_destroy(JSContext *ctx, void *p)
 {
     SelectorList *sl = p;
@@ -725,15 +753,23 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
                                          out_undet);
 }
 
-bool selector_match_instance(lxb_dom_node_t *node, const lxb_dom_node_t *tree_root, const lxb_css_selector_list_t *list,
-                             lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet)
+bool selector_match_in(lxb_dom_node_t *node, const SelectorTree *in, const lxb_css_selector_list_t *list,
+                       lxb_css_selector_pseudo_element_id_t pseudo, lxb_css_selector_specificity_t *out_spec,
+                       SelectorUndet *out_undet)
 {
     bool hit;
 
-    DCHECK(tree_root != NULL && g_arena->tree_root == NULL, "a use element's instance was matched in no tree, or inside a match");
-    g_arena->tree_root = tree_root;
-    hit = selector_match_node(node, NULL, list, out_spec, out_undet);
+    DCHECK(g_arena->tree_root == NULL && g_arena->shadow_host == NULL && g_arena->slotted == NULL,
+           "a selector was matched in a tree that is not its element's own inside another match");
+    DCHECK((in->tree_root != NULL) + in->as_host + (in->slotted != NULL) <= 1,
+           "an element was matched as more than one of an instance, a shadow host and a slot");
+    g_arena->tree_root = in->tree_root;
+    g_arena->shadow_host = in->as_host ? node : NULL;
+    g_arena->slotted = in->slotted;
+    hit = selector_match_pseudo_element(node, NULL, list, pseudo, out_spec, out_undet);
     g_arena->tree_root = NULL;
+    g_arena->shadow_host = NULL;
+    g_arena->slotted = NULL;
     return hit;
 }
 

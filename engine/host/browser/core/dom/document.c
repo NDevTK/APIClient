@@ -3723,11 +3723,7 @@ static void document_install_members(JSContext *ctx, JSValueConst proto)
     document_domain_install(ctx, proto);
     /* HTML §8.4's `write`, `writeln` and `close`. */
     document_write_install(ctx, proto);
-    /* CSSOM §6.2.3's `styleSheets`, which ShadowRoot installs too. */
-
-    /* Named residual. Not covered: `adoptedStyleSheets`. Next diff builds: Web IDL's observable array type, and
-       the refusal of a sheet whose constructor document is another one. Absence shows as: a component library
-       that finds `document.adoptedStyleSheets` undefined. */
+    /* CSSOM §6.2.3's `styleSheets` and `adoptedStyleSheets`, which ShadowRoot installs too. */
     style_sheet_list_install_mixin(ctx, proto);
     /* DOM §4.2.5's `customElementRegistry`, which ShadowRoot has too. */
     custom_elements_install_document_or_shadow_root_member(ctx, proto);

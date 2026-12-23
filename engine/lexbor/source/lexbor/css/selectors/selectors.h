@@ -33,6 +33,7 @@ struct lxb_css_selectors {
     bool                          status;
     bool                          err_in_function;
     bool                          failed;
+    bool                          dropped;    /* a forgiving list left an invalid selector out */
 };
 
 

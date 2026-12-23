@@ -377,9 +377,34 @@ lxb_selectors_entry_make_first(lxb_selectors_t *selectors,
 
 /* The parent a combinator steps to: none above the root of the tree matched in. */
 lxb_inline lxb_dom_node_t *
-lxb_selectors_parent(const lxb_selectors_t *selectors, const lxb_dom_node_t *node)
+lxb_selectors_parent(lxb_selectors_t *selectors, const lxb_dom_node_t *node)
 {
-    return node == selectors->tree_root ? NULL : node->parent;
+    lxb_dom_node_t *host;
+    lxb_dom_node_t *parent = node == selectors->tree_root ? NULL : node->parent;
+
+    if (parent == NULL || parent->type == LXB_DOM_NODE_TYPE_ELEMENT
+        || parent->type == LXB_DOM_NODE_TYPE_DOCUMENT || selectors->current->plain)
+    {
+        return node == selectors->shadow_host && !selectors->current->plain ? NULL : parent;
+    }
+
+    /* css-shadow-1 3.2.2 Selecting Shadow Hosts from within a Shadow Tree: "the shadow host is treated as
+       replacing the shadow root node". */
+    host = selectors->host != NULL ? selectors->host->shadow_host(parent, selectors->host_ctx) : NULL;
+    if (host != NULL) {
+        selectors->shadow_host = host;
+        return host;
+    }
+
+    return parent;
+}
+
+/* Whether a combinator does not reach `node`'s siblings: the root of a copied tree, and a shadow host in its own. */
+lxb_inline bool
+lxb_selectors_is_alone(const lxb_selectors_t *selectors, const lxb_dom_node_t *node)
+{
+    return node == selectors->tree_root
+           || (node == selectors->shadow_host && !selectors->current->plain);
 }
 
 lxb_inline lxb_dom_node_t *
@@ -523,7 +548,7 @@ lxb_inline lxb_dom_node_t *
 lxb_selectors_sibling(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                       lxb_dom_node_t *node)
 {
-    node = node == selectors->tree_root ? NULL : node->prev;
+    node = lxb_selectors_is_alone(selectors, node) ? NULL : node->prev;
 
     while (node != NULL) {
         if (node->type == LXB_DOM_NODE_TYPE_ELEMENT) {
@@ -565,7 +590,7 @@ lxb_inline lxb_dom_node_t *
 lxb_selectors_following(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                         lxb_dom_node_t *node)
 {
-    node = node == selectors->tree_root ? NULL : node->prev;
+    node = lxb_selectors_is_alone(selectors, node) ? NULL : node->prev;
 
     while (node != NULL) {
         if (node->type == LXB_DOM_NODE_TYPE_ELEMENT &&
@@ -679,6 +704,8 @@ lxb_selectors_find(lxb_selectors_t *selectors, lxb_dom_node_t *root,
     nested.ctx = ctx;
     nested.forward = false;
     nested.unknown = false;
+    nested.plain = false;
+    nested.start = NULL;
 
     selectors->current = &nested;
     selectors->status = LXB_STATUS_OK;
@@ -687,6 +714,7 @@ lxb_selectors_find(lxb_selectors_t *selectors, lxb_dom_node_t *root,
     selectors->unknown = false;
     /* A find over a tree states no scoping root, and finds elements. */
     selectors->scope = NULL;
+    selectors->shadow_host = NULL;
     selectors->pseudo_element = LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
 
     return lxb_selectors_tree(selectors, root);
@@ -731,6 +759,8 @@ lxb_selectors_match_pseudo_element(lxb_selectors_t *selectors, lxb_dom_node_t *n
     nested.ctx = ctx;
     nested.forward = false;
     nested.unknown = false;
+    nested.plain = false;
+    nested.start = NULL;
 
     selectors->current = &nested;
     selectors->status = LXB_STATUS_OK;
@@ -743,6 +773,7 @@ lxb_selectors_match_pseudo_element(lxb_selectors_t *selectors, lxb_dom_node_t *n
 
     lxb_selectors_clean(selectors);
     selectors->scope = NULL;
+    selectors->shadow_host = NULL;
     selectors->pseudo_element = LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF;
 
     return status;
@@ -894,6 +925,13 @@ lxb_selectors_state_find(lxb_selectors_t *selectors,
         selectors->state = lxb_selectors_state_not_found;
     }
     else {
+        /* A pseudo that began a scope has made it the current one, and its first compound stands where the pseudo does
+           or at the scope's `start`. */
+        if (selectors->current->start != NULL) {
+            node = selectors->current->start;
+            selectors->current->start = NULL;
+        }
+
         selectors->current->entry->node = node;
     }
 
@@ -1520,6 +1558,18 @@ lxb_selectors_is_scope(const lxb_selectors_t *selectors,
            && node->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT;
 }
 
+static bool
+lxb_selectors_match_host(lxb_selectors_t *selectors, const lxb_css_selector_t *selector,
+                         lxb_dom_node_t *node);
+
+static bool
+lxb_selectors_slotted(lxb_selectors_t *selectors, const lxb_css_selector_t *selector,
+                      lxb_dom_node_t *node);
+
+static lxb_selectors_nested_t *
+lxb_selectors_nested_make(lxb_selectors_t *selectors, lxb_dom_node_t *node,
+                          lxb_css_selector_t *selector, bool forward);
+
 /* Selectors 4 §6.6 "Class selectors" and §6.7 "ID selectors": names are matched ASCII case-insensitively in a
    document in quirks mode and are case-sensitive in any other. */
 static bool
@@ -1546,6 +1596,10 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
                && (entry->selector->type == LXB_CSS_SELECTOR_TYPE_NESTING
                    || (entry->selector->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS
                        && entry->selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_SCOPE));
+    }
+
+    if (node == selectors->shadow_host && !selectors->current->plain) {
+        return lxb_selectors_match_host(selectors, entry->selector, node);
     }
 
     switch (entry->selector->type) {
@@ -1601,7 +1655,7 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
             return lxb_selectors_pseudo_element(selectors, entry->selector);
 
         case LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION:
-            return false;
+            return lxb_selectors_slotted(selectors, entry->selector, node);
 
         /* CSS Nesting 1 §4: "When used in any other context, it represents the same elements as :scope in that
            context"; inside a nested style rule the cascade has replaced it by `:is(<parent>)` before matching. */
@@ -1613,6 +1667,130 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
     }
 
     return false;
+}
+
+/* css-shadow-1 3.2.4 Selecting Slot-Assigned Content: at the slot, whether the element asked about matches the argument
+   in its own tree. */
+static bool
+lxb_selectors_slotted(lxb_selectors_t *selectors, const lxb_css_selector_t *selector,
+                      lxb_dom_node_t *node)
+{
+    lxb_selectors_nested_t *current;
+    const lxb_css_selector_list_t *list = selector->u.pseudo.data;
+
+    if (selectors->slotted == NULL || list == NULL) {
+        return false;
+    }
+
+    current = lxb_selectors_nested_make(selectors, node, list->last, false);
+    if (current == NULL) {
+        selectors->status = LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+        return false;
+    }
+
+    current->plain = true;
+    current->start = selectors->slotted;
+    current->root = selectors->slotted;
+    current->cb = lxb_selectors_cb_ok;
+    current->return_state = lxb_selectors_state_after_find;
+    selectors->state = lxb_selectors_state_find;
+
+    return true;
+}
+
+/* The next element :host-context() asks: the shadow-including ancestor of `node`. */
+static lxb_dom_node_t *
+lxb_selectors_shadow_including_parent(const lxb_selectors_t *selectors, const lxb_dom_node_t *node)
+{
+    lxb_dom_node_t *parent = node->parent;
+
+    if (parent == NULL || parent->type == LXB_DOM_NODE_TYPE_ELEMENT) {
+        return parent;
+    }
+
+    return parent->type == LXB_DOM_NODE_TYPE_DOCUMENT ? NULL
+           : selectors->host->shadow_host(parent, selectors->host_ctx);
+}
+
+static lxb_selectors_entry_t *
+lxb_selectors_state_after_host_context(lxb_selectors_t *selectors,
+                                       lxb_selectors_entry_t *entry)
+{
+    lxb_selectors_nested_t *current = selectors->current;
+    lxb_dom_node_t *node = lxb_selectors_shadow_including_parent(selectors, current->root);
+
+    if (node == NULL) {
+        return lxb_selectors_state_after_find(selectors, entry);
+    }
+
+    current->root = node;
+    current->entry = current->top;
+    current->first = current->top;
+    current->entry->node = node;
+    selectors->state = lxb_selectors_state_find;
+
+    return current->entry;
+}
+
+/* css-shadow-1 3.2.2: `node` is the host of the shadow tree matched in, and there "Only the :host, :host(), and
+   :host-context() pseudo-classes are allowed to match it", alone, in an :is() or :where(), or before a pseudo-element. */
+static bool
+lxb_selectors_match_host(lxb_selectors_t *selectors, const lxb_css_selector_t *selector,
+                         lxb_dom_node_t *node)
+{
+    lxb_selectors_nested_t *current;
+    const lxb_css_selector_list_t *list;
+
+    switch (selector->type) {
+        case LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS:
+            if (selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOST) {
+                return true;
+            }
+
+            /* Selectors 4 8.4: with no scoping root `:scope` is "equivalent to :host in a shadow tree". */
+            return selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_SCOPE
+                   && (selectors->scope == NULL || selectors->scope == node);
+
+        case LXB_CSS_SELECTOR_TYPE_NESTING:
+            return selectors->scope == NULL || selectors->scope == node;
+
+        case LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT:
+            return lxb_selectors_pseudo_element(selectors, selector);
+
+        case LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS_FUNCTION:
+            break;
+
+        default:
+            return false;
+    }
+
+    switch (selector->u.pseudo.type) {
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_IS:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_WHERE:
+            return lxb_selectors_pseudo_class_function(selectors, selector, node);
+
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST_CONTEXT:
+            break;
+
+        default:
+            return false;
+    }
+
+    list = selector->u.pseudo.data;
+    current = list != NULL ? lxb_selectors_nested_make(selectors, node, list->last, false) : NULL;
+    if (current == NULL) {
+        return false;
+    }
+
+    current->plain = true;
+    current->cb = lxb_selectors_cb_ok;
+    current->return_state = selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST
+                            ? lxb_selectors_state_after_find
+                            : lxb_selectors_state_after_host_context;
+    selectors->state = lxb_selectors_state_find;
+
+    return true;
 }
 
 static bool
@@ -2142,6 +2320,8 @@ lxb_selectors_nested_make(lxb_selectors_t *selectors, lxb_dom_node_t *node,
         entry->nested->forward = forward;
     }
 
+    entry->nested->plain = selectors->current->plain;
+    entry->nested->start = NULL;
     selectors->current = entry->nested;
     entry->nested->entry = entry->nested->top;
     entry->nested->first = entry->nested->top;

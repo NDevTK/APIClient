@@ -70,6 +70,18 @@ lxb_css_selectors_state_pseudo_class_function_nth_of_type(lxb_css_parser_t *pars
     const lxb_css_syntax_token_t *token, void *ctx);
 
 LXB_API bool
+lxb_css_selectors_state_pseudo_class_function_host(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx);
+
+LXB_API bool
+lxb_css_selectors_state_pseudo_class_function_host_context(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx);
+
+LXB_API bool
+lxb_css_selectors_state_pseudo_element_function_slotted(lxb_css_parser_t *parser,
+                                const lxb_css_syntax_token_t *token, void *ctx);
+
+LXB_API bool
 lxb_css_selectors_state_pseudo_class_function_where(lxb_css_parser_t *parser,
     const lxb_css_syntax_token_t *token, void *ctx);
 
