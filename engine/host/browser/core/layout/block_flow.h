@@ -555,6 +555,11 @@ bool block_flow_table_wrapper_height_ask(lxb_dom_element_t *table, CssPx *out);
    height, so a flex or grid container can read them while it sizes that box (css-flexbox-1 §4 "Flex Items").
    `table` must generate a table wrapper box (asserted). */
 void block_flow_table_caption_extents(lxb_dom_element_t *table, CssPx *above, CssPx *below);
+/* What the captions of `el`, any box, add to its table box's height: zero for one with no table wrapper. Chrome
+   159.0.8154.112 measures the wrapper where CSSOM View and CSSOM §9 name the table's own box, in `clientHeight`,
+   `scrollHeight` and the resolved `height`. The ask is false ("not yet") as above. */
+bool block_flow_table_captions_height_ask(lxb_dom_element_t *el, CssPx *out);
+CssPx block_flow_table_captions_height(lxb_dom_element_t *el);
 /* The same extents without a drive of its own: false ("not yet") when a caption's box deferred, with both
    unwritten. */
 bool block_flow_table_caption_extents_ask(lxb_dom_element_t *table, CssPx *above, CssPx *below);

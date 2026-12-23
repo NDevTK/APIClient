@@ -270,6 +270,27 @@ static CssPx th_cell_declared_term(lxb_dom_element_t *cell)
     return css_px_add(h, table_cell_vertical_edges(cell));
 }
 
+/* A height declared on a table, as its content box's: under `box-sizing: border-box`, which the UA sheet gives a `table`, it is
+   its border box's (css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing property"). */
+static CssPx th_declared_content(lxb_dom_element_t *table, CssPx declared)
+{
+    static const char *const BORDERS[2] = { "border-top-width", "border-bottom-width" };
+    static const char *const PADDINGS[2] = { "padding-top", "padding-bottom" };
+    CssPx edges = css_px(0.0);
+    int i;
+
+    if (!css_computed_keyword_is(table, "box-sizing", CSS_KEYWORD_BORDER_BOX)) return css_px_max(declared, css_px(0.0));
+    if (table_border_collapse_selected(table_ref_of_element(table))) {
+        TableCollapsedEdges own = table_collapsed_table_edges(table_ref_of_element(table));
+
+        edges = css_px_add(own.top, own.bottom);
+    } else {
+        for (i = 0; i < 2; i++)
+            edges = css_px_add(edges, css_px_add(css_computed_length(table, BORDERS[i]).px, used_value_px(table, PADDINGS[i])));
+    }
+    return css_px_max(css_px_sub(declared, edges), css_px(0.0));
+}
+
 /* ---- The table's own declared height, which §17.5.3 makes a minimum ---------------------------------------
    "Any other value is treated as a minimum height." `auto` is css-sizing-3 §3.2.1's behaves-as-auto, per its
    note that CSS2 conditions on a computed `auto` "should be interpreted as meaning behaves as auto".
@@ -305,7 +326,7 @@ static bool th_declared_minimum(TableRef ref, CssPx *out)
     }
     h = css_computed_length(table, "height");
     if (h.kind == CSS_LENGTH_ABSOLUTE) {
-        *out = css_px_max(h.px, css_px(0.0));
+        *out = th_declared_content(table, h.px);
         return true;
     }
     definite = used_value_containing_block_height(table, &basis);
@@ -325,7 +346,7 @@ static bool th_declared_minimum(TableRef ref, CssPx *out)
     /* §10.5's resolution, then css-values-4 §9.1 "Numeric Functions"' clamp, as used_value.c's percentage arms
        do: "Negative values for 'height' are illegal", a negative literal is dropped (css-values-4 §5.1 "Range
        Restrictions and Range Definition Notation"), so a negative here is a math function's result. */
-    *out = css_px_max(css_length_resolve_pct(h, basis), css_px(0.0));
+    *out = th_declared_content(table, css_length_resolve_pct(h, basis));
     return true;
 }
 
@@ -339,6 +360,8 @@ static bool th_operands_ask(TableRef table, const TableGrid *grid)
 
     DCHECK(grid != NULL && table_ref_same(grid->table, table),
            "CSS 2.1 §17.5.3's inputs were asked with no grid or another table's");
+    /* th_declared_content's paddings. */
+    if (table.element != NULL && !used_value_surround_ask(table.element, true)) return false;
     if (grid->ncells == 0) return true;
     bucket = layout_job_scratch_calloc(grid->ncells, sizeof(*bucket));
     CHECK(bucket != NULL, "out of memory collecting a row's cells for CSS 2.1 §17.5.3");

@@ -20,6 +20,7 @@
 #include "core/css/css_transform_matrix.h"
 #include "core/svg/svg_geometry.h"
 #include "core/css/css_transform_origin.h"
+#include "core/layout/block_flow.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/used_value.h"
 
@@ -130,19 +131,22 @@ bool css_transform_matrix_unmap(CssTransformMatrix m, CssPx x, CssPx y, CssPx *o
 
 /* css-transforms-1 §5 "Transform reference box: the transform-box property"'s reference box of `el` on one axis,
    its width or (`vertical`) its height: "For elements with associated CSS layout box, the used value for
-   fill-box is content-box and for stroke-box and view-box is border-box". */
+   fill-box is content-box and for stroke-box and view-box is border-box". A table's border box is its wrapper's in Chrome
+   159.0.8154.112, captions included. */
 static CssPx css_tm_reference_size(lxb_dom_element_t *el, bool vertical)
 {
-    return css_computed_transform_box_is_content(el) ? used_value_content_px(el, vertical)
-                                                     : used_value_border_edge_px(el, vertical);
+    if (css_computed_transform_box_is_content(el)) return used_value_content_px(el, vertical);
+    return vertical ? css_px_add(used_value_border_edge_px(el, true), block_flow_table_captions_height(el))
+                    : used_value_border_edge_px(el, false);
 }
 
 static bool css_tm_reference_size_ask(lxb_dom_element_t *el, bool vertical)
 {
     CssPx unused;
 
-    return css_computed_transform_box_is_content(el) ? used_value_content_ask(el, vertical, &unused)
-                                                     : used_value_border_edge_ask(el, vertical, &unused);
+    if (css_computed_transform_box_is_content(el)) return used_value_content_ask(el, vertical, &unused);
+    return used_value_border_edge_ask(el, vertical, &unused) &&
+           (!vertical || block_flow_table_captions_height_ask(el, &unused));
 }
 
 /* One `<length-percentage>` of `el`'s transform or transform-origin against the reference box size `ref` on

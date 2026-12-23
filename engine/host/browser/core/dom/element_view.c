@@ -44,6 +44,7 @@
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
 #include "core/layout/table_box.h"
+#include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
@@ -1156,6 +1157,26 @@ static bool ev_client_padding_ask(lxb_dom_element_t *el, CssPx out[2])
            (used_value_px_ask(el, "padding-left", &out[0]) && used_value_px_ask(el, "padding-right", &out[1]));
 }
 
+/* Step 3's extent on one axis. A table's is its wrapper's border box in Chrome 159.0.8154.112, borders and captions
+   included, where §6 states the table box's padding edge: `clientWidth` is `offsetWidth`, while `clientLeft` is the border. */
+static bool ev_client_extent_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    CssPx pad[2], captions;
+
+    if (table_wrapper_generates(css_computed_display(el))) {
+        if (!used_value_border_edge_ask(el, vertical, out)) return false;
+        if (!vertical) return true;
+        if (!block_flow_table_captions_height_ask(el, &captions)) return false;
+        *out = css_px_add(*out, captions);
+        return true;
+    }
+    if (!used_value_padding_edge_ask(el, vertical, out)) return false;
+    if (vertical) return true;
+    if (!ev_client_padding_ask(el, pad)) return false;
+    *out = css_px_sub(*out, css_px_add(pad[0], pad[1]));
+    return true;
+}
+
 /* Steps 1 and 2, which read no layout: true with `*out` answered, false for step 3's padding edge. */
 static bool ev_client_extent_direct(JSContext *ctx, const EvTarget *t, bool vertical, JSValue *out)
 {
@@ -1229,7 +1250,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     lxb_dom_element_t *el = element_of_value(hdr->this_val);
     LayoutJobDrive d;
     EvTarget t;
-    CssPx px = css_px(0.0), pad[2];
+    CssPx px = css_px(0.0);
     int rc;
 
     (void)argc; (void)argv; (void)cb_result; (void)out_cb; (void)out_argc;
@@ -1259,8 +1280,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         }
     }
     while (s->measures && block_flow_drive_deferred(&d)) {
-        if (used_value_padding_edge_ask(el, vertical, &px) && (vertical || ev_client_padding_ask(el, pad))) {
-            if (!vertical) px = css_px_sub(px, css_px_add(pad[0], pad[1]));
+        if (ev_client_extent_ask(el, vertical, &px)) {
             done = true;
             break;
         }
@@ -1311,6 +1331,10 @@ static int g_id_client_width = -1, g_id_client_height = -1;
    through a `long` that assumes it never has to round. THE RATIO IS ALSO WHAT THE ANSWER DERIVES FROM:
    viewport.h makes `devicePixelRatio` a PICKED environment fact, so `el.clientTop` is the retina gate asked
    through a member, and the seam mints its domain from the fact the length carries. */
+/* Named residual. Not covered: a table under CSS 2.1 §17.6.2's collapsing model, whose used border is half of its cells'
+   collapsed one: Chrome 159.0.8154.112 answers 2 for `border: 3px solid`, and measures the offsets and the scrolling area of
+   what is in the table from that edge. Next diff builds: core/layout/table_border_collapse.h's edges read here and in the
+   padding box's origin. Absence shows as: `clientTop` 3 for that table. */
 static JSValue ev_client_edge(JSContext *ctx, const EvTarget *t, bool vertical)
 {
     CssLength len;
