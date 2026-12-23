@@ -750,9 +750,12 @@ int         concolic_input_constrained_each(void (*cb)(void *ud, const char *src
    observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or
    NULL: a path that took the arm where app state holds a value. */
 const char *concolic_path_precondition(void);
-/* The first member of `root` that names state the victim's browser or the application must hold
-   (concolic_root_assumable_any) and that this world does not deliver, malloc'd, or NULL where it delivers each. */
-char       *concolic_state_undelivered(const char *root);
+/* Whether the running candidate's bytes enter as the whole value of a source an attack's step sets: a declared
+   delivery's, a browser state's, or a member's of the state the application holds. */
+int         concolic_candidate_stated(void);
+/* Whether every member of `root` that names state this visit lacks (concolic_member_absent_state) is one this world
+   delivers. */
+int         concolic_absent_state_delivered(const char *root);
 /* The running flow's gates: further deliveries of the attacker sources its search's path pinned (`srcs` and the
    Strings `vals` they were pinned to, concolic_path_gates), or a witness verification's further sources
    (concolic_gate_beside), installed after its candidate and its deliveries at every switch-in. Each is composed
@@ -949,6 +952,10 @@ void        concolic_declare_source_event(const char *component, const char *src
    zone's sequence name carried with the routed record and declared here. Absence shows as: a document receiving
    a peer's repeated posts opening one @S search per post, with @WFQ's creditsPaidLifetime growing with them. */
 const char *concolic_source_identity(const char *src);
+/* `src`'s identity with each index into a list an unknown String was split into (`….split(…).3`) spelled `*`, malloc'd: a
+   page that walks such a list hands every element to one use, and its length is unknown, so the elements are one
+   sequence of values to a search (solve.c's sighting_of_search), whatever the finding is named by. */
+char       *concolic_source_sequence(const char *src);
 /* One pin this flow made on a principal: the sender identity a delivery must present. `tok` and `kind` are the
    operand the page compared against, `loose` whether the equality was §7.2.13 IsLooselyEqual ( x, y ) rather
    than §7.2.14 IsStrictlyEqual ( x, y ). `subject` is the injection identity of the value compared, which is the

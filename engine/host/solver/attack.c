@@ -176,8 +176,8 @@ const char *attack_unstated(JSContext *ctx, const Flow *f, const char *root, cha
     bool opens;
 
     DCHECK(f == flow_running(), "an attack was judged for a flow that is not the world switched in");
-    /* A root with an attacker's source is delivered there, and its state member reads as the world holds it. */
-    *what = concolic_root_delivered_any(root) ? NULL : concolic_state_undelivered(root);
+    *what = concolic_candidate_stated() ? NULL : reclaim_strdup(root);
+    CHECK(*what || concolic_candidate_stated(), "attack: OOM naming a state no step sets");
     if (!*what) concolic_delivered_each(attack_state_check, what);
     if (*what) return "state-not-stated";
     concolic_conditions_each(attack_input_check, what);

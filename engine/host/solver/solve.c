@@ -2577,11 +2577,9 @@ static char **fired_assumes(int *n) {
     char **set = flow_priced_set(flow_running(), &all);
 
     for (int i = 0; i < all; i++) {
-        char *open = strncmp(set[i], STATE, sizeof STATE - 1) ? set[i] : concolic_state_undelivered(set[i] + sizeof STATE - 1);
-
-        if (!open) { free(set[i]); continue; }
-        if (open != set[i]) free(open);
-        set[kept++] = set[i];
+        if (!strncmp(set[i], STATE, sizeof STATE - 1) && concolic_absent_state_delivered(set[i] + sizeof STATE - 1))
+            free(set[i]);
+        else set[kept++] = set[i];
     }
     AssumeList l = { set, kept };
     concolic_conditions_each(fired_condition_add, &l);
@@ -2868,23 +2866,37 @@ static void cosource_learn(void *ud, const char *src) {
 /* Whether a detection of `src` at `at` is another sighting of a search that stands for it: one event of a sequence (a
    listener's next message) hands its listener an unknown of its own, and the search is of the listener, the sink and the
    write, whichever event reached them first. It is one while that search has a run to come or has fired; once it is over
-   with nothing fired, a later event's path is another way to the write, and opens the next search. */
-static int sighting_of_search(const char *src, int sink, SolveWriteSite at) {
-    const char *id = concolic_source_identity(src);
+   with nothing fired, a later event's path is another way to the write, and opens the next search. The elements of a
+   list a String was split into are such a sequence (concolic_source_sequence): a page's loop over the cookies hands each
+   to one sink. */
+static int same_sequence(const char *src, const char *id) {
+    char *other = concolic_source_sequence(src);
+    int same = !strcmp(other, id);
 
-    for (int i = 0; i < g_sinks_n; i++)
-        if (g_sinks[i].cls == sink && strcmp(g_sinks[i].source, src) &&
-            !strcmp(concolic_source_identity(g_sinks[i].source), id))
-            return 1;
-    for (int i = 0; i < g_pending_n; i++) {
+    free(other);
+    return same;
+}
+
+static int sighting_of_search(const char *src, int sink, SolveWriteSite at) {
+    char *id = concolic_source_sequence(src);
+    int sighting = 0;
+
+    for (int i = 0; !sighting && i < g_sinks_n; i++) {
+        const SolveWriteSite w = g_pending[g_sinks[i].search].at;
+
+        sighting = g_sinks[i].cls == sink && w.frames == at.frames && w.path == at.path &&
+                   strcmp(g_sinks[i].source, src) && same_sequence(g_sinks[i].source, id);
+    }
+    for (int i = 0; !sighting && i < g_pending_n; i++) {
         const Cand *e = &g_pending[i];
 
         if (e->sink != sink || !e->opened || e->at.frames != at.frames || e->at.path != at.path || !strcmp(e->src, src) ||
-            strcmp(concolic_source_identity(e->src), id))
+            !same_sequence(e->src, id))
             continue;
-        if (search_pending(e) || e->compose_tag || cand_live(e) > 0) return 1;
+        sighting = search_pending(e) || e->compose_tag || cand_live(e) > 0;
     }
-    return 0;
+    free(id);
+    return sighting;
 }
 
 /* `d` is the value that reached the sink; `root` the member this search is delivered through. */

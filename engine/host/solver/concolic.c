@@ -6,6 +6,7 @@
 #include "solver/absent.h"
 #include "solver/driven_function.h"
 #include "solver/flow.h"
+#include "solver/hash_index.h"
 #include "solver/pending.h"   /* the session's context, which a JSON row's quoting runs in (json_row_compose) */
 #include "solver/decide.h"    /* the one speller of a constraint key */
 #include "solver/solve.h"     /* the search is told when a candidate substitution happens (concolic_deliver) */
@@ -6936,21 +6937,24 @@ static int pre_delivered(int j)
     return g_pres[j].observed || concolic_src_delivering(g_pres[j].src) || cand_at_state(j);
 }
 
-char *concolic_state_undelivered(const char *root)
+int concolic_candidate_stated(void)
+{
+    if (g_cand_at && src_row(g_cand_at, strlen(g_cand_at)) >= 0) return 1;
+    for (int j = 0; j < g_pres_n; j++) if (cand_at_state(j)) return 1;
+    return 0;
+}
+
+int concolic_absent_state_delivered(const char *root)
 {
     const char *p;
     size_t n;
-    char *out;
 
     for (int i = 0; root_member(root, i, &p, &n); i++) {
         int j = pre_row(p, n);
 
-        if (j < 0 || pre_delivered(j)) continue;
-        out = reclaim_strdup(g_pres[j].src);
-        CHECK(out, "concolic: OOM naming a state no attack states");
-        return out;
+        if (j >= 0 && g_pres[j].absent && !pre_delivered(j)) return 0;
     }
-    return NULL;
+    return 1;
 }
 
 static void gates_clear(void)
@@ -7870,6 +7874,67 @@ const char *concolic_source_identity(const char *src)
         g_members[m].name = name;
     }
     return g_members[m].name;
+}
+
+/* The injection identities of the lists unknown Strings were split into, each in concolic_source_sequence's spelling, once:
+   agent state, released with it. */
+static char **g_lists;
+static int g_lists_n, g_lists_cap;
+static HashIndex g_lists_index = HASH_INDEX_INIT;
+
+static int list_noted(const char *src, size_t n)
+{
+    char *k = reclaim_strndup(src, n);
+    int found = 0;
+
+    CHECK(k, "concolic: OOM reading a list's identity");
+    for (int i = hash_index_first(&g_lists_index, hash_mix_text(HASH_SEED, k)); i && !found; i = hash_index_next(&g_lists_index, i))
+        found = !strcmp(g_lists[i - 1], k);
+    free(k);
+    return found;
+}
+
+char *concolic_source_sequence(const char *src)
+{
+    const char *s = concolic_source_identity(src);
+    char *out = reclaim_malloc(strlen(s) + 1);
+    size_t n = 0;
+
+    CHECK(out, "concolic: OOM naming a sequence of values");
+    while (*s) {
+        size_t digits = n && out[n - 1] == ')' && *s == '.' ? strspn(s + 1, "0123456789") : 0;
+
+        if (digits && (!s[1 + digits] || strchr(".[(", s[1 + digits])) && list_noted(out, n)) {
+            out[n++] = '.';
+            out[n++] = '*';
+            s += 1 + digits;
+            continue;
+        }
+        out[n++] = *s++;
+    }
+    out[n] = 0;
+    return out;
+}
+
+/* `v` is the list an unknown String was split into. */
+static void list_note(JSValueConst v)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+    char *k;
+
+    if (!c || !CSRC(c)) return;
+    k = concolic_source_sequence(CSRC(c));
+    if (list_noted(k, strlen(k))) { free(k); return; }
+    if (g_lists_n == g_lists_cap) {
+        int cap = g_lists_cap ? 2 * g_lists_cap : 16;
+        char **g = reclaim_realloc(g_lists, (size_t)cap * sizeof *g);
+
+        CHECK(g, "concolic: OOM listing the lists Strings were split into");
+        g_lists = g;
+        g_lists_cap = cap;
+    }
+    g_lists[g_lists_n++] = k;
+    hash_index_add(&g_lists_index, hash_mix_text(HASH_SEED, k));
 }
 
 static uint32_t example_units(JSContext *ctx, JSValueConst ex);
@@ -9962,6 +10027,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
         }
     }
     if (concolic_is(this_val)) cut_call(ctx, r, this_val, piece != JS_PIECE_RANGE_NONE, builtin_split, argc, argv);
+    if (builtin_split && concolic_is(this_val)) list_note(r);
     if (split_rec && concolic_is(r) && concolic_example_present(r)) split_record(ctx, r, this_val, split_sep);
     /* The result's type set where the callee's algorithm fixes it for these arguments (JSTrampStepDef's
        result_types and result_types_primitive_arg0: §22.1.3.22 String.prototype.slice returns a String). The
@@ -12962,6 +13028,11 @@ void concolic_free(JSContext *ctx)
                "a browser delivery for a document that is gone, and it is what the next agent's declaration "
                "of the same source collides with", g_srcs[0].component, g_srcs[0].src);
 #endif
+    for (int i = 0; i < g_lists_n; i++) free(g_lists[i]);
+    free(g_lists);
+    g_lists = NULL;
+    g_lists_n = g_lists_cap = 0;
+    hash_index_free(&g_lists_index);
     free(g_srcs);
     g_srcs = NULL;
     g_srcs_n = g_srcs_cap = 0;
