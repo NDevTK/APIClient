@@ -145,6 +145,10 @@ typedef enum {
     X(LINE_BREAK,          "line-break",          LXB_CSS_PROPERTY_LINE_BREAK,     KEYWORD, ALL, LINE_BREAK)      \
     X(HYPHENS,             "hyphens",             LXB_CSS_PROPERTY_HYPHENS,        KEYWORD, ALL, HYPHENS)         \
     X(OVERFLOW_WRAP,       "overflow-wrap",       LXB_CSS_PROPERTY_OVERFLOW_WRAP,  KEYWORD, ALL, OVERFLOW_WRAP)   \
+    X(WEBKIT_BOX_ORIENT,   "-webkit-box-orient",  LXB_CSS_PROPERTY__WEBKIT_BOX_ORIENT, KEYWORD, ALL, WEBKIT_BOX_ORIENT) \
+    X(WEBKIT_BOX_DIRECTION, "-webkit-box-direction", LXB_CSS_PROPERTY__WEBKIT_BOX_DIRECTION, KEYWORD, ALL, WEBKIT_BOX_DIRECTION) \
+    X(WEBKIT_BOX_ALIGN,    "-webkit-box-align",   LXB_CSS_PROPERTY__WEBKIT_BOX_ALIGN, KEYWORD, ALL, WEBKIT_BOX_ALIGN) \
+    X(WEBKIT_BOX_PACK,     "-webkit-box-pack",    LXB_CSS_PROPERTY__WEBKIT_BOX_PACK, KEYWORD, ALL, WEBKIT_BOX_PACK) \
     X(OVERFLOW_X,          "overflow-x",          LXB_CSS_PROPERTY_OVERFLOW_X,     KEYWORD, ALL, OVERFLOW)        \
     X(OVERFLOW_Y,          "overflow-y",          LXB_CSS_PROPERTY_OVERFLOW_Y,     KEYWORD, ALL, OVERFLOW)        \
     X(ALIGN_CONTENT,       "align-content",       LXB_CSS_PROPERTY_ALIGN_CONTENT,  ALIGN, ALL, NONE)              \
@@ -184,6 +188,9 @@ typedef enum {
     X(WHITE_SPACE,         "white-space",         LXB_CSS_PROPERTY_WHITE_SPACE,    TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN,          "text-align",          LXB_CSS_PROPERTY_TEXT_ALIGN,     TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN_LAST,     "text-align-last",     LXB_CSS_PROPERTY_TEXT_ALIGN_LAST, TEXT, ALL, UNTYPED)            \
+    X(WEBKIT_LINE_CLAMP,   "-webkit-line-clamp",  LXB_CSS_PROPERTY__WEBKIT_LINE_CLAMP, TEXT, ALL, UNTYPED)         \
+    X(WEBKIT_BOX_FLEX,     "-webkit-box-flex",    LXB_CSS_PROPERTY__WEBKIT_BOX_FLEX, TEXT, ALL, UNTYPED)           \
+    X(WEBKIT_BOX_ORDINAL_GROUP, "-webkit-box-ordinal-group", LXB_CSS_PROPERTY__WEBKIT_BOX_ORDINAL_GROUP, TEXT, ALL, UNTYPED) \
     X(TEXT_OVERFLOW,       "text-overflow",       LXB_CSS_PROPERTY_TEXT_OVERFLOW,  TEXT, ALL, UNTYPED)            \
     X(CONTAIN,             "contain",             LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(WILL_CHANGE,         "will-change",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \

@@ -207,7 +207,8 @@ typedef struct {
 /* css-overflow-3 §6.1 "Overflow Ellipsis: the text-overflow property": a line wider than its line box, of a block
    container that clips its inline axis, shows an ellipsis or the property's string after the last character or atomic
    inline that leaves room for it, and nothing past it. It is ink alone, as in Chrome 159.0.8154.112: no place, hit test,
-   caret or box changes. The cut is taken in visual order from the line's start, whose first character always shows. */
+   caret or box changes. The cut is taken in visual order from the line's start, whose first character always shows. The
+   last line a line clamp container shows (core/layout/line_clamp.h) is cut the same way, whether it overflows or not. */
 typedef struct {
     LineBoxGlyph *glyphs;            /* the characters that show, in content order */
     size_t        n;
@@ -349,6 +350,11 @@ bool line_box_run_has_line_box_ask(lxb_dom_element_t *style, BlockFlowRun run, L
    items: false ("not yet") when those were spent, with the extents held part-taken. Asked after
    `line_box_atomics_ask` answered true for the same key, which it asserts. */
 bool line_box_extents_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail);
+/* The line boxes of the same key that exist (CSS 2.2 §9.4.2's zero-height ones do not), counted at `*n`; where `nth` is
+   below that, the fill's line box that is the `nth` of them at `*line` and its bottom edge, from the first line's top, at
+   `*bottom`. Asks what the two entries above do; false ("not yet") as they are. */
+bool line_box_nth_line_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t nth,
+                           size_t *n, size_t *line, CssPx *bottom);
 
 bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **establishing,
                                    LineBoxFragment **out, size_t *count);

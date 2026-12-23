@@ -24,6 +24,8 @@ typedef struct {
     CssKeyword     outer;      /* CSS_DISPLAY_PAIR: a `<display-outside>`; CSS_KEYWORD_INVALID otherwise */
     CssKeyword     inner;      /* CSS_DISPLAY_PAIR: a `<display-inside>`; CSS_KEYWORD_INVALID otherwise */
     bool           list_item;  /* CSS_DISPLAY_PAIR only: §2.3's flag */
+    bool           line_clamp; /* a `flow-root` that was a `-webkit-box` whose lines `-webkit-line-clamp` counts
+                                  (core/layout/line_clamp.h); no spelling says it */
     CssKeyword     keyword;    /* the one keyword that spells the value: a `<display-internal>`, a `<display-box>`, or a
                                   pair's in §2's "Short display" column, CSS_KEYWORD_INVALID where that has two */
 } CssDisplay;
@@ -46,6 +48,10 @@ char *css_display_serialize(CssDisplay d);
 
 /* The serialization above written into `buf` (`cap` bytes), for a crash message: no allocation. Answers `buf`. */
 const char *css_display_name(CssDisplay d, char *buf, size_t cap);
+
+/* A flex container of either outer type: `flex`, or Chrome's first flexible box `-webkit-box`, which it lays out as one
+   with properties of its own (core/layout/flex_item.h). */
+bool css_display_is_flex(CssDisplay d);
 
 /* Is it a box of `<display-box>` keyword `k` (`none`, `contents`)? */
 bool css_display_is_box(CssDisplay d, CssKeyword k);

@@ -2024,6 +2024,8 @@ lxb_css_property_state_display(lxb_css_parser_t *parser,
         case LXB_CSS_DISPLAY_INLINE_TABLE:
         case LXB_CSS_DISPLAY_INLINE_FLEX:
         case LXB_CSS_DISPLAY_INLINE_GRID:
+        case LXB_CSS_DISPLAY__WEBKIT_BOX:
+        case LXB_CSS_DISPLAY__WEBKIT_INLINE_BOX:
             display->a = type;
             goto done;
 
@@ -8277,4 +8279,75 @@ lxb_css_property_state_font_variant(lxb_css_parser_t *parser,
     while (token->type != LXB_CSS_SYNTAX_TOKEN__END);
 
     return lxb_css_parser_success(parser);
+}
+
+/* A number of either sign: `-webkit-box-flex`, whose value is flex-grow's but for the range. */
+bool
+lxb_css_property_state__webkit_box_flex(lxb_css_parser_t *parser,
+                                        const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property__webkit_box_flex_t *flex = declar->u._webkit_box_flex;
+    lxb_css_value_type_t wide = lxb_css_property_state_css_wide(token);
+    bool res;
+
+    if (wide != LXB_CSS_VALUE__UNDEF) {
+        flex->type = wide;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    if (lxb_css_property_state_value_math(parser, token, LXB_CSS_MATH_PRODUCTION_NUMBER, &flex->type, &flex->math,
+                                          &res)) {
+        return res;
+    }
+
+    if (!lxb_css_property_state_number(parser, token, &flex->number)) {
+        return lxb_css_parser_failed(parser);
+    }
+
+    flex->type = LXB_CSS_VALUE__NUMBER;
+
+    return lxb_css_parser_success(parser);
+}
+
+/* `<integer [1,∞]>`, column-count's component, or a CSS-wide keyword; an identifier `auto` is none of them. */
+static bool
+lxb_css_property_state__webkit_count(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                     lxb_css_value_integer_type_t *count)
+{
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_property_state_css_wide(token) == LXB_CSS_VALUE__UNDEF)
+    {
+        return lxb_css_parser_failed(parser);
+    }
+
+    return lxb_css_property_state_columns_longhand(parser, token, NULL, count, &count->type);
+}
+
+bool
+lxb_css_property_state__webkit_box_ordinal_group(lxb_css_parser_t *parser,
+                                                 const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    return lxb_css_property_state__webkit_count(parser, token, declar->u._webkit_box_ordinal_group);
+}
+
+bool
+lxb_css_property_state__webkit_line_clamp(lxb_css_parser_t *parser,
+                                          const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_rule_declaration_t *declar = ctx;
+
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+        && lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                 lxb_css_syntax_token_ident(token)->length) == LXB_CSS_VALUE_NONE)
+    {
+        declar->u._webkit_line_clamp->type = LXB_CSS_VALUE_NONE;
+        lxb_css_syntax_parser_consume(parser);
+        return lxb_css_parser_success(parser);
+    }
+
+    return lxb_css_property_state__webkit_count(parser, token, declar->u._webkit_line_clamp);
 }

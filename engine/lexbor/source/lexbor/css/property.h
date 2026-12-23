@@ -46,6 +46,11 @@ lxb_css_property_display_t;
 
 typedef lxb_css_value_integer_type_t lxb_css_property_order_t;
 
+/* Chrome's first flexible box and its `-webkit-line-clamp`, whose type is LXB_CSS_VALUE_NONE for `none`. */
+typedef lxb_css_value_number_type_t lxb_css_property__webkit_box_flex_t;
+typedef lxb_css_value_integer_type_t lxb_css_property__webkit_box_ordinal_group_t;
+typedef lxb_css_value_integer_type_t lxb_css_property__webkit_line_clamp_t;
+
 /* css-multicol-2 §4 "The number and size of columns". `columns` holds the CSS-wide keyword of a whole value in
    `width`, and no `column-wrap`, which it resets. */
 typedef lxb_css_value_length_type_t lxb_css_property_column_width_t;
@@ -1484,6 +1489,39 @@ lxb_css_property_column_width_destroy(lxb_css_memory_t *memory,
 
 LXB_API lxb_status_t
 lxb_css_property_column_width_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property__webkit_box_flex_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property__webkit_box_flex_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property__webkit_box_flex_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property__webkit_box_ordinal_group_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property__webkit_box_ordinal_group_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property__webkit_box_ordinal_group_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property__webkit_line_clamp_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property__webkit_line_clamp_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property__webkit_line_clamp_serialize(const void *property,
                                          lexbor_serialize_cb_f cb, void *ctx);
 
 LXB_API void *

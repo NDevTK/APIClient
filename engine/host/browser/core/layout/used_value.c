@@ -114,7 +114,7 @@ static bool uv_display_is_table(CssDisplay d)
    PARENT to decide whether this box is an ITEM and of the box ITSELF to decide whether it is a CONTAINER. */
 static bool uv_display_is_flex_or_grid(CssDisplay d)
 {
-    return css_display_spells(d, CSS_KEYWORD_FLEX) || css_display_spells(d, CSS_KEYWORD_INLINE_FLEX) ||
+    return css_display_is_flex(d) ||
            css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
 }
 
@@ -201,6 +201,7 @@ static UvBox uv_box_kind(lxb_dom_element_t *el)
         case CSS_KEYWORD_FLOW_ROOT: return UV_BOX_INLINE_BLOCK;
         /* §5.2: an inline-level container "is sized as an atomic inline-level box (such as an inline-block)". */
         case CSS_KEYWORD_FLEX:
+        case CSS_KEYWORD_WEBKIT_BOX:
         case CSS_KEYWORD_GRID:      return UV_BOX_INLINE_FLEX_GRID;
         default:
             DFAILF("computed `display: %s` is an inline-level pair whose inner type no arm takes; `table` and "
@@ -1471,7 +1472,7 @@ static UvCb uv_cb(lxb_dom_element_t *el)
            of a grid container, which is why the two are split here rather than sharing
            `uv_display_is_flex_or_grid`'s single predicate — that predicate answers
            `is this box a flex or grid CONTAINER`, a question with one answer, and this is a question with two. */
-        bool flex = css_display_spells(d, CSS_KEYWORD_FLEX) || css_display_spells(d, CSS_KEYWORD_INLINE_FLEX);
+        bool flex = css_display_is_flex(d);
         bool grid = css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
         /* `table-cell` and `table-caption` are block containers (CSS 2 §9.2.1: "non-replaced inline blocks and
            non-replaced table cells are block containers but not block-level boxes") and are returned above, so
