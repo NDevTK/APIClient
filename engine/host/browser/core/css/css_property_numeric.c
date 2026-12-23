@@ -103,9 +103,16 @@ typedef struct {
    Syntax 3 §5.5.6 "Consume a declaration"'s last step. The rows that look like they might not be are the ones
    worth having read the grammar for: `border-*-color` and `background-color` are `<color>`, which no math
    function's type can match; `overflow-wrap` is keyword-only; `flex-flow` is
-   `<'flex-direction'> || <'flex-wrap'>`, two keyword grammars; `text-decoration` is three keyword-and-colour
-   longhands; and `border-style`/`border-color` are `{1,4}` repetitions of keyword and colour grammars. */
+   `<'flex-direction'> || <'flex-wrap'>`, two keyword grammars; and `border-style`/`border-color` are `{1,4}` repetitions of keyword and colour grammars. */
 static const CssNumericRow CSS_NUMERIC[] = {
+    { "-webkit-box-align",         S_NONE,      0 },
+    { "-webkit-box-direction",     S_NONE,      0 },
+    { "-webkit-box-flex",          S_WHOL,     N_(NUMBER) },
+    { "-webkit-box-ordinal-group", S_WHOL,     N_(INTEGER) },
+    { "-webkit-box-orient",        S_NONE,      0 },
+    { "-webkit-box-pack",          S_NONE,      0 },
+    { "-webkit-line-clamp",        S_WHOL,     N_(INTEGER) },
+    { "-webkit-text-fill-color",   S_NONE,      0 },
     { "align-content",             S_NONE,      0 },
     { "align-items",               S_NONE,      0 },
     { "align-self",                S_NONE,      0 },
@@ -291,21 +298,28 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "text-align",                S_NONE,      0 },
     { "text-align-last",           S_NONE,      0 },
     { "text-combine-upright",      S_COMP, N_(INTEGER) },
-    { "text-decoration",           S_NONE,      0 },
+    { "text-decoration",           S_COMP, N_(LENGTH_PERCENTAGE) },
     { "text-decoration-color",     S_NONE,      0 },
     { "text-decoration-line",      S_NONE,      0 },
+    { "text-decoration-skip-ink",  S_NONE,      0 },
     { "text-decoration-style",     S_NONE,      0 },
+    { "text-decoration-thickness", S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "text-indent",               S_COMP, N_(LENGTH_PERCENTAGE) },
     { "text-justify",              S_NONE,      0 },
     { "text-orientation",          S_NONE,      0 },
     { "text-overflow",             S_NONE,      0 },
     { "text-rendering",            S_NONE,      0 },
     { "text-transform",            S_NONE,      0 },
+    { "text-underline-offset",     S_WHOL,     N_(LENGTH_PERCENTAGE) },
+    { "text-wrap",                 S_NONE,      0 },
+    { "text-wrap-mode",            S_NONE,      0 },
+    { "text-wrap-style",           S_NONE,      0 },
     { "top",                       S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "unicode-bidi",              S_NONE,      0 },
     { "vertical-align",            S_COMP,     N_(LENGTH_PERCENTAGE) },
     { "visibility",                S_NONE,      0 },
     { "white-space",               S_NONE,      0 },
+    { "white-space-collapse",      S_NONE,      0 },
     { "width",                     S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "word-break",                S_NONE,      0 },
     { "word-spacing",              S_WHOL,     N_(LENGTH_PERCENTAGE) },

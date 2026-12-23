@@ -1,6 +1,7 @@
 /* See pointer_cursor.h. The choice is Chrome 159.0.8154.112's, measured through the X server's cursor:
  *   - `auto` is `text` over a character that can be selected or is a link's, over all of what is edited, and while a drag
  *     selects; `vertical-text` where the lines are vertical; else `default`.
+ *   - a corner a box is resized by (core/layout/box_resizer.h) has the cursor of the ways it goes, whatever `cursor` says.
  *   - an image that has not loaded, or is over 128 CSS pixels a side, is passed over for the next one of the list; so is one
  *     over 32 a side that would reach out of the viewport, which a page could draw over the browser's own surfaces with.
  *   - a hot spot outside the image is the image's nearest pixel, and one not given is its first pixel.
@@ -27,7 +28,9 @@
 #include "core/html/global_attributes.h"
 #include "core/html/hyperlink.h"
 #include "core/image/bitmap_image.h"
+#include "core/input/element_resize.h"
 #include "core/input/pointer_cursor.h"
+#include "core/layout/box_resizer.h"
 #include "core/json_buf.h"
 #include "solver/engine.h"
 #include "solver/rest_unit.h"
@@ -111,13 +114,21 @@ static bool pc_fits(JSContext *ctx, PointerCursorRun *r, double w, double h, dou
 
 static bool pc_choose_ask(JSContext *ctx, PointerCursorRun *r, JSValueConst target, double x, double y, bool selecting)
 {
-    lxb_dom_element_t *hit = lxb_dom_interface_element(node_of(target));
+    lxb_dom_element_t *hit = lxb_dom_interface_element(node_of(target)), *resizer;
     const char *at, *keyword;
     CssCursorImage image;
     char *computed;
     bool done = true;
 
     if (!element_view_box_tests_ask(lxb_dom_interface_node(hit))) return false;
+    if (!element_resize_at_ask(hit, x, y, &resizer)) return false;
+    if (resizer != NULL) {
+        const BoxResizerAxes axes = box_resizer_axes(resizer);
+
+        pc_set_string(ctx, &r->keyword, !axes.horizontal ? "ns-resize" : !axes.vertical ? "ew-resize"
+                                        : box_resizer_on_left(resizer) ? "sw-resize" : "se-resize");
+        return true;
+    }
     computed = css_computed_value(hit, "cursor");
     CHECK(computed != NULL, "pointer cursor: OOM reading `cursor`");
     for (at = computed; css_cursor_next_image(&at, &image);) {

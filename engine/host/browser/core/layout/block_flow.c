@@ -31,6 +31,7 @@
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
+#include "core/layout/percentage_height.h"
 #include "core/layout/float_placement.h"
 #include "core/layout/inline_run_walk.h"
 #include "core/layout/grid_baseline.h"
@@ -39,6 +40,7 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/list_marker.h"
 #include "core/layout/line_box.h"
+#include "core/layout/line_clamp.h"
 #include "core/layout/list_box.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
@@ -47,6 +49,7 @@
 #include "core/layout/table_width.h"
 #include "core/layout/table_wrapper.h"
 #include "core/layout/used_value.h"
+#include "core/layout/white_space.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 static char *bf_computed(lxb_dom_element_t *el, const char *name)
@@ -188,6 +191,11 @@ bool block_flow_is_flex_or_grid_container(lxb_dom_element_t *el)
 
     return flex_item_display_is_flex_container(d) || css_display_spells(d, CSS_KEYWORD_GRID) ||
            css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
+}
+
+bool block_flow_run_is_first(lxb_dom_element_t *el, BlockFlowRun run)
+{
+    return run.after == NULL || block_flow_is_flex_or_grid_container(el);
 }
 
 /* Whether `el`'s box is a flex or grid item: its box parent is a flex or grid container. */
@@ -616,20 +624,19 @@ bool block_flow_member_is_all_document_white_space(BoxTreeChild c)
    text sequence is the contents of. */
 static bool bf_chars_generate_box(lxb_dom_element_t *style, const lxb_char_t *d, size_t len)
 {
-    char *ws;
+    WhiteSpaceRules ws;
     bool collapses;
 
     /* A run that is not entirely white space has content §9.2.2.1's sentence says nothing about collapsing
        away, so it generates a box whatever `white-space` says. */
     if (!bf_chars_all_document_white_space(d, len)) return true;
     if (control_text_kind(style) != CONTROL_TEXT_NONE) return len != 0;   /* preserved (white_space_rules) */
-    ws = bf_computed(style, "white-space");
-    collapses = strcmp(ws, "normal") == 0 || strcmp(ws, "nowrap") == 0;
-    /* `pre-line` collapses spaces and tabs and preserves segment breaks (css-text-3 §4.1.3 "Segment Break
+    /* `preserve-breaks` collapses spaces and tabs and preserves segment breaks (css-text-3 §4.1.3 "Segment Break
        Transformation Rules"), so a run of only spaces and tabs collapses away and one holding a line feed is a
        forced break with a line box. */
-    if (strcmp(ws, "pre-line") == 0) collapses = d == NULL || memchr(d, '\n', len) == NULL;
-    free(ws);
+    ws = white_space_rules(style);
+    collapses = ws.space == TEXT_RUN_SPACE_COLLAPSIBLE &&
+                (!ws.preserve_breaks || d == NULL || memchr(d, '\n', len) == NULL);
     /* THE COLLAPSED ARM IS §9.2.2.1's SENTENCE AND NOT A SHORTCUT PAST ONE, and it is exact only because of
        what §16.6 makes `normal` and `nowrap` do: a collapsible run between two BLOCK-LEVEL boxes is removed
        entirely, so there is no anonymous inline box and nothing to place. Inside an INLINE formatting context
@@ -673,7 +680,7 @@ bool block_flow_text_child_generates_box(const lxb_dom_node_t *n)
 static bool bf_display_is_block_level(CssDisplay d)
 {
     return d.kind == CSS_DISPLAY_PAIR && d.outer == CSS_KEYWORD_BLOCK &&
-           (d.inner == CSS_KEYWORD_FLOW || d.inner == CSS_KEYWORD_FLOW_ROOT || d.inner == CSS_KEYWORD_FLEX ||
+           (d.inner == CSS_KEYWORD_FLOW || d.inner == CSS_KEYWORD_FLOW_ROOT || css_display_is_flex(d) ||
             d.inner == CSS_KEYWORD_GRID);
 }
 
@@ -1639,7 +1646,7 @@ static size_t bf_wrapper_boxes(lxb_dom_element_t *table, lxb_dom_element_t ***ou
 
 /* The table box's contribution to its wrapper's stack: §17.4 gives it the initial `margin-*` ("the computed
    values of properties … 'margin-*' … on the table element are used on the table wrapper box and not the table
-   box"), so its runs are zero margins that still collapse with an adjoining caption's, and its height is its
+   box"), so its runs are zero margins, and its height is its
    border edge (CSS 2.1 §17.5.3 "Table height algorithms" through core/layout/used_value.h). */
 static BfBox bf_table_box(lxb_dom_element_t *table)
 {
@@ -1698,12 +1705,13 @@ static bool bf_anon_table_box_ask(lxb_dom_element_t *el, TableRef t, BfBaseline 
 /* The stack walk's loop state: the enumeration's place (`prev`, `brk`, `at_run`, and `wi` on a wrapper's
    stack), the running position, the open run, and the run escaping through the top edge. `run_inline` is
    whether the enumeration passed an inline-level box between `prev` and `brk`. `ifc` is the walk
-   having taken §9.4.2's branch, once `classified` says it chose one. */
+   having taken §9.4.2's branch, once `classified` says it chose one. `clamped` is the last line a line clamp container shows
+   standing in a box placed so far, and `clamp` that box's bottom border edge or the line's own (line_clamp.h). */
 typedef struct {
     lxb_dom_node_t *prev, *brk;
     size_t wi;
-    bool   classified, ifc, at_run, run_inline, escaping, placed;
-    CssPx  pos;
+    bool   classified, ifc, at_run, run_inline, escaping, placed, clamped;
+    CssPx  pos, clamp;
     BfRun  run, esc_run;
 } BfWalk;
 
@@ -1722,6 +1730,8 @@ static void bf_walk_stage(lxb_dom_element_t *el, const BfWalk *w, const BfBox *o
     c.run_inline = w->run_inline;
     c.escaping = w->escaping;
     c.placed = w->placed;
+    c.clamped = w->clamped;
+    c.clamp = w->clamp;
     c.pos = w->pos;
     c.run_pos = w->run.pos;
     c.run_neg = w->run.neg;
@@ -1747,6 +1757,8 @@ static bool bf_walk_resume(lxb_dom_element_t *el, BfWalk *w, BfBox *out)
     w->run_inline = c.run_inline;
     w->escaping = c.escaping;
     w->placed = c.placed;
+    w->clamped = c.clamped;
+    w->clamp = c.clamp;
     w->pos = c.pos;
     w->run.pos = c.run_pos;
     w->run.neg = c.run_neg;
@@ -2424,7 +2436,9 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
     lxb_dom_element_t **wl = NULL;
     size_t wn = 0;
     BfBox out;
-    bool held = flow_placement_is_held(), has_frame = false, has_float_bottom = false, marker;
+    bool held = flow_placement_is_held(), has_frame = false, has_float_bottom = false, marker, clamped = false;
+    CssPx clamp = css_px(0.0);
+    size_t clamp_line;
     FlowBfcEntry entry = { css_px(0.0), css_px(0.0), css_px(0.0), false };
     CssPx frame_top = css_px(0.0), float_bottom = css_px(0.0);
     char nbuf[160];
@@ -2466,6 +2480,8 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
     w.run_inline = false;
     w.escaping = esc_top;
     w.placed = false;
+    w.clamped = false;
+    w.clamp = css_px(0.0);
     w.pos = css_px(0.0);
     w.run = bf_run_empty();
     w.esc_run = bf_run_empty();
@@ -2541,8 +2557,10 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
                 return false;   /* "not yet": deferred, or the fill rested */
             h = line_box_content_height(el, whole, line_box_available_width_derived(),
                                         &any_line_box, &first_baseline, &last_baseline);
+            if (!line_clamp_run_ask(el, whole, &clamped, &clamp_line, &clamp)) return false;
         }
-        if (content_h && bf_is_context_root(el) && !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
+        if (content_h && bf_is_context_root(el) && !line_clamp_is_container(el) &&
+            !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
             return false;
         /* WHICH of the two the caller asked for — this box establishes the ONE inline formatting context here,
            so both of §9.4.2's ends are inside it and the pass is the whole of the choice. */
@@ -2563,6 +2581,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
                    "are illegal\" — so a negative maximum is a declaration that should have been dropped by "
                    "css-values-4 §5.1's range restriction reaching the arithmetic");
             out.content_h = has_float_bottom ? css_px_max(h, float_bottom) : h;
+            if (clamped) out.content_h = clamp;
             *result = out;
             return true;
         }
@@ -2615,6 +2634,10 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
         anon_run.end = w.brk;
         if (wrapper) {
             if (w.wi == wn) break;
+            /* Chrome 159.0.8154.112 places the captions and the table box apart, no margin of theirs collapsing: two
+               captions with 7px and 5px between them stand 12px apart. */
+            w.pos = css_px_add(w.pos, bf_run_value(w.run));
+            w.run = bf_run_empty();
             ce = wl[w.wi];
             if (ce != NULL && held) bf_entry_write(el, ce, &w, &entry, has_frame, frame_top, &pre);
             if (ce == NULL) {
@@ -2843,6 +2866,17 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
             out.baseline = css_px_add(css_px_add(w.pos, inner), b.baseline);
             out.has_line_box = true;
         }
+        if (!wrapper && !w.clamped) {
+            CssPx bottom = b.border_h;
+            size_t line;
+
+            if (ce != NULL ? !line_clamp_child_ask(el, ce, &w.clamped)
+                           : !is_anon_table && !line_clamp_run_ask(el, anon_run, &w.clamped, &line, &bottom))
+                return false;
+            w.clamp = css_px_add(w.pos, bottom);
+            /* The lines of a run after the cut take no room: Chrome 159.0.8154.112 puts the next block at the cut. */
+            if (w.clamped && ce == NULL) b.border_h = bottom;
+        }
         w.pos = css_px_add(w.pos, b.border_h);
         w.run = b.bottom;
         w.placed = true;
@@ -2853,10 +2887,16 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
        each a formatting context root, so no float is on its stack. */
     if (held && !has_frame) flow_placement_bfc_frame_record(el, bf_frame_top(el, &entry, w.run));
     marker = !wrapper && content_h && list_marker_is_outside(el);
-    if (!wrapper && content_h && bf_is_context_root(el) &&
+    if (!wrapper && content_h && bf_is_context_root(el) && !line_clamp_is_container(el) &&
         !bf_float_bottom_ask(el, &float_bottom, &has_float_bottom))
         return false;
 
+    if (w.placed && w.clamped) {
+        if (esc_top) out.top = bf_run_merge(out.top, w.esc_run);
+        out.content_h = css_px_max(w.clamp, css_px(0.0));
+        *result = out;
+        return true;
+    }
     if (w.placed) {
         if (esc_top) out.top = bf_run_merge(out.top, w.esc_run);
         if (esc_bottom) {
@@ -3274,6 +3314,7 @@ static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
     [LAYOUT_Q_FLOAT_PLACE]      = float_placement_question_run,
     [LAYOUT_Q_CB_EXTENT]        = used_value_cb_question_run,
     [LAYOUT_Q_BASELINE]         = box_baseline_question_run,
+    [LAYOUT_Q_PERCENTAGE_HEIGHT] = percentage_height_question_run,
 };
 
 bool block_flow_drive_deferred(LayoutJobDrive *d)
@@ -3420,7 +3461,7 @@ bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
     DCHECK(el != NULL, "a content-based height was asked for with no element");
     d = css_computed_display(el);
     container = block_flow_display_is_block_container(d);
-    flex = css_display_spells(d, CSS_KEYWORD_FLEX) || css_display_spells(d, CSS_KEYWORD_INLINE_FLEX);
+    flex = css_display_is_flex(d);
     grid = css_display_spells(d, CSS_KEYWORD_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
     /* css-contain-2 §3.1 "Size Containment": "The intrinsic sizes of the size containment box are determined as
        if the element had no content, following the same logic as when sizing as if empty". A block container
@@ -4164,14 +4205,11 @@ CssPx block_flow_table_wrapper_height(lxb_dom_element_t *table)
     return h;
 }
 
-/* One side's captions as the wrapper's stack places them, in document order between the table box's zero
-   margins and the wrapper's edge: each caption's border box and the collapsed margins between neighbours,
-   including the outermost, which stays inside the wrapper because it establishes a block formatting context
-   (css-tables-3 §3.11). Fills `*out` and answers true, or answers
+/* One side's captions as the wrapper's stack places them: each caption's border box and its margins, which collapse with
+   nothing (bf_stack_ask). Fills `*out` and answers true, or answers
    false ("not yet") when a caption's box deferred. */
 static bool bf_caption_side_extent(lxb_dom_element_t *const *caps, size_t n, CssPx *out)
 {
-    BfRun run = bf_run_of(css_px(0.0));
     CssPx pos = css_px(0.0);
     size_t i;
 
@@ -4179,15 +4217,10 @@ static bool bf_caption_side_extent(lxb_dom_element_t *const *caps, size_t n, Css
         BfBox b;
 
         if (!bf_box(caps[i], BF_BASELINE_NONE, &b)) return false;
-        run = bf_run_merge(run, b.top);
-        if (b.collapse_through) {
-            run = bf_run_merge(run, b.bottom);
-            continue;
-        }
-        pos = css_px_add(css_px_add(pos, bf_run_value(run)), b.border_h);
-        run = b.bottom;
+        DCHECK(!b.collapse_through, "a caption, whose box is a block formatting context, collapsed through");
+        pos = css_px_add(css_px_add(css_px_add(pos, bf_run_value(b.top)), b.border_h), bf_run_value(b.bottom));
     }
-    *out = css_px_add(pos, bf_run_value(run));
+    *out = pos;
     return true;
 }
 
@@ -4214,6 +4247,24 @@ void block_flow_table_caption_extents(lxb_dom_element_t *table, CssPx *above, Cs
 {
 
     LAYOUT_READ(block_flow_table_caption_extents_ask(table, above, below));
+}
+
+bool block_flow_table_captions_height_ask(lxb_dom_element_t *el, CssPx *out)
+{
+    CssPx above = css_px(0.0), below = css_px(0.0);
+
+    if (table_wrapper_generates(css_computed_display(el)) && !block_flow_table_caption_extents_ask(el, &above, &below))
+        return false;
+    *out = css_px_add(above, below);
+    return true;
+}
+
+CssPx block_flow_table_captions_height(lxb_dom_element_t *el)
+{
+    CssPx h;
+
+    LAYOUT_READ(block_flow_table_captions_height_ask(el, &h));
+    return h;
 }
 
 size_t block_flow_anonymous_boxes(lxb_dom_element_t *el, BlockFlowAnonBox **out)

@@ -90,11 +90,15 @@ typedef struct {
     int site_kind;                  /* the kind of that code site (FLOW_SITE_*, 0 keyless); no term reads it */
 } FlowWeightOperands;
 
-/* A member's date, as the order's last word reads it: its path's work at the last fork that made it or that it made
-   above, and the count of births below, which makes it one member's. So of two members the order ranks level the one a
-   shorter path reaches goes first, whichever share ran its parent sooner, and the two arms of a fork are dated alike:
-   a loop over an unknown length forks at every pass, and the arm that goes round again would otherwise keep the date
-   it entered the loop at and run every pass before a shorter path's first step. */
+/* What a fork costs, in engine work (docs/scheduler-policy.md states how it was read). It is on no path's clock: a path
+   that replays the decision makes no world. */
+#define FLOW_FORK_WORK 64
+/* A member's date, as the order's last word reads it: its path's length at the last fork that made it or that it made
+   above, and the count of births below, which makes it one member's. The length is the path's work and FLOW_FORK_WORK a
+   decision, since a loop inside the engine runs in a unit or two a pass and makes several worlds in each. So of two
+   members the order ranks level the one a shorter path reaches goes first, whichever share ran its parent sooner, and
+   the two arms of a fork are dated alike: a loop over an unknown length forks at every pass, and the arm that goes round
+   again would otherwise keep the date it entered the loop at and run every pass before a shorter path's first step. */
 __extension__ typedef unsigned __int128 FlowBirth __attribute__((aligned(8)));
 
 /* A node of one of the order's leftist max-heaps (flow.c's flow_ix_* banner), embedded in the record it orders so
@@ -218,7 +222,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, viewport_scrolls) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, viewport_scrolls) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -227,7 +231,10 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
      payment for an author sheet set is stamped with.
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
-     route's end among the writes of one call path. */
+     route's end among the writes of one call path.
+   forced_at, pinned_at, driven_at: one past the path work at which the path first held each mark a request is judged
+     by (flow_path_forced, flow_path_pinned and the acts and peers' drives of flow_path_driven), 0 while it holds none.
+     Marks only rise, so a rebuilt path holds each from there on, whatever its replay raised (flow_mark_held). */
 /* What the thread is shared between (flow.c's flow_share_dispatch): the observed class, whose paths the page's own
    run takes; the proof searches, the members that replay a path to a sink an attacker value reached with a payload in
    its place; and every other world. */
@@ -242,9 +249,14 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
    candidate's own writes said, its visits and address parks, its first agent's work, its drive's claim, call and product count (its chain is
    the 'o' records) and its page epoch. A Flow scalar a same-build restore installs and no other record writes is a line here;
    the bounds are the values the field takes, so a record outside them is refused. */
+/* What a drive row (Flow's `row`) still holds: the acts of the listeners its world holds, the uncalled bodies born
+   since its path last left a row, every uncalled body, whether its next choice is a body where both stand, and
+   whether the row is a flow with nothing else to run, which ends after its last choice. */
+enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_NEXT = 8, FLOW_ROW_ENDS = 16,
+       FLOW_ROW_ALL = 31 };
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
-    X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
+    X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, agent_rest, 0, 1) X(int, in_compile, 0, 1) \
     X(int, reporting, 0, FLOW_REPORTING_JAVASCRIPT_NAV) X(int, module_run, 0, FLOW_MODULE_RUN_RETURNED) X(int, close_req, 0, 1) X(int, handler_compile, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
@@ -257,7 +269,10 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(int, orphan_claim_at, 0, INT32_MAX) X(int, orphan_want, 0, 1) X(int, orphan_seated, 0, 1) \
     X(int, orphan_argc, 0, INT32_MAX) X(int, dispatch_due, 0, 1) X(int, call_pos, 0, INT32_MAX) \
     X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1) \
-    X(int64_t, orphan_news, 0, INT64_MAX - 1) X(int64_t, orphan_walked, 0, INT64_MAX)
+    X(int64_t, orphan_news, 0, INT64_MAX - 1) X(int64_t, orphan_walked, 0, INT64_MAX) \
+    X(int, row, 0, FLOW_ROW_ALL) X(int64_t, page_units, 0, INT64_MAX - 1) \
+    X(int64_t, row_acts_at, 0, INT64_MAX) X(int64_t, row_seeds_at, 0, INT64_MAX) \
+    X(int64_t, row_news_at, 0, INT64_MAX) X(int64_t, row_since, 0, INT64_MAX)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads
@@ -320,8 +335,9 @@ typedef struct PersonPath { struct ActTakes *takes; int n, list, done; } PersonP
 /* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
    there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
    the path's sink writes before the write its route was frozen at. The candidate reads every write of its search's
-   call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate. */
-typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search; } FlowCandWrite;
+   call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate, and
+   `taken` which of the paths the search has replayed is this one's (Cand's `taken`), 0 for a resumed one. */
+typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search, taken; } FlowCandWrite;
 
 typedef struct Flow {
     /* This flow's slot in the frontier's array, so locating a member is a load rather than a walk. It names a
@@ -379,6 +395,8 @@ typedef struct Flow {
        (flow_stand_at). `resume_armed` is 0 for every other member. */
     FlowPathCounters resume_pc;
     int resume_armed, resume_met, resume_restored;
+    unsigned char resume_past;       /* the steps closed since the series met, at most 2: the second opened past the
+                                        parked point and is the first whose work is new (flow_resume_step_closed) */
     unsigned char resume_observed;   /* whether it was of the observed class when its rebuild began, its class until
                                         its replay ends */
     /* The lineage a host tagged this member or an ancestor it was assembled from with (solver/lineage.h), 0 for
@@ -621,14 +639,15 @@ typedef struct Flow {
     JSValue orphan_claim_fn;
     /* The closures born on this flow's path whose body had not entered in its timeline, the first of each body
        (engine.c's engine_orphan_hold): a nested declaration's closure dies with its enclosing call's frame, and
-       holding it lets a take hand it over with the cells that call computed. A list of immutable [closure, next]
-       Arrays, JS_UNDEFINED when empty, shared by a fork's arms and rebuilt without bodies that have since entered
+       holding it lets a take hand it over with the cells that call computed. A list of immutable [closure, next,
+       page epoch at its birth] Arrays, JS_UNDEFINED when empty, shared by a fork's arms and rebuilt without bodies that have since entered
        (engine_orphan_held_prune). Owned. */
     JSValue orphan_held;
     /* Those closures in the order a take hands them over (quickjs.h's JS_OrphanListExtend), read from the cells at an
        ask and extended by the cells born since; shared by a fork's arms. `orphan_taker` is this path's place in it. An
        ask makes either again from the cells alone, so a write drops both. Owned. */
     JSOrphanList *orphan_list;
+    JSOrphanList *orphan_fresh;   /* a drive row's bodies born since its path last left one (`row_since`), likewise */
     JSOrphanTaker *orphan_taker;
     /* How many drives of this body's identity (solver/novelty.h's NOVELTY_DRIVE: quickjs's content locator)
        were explored when this drive was seeded: the product's, from every other document and session of this
@@ -721,6 +740,19 @@ typedef struct Flow {
        counts both, and `orphan_walked` is one more than its value at the last walk that found nothing, 0 for none: a
        path with no news since walks no more. */
     int64_t orphan_news, orphan_walked;
+    /* A drive row: the world as it stood at one task boundary, kept to make the drives that boundary offers, one each
+       time the order picks it (FLOW_ROW_*, 0 for a world that runs). The world that left it goes on without them, so
+       a page's own run waits for no drive, and a drive exists only once it is to run. A row runs no page code and
+       lands no answer. Its two kinds of choice take turns while it holds both, which is a function of its path. It
+       ranks as a drive explored once for every FLOW_ROW_WAITING drives that stand made and undispatched, so the order
+       has a few drives to choose from, each at its own rank, and no more are made while those wait.
+       `page_units`: the programs and calls that ended on this path and the jobs that began, a count no rest moves,
+       since a replay leaves its rows where its record did (`page_epoch` counts a program's resumes, which the
+       schedule places). `row_acts_at` and `row_seeds_at`: that count, plus one, where this path last left its acts
+       and its bodies to a row, 0 for none; `row_news_at`: its `orphan_news` at the latter; `row_since`: a row's, the
+       `row_news_at` before its own, which its fresh bodies are born past. */
+    int row;
+    int64_t page_units, row_acts_at, row_seeds_at, row_news_at, row_since;
 
     /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
        writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a
@@ -803,6 +835,8 @@ typedef struct Flow {
     FlowAgent *agents;
     int n_agents;
     int cur_agent;
+    int agent_rest;   /* the path has given the selected agent a quantum inside its unit, so the next step's start may
+                         select another (flow_agent_next) */
     /* Whether this flow stands inside the compile of the row at `script_i`: a stint of it ran in this flow and
      * left the compile parked. The compile itself (its parse, then its code generation) rests on the row's body
      * and is advanced by every world standing at the row (solver/dyn_body.h's dyn_body_compile_stint), so the
@@ -1532,11 +1566,20 @@ void flow_job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCons
    before every queued task with a later stamp, so the queue's tasks stay in arrival order. */
 void flow_job_push_arrived(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueConst *argv,
                            JSTaskHandle handle, uint64_t seq);
+/* The same for a microtask the flow runs before everything it holds: the rest of the job that just ended, as a
+   report of its uncaught throw is ("report an exception" stands inside Web IDL's "invoke a callback function",
+   ahead of the checkpoint that follows it). */
+void flow_job_push_next(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueConst *argv);
+/* The realm of the function `entry` calls, `ctx` for a job that names none. */
+JSContext *flow_job_call_realm(JSContext *ctx, JSValueConst entry);
 /* The next arrival stamp: one monotone counter per instance, issued to both of a flow's task carriers (a `jobs`
    record at flow_job_push; a `dyn` row's `dyn_run`, and its `dyn_id` at creation). flow.c's g_work_seq says why
    the two share a clock: an order over arrival is the one §8.1.7.1 "Definitions" and §8.1.7.3 "Processing
    model" step 2.1 admit that no page can starve. Not a bound; only two stamps are ever compared. */
 uint64_t flow_work_seq_next(void);
+/* The stamp of a task put ahead of every arrival (HTML §8.1.7.3 step 2.1's choice of a queue, made for a starved
+   source); no item is issued it by the clock, and one flow's queue holds one such task at a time. */
+#define FLOW_WORK_SEQ_AHEAD ((uint64_t)1)
 /* The clock moved past `stamp`, one a member the cold tier restores carries from the session that issued it, so
    every stamp issued after it is younger than all of that member's. */
 void flow_work_seq_past(uint64_t stamp);
@@ -2246,6 +2289,12 @@ int64_t flow_picks_lifetime(void);
 int flow_in_index(const Flow *f);
 /* Lifetime arrival and departure counts for this instance; see the census rows for the reading and identity. */
 int64_t flow_arrivals(void);
+/* One dispatch in 1024 read for what a nearer member of equal rank would have cost: `level` counts those whose
+   order ranks some other member level with the one picked, its date apart; `cost` is the entries their switches
+   touch (cow_install_cost) and `least` the fewest a switch to a level member touches. */
+typedef struct { long picks, level, cost, least; } FlowTieSample;
+FlowTieSample flow_tie_sample(void);
+void flow_tie_sample_take(const Flow *best);
 int64_t flow_departures(void);
 /* The third arm of the departure total: members still standing when this instance's registry went down. The
    other arms (`finished`, `sold`) are engine.c's, so the partition is asserted in the frontier census, where a
@@ -2317,7 +2366,15 @@ Flow *flow_best(void);
  * NULL means nothing can run: the frontier is empty or every member waits on the host (the stall, decided by
  * asking each member). `why` names the asker, because the dispatch loop (per step) and the host's Level-1 poll
  * (engine_runnable) pass identical arguments at different cadences, and FLOW_SCANS counts them apart. */
-Flow *flow_next_to_run(const Flow *incumbent, FlowScan why);
+Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why);
+/* Whether `held`, whose turn lasts, gives the thread to `rival` of its share: a member worth a finding more, as one
+   whose family has just emitted is. The optimism of a site no path has run is at most 1 (flow.c's site_optimism), so
+   standing at a new site ends no other's turn. A drive row has no turn: each choice it makes is a world, and those
+   wait beside it. */
+#define FLOW_TURN_MARGIN 1.0
+bool  flow_turn_yields(const Flow *held, const Flow *rival);
+/* …and by how much a rival has to stand above it, for a caller that holds both weights. */
+double flow_turn_margin(const Flow *held);
 
 /* The best flow that could use the thread other than `cur`: what the preempt hook compares the running flow
  * against, hence it excludes rather than seeds. The same scan, so the hook and the pick never disagree. */
@@ -2436,6 +2493,8 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    read with the flow it belongs to. With no flow running (host time: a parse before the first flow, a paint) the write raises
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
+/* The same of an input no answer of layout's reads: the layout the flow keeps stays, its styles let go. */
+void  flow_running_cascade_ink_written(void);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
 /* The slot the running flow keeps its layout in, NULL with no flow running; its layout freed; and a write to what
    layout reads beside the cascade, which counts and frees it. A write to a cascade input frees it too. */
@@ -2471,6 +2530,13 @@ void     flow_paid_at(const Flow *f, int i, FlowPaidKind *kind, uint64_t *key, u
 void     flow_paid_put(Flow *f, FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t amount);
 /* A just-seeded drive's product count (flow.h's `orphan_seen`), re-keyed and raised as a rank change. */
 void  flow_set_orphan_seen(Flow *f, int64_t seen);
+/* The drives made and not dispatched, and one more or one fewer of them as `f`'s `dispatch_due` is set or cleared. */
+#define FLOW_ROW_WAITING 16
+int64_t flow_drives_waiting(void);
+void flow_dispatch_due_set(Flow *f, int due);
+/* Ranks the drive row `f` by them (Flow's `row`), but for a replay's, which keeps the rank of the drive it is to be.
+   Answers whether that lowered it. */
+bool flow_row_rank(Flow *f);
 /* …and a drive count a cold restore installed (cold.c's park_member_keep), re-keyed the same way. */
 void  flow_orphan_seen_restored(Flow *f);
 /* The member stands at a code site (FlowSite's identity): a code position named by quickjs's JS_RunningSiteHash
@@ -2545,6 +2611,8 @@ void  flow_recipe_act_entail(Flow *f, const char *key, int arm);
    the value `f` delivers at `src`, NULL for none; copy `src`'s deliveries onto `dst`, which has none. */
 void  flow_delivery_add(Flow *f, const char *src, const char *val);
 const char *flow_delivery_of(const Flow *f, const char *src);
+/* `val` in place of what `f` delivers at `src`, which it asserts `f` does (both copied). */
+void  flow_delivery_replace(Flow *f, const char *src, const char *val);
 void  flow_deliveries_copy(Flow *dst, const Flow *src);
 /* The deliveries as one length-prefixed text (`<n>:<src><n>:<val>…`, malloc'd; NULL for none), and back onto
    `f`, which has none: the cold tier's field for them. */
@@ -2618,11 +2686,12 @@ typedef struct { int forced, forced_by, pinned, peer_driven, peer_pinned, assume
     FlowPathMarks;
 /* The producer that first set a flow's `path_forced`, and for a branch its subject's root class (decide.c's
    decide_note_forced_arm): an attacker source alone, a root with a held precondition, an environment unknown, absent
-   application state, a root naming a served value or a minted hole, or no root. */
+   application state, a root naming a served value or a minted hole, or no root. FLOW_FORCED_PARKED is a rebuilt path's
+   whose recipe states the mark (flow.c's flow_mark_held) and which has not raised it again. */
 typedef enum {
     FLOW_FORCED_NONE, FLOW_FORCED_BRANCH_ATTACKER, FLOW_FORCED_BRANCH_HELD, FLOW_FORCED_BRANCH_ENV,
     FLOW_FORCED_BRANCH_ABSENT, FLOW_FORCED_BRANCH_SERVED, FLOW_FORCED_BRANCH_ROOTLESS, FLOW_FORCED_UNSENT_REPLY,
-    FLOW_FORCED_DECLINE, FLOW_FORCED_DELIVERY, FLOW_FORCED_PEER,
+    FLOW_FORCED_DECLINE, FLOW_FORCED_DELIVERY, FLOW_FORCED_PEER, FLOW_FORCED_PARKED,
     FLOW_FORCED_BY_N
 } FlowForcedBy;
 /* The running flow just took an arm its concrete example contradicts: `path_forced`'s one writer. Idempotent and
@@ -2751,11 +2820,18 @@ int64_t flow_frameless_work_lifetime(void);
    path does not retire: what a search for code to drive read in one activation (engine.c's engine_orphan_take), and a
    fork. The shares are of the thread, which both hold. */
 void flow_share_spent(int64_t units);
+/* What the shares were charged together but for replays, over the process. */
+int64_t flow_share_new_work(void);
 int64_t flow_charged_work_lifetime(void);
 /* Charge the running flow's site, mid-step, for the `us` units its step ran from there before the member moves to
    another site (a fork stands it at the decision). flow_age_running charges the step's remainder to the site the
    member stands at when the step ends; the aging halves are charged there whole. */
 void  flow_site_bank_running(int64_t us);
+/* A turn is one pull of the code site its member was dispatched at (docs/scheduler-policy.md): from flow_pull_begin,
+   called at the dispatch, what the member runs is charged to that site and to none it passes, until flow_pull_end or
+   until another member is switched in. */
+void  flow_pull_begin(void);
+void  flow_pull_end(void);
 
 /* The forked sibling takes over its parent's account: both rank terms at the instant of the branch, and the fork
    edge that sends the work the arm burns to its family. Without it an arm would read zero reward and

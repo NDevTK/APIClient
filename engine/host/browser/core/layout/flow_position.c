@@ -475,7 +475,8 @@ static bool fp_is_on_a_line_box(lxb_dom_element_t *el)
        replaced element with `display: block` is block-level (§9.2.1) and takes the induction, with §10.3.4's and
        §10.6.2's extents. */
     return css_computed_display_is(el, CSS_KEYWORD_INLINE) || css_computed_display_is(el, CSS_KEYWORD_INLINE_BLOCK) ||
-           css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID) || css_computed_display_is(el, CSS_KEYWORD_INLINE_FLEX);
+           css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID) || css_computed_display_is(el, CSS_KEYWORD_INLINE_FLEX) ||
+           css_computed_display_is(el, CSS_KEYWORD_WEBKIT_INLINE_BOX);
 }
 
 /* CSS 2 §9.4.2 "Inline formatting contexts"' placement of a box on a line ("boxes are laid out horizontally,

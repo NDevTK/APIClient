@@ -1697,7 +1697,7 @@ static int tf_provider_holds(const char *line) {
 }
 
 
-/* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
+/* `--pressure-act none`, or a resumed session: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
    schedule and work are the act's run's (engine/build.mjs's pressure parity stage compares the two). */
 int g_tf_pressure_none;
@@ -2507,6 +2507,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/visualupdate.h"
 #include "fixture/svgelement.h"
 #include "fixture/svglocalname.h"
+#include "fixture/uncaught.h"
 #include "fixture/typefacet.h"
 #include "fixture/windowthis.h"
 #include "fixture/listenerglobal.h"
@@ -2525,6 +2526,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
+#include "fixture/driverow.h"
+#include "fixture/drivenname.h"
+#include "fixture/parkmarks.h"
+#include "fixture/agentcompile.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -2542,6 +2547,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/twinread.h"
 #include "fixture/requestsink.h"
 #include "fixture/scriptsrc.h"
+#include "fixture/hostappend.h"
 #include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
@@ -2617,6 +2623,14 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clippath.h"
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
+#include "fixture/percentheight.h"
+#include "fixture/keyframes.h"
+#include "fixture/transitionevents.h"
+#include "fixture/fontstyle.h"
+#include "fixture/shadowstyle.h"
+#include "fixture/shadowhide.h"
+#include "fixture/resolvedmargin.h"
+#include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
@@ -2778,6 +2792,13 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/embeddedhints.h"
 #include "fixture/quirkhints.h"
 #include "fixture/linebreaks.h"
+#include "fixture/lineclamp.h"
+#include "fixture/textindent.h"
+#include "fixture/uasheet.h"
+#include "fixture/floatcaption.h"
+#include "fixture/captionrects.h"
+#include "fixture/textwrap.h"
+#include "fixture/textjustify.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -2914,6 +2935,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/fpakey.h"
 #include "fixture/uspreckey.h"
 #include "fixture/msglang.h"
+#include "fixture/msglist.h"
 #include "fixture/fpaselect.h"
 #include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
@@ -2952,6 +2974,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/recread.h"
 #include "fixture/msgchain.h"
 #include "fixture/msgorigin.h"
+#include "fixture/msgregexp.h"
 #include "fixture/libstate.h"
 #include "fixture/mixedroot.h"
 #include "fixture/envsink.h"
@@ -2997,6 +3020,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/compilejoin.h"
 #include "fixture/modpreload.h"
 #include "fixture/deferframe.h"
+#include "fixture/deferstarve.h"
+#include "fixture/framestarve.h"
 #include "fixture/slicelen.h"
 #include "fixture/strsearch.h"
 #include "fixture/rxsearch.h"
@@ -3284,6 +3309,7 @@ TF_DOCS[] = {
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
+    { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
@@ -3403,6 +3429,7 @@ TF_DOCS[] = {
     { "visualupdate", HTML_VISUALUPDATE },
     { "svgelement", HTML_SVGELEMENT },
     { "svglocalname", HTML_SVGLOCALNAME },
+    { "uncaught", HTML_UNCAUGHT },
     { "typefacet", HTML_TYPEFACET },
     { "windowthis", HTML_WINDOWTHIS },
     { "listenerglobal", HTML_LISTENERGLOBAL },
@@ -3421,6 +3448,10 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
+    { "driverow", HTML_DRIVEROW },
+    { "drivenname", HTML_DRIVENNAME },
+    { "parkmarks", HTML_PARKMARKS, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "agentcompile", HTML_AGENTCOMPILE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -3510,6 +3541,14 @@ TF_DOCS[] = {
     { "clippath", HTML_CLIPPATH },
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
+    { "percentheight", HTML_PERCENTHEIGHT },
+    { "keyframes", HTML_KEYFRAMES },
+    { "transitionevents", HTML_TRANSITIONEVENTS },
+    { "fontstyle", HTML_FONTSTYLE },
+    { "shadowstyle", HTML_SHADOWSTYLE },
+    { "shadowhide", HTML_SHADOWHIDE },
+    { "resolvedmargin", HTML_RESOLVEDMARGIN },
+    { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
@@ -3679,6 +3718,13 @@ TF_DOCS[] = {
     { "embeddedhints", HTML_EMBEDDEDHINTS },
     { "quirkhints", HTML_QUIRKHINTS },
     { "linebreaks", HTML_LINEBREAKS },
+    { "lineclamp", HTML_LINECLAMP },
+    { "textindent", HTML_TEXTINDENT },
+    { "uasheet", HTML_UASHEET },
+    { "floatcaption", HTML_FLOATCAPTION },
+    { "captionrects", HTML_CAPTIONRECTS },
+    { "textwrap", HTML_TEXTWRAP },
+    { "textjustify", HTML_TEXTJUSTIFY },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3833,6 +3879,7 @@ TF_DOCS[] = {
     { "fpakey", HTML_FPAKEY },
     { "uspreckey", HTML_USPRECKEY },
     { "msglang", HTML_MSGLANG },
+    { "msglist", HTML_MSGLIST },
     { "fpaselect", HTML_FPASELECT },
     { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },
@@ -3873,6 +3920,7 @@ TF_DOCS[] = {
     { "onceread", HTML_ONCEREAD },
     { "requestsink", HTML_REQUESTSINK },
     { "scriptsrc", HTML_SCRIPTSRC },
+    { "hostappend", HTML_HOSTAPPEND },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },
     { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },
@@ -3893,6 +3941,7 @@ TF_DOCS[] = {
     { "recread", HTML_RECREAD },
     { "msgchain", HTML_MSGCHAIN },
     { "msgorigin", HTML_MSGORIGIN },
+    { "msgregexp", HTML_MSGREGEXP },
     { "libstate", HTML_LIBSTATE },
     { "mixedroot", HTML_MIXEDROOT },
     { "envsink", HTML_ENVSINK },
@@ -3937,6 +3986,8 @@ TF_DOCS[] = {
     { "compilejoinclassic", HTML_COMPILEJOINCLASSIC },
     { "modpreload", HTML_MODPRELOAD },
     { "deferframe", HTML_DEFERFRAME },
+    { "deferstarve", HTML_DEFERSTARVE },
+    { "framestarve", HTML_FRAMESTARVE },
     { "candcontra", HTML_CANDCONTRA },
     { "candweak", HTML_CANDWEAK },
     { "candoutcome", HTML_CANDOUTCOME },
@@ -3969,9 +4020,6 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" },
     { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-style" },
-    { "varfont", "font-synthesis-style" },
-    { "cssshadow", "text-shadow" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
@@ -6094,7 +6142,7 @@ static void tf_lk_pump(JSContext *ctx, int g)
     int r;
 
     for (;;) {
-        if (JS_ResumeParkedFlow(rt, &pres)) {
+        if (JS_ResumeParkedFlow(rt, &pres, NULL)) {
             r = JS_IsException(pres) ? -1 : 1;
         } else {
             r = JS_ExecutePendingJob(rt, &jctx);
@@ -6132,7 +6180,7 @@ static int tf_lk_park_mid_walk(JSContext *ctx, int g)
             for (int k = 0; k < TF_LK_N; k++)
                 if (g_tf_lk_mod[g][k] && tf_lk_status(ctx, g_tf_lk_mod[g][k]) == JS_MODULE_EVAL_LINKING) linking++;
             if (linking >= 3) break;
-            CHECK(JS_ResumeParkedFlow(rt, &pres) && !JS_IsException(pres), "a parked link did not resume");
+            CHECK(JS_ResumeParkedFlow(rt, &pres, NULL) && !JS_IsException(pres), "a parked link did not resume");
         }
     }
     return linking;
@@ -13759,7 +13807,7 @@ static uint16_t tf_dejavu_glyph(uint32_t cp)
 static void tf_dejavu_outline(uint32_t cp, double em, double x, double y, RasterPath *out)
 {
     raster_path_init(out);
-    font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(cp), em, x, y, false, out);
+    font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(cp), em, x, y, (FontSynthesis){ false, false }, out);
 }
 
 /* Runs `body` once per op of the path `p`, with `i` the op's index in the stream and `w` its width. */
@@ -13818,13 +13866,13 @@ TF_UNIT void face_outline_selftest(void)
        design unit per pixel every coordinate is the design-unit integer, so the relation is an equality. */
     raster_path_init(&acc);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0xE9u), (double)face->units_per_em,
-                               0.0, 0.0, false, &acc);
+                               0.0, 0.0, (FontSynthesis){ false, false }, &acc);
     raster_path_init(&letter);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0x65u), (double)face->units_per_em,
-                               0.0, 0.0, false, &letter);
+                               0.0, 0.0, (FontSynthesis){ false, false }, &letter);
     raster_path_init(&accent);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0xB4u), (double)face->units_per_em,
-                               0.0, 0.0, false, &accent);
+                               0.0, 0.0, (FontSynthesis){ false, false }, &accent);
     CHECKF(acc.n == letter.n + accent.n && memcmp(acc.v, letter.v, letter.n * sizeof *acc.v) == 0,
            "U+00E9 drew %zu values where U+0065 draws %zu and U+00B4 %zu, or its leading values are not "
            "U+0065's; a composite incorporates each component's whole outline", acc.n, letter.n, accent.n);
@@ -13852,7 +13900,7 @@ TF_UNIT void face_outline_selftest(void)
         if (id == 0) continue;
         covered++;
         raster_path_init(&one);
-        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, id, 16.0, 0.0, 0.0, false, &one);
+        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, id, 16.0, 0.0, 0.0, (FontSynthesis){ false, false }, &one);
         if (one.n > 0) inked++;
         raster_path_free(&one);
     }
@@ -16214,6 +16262,147 @@ TF_UNIT void box_paint_line_through_selftest(JSContext *ctx, lxb_html_document_t
     raster_surface_free(&s);
     tf_paint_boxes(ctx, dom, SERIF, COUNTOF(SERIF), &s);
     tf_paint_samples(&s, SERIF_SAMPLE, COUNTOF(SERIF_SAMPLE), "LINETHROUGH");
+    raster_surface_free(&s);
+}
+
+/* css-text-decor-4 §2's lines (core/paint/text_decoration.h): thickness, offset, style, skipped ink and colour. Each sample is
+   beside an edge, as Chrome 159.0.8154.112 paints it. */
+TF_UNIT void box_paint_decoration_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;font:16px Arial;line-height:20px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline|Hop, quay!",
+        "left:110px;top:10px;font:16px Arial;line-height:20px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-skip-ink:none|Hop, quay!",
+        "left:210px;top:10px;font:16px Arial;line-height:20px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-underline-offset:4px;text-decoration-thickness:3px|Hop, quay!",
+        "left:310px;top:10px;font:30px Arial;line-height:38px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-thickness:from-font|Hum",
+        "left:10px;top:45px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:double|Hums",
+        "left:80px;top:45px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:overline;text-decoration-style:double;text-decoration-thickness:2px|Hums",
+        "left:150px;top:45px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:line-through;text-decoration-style:double|   ",
+        "left:210px;top:45px;font:30px Arial;line-height:38px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dotted|Hums",
+        "left:300px;top:45px;font:30px Arial;line-height:38px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dotted;text-decoration-thickness:5px|Hums",
+        "left:10px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dashed|Hums",
+        "left:80px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dashed;text-decoration-thickness:1px|Hums",
+        "left:150px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dashed;text-decoration-thickness:4px|Hums",
+        "left:210px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:wavy|Humms",
+        "left:300px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:wavy;text-decoration-thickness:4px|Humms",
+        "left:10px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;letter-spacing:4px|Hu ",
+        "left:80px;top:160px;font:40px Arial;line-height:50px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-underline-offset:-5px;text-decoration-thickness:1px|HU",
+        "left:150px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration:underline;"
+        "color:#00ff00;-webkit-text-fill-color:#0000ff|Hums",
+        "left:230px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-thickness:20%|Hums",
+        "left:300px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline|漢字g",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 40, 64, 0xffffff, "a decoration line" }, { 92, 44, 0xff0000, "a decoration line" }, { 18, 55, 0xffffff, "a decoration line" },
+        { 56, 69, 0xff0000, "a decoration line" }, { 24, 67, 0xffffff, "a decoration line" }, { 118, 43, 0xffffff, "a decoration line" },
+        { 154, 60, 0xff0000, "a decoration line" }, { 112, 62, 0xffffff, "a decoration line" }, { 128, 26, 0xff0000, "a decoration line" },
+        { 112, 63, 0xffffff, "a decoration line" }, { 248, 28, 0xffffff, "a decoration line" }, { 240, 29, 0xff0000, "a decoration line" },
+        { 272, 75, 0xffffff, "a decoration line" }, { 218, 29, 0xff0000, "a decoration line" }, { 212, 32, 0xffffff, "a decoration line" },
+        { 321, 26, 0xffffff, "a decoration line" }, { 318, 41, 0xff0000, "a decoration line" }, { 336, 43, 0xffffff, "a decoration line" },
+        { 362, 42, 0xff0000, "a decoration line" }, { 354, 43, 0xffffff, "a decoration line" }, { 31, 70, 0xffffff, "a decoration line" },
+        { 22, 65, 0xff0000, "a decoration line" }, { 14, 70, 0xffffff, "a decoration line" }, { 15, 68, 0xff0000, "a decoration line" },
+        { 14, 67, 0xffffff, "a decoration line" }, { 126, 46, 0xffffff, "a decoration line" }, { 94, 41, 0xff0000, "a decoration line" },
+        { 110, 46, 0xffffff, "a decoration line" }, { 110, 41, 0xff0000, "a decoration line" }, { 84, 40, 0xffffff, "a decoration line" },
+        { 153, 62, 0xffffff, "a decoration line" }, { 164, 60, 0xff0000, "a decoration line" }, { 161, 62, 0xffffff, "a decoration line" },
+        { 154, 61, 0xff0000, "a decoration line" }, { 159, 62, 0xffffff, "a decoration line" }, { 212, 79, 0xffffff, "a decoration line" },
+        { 216, 76, 0xff0000, "a decoration line" }, { 255, 76, 0xffffff, "a decoration line" }, { 241, 76, 0xff0000, "a decoration line" },
+        { 251, 78, 0xffffff, "a decoration line" }, { 367, 40, 0xffffff, "a decoration line" }, { 347, 41, 0xff0000, "a decoration line" },
+        { 356, 43, 0xffffff, "a decoration line" }, { 349, 41, 0xff0000, "a decoration line" }, { 367, 43, 0xffffff, "a decoration line" },
+        { 14, 122, 0xffffff, "a decoration line" }, { 23, 120, 0xff0000, "a decoration line" }, { 62, 121, 0xffffff, "a decoration line" },
+        { 21, 121, 0xff0000, "a decoration line" }, { 16, 121, 0xffffff, "a decoration line" }, { 112, 114, 0xffffff, "a decoration line" },
+        { 131, 120, 0xff0000, "a decoration line" }, { 132, 120, 0xffffff, "a decoration line" }, { 81, 120, 0xff0000, "a decoration line" },
+        { 81, 121, 0xffffff, "a decoration line" }, { 149, 124, 0xffffff, "a decoration line" }, { 201, 121, 0xff0000, "a decoration line" },
+        { 191, 123, 0xffffff, "a decoration line" }, { 179, 121, 0xff0000, "a decoration line" }, { 150, 120, 0xffffff, "a decoration line" },
+        { 242, 114, 0xffffff, "a decoration line" }, { 242, 113, 0xffffff, "a decoration line" }, { 218, 110, 0xffffff, "a decoration line" },
+        { 217, 110, 0xffffff, "a decoration line" }, { 242, 115, 0xffffff, "a decoration line" }, { 305, 110, 0xffffff, "a decoration line" },
+        { 300, 127, 0xff0000, "a decoration line" }, { 308, 110, 0xffffff, "a decoration line" }, { 307, 110, 0xffffff, "a decoration line" },
+        { 41, 182, 0xffffff, "a decoration line" }, { 21, 181, 0xff0000, "a decoration line" }, { 24, 182, 0xffffff, "a decoration line" },
+        { 46, 181, 0xff0000, "a decoration line" }, { 43, 179, 0xffffff, "a decoration line" }, { 81, 195, 0xffffff, "a decoration line" },
+        { 107, 194, 0xff0000, "a decoration line" }, { 109, 195, 0xffffff, "a decoration line" }, { 110, 194, 0xff0000, "a decoration line" },
+        { 108, 193, 0xffffff, "a decoration line" }, { 164, 179, 0xffffff, "a decoration line" }, { 166, 181, 0x0000ff, "a decoration line" },
+        { 155, 170, 0xffffff, "a decoration line" }, { 181, 180, 0x0000ff, "a decoration line" }, { 185, 182, 0xffffff, "a decoration line" },
+        { 256, 185, 0xffffff, "a decoration line" }, { 274, 181, 0xff0000, "a decoration line" }, { 263, 180, 0xffffff, "a decoration line" },
+        { 230, 184, 0xff0000, "a decoration line" }, { 245, 180, 0xffffff, "a decoration line" }, { 323, 179, 0xffffff, "a decoration line" },
+        { 335, 181, 0xff0000, "a decoration line" }, { 324, 179, 0xffffff, "a decoration line" }, { 321, 181, 0xff0000, "a decoration line" },
+        { 327, 167, 0xffffff, "a decoration line" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "DECORATION");
+    raster_surface_free(&s);
+}
+
+/* css-text-decor-4 §4 "Text Shadows: the text-shadow property" over glyphs, decorations and an ellipsis, as Chrome
+   159.0.8154.112 paints them. */
+TF_UNIT void box_paint_text_shadow_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:3px 4px 0 #ff0000|HE",
+        "left:110px;top:10px;font:40px Arial;line-height:50px;white-space:pre;color:transparent;"
+        "text-shadow:0 0 3px #000000|HE",
+        "left:210px;top:10px;font:40px Arial;line-height:50px;white-space:pre;color:transparent;"
+        "text-shadow:0 0 12px #000000|HE",
+        "left:10px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 6px 0 #ff0000,0 12px 0 #00ff00;text-decoration:underline|HE",
+        "left:110px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 8px 4px #ff0000;text-decoration:underline|Hy",
+        "left:210px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:-5px 0 0 rgba(255,0,0,.5);letter-spacing:-20px|HH",
+        "left:300px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 8px 0;-webkit-text-fill-color:#00ff00|HE",
+        "left:110px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:#ffffff;"
+        "text-shadow:0 10px 4px #ff0000;text-decoration:underline wavy 3px|HE",
+        "left:210px;top:160px;font:40px Arial;line-height:50px;white-space:pre;width:60px;overflow:hidden;"
+        "text-overflow:ellipsis;text-shadow:0 5px 0 #ff0000;color:#0000ff|HEEEE",
+        "left:10px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 -6px 0 #ff0000;text-decoration:line-through|HE",
+        "left:300px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:transparent;"
+        "text-shadow:0 0 6px #ff0000;text-decoration:underline|HE",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 18, 54, 0xffffff, "a text's shadow" }, { 15, 44, 0x0000ff, "a text's shadow" }, { 52, 51, 0xff0000, "a text's shadow" },
+        { 37, 23, 0xffffff, "a text's shadow" }, { 46, 47, 0x0000ff, "a text's shadow" }, { 199, 25, 0xfefefe, "a text's shadow" },
+        { 114, 26, 0x3b3b3b, "a text's shadow" }, { 128, 36, 0x939393, "a text's shadow" }, { 154, 37, 0xcecece, "a text's shadow" },
+        { 147, 30, 0xd5d5d5, "a text's shadow" }, { 240, 8, 0xfefefe, "a text's shadow" }, { 270, 28, 0xfafafa, "a text's shadow" },
+        { 216, 15, 0xf6f6f6, "a text's shadow" }, { 252, 57, 0xf3f3f3, "a text's shadow" }, { 244, 25, 0xaeaeae, "a text's shadow" },
+        { 40, 117, 0xffffff, "a text's shadow" }, { 36, 122, 0x0000ff, "a text's shadow" }, { 53, 129, 0xff0000, "a text's shadow" },
+        { 34, 135, 0x00ff00, "a text's shadow" }, { 60, 138, 0xffffff, "a text's shadow" }, { 115, 105, 0x0000ff, "a text's shadow" },
+        { 137, 111, 0xffc1c1, "a text's shadow" }, { 147, 114, 0x0000ff, "a text's shadow" }, { 139, 118, 0xfff1f1, "a text's shadow" },
+        { 111, 123, 0x0000ff, "a text's shadow" }, { 246, 106, 0xffffff, "a text's shadow" }, { 233, 116, 0x0000ff, "a text's shadow" },
+        { 215, 120, 0xffffff, "a text's shadow" }, { 215, 106, 0x0000ff, "a text's shadow" }, { 234, 120, 0xffffff, "a text's shadow" },
+        { 327, 107, 0xffffff, "a text's shadow" }, { 334, 110, 0x00ff00, "a text's shadow" }, { 348, 125, 0x0000ff, "a text's shadow" },
+        { 345, 108, 0xffffff, "a text's shadow" }, { 305, 103, 0x00ff00, "a text's shadow" }, { 142, 215, 0xff8c8c, "a text's shadow" },
+        { 152, 220, 0xfff4f4, "a text's shadow" }, { 162, 219, 0xffc4c4, "a text's shadow" }, { 130, 187, 0xffbcbc, "a text's shadow" },
+        { 152, 190, 0xffe4e4, "a text's shadow" }, { 211, 187, 0xffffff, "a text's shadow" }, { 215, 174, 0x0000ff, "a text's shadow" },
+        { 233, 200, 0xff0000, "a text's shadow" }, { 255, 197, 0xffffff, "a text's shadow" }, { 215, 194, 0x0000ff, "a text's shadow" },
+        { 37, 170, 0xffffff, "a text's shadow" }, { 23, 181, 0xff0000, "a text's shadow" }, { 55, 185, 0x0000ff, "a text's shadow" },
+        { 11, 167, 0xffffff, "a text's shadow" }, { 30, 181, 0xff0000, "a text's shadow" }, { 298, 196, 0xffebeb, "a text's shadow" },
+        { 353, 208, 0xffe6e6, "a text's shadow" }, { 335, 208, 0xffdddd, "a text's shadow" }, { 326, 176, 0xffacac, "a text's shadow" },
+        { 351, 197, 0xffa3a3, "a text's shadow" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "TEXT_SHADOW");
     raster_surface_free(&s);
 }
 
@@ -21601,6 +21790,9 @@ int main(int argc, char **argv) {
        write what it parks again (`--cold-repark`). Without `--doc` the round trip is HTML_COLD's. */
     int doc_round_trip = doc_name && (cold_park_path || cold_resume_path);
     int resumed_doc = doc_round_trip && cold_resume_path;
+    /* A resumed session states that the residue replays, so it performs no act: `sale`'s host owes a reply until its
+       act has sold, and an act whose moment the residue is past would hold a member's replay for good. */
+    g_tf_pressure_none |= resumed_doc;
     const char *park_at = arg_val(argc, argv, "--park-at-events");
     if (park_at) {
         char *end;
@@ -21863,6 +22055,8 @@ int main(int argc, char **argv) {
     box_paint_cell_context_selftest(ctx, dom);
     box_paint_overline_selftest(ctx, dom);
     box_paint_line_through_selftest(ctx, dom);
+    box_paint_decoration_selftest(ctx, dom);
+    box_paint_text_shadow_selftest(ctx, dom);
     tf_selftest_run("font_matching_language_selftest");
     tf_selftest_run("font_matching_weight_selftest");
     painted_frame_graph_selftest(ctx, dom);

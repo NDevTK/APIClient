@@ -562,6 +562,16 @@ void layout_job_release(LayoutJob *job)
     *slot = job;
 }
 
+void layout_job_restyled(LayoutJob *job)
+{
+    DCHECK(job != g_entered && job->left && job->n == 0,
+           "a layout job was restyled that is entered or holds a question; a flow keeps one with neither");
+    css_cascade_record_restyle(&job->cascade);
+    flow_placement_record_restyled(&job->placement);
+    for (size_t i = 0; i < job->nctx; i++) flow_placement_record_restyled(&job->ctxs[i]->placement);
+    job->inputs = lj_inputs_now();
+}
+
 void layout_input_written(void)
 {
     flow_running_layout_written();

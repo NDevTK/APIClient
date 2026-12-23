@@ -46,6 +46,11 @@ lxb_css_property_display_t;
 
 typedef lxb_css_value_integer_type_t lxb_css_property_order_t;
 
+/* Chrome's first flexible box and its `-webkit-line-clamp`, whose type is LXB_CSS_VALUE_NONE for `none`. */
+typedef lxb_css_value_number_type_t lxb_css_property__webkit_box_flex_t;
+typedef lxb_css_value_integer_type_t lxb_css_property__webkit_box_ordinal_group_t;
+typedef lxb_css_value_integer_type_t lxb_css_property__webkit_line_clamp_t;
+
 /* css-multicol-2 §4 "The number and size of columns". `columns` holds the CSS-wide keyword of a whole value in
    `width`, and no `column-wrap`, which it resets. */
 typedef lxb_css_value_length_type_t lxb_css_property_column_width_t;
@@ -244,11 +249,6 @@ typedef lxb_css_value_length_percentage_t lxb_css_property_inset_block_end_t;
 typedef lxb_css_value_length_percentage_t lxb_css_property_inset_inline_end_t;
 
 typedef struct {
-    lxb_css_text_justify_type_t type;
-}
-lxb_css_property_text_justify_t;
-
-typedef struct {
     lxb_css_value_length_percentage_t length;
     lxb_css_text_indent_type_t        type;
     lxb_css_text_indent_type_t        hanging;
@@ -257,9 +257,16 @@ typedef struct {
 lxb_css_property_text_indent_t;
 
 typedef struct {
-    lxb_css_white_space_type_t type;
+    lxb_css_value_type_t collapse;
+    lxb_css_value_type_t wrap;
 }
 lxb_css_property_white_space_t;
+
+typedef struct {
+    lxb_css_value_type_t mode;
+    lxb_css_value_type_t style;
+}
+lxb_css_property_text_wrap_t;
 
 typedef lxb_css_value_number_length_t lxb_css_property_tab_size_t;
 
@@ -464,6 +471,7 @@ lxb_css_property_overflow_inline_t;
 
 typedef struct {
     lxb_css_text_overflow_type_t type;
+    lexbor_str_t                 string;   /* where `type` is LXB_CSS_VALUE__STRING */
 }
 lxb_css_property_text_overflow_t;
 
@@ -482,6 +490,10 @@ typedef struct {
 lxb_css_property_text_decoration_style_t;
 
 typedef lxb_css_value_color_t lxb_css_property_text_decoration_color_t;
+typedef lxb_css_value_color_t lxb_css_property__webkit_text_fill_color_t;
+/* A `<length-percentage>` whose type is LXB_CSS_VALUE_AUTO or, of a thickness, LXB_CSS_VALUE_FROM_FONT for a keyword. */
+typedef lxb_css_value_length_percentage_t lxb_css_property_text_decoration_thickness_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_text_underline_offset_t;
 
 /* SVG 2 §13.2 "Specifying paint"'s `<paint>`: `none`, `context-fill`, `context-stroke`, a colour (`_COLOR`), or a
    URL (`_URL`) with an optional fallback of `none` or a colour (`fallback`, LXB_CSS_VALUE__UNDEF when absent), or
@@ -612,9 +624,10 @@ typedef struct {
 lxb_css_property_background_position_t;
 
 typedef struct {
-    lxb_css_property_text_decoration_line_t  line;
-    lxb_css_property_text_decoration_style_t style;
-    lxb_css_property_text_decoration_color_t color;
+    lxb_css_property_text_decoration_line_t      line;
+    lxb_css_property_text_decoration_thickness_t thickness;
+    lxb_css_property_text_decoration_style_t     style;
+    lxb_css_property_text_decoration_color_t     color;
 }
 lxb_css_property_text_decoration_t;
 
@@ -1486,6 +1499,39 @@ lxb_css_property_column_width_serialize(const void *property,
                                          lexbor_serialize_cb_f cb, void *ctx);
 
 LXB_API void *
+lxb_css_property__webkit_box_flex_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property__webkit_box_flex_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property__webkit_box_flex_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property__webkit_box_ordinal_group_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property__webkit_box_ordinal_group_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property__webkit_box_ordinal_group_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property__webkit_line_clamp_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property__webkit_line_clamp_destroy(lxb_css_memory_t *memory,
+                                       void *property, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property__webkit_line_clamp_serialize(const void *property,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
 lxb_css_property_column_count_create(lxb_css_memory_t *memory);
 
 LXB_API void *
@@ -1524,19 +1570,6 @@ lxb_css_property_columns_longhand(lxb_css_memory_t *memory, const void *style, s
 LXB_API lxb_status_t
 lxb_css_property_columns_compose(lxb_css_memory_t *memory, const void *const *values, void **out);
 
-/* Text-justify. */
-
-LXB_API void *
-lxb_css_property_text_justify_create(lxb_css_memory_t *memory);
-
-LXB_API void *
-lxb_css_property_text_justify_destroy(lxb_css_memory_t *memory,
-                                      void *style, bool self_destroy);
-
-LXB_API lxb_status_t
-lxb_css_property_text_justify_serialize(const void *style,
-                                        lexbor_serialize_cb_f cb, void *ctx);
-
 /* Text-indent. */
 
 LXB_API void *
@@ -1562,6 +1595,35 @@ lxb_css_property_white_space_destroy(lxb_css_memory_t *memory,
 LXB_API lxb_status_t
 lxb_css_property_white_space_serialize(const void *style,
                                        lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_white_space_longhand(lxb_css_memory_t *memory,
+                                      const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_white_space_compose(lxb_css_memory_t *memory,
+                                     const void *const *values, void **out);
+
+/* Text-wrap. */
+
+LXB_API void *
+lxb_css_property_text_wrap_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_text_wrap_destroy(lxb_css_memory_t *memory,
+                                   void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_text_wrap_serialize(const void *style,
+                                     lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_text_wrap_longhand(lxb_css_memory_t *memory,
+                                    const void *style, size_t index);
+
+LXB_API lxb_status_t
+lxb_css_property_text_wrap_compose(lxb_css_memory_t *memory,
+                                   const void *const *values, void **out);
 
 /* Tab-size. */
 
@@ -2628,6 +2690,39 @@ lxb_css_property_stroke_dashoffset_serialize(const void *style,
                                              lexbor_serialize_cb_f cb, void *ctx);
 
 /* Text-decoration. */
+
+LXB_API void *
+lxb_css_property_text_decoration_thickness_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_text_decoration_thickness_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_text_decoration_thickness_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_text_underline_offset_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_text_underline_offset_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_text_underline_offset_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property__webkit_text_fill_color_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property__webkit_text_fill_color_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property__webkit_text_fill_color_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
 
 LXB_API void *
 lxb_css_property_text_decoration_create(lxb_css_memory_t *memory);

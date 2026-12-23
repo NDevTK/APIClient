@@ -63,6 +63,8 @@ lxb_dom_node_t *flat_tree_parent(const lxb_dom_node_t *n)
     /* css-pseudo-4 §4.1: ::before and ::after generate boxes "as if they were immediate children of their
        originating element", so a pseudo-element's parent is that element on this axis alone; its place among
        the children is core/layout/box_tree.h's. */
+    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
+        n = lxb_dom_interface_node(pseudo_element_restyled_of((const lxb_dom_element_t *)n));
     if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && pseudo_element_from((const lxb_dom_element_t *)n) != NULL)
         return lxb_dom_interface_node(pseudo_element_from((const lxb_dom_element_t *)n)->originating);
     p = n->parent;
@@ -160,6 +162,50 @@ lxb_dom_node_t *flat_tree_next_in(const lxb_dom_node_t *n, const lxb_dom_node_t 
                           "the node it was asked from is no flat-tree descendant of that root");
         s = flat_tree_next_sibling(m);
         if (s != NULL) return s;
+    }
+    return NULL;
+}
+
+lxb_dom_node_t *flat_tree_covering_parent(const lxb_dom_node_t *n)
+{
+    lxb_dom_node_t *p = flat_tree_parent(n);
+
+    return p != NULL ? p : n->parent;
+}
+
+/* `n` or the first of its next siblings that no flat tree holds, `n` being a child of a host's light tree or of a slot;
+   NULL where there is none. */
+static lxb_dom_node_t *ft_outside_from(lxb_dom_node_t *n)
+{
+    while (n != NULL && flat_tree_parent(n) != NULL) n = n->next;
+    return n;
+}
+
+/* `p`'s first child in no flat tree, or NULL. */
+static lxb_dom_node_t *ft_first_outside(const lxb_dom_node_t *p)
+{
+    return ft_shadow_root(p) != NULL || ft_slot_assigned(p) ? ft_outside_from(p->first_child) : NULL;
+}
+
+lxb_dom_node_t *flat_tree_covering_next(const lxb_dom_node_t *n, const lxb_dom_node_t *root)
+{
+    lxb_dom_node_t *m, *p;
+
+    DCHECK(n != NULL && root != NULL, "a covering step was asked with no node or no root");
+    m = flat_tree_first_child(n);
+    if (m == NULL) m = ft_first_outside(n);
+    if (m != NULL) return m;
+    for (; n != root; n = p) {
+        p = flat_tree_covering_parent(n);
+        DCHECK(p != NULL, "a covering step climbed past its root, so the node it was asked from is not in the root's "
+                          "shadow-including tree");
+        if (flat_tree_parent(n) != NULL) {
+            m = flat_tree_next_sibling(n);
+            if (m == NULL) m = ft_first_outside(p);
+        } else {
+            m = ft_outside_from(n->next);
+        }
+        if (m != NULL) return m;
     }
     return NULL;
 }

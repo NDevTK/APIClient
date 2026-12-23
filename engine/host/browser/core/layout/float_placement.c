@@ -12,6 +12,7 @@
 #include "core/layout/float_placement.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/flow_position.h"
+#include "core/layout/item_edges.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/used_value.h"
 #include "core/timing/thread_work.h"
@@ -92,8 +93,11 @@ static bool get_measure_ask(lxb_dom_element_t *f, lxb_dom_element_t *cb, lxb_dom
     char fbuf[160];
 
     if (!float_placement_margin_width_ask(f, w) || !used_value_margin_edge_ask(f, true, h) ||
-        !float_placement_content_left_ask(cb, root) || !used_value_content_ask(cb, false, cb_w))
+        !item_edges_wrapper_extent_ask(f) || !float_placement_content_left_ask(cb, root) ||
+        !used_value_content_ask(cb, false, cb_w))
         return false;
+    /* CSS 2.1 §17.4 floats a table's wrapper box, whose captions are part of its height. */
+    *h = css_px_add(*h, item_edges_wrapper_extent(f, true));
     DCHECKF(!used_value_containing_block_width_held(f, &rec_w) || rec_w.px == cb_w->px,
             "%s: §10.1's recorded containing-block width (%g) is not its static-position containing block's content "
             "width (%g); a float's containing block is the nearest block container ancestor's content edge",

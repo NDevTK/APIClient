@@ -25,6 +25,7 @@
 #include "solver/pending_index.h"
 #include "solver/reply_record.h"
 #include "solver/dom_cow.h"   /* the DOM half of the swap census — see result_swap_json */
+#include "solver/driven_function.h"
 #include "solver/gap_report.h"   /* `_instanceGaps`: the DFAIL sites this instance crossed */
 #include "solver/decide.h"    /* …and which predicate grew the frontier — see decide_fork_json */
 #include "solver/absent.h"    /* …and which names a standard owns this realm answered with silence */
@@ -58,7 +59,7 @@
    A row counts occurrences so a report is revocable: `standing` were reported and not taken back, `retracted`
    were taken back, and their sum is how many were reported. A row at standing 0 is a pair named and withdrawn,
    a different fact from a pair never recorded (no row). `unforced` counts the occurrences reported on a path
-   engine_prov_of_running_path did not answer forced; a retraction does not lower it, since which occurrence it
+   engine_path_explored did not answer for; a retraction does not lower it, since which occurrence it
    took back is unknown and the cheap error is to call the pair the page's.
    One array of rows rather than parallel columns, so a growth failure cannot leave a half-grown row. */
 typedef struct {
@@ -142,10 +143,9 @@ void result_set_page_error_hook(void (*fn)(const char *msg, const char *filename
 void result_page_errors_ride_the_document(void) { g_err_route_declared = 1; }
 
 void result_page_error(const char *msg, const char *filename) {
-    /* The occurrence's provenance, read off the standing flow at the report: HTML §8.1.4.6 and §8.1.4.7 report
-       in the flow whose script or checkpoint raised it, and a report outside any flow answers derived, which
-       files the pair as the page's. */
-    int forced = engine_prov_of_running_path() == PROV_FORCED;
+    /* Whose occurrence it is, read off the standing flow at the report: HTML §8.1.4.6 and §8.1.4.7 report in the
+       flow whose script or checkpoint raised it, and a report outside any flow is the page's. */
+    int explored = engine_path_explored();
 
     if (!msg || !*msg) return;
     /* Never NULL: "" is §8.1.4.6's answer for no backtrace, and NULL would be a caller that never asked. */
@@ -171,10 +171,10 @@ void result_page_error(const char *msg, const char *filename) {
                retraction, because the retraction was the stream's last word on this pair. */
             int was_standing = row->standing;
             /* The classification falling, before the latch, so a STANDS printed below is asked after it. */
-            int owned_now = !forced && row->unforced == 0 && !explored_declared(msg, filename);
+            int owned_now = !explored && row->unforced == 0 && !explored_declared(msg, filename);
 
             row->standing++;
-            if (!forced) row->unforced++;
+            if (!explored) row->unforced++;
             if (owned_now && g_err_hook) g_err_hook(msg, filename, RESULT_PAGE_ERROR_OWNED);
             if (!was_standing && g_err_hook) g_err_hook(msg, filename, RESULT_PAGE_ERROR_STANDS);
             return;
@@ -198,7 +198,7 @@ void result_page_error(const char *msg, const char *filename) {
     g_errs[g_errs_n].at = reclaim_strdup(filename);
     g_errs[g_errs_n].standing = 1;
     g_errs[g_errs_n].retracted = 0;
-    g_errs[g_errs_n].unforced = !forced;
+    g_errs[g_errs_n].unforced = !explored;
     if (g_errs[g_errs_n].msg && g_errs[g_errs_n].at) {
         g_errs_n++;
     } else {
@@ -232,13 +232,13 @@ void result_page_error_retract(const char *msg, const char *filename) {
    page's to define, so it routes to the engine's describer `JS_DiagCString` (also used by §8.1.4.6's
    `extract_error_information`), which walks the prototype chain for data properties, falls back to the
    constructor's name, and answers `[object Class]` — never invoking an accessor or a Proxy trap. This function
-   adds the concolic form, DOMException's internal slots and the throw site's frames.
+   adds the concolic form and the throw site's frames.
    HTML §8.1.4.6 "Runtime script errors" extract error information leaves message and position
    "implementation-defined values derived from exception", so the choice is argued from what a reader can use. */
 void result_error_text(JSContext *ctx, JSValueConst err, char *out, size_t outsz) {
     char *buf = out;
-    JSValue name, msg, stk;
-    const char *ns = NULL, *ms = NULL, *ss = NULL, *what = NULL;
+    JSValue stk;
+    const char *ss = NULL, *what;
     char *owned = NULL;
     int n;
 
@@ -261,26 +261,15 @@ void result_error_text(JSContext *ctx, JSValueConst err, char *out, size_t outsz
         else     snprintf(buf, outsz, "an unknown value was thrown: %s (no source)", shape);
         return;
     }
-    /* A DOMException is asked first: its `name` and `message` are Web IDL accessors on the prototype, so the
-       describer stops at the getter and answers only "DOMException", while the internal slots hold the name
-       (e.g. `SyntaxError`) and the message. A stored value, never an operation. */
-    name = JS_GetDOMExceptionName(ctx, err);
-    msg  = JS_GetDOMExceptionMessage(ctx, err);
-    if (JS_IsString(name)) ns = JS_ToCString(ctx, name);
-    if (JS_IsString(msg))  ms = JS_ToCString(ctx, msg);
-    if (ns && ms && *ms) n = snprintf(buf, outsz, "%s: %s", ns, ms);
-    else if (ns)         n = snprintf(buf, outsz, "%s", ns);
-    else {
-        what = JS_DiagCString(ctx, err, &owned);
-        /* A NULL gets a positive statement, never an empty one, because `result_page_error` drops an empty
-           description. A Symbol is the one cause nameable here (the only primitive whose ToString throws); an
-           allocation failure or a revoked Proxy is indistinguishable without reading the context's exception,
-           which is not this function's to read or clear, so the text claims neither. */
-        if (what)                  n = snprintf(buf, outsz, "%s", what);
-        else if (JS_IsSymbol(err)) n = snprintf(buf, outsz, "a Symbol was thrown");
-        else                       n = snprintf(buf, outsz, "a thrown value whose description this engine "
-                                                            "could not compose");
-    }
+    what = JS_DiagCString(ctx, err, &owned);
+    /* A NULL gets a positive statement, never an empty one, because `result_page_error` drops an empty
+       description. A Symbol is the one cause nameable here (the only primitive whose ToString throws); an
+       allocation failure or a revoked Proxy is indistinguishable without reading the context's exception,
+       which is not this function's to read or clear, so the text claims neither. */
+    if (what)                  n = snprintf(buf, outsz, "%s", what);
+    else if (JS_IsSymbol(err)) n = snprintf(buf, outsz, "a Symbol was thrown");
+    else                       n = snprintf(buf, outsz, "a thrown value whose description this engine "
+                                                        "could not compose");
     /* Where it threw. An Error keeps its stack in the [[ErrorData]] slot behind an accessor on Error.prototype,
        and calling the getter would run page code (Error.prepareStackTrace) outside any flow, so
        JS_GetErrorStackString reads the slot directly. */
@@ -295,12 +284,8 @@ void result_error_text(JSContext *ctx, JSValueConst err, char *out, size_t outsz
         snprintf(buf + n, outsz - (size_t)n, "  [%.*s%s%.*s]",
                  (int)(l1e - l1), l1, (l2e > l2 ? " <- " : ""), (int)(l2e - l2), l2);
     }
-    if (ns) JS_FreeCString(ctx, ns);
-    if (ms) JS_FreeCString(ctx, ms);
     if (ss) JS_FreeCString(ctx, ss);
     if (what) JS_DiagFreeCString(ctx, what, owned);
-    JS_FreeValue(ctx, name);
-    JS_FreeValue(ctx, msg);
     JS_FreeValue(ctx, stk);
 }
 /* Named residual: a thrown object is described by its kind, never its shape.
@@ -876,6 +861,8 @@ int result_wfq_json(JsonBuf *b) {
     }
     METRIC_SET(scan_next_runs, flow_scan_runs(FLOW_SCAN_NEXT));
     METRIC_SET(scan_next_weights, flow_scan_weights(FLOW_SCAN_NEXT));
+    METRIC_SET(seed_visits, solve_seed_visits());
+    METRIC_SET(seed_ready, solve_seed_ready());
     METRIC_SET(scan_rival_runs, flow_scan_runs(FLOW_SCAN_RIVAL));
     METRIC_SET(scan_rival_weights, flow_scan_weights(FLOW_SCAN_RIVAL));
     METRIC_SET(scan_other_runs, flow_scan_runs(FLOW_SCAN_OTHER));
@@ -1065,6 +1052,9 @@ int result_swap_json(JsonBuf *b) {
     long df = 0, dr = 0, dss = 0;
     long roa = 0, rog = 0, ros = 0, rod = 0;
     long ka[DOM_COW_KEYED_CLASSES], ko[DOM_COW_KEYED_CLASSES], kh[DOM_COW_KEYED_CLASSES], kp[DOM_COW_KEYED_CLASSES];
+    const CowSwapSample ss = cow_swap_sample();
+    const FlowTieSample ts = flow_tie_sample();
+    const EngineSwitchCensus sw = engine_switch_census();
     RenderingCensus rc;
     char asks[COW_STATE_KINDS_JSON_MAX], made[COW_STATE_KINDS_JSON_MAX];
     char *sites, *composing;
@@ -1086,6 +1076,11 @@ int result_swap_json(JsonBuf *b) {
     if (!composing) { free(sites); json_buf_lose(b); return 0; }
     json_buf_printf(b,
                  "{\"installs\":%ld,\"entries\":%ld,\"worst\":%ld,\"mean\":%.1f,"
+                 /* One install in 64 (cow.h's CowSwapSample), one dispatch in 1024 (flow.h's FlowTieSample), and what
+                    became of the member each switch left (engine.h's EngineSwitchCensus). */
+                 "\"sampledInstalls\":%ld,\"sampledEntries\":%ld,\"sampledSlots\":%ld,"
+                 "\"tiePicks\":%ld,\"tieLevel\":%ld,\"tieCost\":%ld,\"tieLeast\":%ld,"
+                 "\"leftEnded\":%ld,\"leftWaiting\":%ld,\"leftUnseated\":%ld,\"leftUnseatedForked\":%ld,\"turnsRepeated\":%ld,"
                  /* Retention, which the cost rows are blind to: gauges of the live frozen chains
                     (`g_seg_live`/`g_seg_entries_live`), falling whenever a segment is released — a few flows
                     holding tens of thousands of segments is a lifetime bug that reads healthy above. */
@@ -1129,7 +1124,7 @@ int result_swap_json(JsonBuf *b) {
                  /* The declines by arm (core/rendering/rendering.h's RenderingCensus), lifetime counts whose sum
                     with the grants is at least the asks; and for step 1's declines, the documents its walk set
                     aside by clause and the declines that found no navigable at all. */
-                 "\"renderingDeclinedNoOpportunity\":%ld,\"renderingDeclinedFrameAhead\":%ld,"
+                 "\"renderingDeclinedNoOpportunity\":%ld,"
                  "\"renderingDeclinedTimerFirst\":%ld,\"renderingDeclinedReplyOwed\":%ld,"
                  "\"renderingStep1NoNavigable\":%ld,\"renderingStep1Hidden\":%ld,"
                  "\"renderingStep1RenderBlocked\":%ld,\"renderingStep1NoWork\":%ld,"
@@ -1155,12 +1150,13 @@ int result_swap_json(JsonBuf *b) {
                  "\"cowStateAsks\":%s,\"cowStateMade\":%s,\"cowHostRecAsksBySite\":%s,"
                  /* Slots captured on a composing class's object, by class: cow_composing_json. */
                  "\"cowComposingCaptures\":%s}",
-                 sc, st, sm, sc ? (double)st / (double)sc : 0.0, hs, he, ds, de,
+                 sc, st, sm, sc ? (double)st / (double)sc : 0.0, ss.installs, ss.entries, ss.slots,
+                 ts.picks, ts.level, ts.cost, ts.least, sw.ended, sw.waiting, sw.unseated, sw.unseated_forked, sw.turns_repeated, hs, he, ds, de,
                  dw, dsi, du, dn, df, dr, dss,
                  ka[0], ko[0], kh[0], kp[0], ka[1], ko[1], kh[1], kp[1],
                  ka[2], ko[2], kh[2], kp[2], ka[3], ko[3], kh[3], kp[3],
                  roa, rog, ros, rod,
-                 rc.declines[RENDERING_DECLINE_NO_OPPORTUNITY], rc.declines[RENDERING_DECLINE_FRAME_AHEAD],
+                 rc.declines[RENDERING_DECLINE_NO_OPPORTUNITY],
                  rc.declines[RENDERING_DECLINE_TIMER_FIRST], rc.declines[RENDERING_DECLINE_REPLY_OWED],
                  rc.step1_no_navigable, rc.step1_hidden, rc.step1_render_blocked, rc.step1_no_work,
                  gc, gm, ac, am, agc, agm, asks, made, sites, composing);
@@ -1823,6 +1819,7 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(host_answers_extra, e.host_answers_extra);
     METRIC_SET(answer_standbys, e.answer_standbys);
     METRIC_SET(answer_standbys_retired, e.answer_standbys_retired);
+    METRIC_SET(drive_rows_retired, e.drive_rows_retired);
     METRIC_SET(cands_contradicted, e.cands_contradicted);
     METRIC_SET(cands_measured, e.cands_measured);
     METRIC_SET(perform_exhausted, e.perform_exhausted);
@@ -2376,6 +2373,8 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     JsonBuf gaps = JSON_BUF_AT_REST;
     /* …and what the records' paths assumed, which they name by number (solver/endpoint.h). */
     JsonBuf facts = JSON_BUF_AT_REST, sets = JSON_BUF_AT_REST;
+    /* …and the name and place of each driven function a record's value names (solver/driven_function.h). */
+    JsonBuf driven = JSON_BUF_AT_REST;
     SourceCutCensus cuts = source_cut_census();
     /* No `probeResults` surface: a probe answer is the reply to a deliberately malformed request, which this
        engine cannot make (its only network edge is the pending register, and the host performs a GET through
@@ -2413,6 +2412,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
     ok &= quantum_json(&quantum);
     ok &= novelty_json(&novelty);
     ok &= gap_report_json(&gaps);
+    if (ok) ok &= driven_functions_json(&driven, (const JsonBuf *const[]){ &eps, &facts, &sinks, &posts }, 4);
     /* The census objects, borrowed from `c` when the host has just composed them for its census lines. */
     const JsonBuf *wfqp = c ? &c->wfq : &wfq;
     const JsonBuf *coldp = c ? &c->cold : &cold;
@@ -2426,7 +2426,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         json_buf_free(&env); json_buf_free(&observed);
         json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
         json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
-        json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
+        json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps); json_buf_free(&driven);
         json_buf_lose(doc);
         return 0;
     }
@@ -2517,7 +2517,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         {
             const JsonBuf *const pieces[] = { &facts, &sets, &eps, &sinks, &refires, &errs, &errsRetracted,
                                               &errsExplored, &posts, &env,
-                                              &observed, &gaps,
+                                              &observed, &driven, &gaps,
                                               &scensus, &layoutm, &concolicm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
                                               &absent, &splits, &left, &novelty, &quantum };
         json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"facts\":%s,\"sets\":%s,\"fetchCallSites\":%s,"
@@ -2535,6 +2535,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"routedPosts\":%s,"
                              "\"environment\":%s,"
                              "\"observedWorld\":%s,"
+                             "\"drivenFunctions\":%s,"
                              "\"_instanceGaps\":%s,"
                              /* `_switches` is not `_unitsDone`'s denominator. A switch is counted only where the
                                 pick returns a different member (engine.c, beside flow_credit_pick); a unit at
@@ -2667,7 +2668,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
                              "\"_novelty\":%s,"
                              "\"_quantum\":%s,\"_parkRecords\":%ld,\"_parkBytes\":%lld,\"_parkLeft\":%ld,\"_parkMembers\":%ld,\"_parkBlocksSpilled\":%ld,"
                              "\"_parkFunded\":%ld,\"_parkUnfunded\":%ld,\"_parkWhy\":\"%s\"}",
-                     JSON_BUF_PIECE, JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
@@ -2715,6 +2716,6 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c, Resu
         json_buf_free(&env); json_buf_free(&observed);
     json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
     json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent); json_buf_free(&splits); json_buf_free(&left);
-    json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
+    json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps); json_buf_free(&driven);
     return !doc->lost;
 }

@@ -32,6 +32,9 @@ typedef enum {
     CSS_COMPUTED_SHAPE_ALIGN,
     /* css-text-3 §4.2 "Tab Character Size: the tab-size property": "the specified number or absolute length" */
     CSS_COMPUTED_SHAPE_TAB_SIZE,
+    /* css-text-4 §9.1 "First Line Indentation: the text-indent property": "computed
+       <length-percentage> value, plus any specified keywords", a CssTextIndent */
+    CSS_COMPUTED_SHAPE_TEXT_INDENT,
     /* CSS Color 4 §15's computed `<color>`: a colour, or the keyword `currentcolor`, a `CssStyleColor` */
     CSS_COMPUTED_SHAPE_COLOR,
     /* css-grid-1 §8.3's "specified keyword, identifier, and/or integer": a CssGridLine (core/css/css_grid_placement.h) */
@@ -105,9 +108,14 @@ typedef enum {
     X(COLUMN_HEIGHT,       "column-height",       LXB_CSS_PROPERTY_COLUMN_HEIGHT,  LENGTH, NON_NEGATIVE, COLUMN_SIZE) \
     X(LETTER_SPACING,      "letter-spacing",      LXB_CSS_PROPERTY_LETTER_SPACING, LENGTH, ALL, TEXT_SPACING)     \
     X(WORD_SPACING,        "word-spacing",        LXB_CSS_PROPERTY_WORD_SPACING,   LENGTH, ALL, TEXT_SPACING)     \
+    X(TEXT_DECORATION_THICKNESS, "text-decoration-thickness", LXB_CSS_PROPERTY_TEXT_DECORATION_THICKNESS, LENGTH, ALL, \
+      TEXT_DECORATION_THICKNESS) \
+    X(TEXT_UNDERLINE_OFFSET, "text-underline-offset", LXB_CSS_PROPERTY_TEXT_UNDERLINE_OFFSET, LENGTH, ALL, \
+      TEXT_UNDERLINE_OFFSET) \
     X(LINE_HEIGHT,         "line-height",         LXB_CSS_PROPERTY_LINE_HEIGHT,    LINE_HEIGHT, NON_NEGATIVE, NONE) \
     X(BORDER_SPACING,      "border-spacing",      LXB_CSS_PROPERTY__UNDEF,         BORDER_SPACING, NON_NEGATIVE, NONE) \
     X(TAB_SIZE,            "tab-size",            LXB_CSS_PROPERTY_TAB_SIZE,       TAB_SIZE, NON_NEGATIVE, NONE)  \
+    X(TEXT_INDENT,         "text-indent",         LXB_CSS_PROPERTY_TEXT_INDENT,    TEXT_INDENT, ALL, NONE)        \
     X(POSITION,            "position",            LXB_CSS_PROPERTY_POSITION,       KEYWORD, ALL, POSITION)        \
     X(DISPLAY,             "display",             LXB_CSS_PROPERTY_DISPLAY,        DISPLAY, ALL, DISPLAY)         \
     X(BOX_SIZING,          "box-sizing",          LXB_CSS_PROPERTY_BOX_SIZING,     KEYWORD, ALL, BOX_SIZING)      \
@@ -145,6 +153,16 @@ typedef enum {
     X(LINE_BREAK,          "line-break",          LXB_CSS_PROPERTY_LINE_BREAK,     KEYWORD, ALL, LINE_BREAK)      \
     X(HYPHENS,             "hyphens",             LXB_CSS_PROPERTY_HYPHENS,        KEYWORD, ALL, HYPHENS)         \
     X(OVERFLOW_WRAP,       "overflow-wrap",       LXB_CSS_PROPERTY_OVERFLOW_WRAP,  KEYWORD, ALL, OVERFLOW_WRAP)   \
+    X(WHITE_SPACE_COLLAPSE, "white-space-collapse", LXB_CSS_PROPERTY_WHITE_SPACE_COLLAPSE, KEYWORD, ALL, WHITE_SPACE_COLLAPSE) \
+    X(TEXT_WRAP_MODE,      "text-wrap-mode",      LXB_CSS_PROPERTY_TEXT_WRAP_MODE, KEYWORD, ALL, TEXT_WRAP_MODE)  \
+    X(TEXT_WRAP_STYLE,     "text-wrap-style",     LXB_CSS_PROPERTY_TEXT_WRAP_STYLE, KEYWORD, ALL, TEXT_WRAP_STYLE) \
+    X(TEXT_JUSTIFY,        "text-justify",        LXB_CSS_PROPERTY_TEXT_JUSTIFY,   KEYWORD, ALL, TEXT_JUSTIFY)    \
+    X(TEXT_DECORATION_SKIP_INK, "text-decoration-skip-ink", LXB_CSS_PROPERTY_TEXT_DECORATION_SKIP_INK, KEYWORD, ALL, \
+      TEXT_DECORATION_SKIP_INK) \
+    X(WEBKIT_BOX_ORIENT,   "-webkit-box-orient",  LXB_CSS_PROPERTY__WEBKIT_BOX_ORIENT, KEYWORD, ALL, WEBKIT_BOX_ORIENT) \
+    X(WEBKIT_BOX_DIRECTION, "-webkit-box-direction", LXB_CSS_PROPERTY__WEBKIT_BOX_DIRECTION, KEYWORD, ALL, WEBKIT_BOX_DIRECTION) \
+    X(WEBKIT_BOX_ALIGN,    "-webkit-box-align",   LXB_CSS_PROPERTY__WEBKIT_BOX_ALIGN, KEYWORD, ALL, WEBKIT_BOX_ALIGN) \
+    X(WEBKIT_BOX_PACK,     "-webkit-box-pack",    LXB_CSS_PROPERTY__WEBKIT_BOX_PACK, KEYWORD, ALL, WEBKIT_BOX_PACK) \
     X(OVERFLOW_X,          "overflow-x",          LXB_CSS_PROPERTY_OVERFLOW_X,     KEYWORD, ALL, OVERFLOW)        \
     X(OVERFLOW_Y,          "overflow-y",          LXB_CSS_PROPERTY_OVERFLOW_Y,     KEYWORD, ALL, OVERFLOW)        \
     X(ALIGN_CONTENT,       "align-content",       LXB_CSS_PROPERTY_ALIGN_CONTENT,  ALIGN, ALL, NONE)              \
@@ -181,9 +199,12 @@ typedef enum {
  * its arm of css_computed_value.c's derivation. */
 #define CSS_PROPERTY_TEXT_LIST(X)                                                                     \
     X(FLOAT,               "float",               LXB_CSS_PROPERTY_FLOAT,          TEXT, ALL, UNTYPED)            \
-    X(WHITE_SPACE,         "white-space",         LXB_CSS_PROPERTY_WHITE_SPACE,    TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN,          "text-align",          LXB_CSS_PROPERTY_TEXT_ALIGN,     TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN_LAST,     "text-align-last",     LXB_CSS_PROPERTY_TEXT_ALIGN_LAST, TEXT, ALL, UNTYPED)            \
+    X(WEBKIT_LINE_CLAMP,   "-webkit-line-clamp",  LXB_CSS_PROPERTY__WEBKIT_LINE_CLAMP, TEXT, ALL, UNTYPED)         \
+    X(WEBKIT_BOX_FLEX,     "-webkit-box-flex",    LXB_CSS_PROPERTY__WEBKIT_BOX_FLEX, TEXT, ALL, UNTYPED)           \
+    X(WEBKIT_BOX_ORDINAL_GROUP, "-webkit-box-ordinal-group", LXB_CSS_PROPERTY__WEBKIT_BOX_ORDINAL_GROUP, TEXT, ALL, UNTYPED) \
+    X(TEXT_OVERFLOW,       "text-overflow",       LXB_CSS_PROPERTY_TEXT_OVERFLOW,  TEXT, ALL, UNTYPED)            \
     X(CONTAIN,             "contain",             LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(WILL_CHANGE,         "will-change",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(CONTAINER_TYPE,      "container-type",      LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
@@ -200,6 +221,7 @@ typedef enum {
     X(BORDER_LEFT_COLOR,   "border-left-color",   LXB_CSS_PROPERTY_BORDER_LEFT_COLOR, COLOR, ALL, UNTYPED)        \
     X(OUTLINE_COLOR,       "outline-color",       LXB_CSS_PROPERTY_OUTLINE_COLOR,  COLOR, ALL, UNTYPED)           \
     X(TEXT_DECORATION_COLOR, "text-decoration-color", LXB_CSS_PROPERTY_TEXT_DECORATION_COLOR, COLOR, ALL, UNTYPED) \
+    X(WEBKIT_TEXT_FILL_COLOR, "-webkit-text-fill-color", LXB_CSS_PROPERTY__WEBKIT_TEXT_FILL_COLOR, COLOR, ALL, UNTYPED) \
     X(FILL,                "fill",                LXB_CSS_PROPERTY_FILL,           TEXT, ALL, UNTYPED)            \
     X(FILL_RULE,           "fill-rule",           LXB_CSS_PROPERTY_FILL_RULE,      TEXT, ALL, UNTYPED)            \
     X(FILL_OPACITY,        "fill-opacity",        LXB_CSS_PROPERTY_FILL_OPACITY,   TEXT, ALL, UNTYPED)            \
@@ -249,6 +271,7 @@ typedef enum {
     X(ANIMATION_PLAY_STATE,      "animation-play-state",      LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_DELAY,           "animation-delay",           LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(ANIMATION_FILL_MODE,       "animation-fill-mode",       LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
+    X(ANIMATION_COMPOSITION,     "animation-composition",     LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(TRANSITION_PROPERTY,        "transition-property",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(TRANSITION_DURATION,        "transition-duration",        LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
     X(TRANSITION_TIMING_FUNCTION, "transition-timing-function", LXB_CSS_PROPERTY__UNDEF, TEXT, ALL, UNTYPED) \
@@ -294,6 +317,25 @@ void css_property_id_init(void);
 
 /* The row `name` names, or CSS_PROPERTY_INVALID. One hash probe and one string compare. */
 CssPropertyId css_property_id_of(const char *name);
+
+/* The row of a name a caller asks a computed value of: `name` must have one, which is always checked, since the id indexes
+   the rows. */
+CssPropertyId css_property_id_asked(const char *name);
+
+/* The row a string literal names, found by the compiler: each comparison folds, so a call site costs a constant. A literal
+   no row has does not compile. */
+CssPropertyId css_property_literal_has_no_row(void)
+    __attribute__((error("this property has no row in core/css/css_property_id.h: build its computed value there")));
+static inline __attribute__((always_inline)) CssPropertyId css_property_id_literal(const char *name)
+{
+#define CSS_PROPERTY_LITERAL_ROW(id, row, lxb, shape, range, keywords) \
+    if (__builtin_strcmp(name, row) == 0) return CSS_PROPERTY_##id;
+    CSS_PROPERTY_LIST(CSS_PROPERTY_LITERAL_ROW)
+#undef CSS_PROPERTY_LITERAL_ROW
+    return css_property_literal_has_no_row();
+}
+#define CSS_PROPERTY_ID_OF(name) \
+    __builtin_choose_expr(__builtin_constant_p(name), css_property_id_literal(name), css_property_id_asked(name))
 
 /* A row's name, shape, range and keyword set. `id` must be a row. */
 const char *css_property_name(CssPropertyId id);

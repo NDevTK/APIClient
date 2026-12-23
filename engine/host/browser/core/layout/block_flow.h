@@ -344,6 +344,14 @@ bool block_flow_child_breaks_inline_box(lxb_dom_element_t *parent, BoxTreeChild 
    that skipped the question there would be a second box list that happens to agree, and is free to stop. */
 bool block_flow_run_generates_box(lxb_dom_element_t *el, BlockFlowRun run);
 
+/* Whether the run's first line is the first formatted line of a block container (css-pseudo-4 §2.1.1 "Finding the
+   First Formatted Line"): the start of `el`'s content, or a flex or grid container's run, each of which is an anonymous
+   block container of its own (css-flexbox-1 §4 "Flex Items").
+   Named residual. Not covered: the run after a fieldset's rendered legend, which HTML §15.3.12 "The fieldset and legend
+   elements" puts in an anonymous content box. Next diff builds: that box. Absence shows as: `text-indent` missing from
+   text that follows a legend directly. */
+bool block_flow_run_is_first(lxb_dom_element_t *el, BlockFlowRun run);
+
 /* CSS 2.2 §9.4.2's condition over `el`'s whole content: "an inline formatting context is established by a block
    container box that contains no block-level boxes". It names the one shape of §9.4.2's context that has an
    element; a mixed container answers false, since its runs are §9.2.1.1's anonymous block boxes. It is exported
@@ -547,6 +555,11 @@ bool block_flow_table_wrapper_height_ask(lxb_dom_element_t *table, CssPx *out);
    height, so a flex or grid container can read them while it sizes that box (css-flexbox-1 §4 "Flex Items").
    `table` must generate a table wrapper box (asserted). */
 void block_flow_table_caption_extents(lxb_dom_element_t *table, CssPx *above, CssPx *below);
+/* What the captions of `el`, any box, add to its table box's height: zero for one with no table wrapper. Chrome
+   159.0.8154.112 measures the wrapper where CSSOM View and CSSOM §9 name the table's own box, in `clientHeight`,
+   `scrollHeight` and the resolved `height`. The ask is false ("not yet") as above. */
+bool block_flow_table_captions_height_ask(lxb_dom_element_t *el, CssPx *out);
+CssPx block_flow_table_captions_height(lxb_dom_element_t *el);
 /* The same extents without a drive of its own: false ("not yet") when a caption's box deferred, with both
    unwritten. */
 bool block_flow_table_caption_extents_ask(lxb_dom_element_t *table, CssPx *above, CssPx *below);

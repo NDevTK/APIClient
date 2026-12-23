@@ -38,7 +38,9 @@ void text_run_measure_init(TextRunMeasure *m)
     m->count = 0;
     m->capacity = 0;
     m->in_white_space_run = false;
+    m->has_tab = false;
     m->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
+    m->indent = (TextRunIndent){ .size = css_px(0.0) };
     m->actions = NULL;
     m->item_of_cp = NULL;
     m->ncps = 0;
@@ -96,7 +98,7 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
     it->style = style;
     it->cp = 0;
     it->face = FONT_ID_NONE;
-    it->synthetic_bold = false;
+    it->synthesis = (FontSynthesis){ false, false };
     it->advance = css_px(0.0);
     it->seg = TEXT_RUN_NO_SEG;
     it->level = 0;
@@ -135,7 +137,8 @@ static void tr_append(TextRunMeasure *m, uint32_t cp, TextRunText *t, uint32_t o
     if (m->web_faces != NULL && space != TEXT_RUN_SPACE_COLLAPSIBLE)
         css_font_selector_walk_character(m->web_faces, cp);
     c->cp = cp;
-    c->face = font_matching_font_for_character(&m->faces, cp, &c->synthetic_bold);
+    if (cp == 0x0009) m->has_tab = true;
+    c->face = font_matching_font_for_character(&m->faces, cp, &c->synthesis);
     if (!t->language_known && line_break_reads_language(cp)) {
         size_t n;
         const char *lang = element_style_locale(style, &n);
@@ -875,12 +878,18 @@ static void tr_end_close(const TextRunMeasure *m, TextRunLineEnd *e)
     e->pend_lo = e->end;
 }
 
-/* Character `i` joins the open run, or opens one in another item run. A preserved tab is in no shape run, so
-   every advance before it is settled and its tab stop is measured from where it begins. */
+/* Character `i` joins the open run, or opens one in another item run. A preserved tab is an item run of its own, whose tab
+   stop is measured from where the snapped run before it ends. */
 static void tr_end_add_char(const TextRunMeasure *m, TextRunLineEnd *e, size_t i)
 {
     const TextRunItem *c = tr_char_at(m, i);
 
+    if (c->cp == 0x0009) {
+        tr_end_close(m, e);
+        css_px_sum_add(&e->closed, tr_snapped_width(tr_tab_advance(c->style, css_px_sum_value(&e->closed))));
+        e->pend_lo = e->end = i + 1;
+        return;
+    }
     if (e->run_seg != c->seg) {
         tr_end_close(m, e);
         e->run_seg = c->seg;
@@ -888,15 +897,6 @@ static void tr_end_add_char(const TextRunMeasure *m, TextRunLineEnd *e, size_t i
     }
     DCHECKF(e->end == i, "item %zu joined a shaping run that ends at item %zu, so a character between them is "
             "on the line and in no run", i, e->end);
-    if (c->cp == 0x0009) {
-        tr_end_settle(m, e, i);
-        DCHECKF(e->pend_lo == i, "a tab at item %zu follows an unsettled advance at item %zu, but no shape run "
-                "holds a tab, so the run before it ended", i, e->pend_lo);
-        css_px_sum_add(&e->run, tr_tab_advance(c->style, css_px_add(css_px_sum_value(&e->closed),
-                                                                   css_px_sum_value(&e->run))));
-        e->pend_lo = e->end = i + 1;
-        return;
-    }
     e->end = i + 1;
     tr_end_settle(m, e, i + 1);
 }
@@ -919,21 +919,61 @@ static CssPx tr_end_size(const TextRunMeasure *m, const TextRunLineEnd *e, size_
                       tr_snapped_width(css_px_add(css_px_sum_value(&e->run), tr_end_pending(m, e, cut))));
 }
 
-/* The same size as a number alone, for a comparison that interns no form. */
+/* `tr_end_offset` as a number alone, which interns no form. */
+static double tr_end_offset_px(const TextRunMeasure *m, const TextRunLineEnd *e, size_t kend)
+{
+    return e->closed.v.px + e->run.v.px + tr_end_pending(m, e, kend).px;
+}
+
+/* `tr_end_size` as a number alone, for a comparison that interns no form. */
 static double tr_end_size_px(const TextRunMeasure *m, const TextRunLineEnd *e, size_t cut)
 {
     if (e->run_seg == TEXT_RUN_NO_SEG) return e->closed.v.px;
     return e->closed.v.px + tr_snapped_px(e->run.v.px + tr_end_pending(m, e, cut).px);
 }
 
-static void tr_line_sum_open(TextRunLineSum *s, size_t lo)
+/* Whether item boundary `at` stands after a forced line break, the edges, floats and placeholders between them aside. */
+static bool tr_after_forced_break(const TextRunMeasure *m, size_t at)
+{
+    const TextRunItem *last;
+    LineBreakClass c;
+
+    while (at > 0 && !tr_kind_has_code_point(m->items[at - 1].kind)) at--;
+    if (at == 0) return false;
+    last = &m->items[at - 1];
+    c = line_break_class_of(last->cp);
+    return last->kind == TEXT_RUN_ITEM_FORCED_BREAK ||
+           (last->kind == TEXT_RUN_ITEM_CHAR && (c == LB_CLASS_BK || c == LB_CLASS_NL));
+}
+
+/* css-text-4 §9.1 "First Line Indentation: the text-indent property"'s space before the line that opens at item `lo`:
+   on "the first formatted line of a block container", with `each-line` also on "each line after a forced line break
+   (but not lines after a soft wrap break)", and `hanging` "Inverts which lines are affected". */
+static CssPx tr_line_indent(const TextRunMeasure *m, size_t lo)
+{
+    const TextRunIndent *t = &m->indent;
+    bool affected = lo == 0 && t->first;
+
+    if (t->size.px == 0.0 && t->size.env == CSS_ENV_NONE) return t->size;
+    if (t->each_line && lo > 0) affected = tr_after_forced_break(m, lo);
+    return affected != t->hanging ? t->size : css_px(0.0);
+}
+
+/* The indent is "a margin applied to the start edge of the line box", so every size and position on the line has it. */
+static void tr_line_sum_open_at(TextRunLineSum *s, size_t lo, CssPx indent)
 {
     s->lo = lo;
     s->at = lo;
     s->content = false;
     tr_end_open(&s->sum, lo);
-    tr_end_open(&s->hung, lo);
-    tr_end_open(&s->size, lo);
+    css_px_sum_add(&s->sum.closed, indent);
+    s->hung = s->sum;
+    s->size = s->sum;
+}
+
+static void tr_line_sum_open(const TextRunMeasure *m, TextRunLineSum *s, size_t lo)
+{
+    tr_line_sum_open_at(s, lo, tr_line_indent(m, lo));
 }
 
 /* Add item `s->at` to the line. A sized item closes the open run and is summed wherever it lands; a forced
@@ -1030,7 +1070,7 @@ static CssPx tr_line_prefix_of(const TextRunMeasure *m, const TextRunLineSum *s,
 
     if (upto > keep_hi) return *raw = tr_end_size(m, &s->hung, hi);
     *raw = tr_end_offset(m, &s->sum, hi);
-    continues = upto < keep_hi && m->items[upto].kind == TEXT_RUN_ITEM_CHAR &&
+    continues = upto < keep_hi && m->items[upto].kind == TEXT_RUN_ITEM_CHAR && m->items[upto].cp != 0x0009 &&
                 m->items[upto].seg == s->sum.run_seg;
     return continues ? *raw : tr_end_size(m, &s->sum, hi);
 }
@@ -1046,7 +1086,7 @@ static CssPx tr_line_prefix(const TextRunMeasure *m, size_t lo, size_t hi, size_
            "css-text-3 §4.1.2's per-line sum was asked for a prefix that ends outside the line it is a prefix "
            "of. The trim range is the line's, so a bound past `hi` would sum items §4.1.2 never looked at and "
            "a bound before `lo` would sum a negative span");
-    tr_line_sum_open(&s, lo);
+    tr_line_sum_open(m, &s, lo);
     tr_line_sum_to(m, &s, upto, basis);
     return tr_line_prefix_of(m, &s, tr_line_keep_hi(m, lo, hi), hi, &raw);
 }
@@ -1058,7 +1098,7 @@ static CssPx tr_line_size(const TextRunMeasure *m, size_t lo, size_t hi, TextRun
     TextRunLineSum s;
 
     DCHECK(lo <= hi && hi <= m->count, "a line was measured over a range that is not inside the collected run");
-    tr_line_sum_open(&s, lo);
+    tr_line_sum_open(m, &s, lo);
     tr_line_sum_to(m, &s, hi, basis);
     return tr_line_sum_size(m, &s);
 }
@@ -1240,9 +1280,7 @@ static bool tr_begins_cluster(const TextRunMeasure *m, size_t i)
     return it->kind != TEXT_RUN_ITEM_CHAR || it->cp == 0x0009 || it->glyph_n > 0;
 }
 
-/* The hyphen of the U+00AD at item `i`: U+2010, or U+002D where the first available font has none (css-text-4 §6.3.2
-   "Hyphens: the hyphenate-character property"'s `auto`, as Blink's ComputedStyle::HyphenString reads it), shaped alone
-   in its box's direction with no spacing. A run of them in one box shares its glyphs. */
+/* The hyphen of the U+00AD at item `i`. A run of them in one box shares its glyphs. */
 static void tr_add_hyphen(TextRunMeasure *m, size_t i)
 {
     lxb_dom_element_t *style = m->items[i].style;
@@ -1257,43 +1295,10 @@ static void tr_add_hyphen(TextRunMeasure *m, size_t i)
         m->hyphens_cap = cap;
     }
     h = &m->hyphens[m->nhyphens++];
-    if (m->nhyphens > 1 && m->items[h[-1].item].style == style) {
-        *h = h[-1];
-        h->item = i;
-        return;
-    }
-    {
-        FontFallbackList faces;
-        HarfBuzzShapeRequest q;
-        hb_feature_t *features;
-        HarfBuzzGlyph *g;
-        CssPx size = css_font_size_px(style);
-        uint32_t cp = 0x2010;
-        int64_t units = 0;
-        size_t n, j;
-
-        css_font_fallback_list(style, &faces);
-        if (!open_type_metrics_covers(font_data_metrics(font_matching_first_available(&faces)), cp)) cp = 0x002D;
-        h->item = i;
-        h->face = font_matching_font_for_character(&faces, cp, &h->synthetic_bold);
-        font_fallback_list_free(&faces);
-        q.face = h->face;
-        q.font_size_px = size.px;
-        q.script = USCRIPT_COMMON;
-        q.rtl = css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL);
-        q.features = features = font_features_of(style, CSS_KEYWORD_NORMAL, &q.feature_count);
-        q.map = SMALL_CAPS_KEEP_CASE;
-        q.case_locale = "";
-        n = harfbuzz_shaper_shape(&q, &cp, 1, 0, 1, &g);
-        lexbor_free(features);
-        h->glyph_lo = (uint32_t)m->nglyphs;
-        h->glyph_n = (uint32_t)n;
-        tr_append_glyphs(m, g, n);
-        for (j = 0; j < n; j++) units += g[j].x_advance;
-        free(g);
-        h->width = size.px == 0.0 ? css_px(0.0)
-                                  : tr_snapped_width(css_px_scale(size, ((double)units / 65536.0) / size.px));
-    }
+    h->item = i;
+    h->owns = m->nhyphens == 1 || m->items[h[-1].item].style != style;
+    if (h->owns) shaped_string_hyphen(style, &h->text);
+    else h->text = h[-1].text;
 }
 
 /* Item `i`'s hyphen, or NULL where no line shows one after it. */
@@ -1318,7 +1323,11 @@ static void tr_style_tailor_at(TextRunMeasure *m, size_t i)
     size_t left = m->item_of_cp[i - 1], right = m->item_of_cp[i];
     const TextRunItem *l = &m->items[left], *r = &m->items[right];
 
-    if (l->kind != TEXT_RUN_ITEM_CHAR || r->kind != TEXT_RUN_ITEM_CHAR) return;
+    if (l->kind != TEXT_RUN_ITEM_CHAR) return;
+    if (r->kind != TEXT_RUN_ITEM_CHAR) {
+        if (m->actions[i] == LINE_BREAK_OPPORTUNITY && l->cp == 0x00AD && l->breaks.soft_hyphens) tr_add_hyphen(m, left);
+        return;
+    }
     m->actions[i] = line_break_tailor(&l->breaks, m->cps, m->ncps, i, m->actions[i]);
     if (m->actions[i] == LINE_BREAK_MANDATORY) return;
     if (!tr_begins_cluster(m, right)) {
@@ -1335,9 +1344,11 @@ static void tr_style_tailor_at(TextRunMeasure *m, size_t i)
    size (e.g. due to the use of negative margins) the effective max-content size is floored by the min-content
    size." A negative margin box (an atomic inline's, or an inline box edge) lowers a max-content line's sum and
    not the widest min-content segment, so the floor is live on page input. Both answers are maxima over lines
-   from text_run_measure_init's zero, so a line of negative extent answers zero. */
+   from text_run_measure_init's zero, so a line of negative extent answers zero. Under a negative `text-indent` the smaller
+   answer is both, as in Chrome 159.0.8154.112: a float around `one two` indented by -300px is 0px wide. */
 static void tr_floor_max_content(TextRunMeasure *m)
 {
+    if (m->indent.size.px < 0.0) m->min_content = css_px_min(m->min_content, m->max_content);
     m->max_content = css_px_max(m->max_content, m->min_content);
 }
 
@@ -1354,6 +1365,23 @@ typedef enum {
     TR_PREP_TAILOR,      /* css-text-4 §6's properties, css-text-3 §5.5's U+00A0 and §3's preserved white space */
     TR_PREP_WALK         /* §2.1's walk */
 } TrPrep;
+
+void text_run_measure_set_indent(TextRunMeasure *m, CssTextIndent indent, bool first, CssPx basis)
+{
+    DCHECK(m != NULL && !m->released, "a line indent was set on no measurement, or on a released one");
+    DCHECK(m->indent.size.px == 0.0 && m->indent.size.env == CSS_ENV_NONE,
+           "a measurement's line indent was set twice, so its lines are summed at two different starts");
+    m->indent.size = indent.length.kind == CSS_LENGTH_ABSOLUTE ? indent.length.px
+                                                               : css_length_resolve_pct(indent.length, basis);
+    m->indent.first = first;
+    m->indent.hanging = indent.hanging;
+    m->indent.each_line = indent.each_line;
+}
+
+CssPx text_run_measure_line_content(const TextRunMeasure *m, TextRunLine line)
+{
+    return css_px_sub(line.size, tr_line_indent(m, line.from));
+}
 
 void text_run_measure_finish_begin(TextRunMeasure *m)
 {
@@ -1438,8 +1466,8 @@ static void tr_bidi_paragraph_step(TextRunMeasure *m)
 }
 
 /* Item `i`'s item run and shape run, given its code point `k`'s script and level. A character continues the
-   previous item's item run when that is a character of the same element, script and level, and its shape run
-   when it also has the same face, drawn alike (Blink's font run is one SimpleFontData), in the same case run of
+   previous item's item run when that is a character of the same element and level, and its shape run when it also
+   has the same script and face, drawn alike (Blink's font run is one SimpleFontData), in the same case run of
    `font-variant-caps`, and neither is a tab. */
 static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
 {
@@ -1449,13 +1477,13 @@ static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
     bool joins, has_upper = false;
     CssKeyword caps;
 
-    if (p != NULL && p->style == c->style && m->scripts[k - 1] == m->scripts[k] && m->levels[k - 1] == m->levels[k])
+    if (p != NULL && p->style == c->style && m->levels[k - 1] == m->levels[k])
         c->seg = p->seg;
     else
         c->seg = m->nsegs++;
     if (c->cp == 0x0009) return;
-    joins = p != NULL && p->cp != 0x0009 && p->seg == c->seg && p->face == c->face &&
-            p->synthetic_bold == c->synthetic_bold;
+    joins = p != NULL && p->cp != 0x0009 && p->seg == c->seg && m->scripts[k - 1] == m->scripts[k] &&
+            p->face == c->face && font_synthesis_same(p->synthesis, c->synthesis);
     caps = css_computed_keyword(c->style, "font-variant-caps");
     if (caps != CSS_KEYWORD_NORMAL) {
         has_upper = small_caps_has_upper(c->cp, joins && m->shapes[p->shape].has_upper);
@@ -1527,8 +1555,8 @@ static void tr_prep_step(TextRunMeasure *m)
                nowhere to break, so there is one line and both of css-sizing-3 §2.1's answers are its size,
                independent of any width. `splits` stays false, which tells the fill's caller it has no available
                width to derive. */
-            tr_line_sum_open(&m->max_line, 0);
-            tr_line_sum_open(&m->min_line, 0);
+            tr_line_sum_open(m, &m->max_line, 0);
+            tr_line_sum_open(m, &m->min_line, 0);
             m->prep = TR_PREP_EDGES;
             return;
         }
@@ -1634,8 +1662,8 @@ static void tr_prep_step(TextRunMeasure *m)
         }
         if (m->cursor < m->ncps) return;
         m->walk = 1;
-        tr_line_sum_open(&m->max_line, 0);
-        tr_line_sum_open(&m->min_line, 0);
+        tr_line_sum_open(m, &m->max_line, 0);
+        tr_line_sum_open(m, &m->min_line, 0);
         m->prep = TR_PREP_WALK;
         return;
     case TR_PREP_WALK:
@@ -1723,14 +1751,16 @@ void text_run_measure_finish_step(TextRunMeasure *m)
     }
     if (forced) {
         m->max_content = css_px_max(m->max_content, tr_line_sum_hung_size(m, &m->max_line));
-        tr_line_sum_open(&m->max_line, at);
+        tr_line_sum_open(m, &m->max_line, at);
     }
     if (forced || soft) {
         const TextRunHyphen *h = tr_hyphen_of(m, m->item_of_cp[i - 1]);
         CssPx size = tr_line_sum_size(m, &m->min_line);
 
-        m->min_content = css_px_max(m->min_content, h != NULL ? css_px_add(size, h->width) : size);
-        tr_line_sum_open(&m->min_line, at);
+        m->min_content = css_px_max(m->min_content, h != NULL ? css_px_add(size, h->text.width) : size);
+        /* A `hanging` indent does not widen a line a soft wrap opens, as in Chrome 159.0.8154.112: `one two` hanging by 30px
+           is 26.7px wide at min-content. */
+        tr_line_sum_open_at(&m->min_line, at, forced ? tr_line_indent(m, at) : css_px(0.0));
     }
     if (i < m->ncps) return;
     DCHECK(m->max_line.lo == m->count && m->min_line.lo == m->count,
@@ -1766,6 +1796,8 @@ void text_run_measure_release(TextRunMeasure *m)
     free(m->item_of_cp);
     free(m->cps);   /* held only while §2.1's walk is incomplete */
     free(m->classes);
+    for (size_t i = 0; i < m->nhyphens; i++)
+        if (m->hyphens[i].owns) free(m->hyphens[i].text.v);
     free(m->hyphens);
     free(m->scripts);
     free(m->levels);
@@ -1953,8 +1985,7 @@ bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_d
     return true;
 }
 
-const TextRunHyphen *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line,
-                                                  const HarfBuzzGlyph **glyphs)
+const ShapedString *text_run_measure_line_hyphen(const TextRunMeasure *m, TextRunLine line)
 {
     const TextRunHyphen *h;
 
@@ -1962,8 +1993,7 @@ const TextRunHyphen *text_run_measure_line_hyphen(const TextRunMeasure *m, TextR
     DCHECK(line.hyphenated && line.to > line.from && line.to <= m->count, "a line that shows no hyphen was asked for it");
     h = tr_hyphen_of(m, line.to - 1);
     DCHECK(h != NULL, "a hyphenated line does not end after a U+00AD a line may end after");
-    *glyphs = m->glyphs + h->glyph_lo;
-    return h;
+    return &h->text;
 }
 
 size_t text_run_measure_item_glyphs(const TextRunMeasure *m, size_t i, const HarfBuzzGlyph **glyphs)
@@ -1991,10 +2021,10 @@ FontId text_run_measure_item_face(const TextRunMeasure *m, size_t i)
     return m->items[i].face;
 }
 
-bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i)
+FontSynthesis text_run_measure_item_synthesis(const TextRunMeasure *m, size_t i)
 {
     (void)text_run_measure_item_face(m, i);   /* the same preconditions */
-    return m->items[i].synthetic_bold;
+    return m->items[i].synthesis;
 }
 
 CssPx text_run_measure_item_font_size(const TextRunMeasure *m, size_t i)
@@ -2049,9 +2079,9 @@ void text_run_fill_begin(TextRunFill *f, const TextRunMeasure *m, CssPx availabl
     f->prev = 0;
     f->prev_walk = 0;
     f->prev_emergency = f->passed = false;
-    tr_line_sum_open(&f->line, 0);
-    tr_line_sum_open(&f->at_prev, 0);
-    tr_line_sum_open(&f->seg, 0);
+    tr_line_sum_open(m, &f->line, 0);
+    tr_line_sum_open(m, &f->at_prev, 0);
+    tr_line_sum_open(m, &f->seg, 0);
     f->out = NULL;
     f->complete = false;
     if (m->count == 0) {
@@ -2079,7 +2109,7 @@ bool text_run_fill_done(const TextRunFill *f)
 }
 
 /* One line ending at `to`, of inline size `size` before the hyphen it shows there. */
-static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, CssPx size)
+static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, CssPx size, bool forced, bool emergency)
 {
     const TextRunHyphen *h = to > f->start ? tr_hyphen_of(m, to - 1) : NULL;
 
@@ -2093,7 +2123,11 @@ static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, Css
     f->out[f->n].from = f->start;
     f->out[f->n].to = to;
     f->out[f->n].hyphenated = h != NULL;
-    f->out[f->n].size = h != NULL ? css_px_add(size, h->width) : size;
+    f->out[f->n].forced = forced;
+    f->out[f->n].emergency = emergency;
+    f->out[f->n].opportunities = 0;
+    f->out[f->n].room = css_px(0.0);
+    f->out[f->n].size = h != NULL ? css_px_add(size, h->text.width) : size;
     f->n++;
     f->start = to;
 }
@@ -2105,7 +2139,7 @@ static bool tr_fill_takes(const TextRunFill *f, const TextRunMeasure *m, bool em
 {
     if (f->prev == f->start) return true;
     if (emergency) return f->prev_emergency;
-    return h == NULL || tr_fits_px(tr_end_size_px(m, &f->line.size, f->line.at) + h->width.px, f->available.px);
+    return h == NULL || tr_fits_px(tr_end_size_px(m, &f->line.size, f->line.at) + h->text.width.px, f->available.px);
 }
 
 void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
@@ -2147,12 +2181,12 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
            position were not taken: the comparison is at `at` and the emission at `prev`. `prev > start` is
            §9.4.2's cannot-be-split condition stated positively. */
         if (f->prev > f->start && !tr_fits_px(tr_end_size_px(m, &f->line.size, f->line.at), f->available.px)) {
-            tr_fill_emit(f, m, f->prev, tr_line_sum_size(m, &f->at_prev));
+            tr_fill_emit(f, m, f->prev, tr_line_sum_size(m, &f->at_prev), false, f->prev_emergency);
             if (f->passed) {
                 /* A position the emitted line passed over may end the line it opened: the walk goes on from there. */
                 f->walk = f->prev_walk + 1;
                 f->passed = false;
-                tr_line_sum_open(&f->line, f->prev);
+                tr_line_sum_open(m, &f->line, f->prev);
                 f->at_prev = f->seg = f->line;
                 return;
             }
@@ -2170,15 +2204,15 @@ void text_run_fill_step(TextRunFill *f, const TextRunMeasure *m)
                they are left out of its size as on any other line. Next: this line's size is its hung size
                clamped to the larger of its size and the available width. Absence shows as a centred or
                end-aligned `pre-wrap` line that ends in spaces sitting further toward the end than a browser's. */
-            tr_fill_emit(f, m, at, tr_line_sum_size(m, &f->line));
-            tr_line_sum_open(&f->line, at);
+            tr_fill_emit(f, m, at, tr_line_sum_size(m, &f->line), !eot || tr_after_forced_break(m, at), false);
+            tr_line_sum_open(m, &f->line, at);
         }
         f->prev = at;
         f->prev_walk = i;
         f->prev_emergency = emergency;
         f->passed = false;
         f->at_prev = f->line;
-        tr_line_sum_open(&f->seg, at);
+        tr_line_sum_open(m, &f->seg, at);
     }
     if (!eot) return;
     DCHECK(f->start == m->count,
@@ -2257,6 +2291,79 @@ void text_run_fill_release(TextRunFill *f)
     f->out = NULL;
 }
 
+void text_run_breaks_begin(TextRunBreakWalk *w, const TextRunMeasure *m, size_t from, size_t to)
+{
+    size_t lo = 0, hi = m->ncps;
+
+    tr_require_answers(m);
+    tr_require_used_sizes(m);
+    DCHECK(from < to && to <= m->count, "the break positions of a range outside the run's items were asked for");
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+
+        if (m->item_of_cp[mid] < from) lo = mid + 1;
+        else hi = mid;
+    }
+    *w = (TextRunBreakWalk){ .walk = lo + 1, .to = to };
+    tr_line_sum_open_at(&w->line, from, css_px(0.0));
+}
+
+bool text_run_breaks_step(TextRunBreakWalk *w, const TextRunMeasure *m, TextRunBreak *out)
+{
+    const size_t i = w->walk;
+    const bool eot = i >= m->ncps;
+    const size_t at = eot ? m->count : tr_item_boundary_of_cp(m->item_of_cp, i);
+    const TextRunHyphen *h;
+
+    DCHECK(!w->complete, "a walk over a line's break positions was stepped past its end");
+    if (w->line.at < at) {
+        const TextRunItem *it = &m->items[w->line.at];
+
+        if (it->kind == TEXT_RUN_ITEM_CHAR ? it->space == TEXT_RUN_SPACE_BREAKS
+                                           : tr_kind_has_size(it->kind) &&
+                                             tr_sized_px(m, w->line.at, TEXT_RUN_SIZE_MAX_CONTENT).px < 0.0)
+            w->uneven = true;
+        tr_line_sum_add(m, &w->line, TEXT_RUN_SIZE_MAX_CONTENT);
+        return false;
+    }
+    DCHECK(at <= w->to, "a line's last break position was passed over, so it ends where the run has none");
+    w->walk++;
+    w->complete = at == w->to;
+    if (!w->complete && (m->actions[i] != LINE_BREAK_OPPORTUNITY ||
+                         !tr_opportunity_enabled(m, m->item_of_cp[i - 1], m->item_of_cp[i])))
+        return false;
+    h = tr_hyphen_of(m, at - 1);
+    out->at = at;
+    out->hyphenated = h != NULL;
+    out->end = tr_end_offset_px(m, &w->line.size, at) + (h != NULL ? h->text.width.px : 0.0);
+    /* The next line's first glyph stands where this one's text runs on to it, with the kerning between them. */
+    out->next = tr_end_offset_px(m, &w->line.sum, w->to);
+    return true;
+}
+
+void text_run_line_begin(TextRunLineSum *s, const TextRunMeasure *m, const TextRunLine *line)
+{
+    DCHECK(line->from < line->to && line->to <= m->count, "a line outside the run's items was measured");
+    tr_line_sum_open(m, s, line->from);
+}
+
+bool text_run_line_step(TextRunLineSum *s, const TextRunMeasure *m, TextRunLine *line)
+{
+    const TextRunHyphen *h;
+
+    tr_line_sum_add(m, s, TEXT_RUN_SIZE_MAX_CONTENT);
+    if (s->at < line->to) return false;
+    h = tr_hyphen_of(m, line->to - 1);
+    line->hyphenated = h != NULL;
+    line->size = tr_line_sum_size(m, s);
+    if (h != NULL) line->size = css_px_add(line->size, h->text.width);
+    return true;
+}
+
+CssPx text_run_measure_indent(const TextRunMeasure *m, size_t from) { return tr_line_indent(m, from); }
+
+bool text_run_measure_has_tab(const TextRunMeasure *m) { return m->has_tab; }
+
 /* CSS 2.2 §9.4.2's per-item position on one line box: a distance from the line box's start edge, not a
    coordinate (see text_run.h). */
 CssPx text_run_measure_line_offset(const TextRunMeasure *m, TextRunLine line, size_t i)
@@ -2276,7 +2383,7 @@ CssPx text_run_measure_line_offset(const TextRunMeasure *m, TextRunLine line, si
            "— and the answer would be a real distance measured along the wrong line. `line.to` itself IS "
            "admitted: it is where the line's last item ENDS, which is a fragment's far edge");
     at = tr_line_prefix(m, line.from, line.to, i, TEXT_RUN_SIZE_MAX_CONTENT);
-    return line.hyphenated && i == line.to ? css_px_add(at, tr_hyphen_of(m, i - 1)->width) : at;
+    return line.hyphenated && i == line.to ? css_px_add(at, tr_hyphen_of(m, i - 1)->text.width) : at;
 }
 
 /* Whether item `i` begins a new piece of a line being reordered: a piece is the characters of one item run, or
@@ -2321,6 +2428,147 @@ static bool tr_edge_closes(const TextRunMeasure *m, size_t i)
     return el == NULL;
 }
 
+/* [UAX29] GB9's character that ends no grapheme cluster before it. */
+static bool tr_extends_cluster(const TextRunItem *it)
+{
+    return it->kind == TEXT_RUN_ITEM_CHAR && u_hasBinaryProperty((UChar32)it->cp, UCHAR_GRAPHEME_EXTEND);
+}
+
+void text_run_measure_item_unit(const TextRunMeasure *m, size_t *lo, size_t *hi)
+{
+    const lxb_dom_node_t *src = m->items[*lo].src;
+
+    DCHECK(*lo < *hi && *hi <= m->count, "a typographic character unit was asked for of no item");
+    while (*lo > 0 && tr_extends_cluster(&m->items[*lo]) && m->items[*lo - 1].kind == TEXT_RUN_ITEM_CHAR &&
+           m->items[*lo - 1].src == src)
+        --*lo;
+    src = m->items[*hi - 1].src;
+    while (*hi < m->count && tr_extends_cluster(&m->items[*hi]) && m->items[*hi].src == src) ++*hi;
+}
+
+/* The opportunities beside item `i`, an atomic inline or the character that begins a grapheme cluster. The collapsible spaces
+   css-text-4 §4.1.2 removes from the line's beginning have none. */
+static JustificationOpportunity tr_justify_item(TextRunJustifyWalk *w, const TextRunMeasure *m, size_t i)
+{
+    const TextRunItem *it = &m->items[i];
+    const JustificationOpportunity none = { false, false };
+
+    if (it->kind != TEXT_RUN_ITEM_CHAR && it->kind != TEXT_RUN_ITEM_ATOMIC) return none;
+    if (!w->content && !tr_item_is_kept(it)) return none;
+    w->content = true;
+    if (tr_extends_cluster(it)) return none;
+    if (it->style != w->of) {
+        w->of = it->style;
+        w->method = css_computed_keyword(it->style, "text-justify");
+    }
+    return justification_opportunity(&w->context, w->method, it->kind == TEXT_RUN_ITEM_CHAR ? it->cp : JUSTIFICATION_ATOMIC);
+}
+
+void text_run_justify_begin(TextRunJustifyWalk *w, const TextRunMeasure *m, const TextRunLine *line)
+{
+    tr_require_answers(m);
+    DCHECK(line->from < line->to && line->to <= m->count, "a line outside the run's items was justified");
+    /* css-text-4 §4.1.2's hanging spaces are past the line's end, which the expansion does not move. */
+    *w = (TextRunJustifyWalk){ .context = JUSTIFICATION_LINE_START, .i = line->from,
+                               .end = tr_line_trailing_space(m, line->from, line->to) };
+}
+
+bool text_run_justify_step(TextRunJustifyWalk *w, const TextRunMeasure *m, TextRunLine *line, CssPx room)
+{
+    if (w->i < w->end) {
+        JustificationOpportunity o = tr_justify_item(w, m, w->i++);
+
+        w->count += (size_t)o.before + (size_t)o.after;
+        return false;
+    }
+    if (line->hyphenated && w->of != NULL) {
+        JustificationOpportunity o = justification_opportunity(&w->context, w->method, 0x2010);
+
+        w->count += (size_t)o.before + (size_t)o.after;
+    }
+    /* The line's end is not expanded, nor a place that would push nothing. */
+    if (w->context.after && w->count > 0) w->count--;
+    if (w->count == 0 || room.px <= 0.0) return true;
+    line->opportunities = w->count;
+    line->room = room;
+    return true;
+}
+
+CssPx text_run_line_extent(TextRunLine line)
+{
+    return line.opportunities > 0 ? css_px_add(line.size, line.room) : line.size;
+}
+
+/* The first `taken` places' share of a justified line's room: Blink's ShapeResultSpacing::NextExpansion gives each a whole
+   number of 1/65536 px and the last what is left. */
+static CssPx tr_expansion(const TextRunLine *line, size_t taken)
+{
+    const double each = floor(line->room.px * 65536.0 / (double)line->opportunities) / 65536.0;
+    const double px = taken == line->opportunities ? line->room.px : each * (double)taken;
+
+    DCHECK(taken <= line->opportunities, "a justified line was expanded at more places than were counted");
+    if (line->room.env == CSS_ENV_NONE || taken == 0) return css_px(px);
+    return css_px_atom_enclosed("Blink ShapeResultSpacing::NextExpansion",
+                                css_px_scale(line->room, (double)taken / (double)line->opportunities),
+                                -((double)taken + 1.0) / 65536.0, 1.0 / 65536.0, px);
+}
+
+/* Moves the offsets of `line`'s items (`off`, and `raw` unsnapped) by its expansion, and writes each one's share before its
+   ink to `lead`. A shape run's width is snapped after it is expanded, and a preserved tab is one by itself. A place inside a
+   ligature, and the one beside a hyphen, were counted and are not taken, as in Chrome 159.0.8154.112. */
+static void tr_justify(const TextRunMeasure *m, const TextRunLine *line, CssPx *off, CssPx *raw, CssPx *lead)
+{
+    const size_t n = line->to - line->from;
+    TextRunJustifyWalk w;
+    CssPx start = off[0];   /* where item `k` began, before and after */
+    CssPx moved = off[0];
+    size_t taken = 0, k = 0;
+
+    text_run_justify_begin(&w, m, line);
+    while (k < n) {
+        const TextRunItem *first = &m->items[line->from + k];
+        const size_t at = taken, trail = w.end - line->from;
+        size_t e = k;
+        CssPx end, before = tr_expansion(line, at);
+
+        do {
+            const size_t i = line->from + e;
+
+            off[e] = css_px_add(moved, css_px_add(css_px_sub(off[e], start), css_px_sub(tr_expansion(line, taken), before)));
+            if (e > k) raw[e] = off[e];   /* `raw[k]` is the end of the run before this one */
+            lead[e] = css_px(0.0);
+            if (i < w.end) {
+                JustificationOpportunity o = tr_justify_item(&w, m, i);
+
+                if (m->items[i].kind == TEXT_RUN_ITEM_CHAR && m->items[i].cp != 0x0009 && m->items[i].glyph_n == 0)
+                    o.before = o.after = false;
+                if (o.before && taken < line->opportunities) {
+                    lead[e] = css_px_sub(tr_expansion(line, taken + 1), tr_expansion(line, taken));
+                    taken++;
+                }
+                if (o.after && taken < line->opportunities) taken++;
+            }
+            e++;
+        } while (e < n && e != trail && first->kind == TEXT_RUN_ITEM_CHAR &&
+                 m->items[line->from + e].kind == TEXT_RUN_ITEM_CHAR && m->items[line->from + e].seg == first->seg &&
+                 first->cp != 0x0009 && m->items[line->from + e].cp != 0x0009);
+        end = off[e];
+        if (taken == at) {
+            moved = css_px_add(moved, css_px_sub(end, start));
+            raw[e] = css_px_add(moved, css_px_sub(raw[e], end));
+        } else {
+            CssPx size = css_px_add(css_px_sub(first->kind == TEXT_RUN_ITEM_CHAR ? raw[e] : end, start),
+                                    css_px_sub(tr_expansion(line, taken), before));
+
+            raw[e] = css_px_add(moved, size);
+            moved = first->kind == TEXT_RUN_ITEM_CHAR ? css_px_add(moved, tr_snapped_width(size)) : raw[e];
+        }
+        start = end;
+        off[e] = e < n ? end : moved;
+        k = e;
+    }
+}
+
 void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, TextRunLine line)
 {
     size_t n = line.to - line.from, np = 0, k, i, trail, keep_hi;
@@ -2329,7 +2577,8 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     UBiDiLevel *lv, next;
     int32_t *map;
     TextRunLineSum s;
-    bool reordered = false;
+    bool reordered = false, rtl_para = (m->para_level & 1) != 0;
+    const CssPx indent = tr_line_indent(m, line.from);
 
     tr_require_answers(m);
     tr_require_used_sizes(m);
@@ -2350,16 +2599,22 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     CHECKF(n <= INT32_MAX, "a line of %zu items is past what ICU's ubidi_reorderVisual indexes", n);
     /* Every logical offset of the line in one forward walk, each exactly `text_run_measure_line_offset`'s. */
     keep_hi = tr_line_keep_hi(m, line.from, line.to);
-    tr_line_sum_open(&s, line.from);
+    tr_line_sum_open(m, &s, line.from);
     for (k = 0; k <= n; k++) {
         tr_line_sum_to(m, &s, line.from + k, TEXT_RUN_SIZE_MAX_CONTENT);
         off[k] = tr_line_prefix_of(m, &s, keep_hi, line.to, &raw[k]);
+    }
+    v->lead = NULL;
+    if (line.opportunities > 0) {
+        v->lead = layout_job_scratch_alloc((n + 1) * sizeof *v->lead);
+        CHECK(v->lead != NULL, "out of memory expanding one justified line");
+        tr_justify(m, &line, off, raw, v->lead);
     }
     if (line.hyphenated) {
         /* The hyphen is an item run of its own at the U+00AD, which has no advance, so the run before it ends there. */
         DCHECK(n >= 1, "a hyphenated line holds no U+00AD");
         off[n - 1] = raw[n - 1] = off[n];
-        off[n] = raw[n] = css_px_add(off[n], tr_hyphen_of(m, line.to - 1)->width);
+        off[n] = raw[n] = css_px_add(off[n], tr_hyphen_of(m, line.to - 1)->text.width);
     }
     trail = tr_line_trailing_space(m, line.from, line.to);
     for (i = line.from; i < line.to; i++) {
@@ -2386,6 +2641,9 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
     }
     if (np > 0) ubidi_reorderVisual(lv, (int32_t)np, map);
     for (k = 0; k < np; k++) reordered = reordered || map[k] != (int32_t)k || (lv[k] & 1) != 0;
+    /* The indent is at the line's start, which is its right in a right to left paragraph, so every piece moves. */
+    reordered = reordered || (rtl_para && indent.px != 0.0);
+    if (!rtl_para) x = indent;
     for (k = 0; k < np && !reordered; k++)
         for (i = plo[k]; i < plo[k + 1]; i++) {
             v->left[i - line.from] = off[i - line.from];
@@ -2412,6 +2670,9 @@ void text_run_visual_line_begin(TextRunVisualLine *v, const TextRunMeasure *m, T
         x = css_px_add(x, w);
     }
     v->left[n] = v->right[n] = reordered ? x : off[n];
+    /* An atomic inline's box stands after the expansion before it, where a character's ink alone does. */
+    for (i = 0; v->lead != NULL && i < n; i++)
+        if (m->items[line.from + i].kind == TEXT_RUN_ITEM_ATOMIC) v->left[i] = css_px_add(v->left[i], v->lead[i]);
     v->reordered = reordered;
     v->rtl[n] = false;
     layout_job_scratch_free(off);
@@ -2444,12 +2705,20 @@ bool text_run_visual_line_rtl(const TextRunVisualLine *v, size_t i)
     return v->rtl[tr_visual_index(v, i)];
 }
 
+CssPx text_run_visual_line_lead(const TextRunVisualLine *v, size_t i)
+{
+    const size_t k = tr_visual_index(v, i);
+
+    return v->lead != NULL && i < v->line.to ? v->lead[k] : css_px(0.0);
+}
+
 void text_run_visual_line_release(TextRunVisualLine *v)
 {
     DCHECK(v != NULL && v->left != NULL, "a reordered line was released twice, or never placed");
     layout_job_scratch_free(v->left);
     layout_job_scratch_free(v->right);
     layout_job_scratch_free(v->rtl);
-    v->left = v->right = NULL;
+    layout_job_scratch_free(v->lead);
+    v->left = v->right = v->lead = NULL;
     v->rtl = NULL;
 }

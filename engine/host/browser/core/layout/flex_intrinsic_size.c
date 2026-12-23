@@ -671,12 +671,12 @@ static IntrinsicInlineSizes fis_inline_sizes(lxb_dom_element_t *el)
 }
 
 /* The pair, held in the job's record. One container sized is charged as one layout question answered. */
-IntrinsicInlineSizes flex_intrinsic_inline_sizes(lxb_dom_element_t *el)
+/* The pair, in `el`'s lines context. */
+static IntrinsicInlineSizes fis_sizes(lxb_dom_element_t *el)
 {
     IntrinsicSizeWalk *w;
     IntrinsicInlineSizes out;
 
-    DCHECK(el != NULL, "css-flexbox-1 §9.9's intrinsic sizes were asked for with no element");
     w = intrinsic_size_walk_of(el);
     if (!w->sized) {
         uint64_t taints = layout_job_context_taints();
@@ -693,12 +693,23 @@ IntrinsicInlineSizes flex_intrinsic_inline_sizes(lxb_dom_element_t *el)
     return out;
 }
 
-bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
+IntrinsicInlineSizes flex_intrinsic_inline_sizes(lxb_dom_element_t *el)
+{
+    FlexLinesContext context;
+    IntrinsicInlineSizes out;
+
+    DCHECK(el != NULL, "css-flexbox-1 §9.9's intrinsic sizes were asked for with no element");
+    LAYOUT_READ(flex_lines_context_enter(el, &context));
+    out = fis_sizes(el);
+    flex_lines_context_leave(&context);
+    return out;
+}
+
+static bool fis_sizes_ask(lxb_dom_element_t *el)
 {
     IntrinsicSizeWalk *w;
     bool column_lines;
 
-    DCHECK(el != NULL, "css-flexbox-1 §9.9's intrinsic sizes were asked for with no element");
     w = intrinsic_size_walk_of(el);
     if (w->answered) return true;
     /* §4's child list as both of the read's walks enumerate it (`fis_main_sizes`, `fis_cross_sizes`): each
@@ -745,6 +756,18 @@ bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     }
     w->answered = true;
     return true;
+}
+
+bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
+{
+    FlexLinesContext context;
+    bool ready;
+
+    DCHECK(el != NULL, "css-flexbox-1 §9.9's intrinsic sizes were asked for with no element");
+    if (!flex_lines_context_enter(el, &context)) return false;
+    ready = fis_sizes_ask(el);
+    flex_lines_context_leave(&context);
+    return ready;
 }
 
 /* Each in-flow item's block size asked (a non-replaced element's automatic height, a replaced one's ratio
@@ -850,20 +873,19 @@ bool flex_intrinsic_automatic_block_size_ask(lxb_dom_element_t *el, CssPx *out)
 
 bool flex_intrinsic_main_block_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
-    unsigned outer = 0;
-    bool context, ready;
+    FlexLinesContext context;
+    bool ready;
 
     DCHECKF(q.kind == LAYOUT_Q_FLEX_MAIN_BLOCK && q.element != NULL && q.code == 1u,
             "a column container's block size body was handed a question of kind %d with parameter %u",
             (int)q.kind, q.code);
     /* An item measured through its ratio reads its cross size before flexing, which the lines context gives; the
        lines themselves are broken against this answer. */
-    context = flex_line_needs_context(q.element);
-    if (context) outer = layout_job_flex_lines_enter(q.element);
+    if (!flex_lines_context_enter(q.element, &context)) return false;
     ready = fis_item_heights_ask(q.element);
     if (ready)
         a->flex_main_block = flex_container_is_multi_line(q.element) ? fis_column_longest_line(q.element)
                                                                     : fis_max_content_main_block_size(q.element);
-    if (context) layout_job_flex_lines_leave(q.element, outer);
+    flex_lines_context_leave(&context);
     return ready;
 }

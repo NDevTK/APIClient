@@ -10,7 +10,7 @@
 #endif
 
 static const char HTML_OWNSPLIT[] =
-    "<!doctype html><html><body><script>"
+    "<!doctype html><html><body><script id='osblock' type='application/json'>{\"a\":{\"b\":1},\"l\":[1]}</script><script>"
     "document.cookie = 'osr=' + Math.random().toString(36).slice(2);"
     /* A split on a regexp, an index of '=', the quoted value and the first-wins table. */
     "function osPairs(s) { var o = {}, p = s.split(/; */);"
@@ -38,6 +38,9 @@ static const char HTML_OWNSPLIT[] =
     /* An enumeration of a record parsed out of the jar, whose chain is that of any parsed object. */
     "var osj = JSON.parse('{\"s\":\"' + document.cookie.slice(0, 3) + '\"}');"
     "for (var osk in osj) ose++;"
+    /* The document's own data, an object asked whether it is null as `==`, `?.` and `??` ask. */
+    "var osx = JSON.parse(document.getElementById('osblock').textContent);"
+    "if (osx == null || null != osx.a?.c || osx?.a?.b != 1 || (osx.l ?? 0) === 0) ose++;"
     /* A locale's subtags, copied to the length the list states and compared. */
     "var osl = navigator.language.toLowerCase().split('-'), osm = osl.slice(0, osl.length);"
     "if (osm[1] === 'osx' || osm[1] === 'osy') ose++;"

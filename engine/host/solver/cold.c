@@ -2681,10 +2681,19 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
 /* The member's heap slots: its chain's segments before its flow record, and its head after it ('p', naming its
    nearest segment, `x` when that one is unwritten, and its entry count). The head's first PARK_HEAD_FIXED roots are
    the function the member drives, the body its claim was handed (flow.h's `fn`, `orphan_claim_fn`), its agent's
-   queued jobs (flow_jobs_parked) and its held closures (`orphan_held`), in the head's write so a closure its delta
-   also reaches is built once. Answers
+   queued jobs (flow_jobs_parked), its held closures (`orphan_held`) and its pending register (`pending`), in the
+   head's write so an object its delta also reaches (a promise a reply settles, the navigable a response loads into) is
+   built once. A register holding a host request is the gap `register host request`: its rendezvous is named by this
+   session's mint and owed by this session's zone, so, as at a sale (engine.c's sale_unwritable), the member replays
+   and asks again, and no restore installs a register the owed set must hold. Answers
    whether every slot entry it stands on is written; `head` is the head record's bytes, the caller's to emit. */
-#define PARK_HEAD_FIXED 4
+#define PARK_HEAD_FIXED 5
+/* Whether the member's register is written: it holds a record, and none is a host request. */
+static bool park_register_kept(const Flow *f)
+{
+    return !JS_IsUndefined(f->pending) && pending_count(f->pending) > 0 &&
+           pending_count_kind(f->pending, FLOW_PENDING_HOSTREQ) == 0;
+}
 /* The jobs a park writes: a routed delivery's task is not one, since every park hands it back to the delivery queue
    first (flow_job_retract_external), which the 'm' records write. */
 static int park_jobs_kept(const Flow *f) { return flow_jobs_held(f) - flow_job_external(f); }
@@ -2703,7 +2712,10 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     *head_count = 0;
     DCHECK(f->orphan || (JS_IsUndefined(f->fn) && JS_IsUndefined(f->orphan_claim_fn)),
            "a member that is no drive holds a function to drive — `fn` is written where a drive's call is built");
+    if (!JS_IsUndefined(f->pending) && pending_count_kind(f->pending, FLOW_PENDING_HOSTREQ) > 0)
+        park_cross_kind(k, "register host request");
     if (!d) {
+        if (park_register_kept(f)) park_cross_kind(k, "record register headless");
         if (!JS_IsUndefined(f->fn) || !JS_IsUndefined(f->orphan_claim_fn))
             park_cross_kind(k, "record function headless");
         if (park_jobs_kept(f)) park_cross_kind(k, "record jobs headless");
@@ -2719,6 +2731,7 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     park_vals_put(&pv, JS_DupValue(pending_ctx(), f->orphan_claim_fn));
     park_vals_put(&pv, flow_jobs_parked(pending_ctx(), f));
     park_vals_put(&pv, JS_DupValue(pending_ctx(), f->orphan_held));
+    park_vals_put(&pv, park_register_kept(f) ? JS_DupValue(pending_ctx(), f->pending) : JS_UNDEFINED);
     cow_slot_each(d, NULL, park_slot_roots, &pv);
     cow_state_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
     cow_map_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
@@ -2839,27 +2852,11 @@ static void park_dom_member(Flow *f, ParkCrossKinds *k)
         park_cross_kind(k, "dom head");
 }
 
-/* The member's pending register (flow.h's `pending`) in the cross-session form, `e<standing>,<hex>`, a field of
-   the flow record before it: each record's standing in the outstanding set as one digit (pending_track_states,
-   as a sale records it, and 3 for a keyed record in flight at the zone: pending_index_in_flight), then one
-   JS_FlowGraphCrossWrite over the register array at the head's floor. NULL, with
-   the gap kinds in `k`, when a part of it has no name; an empty register is not written. `*standing` is malloc'd,
-   one byte per record. A register holding a host request is the gap `register host request`: its rendezvous is
-   named by this session's mint and owed by this session's zone, so, as at a sale (engine.c's sale_unwritable),
-   the member replays and asks again, and no restore installs a register the owed set must hold. */
-static uint8_t *park_register(Flow *f, ParkCrossKinds *k, size_t *len, uint8_t **standing, int *standing_n)
+/* The standing of the register the member's head writes (park_heap_slots), the 'e<standing>' record after it: each
+   record's in the outstanding set as one digit (pending_track_states, as a sale records it, and 3 for a keyed record in
+   flight at the zone: pending_index_in_flight). `*standing` is malloc'd, one byte per record. */
+static void park_register_standing(const Flow *f, uint8_t **standing, int *standing_n)
 {
-    ParkVals pv = { 0 };
-    uint8_t *b;
-
-    *standing = NULL;
-    *standing_n = 0;
-    if (JS_IsUndefined(f->pending) || pending_count(f->pending) == 0) return NULL;
-    if (pending_count_kind(f->pending, FLOW_PENDING_HOSTREQ) > 0) park_cross_kind(k, "register host request");
-    park_vals_put(&pv, JS_DupValue(pending_ctx(), f->pending));
-    b = park_slot_bytes(&pv, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0, "register", k, len);
-    park_vals_free(&pv);
-    if (!b) { park_cross_kind(k, "register"); return NULL; }
     *standing_n = pending_track_states(f->pending, standing);
     DCHECK(*standing_n == pending_count(f->pending), "a register's standing names another number of records");
     for (int i = 0; i < *standing_n; i++) {
@@ -2868,7 +2865,6 @@ static uint8_t *park_register(Flow *f, ParkCrossKinds *k, size_t *len, uint8_t *
         if ((*standing)[i] == 2 && pending_index_in_flight(e)) (*standing)[i] = 3;
         JS_FreeValue(pending_ctx(), e);
     }
-    return b;
 }
 
 /* The path constraint in the cross-session form (concolic.h's concolic_pins_seg_write): each frozen segment once
@@ -3595,8 +3591,8 @@ typedef struct {
     ParkCrossKinds kinds;
     bool state;   /* whether its state's writers ran: its shape lets it restore */
     bool slots;
-    uint8_t *slot_head, *reg, *standing;
-    size_t slot_head_len, reg_len;
+    uint8_t *slot_head, *standing;
+    size_t slot_head_len;
     int standing_n, slot_count;
     uint32_t slot_chain;
     uint64_t reply_lo;   /* the highest reply record written before this member */
@@ -3619,11 +3615,11 @@ static void park_member_parts_begin(Flow *f, ParkParts *p)
     /* The heap slots it stands on, in the cross-session form: shared parts before its record, its head after. */
     if (state)
         p->slots = park_heap_slots(f, &p->kinds, &p->slot_head, &p->slot_head_len, &p->slot_chain, &p->slot_count);
-    if (state) p->reg = park_register(f, &p->kinds, &p->reg_len, &p->standing, &p->standing_n);
+    if (p->slot_head && park_register_kept(f)) park_register_standing(f, &p->standing, &p->standing_n);
 }
 static bool park_member_replies(const Flow *f, ParkParts *p, size_t bytes)
 {
-    return !(p->reg || f->trail) || park_register_replies(f, &p->kinds, p->reply_lo, bytes);
+    return !(p->standing || f->trail) || park_register_replies(f, &p->kinds, p->reply_lo, bytes);
 }
 static void park_member_parts_end(Flow *f, ParkParts *p)
 {
@@ -3639,7 +3635,6 @@ static void park_member_parts_end(Flow *f, ParkParts *p)
 static void park_parts_free(ParkParts *p)
 {
     free(p->slot_head);
-    free(p->reg);
     free(p->standing);
     free(p->rows_rec.b);
     free(p->nested_rec.b);
@@ -4234,12 +4229,10 @@ static bool cold_park_flow(Flow *f, size_t bytes)
         park_hex_bytes(p->slot_head, p->slot_head_len);
         g_parked_census.heads++;
     }
-    if (p->reg) {
+    if (p->standing) {
         park_open_rec();
         park_str("e");
         for (int i = 0; i < p->standing_n; i++) park_raw(&"0123"[p->standing[i]], 1);
-        park_str(",");
-        park_hex_bytes(p->reg, p->reg_len);
         g_parked_census.registers++;
     }
     park_parts_free(p);
@@ -5091,7 +5084,7 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
         seg = cow_seg_cross_read(ctx, base, roots, (int)n_roots, cells, (int)n_cells, count, &gap);
     } else {
         head = cow_delta_cross_read(ctx, base, roots, (int)n_roots, cells, (int)n_cells, count,
-                                    JS_FLOW_GEN_COMPILE + 1, &gap);
+                                    COW_GEN_RESTORED, &gap);
     }
     if (seg || head) {
         cow_slot_each(head, seg, park_slot_roots, &pv);
@@ -5119,19 +5112,8 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
     hs->seg[hs->n++] = seg;
 }
 
-/* An 'e' record's standing field (park_register): one digit 0-3 per record, then a comma. */
-static int park_standing_field(const char **q, const char *end)
-{
-    const char *start = *q, *p = start;
-
-    while (p < end && *p >= '0' && *p <= '3') p++;
-    CHECK(p < end && *p == ',' && p > start,
-          "cold: an 'e' record's standing is not a digit 0-3 per record ended by a comma");
-    *q = p + 1;
-    return (int)(p - start);
-}
-/* Whether the register an 'e' record's read built is the one its standing describes: one digit per record, and a
-   record keyed at the park (2, or 3 in flight) is one pending_stand_ins could key, holding a slot and no reply. */
+/* Whether the register a member's head built is the one its standing describes: one digit per record, and a record
+   keyed at the park (2, or 3 in flight) is one pending_stand_ins could key, holding a slot and no reply. */
 static bool park_standing_same(JSValueConst reg, const char *standing, int n)
 {
     if (!JS_IsArray(reg) || pending_count(reg) != n) return false;
@@ -5176,11 +5158,39 @@ static void park_reply_named(ParkReplies *pr, uint64_t from, uint64_t to)
     pr->to[pr->n++] = to;
 }
 
-/* A 'b', 'h', 'p' or 'e' record read at a resume (cold.h's ColdResumed): under the same build, rebuilt against this
+/* An 'e' record read at a resume, the standing of the register its member's head built: one digit 0-3 per record. Kept
+   on the member where the two agree. */
+static void park_standing_check(JSContext *ctx, const char *q, const char *end, const ParkReplies *pr, ParkMember *m,
+                                ColdResumed *c)
+{
+    int n = (int)(end - q);
+
+    c->registers++;
+    if (!c->same_build) return;
+    CHECK(n > 0 && strspn(q, "0123") >= (size_t)n, "cold: an 'e' record's standing is not a digit 0-3 per record");
+    CHECK(m->standing == NULL, "cold: a member's records state its register's standing twice");
+    if (JS_IsUndefined(m->reg)) { c->standings_unread++; m->unread++; return; }
+    if (!park_standing_same(m->reg, q, n)) { c->standings_differ++; m->unread++; return; }
+    c->standings_same++;
+    m->standing = malloc((size_t)n);
+    CHECK(m->standing != NULL, "cold: OOM holding a register's standing");
+    for (int i = 0; i < n; i++) m->standing[i] = (uint8_t)(q[i] - '0');
+    m->standing_n = n;
+    for (int i = 0; i < n; i++) {
+        JSValue e = pending_entry(m->reg, i);
+        uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
+
+        JS_FreeValue(ctx, e);
+        if (!id) continue;
+        CHECK(park_reply_id(pr, id) != 0, "cold: a register names a reply record no 'R' record before it wrote");
+        c->register_replies++;
+    }
+}
+
+/* A 'b', 'h' or 'p' record read at a resume (cold.h's ColdResumed): under the same build, rebuilt against this
    session's seal with born objects named in `born`, then written again and compared with the record's bytes; an
-   'h' or 'p' record's delta is rebuilt from what the read built and compared again (park_delta_check), and an 'e'
-   record's register against its standing (park_standing_same). What the read builds is stamped above the baseline
-   generation. */
+   'h' or 'p' record's delta is rebuilt from what the read built and compared again (park_delta_check). What the read
+   builds is stamped above the baseline generation. */
 /* The worlds a document's 'W' records name, minted again in this session (world_mint_parked), by name - 1, with
    whether each is a member's own; and by this session's serial, so a rebuilt closure's stamp writes again as the
    name it was read from. Held while park_rebuild reads the records after them. */
@@ -5203,7 +5213,7 @@ static uint32_t park_resumed_timeline_name(uint32_t handle, void *opaque)
     return name ? name : JS_TIMELINE_UNPLACED;
 }
 static void park_slot_check(JSContext *ctx, char kind, const char *q, const char *end, ParkBorn *born,
-                            ParkHeapSegs *hs, const ParkReplies *pr, ParkMember *m, ColdResumed *c)
+                            ParkHeapSegs *hs, ParkMember *m, ColdResumed *c)
 {
     const char *hex = q;
     uint8_t *bytes, *again;
@@ -5212,12 +5222,10 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     JSValue *roots;
     void **cells;
     long below = -1;
-    int count = 0, standing_n = 0;
-    const char *standing = NULL;
+    int count = 0;
     bool read;
 
-    if (kind == 'b') c->born++; else if (kind == 'h') c->heapsegs++; else if (kind == 'e') c->registers++;
-    else c->heads++;
+    if (kind == 'b') c->born++; else if (kind == 'h') c->heapsegs++; else c->heads++;
     if (!c->same_build) { c->cross_skipped++; return; }
     if (kind == 'h') {
         char *ep;
@@ -5230,10 +5238,6 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     if (kind == 'h' || kind == 'p') {
         below = park_seg_field(&hex, end, hs->n);
         count = park_count_field(&hex, end);
-    }
-    if (kind == 'e') {
-        standing = hex;
-        standing_n = park_standing_field(&hex, end);
     }
     bytes = (uint8_t *)park_unhex(hex, end);
     len = (size_t)(end - hex) / 2;
@@ -5248,14 +5252,14 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         /* A closure is stamped with the parked world it was built in, minted again here (park_worlds_read): a
            restored member's world is minted below its own parked one, so it reaches what its chain built and no
            other member's, and a world no restored member stands below is reached by no timeline. */
-        DCHECK((kind != 'p' && kind != 'e') || (m->f != NULL && m->f->world.serial != 0),
-               "a member's head or register was read before its flow record named the member");
+        DCHECK(kind != 'p' || (m->f != NULL && m->f->world.serial != 0),
+               "a member's head was read before its flow record named the member");
         const JSFlowGraphCross rx = { park_born_name, park_born_value, kind == 'b' ? park_born_built : NULL, born,
                                       false, park_script_name, park_body_value, park_host_name, park_host_object,
                                       NULL, park_timeline_handle, NULL, park_born_cell,
                                       kind == 'b' ? park_born_cell_built : NULL };
 
-        JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
+        JS_SetFlowGen(COW_GEN_RESTORED);
         read = JS_FlowGraphCrossReadCells(ctx, bytes, len, &rx, roots, (int)n_roots, cells, (int)n_cells) >= 0;
         JS_SetFlowGen(gen);
         DCHECK(read || (born->n == before && born->n_cells == cells_before),
@@ -5264,7 +5268,6 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     if (!read) {
         c->cross_refused++;
         if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -3, count, NULL, 0, NULL, 0, hs, m, c);
-        if (kind == 'e') { c->standings_unread++; m->unread++; }
         free(roots); free(cells); free(bytes);
         return;
     }
@@ -5288,9 +5291,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
                                                    &again_len);
         born->limit = born->n;
         born->cell_limit = born->n_cells;
-        bool same = again && again_len == len && !memcmp(again, bytes, len);
-
-        if (same) c->cross_identical++;
+        if (again && again_len == len && !memcmp(again, bytes, len)) c->cross_identical++;
         else c->cross_differs++;
         free(again);
         if (kind == 'h') park_delta_check(ctx, kind, below, count, roots, n_roots, cells, n_cells, hs, m, c);
@@ -5303,28 +5304,8 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
                 m->claim_fn = JS_DupValue(ctx, roots[1]);
                 m->jobs = JS_DupValue(ctx, roots[2]);
                 m->held = JS_DupValue(ctx, roots[3]);
+                m->reg = JS_DupValue(ctx, roots[4]);
             }
-        }
-        if (kind == 'e' && n_roots == 1 && park_standing_same(roots[0], standing, standing_n)) c->standings_same++;
-        else if (kind == 'e') { c->standings_differ++; same = false; }
-        if (kind == 'e' && same) {
-            m->reg = JS_DupValue(ctx, roots[0]);
-            m->standing = malloc((size_t)standing_n);
-            CHECK(m->standing != NULL, "cold: OOM holding a register's standing");
-            for (int i = 0; i < standing_n; i++) m->standing[i] = (uint8_t)(standing[i] - '0');
-            m->standing_n = standing_n;
-        } else if (kind == 'e') {
-            m->unread++;
-        }
-        for (int i = 0, n = kind == 'e' && n_roots == 1 && JS_IsArray(roots[0]) ? pending_count(roots[0]) : 0; i < n;
-             i++) {
-            JSValue e = pending_entry(roots[0], i);
-            uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
-
-            JS_FreeValue(ctx, e);
-            if (!id) continue;
-            CHECK(park_reply_id(pr, id) != 0, "cold: a register names a reply record no 'R' record before it wrote");
-            c->register_replies++;
         }
     }
     for (uint32_t i = 0; i < n_roots; i++) JS_FreeValue(ctx, roots[i]);
@@ -6255,7 +6236,7 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
 
         memcpy(&n_roots, bytes, 4);
         CHECK(n_roots == 1, "cold: an 'R' record's reply is not one value");
-        JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
+        JS_SetFlowGen(COW_GEN_RESTORED);
         CHECK(JS_FlowGraphCrossRead(ctx, bytes, len, &rx, &reply, 1) >= 0 && (JS_IsObject(reply) || JS_IsNull(reply)),
               "cold: an 'R' record's reply does not read in this instance as a reply record or the network error");
         JS_SetFlowGen(gen);
@@ -6499,7 +6480,9 @@ static void park_scalars_put(Flow *f, const int64_t *v)
     int i = 0;
 
 #define PARK_SCALAR_PUT(type, name, lo, hi) f->name = (type)v[i++];
+    flow_dispatch_due_set(f, 0);
     FLOW_RECORD_SCALARS(PARK_SCALAR_PUT)
+    if (f->dispatch_due) { f->dispatch_due = 0; flow_dispatch_due_set(f, 1); }   /* counted where it is set */
 #undef PARK_SCALAR_PUT
 }
 
@@ -6528,6 +6511,8 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
                f->dom_base == NULL,
            "a member was restored that its seed, a candidate or another arm already wrote, or a drive mark its 'o' "
            "records did not lay");
+    CHECK(JS_IsUndefined(m->reg) == (m->standing == NULL),
+          "cold: a member's head and its register's standing disagree on whether it holds a register");
     if (!JS_IsUndefined(m->reg)) {
         for (int k = 0, n = pending_count(m->reg); k < n; k++) {
             JSValue e = pending_entry(m->reg, k);
@@ -6575,7 +6560,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
         if (job_seq > stamp) stamp = job_seq;
     }
     if (m->ns + m->ne) flow_priced_restore(f, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
-    if (f->orphan) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
+    if (f->orphan || f->row) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
     flow_observed_class_moved(f);
     for (int k = 0; m->row_body && k < m->rows.n; k++) {
         if (m->rows.row[k].id > stamp) stamp = m->rows.row[k].id;
@@ -7396,10 +7381,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 park_born_built(buf, &born);
                 c->cross_identical++;
             }
-        } else if (kind == 'b' || kind == 'h' || kind == 'p' || kind == 'e') {
-            DCHECK((kind != 'p' && kind != 'e') || last_flow != NULL,
-                   "a member's heap head or register record precedes every flow record");
-            park_slot_check(ctx, kind, q, end, &born, &heap_segs, &replies, &m, c);
+        } else if (kind == 'b' || kind == 'h' || kind == 'p') {
+            DCHECK(kind != 'p' || last_flow != NULL, "a member's heap head record precedes every flow record");
+            park_slot_check(ctx, kind, q, end, &born, &heap_segs, &m, c);
+        } else if (kind == 'e') {
+            DCHECK(last_flow != NULL, "a member's register standing precedes every flow record");
+            park_standing_check(ctx, q, end, &replies, &m, c);
         } else if (kind == 'q' || kind == 'n') {
             DCHECK(kind != 'n' || last_flow != NULL, "a member's path constraint record precedes every flow record");
             park_pins_check(kind, q, end, &pins, &m, c);
@@ -7862,10 +7849,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     DCHECKF(c->scripts == c->scripts_compiled + c->scripts_refused + c->scripts_skipped,
             "the rebuild read %ld program record(s) and accounts for %ld outcomes", c->scripts,
             c->scripts_compiled + c->scripts_refused + c->scripts_skipped);
-    DCHECKF(c->born + c->heapsegs + c->heads + c->pin_segs + c->pin_blobs + c->registers ==
+    DCHECKF(c->born + c->heapsegs + c->heads + c->pin_segs + c->pin_blobs ==
                 c->cross_identical + c->cross_differs + c->cross_refused + c->cross_skipped,
             "the rebuild read %ld cross-session record(s) and accounts for %ld outcomes",
-            c->born + c->heapsegs + c->heads + c->pin_segs + c->pin_blobs + c->registers,
+            c->born + c->heapsegs + c->heads + c->pin_segs + c->pin_blobs,
             c->cross_identical + c->cross_differs + c->cross_refused + c->cross_skipped);
     DCHECKF(!c->same_build || c->registers == c->standings_same + c->standings_differ + c->standings_unread,
             "the rebuild read %ld register record(s) and accounts for %ld standings", c->registers,

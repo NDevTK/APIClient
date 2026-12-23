@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "quickjs.h"
 #include "core/css/css_color.h"
 
 /* Is `property` (a longhand) one Chrome 155 interpolates at all? */
@@ -24,16 +25,24 @@ bool css_interpolation_property_interpolable(const char *property);
 /* The `i`th property css_interpolation_property_interpolable answers true for, by code point; NULL past the
    last. */
 const char *css_interpolation_property_at(size_t i);
+/* The 64-bit words a set of those properties by index takes. */
+#define CSS_INTERPOLATION_WORDS 3
 /* The `i` css_interpolation_property_at answers `property` for, or -1 for a property it does not list. */
 int css_interpolation_property_index(const char *property);
 
-/* Do computed values `a` and `b` of `property` interpolate, per its type? False for a property that does not. */
-bool css_interpolation_merges(const char *property, const char *a, const char *b);
+/* Do computed values `a` and `b` of `property` interpolate, per its type? False for a property that does not. `realm` is the one
+   of the document they were computed in, in every entry below. */
+bool css_interpolation_merges(JSContext *realm, const char *property, const char *a, const char *b);
 
 /* `a` to `b` interpolated at progress `p` (any real number), then css-values-4 §3.1 "Range Checking"'s clamp to
    the property's range, which is the final result for a caller with no addition or accumulation. `current` is
    the element's used `color`, which `currentcolor` interpolates as (NULL for a property that is not a colour).
    The pair must merge. OWNED. */
-char *css_interpolation_at(const char *property, const char *a, const char *b, double p, const CssColor *current);
+char *css_interpolation_at(JSContext *realm, const char *property, const char *a, const char *b, double p,
+                           const CssColor *current);
+
+/* css-values-4 §3's addition of `v` onto the value `under` below it, or with `accumulates` its accumulation: no range is applied,
+   which the interpolation of the result does. NULL where the pair has no sum, whose result is `v`. OWNED. */
+char *css_interpolation_add(JSContext *realm, const char *property, const char *under, const char *v, bool accumulates);
 
 #endif

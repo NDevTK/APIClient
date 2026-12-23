@@ -16,6 +16,7 @@
 #include "core/layout/box_tree.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
+#include "core/layout/percentage_height.h"
 #include "core/layout/intrinsic_block_size.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/item_edges.h"
@@ -163,7 +164,7 @@ static bool fl_transferred_main(lxb_dom_element_t *el, bool vertical, CssPx *out
    An item with a preferred aspect ratio (css-sizing-4 §4.1) is measured through it: `max_content` is step 3's flex base
    size of a used flex basis of content, taken from a definite cross size, and `min_content` §4.5's content-based
    minimum before its caps, "the larger of the content size suggestion and the transferred size suggestion". On the
-   block axis the cross size is the item's own before flexing, which the lines context gives (`flex_line_needs_context`).
+   block axis the cross size is the item's own before flexing, which the lines context gives.
    A replaced item with a ratio and no natural or declared size takes css-sizing-3 §5.1 "Intrinsic Sizes"' stretch fit
    into `inner_main`, which is definite here. */
 static FlMainSizes fl_measure_element(lxb_dom_element_t *el, CssPx inner_main, bool vertical)
@@ -374,7 +375,8 @@ static CssPx fl_automatic_minimum_main(lxb_dom_element_t *el, CssPx inner_main, 
    not share one function. `flex-basis: auto` is §7.1 "The flex Shorthand"'s: "When specified on a flex item,
    the auto keyword retrieves the value of the main size property as the used flex-basis. If that value is
    itself auto, then the used value is content." */
-static CssPx fl_flex_base_size(lxb_dom_element_t *el, CssPx inner_main, FlMainSizes measured, bool vertical)
+static CssPx fl_flex_base_size(lxb_dom_element_t *el, CssPx inner_main, CssPx surround, bool webkit, FlMainSizes measured,
+                               bool vertical)
 {
     FlMainProps prop = fl_main_props(vertical);
     CssLength basis;
@@ -382,6 +384,13 @@ static CssPx fl_flex_base_size(lxb_dom_element_t *el, CssPx inner_main, FlMainSi
 
     /* §4's anonymous item: `flex-basis: auto` over an `auto` main size is `content` (§7.1), which §9.2's
        last arm sizes at max-content. */
+    if (webkit) {
+        /* Chrome 159.0.8154.112 sizes an item of a horizontal `-webkit-box` as css-sizing-3 §3.2's fit-content into the
+           whole container, whatever the items beside it take: a long paragraph in a 100px box wraps at 100px. */
+        CssPx room = css_px_max(css_px_sub(inner_main, surround), measured.min_content);
+
+        measured.max_content = css_px_min(measured.max_content, room);
+    }
     if (el == NULL) return measured.max_content;
     basis = css_computed_length(el, "flex-basis");
     if (basis.kind == CSS_LENGTH_KEYWORD) {
@@ -416,8 +425,9 @@ static CssPx fl_clamp_main(const FlItem *it, CssPx v)
 
 /* One item's operands, read once: §9.7 reads each several times, and nothing can change the document between
    its steps, so §9.2's work happens here and the loop reads only this struct. */
-static void fl_fill(FlItem *it, CssPx inner_main, FlMainSizes measured, bool vertical)
+static void fl_fill(FlItem *it, lxb_dom_element_t *container, CssPx inner_main, FlMainSizes measured, bool vertical)
 {
+    const bool webkit = flex_container_is_webkit_box(container);
     FlMainProps prop = fl_main_props(vertical);
     CssPx v;
     char nbuf[160];
@@ -438,18 +448,19 @@ static void fl_fill(FlItem *it, CssPx inner_main, FlMainSizes measured, bool ver
         it->shrink = (float)flex_item_flexibility_factor(it->el, "flex-shrink");
     } else {
         /* §4's anonymous item: css-flexbox-1 §7.2.1 "The flex-grow property" and §7.2.2 "The flex-shrink
-           property" give `Initial:` values of `0` and `1`. */
+           property" give `Initial:` values of `0` and `1`; `-webkit-box-flex` is 0. */
         it->grow = 0.0;
-        it->shrink = 1.0;
+        it->shrink = webkit ? 0.0 : 1.0;
     }
     it->surround = css_px_add(fl_main_border_padding(it->el, vertical), fl_main_margins(it->el, vertical));
-    it->base = fl_flex_base_size(it->el, inner_main, measured, vertical);
+    it->base = fl_flex_base_size(it->el, inner_main, it->surround, webkit && !vertical, measured, vertical);
     it->has_max = fl_declared_main_px(it->el, inner_main, prop.max_size, CSS_KEYWORD_NONE, vertical, &v);
     it->max_main = it->has_max ? v : css_px(0.0);
     /* css-sizing-3 §3.1.2 "Minimum Size Properties: the min-width and min-height properties" gives both an
        initial `auto`, which css-sizing-3 §3.2 hands to css-flexbox-1 §4.5, so the false arm is that keyword. */
     if (!fl_declared_main_px(it->el, inner_main, prop.min_size, CSS_KEYWORD_AUTO, vertical, &v))
-        v = fl_automatic_minimum_main(it->el, inner_main, measured, vertical);
+        /* An item of a `-webkit-box` has no automatic minimum in Chrome. */
+        v = webkit ? css_px(0.0) : fl_automatic_minimum_main(it->el, inner_main, measured, vertical);
     /* css-tables-3 §3.9.1 "Computing the table width": "The used min-width of a table is the greater of the
        resolved min-width, CAPMIN, and GRIDMIN", which is the table's min-content width. */
     if (!vertical && it->el != NULL && table_wrapper_generates(css_computed_display(it->el)))
@@ -538,7 +549,7 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
             it.first = c;
             it.end = seq.end;
             it.order = 0;
-            if (out != NULL) fl_fill(&it, inner_main, fl_measure_run(container, seq, vertical), vertical);
+            if (out != NULL) fl_fill(&it, container, inner_main, fl_measure_run(container, seq, vertical), vertical);
             break;
         }
         case FLEX_ITEM_CHILD_ELEMENT:
@@ -568,7 +579,7 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
             if (out != NULL) {
                 fl_require_horizontal_tb(it.el, "FLEX ITEM");
                 it.order = flex_item_order(it.el);
-                fl_fill(&it, inner_main, fl_measure_element(it.el, inner_main, vertical), vertical);
+                fl_fill(&it, container, inner_main, fl_measure_element(it.el, inner_main, vertical), vertical);
             }
             break;
         case FLEX_ITEM_CHILD_NONE:
@@ -594,21 +605,44 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
     return n;
 }
 
-bool flex_line_needs_context(lxb_dom_element_t *container)
+/* Whether `container` has that context, as an ask. */
+static bool fl_needs_context(lxb_dom_element_t *container, bool *needs)
 {
+    bool vertical = flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN), ready = true;
     lxb_dom_node_t *c;
 
-    DCHECK(container != NULL, "a flex container's lines context was asked of no element");
-    if (flex_container_is_multi_line(container)) return true;
-    if (!flex_container_axis_is_vertical(container, FLEX_AXIS_MAIN)) return false;
+    *needs = flex_container_is_multi_line(container);
+    if (*needs) return true;
+    if (!box_tree_children_style_ask(container)) return false;
     for (c = flex_container_first_child(container); c != NULL; c = flex_container_next_child(container, c)) {
+        lxb_dom_element_t *item;
         UsedAspectRatio r;
+        bool below = false;
 
-        if (c->type == LXB_DOM_NODE_TYPE_ELEMENT && flex_item_child_kind(container, c) == FLEX_ITEM_CHILD_ELEMENT &&
-            used_value_aspect_ratio(lxb_dom_interface_element(c), &r))
+        if (c->type != LXB_DOM_NODE_TYPE_ELEMENT || flex_item_child_kind(container, c) != FLEX_ITEM_CHILD_ELEMENT) continue;
+        item = lxb_dom_interface_element(c);
+        if (vertical && used_value_aspect_ratio(item, &r)) below = true;
+        else if (!percentage_height_ask(item, &below)) ready = false;
+        if (below) {
+            *needs = true;
             return true;
+        }
     }
-    return false;
+    return ready;
+}
+
+bool flex_lines_context_enter(lxb_dom_element_t *container, FlexLinesContext *c)
+{
+    DCHECK(container != NULL && c != NULL, "a flex container's lines context was entered with no container");
+    *c = (FlexLinesContext){ .container = container };
+    if (!fl_needs_context(container, &c->entered)) return false;
+    if (c->entered) c->outer = layout_job_flex_lines_enter(container);
+    return true;
+}
+
+void flex_lines_context_leave(const FlexLinesContext *c)
+{
+    if (c->entered) layout_job_flex_lines_leave(c->container, c->outer);
 }
 
 /* fl_collect's measurements asked, over the same child list and the same two kinds, so the walk that follows
@@ -958,26 +992,21 @@ static const struct FlexLinesAnswer *fl_answer_of(lxb_dom_element_t *container, 
 bool flex_line_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
     CssPx inner;
-    unsigned outer = 0;
-    bool vertical, context, ready;
+    FlexLinesContext context;
+    bool vertical, ready;
 
     DCHECKF(q.kind == LAYOUT_Q_FLEX_LINES && q.element != NULL && q.code == 1,
             "a flex lines body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     vertical = flex_container_axis_is_vertical(q.element, FLEX_AXIS_MAIN);
     /* §9.2's step 2 reads the container's main-axis content box, whose containing-block chain can cross an
-       enclosing container's lines or a grid's columns, and step 3 each item's measurement, in the lines context
-       where `flex_line_needs_context` says so; the lines are built from those measurements there too. */
+       enclosing container's lines or a grid's columns, and step 3 each item's measurement, in its lines context;
+       the lines are built from those measurements there too. */
     inner = used_value_content_px(q.element, vertical);
-    context = flex_line_needs_context(q.element);
-    if (context) outer = layout_job_flex_lines_enter(q.element);
+    if (!flex_lines_context_enter(q.element, &context)) return false;
     ready = fl_measures_ask(q.element, vertical);
-    if (!ready) {
-        if (context) layout_job_flex_lines_leave(q.element, outer);
-        return false;
-    }
-    a->flex_lines = fl_answer_of(q.element, inner);
-    if (context) layout_job_flex_lines_leave(q.element, outer);
-    return true;
+    if (ready) a->flex_lines = fl_answer_of(q.element, inner);
+    flex_lines_context_leave(&context);
+    return ready;
 }
 
 /* The lines asked of the job: true with `*out` the memoized answer, or false ("not yet") with the question

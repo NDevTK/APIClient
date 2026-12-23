@@ -2789,9 +2789,6 @@ bool css_shorthand_complete_for(const char *longhand)
        css_shorthand_init asserts that every longhand the table names is in this list or in
        SH_INCOMPLETE_BY_DESIGN and never in both, so a row added with no decision about its longhands crashes
        at init rather than reaching here and answering FALSE.
-       `white-space` is a LONGHAND here on CSS 2.1 §16.6's statement of it, and no shorthand in this table sets
-       it; css-text-4's decomposition into `white-space-collapse`/`text-wrap-mode` names two properties lexbor's
-       registry does not carry, so there is no expansion for this file to take apart.
        `direction` and `writing-mode` — NO shorthand in CSS sets either. css-writing-modes-4 declares both as
        standalone properties (§2.1 "Specifying Directionality: the direction property", §3.2 "Block Flow
        Direction: the writing-mode property"), each with its own `Value:` line and its own `Computed value:`
@@ -2941,7 +2938,11 @@ bool css_shorthand_complete_for(const char *longhand)
        while the same border declared physically is honoured. */
     static const char *const RECORDED[] = {
         "overflow-x", "overflow-y", "display", "float", "clear", "position", "box-sizing", "color",
-        "white-space", "tab-size",
+        "tab-size",
+        /* css-text-4 §3's `white-space` and §5.5's `text-wrap`, registry rows, are the only shorthands over these. */
+        "white-space-collapse", "text-wrap-mode", "text-wrap-style",
+        /* `text-justify` — css-text-4 §7.5 declares it standalone and no shorthand sets it. */
+        "text-justify",
         "direction", "writing-mode", "transform", "visibility",
         /* `unicode-bidi` — css-writing-modes-4 §2.2 declares it standalone and no shorthand sets it. */
         "unicode-bidi",
@@ -3008,6 +3009,8 @@ bool css_shorthand_complete_for(const char *longhand)
         /* CSS Animations 1 §4.9's `animation`, in the table above, is the only shorthand over these eight. */
         "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
         "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name",
+        /* CSS Animations 2 §4.4 states no shorthand over it. */
+        "animation-composition",
         /* CSS Transitions 2 §2.6's `transition` is the only shorthand over these five. */
         "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
         "transition-behavior",
@@ -3015,7 +3018,9 @@ bool css_shorthand_complete_for(const char *longhand)
         "text-align", "text-align-last",
         /* css-text-4 states no shorthand over these three. */
         "text-transform", "letter-spacing", "word-spacing",
-        "word-break", "line-break", "hyphens", "overflow-wrap",
+        "-webkit-box-orient", "-webkit-box-direction", "-webkit-box-align", "-webkit-box-pack", "-webkit-box-flex",
+        "-webkit-box-ordinal-group", "-webkit-line-clamp",
+        "word-break", "line-break", "hyphens", "overflow-wrap", "text-overflow", "text-indent",
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",
         "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",
         "font-size-adjust", "font-variation-settings",
@@ -3036,8 +3041,9 @@ bool css_shorthand_complete_for(const char *longhand)
            physical corner radii; css-logical-1's flow-relative corner radii are longhands with no shorthand. */
         "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius",
         "border-bottom-left-radius",
-        /* css-text-decor-3 §2.4's `text-decoration`, a registry row, is the only shorthand over these three. */
-        "text-decoration-line", "text-decoration-style", "text-decoration-color",
+        /* css-text-decor-4 §2.5's `text-decoration`, a registry row, is the only shorthand over the first four. */
+        "text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color",
+        "text-underline-offset", "text-decoration-skip-ink", "-webkit-text-fill-color",
         /* SVG 2 §13.4's and §13.5's paint longhands; no shorthand sets them. */
         "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
         "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity",

@@ -216,6 +216,8 @@ int64_t engine_loop_clock(void);
    (engine_clock_coord) and at a parked member's step boundary. flow_in_prefix asks it of the open step's start,
    which a step past the coordinate still answers yes until it ends; a question asked mid-step asks this. */
 int engine_below_coordinate(const struct Flow *f);
+/* The path work `f` stands at: the running member's now, a parked one's at its step boundary. */
+int64_t engine_path_coord(const struct Flow *f);
 /* The delivery arm's half of the deadline race, registered by the event loop (core/timing/event_loop.h's
    event_loop_deadline_pending and event_loop_race_arrival). `pending` is a read: some clock-driven source may
    hold a deadline. `race` answers which task the arrival about to be delivered follows; `stamped` is 1 where the
@@ -226,13 +228,15 @@ void engine_set_deadline_race_hooks(int (*pending)(JSContext *ctx),
 /* How many timers stand in the maps of active timers (core/timing/timer.h's timer_active_count), registered by
    the timer component beside the two above. */
 void engine_set_timer_active_hook(int (*fn)(JSContext *ctx));
-/* The next task this agent queues arrived at `seq` (a stamp flow_work_seq_next issued), so it is ordered by that
+/* The next task this agent queues arrived at `seq` (a stamp flow_work_seq_next issued, or FLOW_WORK_SEQ_AHEAD), so it is ordered by that
    arrival rather than by the enqueue. Named immediately before one enqueue and consumed by it; naming 0 after
    the enqueue asserts that it was. */
 void engine_task_arrival(uint64_t seq);
 /* HTML §8.1.7.3's in-parallel half, the rendering task source (rendering.h). Asked immediately before the timer
-   step: both are due on the one virtual clock, and this one defers to a timer that expires first. */
-void engine_set_rendering_hook(int (*fn)(JSContext *ctx, bool due_only));
+   step: both are due on the one virtual clock, and this one defers to a timer that expires first. `starved` reads
+   whether rendering goes ahead of a ready task, and `queue_ahead` queues its task there. */
+void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*starved)(JSContext *ctx),
+                                void (*queue_ahead)(JSContext *ctx));
 /* The event loop's idle rung: Cooperative Scheduling of Background Tasks §5.1 Start an idle period algorithm
    and §5.2 Invoke idle callbacks algorithm (core/scheduling/idle_callback.h). Asked below rendering and timers,
    because §5.1's note runs it when the event loop is "otherwise idle". Answers 1 when it started a period or
@@ -1235,6 +1239,10 @@ const char *engine_pinned_token(int pinned);
 /* The drive mark for an act that is not a park, read off the running flow. With no running flow the answer is
  * 0, which is the fact: a drive is always a flow (engine.c's orphan seed), so no flow is no drive. */
 int engine_driven_of_running_path(void);
+/* Does only this tool's exploration reach the running path: a forced arm, or a drive no person's act performs (a
+   function the page never called, a candidate's payload, a delivery from one)? What such a path throws is no error of
+   the page's. 0 outside a flow. */
+int engine_path_explored(void);
 /* State that survives a fresh open of the page was changed on the running flow's path: a bottle of the user
    agent's local shed (core/storage/storage_shed.h's one door), the cookie jar, or an IndexedDB database (a
    committed transaction that changed it, or its deletion). It is the precondition of the open-again act
@@ -1605,6 +1613,12 @@ typedef struct {
 } EngineLadderTaskCensus;
 void engine_ladder_task_census(EngineLadderTaskCensus *out);
 
+/* The switches by what became of the member the thread left: it ended, it waits, or it could run on and a member that
+   ranks above it took the thread, apart where it had forked since it was dispatched. `turns_repeated`: the turns that
+   ended at a question the member had forked at in the same turn. Lifetime. */
+typedef struct { long ended, waiting, unseated, unseated_forked, turns_repeated; } EngineSwitchCensus;
+EngineSwitchCensus engine_switch_census(void);
+
 /* The frontier's own numbers as one reading, filled in one call so no caller assembles them from two instants;
  * solver/result.c renders it onto the result document, so every host sees it, not only run_scheduler's line.
  * Rows are lifetime counts of this instance unless stated. Deliberately absent: the orphan drive count
@@ -1692,6 +1706,7 @@ typedef struct {
     long host_answered;      /* …and the one delivery that settled each: `answered <= asked` is asserted */
     long answer_standbys;    /* standbys left before a peer answer was taken (flow_answer_standby) */
     long answer_standbys_retired; /* flows retired on a peer's exhaustion (engine_host_exhausted) */
+    long drive_rows_retired;      /* drive rows retired with every choice made (flow.h's `row`) */
     long cands_contradicted;      /* candidates retired because their delivery contradicted a recorded arm */
     long cands_measured;          /* candidates retired once they emitted their search's measurement */
     long cuts_shed;               /* held snapshots released (engine_shed_standby, solver/source_cut.h) */

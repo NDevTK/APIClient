@@ -5089,9 +5089,9 @@ typedef struct {
        emitter records none, since what it writes is discarded */
     CssPropertyRegistrationEntry *regs;
     uint32_t             nregs, regs_cap;
-    /* CSS Animations 1 §3's applying `@keyframes` names the walk met, in document order, owned; none for a
+    /* CSS Animations 1 §3's applying `@keyframes` rules the walk met, in document order, owned; none for a
        scratch emitter, for the same reason */
-    char               **keyframes;
+    CssRuleKeyframes    *keyframes;
     uint32_t             nkeyframes, keyframes_cap;
     /* css-fonts-4 §4.1's applying `@font-face` rules the walk met, in document order, owned; none for a
        scratch emitter, since a font face is per document and a scratch condition holds per element */
@@ -5106,7 +5106,7 @@ typedef struct {
 
 static void cascade_emit_registration(JSContext *ctx, CascadeEmit *e, const CssRuleData *r);
 static void cascade_emit_registrations_free(CascadeEmit *e);
-static void cascade_emit_keyframes(JSContext *ctx, CascadeEmit *e, const CssRuleData *r);
+static void cascade_emit_keyframes(JSContext *ctx, CascadeEmit *e, const CssRuleData *r, const CssLayerNode *layer);
 static void cascade_emit_font_face(JSContext *ctx, CascadeEmit *e, const CssRuleData *r);
 static void cascade_emit_counter_style(JSContext *ctx, CascadeEmit *e, const CssRuleData *r,
                                        const CssLayerNode *layer);
@@ -5486,7 +5486,7 @@ static bool cascade_emit_one(JSContext *ctx, JSValueConst rule, CascadeEmit *e, 
        — CSS Cascade 5 §6.1 "Cascade Sorting Order" puts animations in an origin of their own, above every NORMAL
        author declaration and below every IMPORTANT one. */
     if (r->type == RULE_TYPE_KEYFRAMES) {
-        if (!e->scratch) cascade_emit_keyframes(ctx, e, r);
+        if (!e->scratch) cascade_emit_keyframes(ctx, e, r, cur);
         return true;
     }
     /* NOR DOES AN `@property`, and for a FIFTH: CSS Properties and Values API 1 §3 makes it "a custom property
@@ -5839,7 +5839,7 @@ void css_rule_cascade_sheet_free(CssRuleCascadeSheet *s)
     s->nscope_owned = 0;
     for (i = 0; i < s->nregs; i++) css_property_registration_entry_free(&s->regs[i]);
     free(s->regs);
-    for (i = 0; i < s->nkeyframes; i++) free(s->keyframes[i]);
+    for (i = 0; i < s->nkeyframes; i++) css_rule_keyframes_free(&s->keyframes[i]);
     free(s->keyframes);
     s->keyframes = NULL;
     s->nkeyframes = 0;
@@ -5910,7 +5910,7 @@ static void cascade_emit_registrations_free(CascadeEmit *e)
     free(e->regs);
     e->regs = NULL;
     e->nregs = e->regs_cap = 0;
-    for (i = 0; i < e->nkeyframes; i++) free(e->keyframes[i]);
+    for (i = 0; i < e->nkeyframes; i++) css_rule_keyframes_free(&e->keyframes[i]);
     free(e->keyframes);
     e->keyframes = NULL;
     e->nkeyframes = e->keyframes_cap = 0;
@@ -6029,19 +6029,48 @@ static void cascade_emit_font_face(JSContext *ctx, CascadeEmit *e, const CssRule
     e->font_faces[e->nfont_faces++] = f;
 }
 
-/* `r`'s `<keyframes-name>` (CSS Animations 1 §6.3.2's `name`), appended to `e`'s in document order. */
-static void cascade_emit_keyframes(JSContext *ctx, CascadeEmit *e, const CssRuleData *r)
+void css_rule_keyframes_free(CssRuleKeyframes *k)
 {
+    for (uint32_t i = 0; i < k->n; i++) {
+        free(k->v[i].selectors);
+        free(k->v[i].block);
+    }
+    lexbor_free(k->v);
+    free(k->name);
+    *k = (CssRuleKeyframes){ 0 };
+}
+
+/* `r`'s name (CSS Animations 1 §6.3.2's `name`) and keyframes with the layer `layer` it sits in, appended to `e`'s in
+   document order. */
+static void cascade_emit_keyframes(JSContext *ctx, CascadeEmit *e, const CssRuleData *r, const CssLayerNode *layer)
+{
+    CssRuleKeyframes *k;
+
     DCHECK(JS_IsString(r->keyframes_name), "a `@keyframes` record lacks the name its constructor always writes");
     if (e->nkeyframes == e->keyframes_cap) {
         uint32_t cap = e->keyframes_cap ? e->keyframes_cap * 2 : 8;
-        char **grown = lexbor_realloc(e->keyframes, (size_t)cap * sizeof *grown);
+        CssRuleKeyframes *grown = lexbor_realloc(e->keyframes, (size_t)cap * sizeof *grown);
 
-        CHECK(grown != NULL, "cssom: OOM recording a sheet's `@keyframes` names");
+        CHECK(grown != NULL, "cssom: OOM recording a sheet's `@keyframes` rules");
         e->keyframes = grown;
         e->keyframes_cap = cap;
     }
-    e->keyframes[e->nkeyframes++] = rule_field_cstr(ctx, r->keyframes_name);
+    k = &e->keyframes[e->nkeyframes++];
+    *k = (CssRuleKeyframes){ .name = rule_field_cstr(ctx, r->keyframes_name), .n = array_len(ctx, r->child_rules),
+                             .layer = layer };
+    k->v = lexbor_calloc((size_t)k->n + 1, sizeof *k->v);
+    CHECK(k->v != NULL, "cssom: OOM recording a `@keyframes` rule's blocks");
+    for (uint32_t i = 0; i < k->n; i++) {
+        JSValue kid = JS_GetPropertyUint32(ctx, r->child_rules, i);
+        const CssRuleData *kr = rule_of(kid);
+
+        DCHECK(kr != NULL && kr->type == RULE_TYPE_KEYFRAME && JS_IsString(kr->selector_text) &&
+                   JS_IsString(kr->block_text),
+               "a `@keyframes` rule's child list holds something that is not a CSSKeyframeRule with both of its texts");
+        k->v[i].selectors = rule_field_cstr(ctx, kr->selector_text);
+        k->v[i].block = rule_field_cstr(ctx, kr->block_text);
+        JS_FreeValue(ctx, kid);
+    }
 }
 
 /* ---- the interfaces -------------------------------------------------------------------------------------- */

@@ -92,10 +92,10 @@ static hb_draw_funcs_t *glyph_outline_funcs(void)
 }
 
 bool glyph_outline_append(hb_font_t *font, uint16_t glyph, double origin_x, double origin_y, double scale,
-                          double embolden_px, RasterPath *out)
+                          double embolden_px, double slant, RasterPath *out)
 {
     GlyphOutlineSink sink = { out, origin_x, origin_y, scale, HB_BUDGET_UNLIMITED };
-    hb_font_t *bold;
+    hb_font_t *styled;
     bool drawn;
     int xs, ys;
 
@@ -111,12 +111,14 @@ bool glyph_outline_append(hb_font_t *font, uint16_t glyph, double origin_x, doub
             origin_x, origin_y, scale);
     DCHECKF(embolden_px >= 0.0 && isfinite(embolden_px), "a glyph outline was emboldened by %g pixels",
             embolden_px);
-    if (embolden_px == 0.0) return hb_font_draw_glyph_or_fail(font, glyph, glyph_outline_funcs(), &sink) != 0;
+    if (embolden_px == 0.0 && slant == 0.0) return hb_font_draw_glyph_or_fail(font, glyph, glyph_outline_funcs(), &sink) != 0;
     /* A sub-font at the same default scale, so the strength is in design units (HarfBuzz rounds it to one). */
-    bold = hb_font_create_sub_font(font);
-    CHECK(bold != hb_font_get_empty(), "out of memory making a synthetic bold HarfBuzz font");
-    hb_font_set_synthetic_bold(bold, (float)(embolden_px / scale / xs), (float)(embolden_px / scale / ys), false);
-    drawn = hb_font_draw_glyph_or_fail(bold, glyph, glyph_outline_funcs(), &sink) != 0;
-    hb_font_destroy(bold);
+    styled = hb_font_create_sub_font(font);
+    CHECK(styled != hb_font_get_empty(), "out of memory making a synthetic HarfBuzz font");
+    if (embolden_px != 0.0)
+        hb_font_set_synthetic_bold(styled, (float)(embolden_px / scale / xs), (float)(embolden_px / scale / ys), false);
+    if (slant != 0.0) hb_font_set_synthetic_slant(styled, (float)slant);
+    drawn = hb_font_draw_glyph_or_fail(styled, glyph, glyph_outline_funcs(), &sink) != 0;
+    hb_font_destroy(styled);
     return drawn;
 }

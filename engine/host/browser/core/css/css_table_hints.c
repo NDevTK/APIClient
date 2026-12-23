@@ -176,7 +176,10 @@ void css_table_hints_collect(const lxb_dom_element_t *el, CssHintSink sink, void
     case LXB_TAG_TD:
     case LXB_TAG_TH:
         cell_hints(el, sink, ud);
-        if (css_hint_attribute(el, "nowrap", &n) != NULL) css_hint_declare("white-space", "nowrap", sink, ud);
+        if (css_hint_attribute(el, "nowrap", &n) != NULL) {
+            css_hint_declare("white-space-collapse", "collapse", sink, ud);
+            css_hint_declare("text-wrap-mode", "nowrap", sink, ud);
+        }
         css_hint_dimension(el, "width", CSS_HINT_DIMENSION_NONZERO, WIDTH, sink, ud);
         css_hint_dimension(el, "height", CSS_HINT_DIMENSION_NONZERO, HEIGHT, sink, ud);
         break;

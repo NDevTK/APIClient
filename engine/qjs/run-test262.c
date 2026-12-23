@@ -858,7 +858,7 @@ static bool run262_agent_turn(ThreadLocalStorage *tls, Test262Agent *a)
     a->parked = NULL;
     if (JS_HasParkedFlow(rt)) {
         JSValue pcv;
-        JS_ResumeParkedFlow(rt, &pcv);
+        JS_ResumeParkedFlow(rt, &pcv, NULL);
         if (JS_IsException(pcv))
             js_std_dump_error(ctx);
         JS_FreeValue(ctx, pcv);
@@ -1901,7 +1901,7 @@ static int eval_buf(JSContext *ctx, const char *buf, size_t buf_len,
                 JSValue parked_exc = JS_UNINITIALIZED;
                 for (;;) {
                     JSValue pcv;
-                    if (!JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv))
+                    if (!JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv, NULL))
                         break;
                     run262_await_suspension(ctx);
                     if (JS_IsException(pcv)) {
@@ -2641,7 +2641,7 @@ int run_test262_harness_test(ThreadLocalStorage *tls, const char *filename,
                with nothing to read it. */
             for (;;) {
                 JSValue pcv;
-                if (!JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv))
+                if (!JS_ResumeParkedFlow(JS_GetRuntime(ctx), &pcv, NULL))
                     break;
                 run262_await_suspension(ctx);
                 if (JS_IsException(pcv)) {

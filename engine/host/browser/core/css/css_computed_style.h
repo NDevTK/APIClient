@@ -17,6 +17,7 @@
 
 #include "core/css/css_computed_value.h"
 #include "core/css/css_property_id.h"
+#include "core/fonts/font_data.h"
 #include "core/layout/layout_job.h"
 
 /* One computed value; the arm is css_property_shape(id)'s. */
@@ -29,6 +30,7 @@ typedef union {
     CssDisplay       display;         /* CSS_COMPUTED_SHAPE_DISPLAY */
     CssAlign         align;           /* CSS_COMPUTED_SHAPE_ALIGN */
     CssTabSize       tab_size;        /* CSS_COMPUTED_SHAPE_TAB_SIZE */
+    CssTextIndent    text_indent;     /* CSS_COMPUTED_SHAPE_TEXT_INDENT */
     CssStyleColor    color;           /* CSS_COMPUTED_SHAPE_COLOR */
     CssGridLine      grid_line;       /* CSS_COMPUTED_SHAPE_GRID_LINE; the record owns its name */
     CssGridAutoFlow  grid_auto_flow;  /* CSS_COMPUTED_SHAPE_GRID_AUTO_FLOW */
@@ -73,6 +75,22 @@ bool css_computed_style_holds(lxb_dom_element_t *el, CssPropertyId id);
 /* Inside a hold: `el`'s value for `id`, which its record must hold (CHECKed, since a value read off a record
    that holds none would be a zero standing for the parent's computed value); a text arm is borrowed. */
 CssComputedValue css_computed_style_held(lxb_dom_element_t *el, CssPropertyId id);
+
+/* Inside a hold: whether `el`'s value for `id` has been asked and not yet answered, for a derivation that may depend on
+   itself by way of a custom property. */
+bool css_computed_style_deriving(lxb_dom_element_t *el, CssPropertyId id);
+
+/* The same record's custom properties, by name. Inside a hold: whether `el`'s holds `name`, and in `*text` its computed value,
+   borrowed until the record is released and NULL for css-variables-1 §2.2's guaranteed-invalid value. */
+bool css_computed_style_custom(lxb_dom_element_t *el, const char *name, const char **text);
+/* Holds `text`, NULL for the guaranteed-invalid value, for `from` and its ancestors up to `to`, one copy for all of them; one
+   that holds `name` already keeps its own, which is the same. */
+void css_computed_style_custom_answer(lxb_dom_element_t *from, lxb_dom_element_t *to, const char *name, const char *text);
+
+/* Inside a hold: the element's first available font (css-fonts-4 §5.2), a function of its computed values, its language and the
+   document's loaded faces, where `el`'s record holds it; and the answer it then holds. */
+bool css_computed_style_first_font(lxb_dom_element_t *el, FontId *out);
+void css_computed_style_first_font_answer(lxb_dom_element_t *el, FontId font);
 
 /* Lifetime counters of this agent: asks, those a record answered, and those derived. They close. */
 void css_computed_style_census(long long *asks, long long *served, long long *derived);

@@ -151,7 +151,9 @@ styles = {
             # <display-box>
             "contents", "none",
             # <display-legacy>
-            "inline-block", "inline-table", "inline-flex", "inline-grid"
+            "inline-block", "inline-table", "inline-flex", "inline-grid",
+            # Chrome's first flexible box, which css-overflow-4 §5.1 keeps for `-webkit-line-clamp`
+            "-webkit-box", "-webkit-inline-box"
         ],
         "initial": "&(lxb_css_property_display_t) {.a = LXB_CSS_DISPLAY_INLINE, .b = LXB_CSS_PROPERTY__UNDEF, .c = LXB_CSS_PROPERTY__UNDEF}"
     },
@@ -270,9 +272,15 @@ styles = {
     # of it, so text-align is Chrome's longhand.
     "text-align": {"values": ["start", "end", "left", "right", "center", "justify", "-webkit-left", "-webkit-right", "-webkit-center", "-webkit-match-parent", "-webkit-auto"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_START}"},
     "text-align-last": {"values": ["auto", "start", "end", "left", "right", "center", "justify"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
-    "text-justify": {"values": ["auto", "none", "inter-word", "inter-character"], "initial": "&(lxb_css_property_text_justify_t) {.type = LXB_CSS_TEXT_JUSTIFY_AUTO}"},
-    "text-indent": {"values": ["_length", "_percentage", "_math", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}}"},
-    "white-space": {"values": ["normal", "pre", "nowrap", "pre-wrap", "break-spaces", "pre-line"], "initial": "&(lxb_css_property_white_space_t) {.type = LXB_CSS_WHITE_SPACE_NORMAL}"},
+    # css-text-4 §7.5: `distribute` is a legacy value alias of `inter-character`. Chrome 159.0.8154.112 refuses `ruby`.
+    "text-justify": {"values": ["auto", "none", "inter-word", "inter-character"], "aliases": ["distribute"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "text-indent": {"values": ["_length", "_percentage", "_math", "hanging", "each-line"], "initial": "&(lxb_css_property_text_indent_t) {.type = LXB_CSS_VALUE__LENGTH, .length = {.type = LXB_CSS_VALUE__LENGTH, .u = {.length = {.num = 0, .is_float = false, .unit = LXB_CSS_UNIT_PX}}}}"},
+    "white-space": {"values": ["normal", "pre", "nowrap", "pre-wrap", "break-spaces", "pre-line"], "longhands": ["white-space-collapse", "text-wrap-mode"], "initial": "&(lxb_css_property_white_space_t) {.collapse = LXB_CSS_VALUE_COLLAPSE, .wrap = LXB_CSS_VALUE_WRAP}"},
+    # Chrome 159.0.8154.112 takes no `preserve-spaces` or `discard`, and no `avoid-orphans`.
+    "white-space-collapse": {"values": ["collapse", "preserve", "preserve-breaks", "break-spaces"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_COLLAPSE}"},
+    "text-wrap-mode": {"values": ["wrap", "nowrap"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_WRAP}"},
+    "text-wrap-style": {"values": ["auto", "balance", "stable", "pretty"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "text-wrap": {"values": [], "longhands": ["text-wrap-mode", "text-wrap-style"], "initial": "&(lxb_css_property_text_wrap_t) {.mode = LXB_CSS_VALUE_WRAP, .style = LXB_CSS_VALUE_AUTO}"},
     "tab-size": {"values": ["_number", "_length"], "initial": "&(lxb_css_property_tab_size_t) {.type = LXB_CSS_VALUE__NUMBER, .u = {.number = {.num = 8, .is_float = false}}}"},
     "word-break": {"values": ["normal", "keep-all", "break-all", "break-word", "auto-phrase"], "initial": "&(lxb_css_property_word_break_t) {.type = LXB_CSS_WORD_BREAK_NORMAL}"},
     "line-break": {"values": ["auto", "loose", "normal", "strict", "anywhere"], "initial": "&(lxb_css_property_line_break_t) {.type = LXB_CSS_LINE_BREAK_AUTO}"},
@@ -384,6 +392,15 @@ styles = {
     # (css-cascade-5 §3.1 "Property Aliasing"), which the table read below holds.
     "row-gap": {"values": ["normal", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_row_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "column-width": {"values": ["auto", "_length", "_math"], "initial": "&(lxb_css_property_column_width_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    # Chrome's properties of its first flexible box (display: -webkit-box) and the legacy form of css-overflow-4 §5.1's
+    # line-clamp, `none | <integer [1,∞]>`.
+    "-webkit-box-orient": {"values": ["horizontal", "vertical", "inline-axis", "block-axis"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_HORIZONTAL}"},
+    "-webkit-box-direction": {"values": ["normal", "reverse"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "-webkit-box-align": {"values": ["stretch", "start", "end", "center", "baseline"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_STRETCH}"},
+    "-webkit-box-pack": {"values": ["start", "end", "center", "justify"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_START}"},
+    "-webkit-box-flex": {"values": ["_number", "_math"], "initial": "&(lxb_css_property_flex_grow_t) {.type = LXB_CSS_FLEX_GROW__NUMBER, .number = {.num = 0, .is_float = false}}"},
+    "-webkit-box-ordinal-group": {"values": ["_integer", "_math"], "initial": "&(lxb_css_property_column_count_t) {.type = LXB_CSS_VALUE__INTEGER, .integer = {.num = 1}}"},
+    "-webkit-line-clamp": {"values": ["none", "_integer", "_math"], "initial": "&(lxb_css_property_column_count_t) {.type = LXB_CSS_VALUE_NONE}"},
     "column-count": {"values": ["auto", "_integer", "_math"], "initial": "&(lxb_css_property_column_count_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "column-height": {"values": ["auto", "_length", "_math"], "initial": "&(lxb_css_property_column_height_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "column-wrap": {"values": ["auto", "wrap", "nowrap"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
@@ -448,14 +465,20 @@ styles = {
     "overflow-block": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "initial": "&(lxb_css_property_overflow_block_t) {.type = LXB_CSS_OVERFLOW_BLOCK_VISIBLE}"},
     "overflow-inline": {"values": ["visible", "hidden", "clip", "scroll", "auto"], "initial": "&(lxb_css_property_overflow_inline_t) {.type = LXB_CSS_OVERFLOW_INLINE_VISIBLE}"},
 
-    "text-overflow": {"values": ["clip", "ellipsis"], "initial": "&(lxb_css_property_text_overflow_t) {.type = LXB_CSS_TEXT_OVERFLOW_CLIP}"},
+    "text-overflow": {"values": ["clip", "ellipsis", "_string"], "initial": "&(lxb_css_property_text_overflow_t) {.type = LXB_CSS_TEXT_OVERFLOW_CLIP}"},
 
     # https://drafts.csswg.org/css-text-decor/
 
     "text-decoration-line": {"values": ["none", "underline", "overline", "line-through", "blink"], "initial": "&(lxb_css_property_text_decoration_line_t) {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}"},
     "text-decoration-style": {"values": ["solid", "double", "dotted", "dashed", "wavy"], "initial": "&(lxb_css_property_text_decoration_style_t) {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}"},
     "text-decoration-color": {"values": [], "initial": "&(lxb_css_property_text_decoration_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
-    "text-decoration": {"values": [], "longhands": ["text-decoration-line", "text-decoration-style", "text-decoration-color"], "initial": "&(lxb_css_property_text_decoration_t) {.line = {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}, .style = {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}, .color = {.type = LXB_CSS_COLOR_CURRENTCOLOR}}"},
+    # css-text-decor-4 §2.4 "Text Decoration Line Thickness: the text-decoration-thickness property" and §2.8 "Text Underline
+    # Offset: the text-underline-offset property", with Chrome's `-webkit-text-fill-color`.
+    "text-decoration-thickness": {"values": ["auto", "from-font", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_text_decoration_thickness_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "text-underline-offset": {"values": ["auto", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_text_underline_offset_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "text-decoration-skip-ink": {"values": ["auto", "none", "all"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    "-webkit-text-fill-color": {"values": [], "initial": "&(lxb_css_property__webkit_text_fill_color_t) {.type = LXB_CSS_COLOR_CURRENTCOLOR}"},
+    "text-decoration": {"values": [], "longhands": ["text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"], "initial": "&(lxb_css_property_text_decoration_t) {.line = {.type = LXB_CSS_TEXT_DECORATION_LINE_NONE}, .thickness = {.type = LXB_CSS_VALUE_AUTO}, .style = {.type = LXB_CSS_TEXT_DECORATION_STYLE_SOLID}, .color = {.type = LXB_CSS_COLOR_CURRENTCOLOR}}"},
 
     # https://svgwg.org/svg2-draft/painting.html — SVG 2 §13.4 "Fill properties" and §13.5 "Stroke properties".
     # stroke-linejoin keeps the three keywords Chrome 155 parses (`miter-clip` and `arcs` fail CSS.supports).

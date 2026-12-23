@@ -86,6 +86,20 @@ static int emit_at(const char *fmt, const SolveDelivered *d, SolveUrlEmit emit, 
     return emit_one(out, d, emit, user);
 }
 
+/* The breakouts of bytes that continue the authority `prefix` leaves open: a `@`, which makes all before it
+   credentials; a name under which the page's own label becomes a subdomain of the attacker's site, until a `:` has
+   ended the label; and where the page wrote its own `@` last, the site itself. */
+static int authority_breakouts(const char *prefix, size_t len, const SolveDelivered *d, SolveUrlEmit emit,
+                               void *user)
+{
+    size_t at = len;
+
+    while (at > 0 && !strchr("/\\@:", prefix[at - 1])) at--;
+    DCHECKF(at > 0, "solve_url: the authority of `%.*s` begins after no `//`", (int)len, prefix);
+    if (at == len && prefix[at - 1] == '@') return emit_at("%s/", d, emit, user);
+    return (prefix[at - 1] == ':' ? 0 : emit_at(".%s/", d, emit, user)) + emit_at("@%s/", d, emit, user);
+}
+
 int solve_url_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEmit emit, void *user)
 {
     char *base_s;
@@ -123,14 +137,7 @@ int solve_url_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEm
         built += emit_at("%s/", d, emit, user);
         break;
     case URL_PREFIX_AUTHORITY:
-        /* §4.4 authority state buffers until `@`, which makes everything before it credentials. */
-        built += emit_at("@%s/", d, emit, user);
-        break;
-    case URL_PREFIX_HOST:
-        /* The host buffer may be empty (after `@`) or hold the page's own label, which a name under the
-           attacker's host extends. */
-        built += emit_at("%s/", d, emit, user);
-        built += emit_at(".%s/", d, emit, user);
+        built += authority_breakouts(input, (size_t)(at - input), d, emit, user);
         break;
     case URL_PREFIX_PATH_OR_AUTHORITY:
     case URL_PREFIX_FILE:
@@ -139,7 +146,6 @@ int solve_url_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEm
         /* A non-special or file scheme: no host it reaches is an HTTP origin a request is sent to. */
         break;
     case URL_PREFIX_FAILED:
-    case URL_PREFIX_PORT:
     case URL_PREFIX_PATH_START:
     case URL_PREFIX_PATH:
     case URL_PREFIX_OPAQUE_PATH:
@@ -288,8 +294,6 @@ int solve_url_nav_breakouts(const char *witness, const SolveDelivered *d, SolveU
     case URL_PREFIX_SPECIAL_AUTHORITY_SLASHES:
     case URL_PREFIX_SPECIAL_AUTHORITY_IGNORE_SLASHES:
     case URL_PREFIX_AUTHORITY:
-    case URL_PREFIX_HOST:
-    case URL_PREFIX_PORT:
     case URL_PREFIX_FILE:
     case URL_PREFIX_FILE_SLASH:
     case URL_PREFIX_FILE_HOST:

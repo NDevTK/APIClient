@@ -15,13 +15,14 @@
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_transitions.h"
-#include "core/layout/layout_job.h"   /* a transition's time is an input of the kept layout */
+#include "core/layout/layout_job.h"   /* an effect's time is an input of the kept layout */
 #include "core/animation/document_animations.h"
 #include "core/animation/transition_event.h"
 #include "core/css/css_easing_function.h"
 #include "core/events/event_target.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "core/rendering/rendering.h"   /* rendering_frames_shown */
 #include "core/timing/task_source.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
@@ -70,6 +71,17 @@ JSValue animation_slots(JSContext *ctx, JSValueConst animation)
 }
 
 static JSValue sget(JSContext *ctx, JSValueConst slots, const char *k) { return JS_GetPropertyStr(ctx, slots, k); }
+/* Whether the effect of the animation of `slots` has keyframes, whose values its time decides. */
+static bool an_has_frames(JSContext *ctx, JSValueConst slots)
+{
+    JSValue effect = sget(ctx, slots, "effect"), frames = JS_IsObject(effect) ? sget(ctx, effect, "frames") : JS_UNDEFINED;
+    const bool has = JS_IsString(frames);
+
+    JS_FreeValue(ctx, frames);
+    JS_FreeValue(ctx, effect);
+    return has;
+}
+
 /* The slots Web Animations §4.4's current time is computed from. */
 static const char *const AN_TIME_SLOT[] = { "hold", "start", "rate", "timeline", "task" };
 
@@ -78,8 +90,8 @@ static void sset(JSContext *ctx, JSValueConst slots, const char *k, JSValue v)
     CHECK(JS_SetPropertyStr(ctx, slots, k, v) >= 0, "an Animation's internal slot could not be written");
     for (size_t i = 0; i < sizeof AN_TIME_SLOT / sizeof AN_TIME_SLOT[0]; i++) {
         if (strcmp(k, AN_TIME_SLOT[i]) != 0) continue;
-        /* A transition's time is its property's current value (CSS Transitions Level 1 §4); no other effect's is one. */
-        if (css_transitions_are_slots(ctx, slots)) layout_input_written();
+        /* An effect's time is its properties' values, which layout read. */
+        if (an_has_frames(ctx, slots)) layout_input_written();
         break;
     }
 }
@@ -128,22 +140,44 @@ static void an_new_promise(JSContext *ctx, JSValueConst slots, const char *name)
     sset(ctx, slots, k, JS_FALSE);
 }
 
-/* Settle slots `<name>` with `value`: a resolving function runs on a flow base, so it is called as one. */
-static void an_settle(JSContext *ctx, JSValueConst slots, const char *name, bool fulfil, JSValueConst value)
+/* The half `Resolve` or `Reject` of slots `<name>`'s capability, marked settled. OWNED. */
+static JSValue an_capability_half(JSContext *ctx, JSValueConst slots, const char *name, const char *half)
 {
     char k[32];
     JSValue fn;
-    int r;
 
-    snprintf(k, sizeof k, "%s%s", name, fulfil ? "Resolve" : "Reject");
+    snprintf(k, sizeof k, "%s%s", name, half);
     fn = sget(ctx, slots, k);
     DCHECK(JS_IsFunction(ctx, fn), "an Animation's promise has no resolving function — an_new_promise stores both");
-    r = JS_CallAsFlow(ctx, fn, value);
+    snprintf(k, sizeof k, "%sSettled", name);
+    sset(ctx, slots, k, JS_TRUE);
+    return fn;
+}
+
+/* Resolve slots `<name>` with `value`, an Animation: ECMAScript §27.5.1.3 CreateResolvingFunctions reads its `then`, which
+   the page may define, so the function is called on a flow base.
+   Named residual. Not covered: a rest inside that call, after which the calling step's births go ahead of the rest of the
+   call's. Next diff builds: each caller's step returning there and going on when the call has ended. Absence shows as: a
+   replay whose stand series parts from its recording's at an animation that starts or finishes. */
+static void an_resolve(JSContext *ctx, JSValueConst slots, const char *name, JSValueConst value)
+{
+    JSValue fn = an_capability_half(ctx, slots, name, "Resolve");
+    int r = JS_CallAsFlow(ctx, fn, value);
+
     JS_FreeValue(ctx, fn);
     DCHECK(r >= 0, "an Animation's promise resolving function completed abruptly — ECMAScript §27.2.1.3.2's "
                    "resolve turns a throwing `then` getter into a rejection, so the function itself never throws");
-    snprintf(k, sizeof k, "%sSettled", name);
-    sset(ctx, slots, k, JS_TRUE);
+}
+
+/* Reject slots `<name>` with `reason`. It runs no page code and is whole when this returns, so what the aborting step does
+   next follows it on every path; on a flow base it could rest, and the step's own births would go ahead of it. */
+static void an_reject(JSContext *ctx, JSValueConst slots, const char *name, JSValueConst reason)
+{
+    JSValue fn = an_capability_half(ctx, slots, name, "Reject");
+    int r = JS_SettleCapability(ctx, fn, reason);
+
+    JS_FreeValue(ctx, fn);
+    CHECK(r == 0, "rejecting an Animation's promise threw");
 }
 
 static bool an_settled(JSContext *ctx, JSValueConst slots, const char *name)
@@ -171,7 +205,7 @@ static void an_abort(JSContext *ctx, JSValueConst slots, const char *name)
 {
     JSValue err = an_dom_exception(ctx, "AbortError", "The animation was aborted"), p = sget(ctx, slots, name);
 
-    an_settle(ctx, slots, name, false, err);
+    an_reject(ctx, slots, name, err);
     JS_MarkPromiseHandled(ctx, p);
     JS_FreeValue(ctx, p);
     JS_FreeValue(ctx, err);
@@ -408,7 +442,7 @@ static void an_finish_notification_steps(JSContext *ctx, JSValueConst animation,
     JSValue cur, tt, tl, ev, record, end, when;
 
     if (an_play_state(ctx, slots) != AN_FINISHED) return;
-    an_settle(ctx, slots, "finished", true, animation);
+    an_resolve(ctx, slots, "finished", animation);
     cur = an_current_time(ctx, slots);
     tt = an_timeline_time(ctx, slots);
     ev = animation_playback_event_new(ctx, "finish", cur, tt);
@@ -571,7 +605,7 @@ static bool an_set_current_time(JSContext *ctx, JSValueConst animation, JSValueC
         an_apply_pending_rate(ctx, slots);
         sset(ctx, slots, "start", JS_NULL);
         sset(ctx, slots, "task", JS_NewInt32(ctx, AN_TASK_NONE));
-        an_settle(ctx, slots, "ready", true, animation);
+        an_resolve(ctx, slots, "ready", animation);
     }
     an_update_finished_state(ctx, animation, slots, true, false);
     return true;
@@ -596,7 +630,7 @@ static void an_set_start_time(JSContext *ctx, JSValueConst animation, JSValueCon
     }
     if (an_task(ctx, slots) != AN_TASK_NONE) {
         sset(ctx, slots, "task", JS_NewInt32(ctx, AN_TASK_NONE));
-        an_settle(ctx, slots, "ready", true, animation);
+        an_resolve(ctx, slots, "ready", animation);
     }
     an_update_finished_state(ctx, animation, slots, true, false);
     JS_FreeValue(ctx, tt);
@@ -690,7 +724,7 @@ static void an_reset_pending_tasks(JSContext *ctx, JSValueConst animation, JSVal
     an_apply_pending_rate(ctx, slots);
     an_abort(ctx, slots, "ready");
     an_new_promise(ctx, slots, "ready");
-    an_settle(ctx, slots, "ready", true, animation);
+    an_resolve(ctx, slots, "ready", animation);
 }
 
 /* §4.5.14 cancel an animation. */
@@ -754,11 +788,11 @@ static bool an_finish(JSContext *ctx, JSValueConst animation, JSValueConst slots
     if (an_task(ctx, slots) == AN_TASK_PAUSE && sresolved(ctx, slots, "start")) {
         sset(ctx, slots, "hold", JS_NULL);
         sset(ctx, slots, "task", JS_NewInt32(ctx, AN_TASK_NONE));
-        an_settle(ctx, slots, "ready", true, animation);
+        an_resolve(ctx, slots, "ready", animation);
     }
     if (an_task(ctx, slots) == AN_TASK_PLAY && sresolved(ctx, slots, "start")) {
         sset(ctx, slots, "task", JS_NewInt32(ctx, AN_TASK_NONE));
-        an_settle(ctx, slots, "ready", true, animation);
+        an_resolve(ctx, slots, "ready", animation);
     }
     an_update_finished_state(ctx, animation, slots, true, true);
     JS_FreeValue(ctx, tt);
@@ -898,7 +932,7 @@ static void an_run_play_task(JSContext *ctx, JSValueConst animation, JSValueCons
         JS_FreeValue(ctx, match);
         JS_FreeValue(ctx, s);
     }
-    an_settle(ctx, slots, "ready", true, animation);
+    an_resolve(ctx, slots, "ready", animation);
     an_update_finished_state(ctx, animation, slots, false, false);
 }
 
@@ -916,7 +950,7 @@ static void an_run_pause_task(JSContext *ctx, JSValueConst animation, JSValueCon
     }
     an_apply_pending_rate(ctx, slots);
     sset(ctx, slots, "start", JS_NULL);
-    an_settle(ctx, slots, "ready", true, animation);
+    an_resolve(ctx, slots, "ready", animation);
     an_update_finished_state(ctx, animation, slots, false, false);
 }
 
@@ -933,18 +967,29 @@ void animation_frame_service(JSContext *ctx, JSValueConst animation)
     JS_FreeValue(ctx, slots);
 }
 
-/* Named residual: a running animation whose end is infinite owes no frame, so CSS Animations' `animationiteration`
-   for it fires only at frames something else asks for. The next diff makes an animation with an owning element
-   whose iteration boundary lies ahead owe the frame that reaches it. Its absence shows as an infinite CSS
-   animation's iteration events stopping on a document with no other rendering work. */
+/* An animation without end owes its frames where a person sees them.
+   Named residual: elsewhere it owes none, so CSS Animations' `animationiteration` for it fires only at frames something
+   else asks for. The next diff makes an animation with an owning element whose iteration boundary lies ahead owe the frame
+   that reaches it. Its absence shows as an infinite CSS animation's iteration events stopping on a document no window shows
+   that has no other rendering work. */
 bool animation_needs_frame(JSContext *ctx, JSValueConst animation)
 {
     JSValue slots = animation_slots(ctx, animation);
     bool needs = an_task(ctx, slots) != AN_TASK_NONE ||
-                 (an_play_state(ctx, slots) == AN_RUNNING && !an_effect_end_infinite(ctx, slots));
+                 (an_play_state(ctx, slots) == AN_RUNNING &&
+                  (!an_effect_end_infinite(ctx, slots) || (an_has_frames(ctx, slots) && rendering_frames_shown())));
 
     JS_FreeValue(ctx, slots);
     return needs;
+}
+
+bool animation_moves_style(JSContext *ctx, JSValueConst animation)
+{
+    JSValue slots = animation_slots(ctx, animation);
+    const bool moves = an_has_frames(ctx, slots);
+
+    JS_FreeValue(ctx, slots);
+    return moves && animation_needs_frame(ctx, animation);
 }
 
 /* A frame's update runs the page's code for this animation through its playback events (§4.4.18, dispatched at the
@@ -1279,7 +1324,7 @@ JSValue animation_create(JSContext *ctx, JSValueConst proto, JSValueConst timeli
     JS_DefinePropertyValue(ctx, obj, k, JS_DupValue(ctx, slots), 0);
     JS_FreeAtom(ctx, k);
     /* §4.5.7: the current ready promise is initially resolved with the animation itself. */
-    an_settle(ctx, slots, "ready", true, obj);
+    an_resolve(ctx, slots, "ready", obj);
     an_set_timeline(ctx, obj, slots, timeline);
     JS_FreeValue(ctx, slots);
     return obj;
