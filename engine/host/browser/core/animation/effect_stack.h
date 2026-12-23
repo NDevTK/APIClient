@@ -1,0 +1,36 @@
+/* Web Animations Level 1 §5.4 "Combining effects": an element's effect stack, whose result css-cascade-5 §6.2 "Cascading
+ * Origins" adds to its cascade as the animation origin's declarations and the transition origin's.
+ *
+ * Every animated value is read here, a transition's as a CSS animation's. The keyframes' values are computed on `el` as it is
+ * without its effects (core/dom/pseudo_element.h's restyled subject), under the values of the properties theirs may read: the
+ * custom properties are combined first, then those a length or a colour reads (font-size, color ...), then the rest, as
+ * Blink's StyleCascade applies its interpolations. A stack is `el`'s CSS animations in composite order over its base style, and
+ * its running transitions, which CSS Transitions Level 1 §4 leaves out where an animation has their property.
+ *
+ * Named residual. Not covered: an animation of no owning element (Element.animate(), a canceled CSS animation played again), whose
+ * effect targets `el`. Next diff builds: those, after the CSS animations, with the KeyframeEffect interface. Absence shows as:
+ * such an animation running with no visible effect. */
+#ifndef ENGINE_HOST_BROWSER_CORE_ANIMATION_EFFECT_STACK_H
+#define ENGINE_HOST_BROWSER_CORE_ANIMATION_EFFECT_STACK_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <lexbor/dom/dom.h>
+
+#include "quickjs.h"
+#include "core/css/css_cascaded_style.h"
+
+/* Adds the declarations of `el`'s effect stack to its open collection `s` at Order of Appearance position `seq`. Asked inside a
+   cascade record that applies animations (css_cascade_pass_animations_apply), after `el`'s own rules were matched. */
+void effect_stack_collect(lxb_dom_element_t *el, CssCascadedStyle *s, uint32_t seq);
+
+/* The value of `prop` that `animation`'s effect alone gives `el` as the held cascade record styles it, and the effect's progress
+   in `*progress`; NULL where the effect is not in effect or does not animate `prop`. OWNED. */
+char *effect_stack_animation_value(JSContext *ctx, lxb_dom_element_t *el, JSValueConst animation, const char *prop,
+                                   double *progress);
+
+/* Whether one of `el`'s CSS animations is in effect on `prop`. */
+bool effect_stack_animates(JSContext *ctx, lxb_dom_element_t *el, const char *prop);
+
+#endif

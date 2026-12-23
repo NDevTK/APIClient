@@ -29,10 +29,7 @@
  *
  * THE ORIGINS ARE THE ONES THIS ENGINE HAS, AND THE BAND FUNCTION IS §6.1's WHOLE LIST. §6.2 defines three core
  * origins plus Animation and Transition; §6.5 adds the author presentational hint origin "between the regular
- * user origin and the author origin". This engine has an author origin (style sheets and the style attribute),
- * that presentational hint origin, and a user-agent origin; there is no user style sheet, no running animation
- * and no running transition, so those three bands are unoccupied rather than mis-ordered — the band function
- * computes §6.1's list entire and nothing produces a declaration in them.
+ * user origin and the author origin". This engine has all of them but a user style sheet, whose band is unoccupied.
  *
  * §7.3's THREE ROLL-BACKS ARE ONE MECHANISM: re-run the sort with a part of the cascade removed. They differ
  * only in WHICH part, and each spec sentence names it exactly — §7.3.4's `revert` removes an ORIGIN (and, per
@@ -55,6 +52,7 @@ typedef enum {
     CSS_ORIGIN_UA = 0,                /* §6.2's User-Agent Origin */
     CSS_ORIGIN_PRESENTATIONAL_HINT,   /* §6.5's author presentational hint origin */
     CSS_ORIGIN_AUTHOR,                /* §6.2's Author Origin — style sheets and the style attribute */
+    CSS_ORIGIN_ANIMATION,             /* §6.2's Animation Origin — CSS Animations' and script's effects' current values */
     CSS_ORIGIN_TRANSITION,            /* §6.2's Transition Origin — CSS Transitions' current values */
 } CssOrigin;
 

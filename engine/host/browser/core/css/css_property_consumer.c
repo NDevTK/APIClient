@@ -32,6 +32,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "align-items", CSS_CONSUMER_LAYOUT, NULL, true },
     { "align-self", CSS_CONSUMER_LAYOUT, NULL, true },
     { "alignment-baseline", CSS_CONSUMER_LAYOUT, NULL, true },
+    { "animation-composition", CSS_CONSUMER_ANIMATION, NULL, true },
     { "animation-delay", CSS_CONSUMER_ANIMATION, NULL, true },
     { "animation-direction", CSS_CONSUMER_ANIMATION, NULL, true },
     { "animation-duration", CSS_CONSUMER_ANIMATION, NULL, true },

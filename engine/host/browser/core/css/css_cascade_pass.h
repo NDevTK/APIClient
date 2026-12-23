@@ -19,8 +19,8 @@
  * Each of those writes raises the running flow's cascade input generation (css_cascade_input_written), which
  * the record stamps with the flow at its first ask and asserts unchanged at every later one, so a flow that
  * ran code between two activations of its job trips there. It does not re-derive an answer at a hit, because
- * that is re-running the cascade it exists to skip. CSS Transitions' running sets and their animations' times, which
- * a record that applies transitions reads (core/animation/css_transitions.h), move by page code, by the rendering
+ * that is re-running the cascade it exists to skip. An element's animations and their times, which a record that applies
+ * animations reads (core/animation/effect_stack.h), move by page code, by the rendering
  * steps' timeline update and by the style change event's walk, whose own record excludes them; none runs while
  * such a record is held. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_CASCADE_PASS_H
@@ -55,8 +55,11 @@ typedef struct {
     uint64_t                 writes;
     bool                     stamped;
     /* CSS Transitions Level 1 §3's after-change style: the cascade "excluding any styles from CSS Transitions",
-       which the style change event's job resolves; every other record adds §4's current values. Kept by
-       `release`, which empties the answers and not the mode. */
+       which the style change event's job resolves; every other record adds each element's effect stack. Kept by
+       `release`, which empties the answers and not the mode.
+       Named residual. Not covered: the after-change style leaves out CSS animations' values too, which §3 keeps. Blink leaves
+       out the element's own alone. Next diff builds: a parent's animated value in what its child inherits here. Absence shows
+       as: a child with `transition: color` under a parent whose `color` animates starting no transition. */
     bool                     after_change;
 } CssCascadeRecord;
 void css_cascade_record_release(CssCascadeRecord *r);
@@ -88,9 +91,8 @@ bool css_cascade_pass_cascaded_paid(const lxb_dom_element_t *el);
    assert it is not, and by the asks below, which require it. */
 bool css_cascade_record_is_held(void);
 
-/* Whether the held record's cascade adds CSS Transitions' current values (Level 1 §4): every record's but an
-   after-change one's. */
-bool css_cascade_pass_transitions_apply(void);
+/* Whether the held record's cascade adds each element's effect stack: every record's but an after-change one's. */
+bool css_cascade_pass_animations_apply(void);
 
 /* A cascade input is being written: raises the running flow's generation (solver/flow.h). Called at every
    chokepoint the validity list above names, beside its assert that no record is held. */
@@ -155,6 +157,12 @@ lxb_dom_element_t *css_cascade_pass_anonymous_cell(lxb_dom_element_t *container,
    property that is not inherited is the property's initial value computed (css-cascade-5 §7.1 "Initial Values"), Blink's
    ComputedStyle::GetInitialStyle. No rule is matched for it, so its style is charged to no path. */
 lxb_dom_element_t *css_cascade_pass_initial_box(lxb_dom_element_t *el);
+/* `subject`'s style with no running animation or transition and the `n` / 2 declarations of `declared` (name, value ...) at the
+   animation origin (core/dom/pseudo_element.h's restyled record), as a style subject held as those are, one record per
+   `ordinal`. Its answers borrow `subject`'s match, so the caller sheds them (css_cascade_pass_element_shed) when it has read
+   them. */
+lxb_dom_element_t *css_cascade_pass_restyled(lxb_dom_element_t *subject, uint32_t ordinal, const char *const *declared, size_t n);
+
 /* The held cell of `container` whose first or last found member (core/dom/pseudo_element.h's `cell_seen`) is `member`, or
    NULL. */
 struct PseudoElement *css_cascade_pass_anonymous_cell_known(lxb_dom_element_t *container, const lxb_dom_node_t *member, int kind);
