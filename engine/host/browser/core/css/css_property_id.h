@@ -176,6 +176,7 @@ typedef enum {
     X(IMAGE_ORIENTATION,   "image-orientation",   LXB_CSS_PROPERTY_IMAGE_ORIENTATION, KEYWORD, ALL, IMAGE_ORIENTATION) \
     X(IMAGE_RENDERING,     "image-rendering",     LXB_CSS_PROPERTY_IMAGE_RENDERING, KEYWORD, ALL, IMAGE_RENDERING) \
     X(OBJECT_FIT,          "object-fit",          LXB_CSS_PROPERTY_OBJECT_FIT,     KEYWORD, ALL, OBJECT_FIT)      \
+    X(SCROLLBAR_GUTTER,    "scrollbar-gutter",    LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, SCROLLBAR_GUTTER)       \
     X(SCROLLBAR_WIDTH,     "scrollbar-width",     LXB_CSS_PROPERTY_SCROLLBAR_WIDTH, KEYWORD, ALL, SCROLLBAR_WIDTH) \
     X(RESIZE,              "resize",              LXB_CSS_PROPERTY_RESIZE,         KEYWORD, ALL, RESIZE)          \
     X(TEXT_RENDERING,      "text-rendering",      LXB_CSS_PROPERTY_TEXT_RENDERING, KEYWORD, ALL, TEXT_RENDERING)  \
@@ -245,6 +246,7 @@ typedef enum {
     X(USER_SELECT,         "user-select",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(TEXT_SIZE_ADJUST,    "text-size-adjust",    LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(ASPECT_RATIO,        "aspect-ratio",        LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
+    X(SCROLLBAR_COLOR,     "scrollbar-color",     LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(TOUCH_ACTION,        "touch-action",        LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(BOX_SHADOW,          "box-shadow",          LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \
     X(TEXT_SHADOW,         "text-shadow",         LXB_CSS_PROPERTY__UNDEF,         TEXT, ALL, UNTYPED)            \

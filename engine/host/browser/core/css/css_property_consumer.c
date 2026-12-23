@@ -199,6 +199,8 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "rotate", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "row-gap", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, "css_computed_gap", true },
     { "scale", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
+    { "scrollbar-color", CSS_CONSUMER_PAINT, CSS_REACH_LAYOUT, NULL, true },
+    { "scrollbar-gutter", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "scrollbar-width", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "stop-color", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
     { "stop-opacity", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },

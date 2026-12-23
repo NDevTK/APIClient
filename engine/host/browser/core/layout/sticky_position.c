@@ -163,9 +163,13 @@ static bool st_content_ask(lxb_dom_element_t *el, bool vertical, bool scrolled, 
 /* The rectangle the insets are measured from, where nothing is scrolled: `scroller`'s content box, or the viewport. */
 static bool st_view_ask(lxb_dom_element_t *el, lxb_dom_element_t *scroller, bool vertical, StickySpan *out)
 {
+    lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document);
+
     if (scroller != NULL) return st_content_ask(scroller, vertical, false, out);
-    out->lo = css_px(0.0);
-    return scroll_bars_window_extent_ask(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), vertical, &out->hi);
+    if (!scroll_bars_window_extent_ask(doc, vertical, &out->hi)) return false;
+    out->lo = scroll_bars_window_leading_px(doc, vertical);
+    out->hi = css_px_add(out->hi, out->lo);
+    return true;
 }
 
 /* The scroll position of that container, or of the window, which moves a box of a `fixed` chain against nothing. */

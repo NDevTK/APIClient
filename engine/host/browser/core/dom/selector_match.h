@@ -170,6 +170,10 @@ bool selector_match_in(lxb_dom_node_t *node, const SelectorTree *in, const lxb_c
                        lxb_css_selector_pseudo_element_id_t pseudo, lxb_css_selector_specificity_t *out_spec,
                        SelectorUndet *out_undet);
 
+/* The pseudo-classes that hold of the scroll bar part the matches up to the next call are for (lxb_selectors_scrollbar_state_t), 0
+   for any other subject. */
+void selector_match_scrollbar_state(uint32_t state);
+
 /* The bytes a class or id selector is compared with on `attr`: false where the running flow has not determined them, so a
    match against them can be undetermined. `*v` is borrowed until the flow's constraint next changes. */
 bool selector_attr_value(const lxb_dom_attr_t *attr, const lxb_char_t **v, size_t *n);

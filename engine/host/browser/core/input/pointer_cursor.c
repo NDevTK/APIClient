@@ -119,12 +119,12 @@ static bool pc_choose_ask(JSContext *ctx, PointerCursorRun *r, JSValueConst targ
     const char *at, *keyword;
     CssCursorImage image;
     char *computed;
-    bool done = true, on_bar;
+    bool done = true;
 
     if (!element_view_box_tests_ask(lxb_dom_interface_node(hit))) return false;
     if (!element_resize_at_ask(hit, x, y, &resizer)) return false;
-    if (!scrollbar_press_at_ask(hit, x, y, &on_bar)) return false;
-    if (resizer == NULL && on_bar) {
+    if (!scrollbar_press_at_ask(hit, x, y, &r->bar)) return false;
+    if (resizer == NULL && r->bar != 0) {
         pc_set_string(ctx, &r->keyword, "default");
         return true;
     }
@@ -303,6 +303,7 @@ int pointer_cursor_run(JSContext *ctx, JSStepHdr *hdr, PointerCursorRun *r, JSVa
     }
     if (!JS_IsUndefined(r->bitmap) && !bitmap_image_decode_step(ctx, r->bitmap, &r->decoder)) return JS_STEP_YIELD;
     pc_tell(ctx, r);
+    scrollbar_press_over(ctx, target, r->bar);
     JS_FreeValue(ctx, r->keyword);
     JS_FreeValue(ctx, r->image);
     JS_FreeValue(ctx, r->bitmap);
