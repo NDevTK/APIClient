@@ -71,6 +71,8 @@ display=()
 step "a second start on one profile" "${display[@]}" bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
 step "the window follows the page" node testing/page_navigation_native.mjs --host "$pkg/apiclient-host$exe" \
   --engine "$pkg/qjs.cwasm"
+step "the window closes on a server that never answers" node testing/quit_requests_native.mjs --host "$pkg/apiclient-host$exe" \
+  --engine "$pkg/qjs.cwasm"
 step "two sessions on one profile" node testing/two_sessions_native.mjs --host "$pkg/apiclient-host$exe" \
   --engine "$pkg/qjs.cwasm"
 report_close

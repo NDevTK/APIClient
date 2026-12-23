@@ -11,6 +11,8 @@
 
 /* The URL `el`'s `href` names: §16.1.6's `href`, or `xlink:href` without one. OWNED, or NULL for neither. */
 char *svg_uri_reference_href(lxb_dom_element_t *el);
+/* The qualified name of the attribute that URL is read from, borrowed from it, or NULL. */
+const char *svg_uri_reference_href_name(lxb_dom_element_t *el);
 
 /* Which reference a URL is, which decides whether a reference into another document is fetched. */
 typedef enum {

@@ -18,6 +18,10 @@
 
 #include "quickjs.h"
 
+/* The messages of the uncaught errors the page's own run reported (solver/flow.h's flow_observed) and no report took back,
+   one JSON array at the end of `b`: beside the person's world, one it does not have names where the solver took a path no
+   browser takes. */
+void result_own_errors_json(JsonBuf *b);
 /* The whole document, as result_json_census composes it:
  *   { "fetchCallSites":[…], "securitySinks":[…], "_switches":N }
  * `_switches` is the scheduler's context-switch count — the host's WFQ reads it as the observable that the ONE

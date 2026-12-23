@@ -64,7 +64,6 @@
 #include "core/css/css_font_selector.h"
 #include "core/css/style_image.h"
 #include "core/svg/svg_resource_document.h"
-#include "core/fonts/font_face.h"
 #include "core/frame/agent_cluster.h"
 #include "core/frame/browsing_context_group.h"
 #include "core/frame/history.h"
@@ -352,7 +351,6 @@ static void d_dom_string_list(JSContext *c, const PlatformAgent *a) { (void)a; d
 static void d_element(JSContext *c, const PlatformAgent *a) { (void)a; element_init(c); }
 static void d_intersection_observer(JSContext *c, const PlatformAgent *a) { (void)a; intersection_observer_init(c); }
 static void d_resize_observer(JSContext *c, const PlatformAgent *a) { (void)a; resize_observer_init(c); }
-static void d_font_face(JSContext *c, const PlatformAgent *a) { (void)a; font_face_init(c); }
 static void d_css_font_selector(JSContext *c, const PlatformAgent *a) { (void)a; css_font_selector_init(c); }
 static void d_style_image(JSContext *c, const PlatformAgent *a) { (void)a; style_image_init(c); }
 static void d_svg_resource_document(JSContext *c, const PlatformAgent *a) { (void)a; svg_resource_document_init(c); }
@@ -605,7 +603,6 @@ static void r_document(JSRuntime *rt) { document_agent_free(rt); }
 static void r_element(JSRuntime *rt) { element_free(rt); }
 static void r_intersection_observer(JSRuntime *rt) { intersection_observer_free(rt); }
 static void r_resize_observer(JSRuntime *rt) { resize_observer_free(rt); }
-static void r_font_face(JSRuntime *rt) { font_face_free(rt); }
 static void r_css_font_selector(JSRuntime *rt) { css_font_selector_free(rt); }
 static void r_style_image(JSRuntime *rt) { style_image_free(rt); }
 static void r_svg_resource_document(JSRuntime *rt) { svg_resource_document_free(rt); }
@@ -1162,14 +1159,6 @@ static const PlatformComponent PLATFORM[] = {
        ResizeObserverSize are declared and installed from this component, so all three witness names map here.
        ResizeObserver.prototype and §3.2.1's [[resizeObservers]] go on through realm_declare_intrinsic. */
     { "resize_observer",     d_resize_observer,     i_resize_observer, r_resize_observer },
-    /* CSS Font Loading §2's FontFace. It declares no base interface, so its prototype is built over the realm's
-       %Object.prototype% and the row is under no ordering constraint; §3's FontFaceSet (`interface FontFaceSet :
-       EventTarget`) will carry one, stated in core/fonts/font_face.h. `[Exposed=(Window,Worker)]`: no document
-       half. A name the document column places is a name only a Window realm can have, so an interface whose
-       exposure set reaches a worker is placed from its realm intrinsic; `resize_observer`,
-       `intersection_observer`, `media_query_list`, `dom_rect_list`, `page_reveal`, `xml_serializer` and
-       `document`'s XMLDocument are `[Exposed=Window]`. */
-    { "font_face",           d_font_face,           NULL,              r_font_face },
     /* css-fonts-4 §5.2's `@font-face` half: a document's font resources, which text layout's loads write. */
     { "css_font_selector",   d_css_font_selector,   NULL,              r_css_font_selector },
     { "style_image",         d_style_image,         NULL,              r_style_image },
@@ -1360,10 +1349,9 @@ static const struct { const char *name, *component; IdlExposure exposure; } PLAT
     { "ImageData",             "image_data" },
     { "IntersectionObserver",  "intersection_observer" },
     { "IntersectionObserverEntry", "intersection_observer" },
-    /* CSS Font Loading §2's FontFace and Resize Observer's three names, all mapped to the one component that
-       declares and installs them. Real bundles construct both unguarded (`new FontFace(`, `new ResizeObserver(`),
-       so a missing install is a ReferenceError that ends the script and every endpoint behind it. */
-    { "FontFace",              "font_face" },
+    /* Resize Observer's three names, all mapped to the one component that declares and installs them. Real bundles
+       construct one unguarded (`new ResizeObserver(`), so a missing install is a ReferenceError that ends the
+       script and every endpoint behind it. */
     { "ResizeObserver",        "resize_observer" },
     { "ResizeObserverEntry",   "resize_observer" },
     { "ResizeObserverSize",    "resize_observer" },

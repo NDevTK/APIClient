@@ -1012,7 +1012,7 @@ void html_element_install_protos(JSContext *ctx)
             !strcmp(HTML_IFACE[i].iface, "HTMLAreaElement"))
             hyperlink_install(ctx, p);
         if (!strcmp(HTML_IFACE[i].iface, "HTMLAnchorElement")) hyperlink_install_text(ctx, p);
-        if (!strcmp(HTML_IFACE[i].iface, "HTMLIFrameElement"))
+        if (!strcmp(HTML_IFACE[i].iface, "HTMLIFrameElement") || !strcmp(HTML_IFACE[i].iface, "HTMLFrameElement"))
             iframe_install(ctx, p);
         if (!strcmp(HTML_IFACE[i].iface, "HTMLStyleElement"))
             html_style_element_install(ctx, p);

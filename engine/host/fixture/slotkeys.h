@@ -134,7 +134,6 @@ static const char HTML_SLOTKEYS[] =
     "skAdd('sessionStorage', function () { return sessionStorage; }, null);\n"
     "skAdd('timeline', function () { return document.timeline; }, []);\n"
     "skAdd('fonts', function () { return document.fonts; }, null);\n"
-    "skAdd('fontFace', function () { return new FontFace('f', 'url(x)'); }, []);\n"
     "skAdd('navigation', function () { return navigation; }, []);\n"
     "skAdd('navEntry', function () { return navigation.currentEntry; }, []);\n"
     "skAdd('locks', function () { return navigator.locks; }, []);\n"

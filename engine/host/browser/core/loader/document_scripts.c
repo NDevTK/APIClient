@@ -1,5 +1,6 @@
 /* HTML §4.12.1.1's script type and schedule steps, and the bundle id — see document_scripts.h. */
 #include "core/loader/document_scripts.h"
+#include "core/svg/svg_uri_reference.h"
 #include "check.h"
 #include <string.h>
 #include <stdlib.h>
@@ -50,6 +51,12 @@ static bool scr_has_attr(lxb_dom_element_t *el, const char *name, size_t len) {
     return lxb_dom_element_has_attribute(el, (const lxb_char_t *)name, len);
 }
 
+const char *script_src_attribute(lxb_dom_element_t *el)
+{
+    if (lxb_dom_interface_node(el)->ns == LXB_NS_SVG) return svg_uri_reference_href_name(el);
+    return scr_has_attr(el, "src", 3) ? "src" : NULL;
+}
+
 /* HTML §4.12.1.1's LAST STEPS — see ScriptSchedule. The branches are the standard's, in the standard's order; the one
    thing worth naming is WHICH question the first `if` is: the tail splits on whether the element's result is
    still "uninitialized", which is the set step 35 names — "If el's type is `classic` and el has a src
@@ -57,7 +64,7 @@ static bool scr_has_attr(lxb_dom_element_t *el, const char *name, size_t len) {
    already been marked as ready, so it reaches "immediately execute the script element". */
 ScriptSchedule script_block_schedule(lxb_dom_element_t *el, ScriptType ty, bool parser_inserted,
                                      bool force_async) {
-    bool external = scr_has_attr(el, "src", 3);   /* the ATTRIBUTE, not a non-empty value */
+    bool external = script_src_attribute(el) != NULL;   /* the ATTRIBUTE, not a non-empty value */
 
     DCHECK(script_type_is_sequenced(ty),
            "a script element's schedule was asked for a type this engine sequences nothing for — a set of "

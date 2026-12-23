@@ -32,6 +32,8 @@ makes each one after it saw what the last led to, as `testing/page_navigation_na
 are judged as a person's, and the window writes each cursor it would show, which `testing/page_cursor_native.mjs` compares
 with Chrome's; `testing/element_resize_native.mjs` drags the corners that resize a box and compares each size with Chrome's.
 `testing/page_loading_native.mjs` presses Reload, Stop, Back and Forward and compares each request with Chrome's.
+`testing/quit_requests_native.mjs` closes the window while the page's server never answers and states what still leaves and how long
+the process stays.
 `testing/page_acts_native.mjs` scrolls, types and follows a link on a long page that never rests, or on a real one kept on disk
 (`--saved <dir>`), and states the time from each act to its picture and the processor time the page's engine spent in between.
 Compare two builds by the processor time: the time follows the load of the machine. Neither can be read inside a page, since
