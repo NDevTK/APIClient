@@ -1437,7 +1437,7 @@ bool element_view_layout_point_ask(lxb_dom_element_t *el)
 }
 
 /* ev_client_rect_px's steps undone, last first. */
-void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2])
+bool element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx out[2])
 {
     EvTarget t;
 
@@ -1446,10 +1446,22 @@ void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx
         x = css_px_add(x, css_px(viewport_window_scroll(t.dctx, false)));
         y = css_px_add(y, css_px(viewport_window_scroll(t.dctx, true)));
     }
-    if (!css_transform_matrix_unmap(css_transform_matrix_shown(el, NULL), x, y, &out[0], &out[1])) {
-        out[0] = x;
-        out[1] = y;
-    }
+    if (css_transform_matrix_unmap(css_transform_matrix_shown(el, NULL), x, y, &out[0], &out[1])) return true;
+    out[0] = x;
+    out[1] = y;
+    return false;
+}
+
+bool element_view_frame_point(lxb_dom_element_t *root, double x, double y, ElementViewFrame *out, double at[2])
+{
+    CssPx p[2];
+
+    memset(out, 0, sizeof *out);
+    out->root = root;
+    if (!element_view_layout_point_px(root, css_px(x), css_px(y), p)) return false;
+    at[0] = p[0].px;
+    at[1] = p[1].px;
+    return true;
 }
 
 /* §6's step 2's own question — "if the element HAS AN ASSOCIATED SVG LAYOUT BOX". The OUTERMOST `svg` element
@@ -1759,14 +1771,17 @@ bool element_view_caret_rect_px(const lxb_dom_node_t *n, uint32_t offset, CssPx 
     return true;
 }
 
-size_t element_view_client_rects_px(lxb_dom_element_t *el, CssPx (**out)[4])
+size_t element_view_client_rects_in_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx (**out)[4])
 {
     EvTarget t;
 
     DCHECK(el != NULL, "§6's getClientRects() was invoked as an internal algorithm with no element");
     ev_target_of_element(el, &t);
+    t.frame = frame;
     return ev_client_rects_px(&t, out);
 }
+
+size_t element_view_client_rects_px(lxb_dom_element_t *el, CssPx (**out)[4]) { return element_view_client_rects_in_px(NULL, el, out); }
 
 /* One axis of the enclosing box (`o` 0 for x, 1 for y): its low edge and its extent. When one rectangle
    supplies both extremes, its own extent is the answer: `(y + h) - y` need not be `h` in IEEE arithmetic, and a
