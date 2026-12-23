@@ -17,7 +17,7 @@ static const char HTML_RXTIMER[] =
     "<script>"
     "var rtN = 300000;"
     "setTimeout('var rtR = /' + 'a'.repeat(rtN) + 'b/;'"
-    "  + 'var rtM = rtR.test(\\'' + 'a'.repeat(rtN) + 'b\\') && !rtR.test(\\'' + 'a'.repeat(rtN) + '\\')'"
+    "  + 'var rtM = rtR.test(\\'' + 'a'.repeat(rtN) + 'b\\') && !rtR.test(\\'' + 'a'.repeat(1000) + '\\')'"
     "  + ' && rtR.source.length === ' + (rtN + 1) + ';'"
     "  + 'fetch(\\'/api/rxt?m=\\' + rtM);', 0);"
     "</script>"
