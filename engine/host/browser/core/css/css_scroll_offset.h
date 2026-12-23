@@ -7,11 +7,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include <lexbor/css/value.h>   /* lxb_css_number_form_t */
+
 /* Is `longhand` one of the sixteen? */
 bool css_scroll_offset_is(const char *longhand);
 
-/* One component value `w` (`n` bytes) as `longhand`'s specified value, or NULL where its grammar refuses it. A CSS-wide
+/* One component value `w` (`n` bytes) as `longhand`'s specified value, numbers in `form`, or NULL where its grammar refuses it. A CSS-wide
    keyword is not a component. Owned by the caller. */
-char *css_scroll_offset_component(const char *longhand, const char *w, size_t n);
+char *css_scroll_offset_component(const char *longhand, const char *w, size_t n, lxb_css_number_form_t form);
 
 #endif
