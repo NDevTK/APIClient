@@ -59,6 +59,10 @@ pub enum Role {
     /// The browser chrome: one engine instance whose only document is the host's own chrome document,
     /// under the engine's policy. It is never handed page bytes.
     Chrome,
+    /// The reader of the machine's font files: no file of its own to open and no network, but the files the zone hands it
+    /// open, one at a time (socket.rs's FileInbox).
+    #[cfg(target_os = "linux")]
+    Fonts,
 }
 
 /// How the OS shares a busy machine's cores with a process, set as it starts and inherited by all of its threads
@@ -84,6 +88,15 @@ impl Channel {
     pub fn shut_down(&self) {
         // The peer may have ended it first (ENOTCONN).
         let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+
+    /// Bounds each read and write from here on: one the peer leaves waiting past `within` fails (WouldBlock).
+    #[cfg(unix)]
+    pub fn answers_within(&self, within: Duration) {
+        self.0
+            .set_read_timeout(Some(within))
+            .and_then(|()| self.0.set_write_timeout(Some(within)))
+            .expect("a stream takes a timeout above zero");
     }
 }
 
@@ -209,6 +222,8 @@ fn role_name(role: Role) -> &'static str {
         Role::Engine => "engine",
         Role::Network => "network",
         Role::Chrome => "chrome",
+        #[cfg(target_os = "linux")]
+        Role::Fonts => "fonts",
     }
 }
 

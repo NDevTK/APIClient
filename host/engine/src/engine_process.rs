@@ -13,7 +13,7 @@ use apiclient_sandbox::frame::FrameReader;
 use apiclient_sandbox::{Channel, Locked, Role, lockdown};
 
 use super::abi::{InitFacts, RequestIdentity};
-use super::instance::{Compiled, ENGINE_THREAD_STACK_BYTES, EngineInstance, Host, Storage};
+use super::instance::{Compiled, ENGINE_THREAD_STACK_BYTES, EngineInstance, Fonts, Host, Storage};
 use super::protocol::{
     Call, Event, IDENTITY, LEN_BYTES, Picture, SPILL_BYTES_HEAD, spill_bytes_head, spill_write_head,
 };
@@ -32,6 +32,8 @@ pub fn switch_of(role: Role) -> &'static str {
         Role::Network => {
             panic!("the network role runs the network process, never an engine instance")
         }
+        #[cfg(target_os = "linux")]
+        Role::Fonts => panic!("the fonts role runs the font process, never an engine instance"),
     }
 }
 
@@ -113,6 +115,9 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::Module { .. } => panic!("the zone sent a second module"),
         Call::SpillWritten(_) | Call::SpillBytes(_) | Call::RoomGrant(_) => {
             panic!("the zone answered a disk tier request the process did not make")
+        }
+        Call::FontAnswer(_) | Call::FontFile(_) => {
+            panic!("the zone answered a font request the process did not make")
         }
         Call::Init { html, facts } => {
             let f = |i: usize| facts[i].as_slice();
@@ -457,6 +462,27 @@ const STORAGE: Storage = Storage {
     room: room_want,
 };
 
+const FONTS: Fonts = Fonts {
+    ask: font_ask,
+    read: font_read,
+};
+
+fn font_ask(question: &[u8]) -> Vec<u8> {
+    send(&Event::FontAsk(question.to_vec()));
+    match next_call(&mut calls()) {
+        Some(Call::FontAnswer(r)) => r,
+        reply => panic!("the zone answered a font question with {reply:?}"),
+    }
+}
+
+fn font_read(key: &[u8]) -> Vec<u8> {
+    send(&Event::FontRead(key.to_vec()));
+    match next_call(&mut calls()) {
+        Some(Call::FontFile(b)) => b,
+        reply => panic!("the zone answered a font's read with {reply:?}"),
+    }
+}
+
 /// Writes `bytes` to the zone mid-frame. A write that fails means the zone is gone, and the process ends.
 fn send_raw(bytes: &[u8]) {
     let mut chan = CHANNEL
@@ -560,7 +586,11 @@ fn serve(mut locked: Locked) {
         }
         None => Compiled::Sent(compiled),
     };
-    let mut inst = EngineInstance::new(&locked, compiled, Host::new(output, STORAGE, ceiling));
+    let mut inst = EngineInstance::new(
+        &locked,
+        compiled,
+        Host::new(output, STORAGE, FONTS, ceiling),
+    );
     // main.c's qjs_set_platform_room, stated once before Init: RAM pressure's limit is then the heap size the
     // zone's grant allows (ram_limit.c's platform room).
     inst.grant_room(room, ceiling);

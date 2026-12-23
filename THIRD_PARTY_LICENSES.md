@@ -14,8 +14,10 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | Work | Revision | Used in | License |
 |---|---|---|---|
 | Chromium | 159.0.8154.112 | `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, `url`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump; `host/browser/core/animation/css_interpolation.c`'s interpolable property list, from `third_party/blink/renderer/core/css/css_properties.json5`; `host/browser/core/css/css_shipped_property.c`'s property name list, from that file and `third_party/blink/renderer/platform/runtime_enabled_features.json5` | BSD-3-Clause |
-| Chromium | 159.0.8154.112 | `host/browser/core/html/inner_text.c`'s algorithm, from `third_party/blink/renderer/core/editing/element_inner_text.cc`; `host/browser/core/loader/http_refresh.c`, from `third_party/blink/renderer/core/loader/http_refresh_scheduler.cc` and `third_party/blink/renderer/platform/network/http_parsers.cc`; `host/browser/core/intl/case_map.cc` and `host/browser/core/layout/text_transform.c`, from `third_party/blink/renderer/platform/wtf/text/{case_map,math_transform}.cc`; `host/browser/core/layout/text_run.c`'s letter and word spacing, from `third_party/blink/renderer/platform/fonts/shaping/{shape_result,shape_result_spacing}.cc`; `host/browser/core/fonts/font_features.c` and `host/browser/core/fonts/small_caps.c`, from `third_party/blink/renderer/platform/fonts/{shaping/font_features,opentype/open_type_caps_support,small_caps_iterator,simple_font_data}.cc`; `host/browser/core/css/css_font_selector.c`'s instance of a variable face, from `third_party/blink/renderer/platform/fonts/font_custom_platform_data.cc`; `host/browser/core/paint/native_theme.c`, from `ui/native_theme/native_theme_base.cc`, `ui/color/color_provider_utils.cc` and `third_party/blink/renderer/core/paint/{theme_painter,theme_painter_default,scrollable_area_painter}.cc`; `host/browser/core/layout/box_resizer.c` and `host/browser/core/input/element_resize.c`, from `third_party/blink/renderer/core/paint/paint_layer_scrollable_area.cc`; `host/browser/core/layout/list_box.c`, from `third_party/blink/renderer/core/layout/layout_box.cc`; `host/browser/core/layout/{table_column_distribution,table_height_distribution}.c`, from `third_party/blink/renderer/core/layout/table/table_layout_utils.cc`; `host/browser/core/paint/table_border_paint.c`, from `third_party/blink/renderer/core/paint/table_painters.cc`; `host/browser/core/layout/justification_opportunity.c` and `host/browser/core/layout/text_run.c`'s expansion of a justified line, from `third_party/blink/renderer/platform/text/{justification_opportunity.cc,character_property_data.h}`, `third_party/blink/renderer/platform/fonts/shaping/shape_result_spacing.cc` and `third_party/blink/renderer/core/layout/inline/justification_utils.cc`; `host/browser/core/layout/{score_line_breaker,line_break_strategy}.c`, from `third_party/blink/renderer/core/layout/inline/{score_line_breaker,line_break_candidate,paragraph_line_breaker,inline_layout_algorithm}.cc`; `host/browser/core/paint/text_decoration.c`, from `third_party/blink/renderer/core/paint/{decoration_line_painter,text_decoration_info}.cc`, `third_party/blink/renderer/core/layout/text_decoration_offset.cc` and `third_party/blink/renderer/platform/graphics/styled_stroke_data.cc`; `host/browser/core/canvas/{canvas_rendering_context_2d,canvas_state,canvas_op,canvas_gradient,canvas_pattern,canvas_text,text_metrics}.c`, from `third_party/blink/renderer/modules/canvas/canvas2d/{base_rendering_context_2d,canvas_2d_recorder_context,canvas_rendering_context_2d_state,canvas_gradient,canvas_pattern}.cc` and `third_party/blink/renderer/core/html/canvas/text_metrics.cc`; `host/browser/core/html/number_text.c` and `host/browser/core/html/input_value.c`'s input_value_spin, from `third_party/blink/renderer/core/html/forms/{number_input_type,input_type}.cc` and `third_party/blink/renderer/platform/text/platform_locale.cc`; `host/browser/core/html/validation_message.c`, from `third_party/blink/renderer/core/html/forms/{input_type,email_input_type}.cc` and `third_party/blink/public/strings/blink_strings.grd`; `host/window/src/x11_key_code.rs`, from `ui/events/keycodes/keyboard_code_conversion_x.cc`; `host/src/process_singleton.rs`, after `chrome/browser/{process_singleton.h,process_singleton_posix.cc}`; `host/browser/core/css/css_transform_interpolation.c`, from `third_party/blink/renderer/platform/transforms/{transform_operations,rotation,translate_transform_operation,scale_transform_operation,rotate_transform_operation}.cc` and `ui/gfx/geometry/{matrix44,transform_util,quaternion}.cc`; `host/browser/core/animation/css_component_interpolation.c`, after `third_party/blink/renderer/core/animation/{list_interpolation_functions,css_shadow_list_interpolation_type,interpolable_filter,basic_shape_interpolation_functions,css_aspect_ratio_interpolation_type}.cc`; `host/browser/core/paint/scrollbar_theme.c`, from `ui/native_theme/native_theme_fluent.cc`, `ui/color/core_default_color_mixer.cc`, `ui/color/ui_color_mixer.cc`, `ui/gfx/color_utils.cc` and `third_party/blink/renderer/core/scroll/{scrollbar_theme,scrollbar_theme_aura,scrollbar_theme_fluent}.cc`; `host/browser/core/input/scrollbar_press.c`, from `cc/input/{scrollbar_controller,scroll_utils}.cc`; `host/browser/core/paint/scrollable_area_painter.c`, from `third_party/blink/renderer/core/paint/scrollable_area_painter.cc`; `host/browser/core/layout/custom_scrollbar.c`, from `third_party/blink/renderer/core/scroll/{custom_scrollbar,custom_scrollbar_theme}.cc` and `third_party/blink/renderer/core/layout/custom_scrollbar/layout_custom_scrollbar_part.cc`; `engine/lexbor`'s scroll bar pseudo-classes, from `third_party/blink/renderer/core/css/selector_checker.cc`; `host/browser/core/layout/svg_text_layout.c`, from `third_party/blink/renderer/core/layout/svg/{svg_text_layout_algorithm,svg_text_layout_attributes_builder}.cc`, `third_party/blink/renderer/core/layout/inline/inline_box_state.cc` and `third_party/blink/renderer/platform/fonts/font_metrics.cc` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `host/browser/core/html/inner_text.c`'s algorithm, from `third_party/blink/renderer/core/editing/element_inner_text.cc`; `host/browser/core/loader/http_refresh.c`, from `third_party/blink/renderer/core/loader/http_refresh_scheduler.cc` and `third_party/blink/renderer/platform/network/http_parsers.cc`; `host/browser/core/intl/case_map.cc` and `host/browser/core/layout/text_transform.c`, from `third_party/blink/renderer/platform/wtf/text/{case_map,math_transform}.cc`; `host/browser/core/layout/text_run.c`'s letter and word spacing, from `third_party/blink/renderer/platform/fonts/shaping/{shape_result,shape_result_spacing}.cc`; `host/browser/core/fonts/font_features.c` and `host/browser/core/fonts/small_caps.c`, from `third_party/blink/renderer/platform/fonts/{shaping/font_features,opentype/open_type_caps_support,small_caps_iterator,simple_font_data}.cc`; `host/browser/core/css/css_font_selector.c`'s instance of a variable face, from `third_party/blink/renderer/platform/fonts/font_custom_platform_data.cc`; `host/browser/core/paint/native_theme.c`, from `ui/native_theme/native_theme_base.cc`, `ui/color/color_provider_utils.cc` and `third_party/blink/renderer/core/paint/{theme_painter,theme_painter_default,scrollable_area_painter}.cc`; `host/browser/core/layout/box_resizer.c` and `host/browser/core/input/element_resize.c`, from `third_party/blink/renderer/core/paint/paint_layer_scrollable_area.cc`; `host/browser/core/layout/list_box.c`, from `third_party/blink/renderer/core/layout/layout_box.cc`; `host/browser/core/layout/{table_column_distribution,table_height_distribution}.c`, from `third_party/blink/renderer/core/layout/table/table_layout_utils.cc`; `host/browser/core/paint/table_border_paint.c`, from `third_party/blink/renderer/core/paint/table_painters.cc`; `host/browser/core/layout/justification_opportunity.c` and `host/browser/core/layout/text_run.c`'s expansion of a justified line, from `third_party/blink/renderer/platform/text/{justification_opportunity.cc,character_property_data.h}`, `third_party/blink/renderer/platform/fonts/shaping/shape_result_spacing.cc` and `third_party/blink/renderer/core/layout/inline/justification_utils.cc`; `host/browser/core/layout/{score_line_breaker,line_break_strategy}.c`, from `third_party/blink/renderer/core/layout/inline/{score_line_breaker,line_break_candidate,paragraph_line_breaker,inline_layout_algorithm}.cc`; `host/browser/core/paint/text_decoration.c`, from `third_party/blink/renderer/core/paint/{decoration_line_painter,text_decoration_info}.cc`, `third_party/blink/renderer/core/layout/text_decoration_offset.cc` and `third_party/blink/renderer/platform/graphics/styled_stroke_data.cc`; `host/browser/core/canvas/{canvas_rendering_context_2d,canvas_state,canvas_op,canvas_gradient,canvas_pattern,canvas_text,text_metrics}.c`, from `third_party/blink/renderer/modules/canvas/canvas2d/{base_rendering_context_2d,canvas_2d_recorder_context,canvas_rendering_context_2d_state,canvas_gradient,canvas_pattern}.cc` and `third_party/blink/renderer/core/html/canvas/text_metrics.cc`; `host/browser/core/html/number_text.c` and `host/browser/core/html/input_value.c`'s input_value_spin, from `third_party/blink/renderer/core/html/forms/{number_input_type,input_type}.cc` and `third_party/blink/renderer/platform/text/platform_locale.cc`; `host/browser/core/html/validation_message.c`, from `third_party/blink/renderer/core/html/forms/{input_type,email_input_type}.cc` and `third_party/blink/public/strings/blink_strings.grd`; `host/window/src/x11_key_code.rs`, from `ui/events/keycodes/keyboard_code_conversion_x.cc`; `host/src/process_singleton.rs`, after `chrome/browser/{process_singleton.h,process_singleton_posix.cc}`; `host/browser/core/css/css_transform_interpolation.c`, from `third_party/blink/renderer/platform/transforms/{transform_operations,rotation,translate_transform_operation,scale_transform_operation,rotate_transform_operation}.cc` and `ui/gfx/geometry/{matrix44,transform_util,quaternion}.cc`; `host/browser/core/animation/css_component_interpolation.c`, after `third_party/blink/renderer/core/animation/{list_interpolation_functions,css_shadow_list_interpolation_type,interpolable_filter,basic_shape_interpolation_functions,css_aspect_ratio_interpolation_type}.cc`; `host/browser/core/paint/scrollbar_theme.c`, from `ui/native_theme/native_theme_fluent.cc`, `ui/color/core_default_color_mixer.cc`, `ui/color/ui_color_mixer.cc`, `ui/gfx/color_utils.cc` and `third_party/blink/renderer/core/scroll/{scrollbar_theme,scrollbar_theme_aura,scrollbar_theme_fluent}.cc`; `host/browser/core/input/scrollbar_press.c`, from `cc/input/{scrollbar_controller,scroll_utils}.cc`; `host/browser/core/paint/scrollable_area_painter.c`, from `third_party/blink/renderer/core/paint/scrollable_area_painter.cc`; `host/browser/core/layout/custom_scrollbar.c`, from `third_party/blink/renderer/core/scroll/{custom_scrollbar,custom_scrollbar_theme}.cc` and `third_party/blink/renderer/core/layout/custom_scrollbar/layout_custom_scrollbar_part.cc`; `engine/lexbor`'s scroll bar pseudo-classes, from `third_party/blink/renderer/core/css/selector_checker.cc`; `host/browser/core/layout/svg_text_layout.c`, from `third_party/blink/renderer/core/layout/svg/{svg_text_layout_algorithm,svg_text_layout_attributes_builder}.cc`, `third_party/blink/renderer/core/layout/inline/inline_box_state.cc` and `third_party/blink/renderer/platform/fonts/font_metrics.cc`; `host/browser/core/fonts/font_matching.c`, from `third_party/blink/renderer/platform/fonts/{font_fallback_list,font_cache,font_description,generic_font_family_settings,alternate_font_family.h}`, `third_party/blink/renderer/platform/fonts/{skia/font_cache_skia,linux/font_cache_linux}.cc` and `chrome/app/resources/locale_settings_linux.grd`; `host/fonts/src/matching.rs`, from `ui/gfx/font_fallback_linux.cc` and `components/services/font/fontconfig_matching.cc` | BSD-3-Clause |
 | Mozilla's `dom.properties` form validation messages, as Chromium's `blink_strings.grd` carries them | 159.0.8154.112 | twelve of the messages of `host/browser/core/html/validation_message.c` | MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later |
+| Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp` | BSD-3-Clause |
+| fontconfig | 2.15.0 | `host/fonts/src/{face,font_list,languages,matching,pattern,rules,settings,sfnt,text}.rs`, from `src/{fccfg,fcdefault,fcdir,fcfreetype,fclang,fclist,fcmatch,fcname,fcstr,fcweight,fcxml}.c`; `host/fonts/src/orthographies.txt`, made from `fc-lang/*.orth` | fontconfig's, below |
 | Chromium `url/third_party/mozilla` | 159.0.8154.112 | `host/net_stack/src/url/third_party/mozilla` | BSD-3-Clause; `url_parse` MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later |
 | web-platform-tests, as Chromium vendors it | 159.0.8154.112 | `host/net_stack/src/url/testdata/urltestdata.json` | BSD-3-Clause |
 | quiche | ac027f3065b8dcdf268386040785a5dc759f79a9 | `host/net_stack/src/quiche` | BSD-3-Clause |
@@ -308,6 +310,85 @@ OF SUCH DAMAGE.
 // THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 // (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Skia
+
+```text
+Copyright (c) 2011 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### fontconfig
+
+```text
+Copyright © 2000,2001,2002,2003,2004,2006,2007 Keith Packard
+Copyright © 2005 Patrick Lam
+Copyright © 2007 Dwayne Bailey and Translate.org.za
+Copyright © 2009 Roozbeh Pournader
+Copyright © 2008,2009,2010,2011,2012,2013,2014,2015,2016,2017,2018,2019,2020 Red Hat, Inc.
+Copyright © 2008 Danilo Šegan
+Copyright © 2012 Google, Inc.
+
+
+Permission to use, copy, modify, distribute, and sell this software and its
+documentation for any purpose is hereby granted without fee, provided that
+the above copyright notice appear in all copies and that both that
+copyright notice and this permission notice appear in supporting
+documentation, and that the name of the author(s) not be used in
+advertising or publicity pertaining to distribution of the software without
+specific, written prior permission.  The authors make no
+representations about the suitability of this software for any purpose.  It
+is provided "as is" without express or implied warranty.
+
+THE AUTHOR(S) DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE,
+INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO
+EVENT SHALL THE AUTHOR(S) BE LIABLE FOR ANY SPECIAL, INDIRECT OR
+CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE,
+DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+```
+
+The orthographies carry the same terms, with these copyrights besides:
+
+```text
+Copyright © 2006 Danis Jacquerye
+Copyright © 2008 Neskie Manuel
+Copyright © 2009 Reşat SABIQ
+Copyright © 2011 Akira TAGOH
+Copyright © 2012 Parag Nemade
+Copyright © 2012 Pravin Satpute <psatpute@redhat.com>
+Copyright © 2014 Abel Cheung
+Copyright © 2017 Red Hat, Inc.
+Copyright © 2022 Mike FABIAN
 ```
 
 ### Chromium `url/third_party/mozilla`

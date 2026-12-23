@@ -32,6 +32,26 @@ pub fn platform() -> String {
     )
 }
 
+/// The line that states the fonts a visit's instances ask, by the hash of their table (apiclient_fonts).
+pub fn font_table(name: &str) -> String {
+    format!("font-table 0 {name}\n")
+}
+
+/// The font tables `lines` states in order: none for the engine's own fonts, and those after the machine's where its table was
+/// lost.
+pub fn fonts_of(lines: &str) -> Vec<&str> {
+    let mut tables: Vec<&str> = lines
+        .lines()
+        .filter_map(|l| l.strip_prefix("font-table "))
+        .filter_map(|l| l.split_once(' '))
+        .map(|(_, table)| table)
+        .collect();
+    if tables == ["built-in"] {
+        tables.clear();
+    }
+    tables
+}
+
 /// The recorded environment in the file at `path`: a run's result's `environment` as `api call value` lines, each
 /// ending in a newline. No result states the run's random key, so the re-execution's random values are its own. Each line's form is the engine's to judge (env_record.c's env_record_refusal), which
 /// refuses the instance on the first it cannot adopt.

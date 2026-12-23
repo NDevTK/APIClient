@@ -59,6 +59,11 @@ impl Profile {
         self.dir.join("Panel Width")
     }
 
+    /// What is in the machine's font files, as they were last read (apiclient_fonts).
+    pub fn font_list(&self) -> PathBuf {
+        self.dir.join("Font List")
+    }
+
     /// The lock on the park store (process_singleton.rs's StoreLock), beside it, since every file in it is an entry.
     pub fn park_store_lock(&self) -> PathBuf {
         self.dir.join("Park Documents Lock")
