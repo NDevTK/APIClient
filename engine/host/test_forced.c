@@ -2933,6 +2933,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/fpakey.h"
 #include "fixture/uspreckey.h"
 #include "fixture/msglang.h"
+#include "fixture/msglist.h"
 #include "fixture/fpaselect.h"
 #include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
@@ -3874,6 +3875,7 @@ TF_DOCS[] = {
     { "fpakey", HTML_FPAKEY },
     { "uspreckey", HTML_USPRECKEY },
     { "msglang", HTML_MSGLANG },
+    { "msglist", HTML_MSGLIST },
     { "fpaselect", HTML_FPASELECT },
     { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },
