@@ -22460,6 +22460,16 @@ int main(int argc, char **argv) {
         engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
         engine_run_person_world(ctx);
     } else {
+        /* Named residual. Not covered: a paced instance's residue under another build, which names no reply, so its replay
+           asks again and an answer comes at another moment of real time than its recorded path took it at. Only a
+           person's world is paced outside this program (main.c's qjs_pace_clock), and none of those is resumed. Next
+           diff builds: an answer withheld in a paced replay until its record's arrival slot stands at the cursor.
+           Absence shows as: engine/replaygate.mjs scoring no paced document's resume under another build. */
+        if (cold_residue != NULL && resume_other_build && engine_clock_paced()) {
+            printf("NOT ASKED: a paced document's residue is not resumed under another build\n");
+            fflush(stdout);
+            exit(1);
+        }
         engine_run(ctx, cold_residue);   /* @H + @S detection */
     }
     if (cold_whole_path) tf_whole_store(cold_whole_path);
