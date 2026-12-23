@@ -172,6 +172,9 @@ bool used_value_px_ask(lxb_dom_element_t *el, const char *name, CssPx *out);
    one. False ("not yet") when one was deferred. */
 bool used_value_surround_ask(lxb_dom_element_t *el, bool vertical);
 bool used_value_margins_ask(lxb_dom_element_t *el, bool vertical);
+/* The two margins of `el` on one axis as its style has them, a percentage resolved and `auto` as zero, where the used ones may
+   hold what CSS 2.2 §10.3.3 gives them to fill the line. False ("not yet") when a percentage's basis was deferred. */
+bool used_value_declared_margins_ask(lxb_dom_element_t *el, bool vertical, CssPx out[2]);
 
 /* The used lengths `el`'s percentage insets on one axis resolve against, asked: the containing block's width or
    height (CSS 2.2 §9.3.2, §10.5), and where `resolved` the laid-out content height CSSOM's resolved value reads

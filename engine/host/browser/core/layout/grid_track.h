@@ -129,6 +129,9 @@ bool grid_item_area_extents_ask(lxb_dom_element_t *container, lxb_dom_node_t *it
    they outlive the read. The ask is false for "not yet". */
 bool grid_track_sizes_ask(lxb_dom_element_t *container, bool vertical, const CssPx **sizes, size_t *n);
 void grid_track_sizes(lxb_dom_element_t *container, bool vertical, const CssPx **sizes, size_t *n);
+/* The two edges of all the tracks together on the axis, from `container`'s content-box origin; both zero without tracks. False
+   is "not yet". */
+bool grid_container_tracks_ask(lxb_dom_element_t *container, bool vertical, CssPx *lo, CssPx *hi);
 /* css-grid-1 §5.2 "Sizing Grid Containers"' max-content block size of `container`, a content-box extent: the
    sum of its row sizes under a max-content constraint. False is "not yet". `as_if_empty` is css-contain-2 §3.1
    "Size Containment"'s sizing as if empty: the explicit rows and gutters, no items. */
