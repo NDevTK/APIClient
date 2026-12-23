@@ -1345,12 +1345,13 @@ static char *nav_srcdoc_referrer(JSContext *ctx, const NavLoadState *s)
 }
 
 /* §7.4 step 14's request as the zone is asked for it, owned (free()): `document.fetch<TAB><document><TAB>
-   <provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB><method><TAB><content-type><TAB>
-   <body><TAB><url>`, the address last, as on the pending line, so the URL is the remainder. The document is
+   <provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB><referrer><TAB><method><TAB>
+   <content-type><TAB><body><TAB><redirect token><TAB><url>`, the address last, as on the pending line, so the URL is the remainder. The document is
    `incoming`, the name of the Document this navigation creates if its response is this agent's, minted by the
    caller from the navigable's active document so the zone records the response's policies under it
    (host/src/requests.rs); a navigation supersedes its navigable's document, so the name is always new. The marks
-   are the running path's (nav_path_marks); the destination and referrer policy are §7.4.5's request's. The method,
+   are the running path's (nav_path_marks); the destination and referrer policy are §7.4.5's request's. The referrer is
+   Referrer Policy §8.3's source for the initiator's document, `ctx`'s, or `no-referrer`. The method,
    content-type and body are §7.4.5 step 6's: `GET`, the empty string and `-` without a POST resource, else `POST`,
    its request content-type and its request body as RFC 4648 §4 base64. `addr` is the address, or an unknown's
    display shape. */
@@ -1360,6 +1361,8 @@ static char *nav_load_fetch_op(JSContext *ctx, const NavLoadState *s, JSValueCon
     const NavMarks m = nav_path_marks();
     char *dest = nav_request_destination(ctx, proxy);
     char *refpol = nav_request_referrer_policy(ctx, s);
+    char *source = document_referrer_source(ctx);
+    const char *ref = source ? source : "no-referrer";
     const char *ctype = NULL;
     const char *token = redirect ? JS_ToCString(ctx, redirect->token) : NULL;
     char *b64 = NULL;
@@ -1368,13 +1371,14 @@ static char *nav_load_fetch_op(JSContext *ctx, const NavLoadState *s, JSValueCon
     CHECK(redirect == NULL || token != NULL, "navigable: OOM reading a redirect's token");
     if (redirect == NULL || !redirect->to_get) nav_post_resource(ctx, s, &ctype, &b64);   /* §7.4.5 step 6 */
     op = lexbor_malloc((token ? strlen(token) : 1) + strlen(incoming) + strlen(addr) + strlen(m.provenance) + strlen(m.driven) + strlen(m.pinned) +
-                       strlen(dest) + strlen(refpol) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 41);
+                       strlen(dest) + strlen(refpol) + strlen(ref) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 42);
     CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
-    sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", incoming, m.provenance, m.driven, m.pinned,
-            dest, refpol, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", token ? token : "-", addr);
+    sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", incoming, m.provenance, m.driven, m.pinned,
+            dest, refpol, ref, ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", token ? token : "-", addr);
     if (token) JS_FreeCString(ctx, token);
     free(b64);
     if (ctype) JS_FreeCString(ctx, ctype);
+    free(source);
     free(refpol);
     free(dest);
     return op;

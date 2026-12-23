@@ -55,6 +55,7 @@ const serve = (origin) => new Promise((ready) => {
 });
 const near = await serve('near'), other = await serve('far');
 far = `http://127.0.0.1:${other.address().port}`;
+const own = `http://127.0.0.1:${near.address().port}`;
 
 const click = (x, y) => [`move ${x} ${y}`, 'press', 'release', 'wait 4000'];
 const BACK = click(22, 54), FORWARD = click(54, 54), FIRST = click(200, 220), SECOND = click(200, 420), THIRD = click(200, 620);
@@ -78,7 +79,7 @@ writeFileSync(script, [...STEPS.flatMap((s) => s[1]), 'close', ''].join('\n'));
 
 const net = join(dirname(args.host), 'apiclient-net-process' + (process.platform === 'win32' ? '.exe' : ''));
 const host = spawn(args.host, ['--engine', args.engine, '--net-process', net, '--user-data-dir', join(dir, 'profile'),
-                               '--scripted-window', script, '--seed', `http://127.0.0.1:${near.address().port}/start`],
+                               '--scripted-window', script, '--seed', `${own}/start`],
                    { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' } });
 let err = '';
 host.stderr.on('data', (d) => { err += d; });
@@ -91,8 +92,6 @@ other.close();
 if (args.log) writeFileSync(args.log, err);
 rmSync(dir, { recursive: true, force: true });
 
-// The first page was shown three times.
-const own = `http://127.0.0.1:${near.address().port}`;
 const lost = err.split('\n').filter((l) => l.includes('@INSTANCEGONE') || l.includes('@E ')).map((l) => l.slice(0, 400));
 const rows = [];
 let at = 0;
@@ -104,6 +103,7 @@ rows.push(['nothing else is loaded', asked.length === at, asked.slice(at).join('
 const seen = ['open /start', 'open /two', 'SecurityError'];
 rows.push(["the popup's opener is the page's window, whichever document it shows", openers.slice(0, 3).join() === seen.join(),
            openers.join(', ')]);
+// The first page was shown three times.
 rows.push(['a document that loads itself again has its own address as its referrer, and stops',
            referrers.join() === Array(3).fill([`${own}/start`, `${own}/self`]).flat().join(), referrers.join(', ')]);
 rows.push(['the session ends with status 0 and loses no instance', code === 0 && lost.length === 0, `status ${code}; ${JSON.stringify(lost)}`]);

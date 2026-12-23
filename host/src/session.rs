@@ -320,6 +320,10 @@ impl Load {
 /// mode `navigate`, credentials `include`, its referrer that document, and a body only for §7.4.5 step 6's POST
 /// resource; `marks` are the notice's provenance, drive mark and witness mark, `role` the asking instance's,
 /// and `not_before` when real time reaches the notice's clock.
+/// Named residual. Not covered: the address `client`'s document has now, where the zone's record of it is of the document
+/// seated before it or of its address before history.pushState(). Next diff states the referrer source on
+/// navigable_notice.h's create and provision records, as `document.fetch` does. Absence shows as: a cross-origin frame's
+/// request under `unsafe-url` naming the page's earlier address.
 fn navigation_request(
     address: &str,
     destination: &str,
