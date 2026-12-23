@@ -15927,8 +15927,14 @@ static bool tf_box_paint(JSContext *ctx, lxb_dom_element_t *root, DisplayList *o
     }
     ok = box_paint_end(w);
     tf_job_leave(job);
-    if (was != NULL) dom_cow_set_attribute(root, "style", was, own_n, JS_UNDEFINED);
-    else dom_cow_remove_attribute(root, "style");
+    if (was != NULL) {
+        dom_cow_set_attribute(root, "style", was, own_n, JS_UNDEFINED);
+    } else {
+        lxb_dom_attr_t *made = dom_attr_get_qname(root, "style");
+
+        dom_cow_remove_attribute(root, "style");
+        dom_attr_destroy(made);   /* made for the paint, so nothing names it once it is off the root */
+    }
     free(was);
     free(style);
     return ok;
