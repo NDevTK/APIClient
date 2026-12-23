@@ -2640,11 +2640,17 @@ int flow_in_prefix(const Flow *f) {
     return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
 }
 
-/* Whether the pager's tail may not sell `f`: a stub is sold already, and a member re-executing below its recorded
-   coordinate holds only a prefix its recipe rebuilds. Selling that one restarts its replay at the baseline, and the
-   replay rests where it rested before, so a pressure that outlasts the replay would sell it at the same rest each
-   time and it would never run past its coordinate. Its exemption ends at the step that reaches the coordinate. */
-static int flow_sale_exempt(const Flow *f) { return f->cold || flow_in_prefix(f); }
+/* Whether the pager's tail may not sell `f`: a stub is sold already, and a rebuilt member that has run nothing new
+   holds only what its recipe rebuilds. Selling that one restarts its replay at the baseline, and the replay rests
+   where it rested before, so a pressure that outlasts the replay would sell it at the same rest each time and it
+   would never run on. Its exemption ends with the first step that opened where its parked path stood; the
+   coordinate alone does not say it stands there, since a drive row's rungs and their forks retire no work. */
+static int flow_sale_exempt(const Flow *f) { return f->cold || (f->resume_armed && f->resume_past < 2); }
+
+/* The running member's step closed: `resume_past` counts it where the member stands past its parked series. */
+static void flow_resume_step_closed(Flow *f) {
+    if (f->resume_armed && f->resume_met && f->resume_past < 2) f->resume_past++;
+}
 
 /* `us` units of re-execution run standing at code site `c` (NULL for an act site), counted and charged to nothing. */
 static void flow_prefix_charge(const FlowCodeSite *c, int64_t us) {
@@ -3628,11 +3634,10 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
         g_running->pc.framed_work += ran - frameless;
         flow_prefix_charge(g_running->at->code, us - g_running->site_banked);
         g_running->site_banked = 0;
-        if (!flow_in_prefix(g_running)) {   /* its sale exemption ended, and its path says which share it draws on */
-            flow_observed_class_moved(g_running);
-            flow_ix_rekey(g_running);
-        }
+        if (!flow_in_prefix(g_running)) flow_observed_class_moved(g_running);   /* its path says its share now */
         flow_resume_reach(g_running);
+        flow_resume_step_closed(g_running);
+        flow_ix_rekey(g_running);
         return 0;
     }
     flow_share_charge(us, 0);
@@ -3663,6 +3668,7 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
     if (g_running->pc.rereach_path != 0 && g_running->pc.path_work >= g_running->pc.rereach_path)
         g_running->pc.rereach_path = 0;   /* the re-reaching arm has climbed back to its ask */
     flow_resume_reach(g_running);
+    flow_resume_step_closed(g_running);   /* the re-key below reads the exemption */
     /* And the one transition a charge can make: `work` only rises here and the normalise fires only where
        flow_own_silence already answered zero, so base to away is the only direction and a member already away
        stays away. A zero-unit charge against a member at base moves nothing, and the test says so rather
@@ -4377,7 +4383,7 @@ void flow_rebuild_begin(Flow *f) {
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
-    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
+    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0;
     /* The reply trail is kept: it is the recipe's record of the replies the path took, and the replay's parks are
        answered from it (engine.c's reply_trail_recorded). */
     f->op_done = 0;   /* the replay re-performs every operation its path took */
@@ -5291,7 +5297,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
-    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
+    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0;
     /* And the dispatch count, which nothing else writes to zero: a member arrives never-chosen and the number only
        rises. */
     f->picks = 0;
