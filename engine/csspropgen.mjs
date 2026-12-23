@@ -1,7 +1,8 @@
 /* The followed Chrome's CSS property facts, generated from its core/css/css_properties.json5 and
- * platform/runtime_enabled_features.json5 into the tables of two engine files:
+ * platform/runtime_enabled_features.json5 into the tables of three engine files:
  * - core/css/css_shipped_property.c's SHIPPED: every property an author can name, aliases included. A row that is
  *   no property, an `-internal-` or `alternative_of` row, and a row whose runtime flag is not stable are not.
+ * - core/css/css_legacy_name_alias.c's ALIASES: the aliases among them, each with the property it names.
  * - core/animation/css_interpolation.c's INTERPOLABLE: those of them with `interpolable: true`, less
  *   NOT_INTERPOLATED.
  *
@@ -82,7 +83,8 @@ function tables(tag) {
   const names = (r) => r.map((p) => p.name).sort();
   for (const n of NOT_INTERPOLATED)
     if (!rows.some((p) => p.name === n && p.interpolable)) fail("NOT_INTERPOLATED names " + n + ", which is not flagged");
-  return { shipped: names(rows), interpolable: names(rows.filter((p) => p.interpolable && !NOT_INTERPOLATED.has(p.name))) };
+  const aliases = rows.filter((p) => p.alias_for).map((p) => [p.name, p.alias_for]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return { aliases, shipped: names(rows), interpolable: names(rows.filter((p) => p.interpolable && !NOT_INTERPOLATED.has(p.name))) };
 }
 
 /* The names as a C initializer's lines, filled to 116 columns. */
@@ -97,19 +99,33 @@ function lines(names) {
   return out.concat(line).join("\n") + "\n";
 }
 
+/* The aliases as a C initializer's `{ alias, target }` rows, filled to 116 columns. */
+function pairs(rows) {
+  const out = [];
+  let line = "   ";
+  for (const [a, t] of rows) {
+    const item = ' { "' + a + '", "' + t + '" },';
+    if (line.length + item.length > 116) { out.push(line); line = "   "; }
+    line += item;
+  }
+  return out.concat(line).join("\n") + "\n";
+}
+
 const tag = followedChromium(), t = tables(tag), check = process.argv.includes("--check");
 let stale = 0;
-for (const [file, array, names] of [["css/css_shipped_property.c", "SHIPPED", t.shipped],
-                                    ["animation/css_interpolation.c", "INTERPOLABLE", t.interpolable]]) {
+for (const [file, head, body] of [
+  ["css/css_shipped_property.c", "static const char *const SHIPPED[] = {\n", lines(t.shipped)],
+  ["css/css_legacy_name_alias.c", "static const struct { const char *alias, *target; } ALIASES[] = {\n", pairs(t.aliases)],
+  ["animation/css_interpolation.c", "static const char *const INTERPOLABLE[] = {\n", lines(t.interpolable)]]) {
   const path = join(HOST, file), src = readFileSync(path, "utf8");
-  const head = "static const char *const " + array + "[] = {\n", at = src.indexOf(head) + head.length;
-  if (at < head.length) fail(path + " declares no " + array);
-  const now = src.slice(0, at) + lines(names) + src.slice(src.indexOf("};\n", at));
+  const at = src.indexOf(head) + head.length;
+  if (at < head.length) fail(path + " declares no " + head.trim());
+  const now = src.slice(0, at) + body + src.slice(src.indexOf("};\n", at));
   if (now === src) continue;
   stale++;
   if (!check) writeFileSync(path, now);
   console.log("[csspropgen] " + (check ? "stale: " : "wrote ") + path);
 }
-console.log("[csspropgen] Chrome " + tag + ": " + t.shipped.length + " shipped properties, " +
+console.log("[csspropgen] Chrome " + tag + ": " + t.shipped.length + " shipped properties, " + t.aliases.length + " aliases, " +
             t.interpolable.length + " interpolable");
 process.exit(check && stale ? 1 : 0);

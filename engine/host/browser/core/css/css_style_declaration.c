@@ -1276,11 +1276,8 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
  * declaration whose value is empty, which is why §6.6's step 4 is conditional — and a `__UNDEF` can never be
  * that, because the re-judge is asked ABOUT the raw span and there is none to ask about.
  * ON FALSE NEITHER OUT-PARAMETER IS WRITTEN, so a caller cannot free what it never received. */
-/* Compat §3.4.1's unprefixed property for `name` where this engine can honour the alias: the property is supported
-   and its grammar is the engine's own, so a declaration renamed to it is validated by that grammar. NULL otherwise.
-   Named residual: an alias of a property lexbor's registry types (`-webkit-align-items`, `-webkit-flex`, the
-   `-webkit-border-*-radius` four, ...) is not honoured, since its value reaches no grammar under the alias. The next
-   diff adds those rows to lexbor's own alias table. Its absence shows as such a declaration dropped. */
+/* The property `name` is a legacy alias of, where that property's grammar is the engine's own, so a declaration renamed to it is
+   validated by that grammar; NULL otherwise. An alias of a property lexbor types is a key of lexbor's own registry. */
 static const char *cssd_host_alias_target(const char *name)
 {
     const char *target = css_legacy_name_alias_target(name);

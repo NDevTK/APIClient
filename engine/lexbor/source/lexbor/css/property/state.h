@@ -259,9 +259,6 @@ LXB_API bool
 lxb_css_property_state_overflow_wrap(lxb_css_parser_t *parser,
                                      const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool
-lxb_css_property_state_word_wrap(lxb_css_parser_t *parser,
-                                 const lxb_css_syntax_token_t *token, void *ctx);
-LXB_API bool
 lxb_css_property_state_word_spacing(lxb_css_parser_t *parser,
                                     const lxb_css_syntax_token_t *token, void *ctx);
 LXB_API bool

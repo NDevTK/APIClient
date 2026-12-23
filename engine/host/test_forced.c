@@ -2587,6 +2587,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
 #include "fixture/hiddenpaint.h"
+#include "fixture/namealias.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -3453,6 +3454,7 @@ TF_DOCS[] = {
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
     { "hiddenpaint", HTML_HIDDENPAINT },
+    { "namealias", HTML_NAMEALIAS },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },

@@ -102,7 +102,7 @@ typedef struct {
    production anywhere, so a math function written there is invalid CSS and the declaration is dropped by CSS
    Syntax 3 §5.5.6 "Consume a declaration"'s last step. The rows that look like they might not be are the ones
    worth having read the grammar for: `border-*-color` and `background-color` are `<color>`, which no math
-   function's type can match; `overflow-wrap` and its `word-wrap` legacy alias are keyword-only; `flex-flow` is
+   function's type can match; `overflow-wrap` is keyword-only; `flex-flow` is
    `<'flex-direction'> || <'flex-wrap'>`, two keyword grammars; `text-decoration` is three keyword-and-colour
    longhands; and `border-style`/`border-color` are `{1,4}` repetitions of keyword and colour grammars. */
 static const CssNumericRow CSS_NUMERIC[] = {
@@ -309,7 +309,6 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "width",                     S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "word-break",                S_NONE,      0 },
     { "word-spacing",              S_WHOL,     N_(LENGTH_PERCENTAGE) },
-    { "word-wrap",                 S_NONE,      0 },
     { "writing-mode",              S_NONE,      0 },
     { "z-index",                   S_WHOL,     N_(INTEGER) },
 };
