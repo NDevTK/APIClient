@@ -2658,6 +2658,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/selfnavigate.h"
 #include "fixture/metarefresh.h"
 #include "fixture/handlerhole.h"
+#include "fixture/attrtext.h"
 #include "fixture/callspell.h"
 #include "fixture/routemessage.h"
 #include "fixture/routelater.h"
@@ -4191,6 +4192,7 @@ TF_DOCS[] = {
     { "selfnavigate", HTML_SELFNAVIGATE },
     { "pathrequest", HTML_PATHREQUEST },
     { "handlerhole", HTML_HANDLERHOLE },
+    { "attrtext", HTML_ATTRTEXT },
     { "callspell", HTML_CALLSPELL },
     { "callleave", HTML_CALLLEAVE },
     { "metarefresh", HTML_METAREFRESH },
