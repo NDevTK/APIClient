@@ -38,6 +38,7 @@
 #include "core/layout/layout_text_control.h"
 #include "core/layout/layout_unit.h"
 #include "core/layout/line_box.h"
+#include "core/layout/line_clamp.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
@@ -350,6 +351,11 @@ static CssPx lb_content_top_from_margin_edge(lxb_dom_element_t *el)
                       used_value_px(el, "padding-top"));
 }
 
+static bool lb_is_inline_flex(CssDisplay d)
+{
+    return css_display_is_flex(d) && d.outer == CSS_KEYWORD_INLINE;
+}
+
 /* §10.8's step 1 for an atomic inline: "The height of each inline-level box in the line box is calculated. For
    replaced elements, inline-block elements, and inline-table elements, this is the height of their margin
    box; for inline boxes, this is their 'line-height'." So the box is measured by its margin box
@@ -380,7 +386,7 @@ static LbExtent lb_atomic_aligned_extent(lxb_dom_element_t *el)
     CssPx margin_box = used_value_margin_edge_px(el, true);
     bool inline_block = css_computed_display_is(el, CSS_KEYWORD_INLINE_BLOCK);
     bool inline_grid = css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID);
-    bool inline_flex = css_computed_display_is(el, CSS_KEYWORD_INLINE_FLEX);
+    bool inline_flex = lb_is_inline_flex(css_computed_display(el));
     bool replaced = replaced_element_of(el).replaced;
     LbExtent out;
     CssPx inner_baseline = css_px(0.0);
@@ -444,7 +450,7 @@ static bool lb_atomic_ask(lxb_dom_element_t *el)
     if (used_value_height_behaves_as_auto(el) && !block_flow_auto_height_ask(el, &unused)) return false;
     if (!used_value_margin_edge_ask(el, true, &unused)) return false;
     if (css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID)) return grid_container_first_baseline_ask(el, &has, &unused);
-    if (css_computed_display_is(el, CSS_KEYWORD_INLINE_FLEX)) return flex_container_first_baseline_ask(el, &has, &unused);
+    if (lb_is_inline_flex(css_computed_display(el))) return flex_container_first_baseline_ask(el, &has, &unused);
     if (lb_inline_block_overflow_excepts_baseline(el)) return true;
     return block_flow_last_line_box_baseline_ask(el, &unused, &has);
 }
@@ -612,11 +618,11 @@ static LbChildNext lb_child(TextRunMeasure *m, lxb_dom_element_t *parent, BoxTre
         return LB_CHILD_PLACED;
     }
     inline_block = css_display_spells(d, CSS_KEYWORD_INLINE_BLOCK);
-    atomic = inline_block || css_display_spells(d, CSS_KEYWORD_INLINE_FLEX) ||
+    atomic = inline_block || lb_is_inline_flex(d) ||
              css_display_spells(d, CSS_KEYWORD_INLINE_GRID) || css_display_spells(d, CSS_KEYWORD_INLINE_TABLE);
     inline_box = css_display_spells(d, CSS_KEYWORD_INLINE);
     inline_grid = css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
-    inline_flex = css_display_spells(d, CSS_KEYWORD_INLINE_FLEX);
+    inline_flex = lb_is_inline_flex(d);
     /* Which atomic inline-level boxes this walk collects. §10.8.1's whole sentence (its main arm, its "no
        in-flow line boxes" disjunct and its `overflow` disjunct) is decided in `lb_atomic_aligned_extent`; what is left
        here is whether §10.8's step 1 and a used inline size exist for the box type at all.
@@ -2343,6 +2349,25 @@ bool line_box_atomics_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAva
     return lb_fill_atomics_pull(f, f->n == 0 ? 0 : f->lines[f->n - 1].to);
 }
 
+bool line_box_nth_line_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t nth,
+                           size_t *n, size_t *line, CssPx *bottom)
+{
+    const LbLineFacts *facts;
+    LbFill *f;
+
+    if (!line_box_atomics_ask(style, run, avail) || !line_box_extents_ask(style, run, avail)) return false;
+    f = lb_layout(style, run, avail);
+    facts = lb_fill_facts(f, style);
+    *n = 0;
+    for (size_t i = 0; i < f->n; i++) {
+        if (!facts[i].exists) continue;
+        if ((*n)++ != nth) continue;
+        *line = i;
+        *bottom = css_px_add(facts[i].top, css_px_add(facts[i].e.above, facts[i].e.below));
+    }
+    return true;
+}
+
 bool line_box_run_has_line_box_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                                    bool *out)
 {
@@ -2788,10 +2813,13 @@ static bool lb_cuts_overflow(lxb_dom_element_t *style, LineBoxAvailableWidth ava
 bool line_box_text_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail)
 {
     CssPx width;
+    size_t line;
+    bool cut = false;
 
     DCHECK(style != NULL, "CSS 2.1 §E.2's step 7.2.1 text was asked for with no establishing element");
     if (!line_box_atomics_ask(style, run, avail) || !line_box_extents_ask(style, run, avail)) return false;
-    return !lb_cuts_overflow(style, avail) || lb_layout(style, run, avail)->bands ||
+    if (!avail.stated && !line_clamp_run_ask(style, run, &cut, &line, &width)) return false;
+    return (!cut && !lb_cuts_overflow(style, avail)) || lb_layout(style, run, avail)->bands ||
            used_value_content_ask(style, false, &width);
 }
 
@@ -3011,6 +3039,9 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
     CssPx shift = css_px(0.0);
     const bool cuts = lb_cuts_overflow(style, avail);
     ShapedString mark = { 0 };
+    size_t clamp_line = 0;
+    bool clamped = false;
+    CssPx unused;
 
     DCHECK(style != NULL && out != NULL,
            "CSS 2.1 §E.2 \"Painting order\"'s step 7.2.1 text was asked for with no element whose properties "
@@ -3027,6 +3058,7 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
     f = lb_layout(style, run, avail);
     facts = lb_fill_facts(f, style);
     *out = (LineBoxText){ 0 };
+    if (!avail.stated) LAYOUT_READ(line_clamp_run_ask(style, run, &clamped, &clamp_line, &unused));
     for (i = 0; i < f->n; i++) {
         /* The line's baseline, `e.above` (its maximum `A'`) below its top edge: the coordinate
            `line_box_inline_fragments` and `lb_reduce` use, read at a third point of the same stack. */
@@ -3035,8 +3067,10 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
         LbCut cut = { .cut = false };
 
         text_run_visual_line_begin(&vis, &f->m, f->lines[i]);
-        if (cuts && f->lines[i].size.px > lb_line_width(f, i).px) {
-            if (mark.n == 0) lb_overflow_string(style, &mark);
+        if ((clamped && i == clamp_line) || (cuts && f->lines[i].size.px > lb_line_width(f, i).px)) {
+            free(mark.v);
+            if (clamped && i == clamp_line) shaped_string_ellipsis(style, &mark);
+            else lb_overflow_string(style, &mark);
             cut = lb_cut_line(&f->m, &vis, f->lines[i], css_computed_keyword_is(style, "direction", CSS_KEYWORD_RTL),
                               lb_line_width(f, i), mark.width);
             lb_push_string(&out->ellipses, &out->ellipses_n, &ellipses_cap, &mark, style,
@@ -3754,7 +3788,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
            "CSSOM VIEW §6's box fragments were asked for with no element or nowhere to report them");
     DCHECK(css_computed_display_is(el, CSS_KEYWORD_INLINE) || css_computed_display_is(el, CSS_KEYWORD_INLINE_BLOCK) ||
                css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID) ||
-               css_computed_display_is(el, CSS_KEYWORD_INLINE_FLEX),
+               lb_is_inline_flex(css_computed_display(el)),
            "CSSOM VIEW §6's box fragments were asked for a box that `lb_child` does not put on a line: neither "
            "`inline`, `inline-block`, `inline-grid` nor `inline-flex`. The caller's own step (core/dom/"
            "element_view.h's fragment kind, core/layout/flow_position.c's placement) classifies first, so the "
@@ -3771,7 +3805,7 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
        fragment, which the closing assert checks. */
     atomic = replaced_element_of(el).replaced || css_computed_display_is(el, CSS_KEYWORD_INLINE_BLOCK) ||
              css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID) ||
-             css_computed_display_is(el, CSS_KEYWORD_INLINE_FLEX);
+             lb_is_inline_flex(css_computed_display(el));
     /* HTML §15.3.4's `br` and `wbr` are one item each with no edges (core/layout/phrasing_break.h). Chrome
        159.0.8154.112 reports a `br` as a zero-width rectangle at its line's end, as tall as its parent's font's
        ascent and descent, whatever its own box properties say. A `wbr` gets the same rectangle here, for a caller

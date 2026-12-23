@@ -151,7 +151,9 @@ styles = {
             # <display-box>
             "contents", "none",
             # <display-legacy>
-            "inline-block", "inline-table", "inline-flex", "inline-grid"
+            "inline-block", "inline-table", "inline-flex", "inline-grid",
+            # Chrome's first flexible box, which css-overflow-4 §5.1 keeps for `-webkit-line-clamp`
+            "-webkit-box", "-webkit-inline-box"
         ],
         "initial": "&(lxb_css_property_display_t) {.a = LXB_CSS_DISPLAY_INLINE, .b = LXB_CSS_PROPERTY__UNDEF, .c = LXB_CSS_PROPERTY__UNDEF}"
     },
@@ -384,6 +386,15 @@ styles = {
     # (css-cascade-5 §3.1 "Property Aliasing"), which the table read below holds.
     "row-gap": {"values": ["normal", "_length", "_percentage", "_math"], "initial": "&(lxb_css_property_row_gap_t) {.type = LXB_CSS_VALUE_NORMAL}"},
     "column-width": {"values": ["auto", "_length", "_math"], "initial": "&(lxb_css_property_column_width_t) {.type = LXB_CSS_VALUE_AUTO}"},
+    # Chrome's properties of its first flexible box (display: -webkit-box) and the legacy form of css-overflow-4 §5.1's
+    # line-clamp, `none | <integer [1,∞]>`.
+    "-webkit-box-orient": {"values": ["horizontal", "vertical", "inline-axis", "block-axis"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_HORIZONTAL}"},
+    "-webkit-box-direction": {"values": ["normal", "reverse"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_NORMAL}"},
+    "-webkit-box-align": {"values": ["stretch", "start", "end", "center", "baseline"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_STRETCH}"},
+    "-webkit-box-pack": {"values": ["start", "end", "center", "justify"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_START}"},
+    "-webkit-box-flex": {"values": ["_number", "_math"], "initial": "&(lxb_css_property_flex_grow_t) {.type = LXB_CSS_FLEX_GROW__NUMBER, .number = {.num = 0, .is_float = false}}"},
+    "-webkit-box-ordinal-group": {"values": ["_integer", "_math"], "initial": "&(lxb_css_property_column_count_t) {.type = LXB_CSS_VALUE__INTEGER, .integer = {.num = 1}}"},
+    "-webkit-line-clamp": {"values": ["none", "_integer", "_math"], "initial": "&(lxb_css_property_column_count_t) {.type = LXB_CSS_VALUE_NONE}"},
     "column-count": {"values": ["auto", "_integer", "_math"], "initial": "&(lxb_css_property_column_count_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "column-height": {"values": ["auto", "_length", "_math"], "initial": "&(lxb_css_property_column_height_t) {.type = LXB_CSS_VALUE_AUTO}"},
     "column-wrap": {"values": ["auto", "wrap", "nowrap"], "keyword": True, "initial": "&(lxb_css_property__keyword_t) {.type = LXB_CSS_VALUE_AUTO}"},

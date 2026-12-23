@@ -2993,6 +2993,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "text-align", "text-align-last",
         /* css-text-4 states no shorthand over these three. */
         "text-transform", "letter-spacing", "word-spacing",
+        "-webkit-box-orient", "-webkit-box-direction", "-webkit-box-align", "-webkit-box-pack", "-webkit-box-flex",
+        "-webkit-box-ordinal-group", "-webkit-line-clamp",
         "word-break", "line-break", "hyphens", "overflow-wrap", "text-overflow",
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",
         "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",

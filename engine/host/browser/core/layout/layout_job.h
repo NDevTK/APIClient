@@ -96,8 +96,8 @@ typedef struct {
 typedef struct {
     lxb_dom_node_t *prev, *brk;
     size_t wi;
-    bool   classified, ifc, at_run, run_inline, escaping, placed, has_line_box;
-    CssPx  pos, run_pos, run_neg, esc_pos, esc_neg, baseline;
+    bool   classified, ifc, at_run, run_inline, escaping, placed, clamped, has_line_box;
+    CssPx  pos, clamp, run_pos, run_neg, esc_pos, esc_neg, baseline;
 } LayoutBfCursor;
 
 /* What LAYOUT_Q_UV_SIZED answers: the used value of the final pass CSS 2.1 §10.4 "Minimum and maximum widths"

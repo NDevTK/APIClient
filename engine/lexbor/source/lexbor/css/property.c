@@ -2696,6 +2696,60 @@ lxb_css_property_column_width_serialize(const void *property, lexbor_serialize_c
 }
 
 void *
+lxb_css_property__webkit_box_flex_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_box_flex_t));
+}
+
+void *
+lxb_css_property__webkit_box_flex_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property__webkit_box_flex_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_number_type_sr(property, cb, ctx);
+}
+
+void *
+lxb_css_property__webkit_box_ordinal_group_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_box_ordinal_group_t));
+}
+
+void *
+lxb_css_property__webkit_box_ordinal_group_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property__webkit_box_ordinal_group_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_integer_type_sr(property, cb, ctx);
+}
+
+void *
+lxb_css_property__webkit_line_clamp_create(lxb_css_memory_t *memory)
+{
+    return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property__webkit_line_clamp_t));
+}
+
+void *
+lxb_css_property__webkit_line_clamp_destroy(lxb_css_memory_t *memory, void *property, bool self_destroy)
+{
+    return lxb_css_property__undef_destroy(memory, property, self_destroy);
+}
+
+lxb_status_t
+lxb_css_property__webkit_line_clamp_serialize(const void *property, lexbor_serialize_cb_f cb, void *ctx)
+{
+    return lxb_css_value_integer_type_sr(property, cb, ctx);
+}
+
+void *
 lxb_css_property_column_count_create(lxb_css_memory_t *memory)
 {
     return lexbor_mraw_calloc(memory->mraw, sizeof(lxb_css_property_column_count_t));
