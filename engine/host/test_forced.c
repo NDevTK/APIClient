@@ -2636,6 +2636,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/attrsink.h"
 #include "fixture/storednamed.h"
 #include "fixture/secondpage.h"
+#include "fixture/chainwrite.h"
 #include "fixture/framesink.h"
 #include "fixture/triggered.h"
 #include "fixture/routeorders.h"
@@ -4107,6 +4108,7 @@ TF_DOCS[] = {
     { "attrsink", HTML_ATTRSINK },
     { "storednamed", HTML_STOREDNAMED },
     { "secondpage", HTML_SECONDPAGE },
+    { "chainwrite", HTML_CHAINWRITE },
     { "framesink", HTML_FRAMESINK },
     { "triggered", HTML_TRIGGERED },
     { "routeorders", HTML_ROUTEORDERS },
@@ -8816,7 +8818,7 @@ static int hostreq_answer_all(JSContext *ctx)
                     CHECK(framing.n > 0, "a framing document was asked for by a name no row states");
                 }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
-                bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false, second = false;
+                bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false, second = false, chain = false;
                 size_t ask_len = (size_t)(end - asked), ak;
                 bool own_doc = tf_own_document_at(asked, ask_len);
                 for (ak = 0; ak + 11 <= ask_len && !cookie_doc; ak++)
@@ -8834,6 +8836,7 @@ static int hostreq_answer_all(JSContext *ctx)
                 }
                 for (ak = 0; ak + 8 <= ask_len && !ifrunk; ak++) ifrunk = !memcmp(asked + ak, "/ifrunk/", 8);
                 for (ak = 0; ak + 13 <= ask_len && !second; ak++) second = !memcmp(asked + ak, "/secondpage-b", 13);
+                for (ak = 0; ak + 10 <= ask_len && !chain; ak++) chain = !memcmp(asked + ak, "/chainread", 10);
                 for (ak = 0; ak + 8 <= ask_len && !locenc; ak++) locenc = !memcmp(asked + ak, "/locenc/", 8);
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
                    status 200, no headers but a framing row's (the bytes come out of a string literal), the document's
@@ -8842,13 +8845,13 @@ static int hostreq_answer_all(JSContext *ctx)
                     const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
                                      : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
                                      : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B
-                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B
+                                     : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B : chain ? CHAINREAD
                                      : framing_doc ? FRAMING_BODY : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
                                 : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
                                 : fpaint_b ? sizeof FRAMEPAINT_B - 1 : ifrunk ? sizeof IFRUNK_CHILD - 1
-                                : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1
+                                : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1 : chain ? sizeof CHAINREAD - 1
                                 : framing_doc ? sizeof FRAMING_BODY - 1 : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
 
