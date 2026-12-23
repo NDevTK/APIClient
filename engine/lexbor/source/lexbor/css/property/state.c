@@ -68,15 +68,6 @@ lxb_css_property_state_global(const lxb_css_syntax_token_t *token,
 
 
 static bool
-lxb_css_property_state_color_rgba_old(lxb_css_parser_t *parser,
-                                      const lxb_css_syntax_token_t *token,
-                                      lxb_css_value_color_t *color);
-static bool
-lxb_css_property_state_color_hsla_old(lxb_css_parser_t *parser,
-                                      const lxb_css_syntax_token_t *token,
-                                      lxb_css_value_color_hsla_t *hsl);
-
-static bool
 lxb_css_property_state_length(lxb_css_parser_t *parser,
                               const lxb_css_syntax_token_t *token,
                               lxb_css_value_length_t *length)
@@ -408,85 +399,6 @@ lxb_css_property_state_percentage(lxb_css_parser_t *parser,
 }
 
 static bool
-lxb_css_property_state_number_percentage_none(lxb_css_parser_t *parser,
-                                              const lxb_css_syntax_token_t *token,
-                                              lxb_css_value_number_percentage_t *np)
-{
-    double num;
-    lxb_css_value_type_t type;
-
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_NUMBER) {
-        np->type = LXB_CSS_VALUE__NUMBER;
-    }
-    else if (token->type == LXB_CSS_SYNTAX_TOKEN_PERCENTAGE) {
-        np->type = LXB_CSS_VALUE__PERCENTAGE;
-    }
-    else if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                     lxb_css_syntax_token_ident(token)->length);
-        if (type != LXB_CSS_VALUE_NONE) {
-            return false;
-        }
-
-        np->type = LXB_CSS_VALUE_NONE;
-
-        lxb_css_syntax_parser_consume(parser);
-
-        return true;
-    }
-    else {
-        return false;
-    }
-
-    num = lxb_css_syntax_token_number(token)->num;
-
-    np->u.number.num = num;
-    np->u.number.is_float = lxb_css_syntax_token_number(token)->is_float;
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return true;
-}
-
-static bool
-lxb_css_property_state_percentage_none(lxb_css_parser_t *parser,
-                                       const lxb_css_syntax_token_t *token,
-                                       lxb_css_value_percentage_type_t *np)
-{
-    double num;
-    lxb_css_value_type_t type;
-
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_PERCENTAGE) {
-        np->type = LXB_CSS_VALUE__PERCENTAGE;
-    }
-    else if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                     lxb_css_syntax_token_ident(token)->length);
-        if (type != LXB_CSS_VALUE_NONE) {
-            return false;
-        }
-
-        np->type = LXB_CSS_VALUE_NONE;
-
-        lxb_css_syntax_parser_consume(parser);
-
-        return true;
-    }
-    else {
-        return false;
-    }
-
-    num = lxb_css_syntax_token_number(token)->num;
-
-    np->percentage.num = num;
-    np->percentage.is_float = lxb_css_syntax_token_number(token)->is_float;
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return true;
-}
-
-static bool
 lxb_css_property_state_number_percentage(lxb_css_parser_t *parser,
                                          const lxb_css_syntax_token_t *token,
                                          lxb_css_value_number_percentage_t *np)
@@ -568,66 +480,6 @@ lxb_css_property_state_width_handler(lxb_css_parser_t *parser,
 
     return lxb_css_property_state_length_percentage(parser, token,
                                    (lxb_css_value_length_percentage_t *)width);
-}
-
-static bool
-lxb_css_property_state_hue(lxb_css_parser_t *parser,
-                           const lxb_css_syntax_token_t *token,
-                           lxb_css_value_hue_t *hue)
-{
-    const lxb_css_data_t *unit;
-
-    switch (token->type) {
-        case LXB_CSS_SYNTAX_TOKEN_DIMENSION:
-            unit = lxb_css_unit_angle_by_name(lxb_css_syntax_token_dimension(token)->str.data,
-                                              lxb_css_syntax_token_dimension(token)->str.length);
-            if (unit == NULL) {
-                return false;
-            }
-
-            hue->type = LXB_CSS_VALUE__ANGLE;
-            hue->u.angle.num = lxb_css_syntax_token_dimension(token)->num.num;
-            hue->u.angle.is_float = lxb_css_syntax_token_dimension(token)->num.is_float;
-            hue->u.angle.unit = (lxb_css_unit_angle_t) unit->unique;
-            break;
-
-        case LXB_CSS_SYNTAX_TOKEN_NUMBER:
-            hue->type = LXB_CSS_VALUE__NUMBER;
-            hue->u.number.num = lxb_css_syntax_token_number(token)->num;
-            hue->u.number.is_float = lxb_css_syntax_token_number(token)->is_float;
-            break;
-
-        default:
-            return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return true;
-}
-
-lxb_inline bool
-lxb_css_property_state_hue_none(lxb_css_parser_t *parser,
-                                const lxb_css_syntax_token_t *token,
-                                lxb_css_value_hue_t *hue)
-{
-    lxb_css_value_type_t type;
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_property_state_hue(parser, token, hue);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    if (type != LXB_CSS_VALUE_NONE) {
-        return false;
-    }
-
-    hue->type = LXB_CSS_VALUE_NONE;
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return true;
 }
 
 static bool
@@ -714,105 +566,139 @@ lxb_css_property_state_color_hex(lxb_css_parser_t *parser,
     return true;
 }
 
-static bool
-lxb_css_property_state_color_rgba(lxb_css_parser_t *parser,
-                                  lxb_css_value_color_t *color)
+/* What a component of a colour function may be; `none` stands for any of them outside the legacy form. */
+enum { LXB_CSS_COLOR_TAKES_NUMBER = 1, LXB_CSS_COLOR_TAKES_PERCENTAGE = 2, LXB_CSS_COLOR_TAKES_ANGLE = 4 };
+
+#define LXB_CSS_COLOR_NP (LXB_CSS_COLOR_TAKES_NUMBER | LXB_CSS_COLOR_TAKES_PERCENTAGE)
+#define LXB_CSS_COLOR_HUE (LXB_CSS_COLOR_TAKES_NUMBER | LXB_CSS_COLOR_TAKES_ANGLE)
+
+/* CSS Color 4 §5.1, §7, §8 and §9's functions: what each component takes, css-color-5 §4.1's channel keywords, and
+   whether the function has a legacy, comma-separated form. */
+typedef struct {
+    unsigned                takes[3];
+    lxb_css_math_channels_t channels;
+    bool                    legacy;
+}
+lxb_css_property_state_color_shape_t;
+
+static const lxb_css_property_state_color_shape_t *
+lxb_css_property_state_color_shape(lxb_css_value_type_t type, lxb_css_value_type_t space)
 {
-    bool res;
-    lxb_css_color_type_t type;
-    lxb_css_value_color_rgba_t *rgb;
-    const lxb_css_syntax_token_t *token;
+    static const lxb_css_property_state_color_shape_t rgb =
+        {{LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP}, {"r", "g", "b", "alpha"}, true};
+    static const lxb_css_property_state_color_shape_t hsl =
+        {{LXB_CSS_COLOR_HUE, LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP}, {"h", "s", "l", "alpha"}, true};
+    static const lxb_css_property_state_color_shape_t hwb =
+        {{LXB_CSS_COLOR_HUE, LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP}, {"h", "w", "b", "alpha"}, false};
+    static const lxb_css_property_state_color_shape_t lab =
+        {{LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP}, {"l", "a", "b", "alpha"}, false};
+    static const lxb_css_property_state_color_shape_t lch =
+        {{LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP, LXB_CSS_COLOR_HUE}, {"l", "c", "h", "alpha"}, false};
+    static const lxb_css_property_state_color_shape_t color =
+        {{LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP}, {"r", "g", "b", "alpha"}, false};
+    static const lxb_css_property_state_color_shape_t xyz =
+        {{LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP, LXB_CSS_COLOR_NP}, {"x", "y", "z", "alpha"}, false};
 
-    rgb = &color->u.rgb;
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &rgb->r);
-    if (res == false) {
-        return false;
+    switch (type) {
+        case LXB_CSS_VALUE_RGB: case LXB_CSS_VALUE_RGBA:     return &rgb;
+        case LXB_CSS_VALUE_HSL: case LXB_CSS_VALUE_HSLA:     return &hsl;
+        case LXB_CSS_VALUE_HWB:                              return &hwb;
+        case LXB_CSS_VALUE_LAB: case LXB_CSS_VALUE_OKLAB:    return &lab;
+        case LXB_CSS_VALUE_LCH: case LXB_CSS_VALUE_OKLCH:    return &lch;
+        default:
+            return space == LXB_CSS_VALUE_XYZ_D50 || space == LXB_CSS_VALUE_XYZ_D65 ? &xyz : &color;
     }
+}
 
-    type = rgb->r.type;
+/* One component at `token`, consumed: a literal, `none`, a math function (css-values-4 §10) or, where `channels` is a
+   relative colour's, one of its keywords. False for anything `takes` does not admit. */
+static bool
+lxb_css_property_state_color_component(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                                       unsigned takes, const char *const *channels,
+                                       lxb_css_value_color_component_t *c)
+{
+    const lxb_css_data_t *unit;
+    const lxb_css_syntax_token_string_t *str;
 
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
+    c->math = NULL;
 
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_COMMA) {
-        /* Deprecated format. */
+    switch (token->type) {
+        case LXB_CSS_SYNTAX_TOKEN_NUMBER:
+            c->type = LXB_CSS_VALUE__NUMBER;
+            c->num = lxb_css_syntax_token_number(token)->num;
+            break;
 
-        if (type == LXB_CSS_VALUE_NONE) {
+        case LXB_CSS_SYNTAX_TOKEN_PERCENTAGE:
+            if (!(takes & LXB_CSS_COLOR_TAKES_PERCENTAGE)) {
+                return false;
+            }
+            c->type = LXB_CSS_VALUE__PERCENTAGE;
+            c->num = lxb_css_syntax_token_percentage(token)->num;
+            break;
+
+        case LXB_CSS_SYNTAX_TOKEN_DIMENSION:
+            unit = lxb_css_unit_angle_by_name(lxb_css_syntax_token_dimension(token)->str.data,
+                                              lxb_css_syntax_token_dimension(token)->str.length);
+            if (unit == NULL || !(takes & LXB_CSS_COLOR_TAKES_ANGLE)) {
+                return false;
+            }
+            c->type = LXB_CSS_VALUE__ANGLE;
+            c->num = lxb_css_syntax_token_dimension(token)->num.num;
+            c->unit = (lxb_css_unit_angle_t) unit->unique;
+            break;
+
+        case LXB_CSS_SYNTAX_TOKEN_IDENT:
+            str = lxb_css_syntax_token_ident(token);
+            c->num = 0.0;
+
+            if (lxb_css_value_by_name(str->data, str->length) == LXB_CSS_VALUE_NONE) {
+                c->type = LXB_CSS_VALUE_NONE;
+                break;
+            }
+
+            for (unsigned i = 0; channels != NULL && i < LXB_CSS_MATH_CHANNELS; i++) {
+                if (strlen(channels[i]) == str->length
+                    && lexbor_str_data_ncasecmp(str->data, (const lxb_char_t *) channels[i], str->length))
+                {
+                    c->math = lexbor_mraw_calloc(parser->memory->mraw, sizeof(*c->math));
+                    if (c->math == NULL) {
+                        return false;
+                    }
+                    c->type = LXB_CSS_VALUE__MATH;
+                    c->math->kind = LXB_CSS_MATH_NODE_CHANNEL;
+                    c->math->type = lxb_css_math_type_number();
+                    c->math->channel = i;
+                    c->math->name = channels[i];
+                    break;
+                }
+            }
+
+            if (c->math == NULL) {
+                return false;
+            }
+            break;
+
+        case LXB_CSS_SYNTAX_TOKEN_FUNCTION:
+            str = lxb_css_syntax_token_function(token);
+            if (lxb_css_math_function_by_name(str->data, str->length) == LXB_CSS_MATH_FUNCTION__UNDEF) {
+                return false;
+            }
+
+            c->math = lxb_css_math_parse_channels(parser, token, LXB_CSS_MATH_PRODUCTION_PERCENTAGE, channels);
+            if (c->math == NULL || lxb_css_math_type_is_failure(&c->math->type)) {
+                return false;
+            }
+            c->type = LXB_CSS_VALUE__MATH;
+            c->num = 0.0;
+
+            return lxb_css_math_type_matches(&c->math->type, LXB_CSS_MATH_PRODUCTION_NUMBER)
+                   || ((takes & LXB_CSS_COLOR_TAKES_PERCENTAGE)
+                       && lxb_css_math_type_matches(&c->math->type, LXB_CSS_MATH_PRODUCTION_PERCENTAGE))
+                   || ((takes & LXB_CSS_COLOR_TAKES_ANGLE)
+                       && lxb_css_math_type_matches(&c->math->type, LXB_CSS_MATH_PRODUCTION_ANGLE));
+
+        default:
             return false;
-        }
-
-        lxb_css_syntax_parser_consume(parser);
-        token = lxb_css_syntax_parser_token_wo_ws(parser);
-        lxb_css_property_state_check_token(parser, token);
-
-        rgb->old = true;
-
-        return lxb_css_property_state_color_rgba_old(parser, token, color);
-    }
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &rgb->g);
-    if (res == false) {
-        return false;
-    }
-
-    if (type != rgb->g.type) {
-        if (type == LXB_CSS_VALUE_NONE) {
-            type = rgb->g.type;
-        }
-        else if (rgb->g.type != LXB_CSS_VALUE_NONE) {
-            return false;
-        }
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &rgb->b);
-    if (res == false) {
-        return false;
-    }
-
-    if (type != rgb->b.type && type != LXB_CSS_VALUE_NONE
-        && rgb->b.type != LXB_CSS_VALUE_NONE)
-    {
-            return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_DELIM) {
-        if (lxb_css_syntax_token_delim(token)->character != '/') {
-            return false;
-        }
-
-        lxb_css_syntax_parser_consume(parser);
-        token = lxb_css_syntax_parser_token_wo_ws(parser);
-        lxb_css_property_state_check_token(parser, token);
-    }
-    else if (token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        lxb_css_syntax_parser_consume(parser);
-        return true;
-    }
-    else {
-        return false;
-    }
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &rgb->a);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        return false;
     }
 
     lxb_css_syntax_parser_consume(parser);
@@ -821,394 +707,28 @@ lxb_css_property_state_color_rgba(lxb_css_parser_t *parser,
 }
 
 static bool
-lxb_css_property_state_color_rgba_old(lxb_css_parser_t *parser,
-                                      const lxb_css_syntax_token_t *token,
-                                      lxb_css_value_color_t *color)
+lxb_css_property_state_color_is_percentage(const lxb_css_value_color_component_t *c)
 {
-    bool res;
-    lxb_css_value_color_rgba_t *rgb;
-
-    rgb = &color->u.rgb;
-
-    res = lxb_css_property_state_number_percentage(parser, token, &rgb->g);
-    if (res == false) {
-        return false;
-    }
-
-    if (rgb->r.type != rgb->g.type) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_COMMA) {
-        return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage(parser, token, &rgb->b);
-    if (res == false) {
-        return false;
-    }
-
-    if (rgb->r.type != rgb->b.type) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        lxb_css_syntax_parser_consume(parser);
-        return true;
-    }
-    else if (token->type != LXB_CSS_SYNTAX_TOKEN_COMMA) {
-        return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage(parser, token, &rgb->a);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return true;
+    return c->type == LXB_CSS_VALUE__PERCENTAGE
+           || (c->type == LXB_CSS_VALUE__MATH
+               && lxb_css_math_type_matches(&c->math->type, LXB_CSS_MATH_PRODUCTION_PERCENTAGE));
 }
 
+/* color()'s colour space (CSS Color 4 §10.1), whose `xyz` "is an alias for xyz-d65" (§10.8). */
 static bool
-lxb_css_property_state_color_hsla(lxb_css_parser_t *parser,
-                                  lxb_css_value_color_t *color)
+lxb_css_property_state_color_space(lxb_css_parser_t *parser, lxb_css_value_type_t *space)
 {
-    bool res;
-    lxb_css_value_color_hsla_t *hsl;
-    const lxb_css_syntax_token_t *token;
+    const lxb_css_syntax_token_t *token = lxb_css_syntax_parser_token_wo_ws(parser);
 
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    hsl = &color->u.hsl;
-
-    res = lxb_css_property_state_hue_none(parser, token, &hsl->h);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_COMMA) {
-        /* Deprecated format. */
-
-        if (hsl->h.type == LXB_CSS_VALUE_NONE) {
-            return false;
-        }
-
-        lxb_css_syntax_parser_consume(parser);
-        token = lxb_css_syntax_parser_token_wo_ws(parser);
-        lxb_css_property_state_check_token(parser, token);
-
-        hsl->old = true;
-
-        return lxb_css_property_state_color_hsla_old(parser, token, hsl);
-    }
-
-    res = lxb_css_property_state_percentage_none(parser, token, &hsl->s);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_percentage_none(parser, token, &hsl->l);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_DELIM) {
-        if (lxb_css_syntax_token_delim(token)->character != '/') {
-            return false;
-        }
-
-        lxb_css_syntax_parser_consume(parser);
-        token = lxb_css_syntax_parser_token_wo_ws(parser);
-        lxb_css_property_state_check_token(parser, token);
-    }
-    else if (token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        lxb_css_syntax_parser_consume(parser);
-        return true;
-    }
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &hsl->a);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return true;
-}
-
-static bool
-lxb_css_property_state_color_hsla_old(lxb_css_parser_t *parser,
-                                      const lxb_css_syntax_token_t *token,
-                                      lxb_css_value_color_hsla_t *hsl)
-{
-    bool res;
-
-    res = lxb_css_property_state_percentage(parser, token, &hsl->s.percentage);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_COMMA) {
-        return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_percentage(parser, token, &hsl->l.percentage);
-    if (res == false) {
-        return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        goto done;
-    }
-    else if (token->type != LXB_CSS_SYNTAX_TOKEN_COMMA) {
-        return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage(parser, token, &hsl->a);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        return false;
-    }
-
-done:
-
-    lxb_css_syntax_parser_consume(parser);
-
-    hsl->s.type = LXB_CSS_VALUE__PERCENTAGE;
-    hsl->l.type = LXB_CSS_VALUE__PERCENTAGE;
-
-    return true;
-}
-
-static bool
-lxb_css_property_state_color_lab(lxb_css_parser_t *parser,
-                                 lxb_css_value_color_t *color)
-{
-    bool res;
-    lxb_css_value_color_lab_t *lab;
-    const lxb_css_syntax_token_t *token;
-
-    lab = &color->u.lab;
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &lab->l);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &lab->a);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &lab->b);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_DELIM) {
-        if (lxb_css_syntax_token_delim(token)->character != '/') {
-            return false;
-        }
-
-        lxb_css_syntax_parser_consume(parser);
-        token = lxb_css_syntax_parser_token_wo_ws(parser);
-        lxb_css_property_state_check_token(parser, token);
-    }
-    else if (token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        lxb_css_syntax_parser_consume(parser);
-        return true;
-    }
-    else {
-        return false;
-    }
-
-    res = lxb_css_property_state_number_percentage_none(parser, token,
-                                                        &lab->alpha);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return true;
-}
-
-static bool
-lxb_css_property_state_color_lch(lxb_css_parser_t *parser,
-                                 lxb_css_value_color_t *color)
-{
-    bool res;
-    lxb_css_value_color_lch_t *lch;
-    const lxb_css_syntax_token_t *token;
-
-    lch = &color->u.lch;
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &lch->l);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &lch->c);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    res = lxb_css_property_state_hue_none(parser, token, &lch->h);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_DELIM) {
-        if (lxb_css_syntax_token_delim(token)->character != '/') {
-            return false;
-        }
-
-        lxb_css_syntax_parser_consume(parser);
-        token = lxb_css_syntax_parser_token_wo_ws(parser);
-        lxb_css_property_state_check_token(parser, token);
-    }
-    else if (token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        lxb_css_syntax_parser_consume(parser);
-        return true;
-    }
-    else {
-        return false;
-    }
-
-    res = lxb_css_property_state_number_percentage_none(parser, token, &lch->a);
-    if (res == false) {
-        return false;
-    }
-
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
-    lxb_css_property_state_check_token(parser, token);
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-        return false;
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return true;
-}
-
-/* CSS Color 4 §10.1: `color( <colorspace-params> [ / [ <alpha-value> | none ] ]? )`, each colorspace's three
-   components `<number> | <percentage> | none`, where every space's percent reference range is 0% = 0.0, 100% =
-   1.0 (§10.2 to §10.9). A comma is an error. The alpha is clamped at parse time (§16.1.2). */
-static bool
-lxb_css_property_state_color_function(lxb_css_parser_t *parser,
-                                      lxb_css_value_color_t *color)
-{
-    lxb_css_value_color_function_t *fn = &color->u.function;
-    const lxb_css_syntax_token_t *token;
-    lxb_css_value_number_percentage_t np;
-    double v;
-
-    lxb_css_syntax_parser_consume(parser);
-    token = lxb_css_syntax_parser_token_wo_ws(parser);
     lxb_css_property_state_check_token(parser, token);
 
     if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
         return false;
     }
 
-    fn->space = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                      lxb_css_syntax_token_ident(token)->length);
-    switch (fn->space) {
+    *space = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                   lxb_css_syntax_token_ident(token)->length);
+    switch (*space) {
         case LXB_CSS_VALUE_SRGB:
         case LXB_CSS_VALUE_SRGB_LINEAR:
         case LXB_CSS_VALUE_DISPLAY_P3:
@@ -1220,9 +740,8 @@ lxb_css_property_state_color_function(lxb_css_parser_t *parser,
         case LXB_CSS_VALUE_XYZ_D65:
             break;
 
-        /* §10.8: "xyz is an alias for xyz-d65". */
         case LXB_CSS_VALUE_XYZ:
-            fn->space = LXB_CSS_VALUE_XYZ_D65;
+            *space = LXB_CSS_VALUE_XYZ_D65;
             break;
 
         default:
@@ -1230,20 +749,45 @@ lxb_css_property_state_color_function(lxb_css_parser_t *parser,
     }
 
     lxb_css_syntax_parser_consume(parser);
-    fn->none = 0;
-    fn->alpha = 1.0;
+
+    return true;
+}
+
+/* The components of the colour function `color`, whose name and, for a relative one, `from <color>` are consumed, through
+   its closing parenthesis: `<component>{3} [ / <alpha> ]?` or, for rgb() and hsl(), the legacy
+   `<component>#{3} , <alpha>?`, whose rgb() components are all numbers or all percentages, whose hsl() ones are
+   percentages, and which has no `none`. */
+static bool
+lxb_css_property_state_color_components(lxb_css_parser_t *parser, lxb_css_value_color_t *color)
+{
+    lxb_css_value_color_function_t *fn = &color->u.function;
+    const lxb_css_property_state_color_shape_t *shape;
+    const lxb_css_syntax_token_t *token;
+    const char *const *channels;
+
+    if (color->type == LXB_CSS_VALUE_COLOR && !lxb_css_property_state_color_space(parser, &fn->space)) {
+        return false;
+    }
+
+    shape = lxb_css_property_state_color_shape(color->type, fn->space);
+    channels = fn->origin != NULL ? shape->channels : NULL;
 
     for (unsigned i = 0; i < 4; i++) {
         token = lxb_css_syntax_parser_token_wo_ws(parser);
         lxb_css_property_state_check_token(parser, token);
 
-        if (i == 3) {
-            if (token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
-                break;
-            }
+        if (i == 3 && token->type == LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
+            break;
+        }
 
-            if (token->type != LXB_CSS_SYNTAX_TOKEN_DELIM
-                || lxb_css_syntax_token_delim(token)->character != '/')
+        if (i == 1 && token->type == LXB_CSS_SYNTAX_TOKEN_COMMA && shape->legacy && fn->origin == NULL) {
+            fn->legacy = true;
+        }
+
+        if (i > 0 && (fn->legacy || i == 3)) {
+            if (fn->legacy ? token->type != LXB_CSS_SYNTAX_TOKEN_COMMA
+                           : (token->type != LXB_CSS_SYNTAX_TOKEN_DELIM
+                              || lxb_css_syntax_token_delim(token)->character != '/'))
             {
                 return false;
             }
@@ -1253,28 +797,36 @@ lxb_css_property_state_color_function(lxb_css_parser_t *parser,
             lxb_css_property_state_check_token(parser, token);
         }
 
-        if (!lxb_css_property_state_number_percentage_none(parser, token, &np)) {
+        if (!lxb_css_property_state_color_component(parser, token, i < 3 ? shape->takes[i] : LXB_CSS_COLOR_NP,
+                                                    channels, &fn->c[i]))
+        {
             return false;
-        }
-
-        v = np.type == LXB_CSS_VALUE__PERCENTAGE ? np.u.number.num / 100.0
-            : np.type == LXB_CSS_VALUE__NUMBER ? np.u.number.num : 0.0;
-        if (np.type == LXB_CSS_VALUE_NONE) {
-            fn->none |= 1u << i;
-        }
-
-        if (i < 3) {
-            fn->c[i] = v;
-        }
-        else {
-            fn->alpha = v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
-            token = lxb_css_syntax_parser_token_wo_ws(parser);
-            lxb_css_property_state_check_token(parser, token);
         }
     }
 
+    token = lxb_css_syntax_parser_token_wo_ws(parser);
+    lxb_css_property_state_check_token(parser, token);
+
     if (token->type != LXB_CSS_SYNTAX_TOKEN_R_PARENTHESIS) {
         return false;
+    }
+
+    if (fn->legacy) {
+        const bool hue = (shape->takes[0] & LXB_CSS_COLOR_TAKES_ANGLE) != 0;
+
+        for (unsigned i = 0; i < 4; i++) {
+            if (fn->c[i].type == LXB_CSS_VALUE_NONE) {
+                return false;
+            }
+        }
+
+        if (lxb_css_property_state_color_is_percentage(&fn->c[1])
+                != (hue || lxb_css_property_state_color_is_percentage(&fn->c[0]))
+            || lxb_css_property_state_color_is_percentage(&fn->c[2])
+                != lxb_css_property_state_color_is_percentage(&fn->c[1]))
+        {
+            return false;
+        }
     }
 
     lxb_css_syntax_parser_consume(parser);
@@ -1282,14 +834,13 @@ lxb_css_property_state_color_function(lxb_css_parser_t *parser,
     return true;
 }
 
-/* One `<color>` that holds no other colour. Returns as lxb_css_property_state_color_handler does. */
+/* One `<color>` that is a keyword or a hex colour. Returns as lxb_css_property_state_color_handler does. */
 static bool
 lxb_css_property_state_color_leaf(lxb_css_parser_t *parser,
                                   const lxb_css_syntax_token_t *token,
                                   lxb_css_value_color_t *color,
                                   lxb_status_t *status)
 {
-    bool res;
     lxb_css_value_type_t type;
 
     *status = LXB_STATUS_OK;
@@ -1299,49 +850,6 @@ lxb_css_property_state_color_leaf(lxb_css_parser_t *parser,
             color->type = LXB_CSS_VALUE_HEX;
 
             return lxb_css_property_state_color_hex(parser, token, color);
-
-        case LXB_CSS_SYNTAX_TOKEN_FUNCTION:
-            type = lxb_css_value_by_name(lxb_css_syntax_token_function(token)->data,
-                                         lxb_css_syntax_token_function(token)->length);
-            color->type = type;
-
-            switch (type) {
-                /* <color> */
-                case LXB_CSS_VALUE_RGB:
-                case LXB_CSS_VALUE_RGBA:
-                    res = lxb_css_property_state_color_rgba(parser, color);
-                    break;
-
-                case LXB_CSS_VALUE_HSL:
-                case LXB_CSS_VALUE_HSLA:
-                case LXB_CSS_VALUE_HWB:
-                    res = lxb_css_property_state_color_hsla(parser, color);
-                    break;
-
-                case LXB_CSS_VALUE_LAB:
-                case LXB_CSS_VALUE_OKLAB:
-                    res = lxb_css_property_state_color_lab(parser, color);
-                    break;
-
-                case LXB_CSS_VALUE_LCH:
-                case LXB_CSS_VALUE_OKLCH:
-                    res = lxb_css_property_state_color_lch(parser, color);
-                    break;
-
-                case LXB_CSS_VALUE_COLOR:
-                    res = lxb_css_property_state_color_function(parser, color);
-                    break;
-
-                default:
-                    *status = LXB_STATUS_OK;
-                    return false;
-            }
-
-            if (!res) {
-                *status = LXB_STATUS_ERROR_UNEXPECTED_DATA;
-            }
-
-            return res;
 
         case LXB_CSS_SYNTAX_TOKEN_IDENT:
             type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
@@ -1538,15 +1046,21 @@ lxb_css_property_state_color_leaf(lxb_css_parser_t *parser,
     return true;
 }
 
+/* The colour function `token` opens, or LXB_CSS_VALUE__UNDEF. */
 static lxb_css_value_type_t
 lxb_css_property_state_color_function_type(const lxb_css_syntax_token_t *token)
 {
+    lxb_css_value_color_t color;
+
     if (token->type != LXB_CSS_SYNTAX_TOKEN_FUNCTION) {
         return LXB_CSS_VALUE__UNDEF;
     }
 
-    return lxb_css_value_by_name(lxb_css_syntax_token_function(token)->data,
-                                 lxb_css_syntax_token_function(token)->length);
+    color.type = lxb_css_value_by_name(lxb_css_syntax_token_function(token)->data,
+                                       lxb_css_syntax_token_function(token)->length);
+
+    return color.type == LXB_CSS_VALUE_LIGHT_DARK || color.type == LXB_CSS_VALUE_COLOR_MIX
+           || lxb_css_value_color_is_function(&color) ? color.type : LXB_CSS_VALUE__UNDEF;
 }
 
 static lxb_css_value_type_t
@@ -1688,10 +1202,22 @@ lxb_css_property_state_color_mix_method(lxb_css_parser_t *parser, const lxb_css_
 #define lxb_css_property_state_color_after_pct(took, parser, token)                       \
     ((took) > 0 ? ((token) = lxb_css_syntax_parser_token_wo_ws(parser)) != NULL : true)
 
+/* Whether `token` is css-color-5 §4.1's `from`. */
+static bool
+lxb_css_property_state_color_is_from(const lxb_css_syntax_token_t *token)
+{
+    static const lxb_char_t from[] = "from";
+
+    return token->type == LXB_CSS_SYNTAX_TOKEN_IDENT
+           && lxb_css_syntax_token_ident(token)->length == sizeof(from) - 1
+           && lexbor_str_data_ncasecmp(lxb_css_syntax_token_ident(token)->data, from, sizeof(from) - 1);
+}
+
 /*
- * A `<color>`, including css-color-5 §7's `light-dark( <color>, <color> )` and §3's `color-mix(
+ * A `<color>`: a colour function (CSS Color 4 §4.1), relative to an origin colour where it begins with `from`
+ * (css-color-5 §4.1), or css-color-5 §7's `light-dark( <color>, <color> )` and §3's `color-mix(
  * <color-interpolation-method>? , [ <color> && <percentage [0,100]>? ]#{2} )` at any depth, walked with a heap
- * stack of the functions still open, so nesting costs no C stack. Each child colour is in mraw. color-mix()
+ * stack of the functions still open, so nesting costs no C stack. Each colour a function holds is in mraw. color-mix()
  * takes exactly two colours, as Chrome 155 does (one and three are refused, css6-chrome/fn-light-pref.txt).
  * Return:
  *     true  and status always LXB_STATUS_OK — token consumed, ok.
@@ -1715,17 +1241,37 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
     *status = LXB_STATUS_OK;
 
     type = lxb_css_property_state_color_function_type(token);
-    if (type != LXB_CSS_VALUE_LIGHT_DARK && type != LXB_CSS_VALUE_COLOR_MIX) {
+    if (type == LXB_CSS_VALUE__UNDEF) {
         return lxb_css_property_state_color_leaf(parser, token, color, status);
     }
 
     for (;;) {
-        /* Open every light-dark() and color-mix() at the front of this argument, descending into its first
-           colour. */
+        /* Open every function at the front of this argument that holds colours, descending into its first. */
         for (;;) {
             type = lxb_css_property_state_color_function_type(token);
-            if (type != LXB_CSS_VALUE_LIGHT_DARK && type != LXB_CSS_VALUE_COLOR_MIX) {
+            if (type == LXB_CSS_VALUE__UNDEF) {
                 break;
+            }
+
+            kids[0] = kids[1] = NULL;
+            color->type = type;
+
+            if (lxb_css_value_color_is_function(color)) {
+                memset(&color->u.function, 0, sizeof(color->u.function));
+                color->u.function.space = LXB_CSS_VALUE__UNDEF;
+
+                lxb_css_syntax_parser_consume(parser);
+                token = lxb_css_syntax_parser_token_wo_ws(parser);
+                if (token == NULL) {
+                    goto memory;
+                }
+
+                if (!lxb_css_property_state_color_is_from(token)) {
+                    if (!lxb_css_property_state_color_components(parser, color)) {
+                        goto failed;
+                    }
+                    break;
+                }
             }
 
             if (n == cap) {
@@ -1743,11 +1289,17 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
             }
 
             kids[0] = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
-            kids[1] = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
-            color->type = type;
+            if (type == LXB_CSS_VALUE_LIGHT_DARK || type == LXB_CSS_VALUE_COLOR_MIX) {
+                kids[1] = lexbor_mraw_calloc(mraw, sizeof(lxb_css_value_color_t));
+            }
+
             if (type == LXB_CSS_VALUE_LIGHT_DARK) {
                 color->u.light_dark.light = kids[0];
                 color->u.light_dark.dark = kids[1];
+            }
+            else if (type != LXB_CSS_VALUE_COLOR_MIX) {
+                color->u.function.origin = kids[0];
+                kids[1] = kids[0];
             }
             else {
                 memset(&color->u.mix, 0, sizeof(color->u.mix));
@@ -1784,7 +1336,7 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
             color = kids[0];
         }
 
-        if (!lxb_css_property_state_color_leaf(parser, token, color, status)) {
+        if (type == LXB_CSS_VALUE__UNDEF && !lxb_css_property_state_color_leaf(parser, token, color, status)) {
             goto failed;
         }
 
@@ -1797,6 +1349,15 @@ lxb_css_property_state_color_handler(lxb_css_parser_t *parser,
             }
 
             fn = open[n - 1];
+
+            if (lxb_css_value_color_is_function(fn)) {
+                if (!lxb_css_property_state_color_components(parser, fn)) {
+                    goto failed;
+                }
+                color = fn;
+                n--;
+                continue;
+            }
 
             token = lxb_css_syntax_parser_token_wo_ws(parser);
             if (token == NULL) {

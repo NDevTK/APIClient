@@ -129,6 +129,7 @@ typedef struct {
     CssPx     (*length_px)(void *ctx, double n, const char *unit, size_t unit_len);
     void       *ctx;
     JSContext  *realm;
+    const double *channel;   /* a relative colour's channel values, which a tree with channel keywords reads (css-color-5 §4.1) */
 } CssMathResolver;
 
 /* WHAT A MATH FUNCTION SIMPLIFIES TO — §10.10.1's residue, which for every function CSS admits is a Sum of at

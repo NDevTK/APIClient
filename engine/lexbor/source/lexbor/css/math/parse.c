@@ -66,6 +66,7 @@ lxb_css_math_frame_t;
 typedef struct {
     lxb_css_parser_t     *parser;
     lxb_css_math_base_t  percent;    /* §10.9.1's calculation context: what a percentage types as */
+    const char           *const *channels;   /* a relative colour's keywords, or NULL */
     bool                 ws_before;  /* whitespace immediately precedes the current token */
     size_t               depth;
     lxb_css_math_frame_t *frame;
@@ -552,6 +553,19 @@ lxb_css_math_leaf(lxb_css_math_walk_t *w, const lxb_css_syntax_token_t *token)
                 }
             }
 
+            for (unsigned i = 0; w->channels != NULL && i < LXB_CSS_MATH_CHANNELS; i++) {
+                lxb_css_math_name_t name = {w->channels[i], strlen(w->channels[i])};
+
+                if (lxb_css_math_name_is(str->data, str->length, &name)) {
+                    node = lxb_css_math_node(w, LXB_CSS_MATH_NODE_CHANNEL, lxb_css_math_type_number());
+                    if (node != NULL) {
+                        node->channel = i;
+                        node->name = w->channels[i];
+                    }
+                    return node;
+                }
+            }
+
             return NULL;
 
         default:
@@ -675,6 +689,13 @@ lxb_css_math_node_t *
 lxb_css_math_parse(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
                    lxb_css_math_production_t want)
 {
+    return lxb_css_math_parse_channels(parser, token, want, NULL);
+}
+
+lxb_css_math_node_t *
+lxb_css_math_parse_channels(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token,
+                            lxb_css_math_production_t want, const lxb_css_math_channels_t channels)
+{
     bool last, more, spaced;
     lxb_css_math_frame_t *f;
     lxb_css_math_node_t *value = NULL;
@@ -694,6 +715,7 @@ lxb_css_math_parse(lxb_css_parser_t *parser, const lxb_css_syntax_token_t *token
     memset(&w, 0, sizeof(w));
     w.parser = parser;
     w.percent = lxb_css_math_type_percent_base(want);
+    w.channels = channels;
 
     for (;;) {
         switch (step) {
@@ -1038,7 +1060,7 @@ static bool
 lxb_css_math_node_same(const lxb_css_math_node_t *a, const lxb_css_math_node_t *b)
 {
     return a->kind == b->kind && a->unit == b->unit && a->function == b->function
-           && a->rounding == b->rounding && a->length == b->length
+           && a->rounding == b->rounding && a->length == b->length && a->channel == b->channel
            && (a->number == b->number || (isnan(a->number) && isnan(b->number)));
 }
 

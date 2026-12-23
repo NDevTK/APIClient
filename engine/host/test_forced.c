@@ -2642,6 +2642,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gridlisting.h"
 #include "fixture/escapedname.h"
 #include "fixture/tightvalues.h"
+#include "fixture/mathcolor.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -3574,6 +3575,7 @@ TF_DOCS[] = {
     { "gridlisting", HTML_GRIDLISTING },
     { "escapedname", HTML_ESCAPEDNAME },
     { "tightvalues", HTML_TIGHTVALUES },
+    { "mathcolor", HTML_MATHCOLOR },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
