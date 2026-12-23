@@ -16193,9 +16193,14 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_ROUTED_CLOCK_MOVE;
                 return 0;
             }
-            /* The answers held back for an act the path cannot take, with nothing left to run that could change that:
-               they arrive, and the act is taken after them or not at all. */
+            /* The act the answers are held back for, whose point the asks above reached past this step's boundary. One the
+               path cannot take, with nothing left to run that could change that, gives the hold up: the answers arrive,
+               and it is taken after them or not at all. */
             else if (pending_next_due(f->pending) > 0 && act_replay_holds_answers(ctx, f)) {
+                if (g_sess_forking && engine_replayed_act(ctx, f, true) != STEP_UNIT_NONE) {
+                    g_step_unit = STEP_UNIT_ACT_AT_REST;
+                    return 0;
+                }
                 act_replay_yield(f);
                 g_step_unit = STEP_UNIT_HOLD_YIELDED;
                 return 0;

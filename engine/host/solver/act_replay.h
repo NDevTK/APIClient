@@ -61,13 +61,13 @@ const char *act_replay_list_text(int list, int i);
 /* Whether the park states `f`'s person path: its list holds an act and it is no re-fire's member. */
 bool act_replay_parked(const struct Flow *f);
 /* Point `i` of the points `p` took. */
-void act_replay_point(const PersonPath *p, int i, int64_t *clock, int *cursor, ActHold *hold);
+PathPoint act_replay_point(const PersonPath *p, int i, ActHold *hold);
 /* A resumed park's list, of a person's world that ended with its session: opened empty, then each act appended
    (act_replay_add's answer); and the path of a resumed member over it, its points appended in order. */
 int act_replay_list_resumed(void);
 const char *act_replay_list_add(int list, const char *record);
 void act_replay_path_resumed(struct Flow *f, int list, ActHold hold);
-void act_replay_point_resumed(struct Flow *f, int64_t clock, int cursor, ActHold hold);
+void act_replay_point_resumed(struct Flow *f, PathPoint at, ActHold hold);
 
 /* The index of the next act path `f` performs in its list, or -1 when it has performed every act of it. */
 int act_replay_next(const struct Flow *f);
