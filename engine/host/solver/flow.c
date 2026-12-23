@@ -4686,10 +4686,11 @@ long flow_restore_stub_count(void) { return g_restore_stubs; }
 long flow_restore_stub_installed_count(void) { return g_restore_stubs_installed; }
 
 void flow_rebuild_end(Flow *f) {
-    DCHECK(f != NULL && !f->cold && !f->ix_in && f->resume_armed && f->started == (f->dec_blob != NULL) &&
-               f != g_running,
-           "a rebuild ended on a member its begin did not make resident, or with no replay armed, or with a recorded "
-           "path and the start mark apart");
+    DCHECK(f != NULL && !f->cold && !f->ix_in && f->resume_armed && f != g_running,
+           "a rebuild ended on a member its begin did not make resident, or with no replay armed");
+    /* One that never ran holds at most its recipe's forced arms. */
+    DCHECK(f->started ? f->dec_blob != NULL : f->dec_blob == NULL || decide_blob_answers_only(f->dec_blob),
+           "a rebuild ended with a recorded path and the start mark apart");
     flow_ix_insert(f);
     frontier_rank_changed();
 }
