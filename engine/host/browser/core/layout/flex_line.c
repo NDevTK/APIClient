@@ -416,8 +416,9 @@ static CssPx fl_clamp_main(const FlItem *it, CssPx v)
 
 /* One item's operands, read once: §9.7 reads each several times, and nothing can change the document between
    its steps, so §9.2's work happens here and the loop reads only this struct. */
-static void fl_fill(FlItem *it, CssPx inner_main, FlMainSizes measured, bool vertical)
+static void fl_fill(FlItem *it, lxb_dom_element_t *container, CssPx inner_main, FlMainSizes measured, bool vertical)
 {
+    const bool webkit = flex_container_is_webkit_box(container);
     FlMainProps prop = fl_main_props(vertical);
     CssPx v;
     char nbuf[160];
@@ -438,9 +439,9 @@ static void fl_fill(FlItem *it, CssPx inner_main, FlMainSizes measured, bool ver
         it->shrink = (float)flex_item_flexibility_factor(it->el, "flex-shrink");
     } else {
         /* §4's anonymous item: css-flexbox-1 §7.2.1 "The flex-grow property" and §7.2.2 "The flex-shrink
-           property" give `Initial:` values of `0` and `1`. */
+           property" give `Initial:` values of `0` and `1`; `-webkit-box-flex` is 0. */
         it->grow = 0.0;
-        it->shrink = 1.0;
+        it->shrink = webkit ? 0.0 : 1.0;
     }
     it->surround = css_px_add(fl_main_border_padding(it->el, vertical), fl_main_margins(it->el, vertical));
     it->base = fl_flex_base_size(it->el, inner_main, measured, vertical);
@@ -449,7 +450,8 @@ static void fl_fill(FlItem *it, CssPx inner_main, FlMainSizes measured, bool ver
     /* css-sizing-3 §3.1.2 "Minimum Size Properties: the min-width and min-height properties" gives both an
        initial `auto`, which css-sizing-3 §3.2 hands to css-flexbox-1 §4.5, so the false arm is that keyword. */
     if (!fl_declared_main_px(it->el, inner_main, prop.min_size, CSS_KEYWORD_AUTO, vertical, &v))
-        v = fl_automatic_minimum_main(it->el, inner_main, measured, vertical);
+        /* An item of a `-webkit-box` has no automatic minimum in Chrome. */
+        v = webkit ? css_px(0.0) : fl_automatic_minimum_main(it->el, inner_main, measured, vertical);
     /* css-tables-3 §3.9.1 "Computing the table width": "The used min-width of a table is the greater of the
        resolved min-width, CAPMIN, and GRIDMIN", which is the table's min-content width. */
     if (!vertical && it->el != NULL && table_wrapper_generates(css_computed_display(it->el)))
@@ -538,7 +540,7 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
             it.first = c;
             it.end = seq.end;
             it.order = 0;
-            if (out != NULL) fl_fill(&it, inner_main, fl_measure_run(container, seq, vertical), vertical);
+            if (out != NULL) fl_fill(&it, container, inner_main, fl_measure_run(container, seq, vertical), vertical);
             break;
         }
         case FLEX_ITEM_CHILD_ELEMENT:
@@ -568,7 +570,7 @@ static size_t fl_collect(lxb_dom_element_t *container, CssPx inner_main, bool ve
             if (out != NULL) {
                 fl_require_horizontal_tb(it.el, "FLEX ITEM");
                 it.order = flex_item_order(it.el);
-                fl_fill(&it, inner_main, fl_measure_element(it.el, inner_main, vertical), vertical);
+                fl_fill(&it, container, inner_main, fl_measure_element(it.el, inner_main, vertical), vertical);
             }
             break;
         case FLEX_ITEM_CHILD_NONE:

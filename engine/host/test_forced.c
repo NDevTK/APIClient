@@ -2777,6 +2777,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/embeddedhints.h"
 #include "fixture/quirkhints.h"
 #include "fixture/linebreaks.h"
+#include "fixture/lineclamp.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3677,6 +3678,7 @@ TF_DOCS[] = {
     { "embeddedhints", HTML_EMBEDDEDHINTS },
     { "quirkhints", HTML_QUIRKHINTS },
     { "linebreaks", HTML_LINEBREAKS },
+    { "lineclamp", HTML_LINECLAMP },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },

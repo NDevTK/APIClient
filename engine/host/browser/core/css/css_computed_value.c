@@ -537,7 +537,7 @@ static bool cv_box_parent_display_held(const lxb_dom_node_t *n, CssDisplay *out)
    outer type or spelling. */
 static bool display_is_flex_or_grid_container(CssDisplay d)
 {
-    return d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_GRID);
+    return (css_display_is_flex(d) || (d.kind == CSS_DISPLAY_PAIR && d.inner == CSS_KEYWORD_GRID));
 }
 
 /* ONE ELEMENT'S LOCAL NAME, compared EXACTLY. An HTML element's local name is lower case for every element a
@@ -734,7 +734,7 @@ bool css_marker_is_outside(lxb_dom_element_t *list_item)
    non-inherited property is the initial value; `inherit` takes the parent's computed value whole. */
 static CssDisplay cv_display_specified(lxb_dom_element_t *el)
 {
-    CssDisplay d = { CSS_DISPLAY_BOX, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false, CSS_KEYWORD_NONE };
+    CssDisplay d = { CSS_DISPLAY_BOX, CSS_KEYWORD_INVALID, CSS_KEYWORD_INVALID, false, false, CSS_KEYWORD_NONE };
     const PseudoElement *pe = pseudo_element_from(el);
     CssDefaulting defaulting;
     char *cascaded;
@@ -765,6 +765,25 @@ static CssDisplay cv_display_specified(lxb_dom_element_t *el)
     return css_display_pair(CSS_KEYWORD_INLINE, CSS_KEYWORD_FLOW, false);
 }
 
+/* Chrome 159.0.8154.112 makes a `-webkit-box` that stacks its children and clamps its lines a block container, so its text
+   is no anonymous item and its lines can be counted (css-overflow-4 §5.1 "Limiting Visible Lines: the line-clamp shorthand
+   property"'s legacy form). */
+static CssDisplay cv_line_clamped(lxb_dom_element_t *el, CssDisplay d)
+{
+    char *clamp;
+
+    if (d.kind != CSS_DISPLAY_PAIR || d.inner != CSS_KEYWORD_WEBKIT_BOX ||
+        !css_computed_keyword_is(el, "-webkit-box-orient", CSS_KEYWORD_VERTICAL))
+        return d;
+    clamp = css_computed_value(el, "-webkit-line-clamp");
+    if (strcmp(clamp, "none") != 0) {
+        d = css_display_pair(d.outer, CSS_KEYWORD_FLOW_ROOT, d.list_item);
+        d.line_clamp = true;
+    }
+    free(clamp);
+    return d;
+}
+
 static CssDisplay cv_display(lxb_dom_element_t *el)
 {
     bool out_of_flow;
@@ -779,7 +798,7 @@ static CssDisplay cv_display(lxb_dom_element_t *el)
 
         out_of_flow = p == CSS_KEYWORD_ABSOLUTE || p == CSS_KEYWORD_FIXED;
     }
-    return display_blockified_if(el, cv_display_specified(el), out_of_flow);
+    return cv_line_clamped(el, display_blockified_if(el, cv_display_specified(el), out_of_flow));
 }
 
 /* The value itself, which getComputedStyle serializes. */
@@ -807,7 +826,7 @@ CssDisplay css_computed_display(lxb_dom_element_t *el)
 {
     CssDisplay d = cv_display_of(el);
 
-    if (d.kind == CSS_DISPLAY_PAIR && (d.inner == CSS_KEYWORD_FLEX || d.inner == CSS_KEYWORD_GRID) &&
+    if ((css_display_is_flex(d) || (d.kind == CSS_DISPLAY_PAIR && d.inner == CSS_KEYWORD_GRID)) &&
         cv_control_owns_its_box(el))
         return css_display_pair(d.outer, CSS_KEYWORD_FLOW_ROOT, d.list_item);
     return d;
@@ -2222,6 +2241,8 @@ static CssKeyword cv_keyword(lxb_dom_element_t *el, CssPropertyId id)
        resizer area, writing the box's `width`/`height` as Chrome's ResizeObserver-visible inline style. Its
        absence shows, once a drag act exists, as a drag on a `resize: both` box's corner leaving its size. */
     if (id == CSS_PROPERTY_RESIZE && k == CSS_KEYWORD_AUTO) return CSS_KEYWORD_BOTH;
+    if (id == CSS_PROPERTY_WEBKIT_BOX_ORIENT && k == CSS_KEYWORD_INLINE_AXIS) return CSS_KEYWORD_HORIZONTAL;
+    if (id == CSS_PROPERTY_WEBKIT_BOX_ORIENT && k == CSS_KEYWORD_BLOCK_AXIS) return CSS_KEYWORD_VERTICAL;
     return k;
 }
 
@@ -3033,8 +3054,9 @@ bool css_computed_transform_style_is_preserve_3d(lxb_dom_element_t *el)
 }
 
 /* css-multicol-2 §4.3 "The Number of Columns: the column-count property": `Computed value: specified value`, a math
-   function resolved to the nearest integer (css-values-4 §10.9) and clamped to the row's `[1,∞]`. CONSUMES `spec`. */
-static char *css_cv_column_count(lxb_dom_element_t *el, char *spec)
+   function resolved to the nearest integer (css-values-4 §10.9) and clamped to the row's `[1,∞]`. CONSUMES `spec`.
+   `-webkit-line-clamp` and `-webkit-box-ordinal-group` have the same `<integer [1,∞]>`. */
+static char *css_cv_column_count(lxb_dom_element_t *el, const char *name, char *spec)
 {
     CssCvFontCtx slot;
     CssFontMetrics font;
@@ -3042,16 +3064,16 @@ static char *css_cv_column_count(lxb_dom_element_t *el, char *spec)
     char *out;
 
     if (strchr(spec, '(') == NULL) return spec;
-    font = css_cv_font_metrics(&slot, el, "column-count");
+    font = css_cv_font_metrics(&slot, el, name);
     if (!css_length_math_number(css_cv_realm(el), &font, spec, &v)) {
-        DFAILF("`column-count: %s` was parsed as an integer math function and resolves to no number", spec);
+        DFAILF("`%s: %s` was parsed as an integer math function and resolves to no number", name, spec);
         return spec;
     }
     v = floor(v + 0.5);
     if (!(v >= 1.0)) v = 1.0;
     if (v > (double)INT_MAX) v = (double)INT_MAX;
     free(spec);
-    CHECK((out = malloc(16)) != NULL, "out of memory for a computed column-count");
+    CHECK((out = malloc(16)) != NULL, "out of memory for a computed count");
     snprintf(out, 16, "%d", (int)v);
     return out;
 }
@@ -4304,6 +4326,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        `0.0` and `0e0` are zero. */
     case CSS_PROPERTY_FLEX_GROW:
     case CSS_PROPERTY_FLEX_SHRINK:
+    case CSS_PROPERTY_WEBKIT_BOX_FLEX:
     /* css-display-3 §3 "Display Order: the order property", `Computed value: specified integer`, an
        `<integer>` carried as text; core/layout/flex_line.c parses it for order-modified document order. */
     case CSS_PROPERTY_ORDER:
@@ -4327,7 +4350,9 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_TEXT_OVERFLOW:
         return spec;
     case CSS_PROPERTY_COLUMN_COUNT:
-        return css_cv_column_count(el, spec);
+    case CSS_PROPERTY_WEBKIT_LINE_CLAMP:
+    case CSS_PROPERTY_WEBKIT_BOX_ORDINAL_GROUP:
+        return css_cv_column_count(el, name, spec);
     case CSS_PROPERTY_FONT_VARIANT_LIGATURES:
     case CSS_PROPERTY_FONT_VARIANT_NUMERIC:
     case CSS_PROPERTY_FONT_VARIANT_EAST_ASIAN:
