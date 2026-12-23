@@ -120,7 +120,7 @@ static bool get_start_ask(lxb_dom_element_t *f, lxb_dom_element_t *cb, const lxb
 
     if (!block_flow_float_top_ask(f, &start)) return false;
     if (cb != frame_el)
-        CHECKF(flow_placement_bfc_frame_peek(cb, &frame_top),
+        CHECKF(flow_placement_bfc_frame_read(cb, &frame_top),
                "%s, in %s: the walk of this float's containing block answered the float's place and recorded no "
                "top content edge in its formatting context; every walk with a placement record held writes one",
                box_subject(f, fbuf, sizeof fbuf), box_subject(cb, cbuf, sizeof cbuf));
@@ -200,7 +200,7 @@ static bool get_earlier_ask(lxb_dom_element_t *f, lxb_dom_element_t **root, size
     *boxes = layout_job_scratch_alloc((*k + 1) * sizeof **boxes);
     CHECK(*boxes != NULL, "out of memory placing one block formatting context's floats");
     for (i = 0; i < *k; i++)
-        CHECKF(flow_placement_float_box_peek(v[i], &(*boxes)[i]),
+        CHECKF(flow_placement_float_box_read(v[i], &(*boxes)[i]),
                "%s is placed and %s, an earlier float of its context, is not; a float is recorded only once every "
                "float before it is", box_subject(v[*k - 1], fbuf, sizeof fbuf), box_subject(v[i], ebuf, sizeof ebuf));
     layout_job_scratch_free(v);
@@ -227,7 +227,7 @@ bool float_placement_ask(lxb_dom_element_t *f, FlowFloatBox *out)
     if (!block_flow_content_styles_ask(cb)) return false;
     if (block_flow_float_on_line(f)) {
         if (!block_flow_walk_ask(cb)) return false;
-        CHECKF(flow_placement_float_box_peek(f, out),
+        CHECKF(flow_placement_float_box_read(f, out),
                "%s: its containing block's walk ran its line boxes and did not place this float on one",
                box_subject(f, fbuf, sizeof fbuf));
         return true;

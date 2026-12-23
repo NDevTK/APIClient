@@ -30,9 +30,11 @@
  *
  * Memo validity. An answer is a function of the document, the cascade and what layout_job_take lists. No DOM write may
  * happen while a job's activation holds the thread (asserted at solver/dom_cow.c's write entries). Between two
- * activations the job is a step's or its flow's: a write of that flow frees the flow's, and one a step made while it
- * held the job is refused at the next `layout_job_enter`; every other flow's writes stay in that flow's delta. A
- * host-time baseline write while a job is alive is refused at solver/dom_cow.c. */
+ * activations the job is a step's or its flow's: a write of that flow marks the boxes it reaches in the flow's
+ * (layout_job_boxes_written), whose answers are then found to stand or computed again when they are asked
+ * (core/layout/layout_cost.h), or frees it, and one a step made while it held the job is refused at the next
+ * `layout_job_enter`; every other flow's writes stay in that flow's delta. A host-time baseline write while a job is alive
+ * is refused at solver/dom_cow.c. */
 /* NAMED RESIDUAL, the reads outside a body. Not covered: a read no body's run is beneath (a step machine's own frame,
  * after or beside its asks) drives its question in place, one drive above a step and never one above a body, and the
  * step cannot rest there. Next: those reads asked under the step's resting drive. How its absence shows: a flow's slice overrun inside a layout
@@ -72,7 +74,9 @@
 #include "core/layout/control_text.h"
 #include "core/layout/counters_attachment_context.h"
 #include "core/layout/layout_cost.h"
+#include "core/layout/layout_marks.h"
 #include "core/layout/sizing_context.h"
+#include "core/dom/element_table.h"
 #include "core/dom/selector_match.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/layout_question.h"
@@ -167,8 +171,7 @@ union LayoutAnswer {
 
 /* The running flow's layout. A step takes it for its activations and releases it once it has read what it asked: the
    flow keeps it between, so the next step asks what the last one answered and pays for no more than the rest. `take`
-   answers what the flow kept where no input was written since, and else an empty job; `release` keeps it, or frees it
-   where it may not be kept. Both are the one door in every world, and layout_job.c's lj_outlives_task the one place
+   answers what the flow kept, and an empty job where nothing is; `release` keeps it, or frees it where it may not be kept. Both are the one door in every world, and layout_job.c's lj_outlives_task the one place
    that says how long it is kept. A step that takes one while another of its flow holds it gets an empty job, and the
    last released is kept. `release` asserts the job is not entered, no drive is open and no question is computing.
    Computing an answer moves no clock: the path pays for one, and for what it was computed from, when a step reads it
@@ -178,9 +181,9 @@ union LayoutAnswer {
    natural size, a font's face, a control's value and an option's selectedness, a shadow root and a slot's assigned
    nodes, and an animation's effect at the timeline's time. Each write of one is a visual update
    (core/rendering/visual_update.h) that is not `ink`, which calls layout_input_written.
-   NAMED RESIDUAL. Not covered: any write of one drops the whole layout. Next: the questions of the boxes a write
-   reaches dropped, as Blink's MarkContainerChainForLayout does. How its absence shows: `_layoutStackedDeferred` rising
-   by the page's boxes for a write to one of them. */
+   NAMED RESIDUAL. Not covered: any write of one, and one of the tree, drops the whole layout. Next: the boxes such a write
+   reaches marked, as layout_job_boxes_written does for a style. How its absence shows: `_layoutStackedDeferred` rising by the
+   page's boxes for a write to one of them. */
 LayoutJob *layout_job_take(void);
 void layout_job_release(LayoutJob *job);
 /* `job`'s cascade record. BORROWED. */
@@ -194,9 +197,13 @@ void layout_input_written(void);
    the inputs as they are now (solver/flow.c's flow_running_cascade_reach_written). */
 void layout_job_restyled(LayoutJob *job, lxb_dom_element_t *el);
 void layout_job_inputs_moved(LayoutJob *job);
-/* What `job` answered of layout goes, with the paint of it, and its styles stay. False, with nothing gone, where a style may have
-   read an answer. */
-bool layout_job_layout_moved(LayoutJob *job);
+/* Styles were written that layout reads, those of the `reached` elements and of what is below them alone: `job`'s answers are marked
+   (core/layout/layout_marks.h), and those the marks reach are computed again when they are asked. The paint goes. False where the
+   write may reach another answer, and the job is to be dropped.
+   NAMED RESIDUAL, counters. Not covered: a job that numbered boxes, since the walk that does it reads every box before the one it
+   numbers. Next: that walk a node (core/layout/layout_cost.h) its readers' answers are computed from. How its absence shows:
+   `_layoutJobsKept` standing for a layout write on a page with an ordered list. */
+bool layout_job_boxes_written(LayoutJob *job, const ElementTable *reached);
 /* The paint kept with `job` (core/paint/kept_paint.h), of a document its answers are of. A shed keeps it. */
 KeptPaint *layout_job_kept_paint(LayoutJob *job);
 /* The log of the writes that kept `job` (core/css/style_write_log.h). */
@@ -284,6 +291,8 @@ FlowPlacementRecord *layout_job_placement(void);
 CssCascadeRecord *layout_job_cascade(void);
 /* What the held job's answers cost (core/layout/layout_cost.h), or NULL where no job is entered. */
 LayoutCosts *layout_job_costs(void);
+/* What the writes the held job was kept over reached (core/layout/layout_marks.h), or NULL where no job is entered. */
+LayoutMarks *layout_job_marks(void);
 /* The held job's counters walks (core/layout/counters_attachment_context.h), or NULL where no job is entered. */
 CountersAttachmentRecord *layout_job_counters(void);
 /* The texts the held job's form controls show (core/layout/control_text.h), or NULL where no job is entered. */
@@ -373,8 +382,8 @@ void layout_job_line_metrics_charge(size_t n);
 /* True with `*out` written when the current job's memo holds stacked question `q`'s answer in the current sizing
    context; it pushes nothing and re-derives nothing, so a dev check may call it inside an unpriced span. */
 bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out);
-/* The bars container `of`, an element or a document's node, had as the job first asked, which `read` then tells: one pair for all
-   the job computes, whatever scroll_bars_keep has written since. */
+/* The bars container `of`, an element or a document's node, had as the job first asked since the last write it was kept over, which
+   `read` then tells: one pair for all the job computes, whatever scroll_bars_keep has written since. */
 int layout_job_last_bars(const lxb_dom_node_t *of, int (*read)(const lxb_dom_node_t *of));
 /* What the job has answered LAYOUT_Q_SCROLL_BARS question `q` in the current sizing context, for the context's own answers, which
    no computation has asked; false where it has not. It outlives a shed of the answers, since which of them hold turns on it.
@@ -393,6 +402,9 @@ void layout_job_rest_on_bar(LayoutQuestion q);
    An ask of a question already on the stack is its own input: a DFAIL, whose release arm answers zero (no storage),
    so a kind answered through a pointer has readers that take NULL there. */
 bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out);
+/* Asks `q`, answered in memo slot `v`, again where it was asked, for an answer computed from it (layout_cost_stands): through its
+   kind's own ask where that asks another question first. */
+bool layout_job_reask(LayoutQuestion q, unsigned v);
 
 /* A stacked question's body. True with `*a`, zeroed at its call, written, or false when an ask of its answered "not
    yet"; a read that misses does not return. */
@@ -453,8 +465,7 @@ void layout_job_commit_begin_at(LayoutJobCommit *c, void (*restart)(void *held),
     layout_job_commit_begin_at((c), (restart), (held), __FILE__, __LINE__)
 void layout_job_commit_end(LayoutJobCommit *c);
 
-/* `bytes` of storage for an answer's out-of-line parts, owned by the current job's memo and released when it
-   is emptied, which no memoized answer outlives. */
+/* `bytes` of storage for the running body's answer's out-of-line parts, released with that answer. */
 void *layout_job_answer_storage(size_t bytes);
 
 /* The running body, whose question is `kind`'s about `el`, stages its walk at each step boundary, and on its next run

@@ -75,9 +75,9 @@ typedef struct {
     lxb_dom_element_t       *extent_wanted;   /* NULL for none */
     unsigned                 axes_wanted;     /* CONTAINER_AXIS_HORIZONTAL and _VERTICAL */
 } CssCascadeRecord;
-/* Lets go of what the record holds of layout's, whose answers are to be computed again, and keeps the styles. False where a style
-   may have read an answer of layout's. */
-bool css_cascade_record_layout_moved(CssCascadeRecord *r);
+/* `el`'s style and those below it were written, and layout reads them: lets go of what the record holds of the box tree above `el`
+   (css_cascade_record_restyle lets go of the rest). False where a style may have read an answer of layout's. */
+bool css_cascade_record_boxes_written(CssCascadeRecord *r, lxb_dom_element_t *el);
 void css_cascade_record_release(CssCascadeRecord *r);
 
 /* Releases the record's completed answers, which RAM pressure sheds (core/layout/layout_job.h's layout_job_shed):

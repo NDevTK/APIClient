@@ -266,13 +266,13 @@ void css_cascade_record_restyle(CssCascadeRecord *r, lxb_dom_element_t *el)
     r->doc_n = 0;
 }
 
-bool css_cascade_record_layout_moved(CssCascadeRecord *r)
+bool css_cascade_record_boxes_written(CssCascadeRecord *r, lxb_dom_element_t *el)
 {
     if (r->contained) return false;
-    for (size_t i = 0; i < r->elem_cap; i++) {
-        r->elem[i].subtree_boxes = 0;
-        r->elem[i].containing = 0;
-        r->elem[i].containers_asked = 0;
+    for (el = css_parent_element(el); el != NULL; el = css_parent_element(el)) {
+        CpElement *e = cp_slot_of(r, el);
+
+        if (e != NULL) e->subtree_boxes = 0;
     }
     return true;
 }
@@ -768,6 +768,7 @@ struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)
 
     if (r == NULL) return NULL;
     cp_valid(r);
+    layout_cost_look(el);
     slot = cp_slot(r, el);
     if (slot->match_made && !slot->paid) layout_cost_read_style(el);
     if (slot->style == NULL) {

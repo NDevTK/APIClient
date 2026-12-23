@@ -101,5 +101,6 @@ bool flex_line_question_run(LayoutQuestion q, LayoutAnswer *a);
 struct FlexLinesAnswer;
 /* Whether two answers of LAYOUT_Q_FLEX_LINES are one (core/layout/layout_question.h's layout_answer_same). */
 bool flex_lines_answer_same(const struct FlexLinesAnswer *a, const struct FlexLinesAnswer *b);
+uint64_t flex_lines_answer_digest(uint64_t h, const struct FlexLinesAnswer *a);
 
 #endif

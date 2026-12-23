@@ -164,7 +164,7 @@ static CssPx fp_left_offset(lxb_dom_element_t *el, CssPx cb_width)
        band: `auto` margins centre the box or push it to the band's far side, and an over-constrained box in an
        `rtl` containing block touches the band's right edge (fixture/floatbfc.h rows a, b, c and f,
        fixture/floattable.h rows t4 and g). An `auto` width that fills the band leaves no slack. */
-    if (flow_placement_float_avoid_peek(el, &avoid)) {
+    if (flow_placement_float_avoid_read(el, &avoid)) {
         bool auto_left = css_computed_length_is(el, "margin-left", CSS_KEYWORD_AUTO);
         bool auto_right = css_computed_length_is(el, "margin-right", CSS_KEYWORD_AUTO);
         double share;

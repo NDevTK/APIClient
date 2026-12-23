@@ -687,11 +687,13 @@ static IntrinsicInlineSizes fis_sizes(lxb_dom_element_t *el)
     IntrinsicSizeWalk *w;
     IntrinsicInlineSizes out;
 
-    w = intrinsic_size_walk_of(el);
+    LAYOUT_READ((w = intrinsic_size_walk_of(el)) != NULL);
     if (!w->sized) {
         SizingFrame frame;
+        uint32_t since;
 
         if (w->sized_cost == 0) w->sized_cost = layout_cost_new(el);
+        since = layout_cost_changed(w->sized_cost);
         layout_cost_open(w->sized_cost);
         sizing_frame_begin(&frame, &w->reads, false);
         w->sizes = fis_inline_sizes(el);
@@ -699,6 +701,8 @@ static IntrinsicInlineSizes fis_sizes(lxb_dom_element_t *el)
         w->sized = true;
         thread_work_charge(THREAD_WORK_LAYOUT_BOX, 1);
         layout_cost_close(w->sized_cost, true);
+        if (w->again && intrinsic_sizes_digest(w->sizes) == w->was) layout_cost_same(w->sized_cost, since);
+        w->again = false;
     }
     sizing_reads_read(w->reads);
     layout_cost_read(w->sized_cost);
@@ -773,6 +777,7 @@ static bool fis_sizes_ask(lxb_dom_element_t *el)
 {
     IntrinsicSizeWalk *w = intrinsic_size_walk_of(el);
 
+    if (w == NULL) return false;
     if (!w->answered) {
         SizingFrame frame;
 

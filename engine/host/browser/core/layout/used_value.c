@@ -3770,7 +3770,7 @@ static CssPx uv_block_auto_width(lxb_dom_element_t *el, CssLength size_len, UvBo
     /* CSS 2.2 §9.5: a box that must not overlap the floats of its block formatting context takes the width they
        leave it — "They may even make the border box of said element narrower than defined by section 10.3.3" —
        which its parent's walk records before the box is laid out. */
-    if (flow_placement_float_avoid_peek(el, &avoid)) {
+    if (flow_placement_float_avoid_read(el, &avoid)) {
         content = css_px_max(css_px_sub(avoid.width, uv_surround_total(s)), css_px(0.0));
         return uv_is_border_box(el) ? css_px_add(content, uv_surround_total(s)) : content;
     }
