@@ -154,8 +154,16 @@ static void sa_fold_edge(ScrollingAreaWalk *w, CssPx lo, CssPx hi, bool in_flow)
     if (in_flow && w->pads) w->inner = w->ending_at_hi ? css_px_max(w->inner, hi) : css_px_min(w->inner, lo);
 }
 
+/* A box with no area reaches nowhere, but where its container's own padding follows it. */
 static void sa_fold_rect(ScrollingAreaWalk *w, const CssPx r[4], bool in_flow)
 {
+    if (r[2].px <= 0.0 || r[3].px <= 0.0) {
+        const CssPx best = w->best;
+
+        if (in_flow) sa_fold_edge(w, r[w->vertical], css_px_add(r[w->vertical], r[2 + w->vertical]), true);
+        w->best = best;
+        return;
+    }
     sa_fold_edge(w, r[w->vertical], css_px_add(r[w->vertical], r[2 + w->vertical]), in_flow);
 }
 
@@ -168,8 +176,8 @@ static bool sa_border_box_ask(lxb_dom_element_t *d, CssPx r[4])
     FlowPoint o;
     CssPx captions, px;
 
-    if (!flow_border_box_origin_ask(d, &o) || !used_value_padding_edge_ask(d, false, &px) ||
-        !used_value_padding_edge_ask(d, true, &px) || !block_flow_table_captions_height_ask(d, &captions))
+    if (!flow_border_box_origin_ask(d, &o) || !used_value_border_edge_ask(d, false, &px) ||
+        !used_value_border_edge_ask(d, true, &px) || !block_flow_table_captions_height_ask(d, &captions))
         return false;
     r[0] = o.x;
     r[1] = o.y;
@@ -969,6 +977,13 @@ bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) layout_cost_from_style(lxb_dom_interface_element(n));
         thread_work_charge(THREAD_WORK_BOX_READ, 1);
         layout_job_walk_stage(q.kind, q.element, &c);
+    }
+    /* Nor does what is in a box with no extent across the axis (Chrome 159.0.8154.112). */
+    if (c.area.pads && (vertical || !used_value_height_behaves_as_auto(c.area.root))) {
+        CssPx across;
+
+        if (!used_value_padding_edge_ask(c.area.root, !vertical, &across)) return false;
+        if (across.px <= 0.0) c.area.pads = false;
     }
     a->px = sa_walk_extent(&c.area);
     return true;
