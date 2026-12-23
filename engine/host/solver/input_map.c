@@ -19,6 +19,19 @@ static char *own(const char *s)
     return out;
 }
 
+char *input_probe_read(char lead)
+{
+    const size_t first = lead != 0;
+    char *read = reclaim_malloc(first + sizeof INPUT_PROBE);
+
+    CHECK(read, "input map: OOM spelling the probe's read");
+    read[0] = lead;
+    memcpy(read + first, INPUT_PROBE, sizeof INPUT_PROBE);
+    return read;
+}
+
+bool input_is_probe(const char *read) { return !strcmp(read, INPUT_PROBE) || (*read && !strcmp(read + 1, INPUT_PROBE)); }
+
 void input_piece_own(InputPiece *p)
 {
     const char **ne = p->f.n_not_equal ? reclaim_malloc((size_t)p->f.n_not_equal * sizeof *ne) : NULL;
@@ -383,12 +396,8 @@ static char *solve_tests(const InputAsk *a, const char *read, bool against)
 char *input_ask_solve(const InputAsk *a)
 {
     const size_t first = a->lead != 0;
-    char *read = reclaim_malloc(first + sizeof INPUT_PROBE), *out;
+    char *read = input_probe_read(a->lead), *out = solve_tests(a, read, false);
 
-    CHECK(read, "input map: OOM spelling the probe's read");
-    read[0] = a->lead;
-    memcpy(read + first, INPUT_PROBE, sizeof INPUT_PROBE);
-    out = solve_tests(a, read, false);
     if (!out) out = solve_tests(a, read, true);
     free(read);
     if (out && !out[first]) { free(out); return NULL; }   /* the empty component is the visit's own */

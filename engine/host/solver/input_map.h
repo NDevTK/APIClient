@@ -42,6 +42,9 @@ struct InputProbe { InputAsk *ask; int n; InputSeen *v; int nv, vcap; HashIndex 
 /* The component's text the probe runs with, without its delimiter: every letter and digit once, a run of them first, then
    the separators pages split at between the rest, the commonest repeated. */
 extern const char INPUT_PROBE[];
+/* What a component that begins with `lead` (0 for none) reads as under the probe, malloc'd, and whether `read` is that. */
+char *input_probe_read(char lead);
+bool input_is_probe(const char *read);
 /* In a probe's run: a value was given the identity `ident`, composed of `fields`; one was computed, its String `text` or NULL
    and its `number`; and the value `ident`, computed from the component `base`, was tested at `site`. */
 void input_probe_composed(InputProbe *p, const char *ident, const char *const *fields, int n);

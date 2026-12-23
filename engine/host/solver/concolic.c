@@ -345,6 +345,8 @@ typedef struct {
        read the own members cannot answer is a read of an intrinsic chain (json_chain_member). Written by
        concolic_mark_json_value at a reply's mint and by concolic_exotic_get on a member; 0 says nothing. */
     uint8_t json_value;
+    /* Whether this value is a link of such a value's prototype chain: one of json_type_class's intrinsics or null. */
+    uint8_t json_link;
     /* Whether this value is an Array exotic object (ECMAScript §10.4.2) in every world, made by ArrayCreate with
        this realm's %Array.prototype% and holding no own property but its indices and `length`: §22.1.3.23
        String.prototype.split's CreateArrayFromList, written by concolic_call_hook where step 3 dispatches to no
@@ -5857,7 +5859,8 @@ static int derived_of(const char *at, const char *of)
 }
 
 static InputFact input_fact_of(const char *src, const char *ident);
-static InputAsk *probed_of(const char *src);
+static int g_probed_n;
+static int probed_row(const char *src);
 static void probed_read(const char *src);
 static void probed_see(JSContext *ctx, const char *ident, JSValueConst example);
 /* The text the comparisons the path made of a tuple's value `vid` ask it to have (solver/input_text.h), malloc'd; NULL where it
@@ -7140,32 +7143,40 @@ int concolic_path_asks(const char *root, void (*cb)(void *ud, InputAsk *ask), vo
     return found;
 }
 
-void concolic_set_probed(InputProbe *p) { g_probed = p; }
+static char *const *g_probed_src;
 
-static InputAsk *probed_of(const char *src)
+void concolic_set_probed(char *const *srcs, int n, InputProbe *p)
 {
-    for (int i = 0; g_probed && src && i < g_probed->n; i++)
-        if (!strcmp(g_probed->ask[i].src, src) || !strcmp(g_probed->ask[i].base, src)) return &g_probed->ask[i];
-    return NULL;
+    g_probed_src = srcs;
+    g_probed_n = n;
+    g_probed = n ? p : NULL;
+}
+
+/* The base row of the probed component `src` is the read of or the getter's answer to, or -1. */
+static int probed_row(const char *src)
+{
+    int row = src ? src_row(src, strlen(src)) : -1;
+
+    if (row >= 0) row = row_base(row);
+    for (int i = 0; row >= 0 && i < g_probed_n; i++)
+        if ((!strcmp(g_srcs[row].src, src) || !strcmp(g_srcs[facet_row(row)].src, src)) &&
+            !strcmp(g_probed_src[i], g_srcs[facet_row(row)].src))
+            return row;
+    return -1;
 }
 
 /* `src` is about to be read: where it is a probed component, the probe is filed as its example, for its read and its
    getter's alike (concolic_propose_step's own filing). */
 static void probed_read(const char *src)
 {
-    const InputAsk *a = probed_of(src);
-    const Cons *e = a ? cons_find(a->base) : NULL;
+    const int row = probed_row(src);
+    const Cons *e = row >= 0 ? cons_find(g_srcs[row].src) : NULL;
     char *text;
 
-    if (!a || (e && e->prop)) return;
-    text = reclaim_strdup(INPUT_PROBE);
-    CHECK(text, "concolic: OOM filing a probe");
-    prop_file(a->base, text);
-    if (strcmp(a->base, a->src)) {
-        text = shapef("%.*s%s", a->lead != 0, &a->lead, INPUT_PROBE);
-        CHECK(text, "concolic: OOM filing a probe");
-        prop_file(a->src, text);
-    }
+    if (row < 0 || (e && e->prop)) return;
+    text = input_probe_read(0);
+    prop_file(g_srcs[row].src, text);
+    if (facet_row(row) != row) prop_file(g_srcs[facet_row(row)].src, input_probe_read(g_srcs[row].prefix));
     g_prop_any = 1;
     flow_mark_pinned_value();
 }
@@ -12608,6 +12619,35 @@ JSValue concolic_isarray_hook(JSContext *ctx, JSValueConst v) {
     return r;
 }
 
+/* JSConcolicHooks.link_enumerates_nothing: whatever type a reply gives a JSON value, its chain is that type's intrinsics, so
+   a for-in past its own keys finds none unless the page gave one of them an enumerable String key. */
+static int concolic_link_enumerates_nothing(JSContext *ctx, JSValueConst link)
+{
+    const Concolic *c = JS_GetConcolicRecord(link);
+
+    if (c == NULL || !c->json_link) return 0;
+    for (size_t i = 0; i < COUNTOF(json_type_class); i++) {
+        JSValue at = JS_GetClassProto(ctx, json_type_class[i]);
+        uint32_t n = 0;
+
+        while (n == 0 && !JS_IsNull(at)) {
+            JSPropertyEnum *tab = NULL;
+            JSValue up;
+
+            if (JS_IsProxy(at) || concolic_is(at)) { n = 1; break; }   /* the page set it: its keys are not listed here */
+            CHECK(JS_GetOwnPropertyNames(ctx, &tab, &n, at, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) >= 0,
+                  "concolic: OOM listing an intrinsic prototype's keys");
+            JS_FreePropertyEnum(ctx, tab, n);
+            up = JS_GetPrototype(ctx, at);
+            JS_FreeValue(ctx, at);
+            at = up;
+        }
+        JS_FreeValue(ctx, at);
+        if (n > 0) return 0;
+    }
+    return 1;
+}
+
 /* JSConcolicHooks.member_never_callable: a JSON value's own members are JSON values and never callable, so where
    no slot the page wrote holds `key` and every type's intrinsic chain answers it with a data value that is not
    callable, IsCallable(Get(v, key)) is false whatever the reply sends. An accessor or a Proxy on a chain is the
@@ -13459,6 +13499,8 @@ static JSValue concolic_exotic_get_prototype(JSContext *ctx, JSValueConst obj) {
         born = JS_ObjFlowGen(obj);
         running = JS_FlowRealizeBegin(born);
         c->proto = concolic_new_derived(ctx, "[[GetPrototypeOf]]", &obj, 1, link);
+        if ((c->json_value || c->json_link) && concolic_is(c->proto))
+            ((Concolic *)JS_GetConcolicRecord(c->proto))->json_link = 1;
         JS_FlowRealizeEnd(born, running);
         cow_memo_filled(obj);
     }
@@ -14446,7 +14488,7 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
     if (!src_delivered(src)) {
         JSValue pv = JS_UNINITIALIZED;
 
-        if (g_probed) probed_read(src);
+        if (g_probed_n) probed_read(src);
         if (src) pv = pin_of(ctx, src);
         if (!JS_IsUninitialized(pv)) {
             JS_FreeValue(ctx, example);
@@ -14477,7 +14519,7 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
            the String), which is read here as its example. Next diff builds: the composition (compose_capture) composing a value
            inside the bound. Absence shows as: a parked search with co-sources whose candidates' runway stops at a
            relational branch over a co-source. */
-        if (co_find(src) >= 0 && !probed_of(src)) {
+        if (co_find(src) >= 0 && (!g_probed_n || probed_row(src) < 0)) {
             size_t len;
             const char *b;
             int wrote;
@@ -16292,6 +16334,7 @@ static JSConcolicHooks g_hooks = {
     .add = census_add, .cmp = census_cmp,
     .rel = census_rel, .type_of = census_type_of, .is_array = concolic_isarray_hook,
     .json_parse = concolic_new_json_parse, .member_never_callable = concolic_member_never_callable,
+    .link_enumerates_nothing = concolic_link_enumerates_nothing,
     .member_get_never_throws = concolic_member_get_never_throws, .import_namespace = concolic_import_namespace,
     .has_property = census_has, .chain_holds = concolic_chain_holds_hook,
     .arith = census_arith, .to_str = census_to_str,

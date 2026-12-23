@@ -5,7 +5,6 @@
    test passes, and the last states the test it found none for. */
 static void probes_inputmaps(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *at, *by; } ROW[] = {
-        { "imA-reverse", "'imAO0'", "slice(" },
         { "imA-table", "'imAO1'", "substring(" },
         { "imA-number", "'imAO2'", "substr(" },
         { "imA-unmapped", "'imAO3'", "replace(" },

@@ -6,12 +6,13 @@
 //
 // `--engine-native <program>` in place of `--engine` runs the development vehicle. `--saved` names a real page kept on disk, to
 // be served as its own origin: index.json maps each address to {file, status, type}, the page first. A row fails when nothing
-// came within the limit, 10 s by default; the load of the machine stands beside the times, which mean little without it.
+// came within the limit, 10 s by default. Beside the time stand, on Linux, the processor time the page's own engines spent
+// from the act to its picture, which two builds are compared by, and the load of the machine, which the time follows.
 "use strict";
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { loadavg, tmpdir } from 'node:os';
+import { getPriority, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const args = { limit: '10' };
@@ -94,12 +95,32 @@ const row = (what, ok, detail) => {
   failed ||= !ok;
   console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
 };
+/** The processor seconds the engines of the person's world have spent (proc_pid_stat(5)'s utime and stime): theirs are the
+ * ones at this script's own nice value, which a solving engine's is above. */
+const spent = () => {
+  let ticks = 0;
+  const walk = (pid) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'latin1').split(') ').pop().split(' ');
+      if (Number(stat[16]) === getPriority() && readFileSync(`/proc/${pid}/cmdline`, 'latin1').includes('--type=engine')) ticks += +stat[11] + +stat[12];
+      for (const t of readdirSync(`/proc/${pid}/task`)) {
+        const children = readFileSync(`/proc/${pid}/task/${t}/children`, 'latin1').trim();
+        for (const child of children ? children.split(' ') : []) walk(child);
+      }
+    } catch (e) {
+      if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e;  // a process or a thread that ended meanwhile
+    }
+  };
+  walk(host.pid);
+  return ticks / 100;
+};
 /** Acts, and the row of what they lead to: `met` within the limit. */
 const act = async (what, lines, met) => {
+  const before = process.platform === 'linux' ? spent() : null;
   const from = changes().length, t = Date.now();
   host.stdin.write(lines.join('\n') + '\n');
   const ok = await settles(() => met(changes().slice(from)), limit);
-  row(what, ok, `${((Date.now() - t) / 1000).toFixed(1)} s, load ${loadavg()[0].toFixed(1)}`);
+  row(what, ok, `${((Date.now() - t) / 1000).toFixed(1)} s, ${before === null ? '' : `cpu ${(spent() - before).toFixed(1)} s, `}load ${loadavg()[0].toFixed(1)}`);
   return ok;
 };
 // A turn of the page changes far more than a photograph or a caret does.

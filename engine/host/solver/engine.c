@@ -93,6 +93,7 @@
 #include "core/frame/document_abort.h"   /* the person's stop button */
 #include "core/frame/document_lifecycle.h"   /* HTML §7.4.6.1: what a navigation does to the Document it replaces */
 #include "core/realm.h"
+#include "core/rendering/rendering.h"   /* RENDERING_STARVED_MS */
 #include "core/timing/resource_timing.h"   /* a delivered fetch's entry */
 #include "core/timing/thread_work.h"   /* the census of thread work the clock does not see */
 #include "core/timing/event_loop.h"   /* HTML §8.1.7.3 Processing model: the clock's second mover — the work the
@@ -1389,6 +1390,8 @@ typedef struct {
 } PresentedAct;
 static PresentedAct *g_presented_acts;
 static int g_presented_acts_n, g_presented_acts_cap;
+/* The acts taken off that queue in the instance's life. */
+static int64_t g_presented_acts_taken;
 
 /* The browser layer's document-load lifecycle, asked when a flow has run everything the document gave it. */
 static int (*g_docdone_hook)(JSContext *ctx);
@@ -1485,18 +1488,18 @@ static void engine_timer_take_turn(JSContext *ctx) {
    component, like the timer step. It is asked immediately before the timer step and yields to a timer that
    expires first, so the one virtual clock runs its two sources in the order their moments fall. */
 static int (*g_rendering_hook)(JSContext *ctx);
-static bool (*g_rendering_starved_hook)(JSContext *ctx);
+static bool (*g_rendering_goes_ahead_hook)(JSContext *ctx, bool at_once);
 static void (*g_rendering_ahead_hook)(JSContext *ctx);
-void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*starved)(JSContext *ctx),
+void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*goes_ahead)(JSContext *ctx, bool at_once),
                                 void (*queue_ahead)(JSContext *ctx))
 {
-    DCHECK((fn == NULL) == (starved == NULL) && (fn == NULL) == (queue_ahead == NULL),
+    DCHECK((fn == NULL) == (goes_ahead == NULL) && (fn == NULL) == (queue_ahead == NULL),
            "the rendering task source was claimed in part — its three steps are one component's");
     DCHECK(fn == NULL || g_rendering_hook == NULL,
            "a second component claimed §8.1.7.3's in-parallel half — there is one rendering task source per event "
            "loop, and a second claim would silently replace the first");
     g_rendering_hook = fn;
-    g_rendering_starved_hook = starved;
+    g_rendering_goes_ahead_hook = goes_ahead;
     g_rendering_ahead_hook = queue_ahead;
 }
 
@@ -7345,7 +7348,8 @@ bool engine_page_code_on_stack(void) { return g_sess_ctx != NULL && JS_HasActiva
    and overwriting would leak a decision blob and pin blob nothing names, keeping the frozen decision prefix under
    them alive. A backstop: the two ways to reach it without a consumer crash where they are born. */
 int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const char *asked, int restartable,
-                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against) {
+                        const char *site, int assumed_slot, int env_slot, const char *priced_name, int against,
+                        int branch) {
     Flow *f = flow_running();
     FlowPathMarks marks;
     const char *pname;
@@ -7377,6 +7381,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
             marks.env_slot = env_slot;
             marks.priced_name = pname;
             marks.against = against;
+            marks.branch = (FlowBranchKind)branch;
             engine_arm_rereaches(engine_sibling_assemble(ctx, f, NULL, NULL, dec_blob, pin_blob, marks), f, false);
             return 0;
         }
@@ -7420,6 +7425,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
     g_fork_marks.env_slot = env_slot;
     g_fork_marks.priced_name = pname;
     g_fork_marks.against = against;
+    g_fork_marks.branch = (FlowBranchKind)branch;
     return 1;
 }
 
@@ -11298,6 +11304,7 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
                "live, or an act other than the pointer's, a wheel, a quit or a close in an instance no window presents — an act is "
                "queued only in the person's world and taken at a task boundary");
         memmove(g_presented_acts, g_presented_acts + 1, (size_t)--g_presented_acts_n * sizeof *g_presented_acts);
+        g_presented_acts_taken++;
         /* A quit or a close names no document: it reaches every top-level traversable of the agent, through its first
            realm. */
         doc = presented_act_hit_tested(c.kind)                                      ? engine_click_realm(c.doc)
@@ -11396,6 +11403,14 @@ static double replayed_number(JSContext *ctx, JSValueConst obj, const char *name
     return d;
 }
 
+/* A relayed act's detail as the object its record states. Owned. */
+static JSValue replayed_detail(JSContext *ctx, const RecipeAct *a) {
+    JSValue detail = JS_ParseJSON(ctx, a->detail, strlen(a->detail), "<relayed act>");
+
+    CHECK(!JS_IsException(detail), "engine: a relayed act's detail is no JSON object");
+    return detail;
+}
+
 /* The string member `name` of `obj`, malloc'd. */
 static char *replayed_string(JSContext *ctx, JSValueConst obj, const char *name) {
     JSValue v = JS_GetPropertyStr(ctx, obj, name);
@@ -11422,10 +11437,73 @@ static int replayed_pointer_kind(const char *kind) {
 /* Skips every out-of-view target but the one a recorded scroll names. */
 static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t != arg; }
 
-/* The next act of `f`'s list (solver/act_replay.h), performed by `f` at this task boundary when its due point holds:
-   the path consumed the input its `after` names, the act's document is a fully active document of this agent at the
-   recorded readiness or later (HTML §3.1.5), and its target exists there. A recorded input is no fork and marks
-   nothing, as engine_person_act's act is not. A pointer act or a wheel is performed at the element its record names,
+/* Which acts of its list a path is asked for: the person's, which go ahead of every task (engine_act_turn); the tool's and the
+   attacker's, offered where a drive row's are (engine_acts_offer); or either, where nothing else is left to run. */
+typedef enum { REPLAYED_PERSONS, REPLAYED_OTHERS, REPLAYED_AT_REST } ReplayedAsk;
+
+/* The next act of `f`'s list where it is one `ask` names and is due at this task boundary, a read: the path consumed the
+   input its `after` names, the act's document is a fully active document of this agent at the recorded readiness or later
+   (HTML §3.1.5), and its target exists there, in `*doc` and `*el`. NULL for none.
+   Named residual. Not covered: a due point holds from the first boundary after its `after` input, so an act the person's
+   world took after more tasks of its own (its parse's fills, a timer) is performed before them, or wherever this path stands
+   when the zone relays it, a later answer landed included; and an act whose target waits for a frame that joins past a held
+   answer's due point is taken after that answer. Next diff builds: the person's world's reply clock at the act carried in its
+   `person.act` record, the act due once this path's clock reaches it. Absence shows as: a relayed close of a loading document
+   firing none of the listeners its first script registered.
+   Where a path took it is logged (act_replay_took), so a re-execution of the path takes it there. */
+static const RecipeAct *engine_replayed_due(JSContext *ctx, const Flow *f, ReplayedAsk ask, JSContext **doc,
+                                            lxb_dom_element_t **el) {
+    const int k = act_replay_next(f);
+    const RecipeAct *a;
+    lxb_dom_node_t *document;
+    bool person;
+
+    if (k < 0) return NULL;
+    a = act_replay_at(f, k);
+    person = !strcmp(a->by, "person");
+    if (ask != REPLAYED_AT_REST && person != (ask == REPLAYED_PERSONS)) return NULL;
+    if (!act_replay_point_reached(f, k, ask == REPLAYED_AT_REST) ||
+        !act_replay_input_consumed(ctx, (Flow *)f, k)) return NULL;   /* which caches its reading of the path on it */
+    if (!strcmp(a->by, "tool") && !strcmp(a->kind, "activation")) return NULL;
+    /* An unload prompt's answer is taken at the prompt (core/frame/document_lifecycle.c), the person's from the
+       zone and the tool's where its recipe's `Q` entry answers the fork, so its entry waits for the prompt. */
+    if (strcmp(a->by, "attacker") && !strcmp(a->kind, "unload-prompt")) return NULL;
+    if ((*doc = engine_click_realm(world_doc_of_seed_path(a->doc))) == NULL) return NULL;
+    document = node_of(document_object(*doc));
+    if (act_replay_readiness_rank(document_readiness_of(document)) < act_replay_readiness_rank(a->readiness)) return NULL;
+    *el = NULL;
+    if (strcmp(a->target, "document") && strcmp(a->target, "window") &&
+        (*el = element_by_creation_name(*doc, document, a->target)) == NULL)
+        return NULL;
+    if (!person) return a;
+    /* What engine_person_act's resize and fragment ask of the document, asked of this path's. */
+    if (!strcmp(a->kind, "resize")) {
+        JSValue detail = replayed_detail(*doc, a);
+        const uint32_t call = (uint32_t)replayed_number(*doc, detail, "displayCall");
+
+        JS_FreeValue(*doc, detail);
+        if (!window_proxy_is_top_level(document_window_proxy(*doc))) return NULL;
+        if (env_record_latest(ENV_VIEWPORT_SIZE) < call) {
+            DCHECKF(!flow_in_prefix(f), "a resumed path's recorded resize shows display reading %u and the "
+                    "environment holds none past %u — a residue is resumed under the environment its session "
+                    "stated (env_record_adopt_lines)", (unsigned)call,
+                    (unsigned)env_record_latest(ENV_VIEWPORT_SIZE));
+            return NULL;
+        }
+    } else if (!strcmp(a->kind, "fragment")) {
+        JSValue detail = replayed_detail(*doc, a);
+        char *url = replayed_string(*doc, detail, "url");
+        const bool here = session_history_is_fragment_navigation(*doc, url);
+
+        free(url);
+        JS_FreeValue(*doc, detail);
+        if (!here) return NULL;
+    }
+    return a;
+}
+
+/* The next act of `f`'s list (solver/act_replay.h), performed by `f` at this task boundary where it is due
+   (engine_replayed_due). A recorded input is no fork and marks nothing, as engine_person_act's act is not. A pointer act or a wheel is performed at the element its record names,
    with the recorded point, rather than hit-tested again. The tool's scroll, click and close request are performed as the
    arms of engine_user_scroll, engine_activation_click and engine_close_request_fork that take them, once the act would do what it did when recorded:
    the target is an observed target out of view, or its address the attacker's, or the close request steps would act; the attacker's open as
@@ -11433,31 +11511,19 @@ static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t !=
    model's activation notification steps, performed at the first read of its Window's activation state where its
    due point holds (core/html/user_activation.c's ua_flag_run), as the path it was recorded on took it there, so its
    entry waits for that read. Answers the step unit of the act taken, or STEP_UNIT_NONE. */
-static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
-    int k = act_replay_next(f), at;
-    const RecipeAct *a;
-    JSContext *doc;
-    lxb_dom_node_t *document;
+static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, ReplayedAsk ask) {
+    JSContext *doc = NULL;
     lxb_dom_element_t *el = NULL;
+    const RecipeAct *a = engine_replayed_due(ctx, f, ask, &doc, &el);
+    lxb_dom_node_t *document;
     JSValue detail;
     bool tool, attacker;
+    int at;
 
-    /* Named residual. Not covered: a due point holds from the first boundary after its `after` input, so an act
-       the person's world took after more tasks of its own (its parse's fills, a timer) is performed before them,
-       or wherever this path stands when the zone relays it, a later answer landed included; and an act whose target
-       waits for a frame that joins past a held answer's due point is taken after that answer. Next diff builds: the
-       person's world's reply clock at the act carried in its `person.act` record, the act due once this path's clock
-       reaches it. Absence shows as: a relayed close of a loading document firing none of the listeners its first
-       script registered.
-       Where a path took it is logged (act_replay_took), so a re-execution of the path takes it there. */
-    if (k < 0 || !act_replay_point_reached(f, k, resting) || !act_replay_input_consumed(ctx, f, k)) return STEP_UNIT_NONE;
-    a = act_replay_at(f, k);
+    if (a == NULL) return STEP_UNIT_NONE;
+    document = node_of(document_object(doc));
     tool = !strcmp(a->by, "tool");
     attacker = !strcmp(a->by, "attacker");
-    if (tool && !strcmp(a->kind, "activation")) return STEP_UNIT_NONE;
-    /* An unload prompt's answer is taken at the prompt (core/frame/document_lifecycle.c), the person's from the
-       zone and the tool's where its recipe's `Q` entry answers the fork, so its entry waits for the prompt. */
-    if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
     if (attacker ? strcmp(a->kind, "open") && strcmp(a->kind, "open-page")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request") && strcmp(a->kind, "click")
                  : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "command") && strcmp(a->kind, "navigate") &&
@@ -11469,13 +11535,6 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
                "modelled arm performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
     }
-    if ((doc = engine_click_realm(world_doc_of_seed_path(a->doc))) == NULL) return STEP_UNIT_NONE;
-    document = node_of(document_object(doc));
-    if (act_replay_readiness_rank(document_readiness_of(document)) < act_replay_readiness_rank(a->readiness))
-        return STEP_UNIT_NONE;
-    if (strcmp(a->target, "document") && strcmp(a->target, "window") &&
-        (el = element_by_creation_name(doc, document, a->target)) == NULL)
-        return STEP_UNIT_NONE;
     at = flow_drives_called(f);
     if (tool && !strcmp(a->kind, "scroll")) {
         char *loc;
@@ -11529,8 +11588,7 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
             JSValue v;
             bool window;
 
-            detail = JS_ParseJSON(doc, a->detail, strlen(a->detail), "<recorded open>");
-            CHECK(!JS_IsException(detail), "engine: a recorded open's detail is no JSON object");
+            detail = replayed_detail(doc, a);
             address = JS_ToCString(doc, v = JS_GetPropertyStr(doc, detail, "address"));
             JS_FreeValue(doc, v);
             window = JS_VALUE_GET_BOOL(v = JS_GetPropertyStr(doc, detail, "sameWindow"));
@@ -11548,22 +11606,13 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         flow_install_base(f, doc, open_again_flow(doc));
         return STEP_UNIT_OPEN_AGAIN;
     }
-    detail = JS_ParseJSON(doc, a->detail, strlen(a->detail), "<relayed act>");
-    CHECK(!JS_IsException(detail), "engine: a relayed act's detail is no JSON object");
+    detail = replayed_detail(doc, a);
     if (!strcmp(a->kind, "resize")) {
         /* As engine_person_act's: the top-level traversable shows reading `displayCall`, a cascade input, which the
            zone relayed beside the act (qjs_person_display) or a re-fire's recipe states as `E` entries. */
         uint32_t call = (uint32_t)replayed_number(doc, detail, "displayCall");
 
         JS_FreeValue(doc, detail);
-        if (!window_proxy_is_top_level(document_window_proxy(doc))) return STEP_UNIT_NONE;
-        if (env_record_latest(ENV_VIEWPORT_SIZE) < call) {
-            DCHECKF(!flow_in_prefix(f), "a resumed path's recorded resize shows display reading %u and the "
-                    "environment holds none past %u — a residue is resumed under the environment its session "
-                    "stated (env_record_adopt_lines)", (unsigned)call,
-                    (unsigned)env_record_latest(ENV_VIEWPORT_SIZE));
-            return STEP_UNIT_NONE;
-        }
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
         viewport_window_resized(doc, call);
         css_cascade_input_written();
@@ -11576,7 +11625,7 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
 
         free(url);
         JS_FreeValue(doc, detail);
-        if (base == NULL) return STEP_UNIT_NONE;
+        CHECK(base != NULL, "engine: a relayed fragment navigation was due and began none");
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
         flow_install_base(f, doc, base);
         return STEP_UNIT_PERSON_ACT;
@@ -11712,10 +11761,21 @@ void engine_person_pointer(uint32_t doc, const EnginePointer *a) {
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_POINTER, .doc = doc, .pointer = *a });
 }
 
-int engine_person_move_waiting(void) {
+/* Whether `c` is of the kinds gathered to one a frame, as Blink's main thread event queue aligns moves and wheels to the
+   frame (third_party/blink/renderer/platform/widget/input/main_thread_event_queue.cc's IsRafAlignedEvent). */
+static bool presented_act_gathered(const PresentedAct *c) {
+    return c->kind == PRESENTED_WHEEL || (c->kind == PRESENTED_POINTER && c->pointer.kind == ENGINE_POINTER_MOVE);
+}
+
+int engine_person_gathered_waiting(void) {
     for (int i = 0; i < g_presented_acts_n; i++)
-        if (g_presented_acts[i].kind == PRESENTED_POINTER && g_presented_acts[i].pointer.kind == ENGINE_POINTER_MOVE) return 1;
+        if (presented_act_gathered(&g_presented_acts[i])) return 1;
     return 0;
+}
+
+int64_t engine_person_acts_come(void) {
+    DCHECK(flow_running() != NULL, "the person's acts were counted with no timeline running");
+    return g_sess_forking ? act_replay_done(flow_running()) : g_presented_acts_taken + g_presented_acts_n;
 }
 
 void engine_person_wheel(uint32_t doc, const EngineWheel *w) {
@@ -11991,19 +12051,60 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f, bool due, bool rest)
     return engine_orphan_resume(ctx, f, rest ? ORPHAN_CALL_OFF_RECORD : ORPHAN_CALL_AT_RECORD);
 }
 
-/* What a task boundary holds for the running flow itself: the person's act, an act its recipe states, or the call of
-   the act's drive it is; and, for others, the drive row it leaves. Answers the step unit, STEP_UNIT_NONE for none. */
+/* What a task boundary of the running flow holds for the person's next act, a read. HTML §8.1.7.3 Processing model step 2.1
+   leaves the choice of the task queue to the user agent, and this is Blink's
+   (platform/scheduler/main_thread/main_thread_scheduler_impl.cc's ComputeCompositorPriorityForMainFrame). */
+typedef enum {
+    ACT_TURN_NONE,    /* none comes now: another task, or the clock, goes on */
+    ACT_TURN_ACT,     /* the next act (engine_person_act, or engine_replayed_act of the person's) */
+    ACT_TURN_FRAME    /* a rendering task, which shows what the acts before it did */
+} ActTurn;
+
+/* An act goes ahead of every ready task and of a starved frame. After a press, a release or a key a frame goes ahead of every
+   task but the acts that had come by its end, so a stream of keys cannot starve it. The gathered kinds take one turn a
+   frame: with a task `ready` the turn waits until the frame is starved and goes just before it, or as long after the last
+   where there is no frame to take. A path re-executing the person's world takes an act where it is logged, whatever is asked
+   here, so whether one waits yet, which its record does not state, decides nothing else there. */
+static ActTurn engine_act_turn(JSContext *ctx, const Flow *f, bool ready) {
+    const InputSinceFrame since = event_loop_input_since_frame(ctx);
+    const RecipeAct *a = NULL;
+    bool waits, gathered = true, early = true, frame, owed;
+
+    if (g_sess_forking) {
+        JSContext *doc;
+        lxb_dom_element_t *el;
+
+        waits = (a = engine_replayed_due(ctx, f, REPLAYED_PERSONS, &doc, &el)) != NULL;
+        if (waits && act_replay_logged(f)) return ACT_TURN_ACT;
+        gathered = waits && (!strcmp(a->kind, "move") || !strcmp(a->kind, "wheel"));
+    } else {
+        waits = g_presented_acts_n > 0;
+        for (int i = 0; i < g_presented_acts_n; i++) gathered &= presented_act_gathered(&g_presented_acts[i]);
+    }
+    if (!waits && since != INPUT_SINCE_FRAME_DISCRETE) return ACT_TURN_NONE;
+    frame = since != INPUT_SINCE_FRAME_NONE && g_rendering_goes_ahead_hook != NULL && g_rendering_goes_ahead_hook(ctx, true);
+    owed = since == INPUT_SINCE_FRAME_DISCRETE && (frame || event_loop_frame_queued(ctx));
+    if (owed) early = waits && !gathered && (g_sess_forking ? act_replay_done(f) : g_presented_acts_taken) < event_loop_input_before_frame(ctx);
+    if (owed && !early) return frame && (ready || (waits && !g_sess_forking)) ? ACT_TURN_FRAME : ACT_TURN_NONE;
+    if (!waits) return ACT_TURN_NONE;
+    if (!gathered) return ACT_TURN_ACT;
+    if (since != INPUT_SINCE_FRAME_NONE && (frame || event_loop_frame_queued(ctx)))
+        return frame && !ready && !g_sess_forking ? ACT_TURN_FRAME : ACT_TURN_NONE;
+    return !ready || (double)event_loop_since_input(ctx) >= RENDERING_STARVED_MS * EVENT_LOOP_WORK_PER_MS ? ACT_TURN_ACT
+                                                                                                          : ACT_TURN_NONE;
+}
+
+/* What a task boundary holds for the running flow itself: an act its recipe states that is not the person's
+   (engine_act_turn), or the call of the act's drive it is; and, for others, the drive row it leaves. Answers the step unit,
+   STEP_UNIT_NONE for none. */
 static StepUnit engine_acts_offer(JSContext *ctx, Flow *f, int gate) {
     StepUnit unit;
     int step;
 
-    /* Every act's own gate, asked before the realm: a non-forking session performs none, and its realm may have
-       no Document to ask a navigable of. */
-    if (engine_person_act(ctx, f)) return STEP_UNIT_PERSON_ACT;
     DCHECK(!engine_orphan_take_parked(f), "a flow resting inside an orphan take reached the boundary's acts — "
                                           "flow_step resumes the take before any rung");
     if (!g_sess_forking) return STEP_UNIT_NONE;
-    if ((unit = engine_replayed_act(ctx, f, false)) != STEP_UNIT_NONE) return unit;
+    if ((unit = engine_replayed_act(ctx, f, REPLAYED_OTHERS)) != STEP_UNIT_NONE) return unit;
     if ((step = engine_act_drive_resume(ctx, f, engine_row_due(f->page_units + 1, f->row_acts_at, false), false)) != 0)
         return engine_orphan_unit(step);
     if (engine_drive_row_leave(ctx, f, gate, /*rest*/ false)) return STEP_UNIT_LEAVE_DRIVE_ROW;
@@ -12638,6 +12739,58 @@ void engine_join_route_owed(Flow *f, const Journal *route)
         join_owe(f, (uint32_t)e->name, e->due);
     }
     journal_release(&own);
+}
+
+/* What `f`, resting on the host, waits for first: a request by its method and address, a synchronous operation by its name;
+   NULL where its register holds none, so it waits for time, an act or a message. malloc'd. */
+static char *page_run_waits(JSContext *ctx, const Flow *f)
+{
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        char *name = NULL;
+
+        if (pending_entry_host_owed(e)) {
+            if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ || host_entry_is_send(ctx, e)) {
+                name = refused_req_name(ctx, e);
+            } else {
+                JSValue ov = pending_get(e, PEND_OP);
+                const char *op = JS_ToCString(ctx, ov);
+
+                CHECK(op != NULL, "engine: OOM naming what the page's own run waits for");
+                name = reclaim_strdup(op);
+                CHECK(name != NULL, "engine: OOM naming what the page's own run waits for");
+                name[strcspn(name, "\t")] = '\0';
+                JS_FreeCString(ctx, op);
+                JS_FreeValue(ctx, ov);
+            }
+        }
+        JS_FreeValue(ctx, e);
+        if (name) return name;
+    }
+    return NULL;
+}
+
+/* See engine.h. */
+void engine_page_run_json(JsonBuf *b)
+{
+    const FlowPageRun r = flow_page_run();
+    const Flow *f = r.path;
+
+    json_buf_printf(b, "{\"paths\":%d,\"served\":%lld,\"of\":%lld,\"left\":", r.paths, (long long)r.served, (long long)r.of);
+    if (r.left) json_buf_str(b, r.left);
+    else json_buf_raw(b, "null");
+    if (f) {
+        char *waits = flow_host_owed(f) ? page_run_waits(pending_ctx(), f) : NULL;
+
+        json_buf_printf(b, ",\"work\":%lld,\"requests\":%lld,\"acts\":%d,\"actsGiven\":%d,\"doing\":\"%s\",\"waits\":",
+                        (long long)r.work, (long long)f->park_slots, f->person.done, act_replay_list_n(f->person.list),
+                        flow_host_owed(f) ? "waiting" : flow_in_prefix(f) || flow_cold(f) ? "stored"
+                        : f->in_compile ? "compiling" : "running");
+        if (waits) json_buf_str(b, waits);
+        else json_buf_raw(b, "null");
+        free(waits);
+    }
+    json_buf_raw(b, "}");
 }
 
 /* Whether unstarted row `k` of `f`, still owed its bytes, was filed by a parser. HTML §4.12.1.1 files a
@@ -14988,7 +15141,8 @@ typedef enum {
     NEXT_PARSE_END,
     NEXT_TIMER_ARRIVED,
     NEXT_AWAIT_DUE_REPLY,       /* a reply's due point is reached and its bytes have not arrived */
-    NEXT_RENDERING,             /* rendering is starved and another task is ready (RENDERING_STARVED_MS) */
+    NEXT_PERSON_ACT,            /* the person's next act (engine_act_turn) */
+    NEXT_RENDERING,             /* a frame ahead of a ready task, starved (RENDERING_STARVED_MS) or after an act */
     NEXT_SPIN_END,              /* the task that continues a parse whose spin has met its goal */
     NEXT_DEADLINE_RACE,         /* the deadline race is asked; its other answer is NEXT_DELIVER_REPLY */
     NEXT_DELIVER_REPLY,
@@ -15156,16 +15310,20 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     deliv_seq = stack_empty ? flow_pending_ready_next_seq(f) : 0;
     timer_seq = stack_empty && g_timer_due_hook ? g_timer_due_hook(ctx) : 0;
     spin_seq = stack_empty ? flow_spin_due(ctx, f, &nu.spin_key) : 0;
-    /* HTML §8.1.7.3 Processing model step 2.1's choice between a frame and a ready task, for every source: a spin's
-       continuation, a reply, a timer, the row at the cursor and a queued task. With none ready the rungs below
-       run-a-task move the clock to the next frame. A rendering task already put ahead waits where an act the
-       run-task rung offered first ran. */
-    if (stack_empty && !flow_task_precedes(f, FLOW_WORK_SEQ_AHEAD + 1) &&
-        (spin_seq != 0 || deliv_seq != 0 || timer_seq != 0 || flow_job_pending(f) > 0 ||
-         flow_row_class(f) == ROW_COMPILES || flow_row_class(f) == ROW_FAILED) &&
-        g_rendering_starved_hook != NULL && g_rendering_starved_hook(ctx)) {
-        nu.arm = NEXT_RENDERING;
-        return nu;
+    /* HTML §8.1.7.3 Processing model step 2.1's choice between the person's act, a frame and a ready task, for every
+       source: a spin's continuation, a reply, a timer, the row at the cursor and a queued task. With none ready the
+       rungs below run-a-task move the clock to the next frame. */
+    if (stack_empty) {
+        const bool ready = spin_seq != 0 || deliv_seq != 0 || timer_seq != 0 || flow_job_pending(f) > 0 ||
+                           flow_row_class(f) == ROW_COMPILES || flow_row_class(f) == ROW_FAILED;
+        const ActTurn turn = f->act_walk == NULL ? engine_act_turn(ctx, f, ready) : ACT_TURN_NONE;
+
+        if (turn == ACT_TURN_ACT) { nu.arm = NEXT_PERSON_ACT; return nu; }
+        if (turn == ACT_TURN_FRAME ||
+            (ready && g_rendering_goes_ahead_hook != NULL && g_rendering_goes_ahead_hook(ctx, false))) {
+            nu.arm = NEXT_RENDERING;
+            return nu;
+        }
     }
     /* The spin's continuation is a networking task, ordered by arrival against the queued tasks, the reply the
        delivery would take, a due timer task and the row at the cursor. */
@@ -15751,12 +15909,22 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_AWAIT_DUE_REPLY;
                 return FLOW_STEP_OWED;
             }
-            /* The rendering task goes to the head of the queue, and the run-task rung, which offers another party's
-               act first, takes it on the next step. */
-            if (nu.arm == NEXT_RENDERING) {
-                g_step_unit = STEP_UNIT_RENDERING_STARVED;
-                g_rendering_ahead_hook(ctx);
+            if (nu.arm == NEXT_PERSON_ACT) {
+                g_step_unit = STEP_UNIT_PERSON_ACT;
+                if (!g_sess_forking) {
+                    (void)engine_person_act(ctx, f);   /* none where every act was over a document no longer active */
+                } else if (engine_replayed_act(ctx, f, REPLAYED_PERSONS) == STEP_UNIT_NONE) {
+                    DFAIL("an act of the person's that was due was not performed: build its delivery in engine_replayed_act");
+                }
                 return 0;
+            }
+            /* The rendering task is queued ahead of every task and is this step's: nothing comes between, so the frame's
+               moment, which its queueing states, is one a replay meets. */
+            if (nu.arm == NEXT_RENDERING) {
+                g_step_unit = STEP_UNIT_RENDERING_AHEAD;
+                g_rendering_ahead_hook(ctx);
+                flow_run_one_job(ctx, f);
+                return flow_blocked(f) ? FLOW_STEP_OWED : 0;
             }
             /* HTML §8.1.7.3 spin the event loop step 6's task for a parse whose goal is met: "replace the JavaScript
                execution context stack with old stack", the parse's parked continuation, and perform the steps
@@ -16225,7 +16393,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                path cannot take, with nothing left to run that could change that, gives the hold up: the answers arrive,
                and it is taken after them or not at all. */
             else if (pending_next_due(f->pending) > 0 && act_replay_holds_answers(ctx, f)) {
-                if (g_sess_forking && engine_replayed_act(ctx, f, true) != STEP_UNIT_NONE) {
+                if (g_sess_forking && engine_replayed_act(ctx, f, REPLAYED_AT_REST) != STEP_UNIT_NONE) {
                     g_step_unit = STEP_UNIT_ACT_AT_REST;
                     return 0;
                 }
@@ -16342,9 +16510,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     g_step_unit = STEP_UNIT_HELD_DELIVERY;
                     return 0;
                 }
-                /* The person's act is taken before either wait, since a document a peer references (an embedder of a
+                /* A recorded act is taken before either wait, since a document a peer references (an embedder of a
                    cross-agent frame, or that frame) is also one the person clicks. */
-                if (engine_person_act(ctx, f) || (g_sess_forking && engine_replayed_act(ctx, f, true) != STEP_UNIT_NONE)) {
+                DCHECK(g_presented_acts_n == 0, "a timeline rests with an act of the person's waiting, which its turn "
+                                                "(engine_act_turn) takes before anything is left to run");
+                if (g_sess_forking && engine_replayed_act(ctx, f, REPLAYED_AT_REST) != STEP_UNIT_NONE) {
                     g_step_unit = STEP_UNIT_ACT_AT_REST;
                     return 0;
                 }

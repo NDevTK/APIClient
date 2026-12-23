@@ -318,30 +318,47 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
         }
     };
     let job = job(policy.process_memory);
-    // The network role keeps the spawner's stderr, which the zone does not relay; a duplicate is inherited.
+    // A handle the program inherits beside its channel: a duplicate of `h` with `access`, or with `h`'s own for 0.
+    let inherited = |h: HANDLE, access: u32, what: &str| {
+        let options = match access {
+            0 => windows_sys::Win32::Foundation::DUPLICATE_SAME_ACCESS,
+            _ => 0,
+        };
+        let mut dup: HANDLE = std::ptr::null_mut();
+        // SAFETY: duplicating this process's own handle into this process.
+        let r = unsafe {
+            windows_sys::Win32::Foundation::DuplicateHandle(
+                GetCurrentProcess(),
+                h,
+                GetCurrentProcess(),
+                &mut dup,
+                access,
+                1,
+                options,
+            )
+        };
+        check(r, what);
+        owned(dup, what)
+    };
+    // The network role keeps the spawner's stderr, which the zone does not relay.
     let stderr = if spec.role == Role::Network {
         // SAFETY: reading a standard handle slot.
         let h = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-        (!h.is_null() && h != INVALID_HANDLE_VALUE).then(|| {
-            let mut dup: HANDLE = std::ptr::null_mut();
-            // SAFETY: duplicating this process's own handle into this process.
-            let r = unsafe {
-                windows_sys::Win32::Foundation::DuplicateHandle(
-                    GetCurrentProcess(),
-                    h,
-                    GetCurrentProcess(),
-                    &mut dup,
-                    0,
-                    1,
-                    windows_sys::Win32::Foundation::DUPLICATE_SAME_ACCESS,
-                )
-            };
-            check(r, "duplicating stderr");
-            owned(dup, "duplicating stderr")
-        })
+        (!h.is_null() && h != INVALID_HANDLE_VALUE).then(|| inherited(h, 0, "duplicating stderr"))
     } else {
         None
     };
+    let code = spec.code.map(|c| {
+        assert!(
+            spec.role != Role::Network,
+            "the network role maps no code of its spawner's"
+        );
+        inherited(
+            c.0.handle(),
+            super::code_file::GRANTED,
+            "duplicating the code file",
+        )
+    });
     // SAFETY: the channel's child end is this function's to mark inheritable.
     check(
         unsafe { SetHandleInformation(chan.handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) },
@@ -350,6 +367,9 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     let mut handles = vec![chan.handle()];
     if let Some(e) = &stderr {
         handles.push(raw(e));
+    }
+    if let Some(c) = &code {
+        handles.push(raw(c));
     }
     let contained = container.as_ref().map(|c| c.creation_attributes());
     let attributes: &[&str] = if contained.is_some() {
@@ -451,6 +471,7 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.StartupInfo.hStdInput = chan.handle();
+    si.StartupInfo.hStdOutput = code.as_ref().map_or(std::ptr::null_mut(), raw);
     si.StartupInfo.hStdError = stderr.as_ref().map_or(std::ptr::null_mut(), raw);
     si.lpAttributeList = list;
     si.StartupInfo.lpDesktop = super::desktop::alternate_desktop().as_ptr().cast_mut();

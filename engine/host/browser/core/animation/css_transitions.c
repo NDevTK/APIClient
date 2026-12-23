@@ -444,6 +444,7 @@ static JSValue ct_start(JSContext *ctx, lxb_dom_element_t *el, const CtLists *l,
     double duration, delay;
     char *text;
 
+    layout_job_told_page();
     CHECK(!JS_IsException(fx), "a CSS transition's effect timing could not be allocated");
     (void)ct_combined(l, i, &duration, &delay);
     DCHECK(factor > 0 && factor <= 1, "a transition was started with a reversing shortening factor outside (0, 1]");

@@ -352,7 +352,8 @@ pub fn counted(n: u64, thing: &str) -> String {
     format!("{n} {thing}{}", if n == 1 { "" } else { "s" })
 }
 
-pub fn parked(p: &ParkedRow) -> Record {
+/// The row of a search that proved nothing, while the solver `works` or once it does not.
+pub fn parked(p: &ParkedRow, works: bool) -> Record {
     let sums = |(t, r), s: &ParkedSearch| (t + s.tried, r + s.reached);
     let (tried, reached) = p.searches.iter().fold((0, 0), sums);
     // What stopped a search that has nothing left to try, first and once however many instances ran it; a policy's
@@ -363,6 +364,9 @@ pub fn parked(p: &ParkedRow) -> Record {
         .filter_map(|s| plain_words::stopped_search(s, &p.search.sink))
         .collect();
     let mut said: Vec<String> = whys.into_iter().collect();
+    if p.searches.iter().any(|s| !s.over) {
+        said.insert(0, plain_words::open_search(works).to_owned());
+    }
     let forced = only_forced(p);
     if let Some(needs) = forced_on(p) {
         let needs = needs.join(", and ");

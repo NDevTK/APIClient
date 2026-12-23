@@ -2484,6 +2484,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
 #include "fixture/scrollahead.h"
+#include "fixture/childunseen.h"
 #include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
@@ -2509,6 +2510,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/identjoin.h"
 #include "fixture/cascfork.h"
 #include "fixture/cascforkview.h"
+#include "fixture/themeclass.h"
 #include "fixture/cascforkjson.h"
 #include "fixture/cascforkderived.h"
 #include "fixture/scrollflex.h"
@@ -2646,6 +2648,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputtests.h"
 #include "fixture/inputpieces.h"
 #include "fixture/inputmaps.h"
+#include "fixture/inputreverse.h"
 #include "fixture/routemessage.h"
 #include "fixture/routelater.h"
 #include "fixture/listraised.h"
@@ -2685,6 +2688,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/personrelay.h"
 #include "fixture/reopen.h"
 #include "fixture/personslow.h"
+#include "fixture/actorder.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
@@ -3186,6 +3190,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/tasetunk.h"
 #include "fixture/cellref.h"
 #include "fixture/ownrun.h"
+#include "fixture/firstvisit.h"
+#include "fixture/pagerun.h"
 #include "fixture/looplen.h"
 #include "fixture/ownsplit.h"
 #if !APICLIENT_DEV
@@ -3329,6 +3335,8 @@ TF_DOCS[] = {
     { "scripterr", HTML_SCRIPTERR },
     { "dwspin", HTML_DWSPIN },
     { "ownrun", HTML_OWNRUN },
+    { "firstvisit", HTML_FIRSTVISIT },
+    { "pagerun", HTML_PAGERUN },
     { "looplen", HTML_LOOPLEN },
     { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
     { "sheetblock", HTML_SHEETBLOCK },
@@ -3465,6 +3473,8 @@ TF_DOCS[] = {
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
     { "scrollahead", HTML_SCROLLAHEAD },
+    { "childunseen", HTML_CHILDUNSEEN },
+    { "childkept", HTML_CHILDKEPT },
     { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
@@ -3504,6 +3514,8 @@ TF_DOCS[] = {
     { "ijcollide", HTML_IJCOLLIDE },
     { "cascfork", HTML_CASCFORK },
     { "cascforkview", HTML_CASCFORKVIEW },
+    { "themeclass", HTML_THEMECLASS },
+    { "themeread", HTML_THEMEREAD },
     { "cascforkjson", HTML_CASCFORKJSON },
     { "cascforkderived", HTML_CASCFORKDERIVED },
     { "scrollflex", HTML_SCROLLFLEX },
@@ -3663,6 +3675,8 @@ TF_DOCS[] = {
     { "reopen", HTML_REOPEN },
     { "personslow", HTML_PERSONSLOW },
     { "personslowrelay", HTML_PERSONSLOWRELAY },
+    { "actorder", HTML_ACTORDER },
+    { "actorderrelay", HTML_ACTORDERRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
@@ -4151,6 +4165,7 @@ TF_DOCS[] = {
     { "inputtests", HTML_INPUTTESTS },
     { "inputpieces", HTML_INPUTPIECES },
     { "inputmaps", HTML_INPUTMAPS },
+    { "inputreverse", HTML_INPUTREVERSE },
     { "routemessage", HTML_ROUTEMESSAGE },
     { "routelater", HTML_ROUTELATER },
     { "listraised", HTML_LISTRAISED },

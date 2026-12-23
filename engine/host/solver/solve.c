@@ -4923,9 +4923,15 @@ static void cand_delivery_fix(Flow *f, const Cand *e)
 {
     DCHECK(f->cand_gn == 0 && f->cand_con == 0 && f->cand_lead == 0 && !f->cand_head,
            "a candidate's delivery was fixed over one it already holds");
-    f->cand_write = (FlowCandWrite){ e->at.frames, e->at.path, e->route, e->end, (int)(e - g_pending) + 1, e->taken,
-                                    e->asks && !e->asks_settled && cand_kind_of(e, f->cand_payload) == CAND_PROBE };
+    f->cand_write = (FlowCandWrite){ e->at.frames, e->at.path, e->route, e->end, (int)(e - g_pending) + 1, e->taken, false };
     for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
+    /* A probe reads the tested components as input_map.h's probe: gates of its record, told by their bytes (cand_install). */
+    for (int i = 0; e->asks && !e->asks_settled && cand_kind_of(e, f->cand_payload) == CAND_PROBE && i < e->asks->n; i++) {
+        char *read = input_probe_read(e->asks->ask[i].lead);
+
+        flow_gate_add(f, e->asks->ask[i].src, read);
+        free(read);
+    }
     for (int i = 0; i < e->nco; i++) flow_cosource_add(f, e->co_src[i]);
     f->cand_lead = e->lead;
     if (e->url_head) {
@@ -5265,10 +5271,25 @@ static void cand_install(Flow *f) {
                            f && !composing ? f->cand_payload : NULL, head, lead);
     concolic_set_deliveries(f && !composing ? f->cand_dsrc : NULL, f && !composing ? f->cand_dval : NULL,
                             f && !composing ? f->cand_dn : 0);
+    /* The gates that are the probe are put last, and the page reads those components as unknowns the probe is the example of. */
+    {
+        int probes = 0;
+
+        for (int i = 0; rc && i < ngate - probes;) {
+            const int last = ngate - 1 - probes;
+            char *s = f->cand_gsrc[i], *v = f->cand_gval[i];
+
+            if (!input_is_probe(v)) { i++; continue; }
+            f->cand_gsrc[i] = f->cand_gsrc[last]; f->cand_gsrc[last] = s;
+            f->cand_gval[i] = f->cand_gval[last]; f->cand_gval[last] = v;
+            probes++;
+        }
+        ngate -= probes;
+        if (rc) f->cand_write.probes = probes > 0;
+        concolic_set_probed(gsrc ? gsrc + ngate : NULL, probes, probes && f->cand_write.taken == rc->taken ? rc->asks : NULL);
+    }
     concolic_set_gates(gsrc, gval, ghead, ngate);
     concolic_set_cosources(rc ? f->cand_co : NULL, rc ? f->cand_con : 0);
-    /* A probe of the route the tests are of. */
-    concolic_set_probed(rc && !composing && f->cand_write.probes && f->cand_write.taken == rc->taken ? rc->asks : NULL);
     endpoint_suppress(f && f->cand_src ? 1 : 0);
 }
 

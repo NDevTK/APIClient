@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,7 @@ use apiclient_engine::protocol::{
 };
 use apiclient_engine::spill_store::Standing;
 use apiclient_net::{Header, NetProcess};
+use apiclient_sandbox::CodeFile;
 use apiclient_sandbox::pump::{Next, Pump};
 use apiclient_view::identity::Identity;
 use apiclient_window::clipboard::{self, Selection};
@@ -152,7 +154,7 @@ const SANDBOX_PROPAGATES_TO_AUXILIARY: u16 = 1 << 10;
 /// development vehicle starts unsandboxed.
 #[derive(Clone)]
 pub enum EngineBinary {
-    Wasm(Vec<u8>),
+    Wasm(Arc<CodeFile>),
     #[cfg(target_os = "linux")]
     Native(PathBuf),
 }
@@ -177,6 +179,21 @@ impl State {
     fn ended(self) -> bool {
         matches!(self, State::Done | State::Parked | State::Gone)
     }
+}
+
+/// The memory kept free for the page the person sees while its solvers run, for the calls it cannot wait in: a frame's pictures and
+/// their copy, some times over. A choice: a window of 1400 by 825 is 4.4 MiB.
+const PAGE_RESERVE: u64 = 64 << 20;
+
+/// What the solvers did for a page that waits for room (solver_yields).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Yield {
+    /// A process of theirs ended, so there is more now.
+    Freed,
+    /// One is writing its frontier down, and its process ends after that.
+    Waits,
+    /// None of them holds any.
+    None,
 }
 
 /// What an instance rested on as its frontier came to be written down.
@@ -676,6 +693,8 @@ struct Instance {
     /// until a step answers DONE.
     writing: bool,
     /// When its surface document was last read (surface_partial), and whether a step has run since.
+    /// Where the page's own run stands in it, as its last surface document said (solver/engine.h's engine_page_run_json).
+    page_run: serde_json::Value,
     last_partial: Instant,
     /// …and what that read took, composing, decoding and folding it.
     partial_took: Duration,
@@ -694,6 +713,8 @@ struct Instance {
     busy: Option<Instant>,
     /// Its page is left and unloaded, so its frontier is written down and its process ends (end_left).
     ends: bool,
+    /// Its room was taken for a page the person sees (make_room), so it ended before it had run what it could.
+    yielded: bool,
     /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
     close: Close,
     close_until: Option<Instant>,
@@ -3011,6 +3032,7 @@ impl Session {
             parking: false,
             rest: None,
             writing: false,
+            page_run: serde_json::Value::Null,
             last_partial: Instant::now(),
             partial_took: Duration::ZERO,
             partial_owed: false,
@@ -3027,6 +3049,7 @@ impl Session {
             unloaded: false,
             busy: None,
             ends: false,
+            yielded: false,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
             pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
@@ -3224,6 +3247,75 @@ impl Session {
         }
     }
 
+    /// The instances that wait inside their step for memory the platform refused them are given it: the rule is that a page the
+    /// person sees is refused only when nothing else of ours holds any. Its wait stands while a solver gives its room back, and
+    /// what else asks, or asks as the session ends, is given what there is.
+    fn make_room(&mut self, stepping: impl Fn(usize) -> bool) {
+        for i in 0..self.instances.len() {
+            let Some(bytes) = self.instances[i].process.room_wanted() else {
+                continue;
+            };
+            let seen = self.instances[i].observed && !self.instances[i].left && !self.stopping();
+            let mut fits = self.instances[i].process.room_fits(bytes);
+            let mut waits = false;
+            while seen && !fits && !waits {
+                match self.solver_yields(&stepping) {
+                    Yield::Freed => fits = self.instances[i].process.room_fits(bytes),
+                    Yield::Waits => waits = true,
+                    Yield::None => break,
+                }
+            }
+            if waits {
+                continue;
+            }
+            eprintln!(
+                "[host] @ROOM {}",
+                serde_json::json!({"instance": self.instances[i].id.0, "wanted": bytes, "given": fits})
+            );
+            self.instances[i].process.give_room();
+        }
+        // What is asked of the person's page in place, where it cannot wait (process.rs's give_room), finds this much free.
+        let root = self.view.as_ref().and_then(|v| v.root);
+        let page = root.map(|r| &self.instances[self.index_of(r)]);
+        let short = page.is_some_and(|x| {
+            !x.state.ended() && x.process.peer_id().is_some() && !x.process.room_fits(PAGE_RESERVE)
+        });
+        if short && !self.stopping() {
+            let _ = self.solver_yields(&stepping);
+        }
+    }
+
+    /// One step of taking room from the solvers for a page the person sees, one browsing context group after another: those
+    /// behind it first, the oldest first, and its own last. Each writes its frontier down, and its process then ends.
+    ///
+    /// Named residual. Not covered: the solver of the page in view going on once there is room again. Next diff builds: its
+    /// park resumed by end_behind's rule read the other way. Its absence shows as a panel that says the solver is paused beside
+    /// a machine with memory to spare, until the person reloads.
+    fn solver_yields(&mut self, stepping: &impl Fn(usize) -> bool) -> Yield {
+        let live: Vec<usize> = (0..self.instances.len())
+            .filter(|&k| {
+                !self.instances[k].observed && self.instances[k].process.peer_id().is_some()
+            })
+            .collect();
+        let over = |s: &Session, k: usize| s.instances[k].state.ended() && !stepping(k);
+        if let Some(&k) = live.iter().find(|&&k| over(self, k)) {
+            self.end_instance(k);
+            return Yield::Freed;
+        }
+        if live.iter().any(|&k| self.instances[k].ends) {
+            return Yield::Waits;
+        }
+        let first = live.iter().min_by_key(|&&k| (!self.behind(k), k));
+        let Some(group) = first.and_then(|&k| self.reg.group(self.instances[k].id)) else {
+            return Yield::None;
+        };
+        self.end_solving(group);
+        for k in live {
+            self.instances[k].yielded |= self.reg.group(self.instances[k].id) == Some(group);
+        }
+        Yield::Waits
+    }
+
     /// The frontier of every solving instance of `group` is written down from its next step on, for its process to end.
     fn end_solving(&mut self, group: GroupId) {
         for x in &mut self.instances {
@@ -3242,6 +3334,9 @@ impl Session {
             .filter(of)
             .map(|i| self.instances[i].state)
             .collect();
+        let yielded = (0..self.instances.len())
+            .filter(of)
+            .any(|i| self.instances[i].yielded);
         let busy = |x: &Instance| x.busy.is_some_and(|t| t.elapsed() >= LONG_TASK);
         if !self.waiting_trunks.is_empty() {
             Solver::Waiting
@@ -3249,6 +3344,8 @@ impl Session {
             Solver::Running
         } else if own.iter().all(|s| *s == State::Gone) {
             Solver::Stopped
+        } else if yielded {
+            Solver::Paused
         } else if loading || self.instances.iter().any(busy) {
             Solver::Page
         } else {
@@ -3466,8 +3563,9 @@ impl Session {
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
             // nothing else would hand it on.
             self.settle()?;
+            let stepping = |i: usize| out.values().any(|&k| k == i) || pick_of.contains_key(&i);
+            self.make_room(stepping);
             if !self.stopping() && matches!(self.quit, Quit::Idle) {
-                let stepping = |i: usize| out.values().any(|&k| k == i) || pick_of.contains_key(&i);
                 self.end_left(stepping);
                 self.end_behind(stepping);
             }
@@ -4005,7 +4103,8 @@ impl Session {
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
-        let findings = v.panel.findings.fold(feed);
+        let folded = v.panel.findings.fold(feed);
+        let findings = v.panel.findings.solver_works(solver.works(), feed) || folded;
         let page = v.history.current_url();
         let moved = page.is_some_and(|url| v.panel.api.on_page(url));
         let api = v.panel.api.fold(feed) || moved;
@@ -4085,16 +4184,22 @@ impl Session {
                 v.owed.push_front((Some(doc), act));
                 return;
             }
-            // A move is handed once a frame, and only once its instance took the one before it, so neither a fast mouse
-            // nor a busy page grows a queue; an act that follows it lets it go at once, since the page sees both.
-            if let PersonAct::Pointer(p) = &act
-                && p.kind == PointerKind::Move
+            // A move or a wheel is handed only once its instance took the one before it, and a move once a frame, so
+            // neither a fast mouse nor a busy page grows a queue; an act that follows it lets it go at once, since the
+            // page sees both.
+            let gathered = match &act {
+                PersonAct::Pointer(p) if p.kind == PointerKind::Move => Some(true),
+                PersonAct::Wheel { .. } => Some(false),
+                _ => None,
+            };
+            if let Some(moves) = gathered
                 && self.view.as_ref().is_some_and(|v| v.owed.is_empty())
             {
-                let waits = self.named(i, |s| s.instances[i].process.qjs_person_move_waiting());
+                let waits = self.named(i, |s| s.instances[i].process.qjs_person_gathered_waiting());
                 let v = self.view.as_mut().expect("tested above");
+                let early = moves && v.mouse.next_move.is_some_and(|t| t > Instant::now());
                 match waits {
-                    Ok(waits) if waits || v.mouse.next_move.is_some_and(|t| t > Instant::now()) => {
+                    Ok(waits) if waits || early => {
                         v.mouse.held = true;
                         v.owed.push_front((Some(doc), act));
                         return;
@@ -6015,7 +6120,7 @@ impl Session {
         // embedders' pictures (Chromium's surface embedding): the embedder's instance never holds their pixels.
         let mut recompose = false;
         for doc in self.reg.child_documents(at) {
-            let mark = me.process.qjs_paint_serial(Some(&doc))?;
+            let (mark, _) = me.process.qjs_paint_serial(Some(&doc))?;
             if me.painted.get(&doc) == Some(&(mark.serial, mark.content)) {
                 continue;
             }
@@ -6037,7 +6142,7 @@ impl Session {
             // window's frame request carried to the engine as the rendering opportunity, on the person's clock. How
             // its absence would show: a page's requestAnimationFrame loop running as fast as the engine steps rather
             // than at the display's rate.
-            let mark = me.process.qjs_paint_serial(None)?;
+            let (mark, title) = me.process.qjs_paint_serial(None)?;
             let loaded = mark.loaded;
             // The tab loads from the person's navigation until their document is completely loaded (HTML §7.5.8
             // Finishing the loading process, after §13.2.7 The end's load event), as Chromium's spinner does.
@@ -6060,7 +6165,7 @@ impl Session {
                     .insert(String::new(), (mark.serial, mark.content));
                 // The person's own instance runs one world and forks nothing, so its picture is never of a forced
                 // path; it lives while the window is open, so its last frame is read with its timeline standing.
-                let mut p = me.process.qjs_paint()?;
+                let p = me.process.qjs_paint()?;
                 refuse_unless(
                     p.grade != Grade::Forced,
                     "the person's own instance painted a forced world".to_owned(),
@@ -6071,7 +6176,6 @@ impl Session {
                     .expect("the presented instance's page is named");
                 surfaces_of(&self.reg, &self.creating, at, &p, &page)?;
                 if p.framed && p.complete {
-                    let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
                     // The page left stays until the next one has something to show, as Chrome 159.0.8154.112 holds its last
                     // frame, measured, to the first text and for 0.5 s at most. Here the end of the load bounds it and not
                     // a time: a blank page has nothing to act on, and white is no truer of it than the page left.
@@ -6095,17 +6199,20 @@ impl Session {
                         v.last = last;
                         recompose = true;
                     }
-                    // The tab shows the document's title, or its address where it has none.
-                    v.title = title.unwrap_or_default();
-                    let title = match &v.title {
-                        t if t.is_empty() => v.shown.address.clone(),
-                        t => t.clone(),
-                    };
-                    if v.shown.title != title {
-                        v.shown.title = title;
-                        v.show_state();
-                    }
                     v.marked = v.withheld.is_none().then_some(mark.serial);
+                }
+            }
+            // The tab shows the title of the document its page has a frame of, or its address where it has none.
+            if mark.serial != 0 {
+                v.title = serde_json::from_str(&title)
+                    .map_err(|e| EngineFailure(format!("qjs_paint_serial's title: {e}")))?;
+                let title = match &v.title {
+                    t if t.is_empty() => v.shown.address.clone(),
+                    t => t.clone(),
+                };
+                if v.shown.title != title {
+                    v.shown.title = title;
+                    v.show_state();
                 }
             }
             if v.marked == Some(mark.serial)
@@ -6403,11 +6510,19 @@ impl Session {
         let root = self.solving_root() == Some(i);
         let began = Instant::now();
         let me = &mut self.instances[i];
-        let doc = result_members(&me.process.qjs_surface_document()?)?;
+        let mut doc = result_members(&me.process.qjs_surface_document()?)?;
         fold_gaps(&mut self.store, me, &doc)?;
         if !me.observed {
             fold_parked(&mut self.store, me, &doc);
         }
+        me.page_run = doc
+            .get("pageRun")
+            .cloned()
+            .ok_or_else(|| EngineFailure("a surface document states no pageRun".to_owned()))?;
+        if root {
+            state_person_run(&mut doc, &self.instances)?;
+        }
+        let me = &mut self.instances[i];
         if root && let Some(delta) = self.partials.delta(&doc) {
             put_delta(&delta);
         }
@@ -8427,11 +8542,13 @@ impl Session {
             parking: false,
             rest: None,
             writing: false,
+            page_run: serde_json::Value::Null,
             last_partial: Instant::now(),
             partial_took: Duration::ZERO,
             unloaded: false,
             busy: None,
             ends: false,
+            yielded: false,
             partial_owed: false,
             inbox: Vec::new(),
             site,
@@ -8693,6 +8810,23 @@ fn result_members(doc: &[u8]) -> Result<serde_json::Map<String, serde_json::Valu
             "the result document is not JSON: {e}"
         ))),
     }
+}
+
+/// Beside where the page's own run stands in the solving instance whose document is `doc`, where the person's world stands,
+/// which it re-executes: how far behind it is. Null where no world of the person's is open.
+fn state_person_run(
+    doc: &mut serde_json::Map<String, serde_json::Value>,
+    instances: &[Instance],
+) -> Result<(), EngineFailure> {
+    let person = instances
+        .iter()
+        .find(|x| x.observed)
+        .map_or(serde_json::Value::Null, |x| x.page_run.clone());
+    doc.get_mut("pageRun")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or_else(|| EngineFailure("a surface document's pageRun is no object".to_owned()))?
+        .insert("person".to_owned(), person);
+    Ok(())
 }
 
 /// `delta` on stdout as `@RESULTDELTA <json>` (result_delta.rs states the format).
