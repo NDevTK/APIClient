@@ -2929,6 +2929,7 @@ bool flow_row_rank(Flow *f) {
 
     DCHECK((f->row & (FLOW_ROW_ACTS | FLOW_ROW_FRESH | FLOW_ROW_PAST)) && f->at != NULL,
            "a world that is no drive row, or one with no choice left, was ranked as one");
+    if (f->orphan_want) return false;   /* a replay on its way to one recorded choice makes no other */
     f->orphan_seen = g_drives_waiting / FLOW_ROW_WAITING;
     if (f->at->seen != f->orphan_seen) flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
     return f->orphan_seen > was;

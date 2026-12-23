@@ -2527,7 +2527,8 @@ void  flow_set_orphan_seen(Flow *f, int64_t seen);
 #define FLOW_ROW_WAITING 16
 int64_t flow_drives_waiting(void);
 void flow_dispatch_due_set(Flow *f, int due);
-/* Ranks the drive row `f` by them (Flow's `row`). Answers whether that lowered it. */
+/* Ranks the drive row `f` by them (Flow's `row`), but for a replay's, which keeps the rank of the drive it is to be.
+   Answers whether that lowered it. */
 bool flow_row_rank(Flow *f);
 /* …and a drive count a cold restore installed (cold.c's park_member_keep), re-keyed the same way. */
 void  flow_orphan_seen_restored(Flow *f);
