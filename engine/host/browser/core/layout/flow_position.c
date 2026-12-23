@@ -1248,7 +1248,11 @@ bool flow_position_origin_question_run(LayoutQuestion q, LayoutAnswer *a)
     DCHECKF(q.kind == LAYOUT_Q_ORIGIN && el != NULL && q.code == 1u,
             "a border-box origin body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     if (!fp_relative_offset_ask(el) || !fp_border_box_origin_compute(el, &cb, &p)) return false;
-    (void)flow_placement_origin_ask(el, &p, NULL);
+    /* A trial of a scroll container's bars this question asked for may have placed the box, and recorded it. */
+    if (flow_placement_origin_ask(el, &p, NULL)) {
+        a->origin = p;
+        return true;
+    }
     /* CSS 2.2 §9.4.3 "Relative positioning", applied once here because it shifts any placement: "Once a box has
        been laid out according to the normal flow or floated, it may be shifted relative to this position."
        The record carries the shifted point, so descendants inherit the translation through §10.1's second

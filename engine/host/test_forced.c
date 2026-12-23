@@ -2673,6 +2673,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
+#include "fixture/personscroll.h"
 #include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -3623,6 +3624,7 @@ TF_DOCS[] = {
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
+    { "personscroll", HTML_PERSONSCROLL },
     { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },

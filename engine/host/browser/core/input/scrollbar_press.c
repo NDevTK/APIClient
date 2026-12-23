@@ -119,10 +119,12 @@ static void sp_take(JSContext *ctx, const SpHit *h, JSValueConst target, double 
     mouse_pointer_set_fact(ctx, MOUSE_POINTER_SCROLLBAR_AT, (int32_t)floor(scroll * h->set.ratio + 0.5));
 }
 
-/* The scroll position that puts the thumb `offset` device pixels down its track. */
-static double sp_scroll_at(const ScrollbarThumb *t, double offset)
+/* The scroll position the thumb's going `way` device pixels down its track takes one of `scroll` to. */
+static double sp_scroll_at(const ScrollbarThumb *t, double scroll, double way)
 {
-    return (t->start + fmin(fmax(offset, 0.0), t->travel) * t->range / fmax(t->travel, 1.0)) / t->ratio;
+    const double at = scroll * t->ratio + way * t->range / fmax(t->travel, 1.0);
+
+    return fmin(fmax(at, t->start), t->start + t->range) / t->ratio;
 }
 
 static void sp_press(JSContext *ctx, ScrollbarPressRun *r, const SpHit *h, JSValueConst target, const EnginePointer *act)
@@ -141,7 +143,8 @@ static void sp_press(JSContext *ctx, ScrollbarPressRun *r, const SpHit *h, JSVal
     if (p->thumb == 0) return;
     thumb = from + scrollbar_thumb_offset(&b->thumb, scroll);
     if (jumps) {
-        const double to = sp_scroll_at(&b->thumb, floor(h->along) - from - p->thumb / 2);
+        /* ScrollbarController::GetScrollDistanceForAbsoluteJump, by whole pixels of the track. */
+        const double way = h->along - p->thumb / 2.0 - thumb, to = sp_scroll_at(&b->thumb, scroll, copysign(floor(fabs(way) + 0.5), way));
 
         sp_take(ctx, h, target, to);
         sp_begin(r, h, SCROLL_BY_PIXEL, to - scroll);
@@ -156,11 +159,10 @@ static void sp_move(JSContext *ctx, ScrollbarPressRun *r, const SpHit *h)
 {
     const ScrollbarThumb *t = &h->set.bar[h->side].thumb;
     const double way = h->along - mouse_pointer_fact(ctx, MOUSE_POINTER_SCROLLBAR_FROM) / 64.0;
-    double to;
 
     if (!h->set.bar[h->side].shown || t->range <= 0.0 || t->travel <= 0.0) return;
-    to = (mouse_pointer_fact(ctx, MOUSE_POINTER_SCROLLBAR_AT) + way * t->range / t->travel) / t->ratio;
-    sp_begin(r, h, SCROLL_BY_PIXEL, to - sp_scroll(h));
+    sp_begin(r, h, SCROLL_BY_PIXEL,
+             sp_scroll_at(t, mouse_pointer_fact(ctx, MOUSE_POINTER_SCROLLBAR_AT) / t->ratio, way) - sp_scroll(h));
 }
 
 /* `held` is the bar of a drag's move, and 0 for a press. */
