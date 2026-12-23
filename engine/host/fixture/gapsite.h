@@ -2,7 +2,8 @@
    (test_forced.c's `gapSite`) and then fetches, so a release run both records the sites and shows it went on.
    The first construct is crossed twice with the second between, so the rows read a count and a first-reach
    order; the third is a DFAILF, the fourth hands DFAIL a text it composed, and the fifth is a DFAILF_DETAIL
-   crossed under two details, one of them twice. A release document only: a dev
+   crossed under two details, one of them twice. Its style declares a property nothing applies (core/css/css_property_consumer.h),
+   and another at its initial value, which asks for nothing. A release document only: a dev
    build aborts at the first crossing, so TF_DOCS lists it where APICLIENT_DEV is 0.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
@@ -13,7 +14,7 @@
 #endif
 
 static const char HTML_GAPSITE[] =
-    "<!doctype html><html><body>"
+    "<!doctype html><html><head><style>p{dominant-baseline:middle;column-fill:balance}</style></head><body>"
     "<script>"
     "function gapArm() {"
     "  gapSite(0); gapSite(1); gapSite(0);"

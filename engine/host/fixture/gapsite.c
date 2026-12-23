@@ -26,7 +26,8 @@ static void probes_gapsite(const char *js, Probe *tab, int *n) {
     const char *first = tf_gap_row(js, "\"message\":\"" TF_GAP_FIRST "\",\"composed\":false,\"reached\":2}");
     const char *second = tf_gap_row(js, "\"message\":\"" TF_GAP_SECOND "\",\"composed\":false,\"reached\":1}");
     const char *c_why = NULL, *g_why = NULL, *l_why = NULL, *o_why = NULL, *f_why = NULL, *t_why = NULL;
-    const char *d_why = NULL;
+    const char *d_why = NULL, *u_why = NULL;
+    int u_tt = 1;
     int c_tt = 1, g_tt = 1, l_tt = 1, o_tt = 1, f_tt = 1, t_tt = 1, d_tt = 1;
 
     fold_row(&c_tt, &c_why, !!strstr(js, "\"/api/gap-continued\""),
@@ -50,6 +51,8 @@ static void probes_gapsite(const char *js, Probe *tab, int *n) {
                               "\"detailsUnkept\":0}"),
              "the DFAILF_DETAIL construct is not listed once by its format with its three crossings tallied as "
              "`gap` twice and `object-fit` once, in first-reach order");
+    fold_row(&u_tt, &u_why, !!strstr(js, "\"details\":[{\"detail\":\"dominant-baseline\",") && !strstr(js, "\"detail\":\"column-fill\""),
+             "a declaration of a property nothing applies is not listed, or one that asks for its initial value is");
     const Probe rows[] = {
         { "gap-continued", c_tt, "gapArm", SESS_EXPLORE, c_why },
         { "gap-field", g_tt, "gapArm", SESS_EXPLORE, g_why },
@@ -57,6 +60,7 @@ static void probes_gapsite(const char *js, Probe *tab, int *n) {
         { "gap-first-reach-order", o_tt, "gapArm", SESS_EXPLORE, o_why, .gate = "gap-listed-with-count" },
         { "gap-format-identity", f_tt, "gapArm", SESS_EXPLORE, f_why, .gate = "gap-field" },
         { "gap-composed-text", t_tt, "gapArm", SESS_EXPLORE, t_why, .gate = "gap-field" },
+        { "gap-unapplied-property", u_tt, "gapArm", SESS_EXPLORE, u_why, .gate = "gap-field" },
         { "gap-detail-tally", d_tt, "gapArm", SESS_EXPLORE, d_why, .gate = "gap-field" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
