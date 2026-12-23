@@ -61,6 +61,11 @@ static void css_var_selftest(void)
     CHECK(css_var_references("var(--x)"), "a bare var() must be found");
     CHECK(css_var_references("calc(var(--w) * 2)"), "a nested var() must be found");
     CHECK(css_var_references("url(a) var(--x)"), "a var() after a url() must be found");
+    CHECK(css_var_references("var( --x /**/ , var(--y,) )"), "white space, a comment and an empty fallback must be admitted");
+    CHECK(css_var_references("var(--x"), "the end of the value closes a var()");
+    CHECK(!css_var_references("var(x)") && !css_var_references("var()") && !css_var_references("var(--x y)") &&
+              !css_var_references("var(--)") && !css_var_references("var(--x, var(y))"),
+          "a var() whose arguments are not its grammar's makes the value none of a substitution's");
 
     /* §3's two shapes, which is the whole of what this landing claims. */
     tf_var_is("var(--set)", "rgb(1, 2, 3)");

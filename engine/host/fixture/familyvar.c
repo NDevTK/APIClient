@@ -9,7 +9,7 @@ static void probes_familyvar(const char *js, Probe *tab, int *n) {
           "rial%2016px%20normal" },
         { "text", "%22Segoe%20UI%22%7C%22Segoe%20UI%22%7CArial%7C%22sans-serif%22%7C%22a%20%20b%22%7C%22a%20b%22%7C"
           "system-ui%7C%22inherit%22%7Csans-serif%2C%20x%7Cvar(--b)%7CA%2Cvar(%20--b%20%2C%20c)%7Cvar(--b%7"
-          "Ctrue" },
+          "C%7C%7C%7Cvar(--b%2C)true" },
     };
     static char name[COUNTOF(R)][24], addr[COUNTOF(R)][24];
     Probe rows[COUNTOF(R)];

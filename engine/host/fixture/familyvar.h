@@ -19,7 +19,7 @@ static const char HTML_FAMILYVAR[] =
     "fetch('/api/famvar/family?v='+encodeURIComponent(['f1','f2','f3','f4','f5','f6','f7','f8'].map(function(k){var c=getComputedStyle("
     "D.getElementById(k));return c.fontFamily+' '+c.fontSize+' '+c.lineHeight}).join('|')));var d=D.getElementById('f1');"
     "fetch('/api/famvar/text?v='+encodeURIComponent([\"'Segoe UI'\",'Segoe UI',\"'Arial'\",\"'sans-serif'\",\"'a  b'\",'a   b','system-ui',"
-    "\"'inherit'\",'Sans-Serif, x','var(--b)','A,var( --b , c)','var(--b','var(b)'].map(function(v){d.style.fontFamily='';d.style.fontFamily=v;"
+    "\"'inherit'\",'Sans-Serif, x','var(--b)','A,var( --b , c)','var(--b','var(b)','var()','var(--b c)','var(--b,)'].map(function(v){d.style.fontFamily='';d.style.fontFamily=v;"
     "return d.style.fontFamily}).join('|')+CSS.supports('font-family','var(--q)')))</script>"
     TF_CANVAS_INK
     "</body></html>";
