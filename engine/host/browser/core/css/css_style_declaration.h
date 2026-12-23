@@ -11,6 +11,7 @@
 #include <lexbor/dom/dom.h>
 #include "core/css/css_defaulting.h"
 #include "core/css/rule_set.h"
+#include "core/dom/element_table.h"
 #include "quickjs.h"
 
 void cssom_init(JSContext *ctx);
@@ -36,12 +37,16 @@ const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name);
 char *cssom_cascaded_rolled_back(lxb_dom_element_t *el, const char *name, const CssRollback *replaced, unsigned n);
 /* The properties of `el` with a cascaded value, one a call, as css_cascaded_style_next enumerates them. */
 bool cssom_cascaded_next(lxb_dom_element_t *el, uint32_t *at, const char **name);
-/* What a change of an element state a pseudo-class matches on can reach: no style, styles of which no layout question reads
-   the property, or layout. In that order. */
-typedef enum { CSSOM_STATE_NONE = 0, CSSOM_STATE_INK, CSSOM_STATE_LAYOUT } CssomStateEffect;
+/* What a change an author's selectors read can reach: no style, styles of which no layout question reads the property, styles of
+   which one does, or any style of the document. In that order. */
+typedef enum { CSSOM_CHANGE_NONE = 0, CSSOM_CHANGE_INK, CSSOM_CHANGE_LAYOUT, CSSOM_CHANGE_ANY } CssomChangeEffect;
 /* What `state` changing on each of the `n` elements `el` reaches through the author rules of every root the entered layout
-   job's styles were resolved under (core/css/rule_set.h's features). It charges nothing. */
-CssomStateEffect cssom_state_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n);
+   job's styles were resolved under (core/css/rule_set.h's features), and, short of any, which elements: `reached` takes each
+   whose own rules may be others after it. It charges nothing. */
+CssomChangeEffect cssom_state_change_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n, ElementTable *reached);
+/* The same of a write of an attribute of `el`, asked before it is made: the rules that name it or a class it holds at one of the
+   times, and of a `style` its own declarations. */
+CssomChangeEffect cssom_attribute_change_effect(lxb_dom_element_t *el, const RuleAttributeChange *change, ElementTable *reached);
 
 /* The location of the style sheet the declaration that value came from is in, or NULL for an embedded sheet, a style
    attribute and another origin. BORROWED for the current job. */
@@ -64,6 +69,9 @@ bool css_property_value_is_color(const char *name);
    first. With no resting drive innermost and no body running it answers true and the read builds the match in
    place. */
 bool cssom_style_ask(lxb_dom_element_t *el);
+/* The same of every element whose style the entered job made and a restyle let go: a resting drive begins with it
+   (core/layout/layout_job.h). */
+bool cssom_restyled_ask(void);
 /* Whether an author match result is being built, which no other may be inside. */
 bool cssom_match_is_building(void);
 

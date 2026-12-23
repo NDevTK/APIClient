@@ -33,6 +33,9 @@
 #include <lexbor/css/selectors/pseudo_const.h>
 #include <lexbor/dom/dom.h>
 
+#include "core/css/css_property_consumer.h"
+#include "core/dom/element_table.h"
+
 /* The record's storage, owned by a layout job. `elem` is a power-of-two table keyed by element, NULL with
    `elem_cap` 0 before the first entry; `release` frees everything it holds and leaves it empty. */
 struct CpElement;
@@ -48,6 +51,8 @@ typedef struct {
     size_t                   elem_cap, elem_used;
     struct CpDocument       *doc;         /* one slot per document whose colour scheme was asked, owned */
     size_t                   doc_n, doc_cap;
+    lxb_dom_element_t      **restyled;    /* the elements whose styles were made and let go by a restyle, to be asked again, owned */
+    size_t                   restyled_n, restyled_cap;
     struct CssScopeFrames   *scopes;      /* owned: the `@scope` roots of the element matched last (core/css/css_scope.h) */
     const void              *flow;        /* the running flow at the first ask, and its generation then */
     uint64_t                 writes;
@@ -59,7 +64,11 @@ typedef struct {
        out the element's own alone. Next diff builds: a parent's animated value in what its child inherits here. Absence shows
        as: a child with `transition: color` under a parent whose `color` animates starting no transition. */
     bool                     after_change;
+    bool                     contained;   /* a query container's extent was asked, which the styles below it may read */
 } CssCascadeRecord;
+/* Lets go of what the record holds of layout's, whose answers are to be computed again, and keeps the styles. False where a style
+   may have read an answer of layout's. */
+bool css_cascade_record_layout_moved(CssCascadeRecord *r);
 void css_cascade_record_release(CssCascadeRecord *r);
 
 /* Releases the record's completed answers, which RAM pressure sheds (core/layout/layout_job.h's layout_job_shed):
@@ -67,10 +76,14 @@ void css_cascade_record_release(CssCascadeRecord *r);
    shares, and so does a parked build, so a resting build goes on where it stopped. What was completed stays made: the
    asks below answer such a one as the hit after re-deriving it in a residency span (core/timing/thread_work.h). */
 void css_cascade_record_shed(CssCascadeRecord *r);
-/* Lets every element's answers go for good, paid or not, and keeps the sheet sets and the pseudo-elements' records, whose
-   addresses layout's answers name: the inputs of every match moved and the sheets did not. The next ask stamps the
-   record again. */
-void css_cascade_record_restyle(CssCascadeRecord *r);
+/* Lets the answers of `el`, of its pseudo-elements and of everything below it in the flat tree go for good, paid or not, and keeps the sheet sets and the pseudo-elements' records, whose addresses layout's answers
+   name: the inputs of those matches moved and the sheets did not. `stamped` is let go with the write (layout_job_inputs_moved). */
+void css_cascade_record_restyle(CssCascadeRecord *r, lxb_dom_element_t *el);
+/* An element whose style the held record made and a restyle let go, NULL when each was asked again; and that it was. Layout's
+   kept answers were computed from its style, so nothing that reads them asks for it (css_style_declaration.h's
+   cssom_restyled_ask). */
+lxb_dom_element_t *css_cascade_pass_let_go(void);
+void css_cascade_pass_let_go_asked(void);
 /* The same release of `el`'s answers alone, in the held record, by a job that has no more questions of `el`. The caller
    holds nothing borrowed from them. */
 void css_cascade_pass_element_shed(lxb_dom_element_t *el);
@@ -83,8 +96,8 @@ bool css_cascade_pass_match_made(const lxb_dom_element_t *el);
 bool css_cascade_pass_cascaded_made(const lxb_dom_element_t *el);
 
 /* What `el`'s style costs (core/layout/layout_cost.h): the units charged while its author match was built, its ancestors'
-   styles, whose values it inherits, and the sheets of the trees that style it. `price` states its own when its match is first
-   closed, and `priced` whether it was: the units stand, a restyle of an ink state leaving which rules are tested as it was. `owed` answers what of it the running path has not paid for, and holds it as paid; a restyle lets that go. */
+   styles, whose values it inherits, and the sheets of the trees that style it. `price` states its own when its match is closed, and
+   `priced` whether it was since the last restyle: until then the last ones stand, for an answer of layout's the restyle kept. `owed` answers what of it the running path has not paid for, and holds it as paid; a restyle lets that go. */
 void css_cascade_pass_style_price(lxb_dom_element_t *el, uint64_t units);
 bool css_cascade_pass_style_priced(const lxb_dom_element_t *el);
 uint64_t css_cascade_pass_style_owed(lxb_dom_element_t *el);
@@ -110,10 +123,19 @@ void css_cascade_sheets_written(void);
 void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *file, int line);
 #define css_cascade_element_state_written(n) css_cascade_element_state_written_at((n), __FILE__, __LINE__)
 
-/* The same where the change reaches ink alone (core/css/pseudo_state_change.h): the running flow keeps its layout, whose
-   styles are resolved again. */
-void css_cascade_element_ink_state_written_at(const lxb_dom_node_t *n, const char *file, int line);
-#define css_cascade_element_ink_state_written(n) css_cascade_element_ink_state_written_at((n), __FILE__, __LINE__)
+/* The same of a write on `n`, a state's or an attribute's, that reaches the styles of the `reached` elements and of what is below
+   them alone (core/css/pseudo_state_change.h, core/css/attribute_change.h): the running flow keeps every other style, and its
+   layout too where `reach` is ink. */
+void css_cascade_element_reach_written_at(const lxb_dom_node_t *n, const ElementTable *reached, CssPropertyReach reach,
+                                          const char *file, int line);
+#define css_cascade_element_reach_written(n, reached, reach) \
+    css_cascade_element_reach_written_at((n), (reached), (reach), __FILE__, __LINE__)
+
+/* A value the effect stack (core/animation/effect_stack.h) adds to `el`'s cascade is being written, of a property that reaches
+   `reach` (core/css/css_property_consumer.h), and the frame that shows it, where a frame is owed one. A pseudo-element's is its
+   originating element's. */
+void css_cascade_effect_written(lxb_dom_element_t *el, CssPropertyReach reach);
+void css_cascade_effect_shown(lxb_dom_element_t *el, CssPropertyReach reach);
 
 /* The author origin's sheet set for `root` (core/css/css_author_sheets.h), borrowed, opened at its first ask: the caller
    builds on one that is not sealed. */
@@ -178,13 +200,18 @@ bool css_cascade_pass_pseudo_styled(const lxb_dom_element_t *originating, lxb_cs
    container, were asked in the job's current sizing context (core/css/container_selector.h's ask, which holds it
    here), so a read of the style of `el`'s child meets no unanswered layout question. */
 bool css_cascade_pass_containers_held(lxb_dom_element_t *el);
-void css_cascade_pass_containers_hold(lxb_dom_element_t *el);
+void css_cascade_pass_containers_hold(lxb_dom_element_t *el, bool contains);
 
 /* Whether boxes are generated anywhere in `el`'s subtree, as core/dom/element_view.h's element_view_subtree_has_boxes
    derived it from the computed `display` of `el` and every ancestor, a drop-down list box and replaced content above it.
    `held` answers false where the record holds none yet. */
 bool css_cascade_pass_subtree_boxes_held(lxb_dom_element_t *el, bool *out);
 void css_cascade_pass_subtree_boxes_hold(lxb_dom_element_t *el, bool has);
+
+/* The same for CSS 2.1 §10.1's containing block of `el` (core/layout/used_value.c's case and its element, NULL where it has
+   none), a function of the styles of the element and its ancestors and of the tree. */
+bool css_cascade_pass_containing_block_held(lxb_dom_element_t *el, unsigned *which, lxb_dom_element_t **of);
+void css_cascade_pass_containing_block_hold(lxb_dom_element_t *el, unsigned which, lxb_dom_element_t *of);
 
 /* The held computed style record of `el` (core/css/css_computed_style.h), created empty at its first ask and
    borrowed until the record is released; NULL when no record is held. Asking for it is reading `el`'s style

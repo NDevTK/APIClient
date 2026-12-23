@@ -17,6 +17,7 @@
 #include <stdint.h>   /* int64_t: lifetime counts are 64-bit because `long` is 32 bits in wasm */
 #include <lexbor/dom/dom.h>
 
+#include "core/dom/element_table.h"
 #include "quickjs.h"
 #include "solver/world.h"
 #include "solver/fire_target.h"   /* what a candidate flow's fire proves */
@@ -222,7 +223,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, ink_writes) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -230,6 +231,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    sheet_writes: the writes to a style sheet, a rule or a tree's list of sheets (flow_running_sheets_written), which the
      payment for an author sheet set is stamped with.
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
+   ink_writes: the writes to what a document looks like (visual_update.h), which its kept paint is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path.
    forced_at, pinned_at, driven_at: one past the path work at which the path first held each mark a request is judged
@@ -811,9 +813,6 @@ typedef struct Flow {
        answers would declare the frontier stalled while runnable siblings were never asked. Cleared only by an
        event on this member's own register or timeline (flow_clear_host_owed, flow_wake_owed_holding). */
     unsigned char owed;
-    /* It rested on the host when the open park, having written it, made it a stub (engine_park_give_back), whose
-       own `owed` a sale clears. */
-    unsigned char park_owed;
     /* The moment of this timeline's clock, in milliseconds, whose timer or frame it waits for while it is host-owed
        in an instance whose clock is paced (engine.h's engine_pace_clock); 0 while it waits for no moment. Written at
        the rest and read by the host after the step, so it is no path state. */
@@ -2434,7 +2433,7 @@ Flow *flow_worst(const Flow *exclude);
    since a marked flow is out of the pick and a second report means its mark was cleared without an event. */
 void  flow_set_host_owed(Flow *f);
 
-/* How many members have reported themselves host-owed, those a park made stubs of included (`park_owed`). Beside the census's `blocked` (which asks the register),
+/* How many members have reported themselves host-owed. Beside the census's `blocked` (which asks the register),
    a gap means marks are cleared faster than the sweep lays them; equal numbers on a stalled frontier is
    healthy. */
 int   flow_host_owed_count(void);
@@ -2443,8 +2442,6 @@ int   flow_host_owed_count(void);
    weighed it, which a caller comparing its incumbent against the scan's maximum needs; published so that the
    mark keeps one writer rather than being inferred from the step code. */
 int   flow_host_owed(const Flow *f);
-/* The same of a member a park may have made a stub of since. */
-int   flow_stood_owed(const Flow *f);
 
 /* The host answered this flow, so it is askable again. One clear per event, on the flow the event reached: a
  * reply provided into its register, an answer delivered, a record or operation attached to it. Tied to the
@@ -2524,9 +2521,17 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    read with the flow it belongs to. With no flow running (host time: a parse before the first flow, a paint) the write raises
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
-/* The same of an input no answer of layout's reads: the layout the flow keeps stays, its styles let go. */
-void  flow_running_cascade_ink_written(void);
+/* The same of an input that moves the styles of the `reached` elements and of what is below them, which inherits, and no other:
+   those are let go, and the layout the flow keeps stays with the others, its answers let go where `layout` reads them. */
+void  flow_running_cascade_reach_written(const ElementTable *reached, bool layout);
+/* A value of `el`'s effect stack that no answer of layout's reads was written: a layout input, which starts no style change
+   event. The layout the flow keeps stays, and the styles of `el` and of what is below it in the flat tree are let go. */
+void  flow_running_effect_ink_written(lxb_dom_element_t *el);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
+/* The ink of `el` and of what is below it, or of anything where it is NULL, was written (core/rendering/visual_update.h): the
+   paint kept with the running flow's layout is told. The second is the path's count of them, 0 with no flow running. */
+void     flow_running_ink_written(lxb_dom_element_t *el);
+uint64_t flow_running_ink_writes(void);
 /* The slot the running flow keeps its layout in, NULL with no flow running; its layout freed; and a write to what
    layout reads beside the cascade, which counts and frees it. A write to a cascade input frees it too. */
 struct LayoutJob **flow_running_layout(void);
@@ -2927,7 +2932,8 @@ void  flow_orphan_walk_end(JSContext *ctx, Flow *f);
    keeps what its restore reads and the bytes do not hold: its delta's frozen chain, its DOM base, its pin blob,
    its program rows and cursor, and its snapshot references. The end puts a written stub that is not host-owed, and
    every unwritten stub, in the order's index, in a stub class, under the key begin read. */
-void  flow_sale_begin(Flow *f);
+/* `funded` states whether the sale holds the block its allocations come from (engine.c's SALE_STEP). */
+void  flow_sale_begin(Flow *f, bool funded);
 void  flow_sale_end(Flow *f, JSValue stand_ins);
 /* The flow.c halves of a written stub's restore: begin takes it out of the order's index before engine.c reads
    its bulk back, and end makes it resident again, off the written list and back in the index in a resident

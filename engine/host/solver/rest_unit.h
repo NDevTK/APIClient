@@ -85,6 +85,9 @@ typedef enum {
        marks and the layout their geometry reads, which still runs whole inside the offer, so bound (2) is not
        asserted (document_paint.c's residual). */
     REST_UNIT_PAINT_OFFERS,
+    /* One offer of the last whole paint (core/paint/kept_paint.h) a paint of what changed passes over. Cost: a set probe for the
+       offer's element, and for its ancestors where the parent is another than the last offer's. */
+    REST_UNIT_PAINT_KEPT_OFFERS,
     /* A byte of CSSOM build input: a parsed style sheet's rules, at any depth, built into CSSOM §6.4 rule
        objects (core/css/css_rule.h's css_rule_build_sheet_step) by HTML §4.6.8.23's process steps
        (core/html/html_link.c), a unit ending at the rule, or the declaration of a style rule's block, whose

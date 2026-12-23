@@ -823,13 +823,9 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (!painted_frame_shown(ctx, &shown)) return JS_NULL;
     if (held != shown.serial) {
-        const DisplayList *dl = document_paint_list(shown.frame);
-
         raster_surface_free(&out);
         document_paint_raster(shown.frame, shown.scroll, &out, &count);
-        held = shown.serial;
-        for (size_t i = 0; i < dl->n; i++)
-            if (dl->v[i].kind == DISPLAY_MARK_SURFACE) held = 0;
+        held = document_paint_embeds(shown.frame) ? 0 : shown.serial;
     }
     dx = (int)floor(x * dpr);
     dy = (int)floor(y * dpr);
@@ -2405,6 +2401,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framestands.h"
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
+#include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -3348,9 +3345,13 @@ TF_DOCS[] = {
     { "framestands", HTML_FRAMESTANDS },
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
+    { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
+    { "keptanim", HTML_KEPTANIM },
+    { "keptclass", HTML_KEPTCLASS },
+    { "keptcontain", HTML_KEPTCONTAIN },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
@@ -14434,7 +14435,7 @@ TF_UNIT void display_list_surface_selftest(void)
     display_list_append(&dl, &m);
     display_list_seal(&dl);
     raster_surface_init(&s, 60, 60);
-    display_list_raster_embedding(&dl, 1.0, NULL, &SRC, &s, &c);
+    display_list_raster_embedding(&DISPLAY_SEQUENCE_ONE(&dl), 1.0, NULL, &SRC, &s, &c);
     CHECKF(c.marks == dl.n, "@SURFACE counted %zu of %zu marks", c.marks, dl.n);
     tf_surface_expect(&s, 25, 25, 0, 0, 255, "the child's picture is not at its content box");
     tf_surface_expect(&s, 10, 10, 0, 128, 0, "the picture is not clipped to the content edge's curve");
@@ -14482,7 +14483,7 @@ TF_UNIT void display_list_surface_selftest(void)
         m.rect[3].px = 30;
         display_list_append(&dl, &m);
         display_list_seal(&dl);
-        display_list_raster_layers(&dl, 1.0, NULL, &SRC, 0, 0, 60, 60, &layers, &c);
+        display_list_raster_layers(&DISPLAY_SEQUENCE_ONE(&dl), 1.0, NULL, &SRC, 0, 0, 60, 60, &layers, &c);
         CHECKF(layers.n == COUNTOF(WANT) && c.marks == dl.n, "@SURFACE layers: %zu layers for %zu marks (%zu "
                "counted), want %zu", layers.n, dl.n, c.marks, COUNTOF(WANT));
         for (size_t k = 0; k < layers.n; k++)
@@ -22351,7 +22352,11 @@ int main(int argc, char **argv) {
         /* Named residual. Not covered: a person's acts under the replay gate, since a person's world is never parked. Next
            diff builds: a park of that world's one timeline, whose recorded acts the resume performs again. Absence shows
            as: engine/replaygate.mjs scoring no person-world document's resume. */
-        CHECK(cold_residue == NULL, "a document whose run is the person's world was resumed from a park");
+        if (cold_residue != NULL) {
+            printf("NOT ASKED: the document runs as the person's world, which no residue is resumed as\n");
+            fflush(stdout);
+            exit(1);
+        }
         engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
         engine_run_person_world(ctx);
     } else {
@@ -22624,7 +22629,7 @@ int main(int argc, char **argv) {
     for (int i = 0; resumed_doc && flow_at(i); i++) {
         const Flow *f = flow_at(i);
 
-        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_stood_owed(f);
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
     }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&

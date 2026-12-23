@@ -209,3 +209,33 @@ lxb_dom_node_t *flat_tree_covering_next(const lxb_dom_node_t *n, const lxb_dom_n
     }
     return NULL;
 }
+
+static size_t ft_covering_depth(const lxb_dom_node_t *n)
+{
+    size_t d = 0;
+
+    while ((n = flat_tree_covering_parent(n)) != NULL) d++;
+    return d;
+}
+
+bool flat_tree_covering_precedes(const lxb_dom_node_t *a, const lxb_dom_node_t *b)
+{
+    size_t da = ft_covering_depth(a), db = ft_covering_depth(b);
+    const lxb_dom_node_t *n;
+
+    for (; da > db; da--) a = flat_tree_covering_parent(a);
+    for (; db > da; db--) b = flat_tree_covering_parent(b);
+    DCHECK(a != b, "two nodes were ordered of which one is above the other");
+    while (flat_tree_covering_parent(a) != flat_tree_covering_parent(b)) {
+        a = flat_tree_covering_parent(a);
+        b = flat_tree_covering_parent(b);
+        DCHECK(a != NULL && b != NULL, "two nodes were ordered that are in two trees");
+    }
+    /* A node's children in no flat tree come after the others. */
+    if ((flat_tree_parent(a) == NULL) != (flat_tree_parent(b) == NULL)) return flat_tree_parent(a) != NULL;
+    if (flat_tree_parent(a) == NULL)
+        for (n = a->next; n != NULL && n != b; n = n->next) {}
+    else
+        for (n = flat_tree_next_sibling(a); n != NULL && n != b; n = flat_tree_next_sibling(n)) {}
+    return n == b;
+}

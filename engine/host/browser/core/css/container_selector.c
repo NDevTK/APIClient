@@ -137,7 +137,7 @@ bool container_selector_extents_ask(lxb_dom_element_t *el)
         axes = cs_accepted_axes(c);
         ready = (!(axes & CONTAINER_AXIS_HORIZONTAL) || used_value_content_ask(c, false, &px)) &&
                 (!(axes & CONTAINER_AXIS_VERTICAL) || used_value_content_ask(c, true, &px));
-        if (ready) css_cascade_pass_containers_hold(c);
+        if (ready) css_cascade_pass_containers_hold(c, axes != 0);
         n--;
     }
     layout_cost_close_none();

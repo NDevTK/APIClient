@@ -145,6 +145,7 @@ static bool css_tr_will_change(lxb_dom_element_t *el)
                                          "transform-style" };
     size_t i;
 
+    if (css_computed_will_change_is_auto(el)) return false;
     for (i = 0; i < COUNTOF(NAMES); i++)
         if (css_computed_will_change_names(el, NAMES[i])) return true;
     return false;

@@ -431,6 +431,20 @@ int pending_count_kind(JSValueConst reg, int kind)
     return c;
 }
 
+bool pending_kind_host_owed(JSValueConst reg, int kind)
+{
+    const int n = pend_len(reg);
+    bool owed = false;
+
+    for (int i = 0; i < n && !owed; i++) {
+        JSValue e = pending_entry(reg, i);
+
+        owed = pending_get_int(e, PEND_KIND) == kind && pending_entry_host_owed(e);
+        JS_FreeValue(pend_ctx(), e);
+    }
+    return owed;
+}
+
 JSValue pending_entry(JSValueConst reg, int i)
 {
     JSValue e;

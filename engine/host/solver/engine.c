@@ -18644,8 +18644,7 @@ void engine_park_give_back(Flow *f) {
            "a member's state was given back outside a park, before its record was written, or inside another's write");
     if (flow_cold(f)) return;
     JS_GCResidencyBegin(rt);
-    f->park_owed = flow_host_owed(f) != 0;
-    flow_sale_begin(f);
+    flow_sale_begin(f, true);
     stand_ins = pending_stand_ins_take(&f->pending, f->trail_seen);
     flow_release_bulk(ctx, f);
     JS_GCOwe(rt);
@@ -19549,9 +19548,10 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     struct SourceCutLog *delivered;
     long path_len = 0;
 
-    DCHECK(f->started == (path != NULL) && !f->paged,
+    DCHECK((f->started ? path != NULL : path == NULL || decide_blob_answers_only(path)) && !f->paged,
            "an unwritten stub's recorded path and its start mark disagree, or its recipe is already in the park "
-           "document — a stub that ran stands on its chain, and the park writes a member once");
+           "document — a stub that ran stands on its chain, one that did not holds at most its recipe's forced arms, "
+           "and the park writes a member once");
     /* What its stand-ins were answered before its sale or while it was cold is a reply its recorded path took:
        rowed on its trail at its parked coordinate before they go, so its replay's park is answered from the record. */
     engine_trail_arrivals(f);
@@ -19564,9 +19564,8 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     delivered = source_cut_rebuild_hold(f, (int)path_len);
     if (delivered) engine_deliveries_requeue(ctx, f, delivered);
     source_cut_log_free(delivered);
-    if (path) {
-        f->dec_blob = decide_blob_new((void *)decide_blob_seg(path));
-        decide_blob_free(path);
+    if (f->started) {
+        f->dec_blob = decide_blob_rewound(path);
         f->pin_blob = concolic_pins_blob_empty();
     }
     flow_seed(f);
@@ -19677,7 +19676,7 @@ static int engine_sale_release(Flow *tail) {
        owed. An unwritten stub keeps it among its stand-ins, which ask the allocator for nothing, and its rebuild or
        the park rows it at the same reply clock, since a stub does not move. */
     if (tail->sold) engine_trail_arrivals(tail);
-    SALE_STEP(funded, "flow_sale_begin", flow_sale_begin(tail));
+    SALE_STEP(funded, "flow_sale_begin", flow_sale_begin(tail, funded != 0));
     /* The stand-ins before the bulk release frees the register, so each park the stub still owes its replay is
        named by a register that is restored with it. A written stub's bytes name its records, so its stand-ins are
        copies (its sale is funded); an unwritten one's register becomes its stand-ins in place. */

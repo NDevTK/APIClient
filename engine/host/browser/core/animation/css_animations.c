@@ -28,7 +28,6 @@
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
 #include "core/idl_args.h"
-#include "core/layout/layout_job.h"   /* layout_input_written */
 #include "core/realm.h"
 
 static JSRuntime *g_rt;
@@ -161,6 +160,11 @@ static void ca_effect_update(JSContext *ctx, JSValueConst animation, JSValueCons
     JSValue styled = JS_IsObject(held) ? JS_GetPropertyStr(ctx, held, "styled") : JS_UNDEFINED;
     bool changed = false;
 
+    /* The values of the keyframes it had, and below those of the ones it has. */
+    for (size_t i = 0; JS_IsObject(styled) && !changed && i < sizeof CA_FIELD / sizeof CA_FIELD[0]; i++)
+        changed = !ca_field_same(ctx, styled, fx, CA_FIELD[i]);
+    if (changed) animation_effect_written(ctx, animation, false);
+    changed = false;
     for (size_t i = 0; JS_IsObject(styled) && i < sizeof CA_FIELD / sizeof CA_FIELD[0]; i++) {
         const char *f = CA_FIELD[i];
 
@@ -171,7 +175,7 @@ static void ca_effect_update(JSContext *ctx, JSValueConst animation, JSValueCons
     }
     JS_FreeValue(ctx, styled);
     if (!changed) return;
-    layout_input_written();
+    animation_effect_written(ctx, animation, false);
     animation_effect_changed(ctx, animation);
 }
 
@@ -516,7 +520,7 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
             slots = animation_slots(ctx, anim);
             animation_holder_own(ctx, anim, el);
             JS_SetPropertyStr(ctx, slots, "cssName", JS_NewString(ctx, name));
-            layout_input_written();
+            animation_effect_written(ctx, anim, false);
         } else {
             slots = animation_slots(ctx, anim);
             held = JS_GetPropertyStr(ctx, slots, "effect");
@@ -541,8 +545,8 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         JS_SetPropertyStr(ctx, slots, "formerOwner", JS_GetPropertyStr(ctx, slots, "owner"));
         JS_SetPropertyStr(ctx, slots, "owner", JS_NULL);
         JS_FreeValue(ctx, slots);
+        animation_effect_written(ctx, a, false);
         JS_FreeValue(ctx, a);
-        layout_input_written();
     }
     /* The new list without the names that generated nothing, in `animation-name` order; then Level 2 §4.5's
        play state, applied where it is newly running or newly paused. */
