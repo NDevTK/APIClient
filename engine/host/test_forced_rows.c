@@ -1281,6 +1281,19 @@ int s_poc(const char *js, const char *sink, const char *src, const char *poc) {
     return s_entry(js, NULL, sink, src, 1, &key) && !strncmp(key, pat, (size_t)k);
 }
 
+/* The search of `src` at `sink` fired and is no finding: its record states `why` `forced`, a payload beginning with
+   `poc` (NULL for any) and exactly `missing`, the JSON list of what the fire rested on. */
+int s_forced(const char *js, const char *sink, const char *src, const char *poc, const char *missing) {
+    char pat[1024];
+    int k = snprintf(pat, sizeof pat, "\"forcedPoc\":\"%s", poc ? poc : "");
+    int ok = s_field(js, sink, src, "\"why\":\"forced\"") && s_field(js, sink, src, pat);
+
+    CHECK(k > 0 && (size_t)k < sizeof pat, "a forced fire's expected payload did not fit its buffer");
+    k = snprintf(pat, sizeof pat, "\"missing\":%s", missing);
+    CHECK(k > 0 && (size_t)k < sizeof pat, "a forced fire's expected list did not fit its buffer");
+    return ok && s_field(js, sink, src, pat);
+}
+
 
 
 /* The highest @S stage any record for `sink` whose source begins with `prefix` reached, with that record's

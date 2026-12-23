@@ -243,7 +243,7 @@ impl RecordList {
             String::new()
         };
         let h = self.heading_of(key, r);
-        (h, r.server_claim, (by, r.learned), key.clone())
+        (h, r.not_asked, (by, r.learned), key.clone())
     }
 
     /// Whether the person's filter and the attacker's one let `r` stand in the list.
@@ -861,7 +861,7 @@ mod tests {
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
         AddressRoot, ApiRow, AttackerRoots, Domain, Example, FindingDelivery, FindingRow,
-        LeftRequest, Param, ParkedRow, Provenance, RecordClass, Root, Search, Segment,
+        LeftRequest, Param, ParkedRow, Provenance, RecordClass, RequestPart, Root, Search, Segment,
         UrlAuthority, Verification, Witness,
     };
 
@@ -1011,7 +1011,7 @@ mod tests {
     }
 
     /// A finding row, a request finding where `request` states the request that left.
-    fn finding_row(digest: u128, request: Option<LeftRequest>, server_claim: bool) -> Row {
+    fn finding_row(digest: u128, request: Option<LeftRequest>, not_asked: bool) -> Row {
         Row::Finding(Box::new(FindingRow {
             partition: "https://a.test".to_owned(),
             identity: Identity {
@@ -1038,9 +1038,12 @@ mod tests {
             delivery: FindingDelivery::default(),
             pinned_sources: None,
             acts: None,
-            assumes: vec![],
             input_class: vec![],
-            server_claim,
+            not_asked: if not_asked {
+                vec![RequestPart::Path]
+            } else {
+                vec![]
+            },
             attack: "[]".to_owned(),
             recipe_digest: "ab".to_owned(),
             recipe: "00".to_owned(),
@@ -1072,8 +1075,8 @@ mod tests {
         let v = l.view(room(10), &feed, &[]);
         assert_eq!(v.rows.len(), 5, "{:?}", mains(&v));
         assert!(v.rows[0].main.ends_with("Proven (2)"));
-        assert!(!v.rows[1].sub.contains("only if the server"));
-        assert!(v.rows[2].sub.starts_with("only if the server"));
+        assert!(!v.rows[1].sub.contains("the server was not asked"));
+        assert!(v.rows[2].sub.starts_with("the server was not asked"));
         assert!(v.rows[3].main.ends_with("Reached, not proven (1)"));
         assert!(v.rows[3].sub.contains("not mean"));
         assert_eq!(l.count(Section::Proven), (2, 2));
@@ -1570,7 +1573,7 @@ mod tests {
         assert_eq!(sub(&l, 0), format!("each {link}"));
         assert_eq!(sub(&l, 1), "");
         l.filter(&Words::of("server"));
-        assert!(sub(&l, 0).starts_with("each only if the server"));
+        assert!(sub(&l, 0).starts_with("each the server was not asked"));
         l.filter(&Words::default());
         for d in 1..20 {
             feed.remove(&finding_row(d, None, false).key());

@@ -3,11 +3,11 @@
 //! parked rows. It carries no identity, so it never enters the product's novelty. A member of another shape
 //! refuses the entry.
 
-use apiclient_view::surface::{ParkedSearch, PolicyBlock, Search, SenderPin};
+use apiclient_view::surface::{Assumption, Missing, ParkedSearch, PolicyBlock, Search, SenderPin};
 use serde_json::{Map, Value};
 
 use crate::finding_row::delivery;
-use crate::row_json::{Read, array, bool_of, count, object, str_of, text_if};
+use crate::row_json::{Read, array, bool_of, count, object, str_of, text_if, texts};
 
 /// The search `o` names, read before the rest so that a refusal of the rest still names what it refused.
 pub fn search(o: &Map<String, Value>) -> Read<Search> {
@@ -29,11 +29,61 @@ pub fn read(o: &Map<String, Value>) -> Read<ParkedSearch> {
         tried: count(o, "tried")?,
         reached: count(o, "reached")?,
         why: text_if(o, "why")?,
-        missing: text_if(o, "missing")?,
+        missing: missing(o)?,
         sender_demand: sender_demand(o)?,
         policy_blocks: policy_blocks(o)?,
         delivery: delivery(o)?,
     })
+}
+
+/// The kinds of a `missing` entry (solver/attack.h's attack_missing).
+const KINDS: [&str; 11] = [
+    "state",
+    "caller",
+    "peer",
+    "address",
+    "input-arm",
+    "absent-arm",
+    "environment-arm",
+    "held-arm",
+    "unread-arm",
+    "request-failed",
+    "request-answered",
+];
+
+/// solve.h's `missing`: what the least demanding fire rested on, absent where nothing fired and never empty.
+fn missing(o: &Map<String, Value>) -> Read<Vec<Missing>> {
+    let Some(v) = o.get("missing") else {
+        return Ok(vec![]);
+    };
+    let list = array(v, "missing")?;
+    if list.is_empty() {
+        return Err(
+            "`missing` is an empty list: a fire resting on nothing is a finding".to_owned(),
+        );
+    }
+    list.iter()
+        .map(|m| {
+            let m = object(m, "missing")?;
+            let kind = str_of(m, "kind")?;
+            if !KINDS.contains(&kind.as_str()) {
+                return Err(format!(
+                    "`missing.kind` `{kind}` is nothing a fire rests on"
+                ));
+            }
+            let by = m.get("by").map_or(Ok(vec![]), |b| texts(b, "missing.by"))?;
+            if kind != "state" && !by.is_empty() {
+                return Err(format!("`missing.by` states who sets a `{kind}`"));
+            }
+            Ok(Missing {
+                of: Assumption {
+                    kind,
+                    name: str_of(m, "name")?,
+                },
+                by,
+            })
+        })
+        .collect()
 }
 
 /// solve.h's `senderDemand`: absent where no path pinned a sender, and neither it nor a list in it empty.
@@ -150,6 +200,34 @@ mod tests {
         assert_eq!((p.over, p.why.as_deref()), (true, Some("source-encodes")));
         o.insert("search".to_owned(), "done".into());
         assert!(read(&o).is_err());
+    }
+
+    /// A search whose payload ran on a path no attacker takes lists what that rested on; an empty list or a kind the
+    /// engine never spells refuses the entry.
+    #[test]
+    fn a_search_states_what_its_fire_was_missing() {
+        let of = |missing: Value| {
+            let mut o = parked(None);
+            o.insert("missing".to_owned(), missing);
+            read(&o).map(|p| p.missing)
+        };
+        let state = serde_json::json!({"kind": "state", "name": "localStorage[\"k\"]"});
+        let told = of(serde_json::json!([state])).expect("a list");
+        assert_eq!(
+            (told[0].of.kind.as_str(), told[0].of.name.as_str()),
+            ("state", "localStorage[\"k\"]")
+        );
+        assert!(read(&parked(None)).expect("a search").missing.is_empty());
+        let cookie =
+            serde_json::json!([{"kind": "state", "name": "document.cookie", "by": ["plain-http"]}]);
+        assert_eq!(of(cookie).expect("a list")[0].by, ["plain-http"]);
+        for bad in [
+            serde_json::json!([]),
+            serde_json::json!([{"kind": "guess", "name": "x"}]),
+            serde_json::json!([{"kind": "caller", "name": "x", "by": ["plain-http"]}]),
+        ] {
+            assert!(of(bad).is_err());
+        }
     }
 
     /// Each refusal states its directive, its policy and the payload; an entry with no refusal states none, and a

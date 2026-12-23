@@ -464,6 +464,7 @@ enum { S_UNSEEN = 0, S_SEEN, S_SEEDED, S_RAN, S_ARRIVED, S_ESCAPED, S_FIRED };
 int s_stage(const char *js, const char *sink, const char *src);
 int s_field(const char *js, const char *sink, const char *src, const char *needle);
 int s_poc(const char *js, const char *sink, const char *src, const char *poc);
+int s_forced(const char *js, const char *sink, const char *src, const char *poc, const char *missing);
 int s_stage_prefix(const char *js, const char *sink, const char *prefix, char *src, size_t cap);
 int s_nwit(const char *js, const char *sink, const char *src);
 int s_witnessed(const char *js, const char *sink, const char *src, int stage);

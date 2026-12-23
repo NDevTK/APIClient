@@ -12,9 +12,9 @@ use std::sync::Arc;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
 use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
-    AddressRoot, ApiRow, Assumption, Body, BodyContent, Domain, EntryRow, EntryValue,
-    FindingDelivery, FindingRow, InputClass, LeftRequest, ParkedRow, Performer, Proof, Provenance,
-    RecordClass, Root, Row, SenderPin, UrlAuthority, Verification, Witness,
+    AddressRoot, ApiRow, Body, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery,
+    FindingRow, InputClass, LeftRequest, ParkedRow, Performer, Proof, Provenance, RecordClass,
+    Root, Row, SenderPin, UrlAuthority, Verification, Witness,
 };
 
 use crate::conditions;
@@ -276,7 +276,6 @@ fn steps(l: &mut Lines, acts: Option<&str>, attack: Option<&str>) {
                 let who = match s.actor {
                     Actor::Person => "you",
                     Actor::Attacker => "attacker",
-                    Actor::State => "already",
                 };
                 l.field(&format!("{} {who}", k + 1), &s.text);
             }
@@ -863,6 +862,12 @@ fn entry(l: &mut Lines, e: &EntryRow) {
         let from = plain_words::source(&s.name, &e.partition);
         l.field("hands it", &format!("{from}: {v}"));
     }
+    if !e.reached {
+        l.field(
+            "reached",
+            "only where the page does something it did not do on this visit",
+        );
+    }
     // Each path that reached it: the acts that reached it as steps, and the class it held of each source.
     let n = e.paths.len();
     for (k, path) in e.paths.iter().enumerate() {
@@ -1079,7 +1084,10 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
         );
         let why = plain_words::stopped_search(s, &p.search.sink);
         l.opt("stopped by", &why);
-        l.opt("missing", &s.missing);
+        for (k, m) in s.missing.iter().enumerate() {
+            let label = if k == 0 { "it needs" } else { "and" };
+            l.field(label, &plain_words::missing(m, &p.partition));
+        }
         for (k, together) in s.sender_demand.iter().enumerate() {
             l.field(if k == 0 { "needs" } else { "or" }, &senders(together));
         }
@@ -1105,10 +1113,18 @@ fn parked(l: &mut Lines, p: &ParkedRow) {
     }
 }
 
+/// What a finding is, with what no run asked the server.
+fn proven(f: &FindingRow) -> String {
+    match plain_words::parts(&f.not_asked) {
+        None => "Proven".to_owned(),
+        Some(parts) => format!("Proven, the server not asked for that {parts}"),
+    }
+}
+
 /// A finding as a person proves and repeats it: what it is, the address that proves it, who does what, and the way
 /// from the attacker's input to the sink. The engine's own record of it is last.
 fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
-    l.heading("Proven");
+    l.heading(&proven(f));
     l.toned("", &finding_sentence(f), Tone::Attacker);
     l.field(
         "how",
@@ -1117,12 +1133,7 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
     if let Some((said, tone)) = run.map(proof_run) {
         l.toned("in your page", said, tone);
     }
-    if f.server_claim {
-        l.field(
-            "only if",
-            "the server sends this page at the address the proof opens",
-        );
-    }
+    l.opt("not asked", &plain_words::not_asked(&f.not_asked));
     l.toned("payload", &f.poc, Tone::Plain);
     l.heading("Steps");
     steps(l, f.acts.as_deref(), Some(&f.attack));
@@ -1131,7 +1142,7 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
     l.toned("input", &words(&f.source), Tone::Attacker);
     l.field("sink", &f.sink);
     l.field("  runs on", &f.fires_on);
-    // What the page checks of an attacker's input, whose value the steps hold (solve.h's `input-not-stated`).
+    // What the page checks of an attacker's input, whose value the steps hold.
     let checked = f.input_class.iter().filter(|i| i.class != InputClass::Any);
     for said in checked.map(|i| words(&i.source)).collect::<BTreeSet<_>>() {
         l.field(
@@ -1139,20 +1150,9 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
             &format!("{said}: the page checks it, so keep it as the steps have it"),
         );
     }
-    if f.assumes.is_empty() {
-        l.field(
-            "needs",
-            "nothing the solver recorded, and it does not yet record everything a proof rests on",
-        );
-    }
-    for (k, x) in f.assumes.iter().enumerate() {
-        let label = if k == 0 { "needs" } else { "and" };
-        l.field(label, &plain_words::assumption(x, &f.partition));
-    }
     if let Some(r) = &f.request {
         left_request(l, r);
     }
-    l.opt("only where", &f.delivery.precondition);
     transform(l, &f.delivery);
     l.engine_record();
     l.field("class", class_name(f.class));
@@ -1289,13 +1289,6 @@ pub fn proof_run(run: ProofRun) -> (&'static str, Tone) {
     }
 }
 
-/// The conditions a run's states make, as what a person does or has. Named residual. Not covered: what the engine does not
-/// state among them (solver/flow.h's flow_priced_each), so an empty list says nothing. Next diff builds: a word for each
-/// kind it comes to state. Absence shows as: a PoC page that names no condition and does not work on a fresh visit.
-fn needed<'a>(states: impl Iterator<Item = &'a Assumption>, origin: &str) -> Vec<String> {
-    conditions::said(states.map(|x| conditions::of_state(x, origin)).collect()).0
-}
-
 /// The witness whose steps show what an attacker does with `a`: one a run verified, or else the one with the fewest.
 fn attacked(a: &ApiRow) -> Option<&Witness> {
     let proven = |w: &&Witness| matches!(w.proof, Some(Proof::Proven { .. }));
@@ -1380,14 +1373,7 @@ fn attack_page(row: &Row, speakers: &[Speaker]) -> Option<String> {
             origin: &f.partition,
             policy: f.delivery.attacker_policy.as_deref(),
             unfired: None,
-            needs: {
-                let mut needs = needed(f.assumes.iter(), &f.partition);
-                if f.server_claim {
-                    needs.push("the server sends this page at the address the steps open".to_owned());
-                }
-                needs.extend(f.delivery.precondition.clone());
-                needs
-            },
+            needs: vec![],
             look: match (&f.request, proof_marker(&f.poc)) {
                 (Some(r), _) => Look::Request(format!(
                     "Look for the request {} {} from the target's page. Your server gets it, and nothing tells this page.",
