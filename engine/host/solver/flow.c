@@ -5543,9 +5543,9 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
  *
  * flow_fork_inherit states the rule for a fork ("a continuation of an active flow enters at that flow's virtual
  * time, never at the system's, or any flow can reset its own virtual clock by splitting"). It is a rule about
- * entering, and this covers the other two entries, each founding a family whose account must be placed: a
- * verification (witness_verify.c) and a rebuilt recipe (cold.c's park_flow_add). An @S candidate is neither: it
- * continues the account of the flow that froze its path (flow_add_on_route) or of its snapshot (engine_cut_arm).
+ * entering, and this covers the other entry, which founds a family whose account must be placed: a rebuilt recipe
+ * (cold.c's park_flow_add). A verification (witness_verify.c) and an @S candidate are no such entry: each continues the
+ * account of the flow whose sighting or path it tries (flow_add_on_route), or of its snapshot (engine_cut_arm).
  *
  * A flow at zero reward and zero silence carries only the optimism bonus, so it would enter at 1.0 against a
  * leader worth hundreds, below the entire backlog, for findings it had no opportunity to make. A copy of the

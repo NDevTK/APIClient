@@ -25,6 +25,7 @@ struct LcNode {
     LayoutCostNode           last;
     const lxb_dom_element_t *last_style;
     bool                     whole, paid;
+    bool                     bars;     /* layout_cost_tells_of_bars */
     uint32_t                 seen;     /* layout_cost_under's walk that met it last */
 };
 
@@ -235,6 +236,14 @@ static void lc_read(LayoutCostNode k, bool aside)
 void layout_cost_read(LayoutCostNode k) { lc_read(k, false); }
 void layout_cost_read_aside(LayoutCostNode k) { lc_read(k, true); }
 
+void layout_cost_tells_of_bars(void)
+{
+    LayoutCosts *c = lc_held();
+    const LayoutCostNode k = c->nscope != 0 ? c->scope[c->nscope - 1].k : 0;
+
+    if (k != 0) lc_node(c, k)->bars = true;
+}
+
 void layout_cost_from_style(lxb_dom_element_t *el)
 {
     LayoutCosts *c = lc_held();
@@ -274,13 +283,14 @@ bool layout_cost_take(uint64_t units)
     return true;
 }
 
-uint64_t layout_cost_under(LayoutCosts *c, LayoutCostNode k)
+uint64_t layout_cost_under(LayoutCosts *c, LayoutCostNode k, bool *bars)
 {
     STATIC_INSTRUMENT static uint32_t g_walk;
     uint64_t sum = 0;
     uint32_t n = 0, e;
 
     g_walk++;
+    *bars = false;
     c->walk = lc_grow(c->walk, n, &c->walk_cap, sizeof *c->walk);
     c->walk[n++] = k;
     lc_node(c, k)->seen = g_walk;
@@ -288,6 +298,7 @@ uint64_t layout_cost_under(LayoutCosts *c, LayoutCostNode k)
         struct LcNode *v = lc_node(c, c->walk[--n]);
 
         sum += v->own;
+        *bars = *bars || v->bars;
         for (e = v->edges; e != 0; e = c->edge[e - 1].next) {
             const LayoutCostNode to = c->edge[e - 1].to;
 

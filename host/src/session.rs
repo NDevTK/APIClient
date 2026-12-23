@@ -1902,6 +1902,10 @@ pub struct Session {
     route_landed: BTreeMap<String, String>,
     /// What each route document seated began from (`route_start`), as digests: the same start is the same run.
     routes_seated: BTreeSet<[u8; 32]>,
+    /// The pages the person's world navigated to or moved its address to, by address, and the last of each instance of that
+    /// world, which the person is on (`page_behind`).
+    person_pages: BTreeSet<String>,
+    person_on: BTreeMap<InstanceId, String>,
     /// The findings' claims about a server that were put to the egress decision, by origin, each with whether it was
     /// refused. None is put to it twice, however its load ended, except a refused one after the person's next grant.
     claims: BTreeMap<(String, Identity), bool>,
@@ -2385,6 +2389,8 @@ impl Session {
             routes_declared: 0,
             route_landed: BTreeMap::new(),
             routes_seated: BTreeSet::new(),
+            person_pages: BTreeSet::new(),
+            person_on: BTreeMap::new(),
             claims: BTreeMap::new(),
             parked_worlds: Vec::new(),
             operations: operations::Table::default(),
@@ -3065,15 +3071,26 @@ impl Session {
         }
     }
 
+    /// Whether the page at `address` is one the person was on and left, or that replaced itself before they could act on it.
+    fn page_behind(&self, address: &str) -> bool {
+        self.person_pages.contains(address)
+            && !self
+                .instances
+                .iter()
+                .filter(|x| x.observed && !x.left)
+                .any(|x| self.person_on.get(&x.id).unwrap_or(&x.url) == address)
+    }
+
     /// When solving instance `i` is stepped, against the others: 0 as its frontier is written down, 2 as it solves a page the
     /// person left, else 1. The person's own attention orders these, before Level 1 ranks what stands alike.
     fn stage(&self, i: usize) -> u8 {
         let x = &self.instances[i];
+        let left = self.page_behind(&x.url);
         let visit = self
             .reg
             .group(x.id)
             .is_some_and(|g| self.visits.contains_key(&g));
-        match (x.ends, visit && self.behind(i)) {
+        match (x.ends, left || visit && self.behind(i)) {
             (true, _) => 0,
             (false, false) => 1,
             (false, true) => 2,
@@ -3405,10 +3422,11 @@ impl Session {
                         let mut candidates = of(0);
                         if candidates.is_empty() {
                             candidates = of(1);
-                            candidates.extend(self.route_candidates());
+                            candidates.extend(self.route_candidates(false));
                         }
                         if candidates.is_empty() {
                             candidates = of(2);
+                            candidates.extend(self.route_candidates(true));
                         }
                         match self.level1.pick(&candidates, self.store.profile_size()) {
                             Some(Pick::Step(id)) => Some(self.index_of(id)),
@@ -6854,6 +6872,10 @@ impl Session {
                 pinned: r.pinned == Pinned::Pinned,
             },
         );
+        if self.instances[i].observed && claim.is_none() {
+            self.person_pages.insert(address.clone());
+            self.person_on.insert(self.instances[i].id, address.clone());
+        }
         self.routes_declared += 1;
         self.waiting_routes.insert(
             self.routes_declared,
@@ -6875,7 +6897,8 @@ impl Session {
     /// frontier is not done, waits for it: that instance explores what a second load of the address would. One load of
     /// a site is out at a time, since a document whose load is out is the site's unserved document being served.
     /// None is loaded while the system is short of room (process.rs's room_is_short): one more instance would end another.
-    fn route_candidates(&self) -> Vec<level1::Candidate> {
+    /// `left` asks for the pages the person left, which wait as the instances that solve such pages do (`stage`).
+    fn route_candidates(&self, left: bool) -> Vec<level1::Candidate> {
         if self.stopping() || room_is_short(&self.limits.tier) {
             return Vec::new();
         }
@@ -6894,7 +6917,8 @@ impl Session {
                 (n, r, document)
             })
             .filter(|(_, r, document)| {
-                !loading.contains(&r.site.as_str())
+                self.page_behind(&r.address) == left
+                    && !loading.contains(&r.site.as_str())
                     && !self
                         .instances
                         .iter()
