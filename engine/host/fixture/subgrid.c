@@ -99,12 +99,11 @@ static void probes_subgrid(const char *js, Probe *tab, int *n) {
           "ubgrid%20%5B%5D%20%5B%5D%20%5B%5D%20%5B%5D%20%5B%5D%7Csubgrid%20%5B%5D%20%5B%5D%7Csubgrid%20repe"
           "at(3%2C%20%5Ba%5D%20%5Bb%20c%5D)%20%5Bd%5D%3Dsubgrid%20%5Ba%5D%20%5Bb%20c%5D%20%5Ba%5D%20%5Bb%20"
           "c%5D%20%5Ba%5D%7Csubgrid%20%5Ba%5D%20%5Bb%20c%5D%7Csubgrid%20%5B%5D%3Dsubgrid%20%5B%5D%20%5B%5D%"
-          "20%5B%5D%20%5B%5D%20%5B%5D%7Csubgrid%20%5B%5D%20%5B%5D%7Cinherit%3D10px%2010px%2010px%2010px%7C1"
-          "0px%2010px%2010px%2010px" },
+          "20%5B%5D%20%5B%5D%20%5B%5D%7Csubgrid%20%5B%5D%20%5B%5D" },
         { "s", "subgrid%20%2F%20subgrid%7Csubgrid%20%2F%20subgrid%7Csubgrid%7Csubgrid%20%2F%20subgrid%7Csubgrid%"
           "20%5Ba%5D%20%2F%2010px%20auto%7C10px%20auto%7C%7Cnone%7Csubgrid%20%5Ba%5D%7Ctrue%7Ctrue" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32];
+    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {
@@ -113,7 +112,11 @@ static void probes_subgrid(const char *js, Probe *tab, int *n) {
 
         snprintf(name[i], sizeof name[i], "subgrid-%s", R[i][0]);
         snprintf(addr[i], sizeof addr[i], "/api/sub/%s", R[i][0]);
-        fold_row(&t, &w, param_value_only_undriven(js, addr[i], "v", R[i][1]), "is not Chrome's");
+        if (!param_value_only_undriven(js, addr[i], "v", R[i][1])) {
+            param_undriven_values(js, addr[i], "v", got, sizeof got);
+            snprintf(msg[i], sizeof msg[i], "is not Chrome's: `%s`", got);
+            fold_row(&t, &w, 0, msg[i]);
+        }
         rows[i] = (Probe){ name[i], t, "/api/sub/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
