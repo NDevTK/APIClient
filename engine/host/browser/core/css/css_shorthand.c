@@ -19,6 +19,7 @@
 #include "core/css/css_cursor.h"
 #include "core/css/css_aspect_ratio.h"
 #include "core/css/css_font_settings.h"
+#include "core/css/css_scroll_offset.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_text_size_adjust.h"
 #include "core/css/css_user_select.h"
@@ -236,7 +237,6 @@ bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *
 {
     size_t k = 0;
     double v;
-    char probe[64];
 
     DCHECK(number_n != NULL, "a length component was split with nowhere to put its number's length");
     *number_n = 0;
@@ -244,12 +244,10 @@ bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *
     /* §5.4's other spelling. The `(` is CSS Syntax's own one-character difference between a FUNCTION and an
        IDENT, which is the same test core/css/css_length.c makes at the same fork and for the same reason. */
     if (memchr(w, '(', n) != NULL) {
-        bool ok;
+        char *probe = css_sh_dupn(w, n);
+        bool ok = percentage_too ? css_length_is_length_percentage(probe) : css_length_is_length(probe);
 
-        if (n >= sizeof probe) return false;
-        memcpy(probe, w, n);
-        probe[n] = '\0';
-        ok = percentage_too ? css_length_is_length_percentage(probe) : css_length_is_length(probe);
+        free(probe);
         return ok;
     }
     /* §5.4's split. The exponent's own `e` is why the scan does not simply stop at the first letter: `1e2px`
@@ -271,6 +269,26 @@ bool css_shorthand_length(const char *w, size_t n, bool percentage_too, size_t *
        it is admitted only where the caller's own grammar writes `<length-percentage>`. */
     if (percentage_too && n - k == 1 && w[k] == '%') return true;
     return css_length_is_length_unit(w + k, n - k);
+}
+
+char *css_shorthand_length_specified(const char *w, size_t n, bool percentage_too)
+{
+    char unit[16];
+    size_t k, u;
+    double v;
+
+    if (!css_shorthand_length(w, n, percentage_too, &k)) return NULL;
+    if (k == 0)
+        return css_math_specified_serialize(w, n, percentage_too ? LXB_CSS_MATH_PRODUCTION_LENGTH_PERCENTAGE
+                                                                 : LXB_CSS_MATH_PRODUCTION_LENGTH,
+                                            LXB_CSS_NUMBER_FORM_CSSOM);
+    if (k == n) return css_sh_strdup("0px");
+    if (!css_shorthand_number(w, k, &v)) DFAIL("a length the grammar admitted has a number that does not parse");
+    DCHECK(n - k < sizeof unit, "a CSS length unit is longer than every unit css-values-4 §6 names");
+    for (u = 0; u < n - k && u < sizeof unit - 1; u++)
+        unit[u] = (char)((w[k + u] >= 'A' && w[k + u] <= 'Z') ? w[k + u] - 'A' + 'a' : w[k + u]);
+    unit[u] = '\0';
+    return css_length_serialize_number_in(v, unit, LXB_CSS_NUMBER_FORM_CSSOM);
 }
 
 static bool sh_length_component(const char *w, size_t n, bool percentage_too)
@@ -331,6 +349,18 @@ static const char *const LH_MARGIN_BLOCK[]   = { "margin-block-start",   "margin
 static const char *const LH_MARGIN_INLINE[]  = { "margin-inline-start",  "margin-inline-end"  };
 static const char *const LH_PADDING_BLOCK[]  = { "padding-block-start",  "padding-block-end"  };
 static const char *const LH_PADDING_INLINE[] = { "padding-inline-start", "padding-inline-end" };
+/* css-scroll-snap-1 §4.2's and §5.1's six, each "exactly as the padding property does for its longhands"; the longhands are
+   core/css/css_scroll_offset.h's. */
+static const char *const LH_SCROLL_MARGIN[] = {
+    "scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
+};
+static const char *const LH_SCROLL_MARGIN_BLOCK[]  = { "scroll-margin-block-start",  "scroll-margin-block-end"  };
+static const char *const LH_SCROLL_MARGIN_INLINE[] = { "scroll-margin-inline-start", "scroll-margin-inline-end" };
+static const char *const LH_SCROLL_PADDING[] = {
+    "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
+};
+static const char *const LH_SCROLL_PADDING_BLOCK[]  = { "scroll-padding-block-start",  "scroll-padding-block-end"  };
+static const char *const LH_SCROLL_PADDING_INLINE[] = { "scroll-padding-inline-start", "scroll-padding-inline-end" };
 
 /* Component `w` (`n` bytes) as registry longhand `longhand`'s specified value, numbers in `form`, or NULL where
    its grammar refuses it. A CSS-wide keyword is a whole value (css-cascade-5 §3 "Shorthand Properties") and
@@ -1162,6 +1192,10 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
             { "inset-block", LH_INSET_BLOCK, 2 },         { "inset-inline", LH_INSET_INLINE, 2 },
             { "margin-block", LH_MARGIN_BLOCK, 2 },       { "margin-inline", LH_MARGIN_INLINE, 2 },
             { "padding-block", LH_PADDING_BLOCK, 2 },     { "padding-inline", LH_PADDING_INLINE, 2 },
+            { "scroll-margin", LH_SCROLL_MARGIN, 4 },     { "scroll-margin-block", LH_SCROLL_MARGIN_BLOCK, 2 },
+            { "scroll-margin-inline", LH_SCROLL_MARGIN_INLINE, 2 },
+            { "scroll-padding", LH_SCROLL_PADDING, 4 },   { "scroll-padding-block", LH_SCROLL_PADDING_BLOCK, 2 },
+            { "scroll-padding-inline", LH_SCROLL_PADDING_INLINE, 2 },
         };
         const char *const *lh = NULL;
         int m = 0, k, comp;
@@ -1182,7 +1216,8 @@ char *css_shorthand_component(const char *shorthand, const char *value, const ch
             comp = (m == 4) ? SIDE_OF[n][side] : ((side == 1 && n > 1) ? 1 : 0);
             for (k = 0; k < n; k++) {
                 /* A row's longhands share one `Value:` line, so `lh[k]`'s grammar is component k's. */
-                c[k] = registry_component(lh[k], w[k], wl[k], form);
+                c[k] = css_scroll_offset_is(lh[k]) ? css_scroll_offset_component(lh[k], w[k], wl[k])
+                                                   : registry_component(lh[k], w[k], wl[k], form);
                 if (c[k] == NULL) break;
             }
             out = (k == n) ? c[comp] : NULL;
@@ -1291,6 +1326,8 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "touch-action") == 0) return true;
     /* css-scrollbars-1 §2's and css-overflow-3 §5.2's two; core/css/css_scrollbar.h owns their grammars. */
     if (strcmp(longhand, "scrollbar-color") == 0 || strcmp(longhand, "scrollbar-gutter") == 0) return true;
+    /* css-scroll-snap-1's scroll-padding and scroll-margin; core/css/css_scroll_offset.h owns their grammar. */
+    if (css_scroll_offset_is(longhand)) return true;
     /* css-backgrounds-3 §6.1's `box-shadow` and css-text-decor-4 §4's `text-shadow`; core/css/css_shadow.h. */
     if (strcmp(longhand, "box-shadow") == 0 || strcmp(longhand, "text-shadow") == 0) return true;
     /* SEVEN OF css-backgrounds-3 §2.10's EIGHT, for the same reason and with the same split: lexbor's registry
@@ -1380,6 +1417,8 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
         kw = css_scrollbar_gutter_specified(value);
         return kw != NULL ? css_sh_strdup(kw) : NULL;
     }
+    if (css_scroll_offset_is(longhand))
+        return css_shorthand_components(value, w, wl, 1) == 1 ? css_scroll_offset_component(longhand, w[0], wl[0]) : NULL;
     if (strcmp(longhand, "box-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_BOX);
     if (strcmp(longhand, "text-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_TEXT);
     /* css-lists-3 §3.3's grammar, AFTER §7.3's keywords, which its `Value:` line does not name. */
@@ -1629,6 +1668,13 @@ static const CssShorthandRow SHORTHANDS[] = {
     /* css-logical-1 §4.4's two rows. */
     { "padding-block", LH_PADDING_BLOCK,  2, CSS_SH_TWO_AXIS,  "3% 4px",          NULL, NULL },
     { "padding-inline", LH_PADDING_INLINE, 2, CSS_SH_TWO_AXIS, "0px 2em",         NULL, NULL },
+    /* css-scroll-snap-1 §5.1's and §4.2's, a negative length being §5.1's alone and `auto` and a percentage §4.2's. */
+    { "scroll-margin", LH_SCROLL_MARGIN,  4, CSS_SH_FOUR_SIDE, "1px -2em 0px 3px", NULL, NULL },
+    { "scroll-margin-block",  LH_SCROLL_MARGIN_BLOCK,  2, CSS_SH_TWO_AXIS, "1px -2em", NULL, NULL },
+    { "scroll-margin-inline", LH_SCROLL_MARGIN_INLINE, 2, CSS_SH_TWO_AXIS, "0px 3px",  NULL, NULL },
+    { "scroll-padding", LH_SCROLL_PADDING, 4, CSS_SH_FOUR_SIDE, "auto 0px 10% 2px", NULL, NULL },
+    { "scroll-padding-block",  LH_SCROLL_PADDING_BLOCK,  2, CSS_SH_TWO_AXIS, "auto 4px", NULL, NULL },
+    { "scroll-padding-inline", LH_SCROLL_PADDING_INLINE, 2, CSS_SH_TWO_AXIS, "3% auto",  NULL, NULL },
     /* CSS Transitions 2 §2.6: every term of one `<single-transition>` away from its initial, in the order the
        specified serialization writes them. */
     { "transition",    CSS_TRANSITION_SHORTHAND_LONGHANDS, CSS_TRANSITION_SHORTHAND_N, CSS_SH_TRANSITION,
@@ -2927,6 +2973,14 @@ bool css_shorthand_complete_for(const char *longhand)
         "aspect-ratio",
         /* Pointer Events 4 §7.1, declared standalone. */
         "touch-action",
+        /* css-scroll-snap-1 §5.1's `scroll-margin`, `scroll-margin-block` and `scroll-margin-inline` and §4.2's three
+           of scroll-padding, in the table above, are the only shorthands over these. */
+        "scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
+        "scroll-margin-block-start", "scroll-margin-block-end",
+        "scroll-margin-inline-start", "scroll-margin-inline-end",
+        "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
+        "scroll-padding-block-start", "scroll-padding-block-end",
+        "scroll-padding-inline-start", "scroll-padding-inline-end",
         /* css-ui-4 §3.1's `outline`, in the table above, is the only shorthand over its three; §3.5's
            outline-offset is declared standalone (§3.1: "The shorthand purposefully omits the outline-offset
            property"). */
