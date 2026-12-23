@@ -60,23 +60,16 @@ static void probes_recordrank(const char *js, Probe *tab, int *n) {
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
     {
-        /* A finding states the state its fired path assumed: the fragment's request behind `__rrUser` fires only
-           on the arm that took the absent global as present. */
+        /* The fragment's request behind `__rrUser` leaves only on the arm that took the absent global as present, so no
+           attacker reaches it: it is learned API and opens no search of the request class. */
         char src[1024] = "";
-        int has = s_rooted_source(js, "request", "location.hash", src, sizeof src);
-        const char *fired_why = NULL, *as_why = NULL;
-        int fired = 1, as = 1;
+        const char *as_why = NULL;
+        int as = 1;
 
-        fold_row(&fired, &fired_why, has && s_stage(js, "request", src) == S_FIRED,
-                 "NOT REACHED: the fragment's request behind `window.__rrUser` did not fire");
-        fold_row(&as, &as_why,
-                 has && s_field(js, "request", src, "\"assumes\":[{\"kind\":\"absent-arm\",\"name\":\"") &&
-                     s_field(js, "request", src, "__rrUser"),
-                 "the finding behind `window.__rrUser` does not state the arm that took the absent global as present");
+        fold_row(&as, &as_why, !s_rooted_source(js, "request", "location.hash", src, sizeof src),
+                 "a request only a forced path sends is searched for as an attacker's");
         const Probe found[] = {
-            { "rr-me-finding-fired", fired, "__rrUser) fetch(location.hash", SESS_EXPLORE, fired_why },
-            { "rr-me-finding-assumes", as, "__rrUser) fetch(location.hash", SESS_EXPLORE, as_why,
-              .gate = "rr-me-finding-fired" },
+            { "rr-me-forced", as, "__rrUser) fetch(location.hash", SESS_EXPLORE, as_why, .gate = "rr-me-assumes" },
         };
         probes_append(tab, n, found, (int)COUNTOF(found));
     }

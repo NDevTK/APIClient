@@ -19,8 +19,8 @@ typedef struct { int *cls; char *acts; char *refused; } EntryPath;
 
 /* The rows in filing order and an open-addressed index of their identities at a load factor of at most one half,
    so a sighting is answered in O(1) expected at any size. A row is its fixed members as JSON text (`head`, the
-   object unclosed) and its paths; `queued` while it changed since the zone's take last reached it. */
-typedef struct { NoveltyId id; char *head; int nsrc; EntryPath *paths; int npaths; int queued; } EntryRow;
+   object unclosed), whether an attacker reaches it (entry_point_note's `reached`, monotone) and its paths; `queued` while it changed since the zone's take last reached it. */
+typedef struct { NoveltyId id; char *head; int nsrc; EntryPath *paths; int npaths; int queued; int reached; } EntryRow;
 static EntryRow *g_rows; static int g_rows_n, g_rows_cap;
 static int *g_queue; static int g_queue_n, g_queue_cap;   /* the rows queued, in queueing order */
 static int *g_index; static int g_index_cap;   /* row index + 1, 0 for an empty slot */
@@ -144,6 +144,7 @@ static char *row_line(const EntryRow *r) {
     char *line;
 
     json_buf_raw(&b, r->head);
+    json_buf_raw(&b, ","); json_buf_key(&b, "reached"); json_buf_raw(&b, r->reached ? "true" : "false");
     json_buf_raw(&b, ","); json_buf_key(&b, "paths"); json_buf_raw(&b, "[");
     for (int p = 0; p < r->npaths; p++) {
         const EntryPath *e = &r->paths[p];
@@ -170,7 +171,7 @@ static char *row_line(const EntryRow *r) {
    (solver/witness_verify.h), with a key naming the entry point and the path, and observed at this note in the
    verifying flow. Its absence shows as an entry point row whose paths state acts and no verification. */
 void entry_point_note(const char *act, uint64_t listener, bool dispatched, const char *origin, EntryBy by,
-                      const EntrySource *src, int n, const int *path, const struct Flow *f, int member) {
+                      const EntrySource *src, int n, bool reached, const int *path, const struct Flow *f, int member) {
     char hex[17];
     const char *fields[2] = { act, hex };
     NoveltyId id;
@@ -181,6 +182,7 @@ void entry_point_note(const char *act, uint64_t listener, bool dispatched, const
     DCHECK(!path == !f && (!f || (f == flow_running() && member >= 0)),
            "an entry point's path was noted without the finishing flow that ran it, or that flow is not running, or "
            "a flow was named at the act");
+    DCHECK(!path || reached, "an entry point's path was noted off a flow no attacker reaches");
     DCHECK((by == ENTRY_BY_ATTACKER) == (strstr(act, "\"kind\":\"message\"") != NULL),
            "an entry point's performer disagrees with its act: the attacker's document performs exactly the "
            "message act, and the victim every other");
@@ -192,6 +194,7 @@ void entry_point_note(const char *act, uint64_t listener, bool dispatched, const
         EntryRow *r = &g_rows[*slot - 1];
 
         DCHECKF(r->nsrc == n, "an entry point was noted with %d sources, and its row states %d", n, r->nsrc);
+        if (reached && !r->reached) { r->reached = 1; row_queue(*slot - 1); }
         if (path && row_path_add(r, path, f, member)) row_queue(*slot - 1);
         if (!path) novelty_credit(NOVELTY_ENTRY, 0);
         return;
@@ -204,7 +207,7 @@ void entry_point_note(const char *act, uint64_t listener, bool dispatched, const
         g_rows = grown;
         g_rows_cap = cap;
     }
-    g_rows[g_rows_n] = (EntryRow){ id, row_json(id, act, listener, origin, by, src, n), n, NULL, 0, 0 };
+    g_rows[g_rows_n] = (EntryRow){ id, row_json(id, act, listener, origin, by, src, n), n, NULL, 0, 0, reached };
     if (path) row_path_add(&g_rows[g_rows_n], path, f, member);
     *slot = ++g_rows_n;
     row_queue(g_rows_n - 1);

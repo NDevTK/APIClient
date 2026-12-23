@@ -144,8 +144,8 @@ static char *message_act(const Flow *f, int k, char **refused, int *unsolved, ch
     return act;
 }
 
-/* How many members of `f`'s chain it has called: a resumed drive's members past its claim have no call yet. */
-static int act_list_called(const Flow *f)
+/* A resumed drive's members past its claim have no call yet. */
+int act_list_called(const Flow *f)
 {
     return !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
 }
