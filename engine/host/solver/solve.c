@@ -396,11 +396,8 @@ typedef struct {
     char **op_log;
     int64_t *op_at, *op_sent;
     int op_n;
-    /* …and the documents it joined with their take clocks (flow.h's `join_log`, `join_at`), taken and released with
-       them (engine_join_route_owed). */
-    uint32_t *join_log;
-    int64_t *join_at;
-    int join_n;
+    /* …and the documents its path was handed (JOURNAL_JOIN), shared and released with them (engine_join_route_owed). */
+    Journal journal;
     /* …and where it performed the person's acts (act_replay_path_share). */
     PersonPath person;
     int cut_seeded;
@@ -2000,11 +1997,7 @@ static void cand_route_logs_free(Cand *e) {
     e->op_at = NULL;
     e->op_sent = NULL;
     e->op_n = 0;
-    free(e->join_log);
-    free(e->join_at);
-    e->join_log = NULL;
-    e->join_at = NULL;
-    e->join_n = 0;
+    journal_release(&e->journal);
     act_replay_path_release(&e->person);
 }
 
@@ -2208,16 +2201,8 @@ static void cand_learn_path(Cand *e) {
                 CHECK(e->op_log[e->op_n] != NULL, "solve: OOM freezing a route's operation log");
             }
         }
-        DCHECK(e->join_log == NULL && e->join_at == NULL && e->join_n == 0,
-               "a search's join log was taken twice for one route");
-        if (f && f->join_log_n) {
-            e->join_log = reclaim_malloc((size_t)f->join_log_n * sizeof *e->join_log);
-            e->join_at = reclaim_malloc((size_t)f->join_log_n * sizeof *e->join_at);
-            CHECK(e->join_log != NULL && e->join_at != NULL, "solve: OOM freezing a route's join log");
-            memcpy(e->join_log, f->join_log, (size_t)f->join_log_n * sizeof *e->join_log);
-            memcpy(e->join_at, f->join_at, (size_t)f->join_log_n * sizeof *e->join_at);
-            e->join_n = f->join_log_n;
-        }
+        DCHECK(journal_n(&e->journal, JOURNAL_JOIN) == 0, "a search's journal was taken twice for one route");
+        if (f) journal_share_kind(&e->journal, &f->journal, JOURNAL_JOIN);
         if (f) act_replay_path_share(&e->person, &f->person, 0);
     }
     /* And the path's length, taken here where the path exists: it is what `runwayArms` reports, and record_sink
@@ -4947,7 +4932,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     if (!why) {
         f = engine_cut_arm(ctx, source_cut_standby(e->cut), e->reinject, e->deliv_log);
         engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
-        engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
+        engine_join_route_owed(f, &e->journal);
         act_replay_route_owed(f, &e->person);
         f->cand_src     = reclaim_strdup(e->src);
         f->cand_payload = reclaim_strdup(payload);
@@ -4969,7 +4954,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_again, e->chain_n,
                            payload);
     engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
-    engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
+    engine_join_route_owed(f, &e->journal);
     act_replay_route_owed(f, &e->person);
     flow_priced_take_route(f, e->route_priced);
     DCHECK_BORN_AS_FORK(e, f);

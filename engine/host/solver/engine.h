@@ -18,6 +18,7 @@
 #include "core/json_buf.h"   /* JsonBuf: engine_sale_census_json writes into the caller's */
 #include "core/loader/script_type.h"   /* ScriptType: which HTML §8.1.4.4 run algorithm runs a row */
 #include "core/timing/task_source.h"   /* TaskSource: the HTML §8.1.7.1 task source, if any, that queued a row */
+#include "solver/journal.h"
 #include "solver/step_unit.h"          /* the arms of flow_step; EngineStepUnitRuns counts per arm */
 #include "solver/step_answer.h"        /* what engine_sched_step answers its host */
 #include "solver/reply_record.h"       /* the words a provide states its answer in */
@@ -1058,22 +1059,20 @@ void engine_perform_rebuilt(struct Flow *f, const char *record, int64_t at, int6
 /* Append a question `f`'s path held queued when its park handed it back (flow.h's `op_back`), as the cold tier read
    it, in queue order. */
 void engine_perform_back_rebuilt(struct Flow *f, const char *record);
-/* A join the cold tier read off `f`'s recipe, naming the joined document `name` (its world-registry name): owed and
-   due at reply clock `at` when `owed` (flow.h's `join_q`), else taken by its path at reply clock `at` (`join_log`),
-   and `taken` when the member is restored and its parked run had laid it. Read in the order the park wrote them. */
-void engine_join_rebuilt(struct Flow *f, const char *name, int64_t at, bool taken, bool owed);
-/* A refusal the cold tier read off `f`'s recipe: its path took the trusted zone's refusal `why` of its park at slot
-   `slot`, whose request was `req` (`method url`; flow.h's `decl_slot`), counted by another build's run when `foreign`. Read in the order the park
-   wrote them. */
-void engine_decline_rebuilt(struct Flow *f, int64_t slot, const char *req, const char *why, bool foreign);
+/* An entry of `f`'s journal as the cold tier read it (solver/journal.h), each kind in the order the park wrote it: a join
+   of the document `name` (its world-registry name) due at reply clock `due`, `taken` where the member is restored past
+   its take; and a refusal `why` of the park at `slot`, whose request was `req` (`method url`), recorded by another
+   build's run when `foreign`. */
+void engine_join_rebuilt(struct Flow *f, const char *name, int64_t due, bool taken);
+void engine_refusal_rebuilt(struct Flow *f, int64_t slot, int64_t due, const char *req, const char *why, bool foreign);
 /* A candidate `f` standing on a route whose path took the operations `log` at the reply clocks `at`, asked at the
    points `sent` (`n` of them, its flow.h `op_log`, `op_at` and `op_sent`): those past what `f` already holds (a cut
    arm holds its snapshot's, a prefix, whose entries past `op_done` its snapshot's replay still owed) are owed to its
    replay. */
 void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *at, const int64_t *sent, int n);
-/* …and the joins that route's path took (`n` documents `docs` at reply clocks `at`, its flow.h `join_log` and
-   `join_at`): those past what `f` already holds leave its queue and are owed to its replay at the route's clock. */
-void engine_join_route_owed(struct Flow *f, const uint32_t *docs, const int64_t *at, int n);
+/* …and the joins that route's path was handed, `route`, in place of `f`'s own of the same documents; one the route never
+   was is taken after them. */
+void engine_join_route_owed(struct Flow *f, const Journal *route);
 /* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
    it left and the deepest program it started are this document's, raised into the row census (the deepest row
    left, the deepest program started) as ENGINE_LEAVE_ROW and the compile raise them for a cursor moved here. */

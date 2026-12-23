@@ -23,6 +23,7 @@
 #include "solver/world.h"
 #include "solver/fire_target.h"   /* what a candidate flow's fire proves */
 #include "solver/pending.h"   /* the replies the host still owes a flow (a JS Array, not a malloc'd list) */
+#include "solver/journal.h"
 #include "solver/dyn_body.h"  /* the program text a flow's sequence holds; shared, because no flow writes it */
 #include "solver/step_unit.h" /* the named arm of flow_step a flow last returned through */
 #include "solver/cow.h"       /* CowWait: a written stub set aside by the pager's chain index */
@@ -833,29 +834,8 @@ typedef struct Flow {
        and on no path that never held it. The park writes them as 'M3' records. Owned, copied at a fork. */
     char **op_back;
     int op_back_n;
-    /* The documents joined to this agent (engine.c's engine_join_document_parse) that this timeline is owed and has not
-       taken, oldest first, each as its world-registry handle, whose name the park writes, beside the point on its
-       reply clock it is due at (engine_reply_due at the join, or at the seed of a timeline minted after it), so a
-       take lands at the first boundary past it on the path whatever the slicing. Owned, copied at a fork. */
-    uint32_t *join_q;
-    int64_t *join_qdue;
-    int join_q_n;
-    /* The joins this path has taken, in take order, each by its document and the reply clock its take stood at: an
-       input of the path, whose take lands an arrival slot keyed by the document's name and the park writes as 'J'
-       records. Entries below `join_done` this run has laid; a rebuild by re-execution sets it to 0 and lays each
-       where its clock and slot stand again. Owned, copied at a fork. */
-    uint32_t *join_log;
-    int64_t *join_at;
-    int join_log_n, join_done;
-    /* The trusted zone's refusals this path took (engine.c's flow_decline_fork), in take order, each by the park
-       slot it answered, that park's request (`method url`) and the zone's reason: an input of the path. A park at a
-       logged slot is a replay's, answered with the logged reason (pending_park_request) and never shown to the zone.
-       The park writes them as 'D' records. Owned, copied at a fork, kept by a rebuild. */
-    int64_t *decl_slot;
-    char **decl_req, **decl_why;
-    int decl_log_n;
-    /* The log holds refusals another build's run took, whose slots count that build's parks (engine_decline_rebuilt). */
-    bool decl_foreign;
+    /* The inputs this path was handed (solver/journal.h), shared by the arms forked after each. */
+    Journal journal;
     };
     /* The bulk (flow_release_bulk). */
     struct {
@@ -1011,6 +991,8 @@ typedef struct Flow {
     /* The path, last in the record: flow.c's flow_path_restart empties it from `path_at` to the end. */
     struct {
     char path_at[0];
+    /* How many of the journal's joins this path has taken (engine.c's flow_join_take), the oldest first. */
+    int joins_taken;
     /* Units of work completed on this flow's prefix: an observation the census publishes (`visMin`/`visMax`,
        how deep a lineage has run), read by no weight term. flow_credit_visit, its only raiser, credits one when a
        step leaves the flow between units, holding neither a program nor a parked continuation (HTML §8.1.4.4
@@ -1191,8 +1173,8 @@ typedef struct Flow {
      * watchers takes one group at a time). Carried by a fork and by the cold record (FLOW_RECORD_SCALARS). */
     int   close_req_asked;
     /* Has this flow changed state that survives a load (engine_note_persistent_write) since the load-again act
-     * was last asked? The act's precondition, cleared on both of its arms when it is asked. Carried by a fork;
-     * not cold-tier state (a replay re-performs the writes). */
+     * was last asked? The act's precondition, cleared on both of its arms when it is asked. Carried by a fork
+     * and by the cold record (FLOW_RECORD_SCALARS). */
     int   persist_wrote;
     /* Has this flow's path rested on something nothing observed? It is the derived/forced discriminator a
      * request this flow builds must declare: the value's bytes are the same either way, so the fact is recorded
