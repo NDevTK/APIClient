@@ -125,7 +125,8 @@ impl AttackPage<'_> {
         }
     }
 
-    /// `part` as a step of the block: `by` (`attacker`, `person` or `server`) and `says`, its sentence. An attacker's holds
+    /// `part` as a step of the block: `by` (`attacker`, `person`, `server`, or `already` for what the browser holds
+    /// before) and `says`, its sentence. An attacker's holds
     /// `open`, an address, with the window's `name` or `in`, `frame`, where it opens in this page's frame, or `post`, the
     /// message, with the path to the frame that takes it (`windows`) and that frame's origin (`to`) where the page opened
     /// does not; a server's its answer. It is for a target opened at `address`, in a frame where one of its messages reaches it
@@ -185,6 +186,7 @@ impl AttackPage<'_> {
                 let by = match said.actor {
                     Actor::Person => "person",
                     Actor::Attacker => "attacker",
+                    Actor::State => "already",
                 };
                 (by, format!("{}.", said.text))
             }
@@ -405,6 +407,17 @@ mod tests {
             poc["steps"][1]["says"],
             "opens https://v.test/p again in a new window."
         );
+        let held = r#"[{"step":"state","source":"document.cookie","value":"a=1","by":["plain-http"]},
+            {"step":"open","address":"https://v.test/p"}]"#;
+        let page = proof(None, Some(held)).page().unwrap();
+        let poc = steps(&page);
+        assert_eq!(poc["steps"][0]["by"], "already");
+        let says = poc["steps"][0]["says"].as_str().unwrap();
+        assert!(
+            says.starts_with("document.cookie must already hold a=1 ("),
+            "{says}"
+        );
+        assert!(page.contains("<meta name=\"referrer\" content=\"no-referrer\">"));
         assert_eq!(proof(Some("not json"), None).page(), None);
     }
 }

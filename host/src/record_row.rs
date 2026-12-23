@@ -241,10 +241,15 @@ pub fn entry(e: &EntryRow) -> Record {
         Performer::Victim => "a person has to do it",
         Performer::Attacker => "another page can do it",
     };
-    let from: Vec<&str> = e.sources.iter().map(|s| s.name.as_str()).collect();
+    let from: BTreeSet<String> = e
+        .sources
+        .iter()
+        .map(|s| plain_words::source(&s.name, &e.origin))
+        .collect();
     let mut said = vec![by.to_owned()];
     if !from.is_empty() {
-        said.push(format!("hands the page {}", from.join(", ")));
+        let from: Vec<String> = from.into_iter().collect();
+        said.push(format!("the page reads {}", from.join(", ")));
     }
     let view = RowView {
         key: RowRef::Row(RowKey::Record(e.partition.clone(), e.identity)),

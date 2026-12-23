@@ -13,8 +13,8 @@ use apiclient_view::body::{Encoding, LeafKind, NodeValue};
 use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
     AddressRoot, ApiRow, Assumption, Body, BodyContent, Domain, EntryRow, EntryValue,
-    FindingDelivery, FindingRow, LeftRequest, ParkedRow, Performer, Proof, Provenance, RecordClass,
-    Root, Row, SenderPin, UrlAuthority, Verification, Witness,
+    FindingDelivery, FindingRow, InputClass, LeftRequest, ParkedRow, Performer, Proof, Provenance,
+    RecordClass, Root, Row, SenderPin, UrlAuthority, Verification, Witness,
 };
 
 use crate::conditions;
@@ -1131,9 +1131,13 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
     l.toned("input", &words(&f.source), Tone::Attacker);
     l.field("sink", &f.sink);
     l.field("  runs on", &f.fires_on);
-    for i in &f.input_class {
-        let needs = plain_words::input(i.class);
-        l.field("  must be", &format!("{}: {needs}", words(&i.source)));
+    // What the page checks of an attacker's input, whose value the steps hold (solve.h's `input-not-stated`).
+    let checked = f.input_class.iter().filter(|i| i.class != InputClass::Any);
+    for said in checked.map(|i| words(&i.source)).collect::<BTreeSet<_>>() {
+        l.field(
+            "  checked",
+            &format!("{said}: the page checks it, so keep it as the steps have it"),
+        );
     }
     if f.assumes.is_empty() {
         l.field(
