@@ -1472,20 +1472,20 @@ static void ev_table_wrapper_px(lxb_dom_element_t *el, CssPx out[4])
 /* One rectangle of `el`'s from the initial containing block's space to client coordinates: §6's step 3's first
    constraint, css-transforms-1 §2's current transformation matrix, maps it ("starting from the viewport
    coordinate system", so before the conversion: a rotation does not commute with it), then CSSOM View §4's
-   scroll position is subtracted. Applied to an element nothing transforms, the matrix is the identity. The
+   scroll position is subtracted, but for a box the viewport holds in place. Applied to an element nothing transforms, the matrix is the identity. The
    scroll containers the box is inside displace it first (core/dom/element_scroll_position.h), which is exact
    when no transform stands between a scroll container and the box. */
 static void ev_client_rect_px(const EvTarget *t, lxb_dom_element_t *el, const CssPx in[4], CssPx out[4])
 {
     CssPx x = in[0], y = in[1], w = in[2], h = in[3];
     double dx, dy;
+    bool scrolls = element_scroll_position_displacement(el, &dx, &dy);
 
-    element_scroll_position_displacement(el, &dx, &dy);
     x = css_px_sub(x, css_px(dx));
     y = css_px_sub(y, css_px(dy));
     ev_map_through_transforms(el, &x, &y, &w, &h);
-    out[0] = css_px_sub(x, css_px(viewport_window_scroll(t->dctx, false)));
-    out[1] = css_px_sub(y, css_px(viewport_window_scroll(t->dctx, true)));
+    out[0] = css_px_sub(x, css_px(scrolls ? viewport_window_scroll(t->dctx, false) : 0.0));
+    out[1] = css_px_sub(y, css_px(scrolls ? viewport_window_scroll(t->dctx, true) : 0.0));
     out[2] = w;
     out[3] = h;
 }
@@ -1499,13 +1499,14 @@ void element_view_layout_point_px(lxb_dom_element_t *el, CssPx x, CssPx y, CssPx
     double dx, dy;
 
     ev_target_of_element(el, &t);
-    x = css_px_add(x, css_px(viewport_window_scroll(t.dctx, false)));
-    y = css_px_add(y, css_px(viewport_window_scroll(t.dctx, true)));
+    if (element_scroll_position_displacement(el, &dx, &dy)) {
+        x = css_px_add(x, css_px(viewport_window_scroll(t.dctx, false)));
+        y = css_px_add(y, css_px(viewport_window_scroll(t.dctx, true)));
+    }
     if (!css_transform_matrix_unmap(css_transform_matrix_current(el), x, y, &out[0], &out[1])) {
         out[0] = x;
         out[1] = y;
     }
-    element_scroll_position_displacement(el, &dx, &dy);
     out[0] = css_px_add(out[0], css_px(dx));
     out[1] = css_px_add(out[1], css_px(dy));
 }

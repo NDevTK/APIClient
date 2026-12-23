@@ -149,9 +149,6 @@ struct LayoutJob {
     size_t              live_at_enter;
     bool                checking;    /* lj_checking */
     LjInputs            inputs;      /* what its answers read, as its last activation ended; meaningful where `left` */
-    uint64_t            scroll_read; /* one more than its path's viewport scrolls when an answer first read where a
-                                        viewport stands, 0 while none has: a step scrolls inside the activation that
-                                        measured the scroll, so the activation's end is no stamp for it */
     bool                left;        /* an activation ended since it was made or restarted */
     uint64_t            takes;       /* how many steps took it from its flow */
     const Flow         *flow;        /* the flow whose step entered it, NULL before its first activation */
@@ -471,8 +468,7 @@ static bool lj_inputs_stand(const LayoutJob *job)
 {
     const LjInputs a = job->inputs, b = lj_inputs_now();
 
-    return a.cascade == b.cascade && a.layout == b.layout && a.task == b.task && a.decisions == b.decisions &&
-           (job->scroll_read == 0 || job->scroll_read == flow_running_viewport_scrolls() + 1);
+    return a.cascade == b.cascade && a.layout == b.layout && a.task == b.task && a.decisions == b.decisions;
 }
 
 /* Whether the running flow may hold a layout between two steps now. */
@@ -540,16 +536,6 @@ void layout_input_written(void)
     flow_running_layout_written();
 }
 
-void layout_viewport_scrolled(void)
-{
-    flow_running_viewport_scrolled();
-}
-
-void layout_job_read_viewport_scroll(void)
-{
-    if (g_entered != NULL && g_entered->scroll_read == 0) g_entered->scroll_read = flow_running_viewport_scrolls() + 1;
-}
-
 void layout_job_enter(LayoutJob *job)
 {
     DCHECK(job != NULL, "no layout job was entered");
@@ -599,9 +585,6 @@ void layout_job_rested(LayoutJob *job)
     DCHECK(!job->decline.undetermined,
            "a layout job rests holding a borrowed decline — its value and strings are valid only until the next "
            "match, so the owning machine calls layout_job_fork before it yields");
-    /* A walk that scrolls one box after another goes on over a layout whose viewport has moved: it measures the next
-       from what it left empty. */
-    if (job->scroll_read != 0 && job->scroll_read != flow_running_viewport_scrolls() + 1) lj_restart(job);
     job->rests++;
     METRIC_ADD(job_rests, 1);
     JS_FlowStepRest();

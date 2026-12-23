@@ -85,9 +85,12 @@ static void es_box_open_element(lxb_dom_element_t *el, JSContext *dctx, EsBox *b
        scrollable overflow area can be viewed) COINCIDES WITH ITS PADDING BOX, and is called the scrollport."
        That is the rectangle §6.1 aligns against, and CSSOM VIEW §2's own scrolling-area table is stated over
        the same two padding edges — one rectangle, one derivation (core/layout/flow_position.h). */
-    element_scroll_position_displacement(el, &dx, &dy);
-    b->lo[ES_X] = css_px_sub(o.x, css_px(dx + viewport_window_scroll(dctx, false)));
-    b->lo[ES_Y] = css_px_sub(o.y, css_px(dy + viewport_window_scroll(dctx, true)));
+    if (element_scroll_position_displacement(el, &dx, &dy)) {
+        dx += viewport_window_scroll(dctx, false);
+        dy += viewport_window_scroll(dctx, true);
+    }
+    b->lo[ES_X] = css_px_sub(o.x, css_px(dx));
+    b->lo[ES_Y] = css_px_sub(o.y, css_px(dy));
     for (a = ES_X; a <= ES_Y; a++) {
         bool vertical = (a == ES_Y);
 

@@ -1692,6 +1692,14 @@ UsedValueAbsCb used_value_abs_containing_block(lxb_dom_element_t *el, lxb_dom_el
     return USED_VALUE_ABS_CB_INITIAL;
 }
 
+bool used_value_fixed_to_viewport(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *anc = NULL;
+
+    return css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED) &&
+           used_value_abs_containing_block(el, &anc) == USED_VALUE_ABS_CB_VIEWPORT;
+}
+
 lxb_dom_element_t *used_value_containing_block(lxb_dom_element_t *el)
 {
     UvCb cb = uv_cb(el);
