@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_transform.h"
 #include "core/css/css_transform_matrix.h"
 #include "core/dom/element_scroll_position.h"
 #include "core/dom/element_view.h"
@@ -289,7 +290,8 @@ static lxb_dom_element_t *ppt_clipping_above(PaintPropertyTreeBuilder *b, lxb_do
 uint32_t paint_property_tree_plane_enter(PaintPropertyTreeBuilder *b, lxb_dom_element_t *el, const char *asker)
 {
     PptPlane *p;
-    DisplayMatrix map;
+    const ElementViewFrame *in;
+    DisplayMatrix matrix;
     DisplayPlace place;
 
     DCHECK(css_transform_paints_apart(el), "a plane was entered of a box no transform lays on one");
@@ -300,10 +302,14 @@ uint32_t paint_property_tree_plane_enter(PaintPropertyTreeBuilder *b, lxb_dom_el
     }
     p = &b->plane[b->plane_n];
     p->outer = ppt_around(b, el, asker).place;
-    element_view_frame_enter(paint_property_tree_frame(b), el, &p->frame, map.m, &map.env, asker);
+    in = paint_property_tree_frame(b);
+    memset(&matrix, 0, sizeof matrix);
+    element_view_frame_enter(in, el, &p->frame, &matrix.map, &matrix.env, asker);
     memset(&place, 0, sizeof place);
     place.parent = p->outer;
-    place.matrix = display_list_add_matrix(b->out, &map);
+    place.matrix = display_list_add_matrix(b->out, &matrix);
+    place.in_3d = in != NULL && in->root == css_parent_element(el) && css_transform_in_3d_context(el) &&
+                  p->outer == b->plane[b->plane_n - 1].place;
     memcpy(place.at, p->frame.corner, sizeof place.at);
     p->place = display_list_add_place(b->out, &place);
     b->plane_n++;

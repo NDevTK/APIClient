@@ -47,8 +47,15 @@ const DisplayMark *display_sequence_next(DisplaySequenceWalk *w);
 /* The scroll positions of list `ref` of those of the whole, the caller's to free; NULL for NULL. */
 double (*display_list_ref_scroll(const DisplayListRef *ref, const double (*scroll)[2]))[2];
 
-/* The map of the plane group mark `m` lays its marks on, NULL for a group of none. */
+/* The map of the plane group mark `m` lays its marks on, NULL for a group of none; and its flat part. */
+const PlaneMap *display_list_plane_map(const DisplayList *dl, const DisplayMark *m);
 const double *display_list_group_map(const DisplayList *dl, const DisplayMark *m);
+/* Whether group mark `m` of `dl` is in one 3D rendering context with `around`, the group of the same list it is in or NULL: its
+   image is not drawn onto that one's, and both are drawn onto what is around the context, by depth.
+   Named residual. Not covered: a plane under a clip of the plane around it, which `overflow: clip` lays and a 3D rendering context
+   keeps; the plane is drawn flat onto that one. Next diff builds: the clip carried through the map. Absence shows as: the faces
+   of a cube in a box of `overflow: clip` painted in tree order. */
+bool display_list_shares_3d(const DisplayList *dl, const DisplayMark *m, const DisplayMark *around);
 /* Whether `m` takes whole pixels to whole pixels at one scale, the answer: a scale by one factor, a mirroring or a quarter turn;
    0 for any other map. */
 double display_matrix_even_scale(const double m[9]);
@@ -91,10 +98,11 @@ bool display_mover_moves_with(const DisplayMover *a, const DisplayMover *b);
 /* What a group's image has to hold: the union of its marks' visual rects (display_mark_visual_rect) where they stand,
    x0, y0, x1, y1 in CSS pixels of the coordinates of its plane, or of its own place where it has none, and the reach of its
    effects; `any` is false where nothing inks, and `unbounded` is set by the canvas, whose area is infinite, and by a plane that
-   crosses the viewer's. */
+   crosses the viewer's. The outermost group of a 3D rendering context, `context`, has what the context's planes show in `shown`,
+   in the coordinates around it, and says the same of that. */
 typedef struct {
-    double rect[4];
-    bool   any, unbounded;
+    double rect[4], shown[4];
+    bool   any, unbounded, context, shown_any, shown_unbounded;
 } DisplayGroupBounds;
 /* The bounds of each group, in the order of the GROUP_BEGIN marks; NULL for a sequence of none. The caller's to free. `stand` is
    display_list_stands's answer for each list. */
