@@ -114,6 +114,7 @@
 #include "check.h"
 #include "solver/pick_ledger.h"   /* the observer of every dispatch and its tenure */
 #include "solver/lineage.h"      /* the requests a tagged member's lineage parks */
+#include "solver/observed_scripts.h"
 #include "solver/observed_world.h"   /* the person's timeline read back as it leaves the thread */
 #include "solver/stretch_census.h"  /* the work between two suspend-point offers, by the pass that retired it */
 #include "solver/static_guard.h"    /* the browser statics are read-only while a step is open */
@@ -15349,6 +15350,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                        "the module row's step 8 was answered for a row that is no module, whose run has not "
                        "returned, or whose checkpoint still holds a microtask");
                 f->module_run = FLOW_MODULE_RUN_NONE;
+                observed_scripts_ended(ctx, flow_dyn_url(f));
                 if (flow_dyn_el(f) && flow_dyn_url(f)) {
                     flow_frame(f) = html_script_load_flow(doc_realm(flow_dyn_doc(f)), flow_dyn_el(f));
                     f->reporting = FLOW_REPORTING_LOAD;
@@ -16765,6 +16767,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                ran to completion, in the number engine.h argues answers "has anything this document loads after
                program i ever been compiled". */
             if (is_program && f->script_i > g_completed) g_completed = f->script_i;
+            if (is_program) observed_scripts_ended(ctx, flow_dyn_url(f));
             /* The step is renamed here, at the only line that knows the resume's outcome: the assignment before
              * JS_FlowResume can say which of §8.1.4.4 "Calling scripts"'s two entries this step took but not what
              * became of the frame, and the frame is what the row is read for. The mid-frame yield above returns
@@ -22371,6 +22374,7 @@ void solver_agent_free(JSContext *ctx)
     /* And the identity set with the tables whose credit sites filed it: an identity left standing would assert
        against the next agent's first mint of the same record. */
     novelty_free();
+    observed_scripts_free();
     /* The page-error console, beside the other emission table and after the whole platform, so its tables' rows
        and its route latch do not outlive the agent. Safe here because every writer is gone, and there are two
        kinds: a flow (`flow_step`, `flow_run_one_job`, a module's rejection reaction), all released by
