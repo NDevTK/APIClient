@@ -4,7 +4,7 @@
  *   no property, an `-internal-` or `alternative_of` row, and a row whose runtime flag is not stable are not.
  * - core/css/css_legacy_name_alias.c's ALIASES: the aliases among them, each with the property it names.
  * - core/animation/css_interpolation.c's INTERPOLABLE: those of them with `interpolable: true`, less
- *   NOT_INTERPOLATED and with JOINED's pairs as one.
+ *   NOT_INTERPOLATED.
  *
  *   node engine/csspropgen.mjs            writes both tables
  *   node engine/csspropgen.mjs --check    exits 1 when a committed table differs from the generated one */
@@ -19,10 +19,6 @@ const fail = (msg) => { throw new Error("[csspropgen] " + msg); };
 /* Properties flagged interpolable that Chrome gives no transition: measured in Chrome 155.0.8059.84 and
    159.0.8154.112, flex-line-count from 1 to 5 under `transition: all 10s` starts none, as orphans does. */
 const NOT_INTERPOLATED = new Set(["flex-line-count"]);
-
-/* A pair of Chrome's longhands that this engine has as the one longhand CSS declares. */
-const JOINED = new Map([["background-position-x", "background-position"], ["background-position-y", "background-position"],
-                        ["-webkit-mask-position-x", "mask-position"], ["-webkit-mask-position-y", "mask-position"]]);
 
 /* A JSON5 text's value, for the JSON5 the two files use: comments, bare keys, single- or double-quoted strings
    without escapes, integers, true, false and null, and trailing commas. */
@@ -88,9 +84,7 @@ function tables(tag) {
   for (const n of NOT_INTERPOLATED)
     if (!rows.some((p) => p.name === n && p.interpolable)) fail("NOT_INTERPOLATED names " + n + ", which is not flagged");
   const aliases = rows.filter((p) => p.alias_for).map((p) => [p.name, p.alias_for]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  const interpolable = names(rows.filter((p) => p.interpolable && !NOT_INTERPOLATED.has(p.name)));
-  for (const n of JOINED.keys()) if (!interpolable.includes(n)) fail("JOINED names " + n + ", which is not interpolated");
-  return { aliases, shipped: names(rows), interpolable: [...new Set(interpolable.map((n) => JOINED.get(n) ?? n))].sort() };
+  return { aliases, shipped: names(rows), interpolable: names(rows.filter((p) => p.interpolable && !NOT_INTERPOLATED.has(p.name))) };
 }
 
 /* The names as a C initializer's lines, filled to 116 columns. */

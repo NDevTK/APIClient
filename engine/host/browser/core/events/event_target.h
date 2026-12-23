@@ -505,8 +505,6 @@ bool event_target_has_listener_for(JSContext *ctx, JSValueConst target, const ch
 bool event_target_path_blocks(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type);
 /* Whether a target on that path holds a live listener for `type` at all. Runs no page code. */
 bool event_target_path_listens(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *type);
-/* The same for the `n` types of `types`, each with the legacy type DOM §2.9 "Dispatching events" invokes it under again. */
-bool event_target_path_listens_any(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *const *types, size_t n);
 /* The type under which `fn` is a live listener on `target`, or NULL; the first match in list order. malloc'd. */
 char *event_target_listener_type_of(JSContext *ctx, JSValueConst target, JSValueConst fn);
 /* Hands each live listener on `target` to `visit` with its type, in the order event_target_listener_type_of

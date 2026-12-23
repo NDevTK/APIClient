@@ -48,8 +48,6 @@ bool css_animations_is(JSContext *ctx, JSValueConst v);
    phase and current iteration compared with the previous frame's, and the events the table names queued on the
    timeline's Document with the owning element as target. Nothing for an animation with no owning element. */
 void css_animations_frame_events(JSContext *ctx, JSValueConst animation);
-/* The same over the last of the frames `animation` went without (animation_skips_frames), whose events nothing heard. */
-void css_animations_frame_skipped(JSContext *ctx, JSValueConst animation);
 /* Appends `ev` (taken), dispatched at `owner`, to the pending animation event queue of `animation`'s document for timing at
    the scheduled event time `elapsed_ms` after the start of its active interval gives (Web Animations §4.4 step 5). */
 void css_animations_queue_event(JSContext *ctx, JSValueConst animation, JSValueConst owner, JSValue ev, double elapsed_ms);
@@ -62,16 +60,8 @@ bool css_animations_owned(JSContext *ctx, JSValueConst animation);
 /* Tree order of two owning elements' nodes, as §2.2 and CSS Transitions Level 2 §4.1 sort by it: negative when
    `a` precedes `b`. */
 int css_animations_tree_order(lxb_dom_node_t *a, lxb_dom_node_t *b);
-/* The same of two animations of one owning element's tree order, by the pseudo-element each owner is. */
-int css_animations_pseudo_order(JSContext *ctx, JSValueConst a, JSValueConst b);
 /* CSS Animations Level 2 §2.2's order between two such animations: tree order of the owning elements, then position in `animation-name`.
    Negative when `a` sorts first. */
 int css_animations_order(JSContext *ctx, JSValueConst a, JSValueConst b);
-
-/* Whether a listener stands on the path of the events `animation`, a CSS animation or transition, fires at its owning element. */
-bool css_animations_heard(JSContext *ctx, JSValueConst animation);
-
-/* Whether `el` is displayed: neither it nor what it is inside is displayed as `none`. */
-bool css_animations_element_displayed(lxb_dom_element_t *el);
 
 #endif

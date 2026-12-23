@@ -132,8 +132,6 @@ void cssom_install(JSContext *ctx, JSValueConst global);
 /* §7.1's ElementCSSInlineStyle `[SameObject, PutForwards=cssText] readonly attribute CSSStyleProperties style`
    — installed by the html layer, because the attribute is HTMLElement's and the object is this component's. */
 void cssom_install_style_attribute(JSContext *ctx, JSValueConst proto);
-/* Whether `el` implements ElementCSSInlineStyle: an HTMLElement, an SVGElement or a MathMLElement. */
-bool cssom_has_inline_style(const lxb_dom_element_t *el);
 /* Declares `name`, a longhand's registry spelling, as `value` in the style attribute of element `el`, as setProperty() does:
    what a user agent's own act writes there (a person's resizing). */
 void cssom_set_inline_property(JSContext *ctx, JSValueConst el, const char *name, const char *value);

@@ -1,5 +1,4 @@
 /* CSS Animations Level 2 §3's keyframes of a `@keyframes` rule. See css_keyframe_effect.h. */
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,12 +8,10 @@
 #include "core/css/css_animation_shorthand.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_defaulting.h"
-#include "core/css/css_easing_function.h"
 #include "core/css/css_logical.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_style_declaration.h"
 #include "core/css/css_var.h"
-#include "core/css/font_size_functions.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
 
@@ -35,7 +32,7 @@ static bool ke_affects_animation(const char *name)
 }
 
 /* A shorthand's expansion also names longhands outside the supported set, which no cascade reads. */
-bool css_keyframe_property_applies(const char *name)
+static bool ke_applies(const char *name)
 {
     return (name[0] == '-' && name[1] == '-') || (cssom_supported_css_property_named(name) != NULL && !ke_affects_animation(name));
 }
@@ -131,7 +128,7 @@ static void ke_block(lxb_dom_element_t *el, KeyframeList *l, double offset, cons
     free(own);
     free(op);
     for (i = 0; i < d->n; i++)
-        if (d->value[i] != NULL && css_keyframe_property_applies(d->name[i])) ke_declare(k, ke_physical(el, d->name[i]), d->value[i]);
+        if (d->value[i] != NULL && ke_applies(d->name[i])) ke_declare(k, ke_physical(el, d->name[i]), d->value[i]);
     ke_override(l);
 }
 
@@ -164,86 +161,4 @@ char *css_keyframe_effect_frames(lxb_dom_element_t *el, const CssRuleKeyframes *
     text = keyframe_list_text(&l);
     keyframe_list_free(&l);
     return text;
-}
-
-/* css-values-4 §6.1.1's font of no element: the initial one. */
-static CssPx ke_initial_metric(void *ctx, CssFontMetric which)
-{
-    (void)which;
-    return css_default_font_size(ctx);
-}
-
-static bool ke_no_container(void *ctx, CssContainerAxis which, bool *vertical, CssPx *out)
-{
-    (void)ctx;
-    (void)which;
-    (void)vertical;
-    (void)out;
-    return false;
-}
-
-char *keyframe_easing_of(JSContext *ctx, const char *text)
-{
-    static const char WS[] = " \t\n\f\r";
-    CssFontMetrics font = { ke_initial_metric, ctx, ke_no_container };
-    CssLengthMathLeaves leaves = { ctx, &font };
-    CssMathResolver res = { css_length_math_leaf, &leaves, ctx };
-    const char *s = text + strspn(text, WS);
-    size_t n = strlen(s);
-    char *specified, *computed;
-
-    while (n > 0 && strchr(WS, s[n - 1]) != NULL) n--;
-    specified = n > 0 ? css_easing_function_specified(s, n) : NULL;
-    if (specified == NULL) return NULL;
-    computed = css_easing_function_computed(&res, specified);
-    free(specified);
-    return computed;
-}
-
-/* The longhands `name` stands for: 1 for a longhand. */
-static unsigned ke_width(const char *name)
-{
-    unsigned n = 1;
-
-    return css_shorthand_longhands(name, &n) != NULL ? n : 1;
-}
-
-void css_keyframes_expand(const KeyframeList *given, KeyframeList *out)
-{
-    size_t i, j, m;
-
-    memset(out, 0, sizeof *out);
-    for (i = 0; i < given->n; i++) {
-        const Keyframe *from = &given->v[i];
-        size_t *order = calloc(from->n / 2 + 1, sizeof *order);
-        Keyframe *k = keyframe_list_add(out, from->offset, from->easing, from->composite);
-
-        CHECK(order != NULL, "a keyframe's shorthands could not be expanded: out of memory");
-        k->automatic = from->automatic;
-        /* The widest shorthand first: what comes later replaces it. */
-        for (j = 0; j < from->n / 2; j++) {
-            for (m = j; m > 0 && ke_width(from->decl[2 * order[m - 1]]) < ke_width(from->decl[2 * j]); m--) order[m] = order[m - 1];
-            order[m] = j;
-        }
-        for (j = 0; j < from->n / 2; j++) {
-            const char *name = from->decl[2 * order[j]], *value = from->decl[2 * order[j] + 1];
-            CssomExactDeclarations d;
-            char *text;
-            size_t n = strlen(name) + strlen(value) + 2;
-
-            if (css_shorthand_longhands(name, &(unsigned){ 0 }) == NULL) {
-                ke_declare(k, name, value);
-                continue;
-            }
-            text = malloc(n);
-            CHECK(text != NULL, "a keyframe's shorthands could not be expanded: out of memory");
-            snprintf(text, n, "%s:%s", name, value);
-            cssom_text_exact_declarations(text, strlen(text), CSSOM_BLOCK_KEYFRAME, &d);
-            for (uint32_t q = 0; q < d.n; q++)
-                if (d.value[q] != NULL && css_keyframe_property_applies(d.name[q])) ke_declare(k, d.name[q], d.value[q]);
-            cssom_exact_declarations_free(&d);
-            free(text);
-        }
-        free(order);
-    }
 }

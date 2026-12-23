@@ -6,7 +6,6 @@
 #include <string.h>
 
 #include "check.h"
-#include "core/animation/css_component_interpolation.h"
 #include "core/animation/css_interpolation.h"
 #include "core/css/css_color_interpolation.h"
 #include "core/css/css_individual_transform.h"
@@ -20,10 +19,11 @@
 static const char *const INTERPOLABLE[] = {
     "-webkit-border-horizontal-spacing", "-webkit-border-vertical-spacing", "-webkit-mask-box-image-outset",
     "-webkit-mask-box-image-slice", "-webkit-mask-box-image-source", "-webkit-mask-box-image-width",
-    "-webkit-perspective-origin-x", "-webkit-perspective-origin-y", "-webkit-text-fill-color",
-    "-webkit-text-stroke-color", "-webkit-transform-origin-x", "-webkit-transform-origin-y",
-    "-webkit-transform-origin-z", "accent-color", "aspect-ratio", "backdrop-filter", "background-color",
-    "background-image", "background-position", "background-size", "baseline-shift", "border-bottom-color",
+    "-webkit-mask-position-x", "-webkit-mask-position-y", "-webkit-perspective-origin-x",
+    "-webkit-perspective-origin-y", "-webkit-text-fill-color", "-webkit-text-stroke-color",
+    "-webkit-transform-origin-x", "-webkit-transform-origin-y", "-webkit-transform-origin-z", "accent-color",
+    "aspect-ratio", "backdrop-filter", "background-color", "background-image", "background-position-x",
+    "background-position-y", "background-size", "baseline-shift", "border-bottom-color",
     "border-bottom-left-radius", "border-bottom-right-radius", "border-bottom-width", "border-image-outset",
     "border-image-slice", "border-image-source", "border-image-width", "border-left-color", "border-left-width",
     "border-right-color", "border-right-width", "border-shape", "border-top-color", "border-top-left-radius",
@@ -36,19 +36,19 @@ static const char *const INTERPOLABLE[] = {
     "flex-shrink", "flood-color", "flood-opacity", "font-palette", "font-size", "font-size-adjust", "font-stretch",
     "font-style", "font-variation-settings", "font-weight", "grid-template-columns", "grid-template-rows", "height",
     "interest-delay-end", "interest-delay-start", "left", "letter-spacing", "lighting-color", "line-height",
-    "list-style-image", "margin-bottom", "margin-left", "margin-right", "margin-top", "mask-position", "mask-size",
-    "math-depth", "max-height", "max-width", "min-height", "min-width", "object-position", "object-view-box",
-    "offset-anchor", "offset-distance", "offset-path", "offset-position", "offset-rotate", "opacity", "order",
-    "orphans", "outline-color", "outline-offset", "outline-width", "padding-bottom", "padding-left",
-    "padding-right", "padding-top", "perspective", "perspective-origin", "r", "reading-order", "right", "rotate",
-    "row-gap", "row-rule-color", "row-rule-inset-cap-end", "row-rule-inset-cap-start",
-    "row-rule-inset-junction-end", "row-rule-inset-junction-start", "row-rule-width", "rx", "ry", "scale",
-    "scrollbar-color", "shape-image-threshold", "shape-margin", "shape-outside", "stop-color", "stop-opacity",
-    "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit", "stroke-opacity", "stroke-width",
-    "tab-size", "text-decoration-color", "text-decoration-inset", "text-decoration-thickness",
-    "text-emphasis-color", "text-indent", "text-shadow", "text-size-adjust", "text-underline-offset", "top",
-    "transform", "transform-origin", "translate", "vertical-align", "visibility", "widows", "width", "word-spacing",
-    "x", "y", "z-index", "zoom",
+    "list-style-image", "margin-bottom", "margin-left", "margin-right", "margin-top", "mask-size", "math-depth",
+    "max-height", "max-width", "min-height", "min-width", "object-position", "object-view-box", "offset-anchor",
+    "offset-distance", "offset-path", "offset-position", "offset-rotate", "opacity", "order", "orphans",
+    "outline-color", "outline-offset", "outline-width", "padding-bottom", "padding-left", "padding-right",
+    "padding-top", "perspective", "perspective-origin", "r", "reading-order", "right", "rotate", "row-gap",
+    "row-rule-color", "row-rule-inset-cap-end", "row-rule-inset-cap-start", "row-rule-inset-junction-end",
+    "row-rule-inset-junction-start", "row-rule-width", "rx", "ry", "scale", "scrollbar-color",
+    "shape-image-threshold", "shape-margin", "shape-outside", "stop-color", "stop-opacity", "stroke",
+    "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit", "stroke-opacity", "stroke-width", "tab-size",
+    "text-decoration-color", "text-decoration-inset", "text-decoration-thickness", "text-emphasis-color",
+    "text-indent", "text-shadow", "text-size-adjust", "text-underline-offset", "top", "transform",
+    "transform-origin", "translate", "vertical-align", "visibility", "widows", "width", "word-spacing", "x", "y",
+    "z-index", "zoom",
 };
 
 _Static_assert(sizeof INTERPOLABLE / sizeof INTERPOLABLE[0] <= 64 * CSS_INTERPOLATION_WORDS,
@@ -67,7 +67,6 @@ typedef enum {
     CI_TEXT_INDENT,  /* css-text-4 §9.1's length, between two with the same keywords */
     CI_TRANSFORM,    /* css-transforms-1 §9 "Interpolation of Transforms" */
     CI_INDIVIDUAL_TRANSFORM,   /* css-transforms-2 §5's translate, rotate and scale, each as its one function */
-    CI_COMPONENTS,   /* a list or pair of components (css_component_interpolation.h) */
     CI_CLIP,         /* css-masking-1 Appendix A's rect(), offset by offset; `auto` is no length */
     CI_UNBUILT       /* a type this file does not build yet, whose pairs flip at the midpoint */
 } CiType;
@@ -121,7 +120,6 @@ static CiType ci_type(const char *property, double *lo, double *hi)
             return CI_NUMBERS[i].type;
         }
     if (strcmp(property, "clip") == 0) return CI_CLIP;
-    if (css_component_interpolation_has(property)) return CI_COMPONENTS;
     id = css_property_id_of(property);
     if (id == CSS_PROPERTY_INVALID) return CI_UNBUILT;
     if (css_property_range(id) == CSS_RANGE_NON_NEGATIVE) *lo = 0;
@@ -191,15 +189,6 @@ static bool ci_length(const char *s, CiLength *out)
         DFAILF("a computed length `%s` is a math function css-values-4 §10.14 \"Combination of Math Functions\" "
                "interpolates as a calculation tree: build that interpolation", s);
     return false;
-}
-
-/* The same of `property`, whose `normal` is no space at all where it is one between letters or words (css-text-4 §8.1 and §8.2): Chrome
-   159.0.8154.112 is at 1px a quarter of the way from it to 4px. */
-static bool ci_length_of(const char *property, const char *s, CiLength *out)
-{
-    const bool space = strcmp(property, "letter-spacing") == 0 || strcmp(property, "word-spacing") == 0;
-
-    return ci_length(space && strcmp(s, "normal") == 0 ? "0px" : s, out);
 }
 
 /* A line height or tab size: a number, or an absolute length (`kind` 1 and 2), or neither (0). */
@@ -353,31 +342,6 @@ static bool ci_color(const char *s, const CssColor *current, CssColor *out, bool
     return ok;
 }
 
-static char *ci_checked(char *s)
-{
-    CHECK(s != NULL, "css interpolation: OOM serializing an interpolated value");
-    return s;
-}
-
-char *css_interpolation_color_at(const char *a, const char *b, double p, const CssColor *current)
-{
-    CssColor ca, cb, r;
-    CssColorInterpolationMethod m = { CSS_COLOR_SPACE_OKLAB, CSS_HUE_SHORTER };
-    CssColorInterpolation ip;
-    char out[CSS_COLOR_FUNCTION_MAX];
-    bool sa, sb;
-
-    if (!ci_color(a, current, &ca, &sa) || !ci_color(b, current, &cb, &sb)) return NULL;
-    /* CSS Color 4 §13.3: Oklab, "however, user agents must handle interpolation between two
-       sRGB-interpolating colors in gamma-encoded sRGB space". */
-    if (sa && sb) m.space = CSS_COLOR_SPACE_SRGB;
-    css_color_interpolation_prepare(ca, cb, &m, &ip);
-    r = css_color_interpolation_at(&ip, p);
-    r = css_color_make(r.space, r.c[0], r.c[1], r.c[2], fmin(fmax(r.a, 0), 1), r.missing, m.space == CSS_COLOR_SPACE_SRGB);
-    css_color_serialize_computed(&r, out);
-    return ci_checked(strdup(out));
-}
-
 bool css_interpolation_merges(JSContext *realm, const char *property, const char *a, const char *b)
 {
     double lo, hi, x, y;
@@ -390,18 +354,11 @@ bool css_interpolation_merges(JSContext *realm, const char *property, const char
     case CI_NONE: return false;
     case CI_NUMBER:
     case CI_INTEGER: return ci_number(a, &x) && ci_number(b, &y);
-    case CI_LENGTH: return ci_length_of(property, a, &la) && ci_length_of(property, b, &lb);
+    case CI_LENGTH: return ci_length(a, &la) && ci_length(b, &lb);
     /* css-text-4 §9.1's `Animation type: by computed value type`, whose keywords do not combine: Chrome
        159.0.8154.112 flips from `0px hanging` to `100px` at the midpoint. */
     case CI_TEXT_INDENT: return ci_text_indent(a, &la, &ka) && ci_text_indent(b, &lb, &kb) && strcmp(ka, kb) == 0;
     case CI_COLOR: return true;
-    case CI_COMPONENTS: {
-        const CssColor any = CSS_COLOR_INIT(CSS_COLOR_SPACE_SRGB, 0, 0, 0, 1, 0, true, "black");
-        char *v = css_component_interpolation_at(property, a, b, 0.5, &any);
-
-        free(v);
-        return v != NULL;
-    }
     case CI_TRANSFORM:
     case CI_INDIVIDUAL_TRANSFORM: {
         char *v = ci_transform_at(realm, property, t, a, b, 0, false, false);
@@ -414,9 +371,9 @@ bool css_interpolation_merges(JSContext *realm, const char *property, const char
     case CI_LINE_HEIGHT:
     case CI_TAB_SIZE: return ci_number_or_px(a, &x) != 0 && ci_number_or_px(a, &x) == ci_number_or_px(b, &y);
     case CI_UNBUILT:
-        /* Named residual. Not covered: a type this file does not build (an image, whose pair Chrome cross-fades, a path, an
-           offset): every pair of it merges, so its transition runs and its events fire, and its value flips at the midpoint.
-           Next diff builds: cross-fade(). Absence shows as: a `background-image` that jumps from one picture to the next. */
+        /* Named residual. Not covered: a type this file does not build (a filter list, a shadow list, an image, a paint, a
+           position, a dash array): every pair of it merges, so its transition runs and its events fire, and its value flips at
+           the midpoint. Next diff builds: those types. Absence shows as: a box-shadow that jumps where Chrome fades it. */
         return true;
     }
     DFAIL("an interpolation type was asked to merge with no arm for it");
@@ -424,6 +381,12 @@ bool css_interpolation_merges(JSContext *realm, const char *property, const char
 }
 
 static double ci_mix(double a, double b, double p) { return (1 - p) * a + p * b; }
+
+static char *ci_checked(char *s)
+{
+    CHECK(s != NULL, "css interpolation: OOM serializing an interpolated value");
+    return s;
+}
 
 static char *ci_length_at(const CiLength *a, const CiLength *b, double p, double lo)
 {
@@ -433,8 +396,6 @@ static char *ci_length_at(const CiLength *a, const CiLength *b, double p, double
        §3.1; any other pair is a calc() whose clamp waits for the used value (§10.12 "Range Checking"). */
     if (!a->has_pct && !b->has_pct) return ci_checked(css_length_serialize_px(fmax(px, lo)));
     if (!a->has_px && !b->has_px) return ci_checked(css_length_serialize_pct(fmax(pct, lo)));
-    /* A length that vanished leaves the percentage alone: Chrome 159.0.8154.112 is at `10%` a quarter of the way from 0px to 40%. */
-    if (px == 0) return ci_checked(css_length_serialize_pct(pct));
     return ci_checked(css_length_serialize_calc(pct, px));
 }
 
@@ -458,8 +419,8 @@ char *css_interpolation_at(JSContext *realm, const char *property, const char *a
     case CI_LENGTH: {
         CiLength la, lb;
 
-        ci_length_of(property, a, &la);
-        ci_length_of(property, b, &lb);
+        ci_length(a, &la);
+        ci_length(b, &lb);
         return ci_length_at(&la, &lb, p, lo);
     }
     case CI_TEXT_INDENT: {
@@ -478,12 +439,24 @@ char *css_interpolation_at(JSContext *realm, const char *property, const char *a
         return out;
     }
     case CI_COLOR: {
-        char *v = css_interpolation_color_at(a, b, p, current);
+        CssColor ca, cb, r;
+        CssColorInterpolationMethod m = { CSS_COLOR_SPACE_OKLAB, CSS_HUE_SHORTER };
+        CssColorInterpolation ip;
+        char out[CSS_COLOR_FUNCTION_MAX];
+        bool sa, sb, ok;
 
-        DCHECKF(v != NULL, "a computed colour `%s` or `%s` does not parse back", a, b);
-        return ci_checked(v);
+        ok = ci_color(a, current, &ca, &sa) && ci_color(b, current, &cb, &sb);
+        DCHECKF(ok, "a computed colour `%s` or `%s` does not parse back", a, b);
+        /* CSS Color 4 §13.3: Oklab, "however, user agents must handle interpolation between two
+           sRGB-interpolating colors in gamma-encoded sRGB space". */
+        if (sa && sb) m.space = CSS_COLOR_SPACE_SRGB;
+        css_color_interpolation_prepare(ca, cb, &m, &ip);
+        r = css_color_interpolation_at(&ip, p);
+        r = css_color_make(r.space, r.c[0], r.c[1], r.c[2], fmin(fmax(r.a, 0), 1), r.missing,
+                           m.space == CSS_COLOR_SPACE_SRGB);
+        css_color_serialize_computed(&r, out);
+        return ci_checked(strdup(out));
     }
-    case CI_COMPONENTS: return ci_checked(css_component_interpolation_at(property, a, b, p, current));
     case CI_TRANSFORM:
     case CI_INDIVIDUAL_TRANSFORM: return ci_transform_at(realm, property, t, a, b, p, false, false);
     case CI_CLIP: {
@@ -542,7 +515,7 @@ char *css_interpolation_add(JSContext *realm, const char *property, const char *
         if (!ci_number(under, &x) || !ci_number(v, &y)) return NULL;
         return ci_checked(css_length_serialize_number(x + y, ""));
     case CI_LENGTH:
-        if (!ci_length_of(property, under, &la) || !ci_length_of(property, v, &lb)) return NULL;
+        if (!ci_length(under, &la) || !ci_length(v, &lb)) return NULL;
         lb.px += la.px;
         lb.pct += la.pct;
         lb.has_px = lb.has_px || la.has_px;
@@ -555,12 +528,11 @@ char *css_interpolation_add(JSContext *realm, const char *property, const char *
         return ci_checked(k == 1 ? css_length_serialize_number(x + y, "") : css_length_serialize_px(x + y));
     case CI_TRANSFORM:
     case CI_INDIVIDUAL_TRANSFORM: return ci_transform_at(realm, property, t, under, v, 0, true, accumulates);
-    /* Named residual. Not covered: the sum of two colours, two lists (shadows, filters), two clips or two text indents, which
-       replaces. Next diff builds: a list's concatenation and the rest's sums. Absence shows as: a colour keyframe of
-       `animation-composition: add` that hides the colour below it. */
+    /* Named residual. Not covered: the sum of two colours, two clips or two text indents, which replaces. Next diff builds: with
+       the unbuilt types, theirs. Absence shows as: a colour keyframe of `animation-composition: add` that hides the colour
+       below it. */
     case CI_COLOR:
     case CI_CLIP:
-    case CI_COMPONENTS:
     case CI_TEXT_INDENT:
     case CI_VISIBILITY:
     case CI_UNBUILT:

@@ -18,9 +18,7 @@ void document_animations_free(JSRuntime *rt);
 
 /* This realm's record. OWNED. */
 JSValue document_animations_record(JSContext *ctx);
-/* The `now` of the record's timelines, as a time value: null before update animations and send events first ran. As Blink's
-   AnimationClock does, a task that asks for it outside a frame moves it to the last frame there would have been, and one task
-   sees one time. OWNED. */
+/* The `now` the record's procedure was last run with, as a time value: null before the first run. OWNED. */
 JSValue document_animations_now(JSContext *ctx, JSValueConst record);
 /* Associate a document timeline with the record's Document (§4.3 "A timeline can be associated with a document"). */
 void document_animations_add_timeline(JSContext *ctx, JSValueConst record, JSValueConst timeline);
@@ -50,8 +48,6 @@ bool document_animations_pending(JSContext *docctx);
    Level 1 §4). A keyframe effect moves none here (core/animation/css_animations.h), so an animation is no visual
    update. */
 bool document_animations_move_style(JSContext *docctx);
-/* Whether an animation of this document goes on without its frames (animation_skips_frames). */
-bool document_animations_skip_frames(JSContext *docctx);
 /* Can this document's update animations and send events run the page's code: an event its queue holds with a
    listener on its path (an element target's path is not inspected), or an animation of it that can
    (animation_runs_page_code)? */

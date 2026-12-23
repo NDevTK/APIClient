@@ -61,9 +61,6 @@ void rendering_free(JSRuntime *rt);
    before the agent's first update the rendering and never taken back, so a path's work and its order of events are a
    function of the path in both. */
 void rendering_shows_frames(void);
-/* The refresh rate, which HTML §8.1.7.3 "Processing model" leaves to the user agent, and a frame's interval in milliseconds. */
-#define RENDERING_REFRESH_HZ 60.0
-#define RENDERING_FRAME_MS   (1000.0 / RENDERING_REFRESH_HZ)
 bool rendering_frames_shown(void);
 
 /* THE IN-PARALLEL LOOP'S ONE STEP, asked by whoever drives the event loop and only when it has nothing else

@@ -20,7 +20,6 @@ typedef struct {
     KeyframeComposite composite;
     char            **decl;        /* a longhand or custom property name, its value, and so on */
     size_t            n, cap;      /* the strings in it */
-    bool              automatic;   /* no keyframe offset was given: `offset` is the one computed */
 } Keyframe;
 
 typedef struct {

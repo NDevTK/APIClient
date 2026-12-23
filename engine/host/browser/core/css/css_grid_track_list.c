@@ -8,23 +8,16 @@
 #include "core/css/css_grid_track_list.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
-/* The end of the component value starting at `s` and ending by `end` (css-syntax-3 §5.5.8 "Consume a component value"): a function's
-   or a block's closer, else white space or a block's opener. An unbalanced closer ends the value with an error, reported as NULL. */
+/* The end of the component value starting at `s` and ending by `end`: a run outside parentheses and brackets,
+   ended by white space at depth zero. An unbalanced closer ends the value with an error, reported as NULL. */
 static const char *gtl_component_end(const char *s, const char *end)
 {
-    const char *start = s;
     int depth = 0;
 
     for (; s < end && *s != '\0'; s++) {
-        if (depth == 0 && *s == '[' && s != start) break;
-        if (*s == '(' || *s == '[') {
-            depth++;
-        } else if (*s == ')' || *s == ']') {
-            if (--depth < 0) return NULL;
-            if (depth == 0) return s + 1;
-        } else if (depth == 0 && isspace((unsigned char)*s)) {
-            break;
-        }
+        if (*s == '(' || *s == '[') depth++;
+        else if (*s == ')' || *s == ']') { if (--depth < 0) return NULL; }
+        else if (depth == 0 && isspace((unsigned char)*s)) break;
     }
     return depth == 0 ? s : NULL;
 }

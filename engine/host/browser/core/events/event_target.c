@@ -727,32 +727,6 @@ bool event_target_path_listens(JSContext *ctx, JSValueConst target, JSValueConst
     return path_has_listener(ctx, target, ev, type, false);
 }
 
-static const char *legacy_event_type_named(const char *type);
-
-bool event_target_path_listens_any(JSContext *ctx, JSValueConst target, JSValueConst ev, const char *const *types, size_t n)
-{
-    JSValue at = JS_DupValue(ctx, target);
-    bool has = false;
-    size_t i;
-
-    while (JS_IsObject(at) && !has) {
-        JSValue parent;
-
-        if (event_target_has_any_listener(ctx, at))
-            for (i = 0; i < n && !has; i++) {
-                const char *legacy = legacy_event_type_named(types[i]);
-
-                has = target_has_listener(ctx, at, types[i], false) ||
-                      (legacy != NULL && target_has_listener(ctx, at, legacy, false));
-            }
-        parent = has ? JS_UNDEFINED : dispatch_get_parent(ctx, at, ev);
-        JS_FreeValue(ctx, at);
-        at = parent;
-    }
-    JS_FreeValue(ctx, at);
-    return has;
-}
-
 static JSValue handler_map(JSContext *ctx, JSValueConst target, int create);
 
 static JSValue uncompiled_body(JSContext *ctx, JSValueConst h);
@@ -1308,8 +1282,8 @@ static const IdlStepDecl AEL_DECL = { ael_step, sizeof(AelState), ael_visit, NUL
     X("onblocked", "blocked", EH_IDB_OPEN_REQUEST)                                                               \
     X("onupgradeneeded", "upgradeneeded", EH_IDB_OPEN_REQUEST)                                                   \
     X("onversionchange", "versionchange", EH_IDB_DATABASE)                                                   \
-    /* Web Animations §6.4 "The Animation interface". */                                                             \
-    X("onremove", "remove", EH_ANIMATION)                                                                        \
+    /* Web Animations §6.4 "The Animation interface". Its `onremove` comes with §5.5.2's removal of              \
+       replaced animations, which fires `remove`. */                                                             \
     X("onfinish", "finish", EH_ANIMATION)                                                                        \
     /* WebSockets §3.1 "Interface definition" and HTML §9.2.2 "The EventSource interface". */                    \
     X("onopen", "open", EH_WEB_SOCKET | EH_EVENT_SOURCE)
@@ -2420,7 +2394,7 @@ static bool handler_is_set(JSContext *ctx, JSValueConst target, JSValueConst typ
 /* DOM §2.9 invoke step 11's table: the legacy event type of `type`, or NULL. `mousewheel` is not in the table:
    Chrome 159.0.8154.112 fires it at a target of a trusted `wheel` that has no `wheel` listener, as the step does for
    its four. */
-static const char *legacy_event_type_named(const char *type)
+static const char *legacy_event_type(JSContext *ctx, JSValueConst type)
 {
     static const struct { const char *type, *legacy; } LEGACY[] = {
         { "animationend", "webkitAnimationEnd" },
@@ -2429,17 +2403,11 @@ static const char *legacy_event_type_named(const char *type)
         { "transitionend", "webkitTransitionEnd" },
         { "wheel", "mousewheel" },
     };
+    const char *t = event_type_cstr(ctx, type), *legacy = NULL;
     size_t i;
 
-    for (i = 0; i < sizeof LEGACY / sizeof LEGACY[0]; i++)
-        if (!strcmp(type, LEGACY[i].type)) return LEGACY[i].legacy;
-    return NULL;
-}
-
-static const char *legacy_event_type(JSContext *ctx, JSValueConst type)
-{
-    const char *t = event_type_cstr(ctx, type), *legacy = t != NULL ? legacy_event_type_named(t) : NULL;
-
+    for (i = 0; t && i < sizeof LEGACY / sizeof LEGACY[0]; i++)
+        if (!strcmp(t, LEGACY[i].type)) legacy = LEGACY[i].legacy;
     if (t) JS_FreeCString(ctx, t);
     return legacy;
 }

@@ -4,7 +4,6 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
-#include "core/animation/animation_holder.h"
 #include "core/animation/animation_event.h"
 #include "core/animation/css_animations.h"
 #include "core/events/event.h"
@@ -55,7 +54,7 @@ static JSValue ae_attach(JSContext *ctx, JSValue ev, JSValueConst name, JSValueC
 JSValue animation_event_new(JSContext *ctx, const char *type, JSValueConst animation, JSValueConst name,
                             double elapsed_s)
 {
-    JSValue t = JS_NewString(ctx, type), pseudo = animation_holder_owner_pseudo(ctx, animation), elapsed = JS_NewFloat64(ctx, elapsed_s), ev;
+    JSValue t = JS_NewString(ctx, type), pseudo = JS_NewString(ctx, ""), elapsed = JS_NewFloat64(ctx, elapsed_s), ev;
 
     DCHECK(g_rt != NULL, "an AnimationEvent was created before CSS Animations §5.1 was declared");
     ev = event_new_derived(ctx, ae_proto(ctx), t, true, false, false, true);

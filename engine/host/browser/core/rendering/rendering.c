@@ -51,6 +51,11 @@
 #include "solver/dom_cow.h"   /* the site-set census this half is asked from — see dom_cow_rendering_asked */
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
+/* THE UA'S REFRESH RATE. See rendering.h: the spec hands this to the user agent, so answering it is modelling
+   rather than approximating. */
+#define RENDERING_REFRESH_HZ 60.0
+#define RENDERING_FRAME_MS   (1000.0 / RENDERING_REFRESH_HZ)
+
 /* How long rendering waits, since its last task ended, before its next goes ahead of every other ready task but the
    user interaction's; until then the other sources go first. HTML §8.1.7.3 Processing model step 2.1 leaves the choice
    to the user agent, and this is Blink's kDefaultRenderingStarvationThreshold
@@ -1583,27 +1588,6 @@ static void rendering_deadline_name(JSContext *ctx, EventLoopDeadlineName *name)
              (unsigned long long)taken + 1);
 }
 
-/* Whether an animation of a document of this event loop went on without the frames that would only have moved it. */
-static bool rendering_frames_skipped(JSContext *ctx)
-{
-    JSValue all = navigable_tree_order(ctx), len = JS_GetPropertyStr(ctx, all, "length");
-    uint32_t n = 0, i;
-    bool skipped = false;
-
-    JS_ToUint32(ctx, &n, len);
-    JS_FreeValue(ctx, len);
-    for (i = 0; i < n && !skipped; i++) {
-        JSValue proxy = JS_GetPropertyUint32(ctx, all, i);
-
-        skipped = document_animations_skip_frames(window_proxy_realm(ctx, proxy));
-        JS_FreeValue(ctx, proxy);
-    }
-    JS_FreeValue(ctx, all);
-    return skipped;
-}
-
-/* The frame after the last one, or now where that moment is past; where frames were skipped it is the next of them, on the grid
-   they would have kept. */
 static JSValue rendering_next_frame(JSContext *ctx, JSValueConst now)
 {
     JSValue last = event_loop_last_render(ctx), ms = JS_NewFloat64(ctx, RENDERING_FRAME_MS);
@@ -1612,15 +1596,6 @@ static JSValue rendering_next_frame(JSContext *ctx, JSValueConst now)
     JS_FreeValue(ctx, ms);
     JS_FreeValue(ctx, last);
     if (event_loop_before(ctx, next, now)) {
-        double at, passed;
-
-        if (JS_IsNumber(next) && JS_IsNumber(now) && rendering_frames_skipped(ctx)) {
-            JS_ToFloat64(ctx, &at, next);
-            JS_ToFloat64(ctx, &passed, now);
-            passed = at + ceil((passed - at) / RENDERING_FRAME_MS) * RENDERING_FRAME_MS;
-            JS_FreeValue(ctx, next);
-            return JS_NewFloat64(ctx, passed);
-        }
         JS_FreeValue(ctx, next);
         next = JS_DupValue(ctx, now);
     }

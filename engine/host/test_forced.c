@@ -2624,19 +2624,13 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
 #include "fixture/percentheight.h"
+#include "fixture/cqpercent.h"
 #include "fixture/keyframes.h"
-#include "fixture/shapevalue.h"
-#include "fixture/interpolation.h"
 #include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
 #include "fixture/shadowhide.h"
 #include "fixture/resolvedmargin.h"
-#include "fixture/commitstyles.h"
-#include "fixture/animclock.h"
-#include "fixture/pseudoanim.h"
-#include "fixture/keyframeeffect.h"
-#include "fixture/gridtight.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -3549,19 +3543,13 @@ TF_DOCS[] = {
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
     { "percentheight", HTML_PERCENTHEIGHT },
+    { "cqpercent", HTML_CQPERCENT },
     { "keyframes", HTML_KEYFRAMES },
-    { "shapevalue", HTML_SHAPEVALUE },
-    { "interpolation", HTML_INTERPOLATION },
     { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "shadowhide", HTML_SHADOWHIDE },
     { "resolvedmargin", HTML_RESOLVEDMARGIN },
-    { "commitstyles", HTML_COMMITSTYLES },
-    { "animclock", HTML_ANIMCLOCK },
-    { "pseudoanim", HTML_PSEUDOANIM },
-    { "keyframeeffect", HTML_KEYFRAMEEFFECT },
-    { "gridtight", HTML_GRIDTIGHT },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },

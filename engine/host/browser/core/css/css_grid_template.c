@@ -134,12 +134,9 @@ static int gt_tokens_into(const char *v, size_t n, GtTok **out)
 
             while (v < end && (depth > 0 || (!isspace((unsigned char)*v) && *v != '/' && *v != '[' &&
                                              *v != '"' && *v != '\''))) {
-                const bool closes = *v == ')';
-
                 if (*v == '(') depth++;
-                else if (closes && --depth < 0) return -1;
+                else if (*v == ')' && --depth < 0) return -1;
                 v++;
-                if (closes && depth == 0) break;   /* a function ends at its closer, whatever follows */
             }
             if (depth != 0) return -1;
             t[k].kind = GT_TOK_WORD;

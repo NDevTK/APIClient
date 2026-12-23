@@ -10,12 +10,7 @@
 #include "core/animation/animation.h"
 #include "core/animation/animation_event.h"
 #include "core/animation/animation_timeline.h"
-#include "core/animation/animation_holder.h"
 #include "core/animation/css_animations.h"
-#include "core/dom/pseudo_element.h"
-#include "core/animation/css_transitions.h"
-#include "core/animation/transition_event.h"
-#include "core/events/event_target.h"
 #include "core/animation/css_keyframe_effect.h"
 #include "core/animation/document_animations.h"
 #include "core/css/css_animation_shorthand.h"
@@ -96,7 +91,8 @@ static char *ca_name_of(const char *item)
 /* The associated effect for the `i`th animation, of the keyframes `rule` gives `el`: its timing (Web Animations §4.6) is CSS
    Animations Level 2 §4's correspondence of each longhand to its Web Animations concept, and its `frames` and `composite`
    are core/animation/keyframe_list.h's text and §4.4's operation. */
-static JSValue ca_effect(JSContext *ctx, lxb_dom_element_t *el, const CssRuleKeyframes *rule, const CaList *lists, int i)
+static JSValue ca_effect(JSContext *ctx, lxb_dom_element_t *el, JSValueConst target, const CssRuleKeyframes *rule,
+                         const CaList *lists, int i)
 {
     char *frames = css_keyframe_effect_frames(el, rule, ca_item(&lists[1], i));
     JSAtom text = JS_NewAtom(ctx, frames);
@@ -121,6 +117,8 @@ static JSValue ca_effect(JSContext *ctx, lxb_dom_element_t *el, const CssRuleKey
     /* CSS Animations Level 2 §4.3 "The animation-easing property": its `auto` sets the effect easing function to
        linear, which is every element's value while Chrome 155 ships no animation-easing. */
     JS_SetPropertyStr(ctx, fx, "easing", JS_NewString(ctx, "linear"));
+    /* Web Animations §4.6.7's effect target: the element the keyframes apply to, here the owning element. */
+    JS_SetPropertyStr(ctx, fx, "target", JS_DupValue(ctx, target));
     /* The runtime's one string of that text, which every element of one animation holds. */
     CHECK(text != JS_ATOM_NULL, "a CSS animation's keyframes could not be held");
     JS_SetPropertyStr(ctx, fx, "frames", JS_AtomToString(ctx, text));
@@ -130,49 +128,20 @@ static JSValue ca_effect(JSContext *ctx, lxb_dom_element_t *el, const CssRuleKey
     return fx;
 }
 
-static const char *const CA_FIELD[] = { "duration", "delay", "iterations", "direction", "fill", "frames", "composite" };
-
-/* Keeps on `effect` what the element's style gave it, so a later style is compared with that and not with what the page's code
-   made of it since. */
-static void ca_effect_styled(JSContext *ctx, JSValueConst effect)
+/* Whether the effects `a` and `b` ca_effect made say the same. */
+static bool ca_effect_same(JSContext *ctx, JSValueConst a, JSValueConst b)
 {
-    JSValue styled = JS_NewObjectProto(ctx, JS_NULL);
+    static const char *const FIELD[] = { "duration", "delay", "iterations", "direction", "fill", "frames", "composite" };
+    bool same = true;
 
-    CHECK(!JS_IsException(styled), "a CSS animation's effect could not be held");
-    for (size_t i = 0; i < sizeof CA_FIELD / sizeof CA_FIELD[0]; i++)
-        JS_SetPropertyStr(ctx, styled, CA_FIELD[i], JS_GetPropertyStr(ctx, effect, CA_FIELD[i]));
-    JS_SetPropertyStr(ctx, effect, "styled", styled);
-}
+    for (size_t i = 0; i < sizeof FIELD / sizeof FIELD[0] && same; i++) {
+        JSValue x = JS_GetPropertyStr(ctx, a, FIELD[i]), y = JS_GetPropertyStr(ctx, b, FIELD[i]);
 
-static bool ca_field_same(JSContext *ctx, JSValueConst a, JSValueConst b, const char *field)
-{
-    JSValue x = JS_GetPropertyStr(ctx, a, field), y = JS_GetPropertyStr(ctx, b, field);
-    const bool same = JS_IsStrictEqual(ctx, x, y);
-
-    JS_FreeValue(ctx, x);
-    JS_FreeValue(ctx, y);
-    return same;
-}
-
-/* CSS Animations Level 2 §4's update of `animation`, whose effect is `held`, to `fx`, the one its element's style now gives: a
-   property the style changed is carried over, unless the page's code changed that part of the effect or replaced the effect. */
-static void ca_effect_update(JSContext *ctx, JSValueConst animation, JSValueConst held, JSValueConst fx)
-{
-    JSValue styled = JS_IsObject(held) ? JS_GetPropertyStr(ctx, held, "styled") : JS_UNDEFINED;
-    bool changed = false;
-
-    for (size_t i = 0; JS_IsObject(styled) && i < sizeof CA_FIELD / sizeof CA_FIELD[0]; i++) {
-        const char *f = CA_FIELD[i];
-
-        if (ca_field_same(ctx, styled, fx, f)) continue;
-        if (ca_field_same(ctx, styled, held, f)) JS_SetPropertyStr(ctx, held, f, JS_GetPropertyStr(ctx, fx, f));
-        JS_SetPropertyStr(ctx, styled, f, JS_GetPropertyStr(ctx, fx, f));
-        changed = true;
+        same = JS_IsStrictEqual(ctx, x, y);
+        JS_FreeValue(ctx, x);
+        JS_FreeValue(ctx, y);
     }
-    JS_FreeValue(ctx, styled);
-    if (!changed) return;
-    layout_input_written();
-    animation_effect_changed(ctx, animation);
+    return same;
 }
 
 /* ---- Level 2 §5.1 event dispatch ------------------------------------------------------------------------- */
@@ -246,14 +215,7 @@ static void ca_cancel_event(JSContext *ctx, JSValueConst animation)
     JS_FreeValue(ctx, slots);
 }
 
-static void ca_frame_event(JSContext *ctx, JSValueConst animation, JSValueConst owner, bool queues, const char *type,
-                           double elapsed_ms)
-{
-    if (queues) ca_queue(ctx, animation, owner, type, elapsed_ms);
-}
-
-/* `queues`: whether the frame's events are queued. */
-static void ca_frame(JSContext *ctx, JSValueConst animation, bool queues)
+void css_animations_frame_events(JSContext *ctx, JSValueConst animation)
 {
     JSValue slots, owner;
     AnimationPhase now, prev;
@@ -281,28 +243,28 @@ static void ca_frame(JSContext *ctx, JSValueConst animation, bool queues)
         JS_FreeValue(ctx, p);
     }
     if ((prev == ANIMATION_PHASE_IDLE || prev == ANIMATION_PHASE_BEFORE) && now == ANIMATION_PHASE_ACTIVE) {
-        ca_frame_event(ctx, animation, owner, queues, "animationstart", istart);
+        ca_queue(ctx, animation, owner, "animationstart", istart);
     } else if ((prev == ANIMATION_PHASE_IDLE || prev == ANIMATION_PHASE_BEFORE) && now == ANIMATION_PHASE_AFTER) {
-        ca_frame_event(ctx, animation, owner, queues, "animationstart", istart);
-        ca_frame_event(ctx, animation, owner, queues, "animationend", iend);
+        ca_queue(ctx, animation, owner, "animationstart", istart);
+        ca_queue(ctx, animation, owner, "animationend", iend);
     } else if (prev == ANIMATION_PHASE_ACTIVE && now == ANIMATION_PHASE_BEFORE) {
-        ca_frame_event(ctx, animation, owner, queues, "animationend", istart);
+        ca_queue(ctx, animation, owner, "animationend", istart);
     } else if (prev == ANIMATION_PHASE_ACTIVE && now == ANIMATION_PHASE_ACTIVE) {
         if (has_it && !isnan(prev_it) && it != prev_it) {
             /* The table's †: the iteration boundary crossed, times the iteration duration. */
             double boundary = prev_it > it ? it + 1 : it;
 
             iduration = animation_effect_number(ctx, animation, "duration");
-            ca_frame_event(ctx, animation, owner, queues, "animationiteration",
+            ca_queue(ctx, animation, owner, "animationiteration",
                      (boundary - animation_effect_number(ctx, animation, "iterationStart")) * iduration);
         }
     } else if (prev == ANIMATION_PHASE_ACTIVE && now == ANIMATION_PHASE_AFTER) {
-        ca_frame_event(ctx, animation, owner, queues, "animationend", iend);
+        ca_queue(ctx, animation, owner, "animationend", iend);
     } else if (prev == ANIMATION_PHASE_AFTER && now == ANIMATION_PHASE_ACTIVE) {
-        ca_frame_event(ctx, animation, owner, queues, "animationstart", iend);
+        ca_queue(ctx, animation, owner, "animationstart", iend);
     } else if (prev == ANIMATION_PHASE_AFTER && now == ANIMATION_PHASE_BEFORE) {
-        ca_frame_event(ctx, animation, owner, queues, "animationstart", iend);
-        ca_frame_event(ctx, animation, owner, queues, "animationend", istart);
+        ca_queue(ctx, animation, owner, "animationstart", iend);
+        ca_queue(ctx, animation, owner, "animationend", istart);
     } else if (prev != ANIMATION_PHASE_IDLE && prev != ANIMATION_PHASE_AFTER && now == ANIMATION_PHASE_IDLE) {
         /* The active time Web Animations §4.5.14's cancel recorded at its moment. Named residual: an animation
            made idle without a cancel (its timeline set to null) reports the previous frame's active time. The next
@@ -315,7 +277,7 @@ static void ca_frame(JSContext *ctx, JSValueConst animation, bool queues)
         if (JS_IsNumber(at)) JS_ToFloat64(ctx, &cancel_ms, at);
         JS_FreeValue(ctx, at);
         JS_SetPropertyStr(ctx, slots, "cancelActiveTime", JS_UNDEFINED);
-        ca_frame_event(ctx, animation, owner, queues, "animationcancel", cancel_ms);
+        ca_queue(ctx, animation, owner, "animationcancel", cancel_ms);
     }
     JS_SetPropertyStr(ctx, slots, "cssPrevPhase", JS_NewInt32(ctx, (int32_t)now));
     JS_SetPropertyStr(ctx, slots, "cssPrevIteration", has_it ? JS_NewFloat64(ctx, it) : JS_NULL);
@@ -325,22 +287,7 @@ static void ca_frame(JSContext *ctx, JSValueConst animation, bool queues)
         JS_SetPropertyStr(ctx, slots, "cssPrevActive",
                           animation_active_time(ctx, animation, true, &a) ? JS_NewFloat64(ctx, a) : JS_NULL);
     }
-    JS_SetPropertyStr(ctx, slots, "cssSkips", JS_NewBool(ctx, animation_skips_frames(ctx, animation)));
     JS_FreeValue(ctx, owner);
-    JS_FreeValue(ctx, slots);
-}
-
-void css_animations_frame_events(JSContext *ctx, JSValueConst animation) { ca_frame(ctx, animation, true); }
-
-void css_animations_frame_skipped(JSContext *ctx, JSValueConst animation)
-{
-    JSValue slots, skips;
-
-    if (!css_animations_is(ctx, animation)) return;
-    slots = animation_slots(ctx, animation);
-    skips = JS_GetPropertyStr(ctx, slots, "cssSkips");
-    if (JS_ToBool(ctx, skips) > 0) ca_frame(ctx, animation, false);
-    JS_FreeValue(ctx, skips);
     JS_FreeValue(ctx, slots);
 }
 
@@ -389,15 +336,16 @@ static JSContext *ca_realm(lxb_dom_element_t *el)
 
 bool css_animations_any(lxb_dom_element_t *el)
 {
-    JSContext *ctx = ca_realm(el);
-    JSValue holder = animation_holder_peek(ctx, el), l;
+    JSValueConst wrap = node_wrap_peek(lxb_dom_interface_node(el));
+    JSContext *ctx;
+    JSValue l;
     bool any;
 
-    if (!JS_IsObject(holder)) return false;
+    if (!JS_IsObject(wrap)) return false;
+    ctx = ca_realm(el);
     /* The wrapper is whichever flow's first read the node, so a list born here would be charged to the paths that find
        one and not to the others. */
-    l = ca_list_held(ctx, holder);
-    JS_FreeValue(ctx, holder);
+    l = ca_list_held(ctx, wrap);
     any = JS_IsArray(l) && ca_len(ctx, l) > 0;
     JS_FreeValue(ctx, l);
     return any;
@@ -405,9 +353,11 @@ bool css_animations_any(lxb_dom_element_t *el)
 
 JSValue css_animations_of(JSContext *ctx, lxb_dom_element_t *el)
 {
-    JSValue holder = animation_holder(ctx, el), l = ca_list_get(ctx, holder);
+    JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), l;
 
-    JS_FreeValue(ctx, holder);
+    DCHECK(JS_IsObject(wrap), "an element has no wrapper to hold its CSS animations");
+    l = ca_list_get(ctx, wrap);
+    JS_FreeValue(ctx, wrap);
     return l;
 }
 
@@ -450,24 +400,18 @@ static const char *const LONGHAND_ORDER[] = {
    would find and Chrome 159 does not. */
 static const CssRuleKeyframes *ca_keyframes(JSContext *ctx, lxb_dom_element_t *el, const char *name)
 {
-    const PseudoElement *pe = pseudo_element_from(el);
-    lxb_dom_node_t *hosted;
-    const CssRuleKeyframes *rule;
-
-    if (pe != NULL) el = pe->originating;
-    hosted = shadow_root_of_element(ctx, el);
-    rule = hosted != NULL ? css_author_sheets_keyframes(cssom_author_sheets(hosted), name) : NULL;
+    lxb_dom_node_t *hosted = shadow_root_of_element(ctx, el);
+    const CssRuleKeyframes *rule = hosted != NULL ? css_author_sheets_keyframes(cssom_author_sheets(hosted), name) : NULL;
 
     return rule != NULL ? rule : css_author_sheets_keyframes(cssom_author_sheets(node_root(lxb_dom_interface_node(el))), name);
 }
-
-bool css_animations_element_displayed(lxb_dom_element_t *el) { return !ca_display_none(el); }
 
 /* `rendered`: whether `el` is displayed, and inside nothing displayed as `none`. */
 static void ca_update(lxb_dom_element_t *el, bool rendered)
 {
     JSContext *ctx = ca_realm(el);
-    JSValue holder, existing, fresh, out, proto, tl;
+    lxb_dom_node_t *node = lxb_dom_interface_node(el);
+    JSValue wrap, existing, fresh, out, proto, tl;
     CaList names = { NULL, 0 }, lists[8];
     int i, j, nl = (int)(sizeof LONGHAND_ORDER / sizeof LONGHAND_ORDER[0]);
     uint32_t k, m;
@@ -479,8 +423,8 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         ca_list_free(&names);
         return;
     }
-    holder = animation_holder(ctx, el);
-    existing = ca_list_get(ctx, holder);
+    wrap = node_wrap(ctx, node);
+    existing = ca_list_get(ctx, wrap);
     for (j = 0; j < nl; j++) {
         lists[j].v = NULL;
         lists[j].n = 0;
@@ -509,18 +453,20 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
             }
             JS_FreeValue(ctx, a);
         }
-        fx = ca_effect(ctx, el, rule, lists, i);
+        fx = ca_effect(ctx, el, wrap, rule, lists, i);
         if (JS_IsUndefined(anim)) {
-            ca_effect_styled(ctx, fx);
             anim = animation_create(ctx, proto, tl, fx, false);
             slots = animation_slots(ctx, anim);
-            animation_holder_own(ctx, anim, el);
+            JS_SetPropertyStr(ctx, slots, "owner", JS_DupValue(ctx, wrap));
             JS_SetPropertyStr(ctx, slots, "cssName", JS_NewString(ctx, name));
             layout_input_written();
         } else {
             slots = animation_slots(ctx, anim);
             held = JS_GetPropertyStr(ctx, slots, "effect");
-            ca_effect_update(ctx, anim, held, fx);
+            if (!JS_IsObject(held) || !ca_effect_same(ctx, held, fx)) {
+                JS_SetPropertyStr(ctx, slots, "effect", JS_DupValue(ctx, fx));
+                layout_input_written();
+            }
             JS_FreeValue(ctx, held);
         }
         JS_SetPropertyStr(ctx, slots, "cssIndex", JS_NewInt32(ctx, i));
@@ -570,12 +516,12 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         JS_FreeValue(ctx, slots);
         JS_DefinePropertyValueUint32(ctx, out, m++, a, JS_PROP_C_W_E);
     }
-    ca_list_set(ctx, holder, out);
+    ca_list_set(ctx, wrap, out);
     JS_FreeValue(ctx, fresh);
     JS_FreeValue(ctx, tl);
     JS_FreeValue(ctx, proto);
     JS_FreeValue(ctx, existing);
-    JS_FreeValue(ctx, holder);
+    JS_FreeValue(ctx, wrap);
     for (j = 0; j < nl; j++) ca_list_free(&lists[j]);
     ca_list_free(&names);
 }
@@ -669,30 +615,6 @@ bool css_animations_has_owning_element(JSContext *ctx, JSValueConst animation)
     return has;
 }
 
-bool css_animations_heard(JSContext *ctx, JSValueConst animation)
-{
-    static const char *const ANIMATION[] = { "animationstart", "animationiteration", "animationend", "animationcancel" };
-    static const char *const TRANSITION[] = { "transitionrun", "transitionstart", "transitionend", "transitioncancel" };
-    const bool css = css_animations_is(ctx, animation);
-    JSValue slots, owner, name, ev;
-    bool heard = false;
-
-    if (!css && !css_transitions_is(ctx, animation)) return false;
-    slots = animation_slots(ctx, animation);
-    owner = JS_GetPropertyStr(ctx, slots, "owner");
-    JS_FreeValue(ctx, slots);
-    if (JS_IsObject(owner)) {
-        name = JS_NewString(ctx, "");
-        ev = css ? animation_event_new(ctx, ANIMATION[0], animation, name, 0)
-                 : transition_event_new(ctx, TRANSITION[0], animation, name, 0);
-        heard = event_target_path_listens_any(ctx, owner, ev, css ? ANIMATION : TRANSITION, 4);
-        JS_FreeValue(ctx, ev);
-        JS_FreeValue(ctx, name);
-    }
-    JS_FreeValue(ctx, owner);
-    return heard;
-}
-
 bool css_animations_owned(JSContext *ctx, JSValueConst animation)
 {
     bool canceled;
@@ -701,16 +623,6 @@ bool css_animations_owned(JSContext *ctx, JSValueConst animation)
 
     JS_FreeValue(ctx, o);
     return owned;
-}
-
-int css_animations_pseudo_order(JSContext *ctx, JSValueConst a, JSValueConst b)
-{
-    JSValue pa = ca_slot(ctx, a, "ownerPseudo"), pb = ca_slot(ctx, b, "ownerPseudo");
-    const int r = animation_holder_pseudo_order(ctx, pa, pb);
-
-    JS_FreeValue(ctx, pa);
-    JS_FreeValue(ctx, pb);
-    return r;
 }
 
 int css_animations_order(JSContext *ctx, JSValueConst a, JSValueConst b)
@@ -722,7 +634,6 @@ int css_animations_order(JSContext *ctx, JSValueConst a, JSValueConst b)
 
     DCHECK(JS_IsObject(oa) && JS_IsObject(ob), "CSS Animations §2.2 ordered an animation with no owning element");
     r = css_animations_tree_order(node_of(oa), node_of(ob));
-    if (r == 0) r = css_animations_pseudo_order(ctx, a, b);
     /* Within one element, a canceled animation's position sorts before every position not canceled. */
     if (r == 0 && ka != kb) r = ka ? -1 : 1;
     if (r == 0) {
