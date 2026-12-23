@@ -18668,6 +18668,7 @@ static void engine_owners_walk(EngineOwners *w) {
 }
 
 static void engine_floor_census(void) { engine_owners_walk(&g_floor); }
+static long g_floor_walked;   /* g_reclaim_floor at the last of them */
 
 /* `w`'s owners as KiB rows, `unnamed` the remainder, so the rows sum to `w->live` in KiB exactly. */
 static void engine_owners_json(const EngineOwners *w, char *buf, size_t cap) {
@@ -19569,7 +19570,12 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
         g_reclaim_floor++;
         g_floor_wanted = wanted;
         g_floor_largest = c_alloc_largest(c_alloc_footprint());
-        engine_floor_census();
+        /* The walk reads the whole heap. An allocation that failed is explained by the heap it failed in; an ask at
+           rest asks again every slice while the frontier stands at the floor, so it walks as the asks double. */
+        if (wanted > 0 || g_reclaim_floor >= 2 * g_floor_walked) {
+            engine_floor_census();
+            g_floor_walked = g_reclaim_floor;
+        }
         return 0;
     }
     /* The sharper statement: flow_worst is constructed to exclude the flow the scheduler is switched into, and
