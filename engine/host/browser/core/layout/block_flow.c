@@ -1715,57 +1715,57 @@ typedef struct {
     BfRun  run, esc_run;
 } BfWalk;
 
-/* Stages `w` and the baseline pair on the running body's entry (layout_job.h's LayoutBfCursor), so a run that ends
+/* Stages `w` and the baseline pair on the running body's entry (layout_job.h's LayoutWalkCursor), so a run that ends
    before the next stage is followed by one that starts at the step `w` names. */
 static void bf_walk_stage(lxb_dom_element_t *el, const BfWalk *w, const BfBox *out)
 {
-    LayoutBfCursor c;
+    LayoutWalkCursor c;
 
-    c.prev = w->prev;
-    c.brk = w->brk;
-    c.wi = w->wi;
-    c.classified = w->classified;
-    c.ifc = w->ifc;
-    c.at_run = w->at_run;
-    c.run_inline = w->run_inline;
-    c.escaping = w->escaping;
-    c.placed = w->placed;
-    c.clamped = w->clamped;
-    c.clamp = w->clamp;
-    c.pos = w->pos;
-    c.run_pos = w->run.pos;
-    c.run_neg = w->run.neg;
-    c.esc_pos = w->esc_run.pos;
-    c.esc_neg = w->esc_run.neg;
-    c.baseline = out->baseline;
-    c.has_line_box = out->has_line_box;
-    layout_job_bf_stage(el, &c);
+    c.bf.prev = w->prev;
+    c.bf.brk = w->brk;
+    c.bf.wi = w->wi;
+    c.bf.classified = w->classified;
+    c.bf.ifc = w->ifc;
+    c.bf.at_run = w->at_run;
+    c.bf.run_inline = w->run_inline;
+    c.bf.escaping = w->escaping;
+    c.bf.placed = w->placed;
+    c.bf.clamped = w->clamped;
+    c.bf.clamp = w->clamp;
+    c.bf.pos = w->pos;
+    c.bf.run_pos = w->run.pos;
+    c.bf.run_neg = w->run.neg;
+    c.bf.esc_pos = w->esc_run.pos;
+    c.bf.esc_neg = w->esc_run.neg;
+    c.bf.baseline = out->baseline;
+    c.bf.has_line_box = out->has_line_box;
+    layout_job_walk_stage(LAYOUT_Q_BF_WALK, el, &c);
 }
 
 /* Whether an earlier run of the body staged a walk; when one did, `w` and the baseline pair are that walk's. */
 static bool bf_walk_resume(lxb_dom_element_t *el, BfWalk *w, BfBox *out)
 {
-    LayoutBfCursor c;
+    LayoutWalkCursor c;
 
-    if (!layout_job_bf_resume(el, &c)) return false;
-    w->prev = c.prev;
-    w->brk = c.brk;
-    w->wi = c.wi;
-    w->classified = c.classified;
-    w->ifc = c.ifc;
-    w->at_run = c.at_run;
-    w->run_inline = c.run_inline;
-    w->escaping = c.escaping;
-    w->placed = c.placed;
-    w->clamped = c.clamped;
-    w->clamp = c.clamp;
-    w->pos = c.pos;
-    w->run.pos = c.run_pos;
-    w->run.neg = c.run_neg;
-    w->esc_run.pos = c.esc_pos;
-    w->esc_run.neg = c.esc_neg;
-    out->baseline = c.baseline;
-    out->has_line_box = c.has_line_box;
+    if (!layout_job_walk_resume(LAYOUT_Q_BF_WALK, el, &c)) return false;
+    w->prev = c.bf.prev;
+    w->brk = c.bf.brk;
+    w->wi = c.bf.wi;
+    w->classified = c.bf.classified;
+    w->ifc = c.bf.ifc;
+    w->at_run = c.bf.at_run;
+    w->run_inline = c.bf.run_inline;
+    w->escaping = c.bf.escaping;
+    w->placed = c.bf.placed;
+    w->clamped = c.bf.clamped;
+    w->clamp = c.bf.clamp;
+    w->pos = c.bf.pos;
+    w->run.pos = c.bf.run_pos;
+    w->run.neg = c.bf.run_neg;
+    w->esc_run.pos = c.bf.esc_pos;
+    w->esc_run.neg = c.bf.esc_neg;
+    out->baseline = c.bf.baseline;
+    out->has_line_box = c.bf.has_line_box;
     return true;
 }
 
@@ -2691,7 +2691,7 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
                 continue;
             }
             /* The anonymous box is one of a resting drive's boxes; a body's walk that has spent them stops. */
-            if (!layout_job_bf_step()) return false;
+            if (!layout_job_walk_step()) return false;
             if (!line_box_atomics_ask(el, anon_run, line_box_available_width_derived()) ||
                 !line_box_extents_ask(el, anon_run, line_box_available_width_derived()))
                 return false;   /* "not yet": deferred, or the fill rested */
@@ -3315,6 +3315,7 @@ static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
     [LAYOUT_Q_CB_EXTENT]        = used_value_cb_question_run,
     [LAYOUT_Q_BASELINE]         = box_baseline_question_run,
     [LAYOUT_Q_PERCENTAGE_HEIGHT] = percentage_height_question_run,
+    [LAYOUT_Q_SCROLLING_AREA]   = scrolling_area_question_run,
 };
 
 bool block_flow_drive_deferred(LayoutJobDrive *d)

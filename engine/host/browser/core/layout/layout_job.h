@@ -8,7 +8,7 @@
 /* The stack replaces C frames. A question is pushed when asked, and its body runs from the drive loop alone. The
  * body either completes (the entry is popped and its answer memoized) or meets a question the memo does not hold:
  * that question is pushed and the body's run ends, its entry left suspended. The drive computes the stack from the
- * top down, each body running again from its start or from the step its walk staged (LayoutBfCursor), with every
+ * top down, each body running again from its start or from the step its walk staged (LayoutWalkCursor), with every
  * answer it already met served from the memo.
  *
  * A run ends early in one of two ways. An ask (a function named `*_ask`) answers "not yet" and its caller returns
@@ -77,6 +77,7 @@
 #include "core/layout/layout_question.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/line_box.h"
+#include "core/layout/scrolling_area.h"
 
 typedef struct LayoutJob LayoutJob;
 
@@ -102,6 +103,12 @@ typedef struct {
     CssPx  pos, clamp, run_pos, run_neg, esc_pos, esc_neg, baseline;
 } LayoutBfCursor;
 
+/* What a body whose question is a walk over many boxes stages at each step boundary: a stack's, or a scrolling area's. */
+typedef union {
+    LayoutBfCursor    bf;
+    ScrollingAreaWalk area;
+} LayoutWalkCursor;
+
 /* What LAYOUT_Q_UV_SIZED answers: the used value of the final pass CSS 2.1 §10.4 "Minimum and maximum widths"
    ran, in the box css-sizing-3 §3.3 exposes, and, with `substituted`, the length that pass ran with in place of
    the computed one. */
@@ -126,7 +133,7 @@ typedef struct {
    LAYOUT_Q_CONTENT_BOX (core/layout/used_value.h's content extent), `origin` for LAYOUT_Q_ORIGIN
    (core/layout/flow_position.h's border-box origin), `flex_main_block` for LAYOUT_Q_FLEX_MAIN_BLOCK (a
    `column` container's automatic block size, core/layout/flex_intrinsic_size.h), `px` for
-   LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length), and `table_widths` and `table_heights` for
+   LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length) and LAYOUT_Q_SCROLLING_AREA, and `table_widths` and `table_heights` for
    LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS (core/layout/table_width.h's and table_height.h's answers,
    in the answer storage), `float_box` for LAYOUT_Q_FLOAT_PLACE (core/layout/float_placement.h's margin box),
    `maybe` for LAYOUT_Q_BASELINE (core/layout/box_baseline.h's) and LAYOUT_Q_CB_EXTENT, `sized` for
@@ -436,16 +443,15 @@ void layout_job_commit_end(LayoutJobCommit *c);
    is emptied, which no memoized answer outlives. */
 void *layout_job_answer_storage(size_t bytes);
 
-/* The running LAYOUT_Q_BF_WALK body, whose question is about `el`, stages its walk at each step boundary, and on its
-   next run takes the staged walk back: `resume` answers whether one was staged and copies it out, so the walk
-   continues at the step it stopped at instead of at its first child. */
-void layout_job_bf_stage(const lxb_dom_element_t *el, const LayoutBfCursor *c);
-bool layout_job_bf_resume(const lxb_dom_element_t *el, LayoutBfCursor *c);
+/* The running body, whose question is `kind`'s about `el`, stages its walk at each step boundary, and on its next run
+   takes the staged walk back: `resume` answers whether one was staged and copies it out, so the walk continues at the
+   step it stopped at instead of at its first box. */
+void layout_job_walk_stage(LayoutQuestionKind kind, const lxb_dom_element_t *el, const LayoutWalkCursor *c);
+bool layout_job_walk_resume(LayoutQuestionKind kind, const lxb_dom_element_t *el, LayoutWalkCursor *c);
 
-/* The running body's walk is about to lay out a box with no question of its own (CSS 2.2 §9.2.1.1's anonymous
-   block box). It answers false when a resting drive is innermost and has spent its allowance, and the body then
-   stages and answers "not yet". */
-bool layout_job_bf_step(void);
+/* The running body's walk is about to take a step that asks no question which would count it. It answers false when a
+   resting drive is innermost and has spent its allowance, and the body then stages and answers "not yet". */
+bool layout_job_walk_step(void);
 
 /* A read its caller states is served: everything it reads was answered by an ask `asker` made earlier in the
    job. `end` asserts the read laid out no box, took no line item and tested no style rule (the census kinds
