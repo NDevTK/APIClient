@@ -357,7 +357,37 @@ static JSValue js_ab_image_element(JSContext *ctx, JSObject *p, uint32_t idx, co
     return r;
 }
 
-static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *pval)
+/* The element 10.4.5.17 TypedArrayGetElement answers where TypedArraySetElement stored `unknown`: the element type's
+   conversion of it (ToUint8 of a clock's milliseconds is one byte of them). It is `unknown` itself where that
+   conversion left its example as it was, and otherwise a derivation whose example is the converted element. */
+static JSValue js_ab_exact_element(JSContext *ctx, JSObject *p, uint32_t idx, JSValueConst unknown)
+{
+    JSValue ex, at = JS_UNDEFINED, ops[1], r;
+    char op[96], name[ATOM_GET_STR_BUF_SIZE];
+    bool same;
+
+    if (!js_concolic_held(unknown))
+        return js_dup(unknown);
+    ex = js_concolic_operand(ctx, unknown);
+    same = JS_IsObject(ex) || !js_get_fast_array_element_concrete(ctx, p, idx, &at) || js_same_value(ctx, ex, at);
+    JS_FreeValue(ctx, ex);
+    if (same) {
+        JS_FreeValue(ctx, at);
+        return js_dup(unknown);
+    }
+    ops[0] = unsafe_unconst(unknown);
+    snprintf(op, sizeof op, "10.4.5.17 TypedArrayGetElement (%s)",
+             JS_AtomGetStrRT(ctx->rt, name, sizeof name, ctx->rt->class_array[p->class_id].class_name));
+    r = g_concolic.derived(ctx, op, ops, 1, at);
+    DCHECK(!JS_IsUninitialized(r), "a stored unknown's element derived no unknown");
+    return r;
+}
+
+static JSValue js_ab_stored_element(JSContext *ctx, JSObject *p, uint32_t idx, int at);
+
+/* js_ab_span_get over the spans below `top`; with `examples`, what the bytes are where every unknown offset is its
+   example, whose writes the block holds (JSArrayBufferSpan.stored). */
+static bool js_ab_span_get_below(JSContext *ctx, JSObject *p, uint32_t idx, int top, bool examples, JSValue *pval)
 {
     JSObject *bufobj = p->u.typed_array->buffer;
     const JSArrayBuffer *abuf = bufobj->u.array_buffer;
@@ -369,9 +399,11 @@ static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *p
         return false;
     if ((int64_t)offset + length > (int64_t)abuf->byte_length)
         return false;
-    for (i = abuf->n_span - 1; i >= 0; i--) {
+    for (i = top - 1; i >= 0; i--) {
         const JSArrayBufferSpan *s = &abuf->span[i];
 
+        if (examples && s->stored)
+            continue;
         if (s->kind == JS_AB_SPAN_IMAGE) {
             if ((int64_t)offset + length <= (int64_t)s->offset ||
                 (int64_t)offset >= (int64_t)s->offset + (int64_t)s->extent ||
@@ -392,6 +424,10 @@ static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *p
                cost is that a branch on a concrete framing byte now forks, which is work the ordering owns. */
             if (offset < s->offset || (int64_t)offset >= (int64_t)s->offset + (int64_t)s->extent)
                 continue;
+            if (s->stored) {
+                *pval = js_ab_stored_element(ctx, p, idx, i);
+                return true;
+            }
             if (!JS_IsUninitialized(s->unknown)) {
                 /* THE VALUE'S OWN PROVENANCE WHERE THERE IS ONE, because a sink receiving this byte must name
                    the source a candidate is injected at, and the value is what was written. */
@@ -418,10 +454,41 @@ static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *p
            prevent, and NO SPELLING OF THIS CHECK CAN MAKE THAT ERROR. */
         if (memcmp(&abuf->data[offset], s->witness, (size_t)length) != 0)
             continue;
-        *pval = js_dup(s->unknown);
+        *pval = js_ab_exact_element(ctx, p, idx, s->unknown);
         return true;
     }
     return false;
+}
+
+static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *pval)
+{
+    return js_ab_span_get_below(ctx, p, idx, p->u.typed_array->buffer->u.array_buffer->n_span, false, pval);
+}
+
+/* The element at `idx` below a write at an unknown offset that the block holds at that offset's example (span
+   `at`): what was written, or what stood here, so an unknown derived from both at this position. Its example is
+   the element the examples' world reads, where that has one. */
+static JSValue js_ab_stored_element(JSContext *ctx, JSObject *p, uint32_t idx, int at)
+{
+    const JSArrayBufferSpan *s = &p->u.typed_array->buffer->u.array_buffer->span[at];
+    JSValue ops[3], under = JS_UNDEFINED, ex, r;
+    int n = 2;
+
+    if (!js_ab_span_get_below(ctx, p, idx, at, true, &under) && !js_get_fast_array_element_concrete(ctx, p, idx, &under))
+        DFAIL("an in-range typed-array element had no concrete value under a write at an unknown offset");
+    ops[0] = JS_IsUninitialized(s->unknown) ? s->index : s->unknown;
+    ops[1] = js_uint32(idx);
+    if (js_value_is_concolic(under)) {
+        ops[n++] = under;
+        ex = js_concolic_held(under) ? js_concolic_operand(ctx, under) : JS_UNDEFINED;
+    } else {
+        ex = js_dup(under);
+    }
+    r = g_concolic.derived(ctx, "10.4.5.17 TypedArrayGetElement after a store at an unknown byteIndexInBuffer", ops, n,
+                           ex);
+    DCHECK(!JS_IsUninitialized(r), "an element below a write at an unknown offset derived no unknown");
+    JS_FreeValue(ctx, under);
+    return r;
 }
 
 /* 10.4.5.17 TypedArrayGetElement step 4's byteIndexInBuffer for the position `rel` bytes into the view's window:
@@ -515,7 +582,7 @@ static int js_ta_set_element_unknown(JSContext *ctx, JSObject *p, uint32_t idx, 
     }
     if (!JS_IsUninitialized(ta->offset_unknown)) {
         at = js_ta_byte_index(ctx, ta, (int64_t)idx << shift);
-        js_ab_span_set_any(ctx, ta->buffer, at, val);
+        js_ab_span_set_any(ctx, ta->buffer, at, val, false);
         JS_FreeValue(ctx, at);
         JS_FreeValue(ctx, val);
         return true;
@@ -582,6 +649,7 @@ static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, in
     if (s == NULL)
         s = js_ab_span_push(rt, abuf);
     s->kind = JS_AB_SPAN_AT;
+    s->stored = 0;
     s->offset = offset;
     s->extent = (uint32_t)length;
     memcpy(s->witness, &abuf->data[offset], (size_t)length);
@@ -593,13 +661,13 @@ static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, in
 }
 
 /* RECORD THAT SOME ELEMENT OF THIS BUFFER HOLDS THIS VALUE AND NOTHING KNOWS WHICH — 10.4.5.18 with an unknown
-   INDEX. Nothing is written to the block, because there is no offset to write at; the span IS the whole of what
-   this store leaves behind, which is why it is recorded even though no byte moved.
+   INDEX. Nothing is written to the block here; `stored` says the caller makes, or need not make, the write at the
+   index's example.
    IT IS NEVER MERGED WITH AN EXISTING ONE, unlike the AT kind. Two unknown-index writes are two facts about two
    values, and a read covered by both answers with the later — picking the older would be a claim that the
    second write did not happen. */
 static void js_ab_span_set_any(JSContext *ctx, JSObject *bufobj, JSValueConst index,
-                               JSValueConst unknown)
+                               JSValueConst unknown, bool stored)
 {
     JSRuntime *rt = ctx->rt;
     JSArrayBuffer *abuf = bufobj->u.array_buffer;
@@ -610,6 +678,7 @@ static void js_ab_span_set_any(JSContext *ctx, JSObject *bufobj, JSValueConst in
     cow_capture_buffer_bytes(ctx, bufobj);
     s = js_ab_span_push(rt, abuf);
     s->kind = JS_AB_SPAN_ANY;
+    s->stored = stored;
     s->offset = 0;
     s->extent = (uint32_t)abuf->byte_length;   /* see JSArrayBufferSpan: whole-buffer until a domain hook exists */
     memset(s->witness, 0, sizeof s->witness);
@@ -636,6 +705,7 @@ static void js_ab_span_set_image(JSContext *ctx, JSArrayBuffer *abuf, uint32_t o
                                   "the example bytes in the block as concrete numbers");
     s = js_ab_span_push(ctx->rt, abuf);
     s->kind = JS_AB_SPAN_IMAGE;
+    s->stored = 0;
     s->offset = offset;
     s->extent = extent;
     memset(s->witness, 0, sizeof s->witness);
@@ -867,6 +937,7 @@ static JSValue js_ab_length_derive(JSContext *ctx, const JSArrayBuffer *abuf, co
     ops[2] = js_int32(size_log2);
     r = g_concolic.derived(ctx, op, ops, 3, held ? js_int64(example) : JS_UNDEFINED);
     DCHECK(!JS_IsUninitialized(r), "a buffer's unknown length derived no unknown");
+    g_concolic.type_fix(ctx, r, JS_LANG_TYPE_NUMBER);
     return r;
 }
 

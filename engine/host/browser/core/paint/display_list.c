@@ -295,7 +295,7 @@ void display_list_seal(DisplayList *dl)
     DCHECK(dl != NULL, "a display list was sealed through no list");
     DCHECKF(dl->open_group == 0, "a display list was sealed with the group opened at mark %zu still open",
             dl->open_group - 1);
-    DCHECK(!dl->clip.on, "a display list was sealed with a producer's clip still set");
+    DCHECK(dl->state.clip == 0 && dl->state.place == 0, "a display list was sealed with a producer's clip or place still set");
     if (dl->n < dl->cap) {
         DisplayMark *v = dl->n ? lexbor_realloc(dl->v, dl->n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->n == 0, "a display list could not give back its spare capacity");
@@ -338,12 +338,40 @@ void display_list_seal(DisplayList *dl)
         dl->effect = v;
         dl->effect_cap = dl->effect_n;
     }
+    if (dl->matrix_n < dl->matrix_cap) {
+        DisplayMatrix *v = dl->matrix_n ? lexbor_realloc(dl->matrix, dl->matrix_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->matrix_n == 0, "a display list could not give back its spare matrix capacity");
+        if (dl->matrix_n == 0) lexbor_free(dl->matrix);
+        dl->matrix = v;
+        dl->matrix_cap = dl->matrix_n;
+    }
     if (dl->rrect_n < dl->rrect_cap) {
         DisplayRRect *v = dl->rrect_n ? lexbor_realloc(dl->rrect, dl->rrect_n * sizeof *v) : NULL;
-        CHECK(v != NULL || dl->rrect_n == 0, "a display list could not give back its spare rounded clip capacity");
+        CHECK(v != NULL || dl->rrect_n == 0, "a display list could not give back its spare shadow box capacity");
         if (dl->rrect_n == 0) free(dl->rrect);
         dl->rrect = v;
         dl->rrect_cap = dl->rrect_n;
+    }
+    if (dl->place_n < dl->place_cap) {
+        DisplayPlace *v = dl->place_n ? lexbor_realloc(dl->place, dl->place_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->place_n == 0, "a display list could not give back its spare place capacity");
+        if (dl->place_n == 0) free(dl->place);
+        dl->place = v;
+        dl->place_cap = dl->place_n;
+    }
+    if (dl->sticky_n < dl->sticky_cap) {
+        DisplaySticky *v = dl->sticky_n ? lexbor_realloc(dl->sticky, dl->sticky_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->sticky_n == 0, "a display list could not give back its spare sticky capacity");
+        if (dl->sticky_n == 0) free(dl->sticky);
+        dl->sticky = v;
+        dl->sticky_cap = dl->sticky_n;
+    }
+    if (dl->clip_n < dl->clip_cap) {
+        DisplayClip *v = dl->clip_n ? lexbor_realloc(dl->clip, dl->clip_n * sizeof *v) : NULL;
+        CHECK(v != NULL || dl->clip_n == 0, "a display list could not give back its spare clip capacity");
+        if (dl->clip_n == 0) free(dl->clip);
+        dl->clip = v;
+        dl->clip_cap = dl->clip_n;
     }
 }
 
@@ -364,8 +392,18 @@ void display_list_init(DisplayList *dl)
     dl->tile_n = dl->tile_cap = 0;
     dl->effect = NULL;
     dl->effect_n = dl->effect_cap = 0;
+    dl->matrix = NULL;
+    dl->matrix_n = dl->matrix_cap = 0;
+    dl->on_plane = 0;
+    dl->place = NULL;
+    dl->place_n = dl->place_cap = 0;
+    dl->sticky = NULL;
+    dl->sticky_n = dl->sticky_cap = 0;
+    dl->clip = NULL;
+    dl->clip_n = dl->clip_cap = 0;
     dl->open_group = 0;
-    dl->clip = (DisplayClip){ 0 };
+    dl->state = (DisplayState){ 0, 0 };
+    dl->scroller_n = 0;
 }
 
 /* RELEASES BOTH ARRAYS — the marks and the PIXELS THE LIST OWNS. display_list.h's ownership paragraph says
@@ -399,14 +437,27 @@ void display_list_free(DisplayList *dl)
     lexbor_free(dl->effect);
     dl->effect = NULL;
     dl->effect_n = dl->effect_cap = 0;
+    lexbor_free(dl->matrix);
+    dl->matrix = NULL;
+    dl->matrix_n = dl->matrix_cap = 0;
     free(dl->rrect);
     dl->rrect = NULL;
     dl->rrect_n = dl->rrect_cap = 0;
     free(dl->v);
     dl->v = NULL;
     dl->n = dl->cap = 0;
+    free(dl->place);
+    dl->place = NULL;
+    dl->place_n = dl->place_cap = 0;
+    free(dl->sticky);
+    dl->sticky = NULL;
+    dl->sticky_n = dl->sticky_cap = 0;
+    free(dl->clip);
+    dl->clip = NULL;
+    dl->clip_n = dl->clip_cap = 0;
     dl->open_group = 0;
-    dl->clip = (DisplayClip){ 0 };
+    dl->state = (DisplayState){ 0, 0 };
+    dl->scroller_n = 0;
 }
 
 uint32_t display_list_add_bitmap(DisplayList *dl, const uint8_t *rgba, uint32_t w, uint32_t h, size_t n)
@@ -658,194 +709,120 @@ bool display_mark_visual_rect(const DisplayMark *m, double r[4], CssEnvSet *env,
     return false;
 }
 
-/* Unites x0, y0, x1, y1 (and `env`) into group mark `g`'s bounds; a zero-area `rect` holds nothing yet. */
-static void dl_group_unite(DisplayMark *g, const double r[4], CssEnvSet env)
-{
-    double x0 = r[0], y0 = r[1], x1 = r[2], y1 = r[3];
-
-    DCHECKF(isfinite(x0) && isfinite(y0) && isfinite(x1) && isfinite(y1) && x0 <= x1 && y0 <= y1,
-            "a visual rect (%g, %g)-(%g, %g) is not a finite box", x0, y0, x1, y1);
-    if (g->rect[2].px > 0.0 && g->rect[3].px > 0.0) {
-        x0 = fmin(x0, g->rect[0].px);
-        y0 = fmin(y0, g->rect[1].px);
-        x1 = fmax(x1, g->rect[0].px + g->rect[2].px);
-        y1 = fmax(y1, g->rect[1].px + g->rect[3].px);
-        env |= g->rect[0].env;
-    }
-    g->rect[0] = (DisplayPx){ x0, env };
-    g->rect[1] = (DisplayPx){ y0, env };
-    g->rect[2] = (DisplayPx){ x1 - x0, env };
-    g->rect[3] = (DisplayPx){ y1 - y0, env };
-}
-
-/* The group bookkeeping of one append at index `at`: a GROUP_BEGIN opens, a GROUP_END closes the innermost
-   open group and unites its bounds into its parent's, and any other mark unites its visual rect into the
-   innermost open group. */
+/* The group bookkeeping of one append at index `at`: a GROUP_BEGIN opens and a GROUP_END closes the innermost open group. */
 static void dl_track_groups(DisplayList *dl, size_t at)
 {
-    DisplayMark *m = &dl->v[at], *g;
-    double r[4];
-    CssEnvSet env;
-    bool unbounded;
+    DisplayMark *m = &dl->v[at];
 
-    switch (m->kind) {
-    case DISPLAY_MARK_GROUP_BEGIN:
+    if (m->kind == DISPLAY_MARK_GROUP_BEGIN) {
         CHECK(at < UINT32_MAX, "a display list holds more marks than a group's parent index can name");
         m->group_parent = (uint32_t)dl->open_group;
         dl->open_group = at + 1;
-        return;
-    case DISPLAY_MARK_GROUP_END:
+    } else if (m->kind == DISPLAY_MARK_GROUP_END) {
         DCHECKF(dl->open_group > 0, "display mark %zu closes a paint group none opened", at);
-        g = &dl->v[dl->open_group - 1];
-        dl->open_group = g->group_parent;
-        /* A filtered group's image reaches past its marks, and its bounds are the image's. */
-        if (g->effect_n > 0 && g->rect[2].px > 0.0 && g->rect[3].px > 0.0) {
-            double out = filter_surface_outset(dl->effect + g->effect, g->effect_n);
-
-            for (int k = 0; k < 2; k++) {
-                g->rect[k].px -= out;
-                g->rect[k + 2].px += 2.0 * out;
-            }
-        }
-        if (dl->open_group == 0) return;
-        if (g->group_unbounded) dl->v[dl->open_group - 1].group_unbounded = 1;
-        if (!(g->rect[2].px > 0.0 && g->rect[3].px > 0.0)) return;
-        r[0] = g->rect[0].px;
-        r[1] = g->rect[1].px;
-        r[2] = g->rect[0].px + g->rect[2].px;
-        r[3] = g->rect[1].px + g->rect[3].px;
-        dl_group_unite(&dl->v[dl->open_group - 1], r, g->rect[0].env);
-        return;
-    case DISPLAY_MARK_FILL_RECT:
-    case DISPLAY_MARK_FILL_CANVAS:
-    case DISPLAY_MARK_BORDER:
-    case DISPLAY_MARK_GLYPH:
-    case DISPLAY_MARK_PATH:
-    case DISPLAY_MARK_GRADIENT:
-    case DISPLAY_MARK_IMAGE:
-    case DISPLAY_MARK_SHADOW:
-    case DISPLAY_MARK_SURFACE:
-    case DISPLAY_MARK_BACKDROP:
-        break;
+        dl->open_group = dl->v[dl->open_group - 1].group_parent;
     }
-    if (dl->open_group == 0) return;
-    g = &dl->v[dl->open_group - 1];
-    if (display_mark_visual_rect(m, r, &env, &unbounded)) dl_group_unite(g, r, env);
-    if (unbounded) g->group_unbounded = 1;
 }
 
-static void dl_rrect_push(DisplayList *dl, const DisplayRRect *r)
+static void dl_rrect_check(const DisplayRRect *r)
 {
     for (int k = 0; k < 4; k++)
         DCHECKF(isfinite(r->rect[k].px) && (k < 2 || r->rect[k].px >= 0.0) && r->radii[k][0].px >= 0.0 &&
                     r->radii[k][1].px >= 0.0,
                 "a rounded rectangle's coordinate %d is %g with radii %g and %g: a finite rectangle of non-negative extent "
                 "and radii", k, r->rect[k].px, r->radii[k][0].px, r->radii[k][1].px);
+}
+
+static void dl_rrect_push(DisplayList *dl, const DisplayRRect *r)
+{
+    dl_rrect_check(r);
     if (dl->rrect_n == dl->rrect_cap) {
         size_t cap = dl->rrect_cap ? dl->rrect_cap * 2 : 4;
         DisplayRRect *v = lexbor_realloc(dl->rrect, cap * sizeof *v);
 
-        CHECK(v != NULL, "paint: OOM growing a display list's rounded clips");
+        CHECK(v != NULL, "paint: OOM growing a display list's shadow boxes");
         dl->rrect = v;
         dl->rrect_cap = cap;
     }
-    CHECK(dl->rrect_n < UINT32_MAX, "a display list holds more rounded clips than a mark can name");
+    CHECK(dl->rrect_n < UINT32_MAX, "a display list holds more shadow boxes than a mark can name");
     dl->rrect[dl->rrect_n++] = *r;
 }
 
-bool display_list_set_held(DisplayList *dl, bool held)
+/* Room for one more of an array of `size`-byte records, `*cap` of which it holds. */
+static void *dl_grow(void *v, size_t n, size_t *cap, size_t size)
 {
-    const bool prior = dl->held != 0;
+    void *grown;
 
-    dl->held = held;
+    CHECK(n < UINT32_MAX, "a display list holds more records than a mark can name");
+    if (n < *cap) return v;
+    *cap = *cap ? *cap * 2 : 4;
+    grown = lexbor_realloc(v, *cap * size);
+    CHECK(grown != NULL, "paint: OOM growing a display list's places or clips");
+    return grown;
+}
+
+uint32_t display_list_add_scroller(DisplayList *dl)
+{
+    CHECK(dl->scroller_n < UINT32_MAX, "a display list holds more scroll containers than a place can name");
+    return ++dl->scroller_n;
+}
+
+uint32_t display_list_add_place(DisplayList *dl, const DisplayPlace *place)
+{
+    DCHECKF(place->parent <= dl->place_n && place->matrix <= dl->matrix_n && place->scroller <= dl->scroller_n &&
+                place->sticky <= dl->sticky_n && (place->matrix == 0 || place->sticky == 0) &&
+                isfinite(place->at[0]) && isfinite(place->at[1]),
+            "a place under place %u of %zu, with matrix %u of %zu, moved by scroller %u of %u, stands at (%g, %g): each is "
+            "numbered before what names it", place->parent, dl->place_n, place->matrix, dl->matrix_n, place->scroller,
+            dl->scroller_n, place->at[0], place->at[1]);
+    dl->place = dl_grow(dl->place, dl->place_n, &dl->place_cap, sizeof *dl->place);
+    dl->place[dl->place_n++] = *place;
+    return (uint32_t)dl->place_n;
+}
+
+uint32_t display_list_add_sticky(DisplayList *dl, const DisplaySticky *sticky)
+{
+    for (int k = 0; k < 2; k++)
+        DCHECKF(sticky->outer[k] <= dl->place_n && (sticky->scroller[k] <= dl->scroller_n || sticky->scroller[k] == DISPLAY_STICKY_UNMOVED) &&
+                    !isnan(sticky->axis[k].start) && !isnan(sticky->axis[k].end) && sticky->axis[k].back >= 0.0 &&
+                    sticky->axis[k].on >= 0.0,
+                "a sticky box pushed by scroller %u of %u inside sticky place %u of %zu has the rule (%g, %g, %g, %g)",
+                sticky->scroller[k], dl->scroller_n, sticky->outer[k], dl->place_n, sticky->axis[k].start, sticky->axis[k].end,
+                sticky->axis[k].back, sticky->axis[k].on);
+    dl->sticky = dl_grow(dl->sticky, dl->sticky_n, &dl->sticky_cap, sizeof *dl->sticky);
+    dl->sticky[dl->sticky_n++] = *sticky;
+    return (uint32_t)dl->sticky_n;
+}
+
+uint32_t display_list_add_clip(DisplayList *dl, const DisplayClip *clip)
+{
+    DCHECKF(clip->parent <= dl->clip_n && clip->place <= dl->place_n, "a clip under clip %u of %zu stands in place %u of %zu: "
+            "each is numbered before what names it", clip->parent, dl->clip_n, clip->place, dl->place_n);
+    dl_rrect_check(&clip->edge);
+    dl->clip = dl_grow(dl->clip, dl->clip_n, &dl->clip_cap, sizeof *dl->clip);
+    dl->clip[dl->clip_n++] = *clip;
+    return (uint32_t)dl->clip_n;
+}
+
+DisplayState display_list_set_state(DisplayList *dl, DisplayState state)
+{
+    const DisplayState prior = dl->state;
+
+    DCHECKF(state.place <= dl->place_n && state.clip <= dl->clip_n, "a list of %zu places and %zu clips was set to place %u "
+            "and clip %u", dl->place_n, dl->clip_n, state.place, state.clip);
+    dl->state = state;
     return prior;
-}
-
-void display_list_cut_to_window(DisplayList *dl) { dl->window_cut = 1; }
-
-void display_list_set_page(DisplayList *dl, int x, int y)
-{
-    dl->page[0] = x;
-    dl->page[1] = y;
-}
-
-bool display_list_moves(const DisplayList *dl)
-{
-    size_t depth = 0;
-    uint8_t outer = 0;
-
-    if (dl->window_cut) return false;
-    for (size_t i = 0; i < dl->n; i++) {
-        const DisplayMark *m = &dl->v[i];
-
-        if (depth > 0 && m->held != outer && m->kind != DISPLAY_MARK_FILL_CANVAS) return false;
-        if (m->kind == DISPLAY_MARK_GROUP_BEGIN && depth++ == 0) outer = m->held;
-        if (m->kind == DISPLAY_MARK_GROUP_END) depth--;
-    }
-    return true;
-}
-
-void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n)
-{
-    DCHECK(dl != NULL && rect != NULL && (n == 0 || rounded != NULL), "a clip was set with an operand missing");
-    for (int k = 0; k < 4; k++) {
-        DCHECKF(isfinite(rect[k].px) && (k < 2 || rect[k].px >= 0.0),
-                "a display list's clip coordinate %d is %g: a clip is a finite rectangle of non-negative extent",
-                k, rect[k].px);
-        dl->clip.rect[k] = rect[k];
-    }
-    dl->clip.on = 1;
-    /* Offers of one box's contents set one clip after another: a set equal to the last one laid is that one. */
-    if (n > 0 && dl->rrect_n >= n && !memcmp(dl->rrect + dl->rrect_n - n, rounded, n * sizeof *rounded)) {
-        dl->clip.rounded = (uint32_t)(dl->rrect_n - n);
-        dl->clip.rounded_n = (uint32_t)n;
-        return;
-    }
-    dl->clip.rounded = (uint32_t)dl->rrect_n;
-    dl->clip.rounded_n = (uint32_t)n;
-    for (size_t i = 0; i < n; i++) dl_rrect_push(dl, &rounded[i]);
-}
-
-/* `a` (x, y, width, height) intersected with `b` in place: each edge the inner of the two, its facts both edges'
-   (a clip edge at one viewport is the other box's at another), and an empty overlap of zero extent. */
-static void dl_rect_intersect(DisplayPx a[4], const DisplayPx b[4])
-{
-    for (int k = 0; k < 2; k++) {
-        double lo = a[k].px > b[k].px ? a[k].px : b[k].px;
-        double ae = a[k].px + a[k + 2].px, be = b[k].px + b[k + 2].px, hi = ae < be ? ae : be;
-        CssEnvSet env = a[k].env | b[k].env | a[k + 2].env | b[k + 2].env;
-
-        a[k] = (DisplayPx){ lo, a[k].env | b[k].env };
-        a[k + 2] = (DisplayPx){ hi > lo ? hi - lo : 0.0, env };
-    }
 }
 
 void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge)
 {
-    bool curved = false;
+    dl->state.clip = display_list_add_clip(dl, &(DisplayClip){ dl->state.clip, dl->state.place, *edge });
+}
 
-    DCHECK(dl != NULL && edge != NULL, "a clip was narrowed with an operand missing");
-    if (dl->clip.on) {
-        dl_rect_intersect(dl->clip.rect, edge->rect);
-    } else {
-        dl->clip = (DisplayClip){ .on = 1 };
-        memcpy(dl->clip.rect, edge->rect, sizeof dl->clip.rect);
-    }
-    for (int c = 0; c < 4; c++) curved = curved || edge->radii[c][0].px > 0.0;
-    if (!curved) return;
-    /* A clip names one run of the list's rounded rectangles, so the ones that stand are laid again before the new. */
-    if (dl->clip.rounded + dl->clip.rounded_n != dl->rrect_n || dl->clip.rounded_n == 0) {
-        uint32_t from = dl->clip.rounded, n = dl->clip.rounded_n;
-
-        dl->clip.rounded = (uint32_t)dl->rrect_n;
-        for (uint32_t i = 0; i < n; i++) {
-            DisplayRRect r = dl->rrect[from + i];
-
-            dl_rrect_push(dl, &r);
-        }
-    }
-    dl_rrect_push(dl, edge);
-    dl->clip.rounded_n++;
+void display_list_bind_scroll(DisplayList *dl, uint32_t place)
+{
+    DCHECKF(place > 0 && place <= dl->place_n, "ink was bound to the scroll position of place %u of %zu", place, dl->place_n);
+    dl->place[place - 1].bound = 1;
 }
 
 uint32_t display_list_add_tile(DisplayList *dl, const DisplayTile *t)
@@ -885,21 +862,52 @@ uint32_t display_list_add_effects(DisplayList *dl, const FilterEffect *e, uint32
     return (uint32_t)(dl->effect_n - n);
 }
 
+void display_list_set_plane(DisplayList *dl, const double at[2], double ratio)
+{
+    dl->on_plane = at != NULL;
+    if (at == NULL) return;
+    dl->plane_at[0] = at[0];
+    dl->plane_at[1] = at[1];
+    dl->plane_ratio = ratio;
+}
+
+/* The edges of box mark `m` at whole pixels of its layout, which leaves the rasterizer none to move. */
+static void dl_snap_to_layout(const DisplayList *dl, DisplayMark *m)
+{
+    const double k = dl->plane_ratio;
+
+    for (int a = 0; a < 2 && m->kind != DISPLAY_MARK_SHADOW; a++) {
+        const double lo = (m->rect[a].px - dl->plane_at[a]) * k, hi = lo + m->rect[a + 2].px * k;
+        const double from = floor(lo + 0.5), to = floor(hi + 0.5);
+
+        m->rect[a].px = from / k + dl->plane_at[a];
+        m->rect[a + 2].px = (to == from && hi - lo > 4.0 / 64.0 ? 1.0 : to - from) / k;
+    }
+    m->whole_px = 0;
+}
+
+uint32_t display_list_add_matrix(DisplayList *dl, const DisplayMatrix *matrix)
+{
+    for (int k = 0; k < 9; k++)
+        DCHECKF(isfinite(matrix->m[k]), "entry %d of a transformed group's matrix is %g", k, matrix->m[k]);
+    if (dl->matrix_n == dl->matrix_cap) {
+        size_t cap = dl->matrix_cap ? dl->matrix_cap * 2 : 4;
+        DisplayMatrix *v = lexbor_realloc(dl->matrix, cap * sizeof *v);
+
+        CHECK(v != NULL, "paint: OOM growing a display list's matrices");
+        dl->matrix = v;
+        dl->matrix_cap = cap;
+    }
+    CHECK(dl->matrix_n < UINT32_MAX, "a display list holds more matrices than a mark can name");
+    dl->matrix[dl->matrix_n++] = *matrix;
+    return (uint32_t)dl->matrix_n;
+}
+
 uint32_t display_list_add_shadow_box(DisplayList *dl, const DisplayRRect *box)
 {
     DCHECK(dl != NULL && box != NULL, "a shadow's box was laid with an operand missing");
     dl_rrect_push(dl, box);
     return (uint32_t)dl->rrect_n;
-}
-
-DisplayClip display_list_clip(const DisplayList *dl) { return dl->clip; }
-
-void display_list_restore_clip(DisplayList *dl, DisplayClip clip)
-{
-    DCHECKF((size_t)clip.rounded + clip.rounded_n <= dl->rrect_n,
-            "a clip of rounded rectangles %u to %u was restored to a list that holds %zu", clip.rounded,
-            clip.rounded + clip.rounded_n, dl->rrect_n);
-    dl->clip = clip;
 }
 
 void display_list_append(DisplayList *dl, const DisplayMark *mark)
@@ -960,6 +968,10 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
                 (size_t)mark->effect + mark->effect_n <= dl->effect_n,
             "a display mark of kind %d names %u effects from %u of a list that holds %zu; display_list_add_effects answers the "
             "first", (int)mark->kind, mark->effect_n, mark->effect, dl->effect_n);
+    DCHECKF(mark->plane == 0 || (mark->kind == DISPLAY_MARK_GROUP_BEGIN && mark->plane <= dl->place_n &&
+                                 dl->place[mark->plane - 1].matrix != 0 && dl->place[mark->plane - 1].parent == dl->state.place),
+            "a display mark of kind %d names plane %u of %zu places and stands in place %u; a group names a plane laid in its own "
+            "place", (int)mark->kind, mark->plane, dl->place_n, dl->state.place);
     DCHECK(mark->kind != DISPLAY_MARK_BACKDROP || (dl->open_group > 0 && dl->open_group == dl->n),
            "a backdrop's image is not the first mark of an open group, whose own marks it would take for its backdrop");
     DCHECKF((mark->kind == DISPLAY_MARK_SHADOW) == (mark->shadow_box != 0) && mark->shadow_box <= dl->rrect_n,
@@ -973,7 +985,8 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
     DCHECKF(mark->tile <= (mark->kind == DISPLAY_MARK_IMAGE ? dl->tile_n : 0), "a display mark of kind %d names tile %u of "
             "%zu; an image of a background layer names one display_list_add_tile answered", (int)mark->kind, mark->tile,
             dl->tile_n);
-    DCHECK(!mark->clip.on, "a producer laid its own clip on a mark; display_list_set_clip is the one source of it");
+    DCHECK(mark->clip == 0 && mark->place == 0, "a producer laid its own clip or place on a mark; display_list_set_state is "
+                                                "the one source of them");
     DCHECK(mark->kind != DISPLAY_MARK_BORDER || dl_border_styles_are_defined(mark),
            "a border mark carries a line style outside CSS 2.1 §8.5.3 \"Border style: 'border-top-style', "
            "'border-right-style', 'border-bottom-style', 'border-left-style', and 'border-style'\"' ten. That "
@@ -1064,16 +1077,17 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
     }
     DCHECKF(mark->kind != DISPLAY_MARK_GROUP_BEGIN ||
             (mark->rect[0].px == 0.0 && mark->rect[1].px == 0.0 && mark->rect[2].px == 0.0 &&
-             mark->rect[3].px == 0.0 && mark->group_parent == 0 && mark->group_unbounded == 0),
-            "a group mark arrived with bounds (%g, %g, %g, %g), parent %u or unbounded %d; the list computes "
-            "them from the marks the group holds", mark->rect[0].px, mark->rect[1].px, mark->rect[2].px,
-            mark->rect[3].px, mark->group_parent, mark->group_unbounded);
+             mark->rect[3].px == 0.0 && mark->group_parent == 0),
+            "a group mark arrived with bounds (%g, %g, %g, %g) or parent %u; the rasterizer bounds a group by where its marks "
+            "stand, and the list numbers its parent", mark->rect[0].px, mark->rect[1].px, mark->rect[2].px, mark->rect[3].px,
+            mark->group_parent);
     laid = &dl->v[dl->n++];
     *laid = *mark;
-    if (dl->clip.on && mark->kind != DISPLAY_MARK_GROUP_BEGIN && mark->kind != DISPLAY_MARK_GROUP_END &&
+    laid->place = dl->state.place;
+    if ((mark->kind != DISPLAY_MARK_GROUP_BEGIN || mark->plane != 0) && mark->kind != DISPLAY_MARK_GROUP_END &&
         mark->kind != DISPLAY_MARK_FILL_CANVAS)
-        laid->clip = dl->clip;
-    laid->held = dl->held;
+        laid->clip = dl->state.clip;
+    if (dl->on_plane && laid->whole_px) dl_snap_to_layout(dl, laid);
     dl_track_groups(dl, dl->n - 1);
 }
 
@@ -1090,6 +1104,10 @@ CssEnvSet display_list_env(const DisplayList *dl)
        the cascade and of `currentcolor`'s walk up the tree, and neither is one of core/frame/viewport.h's
        picked facts — so a list of ink whose geometry is determined is a list with no arm to explore however
        many colours are in it. */
+    /* A clip moves with the box it is offset from. */
+    for (i = 0; i < dl->clip_n; i++)
+        for (k = 0; k < 4; k++)
+            env |= dl->clip[i].edge.rect[k].env | dl->clip[i].edge.radii[k][0].env | dl->clip[i].edge.radii[k][1].env;
     for (i = 0; i < dl->n; i++) {
         /* AND THE LENGTHS A KIND CARRIES BESIDE ITS RECTANGLE, asked over a SWITCH so that the union cannot
            silently stop covering a mark. A border's four USED WIDTHS are such lengths and they are not
@@ -1101,14 +1119,6 @@ CssEnvSet display_list_env(const DisplayList *dl)
            kind's extent exists to prevent. The fill kinds are a deliberate `break` and not an omission: they
            have no length but the rectangle, and `side` is a field their kind does not use, so reading it here
            would union memory no builder of theirs wrote. */
-        /* A clip moves with the box it is offset from. */
-        if (dl->v[i].clip.on)
-            for (k = 0; k < 4; k++) env |= dl->v[i].clip.rect[k].env;
-        for (uint32_t c = 0; c < dl->v[i].clip.rounded_n; c++) {
-            const DisplayRRect *rr = &dl->rrect[dl->v[i].clip.rounded + c];
-
-            for (k = 0; k < 4; k++) env |= rr->rect[k].env | rr->radii[k][0].env | rr->radii[k][1].env;
-        }
         switch (dl->v[i].kind) {
         case DISPLAY_MARK_FILL_RECT:
         case DISPLAY_MARK_FILL_CANVAS:
@@ -1168,6 +1178,8 @@ CssEnvSet display_list_env(const DisplayList *dl)
            statement that this ink is the same ink under every arm, made about ink that re-wraps. */
         /* A group's opacity is a computed value, a function of the cascade alone. */
         case DISPLAY_MARK_GROUP_BEGIN:
+            if (dl->v[i].plane != 0) env |= dl->matrix[dl->place[dl->v[i].plane - 1].matrix - 1].env;
+            break;
         case DISPLAY_MARK_GROUP_END:
             break;
         case DISPLAY_MARK_GLYPH:
@@ -1219,7 +1231,8 @@ uint64_t display_list_ink(const DisplayList *dl)
         h = dl_ink(h, &m->blend, sizeof m->blend);
         h = dl_ink(h, dl->effect + m->effect, m->effect_n * sizeof *dl->effect);
         h = dl_ink_px(h, &m->blur, 1);
-        if (m->clip.on) h = dl_ink_px(h, m->clip.rect, 4);
+        if (m->plane != 0) h = dl_ink(h, dl->matrix[dl->place[m->plane - 1].matrix - 1].m, sizeof dl->matrix->m);
+        for (uint32_t c = m->clip; c != 0; c = dl->clip[c - 1].parent) h = dl_ink_px(h, dl->clip[c - 1].edge.rect, 4);
         if (m->kind == DISPLAY_MARK_BORDER)
             for (int k = 0; k < 4; k++) {
                 h = dl_ink_px(h, &m->side[k].width, 1);

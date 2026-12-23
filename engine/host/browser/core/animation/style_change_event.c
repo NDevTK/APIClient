@@ -19,6 +19,7 @@
 #include "core/layout/layout_job.h"
 #include "core/rendering/visual_update.h"
 #include "core/timing/thread_work.h"
+#include "solver/flow.h"        /* the running flow's kept layout, which says what its writes reached */
 #include "solver/rest_unit.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
@@ -26,6 +27,11 @@ struct StyleChangeWalk {
     LayoutJob      *job;      /* owned */
     lxb_dom_node_t *root;     /* the Document; the running flow's nodes, shared by address */
     lxb_dom_node_t *cursor;   /* the element updated next; NULL once the walk is done */
+    /* What the walk is over, in tree order, owned: the elements the writes since the last event reached (style_write_log.h), none
+       above another, each with what is below it, or the Document. The cursor is in `part[part_at]`. */
+    lxb_dom_node_t **part;
+    size_t          part_n, part_at;
+    bool            entered;   /* what is above the part was asked whether it hides it */
     lxb_dom_node_t *hidden;   /* the cursor or its outermost ancestor that is in no flat tree or displayed as `none`,
                                  or NULL: nothing under it is rendered */
     bool resolves;            /* a cascade input was written: the update of each element's animations is owed */
@@ -48,8 +54,32 @@ static lxb_dom_node_t *walk_next(lxb_dom_node_t *n, lxb_dom_node_t *root)
     return n;
 }
 
-/* A walk over every element of the Document `root`'s shadow-including tree. OWNED. */
-static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, bool resolves, bool loads)
+static int walk_part_order(const void *a, const void *b)
+{
+    lxb_dom_node_t *const x = *(lxb_dom_node_t *const *)a, *const y = *(lxb_dom_node_t *const *)b;
+
+    return x == y ? 0 : flat_tree_covering_precedes(x, y) ? -1 : 1;
+}
+
+/* The elements of `reached` that have none of it above them, in tree order. */
+static void walk_parts_take(StyleChangeWalk *w, const ElementTable *reached)
+{
+    w->part = malloc((reached->n ? reached->n : 1) * sizeof *w->part);
+    CHECK(w->part != NULL, "a style change event's elements could not be listed");
+    for (size_t i = 0; i < reached->cap; i++) {
+        lxb_dom_node_t *up = reached->v[i] != NULL ? lxb_dom_interface_node(reached->v[i]) : NULL;
+
+        if (up == NULL) continue;
+        do up = flat_tree_covering_parent(up);
+        while (up != NULL && (up->type != LXB_DOM_NODE_TYPE_ELEMENT || !element_table_has(reached, lxb_dom_interface_element(up))));
+        if (up == NULL) w->part[w->part_n++] = lxb_dom_interface_node(reached->v[i]);
+    }
+    qsort(w->part, w->part_n, sizeof *w->part, walk_part_order);
+}
+
+/* A walk over every element of the Document `root`'s shadow-including tree, or of what is under the `reached` ones where that is
+   not NULL. OWNED. */
+static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, const ElementTable *reached, bool resolves, bool loads)
 {
     StyleChangeWalk *w = calloc(1, sizeof *w);
 
@@ -61,7 +91,15 @@ static StyleChangeWalk *style_change_walk_new(lxb_dom_node_t *root, bool resolve
     w->root = root;
     w->resolves = resolves;
     w->loads = loads;
-    w->cursor = walk_next(root, root);
+    if (reached != NULL) {
+        walk_parts_take(w, reached);
+        w->cursor = w->part_n ? w->part[0] : NULL;
+    } else {
+        w->part = malloc(sizeof *w->part);
+        CHECK(w->part != NULL, "a style change event's elements could not be listed");
+        w->part[w->part_n++] = root;
+        w->cursor = walk_next(root, root);
+    }
     return w;
 }
 
@@ -71,6 +109,7 @@ void style_change_walk_destroy(JSContext *ctx, void *walk)
 
     (void)ctx;
     layout_job_release(w->job);
+    free(w->part);
     free(w);
 }
 
@@ -87,14 +126,48 @@ static bool walk_style_ask(lxb_dom_node_t *el)
     return true;
 }
 
+/* Asks what is above the part the walk came to whether it hides it: an ancestor in no flat tree or displayed as `none`. False
+   where a style it reads is not answered. */
+static bool walk_enter(StyleChangeWalk *w)
+{
+    lxb_dom_node_t *up;
+
+    if (w->entered) return true;
+    for (up = flat_tree_covering_parent(w->cursor); w->hidden == NULL && up != NULL; up = flat_tree_covering_parent(up))
+        if (up->type == LXB_DOM_NODE_TYPE_ELEMENT && flat_tree_parent(up) == NULL) w->hidden = up;
+    if (w->hidden == NULL && flat_tree_parent(w->cursor) != NULL) {
+        if (!walk_style_ask(w->cursor)) return false;
+        for (up = flat_tree_parent(w->cursor); w->hidden == NULL && up != NULL; up = flat_tree_parent(up))
+            if (up->type == LXB_DOM_NODE_TYPE_ELEMENT && css_computed_display_is(lxb_dom_interface_element(up), CSS_KEYWORD_NONE))
+                w->hidden = up;
+    }
+    w->entered = true;
+    return true;
+}
+
+/* Whether `n` is `at` or above it. */
+static bool walk_holds(const lxb_dom_node_t *n, const lxb_dom_node_t *at)
+{
+    while (at != NULL && at != n) at = flat_tree_covering_parent(at);
+    return at == n;
+}
+
 /* Moves the walk to the next element, and releases the cascade's answers for each element whose subtree it has left: an
    element's style is computed from its own rules and its ancestors' styles, so no later element asks for them. A world
    that rests in its walk then holds the styles of one path and not of the document. */
 static void walk_advance(StyleChangeWalk *w)
 {
-    lxb_dom_node_t *next = walk_next(w->cursor, w->root), *n = w->cursor;
-    lxb_dom_node_t *kept = next != NULL ? flat_tree_covering_parent(next) : w->root;
+    lxb_dom_node_t *next = walk_next(w->cursor, w->part[w->part_at]), *n = w->cursor, *kept;
 
+    if (next != NULL) {
+        kept = flat_tree_covering_parent(next);
+    } else if (++w->part_at < w->part_n) {
+        next = w->part[w->part_at];
+        w->entered = false;
+        for (kept = n; !walk_holds(kept, next); kept = flat_tree_covering_parent(kept)) {}
+    } else {
+        kept = w->root;
+    }
     for (; n != kept; n = flat_tree_covering_parent(n)) {
         DCHECK(n != NULL, "a style change walk's next element is under no inclusive ancestor of the one before it");
         if (n == w->hidden) w->hidden = NULL;
@@ -136,6 +209,7 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
     while (ready && w->cursor != NULL) {
         lxb_dom_element_t *el = lxb_dom_interface_element(w->cursor);
 
+        if (!walk_enter(w)) break;
         if (w->hidden == NULL && flat_tree_parent(w->cursor) == NULL) w->hidden = w->cursor;
         if (w->hidden == NULL && !walk_style_ask(w->cursor)) break;
         if (w->loads && !css_font_selector_declared(w->root)) w->loads = false;
@@ -182,6 +256,17 @@ static int style_change_walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk
     return JS_STEP_YIELD;
 }
 
+/* The elements of `doc` the writes since its last event reached, where the flow's kept layout says. */
+static bool walk_reached(JSContext *docctx, const lxb_dom_document_t *doc, ElementTable *out)
+{
+    LayoutJob **kept = flow_running_layout();
+    uint64_t since, now;
+
+    return kept != NULL && *kept != NULL && document_animations_style_generation(docctx, &since) &&
+           flow_running_cascade_writes(&now) != NULL &&
+           style_write_log_since(layout_job_style_writes(*kept), doc, since, now, out);
+}
+
 static int walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx, bool loads)
 {
     int rc;
@@ -196,14 +281,25 @@ static int walk_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSCo
     if (*walk == NULL) {
         lxb_dom_document_t *doc = document_associated(docctx);
         bool stale = document_animations_style_stale(docctx);
+        ElementTable reached = { 0 };
 
         if (!stale && !loads) return 0;
         DCHECK(doc != NULL, "a style change event was asked of a realm with no Document");
-        *walk = style_change_walk_new(lxb_dom_interface_node(doc), stale, loads);
+        /* A text's font loads are asked of every element: no write says which text it moved. */
+        *walk = style_change_walk_new(lxb_dom_interface_node(doc), !loads && walk_reached(docctx, doc, &reached) ? &reached : NULL,
+                                      stale, loads);
+        element_table_release(&reached);
     }
     rc = style_change_walk_run(ctx, hdr, *walk);
     if (rc) return rc;
-    if ((*walk)->resolves) document_animations_style_resolved(docctx);
+    if ((*walk)->resolves) {
+        LayoutJob **kept = flow_running_layout();
+        uint64_t now;
+
+        document_animations_style_resolved(docctx);
+        if (kept != NULL && *kept != NULL && document_animations_style_generation(docctx, &now))
+            style_write_log_resolved(layout_job_style_writes(*kept), document_associated(docctx), now);
+    }
     style_change_walk_destroy(ctx, *walk);
     *walk = NULL;
     return 0;

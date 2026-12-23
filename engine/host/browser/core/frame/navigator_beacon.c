@@ -37,6 +37,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/fetch/body.h"
+#include "core/fetch/body_endpoint.h"
 #include "core/fetch/fetch.h"
 #include "core/frame/navigator.h"
 #include "core/frame/navigator_beacon.h"
@@ -209,13 +210,7 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
     int nhdrs = 0;
     EndpointBody eb = endpoint_body(NULL, NULL, 0, EPB_UNSTATED);
     const EndpointBody *ebp = NULL;
-    /* WHICH BYTES OF THE PAYLOAD THE PAGE DID NOT DETERMINE, projected out of the body state for the reason
-       the header above is projected: the solver must not learn what a BodyState is. The same projection
-       stands at core/fetch/fetch.c's host edge, which is the other producer whose body state is still alive
-       at its record call. `nespan` stays 0 through every early return, which is the true statement for a beacon
-       that never reached step 6 at all. */
     EndpointBodySpan *espan = NULL;
-    int nespan = 0;
     BodyState b = { 0 };
     char *mime = NULL;
     /* The address as the @H surface must see it: the JSValue endpoint_record reads (a concolic passes through
@@ -345,43 +340,7 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
             free(url_owned);
             return JS_FALSE;
         }
-        eb.mime = mime;                    /* NULL for §5.2's arms that carry no type — a BufferSource */
-        eb.bytes = bbytes;                 /* the bytes, or an unknown body's DISPLAY SHAPE — body.h */
-        eb.len = blen;
-        /* WHICH OF THOSE TWO IT IS, STATED RATHER THAN LEFT FOR THE SURFACE TO GUESS. The comment above this
-           line already knew, and `bkind` already held it; the answer stopped here and the surface published
-           an unknown body's display spelling as bytes the beacon sent. It is the same fact step 6.2 above
-           declines to measure a length from, for the same reason. */
-        {
-            const BodySpan *bs = body_state_spans(&b, &nespan);
-
-            if (nespan > 0) {
-                int k;
-
-                espan = lexbor_malloc(sizeof(*espan) * (size_t)nespan);
-                CHECK(espan != NULL, "beacon: OOM naming which bytes of a beacon's payload are unknown input");
-                for (k = 0; k < nespan; k++) {
-                    espan[k].off = bs[k].off;
-                    espan[k].len = bs[k].len;
-                    espan[k].known = bs[k].known;
-                    espan[k].shape = bs[k].shape;
-                    espan[k].root = bs[k].root;
-                    espan[k].ident = bs[k].ident;
-                }
-            }
-            eb.span = espan;
-            eb.nspan = nespan;
-        }
-        /* A SPANNED BODY IS REFUSED THE REPLAY CLAIM FOR A SECOND REASON AND UNDER ITS OWN NAME: some of these
-           bytes are an unknown's EXAMPLE and some are a byte nobody wrote, because §10.4.5.18
-           TypedArraySetElement skips the block write entirely for an unknown carrying no example rather than
-           inventing one. So the beacon does not send exactly these bytes and no record of it may say that it
-           does — and EPB_EXAMPLE says that while still stating what the payload LOOKS LIKE, where EPB_SHAPE
-           said it by recording nothing at all (the surface's `body_named` test drops a shape whose ranges
-           `params` already names). BODY_SHAPE still wins the test: a shape body has no data block for a span
-           to name an offset into, so the two are disjoint and solver/endpoint.c asserts the pairing. */
-        eb.kind = bkind == BODY_SHAPE ? EPB_SHAPE : (nespan > 0 ? EPB_EXAMPLE : EPB_SENT);
-        eb.text = b.unknown;
+        eb = body_state_endpoint(&b, mime, &espan);   /* `mime` is NULL for a BufferSource, which has no type */
         ebp = &eb;
         if (mime) {                        /* step 6.3.3, run only "if contentType is not null" */
             hdrs[nhdrs].name = "Content-Type";

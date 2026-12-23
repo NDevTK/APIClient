@@ -43,14 +43,16 @@ typedef enum {
 } EndpointBodyKind;
 
 /* A byte range of the body the page did not determine (ECMAScript §10.4.5.18 TypedArraySetElement's record of an unknown
-   written into a buffer): `known` where the bytes there are the unknown's example and not ones nobody wrote, `root` its
-   delivery root and `ident` its identity, whose domain the record states, each NULL for none, and `shape` its display
-   spelling, never NULL. Sorted and disjoint. */
-typedef struct { size_t off, len; bool known; const char *shape, *root, *ident; } EndpointBodySpan;
+   written into a buffer): `known` where the bytes there are the unknown's example and not ones nobody wrote, `text` where
+   they are its whole UTF-8, `root` its delivery root, `ident` its identity, whose domain the record states, `read` the
+   member read it is computed from and `member` that member's name, each NULL for none, and `shape` its display spelling, never NULL. Sorted and
+   disjoint. */
+typedef struct { size_t off, len; bool known, text; const char *shape, *root, *ident, *read, *member; } EndpointBodySpan;
 
 /* The request body the page composed. `mime` is the content type the request sends (the header list's, else the one
    Fetch §5.4 "Request class" step 37.4 extracts) and decides how the text is read: a JSON MIME type (MIME Sniffing §4.6
-   "MIME type groups"), `application/x-www-form-urlencoded`, or `text/plain`, which is read as JSON where it is one.
+   "MIME type groups"), `application/x-www-form-urlencoded`, `text/plain`, which is read as JSON where it is one, or a wire format
+   (solver/body_wire.h).
    `text` is the unknown an EPB_SHAPE body is, JS_UNDEFINED for every other kind; `node` the body as the structure the
    producer composed it from (solver/body_node.h) in `encoding`, NULL where it is left to be read off the text. Borrowed
    for the call. Every one is made by endpoint_body, which sets every field, and a producer then writes the ones it has
@@ -310,7 +312,7 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
        (a boolean: the sighting was minted inside a drive of a function the page never called); `door`;
        `mintedAt` (`pre-program`|`post-program`); `addressClass`; `witnessClass`; `witness`
        (below); `addressRoot` (null for a `concrete` address, false when the value has no root, else the
-       root's name); `attackerRooted` (below); `params`; `headers` (an object, only when a header was seen).
+       root's name); `attackerPart` and `attackerRooted` (below); `params`; `headers` (an object, only when a header was seen).
    `provenance` is the record's, its grade being part of the identity: `derived` is the headline claim (the app's code
    computes a request no session sent), `observed` a real load of the document, and `forced` an address that exists
    only because a gate was forced. `addressClass` cannot be re-derived from braces in `url`, since a page's own bytes
@@ -320,6 +322,18 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
 /* `operations`: each operation the request states, `{member, value}` (solver/operation.h), empty for none. */
 /* `resolved`: the URL the address's first span reads as against the document base, the path that follows it left out;
    null where the address begins with a hole, or that span is no URL. */
+/* `attackerPart`: `{part, victimAct, triggers}`, what an attacker brings about of the request, over its sightings at every
+   grade that an attacker reaches (attackerRooted's rule). `part` is one of:
+     `shaped`: a piece of the request is the attacker's (`attackerRooted`).
+     `opened`: the page sends it once it is open as this run opened it, by itself or after a person's act: some sighting's
+       path posts no message of the attacker's and takes no arm over an attacker source that its own run did not.
+     `triggered`: each reached sighting needs such a message or value, so the request is not sent without the attacker,
+       and a run handed only what an attacker's page does sent it (a `verified` witness).
+     `unproven`: the same, and no such run sent it: the values its path took may be none an address or a message has.
+     `none`: no sighting is reached.
+   `victimAct` is null where no sighting reads `opened`, else whether each that does stands behind a person's act.
+   `triggers` holds what the others needed, each once, as `{victimAct, sources}` in `attackerNeeds`' form, and is empty for
+   `shaped`, `opened` and `none`: a shaped request states what its own piece needs in `attackerNeeds`. */
 /* `attackerRooted`: false, or `{address?, headers?, body?, victimAct}`, which marks the record
    security-relevant: each piece an attacker source rooted on a path an attacker reaches (every act on it one the
    attacker performs or a victim performs on the page) names its first such sighting's root (`headers` as an
@@ -405,9 +419,6 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
        operand's ToString and its type, since `x == undefined` and `x == "undefined"` differ. A failed loose
        equality proves what a failed `===` does and is filed in `excludes`, so there is no `holds:false` here. */
 int     endpoint_json_array(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
-/* Writes assumption set `e` (`n` entries of flow_priced_set's form) as `[{"kind":..,"name":..},...]`, the grammar
-   of one `assumes` set. */
-void    endpoint_assume_set_json(JsonBuf *b, char *const *e, int n);
 /* What the records' paths assumed, as far as a row names it (solver/assumption_log.h), the surface document's `facts` and
    `sets`: a fact as `{fact, ...}`, its number and the members `witness` and `assumes` above state, and a set as `{set,
    from, fact}`, its number, the set it extends (null for none) and the fact it adds, each in the order of its numbers from 1.

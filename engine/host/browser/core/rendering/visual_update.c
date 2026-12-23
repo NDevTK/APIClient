@@ -8,6 +8,7 @@
 #include "core/dom/node.h"
 #include "core/layout/layout_job.h"   /* the inputs of the kept layout */
 #include "core/rendering/visual_update.h"
+#include "solver/flow.h"   /* the running flow is told what ink its page wrote */
 
 static JSClassID g_slot = JS_INVALID_CLASS_ID;   /* the per-realm record (a baseline object) */
 static JSAtom    g_atom_pending = JS_ATOM_NULL, g_atom_unraised = JS_ATOM_NULL;
@@ -79,7 +80,15 @@ static void vu_raise(lxb_dom_document_t *doc, VuPending to)
     /* Written only where it rises, so a flow's run of writes captures the record once. */
     if (vu_get(docctx) < to) vu_set(docctx, to);
 }
-void visual_update_document_ink_changed(lxb_dom_document_t *doc) { vu_raise(doc, VU_CHANGED); }
+/* `el`'s ink changed, or anything's of `doc` where it is NULL. */
+static void vu_ink(lxb_dom_document_t *doc, lxb_dom_element_t *el)
+{
+    if (doc == NULL || document_active_realm_of(lxb_dom_interface_node(doc)) == NULL) return;
+    flow_running_ink_written(el);
+    vu_raise(doc, VU_CHANGED);
+}
+
+void visual_update_document_ink_changed(lxb_dom_document_t *doc) { vu_ink(doc, NULL); }
 void visual_update_document_scrolled(lxb_dom_document_t *doc) { vu_raise(doc, VU_SCROLLED); }
 
 void visual_update_document_changed(lxb_dom_document_t *doc)
@@ -93,7 +102,14 @@ void visual_update_element_ink_changed(lxb_dom_element_t *el)
 {
     lxb_dom_node_t *n = lxb_dom_interface_node(el);
 
-    if (node_is_connected(n)) visual_update_document_ink_changed(n->owner_document);
+    if (node_is_connected(n)) vu_ink(n->owner_document, el);
+}
+
+void visual_update_element_scrolled(lxb_dom_element_t *el)
+{
+    lxb_dom_node_t *n = lxb_dom_interface_node(el);
+
+    if (node_is_connected(n)) visual_update_document_scrolled(n->owner_document);
 }
 
 void visual_update_element_changed(lxb_dom_element_t *el)

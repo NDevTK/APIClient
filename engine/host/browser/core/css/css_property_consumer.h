@@ -11,6 +11,8 @@
 
 #include <stdbool.h>
 
+#include <lexbor/dom/dom.h>
+
 #include "check.h"
 
 typedef enum {
@@ -24,6 +26,19 @@ typedef enum {
     CSS_CONSUMER_PLATFORM,   /* nothing, as in the followed Chrome on this platform (no touch input, no text autosizing) */
     CSS_CONSUMER_NONE_YET    /* the effect is not built */
 } CssPropertyConsumer;
+
+/* What a change of a property's computed value reaches, each holding what the one before it does (Blink's StyleDifference). */
+typedef enum {
+    CSS_REACH_NOTHING = 0,   /* nothing a frame shows */
+    CSS_REACH_INK,           /* how boxes are drawn: no layout question (core/layout/layout_question.h) and nothing a layout job
+                                records reads it */
+    CSS_REACH_LAYOUT         /* where boxes stand, or anything that is not known */
+} CssPropertyReach;
+/* The reach of the longhand `name`. A name with no row reaches layout: a custom property, whose readers are any. */
+CssPropertyReach css_property_reach(const char *name);
+/* The same of an animated value of `el`: a field with any `box-shadow` has no theme, which its size reads
+   (core/layout/layout_theme.h). */
+CssPropertyReach css_property_effect_reach(const char *name, const lxb_dom_element_t *el);
 
 /* The consumer of the supported longhand `name`; 0 for a name with no row. */
 CssPropertyConsumer css_property_consumer(const char *name);

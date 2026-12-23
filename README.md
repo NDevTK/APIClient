@@ -23,20 +23,20 @@ count at the right of the address bar, or F12, opens the solver panel, which fil
 
 | Tab | What it lists |
 |---|---|
-| Findings | Attacks the solver ran in this browser and saw work, then the places attacker input reached where no payload has run yet. The second does not mean they are safe. |
+| Findings | Attacks the solver ran in this browser and saw work, then the places attacker input reached where no payload has run yet, which does not mean they are safe. What ran only with something no attacker's page can bring about is folded apart, with what it needs. |
 | API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit; the events someone else can cause; and the pages it leads to. **attacker** leaves only what an attacker chooses a part of. |
 | Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
 
 A record opens to its details: the request with the values to fill in, where each value comes from, what an attacker
-controls, and the steps that lead there. A request can be copied as an address, `curl`, `fetch()` or HTTP, or filled in and
+can choose, and the steps that lead there. A request can be copied as an address, `curl`, `fetch()` or HTTP, or filled in and
 sent from the panel.
 
 ![A proven finding, with the steps that reproduce it](docs/screenshots/solver-panel-record.png)
 
 **PoC page** copies the steps as one HTML file an attacker would host. Its buttons open the page and post the messages. What
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
-test. Its first lines say whether the attack has fired, what it rests on and where the file has to be hosted.
+test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
 Not built yet: more than one tab, and a view of the worlds a run forked.
 

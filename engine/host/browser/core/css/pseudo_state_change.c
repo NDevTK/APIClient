@@ -60,35 +60,36 @@ static void psc_difference(const PscSet *a, const PscSet *b, PscSet *out)
         if (!psc_has(a, lxb_dom_interface_node(b->v[i]))) psc_add(out, lxb_dom_interface_node(b->v[i]));
 }
 
-/* `floor`, or more where an author rule the flow's kept styles were resolved under reads `state` on one of `s`. */
-static CssomStateEffect psc_effect(RuleFeatureState state, const PscSet *s, CssomStateEffect floor)
+/* `floor`, or more where an author rule the flow's kept styles were resolved under reads `state` on one of `s`, with the elements
+   whose rules it moves taken into `reached`. */
+static CssomChangeEffect psc_effect(RuleFeatureState state, const PscSet *s, CssomChangeEffect floor, ElementTable *reached)
 {
-    CssomStateEffect effect;
+    CssomChangeEffect effect;
     LayoutJob *job;
 
-    if (floor == CSSOM_STATE_LAYOUT || s->n == 0) return floor;
+    if (floor == CSSOM_CHANGE_ANY || s->n == 0) return floor;
     job = layout_job_take();
     layout_job_enter(job);
-    effect = cssom_state_effect(state, s->v, s->n);
+    effect = cssom_state_change_effect(state, s->v, s->n, reached);
     layout_job_leave(job);
     layout_job_release(job);
     return effect > floor ? effect : floor;
 }
 
-/* The write the change is. */
-static void psc_write(const lxb_dom_node_t *n, CssomStateEffect effect)
+/* The write the change is, and the end of `reached`. */
+static void psc_write(const lxb_dom_node_t *n, CssomChangeEffect effect, ElementTable *reached)
 {
-    if (effect == CSSOM_STATE_NONE) return;
-    if (effect == CSSOM_STATE_LAYOUT) {
+    if (effect == CSSOM_CHANGE_ANY)
         css_cascade_element_state_written(n);
-        return;
-    }
-    css_cascade_element_ink_state_written(n);
+    else if (effect != CSSOM_CHANGE_NONE)
+        css_cascade_element_reach_written(n, reached, effect == CSSOM_CHANGE_LAYOUT ? CSS_REACH_LAYOUT : CSS_REACH_INK);
+    element_table_release(reached);
 }
 
 void pseudo_state_designation_changing(JSContext *docctx, RuleFeatureState state, lxb_dom_node_t *was, lxb_dom_node_t *now)
 {
     PscSet from = { 0 }, to = { 0 }, flips = { 0 };
+    ElementTable reached = { 0 };
 
     DCHECK(state == RULE_FEATURE_HOVER || state == RULE_FEATURE_ACTIVE,
            "a designation changed for a state the pointer does not designate");
@@ -100,7 +101,7 @@ void pseudo_state_designation_changing(JSContext *docctx, RuleFeatureState state
     psc_designated(docctx, was, true, &from);
     psc_designated(docctx, now, true, &to);
     psc_difference(&from, &to, &flips);
-    psc_write(now != NULL ? now : was, psc_effect(state, &flips, CSSOM_STATE_NONE));
+    psc_write(now != NULL ? now : was, psc_effect(state, &flips, CSSOM_CHANGE_NONE, &reached), &reached);
     free(from.v);
     free(to.v);
     free(flips.v);
@@ -110,7 +111,8 @@ void pseudo_state_focus_changing(JSContext *docctx, lxb_dom_node_t *was, bool wa
                                  bool now_indicated)
 {
     PscSet from = { 0 }, to = { 0 }, flips = { 0 }, ends = { 0 }, seen = { 0 };
-    CssomStateEffect effect;
+    ElementTable reached = { 0 };
+    CssomChangeEffect effect;
 
     if (!layout_job_kept()) {
         css_cascade_element_state_written(now != NULL ? now : was);
@@ -127,12 +129,15 @@ void pseudo_state_focus_changing(JSContext *docctx, lxb_dom_node_t *was, bool wa
     psc_difference(&from, &to, &flips);
     /* The UA origin's own readings (core/css/css_style_declaration.c): HTML §15.3's `:focus-visible { outline: auto }`,
        and the colours of a focused select's checked options, which are ink. */
-    effect = seen.n > 0 || (was != NULL && was->local_name == LXB_TAG_SELECT) ||
-                     (now != NULL && now->local_name == LXB_TAG_SELECT) ? CSSOM_STATE_INK : CSSOM_STATE_NONE;
-    effect = psc_effect(RULE_FEATURE_FOCUS, &ends, effect);
-    effect = psc_effect(RULE_FEATURE_FOCUS_VISIBLE, &seen, effect);
-    effect = psc_effect(RULE_FEATURE_FOCUS_WITHIN, &flips, effect);
-    psc_write(now != NULL ? now : was, effect);
+    effect = CSSOM_CHANGE_NONE;
+    for (size_t i = 0; i < seen.n; i++) (void)element_table_put(&reached, seen.v[i]);
+    if (was != NULL && was->local_name == LXB_TAG_SELECT) (void)element_table_put(&reached, lxb_dom_interface_element(was));
+    if (now != NULL && now->local_name == LXB_TAG_SELECT) (void)element_table_put(&reached, lxb_dom_interface_element(now));
+    if (reached.n > 0) effect = CSSOM_CHANGE_INK;
+    effect = psc_effect(RULE_FEATURE_FOCUS, &ends, effect, &reached);
+    effect = psc_effect(RULE_FEATURE_FOCUS_VISIBLE, &seen, effect, &reached);
+    effect = psc_effect(RULE_FEATURE_FOCUS_WITHIN, &flips, effect, &reached);
+    psc_write(now != NULL ? now : was, effect, &reached);
     free(from.v);
     free(to.v);
     free(flips.v);

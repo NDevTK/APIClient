@@ -335,6 +335,7 @@ typedef struct JSUpdateRendering {
 typedef struct UrPaint {
     LayoutJob          *job;
     DocumentPaintFrame *frame;
+    DocumentPaintFrame *patched;   /* in a dev build, the frame `frame` is painted to be compared with, NULL where there is none */
     bool                painted;
     int                 sized;
 } UrPaint;
@@ -343,9 +344,9 @@ static void ur_paint_destroy(JSContext *ctx, void *p)
 {
     UrPaint *u = p;
 
-    (void)ctx;
     /* NULL while the root's style ask rests: document_paint_begin has not run yet. */
-    if (u->frame != NULL) document_paint_frame_free(u->frame);
+    if (u->frame != NULL) document_paint_frame_free(ctx, u->frame);
+    if (u->patched != NULL) document_paint_frame_free(ctx, u->patched);
     layout_job_release(u->job);
     free(u);
 }
@@ -631,7 +632,7 @@ static void ur_assert_ink_raised(JSContext *docctx, const DocumentPaintFrame *f)
 {
     const DocumentPaintFrame *last = painted_frame_last(docctx);
 
-    if (last == NULL || visual_update_pending(docctx)) return;
+    if (last == NULL || visual_update_pending(docctx) || document_paint_is_patched(last) || document_paint_is_patched(f)) return;
     DCHECKF(display_list_ink(document_paint_list(last)) == display_list_ink(document_paint_list(f)),
             "frame %llu draws other ink than frame %llu and no write between them raised a visual update, so a page with "
             "nothing else to do would have kept the old picture: the write of what changed is to call "
@@ -639,30 +640,65 @@ static void ur_assert_ink_raised(JSContext *docctx, const DocumentPaintFrame *f)
             (unsigned long long)document_paint_serial(f), (unsigned long long)document_paint_serial(last));
 }
 #define DCHECK_INK_RAISED(docctx, f) ur_assert_ink_raised(docctx, f)
-/* A document whose window alone was scrolled looks as its last frame does, moved: `f`, painted there, draws those pixels. */
-static void ur_assert_moved(JSContext *docctx, const DocumentPaintFrame *f)
+/* Whether two frames of one size draw the same pixels, at `at` and `bt`; where they do not, `*x` and `*y` is the first that
+   differs. */
+static bool ur_draws_alike(const DocumentPaintFrame *a, const double (*at)[2], const DocumentPaintFrame *b, const double (*bt)[2],
+                           size_t *x, size_t *y)
+{
+    RasterSurface p, q;
+    DocumentPaintCount count;
+    size_t i = 0, end;
+    bool alike;
+
+    (void)document_paint_raster(a, at, &p, &count);
+    (void)document_paint_raster(b, bt, &q, &count);
+    end = raster_surface_bytes(&p) < raster_surface_bytes(&q) ? raster_surface_bytes(&p) : raster_surface_bytes(&q);
+    while (i + 4 <= end && memcmp(p.px + i, q.px + i, 4) == 0) i += 4;
+    alike = i >= end && raster_surface_bytes(&p) == raster_surface_bytes(&q);
+    *x = p.width ? i / 4 % (size_t)p.width : 0;
+    *y = p.width ? i / 4 / (size_t)p.width : 0;
+    raster_surface_free(&p);
+    raster_surface_free(&q);
+    return alike;
+}
+/* A document only whose scroll positions were written looks as its last frame does at them: `f`, painted there, draws those
+   pixels. */
+static void ur_assert_scrolled(JSContext *docctx, const DocumentPaintFrame *f)
 {
     const DocumentPaintFrame *last = painted_frame_last(docctx);
-    RasterSurface a, b;
-    DocumentPaintCount count;
-    double moved[2];
+    double (*scroll)[2];
+    size_t n, x, y;
 
     if (last == NULL || !visual_update_pending(docctx) || visual_update_repaints(docctx) ||
-        !document_paint_moves_ask(last, docctx, moved))
+        (scroll = document_paint_scroll_ask(last, docctx, &n)) == NULL)
         return;
-    (void)document_paint_raster(last, moved, &a, &count);
-    (void)document_paint_raster(f, (const double[2]){ 0.0, 0.0 }, &b, &count);
-    DCHECKF(raster_surface_bytes(&a) == raster_surface_bytes(&b) && raster_surface_checksum(&a) == raster_surface_checksum(&b),
-            "frame %llu, moved (%g, %g) by its window's scroll, does not draw what painting the document there does: a mark "
-            "of it reads the scroll position and neither moves with the window nor is held by it (display_list_set_held, "
-            "display_list_cut_to_window)", (unsigned long long)document_paint_serial(last), moved[0], moved[1]);
-    raster_surface_free(&a);
-    raster_surface_free(&b);
+    if (!ur_draws_alike(last, (const double (*)[2])scroll, f, NULL, &x, &y))
+        DCHECKF(false, "frame %llu, its window at (%g, %g) and %zu scroll containers at theirs, does not draw what painting the "
+                "document there does, first at device pixel (%zu, %zu): a mark of it reads a scroll position its place "
+                "(core/paint/paint_property_tree_builder.h) does not move by and is not bound to it (display_list_bind_scroll)",
+                (unsigned long long)document_paint_serial(last), scroll[0][0], scroll[0][1], n - 1, x, y);
+    free(scroll);
 }
-#define DCHECK_MOVED(docctx, f) ur_assert_moved(docctx, f)
+/* A frame that took the marks that stand from the last one painted whole draws what painting the document whole does. */
+static void ur_assert_patched(JSContext *docctx, const DocumentPaintFrame *patched, const DocumentPaintFrame *f)
+{
+    size_t n, x, y;
+    double (*scroll)[2] = document_paint_scroll_ask(patched, docctx, &n);
+
+    DCHECK(scroll != NULL, "a frame that takes marks from the last whole one does not draw the scroll positions it was made at");
+    DCHECKF(ur_draws_alike(patched, (const double (*)[2])scroll, f, NULL, &x, &y),
+            "frame %llu, which lays the marks of what was written and takes the others from the last frame painted whole, does "
+            "not draw what painting the document whole does, first at device pixel (%zu, %zu): the write of what differs is to "
+            "name the element it reaches (visual_update_element_ink_changed), or raise a layout input",
+            (unsigned long long)document_paint_serial(patched), x, y);
+    free(scroll);
+}
+#define DCHECK_SCROLLED(docctx, f) ur_assert_scrolled(docctx, f)
+#define DCHECK_PATCHED(docctx, patched, f) ur_assert_patched(docctx, patched, f)
 #else
 #define DCHECK_INK_RAISED(docctx, f) ((void)0)
-#define DCHECK_MOVED(docctx, f) ((void)0)
+#define DCHECK_SCROLLED(docctx, f) ((void)0)
+#define DCHECK_PATCHED(docctx, patched, f) ((void)0)
 #endif
 
 /* Whether step 22 paints a frame it need not: a dev build paints the first, second, fourth and so on of a path's all the
@@ -679,12 +715,54 @@ static bool ur_paints_anyway(JSContext *docctx)
 #endif
 }
 
+/* Step 22's frame of doc, begun on the entered job: one that paints what was written since the last where that will do. One
+   painted though nothing was written is whole, to be compared with the last. */
+static DocumentPaintFrame *ur_paint_begin(JSContext *docctx, UrPaint *u)
+{
+    DocumentPaintFrame *f = u->patched == NULL && visual_update_repaints(docctx) ? document_paint_begin_patch(docctx) : NULL;
+
+    return f != NULL ? f : document_paint_begin(docctx, document_associated(docctx));
+}
+
+/* The frame `u` painted is what doc looks like: publishes it. False where doc is to be painted once more first, whole, which a
+   dev build does of the first, second, fourth and so on of a path's patched frames, to compare the two. */
+static bool ur_publish(JSContext *docctx, UrPaint *u)
+{
+    DocumentPaintFrame *f = u->frame;
+    double (*scroll)[2] = NULL;
+    size_t n = 0;
+
+    u->frame = NULL;
+    if (document_paint_is_patched(f)) {
+        METRIC_ADD(frames_patched, 1);
+        if (ur_paints_anyway(docctx)) {
+            u->patched = f;
+            return false;
+        }
+        scroll = document_paint_scroll_ask(f, docctx, &n);
+        CHECK(scroll != NULL, "a frame that takes marks from the last whole one does not draw the scroll positions it was made at");
+    } else {
+        DCHECK_INK_RAISED(docctx, f);
+        DCHECK_SCROLLED(docctx, f);
+        if (u->patched != NULL) {
+            DCHECK_PATCHED(docctx, u->patched, f);
+            document_paint_frame_free(docctx, u->patched);
+            u->patched = NULL;
+        }
+    }
+    painted_frame_publish(docctx, f);
+    if (scroll != NULL) painted_frame_scroll(docctx, (const double (*)[2])scroll, n);
+    free(scroll);
+    return true;
+}
+
 /* Whether doc looks as its last frame does, so step 22 leaves that one standing: no write since raised a visual update, or
-   its window's scroll alone, which the frame then stands moved by. */
+   its scroll positions' alone, which the frame then stands at. */
 static bool ur_shows_last(JSContext *docctx)
 {
     const DocumentPaintFrame *last = painted_frame_last(docctx);
-    double moved[2];
+    double (*scroll)[2];
+    size_t n;
 
     if (last == NULL || visual_update_repaints(docctx)) return false;
     if (!visual_update_pending(docctx)) {
@@ -692,8 +770,9 @@ static bool ur_shows_last(JSContext *docctx)
         METRIC_ADD(frames_standing, 1);
         return true;
     }
-    if (!document_paint_moves_ask(last, docctx, moved) || ur_paints_anyway(docctx)) return false;
-    painted_frame_move(docctx, moved);
+    if (ur_paints_anyway(docctx) || (scroll = document_paint_scroll_ask(last, docctx, &n)) == NULL) return false;
+    painted_frame_scroll(docctx, (const double (*)[2])scroll, n);
+    free(scroll);
     METRIC_ADD(frames_moved, 1);
     return true;
 }
@@ -1507,14 +1586,14 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             s->paint = u;
         }
         g_updated = 1;
-        if (g_shows && u->frame == NULL && !u->painted) u->painted = ur_shows_last(docctx);
+        if (g_shows && u->frame == NULL && u->patched == NULL && !u->painted) u->painted = ur_shows_last(docctx);
         if (g_shows && !u->painted) {
             if (u->frame == NULL) {
                 int rc = ur_paint_root_style_ask(ctx, s, docctx, u);
 
                 if (rc) return rc;
                 layout_job_enter(u->job);
-                u->frame = document_paint_begin(docctx, document_associated(docctx));
+                u->frame = ur_paint_begin(docctx, u);
             } else {
                 int rc = layout_job_fork(ctx, &s->hdr, u->job);
 
@@ -1534,11 +1613,8 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                 METRIC_ADD(paint_rests, 1);
                 return JS_STEP_YIELD;
             }
-            DCHECK_INK_RAISED(docctx, u->frame);
-            DCHECK_MOVED(docctx, u->frame);
-            painted_frame_publish(docctx, u->frame);
-            u->frame = NULL;
-            u->painted = true;
+            u->painted = ur_publish(docctx, u);
+            if (!u->painted) return JS_STEP_YIELD;
         }
         {
             int rc = ur_size_children(ctx, s, docctx, u);

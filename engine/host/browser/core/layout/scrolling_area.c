@@ -11,6 +11,8 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_style_declaration.h"
+#include "core/css/css_transform.h"
+#include "core/css/css_transform_matrix.h"
 #include "core/dom/document.h"
 #include "core/dom/element_view.h"
 #include "core/layout/block_flow.h"
@@ -23,6 +25,7 @@
 #include "core/layout/flow_position.h"
 #include "core/layout/grid_anonymous_item.h"
 #include "core/layout/grid_placement.h"
+#include "core/layout/grid_track.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/scroll_container.h"
@@ -33,39 +36,10 @@
 #include "core/layout/layout_job.h"
 #include "core/timing/thread_work.h"
 
-/* THE SUBJECT OF EVERY CRASH IN THIS FILE, AND IT IS NOT ALWAYS `el`.
-   §AN-ASSERT-THAT-NAMES-A-REMEDY's test is to count the call sites that can reach an abort. Measured by reverse
-   reachability over every `.c` file under engine/host: `sa_descendants_extreme` is reached from 19 call sites
-   over 13 functions in 4 files, the callers outside core/layout being
-   CSSOM VIEW §6's element members, §7's scroll algorithms and core/frame/viewport.c's own row. So the ADDRESS
-   is part of these asserts rather than decoration on them.
-   AND THE COUNT UNDERSTATES IT FOR THE SAME REASON core/layout/flow_position.c's does: the walk below runs ONCE
-   PER BOX IN A SUBTREE, and for §2's VIEWPORT row that subtree is the document element's — every box in the
-   document. core/dom/element_view.c's `ev_scroll_extent` takes the viewport row BEFORE its step 6 has-a-box
-   guard, so one `element.scrollWidth` measures every box there is and a frame list names only the member that
-   asked.
-   WHICH ADDRESS IS THE QUESTION, AND THE ANSWER IS NOT `__FILE__`/`__LINE__` HERE EITHER. A threaded site
-   arrives through `sa_descendant_edge`, `sa_inline_box_edge` and `sa_fold_span` — a handful of forwarding
-   functions for the whole tree, the capture point that rule names as the wrong one. It would also be
-   REDUNDANT in a way it is not in most files: the two callers a reader of `sa_fold_span`'s abort has to tell
-   apart are `sa_inline_context_extreme` and `sa_anon_block_boxes_extreme`, two DISTINCT FUNCTIONS a symbolized
-   frame list already names, whereas the box being folded appears in no frame list at all. The asker is the
-   half an instrument answers; the subject is the half that gets guessed.
-   SO THE SUBJECT TRAVELS, AND WHICH SUBJECT IS PER ASSERT RATHER THAN PER FILE. `sa_excluded`'s is the
-   DESCENDANT and not the element whose area is being measured; `sa_fold_span`'s is the box that ESTABLISHES
-   the context, beside the two coordinates it reported; the text-run abort's is the text node's PARENT. Naming
-   `el` at any of those would read as authoritative and be wrong, which is worse than naming nothing.
-   THE COMPOSITION ITSELF IS core/layout/box_subject.h's, which is where the argument that it must be TOTAL now
-   lives, together with the ownership contract and the `%.*s` rule. This file owes that component that
-   `replaced_element_of` is reached from no message here, which matters most at the text-run
-   abort — that function ABORTS by name for an `embed`, a `video`, a `canvas`, an `object`, an `audio` and an
-   `input`, and a REPLACED INLINE parent (`<object>x</object>`) is one of the cases that abort exists to tell
-   apart, so asking it would report core/layout/replaced_element.c's gap for precisely the case whose own gap is
-   being reported.
-   THE SITES THAT NAME A NODE rather than a box are the ones that DELIMIT A RUN: §2's extreme is over "all of
-   the element's descendants' boxes" and the walk below descends through TEXT nodes as well as elements — a
-   text run's anonymous inline box is one of those descendants — so `box_subject_node` is what they ask and
-   "(no element)" would be a wrong answer there rather than a missing one. */
+/* The subject of a crash in this file is the box being folded, never the element asked about: one scrollWidth measures every box
+   of a subtree, for the viewport's every box in the document, and a frame list names only the member that asked. Its spelling is
+   core/layout/box_subject.h's. `replaced_element_of` is reached from no message here: it refuses an `embed`, a `video` and
+   others by name, which would report that component's gap for this one's. */
 
 /* CSS 2.1 §9.2.1 "Block-level elements and block boxes"' BLOCK CONTAINER BOX, for this file's one caller of it
    — core/layout/block_flow.h owns the list and is asked, so the two cannot disagree about whether an
@@ -159,58 +133,114 @@ static bool sa_clipped(lxb_dom_element_t *root, lxb_dom_element_t *d, bool verti
     return false;
 }
 
-/* CSS 2.2 §10.3.1 "Inline, non-replaced elements" and §10.6.1 "Inline, non-replaced elements"' OWN BOX — the
-   one shape of descendant whose margin edge is not an origin plus an extent, so it is asked about BEFORE the
-   composition below is attempted rather than inside it.
-   BOTH HALVES OF THE NAME ARE THE TEST AND THE SECOND IS NOT DECORATION. §10.3.2 "Inline, replaced elements"
-   gives an inline `img` a real used `width`, and §8.3's `Applies to:` exception is written over "non-replaced
-   inline elements" alone — so a replaced inline HAS the extent `sa_descendant_edge` composes and takes that
-   path, while a non-replaced one has none and would abort inside core/layout/used_value.c's applicability
-   assert, naming CSSOM §9 and core/css/css_property_applies.c for a question this file asked. */
+/* Whether `el` is CSS 2.2 §10.3.1's and §10.6.1's non-replaced inline box, which has no width and height and is a set of border
+   boxes, one a line, where every other box is one placed rectangle. */
 static bool sa_is_non_replaced_inline(lxb_dom_element_t *el)
 {
     return css_computed_display_is(el, CSS_KEYWORD_INLINE) && !replaced_element_of(el).replaced;
 }
 
-/* ONE DESCENDANT'S CONTRIBUTION on the ENDING side of this axis. css-overflow-3 §3.3 "Calculating the
-   Scrollable Overflow Area" folds in "the border boxes of all boxes for which it is the containing block" and
-   "the margin areas of grid item and flex item boxes", and lets a UA "additionally include the margin areas of
-   other boxes", which Chrome and Firefox do, Chrome 159.0.8154.112 for a table's captions excepted. So the contribution is the union of the placed border box and its
-   margin area: the far border edge moved outward by the margin on that side when the margin is positive, and
-   the border edge itself when it is negative (CSS 2.1 §10.3.3's over-constrained right margin).
-   Spec-versus-spec note: CSSOM VIEW §2's scrolling area table states "the … margin edge of all of the element's
-   descendants' boxes", which would put an over-constrained block's edge inside its border box; css-overflow-3
-   owns scrollable overflow, which §2 restates, and this walk follows it throughout, its exclusions included.
-   IT IS ONE ORIGIN AND ONE EXTENT, SO IT IS ASKED ONLY OF A BOX THAT HAS BOTH — see `sa_is_non_replaced_inline`
-   above and `sa_inline_box_edge` below for the box that has neither. */
-static CssPx sa_edge_from_origin(lxb_dom_element_t *d, FlowPoint o, bool vertical, bool ending_at_hi)
+static bool sa_is_grid_container(lxb_dom_element_t *el)
 {
-    const char *side = ending_at_hi ? (vertical ? "margin-bottom" : "margin-right") : vertical ? "margin-top" : "margin-left";
-    CssPx origin = vertical ? o.y : o.x, margin = css_px(0.0), end;
-
-    if (!css_computed_display_is(d, CSS_KEYWORD_TABLE_CAPTION)) margin = css_px_max(used_value_px(d, side), css_px(0.0));
-    if (!ending_at_hi) return css_px_sub(origin, margin);
-    end = css_px_add(css_px_add(origin, used_value_border_edge_px(d, vertical)), margin);
-    return vertical ? css_px_add(end, block_flow_table_captions_height(d)) : end;
+    return css_computed_display_is(el, CSS_KEYWORD_GRID) || css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID);
 }
 
-/* The same edge with its origin asked without a drive: false ("not yet") leaves `*out` unwritten and the
-   deferred question suspended on the current job (core/layout/flow_position.h). */
-static bool sa_descendant_edge(lxb_dom_element_t *d, bool vertical, bool ending_at_hi, CssPx *out,
-                               bool *contributes)
+/* A coordinate folded into the extreme on the ending side: §3.3's scrollable overflow, and with `in_flow` what the scroll
+   container's own padding follows (sa_walk_extent). */
+static void sa_fold_edge(ScrollingAreaWalk *w, CssPx lo, CssPx hi, bool in_flow)
+{
+    w->best = w->ending_at_hi ? css_px_max(w->best, hi) : css_px_min(w->best, lo);
+    if (in_flow && w->pads) w->inner = w->ending_at_hi ? css_px_max(w->inner, hi) : css_px_min(w->inner, lo);
+}
+
+static void sa_fold_rect(ScrollingAreaWalk *w, const CssPx r[4], bool in_flow)
+{
+    sa_fold_edge(w, r[w->vertical], css_px_add(r[w->vertical], r[2 + w->vertical]), in_flow);
+}
+
+static bool sa_ask(lxb_dom_element_t *el, unsigned code, CssPx *out);
+static unsigned sa_code_edge(bool vertical, bool hi);
+
+/* The border box of `d`, a table's with its captions, as x, y, width and height. */
+static bool sa_border_box_ask(lxb_dom_element_t *d, CssPx r[4])
 {
     FlowPoint o;
-    CssPx w, h, captions;
+    CssPx captions, px;
 
-    if (!flow_border_box_origin_ask(d, &o)) return false;
-    /* §3.3: "Border boxes with zero area do not affect the scrollable overflow area." Both extents are asked so
-       the other axis's operands are answered under the resting drive before the border edges are read.
-       Cross-engine note: Chrome and Firefox both count a zero-height block 500px wide. */
-    if (!used_value_padding_edge_ask(d, false, &w) || !used_value_padding_edge_ask(d, true, &h) ||
-        !used_value_margins_ask(d, vertical) || (vertical && !block_flow_table_captions_height_ask(d, &captions)))
+    if (!flow_border_box_origin_ask(d, &o) || !used_value_padding_edge_ask(d, false, &px) ||
+        !used_value_padding_edge_ask(d, true, &px) || !block_flow_table_captions_height_ask(d, &captions))
         return false;
-    *contributes = used_value_border_edge_px(d, false).px > 0.0 && used_value_border_edge_px(d, true).px > 0.0;
-    if (*contributes) *out = sa_edge_from_origin(d, o, vertical, ending_at_hi);
+    r[0] = o.x;
+    r[1] = o.y;
+    r[2] = used_value_border_edge_px(d, false);
+    r[3] = css_px_add(used_value_border_edge_px(d, true), captions);
+    return true;
+}
+
+/* A transformed box and everything that reaches out of it, folded in where its transform puts the rectangle they make: §3.3's
+   "accounting for transforms by projecting each box onto the plane of the element that establishes its 3D rendering context",
+   over the scrollable overflow rectangle, which is one "in its box's own coordinate system". It is the containing block of all
+   that is inside it, so nothing in it is left for the walk around it. */
+static bool sa_transformed_fold(ScrollingAreaWalk *w, lxb_dom_element_t *d)
+{
+    CssPx lo, hi, r[4];
+
+    if (!sa_border_box_ask(d, r) || !css_transform_matrix_current_ask(d)) return false;
+    for (int a = 0; a < 2; a++) {
+        if (replaced_element_is(d) || containment_layout(d) || scroll_container_content_clip_axis_is(d, a == 1)) continue;
+        if (!sa_ask(d, sa_code_edge(a == 1, false), &lo) || !sa_ask(d, sa_code_edge(a == 1, true), &hi)) return false;
+        r[a] = lo;
+        r[2 + a] = css_px_sub(hi, lo);
+    }
+    css_transform_matrix_map_rect(css_transform_matrix_within(d, css_parent_element(d)), r);
+    sa_fold_rect(w, r, false);
+    return true;
+}
+
+static bool sa_is_transformed(lxb_dom_element_t *d)
+{
+    return css_transform_is_transformed(d) && css_transform_is_transformable(d);
+}
+
+/* Whether `d` is laid out in normal flow, or floated, directly in the walk root, a scroll container: a box whose margin edge
+   the container's end padding follows. A box on a line is there with its line, and sa_seed_in_flow has the rest. */
+static bool sa_in_flow_child(const ScrollingAreaWalk *w, lxb_dom_element_t *d)
+{
+    CssDisplay disp = css_computed_display(d);
+
+    return w->pads && box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(d))) == w->root &&
+           !css_computed_keyword_is(d, "position", CSS_KEYWORD_ABSOLUTE) &&
+           !css_computed_keyword_is(d, "position", CSS_KEYWORD_FIXED) &&
+           (disp.kind != CSS_DISPLAY_PAIR || disp.outer == CSS_KEYWORD_BLOCK) && !sa_is_grid_container(w->root) &&
+           !(w->vertical && sa_is_block_container(w->root));
+}
+
+/* One descendant that has an origin and an extent: its border box, and in the walk root's own flow its margin edge too, where
+   it stands before CSS 2.2 §9.4.3 moves it. css-overflow-3 §3.3: "Border boxes with zero area do not affect the scrollable
+   overflow area"; a margin edge does, as in Chrome 159.0.8154.112. That section lets a margin area be folded for any box, which
+   Chrome does for none beyond that flow. */
+static bool sa_descendant_fold(ScrollingAreaWalk *w, lxb_dom_element_t *d)
+{
+    CssPx r[4], px;
+
+    if (!sa_border_box_ask(d, r)) return false;
+    if (sa_is_transformed(d)) {
+        if (!sa_transformed_fold(w, d)) return false;
+    } else if (r[2].px > 0.0 && r[3].px > 0.0) {
+        sa_fold_rect(w, r, false);
+    }
+    if (sa_in_flow_child(w, d)) {
+        CssPx lo = r[w->vertical], margin[2];
+
+        if (!used_value_declared_margins_ask(d, w->vertical, margin)) return false;
+        if (css_computed_keyword_is(d, "position", CSS_KEYWORD_RELATIVE)) {
+            if (!used_value_insets_ask(d, w->vertical, false)) return false;
+            lo = css_px_sub(lo, used_value_rel_offset_px(d, w->vertical));
+        }
+        px = css_px_add(css_px_add(lo, r[2 + w->vertical]), margin[1]);
+        lo = css_px_sub(lo, margin[0]);
+        w->inner = w->ending_at_hi ? css_px_max(w->inner, px) : css_px_min(w->inner, lo);
+    }
     return true;
 }
 
@@ -218,46 +248,30 @@ static bool sa_descendant_edge(lxb_dom_element_t *d, bool vertical, bool ending_
    It is the rectangle CSS 2.2 §9.4.2 gives a block container's LINE BOXES ("the width of a line box is
    determined by a containing block", and §10.1's second case makes that the CONTENT edge), so it is the origin
    core/layout/line_box.h's span is measured from and the one place the two components have to agree. */
-static bool sa_content_origin(lxb_dom_element_t *b, bool vertical, CssPx *out)
+static bool sa_content_origin(lxb_dom_element_t *b, CssPx out[2])
 {
     FlowPoint o;
 
     if (!flow_content_origin_ask(b, &o)) return false;
-    *out = vertical ? o.y : o.x;
+    out[0] = o.x;
+    out[1] = o.y;
     return true;
 }
 
-/* ONE NON-REPLACED INLINE DESCENDANT'S CONTRIBUTION, which is `sa_descendant_edge`'s question over a box that
-   answers neither of its two operands. CSS 2.2 §9.4.2 "Inline formatting contexts" is why: "when an inline box
-   exceeds the width of a line box, it is SPLIT into several boxes and these boxes are distributed across
-   several line boxes", so this descendant is a SET of border areas rather than one placed rectangle, and
-   §10.3.1 and §10.6.1 remove the extent that would have sized a single one ("the 'width' property does not
-   apply", "the 'height' property does not apply"). core/layout/line_box.h owns the extreme over that set,
-   because which fragment carries which of the box's two margins is §9.4.2's own split sentence and that is the
-   file whose fill establishes it.
-   THE FRAME IS THE ESTABLISHING BOX'S CONTENT BOX, which is the frame `sa_fold_span` already composes for the
-   two shapes of §9.4.2's context above — the same `sa_content_origin`, over whichever block container
-   core/layout/line_box.h reports this box's lines belong to, which for a `<span>` nested in inline ancestors is
-   not its parent. A MIXED container puts those lines on §9.2.1.1's ANONYMOUS BLOCK BOX, which no element names,
-   and that costs this file nothing: line_box.h reports the CONTAINER either way and adds the anonymous box's
-   own origin to the coordinates it measures inside it, so the one frame composed here is right for both shapes
-   and there is no second origin to hand back. */
-static bool sa_inline_box_edge(lxb_dom_element_t *d, bool vertical, bool ending_at_hi, CssPx *out)
+/* One non-replaced inline descendant's border boxes, one on each line it is split across (CSS 2.2 §9.4.2). */
+static bool sa_inline_box_fold(ScrollingAreaWalk *w, lxb_dom_element_t *d)
 {
-    lxb_dom_element_t *establishing = NULL;
-    char nbuf[160];
-    CssPx lo, hi, origin, shift[2];
+    FlowRect *v = NULL;
+    size_t n = 0;
+    bool ready = flow_inline_box_rects_ask(d, &v, &n);
 
-    if (!line_box_inline_margin_span_ask(d, &establishing, vertical, &lo, &hi)) return false;
-    DCHECKF(establishing != NULL,
-           "inline box %s, %s axis, span [%g, %g]: "
-           "CSS 2.2 §9.4.2's formatting context was reported as NO BOX for an inline box whose fragments were "
-           "measured in it. core/layout/line_box.c walks past every inline ancestor to a block container and "
-           "crashes there when it runs out, so a NULL here is that walk having returned without either",
-           box_subject(d, nbuf, sizeof nbuf), vertical ? "block" : "inline", lo.px, hi.px);
-    if (!sa_content_origin(establishing, vertical, &origin) || !flow_inline_shift_ask(d, establishing, shift)) return false;
-    *out = css_px_add(css_px_add(origin, shift[vertical]), ending_at_hi ? hi : lo);
-    return true;
+    for (size_t i = 0; i < n; i++) {
+        const CssPx r[4] = { v[i].x, v[i].y, v[i].width, v[i].height };
+
+        if (r[2].px > 0.0 && r[3].px > 0.0) sa_fold_rect(w, r, false);
+    }
+    layout_job_scratch_free(v);
+    return ready;
 }
 
 /* ONE BLOCK CONTAINER'S INLINE FORMATTING CONTEXT folded into the running extreme — the boxes CSS 2.2 §9.2.2.1
@@ -272,53 +286,36 @@ static bool sa_inline_box_edge(lxb_dom_element_t *d, bool vertical, bool ending_
    of its lines the content grows from and `el`'s decides which end of the SCROLLING AREA is the ending one:
    a `rtl` block inside a `ltr` scroller overflows toward the LOWER coordinate, which is `el`'s BEGINNING edge.
    §2's two rows are then one expression rather than a case per combination. */
-static bool sa_fold_span(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, CssPx origin,
-                         bool vertical, bool ending_at_hi, CssPx *best)
+static bool sa_fold_span(ScrollingAreaWalk *w, lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
+                         const CssPx origin[2])
 {
     char sbuf[160], fbuf[160], ebuf[160];
     CssPx lo, hi;
 
     /* The span reads every line's extent, which reads the atomic inlines' heights and baselines. */
     if (!line_box_atomics_ask(style, run, avail)) return false;
-    if (vertical && !line_box_extents_ask(style, run, avail)) return false;
-    if (!line_box_content_span_ask(style, run, avail, vertical, &lo, &hi)) return false;
-    /* THE ESTABLISHING BOX AND THE RUN'S TWO DELIMITERS ARE THE SUBJECT, AND THE TWO COORDINATES ARE THE FACT.
-       Which of this function's two callers reached it is already in a frame list — they are distinct functions
-       — so the address that is missing is the RUN: its two bounds are §9.2.1.1's own block-level boxes, either
-       of which may be absent (the start or the end of the container's content) or may sit INSIDE an inline box
-       the section breaks around it, and an inverted pair says nothing about whether it is a sign error or two
-       different lines until the two numbers are beside it. */
+    if (w->vertical && !line_box_extents_ask(style, run, avail)) return false;
+    if (!line_box_content_span_ask(style, run, avail, w->vertical, &lo, &hi)) return false;
     DCHECKF(css_px_sub(hi, lo).px >= 0.0,
-           "establishing box %s, run after %s and before %s, %s axis, span [%g, %g]: "
-           "CSS 2.2 §9.4.2's line boxes reported a span whose ENDING edge is before its BEGINNING edge. The "
-           "two are a maximum and a minimum over the same set of boxes seeded at the same corner, so an "
-           "inverted pair is the two edges having been derived from different lines",
-           box_subject(style, sbuf, sizeof sbuf),
-           run.after == NULL ? "the start of the content" : box_subject_node(run.after, fbuf, sizeof fbuf),
-           run.end == NULL ? "the end of the content" : box_subject_node(run.end, ebuf, sizeof ebuf),
-           vertical ? "block" : "inline", lo.px, hi.px);
-    *best = ending_at_hi ? css_px_max(*best, css_px_add(origin, hi)) : css_px_min(*best, css_px_add(origin, lo));
+            "establishing box %s, run after %s and before %s, %s axis, span [%g, %g]: CSS 2.2 §9.4.2's line boxes reported a "
+            "span whose ending edge is before its beginning edge, so the two were derived from different lines",
+            box_subject(style, sbuf, sizeof sbuf),
+            run.after == NULL ? "the start of the content" : box_subject_node(run.after, fbuf, sizeof fbuf),
+            run.end == NULL ? "the end of the content" : box_subject_node(run.end, ebuf, sizeof ebuf),
+            w->vertical ? "block" : "inline", lo.px, hi.px);
+    sa_fold_edge(w, css_px_add(origin[w->vertical], lo), css_px_add(origin[w->vertical], hi), style == w->root);
     return true;
 }
 
-static bool sa_inline_context_extreme(lxb_dom_element_t *b, bool vertical, bool ending_at_hi, CssPx *best)
+static bool sa_inline_context_fold(ScrollingAreaWalk *w, lxb_dom_element_t *b)
 {
+    const BlockFlowRun whole = { NULL, NULL };
+    CssPx origin[2];
     bool ifc;
 
     if (!block_flow_establishes_inline_context_ask(b, &ifc)) return false;
     if (!ifc) return true;
-    {
-        BlockFlowRun whole;
-        CssPx origin;
-
-        /* §9.4.2's context with an ELEMENT to name it is the WHOLE of this container's content — the run with
-           no break on either side of it, which is the shape core/layout/block_flow.h's enumeration yields for
-           a container that holds no block-level box. */
-        whole.after = NULL;
-        whole.end = NULL;
-        if (!sa_content_origin(b, vertical, &origin)) return false;
-        return sa_fold_span(b, whole, line_box_available_width_derived(), origin, vertical, ending_at_hi, best);
-    }
+    return sa_content_origin(b, origin) && sa_fold_span(w, b, whole, line_box_available_width_derived(), origin);
 }
 
 /* One of §9.2.1.1's anonymous block boxes of block container `b`, the `i`th in core/layout/block_flow.h's
@@ -326,41 +323,37 @@ static bool sa_inline_context_extreme(lxb_dom_element_t *b, bool vertical, bool 
    block_flow.h's, not runs delimited here, because a run's bounds and its box's position down §9.4.1's stack
    are one derivation and a second copy could disagree about where a margin collapsed. `*last` reports that no
    box follows; it is set with nothing folded for a container that generates none.
-   The box's own block-axis margin edges are folded beside its content's: §2's extreme is over "the … margin
+   The box's own block-axis edges are folded beside its content's: §2's extreme is over "the … margin
    edge of all of the element's descendants' boxes" and an anonymous block box is one (unlike §10.8's strut,
    which line_box.h excludes), so its lines can reach past their content. §9.2.1.1's initial values (no margin,
    border or padding) make its content, border and margin boxes one rectangle. Its inline-axis edges are not
    operands: `width: auto` with zero margins puts them on the container's content edges, inside the padding
    edge the caller has already seeded the extreme with. */
-static bool sa_anon_block_box_fold(lxb_dom_element_t *b, size_t i, bool vertical, bool ending_at_hi, CssPx *best,
-                                   bool *last)
+static bool sa_anon_block_box_fold(ScrollingAreaWalk *w, lxb_dom_element_t *b, size_t i, bool *last)
 {
     BlockFlowAnonBox *v = NULL;
     size_t n = 0;
-    CssPx content, origin;
+    CssPx at[2];
+    bool ready;
 
     if (!block_flow_anonymous_boxes_ask(b, &v, &n)) return false;
-    /* THE CONTAINER'S OWN CONTENT ORIGIN IS ASKED FOR ONLY WHERE THERE IS A BOX TO MEASURE FROM IT, and that
-       is a crash surface and not a saving: core/layout/flow_position.h ABORTS for every positioning scheme it
-       does not implement, so reading an origin for a container that generates none of §9.2.1.1's boxes would
-       raise a float's or an out-of-flow box's crash at an element this fold has nothing to say about. */
+    /* A container with none of these boxes is asked for no origin, which flow_position.h refuses for some. */
     if (i >= n) {
         DCHECK(i == 0, "an anonymous block box past the end of the enumeration was folded");
         layout_job_scratch_free(v);
         *last = true;
         return true;
     }
-    if (!sa_content_origin(b, vertical, &content)) { layout_job_scratch_free(v); return false; }
-    origin = css_px_add(content, vertical ? v[i].content_y : v[i].content_x);
-    if (!sa_fold_span(b, v[i].run, line_box_available_width_derived(), origin, vertical, ending_at_hi, best)) {
-        layout_job_scratch_free(v);
-        return false;
+    ready = sa_content_origin(b, at);
+    if (ready) {
+        at[0] = css_px_add(at[0], v[i].content_x);
+        at[1] = css_px_add(at[1], v[i].content_y);
+        ready = sa_fold_span(w, b, v[i].run, line_box_available_width_derived(), at);
     }
-    if (vertical)
-        *best = ending_at_hi ? css_px_max(*best, css_px_add(origin, v[i].height)) : css_px_min(*best, origin);
+    if (ready && w->vertical) sa_fold_edge(w, at[1], css_px_add(at[1], v[i].height), b == w->root);
     *last = i + 1 == n;
     layout_job_scratch_free(v);
-    return true;
+    return ready;
 }
 
 static bool sa_is_table_part(lxb_dom_element_t *el)
@@ -370,7 +363,7 @@ static bool sa_is_table_part(lxb_dom_element_t *el)
 
 /* The line boxes and anonymous block boxes of each anonymous cell of table part `part` (CSS 2.1 §17.2.1) folded in, as a
    block container's own are. */
-static bool sa_anon_cells_fold(lxb_dom_element_t *part, bool vertical, bool ending_at_hi, CssPx *best)
+static bool sa_anon_cells_fold(ScrollingAreaWalk *w, lxb_dom_element_t *part)
 {
     lxb_dom_element_t **cells;
     size_t n, i, k;
@@ -379,13 +372,26 @@ static bool sa_anon_cells_fold(lxb_dom_element_t *part, bool vertical, bool endi
     if (!ready) return false;
     n = table_box_anonymous_cells(part, &cells);
     for (i = 0; i < n && ready; i++) {
-        ready = block_flow_establishes_inline_context_ask(cells[i], &context) &&
-                (!context || sa_inline_context_extreme(cells[i], vertical, ending_at_hi, best));
-        for (k = 0, last = context; ready && !last; k++)
-            ready = sa_anon_block_box_fold(cells[i], k, vertical, ending_at_hi, best, &last);
+        ready = block_flow_establishes_inline_context_ask(cells[i], &context) && (!context || sa_inline_context_fold(w, cells[i]));
+        for (k = 0, last = context; ready && !last; k++) ready = sa_anon_block_box_fold(w, cells[i], k, &last);
     }
     layout_job_scratch_free(cells);
     return ready;
+}
+
+/* The box and the lines of an anonymous item of `c`, a flex or grid container: `x`, `y`, `width` and `height` from its content
+   box, and the text sequence starting at `first`. */
+static bool sa_anon_item_fold(ScrollingAreaWalk *w, lxb_dom_element_t *c, lxb_dom_node_t *first, const CssPx box[4])
+{
+    CssPx at[2], r[4];
+
+    if (!sa_content_origin(c, at)) return false;
+    r[0] = at[0] = css_px_add(at[0], box[0]);
+    r[1] = at[1] = css_px_add(at[1], box[1]);
+    r[2] = box[2];
+    r[3] = box[3];
+    sa_fold_rect(w, r, c == w->root);
+    return sa_fold_span(w, c, flex_item_text_sequence_run(c, first), line_box_available_width_stated(box[2]), at);
 }
 
 /* css-flexbox-1 §4's anonymous flex items of flex container `c` folded in: "each child text sequence is
@@ -393,53 +399,37 @@ static bool sa_anon_cells_fold(lxb_dom_element_t *part, bool vertical, bool endi
    border box is folded (its margins, border and padding are zero, so it is its margin box), then the line boxes
    of the inline formatting context it establishes, which can reach past it. The lines are filled at the item's
    used main size, and measured from its own content box, which is its border box. */
-static bool sa_anon_flex_items_fold(lxb_dom_element_t *c, bool vertical, bool ending_at_hi, CssPx *best)
+static bool sa_anon_flex_items_fold(ScrollingAreaWalk *w, lxb_dom_element_t *c)
 {
     FlexLineMember *m = NULL;
     size_t n, i;
-    CssPx origin;
     bool ready = true;
 
     /* The placement's operands, every member's included: an anonymous item's place on its line reads its
        siblings' main sizes and margins, and in a multi-line container every line's cross size. */
-    if (!sa_content_origin(c, vertical, &origin) || !flex_position_operands_ask(c)) return false;
-    if (!flex_line_members_ask(c, &m, &n)) return false;
+    if (!flex_position_operands_ask(c) || !flex_line_members_ask(c, &m, &n)) return false;
     for (i = 0; ready && i < n; i++) {
-        CssPx x, y, w, h, at, extent;
-        BlockFlowRun seq;
+        CssPx box[4];
 
         if (!m[i].anonymous) continue;
-        flex_position_anonymous_box(c, m[i].first, &x, &y, &w, &h);
-        at = css_px_add(origin, vertical ? y : x);
-        extent = vertical ? h : w;
-        *best = ending_at_hi ? css_px_max(*best, css_px_add(at, extent)) : css_px_min(*best, at);
-        seq = flex_item_text_sequence_run(c, m[i].first);
-        ready = sa_fold_span(c, seq, line_box_available_width_stated(w), at, vertical, ending_at_hi, best);
+        flex_position_anonymous_box(c, m[i].first, &box[0], &box[1], &box[2], &box[3]);
+        ready = sa_anon_item_fold(w, c, m[i].first, box);
     }
     layout_job_scratch_free(m);
     return ready;
 }
 
-static bool sa_is_grid_container(lxb_dom_element_t *el)
-{
-    return css_computed_display_is(el, CSS_KEYWORD_GRID) || css_computed_display_is(el, CSS_KEYWORD_INLINE_GRID);
-}
-
 /* css-grid-1 §6's anonymous grid items of `c` folded in, the same way. */
-static bool sa_anon_grid_items_fold(lxb_dom_element_t *c, bool vertical, bool ending_at_hi, CssPx *best)
+static bool sa_anon_grid_items_fold(ScrollingAreaWalk *w, lxb_dom_element_t *c)
 {
     lxb_dom_node_t *at, *item;
-    CssPx origin, x, y, w, h, lo;
+    CssPx box[4];
 
     if (!box_tree_children_style_ask(c)) return false;
     at = flex_container_first_child(c);
     while ((item = grid_item_next(c, &at)) != NULL) {
         if (grid_item_element(c, item) != NULL) continue;
-        if (!sa_content_origin(c, vertical, &origin) || !grid_anonymous_item_box_ask(c, item, &x, &y, &w, &h)) return false;
-        lo = css_px_add(origin, vertical ? y : x);
-        *best = ending_at_hi ? css_px_max(*best, css_px_add(lo, vertical ? h : w)) : css_px_min(*best, lo);
-        if (!sa_fold_span(c, flex_item_text_sequence_run(c, item), line_box_available_width_stated(w), lo, vertical,
-                          ending_at_hi, best))
+        if (!grid_anonymous_item_box_ask(c, item, &box[0], &box[1], &box[2], &box[3]) || !sa_anon_item_fold(w, c, item, box))
             return false;
     }
     return true;
@@ -480,7 +470,7 @@ static bool sa_anon_grid_items_fold(lxb_dom_element_t *c, bool vertical, bool en
    every box in the document — and `exclude_under` is NULL, because §2's viewport column carries no exclusion
    clause at all. A NULL anchor is the spec's own absence and not a mode switch: there is no ancestor of a
    viewport for a containing block to be, so there is nothing for the test to be asked about. */
-/* The folds of one node, in order: its own margin edge, its inline formatting context, then each of its anonymous
+/* The folds of one node, in order: its own box, its inline formatting context, then each of its anonymous
    block boxes. A step folds one of them, so the rest unit counts boxes, not nodes with their whole content. The
    walk's first step is the seed (`sa_walk_seed`), which the root takes before its own folds. */
 enum { SA_STAGE_EDGE = 0, SA_STAGE_CONTEXT, SA_STAGE_ANON, SA_STAGE_SEED };
@@ -495,6 +485,34 @@ static void sa_walk_open(ScrollingAreaWalk *w, lxb_dom_element_t *root, lxb_dom_
     w->n = lxb_dom_interface_node(root);
     w->stage = SA_STAGE_SEED;
     w->anon = 0;
+    w->pads = false;
+    w->overflow = false;
+    w->inner = css_px(0.0);
+}
+
+/* Where the in-flow content of the walk root, a scroll container, ends before its children are folded: on the block axis of a
+   block container CSS 2.1 §10.6.7's height over all of it, a margin at its end included; in a grid container, the last track;
+   and otherwise its content box's own start. The end padding follows it (sa_walk_extent). */
+static bool sa_seed_in_flow(ScrollingAreaWalk *w)
+{
+    CssPx at[2], lo, hi, size;
+
+    if (!sa_content_origin(w->root, at)) return false;
+    lo = hi = at[w->vertical];
+    if (sa_is_grid_container(w->root)) {
+        if (!grid_container_tracks_ask(w->root, w->vertical, &lo, &hi)) return false;
+        lo = css_px_add(at[w->vertical], lo);
+        hi = css_px_add(at[w->vertical], hi);
+    } else if (w->vertical && sa_is_block_container(w->root)) {
+        if (!block_flow_laid_out_height_ask(w->root, &size)) return false;
+        hi = css_px_add(hi, size);
+    } else if (!w->ending_at_hi) {
+        if (!used_value_content_ask(w->root, w->vertical, &size)) return false;
+        lo = css_px_add(lo, size);
+    }
+    w->pads = true;
+    w->inner = w->ending_at_hi ? hi : lo;
+    return true;
 }
 
 /* The walk's first step, under the caller's resting drive like every other: the element row's own padding box
@@ -504,9 +522,14 @@ static void sa_walk_open(ScrollingAreaWalk *w, lxb_dom_element_t *root, lxb_dom_
 static bool sa_walk_seed(ScrollingAreaWalk *w)
 {
     FlowPoint o;
-    CssPx padding, own, captions;
+    CssPx padding, own, captions, margin[2], r[4];
 
-    if (!w->viewport) {
+    if (w->overflow) {
+        if (!sa_border_box_ask(w->root, r)) return false;
+        w->lo = r[w->vertical];
+        w->hi = css_px_add(w->lo, r[2 + w->vertical]);
+        w->best = w->ending_at_hi ? w->hi : w->lo;
+    } else if (!w->viewport) {
         if (!flow_padding_box_origin_ask(w->root, &o)) return false;
         if (!used_value_padding_edge_ask(w->root, w->vertical, &padding)) return false;
         if (w->vertical) {
@@ -517,11 +540,20 @@ static bool sa_walk_seed(ScrollingAreaWalk *w)
         w->hi = css_px_add(w->lo, padding);
         w->floor = padding;
         w->best = w->ending_at_hi ? w->hi : w->lo;
+        if (scroll_container_is(w->root) && !replaced_element_is(w->root) && !sa_seed_in_flow(w)) return false;
     } else {
         if (!flow_border_box_origin_ask(w->root, &o)) return false;
         if (!used_value_padding_edge_ask(w->root, w->vertical, &padding)) return false;
-        own = sa_edge_from_origin(w->root, o, w->vertical, w->ending_at_hi);
-        w->best = w->ending_at_hi ? css_px_max(w->hi, own) : css_px_min(w->lo, own);
+        if (!used_value_declared_margins_ask(w->root, w->vertical, margin)) return false;
+        w->best = w->ending_at_hi ? w->hi : w->lo;
+        own = w->vertical ? o.y : o.x;
+        if (sa_is_transformed(w->root)) {
+            if (!sa_transformed_fold(w, w->root)) return false;
+            w->n = NULL;
+            return true;
+        }
+        sa_fold_edge(w, css_px_sub(own, margin[0]),
+                     css_px_add(css_px_add(own, used_value_border_edge_px(w->root, w->vertical)), margin[1]), false);
     }
     w->stage = SA_STAGE_EDGE;
     return true;
@@ -557,6 +589,9 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
                and Chrome 159.0.8154.112 leaves out one placed past the document's end, which no scroll brings into
                view. */
             descend = false;
+        } else if (element_view_has_box(n) && n != root && sa_is_transformed(d)) {
+            if (!sa_clipped(w->root, d, w->vertical) && !sa_descendant_fold(w, d)) return false;
+            descend = false;
         } else if (element_view_has_box(n)) {
             bool last = false;
 
@@ -565,15 +600,9 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
                 /* WHICH DERIVATION ANSWERS THIS BOX'S MARGIN EDGE is CSS 2.2 §9.2.2's own split between an
                    inline box and everything else, asked here because §9.4.2 gives the first a SET of
                    border areas and no `width` or `height` to size one with. */
-                CssPx e;
-                bool contributes = !sa_clipped(w->root, d, w->vertical);
-                bool ready = !contributes ? true
-                             : sa_is_non_replaced_inline(d)
-                                 ? sa_inline_box_edge(d, w->vertical, w->ending_at_hi, &e)
-                                 : sa_descendant_edge(d, w->vertical, w->ending_at_hi, &e, &contributes);
-
-                if (!ready) return false;
-                if (contributes) w->best = w->ending_at_hi ? css_px_max(w->best, e) : css_px_min(w->best, e);
+                if (!sa_clipped(w->root, d, w->vertical) &&
+                    !(sa_is_non_replaced_inline(d) ? sa_inline_box_fold(w, d) : sa_descendant_fold(w, d)))
+                    return false;
                 w->stage = SA_STAGE_CONTEXT;
                 return true;
             }
@@ -600,20 +629,16 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
                     bool context;
 
                     if (!block_flow_establishes_inline_context_ask(d, &context)) return false;
-                    if (context && !sa_inline_context_extreme(d, w->vertical, w->ending_at_hi, &w->best))
+                    if (context && !sa_inline_context_fold(w, d)) return false;
+                    if (flex_item_display_is_flex_container(css_computed_display(d)) && !sa_anon_flex_items_fold(w, d))
                         return false;
-                    if (flex_item_display_is_flex_container(css_computed_display(d)) &&
-                        !sa_anon_flex_items_fold(d, w->vertical, w->ending_at_hi, &w->best))
-                        return false;
-                    if (sa_is_table_part(d) && !sa_anon_cells_fold(d, w->vertical, w->ending_at_hi, &w->best)) return false;
-                    if (sa_is_grid_container(d) &&
-                        !sa_anon_grid_items_fold(d, w->vertical, w->ending_at_hi, &w->best))
-                        return false;
+                    if (sa_is_table_part(d) && !sa_anon_cells_fold(w, d)) return false;
+                    if (sa_is_grid_container(d) && !sa_anon_grid_items_fold(w, d)) return false;
                     w->stage = SA_STAGE_ANON;
                     w->anon = 0;
                     if (context) return true;
                 }
-                if (!sa_anon_block_box_fold(d, w->anon, w->vertical, w->ending_at_hi, &w->best, &last))
+                if (!sa_anon_block_box_fold(w, d, w->anon, &last))
                     return false;
                 if (!last) {
                     w->anon++;
@@ -697,11 +722,8 @@ static void sa_walk_element(ScrollingAreaWalk *w, lxb_dom_element_t *el, bool ve
        core/layout/flow_position.h owns the border-to-padding step, so the read of `border-top-width` that used
        to sit in this file is gone rather than duplicated — css-overflow-3 §2.3 "Scrolling Overflow"'s scrollport
        is the same rectangle and would have been the second copy. */
-    /* §2's two BEGINNING edges for an element are "the element's top padding edge" and "the element's left
-       padding edge", and its two ENDING edges are the extreme over that same padding edge and the descendants'
-       margin edges — so the element's own padding box is in the extreme rather than beside it, which is what
-       makes a scrolling area at least as large as the padding box for every element in every document. The
-       padding box is the walk's first step (`sa_walk_seed`), so its layout is asked under the caller's drive. */
+    /* §2's beginning edges are the element's own padding edges and its ending ones the extreme over the same and what is in it, so
+       the area is never smaller than the padding box, whose layout the walk's first step asks (`sa_walk_seed`). */
     w->vertical = vertical;
     w->ending_at_hi = scrolling_area_ending_edge_at_higher_coordinate(el, vertical);
     w->viewport = false;
@@ -842,20 +864,24 @@ static void sa_walk_viewport(ScrollingAreaWalk *w, lxb_dom_node_t *doc, CssPx ic
     if (rootn != NULL && element_view_has_box(rootn)) sa_walk_open(w, lxb_dom_interface_element(rootn), NULL);
 }
 
-/* Named residual: css-overflow-3 §3.3's "Additional padding added to the scrollable overflow rectangle as
-   necessary to enable scroll positions that satisfy the requirements of both place-content: start and
-   place-content: end alignment" is not added, so in-flow content reaching the padding edge is not followed by
-   the box's own end padding. The next diff keeps the in-flow and floated boxes' extreme apart from the
-   out-of-flow ones' and adds the end padding to the first. Its absence shows as a padded scroll container's
-   scrollWidth or scrollHeight below a browser's by that padding when its content overflows. */
+/* css-overflow-3 §3.3: "Additional padding added to the scrollable overflow rectangle as necessary to enable scroll positions
+   that satisfy the requirements of both place-content: start and place-content: end alignment", which its Note states as the
+   box's own padding between "the edge of its in-flow (or floated) content" and its border edge. */
 static CssPx sa_walk_extent(const ScrollingAreaWalk *w)
 {
     CssPx lo = w->lo, hi = w->hi;
     char nbuf[160];
 
     DCHECK(w->n == NULL, "a scrolling area was read before its descendant walk was complete");
+    if (w->overflow) return w->best;
     if (w->ending_at_hi) hi = w->best;
     else                 lo = w->best;
+    if (w->pads) {
+        const char *end = w->vertical ? "padding-bottom" : w->ending_at_hi ? "padding-right" : "padding-left";
+
+        if (w->ending_at_hi) hi = css_px_max(hi, css_px_add(w->inner, used_value_px(w->root, end)));
+        else                 lo = css_px_min(lo, css_px_sub(w->inner, used_value_px(w->root, end)));
+    }
     /* §2's table takes the ending edge as an extreme over the box's own edge on that side (the element's
        padding edge, the viewport's initial containing block), so the extent cannot be below it; a smaller
        answer is the two edges having been derived from different boxes. CSSOM VIEW §6's `scrollWidth` max()
@@ -868,8 +894,10 @@ static CssPx sa_walk_extent(const ScrollingAreaWalk *w)
     return css_px_sub(hi, lo);
 }
 
-/* The question's parameter: the axis, and which of §2's two columns. */
+/* The question's parameter: the axis, and which of §2's two columns; or one of the two edges on it of the box and all that reaches
+   out of it, a coordinate and not an extent. */
 static unsigned sa_code(bool vertical, bool viewport) { return 1u + (vertical ? 1u : 0u) + (viewport ? 2u : 0u); }
+static unsigned sa_code_edge(bool vertical, bool hi) { return 5u + (vertical ? 1u : 0u) + (hi ? 2u : 0u); }
 
 static bool sa_ask(lxb_dom_element_t *el, unsigned code, CssPx *out)
 {
@@ -910,10 +938,11 @@ bool scrolling_area_viewport_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out)
    were held decides how often one is asked again. */
 bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
 {
-    const bool vertical = ((q.code - 1u) & 1u) != 0, viewport = ((q.code - 1u) & 2u) != 0;
+    const bool vertical = ((q.code - 1u) & 1u) != 0, edge = q.code >= 5u, second = ((q.code - 1u) & 2u) != 0, viewport = !edge && second;
     LayoutWalkCursor c;
 
-    DCHECKF(q.kind == LAYOUT_Q_SCROLLING_AREA && q.element != NULL && q.code == sa_code(vertical, viewport),
+    DCHECKF(q.kind == LAYOUT_Q_SCROLLING_AREA && q.element != NULL &&
+                q.code == (edge ? sa_code_edge(vertical, second) : sa_code(vertical, viewport)),
             "a scrolling area's body was handed a question of kind %d with parameter %u", (int)q.kind, q.code);
     if (!layout_job_walk_resume(q.kind, q.element, &c)) {
         if (viewport) {
@@ -922,6 +951,12 @@ bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
 
             if (!scrolling_area_viewport_ending_edge_ask(doc)) return false;
             sa_walk_viewport(&c.area, doc, vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx), vertical);
+        } else if (edge) {
+            c.area.vertical = vertical;
+            c.area.ending_at_hi = second;
+            c.area.viewport = false;
+            sa_walk_open(&c.area, q.element, q.element);
+            c.area.overflow = true;
         } else {
             sa_walk_element(&c.area, q.element, vertical);
         }

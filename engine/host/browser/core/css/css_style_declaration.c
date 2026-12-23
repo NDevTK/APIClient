@@ -1172,7 +1172,11 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
        this engine has not built, and its drop is the gap a run reports. */
     if ((d->context == CSSOM_BLOCK_UNRESTRICTED || d->context == CSSOM_BLOCK_KEYFRAME) && !d->descriptors &&
         !(name[0] == '-' && name[1] == '-') && cssom_supported_css_property_named(name) == NULL) {
-        if (!d->query && css_shipped_property_is(name))
+        const char *reset = css_shorthand_unsupported_value(name);
+
+        /* A block that `border` and a side's own border wrote reads back with the longhands `border` resets, each at the one
+           value it has here. */
+        if (!d->query && css_shipped_property_is(name) && (reset == NULL || value == NULL || strcmp(value, reset) != 0))
             DFAILF_DETAIL(name, "a page declares `%s`, a property the followed Chrome ships and this engine has not "
                           "built, so the declaration is dropped as an unknown one. Build the property (its grammar, "
                           "computed value and every effect), or the supported property it aliases", name);
@@ -1720,6 +1724,17 @@ static JSValue cssd_inline_block_peek(JSContext *ctx, lxb_dom_element_t *el)
     return block;
 }
 
+/* The declarations of `el`'s §7.1 block while its attribute holds `text`: its value store's where that is the projection a CSSOM
+   write filed beside them, else the text's. */
+static void cssd_inline_decls(lxb_dom_element_t *el, const char *text, size_t len, CssDecls *d)
+{
+    JSContext *ctx = document_realm_of(lxb_dom_interface_node(el));
+    JSValue block = ctx != NULL ? cssd_inline_block_peek(ctx, el) : JS_UNDEFINED;
+
+    if (!JS_IsObject(block) || !cssd_decls_load(ctx, block, text, len, d)) cssd_decls_from_text(text, len, d);
+    if (ctx != NULL) JS_FreeValue(ctx, block);
+}
+
 /* css-cascade-5 §6.1's ELEMENT-ATTACHED declarations — the contents of the style attribute, which is
    per-flow because the attribute it reads is — added to `s` at Order of Appearance position `seq`, each with
    its index in the block so two members of a css-logical-1 §4 pair declared in it are ordered against each
@@ -1734,13 +1749,10 @@ static void cssd_inline_collect(lxb_dom_element_t *el, CssCascadedStyle *s, CssL
     size_t len = 0;
     const char *held, *text = style_attribute_text(el, &len, &held);
     JSContext *ctx = document_realm_of(lxb_dom_interface_node(el));
-    JSValue block = ctx != NULL ? cssd_inline_block_peek(ctx, el) : JS_UNDEFINED;
     CssDecls d = { 0 };
     uint32_t j;
 
-    if (!JS_IsObject(block) || !cssd_decls_load(ctx, block, text, len, &d))
-        cssd_decls_from_text(text, len, &d);
-    if (ctx != NULL) JS_FreeValue(ctx, block);
+    cssd_inline_decls(el, text, len, &d);
     for (j = 0; j < d.n; j++)
         if (d.v[j].exact)
             css_cascaded_style_add(s, d.v[j].name, CSS_ORIGIN_AUTHOR, d.v[j].important, true,
@@ -5240,101 +5252,273 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     return s;
 }
 
-/* Whether a declaration of `name` reaches ink alone: no layout question (core/layout/layout_question.h) and nothing a
-   layout job records reads its computed value. */
-static bool cssd_ink_property(const char *name)
-{
-    static const char *const INK[] = {
-        "accent-color", "background-attachment", "background-clip", "background-color", "background-image",
-        "background-origin", "background-position", "background-repeat", "background-size", "border-bottom-color",
-        "border-bottom-left-radius", "border-bottom-right-radius", "border-left-color", "border-right-color",
-        "border-top-color", "border-top-left-radius", "border-top-right-radius", "box-shadow", "caret-color", "color",
-        "cursor", "fill", "fill-opacity", "fill-rule", "image-rendering", "mask-clip", "mask-composite", "mask-image",
-        "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "opacity", "outline-color", "outline-offset",
-        "outline-style", "outline-width", "pointer-events", "stop-color", "stop-opacity", "stroke-linecap",
-        "stroke-linejoin", "stroke-opacity", "text-decoration-color", "text-decoration-line", "text-decoration-style",
-        "text-shadow", "transition-behavior", "transition-delay", "transition-duration", "transition-property",
-        "transition-timing-function", "user-select",
-    };
-    size_t i;
-
-    for (i = 0; i < sizeof INK / sizeof INK[0]; i++)
-        if (strcmp(INK[i], name) == 0) return true;
-    return false;
-}
-
-/* What the declarations of rule `rule` of `view`, parsed as `p`, reach. */
-static CssomStateEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, uint32_t rule)
+/* What the declarations of rule `rule` of `view`, parsed as `p`, reach on `el`. */
+static CssomChangeEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, uint32_t rule,
+                                         const lxb_dom_element_t *el)
 {
     const CssomExactDeclarations *sd = view->decls != NULL ? view->decls[rule] : NULL;
-    CssomStateEffect effect = CSSOM_STATE_NONE;
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE;
     CssdBlock *k;
     unsigned j;
 
     if (sd != NULL) {
         for (j = 0; j < sd->n; j++) {
             if (sd->value[j] == NULL) continue;
-            if (!cssd_ink_property(sd->name[j])) return CSSOM_STATE_LAYOUT;
-            effect = CSSOM_STATE_INK;
+            if (css_property_effect_reach(sd->name[j], el) == CSS_REACH_LAYOUT) return CSSOM_CHANGE_LAYOUT;
+            effect = CSSOM_CHANGE_INK;
         }
         return effect;
     }
     k = cssd_block_new(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len);
-    for (j = 0; j < k->d.n && effect != CSSOM_STATE_LAYOUT; j++)
-        effect = cssd_ink_property(k->d.v[j].name) ? CSSOM_STATE_INK : CSSOM_STATE_LAYOUT;
+    for (j = 0; j < k->d.n && effect != CSSOM_CHANGE_LAYOUT; j++)
+        effect = css_property_effect_reach(k->d.v[j].name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;
     css_matched_block_unref(&k->shared);
     return effect;
 }
 
-/* The same for sheet `at` of a set. The path read no style matched under a sheet whose parse it never paid for; its rules
-   may reach anything. */
-static CssomStateEffect cssd_sheet_state_effect(const CssAuthorSheets *sheets, uint32_t at,
-                                                RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+/* What feature `f` of a sheet reaches on `el` and below it, or on `el` alone: each element its rule's subject admits is taken into
+   `reached`. */
+static CssomChangeEffect cssd_subject_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, const RuleFeature *f,
+                                            lxb_dom_element_t *el, bool below, ElementTable *reached)
+{
+    lxb_dom_node_t *const root = lxb_dom_interface_node(el);
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE;
+
+    for (lxb_dom_node_t *n = root; n != NULL; n = below ? flat_tree_next_in(n, root, false) : NULL) {
+        CssomChangeEffect here;
+
+        if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || (below && !rule_feature_subject_admits(f, lxb_dom_interface_element(n)))) continue;
+        here = cssd_rule_effect(p, view, f->rule, lxb_dom_interface_element(n));
+        if (here == CSSOM_CHANGE_NONE) break;
+        if (here > effect) effect = here;
+        (void)element_table_put(reached, lxb_dom_interface_element(n));
+    }
+    return effect;
+}
+
+/* The same from an element that matches the feature's own compound. */
+static CssomChangeEffect cssd_feature_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, const RuleFeature *f,
+                                            lxb_dom_element_t *el, ElementTable *reached)
+{
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE;
+
+    switch (f->reach) {
+    case RULE_REACH_ITSELF:
+        return cssd_subject_effect(p, view, f, el, false, reached);
+    case RULE_REACH_BELOW:
+        return cssd_subject_effect(p, view, f, el, true, reached);
+    case RULE_REACH_AFTER:
+        for (lxb_dom_node_t *n = lxb_dom_interface_node(el)->next; n != NULL; n = n->next) {
+            CssomChangeEffect here;
+
+            if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
+            here = cssd_subject_effect(p, view, f, lxb_dom_interface_element(n), true, reached);
+            if (here > effect) effect = here;
+        }
+        return effect;
+    case RULE_REACH_ANY:
+        break;
+    }
+    return cssd_subject_effect(p, view, f,
+                               lxb_dom_interface_element(document_document_element_of(
+                                   lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document))), true, reached);
+}
+
+/* The parse of sheet `at` of a set, or NULL with `*effect` stated: nothing for a sheet of no rule, and anything for one whose
+   parse the path never paid for, since it read no style matched under it. */
+static const CssdSheetParse *cssd_change_sheet(const CssAuthorSheets *sheets, uint32_t at, CssomChangeEffect *effect)
 {
     const CssAuthorSheet *sheet = css_author_sheets_at(sheets, at);
-    CssomStateEffect effect = CSSOM_STATE_NONE;
-    const RuleFeature *f;
     const CssdSheetParse *p;
-    uint32_t nf, i;
-    size_t j;
 
-    if (sheet->len == 0) return CSSOM_STATE_NONE;
-    if (flow_running_paid(FLOW_PAID_SHEET_UNITS, css_sheet_content_short(&sheet->digest), sheet->len) == 0)
-        return CSSOM_STATE_LAYOUT;
+    *effect = CSSOM_CHANGE_NONE;
+    if (sheet->len == 0) return NULL;
+    if (flow_running_paid(FLOW_PAID_SHEET_UNITS, css_sheet_content_short(&sheet->digest), sheet->len) == 0) {
+        *effect = CSSOM_CHANGE_ANY;
+        return NULL;
+    }
     p = cssd_sheet_parsed(sheets, at, false);
-    if (p->rules != NULL) {
-        f = rule_set_features(p->set, state, &nf);
-        for (i = 0; i < nf && effect != CSSOM_STATE_LAYOUT; i++) {
-            CssomStateEffect reached;
+    return p->rules != NULL ? p : NULL;
+}
 
-            for (j = 0; j < n && !rule_feature_admits(&f[i], el[j]); j++) {}
-            if (j == n || f[i].rule >= sheet->view.n) continue;
-            reached = cssd_rule_effect(p, &sheet->view, f[i].rule);
-            if (reached > effect) effect = reached;
+/* What a change asks of one parsed sheet. */
+typedef CssomChangeEffect (*CssdSheetChange)(const CssdSheetParse *p, const CssRuleCascadeSheet *view, void *change, ElementTable *reached);
+
+/* The most a change reaches through the author sheets of every root the entered layout job's styles were resolved under. */
+static CssomChangeEffect cssd_change_effect(CssdSheetChange ask, void *change, ElementTable *reached)
+{
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE;
+    const CssAuthorSheets *sheets;
+
+    css_computed_style_require_record();
+    thread_work_residency_begin();
+    for (size_t r = 0; effect != CSSOM_CHANGE_ANY && (sheets = css_cascade_pass_author_at(r)) != NULL; r++) {
+        if (!css_author_sheets_sealed(sheets)) continue;
+        for (uint32_t i = 0; i < css_author_sheets_count(sheets) && effect != CSSOM_CHANGE_ANY; i++) {
+            const CssRuleCascadeSheet *view = &css_author_sheets_at(sheets, i)->view;
+            CssomChangeEffect here;
+            const CssdSheetParse *p = cssd_change_sheet(sheets, i, &here);
+
+            /* A scope's own selectors are no rule's (core/css/css_scope.h). */
+            if (p != NULL) here = view->nscope_owned != 0 ? CSSOM_CHANGE_ANY : ask(p, view, change, reached);
+            if (here > effect) effect = here;
+        }
+    }
+    thread_work_residency_end();
+    return effect;
+}
+
+typedef struct {
+    RuleFeatureState          state;
+    lxb_dom_element_t *const *el;
+    size_t                    n;
+} CssdStateChange;
+
+static CssomChangeEffect cssd_sheet_state_change(const CssdSheetParse *p, const CssRuleCascadeSheet *view, void *change,
+                                                 ElementTable *reached)
+{
+    const CssdStateChange *c = change;
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE;
+    uint32_t nf;
+    const RuleFeature *f = rule_set_features(p->set, c->state, &nf);
+
+    for (uint32_t i = 0; i < nf; i++)
+        for (size_t j = 0; j < c->n && f[i].rule < view->n; j++) {
+            CssomChangeEffect here;
+
+            if (!rule_feature_admits(&f[i], c->el[j])) continue;
+            here = cssd_feature_effect(p, view, &f[i], c->el[j], reached);
+            if (here > effect) effect = here;
+        }
+    return effect;
+}
+
+CssomChangeEffect cssom_state_change_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n, ElementTable *reached)
+{
+    CssdStateChange change = { state, el, n };
+
+    return cssd_change_effect(cssd_sheet_state_change, &change, reached);
+}
+
+typedef struct {
+    lxb_dom_element_t         *el;
+    const RuleAttributeChange *attr;
+} CssdAttributeChange;
+
+/* What the places of `p` that name the key `kind` and `hash` reach. */
+static CssomChangeEffect cssd_named_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, const CssdAttributeChange *c,
+                                           RuleKeyKind kind, uint64_t hash, ElementTable *reached)
+{
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE;
+    uint32_t n;
+
+    for (uint32_t i = rule_set_named(p->set, kind, hash, &n), end = i + n; i < end; i++) {
+        const RuleFeature *f = rule_set_named_at(p->set, i);
+        CssomChangeEffect here;
+
+        if (f->rule >= view->n || !rule_feature_moves(f, c->el, c->attr)) continue;
+        here = cssd_feature_effect(p, view, f, c->el, reached);
+        if (here > effect) effect = here;
+    }
+    return effect;
+}
+
+/* The next ASCII white space separated token of `v` from `*at`, NULL past the last. */
+static const lxb_char_t *cssd_next_token(const lxb_char_t *v, size_t len, size_t *at, size_t *n)
+{
+    size_t from;
+
+    while (*at < len && memchr(" \t\n\f\r", v[*at], 5) != NULL) ++*at;
+    for (from = *at; *at < len && memchr(" \t\n\f\r", v[*at], 5) == NULL; ++*at) {}
+    *n = *at - from;
+    return *n != 0 ? v + from : NULL;
+}
+
+static bool cssd_holds_token(const lxb_char_t *v, size_t len, const lxb_char_t *token, size_t n)
+{
+    const lxb_char_t *t;
+    size_t at = 0, tn;
+
+    while ((t = cssd_next_token(v, len, &at, &tn)) != NULL)
+        if (tn == n && memcmp(t, token, n) == 0) return true;
+    return false;
+}
+
+static CssomChangeEffect cssd_sheet_attribute_change(const CssdSheetParse *p, const CssRuleCascadeSheet *view, void *change,
+                                                     ElementTable *reached)
+{
+    const CssdAttributeChange *c = change;
+    const RuleAttributeChange *a = c->attr;
+    CssomChangeEffect effect = cssd_named_effect(p, view, c, RULE_KEY_ATTRIBUTE,
+        rule_key_hash(RULE_KEY_ATTRIBUTE, (const lxb_char_t *)a->local, strlen(a->local)), reached);
+
+    if (strcmp(a->local, "class") != 0) return effect;
+    /* The classes it has before and not after, then the others. */
+    for (int side = 0; side < 2; side++) {
+        const lxb_char_t *v = side ? a->now : a->was, *other = side ? a->was : a->now, *t;
+        const size_t len = side ? a->now_len : a->was_len, other_len = side ? a->was_len : a->now_len;
+        size_t at = 0, n;
+
+        while (v != NULL && (t = cssd_next_token(v, len, &at, &n)) != NULL) {
+            CssomChangeEffect here;
+
+            if (other != NULL && cssd_holds_token(other, other_len, t, n)) continue;
+            here = cssd_named_effect(p, view, c, RULE_KEY_CLASS, rule_key_hash(RULE_KEY_CLASS, t, n), reached);
+            if (here > effect) effect = here;
         }
     }
     return effect;
 }
 
-CssomStateEffect cssom_state_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+/* The declarations a CSSOM member is writing to a block's backing, whose text does not say their exact values: what
+   cssd_inline_change_effect reads of the write it is inside of. */
+STATIC_ACTIVATION static const CssDecls *g_declarations_put;
+
+/* What the declarations of a `style` attribute that are in one of its two values and not in the other reach on `el`. */
+static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const RuleAttributeChange *a)
 {
-    CssomStateEffect effect = CSSOM_STATE_NONE;
-    const CssAuthorSheets *sheets;
-    size_t r;
-    uint32_t i;
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE;
+    CssDecls was = { 0 }, parsed = { 0 };
+    const CssDecls *now = g_declarations_put, *of[2];
 
-    css_computed_style_require_record();
+    g_declarations_put = NULL;
     thread_work_residency_begin();
-    for (r = 0; effect != CSSOM_STATE_LAYOUT && (sheets = css_cascade_pass_author_at(r)) != NULL; r++) {
-        if (!css_author_sheets_sealed(sheets)) continue;
-        for (i = 0; i < css_author_sheets_count(sheets) && effect != CSSOM_STATE_LAYOUT; i++) {
-            CssomStateEffect reached = cssd_sheet_state_effect(sheets, i, state, el, n);
-
-            if (reached > effect) effect = reached;
-        }
+    cssd_inline_decls(el, (const char *)a->was, a->was_len, &was);
+    if (now == NULL) {
+        cssd_decls_from_text((const char *)a->now, a->now_len, &parsed);
+        now = &parsed;
     }
     thread_work_residency_end();
+    of[0] = &was;
+    of[1] = now;
+    for (int side = 0; side < 2; side++)
+        for (unsigned i = 0; i < of[side]->n && effect != CSSOM_CHANGE_ANY; i++) {
+            const CssDecl *x = &of[side]->v[i];
+            const int k = cssd_decls_index(of[!side], x->name);
+            const CssDecl *y = k >= 0 ? &of[!side]->v[k] : NULL;
+            CssomChangeEffect here = CSSOM_CHANGE_ANY;
+
+            /* A value the block holds and has no bytes for is a source's. */
+            if (x->exact != NULL && y != NULL && y->exact != NULL && y->important == x->important && strcmp(y->exact, x->exact) == 0)
+                continue;
+            if (x->exact != NULL && (y == NULL || y->exact != NULL))
+                here = css_property_effect_reach(x->name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;
+            if (here > effect) effect = here;
+        }
+    cssd_decls_free(&was);
+    cssd_decls_free(&parsed);
     return effect;
+}
+
+CssomChangeEffect cssom_attribute_change_effect(lxb_dom_element_t *el, const RuleAttributeChange *change, ElementTable *reached)
+{
+    CssdAttributeChange c = { el, change };
+    CssomChangeEffect effect = cssd_change_effect(cssd_sheet_attribute_change, &c, reached), own;
+
+    if (effect == CSSOM_CHANGE_ANY || strcmp(change->local, "style") != 0) return effect;
+    own = cssd_inline_change_effect(el, change);
+    if (own != CSSOM_CHANGE_NONE) (void)element_table_put(reached, el);
+    return own > effect ? own : effect;
 }
 
 CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)
@@ -5385,6 +5569,17 @@ bool cssom_style_ask(lxb_dom_element_t *el)
            "an element's style answered \"not yet\" with no question suspended and no allowance spent, so its "
            "step's next activation would ask the same thing over the same state for ever");
     return ready;
+}
+
+bool cssom_restyled_ask(void)
+{
+    lxb_dom_element_t *el;
+
+    while ((el = css_cascade_pass_let_go()) != NULL) {
+        if (!cssom_style_ask(el)) return false;
+        css_cascade_pass_let_go_asked();
+    }
+    return true;
 }
 
 void cssom_style_settle(lxb_dom_element_t *el)
@@ -5847,7 +6042,9 @@ static void cssd_declarations_put(JSContext *ctx, JSValueConst block, const CssD
     size_t blen = 0;
     bool kept;
 
+    g_declarations_put = d;
     cssd_declarations_write(ctx, block, next ? next : "", nlen);
+    g_declarations_put = NULL;
     back = cssd_declarations_text(ctx, block, &blen);
     kept = blen == nlen && (nlen == 0 || memcmp(back ? back : "", next ? next : "", nlen) == 0);
     free(back);

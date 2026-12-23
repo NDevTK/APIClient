@@ -18,6 +18,7 @@
 #include "core/css/css_transform.h"
 #include "core/css/css_transform_function.h"
 #include "core/css/css_transform_matrix.h"
+#include "core/dom/element_scroll_position.h"
 #include "core/svg/svg_geometry.h"
 #include "core/css/css_transform_origin.h"
 #include "core/layout/block_flow.h"
@@ -102,6 +103,39 @@ void css_transform_matrix_map(CssTransformMatrix m, CssPx x, CssPx y, CssPx *out
     if (css_tm_is(w, 1.0) || !isnormal(w.px)) return;
     *out_x = css_px_div(*out_x, w);
     *out_y = css_px_div(*out_y, w);
+}
+
+void css_transform_matrix_map_rect(CssTransformMatrix m, CssPx r[4])
+{
+    CssPx cx[4], cy[4], min_x, min_y, max_x, max_y;
+    const CssPx right = css_px_add(r[0], r[2]), bottom = css_px_add(r[1], r[3]);
+
+    /* An affine axis-aligned matrix that flips neither axis scales each extent, without `(y + h) - y`, a difference IEEE
+       arithmetic need not return as `h`. */
+    if (css_tm_is(m.b, 0.0) && css_tm_is(m.c, 0.0) && css_tm_is(m.p, 0.0) && css_tm_is(m.q, 0.0) && css_tm_is(m.s, 1.0) &&
+        m.a.env == CSS_ENV_NONE && m.d.env == CSS_ENV_NONE && m.a.px >= 0.0 && m.d.px >= 0.0 && r[2].px >= 0.0 &&
+        r[3].px >= 0.0) {
+        css_transform_matrix_map(m, r[0], r[1], &r[0], &r[1]);
+        r[2] = css_px_scale(r[2], m.a.px);
+        r[3] = css_px_scale(r[3], m.d.px);
+        return;
+    }
+    css_transform_matrix_map(m, r[0], r[1], &cx[0], &cy[0]);
+    css_transform_matrix_map(m, right, r[1], &cx[1], &cy[1]);
+    css_transform_matrix_map(m, right, bottom, &cx[2], &cy[2]);
+    css_transform_matrix_map(m, r[0], bottom, &cx[3], &cy[3]);
+    min_x = max_x = cx[0];
+    min_y = max_y = cy[0];
+    for (int i = 1; i < 4; i++) {
+        min_x = css_px_min(min_x, cx[i]);
+        max_x = css_px_max(max_x, cx[i]);
+        min_y = css_px_min(min_y, cy[i]);
+        max_y = css_px_max(max_y, cy[i]);
+    }
+    r[0] = min_x;
+    r[1] = min_y;
+    r[2] = css_px_sub(max_x, min_x);
+    r[3] = css_px_sub(max_y, min_y);
 }
 
 static CssPx css_tm_det2(CssPx a, CssPx b, CssPx c, CssPx d)
@@ -695,14 +729,31 @@ static CssTransformMatrix3d css_tm_element_own4(lxb_dom_element_t *el, const Css
     return m;
 }
 
+/* How far the scroll positions stand the coordinates a chain has reached from those of layout: the displacement of the last box
+   it passed (core/dom/element_scroll_position.h). */
+typedef struct { CssPx at[2]; } CssTmSeen;
+
+/* Moves `m`'s result from where `seen` stands to where `el`'s own box does, or for NULL to no displacement. */
+static void css_tm_stand(CssTmSeen *seen, lxb_dom_element_t *el, CssTransformMatrix3d *m)
+{
+    CssPx to[2] = { css_px(0.0), css_px(0.0) };
+    CssTransformMatrix3d t;
+
+    if (el != NULL) (void)element_scroll_position_displacement(el, to);
+    t = css_tm4_translation(css_px_sub(to[0], seen->at[0]), css_px_sub(to[1], seen->at[1]), css_px(0.0));
+    *m = css_tm4_multiply(&t, m);
+    seen->at[0] = to[0];
+    seen->at[1] = to[1];
+}
+
 /* §2's four steps for `el` — its own transformation matrix, the map "from where the element would have
    rendered into that local coordinate system" — as css-transforms-2 §6's 4x4 in the initial containing block's
    space, the origin bracket anchored at §4's origin measured from §5's reference box corner at its layout
    position; then §4.1.4's parent perspective matrix. `carries_depth` is whether points with z ≠ 0 reach it
    (descendants accumulated into it in a 3D rendering context); otherwise an untransformed element maps z = 0
-   to z = 0, where the perspective matrix's w is 1, and its flattened matrix is the identity. False, writing the
-   identity, when neither applies. */
-static bool css_tm_element4(lxb_dom_element_t *el, bool carries_depth, CssTransformMatrix3d *out)
+   to z = 0, where the perspective matrix's w is 1, and its flattened matrix is the identity. With `seen` the element
+   and its parent stand where the scroll positions put them. False, writing the identity, when neither applies. */
+static bool css_tm_element4(lxb_dom_element_t *el, bool carries_depth, CssTmSeen *seen, CssTransformMatrix3d *out)
 {
     CssTransformMatrix3d t;
     CssTmPlan p;
@@ -712,12 +763,17 @@ static bool css_tm_element4(lxb_dom_element_t *el, bool carries_depth, CssTransf
     DCHECK(el != NULL && out != NULL, "css-transforms-1 §2's transformation matrix was asked for with no element");
     *out = css_tm4_identity();
     css_tm_plan(el, &p);
-    if (p.applies) *out = css_tm_element_own4(el, &p);
-    else if (!carries_depth) return false;
+    if (!p.applies && !carries_depth) return false;
+    if (seen != NULL) css_tm_stand(seen, el, out);
+    if (p.applies) {
+        t = css_tm_element_own4(el, &p);
+        *out = css_tm4_multiply(&t, out);
+    }
     /* css-transforms-2 §4.1.4: "If parent element has a value for perspective which is not none, pre-multiply
        the parent element's perspective matrix into the transform." */
     parent = css_tm_perspective_parent(el, &d);
     if (parent != NULL) {
+        if (seen != NULL) css_tm_stand(seen, parent, out);
         t = css_tm_perspective_matrix(parent, d);
         *out = css_tm4_multiply(&t, out);
     }
@@ -849,7 +905,18 @@ bool css_transform_matrix_current_ask(lxb_dom_element_t *el)
     return true;
 }
 
-CssTransformMatrix css_transform_matrix_current(lxb_dom_element_t *el)
+bool css_transform_paints_apart(lxb_dom_element_t *el)
+{
+    CssTmPlan p;
+    CssPx d;
+
+    if (css_parent_element(el) == NULL) return false;
+    css_tm_plan(el, &p);
+    if (p.applies && p.anchored) return true;
+    return p.applies && css_tm_perspective_parent(el, &d) != NULL;
+}
+
+static CssTransformMatrix css_tm_chain(lxb_dom_element_t *el, lxb_dom_element_t *stop, CssTmSeen *seen)
 {
     CssTransformMatrix out = css_transform_matrix_identity();
     CssTransformMatrix3d acc = css_tm4_identity(), m;
@@ -864,16 +931,30 @@ CssTransformMatrix css_transform_matrix_current(lxb_dom_element_t *el)
        rendering context the 4x4s accumulate (css-transforms-2 §4.1.4's accumulated 3D transformation
        matrix); a run of them is flattened where the next ancestor's used transform-style is flat, which
        §4.1.3 "Transformed element hierarchies" states as "create a flattened representation of their content". */
-    for (on = el; on != NULL; on = css_parent_element(on)) {
-        if (css_tm_element4(on, on != el && css_tm_child_participates(on), &m)) {
+    for (on = el; on != NULL && on != stop; on = css_parent_element(on)) {
+        if (css_tm_element4(on, on != el && css_tm_child_participates(on), seen, &m)) {
             acc = css_tm4_multiply(&m, &acc);
             open = true;
         }
-        if (open && !css_tm_child_participates(css_parent_element(on))) {
+        if (open && (css_parent_element(on) == stop || !css_tm_child_participates(css_parent_element(on)))) {
             out = css_transform_matrix_multiply(css_tm4_flatten(&acc), out);
             acc = css_tm4_identity();
             open = false;
         }
     }
+    if (seen != NULL) {
+        css_tm_stand(seen, stop, &acc);
+        out = css_transform_matrix_multiply(css_tm4_flatten(&acc), out);
+    }
     return out;
+}
+
+CssTransformMatrix css_transform_matrix_within(lxb_dom_element_t *el, lxb_dom_element_t *stop) { return css_tm_chain(el, stop, NULL); }
+
+CssTransformMatrix css_transform_matrix_shown(lxb_dom_element_t *el, lxb_dom_element_t *stop)
+{
+    CssTmSeen seen;
+
+    (void)element_scroll_position_displacement(el, seen.at);
+    return css_tm_chain(el, stop, &seen);
 }

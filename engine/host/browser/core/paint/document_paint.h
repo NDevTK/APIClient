@@ -83,6 +83,16 @@ typedef struct DocumentPaintFrame DocumentPaintFrame;
    of the three runs with the layout job the walk's questions are asked on entered (asserted at `begin`), so
    every computed value is held in that job's cascade record; the job outlives the walk. */
 DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc);
+/* The same for a document whose ink alone was written since its last frame (core/paint/kept_paint.h): a frame that paints what was
+   written and takes every other mark from the last one painted whole. NULL where the document is painted whole: something else
+   changed, the ink of anything may have, or a box is on a plane of its own and the page is scrolled from where that paint found
+   it.
+   Named residual. Not covered: what is laid again is every offer of a written element, of what is above it and of what is below;
+   and a plane's marks are of the scroll position they were painted at (display_list_lays_beside). Next: the offers a property
+   that is not inherited reaches, its element's alone, and a plane's coordinates taken from its box's corner. Its absence shows as
+   `_paintFramesPatched` standing for a hover over a scrolled page with a transformed box. */
+DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx);
+bool document_paint_is_patched(const DocumentPaintFrame *f);
 bool document_paint_step(DocumentPaintFrame *f);
 /* Whether the next offer's geometry is answered (core/paint/box_paint.h's box_paint_ready: its element's client
    rectangles and the offer's own asks, under a resting drive opened on the entered job), so the offer reads
@@ -91,7 +101,7 @@ bool document_paint_step(DocumentPaintFrame *f);
 bool document_paint_ready(DocumentPaintFrame *f);
 void document_paint_finish(DocumentPaintFrame *f);
 bool document_paint_finished(const DocumentPaintFrame *f);
-void document_paint_frame_free(DocumentPaintFrame *f);
+void document_paint_frame_free(JSContext *ctx, DocumentPaintFrame *f);
 /* A finished frame's record layout, which the object that publishes it is declared with. */
 extern const JSRecordLayout DOCUMENT_PAINT_FRAME_LAYOUT;
 
@@ -111,21 +121,28 @@ const char *document_paint_title(const DocumentPaintFrame *f, size_t *n);
    this colour beneath that child's picture. Absence shows as a dark frame's light text on its light embedder. */
 uint32_t document_paint_canvas_color(const DocumentPaintFrame *f);
 
-/* A finished frame's display list, borrowed for the frame's lifetime: CSS 2.1 §E.2's marks and the bitmaps they
-   index, whatever part of them the rendered region shows. */
+/* Whether a finished frame shows a child navigable. */
+bool document_paint_embeds(const DocumentPaintFrame *f);
+
+/* The marks a finished frame laid itself and the bitmaps they index, borrowed for the frame's lifetime, whatever part of them the
+   rendered region shows: CSS 2.1 §E.2's of the document for one that is not patched. */
 const DisplayList *document_paint_list(const DocumentPaintFrame *f);
 
-/* Whether `f` is what its document looks like with its window scrolled where it is now and nothing else changed; `moved` is
-   then how far that is from where `f` was painted, in CSS pixels, a whole number of device pixels each way. */
-bool document_paint_moves_ask(const DocumentPaintFrame *f, JSContext *docctx, double moved[2]);
+/* How many scroll positions a frame is drawn at: its window's, and one for each scroll container its places name. */
+size_t document_paint_scroll_n(const DocumentPaintFrame *f);
+/* Where the document `f` was painted of is scrolled to now, in CSS pixels: its window, then each of those containers, `*n` of
+   them, the caller's to free. NULL where `f` with only its scroll positions
+   written is not what the document looks like there (display_list_draws_scroll), and it is painted again. */
+double (*document_paint_scroll_ask(const DocumentPaintFrame *f, JSContext *docctx, size_t *n))[2];
 
-/* A frame's serial (document_paint_serial) for one that is another drawn elsewhere. */
+/* A frame's serial (document_paint_serial) for one that is another at other scroll positions. */
 uint64_t document_paint_serial_next(void);
 
-/* Rasterize `f` into `out`, its window scrolled `moved` CSS pixels on from where it was painted, writing what the paint and the raster did to `count`. False where the frame holds no
+/* Rasterize `f` into `out` at the scroll positions `scroll` (document_paint_scroll_ask's, or NULL for the ones it was painted
+   at), writing what the paint and the raster did to `count`. False where the frame holds no
    rendered region, and then `out` is a zero-area surface and every field of `count` is zero. `out` is
    initialised on every arm and is the caller's to free on every arm; it may not already hold pixels. */
-bool document_paint_raster(const DocumentPaintFrame *f, const double moved[2], RasterSurface *out,
+bool document_paint_raster(const DocumentPaintFrame *f, const double (*scroll)[2], RasterSurface *out,
                            DocumentPaintCount *count);
 /* `document_paint_raster` as the zone composes it: `out` (empty on entry, the caller's to free with
    display_layers_free) holds the frame's pictures over its device region cut around each child a peer instance
@@ -133,7 +150,7 @@ bool document_paint_raster(const DocumentPaintFrame *f, const double moved[2], R
    Named residual. Not covered: both run to completion when the host reads a frame, and charge no flow, however large a
    blur, an image or the region is. Next diff builds: a raster job that rests at the work quantum and charges its pixels.
    Absence shows as: one read holding the thread for longer than a quantum on a page with a wide blurred shadow. */
-bool document_paint_raster_layers(const DocumentPaintFrame *f, const double moved[2], DisplayLayers *out,
+bool document_paint_raster_layers(const DocumentPaintFrame *f, const double (*scroll)[2], DisplayLayers *out,
                                   DocumentPaintCount *count);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_DOCUMENT_PAINT_H */

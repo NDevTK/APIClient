@@ -32,6 +32,8 @@ makes each one after it saw what the last led to, as `testing/page_navigation_na
 are judged as a person's, and the window writes each cursor it would show, which `testing/page_cursor_native.mjs` compares
 with Chrome's; `testing/element_resize_native.mjs` drags the corners that resize a box and compares each size with Chrome's.
 `testing/page_loading_native.mjs` presses Reload, Stop, Back and Forward and compares each request with Chrome's.
+`testing/page_acts_native.mjs` scrolls, types and follows a link on a long page that never rests, or on a real one kept on disk
+(`--saved <dir>`), and states the time from each act to its picture.
 `testing/page_visits_native.mjs` visits thirty pages and states the engine processes and their memory after each.
 `testing/two_sessions_native.mjs` uses it to open the panel, resize and close over sessions
 that share a profile:
@@ -58,7 +60,9 @@ kill -TERM $(cat <out-root>/standing.pid)                            # stops it 
 `testing/poc_chrome.mjs` opens the attacks a result calls proven in real Chrome, from an attacker's page and with
 real input, and says of each whether it fired, did not, or cannot be performed from what its record states.
 `testing/firing_range/measure.mjs` runs the host over the client-side pages of Google's Firing Range and then that
-check, as one measure; its `--report` compares two runs:
+check, as one measure. `seeds.json` states for each page whether an attacker's page can run script in it and why not, so
+the measure counts the attackable pages proven and missed and the claims on pages that are not attackable, which must be
+none. Its `--report` compares two runs:
 
 ```
 node testing/firing_range/measure.mjs <artifacts-dir> <out-dir> --chrome /opt/chrome-for-testing-<version>/chrome

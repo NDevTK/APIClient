@@ -724,6 +724,18 @@ static DeliveryCompose *park_compose_unhex(const char *p, const char *end)
        where the marker runs, so a rebuilt flow records one only by observing it. */
 static void park_compose_hex(const DeliveryCompose *dc);
 
+/* The world's further deliveries (flow_deliveries_text), `-` for none, and a comma: inputs the candidate or the
+   verification runs under, so a record without them would resume another world. */
+static void park_deliveries(const Flow *f)
+{
+    char *dl = flow_deliveries_text(f);
+
+    if (dl) park_hex(dl);
+    else park_str("-");
+    park_str(",");
+    free(dl);
+}
+
 /* The derived rows a delivery is composed through (concolic_source_chain; consumed), `-` for none, and the
    separator after them: a resume declares them before it installs the delivery (park_chain_declare). */
 static void park_chain(char *chain)
@@ -802,16 +814,7 @@ static void park_rec_cand(const Flow *f, long id)
         park_str(",");
         free(in);
     }
-    /* The world's further deliveries (flow_deliveries_text), `-` for none: inputs the candidate runs under, so
-       a record without them would resume a verification as the unsolved fire it verifies. */
-    {
-        char *dl = flow_deliveries_text(f);
-
-        if (dl) park_hex(dl);
-        else park_str("-");
-        park_str(",");
-        free(dl);
-    }
+    park_deliveries(f);
     /* Its gates (flow_gates_text), `-` for none: fixed at its seed, so the rebuild delivers what the parked path
        delivered whatever its search learned since. */
     {
@@ -927,6 +930,7 @@ static void park_rec_vfy(const Flow *f, long id)
     park_chain(witness_verify_chain(fire_target_key(&f->fire), f->cand_src));
     park_compose_hex(f->compose);
     park_str(",");
+    park_deliveries(f);
     if (f->cand_payload) park_hex(f->cand_payload);
 }
 
@@ -1506,15 +1510,22 @@ static void park_rows_put(char **buf, size_t *len, char kind, const char *a, con
 }
 static int park_row_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-/* The hold of a person's act (flow.h's ActHold), `,<landed>,<from clock>,<from cursor>,<until clock>,<until cursor>`,
-   into `out`. */
-#define PARK_ACT_HOLD_MAX 96
-static void park_act_hold(char *out, size_t cap, const ActHold *h)
+/* A person's act as a path took it (flow.h's PathPoint and ActHold), into `out`, which holds PARK_ACT_MAX bytes: the
+   point `at`, `,<work>,<reply clock>,<decision cursor>`, or none where it is NULL, for the act not taken yet, and the
+   hold for it, `,<landed>` and the points it stands from and until. */
+#define PARK_ACT_MAX 192
+static void park_act_taken(char *out, const PathPoint *at, const ActHold *h)
 {
-    const int n = snprintf(out, cap, ",%lld,%lld,%d,%lld,%d", (long long)h->landed, (long long)h->from_clock,
-                           h->from_cursor, (long long)h->until_clock, h->until_cursor);
+    const PathPoint *const points[] = { at, &h->from, &h->until };
+    size_t len = 0;
 
-    CHECK(n > 0 && (size_t)n < cap, "cold: an act's hold outgrew its bytes");
+    for (size_t i = 0; i < 3; i++) {
+        if (points[i])
+            len += (size_t)snprintf(out + len, PARK_ACT_MAX - len, ",%lld,%lld,%d", (long long)points[i]->work,
+                                    (long long)points[i]->clock, points[i]->cursor);
+        if (i == 0) len += (size_t)snprintf(out + len, PARK_ACT_MAX - len, ",%lld", (long long)h->landed);
+        CHECK(len < PARK_ACT_MAX, "cold: an act outgrew its bytes");
+    }
 }
 
 /* One flow's 'r' rows, sorted since their order carries nothing, then its 'm' rows in queue order, which the
@@ -1596,16 +1607,13 @@ static char *park_rows_text(const Flow *f)
         park_rows_put(&out, &len, 'D', at, f->decl_why[k]);
     }
     for (k = 0; act_replay_parked(f) && k < f->person.n; k++) {
-        char list[16], at[2 * PARK_ACT_HOLD_MAX];
-        int64_t clock;
-        int cursor, wrote;
+        char list[16], taken[PARK_ACT_MAX];
         ActHold hold;
+        const PathPoint at = act_replay_point(&f->person, k, &hold);
 
-        act_replay_point(&f->person, k, &clock, &cursor, &hold);
         snprintf(list, sizeof list, "%d", f->person.list);
-        wrote = snprintf(at, sizeof at, "%lld,%d", (long long)clock, cursor);
-        park_act_hold(at + wrote, sizeof at - (size_t)wrote, &hold);
-        park_rows_put(&out, &len, 'A', list, at);
+        park_act_taken(taken, &at, &hold);
+        park_rows_put(&out, &len, 'A', list, taken);
     }
     return out;
 }
@@ -3857,13 +3865,12 @@ static int *g_park_acts;
 static int g_park_acts_n;
 
 /* The person's acts `f`'s path re-executes: each of its list no earlier member's record named, as
-   `L<list>,<act hex>` in order (act_replay_list_add), then `A<list><hold>[,<reply clock>,<decision
-   cursor><hold>]...`: the hold for its next (park_act_hold) and where the path took each it performed, with its
-   hold. A member its own instance's list holds no act for writes nothing. */
+   `L<list>,<act hex>` in order (act_replay_list_add), then `A<list>`, the hold for its next and each it performed with
+   the point it took it at (park_act_taken). A member its own instance's list holds no act for writes nothing. */
 static void park_rec_acts(const Flow *f)
 {
     const int list = f->person.list;
-    char rec[2 * PARK_ACT_HOLD_MAX];
+    char rec[16 + PARK_ACT_MAX];
     int wrote;
 
     if (!act_replay_parked(f)) return;
@@ -3881,16 +3888,13 @@ static void park_rec_acts(const Flow *f)
     }
     park_open_rec();
     wrote = snprintf(rec, sizeof rec, "A%d", list);
-    park_act_hold(rec + wrote, sizeof rec - (size_t)wrote, &f->person.hold);
+    park_act_taken(rec + wrote, NULL, &f->person.hold);
     park_str(rec);
     for (int k = 0; k < f->person.n; k++) {
-        int64_t clock;
-        int cursor;
         ActHold hold;
+        const PathPoint at = act_replay_point(&f->person, k, &hold);
 
-        act_replay_point(&f->person, k, &clock, &cursor, &hold);
-        wrote = snprintf(rec, sizeof rec, ",%lld,%d", (long long)clock, cursor);
-        park_act_hold(rec + wrote, sizeof rec - (size_t)wrote, &hold);
+        park_act_taken(rec, &at, &hold);
         park_str(rec);
     }
     g_parked_census.acts++;
@@ -5697,16 +5701,23 @@ static void park_act_read(const char *p, const char *end, ParkActsIn *in, ColdRe
     free(text);
     c->acts++;
 }
-/* A hold as park_act_hold writes it. */
+/* A point and a hold as park_act_taken writes them. */
+static PathPoint park_point_read(const char **q, const char *end)
+{
+    PathPoint at;
+
+    at.work = park_next_i64(q, end, -1, INT64_MAX);
+    at.clock = park_next_i64(q, end, 0, INT64_MAX);
+    at.cursor = (int)park_next_i64(q, end, 0, INT32_MAX);
+    return at;
+}
 static ActHold park_act_hold_read(const char **q, const char *end)
 {
     ActHold h;
 
     h.landed = park_next_i64(q, end, 0, (int64_t)UINT32_MAX + 1);
-    h.from_clock = park_next_i64(q, end, 0, INT64_MAX);
-    h.from_cursor = (int)park_next_i64(q, end, 0, INT32_MAX);
-    h.until_clock = park_next_i64(q, end, -1, INT64_MAX);
-    h.until_cursor = (int)park_next_i64(q, end, 0, INT32_MAX);
+    h.from = park_point_read(q, end);
+    h.until = park_point_read(q, end);
     return h;
 }
 /* An 'A' record: the list `f`'s path performs, and where it took each act it performed. */
@@ -5719,11 +5730,9 @@ static void park_acts_path_read(const char *p, const char *end, const ParkActsIn
     CHECK(at < in->n && in->list[at], "cold: an 'A' record names a list no 'L' record before it opened");
     act_replay_path_resumed(f, in->list[at], park_act_hold_read(&q, end));
     for (; q < end; n++) {
-        const int64_t clock = park_next_i64(&q, end, 0, INT64_MAX);
+        const PathPoint at = park_point_read(&q, end);
 
-        const int cursor = (int)park_next_i64(&q, end, 0, INT32_MAX);
-
-        act_replay_point_resumed(f, clock, cursor, park_act_hold_read(&q, end));
+        act_replay_point_resumed(f, at, park_act_hold_read(&q, end));
     }
     CHECK(n <= act_replay_list_n(in->list[at]), "cold: an 'A' record took more acts than its list holds");
     c->acts++;
@@ -7518,6 +7527,21 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     DCHECK(q < end, "a parked witness verification has no payload after its composition — a residue "
                                     "from a build whose 'v' record carried no such field; drop it and re-seed");
                     if (!(q - cb == 1 && *cb == '-')) fl->compose = park_compose_unhex(cb, q);
+                }
+                q = park_comma(q);
+                {
+                    const char *db = q;
+
+                    for (; q < end && *q != ','; q++)
+                        ;
+                    DCHECK(q < end, "a parked witness verification has no payload after its deliveries — a residue "
+                                    "from a build whose 'v' record carried no such field; drop it and re-seed");
+                    if (!(q - db == 1 && *db == '-')) {
+                        char *dl = park_unhex(db, q);
+
+                        flow_deliveries_parse(fl, dl);
+                        free(dl);
+                    }
                 }
                 q = park_comma(q);
                 /* A composing flow's payload is empty: the composition is what it delivers once composed. */

@@ -23,7 +23,7 @@ static void probes_pocaddr(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no fired innerHTML PoC is rooted in location.search, so paQuery's write behind the "
              "fragment's gate never fired");
     fold_row(&qa_tt, &qa_why, hq && s_field(js, "innerHTML", qs, "\"address\":\"https://x.test/p?q=") &&
-                                  s_field(js, "innerHTML", qs, "#dev\"}]"),
+                                  s_field(js, "innerHTML", qs, "#dev\",\"notAsked\":[{\"what\":\"query\"}]}]"),
              "the query PoC's attack does not open https://x.test/p with the payload's `q` tuple in the query and "
              "the gate's `#dev` in the fragment");
     char ns[1024] = "";

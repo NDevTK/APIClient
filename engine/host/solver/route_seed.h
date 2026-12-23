@@ -28,11 +28,10 @@
    NOTHING IS EMITTED WHEN THE TWO ARE EQUAL. That is not a dedup — see the header above — it is the
    observation itself: an algorithm that left the address where it was declared no page. */
 void route_seed_declare(JSContext *ctx, const char *previous, const char *address);
-/* A finding's attack opens `address`, whose path the server is only claimed to answer with this document (attack.h's
-   `serverClaim`). The same notice: the zone loads it as the tool's act, where the person widened the origin, and
-   seats what the server answers as a document of its own, whose fire of the attack states no claim. The zone asks the
-   server once per `finding`, the claiming finding's identity: the document it answers re-runs the same searches, and
-   one that claims again would ask the same question of the same server. */
+/* A finding's attack opens `address`, a document no run asked the server for (attack.h's `notAsked`). The same notice: the zone loads it as the tool's act, where the person widened the origin, and
+   seats what the server answers as a document of its own, whose fire of the attack states none. The zone asks the server
+   once per `finding`, that finding's identity: the document it answers re-runs the same searches, and one that opens
+   another address again would ask the same question of the same server. */
 void route_seed_claimed(JSContext *ctx, const char *address, const char *finding);
 
 #endif

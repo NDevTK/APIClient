@@ -234,6 +234,8 @@ typedef struct Document {
     /* HTML §3.1.4's referrer, one of the interned texts, written once by the creator: "" for none, and NULL for a document
        that no document navigated to, whose referrer is whoever's will. */
     const char          *referrer;
+    /* document_attacker_opened. Written by the creator. */
+    bool                 attacker_opened;
     /* HTML §7.7's split `X-Frame-Options` header, NULL when there was none; `xfo_stated` once the creator has
        said which. Owned, set once. */
     char               **xfo;
@@ -1930,6 +1932,16 @@ const char *document_referrer(const lxb_dom_document_t *dom)
     return d->referrer;
 }
 
+bool document_attacker_opened(const lxb_dom_document_t *dom)
+{
+    const Document *d = doc_rec(dom);
+
+    DCHECK(d != NULL, "a document with no record was asked whether the attacker opened it");
+    return d->attacker_opened;
+}
+
+void document_state_attacker_opened(JSContext *ctx) { doc_here(ctx)->attacker_opened = true; }
+
 bool document_embeddable_cross_origin(JSContext *ctx, const UrlRecord *ancestor)
 {
     Document *d = doc_here(ctx);
@@ -2193,6 +2205,7 @@ static int document_readiness(JSContext *ctx);
 static void document_set_dcl_queued(JSContext *ctx, bool on);
 static void completely_finish_loading(JSContext *ctx);
 static void ready_flag_set(JSContext *ctx, const char *name, bool on);
+static int32_t document_load_delays_add(JSContext *realm, int by);
 
 /* §3.1.5's update the current document readiness, steps 1 to 3. False when the readiness is `stage` already. A
    realm's record starts at "loading", before its Document exists. */
@@ -2795,6 +2808,7 @@ typedef struct {
     JSStepHdr   hdr;       /* first — the driver writes the def and the operand bounds through it */
     uint8_t     started;
     uint8_t     fphase;    /* the dispatch's own phase, held across a suspension */
+    bool        owed;      /* the task is the style change event an earlier one owed, and fires nothing */
     JSValue     ev;        /* the event being dispatched (owned), or JS_UNDEFINED */
     EventFireCb cb;        /* §2.9's dispatch request buffer */
     StyleChangeWalk *walk; /* the style change event's, a re-derivable cache */
@@ -2830,6 +2844,12 @@ static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
             STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
             DCHECK(JS_IsSameValue(ctx, step_arg(&s->hdr, 0), d->doc_obj),
                    "§13.2.7 step 8's task was queued for an object that is not its realm's Document");
+            s->owed = JS_ToBool(ctx, step_arg(&s->hdr, 1)) != 0;
+            if (s->owed) {
+                JS_FreeValue(ctx, cb_result);
+                STEP_GOTO(s->hdr.stage, DOC_DCL_STYLE, NULL);
+                return JS_STEP_YIELD;
+            }
         }
         if (s->fphase == 0) {
             document_load_timing_mark(ctx, DOCUMENT_LOAD_TIMING_DCL_EVENT_START);         /* step 8.1 */
@@ -2849,8 +2869,20 @@ static int doc_dcl_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **o
 
     STEP_ARM(DOC_DCL_STYLE);
         JS_FreeValue(ctx, cb_result);
+        /* A render-blocked document has no style yet, as Chrome computes none while a render-blocking sheet loads: a style
+           made without that sheet would be the before-change one of a transition to the page's first. The event is owed
+           until nothing blocks rendering, and delays the load event as the sheet does. */
+        if (s->walk == NULL && !s->owed && render_blocking_document_render_blocked(ctx)) {
+            if (!ready_flag(ctx, "style")) {
+                document_load_delays_add(ctx, 1);
+                ready_flag_set(ctx, "style", true);
+            }
+            fragment_scroll_try(ctx, /*loaded*/ false);
+            return JS_STEP_DONE;
+        }
         r = style_change_event_run_loading(ctx, &s->hdr, &s->walk, ctx);
         if (r != 0) return r;
+        if (s->owed) document_load_delays_add(ctx, -1);
         fragment_scroll_try(ctx, /*loaded*/ false);
         return JS_STEP_DONE;
 }
@@ -2865,20 +2897,22 @@ static const JSTrampStepDef doc_dcl_def = {
 
 static int g_doc_dcl_stepid = -1;
 
-/* §13.2.7 step 8. */
-static void document_dcl_task_queue(JSContext *realm)
+/* §13.2.7 step 8's task, or with `owed` the style change event its end left for when nothing blocks rendering. */
+static void document_dcl_task_queue(JSContext *realm, bool owed)
 {
     JSValue fn;
-    JSValueConst argv[1];
+    JSValueConst argv[2];
 
     DCHECK(document_readiness(realm) == 1,
            "§13.2.7 step 8's DOMContentLoaded task was queued before step 4 made the readiness interactive");
     DCHECK(g_doc_dcl_stepid >= 0, "§13.2.7 step 8's task was queued before document_init registered its machine");
-    document_set_dcl_queued(realm, true);
-    fn = JS_NewCFunction2(realm, NULL, "documentContentLoaded", 1, JS_CFUNC_step, g_doc_dcl_stepid);
+    if (owed) ready_flag_set(realm, "style", false);
+    else document_set_dcl_queued(realm, true);
+    fn = JS_NewCFunction2(realm, NULL, "documentContentLoaded", 2, JS_CFUNC_step, g_doc_dcl_stepid);
     CHECK(!JS_IsException(fn), "§13.2.7 step 8: the DOMContentLoaded task's callee could not be allocated");
     argv[0] = doc_here(realm)->doc_obj;
-    JS_EnqueueCallTask(realm, fn, 1, argv, TASK_SOURCE_DOM_MANIPULATION);
+    argv[1] = JS_NewBool(realm, owed);
+    JS_EnqueueCallTask(realm, fn, 2, argv, TASK_SOURCE_DOM_MANIPULATION);
     JS_FreeValue(realm, fn);
 }
 
@@ -3078,11 +3112,15 @@ int document_lifecycle_step(JSContext *ctx)
         /* Steps 7 and 8: this document's deferred scripts have run. */
         if (document_readiness(realm) == 1 && !document_dcl_queued(realm) &&
             !engine_document_dcl_scripts_held(document_doc(realm))) {
-            document_dcl_task_queue(realm);
+            document_dcl_task_queue(realm, false);
             DCHECK(document_dcl_queued(realm),
                    "a document's DOMContentLoaded stage ran and left its latch where it was — this walk "
                    "would then pick the same document for ever, queueing its listeners again every turn, which "
                    "is a live-lock the scheduler cannot tell from progress");
+            did = 1;
+        } else if (document_readiness(realm) == 1 && ready_flag(realm, "style") &&
+                   !render_blocking_document_render_blocked(realm)) {
+            document_dcl_task_queue(realm, true);
             did = 1;
         }
         JS_FreeValue(ctx, proxy);
@@ -4592,6 +4630,7 @@ void document_install_proto(JSContext *ctx)
         JS_SetPropertyStr(ctx, rec, "dcl", JS_FALSE);
         JS_SetPropertyStr(ctx, rec, "load", JS_FALSE);
         JS_SetPropertyStr(ctx, rec, "parser", JS_FALSE);
+        JS_SetPropertyStr(ctx, rec, "style", JS_FALSE);
         JS_SetPropertyStr(ctx, rec, "aborted", JS_FALSE);
         JS_SetPropertyStr(ctx, rec, "loadedAt", JS_NULL);   /* null until the document is completely loaded */
         JS_SetPropertyStr(ctx, rec, "delays", JS_NewInt32(ctx, 0));
@@ -4674,7 +4713,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
     d->addr->bytes = doc_addr_intern(d, url ? url : "");
     d->addr->value = JS_NewString(ctx, url ? url : "");
     CHECK(!JS_IsException(d->addr->value), "document: OOM naming a document's address");
-    d->addr->nav = DOCUMENT_URL_NAV_ALL;
+    d->addr->nav = 0;
     doc_addr_assert_agrees(ctx, d);
     /* §7.4's about base URL, which has no setter: the parse asks for a base URL at the first `<base>` or
        `<iframe>` it inserts. No flow can read it yet, so nothing is captured. */
@@ -5112,6 +5151,10 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     doc = node_wrap(ctx, lxb_dom_interface_node(dom));
     CHECK(JS_IsObject(doc), "the Document wrapper allocation failed");
     d->impl = dom_implementation_new(ctx, doc);
+    if (window_proxy_attacker_opens(nav_proxy, url)) {
+        d->attacker_opened = true;
+        d->addr->nav = DOCUMENT_URL_NAV_ALL;   /* before the first session history entry, which copies it */
+    }
     /* At the install, so it is baseline and not some flow's. */
     d->selection = selection_new(ctx, doc);
 

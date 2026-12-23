@@ -10,6 +10,7 @@
 #include "check.h"
 #include "core/css/container_selector.h"
 #include "core/css/css_aspect_ratio.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
 #include "core/css/css_logical.h"
@@ -1298,13 +1299,14 @@ static const UvCbProperty UV_CB_PROPERTIES[] = {
    generate a containing block for absolutely positioned elements", and the same for fixed ones. */
 static bool uv_establishes_positioning_cb(lxb_dom_element_t *anc, bool fixed)
 {
+    const bool hinted = !css_computed_will_change_is_auto(anc);
     size_t i;
 
     for (i = 0; i < COUNTOF(UV_CB_PROPERTIES); i++) {
         const UvCbProperty *p = &UV_CB_PROPERTIES[i];
 
         if (fixed && !p->fixed) continue;
-        if (css_computed_will_change_names(anc, p->name) && p->could(anc)) return true;
+        if (hinted && css_computed_will_change_names(anc, p->name) && p->could(anc)) return true;
         if (p->does(anc)) return true;
     }
     return false;
@@ -1331,7 +1333,7 @@ static bool uv_establishes_fixedpos_cb(lxb_dom_element_t *anc)
    missing for different reasons — and the SECOND case, which this component does answer, has crash arms of its
    own for the same reason one level down: an ancestor that is not a block container box is not one missing
    algorithm, it is four different ones and two sentences from other modules. */
-static UvCb uv_cb(lxb_dom_element_t *el)
+static UvCb uv_cb_find(lxb_dom_element_t *el)
 {
     lxb_dom_node_t *n, *a;
     UvCb r;
@@ -1605,6 +1607,21 @@ static UvCb uv_cb(lxb_dom_element_t *el)
           "a root cannot reach here. What can is an element whose ancestors do NOT reach a root element: a "
           "node in a DocumentFragment or a detached subtree, which has no box in any user agent and whose "
           "resolved value is CSSOM §9's computed value for the reason uv_icb above states in full");
+    return r;
+}
+
+/* uv_cb_find's answer, held by the style record both are functions of. */
+static UvCb uv_cb(lxb_dom_element_t *el)
+{
+    UvCb r;
+    unsigned box;
+
+    if (css_cascade_pass_containing_block_held(el, &box, &r.element)) {
+        r.box = (UvCbBox)box;
+        return r;
+    }
+    r = uv_cb_find(el);
+    css_cascade_pass_containing_block_hold(el, (unsigned)r.box, r.element);
     return r;
 }
 
@@ -5830,6 +5847,23 @@ static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical)
     }
     return uv_px_question_ask(el, vertical ? UV_PX_HEIGHT + 1u : UV_PX_WIDTH + 1u, &a) &&
            used_value_surround_ask(el, vertical);
+}
+
+bool used_value_declared_margins_ask(lxb_dom_element_t *el, bool vertical, CssPx out[2])
+{
+    const char *const name[2] = { vertical ? "margin-top" : "margin-left", vertical ? "margin-bottom" : "margin-right" };
+
+    for (int k = 0; k < 2; k++) {
+        CssLength m = css_computed_length(el, name[k]);
+
+        out[k] = css_px(0.0);
+        if (m.kind == CSS_LENGTH_KEYWORD) continue;
+        if (m.kind != CSS_LENGTH_ABSOLUTE &&
+            !(uv_grid_item_container(el) != NULL ? grid_track_columns_ask(uv_grid_item_container(el)) : uv_cb_width_ask(el)))
+            return false;
+        out[k] = m.kind == CSS_LENGTH_ABSOLUTE ? m.px : css_length_resolve_pct(m, used_value_containing_block_width(el));
+    }
+    return true;
 }
 
 bool used_value_margins_ask(lxb_dom_element_t *el, bool vertical)

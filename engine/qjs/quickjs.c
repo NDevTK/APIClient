@@ -1726,8 +1726,9 @@ typedef struct JSProxyData {
    Spans are part of the buffer's own state, saved and restored with its bytes by JS_BufferStateSave and
    JS_BufferStateRestore. */
 /* JS_AB_SPAN_AT: an unknown value at a known offset, its staleness decided by the recorded bytes.
-   JS_AB_SPAN_ANY: a write at an unknown offset, which writes nothing and covers every byte the offset could
-   name. It has no recorded bytes and stands for the life of the buffer.
+   JS_AB_SPAN_ANY: a write at an unknown offset, which covers every byte the offset could name. It has no recorded bytes
+   and stands for the life of the buffer. Where the offset has an example the write is made there too, for a reader that
+   asks what the buffer holds in the examples' world (`stored`).
 
    Named residual. Not covered: an ANY span covers the whole buffer, where the offset's own domain may be
    narrower. Next diff builds: a JSConcolicHooks member that answers an unknown's bounds, and a span of that
@@ -1744,6 +1745,7 @@ typedef struct JSArrayBufferSpan {
     uint32_t offset;      /* byte offset into the data block; the START of the covered range for an ANY span */
     uint32_t extent;      /* bytes covered: the element's width for AT, the offset domain's extent for ANY */
     uint8_t kind;         /* JS_AB_SPAN_AT / JS_AB_SPAN_ANY / JS_AB_SPAN_IMAGE */
+    uint8_t stored;       /* ANY only: the block holds what this write did where its offset is the offset's example */
     uint8_t witness[8];   /* AT only: the bytes standing in the block when this span was recorded */
     JSValue unknown;      /* the unknown VALUE written, or JS_UNINITIALIZED when an ANY span's value was
                              concrete. ONE COUNTED REFERENCE when set. */
@@ -3071,8 +3073,10 @@ static bool js_get_fast_array_element(JSContext *ctx, JSObject *p, uint32_t idx,
 static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *pval);
 static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, int length,
                            JSValueConst unknown);
+static JSValue js_concolic_operand(JSContext *ctx, JSValueConst v);
+static bool js_concolic_held(JSValueConst v);
 static void js_ab_span_set_any(JSContext *ctx, JSObject *bufobj, JSValueConst index,
-                               JSValueConst unknown);
+                               JSValueConst unknown, bool stored);
 /* and the serializer's, which writes the record as data and rebuilds it (BC_TAG_ARRAY_BUFFER_SPANS) */
 static JSArrayBufferSpan *js_ab_span_push(JSRuntime *rt, JSArrayBuffer *abuf);
 static void js_ab_span_free_values(JSRuntime *rt, JSArrayBufferSpan *s);
@@ -25933,6 +25937,9 @@ typedef struct JSTACtor {
     uint8_t off_example; /* off_unknown's example is an aligned index, and `offset` holds it */
     JSValue count_pred;  /* the ToIndex bound TAC_COUNT_FORK holds across its fork (owned) */
     uint8_t count_fork;  /* which of ToIndex's two bounds TAC_COUNT_FORK asks next */
+    uint8_t count_unknown; /* the first argument is an unknown element count */
+    uint8_t walk_phase;
+    JSValue walk[2];     /* TAC_OBJECT_ARM's request, [the constructor, the first argument] (owned) */
 } JSTACtor;
 
 typedef struct JSIterZip {
@@ -51087,6 +51094,7 @@ static void fg_abuf(FGWriter *w, FGBuf *out, JSObject *p)
                     (s->kind == JS_AB_SPAN_IMAGE) == !JS_IsUninitialized(s->image),
                 "flow graph: an ArrayBuffer span of kind %d disagrees with its codec and its image", s->kind);
         fg_u8(out, s->kind);
+        fg_u8(out, s->stored);
         fg_u32(out, s->offset);
         fg_u32(out, s->extent);
         fg_put(out, s->witness, sizeof s->witness);
@@ -52305,10 +52313,11 @@ static void fg_rabuf(FGReader *r, JSObject *p)
         memset(s, 0, sizeof *s);
         s->unknown = s->index = s->image = JS_UNINITIALIZED;
         s->kind = fg_r8(r);
+        s->stored = fg_r8(r);
         s->offset = fg_r32(r);
         s->extent = fg_r32(r);
         memcpy(s->witness, fg_take(r, sizeof s->witness), sizeof s->witness);
-        CHECK(s->kind <= JS_AB_SPAN_IMAGE && s->extent > 0 && (uint64_t)s->offset + s->extent <= len &&
+        CHECK(s->kind <= JS_AB_SPAN_IMAGE && s->stored <= (s->kind == JS_AB_SPAN_ANY) && s->extent > 0 && (uint64_t)s->offset + s->extent <= len &&
                   (s->kind != JS_AB_SPAN_AT || s->extent <= 8),
               "flow graph: an ArrayBuffer span is not one over the buffer's bytes");
         s->unknown = fg_rvalue(r);
@@ -77113,39 +77122,30 @@ static bool setmap_consume_ready(JSContext *ctx, JSValueConst *call_argv, int ca
    This named iter_consume_gen_backed as its gate; that predicate had already lost its last caller and is deleted.
    What decides is the side-effect-free iter_data_at_iterator probe below, and only as a HINT the acquire may
    reuse — every shape it cannot answer for is acquired on the tramp instead of refused. */
-/* Whether `v`, the %TypedArray% constructor's first argument, is an unknown whose type set the solver fixes to a
-   primitive: 23.2.5.1 step 7's "firstArg is an Object" is then false in every world, and step 9's ToIndex takes
-   it. An unknown whose set holds an Object and a primitive is not one.
-   Named residual. Not covered: that mixed set, which takes the iterable walk as an Object does. Next diff builds:
-   step 7's test as a two-completion ask over the unknown. Absence shows as: a typed array built from an unknown
-   number whose length reads as the walk's array-like length. */
-static bool js_ta_first_arg_count_unknown(JSContext *ctx, JSValueConst v)
+/* 23.2.5.1 step 7's test of the %TypedArray% constructor's first argument, "firstArg is an Object", as far as its type
+   answers it: an unknown's set may hold an Object and a primitive, and then the constructor's machine forks on it. */
+typedef enum { TA_FIRST_ARG_PRIMITIVE, TA_FIRST_ARG_OBJECT, TA_FIRST_ARG_EITHER } TAFirstArg;
+static TAFirstArg js_ta_first_arg(JSValueConst v)
 {
-    JSValue t;
-    const char *str;
-    bool r = false;
+    const unsigned objects = JS_LANG_TYPE_OBJECT | JS_LANG_TYPE_FUNCTION;
+    unsigned ty;
 
-    if (!js_value_is_concolic(v)) return false;
-    t = g_concolic.type_of(ctx, v);
-    if (JS_IsString(t) && (str = JS_ToCString(ctx, t)) != NULL) {
-        r = strcmp(str, "object") && strcmp(str, "function");
-        JS_FreeCString(ctx, str);
-    }
-    JS_FreeValue(ctx, t);
-    return r;
+    if (!js_value_is_concolic(v))
+        return js_tag_is_object_cell(JS_VALUE_GET_TAG(v)) ? TA_FIRST_ARG_OBJECT : TA_FIRST_ARG_PRIMITIVE;
+    ty = g_concolic.lang_types(v);
+    return !(ty & objects) ? TA_FIRST_ARG_PRIMITIVE : !(ty & ~objects) ? TA_FIRST_ARG_OBJECT : TA_FIRST_ARG_EITHER;
 }
 
 static bool ta_consume_ready(JSContext *ctx, JSValueConst *call_argv, int call_argc, JSValue *out_getiter)
 {
     *out_getiter = JS_UNDEFINED;
     if (call_argc < 1) return false;
-    if (js_ta_first_arg_count_unknown(ctx, call_argv[0])) return false;   /* step 9's element count */
     /* 23.2.5.1 step 6.a: only an OBJECT first argument reaches the iterable/array-like branch — a number is a
        length and takes a different algorithm entirely, as do a TypedArray source (an element-wise copy that
        invokes nothing) and an ArrayBuffer (a view over existing bytes). The BUFFER case is the constructor's other
        routed entry — ta_buffer_ctor_ready below — under the same declaration; declining it here is what picks
        between the two, and it is the spec's own step 6 branch test, not a recognizer. */
-    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(call_argv[0]))) return false;
+    if (js_ta_first_arg(call_argv[0]) != TA_FIRST_ARG_OBJECT) return false;
     {
         JSObject *sp0 = JS_VALUE_GET_OBJ(call_argv[0]);
         if (is_typed_array(sp0->class_id)) return false;
@@ -77168,9 +77168,8 @@ static bool ta_consume_ready(JSContext *ctx, JSValueConst *call_argv, int call_a
 static bool ta_buffer_ctor_ready(JSContext *ctx, JSValueConst *call_argv, int call_argc)
 {
     JSObject *sp0;
-    if (call_argc < 1 || !js_tag_is_object_cell(JS_VALUE_GET_TAG(call_argv[0])) ||
-        js_ta_first_arg_count_unknown(ctx, call_argv[0]))
-        return true;   /* the ELEMENT-COUNT form (and `new Uint8Array()`): the body implements it itself */
+    if (call_argc < 1 || js_ta_first_arg(call_argv[0]) != TA_FIRST_ARG_OBJECT)
+        return true;   /* the ELEMENT-COUNT form (and `new Uint8Array()`), or an unknown that may be one */
     sp0 = JS_VALUE_GET_OBJ(call_argv[0]);
     /* WIDENED to the TYPED-ARRAY source (23.2.5.1 step 5, InitializeTypedArrayFromTypedArray) rather than given
        a third arm of its own. That branch performs the same 10.1.14 `prototype` read the other two do, and the
@@ -78694,7 +78693,7 @@ static JSValue js_ta_fill_copy_unknown(JSContext *ctx, JSTACoerce *s)
             r = js_ta_store_run(ctx, p, start_ex, final_ex, s->prim[0]);
         if (r == 0 && !JS_IsUninitialized(idx))
             js_ab_span_set_any(ctx, p->u.typed_array->buffer, idx,
-                               js_value_is_concolic(s->prim[0]) ? s->prim[0] : JS_UNINITIALIZED);
+                               js_value_is_concolic(s->prim[0]) ? s->prim[0] : JS_UNINITIALIZED, have);
     } else {
         JSValue res = JS_UNDEFINED, moved;
 
@@ -78706,7 +78705,7 @@ static JSValue js_ta_fill_copy_unknown(JSContext *ctx, JSTACoerce *s)
         JS_FreeValue(ctx, res);
         if (r == 0 && !JS_IsUninitialized(idx)) {
             moved = js_ta_moved_value(ctx, p, idx);
-            js_ab_span_set_any(ctx, p->u.typed_array->buffer, idx, moved);
+            js_ab_span_set_any(ctx, p->u.typed_array->buffer, idx, moved, have);
             JS_FreeValue(ctx, moved);
         }
     }

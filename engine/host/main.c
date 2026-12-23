@@ -115,6 +115,7 @@
 #include "solver/result.h"
 #include "solver/observed_world.h"   /* the person's world's facts for the oracle */
 #include "solver/cold.h"
+#include "solver/attack.h"
 #include "solver/solve.h"
 /* The entries below are declared in qjs_abi.h and defined here, so the compiler checks the two against each
    other, `QJS_EXPORT` marker included. A C caller (`test_forced.c --abi`) uses the same declarations, since
@@ -1523,6 +1524,16 @@ QJS_EXPORT void qjs_watch_proof(const char *marker)
     solve_watch_proof(marker);
 }
 
+/* This instance's root document was not loaded by an attack's own open of its address, and `seen` is how its server was seen to
+   tell the two apart (solver/attack.h's attack_set_seen). Stated after qjs_init and before qjs_begin. */
+QJS_EXPORT void qjs_set_seen(const char *seen)
+{
+    DCHECK(g_ctx != NULL && !g_begun && !g_observed_world,
+           "how a root was asked for was stated of the person's world, or after its frontier was seeded");
+    CHECK(seen != NULL, "the zone stated nothing of how a root was asked for");
+    attack_set_seen(seen);
+}
+
 /* The person pressed (`pressed` 1) or released (0) a key in the window presenting this instance, solver/engine.h's
    EngineKey members: queued for the top-level document's next task boundary (engine_person_key). Host time,
    between steps, after qjs_begin. The zone composed the key, so its shape is asserted. */
@@ -2203,7 +2214,7 @@ static const uint8_t *paint_document(JSContext *docctx)
                 "core/paint/document_paint.c's capture converts it to", n);
     }
     if (frame != NULL) {
-        region = document_paint_raster_layers(frame, shown.moved, &g_layers, &g_paint_count);
+        region = document_paint_raster_layers(frame, shown.scroll, &g_layers, &g_paint_count);
         DCHECK(!region || (g_layers.n > 0 && g_layers.v[0].kind == DISPLAY_LAYER_PICTURE),
                "a frame's layers do not open with a picture: a cut ends the picture before it, so the first is one");
         if (region) g_paint = g_layers.v[0].picture;
