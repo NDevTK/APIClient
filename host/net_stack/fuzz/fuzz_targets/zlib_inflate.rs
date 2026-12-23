@@ -11,8 +11,8 @@
 
 #![no_main]
 
-use apiclient_net_stack::third_party::zlib::contrib::optimizations::inflate::InflateState;
-use apiclient_net_stack::third_party::zlib::{Z_BUF_ERROR, Z_OK, Z_STREAM_END};
+use apiclient_compression::zlib::contrib::optimizations::inflate::InflateState;
+use apiclient_compression::zlib::{Z_BUF_ERROR, Z_OK, Z_STREAM_END};
 
 use libfuzzer_sys::fuzz_target;
 

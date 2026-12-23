@@ -8,9 +8,9 @@
 use std::sync::OnceLock;
 
 use super::inffast_chunk::{INFLATE_FAST_MIN_INPUT, INFLATE_FAST_MIN_OUTPUT, inflate_fast};
-use crate::third_party::zlib::adler32::adler32;
-use crate::third_party::zlib::inftrees::{Code, CodeType, ENOUGH, inflate_table};
-use crate::third_party::zlib::{
+use crate::zlib::adler32::adler32;
+use crate::zlib::inftrees::{Code, CodeType, ENOUGH, inflate_table};
+use crate::zlib::{
     Z_BUF_ERROR, Z_DATA_ERROR, Z_DEFLATED, Z_NEED_DICT, Z_OK, Z_STREAM_END, Z_STREAM_ERROR,
 };
 

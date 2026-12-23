@@ -5,8 +5,8 @@
 //! its start overflows: it is never refilled again and never reaches its end, so a decoder that ran out of
 //! bits fails its end check whatever it decoded meanwhile.
 
-use crate::third_party::zstd::common::zstd_internal::highbit32;
-use crate::third_party::zstd::{ErrorCode, ZstdResult};
+use crate::zstd::common::zstd_internal::highbit32;
+use crate::zstd::{ErrorCode, ZstdResult};
 
 /// BIT_DStream_status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -181,7 +181,7 @@ fn read_le64(p: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{BitDStream, BitDStreamStatus};
-    use crate::third_party::zstd::ErrorCode;
+    use crate::zstd::ErrorCode;
 
     /// RFC 8878 §4.2.2's example, "0145" as 00010000 00001101: after the end mark, 1, 01, 0001, 0000 read
     /// backward.
