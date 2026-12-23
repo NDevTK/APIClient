@@ -1527,6 +1527,9 @@ static const TfServed TF_SERVED[] = {
     /* HTML_COWKEYORDER's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/cowkeyorder", "application/json", "{\"v\":1}" },
     { "https://x.test/api/cowkeyordersale", "application/json", "{\"v\":1}" },
+    /* HTML_ARRSTORE's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
+    { "https://x.test/api/arrstore", "application/json", "{\"v\":1}" },
+    { "https://x.test/api/arrstoresale", "application/json", "{\"v\":1}" },
     /* HTML_DOMUNDO's record: no `flag` member, so the document's `!rec.flag` forks on an absent member. */
     { "https://x.test/api/domundo", "application/json", "{\"v\":1}" },
     { "https://x.test/api/domundosale", "application/json", "{\"v\":1}" },
@@ -3039,6 +3042,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/forkenum.h"
 #include "fixture/forkenumq.h"
 #include "fixture/cowkeyorder.h"
+#include "fixture/arrstore.h"
 #include "fixture/domundo.h"
 #include "fixture/idbnamefork.h"
 #include "fixture/idbnameorder.h"
@@ -3060,6 +3064,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/msglang.h"
 #include "fixture/msglist.h"
 #include "fixture/clockbytes.h"
+#include "fixture/tacount.h"
+#include "fixture/wirebody.h"
 #include "fixture/fpaselect.h"
 #include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
@@ -4026,6 +4032,8 @@ TF_DOCS[] = {
     /* the same document at the smallest RAM share, so its worlds are sold and rebuilt from their written heads:
        the round trip this fixture can force in place of a cold park (fixture/cowkeyorder.h) */
     { "cowkeyordersale", HTML_COWKEYORDERSALE, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "arrstore", HTML_ARRSTORE },
+    { "arrstoresale", HTML_ARRSTORESALE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "idbnamefork", HTML_IDBNAMEFORK },
     { "idbnameorder", HTML_IDBNAMEORDER },
     { "idbstorefork", HTML_IDBSTOREFORK },
@@ -4047,6 +4055,8 @@ TF_DOCS[] = {
     { "msglang", HTML_MSGLANG },
     { "msglist", HTML_MSGLIST },
     { "clockbytes", HTML_CLOCKBYTES },
+    { "tacount", HTML_TACOUNT },
+    { "wirebody", HTML_WIREBODY },
     { "fpaselect", HTML_FPASELECT },
     { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },
@@ -11533,6 +11543,8 @@ int g_sess = SESS_EXPLORE;
 int tf_exploring(void) { return g_sess == SESS_EXPLORE; }
 
 int tf_resuming(void) { return g_sess == SESS_RESUME_SAME || g_sess == SESS_RESUME_OTHER; }
+
+int tf_resuming_other_build(void) { return g_sess == SESS_RESUME_OTHER; }
 
 /* The zone's held sends of the cold page's in-flight request (fixture/cold.c holds and pays them): the park
    session keeps what it still holds at its end beside the store (`<path>.zone`), and a resume answers each await
@@ -22087,10 +22099,11 @@ int main(int argc, char **argv) {
         /* AND AN EMPTY §7.1.5 CREATION SANDBOXING FLAG SET, from the same fact one link along: a top-level
            traversable has no embedder element, so §7.1.5 answers from its POPUP sandboxing flag set, which
            begins empty and which only §7.3.1.7's rules for choosing a navigable ever fill. */
-        /* The instance's share: the spawning party's `--ram-share`, or the document's TF_DOCS row. One source per
-           run, so a document that states its own share is not given a second. */
-        DCHECK(tf_ram_share_arg(argc, argv) == 0 || tf_doc_share(doc_name) == 0,
-               "`--ram-share` was given for a document whose TF_DOCS row states its own share");
+        /* The instance's share: the spawning party's `--ram-share`, or the document's TF_DOCS row, and one share where
+           both state it, as the replay gate's ram run of a document that is always run at the smallest one does. */
+        DCHECK(tf_ram_share_arg(argc, argv) == 0 || tf_doc_share(doc_name) == 0 ||
+                   tf_ram_share_arg(argc, argv) == tf_doc_share(doc_name),
+               "`--ram-share` was given for a document whose TF_DOCS row states another share");
         if (tf_ram_share_arg(argc, argv) != 0) engine_set_ram_share(tf_ram_share_arg(argc, argv));
         else if (tf_doc_share(doc_name) != 0) engine_set_ram_share(tf_doc_share(doc_name));
         if (tf_doc_shed(doc_name) && !g_tf_pressure_none) engine_force_layout_shed();
@@ -22460,16 +22473,6 @@ int main(int argc, char **argv) {
         engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
         engine_run_person_world(ctx);
     } else {
-        /* Named residual. Not covered: a paced instance's residue under another build, which names no reply, so its replay
-           asks again and an answer comes at another moment of real time than its recorded path took it at. Only a
-           person's world is paced outside this program (main.c's qjs_pace_clock), and none of those is resumed. Next
-           diff builds: an answer withheld in a paced replay until its record's arrival slot stands at the cursor.
-           Absence shows as: engine/replaygate.mjs scoring no paced document's resume under another build. */
-        if (cold_residue != NULL && resume_other_build && engine_clock_paced()) {
-            printf("NOT ASKED: a paced document's residue is not resumed under another build\n");
-            fflush(stdout);
-            exit(1);
-        }
         engine_run(ctx, cold_residue);   /* @H + @S detection */
     }
     if (cold_whole_path) tf_whole_store(cold_whole_path);

@@ -218,7 +218,7 @@ static JSValue js_dataview_span_value(JSContext *ctx, JSObject *bufobj, uint32_t
     char op[80];
     int n, i, k = 0;
 
-    n = js_ab_unknown_pieces(ctx, bufobj->u.array_buffer, bufobj, start, start + (uint32_t)size, &pc);
+    n = js_ab_unknown_pieces(ctx, bufobj->u.array_buffer, bufobj, start, start + (uint32_t)size, &pc, false);
     if (n == 0)
         return real;
     ops = js_malloc(ctx, sizeof(JSValue) * (size_t)(4 * n + 1));

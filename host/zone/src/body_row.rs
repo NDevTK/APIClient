@@ -2,7 +2,8 @@
 //! shape, or a list whose containers do not hold what they count, refuses the row with the reason.
 
 use apiclient_view::body::{
-    ByteSpan, Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue, Span, Unknown,
+    ByteSpan, Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue, Span, Unknown, Wire,
+    WireKind,
 };
 use apiclient_view::surface::{Domain, Root};
 use serde_json::{Map, Value};
@@ -77,6 +78,45 @@ fn leaf_kind(word: &str) -> Read<LeafKind> {
     })
 }
 
+fn wire(o: &Map<String, Value>) -> Read<Option<Wire>> {
+    if o.contains_key("flags") {
+        let flags = u8::try_from(count(o, "flags")?).map_err(|_| "`flags` passes a byte")?;
+        return Ok(Some(Wire::Frame { flags }));
+    }
+    if !o.contains_key("field") {
+        return Ok(None);
+    }
+    let number = u32::try_from(count(o, "field")?).map_err(|_| "`field` passes 32 bits")?;
+    let kind = match str_of(o, "wire")?.as_str() {
+        "varint" => WireKind::Varint,
+        "i64" => WireKind::I64,
+        "len" => WireKind::Len,
+        "group" => WireKind::Group,
+        "i32" => WireKind::I32,
+        w => return Err(format!("a record's `wire` `{w}` is none of the five")),
+    };
+    Ok(Some(Wire::Field { number, kind }))
+}
+
+/// What a container's nodes are told apart by.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Named,
+    Items,
+    Records,
+    Frames,
+}
+
+fn held(n: &Node) -> Read<Held> {
+    match (&n.name, &n.wire) {
+        (Some(_), None) => Ok(Held::Named),
+        (None, None) => Ok(Held::Items),
+        (None, Some(Wire::Field { .. })) => Ok(Held::Records),
+        (None, Some(Wire::Frame { .. })) => Ok(Held::Frames),
+        (Some(_), Some(_)) => Err("a body's node has a name and a place on the wire".to_owned()),
+    }
+}
+
 fn node(o: &Map<String, Value>, depth: usize) -> Read<Node> {
     let members = || {
         usize::try_from(count(o, "members")?).map_err(|_| "`members` passes an address".to_owned())
@@ -85,6 +125,8 @@ fn node(o: &Map<String, Value>, depth: usize) -> Read<Node> {
         "object" => NodeValue::Object(members()?),
         "array" => NodeValue::Array(members()?),
         "fields" => NodeValue::Fields(members()?),
+        "message" => NodeValue::Message(members()?),
+        "frames" => NodeValue::Frames(members()?),
         "bytes" => NodeValue::Bytes(
             array(member(o, "spans")?, "spans")?
                 .iter()
@@ -114,6 +156,10 @@ fn node(o: &Map<String, Value>, depth: usize) -> Read<Node> {
                 },
             }),
         },
+        wire: wire(o)?,
+        member: text_if(o, "member")?,
+        packed: texts_if(o, "packed")?,
+        may_be_text: text_if(o, "text")?,
         value,
         submitter: o.contains_key("submitter") && bool_of(o, "submitter")?,
         filename: text_if(o, "filename")?,
@@ -129,26 +175,31 @@ pub fn read(v: &Value) -> Read<Composed> {
         "multipart" => Encoding::Multipart,
         "text" => Encoding::Text,
         "bytes" => Encoding::Bytes,
-        w => return Err(format!("a body's `encoding` `{w}` is none of the five")),
+        "protobuf" => Encoding::Protobuf,
+        "grpc" => Encoding::Grpc,
+        "grpc-text" => Encoding::GrpcText,
+        w => return Err(format!("a body's `encoding` `{w}` is none of the eight")),
     };
-    // Each container still open: how many nodes it still holds, and whether they have names.
-    let mut open: Vec<(usize, bool)> = Vec::new();
+    // Each container still open: how many nodes it still holds, and what they are told apart by.
+    let mut open: Vec<(usize, Held)> = Vec::new();
     let mut nodes: Vec<Node> = Vec::new();
     for v in array(member(o, "nodes")?, "nodes")? {
         if !nodes.is_empty() && open.is_empty() {
             return Err("a body states a node past its last container's".to_owned());
         }
         let n = node(object(v, "nodes")?, open.len())?;
-        let named = open.last_mut().is_some_and(|(left, named)| {
+        let by = open.last_mut().map_or(Held::Items, |(left, by)| {
             *left -= 1;
-            *named
+            *by
         });
-        if named != n.name.is_some() {
-            return Err("a body's node is named in an array, or unnamed in an object".to_owned());
+        if by != held(&n)? {
+            return Err("a body's node is told apart as its container's are not".to_owned());
         }
         match n.value {
-            NodeValue::Object(k) | NodeValue::Fields(k) => open.push((k, true)),
-            NodeValue::Array(k) => open.push((k, false)),
+            NodeValue::Object(k) | NodeValue::Fields(k) => open.push((k, Held::Named)),
+            NodeValue::Array(k) => open.push((k, Held::Items)),
+            NodeValue::Message(k) => open.push((k, Held::Records)),
+            NodeValue::Frames(k) => open.push((k, Held::Frames)),
             NodeValue::Leaf(_) | NodeValue::Bytes(_) => {}
         }
         while open.last().is_some_and(|(left, _)| *left == 0) {

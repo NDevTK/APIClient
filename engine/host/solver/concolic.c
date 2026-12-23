@@ -200,6 +200,10 @@ typedef struct {
        the name from the display shape would parse a string composed for a human, and a `.` in a property name
        would decide it wrong. */
     char *member;
+    /* The member read this value is, or is computed from alone, and where in it the read's name begins, 0 for none: `read`
+       is its spelling (owned), NULL where `src` is that (READ_SRC). Carried by read_name_carry. */
+    char *read;
+    uint32_t read_at;
     /* On a member read, the parent's `src` where the parent owns it, so a call through the member can narrow
        the parent's type facet (concolic_call_hook); on an ordering whose subject owns its `src`, that `src`,
        narrowed on the arm (concolic_ordering_facet). NULL otherwise. Owned. */
@@ -367,6 +371,7 @@ static int pieces_each(const Concolic *c, uint32_t from, uint32_t to, PieceFn fn
 
 /* The value's injection identity, wherever the record keeps it. */
 #define CSRC(c) ((c)->src_is_shape ? (c)->shape : (c)->src)
+#define READ_SRC(c) ((c)->read ? (c)->read : CSRC(c))
 
 /* The record's layout (quickjs.h's JSRecordLayout): the runtime releases and marks a Concolic by it, so a field
    this record owns is named here and nowhere else. */
@@ -406,7 +411,7 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     C_CSTR(shape), C_CSTR(src), C_CSTR(root), C_CSTR(ident), C_CSTR(br_key), C_CSTR(cmp_tok), C_CSTR(cmp_subj),
     C_CSTR(cmp_subj_ident), C_CSTR(typeof_of), C_CSTR(cmp_typeof_of), C_CSTR(rel_tok), C_CSTR(rel_subj),
     C_CSTR(ord_term), C_CSTR(step_ident), C_CSTR(step_shape),
-    C_CSTR(member), C_CSTR(facet_src), C_CSTR(sp_meth), C_CSTR(sp_subj), C_CSTR(key_atom), C_CSTR(str_of),
+    C_CSTR(member), C_CSTR(read), C_CSTR(facet_src), C_CSTR(sp_meth), C_CSTR(sp_subj), C_CSTR(key_atom), C_CSTR(str_of),
     C_CSTR(str_of_shape), C_CSTR(search_recv), C_CSTR(search_tok), C_CSTR(search_of), C_CSTR(match_recv), C_CSTR(match_name), C_CSTR(match_of), C_CSTR(kept_op),
     C_CSTR(pos_recv), C_CSTR(pos_tok), C_CSTR(cut_recv), C_CSTR(cut_tok),
     C_CSTR(cat_lit), C_CSTR(cat_lead),
@@ -4530,6 +4535,30 @@ static unsigned derived_root_whose(const JSValueConst *operands, int n)
     return m;
 }
 
+/* The member read the unknowns among `ops` are computed from, carried onto `r`, derived from them: nothing where one is of
+   none or two are of different reads, since `r` is then no one member's value. */
+static void read_name_carry(JSValueConst r, const JSValueConst *ops, int n)
+{
+    Concolic *rc = JS_GetConcolicRecord(r);
+    const Concolic *of = NULL;
+
+    if (!rc) return;
+    for (int i = 0; i < n; i++) {
+        const Concolic *c = JS_GetConcolicRecord(ops[i]);
+
+        if (!c) continue;
+        if (!c->read_at || (of && strcmp(READ_SRC(of), READ_SRC(c)))) return;
+        of = c;
+    }
+    if (!of) return;
+    DCHECK(rc->read == NULL && rc->read_at == 0, "a value was said to be computed from a member read twice");
+    if (!CSRC(rc) || strcmp(CSRC(rc), READ_SRC(of))) {
+        rc->read = reclaim_strdup(READ_SRC(of));
+        CHECK(rc->read, "concolic: OOM recording the member a value is computed from");
+    }
+    rc->read_at = of->read_at;
+}
+
 static char *derived_root_join(const JSValueConst *operands, int n)
 {
     const char **view;
@@ -8314,6 +8343,22 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
         if (!c->ident) nameless_carry(c);
         r = nsrc ? concolic_alloc(ctx, nsrc, nsrc, nsrc, c->root_whose, ident, held ? mex : JS_UNDEFINED)
                  : concolic_alloc(ctx, shape, shape, c->root, c->root_whose, ident, held ? mex : JS_UNDEFINED);
+        {
+            /* A source longer than its bound is kept as its lead and a digest, whose end is no name. */
+            Concolic *rc = JS_GetConcolicRecord(r);
+            const char *whole = nsrc ? nsrc : shape;
+
+            DCHECK(rc != NULL, "a member read was minted as something that is not a concolic value");
+            if (!atom_is_symbol(ctx, atom) && !strcmp(CSRC(rc), whole)) {
+                const char *mname = JS_AtomToCString(ctx, atom);
+                char *seg = mname ? (nsrc ? row_segment(mname) : reclaim_strdup(mname)) : NULL;
+
+                CHECK(seg != NULL, "concolic: OOM reading a member's name");
+                JS_FreeCString(ctx, mname);
+                if (*seg) rc->read_at = (uint32_t)(strlen(whole) - strlen(seg));
+                free(seg);
+            }
+        }
         free(nsrc);
         if (held) {
             Concolic *rc = JS_GetConcolicRecord(r);
@@ -10134,6 +10179,12 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
        so a candidate substitutes at the call), and not new bytes: whatever carried the callee's bytes in
        carried these. */
     r = concolic_derived(ctx, shape, shape, c->root, c->root_whose, ident, example);
+    {
+        int unknown = 0;
+
+        for (i = 0; i < argc; i++) unknown |= concolic_is(argv[i]);
+        if (!unknown) read_name_carry(r, &this_val, 1);
+    }
     if (crossing && concolic_is(r)) pieces_clip(ctx, r, this_val, cross_from, cross_to);
     /* An occurrence index of a String argument in an unknown receiver: the result carries the search, by the
        callee's definition (a page's own `indexOf` declares none). Named residual: not covered — a non-String
@@ -10484,6 +10535,25 @@ static void step_attach(JSValueConst r, JSValueConst a, int op)
     CHECK(c->step_ident && c->step_shape, "concolic: OOM recording a run of steps");
 }
 
+const char *concolic_read_c(JSValueConst v)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+
+    return c && c->read_at ? READ_SRC(c) : NULL;
+}
+
+const char *concolic_read_name_c(JSValueConst v)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+    const char *name;
+
+    if (!c || !c->read_at) return NULL;
+    DCHECKF(READ_SRC(c) && c->read_at < strlen(READ_SRC(c)), "a member read's name is said to begin at %u of its spelling, "
+            "past its end", c->read_at);
+    name = READ_SRC(c) + c->read_at;
+    return name[strspn(name, "0123456789")] ? name : NULL;
+}
+
 void concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
     JSValue a = sp[-nops], b = nops == 2 ? sp[-1] : JS_UNDEFINED;
     int ca = concolic_is(a), cb = nops == 2 && concolic_is(b);
@@ -10596,6 +10666,7 @@ void concolic_arith_hook(JSContext *ctx, JSValue *sp, int op, int nops) {
         res = concolic_derived_shaped(ctx, shape, src ? src : shape, root ? root : shape,
                                       root_whose_or_unstated(derived_root_whose(ops, nops)), ident, example,
                                       unary ? JS_UNDEFINED : a);
+        read_name_carry(res, ops, nops);
         if (af) aff_attach(res, af);
         else if (op == JS_CARITH_INC || op == JS_CARITH_DEC) step_attach(res, a, op);
         if (op == JS_CARITH_SUB) pos_shift(res, a, b, 1);
@@ -10665,6 +10736,7 @@ JSValue concolic_tostr_hook(JSContext *ctx, JSValueConst v) {
     free(shape);
     concolic_type_state(r, CTY_STRING);   /* §22.1.1.1 String ( value ) answers a String */
     str_of_record(r, v);
+    read_name_carry(r, &v, 1);
     return r;
 }
 
@@ -10802,6 +10874,7 @@ JSValue concolic_new_derived(JSContext *ctx, const char *op, const JSValueConst 
     /* `example` is what the caller got by running the real operation on the operands' own examples. */
     r = concolic_derived(ctx, shape, src ? src : shape, root ? root : shape,
                          root_whose_or_unstated(derived_root_whose(operands, n)), ident, example);
+    read_name_carry(r, operands, n);
     free(root);
     for (i = 0; i < n; i++) { free(parts[i]); free((char *)fields[i]); }
     free(parts);
@@ -15633,6 +15706,7 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     /* A sum or concatenation is never the source it inherits `src` from, though `x + ""` spells exactly x's
        shape, which concolic_alloc reads as owning: an equality over it must not pin or narrow x. */
     if (concolic_is(result)) ((Concolic *)JS_GetConcolicRecord(result))->src_own = 0;
+    read_name_carry(result, ops, 2);
     if (af) aff_attach(result, af);
     if (op == JS_CONCOLIC_ADD_PLUS && !string_arm) pos_shift(result, a, b, 0);
     if (string_arm) {
