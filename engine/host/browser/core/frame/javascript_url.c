@@ -316,7 +316,7 @@ void javascript_url_null_document(JSContext *target)
     JSContext *cctx;
 
     if (JS_IsObject(container) && session_history_is_initial_about_blank(target) &&
-        iframe_element_is(node_of(container))) {
+        frame_owner_element_is(node_of(container))) {
         cctx = document_realm_of(node_of(container));
         DCHECK(cctx != NULL, "an iframe holding a navigable is in a document with no realm");
         iframe_run_load_event_steps(cctx, container);

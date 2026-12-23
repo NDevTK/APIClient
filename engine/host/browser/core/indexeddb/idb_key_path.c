@@ -272,7 +272,7 @@ static bool idb_key_path_step(JSContext *ctx, JSValueConst value, const char *id
        Array exotic object's `length` is its own non-configurable data property, so the Get is a slot read and
        ToLength is the identity on the uint32 it holds — which is what the assertion below states. A Proxy is
        not an Array exotic object and JS_IsArray is the test that says so. */
-    if (JS_IsArray(value) && idb_segment_is(ident, len, "length")) {
+    if (!JS_IsConcolic(value) && JS_IsArray(value) && idb_segment_is(ident, len, "length")) {
         JSValue n = JS_GetPropertyStr(ctx, value, "length");
 
         DCHECK(JS_IsNumber(n), "an Array's own `length` is not a number — §7.1's ToLength is the identity on "

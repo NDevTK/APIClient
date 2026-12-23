@@ -135,8 +135,9 @@ typedef struct {
    `px` answers LAYOUT_Q_USED_VALUE_PX and LAYOUT_Q_SCROLLING_AREA (core/layout/used_value.h's used length), `sized`
    LAYOUT_Q_UV_SIZED and `content` LAYOUT_Q_CONTENT_BOX (its content extent), and `maybe` LAYOUT_Q_BASELINE
    (core/layout/box_baseline.h) and LAYOUT_Q_CB_EXTENT; `scroll_bar` LAYOUT_Q_SCROLL_BARS (core/layout/scroll_bars.h);
-   `intrinsic` LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes); `origin` LAYOUT_Q_ORIGIN
-   (core/layout/flow_position.h's border-box origin); `bf` LAYOUT_Q_BF_BOX and LAYOUT_Q_BF_WALK; `grid`
+   `reach` LAYOUT_Q_OVERFLOW_REACH and `overflows` LAYOUT_Q_OVERFLOWS (core/layout/scrolling_area.h);
+   `intrinsic` LAYOUT_Q_INTRINSIC_INLINE (css-sizing-3 §5.1's pair of content-box sizes); `origin` and `offset`
+   LAYOUT_Q_ORIGIN and LAYOUT_Q_OFFSET (core/layout/flow_position.h's border-box origin, and where from); `bf` LAYOUT_Q_BF_BOX and LAYOUT_Q_BF_WALK; `grid`
    LAYOUT_Q_GRID_AXIS (core/layout/grid_track.c's sized axis); `flex_cross`, `flex_lines`, `flex_place` and
    `flex_main_block` the LAYOUT_Q_FLEX_ kinds of their names (core/layout/flex_line.c, flex_position.c and
    flex_intrinsic_size.h); `table_widths` and `table_heights` LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS
@@ -156,6 +157,8 @@ union LayoutAnswer {
     IntrinsicInlineSizes          intrinsic;
     CssPx                         content;
     FlowPoint                     origin;
+    FlowOffset                    offset;
+    ScrollingAreaReach            reach;
     CssPx                         flex_main_block;
     CssPx                         px;
     const struct TableUsedWidths  *table_widths;
@@ -165,6 +168,7 @@ union LayoutAnswer {
     LayoutSized                   sized;
     bool                          percentage_height;
     bool                          scroll_bar;
+    bool                          overflows;
 };
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
@@ -423,9 +427,12 @@ void layout_job_rest_on_bar(LayoutQuestion q);
    An ask of a question already on the stack is its own input: a DFAIL, whose release arm answers zero (no storage),
    so a kind answered through a pointer has readers that take NULL there. */
 bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out);
-/* Asks `q`, answered in memo slot `v`, again where it was asked, for an answer computed from it (layout_cost_stands): through its
-   kind's own ask where that asks another question first. */
+/* Asks `q`, answered in memo slot `v`, again for an answer computed from it that is checked in the current context
+   (layout_cost_stands), there where the slot is `q`'s in it and else in the slot's own: through its kind's own ask where that asks
+   another question first. */
 bool layout_job_reask(LayoutQuestion q, unsigned v);
+/* Whether `q` is being computed in that context, so asking it again would be asking it of itself. */
+bool layout_job_reask_is_open(LayoutQuestion q, unsigned v);
 
 /* A stacked question's body. True with `*a`, zeroed at its call, written, or false when an ask of its answered "not
    yet"; a read that misses does not return. */
@@ -486,7 +493,8 @@ void layout_job_commit_begin_at(LayoutJobCommit *c, void (*restart)(void *held),
     layout_job_commit_begin_at((c), (restart), (held), __FILE__, __LINE__)
 void layout_job_commit_end(LayoutJobCommit *c);
 
-/* `bytes` of storage for the running body's answer's out-of-line parts, released with that answer. */
+/* `bytes` of storage for the running body's answer's out-of-line parts, released with that answer; a run that ends without one
+   releases what it took since the walk was last staged. */
 void *layout_job_answer_storage(size_t bytes);
 
 /* The running body, whose question is `kind`'s about `el`, stages its walk at each step boundary, and on its next run

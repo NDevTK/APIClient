@@ -36,6 +36,10 @@
 
 /* The AGENT's half: §4.2.3's `href` setter, declared once per runtime beside every other IDL member's. */
 void html_base_element_init(JSContext *ctx);
+/* The value of the `href` of the base element that decides the host `url` is requested from in this realm's document: `url` is
+   a known relative reference with no host of its own, and the document has a frozen base URL. Owned: an unknown where the page
+   wrote one, else its bytes. JS_UNDEFINED for any other `url`. */
+JSValue html_base_element_decides(JSContext *ctx, JSValueConst url);
 /* §4.2.3's `[CEReactions, ReflectSetter] attribute USVString href` on HTMLBaseElement.prototype. Handed the
    prototype by core/html/html_element.c, which owns the table of which interface a tag wears, for the reason
    §4.12.1's `async` is: the member is not a reflection and this file owns the algorithm behind it. */

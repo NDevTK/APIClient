@@ -860,7 +860,7 @@ scope:
         JS_FreeValue(ctx, lv);
     }
     for (; s->i < count; s->i++) {
-        JSValue e = count == 1 && !JS_IsArray(names) ? JS_DupValue(ctx, names) : JS_GetPropertyUint32(ctx, names, s->i);
+        JSValue e = count == 1 && (JS_IsConcolic(names) || !JS_IsArray(names)) ? JS_DupValue(ctx, names) : JS_GetPropertyUint32(ctx, names, s->i);
 
         r = conn_scope_add(ctx, hdr, s, db, e);
         JS_FreeValue(ctx, e);

@@ -144,7 +144,7 @@ static void nonce_write_slot(JSContext *ctx, lxb_dom_element_t *el, JSValueConst
     JSValue first;
 
     nonce_set_slot(ctx, el, v);
-    if (!concolic_is(v) || document_realm_of(n) == NULL || iframe_element_is(n)) return;
+    if (!concolic_is(v) || document_realm_of(n) == NULL || frame_owner_element_is(n)) return;
     first = nonce_source_at(ctx, n, 0);
     if (!JS_IsUndefined(first)) element_attribute_change_record(n);
     JS_FreeValue(ctx, first);

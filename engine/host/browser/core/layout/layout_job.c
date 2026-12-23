@@ -48,7 +48,7 @@ typedef union LjAnswer {
    took it back or staged it. `ctx` is the sizing context the question was asked in, which its body runs in wherever a drive
    computes it; `outer` is the context the job returns to when the body answers or suspends, and `v` which of the question's
    memo slots is its own. `reads` is what the body's runs asked of the context (core/layout/sizing_context.h), and `storage`
-   what its current run holds of its answer, owned. */
+   what is held of its answer, owned, from `held` on what the staged walk holds and above it the current run's. */
 typedef struct {
     LayoutQuestion q;
     LjState        state;
@@ -56,7 +56,7 @@ typedef struct {
     SizingContext  ctx, outer;
     unsigned       v;
     SizingReads    reads;
-    LjStorage     *storage;
+    LjStorage     *storage, *held;
     LayoutWalkCursor cur;
 } LjEntry;
 
@@ -301,9 +301,10 @@ static void lj_memo_grow(LayoutJob *job)
     job->memo_cap = cap;
 }
 
-static void lj_storage_free(LjStorage *b)
+/* The blocks of `b` before `end`, freed. */
+static void lj_storage_free(LjStorage *b, const LjStorage *end)
 {
-    while (b != NULL) {
+    while (b != end) {
         LjStorage *next = b->next;
 
         free(b);
@@ -351,7 +352,7 @@ static void lj_answers_free(LayoutJob *job, bool shed)
         if (s->gen != job->gen) continue;
         if (shed && s->a != NULL) s->was = layout_answer_digest(s->kind, s->a);
         s->a = NULL;
-        lj_storage_free(s->storage);
+        lj_storage_free(s->storage, NULL);
         s->storage = NULL;
     }
     for (i = 0; i < job->answer_chunks; i++) free(job->answers[i]);
@@ -380,7 +381,7 @@ static void lj_entry_push(LayoutJob *job, LayoutQuestion q, unsigned v)
     job->stack[job->n].ctx = job->stack[job->n].outer = job->sizing.current;
     job->stack[job->n].v = v;
     job->stack[job->n].reads = 0;
-    job->stack[job->n].storage = NULL;
+    job->stack[job->n].storage = job->stack[job->n].held = NULL;
     job->n++;
 }
 
@@ -434,7 +435,7 @@ static void lj_reopen(LayoutJob *job, LjSlot *s)
         job->answer_free = cell;
         s->a = NULL;
     }
-    LJ_KEPT(job, lj_storage_free(s->storage));
+    LJ_KEPT(job, lj_storage_free(s->storage, NULL));
     s->storage = NULL;
     LJ_COUNT(job, asked_again, 1);
     s->paid = false;
@@ -476,6 +477,7 @@ static void lj_release(LayoutJob *job)
     layout_marks_release(&job->marks);
     kept_paint_release(&job->paint);
     lj_answers_free(job, false);
+    for (size_t i = 0; i < job->n; i++) lj_storage_free(job->stack[i].storage, NULL);
     free(job->stack);
     free(job->memo);
     free(job->bars);
@@ -1561,6 +1563,27 @@ bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out)
     return false;
 }
 
+/* The context `q`, answered in memo slot `v`, is asked again in for an answer that read it and is checked in the current one: that
+   one, where the slot is what `q` finds there, as a computation of the answer there would ask; and else its own, as a container's
+   bars are, which are not asked where they are tried. */
+static SizingContext lj_reask_at(const LayoutJob *job, LayoutQuestion q, unsigned v)
+{
+    unsigned found;
+
+    if (q.kind != LAYOUT_Q_SCROLL_BARS && lj_find(job, q, &found) != NULL && found == v) return job->sizing.current;
+    return lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
+}
+
+bool layout_job_reask_is_open(LayoutQuestion q, unsigned v)
+{
+    const LayoutJob *job = lj_current();
+    const SizingContext at = lj_reask_at(job, q, v);
+
+    for (size_t i = job->n; i > 0; i--)
+        if (job->stack[i - 1].ctx == at && layout_question_same(job->stack[i - 1].q, q)) return true;
+    return false;
+}
+
 bool layout_job_reask(LayoutQuestion q, unsigned v)
 {
     LayoutJob *job = lj_current();
@@ -1571,8 +1594,8 @@ bool layout_job_reask(LayoutQuestion q, unsigned v)
     FlowFloatBox b;
     bool done;
 
-    /* In its own context, with nothing it reads or costs stated of who found that it does not stand. */
-    job->sizing.current = lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
+    /* With nothing it reads or costs stated of who found that it does not stand. */
+    job->sizing.current = lj_reask_at(job, q, v);
     sizing_frame_begin(&frame, &unused, true);
     layout_cost_open_none();
     switch (q.kind) {
@@ -1684,8 +1707,8 @@ static void lj_suspend(LayoutJob *job, size_t at)
     DCHECKF(job->sizing.current == job->stack[at].ctx, "a layout body suspended in sizing context %u, asked in %u; a "
             "sizing its body began ends before the body returns", (unsigned)job->sizing.current,
             (unsigned)job->stack[at].ctx);
-    LJ_KEPT(job, lj_storage_free(job->stack[at].storage));
-    job->stack[at].storage = NULL;
+    LJ_KEPT(job, lj_storage_free(job->stack[at].storage, job->stack[at].held));
+    job->stack[at].storage = job->stack[at].held;
     job->stack[at].state = LJ_SUSPENDED;
     job->nest--;
     job->sizing.current = job->stack[at].outer;
@@ -1952,6 +1975,7 @@ void layout_job_walk_stage(LayoutQuestionKind kind, const lxb_dom_element_t *el,
     LjEntry *e = lj_body(lj_current(), kind, el);
 
     e->cur = *c;
+    e->held = e->storage;
     e->staged = e->resumed = true;
 }
 

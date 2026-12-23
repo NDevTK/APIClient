@@ -328,13 +328,6 @@ typedef enum {
     /* `sequence<BlobPart>` — §3.2.21 with `(BufferSource or Blob or USVString)` elements. A declared type so
        the walk runs in argument order, before later arguments convert. */
     IDL_SEQUENCE_BLOBPART,
-    /* `(CSSOMString or BufferSource)` — CSS Font Loading's FontFace `source`. §3.2.25 steps 6, 8 and 9 take the
-       buffer arm, which converts through Web IDL §3.2.26 Buffer source types (idl_buffer_source_refuse, as for
-       IDL_BUFFERSOURCE); any other value, a plain Object included, passes step 11 (which names nothing this
-       union has) to step 15's string arm. CSSOMString is DOMString here, as core/css/css_serialize.h states.
-       Unknown input crosses: the buffer arm tests an internal slot a concolic does not have, so the string arm
-       is its arm. */
-    IDL_STRING_OR_BUFFERSOURCE,
     /* `(BufferSource or Blob or USVString)` — WebSocket's `send(data)`. Web IDL §3.2.25: a Blob takes step 4's
        interface arm and a buffer source steps 6, 8 and 9 (idl_buffer_source_refuse), each crossing as itself;
        every other value takes step 15's string arm as a USVString. */
@@ -558,7 +551,6 @@ static inline IdlConcolicRule idl_concolic_rule(IdlArgType t)
     case IDL_DOUBLE_UNLESS_IFACE:
     case IDL_UNRESTRICTED_DOUBLE_UNLESS_IFACE:
     case IDL_STRING_UNLESS_OBJECT:
-    case IDL_STRING_OR_BUFFERSOURCE:
     case IDL_BUFFERSOURCE_OR_BLOB_OR_USVSTRING:
     case IDL_BODYINIT_NULLABLE:
     case IDL_FORMVALUE_NULLABLE:

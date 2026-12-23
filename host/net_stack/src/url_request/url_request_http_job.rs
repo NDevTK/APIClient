@@ -156,6 +156,11 @@ impl UrlRequestHttpJob {
         self.transaction.request_sent()
     }
 
+    /// URLRequest::Cancel: the job ends unanswered, and no callback of it runs after.
+    pub fn cancel(self) {
+        self.transaction.destroy();
+    }
+
     /// The response once the job ended, or the error that ended it; None while it runs.
     ///
     /// Named residual. Not covered: a body that fails after its head, which Chrome's URLLoader delivers as the

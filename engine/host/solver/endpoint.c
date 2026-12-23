@@ -21,6 +21,7 @@
 #include "solver/solve.h"            /* the request class an attacker-chosen host is handed to */
 #include "core/dom/document.h"       /* the base an address prefix is parsed against */
 #include "core/url/url.h"
+#include "core/html/html_base_element.h"   /* the base element that decides a relative address's host */
 #include "core/url/origin.h"          /* the origin a destination is compared by */
 #include "core/fetch/fetch.h"         /* Fetch's same-origin test over an unknown address */
 #include "core/fetch/headers.h"       /* Fetch's comparison of header names */
@@ -633,8 +634,8 @@ typedef struct { const char *vroot; WitPiece vpiece; const char *vheader; const 
 /* A marked sighting's delivery as one verification sets it: `own`, the declared member of the observed piece's
    root the value is substituted at, and `g`, the delivery's every other source as a gate beside it, each value
    owned (its head is composed by the verification). `ok` falls to 0 at a source firing cannot set beside the
-   others. */
-typedef struct { char *own; WitnessVerifyGate *g; int n; int ok; } MarkedDelivery;
+   others. `apart` holds the delimiters of the address components it leaves as the visit has them (witness_marked_delivery). */
+typedef struct { char *own; WitnessVerifyGate *g; int n; int ok; const char *apart; } MarkedDelivery;
 
 static void marked_delivery_visit(void *ud, const char *p, size_t n) {
     MarkedDelivery *d = ud;
@@ -644,7 +645,7 @@ static void marked_delivery_visit(void *ud, const char *p, size_t n) {
     CHECK(m, "endpoint: OOM reading a verification's source");
     memcpy(m, p, n); m[n] = 0;
     /* A precondition or principal member is no source the delivery sets (sight_source_visit's rule). */
-    if (!d->ok || !concolic_source_delivery(m, &kind, &prefix)) { free(m); return; }
+    if (!d->ok || !concolic_source_delivery(m, &kind, &prefix) || (prefix && strchr(d->apart, prefix))) { free(m); return; }
     if (d->own && concolic_same_gate(d->own, m)) { free(m); return; }
     for (int i = 0; i < d->n; i++)
         if (concolic_same_gate(d->g[i].src, m)) { free(m); return; }
@@ -673,11 +674,22 @@ static void marked_delivery_free(MarkedDelivery *d) {
    composes beside the other. Next diff builds: the tuple composed into the whole component's delivered value.
    Absence shows as: a record whose attackerNeeds delivery lists a component and a tuple of it and whose
    witnesses stay `candidate`. */
-static int witness_marked_delivery(const WitMarked *m, MarkedDelivery *d) {
-    memset(d, 0, sizeof *d);
-    d->ok = 1;
-    concolic_root_declared_each(m->vroot, marked_delivery_visit, d);
-    for (int r = 0; d->ok && r < m->nroots; r++) concolic_root_declared_each(m->roots[r], marked_delivery_visit, d);
+static int witness_marked_delivery(const Endpoint *e, const WitMarked *m, MarkedDelivery *d) {
+    /* The components set last, and only where the sighting is rooted in nothing else of the address: the path, since at
+       another one the server answers another page, whose code no run here tells; and the fragment of an address navigated to,
+       which no request carries.
+       Named residual. Not covered: a navigation whose path a test of the fragment decides as well. Next diff builds: the
+       fragment as a gate where the path constrained it. Absence shows as: such a record whose witnesses stay `candidate`. */
+    static const char *const APART[] = { "/#", "/", "" };
+
+    for (int k = e->door == EPD_NAVIGATION ? 0 : 1; k < 3; k++) {
+        memset(d, 0, sizeof *d);
+        d->ok = 1;
+        d->apart = APART[k];
+        concolic_root_declared_each(m->vroot, marked_delivery_visit, d);
+        for (int r = 0; d->ok && r < m->nroots; r++) concolic_root_declared_each(m->roots[r], marked_delivery_visit, d);
+        if (d->own || !d->ok) break;
+    }
     return d->ok && d->own != NULL;
 }
 
@@ -738,7 +750,7 @@ static void trigger_gate_visit(void *ud, const char *src, const char *equals, in
    and whose witnesses stay `no-candidate`. */
 static void trigger_queue(const Endpoint *e, Witness *w) {
     const Flow *f = flow_running();
-    TriggerDelivery t = { .d = { .ok = 1 } };
+    TriggerDelivery t = { .d = { .ok = 1, .apart = "" } };
     int no_act, unsolved, n = flow_drives_called(f);
     char *refused, *dl, *acts = act_list_json(f, &no_act, &unsolved, &refused, &dl);
     JsonBuf id = { 0 };
@@ -805,7 +817,7 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
         witness_verify_filed(w, key);
         free(key);
         free(payload);
-    } else if (m->vroot && witness_marked_delivery(m, &d)) {
+    } else if (m->vroot && witness_marked_delivery(e, m, &d)) {
         const char **f = reclaim_calloc((size_t)(5 + 3 * d.n), sizeof *f);
         ConcolicCompose *whole = concolic_compose_value(d.own), *head = concolic_compose_head(d.own, NULL);
         ConcolicCompose **gc = reclaim_calloc((size_t)(d.n ? d.n : 1), sizeof *gc);
@@ -3342,6 +3354,25 @@ void endpoint_candidate_request(JSContext *ctx, JSValueConst url, int door, Solv
         solve_request_sink(ctx, url, document_base_url(ctx), at);
 }
 
+/* Whether the host of the request for `url` is an attacker source's to decide through the document's base element: the
+   request class's then, by the rule the mint states for an address of its own, and no endpoint of the app. */
+static int sent_where_base_says(JSContext *ctx, JSValueConst url, SolveWriteSite at) {
+    JSValue by_base = html_base_element_decides(ctx, url);
+    const char *root = concolic_root_c(by_base);
+    const int theirs = root && concolic_root_delivered_all(root) &&
+                       url_unknown_host_open(ctx, by_base, document_fallback_base_url_of(document_associated(ctx)));
+
+    JS_FreeValue(ctx, by_base);
+    if (!theirs) return 0;
+    if (flow_running() && attack_reaches(flow_running())) {
+        g_ask_origin_finding++;
+        solve_request_sink(ctx, url, document_base_url(ctx), at);
+    } else {
+        g_ask_origin_driven++;
+    }
+    return 1;
+}
+
 void endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
                      const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
                      int door, int creds) {
@@ -3537,6 +3568,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
         endpoint_candidate_request(ctx, url, door, at);
         return;
     }
+    if (door_sends_request(door) && sent_where_base_says(ctx, url, at)) return;
     /* Whether this sighting's address was one the run had determined, read once here from the value the display
        spelling is taken from: the merge arm and the mint both need it, the value is borrowed for this call, and
        nothing below holds the JSValue. */

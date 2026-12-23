@@ -150,9 +150,6 @@ void solve_policy_refused(JSContext *ctx, SolveDoor door, const char *directive,
                           const char *source, size_t n);
 void solve_eval_sink(JSContext *ctx, JSValueConst arg);
 void solve_html_sink(JSContext *ctx, JSValueConst arg);
-/* Answers true where the running candidate emitted its measurement at this write, so its run ends here: a caller
-   inside a step machine yields before it asks anything else, and the driver's offer parks the flow to retire. */
-bool solve_url_sink(JSContext *ctx, JSValueConst arg);
 /* A sink write, named by the call path the page's code stood on when it handed the sink its value
    (JS_RunningCallPathHash). `frames` 0 is host time, which no page frame names. */
 typedef struct { int frames; uint64_t path; } SolveWriteSite;
@@ -163,6 +160,9 @@ SolveWriteSite solve_write_site_here(JSContext *ctx);
    itself, by the element's creation name. The sinks below are announced at it. */
 SolveWriteSite solve_write_site_of(JSContext *ctx, const lxb_dom_element_t *el, const char *attr);
 void solve_eval_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at);
+/* The URL a navigation takes (core/frame/navigation_url.h, its one caller). Answers true where the running candidate emitted its
+   measurement at this write, so its run ends here: a caller inside a step machine yields before it asks anything else, and the
+   driver's offer parks the flow to retire. */
 bool solve_url_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at);
 /* The JS-context sink at a program's compile: the text of a classic script the attacker's server writes
    (HTML §8.1.4.3 Creating scripts' create a classic script compiles it whole, so its context is a Script's

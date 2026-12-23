@@ -2649,6 +2649,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/routeclean.h"
 #include "fixture/inputtests.h"
 #include "fixture/inputpieces.h"
+#include "fixture/inputmaps.h"
+#include "fixture/inputreverse.h"
+#include "fixture/urlsinks.h"
+#include "fixture/selfnavigate.h"
 #include "fixture/routemessage.h"
 #include "fixture/routelater.h"
 #include "fixture/listraised.h"
@@ -4168,6 +4172,13 @@ TF_DOCS[] = {
     { "routeclean", HTML_ROUTECLEAN },
     { "inputtests", HTML_INPUTTESTS },
     { "inputpieces", HTML_INPUTPIECES },
+    { "inputmaps", HTML_INPUTMAPS },
+    { "inputreverse", HTML_INPUTREVERSE },
+    { "selfnavigate", HTML_SELFNAVIGATE },
+    { "urlbase", HTML_URLBASE },
+    { "urlframe", HTML_URLFRAME },
+    { "urlsvga", HTML_URLSVGA },
+    { "urlsvgscript", HTML_URLSVGSCRIPT },
     { "routemessage", HTML_ROUTEMESSAGE },
     { "routelater", HTML_ROUTELATER },
     { "listraised", HTML_LISTRAISED },
