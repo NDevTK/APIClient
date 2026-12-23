@@ -352,4 +352,8 @@ typedef enum {
 } ElementViewFragments;
 ElementViewFragments element_view_fragment_kind(lxb_dom_element_t *el);
 
+/* `Element.prototype.scrollIntoView` as a function of this realm's own, whatever the page did to that one. Called with no
+   argument it scrolls by "auto" to a "start" block and "nearest" inline position. OWNED. */
+JSValue element_view_scroll_into_view_function(JSContext *ctx);
+
 #endif

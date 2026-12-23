@@ -1083,6 +1083,12 @@ static const IdlStepDecl EV_SCROLL_INTO_VIEW_STEP = {
     EV_SIV_STEPS
 };
 
+JSValue element_view_scroll_into_view_function(JSContext *ctx)
+{
+    DCHECK(g_id_scroll_into_view >= 0, "scrollIntoView was asked for before element_view declared it");
+    return idl_step_function(ctx, "scrollIntoView", g_id_scroll_into_view);
+}
+
 /* ---- §6's `scrollWidth` and `scrollHeight` --------------------------------------------------------------- */
 
 /* Which scrolling area §6's `scrollWidth`/`scrollHeight` returns at, once steps 2 to 6 have not answered

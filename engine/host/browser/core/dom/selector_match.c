@@ -13,6 +13,7 @@
 #include "core/dom/node.h"
 #include "core/dom/selector_match.h"
 #include "core/dom/shadow_root.h"
+#include "core/frame/fragment_scroll.h"
 #include "core/fullscreen/fullscreen.h"
 #include "core/html/control_pseudo_class.h"
 #include "core/html/custom_elements.h"
@@ -151,7 +152,7 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET) {
         realm = node->owner_document != NULL
                     ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
-        return realm != NULL && document_target_element(realm) == node;
+        return realm != NULL && fragment_scroll_target(realm) == node;
     }
     if (id != LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL && id != LXB_CSS_SELECTOR_PSEUDO_CLASS_FULLSCREEN &&
         id != LXB_CSS_SELECTOR_PSEUDO_CLASS__WEBKIT_FULL_SCREEN)

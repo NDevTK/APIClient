@@ -19,6 +19,8 @@ void html_details_insertion_steps(JSContext *ctx, lxb_dom_element_t *el);
 void html_details_parser_attributes(JSContext *ctx, lxb_dom_node_t *n);
 void html_details_parsed(JSContext *ctx, lxb_dom_node_t *root);
 
+/* The ancestor revealing algorithm's step for a details element (HTML §4.11.1): opens it where it is closed. */
+void html_details_reveal(lxb_dom_element_t *details);
 /* §4.11.2's "a summary element is a summary for its parent details". */
 bool html_summary_is_for_parent_details(const lxb_dom_node_t *n);
 /* §4.11.2's activation behavior of summary elements, for a click whose event was targeted at `target` (NULL for
