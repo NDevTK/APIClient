@@ -16219,11 +16219,18 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_HOLD_YIELDED;
                 return 0;
             }
-            /* No clock move while a landed reply is held for the replay: replies are taken in order, so the next one's
-               landing brings no slot ahead of the held one's, and the arm below releases it at this clock, where this
-               path's own replay, whose record takes it at its cursor, takes it too. */
-            else if (pending_next_due(f->pending) > 0 && !(flow_pending_ready(f) && flow_reply_held(f)) &&
-                     (pending_next_due(f->pending) <= engine_reply_clock(f) || !pending_next_due_owed(f->pending))) {
+            /* Where a re-fire that left its record holds a landed reply and no timer is active, the clock does not
+               move: replies are taken in order, so the next one's landing brings no slot ahead of the held one's, and
+               the arm below releases it at this clock, where this path's own replay, whose record takes it at its
+               cursor, takes it too.
+               Named residual. Not covered: with a timer active the clock moves, and a reply released after that is
+               taken by the path's own replay before the move. Next diff builds: the release's reply clock in the
+               recipe. How its absence shows: a sold re-fire's replay meeting its parked series on another clock. */
+            else if (pending_next_due(f->pending) > 0 &&
+                     (pending_next_due(f->pending) <= engine_reply_clock(f) ||
+                      (!pending_next_due_owed(f->pending) &&
+                       (!flow_pending_ready(f) || !flow_reply_held(f) || flow_in_prefix(f) ||
+                        (g_timer_active_hook && g_timer_active_hook(ctx)))))) {
                 int64_t due = pending_next_due(f->pending), now = engine_reply_clock(f);
 
                 if (due > now) engine_reply_wait(f, due - now);
