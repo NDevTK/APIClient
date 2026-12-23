@@ -646,8 +646,8 @@ void css_cascade_pass_color_scheme_hold(const lxb_dom_node_t *doc, unsigned whic
     d->held |= 1u << which;
 }
 
-lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating,
-                                                  lxb_css_selector_pseudo_element_id_t id)
+lxb_dom_element_t *css_cascade_pass_scrollbar_part(lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id,
+                                                   uint32_t state)
 {
     CssCascadeRecord *r = cp_held();
     CpElement *slot = cp_slot(r, originating);
@@ -655,13 +655,20 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
     PseudoElement *pe;
 
     for (pe = slot->pseudo; pe != NULL; pe = pe->next)
-        if (pe->corresponding == NULL && pe->cell_first == NULL && pe->id == id) return lxb_dom_interface_element(&pe->element);
+        if (pe->corresponding == NULL && pe->cell_first == NULL && pe->id == id && pe->scrollbar_state == state)
+            return lxb_dom_interface_element(&pe->element);
     layout_job_commit_begin(&commit, NULL, NULL);
     pe = pseudo_element_create(originating, id);
     layout_job_commit_end(&commit);
+    pe->scrollbar_state = state;
     pe->next = slot->pseudo;
     slot->pseudo = pe;
     return lxb_dom_interface_element(&pe->element);
+}
+
+lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originating, lxb_css_selector_pseudo_element_id_t id)
+{
+    return css_cascade_pass_scrollbar_part(originating, id, 0);
 }
 
 lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent)

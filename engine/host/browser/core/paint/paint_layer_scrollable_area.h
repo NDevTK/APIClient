@@ -7,26 +7,37 @@
 
 #include <lexbor/dom/dom.h>
 
+#include "core/css/css_color.h"
 #include "core/css/css_length.h"
+#include "core/layout/custom_scrollbar.h"
 #include "core/paint/scrollbar_theme.h"
 
 /* One bar: its rectangle (x, y, width, height) in whole device pixels from the set's `at`; its parts, along it; and what
-   moves its thumb. `visible` is what the box shows, in CSS pixels. Without `shown` there is none. */
+   moves its thumb. `visible` is what the box shows, in CSS pixels, and `over` and `held` the parts the pointer is over and
+   holds. Without `shown` there is none. */
 typedef struct {
     bool           shown;
     int            frame[4];
     ScrollbarParts parts;
     ScrollbarThumb thumb;
     double         visible;
+    ScrollbarPart  over, held;
 } Scrollbar;
 
 /* `ratio` is the device pixels of a CSS one, and `at` where the border box begins in those of the coordinates it was given
-   in. `bar` holds the one along the bottom, then the one down the side; `corner` is what is between two of them, or beside
+   in; `color` the thumb's, which the arrows have too, the track's, and the thumb's or an arrow's under the pointer. `bar` holds the one along the bottom, then the one down
+   the side; `corner` is what is between two of them, or beside
    one of a box that is resized by it, with no width where there is none. */
 typedef struct {
     double    ratio, at[2];
+    CssColor  color[3];
     Scrollbar bar[2];
     int       corner[4];
+    /* Where the page's own rules draw them (core/layout/custom_scrollbar.h), whose styles are the entered layout job's: what each
+       is made of, and the corner's style or NULL. */
+    bool               custom;
+    CustomScrollbar    drawn[2];
+    lxb_dom_element_t *corner_style;
 } ScrollbarSet;
 
 /* The bars of scroll container `el`, whose border box is `box` in CSS pixels, or with NULL those of the window over `doc`, whose

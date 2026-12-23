@@ -122,8 +122,8 @@ static void es_box_open_viewport(lxb_dom_node_t *doc, JSContext *dctx, EsBox *b)
         bool vertical = (a == ES_Y);
 
         b->extent[a] = scroll_bars_window_extent_px(doc, vertical);
-        b->lo[a] = css_px(0.0);
-        b->hi[a] = b->extent[a];
+        b->lo[a] = scroll_bars_window_leading_px(doc, vertical);
+        b->hi[a] = css_px_add(b->lo[a], b->extent[a]);
         b->ending_at_hi[a] = scrolling_area_viewport_ending_edge_at_higher_coordinate(doc, vertical);
         b->cur[a] = viewport_window_scroll(dctx, vertical);
     }
