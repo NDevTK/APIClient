@@ -2626,6 +2626,7 @@ static uint64_t stand_fold(uint64_t h, uint64_t v) {
 /* Members the cold tier rebuilt with their parked counters, and of those that reached the parked stand series'
    move count, the ones whose series agreed and the ones whose series left it (flow.h's `resume_met`). Lifetime. */
 static long g_resume_armed, g_resume_met, g_resume_left;
+static long g_resume_ended;   /* flow.h's flow_resume_ended */
 
 void flow_resume_arm(Flow *f, const FlowPathCounters *parked, bool restored) {
     DCHECK(f != NULL && parked != NULL && !f->resume_armed && f->pc.stand_moves == 0 && f->pc.path_work == 0,
@@ -2661,6 +2662,8 @@ void flow_resume_stand(long *armed, long *met, long *left) {
     *met = g_resume_met;
     *left = g_resume_left;
 }
+
+long flow_resume_ended(void) { return g_resume_ended; }
 
 void flow_resume_standing(long *stubs, long *unmet) {
     DCHECK(stubs != NULL && unmet != NULL, "the resumed members standing were asked for with nowhere to put them");
@@ -2763,8 +2766,8 @@ void flow_stand_series(uint64_t *digest, int64_t *moves) {
    the count is a fact about the product at the drive's arrival, as the clock it is placed at is, and not about any
    executed prefix, so nothing on either drive's path could make them agree. */
 void flow_orphan_seen_restored(Flow *f) {
-    DCHECK(f != NULL && f->orphan && f->started && f->restore == NULL && !f->resume_armed && f->at != NULL,
-           "a drive count was restored on a member that is not a drive the cold tier is keeping");
+    DCHECK(f != NULL && (f->orphan || f->row) && f->started && f->restore == NULL && !f->resume_armed && f->at != NULL,
+           "a drive count was restored on a member that is neither a drive nor a drive row the cold tier is keeping");
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 
@@ -2775,6 +2778,25 @@ void flow_set_orphan_seen(Flow *f, int64_t seen) {
            "at its body — engine.c stands the drive at its body before it writes the count");
     f->orphan_seen = seen;
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
+}
+
+static int64_t g_drives_waiting;
+int64_t flow_drives_waiting(void) { return g_drives_waiting; }
+
+void flow_dispatch_due_set(Flow *f, int due) {
+    g_drives_waiting += due - f->dispatch_due;
+    f->dispatch_due = due;
+    DCHECK(g_drives_waiting >= 0, "more drives were dispatched than made");
+}
+
+bool flow_row_rank(Flow *f) {
+    const int64_t was = f->orphan_seen;
+
+    DCHECK((f->row & (FLOW_ROW_ACTS | FLOW_ROW_FRESH | FLOW_ROW_PAST)) && f->at != NULL,
+           "a world that is no drive row, or one with no choice left, was ranked as one");
+    f->orphan_seen = g_drives_waiting / FLOW_ROW_WAITING;
+    if (f->at->seen != f->orphan_seen) flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
+    return f->orphan_seen > was;
 }
 
 /* The other kind of quantity in the weight. flow_credit_emit is a ledger entry: it records that something was
@@ -3049,7 +3071,7 @@ static int flow_priced(const Flow *f) { return flow_assumed(f) + flow_against_en
 static int flow_observed_class(const Flow *f) {
     if (flow_in_prefix(f)) return f->resume_observed;
     return !flow_path_forced(f) && flow_priced(f) == 0 && !f->orphan && f->cand_src == NULL && f->user_acts_n == 0 &&
-           !f->path_peer_driven && !f->resume_stub;
+           !f->path_peer_driven && !f->resume_stub && !f->row;
 }
 
 int flow_observed(const Flow *f) { return flow_observed_class(f); }
@@ -3081,6 +3103,7 @@ static const char *flow_observed_left_why(const Flow *f) {
     if (f->cand_src) return "an @S candidate";
     if (f->user_acts_n) return "an act this tool performs";
     if (f->path_peer_driven) return "a peer's drive";
+    if (f->row) return "a drive row";
     return "a resume";
 }
 
@@ -4252,6 +4275,7 @@ static void flow_record_scalars_restart(Flow *f) {
                         .orphan_seated = f->orphan_seated, .orphan_seen = f->orphan_seen };
 
 #define FLOW_SCALAR_RESTART(type, name, least, greatest) f->name = (type)0;
+    flow_dispatch_due_set(f, 0);
     FLOW_RECORD_SCALARS(FLOW_SCALAR_RESTART)
 #undef FLOW_SCALAR_RESTART
     f->timers_at_step_end = -1;   /* flow_new's: no step has ended */
@@ -4531,9 +4555,10 @@ void flow_orphan_walk_end(JSContext *ctx, Flow *f) {
     JS_OrphanWalkFree(rt, f->orphan_kept);
     JS_OrphanTakerFree(rt, f->orphan_taker);
     JS_OrphanListFree(rt, f->orphan_list);
+    JS_OrphanListFree(rt, f->orphan_fresh);
     f->orphan_walk = f->orphan_kept = NULL;
     f->orphan_taker = NULL;
-    f->orphan_list = NULL;
+    f->orphan_list = f->orphan_fresh = NULL;
 }
 
 void flow_release_bulk(JSContext *ctx, Flow *f) {
@@ -10056,7 +10081,7 @@ Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why) {
 }
 
 bool flow_turn_yields(const Flow *held, const Flow *rival) {
-    return flow_weight(rival) - flow_weight(held) > FLOW_TURN_MARGIN;
+    return held->row || flow_weight(rival) - flow_weight(held) > FLOW_TURN_MARGIN;
 }
 
 /* Who the incumbent defends against: its own share's order with the incumbent taken out rather than seeded in, since
@@ -10122,6 +10147,8 @@ void flow_remove(JSContext *ctx, Flow *f) {
                !f->sx_in[SX_SHED] && !f->cx_wait.filed,
            "a flow was removed still filed in the written stubs' record index or the pager's index — its entries "
            "would dangle");
+    flow_dispatch_due_set(f, 0);
+    g_resume_ended += f->resume_armed && !f->resume_met && (f->cand_measured || f->delivery_contradicted);
     DCHECK(f->delta == NULL && f->dom == NULL && f->dom_base == NULL,
            "a flow was removed with its COW state still attached — flow_finish unapplies the heap delta and the DOM "
            "head before they can be freed");

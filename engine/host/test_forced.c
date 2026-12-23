@@ -2504,6 +2504,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
+#include "fixture/driverow.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -3366,6 +3367,7 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
+    { "driverow", HTML_DRIVEROW },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -22193,7 +22195,8 @@ int main(int argc, char **argv) {
        is not asked, which is no verdict on the revision. */
     int rs_unrunnable = resumed_doc && !g_cr.refused && g_cr.flows + g_cr.cands > 0 && flow_picks_lifetime() == 0;
     /* A session that drains between two of the hook's samples has asked its question of every member without a
-       moment: each armed member met its series, so it answers as the moment would have. */
+       moment: each armed member met its series, or is a search retired with its question answered, so it answers as
+       the moment would have. */
 
     if (resumed_doc) flow_resume_stand(&rs_armed, &rs_met, &rs_left);
     if (resumed_doc && g_resumed_doc_moment) {
@@ -22209,16 +22212,16 @@ int main(int argc, char **argv) {
     /* A session told where to park states whether it parked there; its rows are the whole run's to answer. */
     h_ok = lifecycle ? 1
          : g_park_at_events ? engine_frontier_paged()
-         : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 &&
-                                           (g_resumed_doc_moment || rs_met == rs_armed))
+         : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_met > 0 && rs_left == 0 &&
+                                           (g_resumed_doc_moment || rs_met + flow_resume_ended() == rs_armed))
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
     if (lifecycle || resumed_doc || g_park_at_events) unasked[0] = 0;
     if (g_park_at_events && !h_ok)
         snprintf(unanswered, sizeof unanswered, "park-at-events (the document drained at %ld events, before %ld)",
                  engine_sched_events(), g_park_at_events);
     if (resumed_doc && !h_ok)
-        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, moment %d)",
-                 g_cr.refused, rs_armed, rs_met, rs_left, g_resumed_doc_moment);
+        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, ended %ld, "
+                 "moment %d)", g_cr.refused, rs_armed, rs_met, rs_left, flow_resume_ended(), g_resumed_doc_moment);
 
     /* The PASS sentence names what this invocation measured: a cold session runs none of the @H/@S rows. */
     /* Three outcomes. NOT ASKED: every row this host could put was answered and the named rows could not be put
