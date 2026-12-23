@@ -724,7 +724,8 @@ static bool fis_sizes_steps(lxb_dom_element_t *el, IntrinsicSizeWalk *w)
 
     /* §4's child list as both of the read's walks enumerate it (`fis_main_sizes`, `fis_cross_sizes`): each
        reads an element item's inline sizes and a text sequence's run, so one walk asks for both. A multi-line
-       column container's lines, where there may be several, also read every item's block size (`fis_line_items`), asked here too. */
+       column container's lines, where there may be several, also read every item's block size (`fis_line_items`), asked here
+       too. */
     column_lines = flex_container_main_axis(el) == FLEX_MAIN_AXIS_BLOCK && flex_container_is_multi_line(el) &&
                    fis_column_breaks(el);
     /* The walk reads the whole child sequence, a text child's §4 text sequence past its next sibling included,
