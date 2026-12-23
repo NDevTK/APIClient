@@ -11,6 +11,7 @@
 #include "check.h"
 #include "core/dom/document.h"
 #include "core/frame/location.h"
+#include "core/frame/window_proxy.h"
 #include "core/json_buf.h"
 #include "core/loader/cookie_jar.h"
 #include "core/url/url.h"
@@ -169,9 +170,19 @@ static void attack_input_check(void *ud, const char *kind, const char *name)
     CHECK(*what, "attack: OOM naming an input no step sets");
 }
 
+/* The address the attacker opens to reach `ctx`'s document: the one the traversable was opened at, not that of a document
+   the run navigated it to, which the recorded acts reach. Borrowed. */
+static const char *attack_opened_address(JSContext *ctx)
+{
+    JSContext *window = attacker_window_opened(ctx);
+    const char *opened = window_proxy_opened_address(document_window_proxy(window));
+
+    return opened ? opened : document_creation_url(window);
+}
+
 const char *attack_unstated(JSContext *ctx, const Flow *f, const char *root, char **what)
 {
-    const char *answered = document_creation_url(attacker_window_opened(ctx)), *colon = strchr(answered, ':');
+    const char *answered = attack_opened_address(ctx), *colon = strchr(answered, ':');
     char *scheme;
     bool opens;
 
@@ -195,9 +206,7 @@ const char *attack_unstated(JSContext *ctx, const Flow *f, const char *root, cha
 char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
 {
     JsonBuf b = { 0 };
-    /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
-       answered, and a page that rewrote its URL before the fire rewrote it after that open. */
-    const char *answered = document_creation_url(attacker_window_opened(ctx));
+    const char *answered = attack_opened_address(ctx);
     AttackOpen o = { .address = reclaim_strdup(answered), .answered = answered };
     char *out;
 

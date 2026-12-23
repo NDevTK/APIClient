@@ -143,6 +143,7 @@ extern WfqCensus g_probe_frontier;
    and whether one named FIXTURE_DECLARED_ROUTE stating `derived`; and document loads asked for a cross-site
    address. Kept for every document, since the drain asserts each declaration's grammar. */
 extern int g_seed_route_derived;
+extern int g_seed_second_page;   /* the page `secondpage` navigates to was declared (fixture/secondpage.h) */
 extern int g_seed_declarations;
 extern int g_docfetch_cross_site;
 /* The DOM walk charged when the engine run began (THREAD_WORK_DOM_WALK). */

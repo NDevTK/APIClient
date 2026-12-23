@@ -1067,5 +1067,11 @@ bool window_proxy_created_by_web_content(JSValueConst proxy);
    top-level traversable a peer created, made once while rooting it (navigable_root_opener). */
 bool window_proxy_opened_by_page(JSValueConst proxy);
 void window_proxy_set_opened_by_page(JSValueConst proxy);
+/* States that a document at `url` is made in `proxy`, and answers whether it is the one an attack opens: the first of this
+   agent's one top-level traversable that no page opened. One attack opens one address, so a document the run navigates to
+   later, there or in another traversable, is never it. */
+bool window_proxy_attacker_opens(JSValueConst proxy, const char *url);
+/* The address an attack opens `proxy` at, or NULL for a navigable it does not open. Borrowed for the agent's life. */
+const char *window_proxy_opened_address(JSValueConst proxy);
 
 #endif

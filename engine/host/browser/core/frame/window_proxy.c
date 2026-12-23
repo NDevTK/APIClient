@@ -212,6 +212,9 @@ typedef struct {
     const char *creator_base_url;
     /* HTML §7.3.2.1's referrer of the initial about:blank: its creator's URL, or NULL with no creator. */
     const char *creator_url;
+    /* The address the attacker opens this top-level traversable at: its first document's, and NULL for every other
+       navigable (window_proxy_attacker_opens). Written once, before a flow runs. Interned. */
+    const char *opened_address;
     /* §7.1.5's determine the creation sandboxing flags for this navigable, taken at creation for `creator_policy`'s
        reason: §7.3.2.1 hands this set to the initial about:blank Document as its active sandboxing flag set, and
        the realm that lazily materializes that Document need not be its creator's. A creation fact like
@@ -682,6 +685,7 @@ static const CowRecordName PROXY_NAMES[] = {
     WP_CSTR(creator_policy.referrer_policy),
     WP_CSTR(creator_base_url),
     WP_CSTR(creator_url),
+    WP_CSTR(opened_address),
     WP_CSTR(top_level_url),
     WP_NAME(top_level_origin, proxy_name_top_level_origin, proxy_unname_top_level_origin),
 };
@@ -1385,6 +1389,29 @@ void window_proxy_set_opened_by_page(JSValueConst proxy)
            "a navigable was stated as opened by a page after it had an opener or a parent — the host states it once, "
            "when it roots a top-level traversable a peer's window open steps created");
     p->opened_by_page = 1;
+}
+
+const char *window_proxy_opened_address(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "something that is not a WindowProxy was asked which address the attacker opens it at");
+    return p->opened_address;
+}
+
+bool window_proxy_attacker_opens(JSValueConst proxy, const char *url)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL && url != NULL && *url, "a navigable's first document was stated with no navigable or no address");
+    if (p->opened_address || p->opened_by_page || !window_proxy_is_top_level(proxy)) return false;
+    for (int i = 0; i < g_live_navs_n; i++) {
+        const ProxyData *other = nav_row_gone(g_live_navs[i]) ? NULL : JS_GetOpaque(g_live_navs[i], g_proxy_class);
+
+        if (other && proxy_of_this_timeline(other) && other->opened_address) return false;
+    }
+    proxy_for_write(proxy)->opened_address = proxy_intern(url);
+    return true;
 }
 
 /* The self proxy's realm is the one asking and is already built, so nothing is materialized. Its own step because
@@ -4752,6 +4779,7 @@ static const JSRecordField PROXY_FIELDS[] = {
     WP_INTERNED(creator_policy.referrer_policy),
     WP_INTERNED(creator_base_url),
     WP_INTERNED(creator_url),
+    WP_INTERNED(opened_address),
     WP_INTERNED(top_level_url),
 };
 #undef WP_INTERNED
