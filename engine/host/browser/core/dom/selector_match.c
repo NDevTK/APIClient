@@ -795,17 +795,24 @@ bool selector_match_in(lxb_dom_node_t *node, const SelectorTree *in, const lxb_c
 {
     bool hit;
 
-    DCHECK(g_arena->tree_root == NULL && g_arena->shadow_host == NULL && g_arena->slotted == NULL,
+    DCHECK(g_arena->tree_root == NULL && g_arena->shadow_host == NULL && g_arena->slotted == NULL && g_arena->part == NULL,
            "a selector was matched in a tree that is not its element's own inside another match");
-    DCHECK((in->tree_root != NULL) + in->as_host + (in->slotted != NULL) <= 1,
-           "an element was matched as more than one of an instance, a shadow host and a slot");
+    DCHECK((in->tree_root != NULL) + in->as_host + (in->slotted != NULL) + (in->part != NULL) <= 1 &&
+               (in->part != NULL) == (in->part_names != NULL),
+           "an element was matched as more than one of an instance, a shadow host, a slot and a part's host");
     g_arena->tree_root = in->tree_root;
     g_arena->shadow_host = in->as_host ? node : NULL;
     g_arena->slotted = in->slotted;
+    g_arena->part = in->part;
+    g_arena->part_host = in->part != NULL ? node : NULL;
+    g_arena->part_names = (const lxb_char_t *)in->part_names;
     hit = selector_match_pseudo_element(node, NULL, list, pseudo, out_spec, out_undet);
     g_arena->tree_root = NULL;
     g_arena->shadow_host = NULL;
     g_arena->slotted = NULL;
+    g_arena->part = NULL;
+    g_arena->part_host = NULL;
+    g_arena->part_names = NULL;
     return hit;
 }
 

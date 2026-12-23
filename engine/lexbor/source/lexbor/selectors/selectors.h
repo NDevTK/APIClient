@@ -287,6 +287,12 @@ struct lxb_selectors {
     /* The element a ::slotted() is asked about, whose slot is the node matched; NULL for every other match. */
     lxb_dom_node_t           *slotted;
 
+    /* The element a ::part() is asked about, the host the subject compound names it through, which is the node matched, and
+       the names it is exposed under in the host's tree, between white space; NULL for every other match. */
+    lxb_dom_node_t           *part;
+    const lxb_dom_node_t     *part_host;
+    const lxb_char_t         *part_names;
+
     lxb_selectors_opt_t      options;
     lxb_status_t             status;
 
