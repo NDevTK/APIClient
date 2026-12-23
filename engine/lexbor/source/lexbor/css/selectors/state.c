@@ -1553,14 +1553,23 @@ static const lxb_css_selectors_pseudo_element_data_t lxb_css_selectors_state_pse
     .sub = LXB_CSS_SELECTOR_SUB_SLOTTED
 };
 
+/* css-shadow-parts-1 §3.1 "Selecting Parts": any pseudo-class or pseudo-element but the structural ones may follow ::part(),
+   which stands for an element. */
+static const lxb_css_selectors_pseudo_element_data_t lxb_css_selectors_state_pseudo_part = {
+    .follow = LXB_CSS_SELECTOR_FOLLOW_LOGICAL | LXB_CSS_SELECTOR_FOLLOW_USER_ACTION | LXB_CSS_SELECTOR_FOLLOW_ELEMENT_BACKED,
+    .sub = LXB_CSS_SELECTOR_SUB_PART
+};
+
 /* The table row of the pseudo-element `scope`, which pseudo_scope answered. */
 static const lxb_css_selectors_pseudo_element_data_t *
 lxb_css_selectors_state_pseudo_data(const lxb_css_selector_t *scope)
 {
     if (scope->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION) {
-        DCHECK(scope->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_SLOTTED,
-               "a functional pseudo-element other than ::slotted() originated a selector: give it a row of its own");
-        return &lxb_css_selectors_state_pseudo_slotted;
+        DCHECK(scope->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_SLOTTED
+               || scope->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_PART,
+               "a functional pseudo-element other than ::slotted() and ::part() originated a selector: give it a row");
+        return scope->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_PART
+               ? &lxb_css_selectors_state_pseudo_part : &lxb_css_selectors_state_pseudo_slotted;
     }
 
     return lxb_css_selector_pseudo_element_by_id(scope->u.pseudo.type);

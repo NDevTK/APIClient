@@ -153,7 +153,9 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
    `as_host`: `node` is the shadow host of the tree, featureless there but for :host, :host() and :host-context()
    (css-shadow-1 §3.2.2).
    `slotted`: `node` is a slot of the tree, and the element asked about is this one, which ::slotted() of it stands for
-   (css-shadow-1 §3.2.4). At most one is given.
+   (css-shadow-1 §3.2.4).
+   `part`: `node` is a shadow host of the tree, and the element asked about is this one, inside it, which ::part() of the
+   host names by one of `part_names`, a white-space-separated list (css-shadow-parts-1 §3.1). At most one is given.
    Named residual. Not covered: a structural pseudo-class of an instance's root itself, which reads its siblings in the
    document. Next diff: those tests asked of the tree's root. Absence shows as `:first-child` missing on a referenced element
    that is not one. */
@@ -161,6 +163,8 @@ typedef struct {
     const lxb_dom_node_t *tree_root;
     bool                  as_host;
     lxb_dom_node_t       *slotted;
+    lxb_dom_node_t       *part;
+    const char           *part_names;
 } SelectorTree;
 bool selector_match_in(lxb_dom_node_t *node, const SelectorTree *in, const lxb_css_selector_list_t *list,
                        lxb_css_selector_pseudo_element_id_t pseudo, lxb_css_selector_specificity_t *out_spec,

@@ -1566,6 +1566,12 @@ static bool
 lxb_selectors_slotted(lxb_selectors_t *selectors, const lxb_css_selector_t *selector,
                       lxb_dom_node_t *node);
 
+static bool
+lxb_selectors_follows_part(const lxb_css_selector_t *selector);
+
+static bool
+lxb_selectors_part(const lexbor_str_t *want, const lxb_char_t *names);
+
 static lxb_selectors_nested_t *
 lxb_selectors_nested_make(lxb_selectors_t *selectors, lxb_dom_node_t *node,
                           lxb_css_selector_t *selector, bool forward);
@@ -1586,6 +1592,9 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
     lexbor_str_t host_value;
     lxb_selectors_predicate_t class_pred;
     const lexbor_str_t *host_trg;
+    lxb_dom_node_t *asked = node;
+    const lxb_selectors_nested_t *scope = selectors->current;
+    bool matched;
 
     /* Selectors 4 §8.4: "A virtual scoping root is featureless and cannot be the subject of the selector." The
        ancestor walks hand a non-element here only when it is the scoping root, so the only simple selector it
@@ -1600,6 +1609,10 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
 
     if (node == selectors->shadow_host && !selectors->current->plain) {
         return lxb_selectors_match_host(selectors, entry->selector, node);
+    }
+
+    if (node == selectors->part_host && lxb_selectors_follows_part(entry->selector)) {
+        node = selectors->part;
     }
 
     switch (entry->selector->type) {
@@ -1650,12 +1663,29 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
             return lxb_selectors_pseudo_class(selectors, entry->selector, node);
 
         case LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS_FUNCTION:
-            return lxb_selectors_pseudo_class_function(selectors,
-                                                       entry->selector, node);
+            matched = lxb_selectors_pseudo_class_function(selectors,
+                                                          entry->selector, node);
+
+            /* The list is asked of the part, and the rest of the compound, after it, of the host. */
+            if (asked != node) {
+                entry->node = asked;
+
+                if (selectors->current != scope) {
+                    selectors->current->start = node;
+                }
+            }
+
+            return matched;
+
         case LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT:
             return lxb_selectors_pseudo_element(selectors, entry->selector);
 
         case LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION:
+            if (entry->selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_PART) {
+                return node == selectors->part_host
+                       && lxb_selectors_part(entry->selector->u.pseudo.data, selectors->part_names);
+            }
+
             return lxb_selectors_slotted(selectors, entry->selector, node);
 
         /* CSS Nesting 1 §4: "When used in any other context, it represents the same elements as :scope in that
@@ -1668,6 +1698,63 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
     }
 
     return false;
+}
+
+/* Whether a ::part() stands before `selector` in its compound, which is then asked of the part. */
+static bool
+lxb_selectors_follows_part(const lxb_css_selector_t *selector)
+{
+    while (selector->combinator == LXB_CSS_SELECTOR_COMBINATOR_CLOSE && selector->prev != NULL) {
+        selector = selector->prev;
+
+        if (selector->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION
+            && selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_PART)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/* css-shadow-parts-1 3.1 Selecting Parts: whether every name of the argument `want` is one of `names`. */
+static bool
+lxb_selectors_part(const lexbor_str_t *want, const lxb_char_t *names)
+{
+    size_t at, from;
+    const lxb_char_t *p, *begin;
+
+    if (want == NULL || names == NULL) {
+        return false;
+    }
+
+    for (at = from = 0; at <= want->length; at++) {
+        if (at != want->length && want->data[at] != ' ') {
+            continue;
+        }
+
+        for (p = begin = names;; p++) {
+            if (*p != '\0' && !lexbor_utils_whitespace(*p, ==, ||)) {
+                continue;
+            }
+
+            if ((size_t) (p - begin) == at - from
+                && memcmp(begin, want->data + from, at - from) == 0)
+            {
+                break;
+            }
+
+            if (*p == '\0') {
+                return false;
+            }
+
+            begin = p + 1;
+        }
+
+        from = at + 1;
+    }
+
+    return true;
 }
 
 /* css-shadow-1 3.2.4 Selecting Slot-Assigned Content: at the slot, whether the element asked about matches the argument

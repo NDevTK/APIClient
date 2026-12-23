@@ -53,8 +53,9 @@ typedef struct {
 
 typedef struct CssMatchResult CssMatchResult;
 
-/* An open result for `el` over `n` scopes, copied, the first of its own tree and the rest from the outermost tree in
-   (css-cascade-5 §6.1's Context). The sheet sets outlive the result. */
+/* An open result for `el` over `n` scopes, copied with their part names: the first of its own tree, the rest from the outermost
+   tree in, and then those of the trees outside its own that ::part() reaches it from, the nearest first (css-cascade-5 §6.1's
+   Context). The sheet sets outlive the result. */
 CssMatchResult *css_match_result_create(lxb_dom_element_t *el, const CssMatchScope *scopes, uint32_t n);
 void css_match_result_free(CssMatchResult *m);
 
