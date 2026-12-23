@@ -12,6 +12,7 @@
 #include "core/fonts/font_data.h"
 #include "core/fonts/installed_font.h"
 #include "core/fonts/open_type_metrics.h"
+#include "core/layout/layout_job.h"
 
 /* Each face's two environment facts, CSS 2.1 §10.8.1's `A` and `D` (core/css/css_length.h's rows). */
 static const struct { CssEnvFact ascent, descent, line_gap; } FONT_METRICS_FACT[INSTALLED_FONT_COUNT] = {
@@ -67,11 +68,16 @@ double font_metrics_x_height_em(FontId font)
     const OpenTypeMetrics *face = font_data_metrics(font);
     hb_glyph_extents_t extents;
     hb_codepoint_t glyph;
+    LayoutJobCommit commit;
+    bool measured;
 
     if (face->has_os2 && face->os2_x_height != 0) return (double)face->os2_x_height / face->units_per_em;
-    if (hb_font_get_nominal_glyph(font_data_harfbuzz(font), 'x', &glyph) &&
-        hb_font_get_glyph_extents(font_data_harfbuzz(font), glyph, &extents) && extents.y_bearing > 0)
-        return (double)extents.y_bearing / face->units_per_em;
+    /* HarfBuzz keeps a face's tables as it first reads them, which outlive a layout job. */
+    layout_job_commit_begin(&commit, NULL, NULL);
+    measured = hb_font_get_nominal_glyph(font_data_harfbuzz(font), 'x', &glyph) &&
+               hb_font_get_glyph_extents(font_data_harfbuzz(font), glyph, &extents) && extents.y_bearing > 0;
+    layout_job_commit_end(&commit);
+    if (measured) return (double)extents.y_bearing / face->units_per_em;
     return font_metrics_ascent_em(font) * 0.56;
 }
 

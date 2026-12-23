@@ -69,6 +69,7 @@ QJS_EXPORT void qjs_person_command(const char *command);
 QJS_EXPORT void qjs_watch_proof(const char *marker);
 QJS_EXPORT void qjs_seat_history_entry(const char *record);
 QJS_EXPORT void qjs_set_seen(const char *differs);
+QJS_EXPORT void qjs_set_readers(const char *lines);
 /* The person pressed or released a key in the presenting window (main.c). */
 QJS_EXPORT void qjs_person_key(int pressed, const char *key, const char *code, const char *text, int location,
                                int key_code, int modifiers, int repeat);

@@ -56,11 +56,8 @@
    holds the unknown's own EXAMPLE where it has one and the span says the bytes are unknown — and this is that
    record, read back out through the ordinary element read at the one moment the host still holds the page's
    view.
-   NOTHING HERE DECODES AND NOTHING BRANCHES ON A PROTOCOL. The page's own serializer ran with the real field
-   names and the real values in its hands and wrote the bytes itself, so a span saying that bytes 17 to 23 of
-   the payload are the value which entered at the page's own query string is an OBSERVATION of that run —
-   which is why it answers for an encoding this engine has never heard of, and why a wire decoder keyed on a
-   MIME pattern is the recognizer §Architecture bans rather than a second way of getting the same answer.
+   Nothing here decodes: the page's own serializer wrote the bytes, so a span is an observation of that run and holds for
+   an encoding this engine has no reader for. solver/body_wire.h reads the ones it has, off the stated content type.
    `known` says whether the block's bytes there are the unknown's example: §10.4.5.18 writes none for an unknown
    that has none, and a consumer must be able to tell such a byte from one the run computed.
    `shape` IS NEVER NULL — a live concolic always has one (solver/concolic.c mints it with the value) — so the
@@ -71,8 +68,11 @@ typedef struct {
     size_t len;        /* bytes covered — the element's width */
     char  *shape;      /* the unknown's display shape; never NULL */
     bool   known;      /* the bytes are the unknown's example; false where nobody wrote them */
+    bool   text;       /* they are the whole UTF-8 encoding of it, and `shape` and `ident` are its own */
     char  *root;       /* the unknown's delivery root (solver/concolic.h's concolic_root_c), or NULL for none */
     char  *ident;      /* the unknown's identity (concolic_ident_c), or NULL for none or a coalesced row */
+    char  *read;       /* the member read it is computed from (concolic_read_c), or NULL for none */
+    char  *member;     /* that member's name (concolic_read_name_c), or NULL for none */
 } BodySpan;
 
 /* `spancap` IS THE SPAN ARRAY'S STORAGE, BESIDE THE `nspan` THAT IS ITS CONTENT, and the pair exists because

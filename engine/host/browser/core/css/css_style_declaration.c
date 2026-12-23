@@ -948,6 +948,8 @@ static bool cssd_undef_is_declaration(const char *name, const char *value)
        the revert-rule keyword", so which CSS-wide keywords survive its parse depends on which properties it
        happens to type — a wrong answer per property rather than a missing capability. */
     if (css_wide_keyword(value)) return true;
+    /* A keyword of Chrome's that lexbor's grammar of the property has not. */
+    if (css_shorthand_is_own_keyword(name, value)) return true;
     /* css-values-5: "If a property value contains one or more arbitrary substitution functions, and all of
        those functions are themselves syntactically valid according to their argument grammars, THE ENTIRE
        VALUE'S GRAMMAR MUST BE ASSUMED TO BE VALID AT PARSE TIME." That is the same question the two arms

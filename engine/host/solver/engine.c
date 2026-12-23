@@ -49,6 +49,7 @@
 #include "solver/compose.h"
 #include "solver/delivery_compose.h"   /* the delivery a flow composes as its first work */
 #include "core/frame/javascript_url.h"   /* a javascript: navigation's checks and its null arm */
+#include "solver/state_chain.h"      /* the pages that use what this one stores */
 #include "core/frame/open_again.h"   /* the attacker opening the page again */
 #include "solver/request_observe.h"
 #include "solver/post_index.h"
@@ -4246,15 +4247,14 @@ static void deliver_take_marks(Flow *f, EngineArrival m)
 
 /* Whether entry `i` of the routed records on `f` (switched in), the earliest-due that has come, may be delivered now: once the flow's reply clock has reached
    its due point (engine_route), as a network answer lands, and a replaying flow's record has reached where it took
-   the delivery; on an arm of a snapshot, once its replay has reached where its frozen path delivered it, which that
-   path did at or past the due point. Both halves of the record's say are source_cut_delivery_ready's. */
+   the delivery, on an arm of a snapshot where its frozen path did. Both halves of the record's say are source_cut_delivery_ready's. */
 static int flow_deliver_ready(JSContext *ctx, const Flow *f, int i)
 {
     JSValue entry, rv, ov;
     const char *record, *origin;
     int ready;
 
-    if (!f->hold_on && flow_deliver_due(f, i) > engine_reply_clock(f)) return 0;
+    if (flow_deliver_due(f, i) > engine_reply_clock(f)) return 0;
     entry = flow_deliver_entry(f, i);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
     ov = JS_GetPropertyUint32(ctx, entry, 1);
@@ -4364,8 +4364,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     CHECK(record != NULL && origin != NULL,
           "engine: OOM reading a routed delivery off its queue — a record that cannot be read is a peer's "
           "message this document never receives");
-    /* A held replay delivers where its recorded path did, which took it at or past its due point: a path that
-       waited for it there moved its reply clock to the point (the ROUTED_CLOCK_MOVE rung), so the replay does. */
+    /* A record given up to with nothing else to run is taken at or past its due point too. */
     if (f->hold_on && came.due > engine_reply_clock(f)) engine_reply_wait(f, came.due - engine_reply_clock(f));
     /* Where this timeline's path took it, which an arm replaying the path waits for (solver/source_cut.h). */
     source_cut_note_delivery(record, origin, came);
@@ -4916,7 +4915,7 @@ static int flow_perform_clock_owed(const Flow *f)
     at = f->op_at[f->op_done];
     return at > engine_reply_clock(f) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
-           (f->hold_on || routed_due(f) > at) &&
+           routed_due(f) > at &&
            (join_point(f) < 0 || join_point(f) > at) && perform_head_due(f) > at &&
            !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
 }
@@ -4931,7 +4930,7 @@ static int flow_perform_head_clock_owed(const Flow *f)
     return at != INT64_MAX && at > engine_reply_clock(f) && !flow_replays(f) &&
            (f->op_done >= f->op_log_n || f->op_at[f->op_done] > at) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
-           (f->hold_on || routed_due(f) > at) &&
+           routed_due(f) > at &&
            (join_point(f) < 0 || join_point(f) > at);
 }
 
@@ -11070,6 +11069,68 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
 }
 
 
+/* The attacker's page opens `address`, another page of this origin that uses what this path's code stored from the attacker's
+   input (state_chain.h), in a new window or in the one it opened: the act's envelope, owned. */
+static char *open_reader_act(const char *address, const char *seen, bool window) {
+    JsonBuf b = { 0 };
+    char *s;
+
+    json_buf_raw(&b, "{\"kind\":\"open\",\"target\":\"address\",\"type\":\"open\",\"address\":");
+    json_buf_str(&b, address);
+    json_buf_raw(&b, window ? ",\"window\":\"same\"" : ",\"window\":\"new\",\"activation\":\"attacker-page\"");
+    attack_seen_not_asked(&b, seen);
+    json_buf_raw(&b, "}");
+    s = json_buf_take(&b);
+    CHECK(s, "engine: OOM spelling a reader's open");
+    return s;
+}
+/* `f` performs the open of `address`, whose server answers by the headers `seen`, after its first `at` drives: with it as
+   the next frame, unless `f` was assembled on that frame (`framed`). */
+static void open_reader_begin(JSContext *ctx, Flow *f, const char *address, const char *seen, bool window, int at,
+                              bool framed) {
+    JsonBuf b = { 0 };
+    char *detail;
+
+    json_buf_raw(&b, "{\"address\":"); json_buf_str(&b, address);
+    json_buf_raw(&b, window ? ",\"sameWindow\":true}" : ",\"sameWindow\":false}");
+    detail = json_buf_take(&b);
+    CHECK(detail, "engine: OOM recording a reader's open");
+    act_record(f, ctx, "attacker", "open-page", NULL, "window", detail);
+    free(detail);
+    flow_attacker_act_push(f, open_reader_act(address, seen, window), at);
+    if (!framed) flow_install_base(f, ctx, open_reader_flow(ctx, address, window));
+}
+
+/* The next page of the zone's that reads what this path stored: a two-armed choice as engine_open_again's, asked once a path
+   for each reader. Returns 1 when it was asked. */
+#define OPEN_READER_WHY "(the attacker opens a page of the site that uses what this one stored)"
+static int engine_open_reader(JSContext *ctx, Flow *f) {
+    const StateReader *r;
+    void *dblob;
+    uint64_t key;
+    bool window;
+    int arm, at;
+
+    if (!g_sess_forking || solve_refire_recipe(f) || !document_fully_active(ctx) || !open_again_available(ctx)) return 0;
+    DCHECK(flow_running() == f && flow_frame(f) == NULL, "a reader's page was offered inside a task of its flow");
+    if ((r = state_chain_reader_next(f, &key, &window)) == NULL) return 0;   /* taken off, so both arms are asked once */
+    if (f->cand_src && !decide_arrival_held(OPEN_READER_WHY, key)) return 0;   /* its recorded path was not asked */
+    engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_OPEN_AGAIN);
+    at = flow_drives_called(f);
+    arm = decide_fork_arrival(OPEN_READER_WHY, key, &dblob);
+    if (arm == 1) {   /* a replay whose recorded path opened it: this flow is that arm */
+        DCHECK(dblob == NULL, "a recorded open handed back a sibling's decision state");
+        open_reader_begin(ctx, f, r->address, r->seen, window, at, false);
+    } else if (dblob != NULL) {
+        MintCount *const mark = concolic_mint_mark();
+        JSValue *base = open_reader_flow(ctx, r->address, window);
+
+        open_reader_begin(ctx, engine_act_arm_assemble_at(ctx, f, base, dblob, mark, __LINE__), r->address, r->seen, window,
+                          at, true);
+    }
+    return 1;
+}
+
 /* The attacker opens this page's address again in a new window (core/frame/open_again.h): a second load of the
  * page that reads what the first load left in the user agent's local shed, cookie jar and IndexedDB, which is
  * how a value the first load stored from an attacker source reaches code the second load runs. Whether it
@@ -11092,7 +11153,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     if (solve_refire_recipe(f)) return 0;
     /* The act's precondition, not a dedup: without a change of user-agent-wide state since the question was
        last asked, a second load is the first load again. */
-    if (!f->persist_wrote) return 0;
+    if (!f->persist_wrote || state_chain_readers()) return 0;   /* an instance told its readers goes on to them alone */
     DCHECK(flow_running() == f && flow_frame(f) == NULL,
            "the page was opened again for a flow that is not running, or with a frame live — it is modelled only "
            "at a task boundary of the running flow");
@@ -11397,7 +11458,7 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     /* An unload prompt's answer is taken at the prompt (core/frame/document_lifecycle.c), the person's from the
        zone and the tool's where its recipe's `Q` entry answers the fork, so its entry waits for the prompt. */
     if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
-    if (attacker ? strcmp(a->kind, "open")
+    if (attacker ? strcmp(a->kind, "open") && strcmp(a->kind, "open-page")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request") && strcmp(a->kind, "click")
                  : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "command") && strcmp(a->kind, "navigate") &&
                        strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
@@ -11463,6 +11524,23 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         char *act;
 
         if (!document_fully_active(doc) || !open_again_available(doc)) return STEP_UNIT_NONE;
+        if (!strcmp(a->kind, "open-page")) {
+            const char *address;
+            JSValue v;
+            bool window;
+
+            detail = JS_ParseJSON(doc, a->detail, strlen(a->detail), "<recorded open>");
+            CHECK(!JS_IsException(detail), "engine: a recorded open's detail is no JSON object");
+            address = JS_ToCString(doc, v = JS_GetPropertyStr(doc, detail, "address"));
+            JS_FreeValue(doc, v);
+            window = JS_VALUE_GET_BOOL(v = JS_GetPropertyStr(doc, detail, "sameWindow"));
+            JS_FreeValue(doc, v);
+            JS_FreeValue(doc, detail);
+            CHECK(address && *address, "engine: a recorded open names no page");
+            open_reader_begin(doc, f, address, state_chain_seen(address), window, at, false);
+            JS_FreeCString(doc, address);
+            return STEP_UNIT_OPEN_AGAIN;
+        }
         act = strdup(OPEN_AGAIN_ACT);
         CHECK(act, "engine: OOM spelling an open act");
         flow_attacker_act_push(f, act, at);
@@ -11945,7 +12023,7 @@ static StepUnit engine_row_act(JSContext *ctx, Flow *f) {
     if (!f->act_walk) {
         unit = engine_user_scroll(doc, f) ? STEP_UNIT_USER_SCROLL
              : engine_close_request_fork(doc, f) ? STEP_UNIT_CLOSE_REQUEST
-             : engine_open_again(doc, f) ? STEP_UNIT_OPEN_AGAIN : STEP_UNIT_NONE;
+             : engine_open_reader(doc, f) || engine_open_again(doc, f) ? STEP_UNIT_OPEN_AGAIN : STEP_UNIT_NONE;
         if (unit != STEP_UNIT_NONE) {
             if (flow_frame(f) != NULL) engine_row_ends(f);   /* the row's replay is the act it made */
             else engine_row_took(f, /*seed*/ false);
@@ -12542,7 +12620,7 @@ static int flow_join_clock_owed(const Flow *f)
     if (!doc || !join_seed_of(doc)) return 0;
     return at > engine_reply_clock(f) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
-           (f->hold_on || routed_due(f) > at) &&
+           routed_due(f) > at &&
            !decide_arrival_ahead(JOIN_TAKEN, join_what(doc));
 }
 
@@ -16163,8 +16241,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                timer or frame the wait passes, which then runs late. */
             /* A routed record due ahead of the flow's reply clock and ahead of every answer it waits for, and
                nothing else to run: the flow waits for the record as for an answer, its clock moving to the
-               record's due point, after which the delivery rung takes it. A replaying arm delivers where its
-               frozen path did instead (flow_deliver_ready). */
+               record's due point, after which the delivery rung takes it. A replay waits for it here where its
+               recorded path did, since it holds the record from where that path was handed it. */
             /* An operation the replay owes, whose take point is ahead of the clock and of every other due point,
                and nothing else to run: the flow waits for the peer's question as for an answer, its clock moving to
                the point (flow_perform_due). A rebuild waits here where its path waited for the question's due
@@ -16203,7 +16281,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_JOIN_CLOCK_MOVE;
                 return 0;
             }
-            else if (!f->hold_on && routed_due(f) != INT64_MAX && routed_due(f) > engine_reply_clock(f) &&
+            else if (routed_due(f) != INT64_MAX && routed_due(f) > engine_reply_clock(f) &&
                      (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > routed_due(f))) {
                 engine_reply_wait(f, routed_due(f) - engine_reply_clock(f));
                 g_step_unit = STEP_UNIT_ROUTED_CLOCK_MOVE;
@@ -16221,11 +16299,18 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = STEP_UNIT_HOLD_YIELDED;
                 return 0;
             }
-            /* No clock move while a landed reply is held for the replay: replies are taken in order, so the next one's
-               landing brings no slot ahead of the held one's, and the arm below releases it at this clock, where this
-               path's own replay, whose record takes it at its cursor, takes it too. */
-            else if (pending_next_due(f->pending) > 0 && !(flow_pending_ready(f) && flow_reply_held(f)) &&
-                     (pending_next_due(f->pending) <= engine_reply_clock(f) || !pending_next_due_owed(f->pending))) {
+            /* Where a re-fire that left its record holds a landed reply and no timer is active, the clock does not
+               move: replies are taken in order, so the next one's landing brings no slot ahead of the held one's, and
+               the arm below releases it at this clock, where this path's own replay, whose record takes it at its
+               cursor, takes it too.
+               Named residual. Not covered: with a timer active the clock moves, and a reply released after that is
+               taken by the path's own replay before the move. Next diff builds: the release's reply clock in the
+               recipe. How its absence shows: a sold re-fire's replay meeting its parked series on another clock. */
+            else if (pending_next_due(f->pending) > 0 &&
+                     (pending_next_due(f->pending) <= engine_reply_clock(f) ||
+                      (!pending_next_due_owed(f->pending) &&
+                       (!flow_pending_ready(f) || !flow_reply_held(f) || flow_in_prefix(f) ||
+                        (g_timer_active_hook && g_timer_active_hook(ctx)))))) {
                 int64_t due = pending_next_due(f->pending), now = engine_reply_clock(f);
 
                 if (due > now) engine_reply_wait(f, due - now);

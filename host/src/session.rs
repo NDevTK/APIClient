@@ -120,6 +120,7 @@ use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
+use apiclient_zone::state_chain::Proposal;
 
 /// PEER_RECORD_LATENCY_WORK, equal to the engine's ENGINE_REPLY_LATENCY_WORK: the
 /// latency of a record one instance causes in a peer, in engine work. A placeholder heuristic with no evidence
@@ -462,6 +463,7 @@ enum Then {
         claim: Option<(String, Identity)>,
         /// How it is asked for.
         ask: RouteAsk,
+        chain: Option<Proposal>,
     },
     /// Shows the reply of the person's send of this number in the solver panel's form.
     PersonSend(u64),
@@ -639,6 +641,8 @@ struct WaitingRoute {
     pinned: Pinned,
     record: DocRecord,
     claim: Option<(String, Identity)>,
+    /// The run of a chain across pages it is loaded for (`join_chains`).
+    chain: Option<Proposal>,
 }
 
 /// The cadence an instance's surface is read at while its frontier runs, since a real page's rarely drains: an output
@@ -695,6 +699,8 @@ struct Instance {
     resumed_reading: Option<u32>,
     /// The history entry its first document was seated at, which its park keeps (park_store.rs's Residue).
     seated_at: Option<String>,
+    /// The run of a chain across pages it makes (`join_chains`).
+    chain: Option<Proposal>,
     /// The quits handed to it whose `quit.checked` it has not stated.
     quits_owed: u32,
     /// The person's instance whose document this one's navigation replaced, while that document's unload runs:
@@ -2212,6 +2218,9 @@ pub fn seat_document(
     if let Some(seen) = begin.seen {
         inst.qjs_set_seen(seen)?;
     }
+    if let Some(readers) = begin.readers {
+        inst.qjs_set_readers(readers)?;
+    }
     inst.qjs_begin(begin.recipes, begin.writer)
 }
 
@@ -2229,6 +2238,8 @@ pub struct Begin<'a> {
     /// How the server was seen to tell the document's load from an attack's open of it (pay.rs's seen_text); None for a
     /// document that open loaded.
     pub seen: Option<&'a str>,
+    /// The pages that use what this one stores (`readers_text`).
+    pub readers: Option<&'a str>,
 }
 
 impl<'a> Begin<'a> {
@@ -2242,6 +2253,7 @@ impl<'a> Begin<'a> {
             proof: None,
             history: None,
             seen: None,
+            readers: None,
         }
     }
 
@@ -2256,6 +2268,7 @@ impl<'a> Begin<'a> {
                 proof: None,
                 history: r.history.as_deref(),
                 seen: None,
+                readers: None,
             },
             None => Begin::fresh(digest),
         }
@@ -3007,6 +3020,7 @@ impl Session {
             quits_owed: 0,
             resumed_reading: None,
             seated_at: None,
+            chain: None,
             after_unload: None,
             unloaded: false,
             busy: None,
@@ -3141,11 +3155,20 @@ impl Session {
                 .any(|x| self.person_on.get(&x.id).unwrap_or(&x.url) == address)
     }
 
+    /// Whether the solving of the page at `address` is about a page the person left: that page, or for a chain's run every page
+    /// it goes on to.
+    fn solves_behind(&self, address: &str, chain: Option<&Proposal>) -> bool {
+        chain.map_or_else(
+            || self.page_behind(address),
+            |p| p.reads.iter().all(|(_, page)| self.page_behind(page)),
+        )
+    }
+
     /// When solving instance `i` is stepped, against the others: 0 as its frontier is written down, 2 as it solves a page the
     /// person left, else 1. The person's own attention orders these, before Level 1 ranks what stands alike.
     fn stage(&self, i: usize) -> u8 {
         let x = &self.instances[i];
-        let left = self.page_behind(&x.url);
+        let left = self.solves_behind(&x.url, x.chain.as_ref());
         let visit = self
             .reg
             .group(x.id)
@@ -3437,6 +3460,7 @@ impl Session {
                 .and_then(|v| v.mouse.next_move)
                 .filter(|&t| t > Instant::now());
             self.unload_check_progress()?;
+            self.join_chains();
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
             // nothing else would hand it on.
             self.settle()?;
@@ -5137,7 +5161,16 @@ impl Session {
                         record,
                         claim,
                         ask,
-                    } => self.seat_route(&name, &address, record, claim, ask, outcome)?,
+                        chain,
+                    } => {
+                        let out = chain.clone();
+                        self.seat_route(&name, &address, record, claim, (ask, chain), outcome)?;
+                        if let Some(p) = out
+                            && !self.instances.iter().any(|x| x.chain.as_ref() == Some(&p))
+                        {
+                            self.store.chains.ended(&p);
+                        }
+                    }
                 }
             }
         }
@@ -5388,6 +5421,7 @@ impl Session {
             history: self.view.as_ref().and_then(|v| v.history.seat_record()),
             record: record.clone(),
             outside: false,
+            chain: None,
         };
         self.seat_root(&doc, record, Role::Person, false)
     }
@@ -5675,7 +5709,9 @@ impl Session {
         // An instance that fails before it is seated is gone (`spawn`, `unseated`): the person's shows the
         // crashed tab.
         // A solving root resumes the residue its document's last run parked, under that run's environment.
-        let residue = self.residue(&residue_key(&record.name, &record.url), replays);
+        // A chain's run begins its page anew, since an earlier visit's paths were not told of its readers.
+        let resumes = replays && doc.chain.is_none();
+        let residue = self.residue(&residue_key(&record.name, &record.url), resumes);
         let mut process = match self.spawn_in(!replays, residue.as_ref()) {
             Ok(p) => p,
             Err(_) => {
@@ -5718,6 +5754,11 @@ impl Session {
         let root = self.instances.last_mut().expect("the root was just added");
         root.resumed_reading = resumed;
         root.seated_at = seated_at;
+        root.chain.clone_from(&doc.chain);
+        if let Some(p) = &doc.chain {
+            let pages = p.reads.iter().map(|(_, page)| page.clone()).collect();
+            self.reg.goes_on_to(root.id, pages);
+        }
         Ok(())
     }
 
@@ -5764,12 +5805,14 @@ impl Session {
         let seen = (replays && !doc.outside)
             .then(|| self.seen_as(&doc.url))
             .flatten();
+        let readers = doc.chain.as_ref().map(|p| self.readers_text(p));
         let view = self.view.as_ref().filter(|_| !replays);
         let proof = view
             .and_then(|v| v.proof.as_ref())
             .filter(|p| p.seated)
             .map(|p| p.marker.clone());
-        let (reporter, known) = self.reporter(&doc.record.origin);
+        let (mut reporter, known) = self.reporter(&doc.record.origin);
+        reporter.page_is(&doc.url);
         learn(process, &known)?;
         seat_document(
             process,
@@ -5782,6 +5825,7 @@ impl Session {
                 proof: proof.as_deref(),
                 history: seat,
                 seen: seen.as_deref(),
+                readers: readers.as_deref().filter(|r| !r.is_empty()),
                 ..Begin::of(digest.as_bytes(), residue)
             },
         )?;
@@ -7081,8 +7125,72 @@ impl Session {
                 pinned: r.pinned,
                 record,
                 claim,
+                chain: None,
             },
         );
+    }
+
+    /// Loads the writer's page of each chain across pages the store proposes (apiclient_zone::state_chain), in an instance
+    /// that is told which pages use what it stores: a run of the writer's page, then of the reader's. Both loads are the
+    /// person's own, answered from their records, so nothing is sent.
+    fn join_chains(&mut self) {
+        for x in &mut self.instances {
+            if x.state.ended()
+                && let Some(p) = x.chain.take()
+            {
+                self.store.chains.ended(&p);
+            }
+        }
+        if self.stopping() {
+            return;
+        }
+        let zone = &self.zone;
+        let held = |page: &str| zone.navigation(page).is_some_and(|n| n.person.is_some());
+        for p in self.store.chains.proposals(held) {
+            let url = Url::parse(&p.writer).expect("a page the zone loaded has a URL");
+            let from = self
+                .instances
+                .iter()
+                .find(|x| !x.observed && x.url.split('#').next() == Some(&p.writer))
+                .map_or(InstanceId(0), |x| x.id);
+            self.routes_declared += 1;
+            self.waiting_routes.insert(
+                self.routes_declared,
+                WaitingRoute {
+                    from,
+                    issuer: "chain".to_owned(),
+                    site: level1::site(&origin_of_url(&url)),
+                    address: p.writer.clone(),
+                    provenance: Reach::Derived,
+                    driven: Driven::Driven,
+                    pinned: Pinned::Unpinned,
+                    record: DocRecord {
+                        reach: Reach::Derived,
+                        driven: true,
+                        pinned: false,
+                    },
+                    claim: None,
+                    chain: Some(p),
+                },
+            );
+        }
+    }
+
+    /// `p`'s readers as solver/state_chain.h's state_chain_set_readers takes them.
+    fn readers_text(&self, p: &Proposal) -> String {
+        let mut text = String::new();
+        for (name, page) in &p.reads {
+            // A name is the engine's word, and neither separator is in the one a read spells.
+            if name.contains(['\t', '\n']) {
+                continue;
+            }
+            text += &format!("R\t{name}\t{page}\n");
+            let seen = self.seen_as(page).unwrap_or_default();
+            for l in seen.lines() {
+                text += &format!("H\t{l}\n");
+            }
+        }
+        text
     }
 
     /// The waiting routes Level 1 may pick, as its candidates. One whose document is loading, or has an instance whose
@@ -7109,12 +7217,13 @@ impl Session {
                 (n, r, document)
             })
             .filter(|(_, r, document)| {
-                self.page_behind(&r.address) == left
+                // A chain's run goes on where no other instance of its page does.
+                self.solves_behind(&r.address, r.chain.as_ref()) == left
                     && !loading.contains(&r.site.as_str())
-                    && !self
-                        .instances
-                        .iter()
-                        .any(|x| !x.observed && !x.state.ended() && !x.ends && x.url == **document)
+                    && (r.chain.is_some()
+                        || !self.instances.iter().any(|x| {
+                            !x.observed && !x.state.ended() && !x.ends && x.url == **document
+                        }))
             })
             .map(|(n, r, document)| level1::Candidate {
                 site: r.site.clone(),
@@ -7171,6 +7280,7 @@ impl Session {
                 record: r.record,
                 claim: r.claim,
                 ask,
+                chain: r.chain,
             },
         );
     }
@@ -7190,7 +7300,7 @@ impl Session {
     /// asked for, and the cookies its script sees.
     fn route_start(&mut self, doc: &pay::SeedDocument) -> [u8; 32] {
         let cookies = self.zone.document_view_pairs(&doc.url, true);
-        let marks = format!("{:?} {}", doc.record.record, doc.outside);
+        let marks = format!("{:?} {} {:?}", doc.record.record, doc.outside, doc.chain);
         let mut h = Sha256::new();
         for part in [
             doc.url.as_bytes(),
@@ -7213,7 +7323,7 @@ impl Session {
         address: &str,
         record: DocRecord,
         claim: Option<(String, Identity)>,
-        ask: RouteAsk,
+        (ask, chain): (RouteAsk, Option<Proposal>),
         outcome: Outcome,
     ) -> Result<(), EngineFailure> {
         if let (Some(c), Outcome::Declined(_)) = (claim, &outcome) {
@@ -7227,6 +7337,7 @@ impl Session {
             Ok(mut doc) => {
                 doc.referrer = (ask == RouteAsk::Navigated).then_some(referrer);
                 doc.outside = ask == RouteAsk::Outside;
+                doc.chain = chain;
                 let r = doc.record.clone();
                 if r.url != address {
                     self.route_landed.insert(address.to_owned(), r.url.clone());
@@ -8244,7 +8355,10 @@ impl Session {
             return Ok(());
         };
         let digest = self.digest.clone();
-        let (reporter, known) = self.reporter(&origin);
+        let (mut reporter, known) = self.reporter(&origin);
+        if matches!(d.seated.navigable, Navigable::TopLevel(_)) {
+            reporter.page_is(&url);
+        }
         // A solving instance of a group re-executing the person's world takes the acts on its documents.
         let replays = !observed && self.replays_person(d.group);
         let seen = (!observed && top_level)
@@ -8332,6 +8446,7 @@ impl Session {
             resumed_reading: residue
                 .as_ref()
                 .map(|r| environment::last_reading(&r.environment)),
+            chain: None,
             seated_at: residue.as_ref().and_then(|r| r.history.clone()),
             after_unload: d.presented.then_some(d.by),
             crossed: BTreeSet::new(),

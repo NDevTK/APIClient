@@ -51,12 +51,13 @@ static bool sb_box(lxb_dom_element_t *el, double vw, double vh, double percent, 
 static bool sb_shape(lxb_dom_element_t *el, double vw, double vh, double out[4])
 {
     RasterPath p;
-    bool any;
+    bool any, placed;
 
     raster_path_init(&p);
     any = svg_geometry_equivalent_path(el, vw, vh, &p) && raster_path_tight_bounds(&p, out);
+    placed = any || raster_path_control_bounds(&p, out);
     raster_path_free(&p);
-    if (any) return true;
+    if (placed) return any;
     if (sb_is(el, "rect")) {
         sb_box(el, vw, vh, 0, out);
     } else if (sb_is(el, "circle") || sb_is(el, "ellipse")) {
@@ -204,7 +205,9 @@ bool svg_object_bounding_box(lxb_dom_element_t *el, double vw, double vh, double
             s.n--;
             if (s.n == 0) {
                 any = done.any;
-                memcpy(out, done.box, sizeof done.box);
+                /* The origin of its content where that has no box. */
+                if (any) memcpy(out, done.box, sizeof done.box);
+                else svg_matrix_map_box(done.content, done.box, out);
             } else if (done.any) {
                 svg_matrix_map_box(done.place, done.box, box);
                 svg_box_unite(s.v[s.n - 1].box, &s.v[s.n - 1].any, box);

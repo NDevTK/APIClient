@@ -1368,6 +1368,7 @@ static NativeThemeState bp_theme_state(BpState *st, lxb_dom_element_t *el)
     NativeThemeState s = { 0 };
     bool kind = false;
 
+    s.zoom = css_effective_zoom(el);
     s.disabled = html_element_actually_disabled(st->ctx, n, &kind);
     s.dark = css_element_color_scheme(el) == CSS_COLOR_SCHEME_DARK;
     return s;
@@ -1428,7 +1429,7 @@ static bool bp_box_background_and_border(BpState *st, lxb_dom_element_t *el)
         if (!css_used_color(el, "color", &color)) return false;
         used_value_border_widths_px(el, border);
         rtl = css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
-        native_theme_paint_menu_list_arrow(st->out, rect, border[3].px, border[1].px, rtl, &color);
+        native_theme_paint_menu_list_arrow(st->out, rect, border[3].px, border[1].px, rtl, s.zoom, &color);
         return true;
     case LAYOUT_THEME_APPEARANCE_TEXT_FIELD: case LAYOUT_THEME_APPEARANCE_TEXT_AREA:
     case LAYOUT_THEME_APPEARANCE_SEARCH_FIELD:
@@ -3168,8 +3169,9 @@ static bool bp_selection(BpState *st, lxb_dom_element_t *el)
    for Testing 159.0.8154.112), as marks over its content box. */
 static bool bp_color_swatch(BpState *st, lxb_dom_element_t *el)
 {
-    CssPx x, y, w = css_px_sub(used_value_content_px(el, false), css_px(4.0));
-    CssPx h = css_px_sub(used_value_content_px(el, true), css_px(8.0));
+    double zoom = css_effective_zoom(el), line = fmax(1.0, floor(zoom));
+    CssPx x, y, w = css_px_sub(used_value_content_px(el, false), css_px(4.0 * zoom));
+    CssPx h = css_px_sub(used_value_content_px(el, true), css_px(8.0 * zoom));
     uint32_t rgb = input_part_color(el);
     DisplayMark m;
     int i;
@@ -3182,10 +3184,10 @@ static bool bp_color_swatch(BpState *st, lxb_dom_element_t *el)
         m.color = css_color_make(CSS_COLOR_SPACE_SRGB, (rgb >> 16) / 255.0, (rgb >> 8 & 0xff) / 255.0,
                                  (rgb & 0xff) / 255.0, 1, 0, true);
         if (i == 0) m.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0x77 / 255.0, 0x77 / 255.0, 0x77 / 255.0, 1, 0, true);
-        m.rect[0] = display_px(css_px_add(x, css_px(2.0 + i)));
-        m.rect[1] = display_px(css_px_add(y, css_px(4.0 + i)));
-        m.rect[2] = display_px(css_px_max(css_px_sub(w, css_px(2.0 * i)), css_px(0.0)));
-        m.rect[3] = display_px(css_px_max(css_px_sub(h, css_px(2.0 * i)), css_px(0.0)));
+        m.rect[0] = display_px(css_px_add(x, css_px(2.0 * zoom + line * i)));
+        m.rect[1] = display_px(css_px_add(y, css_px(4.0 * zoom + line * i)));
+        m.rect[2] = display_px(css_px_max(css_px_sub(w, css_px(2.0 * line * i)), css_px(0.0)));
+        m.rect[3] = display_px(css_px_max(css_px_sub(h, css_px(2.0 * line * i)), css_px(0.0)));
         display_list_append(st->out, &m);
     }
     return true;

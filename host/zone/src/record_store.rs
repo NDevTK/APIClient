@@ -35,6 +35,7 @@ use crate::document_name::name_parent;
 use crate::groups::{self, Groups, Moved};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
+use crate::state_chain::{STATE_SPELLING, StateChains};
 use crate::{api_row, entry_row, finding_row, parked_row};
 
 /// A reporter of this store, numbered from 1; 0 files what an earlier session restored.
@@ -302,6 +303,8 @@ pub struct Reporter {
     gaps: HashMap<Construct, (u32, u64)>,
     /// Its instance's parked searches as it last stated them.
     parked: HashMap<Search, ParkedSearch>,
+    /// The address of its instance's page without its fragment, as the zone loaded it (`page_is`).
+    page: String,
     /// The documents its instance holds, by the session's numbers for the zone's records of them.
     speakers: Vec<(String, usize)>,
     /// What its instance's paths assumed, by the instance's own numbers, which no other instance's mix with. A record
@@ -329,6 +332,14 @@ impl Reporter {
 
     pub fn partition(&self) -> &str {
         &self.partition
+    }
+
+    /// Its instance solves the page the zone loaded at `url`.
+    pub fn page_is(&mut self, url: &str) {
+        url.split('#')
+            .next()
+            .unwrap_or_default()
+            .clone_into(&mut self.page);
     }
 }
 
@@ -383,6 +394,8 @@ pub struct RecordStore {
     seen_in: HashMap<RowKey, Vec<usize>>,
     /// Which instance's statement each API row is.
     api_stated_by: HashMap<RowKey, ReporterId>,
+    /// Which of the pages solved write and lack which pieces of their origins' state.
+    pub chains: StateChains,
 }
 
 /// A spelling as a set text's first line carries it: non-empty, with no whitespace or control character.
@@ -415,6 +428,7 @@ impl RecordStore {
             observed: HashMap::new(),
             seen_in: HashMap::new(),
             api_stated_by: HashMap::new(),
+            chains: StateChains::default(),
         }
     }
 
@@ -469,6 +483,7 @@ impl RecordStore {
             counted: HashMap::new(),
             gaps: HashMap::new(),
             parked: HashMap::new(),
+            page: String::new(),
             speakers: Vec::new(),
             log: AssumptionLog::default(),
             rows: HashMap::new(),
@@ -600,12 +615,15 @@ impl RecordStore {
         } else if let Some(body) = page_of(ENTRY_SPELLING) {
             fold = Self::entry;
             body
+        } else if let Some(body) = page_of(STATE_SPELLING) {
+            fold = Self::state_write;
+            body
         } else {
             return vec![refuse(
                 page,
                 format!(
-                    "not a take page: the line {RECORD_SPELLING}, {FINDING_SPELLING} or {ENTRY_SPELLING}, \
-                     then newline-terminated rows"
+                    "not a take page: the line {RECORD_SPELLING}, {FINDING_SPELLING}, {ENTRY_SPELLING} or \
+                     {STATE_SPELLING}, then newline-terminated rows"
                 ),
             )];
         };
@@ -745,6 +763,25 @@ impl RecordStore {
                 .insert(kept, (row.recipe_digest.clone(), relies));
             self.feed.upsert(Row::Finding(Box::new(row)));
         }
+        // One proven over two pages is the proof of the second page's search too, which lacked what the first stores.
+        for page in finding_row::opens(o) {
+            let proven: Vec<Search> = self
+                .parked
+                .iter()
+                .filter(|((p, s), by)| {
+                    *p == r.partition
+                        && s.sink == search.sink
+                        && by
+                            .keys()
+                            .any(|&i| self.chains.lacks_at(&r.partition, page, i))
+                })
+                .map(|((_, s), _)| s.clone())
+                .collect();
+            for s in proven {
+                self.found.insert((r.partition.clone(), s.clone()));
+                self.restate_parked(&r.partition, &s);
+            }
+        }
         // The search it fired out of is solved in the partition, so no instance's parked statement stands for it.
         self.found.insert((r.partition.clone(), search.clone()));
         self.restate_parked(&r.partition, &search);
@@ -762,6 +799,38 @@ impl RecordStore {
             .ok_or("no `identity` novelty.h spells")?;
         let row = entry_row::read(&r.partition, identity, o)?;
         self.feed.upsert(Row::Entry(Box::new(row)));
+        Ok(())
+    }
+
+    /// A piece of its origin's state that the page of `r`'s instance stores an attacker's input in. The page and the origin are
+    /// the zone's record of the instance; the row names the piece alone.
+    fn state_write(&mut self, r: &mut Reporter, line: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(line).map_err(|e| format!("not JSON: {e}"))?;
+        let name = v
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .ok_or("a write that names no piece of state")?;
+        if r.page.is_empty() {
+            return Err("a write of an instance that solves no page the zone loaded".to_owned());
+        }
+        if self.chains.writes(&r.partition, name, &r.page) {
+            let lacking: Vec<Search> = self
+                .parked
+                .iter()
+                .filter(|((p, _), by)| {
+                    *p == r.partition
+                        && by
+                            .values()
+                            .flat_map(|s| &s.missing)
+                            .any(|m| m.of.kind == "state" && m.of.name == name)
+                })
+                .map(|((_, search), _)| search.clone())
+                .collect();
+            for search in lacking {
+                self.restate_parked(&r.partition, &search);
+            }
+        }
         Ok(())
     }
 
@@ -1072,6 +1141,14 @@ impl RecordStore {
             }
             self.restate_parked(&r.partition, &search);
         }
+        // A search that only state of the page's origin keeps from proof asks for a page that writes it.
+        let lacks: BTreeSet<&str> = stated
+            .values()
+            .flatten()
+            .filter(|p| p.missing.iter().all(|m| m.of.kind == "state"))
+            .flat_map(|p| p.missing.iter().map(|m| m.of.name.as_str()))
+            .collect();
+        self.chains.lacks(&r.partition, &r.page, &lacks, r.id);
         for (search, p) in stated {
             let Some(p) = p else { continue };
             r.parked.insert(search.clone(), p.clone());
@@ -1090,11 +1167,19 @@ impl RecordStore {
         let key = (partition.to_owned(), search.clone());
         match self.parked.get(&key) {
             Some(by) if !self.found.contains(&key) => {
+                let mut searches: Vec<ParkedSearch> = by.values().cloned().collect();
+                // Who else could set a piece of state: the pages of the origin seen to store an attacker's input there.
+                for m in searches.iter_mut().flat_map(|s| &mut s.missing) {
+                    if m.of.kind == "state" {
+                        let writers = self.chains.writers(partition, &m.of.name);
+                        m.by.extend(writers.map(|w| format!("page:{w}")));
+                    }
+                }
                 self.feed.upsert(Row::Parked(Box::new(ParkedRow {
                     partition: partition.to_owned(),
                     search: search.clone(),
                     class: finding_row::class_of(&search.sink),
-                    searches: by.values().cloned().collect(),
+                    searches,
                 })));
             }
             _ => self
@@ -1532,6 +1617,50 @@ mod tests {
         assert_eq!(s.profile_size(), 0, "{text}");
         s.reporter("https://a.test");
         assert_eq!(s.profile_size(), 3, "a's read restates its count");
+    }
+
+    /// The state writes take's first line is state_chain.h's STATE_TAKE_SPELLING, and its row names a page of nobody's.
+    #[test]
+    fn a_state_write_is_of_the_page_the_zone_loaded() {
+        let header = include_str!("../../../engine/host/solver/state_chain.h");
+        assert!(header.contains(&format!("#define STATE_TAKE_SPELLING \"{STATE_SPELLING}\"")));
+        let dir = Scratch::new("state-writes");
+        let mut s = dir.open();
+        let mut w = s.reporter("https://o");
+        let row = |page: &str| {
+            format!(
+                "{STATE_SPELLING}\n{{\"name\":\"localStorage[\\\"k\\\"]\",\"page\":\"{page}\"}}\n"
+            )
+        };
+        assert_eq!(s.records(&mut w, &row("https://o/forged")).len(), 1);
+        w.page_is("https://o/w?a#b");
+        assert!(s.records(&mut w, &row("https://o/forged")).is_empty());
+        let mut r = s.reporter("https://o");
+        r.page_is("https://o/r");
+        let mut o = serde_json::json!({"sink": "innerHTML", "source": "localStorage[\"k\"]", "search": "over",
+            "tried": 1, "reached": 1, "why": "forced",
+            "missing": [{"kind": "state", "name": "localStorage[\"k\"]"}]});
+        assert_eq!(s.parked(&mut r, &serde_json::json!([o])), []);
+        let by = |s: &RecordStore| {
+            s.feed()
+                .rows()
+                .filter_map(|row| match row {
+                    Row::Parked(p) => Some(p.searches[0].missing[0].by.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(by(&s), [["page:https://o/w?a"]]);
+        let runs = s.chains.proposals(|_| true);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(
+            (runs[0].writer.as_str(), runs[0].reads[0].1.as_str()),
+            ("https://o/w?a", "https://o/r")
+        );
+        o["missing"] = serde_json::json!([{"kind": "caller", "name": "f"}]);
+        s.chains.ended(&runs[0]);
+        assert_eq!(s.parked(&mut r, &serde_json::json!([o])), []);
+        assert_eq!(s.chains.proposals(|_| true), []);
     }
 
     /// The entry points take's first line is entry_point.h's ENTRY_TAKE_SPELLING.
@@ -2570,7 +2699,7 @@ mod tests {
         let mut s = dir.open();
         let (mut one, mut two) = (s.reporter("https://a.test"), s.reporter("https://a.test"));
         let parked = |sink: &str, tried: u64, reached: u64| {
-            serde_json::json!({"sink": sink, "source": "location.hash", "search": "parked", "tried": tried,
+            serde_json::json!({"sink": sink, "source": "location.hash", "search": "parked", "attackerRoute": "tried", "tried": tried,
                                "resumed": 0, "reached": reached, "turns": 4, "payloads": ["<x>"],
                                "sourceEncodes": "C0 control", "delivery": "url-fragment", "deliveryPrefix": "#"})
         };

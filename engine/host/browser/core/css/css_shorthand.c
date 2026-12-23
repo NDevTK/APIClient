@@ -414,6 +414,16 @@ static bool css_sh_own_keyword_longhand(const char *longhand, CssKeywordSet *set
     return true;
 }
 
+bool css_shorthand_is_own_keyword(const char *longhand, const char *value)
+{
+    CssKeywordSet set;
+    const char *w[1];
+    size_t wl[1];
+
+    return css_sh_own_keyword_longhand(longhand, &set) && css_shorthand_components(value, w, wl, 1) == 1 &&
+           css_sh_keyword_in(set, w[0], wl[0]) != NULL;
+}
+
 /* Component `w` (`n` bytes) as registry longhand `longhand`'s specified value, numbers in `form`, or NULL where
    its grammar refuses it. A CSS-wide keyword is a whole value (css-cascade-5 §3 "Shorthand Properties") and
    never a component, though the longhand's own grammar admits it. OWNED. */

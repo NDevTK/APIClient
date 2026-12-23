@@ -352,6 +352,22 @@ static void svg_text_groups(SvgWalk *w, const SvgTextLayout *t, size_t from, siz
     free(open);
 }
 
+/* Where a glyph whose origin `m` puts at `x`, `y` device pixels is drawn, back in user units: Skia draws a glyph of under 256
+   device pixels from a mask at a quarter of a pixel, and across an axis the text runs along at a whole one (SkStrikeSpec and
+   SkGlyphPositionRoundingSpec). */
+static void svg_snap_glyph(SvgMatrix m, double ratio, double em, double *x, double *y)
+{
+    const double det = m.a * m.d - m.b * m.c;
+    const double step_x = m.a == 0 ? 1 : 0.25, step_y = m.b == 0 ? 1 : 0.25;
+    double dx = (m.a * *x + m.c * *y + m.e) * ratio, dy = (m.b * *x + m.d * *y + m.f) * ratio;
+
+    if (det == 0 || !(em * sqrt(fabs(det)) * ratio < 256)) return;
+    dx = floor(dx / step_x + 0.5) * step_x / ratio - m.e;
+    dy = floor(dy / step_y + 0.5) * step_y / ratio - m.f;
+    *x = (m.d * dx - m.c * dy) / det;
+    *y = (m.a * dy - m.b * dx) / det;
+}
+
 /* A `text`: §11.9 "Text rendering order"'s glyphs in the order of its characters, each element's painted as a shape of its own
    paint with the whole text's bounding box. */
 static void svg_text(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
@@ -359,11 +375,10 @@ static void svg_text(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
     SvgTextLayout t;
     RasterPath p, one;
     size_t in = 0;
+    const double ratio = viewport_device_pixel_ratio(document_active_realm_of(lxb_dom_interface_node(
+        lxb_dom_interface_node(f->el)->owner_document)));
 
-    svg_text_layout(f->el, f->style, f->vw, f->vh,
-                    sqrt((m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d) / 2) *
-                        viewport_device_pixel_ratio(document_active_realm_of(lxb_dom_interface_node(
-                            lxb_dom_interface_node(f->el)->owner_document))), &t);
+    svg_text_layout(f->el, f->style, f->vw, f->vh, sqrt((m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d) / 2) * ratio, &t);
     raster_path_init(&p);
     raster_path_init(&one);
     for (size_t i = 0, j; i < t.n; i = j) {
@@ -376,10 +391,12 @@ static void svg_text(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
             const SvgTextGlyph *g = &t.v[j];
             const double a = g->turn * (M_PI / 180), c = cos(a), s = sin(a);
             const double turn[6] = { c, s, -s, c, g->at_x, g->at_y };
+            double x = g->x, y = g->y;
 
             if (!shown || !(g->em > 0)) continue;
             if (g->turn == 0) {
-                font_metrics_glyph_outline(g->face, g->glyph, g->em, g->x, g->y, g->synthesis, &p);
+                svg_snap_glyph(m, ratio, g->em, &x, &y);
+                font_metrics_glyph_outline(g->face, g->glyph, g->em, x, y, g->synthesis, &p);
                 continue;
             }
             svg_path_empty(&one);

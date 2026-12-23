@@ -178,8 +178,7 @@ static bool hev_null_offset_parent(const HevTarget *t)
    as hev_hidden_from's: for a fixed element whose fixed containing block is in a shadow tree it is slotted into,
    the three engines answer the nearest absolute containing block the element can see (that file's "fixed
    element assigned to a slot within a fixed containing block" subtests), where §7's fixed bullet finds none.
-   The different-effective-zoom bullet is unreachable: `zoom` is outside this engine's supported property set,
-   so every effective zoom is 1. Running out of element parents is "no more parent of ancestor in the flat
+   Running out of element parents is "no more parent of ancestor in the flat
    tree", since the flat tree holds the root element and no Document. */
 static lxb_dom_element_t *hev_offset_parent(const HevTarget *t)
 {
@@ -212,6 +211,8 @@ static lxb_dom_element_t *hev_offset_parent(const HevTarget *t)
                       document_body_of(lxb_dom_interface_node(t->node->owner_document)) == a ||
                       (is_static && (hev_html_local_name_is(a, "td") || hev_html_local_name_is(a, "th") ||
                                      hev_html_local_name_is(a, "table")));
+        /* Blink's walk is over boxes, so a zoom change on an element that has none does not end it. */
+        matches = matches || (element_view_has_box(a) && css_effective_zoom(anc) != css_effective_zoom(el));
         if (!matches) continue;
         /* §7 states its first two bullets over a BOX — a containing block is a box, and step 3 of `offsetTop`
            goes on to subtract this element's top PADDING EDGE — while `display: contents` gives an element none.
@@ -248,13 +249,9 @@ static CssPx hev_padding_edge_origin(lxb_dom_element_t *el, bool vertical)
     return css_px_add(vertical ? o.y : o.x, b.px);
 }
 
-/* §7's `offsetTop`/`offsetLeft`, in the spec's own three steps. Every number below is UNSCALED by construction
-   rather than by undoing anything: CSS Viewport §4 makes the unscaled value "the scaled value divided by the
-   element's effective zoom", every effective zoom here is 1, and a used value is already in CSS
-   pixels. "Ignoring any transforms that apply to the element and its ancestors" is satisfied for the same kind
-   of reason and is the ONE place §7 is easier than §6: §6's `getClientRects()` step 3 must APPLY the transforms
-   and therefore crashes for want of a computed `transform`, while §7 must IGNORE them and a flow-laid-out
-   border box already has none applied. */
+/* §7's `offsetTop`/`offsetLeft`, in the spec's own three steps. The coordinates are used values, so the difference is
+   divided by the element's effective zoom at the end (element_view_unscaled_long). "Ignoring any transforms that apply to
+   the element and its ancestors" holds because a flow-laid-out border box has none applied. */
 static JSValue hev_offset_position(JSContext *ctx, const HevTarget *t, bool vertical)
 {
     lxb_dom_element_t *el = lxb_dom_interface_element(t->node);
