@@ -4,14 +4,14 @@
 use std::sync::OnceLock;
 
 use super::huf_decompress::HufDTable;
-use crate::third_party::zstd::common::bitstream::BitDStream;
-use crate::third_party::zstd::common::entropy_common::fse_read_ncount;
-use crate::third_party::zstd::common::fse_decompress::fse_tablestep;
-use crate::third_party::zstd::common::zstd_internal::{
+use crate::zstd::common::bitstream::BitDStream;
+use crate::zstd::common::entropy_common::fse_read_ncount;
+use crate::zstd::common::fse_decompress::fse_tablestep;
+use crate::zstd::common::zstd_internal::{
     BlockProperties, BlockType, WILDCOPY_OVERLENGTH, WILDCOPY_VECLEN, ZSTD_BLOCKHEADERSIZE,
     highbit32, read_le16, read_le24, read_le32,
 };
-use crate::third_party::zstd::{ErrorCode, ZstdResult};
+use crate::zstd::{ErrorCode, ZstdResult};
 
 /// ZSTD_getcBlockSize: the block header at the start of `src`. The block's size in the input: Block_Size, or 1
 /// for an RLE block, whose one byte regenerates `orig_size` bytes.

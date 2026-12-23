@@ -510,8 +510,8 @@ fn create_decoding_source_stream_chains() {
     use SourceStreamType::*;
     let ramp: Vec<u8> = (0..4032u32).map(|i| i as u8).collect();
     let deflate = include_bytes!("testdata/deflate.bin");
-    let google_txt = include_bytes!("../brotli/filter_unittests/google.txt");
-    let google_br = include_bytes!("../brotli/filter_unittests/google.br");
+    let google_txt = include_bytes!("../../../compression/src/brotli/filter_unittests/google.txt");
+    let google_br = include_bytes!("../../../compression/src/brotli/filter_unittests/google.br");
     let gzip_hello = [
         0x1f, 0x8b, 0x08, 0x00, 0x2b, 0x02, 0x84, 0x55, 0x00, 0x03, 0xf3, 0x48, 0xcd, 0xc9, 0xc9,
         0xd7, 0x51, 0x08, 0xcf, 0x2f, 0xca, 0x49, 0x51, 0x04, 0x00, 0xd0, 0xc3, 0x4a, 0xec, 0x0d,
