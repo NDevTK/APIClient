@@ -370,6 +370,11 @@ char *rec_stated(const char *js, const EmittedRec *r, size_t *n);
 /* Whether a record of `url` states a body with a member or field `name` whose value is the known text `text`. */
 int body_field_is(const char *js, const char *url, const char *name, const char *text);
 int param_value_count(const char *js, const char *url, const char *pname);
+/* How many times `pat` stands in [`b`, `end`). */
+int rows_count(const char *b, const char *end, const char *pat);
+/* Over the records of `url` at `grade`, or at every grade where it is NULL: how many times the runs asked for it, and how many sightings they keep. */
+typedef struct { long asked; int kept; } Sightings;
+Sightings emitted_sightings(const char *js, const char *url, const char *grade);
 /* Whether a world that assumes no environment fact sent `val` in param `pname` of `url`. 0, stated on an `@REFUSED` line,
    where only worlds that assume one did: the equal arm of a page's comparison sends the agreeing value whatever the engine
    computed. That no world sent a value is `param_value_count_of(...) == 0`. */

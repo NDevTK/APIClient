@@ -421,6 +421,10 @@ void engine_person_traverse(int32_t delta);
    `navigation.restart` and the zone loads the address. Host time, between steps; only for a presented instance
    (asserted). `url` is copied. */
 void engine_person_fragment(const char *url);
+/* The person chose the editing command `command`, one of core/editing/editing_behavior.h's names, in the window's own
+   menu: queued for the document's next task boundary, where its timeline performs it as the command's key would. Host
+   time, between steps; only for a presented instance (asserted). `command` is copied. */
+void engine_person_command(const char *command);
 /* The person resized the window presenting this instance to display reading `display_call` (solver/env_record.h),
    which the record holds: queued for the document's next task boundary, where its timeline's top-level traversable
    moves to it. Host time, between steps; only for a presented instance (asserted). */
@@ -1578,6 +1582,12 @@ typedef struct {
     long task_arm_no_row;   /* …and because there was no row at the cursor at all */
 } EngineLadderTaskCensus;
 void engine_ladder_task_census(EngineLadderTaskCensus *out);
+
+/* The switches by what became of the member the thread left: it ended, it waits, or it could run on and a member that
+   ranks above it took the thread, apart where it had forked since it was dispatched. `turns_repeated`: the turns that
+   ended at a question the member had forked at in the same turn. Lifetime. */
+typedef struct { long ended, waiting, unseated, unseated_forked, turns_repeated; } EngineSwitchCensus;
+EngineSwitchCensus engine_switch_census(void);
 
 /* The frontier's own numbers as one reading, filled in one call so no caller assembles them from two instants;
  * solver/result.c renders it onto the result document, so every host sees it, not only run_scheduler's line.

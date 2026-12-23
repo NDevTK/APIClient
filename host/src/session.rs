@@ -68,6 +68,7 @@ use crate::chrome::{ChromeInput, Found};
 use crate::chrome_document::{ChromeState, Intent};
 use crate::clipboard_access::{self, Access};
 use crate::confirmation::{Answer, Ask, Confirmation};
+use crate::context_menu::{Item, Menu, Place};
 use crate::egress_list::{EgressList, Group};
 use crate::environment;
 use crate::fetch::{
@@ -255,6 +256,9 @@ enum Delivery {
     /// The person entered an address that is a fragment of the presented document's (qjs_person_fragment), written
     /// before the instance's next step.
     PersonFragment(String),
+    /// The person chose this editing command in the window's menu (qjs_person_command), written before the instance's next
+    /// step.
+    PersonCommand(&'static str),
     /// The person asked to close the browser (qjs_person_quit), written before the instance's next step.
     PersonQuit,
     PersonLeave,
@@ -807,6 +811,10 @@ struct PageView {
     surfaces: BTreeMap<String, Picture>,
     /// Device pixels per CSS pixel, the scale of every picture the zone composes (environment.rs).
     ratio: f64,
+    /// How many context menus were opened, which numbers them, and what the open one is over: the instance, and the
+    /// address of the link there.
+    menus: u32,
+    menu_at: Option<(InstanceId, Option<String>)>,
     /// The person's presses the zone handed each document, which bound the activations routed to its ancestors.
     presses: BTreeMap<String, Presses>,
     mouse: Mouse,
@@ -1478,6 +1486,7 @@ impl PageView {
             records: self.shown.records,
             findings: self.shown.findings,
             gaps: self.shown.gaps,
+            menu: None,
         };
         self.show_state();
     }
@@ -2474,6 +2483,7 @@ impl Session {
                 records: 0,
                 findings: 0,
                 gaps: 0,
+                menu: None,
             },
             history: NavigationController::new(),
             panel: PanelView {
@@ -2500,6 +2510,8 @@ impl Session {
             last: None,
             surfaces: BTreeMap::new(),
             ratio: display.ratio,
+            menus: 0,
+            menu_at: None,
             presses: BTreeMap::new(),
             mouse: Mouse::default(),
         });
@@ -3172,6 +3184,7 @@ impl Session {
         };
         v.mouse.held = false;
         let mut typed = None;
+        let mut choices = Vec::new();
         let acts: Vec<PersonAct> = v.acts.try_iter().collect();
         for act in acts {
             match act {
@@ -3266,6 +3279,7 @@ impl Session {
                 }
                 PersonAct::Key(_) => v.owed.push_back((None, act)),
                 PersonAct::PanelWheel(delta) => v.panel.wheel += delta,
+                PersonAct::Menu { number, chosen } => choices.push((number, chosen)),
                 PersonAct::PanelArea { width, height } => {
                     let slots = v.panel.link.slots;
                     let room = Room::of(width, height);
@@ -3281,6 +3295,10 @@ impl Session {
                 PersonAct::PanelWidth(width) => v.panel.link.width.write(width),
             }
         }
+        for (number, chosen) in choices {
+            self.menu_answered(number, chosen);
+        }
+        let v = self.view.as_mut().expect("tested above");
         let intents: Vec<(Intent, Modifiers)> =
             v.intents.try_iter().map(|(i, m, ())| (i, m)).collect();
         if v.panel.turn_wheel() {
@@ -3461,6 +3479,10 @@ impl Session {
                     }
                 }
             }
+            // The window's own page is under the pointer by the name its instance was seated with, and the act goes to
+            // the document that page's navigable shows once it is performed, which a link followed inside the
+            // instance has replaced; a child frame's is the document its embedder's picture names.
+            let over = (root.as_ref() != Some(&doc)).then(|| doc.clone());
             let handed = self.named(i, |s| {
                 match act {
                     PersonAct::Pointer(p) => {
@@ -3486,7 +3508,7 @@ impl Session {
                             "screenX": act.screen.0, "screenY": act.screen.1, "movementX": act.movement.0,
                             "movementY": act.movement.1, "button": act.button, "buttons": act.buttons,
                             "modifiers": act.modifiers, "clicks": act.clicks, "act": number});
-                        s.handed_act(i, kind, Some(doc.clone()), detail, number);
+                        s.handed_act(i, kind, over, detail, number);
                     }
                     PersonAct::Wheel {
                         client,
@@ -3507,7 +3529,7 @@ impl Session {
                         let detail = serde_json::json!({"clientX": client.0, "clientY": client.1,
                             "screenX": screen.0, "screenY": screen.1, "deltaX": delta.0, "deltaY": delta.1,
                             "modifiers": modifiers});
-                        s.handed_person(i, "wheel", Some(doc.clone()), detail);
+                        s.handed_person(i, "wheel", over, detail);
                     }
                     PersonAct::Resize { call, reading } => {
                         let v = s.view.as_mut().expect("tested above");
@@ -3547,8 +3569,9 @@ impl Session {
                     }
                     PersonAct::PanelWheel(_)
                     | PersonAct::PanelArea { .. }
-                    | PersonAct::PanelWidth(_) => {
-                        unreachable!("an act on the panel is owed to no document")
+                    | PersonAct::PanelWidth(_)
+                    | PersonAct::Menu { .. } => {
+                        unreachable!("an act on the panel or the menu is owed to no document")
                     }
                 }
                 Ok(())
@@ -3626,6 +3649,66 @@ impl Session {
                     CacheMode::NoCache
                 };
                 self.navigate_person(&a, mode, id);
+            }
+        }
+    }
+
+    /// Instance `i`'s world was right-clicked at `place`: the window's menu opened there, where such an act of the
+    /// person's is the one it performs, else refused.
+    fn open_menu(&mut self, i: usize, place: Place) {
+        let me = &mut self.instances[i];
+        if !std::mem::take(&mut me.clipboard.menu) {
+            eprintln!(
+                "[host] @MENUREFUSED {}",
+                serde_json::json!({"instance": me.id.0, "person": me.observed})
+            );
+            return;
+        }
+        let at = me.id;
+        let v = self
+            .view
+            .as_mut()
+            .expect("an act of the person's is performed under a window");
+        v.menus += 1;
+        v.shown.menu = Some(Menu {
+            number: v.menus,
+            rows: place.rows(v.shown.can_back, v.shown.can_forward),
+        });
+        v.menu_at = Some((at, place.link));
+        v.show_state();
+    }
+
+    /// The person chose `chosen` of the menu `number`, or closed it; one the zone has replaced since asks nothing.
+    fn menu_answered(&mut self, number: u32, chosen: Option<Item>) {
+        let v = self.view.as_mut().expect("a menu is a window's");
+        let Some(menu) = v.shown.menu.take_if(|m| m.number == number) else {
+            return;
+        };
+        let (at, link) = v.menu_at.take().expect("an open menu is over a place");
+        v.show_state();
+        let Some(item) = chosen else { return };
+        assert!(
+            menu.rows.iter().any(|r| r.item == item && r.enabled),
+            "the window chose {item:?}, which its menu does not offer"
+        );
+        match item {
+            Item::Back => self.chrome_intent(Intent::Back, Modifiers::default()),
+            Item::Forward => self.chrome_intent(Intent::Forward, Modifiers::default()),
+            Item::Reload => self.chrome_intent(Intent::Reload, Modifiers::default()),
+            Item::CopyLink => {
+                let link = link.expect("a menu offers a link's address over a link");
+                if let Err(why) = clipboard::write_text(Selection::Clipboard, &link) {
+                    eprintln!(
+                        "[host] @CLIPBOARDREFUSED {}",
+                        serde_json::json!({"of": "link", "why": why})
+                    );
+                }
+            }
+            // The page may have gone since, and an instance that ended or was left takes nothing.
+            Item::Command(c) => {
+                if !self.instances[self.index_of(at)].left {
+                    self.deliver(at, Delivery::PersonCommand(c));
+                }
             }
         }
     }
@@ -4909,6 +4992,10 @@ impl Session {
                     me.process.qjs_person_fragment(&url)?;
                     self.handed_person(i, "fragment", None, serde_json::json!({"url": url}));
                 }
+                Delivery::PersonCommand(command) => {
+                    me.process.qjs_person_command(command)?;
+                    self.handed_person(i, "command", None, serde_json::json!({"command": command}));
+                }
                 Delivery::PersonQuit => me.process.qjs_person_quit()?,
                 Delivery::PersonLeave => {
                     me.process.qjs_person_leave(false)?;
@@ -5374,6 +5461,10 @@ impl Session {
             Effect::ProofRan => self.proof_ran(i),
             Effect::ClipboardWrite(on, text) => {
                 self.clipboard_write(i, on, &text);
+                Ok(())
+            }
+            Effect::ContextMenu(place) => {
+                self.open_menu(i, place);
                 Ok(())
             }
             Effect::QuitChecked { canceled } => self.quit_checked(i, canceled),

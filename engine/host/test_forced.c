@@ -823,6 +823,18 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     return JS_NewString(ctx, hex);
 }
 
+/* `paintedFrameCanvas()`: the canvas colour of the calling document's last published frame, as "rrggbb" hex; null where
+   no rendering opportunity has painted it. A fixture's own surface. */
+static JSValue js_painted_frame_canvas(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    const DocumentPaintFrame *frame = painted_frame_last(ctx);
+    char hex[7];
+
+    (void)this_val; (void)argc; (void)argv;
+    if (frame == NULL) return JS_NULL;
+    snprintf(hex, sizeof hex, "%06x", (unsigned)document_paint_canvas_color(frame) & 0xffffffu);
+    return JS_NewString(ctx, hex);
+}
+
 /* The running flow's delta head's entry count (solver/cow.h's cow_entry_count): what a statement adds to it is what
    that statement captured, so a write to an object the flow created after its fork adds nothing. */
 static JSValue js_cow_head_entries(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -2549,6 +2561,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/repost.h"
 #include "fixture/persontype.h"
 #include "fixture/assumeloop.h"
+#include "fixture/sightings.h"
+#include "fixture/sightways.h"
 #include "fixture/closurekinds.h"
 #include "fixture/orphanlist.h"
 #include "fixture/handparam.h"
@@ -2695,6 +2709,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputclass.h"
 #include "fixture/cyclicreplaced.h"
 #include "fixture/paintroot.h"
+#include "fixture/canvascolor.h"
 #include "fixture/gridnames.h"
 #include "fixture/framemsg.h"
 #include "fixture/lazyload.h"
@@ -2872,7 +2887,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/blobunk.h"
 #include "fixture/cssescunk.h"
 #include "fixture/gencontent.h"
-#include "fixture/counters.h"
+#include "fixture/counterstyle.h"
+#include "fixture/counterscope.h"
+#include "fixture/counterauthor.h"
+#include "fixture/countercjk.h"
 #include "fixture/quotes.h"
 #include "fixture/globalcall.h"
 #include "fixture/dynfuncsink.h"
@@ -3397,6 +3415,8 @@ TF_DOCS[] = {
     { "repost", HTML_REPOST },
     { "persontype", HTML_PERSONTYPE },
     { "assumeloop", HTML_ASSUMELOOP },
+    { "sightings", HTML_SIGHTINGS },
+    { "sightways", HTML_SIGHTWAYS },
     { "closurekinds", HTML_CLOSUREKINDS },
     { "orphanlist", HTML_ORPHANLIST },
     { "handparam", HTML_HANDPARAM },
@@ -3546,6 +3566,7 @@ TF_DOCS[] = {
     { "inputclass", HTML_INPUTCLASS },
     { "cyclicreplaced", HTML_CYCLICREPLACED },
     { "paintroot", HTML_PAINTROOT },
+    { "canvascolor", HTML_CANVASCOLOR },
     { "gridnames", HTML_GRIDNAMES },
     { "framemsg", HTML_FRAMEMSG, OPENER_POLICY_SAME_ORIGIN },
     { "lazyload", HTML_LAZYLOAD },
@@ -3746,7 +3767,10 @@ TF_DOCS[] = {
     { "blobunk", HTML_BLOBUNK },
     { "cssescunk", HTML_CSSESCUNK },
     { "gencontent", HTML_GENCONTENT },
-    { "counters", HTML_COUNTERS },
+    { "counterstyle", HTML_COUNTERSTYLE },
+    { "counterscope", HTML_COUNTERSCOPE },
+    { "counterauthor", HTML_COUNTERAUTHOR },
+    { "countercjk", HTML_COUNTERCJK },
     { "quotes", HTML_QUOTES },
     { "fontvariant", HTML_FONTVARIANT },
     { "multicol", HTML_MULTICOL },
@@ -8858,6 +8882,8 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
                      JS_NewCFunction(ctx, js_svg_resource_state, "svgResourceState", 1));
     tf_global_define(ctx, g, "paintedFramePixel",
                      JS_NewCFunction(ctx, js_painted_frame_pixel, "paintedFramePixel", 2));
+    tf_global_define(ctx, g, "paintedFrameCanvas",
+                     JS_NewCFunction(ctx, js_painted_frame_canvas, "paintedFrameCanvas", 0));
     tf_global_define(ctx, g, "gapSite", JS_NewCFunction(ctx, js_gap_site, "gapSite", 1));   /* a DFAIL crossing */
     tf_global_define(ctx, g, "wasmMemoryNew", JS_NewCFunction(ctx, js_wasm_memory_new, "wasmMemoryNew", 1));
     tf_global_define(ctx, g, "wasmStoreNew", JS_NewCFunction(ctx, js_wasm_store_new, "wasmStoreNew", 0));
@@ -21900,7 +21926,7 @@ int main(int argc, char **argv) {
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
     tf_host_begin();
     /* A document that reads its painted frame is one whose frames are shown; every other one solves. */
-    if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFramePixel")) rendering_shows_frames();
+    if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFrame")) rendering_shows_frames();
     {
         ThreadWorkCensus at_run;
 

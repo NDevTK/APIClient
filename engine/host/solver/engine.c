@@ -73,6 +73,7 @@
 #include "core/loader/script_fetch.h"   /* HTML §8.1.4.2: where a fetched body becomes a script's source text */
 #include "core/loader/import_map.h"   /* HTML §8.1.4.2's resolve a module integrity metadata */
 #include "core/loader/document_scripts.h"   /* §4.12.1.1's schedule, for engine_run's caller that states none */
+#include "core/editing/editor.h"          /* a command the person chose in the window's own menu */
 #include "core/frame/window_message.h"   /* the receiving half of a routed `windowproxy.post` */
 #include "core/html/user_activation.h"   /* the receiving half of a routed `useractivation.notify` */
 #include "core/events/message_port.h"    /* the receiving half of a routed `messageport.post` */
@@ -1325,13 +1326,13 @@ int engine_presented(void) { return g_presented; }
    until the act is taken, as are a key's strings. */
 typedef enum {
     PRESENTED_POINTER, PRESENTED_VIEW_STATE, PRESENTED_TRAVERSE, PRESENTED_RESIZE, PRESENTED_KEY, PRESENTED_NAVIGATE,
-    PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL, PRESENTED_FRAGMENT
+    PRESENTED_QUIT, PRESENTED_LEAVE, PRESENTED_WHEEL, PRESENTED_FRAGMENT, PRESENTED_COMMAND
 } PresentedActKind;
 typedef struct {
     PresentedActKind kind;
     uint32_t doc;                                    /* a pointer act's or a wheel's document */
     EnginePointer pointer;
-    char  *records;                                  /* view state, or a fragment navigation's URL */
+    char  *records;                                  /* view state, a fragment navigation's URL, or a command's name */
     size_t records_len;
     int32_t delta;                                   /* a traversal */
     uint32_t display_call;                           /* a resize: the display reading it moves to */
@@ -7677,6 +7678,46 @@ static void engine_arm_reask(Flow *f) {
     if (decide_cursor() == f->pc.reask_slot) f->pc.reask_slot = 0;
 }
 
+static EngineSwitchCensus g_switch_census;
+/* What a fork costs, in engine work, on the open slice and the share of the member that makes it (docs/scheduler-
+   policy.md states how it was read). On no path's clock: a path that replays the decision makes no world. */
+#define FORK_WORK 64
+/* The turn of the member holding the thread, from its dispatch: it lasts until its share was charged a quantum of new
+   work, forks and searches included, or the member asks again a question it forked at in this turn from the same call
+   path, which is a loop's next iteration and reaches nothing the last one did not. The order ranks a fork's arms
+   alike and dates both at the fork, so without a turn the thread leaves a world at each fork it makes and pays an
+   install to come back (docs/scheduler-policy.md). `g_turn_asked` is a table by call path whose entries stand while
+   `turn` is the current one; the forks a quantum pays for fill less than half of it. */
+#define TURN_ASKED_N 2048
+_Static_assert(ENGINE_QUANTUM_WORK / FORK_WORK < TURN_ASKED_N / 2, "a turn's forks fill less than half its table");
+static struct { uint64_t path; int64_t turn; } g_turn_asked[TURN_ASKED_N];
+static int64_t g_turn, g_turn_work0;
+static bool g_turn_repeats;
+static void engine_turn_begin(void) {
+    g_turn++;
+    g_turn_work0 = flow_share_new_work();
+    g_turn_repeats = false;
+}
+static bool engine_turn_lasts(void) {
+    return !g_turn_repeats &&
+           flow_share_new_work() + (int64_t)JS_FlowPeekRetiredWork() - g_turn_work0 < ENGINE_QUANTUM_WORK;
+}
+/* The holder forked at the call path the page's code stands on. */
+static void engine_turn_ask(JSContext *ctx) {
+    uint64_t path;
+    size_t i;
+
+    if (!engine_turn_lasts() || !JS_RunningCallPathHash(ctx, &path)) return;
+    for (i = path % TURN_ASKED_N; g_turn_asked[i].turn == g_turn; i = (i + 1) % TURN_ASKED_N)
+        if (g_turn_asked[i].path == path) {
+            g_turn_repeats = true;
+            g_switch_census.turns_repeated++;
+            return;
+        }
+    g_turn_asked[i].path = path;
+    g_turn_asked[i].turn = g_turn;
+}
+
 void engine_stand_at_decision(JSContext *ctx, int forked) {
     Flow *f = flow_running();
     uint64_t site;
@@ -7685,6 +7726,7 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
            "a decision stood its member with no member stepping, with an earlier fork's stand unconsumed, or for a "
            "fork that prepared no arm");
     if (forked) {
+        engine_turn_ask(ctx);
         DCHECK(f->pc.reask_slot == 0, "a member forked before re-asking the question its own fork asked");
         g_fork_ask.armed = 1;
         g_fork_ask.slot = decide_cursor();
@@ -7710,9 +7752,6 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
 }
 
 static int64_t g_slice_walk;   /* the open slice's work that no path retires, defined beside `g_slice_work0` */
-/* What a fork costs, in engine work, on the open slice and the share of the member that makes it (docs/scheduler-
-   policy.md states how it was read). On no path's clock: a path that replays the decision makes no world. */
-#define FORK_WORK 64
 static Flow *engine_sibling_assemble_records(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
                                              void *dec_blob, void *pin_blob, FlowPathMarks marks, int line);
 /* The arm's records are built inside a fork's assembly (JS_FlowAssembleBegin), so what they allocate draws no
@@ -10826,6 +10865,9 @@ static char *presented_act_detail(const PresentedAct *c) {
     case PRESENTED_FRAGMENT:
         json_buf_key(&b, "url"); json_buf_str(&b, c->records);
         break;
+    case PRESENTED_COMMAND:
+        json_buf_key(&b, "command"); json_buf_str(&b, c->records);
+        break;
     case PRESENTED_KEY:
         json_buf_printf(&b, "\"pressed\":%s,\"repeat\":%s,", c->key.pressed ? "true" : "false",
                         c->key.repeat ? "true" : "false");
@@ -10861,6 +10903,7 @@ static const char *presented_act_kind(PresentedActKind k) {
     case PRESENTED_VIEW_STATE: return "view-state";
     case PRESENTED_TRAVERSE: return "traverse";
     case PRESENTED_FRAGMENT: return "fragment";
+    case PRESENTED_COMMAND: return "command";
     case PRESENTED_RESIZE: return "resize";
     case PRESENTED_KEY: return "key";
     case PRESENTED_NAVIGATE: return "navigate";
@@ -10902,7 +10945,8 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         DCHECK(doc != NULL || (presented_act_hit_tested(c.kind) && c.doc != document_doc(ctx)),
                "the person acted on a window whose top-level traversable shows no document of this agent — route "
                "the person's input to the instance holding the active document");
-        if (doc == NULL && (c.kind == PRESENTED_VIEW_STATE || c.kind == PRESENTED_FRAGMENT)) free(c.records);
+        if (doc == NULL && (c.kind == PRESENTED_VIEW_STATE || c.kind == PRESENTED_FRAGMENT || c.kind == PRESENTED_COMMAND))
+            free(c.records);
         if (doc == NULL && c.kind == PRESENTED_KEY) presented_key_free(&c.key);
     }
     /* A destination the page's own history steps left in another document is no act of this one. */
@@ -10911,13 +10955,13 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         free(c.records);
         return true;
     }
-    /* The path's record of the act, before any of it runs; a hit-tested act's machine records its own. A key addresses the document's focus and every other act the window. The zone's
+    /* The path's record of the act, before any of it runs; a hit-tested act's machine records its own. A key and a command address the document's focus and every other act the window. The zone's
        view state is the zone's own act on its chrome, so the tool's. */
     if (!presented_act_hit_tested(c.kind)) {
         char *detail = presented_act_detail(&c);
 
         act_record(f, doc, c.kind == PRESENTED_VIEW_STATE ? "tool" : "person", presented_act_kind(c.kind), NULL,
-                   c.kind == PRESENTED_KEY ? "document" : "window", detail);
+                   c.kind == PRESENTED_KEY || c.kind == PRESENTED_COMMAND ? "document" : "window", detail);
         free(detail);
     }
     switch (c.kind) {
@@ -10936,6 +10980,10 @@ static bool engine_person_act(JSContext *ctx, Flow *f) {
         break;
     case PRESENTED_FRAGMENT:
         flow_install_base(f, doc, fragment);
+        free(c.records);
+        break;
+    case PRESENTED_COMMAND:
+        flow_install_base(f, doc, editor_person_command_flow(doc, c.records));
         free(c.records);
         break;
     case PRESENTED_KEY:
@@ -11049,11 +11097,11 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
     if (attacker ? strcmp(a->kind, "open")
         : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
-                 : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "navigate") &&
+                 : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "command") && strcmp(a->kind, "navigate") &&
                        strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
                        strcmp(a->kind, "fragment") && strcmp(a->kind, "resize") && strcmp(a->kind, "wheel")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's pointer acts, wheel, "
-               "key, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
+               "key, command, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
                "activation, and the attacker's open: build its delivery here as engine_person_act or the act's "
                "modelled arm performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
@@ -11135,6 +11183,17 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
         free(url);
         JS_FreeValue(doc, detail);
         if (base == NULL) return STEP_UNIT_NONE;
+        act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
+        flow_install_base(f, doc, base);
+        return STEP_UNIT_PERSON_ACT;
+    }
+    if (!strcmp(a->kind, "command")) {
+        char *command = replayed_string(doc, detail, "command");
+        JSValue *base = editor_person_command_flow(doc, command);
+
+        CHECKF(base != NULL, "a relayed act performs the command `%s`, which the editor does not have", command);
+        free(command);
+        JS_FreeValue(doc, detail);
         act_record(f, doc, "person", a->kind, NULL, a->target, a->detail);
         flow_install_base(f, doc, base);
         return STEP_UNIT_PERSON_ACT;
@@ -11303,6 +11362,16 @@ void engine_person_key(const EngineKey *k) {
     own.text = strdup(k->text);
     CHECK(own.key && own.code && own.text, "engine: OOM queueing the person's key");
     engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_KEY, .key = own });
+}
+
+void engine_person_command(const char *command) {
+    char *own = strdup(command);
+
+    DCHECK(g_presented && g_sess_live && !g_sess_forking,
+           "the person's command was handed to an instance no window presents, or one whose session ended or forks — "
+           "the zone hands the person's acts to the presented instance only");
+    CHECK(own != NULL, "engine: OOM queueing the person's command");
+    engine_presented_act_queue((PresentedAct){ .kind = PRESENTED_COMMAND, .records = own });
 }
 
 void engine_person_leave(bool closed) {
@@ -13248,7 +13317,8 @@ static int preempt_hook(int kind) {
             "fall, so a credit to its family's reward (flow_credit_emit) or another writer lost its rank-change "
             "raise, or flow_order_key composes a term that moves without a write",
             g_rival_w, flow_weight(g_rival), (long long)g_rival_fam_coord_notch, (long long)flow_family_notch(g_rival));
-    if (cur && g_rival && flow_weight(g_rival) > flow_weight(cur)) {   /* value yield */
+    if (cur && g_rival && flow_weight(g_rival) > flow_weight(cur) &&   /* value yield */
+        !(engine_turn_lasts() && !flow_turn_yields(cur, g_rival))) {
         /* The value yield may fire only on a rank change: a flow picked to run, against which nothing has changed,
            must still be running ("a top-ranked flow runs on at ~zero switch cost"). What can change the answer is
            exactly what is snapshotted at switch-in: the frontier generation (a fork or finish, and an emission, bump
@@ -20118,7 +20188,7 @@ bool engine_paced_holds(double ms) {
    answer is "a member can convert a slice into work": flow_best would answer over members that have told the
    scheduler they cannot run, and a frontier whose every member is host-owed burns no CPU. */
 int engine_runnable(void) {
-    Flow *b = flow_next_to_run(NULL, FLOW_SCAN_OTHER);
+    Flow *b = flow_next_to_run(NULL, false, FLOW_SCAN_OTHER);
     /* Why the pick came back empty, asserted where the host is told. -inf from a non-empty frontier is a claim on
        the host ("I can convert no slice into work until you act"), so there must be something for the host to act
        on: an unanswered entry on some register, or a peer holding a reference into one of this agent's documents,
@@ -20172,6 +20242,22 @@ static void excerpt(char *out, size_t cap, const char *src, size_t n)
     }
 }
 #endif
+
+/* Why the thread left the member it was on (engine.h's EngineSwitchCensus), noted at each switch. */
+static int64_t g_switch_arrivals;   /* flow_arrivals at the last switch */
+#define SWITCH_TIE_SAMPLE 1024
+EngineSwitchCensus engine_switch_census(void) { return g_switch_census; }
+
+static void engine_switch_note(const Flow *cur, const Flow *incumbent, const Flow *best) {
+    const int64_t arrivals = flow_arrivals();
+
+    if (cur == NULL) g_switch_census.ended++;
+    else if (incumbent == NULL || flow_host_owed(cur)) g_switch_census.waiting++;
+    else if (arrivals != g_switch_arrivals) g_switch_census.unseated_forked++;
+    else g_switch_census.unseated++;
+    g_switch_arrivals = arrivals;
+    if (g_switches % SWITCH_TIE_SAMPLE == 0) flow_tie_sample_take(best);
+}
 
 static int engine_sched_slice(void) {
     JSContext *ctx = g_sess_ctx;
@@ -20267,7 +20353,7 @@ static int engine_sched_slice(void) {
            schedule rather than a ranking: the incumbent is displaced only by a strictly better flow, the
            comparison the preempt hook makes, so the two ends of the decision cannot disagree and a field of
            equal-weight members (most frontiers) does not pay a COW delta swap per iteration. */
-        Flow *best = flow_next_to_run(incumbent, FLOW_SCAN_NEXT);
+        Flow *best = flow_next_to_run(incumbent, engine_turn_lasts(), FLOW_SCAN_NEXT);
         /* Nothing left to run: the frontier is empty, or every member is waiting on the host (the stall), decided
            by asking each member rather than by counting unproductive picks. */
         if (!best && solve_seeds_release()) continue;
@@ -20277,6 +20363,7 @@ static int engine_sched_slice(void) {
             /* The ledger's row for this dispatch, read before the switch moves anything, so its terms are the ones
                the pick compared. */
             if (pick_ledger_armed()) pick_ledger_pick(best, cur != NULL, g_step_work, g_flows_sold);
+            engine_switch_note(cur, incumbent, best);
             if (cur) flow_switch_out(ctx, cur);
             /* The switch-in allocates as it applies `best`'s delta (a slot a sibling deleted is re-created, a DOM
                node re-attached), and it holds no position in the frontier, only `best`: so the refusal edge is
@@ -20312,6 +20399,7 @@ static int engine_sched_slice(void) {
                whose job is making the flow's state live. */
             flow_credit_pick(best);
             cur = best;
+            engine_turn_begin();
             /* Counted, and reported in the result document: a scheduler that interleaves and one that runs flows
                FIFO produce the same endpoints on an easy page and diverge on every hard one, so whether it switches
                has to be reported. The host's WFQ reads it. Cumulative across steps. */
