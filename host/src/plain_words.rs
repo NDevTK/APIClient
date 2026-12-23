@@ -2,7 +2,8 @@
 //! every tab. The engine's own spelling of a value stands wherever this table does not know it.
 
 use apiclient_view::surface::{
-    Assumed, Assumption, InputClass, Missing, Over, ParkedSearch, Provenance, RequestPart,
+    Assumed, Assumption, HeaderDiffers, InputClass, Missing, Over, ParkedSearch, Provenance,
+    RequestPart,
 };
 
 /// How the solver came to know a record.
@@ -136,24 +137,62 @@ pub fn missing(m: &Missing, origin: &str) -> String {
     }
 }
 
-/// The parts of a request by name, None for none.
+/// The parts of a request's address by name, None for none.
 pub fn parts(parts: &[RequestPart]) -> Option<String> {
     let names: Vec<&str> = parts
         .iter()
-        .map(|p| match p {
-            RequestPart::Path => "path",
-            RequestPart::Query => "query",
+        .filter_map(|p| match p {
+            RequestPart::Path => Some("path"),
+            RequestPart::Query => Some("query"),
+            RequestPart::Header(_) => None,
         })
         .collect();
     (!names.is_empty()).then(|| names.join(" and "))
 }
 
 /// What no run asked the server, for a finding whose attack opens another address than the page's (solver/attack.h's
-/// `notAsked`); None where this visit fetched the page the attack opens.
+/// `notAsked`), or whose request has a header the server answers by otherwise; None where this visit's request was the
+/// attack's in all the server was seen to read.
 pub fn not_asked(differ: &[RequestPart]) -> Option<String> {
-    parts(differ).map(|p| {
-        format!("whether the server sends this page at the address the proof opens, which has another {p}")
+    let headers: Vec<String> = differ
+        .iter()
+        .filter_map(|p| match p {
+            RequestPart::Header(h) => Some(header_differs(h)),
+            _ => None,
+        })
+        .collect();
+    let address = parts(differ).map(|p| format!("which has another {p}"));
+    let asked = (!headers.is_empty())
+        .then(|| format!("asked for from another site, {}", headers.join(", ")));
+    let how: Vec<String> = address.into_iter().chain(asked).collect();
+    (!how.is_empty()).then(|| {
+        format!(
+            "whether the server sends this page at the address the proof opens, {}",
+            how.join(", and ")
+        )
     })
+}
+
+/// A header the page was asked for with and the attacker's page sends otherwise.
+fn header_differs(d: &HeaderDiffers) -> String {
+    if d.name == "Cookie" {
+        let names = |v: &Option<String>| -> Vec<String> {
+            v.iter()
+                .flat_map(|v| v.split("; "))
+                .map(str::to_owned)
+                .collect()
+        };
+        let opened = names(&d.opened);
+        let mut lost = names(&d.sent);
+        lost.retain(|c| !opened.contains(c));
+        if !lost.is_empty() {
+            return format!("without the cookie {}", lost.join(", "));
+        }
+    }
+    match &d.opened {
+        Some(v) => format!("with {} {v}", d.name),
+        None => format!("without {}", d.name),
+    }
 }
 
 /// A state a path assumed that this visit did not have, in a record of `origin`.
@@ -441,6 +480,26 @@ mod tests {
             not_asked(&[RequestPart::Path, RequestPart::Query])
                 .expect("two parts")
                 .ends_with("another path and query")
+        );
+        let header = |name: &str, sent: Option<&str>, opened: Option<&str>| {
+            RequestPart::Header(HeaderDiffers {
+                name: name.to_owned(),
+                sent: sent.map(str::to_owned),
+                opened: opened.map(str::to_owned),
+            })
+        };
+        assert!(
+            not_asked(&[header("Cookie", Some("a; sid"), Some("a"))])
+                .expect("a header")
+                .ends_with("asked for from another site, without the cookie sid")
+        );
+        assert!(
+            not_asked(&[
+                RequestPart::Query,
+                header("Referer", Some("https://a.test/"), None)
+            ])
+            .expect("a part and a header")
+            .ends_with("another query, and asked for from another site, without Referer")
         );
     }
 
