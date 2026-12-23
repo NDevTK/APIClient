@@ -29,6 +29,8 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/scroll_bars.h"
+#include "core/layout/sizing_context.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
@@ -107,7 +109,7 @@ static CssPx fp_icb_width(lxb_dom_element_t *el)
            "the has-a-box predicate (core/dom/element_view.h), which is defined over exactly that question — so "
            "the two answers have come apart",
            box_subject(el, nbuf, sizeof nbuf), dctx == NULL ? "absent" : "present but presenting no viewport");
-    return viewport_icb_width(dctx);
+    return scroll_bars_window_extent_px(lxb_dom_interface_node(n->owner_document), false);
 }
 
 /* The share of the room beside `el` that its containing block's `text-align` puts on its line-left side, or -1 for none:
@@ -761,10 +763,12 @@ static void fp_require_placeable(lxb_dom_element_t *el)
 bool flow_padding_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
 {
     FlowPoint p;
+    ScrollBars bars;
 
     if (!flow_border_box_origin_ask(el, &p)) return false;
-    p.x = css_px_add(p.x, used_value_leading_border_px(el, false));
-    p.y = css_px_add(p.y, used_value_leading_border_px(el, true));
+    if (!scroll_bars_ask(el, &bars)) return false;
+    p.x = css_px_add(css_px_add(p.x, used_value_leading_border_px(el, false)), scroll_bars_leading_px(el, false));
+    p.y = css_px_add(css_px_add(p.y, used_value_leading_border_px(el, true)), scroll_bars_leading_px(el, true));
     *out = p;
     return true;
 }
@@ -1202,6 +1206,11 @@ bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
     LayoutAnswer             a;
 
     DCHECK(el != NULL && out != NULL, "a border box's position was asked for with no element or no out");
+    /* While its scroll bars are found out a container is at the origin, since they turn on no box around it. */
+    if (sizing_context_tries(lxb_dom_interface_node(el))) {
+        *out = (FlowPoint){ css_px(0.0), css_px(0.0) };
+        return true;
+    }
     if (flow_placement_origin_peek(el, &p, &cb)) {
         (void)flow_placement_origin_ask(el, &p, &cb);
         DCHECKF(fp_origin_agrees(el, cb, p),

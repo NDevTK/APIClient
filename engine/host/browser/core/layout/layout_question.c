@@ -64,6 +64,7 @@ bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const La
     switch (kind) {
     case LAYOUT_Q_USED_VALUE_PX:
     case LAYOUT_Q_SCROLLING_AREA:  return layout_example_same(a->px, b->px);
+    case LAYOUT_Q_SCROLL_BARS:     return a->scroll_bars.x == b->scroll_bars.x && a->scroll_bars.y == b->scroll_bars.y;
     case LAYOUT_Q_UV_SIZED:
         return layout_example_same(a->sized.used, b->sized.used) && a->sized.substituted == b->sized.substituted &&
                (!a->sized.substituted || layout_example_same(a->sized.len, b->sized.len));

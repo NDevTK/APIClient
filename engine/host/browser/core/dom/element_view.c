@@ -46,6 +46,7 @@
 #include "core/layout/scrolling_area.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_wrapper.h"
+#include "core/layout/scroll_bars.h"
 #include "core/layout/used_value.h"
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
@@ -1119,20 +1120,18 @@ typedef enum {
 } EvExtentArea;
 
 /* Steps 2 to 7 up to the scrolling area each of steps 4, 5 and 7 walks: `*out` is the answer for
-   EV_EXTENT_ANSWERED, and `*vp` is the viewport's own extent, the other operand of steps 4 and 5's max, for
-   EV_EXTENT_VIEWPORT. */
-static EvExtentArea ev_scroll_extent_early(JSContext *ctx, const EvTarget *t, bool vertical, JSValue *out,
-                                           double *vp)
+   EV_EXTENT_ANSWERED. */
+static EvExtentArea ev_scroll_extent_early(JSContext *ctx, const EvTarget *t, bool vertical, JSValue *out)
 {
     bool presented;
 
     /* step 2 */
     if (!t->dctx) { *out = ev_long(ctx, 0.0); return EV_EXTENT_ANSWERED; }
     /* step 3: "the width of the viewport EXCLUDING the width of the scroll bar, if any, or zero if there is no
-       viewport". This user agent renders no scroll bar, so the exclusion removes nothing. */
+       viewport". */
     presented = viewport_exists(t->dctx);
-    *vp = !presented ? 0.0 : (vertical ? viewport_height(t->dctx) : viewport_width(t->dctx));
-    /* Steps 4 and 5 return max(viewport scrolling area width, viewport width), or zero with no viewport. Step
+    /* Steps 4 and 5 return max(viewport scrolling area width, viewport width), which the area is, being at least as large as
+       what step 3 measures (core/layout/scrolling_area.h), or zero with no viewport. Step
        5's condition is per axis: "not potentially scrollable in the x axis" for `scrollWidth` and "in the y
        axis" for `scrollHeight`. */
     if ((t->is_root && !t->quirks) || (t->is_body && t->quirks && !ev_potentially_scrollable(t, vertical))) {
@@ -1180,8 +1179,8 @@ static bool ev_client_extent_ask(lxb_dom_element_t *el, bool vertical, CssPx *ou
     return true;
 }
 
-/* Steps 1 and 2, which read no layout: true with `*out` answered, false for step 3's padding edge. */
-static bool ev_client_extent_direct(JSContext *ctx, const EvTarget *t, bool vertical, JSValue *out)
+/* Step 1, which reads no layout: true with `*out` answered. */
+static bool ev_client_extent_direct(JSContext *ctx, const EvTarget *t, JSValue *out)
 {
     /* Step 1: "If the element has no associated box OR IF THE BOX IS INLINE, return zero." Both halves are now
        decided from the computed `display` — the second one used to be waved through on the grounds that the two
@@ -1193,21 +1192,9 @@ static bool ev_client_extent_direct(JSContext *ctx, const EvTarget *t, bool vert
         *out = ev_long(ctx, 0.0);
         return true;
     }
-    /* Step 2 — the ROOT ELEMENT outside quirks mode, and the BODY inside it, are answered with the VIEWPORT and
-       never with their own box. `document.documentElement.clientWidth` is how most of the web asks how wide the
-       viewport is. "Excluding the size of a rendered scroll bar (if any)" removes nothing: none is rendered. */
-    if ((t->is_root && !t->quirks) || (t->is_body && t->quirks)) {
-        DCHECK(t->dctx && viewport_exists(t->dctx),
-               "a CSSOM VIEW §6 client extent reached its viewport branch for an element whose document is not "
-               "being presented — step 1 admits only an element with an associated box, which is defined over "
-               "exactly that");
-        *out = ev_env_long(ctx, t, vertical ? "clientHeight" : "clientWidth",
-                           vertical ? viewport_height(t->dctx) : viewport_width(t->dctx));
-        return true;
-    }
     /* Step 3 — "the unscaled width of the padding edge excluding the width of any rendered scrollbar between
-       the padding edge and the border edge". The scrollbar term is zero for the reason every other member here
-       reads the same way: this user agent renders none. UNSCALED is the other half of the step and it is
+       the padding edge and the border edge", which core/layout/used_value.h's padding edge is. UNSCALED is the
+       other half of the step and it is
        satisfied by construction rather than by undoing anything — a used value IS in CSS pixels, and §2.2's two
        zooms are what would scale it into device pixels for painting. What is left is the padding edge itself,
        which core/layout/used_value.h computes: `width: auto` reaches CSS 2.1 §10.3.3's constraint equation
@@ -1222,6 +1209,18 @@ static bool ev_client_extent_direct(JSContext *ctx, const EvTarget *t, bool vert
     return false;
 }
 
+/* Step 2 — the ROOT ELEMENT outside quirks mode, and the BODY inside it, are answered with the VIEWPORT, "excluding the size
+   of a rendered scroll bar (if any)", and never with their own box. */
+static bool ev_client_is_viewport(const EvTarget *t)
+{
+    const bool is = (t->is_root && !t->quirks) || (t->is_body && t->quirks);
+
+    DCHECK(!is || (t->dctx && viewport_exists(t->dctx)),
+           "a CSSOM VIEW §6 client extent reached its viewport branch for an element whose document is not being presented; "
+           "step 1 admits only an element with an associated box, which is defined over exactly that");
+    return is;
+}
+
 /* Every step is the step machine's, asked under a resting drive on the job the state owns: step 1's box test
    reads the author matches of the element and its ancestors, which rest between rules (element_view_box_tests_ask), and
    step 3's padding edge is laid out with its questions suspended across rests, as `scrollIntoView` does. */
@@ -1234,7 +1233,8 @@ static const char *const EV_CLIENT_STEPS[] = { EV_CLIENT_STAGES(JS_STEP_STAGE_LA
 typedef struct {
     StyleChangeWalk *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
     LayoutJob *job;       /* owned, declared through layout_job_step_ops; NULL before the first activation */
-    bool       measures;  /* steps 1 and 2 did not answer, so step 3 is being asked */
+    bool       measures;  /* step 1 did not answer, so step 2 or 3 is being asked */
+    bool       viewport;  /* and it is step 2 */
 } EvClientState;
 
 static void ev_client_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -1276,14 +1276,16 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     if (layout_job_drive_begin_resting(&d) && element_view_box_tests_ask(lxb_dom_interface_node(el))) {
         /* Read inside the job, so the box tests' cascade is held by the job's records across activations. */
         ev_target(hdr->this_val, &t);
-        direct = ev_client_extent_direct(ctx, &t, vertical, presult);
+        direct = ev_client_extent_direct(ctx, &t, presult);
         if (!direct && !s->measures) {
             s->measures = true;
+            s->viewport = ev_client_is_viewport(&t);
             METRIC_ADD(client_extent_asks, 1);
         }
     }
     while (s->measures && block_flow_drive_deferred(&d)) {
-        if (ev_client_extent_ask(el, vertical, &px)) {
+        if (s->viewport ? scroll_bars_window_extent_ask(lxb_dom_interface_node(el->node.owner_document), vertical, &px)
+                        : ev_client_extent_ask(el, vertical, &px)) {
             done = true;
             break;
         }
@@ -1304,7 +1306,11 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         METRIC_ADD(client_extent_rests, 1);
         return JS_STEP_YIELD;
     }
-    *presult = ev_length_long(ctx, px);
+    if (!s->viewport) *presult = ev_length_long(ctx, px);
+    else {
+        ev_target(hdr->this_val, &t);
+        *presult = ev_env_long(ctx, &t, vertical ? "clientHeight" : "clientWidth", floor(px.px + 0.5));
+    }
     return JS_STEP_DONE;
 }
 
@@ -1319,9 +1325,8 @@ static int g_id_client_width = -1, g_id_client_height = -1;
    COMPUTED VALUE of the border-top-width / border-left-width property plus the width of any scrollbar rendered
    between the top padding edge and the top border edge, ignoring any transforms that apply to the element and
    its ancestors."
-   THE SCROLLBAR TERM IS ZERO AND THAT IS A DERIVATION, not an omission: this user agent renders no scroll bar
-   — element_view.h states the box model, and every other §6 member here reads the same fact the same way — so
-   the whole answer is that computed value. It is a REAL one now: core/css/css_computed_value.c derives
+   The scrollbar term is core/layout/scroll_bars.h's leading bar, the vertical one under `rtl`. For the other,
+   core/css/css_computed_value.c derives
    `border-*-width` over the four shorthand expansions core/css/css_shorthand.c added, with CSS 2.1 §8.5.1's
    rule that a `none` or `hidden` border style makes it 0 whatever width was declared. So `border-left: 4px
    solid` reports 4, `border-left-width: 4px` with no style reports 0 (the initial style is `none`, which is
@@ -1357,6 +1362,7 @@ static JSValue ev_client_edge(JSContext *ctx, const EvTarget *t, bool vertical)
         LAYOUT_READ(ev_client_padding_ask(lxb_dom_interface_element(t->node), pad));
         len.px = css_px_add(len.px, pad[0]);
     }
+    len.px = css_px_add(len.px, scroll_bars_leading_px(lxb_dom_interface_element(t->node), vertical));
     return ev_length_long(ctx, len.px);
 }
 
@@ -2172,7 +2178,6 @@ typedef struct {
     StyleChangeWalk   *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
     LayoutJob         *job;    /* owned, declared through layout_job_step_ops; NULL before the first activation */
     bool               viewport;   /* whether EV_VIEW_AREA asks for the viewport's area or the element's */
-    double             vp;     /* steps 4 and 5's viewport extent, the max's other operand where `viewport` */
 } EvViewState;
 
 static void ev_view_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -2218,7 +2223,7 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         ev_target(hdr->this_val, &t);
         if (m != EV_SCROLL_WIDTH && m != EV_SCROLL_HEIGHT)
             *presult = ev_get_member(ctx, &t, m);
-        else switch (ev_scroll_extent_early(ctx, &t, m == EV_SCROLL_HEIGHT, presult, &s->vp)) {
+        else switch (ev_scroll_extent_early(ctx, &t, m == EV_SCROLL_HEIGHT, presult)) {
         case EV_EXTENT_ANSWERED:
             break;
         case EV_EXTENT_VIEWPORT:
@@ -2265,13 +2270,10 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         rest_unit_end();
         if (done && !s->viewport) *presult = ev_length_long(ctx, extent);
         else if (done) {
-            /* Step 4's max(viewport scrolling area height, viewport height) is a real length, as the element
-               arm's area is, and crosses its `long` by the same nearest-integer conversion
-               (element_view_length_long); the viewport height is non-negative, so the tie-break is unreachable. */
-            double h = fmax(extent.px, s->vp);
-
+            /* The viewport's area is a real length, as the element arm's is, and crosses its `long` by the same
+               nearest-integer conversion (element_view_length_long); it is non-negative, so the tie-break is unreachable. */
             ev_target(hdr->this_val, &t);
-            *presult = ev_env_long(ctx, &t, vertical ? "scrollHeight" : "scrollWidth", floor(h + 0.5));
+            *presult = ev_env_long(ctx, &t, vertical ? "scrollHeight" : "scrollWidth", floor(extent.px + 0.5));
         }
         layout_job_leave(s->job);
         if (layout_job_declined(s->job)) {

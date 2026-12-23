@@ -63,6 +63,7 @@ typedef struct {
     uint64_t                 rest;
     uint64_t                 take;      /* the job's `takes` when it was answered */
     bool                     open, paid;
+    ScrollBars               bars;      /* a LAYOUT_Q_SCROLL_BARS answer's, which a shed leaves (layout_job_found_bars) */
     LayoutAnswer            *a;
 } LjSlot;
 
@@ -1154,6 +1155,17 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
 #endif
 }
 
+bool layout_job_found_bars(LayoutQuestion q, ScrollBars *out)
+{
+    unsigned v;
+    const LjSlot *s = lj_find(lj_current(), q, &v);
+
+    DCHECK(q.kind == LAYOUT_Q_SCROLL_BARS, "the bars a job has found were read of another question");
+    if (s == NULL || s->open) return false;
+    *out = s->bars;
+    return true;
+}
+
 bool layout_job_peek(LayoutQuestion q, LayoutAnswer *out)
 {
     LayoutJob *job = lj_current();
@@ -1288,6 +1300,7 @@ static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
     s->rest = job->rests;
     s->a = lj_answer_alloc(job);
     *s->a = *answer;
+    if (e->q.kind == LAYOUT_Q_SCROLL_BARS) s->bars = answer->scroll_bars;
     job->n--;
     job->nest--;
     job->sizing.current = e->outer;
