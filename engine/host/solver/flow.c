@@ -2647,9 +2647,21 @@ int flow_in_prefix(const Flow *f) {
    coordinate alone does not say it stands there, since a drive row's rungs and their forks retire no work. */
 static int flow_sale_exempt(const Flow *f) { return f->cold || (f->resume_armed && f->resume_past < 2); }
 
-/* The running member's step closed: `resume_past` counts it where the member stands past its parked series. */
+/* `f`'s marks beside its path's counters, which its recipe carries. */
+static void flow_marks_counted(Flow *f) {
+    f->pc.marks = (f->path_forced ? FLOW_MARK_FORCED : 0) | (f->path_pinned ? FLOW_MARK_PINNED : 0) |
+                  (f->path_peer_driven ? FLOW_MARK_PEER_DRIVEN : 0) | (f->path_peer_pinned ? FLOW_MARK_PEER_PINNED : 0);
+}
+
+/* The running member's step closed: `resume_past` counts it where the member stands past its parked series. A path's
+   marks only rise, so one that has run past its park holds every mark it was parked with; one short of them would
+   send its next request as the page's own act. */
 static void flow_resume_step_closed(Flow *f) {
-    if (f->resume_armed && f->resume_met && f->resume_past < 2) f->resume_past++;
+    if (!f->resume_armed || !f->resume_met || f->resume_past == 2) return;
+    f->resume_past++;
+    DCHECKF(f->resume_past < 2 || (f->pc.marks & f->resume_pc.marks) == f->resume_pc.marks,
+            "a rebuilt member ran on with the marks %x where its path was parked with %x — a decision, a pin or a "
+            "peer's delivery its replay met raised no mark", (unsigned)f->pc.marks, (unsigned)f->resume_pc.marks);
 }
 
 /* `us` units of re-execution run standing at code site `c` (NULL for an act site), counted and charged to nothing. */
@@ -3051,6 +3063,7 @@ void flow_mark_forced_arm(FlowForcedBy by) {
             "— that producer is reachable in a session that explores nothing; make it unreachable there", (int)by);
     if (!g_running->path_forced) g_running->forced_by = by;
     g_running->path_forced = 1;
+    flow_marks_counted(g_running);
     flow_observed_class_moved(g_running);
 }
 
@@ -3066,6 +3079,7 @@ void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     f->path_forced |= m.forced;
     f->path_peer_pinned |= m.pinned;
     f->path_peer_driven |= m.driven;
+    flow_marks_counted(f);
     flow_observed_class_moved(f);
 }
 
@@ -3574,6 +3588,7 @@ void flow_mark_pinned_value(void) {
            "a determined witness was recorded with no flow running — the determination is a fact about one flow's "
            "path");
     g_running->path_pinned = 1;
+    flow_marks_counted(g_running);
 }
 
 int flow_path_pinned(const Flow *f) {
@@ -4041,6 +4056,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     sib->path_pinned = at_branch.pinned;
     sib->path_peer_driven = at_branch.peer_driven;
     sib->path_peer_pinned = at_branch.peer_pinned;
+    flow_marks_counted(sib);
     /* The scheduler's one WFQ, asserted at the fork: a fork is rank-neutral, so at birth the sibling is worth exactly
        what its parent is worth. It fires the moment anything enters flow_weight that a fork does not carry (a depth
        bonus, a script-index term, a separate visit counter, a "prefer flows that have run" tiebreak).
