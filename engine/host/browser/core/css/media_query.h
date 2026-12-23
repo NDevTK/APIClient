@@ -191,11 +191,12 @@ bool    media_query_matches_now(JSContext *ctx, const MediaQuerySet *set);
    that read, and a repeat is answered from here. Each ask asserts the running flow and its cascade input generation are the
    ones the memo was opened under, so it is asked across a rest of one flow and by no other.
    `holds` asks whether every list the memo answered has the same answer in the running flow, now, in realm `ctx`: whether
-   what was made from those answers would be made again. `digest` names the answers, whatever order they were asked in. */
+   what was made from those answers would be made again. It evaluates the lists only where the realm's environment is not
+   the one they were last read in, and asks the flow's pins otherwise. `digest` names the answers, whatever order they were asked in. */
 typedef struct MediaQueryMemo MediaQueryMemo;
 MediaQueryMemo *media_query_memo_open(JSContext *ctx);
 bool media_query_matches_memo(MediaQueryMemo *memo, const MediaQuerySet *set);
-bool media_query_memo_holds(const MediaQueryMemo *memo, JSContext *ctx);
+bool media_query_memo_holds(MediaQueryMemo *memo, JSContext *ctx);
 uint64_t media_query_memo_digest(const MediaQueryMemo *memo);
 void media_query_memo_close(MediaQueryMemo *memo);
 
