@@ -19,6 +19,7 @@
  * lines are quoted at their sites and are the properties' own, from the specs that define them:
  *   `width`   — "all elements but non-replaced inline elements, table rows, and row groups"      (CSS 2.1 §10.2)
  *   `height`  — "all elements but non-replaced inline elements, table columns, and column groups"(CSS 2.1 §10.5)
+ *               where Chrome 159.0.8154.112 resolves both to the box's extent, and so does this
  *   margins   — "all elements except elements with table display types other than table-caption,
  *                table and inline-table"                                                          (CSS 2.1 §8.3)
  *   paddings  — "all elements except table-row-group, table-header-group, table-footer-group,

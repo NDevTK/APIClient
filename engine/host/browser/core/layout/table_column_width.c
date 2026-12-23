@@ -17,18 +17,12 @@
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
+#include "core/layout/table_column_distribution.h"
 #include "core/layout/table_column_width.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/used_value.h"
 #include "core/layout/layout_job.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
-
-/* The coherence floor: a maximum below a minimum is not a width the column can take (see the header for the
-   two crossings). Arithmetic only; the invariant is asserted where the pair leaves this component. */
-static CssPx tcw_coherent(CssPx min, CssPx max)
-{
-    return css_px_max(max, min);
-}
 
 /* One cell's horizontal padding and border; see the header.
  *
@@ -103,8 +97,8 @@ CssPx table_cell_border_edges(lxb_dom_element_t *cell)
         edges = css_px_add(edges, bor.px);
     }
     if (collapsing) {
-        /* §17.6.2's charge at the two vertical grid lines this cell abuts: half the resolution at each, zero on
-           the table's perimeter (core/layout/table_border_collapse.h). */
+        /* §17.6.2's charge at the two vertical grid lines this cell abuts: half the resolution at each
+           (core/layout/table_border_collapse.h). */
         TableCollapsedEdges charge = table_collapsed_cell_edges(cell);
 
         edges = css_px_add(edges, css_px_add(charge.left, charge.right));
@@ -117,198 +111,113 @@ CssPx table_cell_border_edges(lxb_dom_element_t *cell)
     return edges;
 }
 
-CssPx table_anonymous_cell_edges(TableRef table)
+/* The sizing property `name` of `box` as an outer width, where it is an absolute length: css-sizing-3 §3.3 "Box Edges for
+   Sizing: the box-sizing property" makes it the content box's, less `edges`, or the border box's. */
+static bool tcw_outer_length(lxb_dom_element_t *box, const char *name, CssPx edges, CssPx *out)
 {
-    char tbuf[160];
+    CssLength w = css_computed_length(box, name);
 
-    /* CSS 2 §9.2.1.1: "Non-inherited properties have their initial value", so the padding is zero and
-       `border-style` is `none`, whose used width is zero (css-backgrounds-3 §3.3). §17.6.2 instead charges
-       each cell half the winner of its grid lines' conflict, which an anonymous cell's `none` takes part in. */
-    if (table_border_collapse_selected(table))
-        DFAILF("%s: an anonymous cell under CSS 2.1 §17.6.2 The collapsing border model. BUILD §17.6.2.1 Border "
-               "conflict resolution over a cell no element names (core/layout/table_border_collapse.h reads "
-               "each cell's border off its element)",
-               table_ref_subject(table, tbuf, sizeof tbuf));
-    return css_px(0.0);
+    if (w.kind != CSS_LENGTH_ABSOLUTE) return false;
+    /* A negative one is a math function's, which css-values-4 §9.1 "Numeric Functions" clamps. */
+    *out = css_px_max(w.px, css_px(0.0));
+    if (css_computed_keyword_is(box, "box-sizing", CSS_KEYWORD_BORDER_BOX)) *out = css_px_max(*out, edges);
+    else *out = css_px_add(*out, edges);
+    return true;
 }
 
-/* §17.5.2.2's step 1 for one cell, in the border box:
-     "Calculate the minimum content width (MCW) of each cell: the formatted content may span any number of
-      lines but may not overflow the cell box. If the specified 'width' (W) of the cell is greater than MCW, W
-      is the minimum cell width. A value of 'auto' means that MCW is the minimum cell width."
-     "Also, calculate the \"maximum\" cell width of each cell: formatting the content without breaking lines
-      other than where explicit line breaks occur."
-   MCW and the maximum are css-sizing-3 §5.1 "Intrinsic Sizes"' pair (§2.1 "Auto Box Sizes": all versus none
-   of the soft wrap opportunities taken). core/layout/intrinsic_size.h answers both in the content box. */
-static TableColumnWidth tcw_cell_widths(TableRef table, const TableBoxCell *box)
+/* What a cell, column or column group's `width`, `min-width` and `max-width` make of the outer content sizes in `c`
+   (css-tables-3 §3.8.1 "Computing Cell Measures"). A percentage is its column's, and one inside a math function and a keyword
+   are `auto`, as Chrome 159.0.8154.112 has them: `width: calc(50% - 10px)` and `width: min-content` size no column. */
+static void tcw_constrain(lxb_dom_element_t *box, CssPx edges, TableColumnWidth *c)
 {
-    lxb_dom_element_t *cell = box->element;
-    IntrinsicInlineSizes sizes;
-    TableColumnWidth out;
-    CssPx edges, min_content;
-    CssLength w;
-    char nbuf[160];
+    CssLength w = css_computed_length(box, "width");
+    CssPx px;
 
-    /* An anonymous cell's content is its range (core/layout/block_flow.h's `block_flow_anonymous_cell_run`),
-       and its `width` is the initial `auto`, so MCW is the minimum cell width. */
-    if (cell == NULL) {
-        edges = table_anonymous_cell_edges(table);
-        sizes = intrinsic_inline_run_sizes(box->container, block_flow_anonymous_cell_run(box));
-        out.min = css_px_add(sizes.min_content, edges);
-        out.max = tcw_coherent(out.min, css_px_add(sizes.max_content, edges));
-        return out;
+    if (tcw_outer_length(box, "width", edges, &px)) {
+        c->max = px;
+        c->constrained = true;
+    } else if (w.kind == CSS_LENGTH_PERCENTAGE) {
+        c->has_percent = true;
+        c->percent = w.pct > 0.0 ? w.pct : 0.0;
     }
-    edges = table_cell_border_edges(cell);
-    sizes = intrinsic_inline_sizes(cell);
-    min_content = sizes.min_content;
-    /* The specified `width`: css-sizing-3 §3.1.1 "Preferred Size Properties: the width and height
-       properties" computes it "as specified, with <length-percentage> values computed", the operand this
-       step wants. */
-    DCHECK(css_property_applies(cell, "width"),
-           "CSS 2.1 §17.5.2.2's step 1 read a `width` on a box that property does not apply to. CSS 2.1 §10.2 "
-           "\"Content width: the width property\"' Applies-to line excludes table rows and row groups and no "
-           "other table box, so a cell reaching this is a `display` the grid placed as a cell and the cascade "
-           "classifies otherwise");
-    w = css_computed_length(cell, "width");
-    /* A `calc()` takes this arm: css-values-4 §10.1 "Basic Arithmetic: calc()" may mix in a percentage, and
-       its basis is this algorithm's own output either way. */
-    if (w.kind == CSS_LENGTH_PERCENTAGE || w.kind == CSS_LENGTH_CALCULATED)
-        DFAILF("%s: a table cell declares a PERCENTAGE `width`, and CSS 2.1 §17.5.2.2 Automatic table layout "
-               "resolves it against a width it has not produced yet. The section states the basis in its own "
-               "words — \"A percentage value for a column width is relative to the table width\" — and then "
-               "says what it is under `width: auto`: \"If the table has 'width: auto', a percentage represents "
-               "a CONSTRAINT on the column's width, which a UA should try to satisfy. (Obviously, this is not "
-               "always possible: if the column's width is '110%%', the constraint cannot be satisfied.)\" That "
-               "is a constraint with no algorithm attached, so treating the percentage as absent would silently "
-               "drop an author's declaration and treating it as zero would report a narrower minimum than the "
-               "content needs. BUILD it as the second pass §17.5.2.2's opening sentence already provides for "
-               "(\"which generally requires no more than two passes\"): run these four steps with the "
-               "percentage terms absent, let the final rules settle the table width, resolve every percentage "
-               "against it and re-run — and record that as the reading, since the section is non-normative "
-               "here and names no other",
-               box_subject(cell, nbuf, sizeof nbuf));
-    /* Every other computed shape crashes rather than reading as `auto`: `auto` drops the step's floor, so
-       misreading a declaration as `auto` reports the column narrower than its content. */
-    if (w.kind != CSS_LENGTH_ABSOLUTE && !css_length_is_keyword(w, CSS_KEYWORD_AUTO))
-        DFAILF("%s: CSS 2.1 §17.5.2.2 Automatic table layout's step 1 compares a cell's minimum content width "
-               "against \"the specified 'width' (W) of the cell\", and this cell's computed `width` is neither "
-               "an absolute length nor `auto`. css-sizing-3 §3.1.1 \"Preferred Size Properties: the width and "
-               "height properties\" is what widened that property past CSS 2.1's two arms — its value grammar "
-               "carries the intrinsic sizing keywords beside the length, and each names a DIFFERENT rule from "
-               "the comparison this step states, which is why none of them may be quietly read as `auto`. "
-               "BUILD each keyword's own arm beside the length one. A `calc()` does NOT "
-               "reach here — it takes the percentage crash above, because what it resolves against is this "
-               "algorithm's own output whether or not a percentage survived the function",
-               box_subject(cell, nbuf, sizeof nbuf));
-    if (w.kind == CSS_LENGTH_ABSOLUTE) {
-        CssPx declared = w.px;
-        bool border_box;
+    if (tcw_outer_length(box, "max-width", edges, &px)) {
+        c->min = css_px_min(c->min, px);
+        c->max = css_px_min(c->max, px);
+    }
+    if (tcw_outer_length(box, "min-width", edges, &px)) {
+        c->min = css_px_max(c->min, px);
+        c->max = css_px_max(c->max, px);
+    }
+    c->max = css_px_max(c->min, c->max);
+}
 
-        /* css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing property": under `border-box` the declared
-           length is the border box's, so the content-box operand is that length less padding and border,
-           floored at zero. Paraphrased on purpose: the section's editions word the floor differently, and
-           engine/citegen.mjs checks quotations against one edition's corpus. */
-        border_box = css_computed_keyword_is(cell, "box-sizing", CSS_KEYWORD_BORDER_BOX);
-        if (border_box) declared = css_px_max(css_px_sub(declared, edges), css_px(0.0));
-        /* "If the specified 'width' (W) of the cell is greater than MCW, W is the minimum cell width." */
-        min_content = css_px_max(min_content, declared);
-    }
-    out.min = css_px_add(min_content, edges);
+/* One cell's outer min-content and max-content widths, percentage and constrainedness. */
+static TableColumnWidth tcw_cell_width(lxb_dom_element_t *cell)
+{
+    CssPx edges = table_cell_border_edges(cell);
+    IntrinsicInlineSizes sizes = intrinsic_inline_sizes(cell);
+    TableColumnWidth out = { 0 };
+
+    out.min = css_px_add(sizes.min_content, edges);
     out.max = css_px_add(sizes.max_content, edges);
-    /* First crossing: W raised the minimum and left the maximum where the content put it. */
-    out.max = tcw_coherent(out.min, out.max);
+    tcw_constrain(cell, edges, &out);
     return out;
 }
 
-/* §17.5.2.2's steps 2 and 4 read a declared `width` off a column or column-group box, and both are floors.
-   Step 2: "The minimum is that required by the cell with the largest minimum cell width (or the column
-   'width', whichever is larger)." and likewise the maximum. Step 4: "For each column group element with a
-   'width' other than 'auto', increase the minimum widths of the columns it spans, so that together they are at
-   least as wide as the column group's 'width'." core/layout/table_column_box.h finds the box; this file reads
-   the property.
-   The declared width floors the border-box pair directly: "In the separated borders model, the edges coincide
-   with the border edges of cells." In the collapsing model "The edges of the rows, columns, row groups and
-   column groups in the collapsing borders model coincide with the hypothetical grid lines on which the borders
-   of the cells are centered", which a cell's border box reaches at every interior line; the outermost lines
-   differ by the half-border §17.6.2 gives the table box, for which CSS 2.1 states no reconciliation, so the
-   same floor is taken in both models. */
-typedef struct {
-    bool  declared;   /* the computed `width` is other than `auto` — step 4's own antecedent */
-    CssPx px;         /* meaningless unless `declared` */
-} TcwDeclaredWidth;
-
-static TcwDeclaredWidth tcw_declared_width(lxb_dom_element_t *box)
+/* `c`'s constraints met by its column too: the greater of each. */
+static void tcw_encompass(TableColumnWidth *col, const TableColumnWidth *c)
 {
-    TcwDeclaredWidth out;
-    CssLength w;
-    char nbuf[160];
-
-    out.declared = false;
-    out.px = css_px(0.0);
-    DCHECK(css_property_applies(box, "width"),
-           "CSS 2.1 §17.5.2.2 Automatic table layout is reading a declared `width` off a column or column-group "
-           "box and CSS 2.1 §10.2 \"Content width: the 'width' property\"' Applies-to line now excludes it. "
-           "That line is \"all elements but non-replaced inline elements, table rows, and row groups\", which "
-           "names the ROW boxes and not the column ones, so a disagreement here is that component and this "
-           "step having been carried apart — and the cost is silent, because a column whose floor is dropped "
-           "is a column that is merely narrow");
-    w = css_computed_length(box, "width");
-    if (css_length_is_keyword(w, CSS_KEYWORD_AUTO)) return out;
-    /* Every refusal below leaves `declared` false. core/layout/used_value.c reaches this in release, where
-       `DFAILF` compiles out; falling through would report `px` from the wrong `CssLength` arm (a percentage
-       carries `pct`). Dropping the floor makes the column narrower but never invents a number. */
-    if (w.kind == CSS_LENGTH_PERCENTAGE || w.kind == CSS_LENGTH_CALCULATED) {
-        DFAILF("%s: a column or column-group box declares a PERCENTAGE `width` and CSS 2.1 §17.5.2.2 Automatic "
-               "table layout cannot resolve it. The section refers it to the one number this algorithm is being "
-               "run to produce — \"A percentage value for a column width is relative to the table width.\" — and "
-               "CSS 2.1 §10.2 \"Content width: the 'width' property\" names exactly this case as one it does "
-               "not define: \"If the containing block's width depends on this element's width, then the "
-               "resulting layout is undefined in CSS 2.1.\" So the resolution is a CYCLE and not a missing "
-               "lookup, and §17.5.2.2 offers only \"If the table has 'width: auto', a percentage represents a "
-               "constraint on the column's width, which a UA should try to satisfy.\" BUILD the fixed point the "
-               "way this file's percentage-padding crash already names — run the four steps with the "
-               "percentage terms at zero, derive the table width from them, resolve against it and re-run — "
-               "and RECORD that as the reading taken, because §17.5.2.2 is non-normative from \"The remainder "
-               "of this section is non-normative.\" onward and offers no other. A `calc()` reaches this same "
-               "crash and for the same reason whenever a percentage is inside it",
-               box_subject(box, nbuf, sizeof nbuf));
-        return out;
+    col->min = css_px_max(col->min, c->min);
+    col->max = css_px_max(col->max, css_px_max(c->min, c->max));
+    col->constrained = col->constrained || c->constrained;
+    if (c->has_percent) {
+        col->percent = col->has_percent && col->percent > c->percent ? col->percent : c->percent;
+        col->has_percent = true;
     }
-    if (w.kind != CSS_LENGTH_ABSOLUTE) {
-        DFAILF("%s: a column or column-group box's computed `width` is a keyword that is neither `auto` nor a "
-               "length. CSS 2.1 §10.2 \"Content width: the 'width' property\"' Computed value line is \"the "
-               "percentage or 'auto' as specified or the absolute length\", so every arm of that derivation "
-               "produces one of three things and this is a fourth — a rule that did not run, not a value the "
-               "cascade can hand back",
-               box_subject(box, nbuf, sizeof nbuf));
-        return out;
-    }
-    /* CSS 2.1 §10.2: "Negative values for 'width' are illegal", so a negative literal is dropped at parse and
-       only a math function reaches here negative. css-values-4 §9.1 "Numeric Functions" clamps that one "to
-       the range allowed in the context", as §17.5.2.1's column read does. */
-    out.declared = true;
-    out.px = css_px_max(w.px, css_px(0.0));
-    return out;
+    col->empty = false;
 }
 
-/* §17.5.2.2's step 4 deficit. Step 4 says what the columns must reach, not how; step 3's same-shaped rule
-   says "If possible, widen all spanned columns by approximately the same amount." The section is
-   non-normative there, so an even split is the recorded reading, the same one step 3 takes. */
-static void tcw_raise_run_minimum(TableColumnWidth *cols, size_t from, size_t to, CssPx want)
+/* The width a column box declares, or its column group where the column declares none, as Chrome 159.0.8154.112 gives each
+   column of a group the group's width. False for `auto`. */
+static bool tcw_box_width(lxb_dom_element_t *box, TableColumnWidth *out)
 {
-    CssPx sum = css_px(0.0);
-    size_t c;
+    *out = (TableColumnWidth){ 0 };
+    if (box == NULL) return false;
+    DCHECK(css_property_applies(box, "width"), "CSS 2.1 §10.2's `width` applies to column and column group boxes");
+    tcw_constrain(box, css_px(0.0), out);
+    return out->constrained || out->has_percent || out->min.px > 0.0;
+}
 
-    DCHECK(to > from, "CSS 2.1 §17.5.2.2's step 4 was asked to widen an EMPTY run of columns. A column group is "
-                      "only reached by the walk below at a column it occupies, so an empty run is that walk "
-                      "having advanced past its own start");
-    for (c = from; c < to; c++) sum = css_px_add(sum, cols[c].min);
-    if (want.px <= sum.px) return;
-    {
-        CssPx share = css_px_scale(css_px_sub(want, sum), 1.0 / (double) (to - from));
+/* A cell spanning columns `cols[0 .. n)`: its minimum and maximum, less the `spacing` between them, shared over the columns
+   as a table's width is, and what its percentage exceeds theirs by given to those that have none, by their maxima. */
+static void tcw_spanning_cell(TableColumnWidth *cols, size_t n, CssPx spacing, const TableColumnWidth *cell)
+{
+    CssPx inner = css_px(0.0), total = css_px(0.0), *share = layout_job_scratch_calloc(n, sizeof *share);
+    double percent = 0.0;
+    size_t live = 0, free_n = 0, i;
 
-        for (c = from; c < to; c++) cols[c].min = css_px_add(cols[c].min, share);
+    CHECK(share != NULL, "out of memory sharing a spanning cell's width over its columns");
+    for (i = 0; i < n; i++) live += !cols[i].empty;
+    if (live > 1) inner = css_px_scale(spacing, (double)(live - 1));
+    table_column_distribute(cols, n, css_px_max(css_px_sub(cell->min, inner), css_px(0.0)), true, share);
+    for (i = 0; i < n; i++) {
+        cols[i].min = css_px_max(cols[i].min, share[i]);
+        cols[i].max = css_px_max(cols[i].max, cols[i].min);
     }
+    table_column_distribute(cols, n, css_px_max(css_px_sub(cell->max, inner), css_px(0.0)), cell->constrained, share);
+    for (i = 0; i < n; i++) cols[i].max = css_px_max(cols[i].max, share[i]);
+    for (i = 0; i < n; i++) {
+        percent += cols[i].has_percent ? cols[i].percent : 0.0;
+        if (cols[i].empty || cols[i].has_percent) continue;
+        free_n++;
+        total = css_px_add(total, cols[i].max);
+    }
+    for (i = 0; cell->has_percent && cell->percent > percent && i < n; i++) {
+        if (cols[i].empty || cols[i].has_percent) continue;
+        cols[i].has_percent = true;
+        cols[i].percent = (cell->percent - percent) * (total.px > 0.0 ? cols[i].max.px / total.px : 1.0 / (double)free_n);
+    }
+    layout_job_scratch_free(share);
 }
 
 /* Column boxes can outnumber the grid columns cells fill: HTML §4.9.12.1 Forming a table grows x_width by
@@ -317,6 +226,7 @@ static void tcw_raise_run_minimum(TableColumnWidth *cols, size_t from, size_t to
    a width would make the table width wrong, so that is refused. */
 static void tcw_require_columns_within_grid(const TableColumnBoxMap *map, size_t ngrid)
 {
+    TableColumnWidth declared;
     size_t i;
     char nbuf[160];
 
@@ -324,7 +234,7 @@ static void tcw_require_columns_within_grid(const TableColumnBoxMap *map, size_t
         lxb_dom_element_t *box = (map->cols[i].column != NULL) ? map->cols[i].column : map->cols[i].column_group;
 
         if (box == NULL) continue;
-        if (!tcw_declared_width(box).declared) continue;
+        if (!tcw_box_width(box, &declared)) continue;
         DFAILF("%s: CSS 2.1 §17.5.2.2 Automatic table layout found a column or column-group box declaring a "
                "`width` for grid column %zu of a table core/layout/table_grid.h reports as %zu columns wide. "
                "That box's floor covers a column no cell of this table occupies, so the floor is DROPPED and "
@@ -340,11 +250,12 @@ static void tcw_require_columns_within_grid(const TableColumnBoxMap *map, size_t
     }
 }
 
-size_t table_column_widths(TableRef table, const TableGrid *grid, TableColumnWidth **out)
+size_t table_column_widths(TableRef table, const TableGrid *grid, CssPx spacing, TableColumnWidth **out)
 {
-    TableColumnWidth *cols;
+    TableColumnWidth *cols, own;
     TableColumnBoxMap boxes;
-    size_t i, k;
+    double percent = 0.0;
+    size_t i, k, span, widest = 1;
 
     DCHECK(grid != NULL && out != NULL && table_ref_same(grid->table, table),
            "CSS 2.1 §17.5.2.2's column widths were asked for with no grid, another table's, or nowhere to put "
@@ -371,109 +282,45 @@ size_t table_column_widths(TableRef table, const TableGrid *grid, TableColumnWid
           "CSS 2.1 §17.5.2.2's column widths could not allocate one pair per grid column of the table being "
           "laid out");
     for (i = 0; i < grid->ncols; i++) {
-        cols[i].min = css_px(0.0);
-        cols[i].max = css_px(0.0);
+        cols[i].min = cols[i].max = css_px(0.0);
+        cols[i].empty = true;
     }
-    /* ---- §17.5.2.2's step 2 ---------------------------------------------------------------------------
-       "For each column, determine a maximum and minimum column width from the cells that span only that
-       column." Run per cell rather than per column: each single-column cell lands in its one column. The
-       column `width` half is the next loop; `css_px_max` makes the order immaterial.
-       §17.5's rule 5 overlap needs no arm: under the reading core/layout/table_grid.h records for `overlaps`,
-       the cell occupies the columns it covers and contributes to them like any other. */
+    /* A column's width from its box and "from the cells that span only that column" (CSS 2.1 §17.5.2.2 step 2). */
+    for (i = 0; i < grid->ncols; i++)
+        if (tcw_box_width(boxes.cols[i].column, &own) || tcw_box_width(boxes.cols[i].column_group, &own))
+            tcw_encompass(&cols[i], &own);
     for (k = 0; k < grid->ncells; k++) {
         const TableGridCell *cell = &grid->cells[k];
-        TableColumnWidth cw;
 
-        if (cell->colspan != 1) continue;
-        DCHECK(cell->col < grid->ncols,
-               "CSS 2.1 §17.5.2.2's step 2 found a cell anchored outside the grid's own column count. "
-               "core/layout/table_grid.h grows `ncols` to cover every cell it places, so a column index at or "
-               "past it is a grid whose cell array and column count were carried apart");
-        cw = tcw_cell_widths(table, &cell->box);
-        cols[cell->col].min = css_px_max(cols[cell->col].min, cw.min);
-        cols[cell->col].max = css_px_max(cols[cell->col].max, cw.max);
-    }
-    /* ---- §17.5.2.2's step 2, second half: the column's own `width` -------------------------------------
-       The parenthesis "(or the column 'width', whichever is larger)" is on both the minimum and maximum line,
-       so a column's declared width floors both ends, unlike step 4's group width and a cell's own `width`.
-       A grid column no column box occupies has a NULL entry, the positive answer "none". */
-    for (i = 0; i < grid->ncols; i++) {
-        TcwDeclaredWidth w;
-
-        if (boxes.cols[i].column == NULL) continue;
-        w = tcw_declared_width(boxes.cols[i].column);
-        if (!w.declared) continue;
-        cols[i].min = css_px_max(cols[i].min, w.px);
-        cols[i].max = css_px_max(cols[i].max, w.px);
-    }
-    /* ---- §17.5.2.2's step 3 ---------------------------------------------------------------------------
-       "For each cell that spans more than one column, increase the minimum widths of the columns it spans so
-       that together, they are at least as wide as the cell. Do the same for the maximum widths. If possible,
-       widen all spanned columns by approximately the same amount."
-       The even split and the order are recorded readings (the section is non-normative here). Overlapping
-       spans do not commute, so cells are taken in core/layout/table_grid.h's order (by row, then child-list
-       order), a function of the document. */
-    for (k = 0; k < grid->ncells; k++) {
-        const TableGridCell *cell = &grid->cells[k];
-        TableColumnWidth cw;
-        CssPx sum_min, sum_max;
-        size_t c;
-
-        if (cell->colspan == 1) continue;
         DCHECK(cell->col + cell->colspan <= grid->ncols,
-               "CSS 2.1 §17.5.2.2's step 3 found a cell spanning past the grid's own column count. "
-               "core/layout/table_grid.h grows `ncols` to `col + colspan` for every cell it places, so this is "
-               "a grid whose cell array and column count were carried apart");
-        cw = tcw_cell_widths(table, &cell->box);
-        sum_min = css_px(0.0);
-        sum_max = css_px(0.0);
-        for (c = cell->col; c < cell->col + cell->colspan; c++) {
-            sum_min = css_px_add(sum_min, cols[c].min);
-            sum_max = css_px_add(sum_max, cols[c].max);
-        }
-        if (cw.min.px > sum_min.px) {
-            CssPx share = css_px_scale(css_px_sub(cw.min, sum_min), 1.0 / (double) cell->colspan);
-
-            for (c = cell->col; c < cell->col + cell->colspan; c++)
-                cols[c].min = css_px_add(cols[c].min, share);
-        }
-        if (cw.max.px > sum_max.px) {
-            CssPx share = css_px_scale(css_px_sub(cw.max, sum_max), 1.0 / (double) cell->colspan);
-
-            for (c = cell->col; c < cell->col + cell->colspan; c++)
-                cols[c].max = css_px_add(cols[c].max, share);
-        }
+               "a cell reaches outside the grid's own column count, which core/layout/table_grid.h grows to cover every "
+               "cell it places");
+        /* A column no cell starts in and no box sizes takes no width: Chrome merges it into the one before. */
+        cols[cell->col].empty = false;
+        if (cell->colspan > widest) widest = cell->colspan;
+        if (cell->colspan != 1) continue;
+        own = tcw_cell_width(cell->box.element);
+        tcw_encompass(&cols[cell->col], &own);
     }
-    /* ---- §17.5.2.2's step 4 ---------------------------------------------------------------------------
-       "For each column group element with a 'width' other than 'auto', increase the minimum widths of the
-       columns it spans, so that together they are at least as wide as the column group's 'width'."
-       Minima only, as the section says; the coherence floor below lifts a crossed maximum. A group's run is
-       the consecutive mapping entries naming it (rule 4: "A column group box occupies the same grid cells as
-       the columns it contains"). A run cut short by the grid's count has `width: auto`, since
-       `tcw_require_columns_within_grid` refused any declared one. */
-    for (i = 0; i < grid->ncols; ) {
-        lxb_dom_element_t *group = boxes.cols[i].column_group;
-        size_t end = i + 1;
-        TcwDeclaredWidth w;
+    /* Step 3's spanning cells, the ones of the smallest span first, in the grid's order. */
+    for (span = 2; span <= widest; span++) {
+        size_t next = widest + 1;
 
-        if (group == NULL) { i = end; continue; }
-        while (end < grid->ncols && boxes.cols[end].column_group == group) end++;
-        w = tcw_declared_width(group);
-        if (w.declared) tcw_raise_run_minimum(cols, i, end, w.px);
-        i = end;
+        for (k = 0; k < grid->ncells; k++) {
+            const TableGridCell *cell = &grid->cells[k];
+
+            if (cell->colspan > span && cell->colspan < next) next = cell->colspan;
+            if (cell->colspan != span) continue;
+            own = tcw_cell_width(cell->box.element);
+            tcw_spanning_cell(cols + cell->col, cell->colspan, spacing, &own);
+        }
+        span = next - 1;
     }
-    /* ---- "This gives a maximum and minimum width for each column." ------------------------------------- */
+    /* css-tables-3 §3.8.3: a column's percentage is no more than the ones before it leave of 100%. */
     for (i = 0; i < grid->ncols; i++) {
-        /* Second crossing: steps 3 and 4 widen minima and maxima from independent sums. */
-        cols[i].max = tcw_coherent(cols[i].min, cols[i].max);
-        DCHECK(cols[i].min.px >= 0.0 && cols[i].max.px >= cols[i].min.px,
-               "CSS 2.1 §17.5.2.2's pair left this component INCOHERENT — a negative minimum, or a maximum "
-               "below the minimum. Every term summed into either is a non-negative intrinsic size, padding or "
-               "border width, and the maximum is floored at the minimum on the line above, so this is "
-               "arithmetic that lost a sign rather than a document. It is asserted at the BOUNDARY because the "
-               "final rules of §17.5.2.2 Automatic table layout use MIN and MAX as two ends of one comparison "
-               "against the containing block, and a pair that crossed would put the table's own width on the "
-               "wrong side of it with nothing downstream to say so");
+        if (!cols[i].has_percent) continue;
+        if (cols[i].percent > 100.0 - percent) cols[i].percent = 100.0 - percent;
+        percent += cols[i].percent;
     }
     table_column_boxes_release(&boxes);
     *out = cols;

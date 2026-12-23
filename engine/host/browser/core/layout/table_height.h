@@ -23,13 +23,16 @@
    §17.5.3's catch-all ("These values do not apply to cells; the cell is aligned at the baseline instead")
    covers the rest.
    §17.5.3's declined cases are recorded choices: a percentage row or cell `height` contributes nothing to a
-   row's minimum (`auto`'s arm), and only the distribution reads it or a row group's `height`; and for
-   row-spanning cells only "the sum of the row heights involved must be great enough to encompass the cell
-   spanning the rows" is enforced, with the growth placed in the last spanned row (table_height.c's residual). §10.7 "Minimum and maximum heights: 'min-height' and 'max-height'" is
-   not read ("the effect … on tables, inline tables, table cells, table rows, and row groups is undefined").
+   row's minimum (`auto`'s arm), and only the distribution reads it; a cell over several rows and a row group's
+   `height` grow the rows as Chrome distributes them (core/layout/table_height_distribution.h). §10.7 "Minimum
+   and maximum heights: 'min-height' and 'max-height'" is not read ("the effect … on tables, inline tables, table cells, table rows, and row groups is undefined").
    Under §17.6.2 The collapsing border model the spacing term is zero ("Borders are centered on the grid lines
    between the cells"), and cell edges come through `table_cell_vertical_edges`
    (core/layout/table_border_collapse.h). Nothing is stored; the allocated array is the caller's. */
+
+/* Named residual. Not covered: §17.5.5 "Dynamic row and column effects"' `visibility: collapse`, whose row, column or group is
+   laid out as a shown one and paints nothing. Next diff builds: a collapsed row's height and a collapsed column's width as
+   zero, with the spacing beside it gone. Absence shows as: an empty band where Chrome closes the table up. */
 
 #include <stddef.h>
 
@@ -49,6 +52,9 @@ typedef struct TableUsedHeights {
        entries, or NULL when `nrows` is 0. */
     CssPx  *rows;
     size_t  nrows;
+    /* §17.5.3's baseline of each row whose alignment procedure has two baseline-aligned cells or more, below the row's
+       top, and a negative length for any other. In `rows`' allocation, after its `nrows` entries. */
+    CssPx  *baselines;
     /* The table box's used content height, including the vertical border spacing and excluding its own
        padding and border: "the sum of the row heights plus any cell spacing or borders", floored by a declared
        `height` ("a minimum height"). A declared height is an ordinary content-box length: §17.6.1's HTML
@@ -133,9 +139,20 @@ CssPx table_row_used_block_offset(const TableUsedHeights *heights, size_t row);
    in CSS 2.1". An absolute padding is the used one (`used_value_px`), so a negative `calc()` floors at zero
    (css-values-4 §9.1 "Numeric Functions").
    Both of §17.6's models are answered here, from the cell's table: the cell's own `border-*-width` under
-   §17.6.1; under §17.6.2 half of §17.6.2.1's winner at each horizontal line, zero on the perimeter
+   §17.6.1; under §17.6.2 half of §17.6.2.1's winner at each horizontal line
    (core/layout/table_border_collapse.h). */
 CssPx table_cell_vertical_edges(lxb_dom_element_t *cell);
+
+/* The baseline of `table`'s first row below the table box's top border edge: CSS 2.2 §10.8 gives an 'inline-table' "the baseline
+   of the first row of the table", and §17.5.3 a cell that holds a table first. `*has` is false for a table with no rows. False
+   ("not yet") when an operand was deferred. */
+bool table_first_row_baseline_ask(TableRef table, CssPx *out, bool *has);
+
+/* How far below its top content edge the in-flow content of table cell `el` starts on the physical axis `vertical` names:
+   §17.5.3's "Cell boxes that are smaller than the height of the row receive extra top or bottom padding", which its
+   `vertical-align` places, with css-inline-3 §4.2's mapping for cells above. Zero on the inline axis and for every other box.
+   False ("not yet") when an operand was deferred, with `*out` unwritten. */
+bool table_cell_content_offset_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
 
 /* Releases what `table_heights` stored. A zero-row answer holds NULL and is accepted. */
 void table_heights_release(TableUsedHeights *h);

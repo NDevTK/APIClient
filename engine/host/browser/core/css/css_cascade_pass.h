@@ -137,6 +137,13 @@ lxb_dom_element_t *css_cascade_pass_pseudo_element(lxb_dom_element_t *originatin
 /* The instance of `corresponding` under `parent` (core/dom/pseudo_element.h), one record per pair held as those are. */
 lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent);
 
+/* The anonymous cell of `container` whose content opens at the member `first` of kind `kind` (core/dom/pseudo_element.h), one
+   record per cell held as those are. */
+lxb_dom_element_t *css_cascade_pass_anonymous_cell(lxb_dom_element_t *container, lxb_dom_node_t *first, int kind);
+/* The held cell of `container` whose first or last found member (core/dom/pseudo_element.h's `cell_seen`) is `member`, or
+   NULL. */
+struct PseudoElement *css_cascade_pass_anonymous_cell_known(lxb_dom_element_t *container, const lxb_dom_node_t *member, int kind);
+
 /* Whether a rule whose subject names `originating`'s pseudo-element `id` may apply to it, from its closed author
    match (core/css/css_match_result.h's pseudo_styled bits, which also carry the UA origin's pseudo-element
    rules); its match is closed in this job (asserted). */

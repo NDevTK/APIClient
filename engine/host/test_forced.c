@@ -2603,6 +2603,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ruleset.h"
 #include "fixture/selectoredge.h"
 #include "fixture/componentsite.h"
+#include "fixture/tableanon.h"
+#include "fixture/tablecolumns.h"
 #include "fixture/controlstate.h"
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
@@ -2612,6 +2614,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/svgimage.h"
 #include "fixture/svgimagepaint.h"
 #include "fixture/clippath.h"
+#include "fixture/cellalign.h"
+#include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -3488,6 +3492,8 @@ TF_DOCS[] = {
     { "ruleset", HTML_RULESET },
     { "selectoredge", HTML_SELECTOREDGE },
     { "componentsite", HTML_COMPONENTSITE },
+    { "tableanon", HTML_TABLEANON },
+    { "tablecolumns", HTML_TABLECOLUMNS },
     { "controlstate", HTML_CONTROLSTATE },
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
@@ -3497,6 +3503,8 @@ TF_DOCS[] = {
     { "svgimage", HTML_SVGIMAGE },
     { "svgimagepaint", HTML_SVGIMAGEPAINT },
     { "clippath", HTML_CLIPPATH },
+    { "cellalign", HTML_CELLALIGN },
+    { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },

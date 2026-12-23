@@ -71,6 +71,10 @@
 #include "core/layout/object_fit.h"
 #include "core/layout/line_box.h"    /* line_box_glyphs — CSS 2.1 §E.2 step 7.2.1's "the text", placed */
 #include "core/layout/table_box.h"
+#include "core/paint/table_border_paint.h"
+#include "core/layout/table_height.h"
+#include "core/layout/table_column_box.h"
+#include "core/layout/table_border_collapse.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_width.h"
 #include "core/layout/phrasing_break.h"
@@ -1101,7 +1105,7 @@ static bool bp_background_color(BpState *st, lxb_dom_element_t *el)
 /* css-backgrounds-3 §3.2 "Line Patterns: the border-style properties"' computed keyword for one side, as the
    ink vocabulary's enumerator. The keyword is typed by its row's `<line-style>` set, so the switch is total
    over what the cascade can answer and its default arm is a guard. */
-static DisplayBorderStyle bp_border_style(lxb_dom_element_t *el, int side)
+DisplayBorderStyle box_paint_border_style(lxb_dom_element_t *el, int side)
 {
     static const char *const NAMES[4] = {
         "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
@@ -1185,7 +1189,7 @@ static bool bp_border_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4]
     if (!any) { bp_decline(st, BOX_PAINT_DECLINE_NO_BORDER_AREA); return true; }
     for (i = 0; i < 4; i++) {
         mark.side[i].width = display_px(width[i]);
-        mark.side[i].style = bp_border_style(el, i);
+        mark.side[i].style = box_paint_border_style(el, i);
         /* CSSOM §9 puts all four `border-*-color` longhands in its unconditional used-value list, so this is a
            question that entry answers rather than one it crashes on; a FALSE is this engine having no used
            colour for the property at all, and its own crash at the site says which absence that is. */
@@ -2244,7 +2248,7 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
         if (box_tree_child_is_text(member) || child->type == LXB_DOM_NODE_TYPE_TEXT) {
             lxb_dom_element_t *own = box_tree_child_is_text(member)
                                          ? lxb_dom_interface_element(child)
-                                         : lxb_dom_interface_element(flat_tree_parent(child));
+                                         : box_tree_text_style(child);
             size_t to = r->cursor;
 
             while (to < r->n && r->g[to].style == own) to++;
@@ -2681,103 +2685,9 @@ static void bp_scrolled_content_origin(lxb_dom_element_t *el, CssPx *x, CssPx *y
     *y = css_px_sub(*y, css_px(element_scroll_position(el, /*vertical*/ true)));
 }
 
-/* ---- CSS 2.1 §17.2.1's anonymous cells of one table part ------------------------------------------------------
-   Each anonymous cell whose range is in a table, row group or row's sequence is a block container holding one
-   §9.4.2 context (core/layout/block_flow.h's `block_flow_anonymous_cell_run`), styled by that table part and
-   filled at the cell's used content width (core/layout/table_width.h), with its content box at its border box
-   (core/layout/flow_position.h's `flow_anonymous_cell_origin_ask`). paint_order.c offers the part for them. */
-typedef struct {
-    TableRef         table;
-    TableGrid        grid;
-    TableUsedWidths  widths;
-} BpAnonCells;
-
 static bool bp_is_table_part(lxb_dom_element_t *el)
 {
     return table_box_kind_is_tabular_container(table_box_kind(css_computed_display(el)));
-}
-
-/* The table `part` is or is in, its grid and its columns, asked: false ("not yet") with nothing held. */
-static bool bp_anon_cells_begin_ask(lxb_dom_element_t *part, BpAnonCells *out)
-{
-    CssPx unused;
-
-    if (table_box_kind_generates_table_box(table_box_kind(css_computed_display(part)))) {
-        out->table = table_ref_of_element(part);
-        if (!table_box_ask(out->table)) return false;
-    } else if (!table_box_table_of_ask(part, &out->table)) {
-        return false;
-    }
-    if (!used_value_table_border_box_ask(out->table, false, &unused)) return false;
-    table_grid_build(out->table, &out->grid);
-    table_widths(out->table, &out->grid, &out->widths);
-    return true;
-}
-
-static void bp_anon_cells_end(BpAnonCells *c)
-{
-    table_widths_release(&c->widths);
-    table_grid_release(&c->grid);
-}
-
-/* One anonymous cell's context: its run and its line box width. */
-static BlockFlowRun bp_anon_cell_run(const BpAnonCells *c, size_t i, LineBoxAvailableWidth *avail)
-{
-    const TableGridCell *cell = &c->grid.cells[i];
-
-    *avail = line_box_available_width_stated(table_anonymous_cell_used_content_width(c->table, &c->widths, cell));
-    return block_flow_anonymous_cell_run(&cell->box);
-}
-
-/* What `bp_anon_cell_line_boxes` reads, asked: the part's content origin and each cell's origin and glyphs. */
-static bool bp_anon_cell_line_boxes_ask(lxb_dom_element_t *part)
-{
-    BpAnonCells cells;
-    LineBoxAvailableWidth avail;
-    BlockFlowRun run;
-    FlowPoint at;
-    size_t i;
-    bool ready;
-
-    if (!bp_anon_cells_begin_ask(part, &cells)) return false;
-    ready = flow_content_origin_ask(part, &at);
-    for (i = 0; i < cells.grid.ncells && ready; i++) {
-        if (cells.grid.cells[i].box.element != NULL || cells.grid.cells[i].box.container != part) continue;
-        run = bp_anon_cell_run(&cells, i, &avail);
-        ready = flow_anonymous_cell_origin_ask(cells.table, &cells.grid.cells[i], &at) &&
-                line_box_glyphs_ask(part, run, avail);
-    }
-    bp_anon_cells_end(&cells);
-    return ready;
-}
-
-/* CSS 2.1 §E.2's step 7.2 over table part `part`'s anonymous cells, in its sequence's order. Their origins are
-   in the initial containing block's space, carried into client space through `part`'s own content origin. */
-static bool bp_anon_cell_line_boxes(BpState *st, lxb_dom_element_t *part)
-{
-    BpAnonCells cells;
-    LineBoxAvailableWidth avail;
-    BlockFlowRun run;
-    FlowPoint content, at;
-    CssPx x, y;
-    size_t i;
-    bool ok = true, any = false;
-
-    /* box_paint_ready asked it, so every answer is held, and the table's reads below are served. */
-    LAYOUT_READ(bp_anon_cell_line_boxes_ask(part) && flow_content_origin_ask(part, &content) &&
-                bp_anon_cells_begin_ask(part, &cells));
-    bp_in_flow_content_origin(part, &x, &y);
-    for (i = 0; i < cells.grid.ncells && ok; i++) {
-        if (cells.grid.cells[i].box.element != NULL || cells.grid.cells[i].box.container != part) continue;
-        LAYOUT_READ(flow_anonymous_cell_origin_ask(cells.table, &cells.grid.cells[i], &at));
-        run = bp_anon_cell_run(&cells, i, &avail);
-        any = true;
-        ok = bp_context_step_7_2_1(st, part, run, avail, css_px_add(x, css_px_sub(at.x, content.x)),
-                                   css_px_add(y, css_px_sub(at.y, content.y)));
-    }
-    bp_anon_cells_end(&cells);
-    DCHECK(any, "core/paint/paint_order.c offered a table part for step 7 with no anonymous cell in its sequence");
-    return ok;
 }
 
 /* css-flexbox-1 §4: each child text sequence of flex container `el` "is wrapped in an anonymous block container flex
@@ -2864,14 +2774,14 @@ static bool bp_anon_grid_line_boxes(BpState *st, lxb_dom_element_t *el)
     return ok;
 }
 
-static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
+/* `bp_line_boxes` over block container, flex container or grid container `el`. */
+static bool bp_container_line_boxes(BpState *st, lxb_dom_element_t *el)
 {
     BlockFlowAnonBox *v;
     CssPx x, y;
     size_t n, i;
     bool ok = true;
 
-    if (bp_is_table_part(el)) return bp_anon_cell_line_boxes(st, el);
     if (flex_item_display_is_flex_container(css_computed_display(el))) return bp_anon_flex_line_boxes(st, el);
     if (bp_is_grid_container(el)) return bp_anon_grid_line_boxes(st, el);
 
@@ -2905,6 +2815,21 @@ static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
         ok = bp_context_step_7_2_1(st, el, v[i].run, line_box_available_width_derived(), css_px_add(x, v[i].content_x),
                                    css_px_add(y, v[i].content_y));
     layout_job_scratch_free(v);
+    return ok;
+}
+
+/* A table part's line boxes are its anonymous cells' (CSS 2.1 §17.2.1), which paint_order.c offers the part for. */
+static bool bp_line_boxes(BpState *st, lxb_dom_element_t *el)
+{
+    lxb_dom_element_t **cells;
+    size_t n, i;
+    bool ok = true;
+
+    if (!bp_is_table_part(el)) return bp_container_line_boxes(st, el);
+    n = table_box_anonymous_cells(el, &cells);
+    DCHECK(n != 0, "core/paint/paint_order.c offered a table part for step 7 with no anonymous cell in its sequence");
+    for (i = 0; i < n && ok; i++) ok = bp_container_line_boxes(st, cells[i]);
+    layout_job_scratch_free(cells);
     return ok;
 }
 
@@ -3267,6 +3192,177 @@ static void bp_clip_path(BpState *st, lxb_dom_element_t *el)
     clip_path_free(&shape);
 }
 
+/* Whether `el` paints a background: CSS 2.1 §17.5.1's layers beneath the cells are transparent in most tables. */
+static bool bp_has_background(lxb_dom_element_t *el)
+{
+    CssColor color;
+    char *images;
+    bool image;
+
+    if (css_used_color(el, "background-color", &color) && color.a > 0.0) return true;
+    images = css_computed_value(el, "background-image");
+    image = images != NULL && strcmp(images, "none") != 0;
+    free(images);
+    return image;
+}
+
+/* The grid `el`, a box inside a table or the table, is laid out in. Released by the caller. */
+static TableRef bp_table_grid(lxb_dom_element_t *el, TableGrid *grid)
+{
+    TableRef table = table_box_kind_generates_table_box(table_box_kind(css_computed_display(el))) ? table_ref_of_element(el)
+                                                                                                    : table_box_table_of(el);
+
+    table_grid_build(table, grid);
+    return table;
+}
+
+/* CSS 2.1 §17.5.1's cells of level `el`, a column, column group, row or row group of the table `grid` is of: those that
+   originate in it. `boxes` is that table's column boxes. */
+static bool bp_table_level_holds(const TableGrid *grid, const TableColumnBoxMap *boxes, const TableGridCell *cell,
+                                 lxb_dom_element_t *el)
+{
+    if (grid->rows[cell->row] == el) return true;
+    if (cell->col < boxes->ncols && (boxes->cols[cell->col].column == el || boxes->cols[cell->col].column_group == el))
+        return true;
+    for (size_t i = 0; i < grid->ngroups; i++)
+        if (grid->groups[i].element == el)
+            return cell->row >= grid->groups[i].first && cell->row < grid->groups[i].first + grid->groups[i].nrows;
+    return false;
+}
+
+/* The boxes a table step other than a cell's reads, asked under the caller's drive: the cells of the level or of the table. */
+static bool bp_table_step_ask(PaintStep step, lxb_dom_element_t *el, LayoutJobDrive *d)
+{
+    const bool borders = step == PAINT_STEP_TABLE_BORDERS;
+    TableGrid grid;
+    bool ready = true;
+
+    if (!borders && step != PAINT_STEP_COLUMN_GROUP_BACKGROUND && step != PAINT_STEP_COLUMN_BACKGROUND &&
+        step != PAINT_STEP_ROW_GROUP_BACKGROUND && step != PAINT_STEP_ROW_BACKGROUND)
+        return true;
+    if (borders ? table_box_kind(css_computed_display(el)) == TABLE_BOX_CELL ||
+                      !css_computed_keyword_is(el, "border-collapse", CSS_KEYWORD_COLLAPSE)
+                : !bp_has_background(el))
+        return true;
+    bp_table_grid(el, &grid);
+    for (size_t i = 0; i < grid.ncells && ready; i++)
+        ready = grid.cells[i].box.element == NULL || element_view_client_rects_ask(grid.cells[i].box.element, d);
+    table_grid_release(&grid);
+    return ready;
+}
+
+/* CSS 2.1 §17.5.1 "Table layers and transparency": the background of `el`, a column, column group, row or row group, over
+   "exactly the full area of all cells that originate in" it, its images positioned in the level's own box. */
+static bool bp_table_level(BpState *st, lxb_dom_element_t *el)
+{
+    TableColumnBoxMap boxes;
+    CssPx level[4], cell[4];
+    TableGrid grid;
+    CssColor color;
+    bool any = false, colored;
+
+    if (!bp_has_background(el)) {
+        bp_decline(st, BOX_PAINT_DECLINE_TRANSPARENT);
+        return true;
+    }
+    colored = css_used_color(el, "background-color", &color) && color.a > 0.0;
+    table_column_boxes_build(bp_table_grid(el, &grid), grid.ncols, &boxes);
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0; i < grid.ncells; i++) {
+            const TableGridCell *k = &grid.cells[i];
+
+            if (k->box.element == NULL || !bp_table_level_holds(&grid, &boxes, k, el)) continue;
+            element_view_bounding_box_served_px(k->box.element, cell, BP_ASKER);
+            if (pass == 0) {
+                /* The level's box: the cells' it holds, of which a spanning one reaches outside it. */
+                if (!any) memcpy(level, cell, sizeof level);
+                for (int a = 0; a < 2 && any; a++) {
+                    CssPx end = css_px_max(css_px_add(level[a], level[a + 2]), css_px_add(cell[a], cell[a + 2]));
+
+                    level[a] = css_px_min(level[a], cell[a]);
+                    level[a + 2] = css_px_sub(end, level[a]);
+                }
+                any = true;
+            } else {
+                const DisplayClip prior = display_list_clip(st->out);
+                DisplayRRect edge;
+                DisplayMark m;
+
+                memset(&edge, 0, sizeof edge);
+                memset(&m, 0, sizeof m);
+                m.kind = DISPLAY_MARK_FILL_RECT;
+                m.whole_px = 1;
+                m.color = color;
+                for (int a = 0; a < 4; a++) m.rect[a] = edge.rect[a] = display_px(cell[a]);
+                if (colored) display_list_append(st->out, &m);
+                display_list_narrow_clip(st->out, &edge);
+                for (size_t l = bp_layer_count(el, BP_BACKGROUND.image); l-- > 0;)
+                    bp_layer_image(st, &BP_BACKGROUND, l, el, el, level, NULL);
+                display_list_restore_clip(st->out, prior);
+            }
+        }
+    table_column_boxes_release(&boxes);
+    table_grid_release(&grid);
+    return true;
+}
+
+/* The client coordinate of each grid line of `table` into `x` and `y` (table_border_paint.h), from its first cell's box. False
+   where it has no cell. */
+static bool bp_grid_lines(TableRef table, const TableGrid *grid, double *x, double *y)
+{
+    const double dir = css_computed_keyword_is(table_ref_inherited_style(table), "direction", CSS_KEYWORD_RTL) ? -1.0 : 1.0;
+    const TableGridCell *k = NULL;
+    TableUsedWidths widths;
+    TableUsedHeights heights;
+    CssPx r[4];
+    double dx, dy;
+
+    for (size_t i = 0; i < grid->ncells && k == NULL; i++)
+        if (grid->cells[i].box.element != NULL) k = &grid->cells[i];
+    if (k == NULL) return false;
+    element_view_bounding_box_served_px(k->box.element, r, BP_ASKER);
+    table_widths(table, grid, &widths);
+    table_heights(table, grid, &heights);
+    x[0] = y[0] = 0.0;
+    for (size_t c = 0; c < grid->ncols; c++) x[c + 1] = x[c] + dir * widths.columns[c].px;
+    for (size_t i = 0; i < grid->nrows; i++) y[i + 1] = y[i] + heights.rows[i].px;
+    dx = (dir > 0.0 ? r[0].px : r[0].px + r[2].px) - x[k->col];
+    dy = r[1].px - y[k->row];
+    for (size_t c = 0; c <= grid->ncols; c++) x[c] += dx;
+    for (size_t i = 0; i <= grid->nrows; i++) y[i] += dy;
+    table_heights_release(&heights);
+    table_widths_release(&widths);
+    return true;
+}
+
+/* CSS 2.1 §E.2's "all table borders (in tree order for separated borders)", as paint_order.h offers them. */
+static bool bp_table_borders(BpState *st, lxb_dom_element_t *el)
+{
+    TableCollapsedBorders borders;
+    double *x, *y;
+    TableGrid grid;
+    TableRef table;
+    bool ok = true;
+
+    if (bp_hidden(st, el)) return true;
+    if (table_box_kind(css_computed_display(el)) == TABLE_BOX_CELL ||
+        !css_computed_keyword_is(el, "border-collapse", CSS_KEYWORD_COLLAPSE))
+        return bp_border(st, el);
+    table = bp_table_grid(el, &grid);
+    x = lexbor_malloc((grid.ncols + 1) * sizeof *x);
+    y = lexbor_malloc((grid.nrows + 1) * sizeof *y);
+    CHECK(x != NULL && y != NULL, "paint: OOM placing a table's grid lines");
+    if (bp_grid_lines(table, &grid, x, y)) {
+        table_collapsed_borders(table, &grid, &borders);
+        ok = table_border_paint(&borders, x, y, st->out);
+        table_collapsed_borders_release(&borders);
+    }
+    free(x);
+    free(y);
+    table_grid_release(&grid);
+    return ok;
+}
+
 /* Whether `step` lays its element's own box and nothing a descendant could answer for. */
 static bool bp_step_is_own_box(PaintStep step)
 {
@@ -3344,22 +3440,13 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
        table box are box_paint.h's third residual. */
     case PAINT_STEP_CELL_BACKGROUND:
         return bp_offer_done(st, step, before, bp_background_color(st, el));
-    /* NO MARK LAID — counted as offers and painted nowhere. The four intermediate table background levels are
-       box_paint.h's third residual and are a GEOMETRY this engine does not derive. The ONE REMAINING content
-       step is step 6's line boxes, which want the ENUMERATION core/paint/paint_order.h's residual (c) names
-       and not a mark — the glyph kind exists and `PAINT_STEP_LINE_BOXES` below lays it.
-       THIS SENTENCE USED TO SAY THERE WERE TWO REMAINING and to name step 7.1's replaced content as the
-       other, calling it a SURFACE core/paint/display_list.h had no kind for. The kind exists and that step is
-       laid below.
-       `PAINT_STEP_TABLE_BORDERS` is neither of those: the MARK now exists, and what that item still wants is
-       the ENUMERATION of which boxes' borders it covers and in what order — CSS 2.1 §E.2's item is "all table
-       borders (in tree order for separated borders)" and paint_order.h offers it ONCE carrying the table, so
-       painting the table's own border here would be one box's ink where CSS 2.1 §E.2 asks for every box's. */
     case PAINT_STEP_COLUMN_GROUP_BACKGROUND:
     case PAINT_STEP_COLUMN_BACKGROUND:
     case PAINT_STEP_ROW_GROUP_BACKGROUND:
     case PAINT_STEP_ROW_BACKGROUND:
+        return bp_offer_done(st, step, before, bp_table_level(st, el));
     case PAINT_STEP_TABLE_BORDERS:
+        return bp_offer_done(st, step, before, bp_table_borders(st, el));
     /* STILL NO MARK. `PAINT_STEP_INLINE_LINE_BOXES` is CSS 2.1 §E.2's step 6 — the line boxes an INLINE
        stacking context is in — and its sub-list is the same step 7.2.1 `bp_step_7_2_1` performs below; what
        it waits on is the ENTRY into that walk for a box that is ON a line rather than one that establishes
@@ -3475,7 +3562,7 @@ static bool bp_hold_next(BoxPaintWalk *w)
 
 /* CSS 2.1 §E.2's step 7.2 over `el`'s line boxes, asked before `bp_line_boxes` reads them: which shape of
    §9.4.2's context `el` holds and, for each of its runs, what line_box_glyphs reads. */
-static bool bp_line_boxes_ask(lxb_dom_element_t *el)
+static bool bp_container_line_boxes_ask(lxb_dom_element_t *el)
 {
     BlockFlowAnonBox *v = NULL;
     BlockFlowRun whole;
@@ -3483,7 +3570,6 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     bool establishes, ready = true;
 
     if (!bp_outside_marker_ask(el)) return false;
-    if (bp_is_table_part(el)) return bp_anon_cell_line_boxes_ask(el);
     if (flex_item_display_is_flex_container(css_computed_display(el))) return bp_anon_flex_line_boxes_ask(el);
     if (bp_is_grid_container(el)) return bp_anon_grid_line_boxes_ask(el);
 
@@ -3496,6 +3582,20 @@ static bool bp_line_boxes_ask(lxb_dom_element_t *el)
     if (!block_flow_anonymous_boxes_ask(el, &v, &n)) return false;
     for (i = 0; i < n && ready; i++) ready = line_box_glyphs_ask(el, v[i].run, line_box_available_width_derived());
     layout_job_scratch_free(v);
+    return ready;
+}
+
+static bool bp_line_boxes_ask(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t **cells;
+    size_t n, i;
+    bool ready = true;
+
+    if (!bp_is_table_part(el)) return bp_container_line_boxes_ask(el);
+    if (!box_tree_children_style_ask(el)) return false;
+    n = table_box_anonymous_cells(el, &cells);
+    for (i = 0; i < n && ready; i++) ready = bp_container_line_boxes_ask(cells[i]);
+    layout_job_scratch_free(cells);
     return ready;
 }
 
@@ -3524,6 +3624,7 @@ static bool bp_atomic_inline_member_ask(lxb_dom_element_t *el, BoxTreeChild m, L
 
         while (ready && paint_order_next(c, &step, &o))
             ready = element_view_client_rects_ask(o, d) && clip_chain_ask(o, bp_clip_chain(step), d) &&
+                    bp_table_step_ask(step, o, d) &&
                     (step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(o) && bp_atomic_inlines_ask(o, d)));
         paint_order_free(c);
         if (!ready) return false;
@@ -3531,29 +3632,27 @@ static bool bp_atomic_inline_member_ask(lxb_dom_element_t *el, BoxTreeChild m, L
     return true;
 }
 
+/* `bp_atomic_inlines_ask`'s question over the members of `el`'s own sequence. */
+static bool bp_atomic_inline_members_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
+{
+    BoxTreeChild m;
+
+    for (m = box_tree_first_child(el); box_tree_child_exists(m); m = box_tree_next_sibling(el, m))
+        if (!bp_atomic_inline_member_ask(el, m, d)) return false;
+    return true;
+}
+
 static bool bp_atomic_inlines_ask(lxb_dom_element_t *el, LayoutJobDrive *d)
 {
-    BpAnonCells cells;
-    BoxTreeChild m;
-    size_t i;
+    lxb_dom_element_t **cells;
+    size_t n, i;
     bool ready = true;
 
-    if (!bp_is_table_part(el)) {
-        for (m = box_tree_first_child(el); box_tree_child_exists(m); m = box_tree_next_sibling(el, m))
-            if (!bp_atomic_inline_member_ask(el, m, d)) return false;
-        return true;
-    }
-    /* A table part's line boxes are its anonymous cells', whose members are its sequence's ranges. */
-    if (!bp_anon_cells_begin_ask(el, &cells)) return false;
-    for (i = 0; i < cells.grid.ncells && ready; i++) {
-        const TableBoxCell *c = &cells.grid.cells[i].box;
-
-        if (c->element != NULL || c->container != el) continue;
-        for (m = c->first; ready && box_tree_child_exists(m) && !box_tree_child_same(m, c->end);
-             m = box_tree_next_sibling(el, m))
-            ready = bp_atomic_inline_member_ask(el, m, d);
-    }
-    bp_anon_cells_end(&cells);
+    if (!bp_is_table_part(el)) return bp_atomic_inline_members_ask(el, d);
+    /* A table part's line boxes are its anonymous cells'. */
+    n = table_box_anonymous_cells(el, &cells);
+    for (i = 0; i < n && ready; i++) ready = bp_atomic_inline_members_ask(cells[i], d);
+    layout_job_scratch_free(cells);
     return ready;
 }
 
@@ -3637,6 +3736,7 @@ bool box_paint_ready(BoxPaintWalk *w)
             ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el)) ||
              element_view_client_rects_ask(w->el, &d)) &&
             clip_chain_ask(w->el, bp_clip_chain(w->step), &d) &&
+            bp_table_step_ask(w->step, w->el, &d) &&
             (w->step != PAINT_STEP_LINE_BOXES || (bp_line_boxes_ask(w->el) && bp_atomic_inlines_ask(w->el, &d)));
     layout_job_drive_end(&d);
     rest_unit_end();

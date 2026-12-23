@@ -11,6 +11,7 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_cascade_pass.h"        /* the record an anonymous cell is */
 #include "core/css/css_style_declaration.h"   /* the style ask a child walk makes before its reads */
 #include "core/dom/flat_tree.h"
 #include "core/dom/pseudo_element.h"
@@ -47,6 +48,14 @@ static const char *bt_subject(BoxTreeChild c, char *buf, size_t cap)
     snprintf(buf, cap, "%s%s", box_subject_node(c.node, inner, sizeof inner),
              box_tree_child_is_marker(c) ? "::marker" : box_tree_child_is_table(c) ? "'s anonymous table" : " text");
     return buf;
+}
+
+/* The box whose sequence `box`'s members are taken from: its own, or an anonymous cell's container's. */
+static lxb_dom_element_t *bt_sequence_box(lxb_dom_element_t *box)
+{
+    const PseudoElement *cell = pseudo_element_anonymous_cell(box);
+
+    return cell != NULL ? cell->originating : box;
 }
 
 /* Is this node one §2.5 replaces by its contents? Only an element with the computed value `contents`: the
@@ -353,7 +362,7 @@ static bool bt_is_table_part(lxb_dom_element_t *box, BoxTreeChild c)
     if (box_tree_child_is_generated(c) || c.node->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
     k = table_box_kind(css_computed_display(lxb_dom_interface_element(c.node)));
     if (k != TABLE_BOX_CELL && !table_box_kind_is_proper_table_child(k)) return false;
-    switch (table_box_kind(css_computed_display(box))) {
+    switch (table_box_kind(css_computed_display(bt_sequence_box(box)))) {
     case TABLE_BOX_TABLE:
     case TABLE_BOX_INLINE_TABLE:
     case TABLE_BOX_COLUMN:
@@ -412,6 +421,69 @@ static bool bt_run_continues(lxb_dom_element_t *box, BoxTreeChild c, bool *ok)
     return box_tree_child_exists(c) && bt_is_table_part(box, c);
 }
 
+/* ---- §17.2.1's second stage, "Generate missing child wrappers": the anonymous cell ----------------------------
+   A table's, row group's or row's members between two of its own parts are the content of one anonymous cell
+   (core/dom/pseudo_element.h's record), whose sequence is that run and whose box parent is the container. */
+
+typedef enum { BT_CELL_CONTENT, BT_CELL_GAP, BT_CELL_BOUNDARY } BtCellPlace;
+
+/* What raw member `c` of tabular container `box`'s sequence is to the anonymous cells there: content of one, a node that
+   generates no box, or a cell or proper table child of `box`, which no anonymous cell holds. */
+static BtCellPlace bt_cell_place(lxb_dom_element_t *box, BoxTreeChild c)
+{
+    TableBoxKind k;
+
+    if (box_tree_child_is_table(c)) return BT_CELL_CONTENT;
+    if (bt_is_table_gap(c)) return BT_CELL_GAP;
+    if (box_tree_child_is_generated(c)) return BT_CELL_CONTENT;
+    if (bt_table_white_space(box, c.node)) return BT_CELL_GAP;
+    if (c.node->type != LXB_DOM_NODE_TYPE_ELEMENT) return BT_CELL_CONTENT;
+    if (bt_is_spliced(c.node)) return BT_CELL_GAP;
+    k = table_box_kind(css_computed_display(lxb_dom_interface_element(c.node)));
+    return k == TABLE_BOX_CELL || (table_box_kind_is_proper_table_child(k) && !bt_is_table_part(box, c))
+               ? BT_CELL_BOUNDARY : BT_CELL_CONTENT;
+}
+
+/* The anonymous cell of `box` whose run holds member `c` of its raw sequence, or NULL: the run opens at the first content
+   after the last boundary before `c`, and a node that generates no box is in the run it is beside. */
+static lxb_dom_element_t *bt_cell_holding(lxb_dom_element_t *box, BoxTreeChild c)
+{
+    BoxTreeChild first = bt_end(), at;
+    PseudoElement *cell = NULL;
+    BtCellPlace place;
+
+    if (box_tree_child_is_marker(c) || !table_box_kind_is_tabular_container(table_box_kind(css_computed_display(box))))
+        return NULL;
+    for (at = c; box_tree_child_exists(at); at = bt_backward(box, bt_before_member(at))) {
+        place = bt_cell_place(box, at);
+        if (place == BT_CELL_BOUNDARY) break;
+        cell = css_cascade_pass_anonymous_cell_known(box, at.node, at.kind);
+        if (cell != NULL) break;
+        if (place == BT_CELL_CONTENT) first = at;
+    }
+    /* No content precedes `c` in its run: the content after it opens the run, a `display: contents` element's own first. */
+    if (cell == NULL && !box_tree_child_exists(first) && !box_tree_child_is_generated(c)) {
+        at = bt_forward(box, (BtAt){ box, BT_AT_AFTER, c.node }, NULL);
+        while (box_tree_child_exists(at) && bt_cell_place(box, at) == BT_CELL_GAP)
+            at = bt_forward(box, bt_after_member(box, at), NULL);
+        if (box_tree_child_exists(at) && bt_cell_place(box, at) == BT_CELL_CONTENT) first = at;
+    }
+    if (cell == NULL && !box_tree_child_exists(first)) return NULL;
+    if (cell == NULL)
+        cell = pseudo_element_from(css_cascade_pass_anonymous_cell(
+            box, first.node, bt_is_table_part(box, first) ? BOX_TREE_TABLE : first.kind));
+    cell->cell_seen = c.node;
+    cell->cell_seen_kind = c.kind;
+    return lxb_dom_interface_element(&cell->element);
+}
+
+/* Member `c` of its container's sequence as anonymous cell `box`'s answers it: the end past its run. */
+static BoxTreeChild bt_in_cell(lxb_dom_element_t *box, BoxTreeChild c)
+{
+    if (pseudo_element_anonymous_cell(box) == NULL || !box_tree_child_exists(c)) return c;
+    return bt_cell_place(bt_sequence_box(box), c) == BT_CELL_BOUNDARY ? bt_end() : c;
+}
+
 /* A raw member as `box`'s sequence answers it: a part there opens a run, since the walk reaches a run's later
    parts only through the run's own member. */
 static BoxTreeChild bt_wrap(lxb_dom_element_t *box, BoxTreeChild c)
@@ -427,6 +499,7 @@ static BoxTreeChild bt_past_table(lxb_dom_element_t *box, BoxTreeChild table, bo
 {
     BoxTreeChild m = box_tree_child_of_node(table.node), raw;
 
+    box = bt_sequence_box(box);
     for (;;) {
         raw = bt_forward(box, bt_after_member(box, m), ok);
         if (ok != NULL && !*ok) return bt_end();
@@ -442,6 +515,7 @@ static BoxTreeChild bt_table_ending_at(lxb_dom_element_t *box, BoxTreeChild last
 {
     BoxTreeChild first = last, q = last;
 
+    box = bt_sequence_box(box);
     for (;;) {
         q = bt_backward(box, bt_before_member(q));
         while (box_tree_child_exists(q) && bt_is_table_gap(q)) q = bt_backward(box, bt_before_member(q));
@@ -491,6 +565,7 @@ BoxTreeChild box_tree_table_next_sibling(lxb_dom_element_t *box, BoxTreeChild ta
     DCHECK(box != NULL && box_tree_child_is_table(table) && !box_tree_child_is_generated(child),
            "an anonymous table's sequence was stepped with no box, from a member that is not an anonymous table, "
            "or from a generated member, which no run holds");
+    box = bt_sequence_box(box);
     raw = bt_forward(box, bt_after_member(box, child), NULL);
     /* A gap in the run has a part after it, so whatever follows it is in the run too. */
     if (!bt_is_table_part(box, child)) {
@@ -507,6 +582,7 @@ bool box_tree_children_style_ask(lxb_dom_element_t *box)
     BoxTreeChild c, prev;
 
     DCHECK(box != NULL, "a box's children's styles were asked of no box");
+    box = bt_sequence_box(box);
     /* Off a resting drive every style ask answers at once, so there is no walk to rest. */
     if (!layout_job_rests_innermost()) return true;
     if (!flow_placement_children_style_peek(box, &prev)) {
@@ -534,6 +610,8 @@ bool box_tree_first_child_ask(lxb_dom_element_t *box)
     bool ok = true;
 
     DCHECK(box != NULL, "a box's first member was asked of no box");
+    /* An anonymous cell is made from the styles of the sequence it is a run of. */
+    if (pseudo_element_anonymous_cell(box) != NULL) return true;
     if (!list_marker_ask(box)) return false;
     if (!bt_ask_style(lxb_dom_interface_node(box), &ok)) return false;
     bt_forward(box, (BtAt){ box, BT_AT_MARKER, NULL }, &ok);
@@ -545,18 +623,21 @@ bool box_tree_next_sibling_ask(lxb_dom_element_t *box, BoxTreeChild child)
     bool ok = true;
 
     DCHECK(box != NULL && child.node != NULL, "a box's next member was asked with no box, or from no node");
+    box = bt_sequence_box(box);
     if (!bt_ask_style(lxb_dom_interface_node(box), &ok)) return false;
     if (box_tree_child_is_table(child)) bt_past_table(box, child, &ok);
     else bt_forward(box, bt_after_member(box, child), &ok);
     return ok;
 }
 
-/* Is `n` a member of `box`'s sequence? `box_tree_parent` is the box a member's box is a child of, so
-   membership and box-parenthood are one equality, shared by the input and the answer refusals below so the
-   two cannot disagree about a tree. */
+static lxb_dom_element_t *bt_container(BoxTreeChild c);
+
+/* Is `n` a member of `box`'s sequence? Shared by the input and the answer refusals below so the two cannot disagree
+   about a tree. A table part's sequence holds its anonymous cells' content too, which core/layout/table_box.h
+   generates the cells from. */
 static bool bt_in_sequence(lxb_dom_element_t *box, BoxTreeChild n)
 {
-    return box_tree_parent(n) == box;
+    return pseudo_element_anonymous_cell(box) != NULL ? box_tree_parent(n) == box : bt_container(n) == box;
 }
 
 /* REFUSES A STEP FROM A NON-MEMBER — a node with a box-generating element between it and `box`, or a generated
@@ -654,7 +735,8 @@ lxb_dom_node_t *box_tree_child_node_at(BoxTreeChild c, const char *file, int lin
     return c.node;
 }
 
-lxb_dom_element_t *box_tree_parent(BoxTreeChild c)
+/* The nearest box around member `c` that is an element's or a pseudo-element's. */
+static lxb_dom_element_t *bt_container(BoxTreeChild c)
 {
     lxb_dom_node_t *p;
 
@@ -677,11 +759,42 @@ lxb_dom_element_t *box_tree_parent(BoxTreeChild c)
     return NULL;
 }
 
+lxb_dom_element_t *box_tree_parent(BoxTreeChild c)
+{
+    lxb_dom_element_t *box = bt_container(c), *cell = box != NULL ? bt_cell_holding(box, c) : NULL;
+
+    return cell != NULL ? cell : box;
+}
+
+lxb_dom_element_t *box_tree_text_style(const lxb_dom_node_t *text)
+{
+    lxb_dom_node_t *p = flat_tree_parent(text);
+    lxb_dom_element_t *el;
+
+    DCHECK(p != NULL && p->type == LXB_DOM_NODE_TYPE_ELEMENT, "a text's style was asked of a node no element holds");
+    el = lxb_dom_interface_element(p);
+    if (!table_box_kind_is_tabular_container(table_box_kind(css_computed_display(el)))) return el;
+    return box_tree_parent(box_tree_child_of_node((lxb_dom_node_t *)text));
+}
+
+bool box_tree_parent_ask(BoxTreeChild c)
+{
+    lxb_dom_element_t *box = bt_container(c);
+
+    if (box == NULL) return true;
+    if (!cssom_style_ask(box)) return false;
+    return !table_box_kind_is_tabular_container(table_box_kind(css_computed_display(box))) ||
+           box_tree_children_style_ask(box);
+}
+
 BoxTreeChild box_tree_first_child(lxb_dom_element_t *box)
 {
     BoxTreeChild first;
+    const PseudoElement *cell;
 
     DCHECK(box != NULL, "css-display-3 §2.5's spliced child sequence was asked for of no box");
+    cell = pseudo_element_anonymous_cell(box);
+    if (cell != NULL) return (BoxTreeChild){ cell->cell_first, (BoxTreeMember)cell->cell_kind };
     DCHECK(!bt_is_spliced(lxb_dom_interface_node(box)),
            "css-display-3 §2.5's spliced child sequence was asked for of an element whose own computed "
            "`display` is `contents` — it generates no box for these nodes to be the children OF, and §2.5 puts "
@@ -707,8 +820,8 @@ BoxTreeChild box_tree_next_sibling(lxb_dom_element_t *box, BoxTreeChild child)
            "css-display-3 §2.5's spliced child sequence was stepped FROM an element whose own computed "
            "`display` is `contents`. This sequence never yields one — §2.5 replaces it by its contents — so a "
            "caller holding one did not get it here, and is stepping a DOM child list with this entry");
-    if (box_tree_child_is_table(child)) return bt_past_table(box, child, NULL);
-    return bt_wrap(box, bt_forward(box, bt_after_member(box, child), NULL));
+    if (box_tree_child_is_table(child)) return bt_in_cell(box, bt_past_table(box, child, NULL));
+    return bt_in_cell(box, bt_wrap(box, bt_forward(bt_sequence_box(box), bt_after_member(box, child), NULL)));
 }
 
 BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child)
@@ -719,12 +832,13 @@ BoxTreeChild box_tree_prev_sibling(lxb_dom_element_t *box, BoxTreeChild child)
            "css-display-3 §2.5's spliced child sequence was stepped backward with no box, or from no node");
     bt_require_in_sequence(box, child);
     if (box_tree_child_is_marker(child)) return bt_end();
+    if (pseudo_element_anonymous_cell(box) != NULL && box_tree_child_same(child, box_tree_first_child(box))) return bt_end();
     DCHECK(box_tree_child_is_generated(child) || !bt_is_spliced(child.node),
            "css-display-3 §2.5's spliced child sequence was stepped BACKWARD from an element whose own "
            "computed `display` is `contents`. This sequence never yields one — §2.5 replaces it by its "
            "contents — so a caller holding one did not get it here, and is stepping a DOM child list with "
            "this entry");
-    prev = bt_backward(box, bt_before_member(child));
+    prev = bt_backward(bt_sequence_box(box), bt_before_member(child));
     /* A part before this member is the last of a run, whose anonymous table is the member. */
     if (box_tree_child_exists(prev) && bt_is_table_part(box, prev))
         prev = bt_table_ending_at(box, prev);
@@ -795,15 +909,38 @@ static lxb_dom_node_t *bt_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool 
     }
 }
 
+/* The step in anonymous cell `cell`'s subtree, `n` itself where the walk opens at it: its container's, ended by the member
+   past its run. */
+static lxb_dom_node_t *bt_next_in_cell(lxb_dom_node_t *n, const PseudoElement *cell, bool descend, bool *ok)
+{
+    const lxb_dom_node_t *root = lxb_dom_interface_node((lxb_dom_element_t *)&cell->element);
+    lxb_dom_element_t *box = cell->originating;
+    BoxTreeChild c;
+
+    if (n == root) return descend && cell->cell_kind != BOX_TREE_TEXT ? cell->cell_first : NULL;
+    n = bt_next_in(n, lxb_dom_interface_node(box), descend, ok);
+    if (n == NULL) return NULL;
+    c = box_tree_child_of_node(n);
+    return bt_container(c) == box && bt_cell_place(box, c) == BT_CELL_BOUNDARY ? NULL : n;
+}
+
+static lxb_dom_node_t *bt_step_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend, bool *ok)
+{
+    const PseudoElement *cell = root != NULL && root->type == LXB_DOM_NODE_TYPE_ELEMENT
+                                    ? pseudo_element_anonymous_cell(lxb_dom_interface_element(root)) : NULL;
+
+    return cell != NULL ? bt_next_in_cell(n, cell, descend, ok) : bt_next_in(n, root, descend, ok);
+}
+
 lxb_dom_node_t *box_tree_next_in(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend)
 {
-    return bt_next_in(n, root, descend, NULL);
+    return bt_step_in(n, root, descend, NULL);
 }
 
 bool box_tree_next_in_ask(lxb_dom_node_t *n, lxb_dom_node_t *root, bool descend)
 {
     bool ok = true;
 
-    bt_next_in(n, root, descend, &ok);
+    bt_step_in(n, root, descend, &ok);
     return ok;
 }
