@@ -5,10 +5,9 @@
    padding edge, nested one level deeper and placed below it, at its static position pushed right by a margin,
    and a visually hidden `h1` inside `overflow: hidden`, the shape a real page's title takes. Two more hold a
    `position: fixed` box, whose containing block is the viewport. None moves when the element scrolls, so none
-   is in its scrolling area, and `scrollWidth` and `scrollHeight` stay the padding box's. Chrome 155.0.8059.84
-   gives every number the rows expect for this markup, and Firefox 158.0.1 agrees on every `overflow: hidden`
-   one. Cross-engine note: on the `overflow: scroll` ones Firefox excludes the boxes too and answers 88 and 38,
-   its client sizes inside the 12px scrollbars it renders, where Chrome and this engine render none. It ends
+   is in its scrolling area, and `scrollWidth` and `scrollHeight` stay the padding box's, less the 15px bars of the
+   `overflow: scroll` ones. Chrome 159.0.8154.112 gives every number the rows expect for this markup. Firefox 158.0.1
+   excludes the boxes too, beside bars of 12px. It ends
    with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_SCROLLICB_H
 #define ENGINE_HOST_FIXTURE_SCROLLICB_H

@@ -11197,8 +11197,8 @@ JSValue concolic_new_json_parse(JSContext *ctx, JSValueConst text, JSValue value
    component's prefix. URL §6.2's constructor strips a leading `?`, so a declared query's own bytes parse to that
    tuple; a derivation of a component (`location.hash.slice(1)`, the fragment parsed without its `#`) parses to it
    through the page's own transform, which the candidate's re-run applies and its fire verifies. The fragment's own
-   bytes are excluded, since their first name begins with `#`, and so is a derivation of a derived row, since a
-   keyed row's parent is a base component. A list rooted at two declaring components names no row, nor does one parsed
+   bytes are excluded, since their first name begins with `#`, and so are a derived row's and a derivation of them (a
+   tuple's value parsed as a list of its own), since a keyed row's parent is a base component. A list rooted at two declaring components names no row, nor does one parsed
    from the path, whose units no `&` divides.
    Named residual. Not covered: a derivation that is not the component's body after its prefix
    (`location.hash.split("?")[1]`), whose delivery needs the transform inverted. Next diff builds: the delivery
@@ -11214,7 +11214,7 @@ static int tuple_base_row(JSValueConst list)
     own = row >= 0 && psrc && !strcmp(psrc, g_srcs[row].src);
     if (row < 0 || !psrc || g_srcs[row].deliver != SRC_DELIVER_ADDRESS || g_srcs[row].prefix == '/' ||
         (own && g_srcs[row].prefix != '?') ||
-        (!own && g_srcs[row].parent && !g_srcs[row].getter))
+        (g_srcs[row].parent && !g_srcs[row].getter))
         return -1;
     /* A getter's answer is its component's bytes behind the `?` §6.2's constructor strips, so the tuples ride
        the component. */

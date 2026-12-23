@@ -76,6 +76,32 @@ lxb_dom_element_t *container_selector_find(lxb_dom_element_t *el, unsigned axes,
     return NULL;
 }
 
+CssPx container_selector_extent_px(lxb_dom_element_t *c, bool vertical)
+{
+    CssPx given;
+
+    if (css_cascade_pass_animations_apply()) return used_value_queried_extent_px(c, vertical);
+    if (css_cascade_pass_extent(c, vertical, &given)) return given;
+    DFAIL("an after-change style read a query container's extent its walk was not asked for. BUILD the ask "
+          "(container_selector_extents_ask) before the read");
+    return used_value_queried_extent_px(c, vertical);
+}
+
+/* The extents of `c` on `axes`, asked. */
+static bool cs_extents_ask(lxb_dom_element_t *c, unsigned axes)
+{
+    unsigned wanted = 0;
+    CssPx px;
+
+    if (css_cascade_pass_animations_apply())
+        return (!(axes & CONTAINER_AXIS_HORIZONTAL) || used_value_queried_extent_ask(c, false, &px)) &&
+               (!(axes & CONTAINER_AXIS_VERTICAL) || used_value_queried_extent_ask(c, true, &px));
+    if ((axes & CONTAINER_AXIS_HORIZONTAL) && !css_cascade_pass_extent(c, false, &px)) wanted |= CONTAINER_AXIS_HORIZONTAL;
+    if ((axes & CONTAINER_AXIS_VERTICAL) && !css_cascade_pass_extent(c, true, &px)) wanted |= CONTAINER_AXIS_VERTICAL;
+    if (wanted != 0) css_cascade_pass_extent_want(c, wanted);
+    return wanted == 0;
+}
+
 bool container_selector_unit_extent(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
     lxb_dom_element_t *c = container_selector_find(el, vertical ? CONTAINER_AXIS_VERTICAL : CONTAINER_AXIS_HORIZONTAL,
@@ -83,9 +109,10 @@ bool container_selector_unit_extent(lxb_dom_element_t *el, bool vertical, CssPx 
 
     DCHECK(out != NULL, "a container unit's extent was asked for with nowhere to put it");
     if (c == NULL) return false;
-    /* §6.1.1 "Width: the width feature" and §6.1.2: the query container's content box. */
+    /* §6.1.1 "Width: the width feature" and §6.1.2: the query container's content box, as
+       used_value_queried_extent_px has it. */
     layout_cost_open_none();
-    *out = used_value_content_px(c, vertical);
+    *out = container_selector_extent_px(c, vertical);
     layout_cost_close_none();
     return true;
 }
@@ -104,8 +131,8 @@ void container_selector_extents(lxb_dom_element_t *el)
     for (c = css_parent_element(el); c != NULL; c = css_parent_element(c)) {
         unsigned axes = cs_accepted_axes(c);
 
-        if (axes & CONTAINER_AXIS_HORIZONTAL) (void)used_value_content_px(c, false);
-        if (axes & CONTAINER_AXIS_VERTICAL) (void)used_value_content_px(c, true);
+        if (axes & CONTAINER_AXIS_HORIZONTAL) (void)container_selector_extent_px(c, false);
+        if (axes & CONTAINER_AXIS_VERTICAL) (void)container_selector_extent_px(c, true);
     }
     layout_cost_close_none();
 }
@@ -119,7 +146,6 @@ bool container_selector_extents_ask(lxb_dom_element_t *el)
     lxb_dom_element_t **chain = NULL, *c;
     size_t n = 0, cap = 0;
     bool ready = true;
-    CssPx px;
 
     DCHECK(el != NULL, "a query container's extents were asked for no element");
     for (c = css_parent_element(el); c != NULL && !css_cascade_pass_containers_held(c); c = css_parent_element(c)) {
@@ -135,8 +161,7 @@ bool container_selector_extents_ask(lxb_dom_element_t *el)
         ready = cssom_match_ask(c);
         if (!ready) break;
         axes = cs_accepted_axes(c);
-        ready = (!(axes & CONTAINER_AXIS_HORIZONTAL) || used_value_content_ask(c, false, &px)) &&
-                (!(axes & CONTAINER_AXIS_VERTICAL) || used_value_content_ask(c, true, &px));
+        ready = cs_extents_ask(c, axes);
         if (ready) css_cascade_pass_containers_hold(c, axes != 0);
         n--;
     }

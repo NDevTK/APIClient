@@ -357,13 +357,147 @@ pub fn surface_at(width: u32, height: u32, layers: &[Ink<'_>], x: f64, y: f64) -
     None
 }
 
+/// One layer of a page as `slide` lays it, in paint order: its place in the window it is shown in, and the window's pixels it
+/// stays within, x0, y0, x1, y1.
+pub struct Piece<'a> {
+    pub ink: PieceInk<'a>,
+    pub within: [i64; 4],
+}
+
+pub enum PieceInk<'a> {
+    /// `width` x `height` pixels, the first on (`x`, `y`).
+    Picture {
+        rgba: &'a [u8],
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+    },
+    /// Ink::Surface.
+    Surface {
+        child: Option<&'a Frame>,
+        origin: (i32, i32),
+        clip: [f64; 4],
+        radii: [f64; 8],
+    },
+}
+
+impl Piece<'_> {
+    /// A picture's pixels alone in the `width` x `height` window, clear around them; a surface has none of its own.
+    pub fn pixels(&self, width: u32, height: u32) -> Vec<u8> {
+        let mut out = vec![0; width as usize * height as usize * 4];
+        if let PieceInk::Picture { rgba, .. } = self.ink {
+            self.rows(width, height, |to, from, n| {
+                out[to..to + n].copy_from_slice(&rgba[from..from + n]);
+            });
+        }
+        out
+    }
+
+    /// Each run of a picture's bytes inside the window: where it lands there, where it is in the picture, and its length.
+    fn rows(&self, width: u32, height: u32, mut run: impl FnMut(usize, usize, usize)) {
+        let PieceInk::Picture {
+            rgba,
+            x,
+            y,
+            width: own,
+            height: tall,
+        } = self.ink
+        else {
+            return;
+        };
+        assert_eq!(
+            rgba.len(),
+            own as usize * tall as usize * 4,
+            "a piece of the wrong size"
+        );
+        let (x, y, own, w) = (i64::from(x), i64::from(y), i64::from(own), i64::from(width));
+        let [cx0, cy0, cx1, cy1] = self.within;
+        let (x0, x1) = (x.max(0).max(cx0), (x + own).min(w).min(cx1));
+        if x0 >= x1 {
+            return;
+        }
+        for row in y.max(0).max(cy0)..(y + i64::from(tall)).min(i64::from(height)).min(cy1) {
+            let from = ((row - y) * own + x0 - x) as usize * 4;
+            run((row * w + x0) as usize * 4, from, (x1 - x0) as usize * 4);
+        }
+    }
+}
+
+/// The `width` x `height` window over `ground` with `pieces` laid in it, source-over, each pixel in integers: `flatten`
+/// for a page whose layers stand apart, quick enough for a frame of the display.
+pub fn slide(width: u32, height: u32, ground: [u8; 3], pieces: &[Piece<'_>]) -> Frame {
+    let (w, h) = (i64::from(width), i64::from(height));
+    let mut out = [ground[0], ground[1], ground[2], 255].repeat(width as usize * height as usize);
+    let lay = |d: &mut [u8], s: &[u8], k: f64| {
+        let a = (f64::from(s[3]) * k).round() as u8;
+        if a == 255 {
+            d[..3].copy_from_slice(&s[..3]);
+        } else if a > 0 {
+            for i in 0..3 {
+                d[i] = mix(s[i], d[i], a);
+            }
+        }
+    };
+    for p in pieces {
+        let [cx0, cy0, cx1, cy1] = p.within;
+        match p.ink {
+            PieceInk::Picture { rgba, .. } => p.rows(width, height, |to, from, n| {
+                let (d, s) = (&mut out[to..to + n], &rgba[from..from + n]);
+                for (d, s) in d.chunks_exact_mut(4).zip(s.chunks_exact(4)) {
+                    lay(d, s, 1.0);
+                }
+            }),
+            PieceInk::Surface {
+                child,
+                origin,
+                clip,
+                radii,
+            } => {
+                let Some(child) = child else { continue };
+                let (ox, oy) = (i64::from(origin.0), i64::from(origin.1));
+                let (x0, y0) = (
+                    (clip[0].floor() as i64).max(ox).max(0).max(cx0),
+                    (clip[1].floor() as i64).max(oy).max(0).max(cy0),
+                );
+                let x1 = (clip[2].ceil() as i64)
+                    .min(ox + i64::from(child.width))
+                    .min(w)
+                    .min(cx1);
+                let y1 = (clip[3].ceil() as i64)
+                    .min(oy + i64::from(child.height))
+                    .min(h)
+                    .min(cy1);
+                for py in y0..y1 {
+                    for px in x0..x1 {
+                        let k = coverage(px, py, &clip, &radii);
+                        if k > 0.0 {
+                            let to = (py * w + px) as usize * 4;
+                            let s = child.at((px - ox) as u32, (py - oy) as u32);
+                            lay(&mut out[to..to + 4], &s, k);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Frame {
+        width,
+        height,
+        rgba: out,
+    }
+}
+
+/// The channel `s` at alpha `a` over the opaque `d`.
+fn mix(s: u8, d: u8, a: u8) -> u8 {
+    let (s, d, a) = (u32::from(s), u32::from(d), u32::from(a));
+    ((s * a + d * (255 - a) + 127) / 255) as u8
+}
+
 /// Non-premultiplied `src` over the opaque `dst` word.
 fn over([r, g, b, a]: [u8; 4], dst: u32) -> u32 {
-    let mix = |s: u8, d: u32| {
-        let (s, d, a) = (u32::from(s), d & 0xff, u32::from(a));
-        (s * a + d * (255 - a) + 127) / 255
-    };
-    (mix(r, dst >> 16) << 16) | (mix(g, dst >> 8) << 8) | mix(b, dst)
+    let [_, dr, dg, db] = dst.to_be_bytes();
+    u32::from_be_bytes([0, mix(r, dr, a), mix(g, dg, a), mix(b, db, a)])
 }
 
 #[cfg(test)]
@@ -408,6 +542,51 @@ mod tests {
         assert_eq!(f.at(10, 10), [255, 255, 255, 255]);
         assert_eq!(f.at(5, 5), [255, 255, 255, 255]);
         assert_eq!(f.at(15, 15), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_page_slides_under_what_stands_still() {
+        let ground = [9, 9, 9];
+        // A page of three rows, the window's two and one past it, under a half-black bar in its first row.
+        let page: Vec<u8> = [[10u8, 0, 0, 255], [20, 0, 0, 255], [30, 0, 0, 255]].concat();
+        let bar = [0u8, 0, 0, 128];
+        let shown = |y: i32| {
+            let picture = |rgba, y, height| Piece {
+                ink: PieceInk::Picture {
+                    rgba,
+                    x: 0,
+                    y,
+                    width: 1,
+                    height,
+                },
+                within: [i64::MIN, i64::MIN, i64::MAX, i64::MAX],
+            };
+            let f = slide(1, 2, ground, &[picture(&page, y, 3), picture(&bar, 0, 1)]);
+            [f.at(0, 0)[0], f.at(0, 1)[0]]
+        };
+        assert_eq!(shown(0), [5, 20]);
+        assert_eq!(shown(-1), [10, 30]);
+        assert_eq!(shown(-2), [15, 9]);
+        assert_eq!(shown(-9), [4, 9]);
+        let child = solid(4, 4, [0, 200, 0, 255]);
+        let f = slide(
+            4,
+            4,
+            ground,
+            &[Piece {
+                ink: PieceInk::Surface {
+                    child: Some(&child),
+                    origin: (1, -2),
+                    clip: [1.0, 0.0, 3.0, 2.0],
+                    radii: [0.0; 8],
+                },
+                within: [0, 1, 4, 4],
+            }],
+        );
+        assert_eq!(f.at(1, 0), [9, 9, 9, 255]);
+        assert_eq!(f.at(1, 1), [0, 200, 0, 255]);
+        assert_eq!(f.at(3, 1), [9, 9, 9, 255]);
+        assert_eq!(f.at(1, 2), [9, 9, 9, 255]);
     }
 
     #[test]

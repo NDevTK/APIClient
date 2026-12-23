@@ -83,10 +83,10 @@ typedef struct {
     GridContribution    *contribs;
     size_t               ncontribs, contribs_cap;
     CssPx                avail;
-    /* A row run of an indefinite height with a definite `min-height`: the inner height at that minimum, which
+    /* A row run of an indefinite height with a definite `min-height` or `max-height`: the inner height at that limit, which
        css-grid-1 §11.7 and §11.8 size against where the free space is indefinite. */
-    bool                 min_definite;
-    CssPx                min_avail;
+    bool                 min_definite, max_definite;
+    CssPx                min_avail, max_avail;
     CssPx                gap;   /* the used gutter between two adjacent tracks (css-grid-1 §10.1) */
     SizingContext        outer_ctx;
 } GridAxisSizing;
@@ -147,6 +147,9 @@ bool grid_container_inline_sizes_ask(lxb_dom_element_t *container, bool as_if_em
    track in that axis whose min track sizing function is auto" (`auto` and a bare `<flex>`, not a length), and
    "if it spans more than one track in that axis, none of those tracks are flexible". */
 bool grid_item_track_min_is_auto(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical);
+/* §6.6's grid area maximum size for `item` at layout, the fixed maxima of the tracks it spans on the axis and the gutters
+   between them; false where one of them has none. */
+bool grid_item_area_fixed_max(lxb_dom_element_t *container, lxb_dom_element_t *item, bool vertical, CssPx *out);
 /* css-grid-1 §6.6's content size suggestion for `item`'s width: its min-content size, clamped by a definite
    `max-width` and, where every column it spans has a fixed max, by the stretch fit into their sum, as a
    content-box extent in CSS pixels. `item` must be a grid item of `container` and not a
@@ -157,5 +160,6 @@ CssPx grid_item_content_size_suggestion_inline(lxb_dom_element_t *container, lxb
 struct GridAxisAnswer;
 /* Whether two answers of LAYOUT_Q_GRID_AXIS are one (core/layout/layout_question.h's layout_answer_same). */
 bool grid_axis_answer_same(const struct GridAxisAnswer *a, const struct GridAxisAnswer *b);
+uint64_t grid_axis_answer_digest(uint64_t h, const struct GridAxisAnswer *a);
 
 #endif

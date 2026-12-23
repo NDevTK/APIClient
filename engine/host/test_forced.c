@@ -835,6 +835,80 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     return JS_NewString(ctx, hex);
 }
 
+/* `paintedFrameAhead(margin)`: holds the calling document's last frame as the zone scrolls it before the next one
+   (document_paint_raster_ahead), and answers how many boxes in it hold a wheel; null where it cannot be scrolled so.
+   `paintedFrameAheadDiffers()`: where the frame the document has now, scrolled to by the window alone, differs from those layers
+   moved there by more than the rounding of two blends, as "x.y.got.want" with each colour in hex; null where nowhere. */
+static DisplayAhead        g_tf_ahead;
+static DocumentPaintScroll g_tf_ahead_window;
+
+/* How far down what moves with `m` stands from `at` once the window is scrolled to `to`. */
+static int tf_ahead_moved(const DisplayMover *m, int at, int to)
+{
+    if (m->kind == DISPLAY_MOVER_STILL) return 0;
+    if (m->kind == DISPLAY_MOVER_THUMB) return scrollbar_thumb_offset(&m->thumb, to) - scrollbar_thumb_offset(&m->thumb, at);
+    return at - to + (m->kind == DISPLAY_MOVER_STICKS
+                          ? (int)lround(sticky_axis_shift(&m->rule, to, 0.0) - sticky_axis_shift(&m->rule, at, 0.0)) : 0);
+}
+
+static JSValue js_painted_frame_ahead(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    PaintedFrame shown;
+    int margin;
+
+    if (argc < 1 || JS_ToInt32(ctx, &margin, argv[0]) < 0) return JS_ThrowTypeError(ctx, "paintedFrameAhead takes a margin");
+    display_ahead_free(&g_tf_ahead);
+    if (!painted_frame_shown(ctx, &shown) ||
+        !document_paint_raster_ahead(shown.frame, shown.scroll, margin, &g_tf_ahead, &g_tf_ahead_window))
+        return JS_NULL;
+    return JS_NewUint32(ctx, (uint32_t)g_tf_ahead.held_n);
+}
+
+static JSValue js_painted_frame_ahead_differs(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    PaintedFrame shown;
+    DocumentPaintCount count;
+    RasterSurface want, got;
+    char line[96] = "";
+    int at, to;
+
+    if (!painted_frame_shown(ctx, &shown)) return JS_NewString(ctx, "no frame");
+    document_paint_raster(shown.frame, shown.scroll, &want, &count);
+    raster_surface_init(&got, want.width, want.height);
+    at = g_tf_ahead_window.at;
+    to = document_paint_window_device_at(shown.frame, shown.scroll);
+    for (size_t i = 0; i < g_tf_ahead.layers.n; i++) {
+        const DisplayLayer *l = &g_tf_ahead.layers.v[i];
+        RasterSurface moved = l->picture;
+
+        DCHECK(l->kind == DISPLAY_LAYER_PICTURE, "a page of one instance was cut around a child another paints");
+        moved.y += tf_ahead_moved(&l->mover, at, to);
+        for (int y = moved.y < 0 ? 0 : moved.y; y < got.height && y < moved.y + moved.height; y++)
+            for (int x = moved.x < 0 ? 0 : moved.x; x < got.width && x < moved.x + moved.width; x++) {
+                const uint8_t *s = raster_surface_at(&moved, x, y);
+                uint8_t *d = raster_surface_at(&got, x, y);
+                bool cut = false;
+
+                for (size_t c = 0; c < l->apart_n; c++) {
+                    const double *r = l->apart[c].rect, down = y - tf_ahead_moved(&l->apart[c].mover, at, to);
+
+                    cut = cut || x < r[0] || x >= r[2] || down < r[1] || down >= r[3];
+                }
+                if (cut) continue;
+                for (int k = 0; k < 4; k++) d[k] = (uint8_t)((s[k] * (k == 3 ? 255 : s[3]) + d[k] * (255 - s[3]) + 127) / 255);
+            }
+    }
+    for (int y = 0; y < got.height && line[0] == '\0'; y++)
+        for (int x = 0; x < got.width && line[0] == '\0'; x++) {
+            const uint8_t *g = raster_surface_at(&got, x, y), *w = raster_surface_at(&want, x, y);
+
+            for (int k = 0; k < 4; k++)
+                if (abs(g[k] - w[k]) > 2)
+                    snprintf(line, sizeof line, "%d.%d.%02x%02x%02x.%02x%02x%02x", x, y, g[0], g[1], g[2], w[0], w[1], w[2]);
+        }
+    raster_surface_free(&want);
+    raster_surface_free(&got);
+    return line[0] == '\0' ? JS_NULL : JS_NewString(ctx, line);
+}
+
 /* `paintedFrameCanvas()`: the canvas colour of the calling document's last published frame, as "rrggbb" hex; null where
    no rendering opportunity has painted it. A fixture's own surface. */
 static JSValue js_painted_frame_canvas(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -2406,6 +2480,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framestands.h"
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
+#include "fixture/scrollahead.h"
 #include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
@@ -2660,9 +2735,13 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/transformpaint.h"
 #include "fixture/sticky.h"
 #include "fixture/scrollextent.h"
+#include "fixture/scrollbars.h"
+#include "fixture/scrollbarkept.h"
+#include "fixture/containertransition.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
+#include "fixture/gridrowmin.h"
 #include "fixture/varrollback.h"
 #include "fixture/mathnumber.h"
 #include "fixture/gridlisting.h"
@@ -2679,6 +2758,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
+#include "fixture/personscroll.h"
 #include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -3352,6 +3432,7 @@ TF_DOCS[] = {
     { "framestands", HTML_FRAMESTANDS },
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
+    { "scrollahead", HTML_SCROLLAHEAD },
     { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
@@ -3359,6 +3440,7 @@ TF_DOCS[] = {
     { "keptanim", HTML_KEPTANIM },
     { "keptclass", HTML_KEPTCLASS },
     { "keptcontain", HTML_KEPTCONTAIN },
+    { "keptbox", HTML_KEPTBOX },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
@@ -3614,9 +3696,13 @@ TF_DOCS[] = {
     { "transformpaint", HTML_TRANSFORMPAINT },
     { "sticky", HTML_STICKY },
     { "scrollextent", HTML_SCROLLEXTENT },
+    { "scrollbars", HTML_SCROLLBARS },
+    { "scrollbarkept", HTML_SCROLLBARKEPT },
+    { "containertransition", HTML_CONTAINERTRANSITION },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
+    { "gridrowmin", HTML_GRIDROWMIN },
     { "varrollback", HTML_VARROLLBACK },
     { "mathnumber", HTML_MATHNUMBER },
     { "gridlisting", HTML_GRIDLISTING },
@@ -3634,6 +3720,7 @@ TF_DOCS[] = {
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
+    { "personscroll", HTML_PERSONSCROLL },
     { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
@@ -4108,7 +4195,6 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" },
     { "fontvariant", "font-variant-emoji" },
-    { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
 
@@ -9133,6 +9219,9 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
                      JS_NewCFunction(ctx, js_svg_resource_state, "svgResourceState", 1));
     tf_global_define(ctx, g, "paintedFramePixel",
                      JS_NewCFunction(ctx, js_painted_frame_pixel, "paintedFramePixel", 2));
+    tf_global_define(ctx, g, "paintedFrameAhead", JS_NewCFunction(ctx, js_painted_frame_ahead, "paintedFrameAhead", 1));
+    tf_global_define(ctx, g, "paintedFrameAheadDiffers",
+                     JS_NewCFunction(ctx, js_painted_frame_ahead_differs, "paintedFrameAheadDiffers", 0));
     tf_global_define(ctx, g, "paintedFrameCanvas",
                      JS_NewCFunction(ctx, js_painted_frame_canvas, "paintedFrameCanvas", 0));
     tf_global_define(ctx, g, "gapSite", JS_NewCFunction(ctx, js_gap_site, "gapSite", 1));   /* a DFAIL crossing */
@@ -22371,6 +22460,16 @@ int main(int argc, char **argv) {
         engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
         engine_run_person_world(ctx);
     } else {
+        /* Named residual. Not covered: a paced instance's residue under another build, which names no reply, so its replay
+           asks again and an answer comes at another moment of real time than its recorded path took it at. Only a
+           person's world is paced outside this program (main.c's qjs_pace_clock), and none of those is resumed. Next
+           diff builds: an answer withheld in a paced replay until its record's arrival slot stands at the cursor.
+           Absence shows as: engine/replaygate.mjs scoring no paced document's resume under another build. */
+        if (cold_residue != NULL && resume_other_build && engine_clock_paced()) {
+            printf("NOT ASKED: a paced document's residue is not resumed under another build\n");
+            fflush(stdout);
+            exit(1);
+        }
         engine_run(ctx, cold_residue);   /* @H + @S detection */
     }
     if (cold_whole_path) tf_whole_store(cold_whole_path);

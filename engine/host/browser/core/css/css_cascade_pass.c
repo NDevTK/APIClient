@@ -9,6 +9,7 @@
 
 #include "check.h"
 #include "core/css/css_author_sheets.h"
+#include "core/css/container_selector.h"   /* CONTAINER_AXIS_* */
 #include "core/css/css_cascade_pass.h"
 #include "core/css/css_cascaded_style.h"
 #include "core/css/css_computed_style.h"
@@ -46,6 +47,9 @@ typedef struct CpElement {
     unsigned                  containers_asked;   /* one more than the sizing context css_cascade_pass_containers_hold
                                                      was last called in, 0 for none */
 } CpElement;
+
+/* One axis of a query container an after-change record was given. */
+typedef struct CpExtent { const lxb_dom_element_t *el; bool vertical; CssPx px; } CpExtent;
 
 /* The census: lifetime counters of this agent, raised at the question and at its one outcome. */
 STATIC_INSTRUMENT static long long g_asks;
@@ -170,6 +174,10 @@ void css_cascade_record_release(CssCascadeRecord *r)
     lexbor_free(r->restyled);
     r->restyled = NULL;
     r->restyled_n = r->restyled_cap = 0;
+    free(r->extents);
+    r->extents = NULL;
+    r->extents_n = r->extents_cap = 0;
+    r->extent_wanted = NULL;
     css_scope_frames_free(r->scopes);
     r->scopes = NULL;
     for (i = 0; i < r->author_n; i++) css_author_sheets_free(r->author[i]);
@@ -258,13 +266,13 @@ void css_cascade_record_restyle(CssCascadeRecord *r, lxb_dom_element_t *el)
     r->doc_n = 0;
 }
 
-bool css_cascade_record_layout_moved(CssCascadeRecord *r)
+bool css_cascade_record_boxes_written(CssCascadeRecord *r, lxb_dom_element_t *el)
 {
     if (r->contained) return false;
-    for (size_t i = 0; i < r->elem_cap; i++) {
-        r->elem[i].subtree_boxes = 0;
-        r->elem[i].containing = 0;
-        r->elem[i].containers_asked = 0;
+    for (el = css_parent_element(el); el != NULL; el = css_parent_element(el)) {
+        CpElement *e = cp_slot_of(r, el);
+
+        if (e != NULL) e->subtree_boxes = 0;
     }
     return true;
 }
@@ -760,6 +768,7 @@ struct CssComputedStyle *css_cascade_pass_style(lxb_dom_element_t *el)
 
     if (r == NULL) return NULL;
     cp_valid(r);
+    layout_cost_look(el);
     slot = cp_slot(r, el);
     if (slot->match_made && !slot->paid) layout_cost_read_style(el);
     if (slot->style == NULL) {
@@ -813,6 +822,44 @@ void css_cascade_pass_containers_hold(lxb_dom_element_t *el, bool contains)
 {
     if (contains) cp_held()->contained = true;
     cp_slot(cp_held(), el)->containers_asked = layout_job_sizing_contexts()->current + 1u;
+}
+
+bool css_cascade_pass_extent(lxb_dom_element_t *el, bool vertical, CssPx *out)
+{
+    const CssCascadeRecord *r = cp_held();
+
+    for (size_t i = 0; i < r->extents_n; i++) {
+        if (r->extents[i].el != el || r->extents[i].vertical != vertical) continue;
+        *out = r->extents[i].px;
+        return true;
+    }
+    return false;
+}
+
+void css_cascade_pass_extent_want(lxb_dom_element_t *el, unsigned axes)
+{
+    CssCascadeRecord *r = cp_held();
+
+    DCHECK(r->after_change && axes != 0, "a container's extent was awaited by a record that computes its own, or on no axis");
+    r->extent_wanted = el;
+    r->axes_wanted = axes;
+}
+
+bool css_cascade_pass_extent_awaited(void) { return cp_held()->extent_wanted != NULL; }
+
+void css_cascade_record_extent_give(CssCascadeRecord *r, bool vertical, CssPx px)
+{
+    const unsigned axis = vertical ? CONTAINER_AXIS_VERTICAL : CONTAINER_AXIS_HORIZONTAL;
+
+    DCHECK(r->extent_wanted != NULL && (r->axes_wanted & axis) != 0, "a record was given an extent it does not wait for");
+    if (r->extents_n == r->extents_cap) {
+        r->extents_cap = r->extents_cap ? r->extents_cap * 2 : 4;
+        r->extents = lexbor_realloc(r->extents, r->extents_cap * sizeof *r->extents);
+        CHECK(r->extents != NULL, "css-cascade-pass-oom: a record's container extents could not be grown");
+    }
+    r->extents[r->extents_n++] = (CpExtent){ r->extent_wanted, vertical, px };
+    r->axes_wanted &= ~axis;
+    if (r->axes_wanted == 0) r->extent_wanted = NULL;
 }
 
 void css_cascade_pass_census(CssCascadePassCensus *out)

@@ -649,6 +649,15 @@ bool table_heights_question_run(LayoutQuestion q, LayoutAnswer *a)
     return true;
 }
 
+uint64_t table_heights_digest(uint64_t h, const TableUsedHeights *a)
+{
+    size_t i;
+
+    h = layout_digest_px(layout_digest_px(layout_digest_u64(h, a->nrows), a->content), a->spacing);
+    for (i = 0; i < a->nrows; i++) h = layout_digest_px(layout_digest_px(h, a->rows[i]), a->baselines[i]);
+    return h;
+}
+
 /* A read of LAYOUT_Q_TABLE_HEIGHTS into the caller's `out`. */
 static void th_read(TableRef table, const TableGrid *grid, bool assigned, TableUsedHeights *out)
 {

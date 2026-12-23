@@ -107,6 +107,8 @@ bool table_ref_same(TableRef a, TableRef b);
    "Generate missing parents"), which generates no table box of its own, and one run opens at it, so it names no
    other table box. `table_ref_of_key` answers the table box back. */
 lxb_dom_element_t *table_ref_key(TableRef table);
+/* The element whose content the table box `key` names is made of: `key`, or the container of an anonymous table's run. */
+lxb_dom_element_t *table_ref_key_holder(lxb_dom_element_t *key);
 TableRef table_ref_of_key(lxb_dom_element_t *key);
 
 /* The element whose computed values are a table box's inherited properties: the table element, or the container

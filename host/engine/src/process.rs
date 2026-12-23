@@ -16,6 +16,7 @@ use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
 
 use super::abi::{InitFacts, RequestIdentity};
+use super::ahead::{Ahead, FrameMark};
 use super::engine_process::switch_of;
 use super::instance::HOST_HEADROOM_BYTES;
 use super::protocol::{
@@ -597,16 +598,49 @@ impl EngineProcess {
         if self.owed.is_some() {
             self.answer()?;
         }
-        let call = Call::Step {
-            room: room_share(
-                &self.spill,
-                self.peer.as_ref().expect("a live process has its peer"),
-            ),
+        let room = room_share(
+            &self.spill,
+            self.peer.as_ref().expect("a live process has its peer"),
+        );
+        self.leave_owed(Call::Step {
+            room,
             ceiling: self.ceiling,
-        };
+        });
+        Ok(())
+    }
+
+    /// The page's document with `margin` device pixels of it past the window's edges, asked for as send_step asks for a step.
+    pub fn send_ahead(&mut self, margin: u32) -> Result<(), EngineFailure> {
+        if let Some(f) = &self.broken {
+            return Err(f.clone());
+        }
+        if self.owed.is_some() {
+            self.answer()?;
+        }
+        self.leave_owed(Call::PaintAhead(u64::from(margin)));
+        Ok(())
+    }
+
+    fn leave_owed(&mut self, call: Call) {
         self.owed = call.answer_type();
         self.send(call);
-        Ok(())
+    }
+
+    /// step_event for send_ahead: the page, or why it cannot be scrolled before it is painted again.
+    pub fn ahead_event(
+        &mut self,
+        ev: PeerEvent,
+    ) -> Result<Option<Result<Ahead, String>>, EngineFailure> {
+        assert!(
+            self.owed == Some(AnswerType::Bytes),
+            "a pump event was taken as a page's answer while none is owed"
+        );
+        self.absorb(ev)?;
+        match self.drain()? {
+            None => Ok(None),
+            Some(Event::Bytes(b)) => Ahead::parse(&b).map(Some).map_err(|m| EngineFailure(m.0)),
+            Some(e) => unreachable!("drain checked the answer's type, and {e:?} is not Bytes"),
+        }
     }
 
     /// One pump event of this process while a `send_step` is owed: the step's answer once it arrives, None while
@@ -1068,30 +1102,18 @@ impl EngineProcess {
         }
     }
 
-    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels: its
-    /// serial among the frames the instance painted, 0 where the world holds none, and whether the document is
-    /// completely loaded. A frame is immutable, so one whose serial was already taken need not be read again.
-    pub fn qjs_paint_serial(&mut self, doc: Option<&str>) -> Result<(u64, bool), EngineFailure> {
+    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels. A frame is
+    /// immutable, so one whose serial was already taken need not be read again.
+    pub fn qjs_paint_serial(&mut self, doc: Option<&str>) -> Result<FrameMark, EngineFailure> {
         let line = self.bytes_call(Call::PaintSerial(
             doc.unwrap_or_default().as_bytes().to_vec(),
         ))?;
-        std::str::from_utf8(&line)
-            .ok()
-            .and_then(|l| l.split_once(' '))
-            .and_then(|(serial, loaded)| {
-                let loaded = match loaded {
-                    "0" => false,
-                    "1" => true,
-                    _ => return None,
-                };
-                Some((serial.parse().ok()?, loaded))
-            })
-            .ok_or_else(|| {
-                EngineFailure(format!(
-                    "qjs_paint_serial answered {:?}, no serial and flag",
-                    String::from_utf8_lossy(&line)
-                ))
-            })
+        FrameMark::parse(&line).ok_or_else(|| {
+            EngineFailure(format!(
+                "qjs_paint_serial answered {:?}, no frame's mark",
+                String::from_utf8_lossy(&line)
+            ))
+        })
     }
 
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.
