@@ -1984,10 +1984,13 @@ static int dec_subject_environment(JSValueConst v) {
             !concolic_root_some(v, concolic_member_held_state));
 }
 
-/* A decision consumed at `slot` on the arm its example contradicts (`forced_arm`), recorded where its subject
-   prices it: the sibling replaying its own fork slot, or a resumed flow replaying its path. */
-static void dec_note_priced(JSValueConst subject, int forced_arm, int slot) {
-    if (!forced_arm || g_c <= slot) return;
+/* A decision asked with the cursor at `from` and answered on the arm its example contradicts (`forced_arm`), recorded
+   where its subject prices it: the sibling replaying its own fork slot, or a resumed flow replaying its path. Its slot
+   is the last one consumed, since a candidate's replay passes the slots of its delivery before it. */
+static void dec_note_priced(JSValueConst subject, int forced_arm, int from) {
+    const int slot = g_c - 1;
+
+    if (!forced_arm || slot < from) return;
     if (dec_subject_assumed(subject)) flow_note_assumed_slot(slot, concolic_root_c(subject));
     else if (dec_subject_environment(subject)) flow_note_env_slot(slot, concolic_root_c(subject));
 }
