@@ -284,6 +284,52 @@ fn spill_drop(caller: Caller<'_, Host>, key: i64, len: i64) {
     (caller.data().storage.drop)(addr(key, "spill key"), addr(len, "spill length"));
 }
 
+/// font_platform.c's font_js_ask: the reply to the `n` bytes of a question at `q`, written at `reply`.
+fn font_ask(mut caller: Caller<'_, Host>, q: i64, n: i64, reply: i64) {
+    let mem = memory(&mut caller);
+    let ask = caller.data().fonts.ask;
+    let data = mem.data_mut(&mut caller);
+    let answer = ask(guest_range(
+        data,
+        addr(q, "font question"),
+        addr(n, "font question length"),
+        "a font question",
+    ));
+    guest_range_mut(
+        data,
+        addr(reply, "font reply"),
+        answer.len() as u64,
+        "a font reply",
+    )
+    .copy_from_slice(&answer);
+}
+
+/// Its font_js_read: the `len` bytes of the file whose key is at `key`, written at `to`.
+fn font_read(mut caller: Caller<'_, Host>, key: i64, to: i64, len: i64) {
+    const KEY: u64 = 64;
+    let mem = memory(&mut caller);
+    let read = caller.data().fonts.read;
+    let data = mem.data_mut(&mut caller);
+    let file = read(guest_range(
+        data,
+        addr(key, "font key"),
+        KEY,
+        "a font's key",
+    ));
+    assert_eq!(
+        file.len() as u64,
+        addr(len, "font length"),
+        "the zone's font file is not of the length its answer named"
+    );
+    guest_range_mut(
+        data,
+        addr(to, "font buffer"),
+        file.len() as u64,
+        "a font's buffer",
+    )
+    .copy_from_slice(&file);
+}
+
 /// ram_limit.c's rl_platform_room_js, the import a JS realm's Module.platformRoom answers: the bytes the platform
 /// would still commit beside everything this instance holds, at most `cap`. The zone grants the room
 /// (process.rs) and the heap's growth since the grant has taken its part; a negative answer, a room above
@@ -376,6 +422,8 @@ pub const IMPORTS: &[&str] = &[
     "env.__asyncjs__spill_js_write i32(i64,i32,i64)",
     "env.__asyncjs__spill_js_read i32(i64,i64,i64,i64,i32)",
     "env.spill_js_drop_import (i64,i64)",
+    "env.font_js_ask (i64,i64,i64)",
+    "env.font_js_read (i64,i64,i64)",
     "env.__asyncjs__qjs_host_turn_wait ()",
     "env._abort_js ()",
     "wasi_snapshot_preview1.clock_time_get i32(i32,i64,i64)",
@@ -513,6 +561,16 @@ pub fn define(l: &mut Linker<Host>) {
         "spill_js_drop_import",
     );
     define_or_die(
+        l.func_wrap(ENV, "font_js_ask", font_ask),
+        ENV,
+        "font_js_ask",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "font_js_read", font_read),
+        ENV,
+        "font_js_read",
+    );
+    define_or_die(
         l.func_wrap(ENV, "__asyncjs__qjs_host_turn_wait", || {
             unbuilt::<()>(HOST_TURN_WAIT)
         }),
@@ -603,14 +661,14 @@ mod tests {
     use wasmtime::{Engine, Linker, Store};
 
     use super::super::instance::Host;
-    use super::super::instance::NO_STORAGE;
+    use super::super::instance::{NO_FONTS, NO_STORAGE};
 
     /// `define`'s entries are this regime's imports, with the types it states, which the link check reads as the
     /// host's.
     #[test]
     fn entries_are_the_stated_imports() {
         let engine = Engine::default();
-        let mut store = Store::new(&engine, Host::new(|_, _| {}, NO_STORAGE, 0));
+        let mut store = Store::new(&engine, Host::new(|_, _| {}, NO_STORAGE, NO_FONTS, 0));
         let mut linker = Linker::new(&engine);
         super::define(&mut linker);
         super::assert_entries(&linker, &mut store);

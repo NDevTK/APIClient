@@ -4,9 +4,9 @@
 //! byte and the kind's fields, an integer little-endian and a byte string its u64 length and its bytes.
 //!
 //! The zone sends one call at a time and the process answers it with exactly one answer of the call's type,
-//! after any number of `Output` events and storage requests. The process asks the zone for storage only, and
-//! only its own: its disk tier (spill_js.c's write, read and drop), each write or read answered by the zone
-//! before the process goes on, a suspend point for that instance alone. Anything another instance must
+//! after any number of `Output` events and requests of its own. The process asks the zone for its disk tier alone
+//! (spill_js.c's write, read and drop) and for the machine's fonts (font_platform.c's ask and read), each but the
+//! drop answered by the zone before the process goes on, a suspend point for that instance alone. Anything another instance must
 //! answer is a notice the engine posts at the end of a step (qjs_host_notices) and suspends on, never a
 //! request on this channel. The process asserts on the zone's frames, which this codebase computed; the zone
 //! refuses the process's frames as input, since the process runs page code.
@@ -14,7 +14,7 @@
 use apiclient_sandbox::frame::FrameBuffer;
 
 const MAGIC: &[u8; 4] = b"ACEP";
-pub const VERSION: u16 = 26;
+pub const VERSION: u16 = 27;
 
 /// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
 /// instance's memory, so its payload cannot exceed it; a larger length is malformed.
@@ -100,6 +100,10 @@ pub enum Call {
     SpillWritten(u64),
     /// The answer to the process's `SpillRead`: the bytes asked for, None for a read the zone refused.
     SpillBytes(Option<Vec<u8>>),
+    /// The answer to the process's `FontAsk`: font_platform.h's reply.
+    FontAnswer(Vec<u8>),
+    /// The answer to the process's `FontRead`: the whole file.
+    FontFile(Vec<u8>),
     /// qjs_host_reply: the answer to the rendezvous `req` (a qjs_host_requests id) that is a network send, with
     /// qjs_provide's `how`, grants and `reach`, the reply record's JSON and its body, None for a network error.
     HostReply {
@@ -410,7 +414,10 @@ impl Call {
             | Call::ParkBlobPut(_)
             | Call::RequestPark
             | Call::ParkRoom(_) => AnswerType::Unit,
-            Call::SpillWritten(_) | Call::SpillBytes(_) => return None,
+            Call::SpillWritten(_)
+            | Call::SpillBytes(_)
+            | Call::FontAnswer(_)
+            | Call::FontFile(_) => return None,
         })
     }
 }
@@ -440,6 +447,10 @@ pub enum Event {
         key: u64,
         len: u64,
     },
+    /// A question to the machine's fonts in font_platform.c's form, answered by `Call::FontAnswer`.
+    FontAsk(Vec<u8>),
+    /// The read of the font file an answer named by this key, answered by `Call::FontFile`.
+    FontRead(Vec<u8>),
     /// The answer to `Call::Paint`.
     Picture(Picture),
 }
@@ -591,7 +602,9 @@ impl Event {
             Event::Output { .. }
             | Event::SpillWrite(_)
             | Event::SpillRead { .. }
-            | Event::SpillDrop { .. } => None,
+            | Event::SpillDrop { .. }
+            | Event::FontAsk(_)
+            | Event::FontRead(_) => None,
             Event::Picture(_) => Some(AnswerType::Picture),
         }
     }
@@ -670,6 +683,8 @@ const SEAT_HISTORY_ENTRY: u8 = 72;
 const SET_SEEN: u8 = 73;
 const PAINT_AHEAD: u8 = 74;
 const SET_READERS: u8 = 75;
+const FONT_ANSWER: u8 = 76;
+const FONT_FILE: u8 = 77;
 const READY: u8 = 0x81;
 const ANSWER_I32: u8 = 0x82;
 const ANSWER_BYTES: u8 = 0x83;
@@ -679,6 +694,8 @@ const SPILL_WRITE: u8 = 0x86;
 const SPILL_READ: u8 = 0x87;
 const SPILL_DROP: u8 = 0x88;
 const PICTURE: u8 = 0x89;
+const FONT_ASK: u8 = 0x8a;
+const FONT_READ: u8 = 0x8b;
 
 struct Writer(Vec<u8>);
 
@@ -1046,6 +1063,16 @@ impl Call {
                 }
                 w.frame()
             }
+            Call::FontAnswer(b) => {
+                let mut w = Writer::new(FONT_ANSWER);
+                w.bytes(b);
+                w.frame()
+            }
+            Call::FontFile(b) => {
+                let mut w = Writer::new(FONT_FILE);
+                w.bytes(b);
+                w.frame()
+            }
             Call::HostReply {
                 req,
                 how,
@@ -1361,6 +1388,8 @@ impl Call {
                 1 => Call::SpillBytes(Some(r.bytes()?)),
                 b => return Err(Malformed(format!("a read answer's flag of {b}"))),
             },
+            FONT_ANSWER => Call::FontAnswer(r.bytes()?),
+            FONT_FILE => Call::FontFile(r.bytes()?),
             HOST_REPLY => Call::HostReply {
                 req: r.req()?,
                 how: r.bytes()?,
@@ -1468,6 +1497,16 @@ impl Event {
                 w.u64(*len);
                 w.frame()
             }
+            Event::FontAsk(b) => {
+                let mut w = Writer::new(FONT_ASK);
+                w.bytes(b);
+                w.frame()
+            }
+            Event::FontRead(b) => {
+                let mut w = Writer::new(FONT_READ);
+                w.bytes(b);
+                w.frame()
+            }
             Event::Picture(p) => {
                 let mut w = Writer::new(PICTURE);
                 w.bytes(&p.world);
@@ -1546,6 +1585,8 @@ impl Event {
                 key: r.u64()?,
                 len: r.u64()?,
             },
+            FONT_ASK => Event::FontAsk(r.bytes()?),
+            FONT_READ => Event::FontRead(r.bytes()?),
             PICTURE => {
                 let world = r.bytes()?;
                 // The page's text: bytes that are not UTF-8 are refused, never repaired here.
@@ -1715,6 +1756,8 @@ mod tests {
             Call::SpillWritten(9),
             Call::SpillBytes(None),
             Call::SpillBytes(Some(b"blob".to_vec())),
+            Call::FontAnswer(b"reply".to_vec()),
+            Call::FontFile(b"sfnt".to_vec()),
             Call::HostReply {
                 req: 7,
                 how: b"sent".to_vec(),
@@ -1846,6 +1889,8 @@ mod tests {
                 bytes: b"@GAP".to_vec(),
             },
             Event::SpillWrite(b"cold".to_vec()),
+            Event::FontAsk(b"question".to_vec()),
+            Event::FontRead(b"key".to_vec()),
             Event::SpillRead {
                 key: 3,
                 off: 1,
