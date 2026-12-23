@@ -96,13 +96,18 @@ static int commit_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **ou
     if (window_proxy_ongoing_navigation(proxy) != commit_u32(ctx, s, COMMIT_NAVIGATION) ||
         window_proxy_browsing_context_null(ctx, proxy))
         return JS_STEP_DONE;
-    /* Named residual. Not covered: another document of this agent holding the presented window, a popup by its opener,
-       which goes on reaching the Document left here. Next diff moves the navigable once §7.5.9's unload of that Document
-       has ended. Absence shows as: a popup reading `opener.location` of a page that went to another origin. */
+    /* The presented traversable's Document is unloaded before the navigable moves on (window_proxy_go_to_successor). */
     if (window_proxy_materialized(proxy) && engine_presents(window_proxy_realm(ctx, proxy))) {
         const char *handling = JS_ToCString(ctx, JS_StepClosureData(&s->hdr, COMMIT_HANDLING));
 
         CHECK(handling != NULL, "navigable_provision: OOM reading a navigation's history handling");
+        if (kind == NAVIGABLE_COMMIT_TO_PEER) {
+            const char *url = JS_ToCString(ctx, JS_StepClosureData(&s->hdr, COMMIT_URL));
+
+            CHECK(url != NULL, "navigable_provision: OOM reading the incoming Document's address");
+            window_proxy_succeeded_by_peer(ctx, proxy, incoming, url, origin_by_id(commit_u32(ctx, s, COMMIT_ORIGIN)));
+            JS_FreeCString(ctx, url);
+        }
         session_history_document_left(ctx, handling, incoming);
         JS_FreeCString(ctx, handling);
         window_proxy_navigation_ended(proxy, commit_u32(ctx, s, COMMIT_NAVIGATION));

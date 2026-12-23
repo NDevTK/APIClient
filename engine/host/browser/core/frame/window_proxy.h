@@ -990,6 +990,12 @@ void window_proxy_navigate(JSContext *ctx, JSValueConst proxy, JSContext *realm,
    PER FLOW, like the local form. The outgoing realm is not torn down, for the local form's reason. */
 void window_proxy_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t doc, const char *url,
                                    const Origin *origin);
+/* That move for a navigable whose outgoing Document is unloaded first: `succeeded_by_peer` holds the incoming one, and
+   `go_to_successor`, which HTML §7.5.10's destroy of the outgoing one runs where it would leave the navigable without a
+   Document, performs the move; false where there is none. */
+void window_proxy_succeeded_by_peer(JSContext *ctx, JSValueConst proxy, uint32_t doc, const char *url,
+                                    const Origin *origin);
+bool window_proxy_go_to_successor(JSContext *ctx, JSValueConst proxy);
 
 /* HTML §7.5.1's OPENER POLICY ROW of this navigable's ACTIVE DOCUMENT — the value §7.1.3.2's group-switch
    check and §7.3.2.1's creation inheritance both read, and the reason the row is held on the navigable rather
