@@ -7705,6 +7705,12 @@ static void engine_stand_rest(JSContext *ctx) {
         left += ENGINE_QUANTUM_WORK;
     } while (left <= 0);
     JS_FlowStandArm(left);
+    /* A flow of several agents chooses between them here, a point of its path: its step ends at this poll
+       (preempt_hook), and the next one's start selects (flow_agent_next). */
+    if (f->n_agents > 1) {
+        f->agent_rest = 1;
+        JS_RequestFlowYield();
+    }
 }
 
 /* Raised by a decision that stood its member under a page frame for the fork its hook assembles next
@@ -13581,6 +13587,8 @@ static int preempt_hook(int kind) {
     /* A candidate that has emitted its search's measurement (Flow.cand_measured) is done: it parks at the next
        dispatch and its next step retires it. */
     if (cur && cur->cand_measured) return 1;
+    /* The rest of the path at which a flow of several agents chooses between them (engine_stand_rest). */
+    if (cur && cur->agent_rest) return 1;
     /* A read parked for a snapshot standing before it (solver/source_cut.h): the ladder's first rung takes the
        snapshot at the flow's next step, before the frame resumes into the read. */
     if (cur && source_cut_due(cur)) return 1;
@@ -15236,10 +15244,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
     if (!f->compose && witness_verify_over(f)) f->cand_measured = 1;
     /* The rest point between two steps, where the scheduler names the agent this step runs. */
     FlowNextUnit nu = flow_next_unit(ctx, f);
-    if (nu.arm == NEXT_AGENT) {
-        flow_select_agent(ctx, f);
-        if (f->cur_agent != 0) return flow_step_agent(ctx, f);
-    }
+    if (nu.arm == NEXT_AGENT) flow_select_agent(ctx, f);
+    f->agent_rest = 0;
+    if (nu.arm == NEXT_AGENT && f->cur_agent != 0) return flow_step_agent(ctx, f);
     const int framed_at_entry = (flow_frame(f) != NULL);
     for (int pass = 0;; pass++) {
         /* A later pass continues the turn past a task this step performed, which an arm forked on it holds. */
