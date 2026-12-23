@@ -25,6 +25,7 @@
 #include "core/css/css_image.h"
 #include "core/css/css_length.h"
 #include "core/css/css_shadow.h"
+#include "core/css/css_transform.h"
 #include "core/css/css_transform_matrix.h"
 #include "core/css/style_image.h"
 #include "core/css/font_metrics.h"   /* a face's underline position, from its 'post' table */
@@ -3585,6 +3586,7 @@ static bool bp_group_begin(BpState *st, lxb_dom_element_t *el)
         m.blend = op != COMPOSITE_OPERATOR_COUNT ? (uint8_t)op : COMPOSITE_SOURCE_OVER;
     }
     if (css_transform_paints_apart(el)) m.plane = paint_property_tree_plane_enter(st->tree, el, BP_ASKER);
+    m.one_sided = m.plane != 0 && css_transform_hides_backface(el);
     display_list_append(st->out, &m);
     if (m.plane != 0) {
         (void)display_list_set_state(st->out, (DisplayState){ m.plane, 0 });

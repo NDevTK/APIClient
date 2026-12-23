@@ -196,6 +196,7 @@ typedef enum {
     PO_SET_IN_FLOW_CONTENT, /* step 7: the same descendants' content, which `po_offers_content` picks */
     PO_SET_FLOAT,          /* CSS 2.1 §E.2 step 5: "All non-positioned floating descendants, in tree order" */
     PO_SET_POSITIONED,     /* CSS 2.1 §E.2 steps 3, 8 and 9: every positioned descendant, for the caller to split */
+    PO_SET_SELF_PAINTING,  /* the static boxes the layer paints as layers of its normal flow (stacking_order.h) */
     PO_SET_OUTLINE         /* the outlines a painting layer draws itself: see `po_paints_outlines` */
 } PoSet;
 
@@ -238,7 +239,7 @@ static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
         lxb_dom_element_t *el;
         StackingLayer layer;
         PoBoxGen gen;
-        bool forms, positioned, report = false, skip = false;
+        bool forms, positioned, itself, report = false, skip = false;
 
         if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) {
             n = po_next(n, root, false);
@@ -256,6 +257,7 @@ static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
         forms = stacking_context_forms(el);
         layer = stacking_layer_of(el);
         positioned = po_layer_is_positioned(layer);
+        itself = layer == STACKING_LAYER_SELF_PAINTING;
         DCHECK(!forms || positioned,
                "a descendant that forms a stacking context is not in one of CSS 2.1 §9.9.1's three positioned "
                "layers, which is the two classifications disagreeing; the fix is at whichever of them is wrong "
@@ -283,7 +285,7 @@ static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
             break;
         case PO_SET_IN_FLOW_BLOCK:
         case PO_SET_IN_FLOW_CONTENT:
-            if (forms || positioned || layer == STACKING_LAYER_FLOAT) skip = true;
+            if (forms || positioned || itself || layer == STACKING_LAYER_FLOAT) skip = true;
             else if (layer == STACKING_LAYER_INLINE) skip = paint_order_inline_kind(el) == PAINT_INLINE_ATOMIC;
             /* CSS 2.1 §9.9.1's layer 3 is "in-flow, non-positioned" and non-inline-level, which is the
                COARSER bucket: CSS 2.1 §E.2's step 4 says "block-level", and CSS 2.1 §17.2's internal table
@@ -292,15 +294,19 @@ static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
                                                       : po_offers_content(el);
             break;
         case PO_SET_FLOAT:
-            if (forms || positioned) skip = true;
+            if (forms || positioned || itself) skip = true;
             else if (layer == STACKING_LAYER_FLOAT) { report = true; skip = true; }
             else if (layer == STACKING_LAYER_INLINE) skip = paint_order_inline_kind(el) == PAINT_INLINE_ATOMIC;
             break;
         case PO_SET_OUTLINE:
             /* Every box but a positioned one or a stacking context, each of which draws its own; floats and
                atomic inlines are walked through. */
-            skip = forms || positioned;
+            skip = forms || positioned || itself;
             report = !skip;
+            break;
+        case PO_SET_SELF_PAINTING:
+            skip = forms || positioned || itself;
+            report = itself && !forms;
             break;
         }
         skip = skip || po_holds_no_boxes(el);
@@ -380,6 +386,7 @@ typedef enum {
     PO_CTX_FLOATS,     /* step 5 */
     PO_CTX_CONTENT,    /* steps 6 and 7 */
     PO_CTX_OUTLINES,   /* step 10, where Chrome 155 paints it: see paint_order.h */
+    PO_CTX_SELF_PAINTING,   /* …and its layers of the normal flow */
     PO_CTX_ZERO,       /* step 8 */
     PO_CTX_POSITIVE,   /* step 9 */
     PO_CTX_DONE
@@ -411,7 +418,7 @@ typedef struct {
     PoContextPhase     phase;
     PoList             blocks;    /* step 4's set, read again at step 7; built on entering step 4 */
     PoList             positioned; /* steps 3, 8 and 9's members by level, then in tree order; none for a pseudo-context */
-    PoList             members;   /* the current step's floats (5) or outlined boxes (10) */
+    PoList             members;   /* the current step's floats (5), outlined boxes (10) or layers of the normal flow */
     bool               built;     /* `members` holds the current step's list */
     bool               self;      /* step 7 has offered the element's own content */
     size_t             i;
@@ -431,11 +438,15 @@ struct PaintOrderCursor {
     size_t     n, cap;
 };
 
-/* Whether context frame `f` draws outlines: a stacking context or a positioned box, the boxes Chrome 155 paints as
-   layers. A float's or an atomic inline's pseudo-context leaves its outlines to the layer around it. */
+/* Whether context frame `f` draws outlines: a stacking context, a positioned box or one that paints itself, the boxes Chrome 155
+   paints as layers. A float's or an atomic inline's pseudo-context leaves its outlines to the layer around it. */
 static bool po_paints_outlines(const PoFrame *f)
 {
-    return !f->pseudo || po_layer_is_positioned(stacking_layer_of(f->el));
+    StackingLayer layer;
+
+    if (!f->pseudo) return true;
+    layer = stacking_layer_of(f->el);
+    return po_layer_is_positioned(layer) || layer == STACKING_LAYER_SELF_PAINTING;
 }
 
 static void po_push_frame(PaintOrderCursor *c, const PoFrame *f)
@@ -860,9 +871,24 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
             po_list_free(&f->members);
             f->built = false;
             f->i = 0;
-            f->phase = PO_CTX_ZERO;
+            f->phase = PO_CTX_SELF_PAINTING;
             *el = ce;
             return true;
+        case PO_CTX_SELF_PAINTING:
+            if (!f->built) {
+                po_collect(ce, PO_SET_SELF_PAINTING, &f->members);
+                f->built = true;
+                f->i = 0;
+            }
+            if (f->i < f->members.n) {
+                po_push_context(c, f->members.v[f->i++], true);
+                goto pushed;
+            }
+            po_list_free(&f->members);
+            f->built = false;
+            f->i = 0;
+            f->phase = PO_CTX_ZERO;
+            break;
         case PO_CTX_DONE:
             if (f->group) {
                 f->group = false;

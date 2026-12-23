@@ -167,6 +167,7 @@
 #include <lexbor/dom/dom.h>
 #include "quickjs.h"
 #include "core/css/css_length.h"
+#include "core/graphics/plane_map.h"
 
 /* Declared once per AGENT — the two settable attributes' setter ids. Called from element_init, so no host has a
    line to remember. */
@@ -291,13 +292,13 @@ bool element_view_frame_point(lxb_dom_element_t *root, double x, double y, Eleme
 /* element_view_client_rects_px in `frame`, NULL for the client coordinates. */
 size_t element_view_client_rects_in_px(const ElementViewFrame *frame, lxb_dom_element_t *el, CssPx (**out)[4]);
 
-/* The frame of `el` into `out`, and into `m`, row by row, the 3x3 matrix from a point of it to one of `outer`, the frame `el`
-   is painted in, with the facts it was read from in `*env`. The matrix of a scale by one factor, a mirroring or a quarter
+/* The frame of `el` into `out`, and into `map` that from a point of it to one of `outer`, the frame `el`
+   is painted in, with the facts it was read from in `*env`. The 3x3 of a scale by one factor, a mirroring or a quarter
    turn has no translation, which is the frame's own offset: it then takes whole pixels to whole pixels. The corner under any
    other affine map is at a whole device pixel, and its matrix has the rest. `asker` asked `el`'s client rectangles first in this
    job. */
-void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *el, ElementViewFrame *out, double m[9],
-                              CssEnvSet *env, const char *asker);
+void element_view_frame_enter(const ElementViewFrame *outer, lxb_dom_element_t *el, ElementViewFrame *out,
+                              PlaneMap *map, CssEnvSet *env, const char *asker);
 
 /* The same read in `frame`, for a caller whose `asker` asked `el`'s client rectangles first in this job: asserted served
    (core/layout/layout_job.h's LayoutJobServed). */
