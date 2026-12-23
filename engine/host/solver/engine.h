@@ -233,9 +233,9 @@ void engine_set_timer_active_hook(int (*fn)(JSContext *ctx));
    the enqueue asserts that it was. */
 void engine_task_arrival(uint64_t seq);
 /* HTML §8.1.7.3's in-parallel half, the rendering task source (rendering.h). Asked immediately before the timer
-   step: both are due on the one virtual clock, and this one defers to a timer that expires first. `starved` reads
-   whether rendering goes ahead of a ready task, and `queue_ahead` queues its task there. */
-void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*starved)(JSContext *ctx),
+   step: both are due on the one virtual clock, and this one defers to a timer that expires first. `goes_ahead` reads
+   whether rendering can go ahead of a ready task, `at_once` or when it is starved, and `queue_ahead` queues its task there. */
+void engine_set_rendering_hooks(int (*fn)(JSContext *ctx), bool (*goes_ahead)(JSContext *ctx, bool at_once),
                                 void (*queue_ahead)(JSContext *ctx));
 /* The event loop's idle rung: Cooperative Scheduling of Background Tasks §5.1 Start an idle period algorithm
    and §5.2 Invoke idle callbacks algorithm (core/scheduling/idle_callback.h). Asked below rendering and timers,
@@ -472,9 +472,13 @@ typedef struct {
    task boundary, where the timeline runs core/input/mouse_event_manager.h's. Host time, between steps; only in the
    person's non-forking world (asserted). */
 void engine_person_pointer(uint32_t doc, const EnginePointer *a);
-/* Whether a move the zone handed waits for its timeline: the zone holds the next one until none does, so a busy page's
-   queue holds one move at most between two presses. */
-int engine_person_move_waiting(void);
+/* Whether a move or a wheel the zone handed waits for its timeline, which takes one a frame (engine.c's engine_act_turn): the
+   zone holds the next one until none does, and gathers the wheels, so a busy page's queue holds one at most between two
+   presses. */
+int engine_person_gathered_waiting(void);
+/* How many of the person's acts have come to the running timeline: the ones it performed and, in the person's world, the ones
+   waiting for it. */
+int64_t engine_person_acts_come(void);
 /* A mouse wheel the person turned over a document: the pointer's point, the delta in CSS pixels as WheelEvent states it
    (positive rightwards and downwards) and the ENGINE_KEY_* modifiers held. */
 typedef struct {

@@ -24,13 +24,14 @@ pub struct FrameMark {
 }
 
 impl FrameMark {
-    pub fn parse(line: &[u8]) -> Option<FrameMark> {
+    /// The mark `line` states, and the JSON string after it, the document's title.
+    pub fn parse(line: &[u8]) -> Option<(FrameMark, &str)> {
         let flag = |w: Option<&str>| match w? {
             "0" => Some(false),
             "1" => Some(true),
             _ => None,
         };
-        let mut w = std::str::from_utf8(line).ok()?.split(' ');
+        let mut w = std::str::from_utf8(line).ok()?.splitn(8, ' ');
         let mark = FrameMark {
             serial: w.next()?.parse().ok()?,
             loaded: flag(w.next())?,
@@ -40,7 +41,7 @@ impl FrameMark {
             wheels: w.next()?.parse().ok()?,
             blocked: flag(w.next())?,
         };
-        w.next().is_none().then_some(mark)
+        Some((mark, w.next()?))
     }
 }
 
@@ -375,18 +376,20 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_mark_is_its_seven_fields() {
-        let mark = FrameMark::parse(b"5 1 99 -0 40 3 0").expect("seven fields");
+    fn a_frame_mark_is_its_fields() {
+        let (mark, title) =
+            FrameMark::parse(br#"5 1 99 -0 40 3 0 "a \"b\" \u0000""#).expect("a mark");
         assert_eq!(
             (mark.serial, mark.loaded, mark.content, mark.to, mark.wheels),
             (5, true, 99, 40, 3)
         );
+        assert_eq!(title, r#""a \"b\" \u0000""#);
         for bad in [
             "",
             "5 1",
-            "5 2 99 0 0 3 0",
-            "5 1 99 0 0 3 0 0",
-            "x 1 99 0 0 3 0",
+            "5 1 99 0 0 3 0",
+            "5 2 99 0 0 3 0 \"\"",
+            "x 1 99 0 0 3 0 \"\"",
         ] {
             assert_eq!(FrameMark::parse(bad.as_bytes()), None, "{bad:?}");
         }
