@@ -16,6 +16,8 @@
 #include "core/css/css_length.h"
 #include "core/css/css_system_color.h"
 #include "core/dom/document.h"
+#include "core/dom/element_scroll_position.h"
+#include "core/dom/node.h"
 #include "core/encoding/encoding.h"
 #include "core/frame/viewport.h"
 #include "core/frame/window_proxy.h"
@@ -23,6 +25,7 @@
 #include "core/layout/layout_job.h"
 #include "core/paint/box_paint.h"
 #include "core/paint/display_list.h"
+#include "core/paint/display_list_places.h"
 #include "core/paint/display_list_raster.h"
 #include "core/paint/document_paint.h"
 #include "core/paint/painted_frame.h"
@@ -66,8 +69,7 @@ struct DocumentPaintFrame {
     char          *title;
     uint32_t       title_n;
     uint64_t       serial;     /* document_paint_serial */
-    double         scroll[2];  /* where its window was scrolled to */
-    bool           moves;      /* `finish`'s display_list_moves */
+    JSValue       *scroller;   /* the elements of the scroll containers `dl` numbers, from `finish` */
     /* The canvas surface's sRGB colour from `begin`, and from `finish` CSS 2.1 §14.2's colour over it, opaque. */
     double         canvas[3];
     /* While the walk is in progress: §E.2's painter and what the element census is taken over. */
@@ -123,8 +125,6 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
     /* The device ratio is an operand of the raster, read once here so every mark is rasterized at the ratio of
        the world that painted it (two arms of one fork can have two viewports). */
     f->dpr = viewport_device_pixel_ratio(ctx);
-    for (int k = 0; k < 2; k++) f->scroll[k] = viewport_window_scroll(ctx, k == 1);
-    display_list_set_page(&f->dl, (int)lround(f->scroll[0] * f->dpr), (int)lround(f->scroll[1] * f->dpr));
     display_list_raster_region_size(f->rect, f->dpr, &f->w, &f->h);
 
     /* DOM §4.2.1 "Document tree"'s document element, read from the tree as it is now: a page may remove it. */
@@ -186,6 +186,13 @@ void document_paint_finish(DocumentPaintFrame *f)
 {
     DCHECK(f != NULL, "a paint was finished through nothing");
     if (f->walk != NULL) {
+        size_t n;
+        lxb_dom_element_t *const *el = box_paint_scrollers(f->walk, &n);
+
+        DCHECKF(n == f->dl.scroller_n, "a paint names %zu scroll containers and its list %u", n, f->dl.scroller_n);
+        f->scroller = n ? lexbor_malloc(n * sizeof *f->scroller) : NULL;
+        CHECK(f->scroller != NULL || n == 0, "update the rendering step 22 could not hold its frame's scroll containers");
+        for (size_t i = 0; i < n; i++) f->scroller[i] = node_wrap(f->ctx, lxb_dom_interface_node(el[i]));
         /* A false answer is a painter that met an operand it could not compute and stopped; every mark it laid
            stays in the list, so the frame is a partial picture rather than none. */
         f->complete = box_paint_end(f->walk);
@@ -197,7 +204,6 @@ void document_paint_finish(DocumentPaintFrame *f)
     f->ctx = NULL;
     f->root = NULL;
     display_list_seal(&f->dl);
-    f->moves = f->complete && display_list_moves(&f->dl);
     /* CSS 2.1 §E.2 step 1 lays the canvas's colour once, for the root element. */
     for (size_t i = 0; i < f->dl.n; i++) {
         const CssColor *c = &f->dl.v[i].color;
@@ -208,24 +214,22 @@ void document_paint_finish(DocumentPaintFrame *f)
     }
 }
 
-bool document_paint_moves_ask(const DocumentPaintFrame *f, JSContext *docctx, double moved[2])
+double (*document_paint_scroll_ask(const DocumentPaintFrame *f, JSContext *docctx, size_t *n))[2]
 {
-    DCHECK(f->walk == NULL, "a frame was asked where it moves to while its paint is still walking");
-    if (!f->region || !f->moves) return false;
-    for (int k = 0; k < 2; k++) {
-        double px;
+    double (*scroll)[2];
 
-        moved[k] = viewport_window_scroll(docctx, k == 1) - f->scroll[k];
-        px = moved[k] * f->dpr;
-        /* Between device pixels the ink is another: its edges and its glyphs are placed on them. */
-        if (px != rint(px) || fabs(px) > INT_MAX / 2) return false;
-    }
-    return true;
-}
-
-static void dp_moved_px(const double moved[2], double s, int px[2])
-{
-    for (int k = 0; k < 2; k++) px[k] = (int)lround(moved[k] * s);
+    DCHECK(f->walk == NULL, "a frame was asked where it is scrolled to while its paint is still walking");
+    if (!f->region || !f->complete) return NULL;
+    *n = (size_t)f->dl.scroller_n + 1;
+    scroll = malloc(*n * sizeof *scroll);
+    CHECK(scroll != NULL, "out of memory reading a frame's scroll positions");
+    for (int k = 0; k < 2; k++) scroll[0][k] = viewport_window_scroll(docctx, k == 1);
+    for (size_t i = 1; i < *n; i++)
+        for (int k = 0; k < 2; k++)
+            scroll[i][k] = element_scroll_position(lxb_dom_interface_element(node_of(f->scroller[i - 1])), k == 1);
+    if (display_list_draws_scroll(&f->dl, f->dpr, scroll)) return scroll;
+    free(scroll);
+    return NULL;
 }
 
 uint32_t document_paint_canvas_color(const DocumentPaintFrame *f)
@@ -330,9 +334,27 @@ static uint32_t dp_matrices(const void *r)
     DCHECK(f->dl.matrix_cap == f->dl.matrix_n, "a published frame's matrices hold spare capacity — document_paint_finish seals them");
     return (uint32_t)f->dl.matrix_n;
 }
-/* A display list's arrays are the eight the fields below name; one more owes a field and a shrink in display_list_seal, or a
+static uint32_t dp_places(const void *r)
+{
+    const DocumentPaintFrame *f = r;
+    DCHECK(f->dl.place_cap == f->dl.place_n, "a published frame's places hold spare capacity — document_paint_finish seals them");
+    return (uint32_t)f->dl.place_n;
+}
+static uint32_t dp_clips(const void *r)
+{
+    const DocumentPaintFrame *f = r;
+    DCHECK(f->dl.clip_cap == f->dl.clip_n, "a published frame's clips hold spare capacity — document_paint_finish seals them");
+    return (uint32_t)f->dl.clip_n;
+}
+static uint32_t dp_scrollers(const void *r)
+{
+    const DocumentPaintFrame *f = r;
+
+    return f->scroller != NULL ? f->dl.scroller_n : 0;
+}
+/* A display list's arrays are the ten the fields below name; one more owes a field and a shrink in display_list_seal, or a
    copied frame keeps the original's. */
-_Static_assert(offsetof(DisplayList, clip) == 8 * 3 * sizeof(size_t) + sizeof(size_t),
+_Static_assert(offsetof(DisplayList, on_plane) == 10 * 3 * sizeof(size_t) + sizeof(size_t),
                "DisplayList's arrays changed and DP_FRAME_FIELDS did not");
 static uint32_t dp_title_bytes(const void *r)
 {
@@ -356,6 +378,11 @@ static const JSRecordField DP_FRAME_FIELDS[] = {
       NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, matrix), JS_REC_POD_ARRAY, sizeof(DisplayMatrix), dp_matrices,
       NULL },
+    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, place), JS_REC_POD_ARRAY, sizeof(DisplayPlace), dp_places,
+      NULL },
+    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, clip), JS_REC_POD_ARRAY, sizeof(DisplayClip), dp_clips,
+      NULL },
+    { offsetof(DocumentPaintFrame, scroller), JS_REC_VALUE_ARRAY, 0, dp_scrollers, NULL },
     { offsetof(DocumentPaintFrame, walk), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, ctx), JS_REC_NULL, 0, NULL, NULL },
     { offsetof(DocumentPaintFrame, root), JS_REC_NULL, 0, NULL, NULL },
@@ -371,11 +398,13 @@ bool document_paint_finished(const DocumentPaintFrame *f)
     return f->walk == NULL;
 }
 
-void document_paint_frame_free(DocumentPaintFrame *f)
+void document_paint_frame_free(JSContext *ctx, DocumentPaintFrame *f)
 {
     DCHECK(f != NULL, "a paint frame was released through nothing");
     /* An abandoned paint (its step machine torn down or forked away mid-walk) releases its walk unread. */
     if (f->walk != NULL) (void)box_paint_end(f->walk);
+    for (uint32_t i = 0; i < dp_scrollers(f); i++) JS_FreeValue(ctx, f->scroller[i]);
+    lexbor_free(f->scroller);
     display_list_free(&f->dl);
     free(f->title);
     free(f);
@@ -404,15 +433,14 @@ static bool dp_surface_picture(const DisplaySurfaceSource *src, uint32_t doc, do
 {
     PaintedFrame shown;
     DisplayListRasterCount rc;
-    int w, h, px[2];
+    int w, h;
 
     raster_surface_init(out, 0, 0);
     if (window_proxy_document_state(doc) != WP_DOC_ACTIVE) return false;
     if (!painted_frame_shown(window_proxy_realm_of_document(doc), &shown) || !shown.frame->region) return false;
     display_list_raster_region_size(shown.frame->rect, s, &w, &h);
     raster_surface_init(out, w, h);
-    dp_moved_px(shown.moved, s, px);
-    if (shown.frame->walked) display_list_raster_embedding(&shown.frame->dl, s, px, src, out, &rc);
+    if (shown.frame->walked) display_list_raster_embedding(&shown.frame->dl, s, shown.scroll, src, out, &rc);
     return true;
 }
 
@@ -432,11 +460,10 @@ static bool dp_surface_foreign(const DisplaySurfaceSource *src, uint32_t doc)
 
 static const DisplaySurfaceSource DP_SURFACES = { dp_surface_document, dp_surface_foreign, dp_surface_picture, NULL };
 
-bool document_paint_raster(const DocumentPaintFrame *f, const double moved[2], RasterSurface *out,
+bool document_paint_raster(const DocumentPaintFrame *f, const double (*scroll)[2], RasterSurface *out,
                            DocumentPaintCount *count)
 {
     DisplayListRasterCount rc;
-    int px[2];
 
     DCHECK(f != NULL && out != NULL && count != NULL,
            "a frame was rasterized from nothing, onto nothing, or with nowhere to write what the raster did");
@@ -449,8 +476,7 @@ bool document_paint_raster(const DocumentPaintFrame *f, const double moved[2], R
     count->complete = f->complete;
     count->elements = f->elements;
     if (f->walked) {
-        dp_moved_px(moved, f->dpr, px);
-        display_list_raster_embedding(&f->dl, f->dpr, px, &DP_SURFACES, out, &rc);
+        display_list_raster_embedding(&f->dl, f->dpr, scroll, &DP_SURFACES, out, &rc);
         count->marks = rc.marks;
         count->spans = rc.spans;
         count->pixels = rc.pixels;
@@ -461,11 +487,10 @@ bool document_paint_raster(const DocumentPaintFrame *f, const double moved[2], R
     return true;
 }
 
-bool document_paint_raster_layers(const DocumentPaintFrame *f, const double moved[2], DisplayLayers *out,
+bool document_paint_raster_layers(const DocumentPaintFrame *f, const double (*scroll)[2], DisplayLayers *out,
                                   DocumentPaintCount *count)
 {
     DisplayListRasterCount rc;
-    int px[2];
 
     DCHECK(f != NULL && out != NULL && count != NULL && out->n == 0,
            "a frame's layers were asked of no frame, into no sequence or one already holding layers, or with "
@@ -478,13 +503,12 @@ bool document_paint_raster_layers(const DocumentPaintFrame *f, const double move
     count->elements = f->elements;
     memset(&rc, 0, sizeof rc);
     if (f->walked) {
-        dp_moved_px(moved, f->dpr, px);
-        display_list_raster_layers(&f->dl, f->dpr, px, &DP_SURFACES, 0, 0, f->w, f->h, out, &rc);
+        display_list_raster_layers(&f->dl, f->dpr, scroll, &DP_SURFACES, 0, 0, f->w, f->h, out, &rc);
     } else {
         DisplayList none;
 
         display_list_init(&none);
-        display_list_raster_layers(&none, f->dpr, (const int[2]){ 0, 0 }, &DP_SURFACES, 0, 0, f->w, f->h, out, &rc);
+        display_list_raster_layers(&none, f->dpr, NULL, &DP_SURFACES, 0, 0, f->w, f->h, out, &rc);
     }
     count->marks = rc.marks;
     count->spans = rc.spans;

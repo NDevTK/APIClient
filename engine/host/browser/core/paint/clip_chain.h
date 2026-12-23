@@ -25,7 +25,8 @@ struct LayoutJobDrive;
 typedef enum {
     CLIP_CHAIN_CSS,        /* the `clip` regions alone, which nothing below the element escapes: a stacking context's group */
     CLIP_CHAIN_BOX,        /* and the overflow clips above the element: its own backgrounds, borders and outline */
-    CLIP_CHAIN_CONTENTS    /* and the element's own overflow clip: what is laid out inside it */
+    CLIP_CHAIN_CONTENTS,   /* and the element's own overflow clip: what is laid out inside it */
+    CLIP_CHAIN_PLANE       /* the same as for its own box, but for its own `clip`: the image of the plane its transform lays it on */
 } ClipChain;
 
 /* Asks the layout of every clipping box on `el`'s chain under the caller's resting drive `d` on its entered
@@ -46,16 +47,22 @@ typedef struct {
     CssPx rect[4];
     ClipRRect *rounded;
     size_t rounded_n;
-    bool       parts;     /* it is cut by a box that a scroll of the window moves and `el` is not moved by, or the reverse */
 } ClipRegion;
 
 /* After clip_chain_ask answered true in this activation: the intersection of the chain's clipping regions into `out`,
    which the caller frees (clip_region_free), read for `asker` (the caller's site, as core/dom/element_view.h's served
-   read names it), in the coordinates of `frame`, where the clips above the frame's root are not `el`'s: they clip the frame's
-   own image. False, with nothing to free, where no box on the chain clips. */
-bool clip_chain_region(const ElementViewFrame *frame, lxb_dom_element_t *el, ClipChain which, ClipRegion *out,
-                       const char *asker);
+   read names it). False, with nothing to free, where no box on the chain clips. */
+bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, ClipRegion *out, const char *asker);
 void clip_region_free(ClipRegion *region);
+
+/* The chain's links and what each cuts, by which core/paint/paint_property_tree_builder.h keeps the clips apart.
+   The next box of `el`'s containing block chain (css-overflow-3 §2.3 "Scrolling Overflow"), NULL at the initial containing
+   block and at the viewport. */
+lxb_dom_element_t *clip_chain_containing_block(lxb_dom_element_t *el);
+/* What `c`'s overflow leaves of its contents in the coordinates of `frame` (core/dom/element_view.h), a corner square where it has no curve; false where it clips neither axis. */
+bool clip_chain_overflow_edge(const ElementViewFrame *frame, lxb_dom_element_t *c, ClipRRect *out, const char *asker);
+/* What css-masking-1 Appendix A's `clip` leaves of `c` and of everything below it in the flat tree; false for none. */
+bool clip_chain_clip_edge(const ElementViewFrame *frame, lxb_dom_element_t *c, ClipRRect *out, const char *asker);
 
 /* Whether the client point (x, y) is inside `r`: a rectangle holds its top and left edges and not its bottom and right
    ones, so two abutting boxes do not both contain a point on their shared edge; a corner holds its curve. Decided on

@@ -460,19 +460,33 @@ typedef struct {
     DisplayPx radii[4][2];
 } DisplayRRect;
 
-/* A map from the plane a group's marks are laid on to the one it is painted into, a 3x3 matrix row by row
+/* A map from a transformed box's plane to the coordinates the plane is laid in, a 3x3 matrix row by row
    (core/graphics/raster_warp.h) in CSS pixels, and the facts it was read from. */
 typedef struct {
     double    m[9];
     CssEnvSet env;
 } DisplayMatrix;
 
-/* What ink is clipped to when `on`: `rect` (x, y, width and height) and, inside it, each of the list's rounded
-   rectangles from `rounded`, `rounded_n` of them. */
+/* A place ink stands in, Blink's TransformPaintPropertyNode: what it moves with, or the plane a transform lays it on. A place's
+   number is its index + 1, 0 for the window, which nothing moves.
+     - A scroll translation, where `matrix` is 0. Its ink's coordinates are `parent`'s as the list was painted, and at another
+       scroll position of `scroller` it stands elsewhere by the difference, and by what `parent` moves.
+     - A plane, where `matrix` names the map from its own coordinates to `parent`'s. Its ink is drawn into the image of the
+       GROUP_BEGIN whose `plane` it is, and the image moves with `parent`. */
 typedef struct {
-    DisplayPx rect[4];
-    uint32_t  rounded, rounded_n;
-    uint8_t   on;
+    uint32_t parent;
+    uint32_t matrix;     /* a plane's index + 1 into the list's matrices */
+    uint32_t scroller;   /* 0 for the window's scroll position, else the scroll container display_list_add_scroller numbered */
+    uint32_t bound;      /* display_list_bind_scroll */
+    double   at[2];      /* the scroll position painted at, or where on a plane its box's corner is, in CSS pixels */
+} DisplayPlace;
+
+/* A clip: Blink's ClipPaintPropertyNode. Ink under it is cut to `edge` and to every clip above it, each standing in a place
+   of its own. A clip's number is its index + 1, 0 for none. */
+typedef struct {
+    uint32_t     parent;
+    uint32_t     place;
+    DisplayRRect edge;
 } DisplayClip;
 
 /* ONE MARK. `rect` is x, y, width and height in CSSOM VIEW §6 "Extensions to the Element Interface"'s CLIENT
@@ -521,15 +535,13 @@ typedef struct {
     uint8_t           group_op;         /* a DisplayGroupOp */
     uint8_t           group_luminance;  /* a mask layer's luminance is its coverage (css-masking-1 §7.2) */
     uint8_t           blend;            /* a CompositeOperator, source-over but under `mix-blend-mode` */
-    /* The GROUP_BEGIN kind's index + 1 into the list's matrices: its marks, its clip paths and its effects are in a transformed
-       box's own coordinates, and its finished image is drawn through the map. 0 for a group in the coordinates around it. */
-    uint32_t          matrix;
+    /* The GROUP_BEGIN kind's plane, a place's number: its marks, its clip paths and its effects are on it, and its finished
+       image is drawn through the plane's matrix. 0 for a group in the coordinates around it. */
+    uint32_t          plane;
     /* The effects applied to a GROUP_BEGIN's finished image or to a BACKDROP's: `effect_n` of the list's from `effect`. */
     uint32_t          effect, effect_n;
-    /* The GROUP_BEGIN kind's bounds beside `rect`, written by the list: whether a mark it holds is the canvas,
-       whose area is infinite, and the index + 1 of the group enclosing it (0 for none). */
+    /* The number (index + 1) of the GROUP_BEGIN whose group encloses this one, 0 for none. */
     uint32_t          group_parent;
-    uint8_t           group_unbounded;
     /* The SHADOW kind's index + 1 into the list's rounded rectangles, of the border box an outer shadow is cut out of or
        the opening an inset one falls around, and which of the two it is. */
     uint32_t          shadow_box;
@@ -548,17 +560,18 @@ typedef struct {
        composited, not when painted: a navigation of the child replaces its document without the embedder
        painting again. */
     uint32_t          surface;
-    /* The clip over the mark's box (core/paint/clip_chain.h): the mark lays ink only inside it. Never on the canvas kind, and
-       on a group only where it has a `matrix`: the clip is then its image's, in the coordinates around it. */
-    DisplayClip       clip;
-    /* Whether its box is held by the viewport and does not move when the window scrolls (display_list_set_held); its clip
-       is the same. */
-    uint8_t           held;
+    /* Where it stands, a place's number, and the innermost clip over it (core/paint/paint_property_tree_builder.h), a clip's:
+       it lays ink only inside. Never a clip on the canvas kind, and on
+       a group only where it has a `plane`: the clip is then its image's. */
+    uint32_t          place, clip;
 } DisplayMark;
 
 /* How far a blurred edge reaches on either side of itself, in blur radii: three standard deviations, each half the blur
    radius (css-backgrounds-3 §6.1.2 "Blurring Shadow Edges"). */
 #define DISPLAY_SHADOW_REACH 1.5
+
+/* Where ink stands and what cuts it: a place's number and a clip's (Blink's PropertyTreeState). */
+typedef struct { uint32_t place, clip; } DisplayState;
 
 /* A SEQUENCE OF MARKS, in the order CSS 2.1 §E.2 "Painting order" offered them. A zeroed struct is a valid
    EMPTY list — `display_list_init` states that rather than arranging it — so a list that has never been
@@ -590,27 +603,30 @@ typedef struct {
     FilterEffect  *effect;
     size_t         effect_n;
     size_t         effect_cap;
-    /* The maps of this list's transformed groups, owned here for the bitmaps' reason. */
+    /* The maps of this list's planes, owned here for the bitmaps' reason. */
     DisplayMatrix *matrix;
     size_t         matrix_n;
     size_t         matrix_cap;
-    /* The index + 1 of the innermost GROUP_BEGIN not yet closed, 0 for none: the group an appended mark's
-       visual rect is united into. */
+    /* The places and the clips the marks of this list name, owned here for the bitmaps' reason. */
+    DisplayPlace  *place;
+    size_t         place_n;
+    size_t         place_cap;
+    DisplayClip   *clip;
+    size_t         clip_n;
+    size_t         clip_cap;
+    /* The index + 1 of the innermost GROUP_BEGIN not yet closed, 0 for none. */
     size_t         open_group;
-    /* The rounded rectangles the clips of this list name, owned here for the bitmaps' reason. */
+    /* The rounded rectangles the shadows of this list name, owned here for the bitmaps' reason. */
     DisplayRRect  *rrect;
     size_t         rrect_n;
     size_t         rrect_cap;
-    /* The clip display_list_append lays on each mark that lays ink of a box. */
-    DisplayClip    clip;
     /* Whether later marks are on a transformed box's plane, where its corner is, and the device pixels of a CSS one
        (display_list_set_plane). */
     uint8_t        on_plane;
     double         plane_at[2], plane_ratio;
-    /* What display_list_append states of each mark; and whether one is cut to the window (display_list_cut_to_window). */
-    uint8_t        held, window_cut;
-    /* How far its window was scrolled where it was painted, in device pixels (display_list_set_page). */
-    int            page[2];
+    /* What display_list_append states of each mark: the place and the clip that stand (display_list_set_state). */
+    DisplayState   state;
+    uint32_t       scroller_n;    /* the scroll containers its places name */
 } DisplayList;
 
 void display_list_init(DisplayList *dl);
@@ -625,36 +641,27 @@ void display_list_seal(DisplayList *dl);
 
 /* APPENDS A COPY of `mark` to the end — which is the ONLY way ink enters a list, so the sequence a list holds
    is the sequence its builder produced and there is no second road for a mark to arrive out of order. A
-   GROUP_BEGIN arrives with a zero `rect` and no group fields; the list grows its bounds as marks arrive, as
-   Blink's paint chunks carry the union of their items' visual rects, so a rasterizer bounds the group's
-   offscreen image by what it holds (Skia's saveLayer bounds). */
+   GROUP_BEGIN arrives with a zero `rect`: what a group's image holds depends on where its marks stand, so the rasterizer
+   bounds it. */
 void display_list_append(DisplayList *dl, const DisplayMark *mark);
 
-/* Sets the clip every later append lays on a mark of a kind that lays a box's ink, the way Blink's paint controller
-   gives each chunk its clip node: `rect` (x, y, width and height in client coordinates) and each of the `n` rounded
-   rectangles, copied. A producer's mark arrives unclipped. */
-void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n);
-/* Sets whether every later append is of a box the viewport holds, which a scroll of the window leaves where it is, and
-   answers what stood. */
-bool display_list_set_held(DisplayList *dl, bool held);
-/* Sets how far the window the list is painted for is scrolled, in device pixels. */
-void display_list_set_page(DisplayList *dl, int x, int y);
-/* A mark of this list is what the window shows of an area larger than it (an image over the canvas, or one the viewport holds
-   behind a box that moves), so the list draws one scroll position only. */
-void display_list_cut_to_window(DisplayList *dl);
-/* Whether the list draws every scroll position of its window: its marks moved by it, and those held where they are. A group
-   that holds both is one image neither place has. */
-bool display_list_moves(const DisplayList *dl);
-/* Narrows the clip that stands to `edge` too. */
+/* A new scroll container, a new place and a new clip, each answering its number. */
+uint32_t display_list_add_scroller(DisplayList *dl);
+uint32_t display_list_add_place(DisplayList *dl, const DisplayPlace *place);
+uint32_t display_list_add_clip(DisplayList *dl, const DisplayClip *clip);
+/* Sets where every later append stands and the clip over it, the way Blink's paint controller gives each chunk its
+   property tree state, and answers what stood. A producer's mark arrives with neither. */
+DisplayState display_list_set_state(DisplayList *dl, DisplayState state);
+/* Narrows the clip that stands to `edge`, in the place that stands. */
 void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge);
+/* A mark of this list is what the scroll position of `place` shows of an area larger than it (an image over the canvas, one
+   the window holds behind a box that moves, one that scrolls inside its box), so the list draws that place only where it was
+   painted. */
+void display_list_bind_scroll(DisplayList *dl, uint32_t place);
 /* Lays the tile an IMAGE mark of a background layer names, and answers that name. */
 uint32_t display_list_add_tile(DisplayList *dl, const DisplayTile *tile);
 /* Lays a rounded rectangle a SHADOW mark names, and answers that name. */
 uint32_t display_list_add_shadow_box(DisplayList *dl, const DisplayRRect *box);
-/* The clip that stands, and one read from the same list set again. */
-DisplayClip display_list_clip(const DisplayList *dl);
-void display_list_restore_clip(DisplayList *dl, DisplayClip clip);
-
 /* A mark's visual rect (Blink's DisplayItem::VisualRect): the CSS-pixel box x0, y0, x1, y1 its ink lies in, whatever
    its clip, and the facts its lengths came from. False for a mark that inks nothing measurable; `unbounded` for the
    canvas, whose area is infinite (CSS 2.1 §2.3.1 "The canvas"). The rect kinds draw inside `rect`: a border inward
@@ -696,7 +703,7 @@ uint32_t display_list_add_effects(DisplayList *dl, const FilterEffect *e, uint32
    a display of `ratio` device pixels to the CSS pixel. A box's edges are moved to whole pixels from that corner, before the
    plane's map, which may leave them between two of the display's (Blink's PhysicalRect::ToPixelSnappedRect). */
 void display_list_set_plane(DisplayList *dl, const double at[2], double ratio);
-/* Lays the map a transformed group names, whose entries are finite, and answers that name. */
+/* Lays the map a plane names, whose entries are finite, and answers that name. */
 uint32_t display_list_add_matrix(DisplayList *dl, const DisplayMatrix *matrix);
 
 /* Takes ownership of `gradient`, its used value's stops and interpolations included (the caller's copy is

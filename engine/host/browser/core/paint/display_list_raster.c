@@ -16,6 +16,7 @@
 #include "core/graphics/raster_surface.h"
 #include "core/graphics/rasterizer.h"
 #include "core/paint/display_list.h"
+#include "core/paint/display_list_places.h"
 #include "core/paint/display_list_raster.h"
 #include "core/graphics/filter_surface.h"
 #include "core/graphics/raster_warp.h"
@@ -1284,14 +1285,6 @@ static void dlr_clip_span(void *user, int y, int x, int len, double coverage)
     }
 }
 
-/* Where the layer mark `m` is drawn in stands from the list's coordinates: the page, which its window scrolls, or the
-   window. A dither is aligned to it, as Chrome's is, which draws each into tiles of its own. */
-static const int *dlr_page(const DisplayList *dl, const DisplayMark *m)
-{
-    static const int WINDOW[2] = { 0, 0 };
-
-    return m->held ? WINDOW : dl->page;
-}
 static double dlr_dither(int x, int y);
 static void dlr_over_dithered(uint8_t *q, const CssColor *col, double coverage, int x, int y);
 
@@ -1300,7 +1293,7 @@ static void dlr_over_dithered(uint8_t *q, const CssColor *col, double coverage, 
 typedef struct {
     const SvgGradient *g;
     double inv[6];
-    const int *page;
+    const int *page;   /* the mark's place's DisplayStand.page */
     RasterSurface *surface;
     size_t spans, pixels;
 } DlrServerPaint;
@@ -1333,7 +1326,7 @@ static void dlr_server_span(void *user, int y, int x, int len, double coverage)
    mapped to device pixels (its matrix, then the device scale), filled under its rule or stroked in its user
    space, and the coverage clipped to the mark's rectangle, which its producer sets to the clip SVG 2 §6.8 "User
    agent style sheet"'s `svg:not(:root) { overflow: hidden; }` makes of the viewport. */
-static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
+static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, const int page[2], RasterSurface *surface,
                      DisplayListRasterCount *count)
 {
     const DisplayPath *p = display_list_path(dl, m->path);
@@ -1403,7 +1396,7 @@ static void dlr_path(const DisplayMark *m, const DisplayList *dl, double s, Rast
         server.inv[3] = D[0] / det;
         server.inv[4] = (D[2] * D[5] - D[3] * D[4]) / det;
         server.inv[5] = (D[1] * D[4] - D[0] * D[5]) / det;
-        server.page = dlr_page(dl, m);
+        server.page = page;
         server.surface = surface;
         server.spans = server.pixels = 0;
         clip.sink = dlr_server_span;
@@ -1511,7 +1504,7 @@ static void dlr_image(const DisplayMark *m, const DisplayList *dl, double s, Ras
 typedef struct {
     const DisplayGradient *gr;
     double s;
-    const int *page;
+    const int *page;   /* the mark's place's DisplayStand.page */
     RasterSurface *surface;
     size_t spans, pixels;
 } DlrGradientPaint;
@@ -1532,7 +1525,7 @@ static bool dlr_tile_axis(double p, double origin, double extent, double step, d
 
 /* Skia's 8x8 ordered dither (SkRasterPipeline_opts.h's `dither` stage, which Chrome 155 runs on a gradient:
    paint3-chrome/gradient-chrome155.png's first row alternates #FB0003/#FC0003): a threshold in (-0.5, 0.5) of
-   one 8-bit step, from the low three bits of x and of x ^ y, the pixel's place in its layer (dlr_page). */
+   one 8-bit step, from the low three bits of x and of x ^ y, the pixel's place in its layer (DisplayStand.page). */
 static double dlr_dither(int x, int y)
 {
     unsigned X = (unsigned)x, Y = (unsigned)y ^ X;
@@ -1592,12 +1585,12 @@ static void dlr_gradient_span(void *user, int y, int x, int len, double coverage
 }
 
 /* One gradient mark: its painting area, clipped to its corners' curves, filled by the sampler above. */
-static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, RasterSurface *surface,
+static void dlr_gradient(const DisplayMark *m, const DisplayList *dl, double s, const int page[2], RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
     DlrRRect b = dlr_mark_rrect(m, s);
     DisplayGradient placed = *display_list_gradient(dl, m->gradient);
-    DlrGradientPaint paint = { &placed, s, dlr_page(dl, m), surface, 0, 0 };
+    DlrGradientPaint paint = { &placed, s, page, surface, 0, 0 };
     RasterPath p;
     RasterEdges e;
     size_t nspans;
@@ -1996,40 +1989,51 @@ static void dlr_group_put(RasterSurface *under, RasterSurface *group, const Disp
     else if (!layered) raster_surface_combine_alpha(under, group, OP[m->group_op]);
 }
 
-/* A group's offscreen image, as Skia's saveLayer bounds a layer by its bounds intersected with the clip: the
-   list's union of the group's visual rects in device pixels, within `target`, so memory scales with what the
-   group holds rather than with the target. A group holding the canvas covers `target`. */
-static void dlr_group_surface(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *target,
-                              RasterSurface *out)
+/* A group's offscreen image, as Skia's saveLayer bounds a layer by its bounds intersected with the clip: the union `b` of the
+   group's visual rects, within `target`, so memory scales with what the group holds rather than with the target. A group
+   holding the canvas covers `target`. */
+static void dlr_group_surface(const DisplayList *dl, const DisplayMark *m, double s, const DisplayGroupBounds *b,
+                              const RasterSurface *target, RasterSurface *out)
 {
     const double reach = m->effect_n > 0 ? ceil(filter_surface_outset(dl->effect + m->effect, m->effect_n) * s) : 0.0;
     double x0, y0, x1, y1;
 
-    if (m->group_unbounded) {
+    if (b->unbounded) {
         raster_surface_init_at(out, target->x, target->y, target->width, target->height);
         return;
     }
     /* A filtered group holds the ink outside the target that its effects bring in (dlr_crop then cuts it). */
-    x0 = fmax(floor(m->rect[0].px * s) - DLR_GROUP_MARGIN_PX, (double)target->x - reach);
-    y0 = fmax(floor(m->rect[1].px * s) - DLR_GROUP_MARGIN_PX, (double)target->y - reach);
-    x1 = fmin(ceil((m->rect[0].px + m->rect[2].px) * s) + DLR_GROUP_MARGIN_PX, (double)target->x + target->width + reach);
-    y1 = fmin(ceil((m->rect[1].px + m->rect[3].px) * s) + DLR_GROUP_MARGIN_PX, (double)target->y + target->height + reach);
-    if (!(m->rect[2].px > 0.0 && m->rect[3].px > 0.0) || !(x1 > x0 && y1 > y0)) {
+    x0 = fmax(floor(b->rect[0] * s) - DLR_GROUP_MARGIN_PX, (double)target->x - reach);
+    y0 = fmax(floor(b->rect[1] * s) - DLR_GROUP_MARGIN_PX, (double)target->y - reach);
+    x1 = fmin(ceil(b->rect[2] * s) + DLR_GROUP_MARGIN_PX, (double)target->x + target->width + reach);
+    y1 = fmin(ceil(b->rect[3] * s) + DLR_GROUP_MARGIN_PX, (double)target->y + target->height + reach);
+    if (!b->any || !(x1 > x0 && y1 > y0)) {
         raster_surface_init_at(out, target->x, target->y, 0, 0);
         return;
     }
     raster_surface_init_at(out, (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0));
 }
 
-/* One open group: its image, the scale its marks are drawn at, and, where its mark has a matrix, the map from the pixels of
-   that image to those of the surface it is painted onto and how many points a side each of those is sampled at. */
+/* A surface marks are drawn onto: the picture itself, or an open group's image. Its pixels stand in the coordinates of one place
+   at a time (dlr_stand). */
 typedef struct {
-    const DisplayMark *mark;
+    const DisplayMark *mark;   /* the GROUP_BEGIN it was opened by, NULL for the picture */
     RasterSurface      image;
-    double             s;
+    int                at[2];  /* where its corner is where nothing is scrolled on from: in the window, or on the plane it is on */
+    int                page[2];   /* added to a place's DisplayStand.page: what a plane drawn at a scale chosen here owes it */
+    double             s;      /* the scale its marks are drawn at */
+    /* Of a plane, the map from its pixels to those of the surface it is painted onto, and how many points a side each of those
+       is sampled at. */
     double             map[9];
     int                grid;
-} DlrGroup;
+} DlrTarget;
+
+/* Stands `t` in the coordinates of a place `shift` up and left of the window's, or of its plane's (DisplayStand). */
+static void dlr_stand(DlrTarget *t, const int shift[2])
+{
+    t->image.x = t->at[0] + shift[0];
+    t->image.y = t->at[1] + shift[1];
+}
 
 /* Whether `m` is a scale by one positive factor alone. */
 static bool dlr_scales_evenly(const double m[9])
@@ -2070,59 +2074,57 @@ static void dlr_map_scales(const double m[9], const double r[4], double *most, d
    its map takes it to: under a map that takes whole pixels to whole pixels, a positive scale or a quarter turn with it, at
    that very scale, so its text and edges are drawn as untransformed ones are, and under any other at the whole multiple of `s`
    from twice it, which has the plane's whole pixels whole in the image. */
-static void dlr_group_open(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *target, DlrGroup *g)
+static void dlr_group_open(const DisplayList *dl, const DisplayMark *m, double s, const DisplayGroupBounds *b,
+                           const RasterSurface *target, DlrTarget *g)
 {
-    const double *map = m->matrix != 0 ? dl->matrix[m->matrix - 1].m : NULL;
-    const double own[4] = { m->rect[0].px, m->rect[1].px, m->rect[0].px + m->rect[2].px, m->rect[1].px + m->rect[3].px };
+    const double *map = display_list_group_map(dl, m), *own = b->rect;
     double back[9], shown[4], most, least, area;
     RasterSurface bounds;
-    bool grid;
+    double even;
 
     memset(g, 0, sizeof *g);
     g->mark = m;
     g->s = s;
     if (map == NULL) {
-        dlr_group_surface(dl, m, s, target, &g->image);
+        dlr_group_surface(dl, m, s, b, target, &g->image);
         return;
     }
     raster_surface_init_at(&g->image, 0, 0, 0, 0);
-    if (!(own[2] > own[0] && own[3] > own[1]) || target->width == 0 || target->height == 0) return;
+    if (!b->any || target->width == 0 || target->height == 0) return;
     if (!raster_warp_invert(map, back) || !raster_warp_bounds(map, own, shown)) return;
     dlr_map_scales(map, own, &most, &least);
     if (!(most > 0.0) || !isfinite(most)) return;
-    grid = map[2] == 0.0 && map[5] == 0.0 && map[6] == 0.0 && map[7] == 0.0 && map[8] == 1.0 &&
-           ((map[1] == 0.0 && map[3] == 0.0 && fabs(map[0]) == fabs(map[4])) ||
-            (map[0] == 0.0 && map[4] == 0.0 && fabs(map[1]) == fabs(map[3])));
-    g->s = s * (grid ? most : ceil(2.0 * most - 1e-6));
+    even = display_matrix_even_scale(map);
+    g->s = s * (even != 0.0 ? even : ceil(2.0 * most - 1e-6));
     /* A plane seen at a slant is drawn no finer than fills the target twice over. */
     area = (own[2] - own[0]) * (own[3] - own[1]) * g->s * g->s;
     if (map[6] != 0.0 || map[7] != 0.0)
         g->s *= fmin(1.0, sqrt(4.0 * target->width * target->height / area));
-    g->grid = grid ? 1 : (int)fmin(ceil(2.0 * most / fmax(least, 1e-9)), DLR_MAP_GRID_MAX);
+    g->grid = even != 0.0 ? 1 : (int)fmin(ceil(2.0 * most / fmax(least, 1e-9)), DLR_MAP_GRID_MAX);
     for (int k = 0; k < 9; k++) g->map[k] = map[k] * (k < 6 ? s : 1.0) / (k % 3 < 2 ? g->s : 1.0);
     /* Of an affine group, only what the target shows is drawn. */
     bounds = *target;
     if (map[6] == 0.0 && map[7] == 0.0) {
         const double seen[4] = { target->x / s, target->y / s, (target->x + target->width) / s, (target->y + target->height) / s };
-        double b[4];
+        double part[4];
 
-        if (!raster_warp_bounds(back, seen, b)) return;
+        if (!raster_warp_bounds(back, seen, part)) return;
         for (int k = 0; k < 2; k++) {
-            b[k] = fmax(b[k], own[k]) * g->s - DLR_GROUP_MARGIN_PX;
-            b[k + 2] = fmin(b[k + 2], own[k + 2]) * g->s + DLR_GROUP_MARGIN_PX;
+            part[k] = fmax(part[k], own[k]) * g->s - DLR_GROUP_MARGIN_PX;
+            part[k + 2] = fmin(part[k + 2], own[k + 2]) * g->s + DLR_GROUP_MARGIN_PX;
         }
-        if (!(b[2] > b[0] && b[3] > b[1])) return;
-        bounds.x = (int)floor(b[0]);
-        bounds.y = (int)floor(b[1]);
-        bounds.width = (int)ceil(b[2]) - bounds.x;
-        bounds.height = (int)ceil(b[3]) - bounds.y;
+        if (!(part[2] > part[0] && part[3] > part[1])) return;
+        bounds.x = (int)floor(part[0]);
+        bounds.y = (int)floor(part[1]);
+        bounds.width = (int)ceil(part[2]) - bounds.x;
+        bounds.height = (int)ceil(part[3]) - bounds.y;
     } else {
         bounds.x = (int)floor(own[0] * g->s - DLR_GROUP_MARGIN_PX);
         bounds.y = (int)floor(own[1] * g->s - DLR_GROUP_MARGIN_PX);
         bounds.width = (int)ceil(own[2] * g->s + DLR_GROUP_MARGIN_PX) - bounds.x;
         bounds.height = (int)ceil(own[3] * g->s + DLR_GROUP_MARGIN_PX) - bounds.y;
     }
-    dlr_group_surface(dl, m, g->s, &bounds, &g->image);
+    dlr_group_surface(dl, m, g->s, b, &bounds, &g->image);
 }
 
 /* `image`, on the plane `map` takes to the pixels of `under`, as `under` shows it. */
@@ -2162,30 +2164,66 @@ static void dlr_copy_rows(const RasterSurface *from, RasterSurface *to, bool int
     }
 }
 
-/* A mark's clip in device pixels, within `dst`, as x, y, width and height: each edge rounded to the nearest
-   device pixel, so a clip whose left and right offsets are equal shows no pixel (css-masking-1 Appendix A: "care
-   should be taken that no pixels remain visible when <left> and <right> have the same value"). */
-static void dlr_clip_window(const DisplayMark *m, double s, const RasterSurface *dst, int w[4])
-{
-    double x0 = fmax(floor(m->clip.rect[0].px * s + 0.5), (double)dst->x);
-    double y0 = fmax(floor(m->clip.rect[1].px * s + 0.5), (double)dst->y);
-    double x1 = fmin(floor((m->clip.rect[0].px + m->clip.rect[2].px) * s + 0.5), (double)dst->x + dst->width);
-    double y1 = fmin(floor((m->clip.rect[1].px + m->clip.rect[3].px) * s + 0.5), (double)dst->y + dst->height);
+/* What the clips over a mark leave, in device pixels of the coordinates of the mark's place: a rectangle, and inside it every
+   one of the `n` rounded rectangles of those with a curve, innermost first. */
+typedef struct {
+    uint32_t  clip, place;   /* whose this is, at `s`; 0, 0 of none */
+    double    s;
+    double    x0, y0, x1, y1;
+    DlrRRect *rounded;
+    size_t    n, cap;
+} DlrClipArea;
 
-    w[0] = (int)x0;
-    w[1] = (int)y0;
-    w[2] = x1 > x0 ? (int)(x1 - x0) : 0;
-    w[3] = y1 > y0 ? (int)(y1 - y0) : 0;
+/* Resolves the clips over `m` into `area`, unless it holds them. Each edge is rounded to the nearest device pixel where its
+   box stands, so a clip whose left and right offsets are equal shows no pixel (css-masking-1 Appendix A: "care should be taken
+   that no pixels remain visible when <left> and <right> have the same value"). */
+static void dlr_clip_area(const DisplayList *dl, const DisplayMark *m, double s, const DisplayStand *stand, DlrClipArea *area)
+{
+    if (area->clip == m->clip && area->place == m->place && area->s == s) return;
+    area->s = s;
+    area->clip = m->clip;
+    area->place = m->place;
+    area->x0 = area->y0 = -HUGE_VAL;
+    area->x1 = area->y1 = HUGE_VAL;
+    area->n = 0;
+    for (uint32_t c = m->clip; c != 0; c = dl->clip[c - 1].parent) {
+        const DisplayClip *k = &dl->clip[c - 1];
+        const double dx = stand[m->place].shift[0] - stand[k->place].shift[0];
+        const double dy = stand[m->place].shift[1] - stand[k->place].shift[1];
+        DlrRRect b = dlr_list_rrect(&k->edge, s);
+        bool curved = false;
+
+        area->x0 = fmax(area->x0, floor(b.x0 + 0.5) + dx);
+        area->y0 = fmax(area->y0, floor(b.y0 + 0.5) + dy);
+        area->x1 = fmin(area->x1, floor(b.x1 + 0.5) + dx);
+        area->y1 = fmin(area->y1, floor(b.y1 + 0.5) + dy);
+        for (int i = 0; i < 4; i++) curved = curved || b.r[i][0] > 0.0;
+        if (!curved) continue;
+        dlr_snap_edges(&b.x0, &b.x1);
+        dlr_snap_edges(&b.y0, &b.y1);
+        b.x0 += dx;
+        b.x1 += dx;
+        b.y0 += dy;
+        b.y1 += dy;
+        if (area->n == area->cap) {
+            area->cap = area->cap ? area->cap * 2 : 4;
+            area->rounded = realloc(area->rounded, area->cap * sizeof *area->rounded);
+            CHECK(area->rounded != NULL, "out of memory resolving a mark's clips");
+        }
+        area->rounded[area->n++] = b;
+    }
 }
 
-/* A clip's rounded rectangle, whose edges are cut at whole pixels as its rectangle's are. */
-static DlrRRect dlr_clip_rrect(const DisplayRRect *r, double s)
+/* `area` within `dst`, as x, y, width and height. */
+static void dlr_clip_window(const DlrClipArea *area, const RasterSurface *dst, int w[4])
 {
-    DlrRRect b = dlr_list_rrect(r, s);
+    double x0 = fmax(area->x0, (double)dst->x), x1 = fmin(area->x1, (double)dst->x + dst->width);
+    double y0 = fmax(area->y0, (double)dst->y), y1 = fmin(area->y1, (double)dst->y + dst->height);
 
-    dlr_snap_edges(&b.x0, &b.x1);
-    dlr_snap_edges(&b.y0, &b.y1);
-    return b;
+    w[0] = x1 > x0 ? (int)x0 : dst->x;
+    w[1] = y1 > y0 ? (int)y0 : dst->y;
+    w[2] = x1 > x0 ? (int)(x1 - x0) : 0;
+    w[3] = y1 > y0 ? (int)(y1 - y0) : 0;
 }
 
 /* Whether the device rectangle from (x0, y0) to (x1, y1) lies inside `b`, which is convex: whether its corners do. */
@@ -2218,16 +2256,15 @@ static void dlr_mask_span(void *user, int y, int x, int len, double coverage)
 }
 
 /* Puts the clip window `clip`, drawn on, back onto `under`, each pixel at its coverage of every rounded rectangle of
-   `m`'s clip that cuts the window. */
-static void dlr_clip_put(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *under,
-                         RasterSurface *clip)
+   `area` that cuts the window. */
+static void dlr_clip_put(const DlrClipArea *area, const RasterSurface *under, RasterSurface *clip)
 {
     size_t n = (size_t)clip->width * clip->height;
     DlrMask one = { NULL, clip->x, clip->y, clip->width };
     float *all = NULL;
 
-    for (uint32_t c = 0; c < m->clip.rounded_n; c++) {
-        DlrRRect b = dlr_clip_rrect(&dl->rrect[m->clip.rounded + c], s);
+    for (size_t c = 0; c < area->n; c++) {
+        const DlrRRect b = area->rounded[c];
         RasterPath p;
         RasterEdges e;
 
@@ -2277,7 +2314,9 @@ static void dlr_backdrop(const DisplayList *dl, const DisplayMark *m, double s, 
 
     memcpy(rr.rect, m->rect, sizeof rr.rect);
     memcpy(rr.radii, m->radii, sizeof rr.radii);
-    b = dlr_clip_rrect(&rr, s);
+    b = dlr_list_rrect(&rr, s);
+    dlr_snap_edges(&b.x0, &b.x1);
+    dlr_snap_edges(&b.y0, &b.y1);
     x0 = (int)fmax(b.x0, under->x);
     y0 = (int)fmax(b.y0, under->y);
     x1 = (int)fmin(b.x1, (double)under->x + under->width);
@@ -2303,8 +2342,9 @@ static void dlr_backdrop(const DisplayList *dl, const DisplayMark *m, double s, 
     raster_surface_free(&image);
 }
 
-/* Closes `g`: its image through its effects and its map, and what its mark's clip leaves of it, onto `under`, drawn at `s`. */
-static void dlr_group_close(const DisplayList *dl, double s, RasterSurface *under, DlrGroup *g, bool layered)
+/* Closes `g`, which stands in the place of its marks: its image through its effects and its map, and what its mark's clip leaves of it, onto `under`, drawn at `s`. */
+static void dlr_group_close(const DisplayList *dl, double s, const DisplayStand *stand, RasterSurface *under, DlrTarget *g,
+                            DlrClipArea *area, bool layered)
 {
     const DisplayMark *m = g->mark;
     RasterSurface clip;
@@ -2312,28 +2352,29 @@ static void dlr_group_close(const DisplayList *dl, double s, RasterSurface *unde
 
     if (m->effect_n > 0) {
         filter_surface_apply(&g->image, dl->effect + m->effect, m->effect_n, g->s, false);
-        if (m->matrix == 0) dlr_crop(&g->image, under);
+        if (m->plane == 0) dlr_crop(&g->image, under);
     }
-    if (m->matrix != 0) dlr_map_image(&g->image, g->map, g->grid, under);
-    if (!m->clip.on) {
+    if (m->plane != 0) dlr_map_image(&g->image, g->map, g->grid, under);
+    if (m->clip == 0) {
         dlr_group_put(under, &g->image, m, layered);
         raster_surface_free(&g->image);
         return;
     }
-    dlr_clip_window(m, s, under, w);
+    dlr_clip_area(dl, m, s, stand, area);
+    dlr_clip_window(area, under, w);
     if (w[2] > 0 && w[3] > 0) {
         raster_surface_init_at(&clip, w[0], w[1], w[2], w[3]);
         dlr_copy_rows(under, &clip, false);
         dlr_crop(&g->image, &clip);
         dlr_group_put(&clip, &g->image, m, layered);
-        dlr_clip_put(dl, m, s, under, &clip);
+        dlr_clip_put(area, under, &clip);
         raster_surface_free(&clip);
     }
     raster_surface_free(&g->image);
 }
 
 /* A backdrop inside transformed group `g`: what `under` shows where the mark's rectangle is, laid back on the group's plane. */
-static void dlr_backdrop_mapped(const DisplayList *dl, const DisplayMark *m, const RasterSurface *under, DlrGroup *g)
+static void dlr_backdrop_mapped(const DisplayList *dl, const DisplayMark *m, const RasterSurface *under, DlrTarget *g)
 {
     const double x0 = fmax(floor(m->rect[0].px * g->s), g->image.x), y0 = fmax(floor(m->rect[1].px * g->s), g->image.y);
     const double x1 = fmin(ceil((m->rect[0].px + m->rect[2].px) * g->s), (double)g->image.x + g->image.width);
@@ -2348,8 +2389,8 @@ static void dlr_backdrop_mapped(const DisplayList *dl, const DisplayMark *m, con
 }
 
 /* Narrows the clip window `w` to the pixels mark `m` may ink, with a group's margin around its visual rect. False where
-   the clip cuts nothing off the mark, which then draws unclipped. */
-static bool dlr_clip_ink(const DisplayList *dl, const DisplayMark *m, double s, const RasterSurface *dst, int w[4])
+   `area` cuts nothing off the mark, which then draws unclipped. */
+static bool dlr_clip_ink(const DisplayMark *m, double s, const DlrClipArea *area, const RasterSurface *dst, int w[4])
 {
     double r[4], x0, y0, x1, y1;
     CssEnvSet env;
@@ -2367,11 +2408,7 @@ static bool dlr_clip_ink(const DisplayList *dl, const DisplayMark *m, double s, 
     if (x0 >= w[0] && y0 >= w[1] && x1 <= (double)w[0] + w[2] && y1 <= (double)w[1] + w[3]) {
         bool held = true;
 
-        for (uint32_t c = 0; c < m->clip.rounded_n && held; c++) {
-            DlrRRect b = dlr_clip_rrect(&dl->rrect[m->clip.rounded + c], s);
-
-            held = dlr_rrect_holds(&b, x0, y0, x1, y1);
-        }
+        for (size_t c = 0; c < area->n && held; c++) held = dlr_rrect_holds(&area->rounded[c], x0, y0, x1, y1);
         if (held) return false;
     }
     x0 = fmax(x0, w[0]);
@@ -2388,7 +2425,7 @@ static bool dlr_clip_ink(const DisplayList *dl, const DisplayMark *m, double s, 
 void display_list_raster(const DisplayList *dl, double device_px_per_css_px, RasterSurface *surface,
                          DisplayListRasterCount *count)
 {
-    display_list_raster_embedding(dl, device_px_per_css_px, (const int[2]){ 0, 0 }, NULL, surface, count);
+    display_list_raster_embedding(dl, device_px_per_css_px, NULL, NULL, surface, count);
 }
 
 /* Appends `l` to `layers`, which takes what it owns. */
@@ -2421,9 +2458,9 @@ static void dlr_cut(DisplayLayers *layers, RasterSurface *seg)
 static bool dlr_layers_reach(const DisplayList *dl, const size_t *open, size_t depth)
 {
     for (size_t k = 0; k < depth; k++) {
-        const DisplayMark *m = &dl->v[open[k]];
+        const double *map = display_list_group_map(dl, &dl->v[open[k]]);
 
-        if (m->matrix != 0 && !dlr_scales_evenly(dl->matrix[m->matrix - 1].m)) return false;
+        if (map != NULL && !dlr_scales_evenly(map)) return false;
     }
     return true;
 }
@@ -2452,14 +2489,14 @@ static uint8_t *dlr_promoted_groups(const DisplayList *dl, const DisplaySurfaceS
 }
 
 /* A foreign surface's layer: where its picture lands and what clips it, in device pixels, naming the child
-   navigable's active document, which the zone composes. `window` is the area the mark's clip leaves
+   navigable's active document, which the zone composes. `window` is the area the mark's clips, `area`, leave
    it, NULL where nothing cuts it, and `shift` how far up and left of its coordinates the mark is drawn.
    A layer has one rounded rectangle, which is the innermost rounded clip where the frame fills it, else the frame's own
    content box. Named residual. Not covered: a curve at another rectangle than the layer's. Next diff builds: a layer
    clip that is a list of rounded rectangles. Its absence shows as a frame's corners square inside a larger rounded box,
    or rounded where a scroll box cuts them. */
-static void dlr_foreign_surface(const DisplayList *dl, const DisplayMark *m, double s, const int shift[2],
-                                const RasterSurface *window,
+static void dlr_foreign_surface(const DisplayMark *m, double s, const int shift[2],
+                                const DlrClipArea *area, const RasterSurface *window,
                                 const DisplaySurfaceSource *src, DisplayLayers *layers)
 {
     DlrRRect b = dlr_mark_rrect(m, s);
@@ -2482,8 +2519,8 @@ static void dlr_foreign_surface(const DisplayList *dl, const DisplayMark *m, dou
         l.clip[3] = fmin(l.clip[3], (double)window->y + window->height);
         if (!(l.clip[2] > l.clip[0] && l.clip[3] > l.clip[1])) return;
     }
-    for (uint32_t c = 0; c < m->clip.rounded_n && dlr_rrect_is_square(&b); c++) {
-        DlrRRect r = dlr_clip_rrect(&dl->rrect[m->clip.rounded + c], s);
+    for (size_t c = 0; m->clip != 0 && c < area->n && dlr_rrect_is_square(&b); c++) {
+        const DlrRRect r = area->rounded[c];
 
         if (fabs(r.x0 - l.clip[0]) < 1.0 && fabs(r.y0 - l.clip[1]) < 1.0 && fabs(r.x1 - l.clip[2]) < 1.0 &&
             fabs(r.y1 - l.clip[3]) < 1.0)
@@ -2507,18 +2544,18 @@ void display_layers_free(DisplayLayers *layers)
 
 /* The one walk: onto `surface`, or, where `layers` is given, onto the picture `surface` holds, cut into `layers`
    at each foreign surface and around each group holding one. */
-static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const int moved[2],
+static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
                      const DisplaySurfaceSource *surfaces, RasterSurface *surface, DisplayLayers *layers,
                      DisplayListRasterCount *count);
 
-void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px, const int moved[2],
+void display_list_raster_embedding(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
                                    const DisplaySurfaceSource *surfaces, RasterSurface *surface,
                                    DisplayListRasterCount *count)
 {
-    dlr_walk(dl, device_px_per_css_px, moved, surfaces, surface, NULL, count);
+    dlr_walk(dl, device_px_per_css_px, scroll, surfaces, surface, NULL, count);
 }
 
-void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px, const int moved[2],
+void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
                                 const DisplaySurfaceSource *surfaces, int x, int y, int width, int height,
                                 DisplayLayers *layers, DisplayListRasterCount *count)
 {
@@ -2527,34 +2564,28 @@ void display_list_raster_layers(const DisplayList *dl, double device_px_per_css_
 
     DCHECK(layers != NULL && layers->n == 0, "a paint's layers were asked into a sequence already holding some");
     raster_surface_init_at(&seg, x, y, width, height);
-    dlr_walk(dl, device_px_per_css_px, moved, surfaces, &seg, layers, count);
+    dlr_walk(dl, device_px_per_css_px, scroll, surfaces, &seg, layers, count);
     memset(&last, 0, sizeof last);
     last.kind = DISPLAY_LAYER_PICTURE;
     last.picture = seg;
     dlr_layer_push(layers, &last);
 }
 
-/* Stands `base` where a mark finds it: at `at`, its place in the window, for a mark the viewport holds, and `moved` further
-   for one the window's scroll moved, whose coordinates are of the scroll position the list was painted at. */
-static void dlr_stand(RasterSurface *base, const int at[2], const int moved[2], bool held)
-{
-    base->x = at[0] + (held ? 0 : moved[0]);
-    base->y = at[1] + (held ? 0 : moved[1]);
-}
-
-static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const int moved[2],
+static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const double (*scroll)[2],
                      const DisplaySurfaceSource *surfaces, RasterSurface *surface, DisplayLayers *layers,
                      DisplayListRasterCount *count)
 {
     /* css-color-4 §3.3's offscreen images, one per open group, innermost last, each bounded by its group's
-       bounds within the surface it composites into. A mark draws into the innermost open group, else into
-       `base`; the array moves as it grows, so no pointer into it is kept across marks. */
-    RasterSurface *const base = surface;
-    DlrGroup *group = NULL;
-    double *layer_s = NULL;   /* the scale outside each open layer group, outermost first */
-    double base_s = device_px_per_css_px;
-    size_t i, depth = 0, cap = 0, layer_depth = 0, layer_cap = 0;
+       bounds within the surface it composites into. A mark draws into the innermost open group, else into the picture;
+       the array moves as it grows, so no pointer into it is kept across marks. */
+    DlrTarget *t = calloc(4, sizeof *t);   /* `surface`'s pixels, then the open groups' images */
+    /* What stands outside each open layer group, outermost first: the scale, and where the picture's corner is. */
+    struct { double s; int at[2]; } *layer = NULL;
+    size_t i, depth = 0, cap = 4, layer_depth = 0, layer_cap = 0, opened = 0;
     const int at[2] = { surface->x, surface->y };
+    DisplayStand *stand;
+    DisplayGroupBounds *bounds;
+    DlrClipArea area = { 0 };
     uint8_t *promoted = layers != NULL ? dlr_promoted_groups(dl, surfaces) : NULL;
 
     DCHECK(dl != NULL, "a rasterization of no display list");
@@ -2569,27 +2600,31 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
             "a display list was rasterized at %g device pixels per CSS pixel — see "
             "`display_list_raster_region_size` for why that operand is this engine's own number",
             device_px_per_css_px);
-    DCHECK((moved[0] == 0 && moved[1] == 0) || display_list_moves(dl),
-           "a list that draws one scroll position of its window was rasterized at another; its window is painted again");
     count->marks = 0;
     count->spans = 0;
     count->pixels = 0;
+    CHECK(t != NULL, "out of memory for a paint's surfaces");
+    stand = display_list_stands(dl, device_px_per_css_px, scroll);
+    bounds = display_list_group_bounds(dl, stand);
+    t[0] = (DlrTarget){ .image = *surface, .at = { at[0], at[1] }, .s = device_px_per_css_px };
 
     for (i = 0; i < dl->n; i++) {
         const DisplayMark *m = &dl->v[i];
-        double s = depth > 0 ? group[depth - 1].s : base_s;
-        RasterSurface *dst = depth > 0 ? &group[depth - 1].image : base, *under = dst, clip;
+        const int *shift = stand[m->place].shift;
+        const double s = t[depth].s;
+        const int page[2] = { stand[m->place].page[0] + t[depth].page[0], stand[m->place].page[1] + t[depth].page[1] };
+        RasterSurface *dst = &t[depth].image, *under = dst, clip;
         bool clipped = false;
 
-        /* An open group's marks are drawn into its own image, which stands where its first mark found the window. */
-        if (depth == 0) dlr_stand(base, at, moved, m->held);
+        dlr_stand(&t[depth], shift);
         /* A clipped mark draws onto a copy of the pixels inside its clip, which go back once it is drawn: the
            fills compose with exactly the pixels they would meet unclipped, and nothing lands outside. */
-        if (m->clip.on && m->kind != DISPLAY_MARK_GROUP_BEGIN) {
+        if (m->clip != 0 && m->kind != DISPLAY_MARK_GROUP_BEGIN) {
             int w[4];
 
-            dlr_clip_window(m, s, dst, w);
-            clipped = dlr_clip_ink(dl, m, s, dst, w);
+            dlr_clip_area(dl, m, s, stand, &area);
+            dlr_clip_window(&area, dst, w);
+            clipped = dlr_clip_ink(m, s, &area, dst, w);
             if (w[2] == 0 || w[3] == 0) {
                 count->marks++;
                 continue;
@@ -2606,62 +2641,75 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
                 DisplayLayer l;
 
                 DCHECKF(depth == 0, "display mark %zu opens a layer group inside an offscreen one", i);
-                dlr_stand(base, at, moved, true);
-                dlr_cut(layers, base);
+                t[0].image.x = at[0];
+                t[0].image.y = at[1];
+                dlr_cut(layers, &t[0].image);
                 memset(&l, 0, sizeof l);
                 l.kind = DISPLAY_LAYER_GROUP_BEGIN;
                 l.opacity = m->opacity;
                 dlr_layer_push(layers, &l);
                 if (layer_depth == layer_cap) {
                     layer_cap = layer_cap ? layer_cap * 2 : 4;
-                    layer_s = realloc(layer_s, layer_cap * sizeof *layer_s);
-                    CHECK(layer_s != NULL, "out of memory growing the open layer groups");
+                    layer = realloc(layer, layer_cap * sizeof *layer);
+                    CHECK(layer != NULL, "out of memory growing the open layer groups");
                 }
-                layer_s[layer_depth] = base_s;
-                if (m->matrix != 0) base_s *= dl->matrix[m->matrix - 1].m[0];
-                layer_depth++;
+                layer[layer_depth].s = t[0].s;
+                memcpy(layer[layer_depth++].at, t[0].at, sizeof t[0].at);
+                /* Its marks are drawn through its map, a scale, which leaves the picture where its own place has it. */
+                if (m->plane != 0) {
+                    t[0].s *= display_list_group_map(dl, m)[0];
+                    for (int k = 0; k < 2; k++) t[0].at[k] += shift[k];
+                }
+                opened++;
                 count->marks++;
                 break;
             }
-            if (depth == cap) {
-                cap = cap ? cap * 2 : 4;
-                group = realloc(group, cap * sizeof *group);
-                CHECK(group != NULL, "out of memory growing the open paint groups");
+            if (++depth == cap) {
+                cap *= 2;
+                t = realloc(t, cap * sizeof *t);
+                CHECK(t != NULL, "out of memory growing the open paint groups");
             }
-            {
-                DlrGroup opened;
+            dlr_group_open(dl, m, s, &bounds[opened++], &t[depth - 1].image, &t[depth]);
+            for (int k = 0; k < 2; k++) {
+                const DisplayPlace *plane = m->plane != 0 ? &dl->place[m->plane - 1] : NULL;
 
-                dlr_group_open(dl, m, s, depth > 0 ? &group[depth - 1].image : base, &opened);
-                group[depth++] = opened;
+                t[depth].at[k] = (k == 0 ? t[depth].image.x : t[depth].image.y) - (plane != NULL ? 0 : shift[k]);
+                t[depth].page[k] = plane == NULL ? t[depth - 1].page[k]
+                                 : stand[m->plane].scale != 0.0 ? 0 : -(int)lround(plane->at[k] * t[depth].s);
             }
             count->marks++;
             break;
         case DISPLAY_MARK_BACKDROP:
-            under = depth > 1 ? &group[depth - 2].image : base;
-            if (depth > 0 && group[depth - 1].mark->matrix != 0) dlr_backdrop_mapped(dl, m, under, &group[depth - 1]);
-            else dlr_backdrop(dl, m, s, under, dst);
-            under = depth > 0 ? &group[depth - 1].image : base;
+            DCHECKF(depth > 0, "display mark %zu is the backdrop of no group", i);
+            if (depth == 0) { count->marks++; break; }
+            dlr_stand(&t[depth - 1], stand[t[depth].mark->place].shift);
+            if (t[depth].mark->plane != 0) dlr_backdrop_mapped(dl, m, &t[depth - 1].image, &t[depth]);
+            else dlr_backdrop(dl, m, s, &t[depth - 1].image, dst);
+            under = &t[depth].image;
             count->marks++;
             break;
         case DISPLAY_MARK_GROUP_END:
             if (depth == 0 && layer_depth > 0) {
                 DisplayLayer l;
 
-                dlr_stand(base, at, moved, true);
-                dlr_cut(layers, base);
+                t[0].image.x = at[0];
+                t[0].image.y = at[1];
+                dlr_cut(layers, &t[0].image);
                 memset(&l, 0, sizeof l);
                 l.kind = DISPLAY_LAYER_GROUP_END;
                 dlr_layer_push(layers, &l);
                 layer_depth--;
-                base_s = layer_s[layer_depth];
+                t[0].s = layer[layer_depth].s;
+                memcpy(t[0].at, layer[layer_depth].at, sizeof t[0].at);
                 count->marks++;
                 break;
             }
             DCHECKF(depth > 0, "display mark %zu closes a paint group none opened", i);
             if (depth == 0) { count->marks++; break; }
             depth--;
-            dlr_group_close(dl, depth > 0 ? group[depth - 1].s : base_s, depth > 0 ? &group[depth - 1].image : base, &group[depth],
-                            depth == 0 && layer_depth > 0);
+            dlr_stand(&t[depth], shift);
+            if (t[depth + 1].mark->plane != 0) dlr_stand(&t[depth + 1], stand[t[depth + 1].mark->plane].shift);
+            dlr_group_close(dl, t[depth].s, stand, &t[depth].image, &t[depth + 1], &area, depth == 0 && layer_depth > 0);
             count->marks++;
             break;
         /* THE RECTANGLE KIND, WHOSE RECTANGLE IS ITS AREA. */
@@ -2692,8 +2740,8 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
            PROCESSED, so a U+0020 is a mark here that contributes to neither `spans` nor `pixels`, and those
            two beside it are what say how much of the text was drawn. */
         case DISPLAY_MARK_GLYPH:
-            dlr_glyph(m, s, dst, depth == 0 || clipped || group[depth - 1].mark->matrix != 0 ? NULL
-                                 : depth == 1 ? base : &group[depth - 2].image, count);
+            if (depth > 0) dlr_stand(&t[depth - 1], shift);
+            dlr_glyph(m, s, dst, depth == 0 || clipped || t[depth].mark->plane != 0 ? NULL : &t[depth - 1].image, count);
             count->marks++;
             break;
         /* THE ONE ARM THAT NEEDS THE LIST AND NOT JUST THE MARK, which is `DisplayImage`'s ownership answer
@@ -2705,11 +2753,11 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
             count->marks++;
             break;
         case DISPLAY_MARK_PATH:
-            dlr_path(m, dl, s, dst, count);
+            dlr_path(m, dl, s, page, dst, count);
             count->marks++;
             break;
         case DISPLAY_MARK_GRADIENT:
-            dlr_gradient(m, dl, s, dst, count);
+            dlr_gradient(m, dl, s, page, dst, count);
             count->marks++;
             break;
         case DISPLAY_MARK_SHADOW:
@@ -2724,10 +2772,11 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
                nothing. */
             if (surfaces != NULL && dlr_surface_foreign(surfaces, m)) {
                 if (layers != NULL && depth == 0) {
-                    dlr_stand(base, at, moved, true);
-                    dlr_cut(layers, base);
-                    dlr_stand(base, at, moved, m->held);
-                    dlr_foreign_surface(dl, m, s, (const int[2]){ base->x - at[0], base->y - at[1] },
+                    t[0].image.x = at[0];
+                    t[0].image.y = at[1];
+                    dlr_cut(layers, &t[0].image);
+                    dlr_stand(&t[0], shift);
+                    dlr_foreign_surface(m, s, (const int[2]){ t[0].image.x - at[0], t[0].image.y - at[1] }, &area,
                                         clipped ? &clip : NULL, surfaces, layers);
                 }
             } else {
@@ -2737,7 +2786,7 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
             break;
         }
         if (clipped) {
-            dlr_clip_put(dl, m, s, under, &clip);
+            dlr_clip_put(&area, under, &clip);
             raster_surface_free(&clip);
         }
         /* A KIND OUTSIDE THE VOCABULARY, WHICH THE DOOR ALREADY REFUSED. core/paint/display_list.c asserts
@@ -2761,13 +2810,18 @@ static void dlr_walk(const DisplayList *dl, double device_px_per_css_px, const i
        this function may assert about ITSELF rather than a claim about its caller. A sixth kind added without
        its `marks++` therefore fires HERE, on the first list that carries one, instead of silently reporting a
        smaller number that no reader can tell from a page with less ink on it. */
-    dlr_stand(base, at, moved, true);
     DCHECKF(depth == 0 && layer_depth == 0, "a display list left %zu paint group(s) and %zu layer group(s) open",
             depth, layer_depth);
-    while (depth > 0) raster_surface_free(&group[--depth].image);
+    for (; depth > 0; depth--) raster_surface_free(&t[depth].image);
+    t[0].image.x = at[0];
+    t[0].image.y = at[1];
+    *surface = t[0].image;   /* a cut gave its pixels to a layer and took new ones */
     free(promoted);
-    free(group);
-    free(layer_s);
+    free(t);
+    free(stand);
+    free(bounds);
+    free(area.rounded);
+    free(layer);
     DCHECKF(count->marks == dl->n,
             "a display list of %zu mark(s) was rasterized and %zu of them were counted. `marks` is this "
             "rasterizer's count of marks it HAD AN ARM FOR AND PROCESSED, and core/paint/display_list.h "
