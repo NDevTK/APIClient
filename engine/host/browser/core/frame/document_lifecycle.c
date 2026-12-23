@@ -475,10 +475,12 @@ static void subtree_report(JSContext *ctx, JSValueConst proxy, int op, int after
         case LC_AFTER_STATE_CHECKED:
             /* The check's finalStatus. A world re-executing the person's states nothing: the zone waits on the
                presented instance alone. */
-            if (engine_presented())
+            if (engine_presented()) {
+                session_history_state_active_entry(ctx);
                 engine_host_notify(ctx, window_proxy_unload_prompt(proxy) & WP_PROMPT_CANCELED
                                             ? "unload.checked\tcanceled-by-beforeunload"
                                             : "unload.checked\tcontinue");
+            }
             break;
         case LC_AFTER_DEACTIVATED:
             /* The leave already took the presentation, so the person's own world is the one that forks nothing. */

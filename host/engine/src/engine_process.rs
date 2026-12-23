@@ -368,6 +368,10 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_watch_proof(&marker);
             Event::Unit
         }
+        Call::SeatHistoryEntry(record) => {
+            inst.qjs_seat_history_entry(&record);
+            Event::Unit
+        }
         Call::AdoptEnvironment(lines) => Event::Bytes(inst.qjs_adopt_environment(&lines)),
         Call::PersonLeave { closed } => {
             inst.qjs_person_leave(closed);
