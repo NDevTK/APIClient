@@ -98,6 +98,14 @@ typedef enum {
     X(BORDER_BOTTOM_WIDTH, "border-bottom-width", LXB_CSS_PROPERTY__UNDEF,         LENGTH, NON_NEGATIVE, LINE_WIDTH)\
     X(BORDER_LEFT_WIDTH,   "border-left-width",   LXB_CSS_PROPERTY__UNDEF,         LENGTH, NON_NEGATIVE, LINE_WIDTH)\
     X(OUTLINE_WIDTH,       "outline-width",       LXB_CSS_PROPERTY_OUTLINE_WIDTH,  LENGTH, NON_NEGATIVE, LINE_WIDTH)\
+    X(SCROLL_MARGIN_TOP,      "scroll-margin-top",    LXB_CSS_PROPERTY__UNDEF, LENGTH, ALL, NONE)                \
+    X(SCROLL_MARGIN_RIGHT,    "scroll-margin-right",  LXB_CSS_PROPERTY__UNDEF, LENGTH, ALL, NONE)                \
+    X(SCROLL_MARGIN_BOTTOM,   "scroll-margin-bottom", LXB_CSS_PROPERTY__UNDEF, LENGTH, ALL, NONE)                \
+    X(SCROLL_MARGIN_LEFT,     "scroll-margin-left",   LXB_CSS_PROPERTY__UNDEF, LENGTH, ALL, NONE)                \
+    X(SCROLL_PADDING_TOP,     "scroll-padding-top",   LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
+    X(SCROLL_PADDING_RIGHT,   "scroll-padding-right", LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
+    X(SCROLL_PADDING_BOTTOM,  "scroll-padding-bottom",LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
+    X(SCROLL_PADDING_LEFT,    "scroll-padding-left",  LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
     X(OUTLINE_OFFSET,      "outline-offset",      LXB_CSS_PROPERTY_OUTLINE_OFFSET, LENGTH, ALL, NONE)            \
     X(FONT_SIZE,           "font-size",           LXB_CSS_PROPERTY_FONT_SIZE,      LENGTH, NON_NEGATIVE, FONT_SIZE) \
     X(BASELINE_SHIFT,      "baseline-shift",      LXB_CSS_PROPERTY_BASELINE_SHIFT, LENGTH, ALL, BASELINE_SHIFT)   \

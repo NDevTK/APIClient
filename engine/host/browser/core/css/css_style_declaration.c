@@ -214,7 +214,7 @@ static int g_set_css_text_id = -1, g_get_prop_id = -1, g_remove_prop_id = -1, g_
 /* The bound on this engine's OWN supported properties — the half of the id space below that the vendored
    registry does not provide. Declared here because the setter-id array spans the whole space; the list itself
    and why it exists are at `cssd_own_init`. */
-#define CSSD_OWN_MAX 128
+#define CSSD_OWN_MAX 192
 static int g_property_set_id[LXB_CSS_PROPERTY__LAST_ENTRY + CSSD_OWN_MAX];
 static int g_property_get_id[LXB_CSS_PROPERTY__LAST_ENTRY + CSSD_OWN_MAX];
 /* CSSOM §6.6.1's id space resolved to ONE name — defined beside the list it reads, forward-declared here
@@ -4638,6 +4638,16 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     /* css-scrollbars-1 §2's scrollbar-color and css-overflow-3 §5.2's scrollbar-gutter, each `Initial: auto`; lexbor's registry
        has neither. */
     { "scrollbar-color", "auto" }, { "scrollbar-gutter", "auto" },
+    /* css-scroll-snap-1 §5.1 "Scroll Snapping Area: the scroll-margin property", `Initial: 0`, and
+       css-scroll-snap-1 §4.2 "Scroll Snapport: the scroll-padding property", `Initial: auto`; lexbor's registry has neither. */
+    { "scroll-margin-top", "0px" }, { "scroll-margin-right", "0px" },
+    { "scroll-margin-bottom", "0px" }, { "scroll-margin-left", "0px" },
+    { "scroll-margin-block-start", "0px" }, { "scroll-margin-block-end", "0px" },
+    { "scroll-margin-inline-start", "0px" }, { "scroll-margin-inline-end", "0px" },
+    { "scroll-padding-top", "auto" }, { "scroll-padding-right", "auto" },
+    { "scroll-padding-bottom", "auto" }, { "scroll-padding-left", "auto" },
+    { "scroll-padding-block-start", "auto" }, { "scroll-padding-block-end", "auto" },
+    { "scroll-padding-inline-start", "auto" }, { "scroll-padding-inline-end", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the
        text-shadow property", each `Initial: none`; lexbor's registry carries neither. */
     { "box-shadow", "none" }, { "text-shadow", "none" },
