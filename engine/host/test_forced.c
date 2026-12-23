@@ -22346,7 +22346,11 @@ int main(int argc, char **argv) {
         /* Named residual. Not covered: a person's acts under the replay gate, since a person's world is never parked. Next
            diff builds: a park of that world's one timeline, whose recorded acts the resume performs again. Absence shows
            as: engine/replaygate.mjs scoring no person-world document's resume. */
-        CHECK(cold_residue == NULL, "a document whose run is the person's world was resumed from a park");
+        if (cold_residue != NULL) {
+            printf("NOT ASKED: the document runs as the person's world, which no residue is resumed as\n");
+            fflush(stdout);
+            exit(1);
+        }
         engine_set_presented();   /* it waits for the person's next act, and the run ends where none comes */
         engine_run_person_world(ctx);
     } else {
