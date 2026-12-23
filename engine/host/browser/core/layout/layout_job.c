@@ -1235,16 +1235,20 @@ void layout_job_drive_end(LayoutJobDrive *d)
 /* Re-derives paid question `q` of memo slot `v`, whose answer a shed released, inside a residency span: a
    drive nested at the ask computes `q` and every question its body defers, takes no allowance (only the job's outermost
    drive spends) and retires nothing on the flow's clock, so the asker goes on as its no-pressure twin did. The span
-   rests at the host's turn its charges offer (thread_work_charge), with the drive on the stack. */
+   rests at the host's turn its charges offer (thread_work_charge), with the drive on the stack. It is computed in the context it
+   was in, which asks what it asked then: one served by the bars found for its container may hold here before they are. */
 static void lj_rederive(LayoutJob *job, LayoutQuestion q, unsigned v)
 {
+    const SizingContext outer = job->sizing.current;
     LayoutJobDrive d;
 
     thread_work_residency_begin();
     layout_job_drive_begin(&d);
+    job->sizing.current = lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
     lj_push_stacked(job, q, v);
     (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
+    job->sizing.current = outer;
     thread_work_residency_end();
 }
 

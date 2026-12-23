@@ -15,6 +15,7 @@
 #include "core/fonts/font_data.h"
 #include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/installed_font.h"
+#include "core/layout/layout_job.h"
 #include "solver/static_guard.h"
 
 typedef struct {
@@ -164,9 +165,13 @@ FontId font_data_instance(FontId f, const hb_variation_t *v, unsigned n)
 unsigned font_data_advance_width(FontId f, uint16_t glyph)
 {
     hb_position_t units;
+    LayoutJobCommit commit;
 
     if (font_data_is_installed(f) || web_face(f)->coords == NULL)
         return open_type_metrics_advance_width(font_data_metrics(f), glyph);
+    /* HarfBuzz keeps a face's tables as it first reads them, which outlive a layout job. */
+    layout_job_commit_begin(&commit, NULL, NULL);
     units = hb_font_get_glyph_h_advance(web_face(f)->hb, glyph);
+    layout_job_commit_end(&commit);
     return units > 0 ? (unsigned)units : 0;
 }

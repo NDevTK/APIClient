@@ -56,6 +56,7 @@
 #include "core/dom/node_interface.h"   /* dom_document_create, where a Document is made */
 #include "core/html/html_parse.h"      /* html_parse_document, which owns the tokens it produces */
 #include "solver/hash_index.h"
+#include "solver/input_map.h"
 #include "solver/paged.h"
 #include "solver/reclaim.h"
 
@@ -279,6 +280,11 @@ typedef struct {
        capture and its composition, and grown by a fire whose run pinned one more; owned. */
     char **gate_src, **gate_val;
     int ngate;
+    /* The tests the route's path made of values computed from other components (concolic_path_asks), which its probes' runs
+       read as input_map.h's probe until one that arrives settles them as gates (asks_settle), and the bases of those gates
+       that stand (asks_withdraw). Owned. */
+    InputProbe *asks;
+    uint8_t asks_settled, asks_gated;
     /* The co-sources: the base rows of the other attacker sources the searched value is a function of
        (concolic_root_cobases), which every candidate of this search reads as the bytes they hold in its world
        (concolic_set_cosources). The union over this search's detections; owned. */
@@ -398,11 +404,8 @@ typedef struct {
     char **op_log;
     int64_t *op_at, *op_sent;
     int op_n;
-    /* …and the documents it joined with their take clocks (flow.h's `join_log`, `join_at`), taken and released with
-       them (engine_join_route_owed). */
-    uint32_t *join_log;
-    int64_t *join_at;
-    int join_n;
+    /* …and the documents its path was handed (JOURNAL_JOIN), shared and released with them (engine_join_route_owed). */
+    Journal journal;
     /* …and where it performed the person's acts (act_replay_path_share). */
     PersonPath person;
     int cut_seeded;
@@ -564,8 +567,39 @@ static void gate_learn(void *ud, const char *src, const char *equals, int compos
     e->ngate++;
 }
 
-/* A text found for what the path decided of a source's pieces (concolic_path_asks), which the candidates deliver. */
-static void ask_learn(void *ud, const char *src, const char *text) { gate_learn(ud, src, text, 1); }
+/* One component's tests (concolic_path_asks), of search `ud`. */
+static void ask_take(void *ud, InputAsk *ask) {
+    Cand *e = ud;
+
+    if (!e->asks) e->asks = reclaim_calloc(1, sizeof *e->asks);
+    CHECK(e->asks, "solve: OOM taking a route's tests");
+    input_probe_add(e->asks, *ask);
+}
+
+/* The slot label of the text piece `k` of ask `i` composes, `ASK_LABEL` first, which begins no source's name. */
+#define ASK_LABEL '\x1f'
+static InputPiece *ask_piece(const Cand *e, const char *label) {
+    int i = 0, k = 0;
+
+    if (!label || label[0] != ASK_LABEL) return NULL;
+    CHECK(sscanf(label + 1, "%d:%d", &i, &k) == 2 && i >= 0 && e->asks && i < e->asks->n && k >= 0 && k < e->asks->ask[i].n,
+          "solve: a composition is labelled with no test of its search");
+    return &e->asks->ask[i].p[k];
+}
+
+/* A probe's run arrived at the route's write: what it showed of the tested values says what each component must hold, a gate
+   of every candidate after it. A component it shows no text for is none, and a fire then states the test as missing. */
+static void asks_settle(Cand *e) {
+    if (!e->asks || e->asks_settled) return;
+    e->asks_settled = 1;
+    for (int i = 0; i < e->asks->n; i++) {
+        char *read = input_ask_solve(&e->asks->ask[i]);
+
+        if (read) { gate_learn(e, e->asks->ask[i].src, read, 1); e->asks_gated = 1; }
+        free(read);
+    }
+    input_probe_settle(e->asks);
+}
 
 /* Drops search `e`'s gates on the base `src` is delivered through: the fire's address bytes there, which sent
    the request to the attacker's host, decide that base, as a head composed from the frozen path's facets on it
@@ -2017,11 +2051,7 @@ static void cand_route_logs_free(Cand *e) {
     e->op_at = NULL;
     e->op_sent = NULL;
     e->op_n = 0;
-    free(e->join_log);
-    free(e->join_at);
-    e->join_log = NULL;
-    e->join_at = NULL;
-    e->join_n = 0;
+    journal_release(&e->journal);
     act_replay_path_release(&e->person);
 }
 
@@ -2051,6 +2081,10 @@ static void cand_route_release(Cand *e) {
     for (int k = 0; k < e->ngate; k++) { free(e->gate_src[k]); free(e->gate_val[k]); }
     free(e->gate_src); free(e->gate_val);
     e->gate_src = NULL; e->gate_val = NULL; e->ngate = 0;
+    input_probe_free(e->asks);
+    free(e->asks);
+    e->asks = NULL;
+    e->asks_settled = e->asks_gated = 0;
     free(e->serve_method); free(e->serve_url);
     e->serve_method = NULL; e->serve_url = NULL;
     e->seeded = 0; e->seeded_var = 0; e->vf_seeded = 0;
@@ -2227,16 +2261,8 @@ static void cand_learn_path(Cand *e) {
                 CHECK(e->op_log[e->op_n] != NULL, "solve: OOM freezing a route's operation log");
             }
         }
-        DCHECK(e->join_log == NULL && e->join_at == NULL && e->join_n == 0,
-               "a search's join log was taken twice for one route");
-        if (f && f->join_log_n) {
-            e->join_log = reclaim_malloc((size_t)f->join_log_n * sizeof *e->join_log);
-            e->join_at = reclaim_malloc((size_t)f->join_log_n * sizeof *e->join_at);
-            CHECK(e->join_log != NULL && e->join_at != NULL, "solve: OOM freezing a route's join log");
-            memcpy(e->join_log, f->join_log, (size_t)f->join_log_n * sizeof *e->join_log);
-            memcpy(e->join_at, f->join_at, (size_t)f->join_log_n * sizeof *e->join_at);
-            e->join_n = f->join_log_n;
-        }
+        DCHECK(journal_n(&e->journal, JOURNAL_JOIN) == 0, "a search's journal was taken twice for one route");
+        if (f) journal_share_kind(&e->journal, &f->journal, JOURNAL_JOIN);
         if (f) act_replay_path_share(&e->person, &f->person, 0);
     }
     /* And the path's length, taken here where the path exists: it is what `runwayArms` reports, and record_sink
@@ -2285,8 +2311,18 @@ static void cand_learn_path(Cand *e) {
         head = captured ? NULL : concolic_compose_head(e->root, e->src);
 
         concolic_path_gates(e->root, gate_learn, e);
-        concolic_path_asks(e->root, ask_learn, e);
+        concolic_path_asks(e->root, ask_take, e);
         concolic_path_heads(e->root, heads_take, &h);
+        for (int i = 0; e->asks && i < e->asks->n; i++)
+            for (int k = 0; k < e->asks->ask[i].n; k++) {
+                InputPiece *p = &e->asks->ask[i].p[k];
+                char label[32];
+
+                if (!p->compose) continue;
+                snprintf(label, sizeof label, "%c%d:%d", ASK_LABEL, i, k);
+                heads_add(&h, label, p->compose, 0);
+                p->compose = NULL;
+            }
         e->compose = heads_delivery(head, &h);
     }
     seeds_file(e);
@@ -3497,6 +3533,7 @@ static int filter_survived(const char *out) {
        above the zero return and the improvement test: a run that ties the search's best is no news to the report
        and all the news to the comparator. */
     flow_observe_survival(f, (double)o.run / (double)o.len);
+    if (o.run > 0 && f->cand_write.taken == e->taken && cand_kind_of(e, f->cand_payload) == CAND_PROBE) asks_settle(e);
     if (o.run == 0) return o.run;                  /* none of this candidate is in this string: an observation of 0 */
     if (o.at > 0 && o.at + o.run == o.len) search_learn_lead(e, o.at);   /* its head went, its tail arrived */
     /* Which candidate this is, recorded before the ratchet erases the distinction. No row (idx < 0) is a
@@ -4845,11 +4882,13 @@ static const char *cut_refusal(const Cand *e, const char *dl, const DeliveryComp
 
         if (source_read_has(s, base ? base : e->gate_src[k])) return "gate-read-before-cut";
     }
+    for (int k = 0; e->asks && !e->asks_settled && k < e->asks->n; k++)   /* a component a probe's run reads as the probe */
+        if (source_read_has(s, e->asks->ask[k].base)) return "gate-read-before-cut";
     /* …and every gate a composition the candidate composes first may set, whatever it composes. */
     for (int k = 0; compose && k < delivery_compose_slots(compose); k++) {
         const char *src = delivery_compose_label(compose, k), *base;
 
-        if (!src) continue;
+        if (!src || src[0] == ASK_LABEL) continue;
         base = concolic_delivery_base(src);
         if (source_read_has(s, base ? base : src)) return "gate-read-before-cut";
     }
@@ -4884,7 +4923,8 @@ static void cand_delivery_fix(Flow *f, const Cand *e)
 {
     DCHECK(f->cand_gn == 0 && f->cand_con == 0 && f->cand_lead == 0 && !f->cand_head,
            "a candidate's delivery was fixed over one it already holds");
-    f->cand_write = (FlowCandWrite){ e->at.frames, e->at.path, e->route, e->end, (int)(e - g_pending) + 1, e->taken };
+    f->cand_write = (FlowCandWrite){ e->at.frames, e->at.path, e->route, e->end, (int)(e - g_pending) + 1, e->taken,
+                                    e->asks && !e->asks_settled && cand_kind_of(e, f->cand_payload) == CAND_PROBE };
     for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
     for (int i = 0; i < e->nco; i++) flow_cosource_add(f, e->co_src[i]);
     f->cand_lead = e->lead;
@@ -4977,7 +5017,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     if (!why) {
         f = engine_cut_arm(ctx, source_cut_standby(e->cut), e->reinject, e->deliv_log);
         engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
-        engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
+        engine_join_route_owed(f, &e->journal);
         act_replay_route_owed(f, &e->person);
         f->cand_src     = reclaim_strdup(e->src);
         f->cand_payload = reclaim_strdup(payload);
@@ -4999,7 +5039,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_again, e->chain_n,
                            payload);
     engine_perform_route_owed(f, e->op_log, e->op_at, e->op_sent, e->op_n);
-    engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
+    engine_join_route_owed(f, &e->journal);
     act_replay_route_owed(f, &e->person);
     flow_priced_take_route(f, e->route_priced);
     DCHECK_BORN_AS_FORK(e, f);
@@ -5227,6 +5267,8 @@ static void cand_install(Flow *f) {
                             f && !composing ? f->cand_dn : 0);
     concolic_set_gates(gsrc, gval, ghead, ngate);
     concolic_set_cosources(rc ? f->cand_co : NULL, rc ? f->cand_con : 0);
+    /* A probe of the route the tests are of. */
+    concolic_set_probed(rc && !composing && f->cand_write.probes && f->cand_write.taken == rc->taken ? rc->asks : NULL);
     endpoint_suppress(f && f->cand_src ? 1 : 0);
 }
 
@@ -5303,6 +5345,13 @@ static void cand_composed(Flow *f) {
                 e->url_head = reclaim_strdup(v);
                 CHECK(e->url_head, "solve: OOM learning a route's head");
             }
+            continue;
+        }
+        if (src[0] == ASK_LABEL) {   /* a tested value's text: the search's own, on the route that asked for it */
+            InputPiece *p = route ? ask_piece(e, src) : NULL;
+
+            if (p && !p->composed) p->composed = v;
+            else free(v);
             continue;
         }
         if (flow_delivery_of(f, src)) {   /* a message's origin: no gate, but what that message is posted from */
@@ -5397,7 +5446,32 @@ void solve_flow_begin(Flow *f) {
 
 /* A candidate of `e` is gone. The routes that rest on what no attacker does wait for the last one of those that do not
    (search_seeds_from). */
-static void cand_gone(const Cand *e) { if (e->worth.rests == 0 && cand_live(e) == 0) seeds_moved(); }
+/* Every candidate of `e` has ended with nothing fired, under a probe that took none of them to the write or under the texts
+   it proposed: they were wrong, or the write runs no payload, which only a run of the path as it was taken tells, and what
+   that run lacks is then stated. So the search runs once more without them. */
+static void asks_withdraw(Cand *e) {
+    int first = 0;
+
+    if (!e->asks || (e->asks_settled && !e->asks_gated) || search_solved(e) || e->nmissing || !e->reinject ||
+        search_pending(e) || e->compose_tag || cand_live(e) > 0)
+        return;
+    if (e->asks_settled) {
+        for (int i = 0; i < e->asks->n; i++) gate_drop_base(e, e->asks->ask[i].src);
+        while (first < e->npl && e->pl[first].kind != CAND_ESCAPE) first++;
+        if (first == e->npl) first = 0;
+    }
+    e->asks_settled = 1;
+    e->asks_gated = 0;
+    input_probe_settle(e->asks);
+    e->seeded = first;
+    e->seeded_var = 0;
+    seeds_file(e);
+}
+
+static void cand_gone(Cand *e) {
+    if (e->worth.rests == 0 && cand_live(e) == 0) seeds_moved();
+    asks_withdraw(e);
+}
 
 /* A candidate flow finished. The fire is recorded at the marker (js_x9), where the proof happens, and not here,
    because a flow owes nobody completion. The globals are not cleared: the next switch-in installs the next
@@ -6297,6 +6371,8 @@ void solve_free(void) {
         delivery_compose_free(g_pending[i].compose);
         for (int k = 0; k < g_pending[i].ngate; k++) { free(g_pending[i].gate_src[k]); free(g_pending[i].gate_val[k]); }
         free(g_pending[i].gate_src);
+        input_probe_free(g_pending[i].asks);
+        free(g_pending[i].asks);
         free(g_pending[i].gate_val);
         for (int k = 0; k < g_pending[i].nco; k++) free(g_pending[i].co_src[k]);
         free(g_pending[i].co_src);

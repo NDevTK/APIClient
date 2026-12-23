@@ -23,6 +23,7 @@
 #include "solver/world.h"
 #include "solver/fire_target.h"   /* what a candidate flow's fire proves */
 #include "solver/pending.h"   /* the replies the host still owes a flow (a JS Array, not a malloc'd list) */
+#include "solver/journal.h"
 #include "solver/dyn_body.h"  /* the program text a flow's sequence holds; shared, because no flow writes it */
 #include "solver/step_unit.h" /* the named arm of flow_step a flow last returned through */
 #include "solver/cow.h"       /* CowWait: a written stub set aside by the pager's chain index */
@@ -348,10 +349,19 @@ typedef struct PersonPath { struct ActTakes *takes; int n, list, done, yielded; 
    there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
    the path's sink writes before the write its route was frozen at. The candidate reads every write of its search's
    call path up to that one. `search` is the search's index in this session plus one, 0 for no sink candidate, and
-   `taken` which of the paths the search has replayed is this one's (Cand's `taken`), 0 for a resumed one. */
-typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search, taken; } FlowCandWrite;
+   `taken` which of the paths the search has replayed is this one's (Cand's `taken`), 0 for a resumed one. `probes`: its
+   world reads the components of its route's asks as the probe (input_map.h), whenever it is run again. */
+typedef struct FlowCandWrite { int frames; uint64_t path; int route; uint32_t end; int search, taken; bool probes; } FlowCandWrite;
 
+/* A member of the frontier. Its fields stand in four classes, by what a rebuild by re-execution (flow_rebuild_begin)
+   does with them; a new field is placed in the class that is true of it, and no code lists a class by name.
+     member's own    who it is, its account and its place in the scheduler's lists: kept;
+     recipe          the inputs its path is re-executed from: kept;
+     bulk            what its execution holds, which a sale has given back: empty at a rebuild;
+     path            what its path computes: a fresh member's again, for the replay to compute. */
 typedef struct Flow {
+    /* The member's own. */
+    struct {
     /* This flow's slot in the frontier's array, so locating a member is a load rather than a walk. It names a
        slot, never a rank: the array is in arrival order and the order is by weight, so no term of flow_weight
        may read it. Exactly two writers keep it exact: flow_new's append and flow_remove's swap-remove, which
@@ -367,7 +377,6 @@ typedef struct Flow {
        heap pointers and cannot travel. It changes at every branch: a fork retires the world it branched at and
        mints a child for both arms, so a world a peer holds a segment for is never written again. */
     WorldId world;
-    JSValue fn;            /* the function this flow re-drives (JS_UNDEFINED for a boot/session flow) */
     /* The decision vector is not a field here. It is `dec_blob` below, the shared frozen chain, whether it was
        frozen by a suspend or a fork or rebuilt by the cold tier from a recipe, so a resumed flow and a forked
        one are the same kind of thing downstream. A flat per-flow array would multiply the sharing back out. */
@@ -391,17 +400,6 @@ typedef struct Flow {
        rank-neutrality equality fails if only one is copied. flow.c's flow_age_running normalises a stale value
        where the flow is charged. */
     uint64_t work_gen;
-    /* Units of work completed on this flow's prefix: an observation the census publishes (`visMin`/`visMax`,
-       how deep a lineage has run), read by no weight term. flow_credit_visit, its only raiser, credits one when a
-       step leaves the flow between units, holding neither a program nor a parked continuation (HTML §8.1.4.4
-       "Calling scripts", clean up after running script). Inherited at a fork, zero at an arrival, never reset. */
-    int64_t visits;
-    /* The path's counters (FlowPathCounters): its coordinate, its framed work and next rest, and its stand
-       series. Never a weight term. */
-    FlowPathCounters pc;
-    /* Which state of the style sheets the path stands in (flow_running_sheets): 0 for the baseline's, and a number no other
-       write gave from its last write on. An arm inherits its parent's; a member the cold tier restores takes a new one. */
-    uint64_t sheets_state;
     /* A member the cold tier rebuilt: the counters its parked path had reached (cold.c's 'k' record), which its
        replay re-derives, and whether the replay's stand series has passed through the parked one
        (flow_stand_at). `resume_armed` is 0 for every other member. */
@@ -415,13 +413,6 @@ typedef struct Flow {
     /* The lineage a host tagged this member or an ancestor it was assembled from with (solver/lineage.h), 0 for
        none. An observation: read by no weight term, copied to every arm. */
     uint32_t lineage;
-    /* How many address parks the path has made: the next park's slot is this plus one (engine.c's
-       pending_park_request). Inherited at a fork. */
-    int64_t park_slots;
-    /* The reply records the path has taken, newest first (solver/reply_record.h), shared with the arms forked
-       after each row. `trail_seen` is the newest record id the trail has been brought up to. */
-    struct ReplyTrailRow *trail;
-    uint64_t trail_seen;
     /* How many times the scheduler has switched this member in (engine_sched_step's `best != cur` block). A slice
        whose pick keeps the member already switched in adds nothing, so a member holding the thread for many
        slices reads one; whether slices end at the quantum is @COLD's `slices` against `stepWork`, not this.
@@ -456,91 +447,12 @@ typedef struct Flow {
     /* The part of the running step's work already charged to sites it moved off (flow_site_bank_running), which
        flow_age_running leaves out of the site the step ends at. Zero between steps. */
     int64_t site_banked;
-
-    /* Interleaving state, kept while this flow is paused so the scheduler can run another flow and come back. A
-       flow is preempted mid-execution (cooperative quantum) and resumed byte-identically; its COW delta,
-       decision cursor and pins swap with it (engine.c). Zero-initialized by flow_add. */
-    /* A candidate session: this flow re-runs the page with one attacker payload substituted for one source, to
-       see whether it fires at the sink. It is an ordinary flow (same scripts, scheduler and preemption) that
-       carries the substitution. NULL for an ordinary flow. */
-    char *cand_src;        /* the source identity the payload replaces (owned) */
-    char *cand_payload;    /* the breakout to try (owned); NULL while a verification's `compose` composes it */
-    /* The delivery the flow composes as its first work (solver/delivery_compose.h), owned, NULL once composed: a
-       witness verification's payload and heads, or an @S candidate's head and the gates its search's compositions
-       set (solve.c). It runs no page code and delivers nothing until the delivery is composed. */
-    struct DeliveryCompose *compose;
-    /* What its fire proves (solver/fire_target.h): an @S sink's marker, or the request an endpoint witness
-       names (a verification run records no endpoint and opens no @S search; it reports only whether it reached
-       the witnessed request assuming nothing of its own, and crosses the cold tier as a 'v' record). FIRE_NONE
-       exactly when `cand_src` is NULL. */
-    FireTarget fire;
-    /* The world's further deliveries beside `cand_src`'s (the candidate row, one value per source): each a
-       declared source `cand_dsrc[i]` and the JSON text `cand_dval[i]` of the structured value an attacker
-       document posts at it (message_compose's composition), owned. Crosses the cold tier in the 'c' record. */
-    char **cand_dsrc, **cand_dval;
-    int cand_dn;
-    /* The gates a sink candidate delivers (solve.c's Cand `gate_src`/`gate_val`: each other attacker source its
-       search's path pinned, with the String it is delivered as), copied from its search at its seed and fixed
-       for its life, so every read of a source in its world answers one value; a gate the search learns later
-       belongs to the candidates seeded after it. Owned; crosses the cold tier in the 'c' record. */
-    char **cand_gsrc, **cand_gval;
-    int cand_gn;
-    /* The filler units delivered before its payload and the co-sources it reads as its world holds them (solve.c's
-       Cand `lead` and `co_src`), copied from its search at its seed and fixed for its life as its gates are. Owned;
-       crosses the cold tier in the 'c' record. */
-    int cand_lead;
-    char **cand_co;
-    int cand_con;
-    /* The bytes its delivery's base source begins with before the payload (solve.c's Cand `url_head`), NULL for
-       none: fixed at its seed or at its composition, as its gates are. Owned; crosses the cold tier in the 'c'
-       record. */
-    char *cand_head;
-    /* The request the attacker's server answers in its world (solve_attacker_serve), by method and URL, and the base
-       source whose bytes it answers with, all NULL for a candidate no request carries: its search's link at its seed,
-       fixed as its gates are. Owned; crosses the cold tier in the 'c' record. */
-    char *cand_serve_method, *cand_serve_url, *cand_serve_src;
-    /* Per-flow because a candidate is preempted and resumed among other flows, so a global would record another
-       flow's marker or leave the substitution live for the next one. They swap with the flow. */
-    /* solve_flow_begin re-derives `cand_verifying` from `cand_src` at every switch-in. What the candidate's own
-       writes said (`cand_eval_owned`, `cand_at_write`, `cand_escaped`, `cand_markup_exec`) crosses with a same-build
-       snapshot (FLOW_RECORD_SCALARS), and a rebuilt candidate re-runs the writes. */
-    /* Whether the last write this flow handed its marker to was an eval write candidate_write admitted, whose
-       code the engine runs in place: js_x9's verdict for code no oracle queued (solve.c). Carried by a fork. */
-    int cand_eval_owned;
-    /* The URL parses (URL §4.4 URL parsing's basic URL parser) whose input held this candidate's payload, in the
-       order they ran, three owned strings each in `cand_parse`: the base's serialization, the input, and the
-       result's serialization (solve.c's solve_url_parsed). Carried by a fork; a rebuilt candidate re-runs the
-       parses. */
-    char **cand_parse;
-    int cand_parse_n;
-    /* The write its route ends at, fixed at its seed; crosses the cold tier in the 'c' record. */
-    FlowCandWrite cand_write;
-    /* This candidate's code has stood at a write of its search's call path (solve.c's cand_note_write), whatever
-       its bytes there: decide.c's route-end test (solve_candidate_short_of_write) no longer applies. Carried by a
-       fork; a rebuilt candidate re-runs the write. */
-    int cand_at_write;
-    /* Its breakout stood in an executable position at a write its search owns (solve.c's candidate_wrote), so the
-       code that write queued is still to run and no later write retires it. Carried by a fork; a rebuilt candidate
-       re-runs the write. */
-    int cand_escaped;
-    /* A write its own search's detection stood at handed this candidate's markup to a parse that makes an event
-       handler holding its witness (solve.c's html_escape_rung): only then is a markup handler posting the witness
-       this search's fire, since the same bytes reach every write the page derives from the root. Carried by a
-       fork; a rebuilt candidate re-runs the write. */
-    int cand_markup_exec;
     int cand_verifying;    /* this flow is a candidate run: the sink takes the concrete arg */
     /* Where this candidate's payload came from: a park record it was rebuilt from (1), or this session's search
        list (0). solve.c's arrival check reads it to tell a resumed candidate, whose payload legitimately has no
        row in this session's list, from one assembled outside both doors. Set only by the cold tier's rebuild
        arm, never parked (a re-park writes a 'c' record and comes back through the same arm); carried by a fork. */
     int cand_resumed;      /* this candidate was rebuilt from a park record, so its payload has no row here */
-    /* The re-fire (solve.c's solve_recipe_member) this candidate is a member of, as its queue index plus one, or 0:
-       a recipe's member is that re-fire whatever its payload carries, since a request finding's carries no
-       witness. Set by its seeding, carried by a fork, and crossing the cold tier in the 'c' record. */
-    int cand_refire;
-    /* Whether this re-fire member has left its recipe's path (solve.c's solve_refire_left), naming the divergence
-       rule's reason, or NULL. Static text; carried by a fork, and kept on a stub across the cold tier. */
-    const char *cand_refire_left;
     /* This member's birth raised its search's `tried` (a seed or a resume, never a fork) and no switch-in has
        served it yet: solve.c's drain record counts it unserved until solve_flow_begin clears it. */
     int cand_unserved;
@@ -588,16 +500,212 @@ typedef struct Flow {
        measurement is taken. Its ladder is zero and stays zero, because its distance promises nothing more. Carried
        by a fork. */
     int cand_retired;
-
-    /* Time-travel points (solver/source_cut.h). `src_read` holds the declared attacker sources this flow's
-       history has read, owned; a fork copies it and a replay re-derives it by reading again. `cuts` holds one
-       reference to each snapshot of this history standing before the first read of a source; only a member that
-       can still open a search carries them. `cut_due` holds the sources a read is parked to cut before
-       (source_cut_ask), owned, NULL between asks. `standby_of` is set on the snapshot member itself, which is
-       held out of the pick (flow_set_held) and never runs; the cut owns the member. */
-    char **src_read; int src_read_n;
+    /* How many drives of this body's identity (solver/novelty.h's NOVELTY_DRIVE: quickjs's content locator)
+       were explored when this drive was seeded: the product's, from every other document and session of this
+       cluster, and this instance's own dispatched drives of it, a second compile of the same bytes included. A
+       term of the optimism denominator, `1/(1 + pulls + orphan_seen + ...)`, and part of the standing class's
+       identity, so members of one class read one denominator: explored code is lowered and never removed. Written
+       once, at the seed (flow_set_orphan_seen), before the drive is dispatched, and copied by a fork; 0 for every
+       flow that is not a seeded drive, a resumed one included (its own recorded drive is the drive it resumes). */
+    int64_t orphan_seen;
+    /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
+       writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a
+       continuation on a written flow is replayed next session; one on an unwritten flow is dropped), and
+       cold_park_flow sets it and refuses a flow that already carries it. */
+    int paged;
+    /* Did the session's park leave this member out, for the store's room (cold_park_set_room)? */
+    bool park_left;
+    /* Has flow_release_bulk run? Set once, by the pager's sale or by flow_release, which then releases only the
+       remainder. */
+    int bulk_released;
+    /* Is this member cold-resident: sold under memory pressure (flow_sale_begin to flow_sale_end) and standing in
+       the registry as a stub? A stub keeps its family, its site standing and its own operands, so the order still
+       ranks it, and its recipe: the decision blob, the candidate, drive and commitment fields, the routed records
+       it has not delivered, the log of those it has, and its reply trail. What a replay of that recipe re-derives
+       is given back, and its register holds only stand-ins for the parks the host can still answer
+       (pending_stand_ins), and an unwritten one's also the answers its trail has not rowed (pending_stand_ins_take). It is out of the host-owed list and out of the pager's tail, so no query sells it.
+       A stub whose sale wrote it (`sold`) keeps its host-owed mark and stands on the written list; while it is not
+       host-owed it stands in the order's index in a class of its own (FlowIxTreap's `stub`), so the pick reads it
+       as it reads a resident member, and its pick restores it in place (engine.c). An unwritten stub stands in the
+       index in a stub class too, and its pick rebuilds it from its recipe (engine.c's engine_sale_rebuild). */
+    int cold;
+    FlowSold *sold;
+    /* Is the fork assembling this sibling (flow_assembly_begin to flow_assembly_end)? It is then out of the order's
+       index and the host-owed list, so no sale can pick it while its fields are being written. */
+    int assembling;
+#if APICLIENT_DEV
+    /* What cold_park_flow reads, as flow_release_bulk found it (flow_park_reads_unchanged). */
+    FlowParkReads bulk_reads;
+#endif
+    /* Is this flow a timeline that does not exist: one waiting at a cross-instance read no peer timeline will
+       answer (engine.c's FLOW_STEP_RETIRED arm sets it)? Its work items belong to no timeline, so flow_release
+       frees them as it frees a paged flow's. */
+    int retired;
+    /* Has this flow told the scheduler it can make no progress? A flow answers FLOW_STEP_OWED when all it has
+       left belongs to the host (an unanswered fetch, a document script whose text has not arrived, an
+       unresolved synchronous cross-instance read), and it must not get the thread again until something could
+       have changed. Recorded per flow, because the WFQ re-picks the same top flow and a count of consecutive owed
+       answers would declare the frontier stalled while runnable siblings were never asked. Cleared only by an
+       event on this member's own register or timeline (flow_clear_host_owed, flow_wake_owed_holding). */
+    unsigned char owed;
+    /* The moment of this timeline's clock, in milliseconds, whose timer or frame it waits for while it is host-owed
+       in an instance whose clock is paced (engine.h's engine_pace_clock); 0 while it waits for no moment. Written at
+       the rest and read by the host after the step, so it is no path state. */
+    double paced_until;
+    /* Does this member owe the host an image of its own world? Each flow is a distinct appearance of the
+       document, and its pixels exist only while it is switched in with its deltas applied, so the host asks for
+       the moment instead of rendering whichever timeline is standing at a slice boundary (main.c's `qjs_paint`).
+       A plain flag laid deliberately, by the frontier walk or by the mint. With the
+       every-world mode on, flow_new marks a newborn; a fork never inherits it (`reclaim_calloc` zeroes a Flow).
+       The marked set grows with the frontier, which is the point; nothing waits for an ask to close, since a
+       mark is spent at its member's end or at any yield it stands for, so the cost is one return per member.
+       It decides nothing about the order: the scheduler hands the thread back only when its own pick has put
+       that member in front, so it cannot forge a ranking record (flow_switch_in writes one). */
+    int   paint_owed;
+    /* Dev-only stamps for the assertion sub-linear ordering rests on: a member not holding the thread cannot
+       change its own half of the order while the frontier generation stands still. flow_weight is the family's
+       coordinate plus the site's optimism weighted by flow_index_key; the family's half is a common offset within a
+       family.
+       The walk stamps each member it weighs (it already holds the member and the key), and flow_age_running
+       re-stamps the member it charges. Two operands are compared as one condition into one counter bucket,
+       because key_checks_total() is asserted equal to the weighings one loop performed:
+         - `ikey_last`: flow_index_key, the member half, which must stand still or the order's index holds a
+           stale key;
+         - `turn_last`: flow_service_notch, the member's turn, an operand of its class tuple.
+       `key_stamped` rather than a sentinel generation, because `g_gen` starts at zero and flow_registry_init
+       resets it. Dev-only in field and check, since stamping is a call per member per scan. */
+#if APICLIENT_DEV
+    unsigned key_gen;
+    int      key_stamped;
+    int64_t  turn_last;
+    double   ikey_last;
+#endif
+    /* This member's place in the order's index (flow.c's flow_ix_* banner): its key and operand tuple, and its
+       treap node while it represents its class; its two nodes in one query's best-first queue (its subtree, and
+       its class); and whether it is in the index at all, which is exactly "a member neither host-owed nor held".
+       Owned and read by flow.c alone. */
+    FlowIxTreap ix_t;
+    FlowIxNode ix_qt, ix_qs, ix_c;   /* …and its node in its class's heap, keyed on its birth sequence */
+    unsigned char ix_in;
+    /* While it is a written stub on the written list and no sale or restore is open on it: its node in its site's
+       heap in each of the pager's indexes (flow.c's flow_sx_* banner: SX_BYTES while its bytes are here, SX_SHED
+       while they are on the disk tier, both in the first node, and SX_CHAIN while it is not set aside), whether it
+       stands in each, and its waiter while the chain index sets it aside (`cx_wait.filed`: its chain held no loose
+       segment at an ask). Owned by flow.c. */
+    FlowIxNode ix_sx[2];
+    unsigned char sx_in[3];
+    CowWait cx_wait;
+    /* Held out of the pick for good (flow_set_held): a snapshot another flow forks from, never stepped itself. */
+    unsigned char held;
+    /* Where this member was born (FlowBorn): an arrival, or an arm forked while its parent still had a row of its
+       program sequence to run (`script_i < dyn_n`) or after it had none. An observation for the census; no
+       weight term reads it. Written once, by flow_fork_inherit. */
+    unsigned char born;
+    /* Whether a sale wrote this member and a restore read it back within the session at least once: an
+       observation for the census (flow_credit_restored); no weight term reads it. Never inherited. */
+    unsigned char restored;
+    /* Whether an unwritten stub's pick rebuilt this member within the session at least once (flow_rebuild_begin):
+       an observation for the census (flow_credit_rebuilt) and for the orphan claims' round trip (engine.c's
+       engine_orphan_route); no weight term reads it. Never inherited. */
+    unsigned char rebuilt;
+    /* The history epoch this member's timeline begins at: 0 for a member whose history is its world's ancestry, and
+       a fresh epoch for one rebuilt from the baseline (flow_rebuild_begin), whose replay re-creates what its earlier
+       execution and its ancestors created, so their creations under those names are not its own
+       (flow_running_continues). An arm inherits its parent's. */
+    uint32_t history_floor;
+    /* Whether this member entered the frontier as a resumed residue's unwritten stub (flow_resume_stub) and no pick
+       has rebuilt it yet. Never inherited. */
+    unsigned char resume_stub;
+    /* A restoring member a resumed residue named, while it stands as its stub (flow_restore_stub): the records
+       cold_resume read for it, installed when a pick reaches it (cold.c's cold_restore_install). Owned by cold.c;
+       NULL otherwise. Never inherited. */
+    struct ColdRestore *restore;
+    /* Its links in two populations the index re-keys or re-admits as a whole: its family's away list (members
+       whose own silence is non-zero in the current window, the ones an emission re-keys) and the host-owed list
+       (members out of the index, re-admitted by flow_wake_owed_holding). NULL-linked, owned by flow.c. */
+    struct Flow *away_prev, *away_next;
+    struct Flow *owed_prev, *owed_next;
+    /* …and the written list (stubs whose sale wrote them, flow.c's g_rest_head), which the disk tier reads. */
+    struct Flow *rest_prev, *rest_next;
+    /* While it is a written stub that is host-owed: its entries in the record index a wake asks (flow.c's
+       FlowHold), one per record its register holds and one per record its bytes name, `holds_n` of them. Owned
+       by flow.c. */
+    struct FlowHold *holds;
+    int holds_n;
+    /* The path at this member's birth, its parent's at the branch: its coordinate (`pc.path_work`), its decision
+       chain's length and its replies taken. What it ran since is `born_work` short of its coordinate, re-derived
+       by re-executing from its parent's segment, and the inputs that re-execution reads are the decisions and
+       replies since. Observations for the census; no weight term reads them. Written at the assembly; a replay
+       that leaves its recorded path below the birth lowers `born_dec` and `born_replies` to the cut
+       (flow_born_cut). */
+    int64_t born_work;
+    long born_dec;
+    uint32_t born_replies;
+    /* A clone's arm: its fork's ask, the parent's path work there and one past the decision's slot (0 for any other
+       member). A replay of the member's path standing at that decision stands at that path work (engine.c's
+       engine_stand_at_decision asserts it), since the path before it is the one the parent ran. Lowered with
+       `born_dec` (flow_born_cut). */
+    int64_t born_ask;
+    long born_ask_slot;
+    };
+    /* The recipe. */
+    struct {
+    /* The reply records the path has taken, newest first (solver/reply_record.h), shared with the arms forked
+       after each row. `trail_seen` is the newest record id the trail has been brought up to. */
+    struct ReplyTrailRow *trail;
+    uint64_t trail_seen;
+    /* Interleaving state, kept while this flow is paused so the scheduler can run another flow and come back. A
+       flow is preempted mid-execution (cooperative quantum) and resumed byte-identically; its COW delta,
+       decision cursor and pins swap with it (engine.c). Zero-initialized by flow_add. */
+    /* A candidate session: this flow re-runs the page with one attacker payload substituted for one source, to
+       see whether it fires at the sink. It is an ordinary flow (same scripts, scheduler and preemption) that
+       carries the substitution. NULL for an ordinary flow. */
+    char *cand_src;        /* the source identity the payload replaces (owned) */
+    char *cand_payload;    /* the breakout to try (owned); NULL while a verification's `compose` composes it */
+    /* The delivery the flow composes as its first work (solver/delivery_compose.h), owned, NULL once composed: a
+       witness verification's payload and heads, or an @S candidate's head and the gates its search's compositions
+       set (solve.c). It runs no page code and delivers nothing until the delivery is composed. */
+    struct DeliveryCompose *compose;
+    /* What its fire proves (solver/fire_target.h): an @S sink's marker, or the request an endpoint witness
+       names (a verification run records no endpoint and opens no @S search; it reports only whether it reached
+       the witnessed request assuming nothing of its own, and crosses the cold tier as a 'v' record). FIRE_NONE
+       exactly when `cand_src` is NULL. */
+    FireTarget fire;
+    /* The world's further deliveries beside `cand_src`'s (the candidate row, one value per source): each a
+       declared source `cand_dsrc[i]` and the JSON text `cand_dval[i]` of the structured value an attacker
+       document posts at it (message_compose's composition), owned. Crosses the cold tier in the 'c' record. */
+    char **cand_dsrc, **cand_dval;
+    int cand_dn;
+    /* The gates a sink candidate delivers (solve.c's Cand `gate_src`/`gate_val`: each other attacker source its
+       search's path pinned, with the String it is delivered as), copied from its search at its seed and fixed
+       for its life, so every read of a source in its world answers one value; a gate the search learns later
+       belongs to the candidates seeded after it. Owned; crosses the cold tier in the 'c' record. */
+    char **cand_gsrc, **cand_gval;
+    int cand_gn;
+    /* The filler units delivered before its payload and the co-sources it reads as its world holds them (solve.c's
+       Cand `lead` and `co_src`), copied from its search at its seed and fixed for its life as its gates are. Owned;
+       crosses the cold tier in the 'c' record. */
+    int cand_lead;
+    char **cand_co;
+    int cand_con;
+    /* The bytes its delivery's base source begins with before the payload (solve.c's Cand `url_head`), NULL for
+       none: fixed at its seed or at its composition, as its gates are. Owned; crosses the cold tier in the 'c'
+       record. */
+    char *cand_head;
+    /* The request the attacker's server answers in its world (solve_attacker_serve), by method and URL, and the base
+       source whose bytes it answers with, all NULL for a candidate no request carries: its search's link at its seed,
+       fixed as its gates are. Owned; crosses the cold tier in the 'c' record. */
+    char *cand_serve_method, *cand_serve_url, *cand_serve_src;
+    /* The write its route ends at, fixed at its seed; crosses the cold tier in the 'c' record. */
+    FlowCandWrite cand_write;
+    /* The re-fire (solve.c's solve_recipe_member) this candidate is a member of, as its queue index plus one, or 0:
+       a recipe's member is that re-fire whatever its payload carries, since a request finding's carries no
+       witness. Set by its seeding, carried by a fork, and crossing the cold tier in the 'c' record. */
+    int cand_refire;
+    /* Whether this re-fire member has left its recipe's path (solve.c's solve_refire_left), naming the divergence
+       rule's reason, or NULL. Static text; carried by a fork, and kept on a stub across the cold tier. */
+    const char *cand_refire_left;
     struct SourceCut **cuts; int cuts_n;
-    char **cut_due; int cut_due_n;
     struct SourceCut *standby_of;
     /* The routed records this flow's history delivered, each with its sender origin, its due point and its
        occurrence (the same record from the same origin delivered before it), owned; a fork copies it, and the cold
@@ -608,7 +716,6 @@ typedef struct Flow {
     struct SourceCutLog *deliv_log;
     struct SourceCutLog *hold;
     int hold_end, hold_on;
-
     /* Is this flow a driven orphan: one whose frame is a call of a function the page defined and nothing called
        (engine.c's engine_orphan_seed)? To the scheduler it is an ordinary flow. Its one consequence is that its
        work is not in its recipe: re-running the document never calls the function, so the recipe also carries a
@@ -643,29 +750,6 @@ typedef struct Flow {
        none yet for a resumed one, whose claim waits for member `orphan_claim_at` and advances as each call is
        built. */
     int orphan_claim_at;
-    /* The body a resumed drive's open claim was handed (engine.c's engine_orphan_route), held until the flow runs
-       out of work and builds its call; JS_UNDEFINED while the claim is open or none is. Owned. */
-    JSValue orphan_claim_fn;
-    /* The closures born on this flow's path whose body had not entered in its timeline, the first of each body
-       (engine.c's engine_orphan_hold): a nested declaration's closure dies with its enclosing call's frame, and
-       holding it lets a take hand it over with the cells that call computed. A list of immutable [closure, next,
-       page epoch at its birth] Arrays, JS_UNDEFINED when empty, shared by a fork's arms and rebuilt without bodies that have since entered
-       (engine_orphan_held_prune). Owned. */
-    JSValue orphan_held;
-    /* Those closures in the order a take hands them over (quickjs.h's JS_OrphanListExtend), read from the cells at an
-       ask and extended by the cells born since; shared by a fork's arms. `orphan_taker` is this path's place in it. An
-       ask makes either again from the cells alone, so a write drops both. Owned. */
-    JSOrphanList *orphan_list;
-    JSOrphanList *orphan_fresh;   /* a drive row's bodies born since its path last left one (`row_since`), likewise */
-    JSOrphanTaker *orphan_taker;
-    /* How many drives of this body's identity (solver/novelty.h's NOVELTY_DRIVE: quickjs's content locator)
-       were explored when this drive was seeded: the product's, from every other document and session of this
-       cluster, and this instance's own dispatched drives of it, a second compile of the same bytes included. A
-       term of the optimism denominator, `1/(1 + pulls + orphan_seen + ...)`, and part of the standing class's
-       identity, so members of one class read one denominator: explored code is lowered and never removed. Written
-       once, at the seed (flow_set_orphan_seen), before the drive is dispatched, and copied by a fork; 0 for every
-       flow that is not a seeded drive, a resumed one included (its own recorded drive is the drive it resumes). */
-    int64_t orphan_seen;
     /* Does this resumed drive still have a chain member whose call it has not built? Set by the cold tier's
        rebuild, or by engine_orphan_wait_seat on a seeded @S candidate, and cleared when the last member's call is
        built. A resumed session's heap holds the closure only
@@ -684,10 +768,95 @@ typedef struct Flow {
        holding the closure. A replay is handed each member the same way (engine.c's engine_claim_recorded). Copied
        with the chain and written per member by the 'o' record. */
     int orphan_seat_n;
-    /* The callee's declared formal parameter count, handed over by the take beside the function. Live state, not
-       part of the recipe, since it is a fact about the body this session compiled. Meaningful while `orphan_want`
-       is set (the call still to build). */
-    int orphan_argc;
+    /* The person's acts this path performs as recorded inputs (solver/act_replay.h). */
+    PersonPath person;
+    /* Has this flow a recorded path to stand on? 0 = fresh: decide_enter gives it an empty vector and every
+       branch is a new decision. 1 = it resumes from the blobs below: either a snapshot-forked sibling (a live
+       frame plus its chain) or a flow the cold tier rebuilt from a recipe (no frame, cursor 0, replaying its
+       arms from the first script). They are one state on purpose. */
+    int   started;
+    /* A candidate born on a route (flow_priced_take_route) holds the route's priced decisions before its replay
+       re-meets them: one past the highest slot the route held, 0 for none, below which a replayed slot may arrive
+       under the flow's last held slot. Fork-carried, and a cold-tier scalar (FLOW_RECORD_SCALARS). */
+    int   route_slots_end;
+    void *dec_blob;        /* suspended decision state while paused (decide_suspend) */
+    /* Routed cross-document deliveries this timeline has been handed and not yet made: each the record the
+       trusted zone routed here, paired with the sender's origin, which only that zone may stamp (SECURITY.md).
+       A delivery is a work item on the one frontier, attached to every live flow of the receiving document,
+       because the page's `message` listener lives in the delta of the flow that registered it; each flow
+       delivers under its own delta when it next steps, onto its own task queue.
+       A queue ordered by due point, not a slot: HTML §9.3.3 "Posting messages" queues a global task on the posted
+       message task source, so two posts are two tasks observed in arrival order, and a record arrives at its due
+       point (flow_queue_insert_due). Senders whose worlds contradict may not
+       share a timeline; that is a fork, asserted at the arrival (engine_route).
+       A JS Array of immutable [record, senderOrigin, due, sent] entries, so it parks (cold.c writes 'm' records) and a
+       fork shares the entries at one refcount each. JS_UNDEFINED on a flow with nothing to deliver. */
+    JSValue deliver_q;
+    /* Which sending timelines this receiving timeline is in. A cross-document message carries the sending flow's
+       world, and two arms of one sender branch carry contradicting vectors (world_vec_relate), so a timeline
+       that received both would be one neither sender was in. Recording it on the timeline makes the verdict
+       independent of whether the two arrive together or one after the other.
+       Each entry is an immutable [vector, taken, arm, at] row, `at` being the point the record was emitted at, in
+       the sender's clock (world.h's world_vec_relate):
+         - taken = 1: a world this timeline received at `at`; nothing contradicting that point may be received here.
+         - taken = 0: a world subtree this timeline foreclosed: it is the sibling minted where its parent took
+           `vector` at `at`, so a message at or under that point is the parent's.
+       `arm` (FlowCommitArm) says which mechanism minted the flow on the other side, which is what makes either
+       refusal safe; only the producer knows it, at the push. Not a work item: it is this flow's identity as a
+       receiver, carried by a fork and by the cold tier ('r' records). JS_UNDEFINED until a message arrives. */
+    JSValue deliver_world_q;
+    /* Cross-agent operations this instance was asked to perform: the record the asking instance wrote
+       (core/frame/remote_op.h) and the trusted zone's rendezvous token for the waiting flow. Shaped like
+       `deliver_q`, plus an answer: a document's state is its flows, so the record is attached to every live
+       flow and each answers under its own delta. A queue ordered by due point (flow_queue_insert_due), because
+       the asking side parks on each operation in turn, so a second arriving before the first started is an
+       ordinary second question, and an operation arrives at its due point.
+       An entry is consumed when the flow turns it into a program: the token moves to that row (`dyn_token`) and
+       the document is the row's `dyn_doc`. A JS Array of immutable [record, token, due, sent] entries, per flow because each
+       arm answers its own copy. JS_UNDEFINED on a flow with nothing outstanding. */
+    JSValue perform_q;
+    /* The cross-agent operations this path has taken, in take order, by record and never by token: an input of the
+       path, which its take lands in the decision record as an arrival slot keyed by the record (engine.c's
+       flow_perform) and the park writes as 'M' records. Entries below `op_done` this run has performed; a rebuild
+       by re-execution sets it to 0 and re-performs each where its slot stands. `op_state` (FlowOpState) says whom
+       each owes: a park's hand-back keeps an open entry as handed back, since its take is still the path's input,
+       and a same-session re-ask of its record attaches its token there (`op_token`, owned, NULL otherwise), which
+       the replay's re-take answers under. `op_at` is the reply clock each take stood at (engine_reply_clock), the
+       arrival's point on the path: a replay takes the entry once its clock has reached it, since question order
+       alone does not separate two boundaries no question stands between. `op_sent` is the asker's point each was
+       accepted at (engine_perform), which a re-take commits this timeline to. Owned, copied at a fork. */
+    char **op_log;
+    unsigned char *op_state;
+    char **op_token;
+    int64_t *op_at, *op_sent;
+    int op_log_n, op_done;
+    /* The questions this path held queued, untaken, when a park handed them back (engine_retract_span), by record and
+       in queue order: the zone's re-ask of one is this path's own question again, which engine_perform queues here
+       and on no path that never held it. The park writes them as 'M3' records. Owned, copied at a fork. */
+    char **op_back;
+    int op_back_n;
+    /* The inputs this path was handed (solver/journal.h), shared by the arms forked after each. */
+    Journal journal;
+    };
+    /* The bulk (flow_release_bulk). */
+    struct {
+    JSValue fn;            /* the function this flow re-drives (JS_UNDEFINED for a boot/session flow) */
+    char **cut_due; int cut_due_n;
+    /* The body a resumed drive's open claim was handed (engine.c's engine_orphan_route), held until the flow runs
+       out of work and builds its call; JS_UNDEFINED while the claim is open or none is. Owned. */
+    JSValue orphan_claim_fn;
+    /* The closures born on this flow's path whose body had not entered in its timeline, the first of each body
+       (engine.c's engine_orphan_hold): a nested declaration's closure dies with its enclosing call's frame, and
+       holding it lets a take hand it over with the cells that call computed. A list of immutable [closure, next,
+       page epoch at its birth] Arrays, JS_UNDEFINED when empty, shared by a fork's arms and rebuilt without bodies that have since entered
+       (engine_orphan_held_prune). Owned. */
+    JSValue orphan_held;
+    /* Those closures in the order a take hands them over (quickjs.h's JS_OrphanListExtend), read from the cells at an
+       ask and extended by the cells born since; shared by a fork's arms. `orphan_taker` is this path's place in it. An
+       ask makes either again from the cells alone, so a write drops both. Owned. */
+    JSOrphanList *orphan_list;
+    JSOrphanList *orphan_fresh;   /* a drive row's bodies born since its path last left one (`row_since`), likewise */
+    JSOrphanTaker *orphan_taker;
     /* The orphan take this flow rests inside (quickjs.h's JS_OrphanWalkNew), owned, NULL when none is open, with the
        function-object generation it began at and the path coordinate its world's reach was fed at
        (engine_clock_coord), which a stint does not move. Rebuilt by the next
@@ -697,322 +866,20 @@ typedef struct Flow {
     /* A walk that answered an ask and may have more to hand over, kept for the next one while the flow runs nothing
        (`orphan_walk_coord` is then where that ask left the path). Dropped with the resting one. */
     JSOrphanWalk *orphan_kept;
-    int64_t orphan_kept_epoch;
-    uint32_t orphan_walk_gen;
-    int64_t orphan_walk_coord;
     /* The listener act walk this flow rests inside (core/events/listener_act.h), owned, NULL when none is open:
        one resting between two stints, which flow_step resumes before anything else, or a done one recording that
        its realm's acts answered none at this boundary, which engine.c's engine_acts_offer consumes. Not copied to
        an arm, and released with the bulk (flow.c's flow_release_bulk). */
     struct ListenerActWalk *act_walk;
-    /* Is the first dispatch of a minted drive still to come? A drive is a frameless sibling whose own timeline
-       begins at that dispatch (engine.c's engine_drive_dispatch), which builds its call and performs a typing
-       act once its substitution is installed, before the call's first opcode, and clears the flag. No fork is
-       taken of a flow before it. `call_pos` is the minted member's chain position, which names its unknowns. */
-    int dispatch_due;
-    int call_pos;
-    /* The modelled user acts performed on this flow (engine.c's engine_user_scroll and
-       engine_close_request_fork), each an envelope step (malloc'd) beside the number of drive members called
-       before it, in performance order. Copied by a fork, owned. A resumed flow re-performs each at the rung its
-       replay re-reaches, so none is cold-tier state. `user_act_attacker[i]` marks an act the attacker performs
-       (loading the page again) rather than one the tool performs for the victim. */
-    char **user_acts;
-    int   *user_act_at;
-    unsigned char *user_act_attacker;
-    int    user_acts_n;
-    /* The acts this path performed that its recipe states as `A` entries (solver/act_record.h), in performed
-       order: the person's, as the window relayed them, and the tool's for the victim. Copied by a fork, owned. A
-       rebuild drops them, since its replay records each again at the rung it re-reaches. */
-    struct FlowAct *recipe_acts;
-    int             recipe_acts_n;
-    PersonGestures  gestures;   /* the person's of them as an act list states them, in an exploring session; owned the same way */
-    /* The person's acts this path performs as recorded inputs (solver/act_replay.h). */
-    PersonPath person;
-    /* solver/act_replay.c's reading of this path's reply trail for relayed act `act_seen_for - 1` (0 for none): the
-       trail head it read last, the record id it read last, and the observed replies matching the act's due input
-       it counted, and the park the last one it needs answered. A cache over the path: zero in a new flow and reset by
-       a rebuild, whose trail is read afresh. */
-    const struct ReplyTrailRow *act_seen_row;
-    uint64_t act_seen_last;
-    int64_t  act_seen_slot;
-    int      act_seen_n, act_seen_for;
-    /* The acts another party performs this flow has been asked about since its page code last ran, whichever arm
-       it took (engine.c's engine_user_scroll and engine_listener_act), each a key naming the act (malloc'd);
-       copied by a fork, owned, and released when page code runs (flow_acts_asked_release), since what an act
-       reaches is a function of the state that code writes. */
-    char **acts_asked;
-    int    acts_asked_n;
-    /* The pages the attacker's page may open next (solver/state_chain.h), by their numbers there: each uses a piece of
-       state this path stored an attacker's input in since it was last asked about that page. Copied by a fork, owned. */
-    int   *readers_owed;
-    int    readers_owed_n;
-    /* How many times this flow's page code has begun to run on its path (a job, or a program's resume), copied by
-       a fork: an orphan take marks the body it hands over at this epoch (quickjs.h's JS_OrphanWalkNew), so a body
-       is handed over once per task boundary, and again at a later one once that code has written state the body
-       may read, as an act is offered again (`acts_asked`). */
-    int64_t page_epoch;
-    /* What a walk of the heap for uncalled bodies (engine_orphan_seed) can find that this path's list does not hold
-       comes only of a closure the path makes and of a first run of a body that declares functions. `orphan_news`
-       counts both, and `orphan_walked` is one more than its value at the last walk that found nothing, 0 for none: a
-       path with no news since walks no more. */
-    int64_t orphan_news, orphan_walked;
-    /* A drive row: the world as it stood at one task boundary, kept to make the drives that boundary offers, one each
-       time the order picks it (FLOW_ROW_*, 0 for a world that runs). The world that left it goes on without them, so
-       a page's own run waits for no drive, and a drive exists only once it is to run. A row runs no page code and
-       lands no answer. Its two kinds of choice take turns while it holds both, which is a function of its path. It
-       ranks as a drive explored once for every FLOW_ROW_WAITING drives that stand made and undispatched, so the order
-       has a few drives to choose from, each at its own rank, and no more are made while those wait.
-       `page_units`: the programs and calls that ended on this path and the jobs that began, a count no rest moves,
-       since a replay leaves its rows where its record did (`page_epoch` counts a program's resumes, which the
-       schedule places). `row_acts_at` and `row_seeds_at`: that count, plus one, where this path last left its acts
-       and its bodies to a row, 0 for none; `row_news_at`: its `orphan_news` at the latter; `row_since`: a row's, the
-       `row_news_at` before its own, which its fresh bodies are born past. */
-    int row;
-    int64_t page_units, row_acts_at, row_seeds_at, row_news_at, row_since;
-
-    /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
-       writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a
-       continuation on a written flow is replayed next session; one on an unwritten flow is dropped), and
-       cold_park_flow sets it and refuses a flow that already carries it. */
-    int paged;
-    /* Did the session's park leave this member out, for the store's room (cold_park_set_room)? */
-    bool park_left;
-    /* Has flow_release_bulk run? Set once, by the pager's sale or by flow_release, which then releases only the
-       remainder. */
-    int bulk_released;
-    /* Is this member cold-resident: sold under memory pressure (flow_sale_begin to flow_sale_end) and standing in
-       the registry as a stub? A stub keeps its family, its site standing and its own operands, so the order still
-       ranks it, and its recipe: the decision blob, the candidate, drive and commitment fields, the routed records
-       it has not delivered, the log of those it has, and its reply trail. What a replay of that recipe re-derives
-       is given back, and its register holds only stand-ins for the parks the host can still answer
-       (pending_stand_ins), and an unwritten one's also the answers its trail has not rowed (pending_stand_ins_take). It is out of the host-owed list and out of the pager's tail, so no query sells it.
-       A stub whose sale wrote it (`sold`) keeps its host-owed mark and stands on the written list; while it is not
-       host-owed it stands in the order's index in a class of its own (FlowIxTreap's `stub`), so the pick reads it
-       as it reads a resident member, and its pick restores it in place (engine.c). An unwritten stub stands in the
-       index in a stub class too, and its pick rebuilds it from its recipe (engine.c's engine_sale_rebuild). */
-    int cold;
-    FlowSold *sold;
-    /* Is the fork assembling this sibling (flow_assembly_begin to flow_assembly_end)? It is then out of the order's
-       index and the host-owed list, so no sale can pick it while its fields are being written. */
-    int assembling;
-#if APICLIENT_DEV
-    /* What cold_park_flow reads, as flow_release_bulk found it (flow_park_reads_unchanged). */
-    FlowParkReads bulk_reads;
-#endif
-    /* Is this flow a timeline that does not exist: one waiting at a cross-instance read no peer timeline will
-       answer (engine.c's FLOW_STEP_RETIRED arm sets it)? Its work items belong to no timeline, so flow_release
-       frees them as it frees a paged flow's. */
-    int retired;
-    /* Has this candidate's delivery contradicted an arm its recorded path took (decide.c's dec_replay)? Its
-       timeline does not exist from that branch on: the preempt policy parks it at the arm's first dispatch and
-       its next step retires it by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
-    int delivery_contradicted;
-    /* Has this candidate emitted the measurement its search asked of it at its own write (solve.c's
-       candidate_measured), or has a run of its verification observed the request (witness_verify_over)? That output proves it done: the preempt policy parks it and its next step retires it
-       by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
-    int cand_measured;
-
-    /* Has this flow told the scheduler it can make no progress? A flow answers FLOW_STEP_OWED when all it has
-       left belongs to the host (an unanswered fetch, a document script whose text has not arrived, an
-       unresolved synchronous cross-instance read), and it must not get the thread again until something could
-       have changed. Recorded per flow, because the WFQ re-picks the same top flow and a count of consecutive owed
-       answers would declare the frontier stalled while runnable siblings were never asked. Cleared only by an
-       event on this member's own register or timeline (flow_clear_host_owed, flow_wake_owed_holding). */
-    unsigned char owed;
-    /* The moment of this timeline's clock, in milliseconds, whose timer or frame it waits for while it is host-owed
-       in an instance whose clock is paced (engine.h's engine_pace_clock); 0 while it waits for no moment. Written at
-       the rest and read by the host after the step, so it is no path state. */
-    double paced_until;
-
-    /* Does this member owe the host an image of its own world? Each flow is a distinct appearance of the
-       document, and its pixels exist only while it is switched in with its deltas applied, so the host asks for
-       the moment instead of rendering whichever timeline is standing at a slice boundary (main.c's `qjs_paint`).
-       A plain flag laid deliberately, by the frontier walk or by the mint. With the
-       every-world mode on, flow_new marks a newborn; a fork never inherits it (`reclaim_calloc` zeroes a Flow).
-       The marked set grows with the frontier, which is the point; nothing waits for an ask to close, since a
-       mark is spent at its member's end or at any yield it stands for, so the cost is one return per member.
-       It decides nothing about the order: the scheduler hands the thread back only when its own pick has put
-       that member in front, so it cannot forge a ranking record (flow_switch_in writes one). */
-    int   paint_owed;
-
-    /* Has this flow a recorded path to stand on? 0 = fresh: decide_enter gives it an empty vector and every
-       branch is a new decision. 1 = it resumes from the blobs below: either a snapshot-forked sibling (a live
-       frame plus its chain) or a flow the cold tier rebuilt from a recipe (no frame, cursor 0, replaying its
-       arms from the first script). They are one state on purpose. */
-    int   started;
-    /* Which arm of flow_step this member last returned through (solver/step_unit.h owns the list). The scheduler
-       stamps it at the one point every step converges on. A pure record, read by the `@COLD` histogram and the
-       seamless-stretch aborts; `STEP_UNIT_NONE` on a calloc'd member, the true answer for a flow never stepped.
-       Not parked: it describes a step this session took. */
-    StepUnit step_unit;
     /* The agents this flow runs, one execution context stack each (ECMA-262 §9.6 Agents), and the one the
      * scheduler selected at the flow's last rest point (flow_select_agent). Owned; never empty. Read and write
      * the selected agent's base through flow_frame(f). */
     FlowAgent *agents;
     int n_agents;
-    int cur_agent;
-    int agent_rest;   /* the path has given the selected agent a quantum inside its unit, so the next step's start may
-                         select another (flow_agent_next) */
-    /* Whether this flow stands inside the compile of the row at `script_i`: a stint of it ran in this flow and
-     * left the compile parked. The compile itself (its parse, then its code generation) rests on the row's body
-     * and is advanced by every world standing at the row (solver/dyn_body.h's dyn_body_compile_stint), so the
-     * flow holds only this mark. While it stands the row's program has not started, `frame` is NULL, the cursor
-     * has not moved, and the flow is inside HTML §8.1.4.3 Creating scripts' task (flow_stack_empty).
-     * Not cold-tier state: a recipe replays the document and reaches the row again. A fork never carries it,
-     * because a branch is taken by running bytecode; asserted where a sibling is built. */
-    int in_compile;
-    /* Is that frame the row's program, or the report the row's program owes? HTML §8.1.4.4 "Calling scripts",
-     * run a classic script step 8's third bullet reports an abrupt completion before step 8.3.2's clean up, so
-     * the report is the flow's next work and takes the vacated frame slot as a continuation of the same row.
-     * While set, `script_i` still names the script that threw, and the program's completion belongs to the
-     * report's: the cursor advances once (advancing at the throw would skip the next script), §4.12.1.1
-     * "Processing model" restores `document.currentScript` after the report (an `error` listener reads the
-     * throwing element), and a report frame that throws is an engine defect (§8.1.4.6 step 6's
-     * error-reporting-mode flag). JS_FlowIsCall cannot answer it, since a driven orphan also holds a call root.
-     * An inline `importmap` row's registration frame (core/loader/import_map.h's import_map_register_flow) is
-     * the row's remaining work in the same way, and reports its own error to rethrow. FLOW_REPORTING_LOAD is
-     * the frame after either: §4.12.1.1 "execute the script element" step 8's `load` at an element whose
-     * script came from an external file (core/html/html_script.h's html_script_load_flow); FLOW_REPORTING_ERROR is
-     * step 4's `error` at an element whose result is null (html_script_error_flow), and
-     * FLOW_REPORTING_JAVASCRIPT_NAV a `javascript:` navigation's checks, whose completion decides the row's program.
-     * Carried by a fork; not cold-tier state (a replay throws and owes the report again). */
-    int   reporting;
-    /* The module arm of the row at `script_i` (FLOW_MODULE_RUN_*): its evaluation runs as this flow's jobs, so the
-     * row has no frame while it stands, and the cursor stays on the row until step 8. Raised at the row's start;
-     * RETURNED by engine.c's engine_module_evaluated (16.2.1.6.1.3 Evaluate ( ) returned) or by the rejection of a
-     * graph that never reached Evaluate. Carried by a fork, so an arm forked inside a module body finishes the row. */
-    int   module_run;
-    /* Is this flow's live frame a modelled close request's task (HTML §6.10.1 "Close requests")? Asked for
-     * `reporting`'s reason: the frame is a call root, so JS_FlowIsCall cannot tell it from an orphan's call or a
-     * report. Its throw is an engine defect (a close action never throws, and DOM §2.9's inner invoke step 2.13
-     * catches a listener's), and its normal completion is a value that has to be read.
-     * Carried by a fork; not cold-tier state (a replay re-reaches its own exhaustion). */
-    int   close_req;
-    /* Is this flow's live frame the compile of an inline handler for an act (engine_listener_act)? It runs none of the
-     * page's code, so the acts this timeline was asked stay asked. Not carried by a fork, which such a frame never
-     * makes, and no cold-tier state. */
-    int   handler_compile;
-    /* Whether this timeline was asked the close request (engine_close_request_fork) and nothing since can change
-     * its answer: raised on both arms at the ask, released when page code runs (a resumed frame other than the
-     * request's, or a job), since only page code can establish a watcher or change a member's get enabled state,
-     * and released by the request's task on every exit but HTML §6.10.1's step 9, "Otherwise, there was nothing
-     * watching for a close request", so a flow that closed something is asked again (§6.10.2's process close
-     * watchers takes one group at a time). Carried by a fork and by the cold record (FLOW_RECORD_SCALARS). */
-    int   close_req_asked;
-    /* Has this flow changed state that survives a load (engine_note_persistent_write) since the load-again act
-     * was last asked? The act's precondition, cleared on both of its arms when it is asked. Carried by a fork;
-     * not cold-tier state (a replay re-performs the writes). */
-    int   persist_wrote;
-    /* Has this flow's path rested on something nothing observed? It is the derived/forced discriminator a
-     * request this flow builds must declare: the value's bytes are the same either way, so the fact is recorded
-     * where it happens. It is the contradiction, not the fork: forced execution forks both arms of nearly every
-     * branch, while this marks an arm the concrete example disagrees with (an example-less branch marks nothing).
-     * Two writers. flow_mark_forced_arm marks the running flow, reached by these acts:
-     *   - a branch whose arm the concrete example contradicts (solver/decide.c);
-     *   - a request the trusted zone declined, whose failure arm runs the page's `catch` over an outcome nobody
-     *     sent (solver/engine.c's flow_decline_fork);
-     *   - a witness verification delivering the value a pin chose (solver/concolic.c's concolic_deliver).
-     * flow_take_peer_marks copies another instance's flow's marks. A new producer is a line in this list, not a
-     * second bit. Monotone, never a weight term, fork-carried (flow_fork_inherit asserts it); not cold-tier
-     * state, since a resumed flow re-observes each contradiction as its replay re-reaches it. */
-    int   path_forced;
-    /* Which producer set `path_forced` first (FlowForcedBy), and for a branch the class of its subject's root: an
-     * observation for the pick ledger, which reads what a member's forcing rests on beside its price. Written with
-     * the mark's first write, carried with it, read by no weight. FLOW_FORCED_NONE while the mark is clear. */
-    int   forced_by;
-    /* Whether this path took a decision the page is not known to take when an attacker visits it, that no priced slot
-       (`assumed_slots`, `env_slots`) states, as FlowSupposed bits. Own: an arm over neither an attacker's source nor a
-       priced subject that no observation picked (solver/decide.c), or a request nobody sent gone on over
-       (solver/engine.c). Peer: a message or operation taken from another instance's flow whose own path was forced or
-       this tool's act. An arm over an attacker's source raises `path_forced` alone, since the attacker chooses the
-       value, and how this document was navigated to raises nothing, since an attacker opens its address itself.
-       Read by attack_reaches (solver/attack.h); monotone and fork-carried, not cold-tier state, as `path_forced`.
-       Named residual. Not covered: a peer's act whose path an attacker does reach, which this counts as supposed. Next
-       diff builds: this mark and the peer's acts as words of the marks token (engine.c's flow_marks_token). Absence
-       shows as: a sink a clicked frame's message reaches, kept as a search that states a `peer`. */
-    int   path_supposed;
-    /* Whether this path pinned a value the fork chose rather than an example: a separate fact answering a
-     * different question. `path_forced` says what a reply is worth; this says whether an address composed
-     * afterwards may rest on bytes this engine chose, which decides whether fetching it may be spent. Set where
-     * decide.c pins a source (concretize-on-pin) on the holding arm of an equality whose example contradicts
-     * that arm or does not exist (REAL_ARM_UNOBSERVED: `location.hash`, server state read as a bare
-     * identifier), where a witness verification delivers a pinned value (solver/concolic.c's
-     * concolic_deliver), and where a source's string domain files the example it proposed
-     * (concolic_propose_step).
-     * It is not nested inside `path_forced`. A pin on an unobserved arm leaves the grade `derived`, since every
-     * value is computed from inputs and the pinned one is a literal the page's own equality spelled, so the
-     * pair (derived, pinned) is an offerable example whose request the person must widen to fire.
-     * It cannot be read off the address: `pin_mint` (solver/concolic.c) returns a bare primitive and the
-     * engine asks `concolic_add_hook` only of an unknown operand, so a URL built from a pinned value is a
-     * plain string; recovering the link would need a taint tracker. Monotone, fork-carried, never a weight
-     * term. */
-    int   path_pinned;
-    /* Marks taken from another instance's flow: the navigation that produced this flow's document
-       (engine_set_arrival), or the sending flow of a routed delivery or operation this timeline took (engine.c's
-       deliver_take_marks). `path_peer_driven`: that flow was this tool's act, so flow_path_driven reads it beside
-       `orphan` and `cand_src`. `path_peer_pinned`: that flow's path rested on a pin held in the other instance's
-       store, apart from `path_pinned`, whose pin this instance holds; flow_path_pinned answers either. Written
-       by flow_take_peer_marks alone; monotone, fork-carried, not cold-tier state. */
-    int   path_peer_driven;
-    int   path_peer_pinned;
-    /* The assumed application state this path rests on (decide.c's dec_subject_assumed): the decision slots whose arm
-       took an absent global, member, stored key or cookie as present against its example (ascending slot indices,
-       malloc'd and owned). Their count is flow_assumed, a weight term. Fork-carried; not cold-tier state, since a
-       resumed flow's replay re-reaches each slot. Each `*_names` array is its count's names, index for index: the
-       root a slot's subject names (flow_priced_name interns it, so the arrays are owned and the strings are not).
-       They are what a record states (flow_priced_each) and no weight reads them. */
-    int  *assumed_slots;
-    const char **assumed_slot_names;
-    int   assumed_slots_n;
-    /* The decision slots whose arm went against the example of an environment unknown (decide.c's
-       dec_subject_environment), in `assumed_slots`' form; their count is flow_against_env, priced as an
-       assumption is. Fork-carried, not cold-tier state, for the same reason. */
-    int  *env_slots;
-    const char **env_slot_names;
-    int   env_slots_n;
-    /* The path's priced decisions as a set of the assumption log (flow_priced_log), over the first `slots` and `env`
-       of the two lists above; a decision that lands under one it holds makes it over the empty prefix. `orders` is how
-       many of `env_slots`' first are known to be orders (flow_against_env_chosen). A cache over the lists,
-       fork-carried with them. */
-    struct { int set, slots, env, orders; } priced_log;
-    /* A candidate born on a route (flow_priced_take_route) holds the route's priced decisions before its replay
-       re-meets them: one past the highest slot the route held, 0 for none, below which a replayed slot may arrive
-       under the flow's last held slot. Fork-carried, and a cold-tier scalar (FLOW_RECORD_SCALARS). */
-    int   route_slots_end;
     /* The document's load stage is not here: a flow reaches several Documents in its agent cluster and each has
        its own readiness, so it lives on each Document (document.c's readiness slot), isolated per flow by the
        COW delta. */
     int   script_i;        /* position in this flow's one program sequence: a row of `dyn`, on [0, dyn_n) */
-    /* One sequence and one address space: the document's own scripts are seeded as rows of `dyn` at creation
-       (flow_set_seed_hook), and every row takes the tail (engine.c's engine_queue_into). A position may be a script whose source has not arrived (engine.c's DYN_SCRIPT_SRC row
-       holding the address), and the flow stops at it, which gives every document §4.12.1.1's order rather than
-       reply order; one host fetch answers every flow parked on the address (engine_provide).
-       Stopping at a row does not start its fetch: §4.12.1.1 "Processing model" step 33 fetches when the element
-       is prepared, and step 35 only decides where the result executes. Every row owes its request from creation
-       (engine.c's engine_queue_into); the cursor decides only which program runs. */
-    /* The highest script index this flow has compiled, so that compiling one twice can be caught. A flow runs
-       each program in its sequence once and a preempted flow resumes its suspended frame; recompiling would
-       re-execute side effects against a delta that already holds them. */
-    int   last_compiled;   /* -1 until the flow compiles its first program */
-    /* The `dyn_id` of the row whose HTML §13.2.7's execute the deferred scripts step 1.1 spin of the event loop has run, so the row's own
-       continuation is not spun again; 0 names no row. A fork carries it; a replay re-derives it. */
-    uint64_t spin_row;
-    /* How many arrivals this timeline has recorded as landed (decide_arrival_landed): `pc.replies_taken`, or one
-       more while the next reply has landed and a deadline its race put first runs before the delivery. A fork
-       carries it; a replay re-derives it. */
-    uint32_t replies_landed;
-    /* The entries of its register that landed on this path (pending_land_due), which names the point among them where
-       the path took an act of another party (solver/act_replay.h). A fork carries it; a replay re-derives it. */
-    uint32_t answers_landed;
-    /* How many timers stood in the maps of active timers when this timeline's last step ended (the timer
-       component's count through engine_set_timer_active_hook), or -1 while no step of it has ended in this
-       session. A fork carries the parent's reading, which the arm's own first step replaces. */
-    int timers_at_step_end;
-    /* The unit this timeline is in: a work-clock stamp (flow_work_seq_next) minted when a job or a task of the
-       ladder begins and kept across that unit's resumptions, so two equal readings are one run-to-completion
-       stretch with no await, yield or task boundary between them (quickjs.h's JSConcolicHooks.unit_seq). A fork
-       carries it: the arm continues the parent's unit. */
-    uint64_t unit_seq;
     /* This flow's own program rows (a lazily loaded chunk, a queued document script), or, while the row's kind
        is DYN_SCRIPT_SRC, the address of a script whose source has not arrived: one column, because it is one
        queue. The row is this flow's; the bytes are not. Source text is fixed once decoded, so every timeline
@@ -1104,7 +971,6 @@ typedef struct Flow {
     void *dom_base;        /* the shared immutable base-segment chain below the head (dom_cow_fork): a snapshot-
                               forked sibling references the parent's O(N) DOM delta in O(1). NULL until a fork,
                               and NULL while switched in, when dom_cow holds it. */
-    void *dec_blob;        /* suspended decision state while paused (decide_suspend) */
     void *pin_blob;        /* suspended pin state while paused (concolic_pins_suspend) */
     /* This flow's own live fetches and the synchronous requests it is blocked on, resolved when its scripts and
        microtasks stall. A JS Array of plain records (solver/pending.h), because it must park to the cold tier,
@@ -1119,61 +985,300 @@ typedef struct Flow {
        The flow owns the references: each continuation is kept alive by a reference its park took and only its
        resume returns, so a flow torn down or paged out returns them via JS_FreeParkedFlows at flow_release. */
     void *parked;
-    /* Routed cross-document deliveries this timeline has been handed and not yet made: each the record the
-       trusted zone routed here, paired with the sender's origin, which only that zone may stamp (SECURITY.md).
-       A delivery is a work item on the one frontier, attached to every live flow of the receiving document,
-       because the page's `message` listener lives in the delta of the flow that registered it; each flow
-       delivers under its own delta when it next steps, onto its own task queue.
-       A queue ordered by due point, not a slot: HTML §9.3.3 "Posting messages" queues a global task on the posted
-       message task source, so two posts are two tasks observed in arrival order, and a record arrives at its due
-       point (flow_queue_insert_due). Senders whose worlds contradict may not
-       share a timeline; that is a fork, asserted at the arrival (engine_route).
-       A JS Array of immutable [record, senderOrigin, due, sent] entries, so it parks (cold.c writes 'm' records) and a
-       fork shares the entries at one refcount each. JS_UNDEFINED on a flow with nothing to deliver. */
-    JSValue deliver_q;
-    /* Which sending timelines this receiving timeline is in. A cross-document message carries the sending flow's
-       world, and two arms of one sender branch carry contradicting vectors (world_vec_relate), so a timeline
-       that received both would be one neither sender was in. Recording it on the timeline makes the verdict
-       independent of whether the two arrive together or one after the other.
-       Each entry is an immutable [vector, taken, arm, at] row, `at` being the point the record was emitted at, in
-       the sender's clock (world.h's world_vec_relate):
-         - taken = 1: a world this timeline received at `at`; nothing contradicting that point may be received here.
-         - taken = 0: a world subtree this timeline foreclosed: it is the sibling minted where its parent took
-           `vector` at `at`, so a message at or under that point is the parent's.
-       `arm` (FlowCommitArm) says which mechanism minted the flow on the other side, which is what makes either
-       refusal safe; only the producer knows it, at the push. Not a work item: it is this flow's identity as a
-       receiver, carried by a fork and by the cold tier ('r' records). JS_UNDEFINED until a message arrives. */
-    JSValue deliver_world_q;
-    /* Cross-agent operations this instance was asked to perform: the record the asking instance wrote
-       (core/frame/remote_op.h) and the trusted zone's rendezvous token for the waiting flow. Shaped like
-       `deliver_q`, plus an answer: a document's state is its flows, so the record is attached to every live
-       flow and each answers under its own delta. A queue ordered by due point (flow_queue_insert_due), because
-       the asking side parks on each operation in turn, so a second arriving before the first started is an
-       ordinary second question, and an operation arrives at its due point.
-       An entry is consumed when the flow turns it into a program: the token moves to that row (`dyn_token`) and
-       the document is the row's `dyn_doc`. A JS Array of immutable [record, token, due, sent] entries, per flow because each
-       arm answers its own copy. JS_UNDEFINED on a flow with nothing outstanding. */
-    JSValue perform_q;
-    /* The cross-agent operations this path has taken, in take order, by record and never by token: an input of the
-       path, which its take lands in the decision record as an arrival slot keyed by the record (engine.c's
-       flow_perform) and the park writes as 'M' records. Entries below `op_done` this run has performed; a rebuild
-       by re-execution sets it to 0 and re-performs each where its slot stands. `op_state` (FlowOpState) says whom
-       each owes: a park's hand-back keeps an open entry as handed back, since its take is still the path's input,
-       and a same-session re-ask of its record attaches its token there (`op_token`, owned, NULL otherwise), which
-       the replay's re-take answers under. `op_at` is the reply clock each take stood at (engine_reply_clock), the
-       arrival's point on the path: a replay takes the entry once its clock has reached it, since question order
-       alone does not separate two boundaries no question stands between. `op_sent` is the asker's point each was
-       accepted at (engine_perform), which a re-take commits this timeline to. Owned, copied at a fork. */
-    char **op_log;
-    unsigned char *op_state;
-    char **op_token;
-    int64_t *op_at, *op_sent;
-    int op_log_n, op_done;
-    /* The questions this path held queued, untaken, when a park handed them back (engine_retract_span), by record and
-       in queue order: the zone's re-ask of one is this path's own question again, which engine_perform queues here
-       and on no path that never held it. The park writes them as 'M3' records. Owned, copied at a fork. */
-    char **op_back;
-    int op_back_n;
+    /* The layout this flow keeps between two steps (core/layout/layout_job.h), owned; NULL while it keeps none or a
+       step holds it. An arm starts with none. */
+    struct LayoutJob *layout;
+    };
+    /* The path, last in the record: flow.c's flow_path_restart empties it from `path_at` to the end. */
+    struct {
+    char path_at[0];
+    /* How many of the journal's joins this path has taken (engine.c's flow_join_take), the oldest first. */
+    int joins_taken;
+    /* Units of work completed on this flow's prefix: an observation the census publishes (`visMin`/`visMax`,
+       how deep a lineage has run), read by no weight term. flow_credit_visit, its only raiser, credits one when a
+       step leaves the flow between units, holding neither a program nor a parked continuation (HTML §8.1.4.4
+       "Calling scripts", clean up after running script). Inherited at a fork, zero at an arrival, never reset. */
+    int64_t visits;
+    /* The path's counters (FlowPathCounters): its coordinate, its framed work and next rest, and its stand
+       series. Never a weight term. */
+    FlowPathCounters pc;
+    /* Which state of the style sheets the path stands in (flow_running_sheets): 0 for the baseline's, and a number no other
+       write gave from its last write on. An arm inherits its parent's; a member the cold tier restores takes a new one. */
+    uint64_t sheets_state;
+    /* How many address parks the path has made: the next park's slot is this plus one (engine.c's
+       pending_park_request). Inherited at a fork. */
+    int64_t park_slots;
+    /* Per-flow because a candidate is preempted and resumed among other flows, so a global would record another
+       flow's marker or leave the substitution live for the next one. They swap with the flow. */
+    /* solve_flow_begin re-derives `cand_verifying` from `cand_src` at every switch-in. What the candidate's own
+       writes said (`cand_eval_owned`, `cand_at_write`, `cand_escaped`, `cand_markup_exec`) crosses with a same-build
+       snapshot (FLOW_RECORD_SCALARS), and a rebuilt candidate re-runs the writes. */
+    /* Whether the last write this flow handed its marker to was an eval write candidate_write admitted, whose
+       code the engine runs in place: js_x9's verdict for code no oracle queued (solve.c). Carried by a fork. */
+    int cand_eval_owned;
+    /* The URL parses (URL §4.4 URL parsing's basic URL parser) whose input held this candidate's payload, in the
+       order they ran, three owned strings each in `cand_parse`: the base's serialization, the input, and the
+       result's serialization (solve.c's solve_url_parsed). Carried by a fork; a rebuilt candidate re-runs the
+       parses. */
+    char **cand_parse;
+    int cand_parse_n;
+    /* This candidate's code has stood at a write of its search's call path (solve.c's cand_note_write), whatever
+       its bytes there: decide.c's route-end test (solve_candidate_short_of_write) no longer applies. Carried by a
+       fork; a rebuilt candidate re-runs the write. */
+    int cand_at_write;
+    /* Its breakout stood in an executable position at a write its search owns (solve.c's candidate_wrote), so the
+       code that write queued is still to run and no later write retires it. Carried by a fork; a rebuilt candidate
+       re-runs the write. */
+    int cand_escaped;
+    /* A write its own search's detection stood at handed this candidate's markup to a parse that makes an event
+       handler holding its witness (solve.c's html_escape_rung): only then is a markup handler posting the witness
+       this search's fire, since the same bytes reach every write the page derives from the root. Carried by a
+       fork; a rebuilt candidate re-runs the write. */
+    int cand_markup_exec;
+    /* Time-travel points (solver/source_cut.h). `src_read` holds the declared attacker sources this flow's
+       history has read, owned; a fork copies it and a replay re-derives it by reading again. `cuts` holds one
+       reference to each snapshot of this history standing before the first read of a source; only a member that
+       can still open a search carries them. `cut_due` holds the sources a read is parked to cut before
+       (source_cut_ask), owned, NULL between asks. `standby_of` is set on the snapshot member itself, which is
+       held out of the pick (flow_set_held) and never runs; the cut owns the member. */
+    char **src_read; int src_read_n;
+    /* The callee's declared formal parameter count, handed over by the take beside the function. Live state, not
+       part of the recipe, since it is a fact about the body this session compiled. Meaningful while `orphan_want`
+       is set (the call still to build). */
+    int orphan_argc;
+    int64_t orphan_kept_epoch;
+    uint32_t orphan_walk_gen;
+    int64_t orphan_walk_coord;
+    /* Is the first dispatch of a minted drive still to come? A drive is a frameless sibling whose own timeline
+       begins at that dispatch (engine.c's engine_drive_dispatch), which builds its call and performs a typing
+       act once its substitution is installed, before the call's first opcode, and clears the flag. No fork is
+       taken of a flow before it. `call_pos` is the minted member's chain position, which names its unknowns. */
+    int dispatch_due;
+    int call_pos;
+    /* The modelled user acts performed on this flow (engine.c's engine_user_scroll and
+       engine_close_request_fork), each an envelope step (malloc'd) beside the number of drive members called
+       before it, in performance order. Copied by a fork, owned. A resumed flow re-performs each at the rung its
+       replay re-reaches, so none is cold-tier state. `user_act_attacker[i]` marks an act the attacker performs
+       (loading the page again) rather than one the tool performs for the victim. */
+    char **user_acts;
+    int   *user_act_at;
+    unsigned char *user_act_attacker;
+    int    user_acts_n;
+    /* The acts this path performed that its recipe states as `A` entries (solver/act_record.h), in performed
+       order: the person's, as the window relayed them, and the tool's for the victim. Copied by a fork, owned. A
+       rebuild drops them, since its replay records each again at the rung it re-reaches. */
+    struct FlowAct *recipe_acts;
+    int             recipe_acts_n;
+    PersonGestures  gestures;   /* the person's of them as an act list states them, in an exploring session; owned the same way */
+    /* solver/act_replay.c's reading of this path's reply trail for relayed act `act_seen_for - 1` (0 for none): the
+       trail head it read last, the record id it read last, and the observed replies matching the act's due input
+       it counted, and the park the last one it needs answered. A cache over the path: zero in a new flow and reset by
+       a rebuild, whose trail is read afresh. */
+    const struct ReplyTrailRow *act_seen_row;
+    uint64_t act_seen_last;
+    int64_t  act_seen_slot;
+    int      act_seen_n, act_seen_for;
+    /* The acts another party performs this flow has been asked about since its page code last ran, whichever arm
+       it took (engine.c's engine_user_scroll and engine_listener_act), each a key naming the act (malloc'd);
+       copied by a fork, owned, and released when page code runs (flow_acts_asked_release), since what an act
+       reaches is a function of the state that code writes. */
+    char **acts_asked;
+    int    acts_asked_n;
+    /* The pages the attacker's page may open next (solver/state_chain.h), by their numbers there: each uses a piece of
+       state this path stored an attacker's input in since it was last asked about that page. Copied by a fork, owned. */
+    int   *readers_owed;
+    int    readers_owed_n;
+    /* How many times this flow's page code has begun to run on its path (a job, or a program's resume), copied by
+       a fork: an orphan take marks the body it hands over at this epoch (quickjs.h's JS_OrphanWalkNew), so a body
+       is handed over once per task boundary, and again at a later one once that code has written state the body
+       may read, as an act is offered again (`acts_asked`). */
+    int64_t page_epoch;
+    /* What a walk of the heap for uncalled bodies (engine_orphan_seed) can find that this path's list does not hold
+       comes only of a closure the path makes and of a first run of a body that declares functions. `orphan_news`
+       counts both, and `orphan_walked` is one more than its value at the last walk that found nothing, 0 for none: a
+       path with no news since walks no more. */
+    int64_t orphan_news, orphan_walked;
+    /* A drive row: the world as it stood at one task boundary, kept to make the drives that boundary offers, one each
+       time the order picks it (FLOW_ROW_*, 0 for a world that runs). The world that left it goes on without them, so
+       a page's own run waits for no drive, and a drive exists only once it is to run. A row runs no page code and
+       lands no answer. Its two kinds of choice take turns while it holds both, which is a function of its path. It
+       ranks as a drive explored once for every FLOW_ROW_WAITING drives that stand made and undispatched, so the order
+       has a few drives to choose from, each at its own rank, and no more are made while those wait.
+       `page_units`: the programs and calls that ended on this path and the jobs that began, a count no rest moves,
+       since a replay leaves its rows where its record did (`page_epoch` counts a program's resumes, which the
+       schedule places). `row_acts_at` and `row_seeds_at`: that count, plus one, where this path last left its acts
+       and its bodies to a row, 0 for none; `row_news_at`: its `orphan_news` at the latter; `row_since`: a row's, the
+       `row_news_at` before its own, which its fresh bodies are born past. */
+    int row;
+    int64_t page_units, row_acts_at, row_seeds_at, row_news_at, row_since;
+    /* Has this candidate's delivery contradicted an arm its recorded path took (decide.c's dec_replay)? Its
+       timeline does not exist from that branch on: the preempt policy parks it at the arm's first dispatch and
+       its next step retires it by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
+    int delivery_contradicted;
+    /* Has this candidate emitted the measurement its search asked of it at its own write (solve.c's
+       candidate_measured), or has a run of its verification observed the request (witness_verify_over)? That output proves it done: the preempt policy parks it and its next step retires it
+       by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
+    int cand_measured;
+    /* Which arm of flow_step this member last returned through (solver/step_unit.h owns the list). The scheduler
+       stamps it at the one point every step converges on. A pure record, read by the `@COLD` histogram and the
+       seamless-stretch aborts; `STEP_UNIT_NONE` on a calloc'd member, the true answer for a flow never stepped.
+       Not parked: it describes a step this session took. */
+    StepUnit step_unit;
+    int cur_agent;
+    int agent_rest;   /* the path has given the selected agent a quantum inside its unit, so the next step's start may
+                         select another (flow_agent_next) */
+    /* Whether this flow stands inside the compile of the row at `script_i`: a stint of it ran in this flow and
+     * left the compile parked. The compile itself (its parse, then its code generation) rests on the row's body
+     * and is advanced by every world standing at the row (solver/dyn_body.h's dyn_body_compile_stint), so the
+     * flow holds only this mark. While it stands the row's program has not started, `frame` is NULL, the cursor
+     * has not moved, and the flow is inside HTML §8.1.4.3 Creating scripts' task (flow_stack_empty).
+     * Not cold-tier state: a recipe replays the document and reaches the row again. A fork never carries it,
+     * because a branch is taken by running bytecode; asserted where a sibling is built. */
+    int in_compile;
+    /* Is that frame the row's program, or the report the row's program owes? HTML §8.1.4.4 "Calling scripts",
+     * run a classic script step 8's third bullet reports an abrupt completion before step 8.3.2's clean up, so
+     * the report is the flow's next work and takes the vacated frame slot as a continuation of the same row.
+     * While set, `script_i` still names the script that threw, and the program's completion belongs to the
+     * report's: the cursor advances once (advancing at the throw would skip the next script), §4.12.1.1
+     * "Processing model" restores `document.currentScript` after the report (an `error` listener reads the
+     * throwing element), and a report frame that throws is an engine defect (§8.1.4.6 step 6's
+     * error-reporting-mode flag). JS_FlowIsCall cannot answer it, since a driven orphan also holds a call root.
+     * An inline `importmap` row's registration frame (core/loader/import_map.h's import_map_register_flow) is
+     * the row's remaining work in the same way, and reports its own error to rethrow. FLOW_REPORTING_LOAD is
+     * the frame after either: §4.12.1.1 "execute the script element" step 8's `load` at an element whose
+     * script came from an external file (core/html/html_script.h's html_script_load_flow); FLOW_REPORTING_ERROR is
+     * step 4's `error` at an element whose result is null (html_script_error_flow), and
+     * FLOW_REPORTING_JAVASCRIPT_NAV a `javascript:` navigation's checks, whose completion decides the row's program.
+     * Carried by a fork; not cold-tier state (a replay throws and owes the report again). */
+    int   reporting;
+    /* The module arm of the row at `script_i` (FLOW_MODULE_RUN_*): its evaluation runs as this flow's jobs, so the
+     * row has no frame while it stands, and the cursor stays on the row until step 8. Raised at the row's start;
+     * RETURNED by engine.c's engine_module_evaluated (16.2.1.6.1.3 Evaluate ( ) returned) or by the rejection of a
+     * graph that never reached Evaluate. Carried by a fork, so an arm forked inside a module body finishes the row. */
+    int   module_run;
+    /* Is this flow's live frame a modelled close request's task (HTML §6.10.1 "Close requests")? Asked for
+     * `reporting`'s reason: the frame is a call root, so JS_FlowIsCall cannot tell it from an orphan's call or a
+     * report. Its throw is an engine defect (a close action never throws, and DOM §2.9's inner invoke step 2.13
+     * catches a listener's), and its normal completion is a value that has to be read.
+     * Carried by a fork; not cold-tier state (a replay re-reaches its own exhaustion). */
+    int   close_req;
+    /* Is this flow's live frame the compile of an inline handler for an act (engine_listener_act)? It runs none of the
+     * page's code, so the acts this timeline was asked stay asked. Not carried by a fork, which such a frame never
+     * makes, and no cold-tier state. */
+    int   handler_compile;
+    /* Whether this timeline was asked the close request (engine_close_request_fork) and nothing since can change
+     * its answer: raised on both arms at the ask, released when page code runs (a resumed frame other than the
+     * request's, or a job), since only page code can establish a watcher or change a member's get enabled state,
+     * and released by the request's task on every exit but HTML §6.10.1's step 9, "Otherwise, there was nothing
+     * watching for a close request", so a flow that closed something is asked again (§6.10.2's process close
+     * watchers takes one group at a time). Carried by a fork and by the cold record (FLOW_RECORD_SCALARS). */
+    int   close_req_asked;
+    /* Has this flow changed state that survives a load (engine_note_persistent_write) since the load-again act
+     * was last asked? The act's precondition, cleared on both of its arms when it is asked. Carried by a fork
+     * and by the cold record (FLOW_RECORD_SCALARS). */
+    int   persist_wrote;
+    /* Has this flow's path rested on something nothing observed? It is the derived/forced discriminator a
+     * request this flow builds must declare: the value's bytes are the same either way, so the fact is recorded
+     * where it happens. It is the contradiction, not the fork: forced execution forks both arms of nearly every
+     * branch, while this marks an arm the concrete example disagrees with (an example-less branch marks nothing).
+     * Two writers. flow_mark_forced_arm marks the running flow, reached by these acts:
+     *   - a branch whose arm the concrete example contradicts (solver/decide.c);
+     *   - a request the trusted zone declined, whose failure arm runs the page's `catch` over an outcome nobody
+     *     sent (solver/engine.c's flow_decline_fork);
+     *   - a witness verification delivering the value a pin chose (solver/concolic.c's concolic_deliver).
+     * flow_take_peer_marks copies another instance's flow's marks. A new producer is a line in this list, not a
+     * second bit. Monotone, never a weight term, fork-carried (flow_fork_inherit asserts it); not cold-tier
+     * state, since a resumed flow re-observes each contradiction as its replay re-reaches it. */
+    int   path_forced;
+    /* Which producer set `path_forced` first (FlowForcedBy), and for a branch the class of its subject's root: an
+     * observation for the pick ledger, which reads what a member's forcing rests on beside its price. Written with
+     * the mark's first write, carried with it, read by no weight. FLOW_FORCED_NONE while the mark is clear. */
+    int   forced_by;
+    /* Whether this path took a decision the page is not known to take when an attacker visits it, that no priced slot
+       (`assumed_slots`, `env_slots`) states, as FlowSupposed bits. Own: an arm over neither an attacker's source nor a
+       priced subject that no observation picked (solver/decide.c), or a request nobody sent gone on over
+       (solver/engine.c). Peer: a message or operation taken from another instance's flow whose own path was forced or
+       this tool's act. An arm over an attacker's source raises `path_forced` alone, since the attacker chooses the
+       value, and how this document was navigated to raises nothing, since an attacker opens its address itself.
+       Read by attack_reaches (solver/attack.h); monotone and fork-carried, not cold-tier state, as `path_forced`.
+       Named residual. Not covered: a peer's act whose path an attacker does reach, which this counts as supposed. Next
+       diff builds: this mark and the peer's acts as words of the marks token (engine.c's flow_marks_token). Absence
+       shows as: a sink a clicked frame's message reaches, kept as a search that states a `peer`. */
+    int   path_supposed;
+    /* Whether this path pinned a value the fork chose rather than an example: a separate fact answering a
+     * different question. `path_forced` says what a reply is worth; this says whether an address composed
+     * afterwards may rest on bytes this engine chose, which decides whether fetching it may be spent. Set where
+     * decide.c pins a source (concretize-on-pin) on the holding arm of an equality whose example contradicts
+     * that arm or does not exist (REAL_ARM_UNOBSERVED: `location.hash`, server state read as a bare
+     * identifier), where a witness verification delivers a pinned value (solver/concolic.c's
+     * concolic_deliver), and where a source's string domain files the example it proposed
+     * (concolic_propose_step).
+     * It is not nested inside `path_forced`. A pin on an unobserved arm leaves the grade `derived`, since every
+     * value is computed from inputs and the pinned one is a literal the page's own equality spelled, so the
+     * pair (derived, pinned) is an offerable example whose request the person must widen to fire.
+     * It cannot be read off the address: `pin_mint` (solver/concolic.c) returns a bare primitive and the
+     * engine asks `concolic_add_hook` only of an unknown operand, so a URL built from a pinned value is a
+     * plain string; recovering the link would need a taint tracker. Monotone, fork-carried, never a weight
+     * term. */
+    int   path_pinned;
+    /* Marks taken from another instance's flow: the navigation that produced this flow's document
+       (engine_set_arrival), or the sending flow of a routed delivery or operation this timeline took (engine.c's
+       deliver_take_marks). `path_peer_driven`: that flow was this tool's act, so flow_path_driven reads it beside
+       `orphan` and `cand_src`. `path_peer_pinned`: that flow's path rested on a pin held in the other instance's
+       store, apart from `path_pinned`, whose pin this instance holds; flow_path_pinned answers either. Written
+       by flow_take_peer_marks alone; monotone, fork-carried, not cold-tier state. */
+    int   path_peer_driven;
+    int   path_peer_pinned;
+    /* The assumed application state this path rests on (decide.c's dec_subject_assumed): the decision slots whose arm
+       took an absent global, member, stored key or cookie as present against its example (ascending slot indices,
+       malloc'd and owned). Their count is flow_assumed, a weight term. Fork-carried; not cold-tier state, since a
+       resumed flow's replay re-reaches each slot. Each `*_names` array is its count's names, index for index: the
+       root a slot's subject names (flow_priced_name interns it, so the arrays are owned and the strings are not).
+       They are what a record states (flow_priced_each) and no weight reads them. */
+    int  *assumed_slots;
+    const char **assumed_slot_names;
+    int   assumed_slots_n;
+    /* The decision slots whose arm went against the example of an environment unknown (decide.c's
+       dec_subject_environment), in `assumed_slots`' form; their count is flow_against_env, priced as an
+       assumption is. Fork-carried, not cold-tier state, for the same reason. */
+    int  *env_slots;
+    const char **env_slot_names;
+    int   env_slots_n;
+    /* The path's priced decisions as a set of the assumption log (flow_priced_log), over the first `slots` and `env`
+       of the two lists above; a decision that lands under one it holds makes it over the empty prefix. `orders` is how
+       many of `env_slots`' first are known to be orders (flow_against_env_chosen). A cache over the lists,
+       fork-carried with them. */
+    struct { int set, slots, env, orders; } priced_log;
+    /* One sequence and one address space: the document's own scripts are seeded as rows of `dyn` at creation
+       (flow_set_seed_hook), and every row takes the tail (engine.c's engine_queue_into). A position may be a script whose source has not arrived (engine.c's DYN_SCRIPT_SRC row
+       holding the address), and the flow stops at it, which gives every document §4.12.1.1's order rather than
+       reply order; one host fetch answers every flow parked on the address (engine_provide).
+       Stopping at a row does not start its fetch: §4.12.1.1 "Processing model" step 33 fetches when the element
+       is prepared, and step 35 only decides where the result executes. Every row owes its request from creation
+       (engine.c's engine_queue_into); the cursor decides only which program runs. */
+    /* The highest script index this flow has compiled, so that compiling one twice can be caught. A flow runs
+       each program in its sequence once and a preempted flow resumes its suspended frame; recompiling would
+       re-execute side effects against a delta that already holds them. */
+    int   last_compiled;   /* -1 until the flow compiles its first program */
+    /* The `dyn_id` of the row whose HTML §13.2.7's execute the deferred scripts step 1.1 spin of the event loop has run, so the row's own
+       continuation is not spun again; 0 names no row. A fork carries it; a replay re-derives it. */
+    uint64_t spin_row;
+    /* How many arrivals this timeline has recorded as landed (decide_arrival_landed): `pc.replies_taken`, or one
+       more while the next reply has landed and a deadline its race put first runs before the delivery. A fork
+       carries it; a replay re-derives it. */
+    uint32_t replies_landed;
+    /* The entries of its register that landed on this path (pending_land_due), which names the point among them where
+       the path took an act of another party (solver/act_replay.h). A fork carries it; a replay re-derives it. */
+    uint32_t answers_landed;
+    /* How many timers stood in the maps of active timers when this timeline's last step ended (the timer
+       component's count through engine_set_timer_active_hook), or -1 while no step of it has ended in this
+       session. A fork carries the parent's reading, which the arm's own first step replaces. */
+    int timers_at_step_end;
+    /* The unit this timeline is in: a work-clock stamp (flow_work_seq_next) minted when a job or a task of the
+       ladder begins and kept across that unit's resumptions, so two equal readings are one run-to-completion
+       stretch with no await, yield or task boundary between them (quickjs.h's JSConcolicHooks.unit_seq). A fork
+       carries it: the arm continues the parent's unit. */
+    uint64_t unit_seq;
     /* The example the deadline race first computed for each peer arrival it raced (engine_peer_arrival_example), by
        the digest of the arrival's name: an arrival is one moment, as a register entry's held example is
        (pending_arrival_example). Path state: copied at a fork, kept across a sale, and dropped at a rebuild, whose
@@ -1181,122 +1286,11 @@ typedef struct Flow {
     uint64_t *arrival_key;
     double *arrival_ex;
     int arrival_n;
-    /* The documents joined to this agent (engine.c's engine_join_document_parse) that this timeline is owed and has not
-       taken, oldest first, each as its world-registry handle, whose name the park writes, beside the point on its
-       reply clock it is due at (engine_reply_due at the join, or at the seed of a timeline minted after it), so a
-       take lands at the first boundary past it on the path whatever the slicing. Owned, copied at a fork. */
-    uint32_t *join_q;
-    int64_t *join_qdue;
-    int join_q_n;
-    /* The joins this path has taken, in take order, each by its document and the reply clock its take stood at: an
-       input of the path, whose take lands an arrival slot keyed by the document's name and the park writes as 'J'
-       records. Entries below `join_done` this run has laid; a rebuild by re-execution sets it to 0 and lays each
-       where its clock and slot stand again. Owned, copied at a fork. */
-    uint32_t *join_log;
-    int64_t *join_at;
-    int join_log_n, join_done;
-    /* The trusted zone's refusals this path took (engine.c's flow_decline_fork), in take order, each by the park
-       slot it answered, that park's request (`method url`) and the zone's reason: an input of the path. A park at a
-       logged slot is a replay's, answered with the logged reason (pending_park_request) and never shown to the zone.
-       The park writes them as 'D' records. Owned, copied at a fork, kept by a rebuild. */
-    int64_t *decl_slot;
-    char **decl_req, **decl_why;
-    int decl_log_n;
-    /* The log holds refusals another build's run took, whose slots count that build's parks (engine_decline_rebuilt). */
-    bool decl_foreign;
-
-    /* Dev-only stamps for the assertion sub-linear ordering rests on: a member not holding the thread cannot
-       change its own half of the order while the frontier generation stands still. flow_weight is the family's
-       coordinate plus the site's optimism weighted by flow_index_key; the family's half is a common offset within a
-       family.
-       The walk stamps each member it weighs (it already holds the member and the key), and flow_age_running
-       re-stamps the member it charges. Two operands are compared as one condition into one counter bucket,
-       because key_checks_total() is asserted equal to the weighings one loop performed:
-         - `ikey_last`: flow_index_key, the member half, which must stand still or the order's index holds a
-           stale key;
-         - `turn_last`: flow_service_notch, the member's turn, an operand of its class tuple.
-       `key_stamped` rather than a sentinel generation, because `g_gen` starts at zero and flow_registry_init
-       resets it. Dev-only in field and check, since stamping is a call per member per scan. */
-#if APICLIENT_DEV
-    unsigned key_gen;
-    int      key_stamped;
-    int64_t  turn_last;
-    double   ikey_last;
-#endif
-    /* This member's place in the order's index (flow.c's flow_ix_* banner): its key and operand tuple, and its
-       treap node while it represents its class; its two nodes in one query's best-first queue (its subtree, and
-       its class); and whether it is in the index at all, which is exactly "a member neither host-owed nor held".
-       Owned and read by flow.c alone. */
-    FlowIxTreap ix_t;
-    FlowIxNode ix_qt, ix_qs, ix_c;   /* …and its node in its class's heap, keyed on its birth sequence */
-    unsigned char ix_in;
-    /* While it is a written stub on the written list and no sale or restore is open on it: its node in its site's
-       heap in each of the pager's indexes (flow.c's flow_sx_* banner: SX_BYTES while its bytes are here, SX_SHED
-       while they are on the disk tier, both in the first node, and SX_CHAIN while it is not set aside), whether it
-       stands in each, and its waiter while the chain index sets it aside (`cx_wait.filed`: its chain held no loose
-       segment at an ask). Owned by flow.c. */
-    FlowIxNode ix_sx[2];
-    unsigned char sx_in[3];
-    CowWait cx_wait;
-    /* Held out of the pick for good (flow_set_held): a snapshot another flow forks from, never stepped itself. */
-    unsigned char held;
-    /* Where this member was born (FlowBorn): an arrival, or an arm forked while its parent still had a row of its
-       program sequence to run (`script_i < dyn_n`) or after it had none. An observation for the census; no
-       weight term reads it. Written once, by flow_fork_inherit. */
-    unsigned char born;
-    /* Whether a sale wrote this member and a restore read it back within the session at least once: an
-       observation for the census (flow_credit_restored); no weight term reads it. Never inherited. */
-    unsigned char restored;
-    /* Whether an unwritten stub's pick rebuilt this member within the session at least once (flow_rebuild_begin):
-       an observation for the census (flow_credit_rebuilt) and for the orphan claims' round trip (engine.c's
-       engine_orphan_route); no weight term reads it. Never inherited. */
-    unsigned char rebuilt;
-    /* The history epoch this member's timeline begins at: 0 for a member whose history is its world's ancestry, and
-       a fresh epoch for one rebuilt from the baseline (flow_rebuild_begin), whose replay re-creates what its earlier
-       execution and its ancestors created, so their creations under those names are not its own
-       (flow_running_continues). An arm inherits its parent's. */
-    uint32_t history_floor;
-    /* Whether this member entered the frontier as a resumed residue's unwritten stub (flow_resume_stub) and no pick
-       has rebuilt it yet. Never inherited. */
-    unsigned char resume_stub;
-    /* A restoring member a resumed residue named, while it stands as its stub (flow_restore_stub): the records
-       cold_resume read for it, installed when a pick reaches it (cold.c's cold_restore_install). Owned by cold.c;
-       NULL otherwise. Never inherited. */
-    struct ColdRestore *restore;
-    /* Its links in two populations the index re-keys or re-admits as a whole: its family's away list (members
-       whose own silence is non-zero in the current window, the ones an emission re-keys) and the host-owed list
-       (members out of the index, re-admitted by flow_wake_owed_holding). NULL-linked, owned by flow.c. */
-    struct Flow *away_prev, *away_next;
-    struct Flow *owed_prev, *owed_next;
-    /* …and the written list (stubs whose sale wrote them, flow.c's g_rest_head), which the disk tier reads. */
-    struct Flow *rest_prev, *rest_next;
-    /* While it is a written stub that is host-owed: its entries in the record index a wake asks (flow.c's
-       FlowHold), one per record its register holds and one per record its bytes name, `holds_n` of them. Owned
-       by flow.c. */
-    struct FlowHold *holds;
-    int holds_n;
     /* The parses another flow may have run that this flow's path paid for (flow_running_paid): a fact about the
        executed prefix that a fork's arm inherits, so the arm names its parent's list until either writes
        (flow.c's FlowPaidList). NULL while the path has paid for none. */
     struct FlowPaidList *paid;
-    /* The layout this flow keeps between two steps (core/layout/layout_job.h), owned; NULL while it keeps none or a
-       step holds it. An arm starts with none. */
-    struct LayoutJob *layout;
-    /* The path at this member's birth, its parent's at the branch: its coordinate (`pc.path_work`), its decision
-       chain's length and its replies taken. What it ran since is `born_work` short of its coordinate, re-derived
-       by re-executing from its parent's segment, and the inputs that re-execution reads are the decisions and
-       replies since. Observations for the census; no weight term reads them. Written at the assembly; a replay
-       that leaves its recorded path below the birth lowers `born_dec` and `born_replies` to the cut
-       (flow_born_cut). */
-    int64_t born_work;
-    long born_dec;
-    uint32_t born_replies;
-    /* A clone's arm: its fork's ask, the parent's path work there and one past the decision's slot (0 for any other
-       member). A replay of the member's path standing at that decision stands at that path work (engine.c's
-       engine_stand_at_decision asserts it), since the path before it is the one the parent ran. Lowered with
-       `born_dec` (flow_born_cut). */
-    int64_t born_ask;
-    long born_ask_slot;
+    };
 } Flow;
 
 /* The selected agent's entry in `f`'s agent list, asserted in range. The entry is the flow's own. */
@@ -2404,7 +2398,7 @@ Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why);
 /* Whether `held`, whose turn lasts, gives the thread to `rival` of its share: a member worth a finding more, as one
    whose family has just emitted is. The optimism of a site no path has run is at most 1 (flow.c's site_optimism), so
    standing at a new site ends no other's turn. A drive row has no turn: each choice it makes is a world, and those
-   wait beside it. */
+   wait beside it. A replay not yet where its park took it gives way to none (flow_short_of_park). */
 #define FLOW_TURN_MARGIN 1.0
 bool  flow_turn_yields(const Flow *held, const Flow *rival);
 /* …and by how much a rival has to stand above it, for a caller that holds both weights. */
@@ -2697,6 +2691,9 @@ int   flow_in_prefix(const Flow *f);
 /* Whether `f` has yet to stand where its parked path stood: below the parked coordinate, or at it with a move or a wait
    that path made there still to come. What its record does not hold (an act or an arrival after the park) waits for it. */
 bool  flow_replays(const Flow *f);
+/* Whether the rebuilt member `f` stands before the point its park or sale took it at: below its recorded work, or at it
+   with moves of its stand still to make, which retire none. */
+bool  flow_short_of_park(const Flow *f);
 /* A new @H/@S from the running flow: raise reward, reset aging. Answers 1 when an account was paid and 0 on the
    dropped arm (no flow holds the thread). */
 int   flow_credit_emit(double v);
