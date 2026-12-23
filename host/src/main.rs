@@ -418,11 +418,11 @@ const SCRIPT: &str = "--scripted-window";
 
 /// The host's window, a platform's or a `script`'s, until its loop ends.
 fn open_window<S: apiclient_window::Shell>(
-    script: Option<String>,
+    script: Option<Box<dyn std::io::BufRead + Send>>,
     make: impl FnOnce(apiclient_window::Waker) -> S,
 ) {
     match script {
-        Some(s) => apiclient_window::run_scripted(&s, make),
+        Some(s) => apiclient_window::run_scripted(s, make),
         None => apiclient_window::run(
             apiclient_window::Spec {
                 title: "APIClient".to_owned(),
@@ -464,12 +464,20 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
     let (to_session, acts) = std::sync::mpsc::channel();
     let (to_window, zone_waker) = std::sync::mpsc::channel();
     let mut zone = None;
-    // A test switch: the file holds what a person does in a window, which stands in the window's own place
-    // (host/window's scripted.rs), so a run with no screen shows what their acts lead to.
+    // A test switch: the file, or `-` for the standard input, holds what a person does in a window, which stands in the
+    // window's own place (host/window's scripted.rs), so a run with no screen shows what their acts lead to.
     let args: Vec<String> = std::env::args().collect();
     let script = args.windows(2).find(|w| w[0] == SCRIPT).map(|w| {
-        std::fs::read_to_string(&w[1])
-            .unwrap_or_else(|e| panic!("the window's script {} is unreadable: {e}", w[1]))
+        let from: Box<dyn std::io::BufRead + Send> = match w[1].as_str() {
+            "-" => Box::new(std::io::BufReader::new(std::io::stdin())),
+            path => {
+                let file = std::fs::File::open(path);
+                let file = file
+                    .unwrap_or_else(|e| panic!("the window's script {path} is unreadable: {e}"));
+                Box::new(std::io::BufReader::new(file))
+            }
+        };
+        from
     });
     open_window(script, |waker| {
         let (closer, stopper, raiser) = (waker.clone(), waker.clone(), waker.clone());
@@ -749,7 +757,7 @@ struct Window {
     waker: std::sync::mpsc::Sender<apiclient_sandbox::pump::Waker>,
 }
 
-const USAGE: &str = "usage: apiclient-host (--engine <qjs.cwasm | qjs.wasm --store <object store>> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --scripted-window <script> | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
+const USAGE: &str = "usage: apiclient-host (--engine <qjs.cwasm | qjs.wasm --store <object store>> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --scripted-window <script | -> | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
 
 /// What the window says until the person closes it where the engine's file is no engine this host runs.
 const NO_ENGINE: &str = "The browser cannot start: its engine file (qjs.cwasm) is missing or damaged.\n\

@@ -57,35 +57,56 @@ const near = await serve('near'), other = await serve('far');
 far = `http://127.0.0.1:${other.address().port}`;
 const own = `http://127.0.0.1:${near.address().port}`;
 
-const click = (x, y) => [`move ${x} ${y}`, 'press', 'release', 'wait 4000'];
+const click = (x, y) => [`move ${x} ${y}`, 'press', 'release'];
 const BACK = click(22, 54), FORWARD = click(54, 54), FIRST = click(200, 220), SECOND = click(200, 420), THIRD = click(200, 620);
+// What a step does, the document the window shows then, and the ones the servers were asked for.
 const STEPS = [
-  ['the address given', ['wait 8000'], 'GET near/start'],
-  ['a popup', SECOND, 'GET near/popup'],
-  ['a link', FIRST, 'GET near/two'],
-  ['a link to another origin', FIRST, 'GET far/far'],
-  ['a form sent there', FIRST, 'POST far/posted'],
-  ['Back to the page of the form', BACK, 'GET far/far'],
-  ['Back across the origins', BACK, 'GET near/two'],
-  ["the page's own history.back()", SECOND, 'GET near/start'],
-  ['Forward', FORWARD, 'GET near/two'],
-  ['location.replace, redirected to another origin', THIRD, 'GET near/moved', 'GET far/landed'],
-  ['Back past the page replaced', BACK, 'GET near/start'],
-  ['the first link again', FIRST, 'GET near/two'],
-  ['the other origin again', FIRST, 'GET far/far'],
+  ['the address given', [], 'near/start', 'GET near/start'],
+  ['a popup', SECOND, '', 'GET near/popup'],
+  ['a link', FIRST, 'near/two', 'GET near/two'],
+  ['a link to another origin', FIRST, 'far/far', 'GET far/far'],
+  ['a form sent there', FIRST, 'far/posted', 'POST far/posted'],
+  ['Back to the page of the form', BACK, 'far/far', 'GET far/far'],
+  ['Back across the origins', BACK, 'near/two', 'GET near/two'],
+  ["the page's own history.back()", SECOND, 'near/start', 'GET near/start'],
+  ['Forward', FORWARD, 'near/two', 'GET near/two'],
+  ['location.replace, redirected to another origin', THIRD, 'far/landed', 'GET near/moved', 'GET far/landed'],
+  ['Back past the page replaced', BACK, 'near/start', 'GET near/start'],
+  ['the first link again', FIRST, 'near/two', 'GET near/two'],
+  ['the other origin again', FIRST, 'far/far', 'GET far/far'],
 ];
-const dir = mkdtempSync(join(tmpdir(), 'page-navigation-')), script = join(dir, 'script');
-writeFileSync(script, [...STEPS.flatMap((s) => s[1]), 'close', ''].join('\n'));
+// What the popup says of its opener after the first steps, and the referrers of the three loads of the first page's frame.
+const SEEN = ['open /start', 'open /two', 'SecurityError'], REFERRERS = [`${own}/start`, `${own}/self`];
+const dir = mkdtempSync(join(tmpdir(), 'page-navigation-'));
 
 const net = join(dirname(args.host), 'apiclient-net-process' + (process.platform === 'win32' ? '.exe' : ''));
 const host = spawn(args.host, ['--engine', args.engine, '--net-process', net, '--user-data-dir', join(dir, 'profile'),
-                               '--scripted-window', script, '--seed', `${own}/start`],
-                   { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' } });
+                               '--scripted-window', '-', '--seed', `${own}/start`],
+                   { stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' } });
 let err = '';
 host.stderr.on('data', (d) => { err += d; });
-// A backstop: a session that has not ended by then is stopped, and its status says so.
-const stop = setTimeout(() => host.kill('SIGKILL'), 240000);
-const code = await new Promise((r) => host.on('close', (c, sig) => r(sig || c)));
+// Each act follows what the one before led to. A step that leads nowhere is waited for 60 s, and the acts end there.
+let gone = null;
+const ended = new Promise((r) => host.on('close', (c, sig) => r(gone = sig || String(c))));
+const shown = () => [...err.matchAll(/^\[host\] @SHOWN (.*)$/gm)].map((m) => JSON.parse(m[1]).url
+  .replace(own, 'near').replace(far, 'far'));
+const until = async (met) => {
+  for (const end = Date.now() + 60000; !met() && gone === null && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+  return met();
+};
+let showed = 0, loads = 0, starts = 0, stuck = null;
+for (const [what, acts, shows, ...documents] of STEPS) {
+  host.stdin.write(acts.map((a) => a + '\n').join(''));
+  loads += documents.length;
+  starts += shows === 'near/start';
+  if (shows) showed++;
+  const met = await until(() => asked.length >= loads && (!shows || shown()[showed - 1] === shows) &&
+    openers.length >= Math.min(showed, SEEN.length) * (loads > 1) && referrers.length >= starts * REFERRERS.length);
+  if (!met) { stuck = what; break; }
+}
+if (gone === null) host.stdin.write('close\n');
+const stop = setTimeout(() => host.kill('SIGKILL'), 120000);
+const code = await ended;
 clearTimeout(stop);
 near.close();
 other.close();
@@ -95,17 +116,17 @@ rmSync(dir, { recursive: true, force: true });
 const lost = err.split('\n').filter((l) => l.includes('@INSTANCEGONE') || l.includes('@E ')).map((l) => l.slice(0, 400));
 const rows = [];
 let at = 0;
-for (const [what, , ...documents] of STEPS) {
+for (const [what, , , ...documents] of STEPS) {
   const got = asked.slice(at, at += documents.length);
   rows.push([`${what} loads ${documents.join(', then ')}`, got.join() === documents.join(), `asked for ${got.join(', ') || 'nothing'}`]);
 }
+rows.push(['each act leads somewhere within 60 s', stuck === null, stuck ? `not ${stuck}` : 'all']);
 rows.push(['nothing else is loaded', asked.length === at, asked.slice(at).join(', ')]);
-const seen = ['open /start', 'open /two', 'SecurityError'];
-rows.push(["the popup's opener is the page's window, whichever document it shows", openers.slice(0, 3).join() === seen.join(),
+rows.push(["the popup's opener is the page's window, whichever document it shows", openers.slice(0, SEEN.length).join() === SEEN.join(),
            openers.join(', ')]);
 // The first page was shown three times.
 rows.push(['a document that loads itself again has its own address as its referrer, and stops',
-           referrers.join() === Array(3).fill([`${own}/start`, `${own}/self`]).flat().join(), referrers.join(', ')]);
-rows.push(['the session ends with status 0 and loses no instance', code === 0 && lost.length === 0, `status ${code}; ${JSON.stringify(lost)}`]);
+           referrers.join() === Array(3).fill(REFERRERS).flat().join(), referrers.join(', ')]);
+rows.push(['the session ends with status 0 and loses no instance', code === '0' && lost.length === 0, `status ${code}; ${JSON.stringify(lost)}`]);
 for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
 process.exit(rows.every((r) => r[1]) ? 0 : 1);
