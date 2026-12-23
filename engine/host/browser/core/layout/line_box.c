@@ -3040,7 +3040,7 @@ static void lb_push_string(LineBoxGlyph **v, size_t *n, size_t *cap, const Shape
     for (size_t k = 0; k < s->n; k++)
         lb_push_glyph(v, n, cap,
                       (LineBoxGlyph){ .glyph = s->v[k].glyph, .style = style, .face = s->v[k].face,
-                                      .synthetic_bold = s->v[k].synthetic_bold, .font_size = css_font_size_px(style),
+                                      .synthesis = s->v[k].synthesis, .font_size = css_font_size_px(style),
                                       .origin_x = css_px_add(x, css_px(s->v[k].x)),
                                       .baseline_y = css_px_sub(baseline, css_px(s->v[k].y)), .left = x,
                                       .right = css_px_add(x, s->width), .line = line, .line_skips_ink = true });
@@ -3176,7 +3176,7 @@ void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableW
                 lb_push_glyph(&out->glyphs, &out->n, &cap,
                               (LineBoxGlyph){ .glyph = g->glyph, .style = shift_of,
                                               .face = text_run_measure_item_face(&f->m, j),
-                                              .synthetic_bold = text_run_measure_item_synthetic_bold(&f->m, j),
+                                              .synthesis = text_run_measure_item_synthesis(&f->m, j),
                                               .font_size = text_run_measure_item_font_size(&f->m, j),
                                               .origin_x = pen + g->x_offset == 0.0
                                                               ? at

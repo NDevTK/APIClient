@@ -79,7 +79,7 @@ static bool td_ink_between(const TextDecorationSpan *s, const LineBoxGlyph *g, d
     raster_path_init(&p);
     raster_edges_init(&e);
     font_metrics_glyph_outline(g->face, g->glyph, g->font_size.px, s->origin_x.px + g->origin_x.px,
-                               s->origin_y.px + g->baseline_y.px, g->synthetic_bold, &p);
+                               s->origin_y.px + g->baseline_y.px, g->synthesis, &p);
     if (raster_path_control_bounds(&p, b) && b[1] < bottom && b[3] > top) raster_path_flatten(&p, RASTER_FLATTEN_TOLERANCE_PX, &e);
     for (size_t i = 0; i < e.n; i++) {
         const RasterEdge *d = &e.v[i];

@@ -1057,14 +1057,16 @@ double css_computed_font_weight(lxb_dom_element_t *el)
 
 void css_font_fallback_list(lxb_dom_element_t *el, FontFallbackList *out)
 {
-    char *family;
+    char *family, *style;
     const char *lang;
     size_t lang_len;
 
     DCHECK(el != NULL, "css-fonts-4 §5.2's family walk was asked for no element");
     family = css_computed_value(el, "font-family");
     lang = element_style_locale(el, &lang_len);
-    font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), out);
+    style = css_computed_value(el, "font-style");
+    font_matching_resolve(family, lang, lang_len, css_computed_font_weight(el), css_font_style_slope(style), out);
+    free(style);
     free(family);
     css_font_selector_add_loaded_faces(el, out);
 }
@@ -1084,8 +1086,8 @@ void css_initial_font_fallback_list(FontFallbackList *out)
 {
     char *family = cssom_initial_value("font-family");
 
-    /* css-fonts-4 §2.2's `Initial: normal`, "Same as 400". */
-    font_matching_resolve(family, NULL, 0, 400.0, out);
+    /* css-fonts-4 §2.2's `Initial: normal`, "Same as 400", and §2.4's upright one. */
+    font_matching_resolve(family, NULL, 0, 400.0, 0.0, out);
     free(family);
 }
 

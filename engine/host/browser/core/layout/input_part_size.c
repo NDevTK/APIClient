@@ -90,7 +90,7 @@ static void ip_file_line(lxb_dom_element_t *el, CssPx *ascent, CssPx *descent)
     InstalledFont face = css_first_available_font(el);
     CssPx size = css_font_size_px(el), line, button_line, button_ascent;
 
-    if (!font_matching_installed_family(NULL, "Arial", NULL, 0, 400.0, &face))
+    if (!font_matching_installed_family(NULL, "Arial", NULL, 0, 400.0, 0.0, &face))
         DCHECK(false, "the small control font's family, Arial, names no installed face");
     button_line = font_metrics_normal_line_height_px(realm, face, size);
     button_ascent = css_px_add(css_px(3.0), ip_line_baseline(button_line, font_metrics_ascent_px(realm, face, size),

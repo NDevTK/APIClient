@@ -2621,6 +2621,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clippath.h"
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
+#include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
@@ -3527,6 +3528,7 @@ TF_DOCS[] = {
     { "clippath", HTML_CLIPPATH },
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
+    { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
@@ -3994,9 +3996,6 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" },
     { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-style" },
-    { "varfont", "font-synthesis-style" },
-    { "customprop", "font-synthesis-style" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
@@ -13784,7 +13783,7 @@ static uint16_t tf_dejavu_glyph(uint32_t cp)
 static void tf_dejavu_outline(uint32_t cp, double em, double x, double y, RasterPath *out)
 {
     raster_path_init(out);
-    font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(cp), em, x, y, false, out);
+    font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(cp), em, x, y, (FontSynthesis){ false, false }, out);
 }
 
 /* Runs `body` once per op of the path `p`, with `i` the op's index in the stream and `w` its width. */
@@ -13843,13 +13842,13 @@ TF_UNIT void face_outline_selftest(void)
        design unit per pixel every coordinate is the design-unit integer, so the relation is an equality. */
     raster_path_init(&acc);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0xE9u), (double)face->units_per_em,
-                               0.0, 0.0, false, &acc);
+                               0.0, 0.0, (FontSynthesis){ false, false }, &acc);
     raster_path_init(&letter);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0x65u), (double)face->units_per_em,
-                               0.0, 0.0, false, &letter);
+                               0.0, 0.0, (FontSynthesis){ false, false }, &letter);
     raster_path_init(&accent);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0xB4u), (double)face->units_per_em,
-                               0.0, 0.0, false, &accent);
+                               0.0, 0.0, (FontSynthesis){ false, false }, &accent);
     CHECKF(acc.n == letter.n + accent.n && memcmp(acc.v, letter.v, letter.n * sizeof *acc.v) == 0,
            "U+00E9 drew %zu values where U+0065 draws %zu and U+00B4 %zu, or its leading values are not "
            "U+0065's; a composite incorporates each component's whole outline", acc.n, letter.n, accent.n);
@@ -13877,7 +13876,7 @@ TF_UNIT void face_outline_selftest(void)
         if (id == 0) continue;
         covered++;
         raster_path_init(&one);
-        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, id, 16.0, 0.0, 0.0, false, &one);
+        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, id, 16.0, 0.0, 0.0, (FontSynthesis){ false, false }, &one);
         if (one.n > 0) inked++;
         raster_path_free(&one);
     }
