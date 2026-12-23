@@ -151,6 +151,16 @@ static void bp_decline(BpState *st, BoxPaintDecline why)
 #define BP_WHY_UNBUILT ((1u << (unsigned)BOX_PAINT_DECLINE_UNBUILT_REPLACED) | \
                         (1u << (unsigned)BOX_PAINT_DECLINE_UNBUILT_STEP))
 
+/* css-display-4 §6 "Invisibility: the visibility property": the boxes of an element whose used `visibility` is not `visible`
+   are laid out and lay no ink of their own, while a visible descendant's inside them do. True with the decline stated. The
+   canvas takes a hidden root's or body's background all the same, as Chrome 159.0.8154.112's does. */
+static bool bp_hidden(BpState *st, lxb_dom_element_t *el)
+{
+    if (css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) return false;
+    bp_decline(st, BOX_PAINT_DECLINE_HIDDEN);
+    return true;
+}
+
 /* "The root element", asked of the document: DOM §4.2.1 "Document tree"'s document element, "the element whose
    parent is that document, if it exists; otherwise null", which core/dom/document.h computes from the tree. */
 static bool bp_is_root_element(lxb_dom_element_t *el)
@@ -1501,10 +1511,7 @@ static bool bp_marker_symbol(BpState *st, lxb_dom_element_t *marker, CssPx left,
     DisplayMark m;
     RasterPath p;
 
-    if (!css_computed_keyword_is(marker, "visibility", CSS_KEYWORD_VISIBLE)) {
-        bp_decline(st, BOX_PAINT_DECLINE_NO_CHARACTERS);
-        return true;
-    }
+    if (bp_hidden(st, marker)) return true;
     memset(&m, 0, sizeof m);
     if (!css_used_color(marker, "color", &m.color)) return false;
     m.kind = symbol == LIST_MARKER_SYMBOL_SQUARE ? DISPLAY_MARK_FILL_RECT : DISPLAY_MARK_PATH;
@@ -1606,6 +1613,8 @@ static bool bp_replaced_content(BpState *st, lxb_dom_element_t *el)
            "and both of this function's callers test it — core/paint/paint_order.c for step 7.1 and the "
            "step 7.2.1 enumeration for item 4's third arm — so an element here is those two tests and that "
            "component having come apart");
+    /* An svg's own shapes answer for themselves (core/paint/svg_paint.c), one of them visible in a hidden svg. */
+    if (n->ns != LXB_NS_SVG && bp_hidden(st, el)) return true;
     if (pseudo_element_from(el) != NULL) {   /* an inside marker drawn as a symbol, whose box lies on the baseline */
         ListMarkerImage image;
         CssPx right, bottom;
@@ -1743,6 +1752,7 @@ static bool bp_inline_box_marks(BpState *st, lxb_dom_element_t *el)
         bp_decline(st, BOX_PAINT_DECLINE_NO_BORDER_AREA);
         return true;
     }
+    if (bp_hidden(st, el)) return true;
     if (!css_used_color(el, "background-color", &color)) return false;
     if (color.a != 0.0) ink = true;
     shadow = css_computed_value(el, "box-shadow");
@@ -2092,6 +2102,10 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             while (to < r->n && r->g[to].style == own) to++;
             size_t from = r->cursor;
 
+            if (to > from && bp_hidden(st, own)) {
+                r->cursor = to;
+                continue;
+            }
             if (!bp_decorations(st, r, parent, from, to, false)) return false;
             while (r->cursor < r->n && r->g[r->cursor].style == own) {
                 if (!bp_glyph(st, &r->g[r->cursor], r->origin_x, r->origin_y)) return false;
@@ -2136,7 +2150,7 @@ static bool bp_step_7_2_1(BpState *st, BpRun *r, lxb_dom_element_t *parent, BoxT
             /* The text of a selection laid again is laid alone. */
             if (st->selected && kind == PAINT_INLINE_ATOMIC) continue;
             if (kind == PAINT_INLINE_NON_ATOMIC && !st->selected && !bp_inline_box_marks(st, box)) return false;
-            if (kind == PAINT_INLINE_ATOMIC && !bp_box_decoration(st, box)) return false;
+            if (kind == PAINT_INLINE_ATOMIC && !bp_hidden(st, box) && !bp_box_decoration(st, box)) return false;
             /* ITEM 4's SECOND LIST: a non-replaced atomic box is painted as its own pseudo-context, whose text is
                its own formatting context's, so the walk does not descend into it with this run's cursor. */
             if (kind == PAINT_INLINE_ATOMIC && !replaced_element_of(box).replaced) {
@@ -2323,6 +2337,8 @@ static bool bp_page_selection(BpState *st, lxb_dom_element_t *style, BlockFlowRu
     n = line_box_run_characters(style, run, avail, &v);
     in = layout_job_scratch_calloc(n + 1, sizeof *in);
     if (page_place_selected(p, v, n, in) == 0) n = 0;
+    for (i = 0; i < n; i++)
+        if (in[i] && bp_hidden(st, lxb_dom_interface_element(flat_tree_parent(v[i].node)))) in[i] = false;
     for (i = 0; i < n && ok; i = j) {
         CssPx left = v[i].left, right = v[i].right;
         DisplayRRect edge;
@@ -2760,10 +2776,7 @@ static bool bp_outside_marker(BpState *st, lxb_dom_element_t *el)
 
     if (st->selected || !list_marker_is_outside(el)) return true;
     marker = list_marker_pseudo_element(el);
-    if (!css_computed_keyword_is(marker, "visibility", CSS_KEYWORD_VISIBLE)) {
-        bp_decline(st, BOX_PAINT_DECLINE_NO_CHARACTERS);
-        return true;
-    }
+    if (bp_hidden(st, marker)) return true;
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
     rtl = css_computed_keyword_is(el, "direction", CSS_KEYWORD_RTL);
     edge = rtl ? css_px_add(rect[0], rect[2]) : rect[0];
@@ -2925,15 +2938,17 @@ static bool bp_color_swatch(BpState *st, lxb_dom_element_t *el)
 static bool bp_content(BpState *st, lxb_dom_element_t *el)
 {
     ControlTextKind kind = control_text_kind(el);
+    bool well = html_form_input_state(lxb_dom_interface_node(el)) == INPUT_STATE_COLOR;
     const DisplayClip prior = display_list_clip(st->out);
     DisplayRRect edge;
     CssPx rect[4];
     DisplayMark area;
     bool ok;
 
-    if (html_form_input_state(lxb_dom_interface_node(el)) == INPUT_STATE_COLOR) return bp_color_swatch(st, el);
-    if (kind == CONTROL_TEXT_NONE)
+    if (kind == CONTROL_TEXT_NONE && !well)
         return bp_outside_marker(st, el) && bp_line_boxes(st, el) && bp_empty_host_caret(st, el);
+    if (bp_hidden(st, el)) return true;   /* a control's content is its own */
+    if (well) return bp_color_swatch(st, el);
     memset(&area, 0, sizeof area);
     memset(&edge, 0, sizeof edge);
     element_view_bounding_box_served_px(el, rect, BP_ASKER);
@@ -2998,6 +3013,14 @@ static bool bp_offer_done(BpState *st, PaintStep step, size_t marks_before, bool
     return ok;
 }
 
+/* Whether `step` lays its element's own box and nothing a descendant could answer for. */
+static bool bp_step_is_own_box(PaintStep step)
+{
+    return step == PAINT_STEP_CONTEXT_BOX || step == PAINT_STEP_DESCENDANT_BOX || step == PAINT_STEP_OUTLINES ||
+           step == PAINT_STEP_CONTEXT_TABLE_BACKGROUND || step == PAINT_STEP_DESCENDANT_TABLE_BACKGROUND ||
+           step == PAINT_STEP_CELL_BACKGROUND;
+}
+
 static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
 {
     BpState *st = user;
@@ -3012,6 +3035,7 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
        next one. The pair is the whole of the mask's lifetime and there is no arm between them. */
     st->why = 0u;
     before = st->out->n;
+    if (bp_step_is_own_box(step) && bp_hidden(st, el)) return bp_offer_done(st, step, before, true);
     switch (step) {
     /* CSS 2.1 §E.2's STEP 1 — THE CANVAS. Its FIRST item only; the second is the canvas's background IMAGE
        and is box_paint.h's first residual, which is the same missing mark kind every other step's image item
