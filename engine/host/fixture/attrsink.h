@@ -12,7 +12,7 @@ static const char HTML_ATTRSINK[] =
     "var asQ = new URLSearchParams(location.search);"
     "function asAdd(tag, name, value, text) {"
     "  var el = document.createElement(tag);"
-    "  el.setAttribute(name, value); el.textContent = text; document.body.appendChild(el);"
+    "  el.setAttribute(name, value); if (tag === 'a') el.text = text; else el.textContent = text; document.body.appendChild(el);"
     "}"
     "var asOn = asQ.get('on'), asNo = asQ.get('no'), asTo = asQ.get('to'), asEm = asQ.get('em'), asAc = asQ.get('ac'),"
     "    asId = asQ.get('id');"

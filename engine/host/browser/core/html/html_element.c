@@ -1011,6 +1011,7 @@ void html_element_install_protos(JSContext *ctx)
         if (!strcmp(HTML_IFACE[i].iface, "HTMLAnchorElement") ||
             !strcmp(HTML_IFACE[i].iface, "HTMLAreaElement"))
             hyperlink_install(ctx, p);
+        if (!strcmp(HTML_IFACE[i].iface, "HTMLAnchorElement")) hyperlink_install_text(ctx, p);
         if (!strcmp(HTML_IFACE[i].iface, "HTMLIFrameElement"))
             iframe_install(ctx, p);
         if (!strcmp(HTML_IFACE[i].iface, "HTMLStyleElement"))
