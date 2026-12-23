@@ -88,6 +88,7 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
         args: spec.args,
         env: spec.env,
         fds: &fds,
+        priority: spec.priority,
     }))
 }
 
