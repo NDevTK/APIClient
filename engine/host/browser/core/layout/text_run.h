@@ -617,6 +617,9 @@ uint32_t text_run_measure_item_cp(const TextRunMeasure *m, size_t i);
 /* The node of forced break `i`: its `br`, or the Text node whose code unit `*off` is the preserved newline, NULL in a
    supplied text. */
 const lxb_dom_node_t *text_run_measure_item_break_source(const TextRunMeasure *m, size_t i, uint32_t *off);
+/* Widens the characters `[*lo, *hi)` of a text to whole typographic character units (css-text-4 §1.3 Terminology): a
+   character that extends a grapheme cluster ([UAX29] GB9) goes with the one before it. */
+void text_run_measure_item_unit(const TextRunMeasure *m, size_t *lo, size_t *hi);
 /* Item `i`'s source, for the character kind only: false for supplied characters; true with the Text node and
    the half-open code unit range `[*off, *off + *len)` it spells there (TextRunItem's `src`). */
 bool text_run_measure_item_source(const TextRunMeasure *m, size_t i, const lxb_dom_node_t **node, uint32_t *off,
