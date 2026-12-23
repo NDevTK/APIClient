@@ -103,6 +103,7 @@ fn part(v: &Value, attacker: bool) -> Read<AttackerPart> {
         part: match str_of(o, "part")?.as_str() {
             "shaped" => PartKind::Shaped,
             "triggered" => PartKind::Triggered,
+            "unproven" => PartKind::Unproven,
             "opened" => PartKind::Opened,
             "none" => PartKind::None,
             word => return Err(format!("`attackerPart.part` `{word}` is no part")),
@@ -117,7 +118,7 @@ fn part(v: &Value, attacker: bool) -> Read<AttackerPart> {
     if (row.part == PartKind::Shaped) != attacker {
         return Err("`attackerPart` and `attackerRooted` disagree".to_owned());
     }
-    if row.part == PartKind::Triggered && row.triggers.is_empty() {
+    if matches!(row.part, PartKind::Triggered | PartKind::Unproven) && row.triggers.is_empty() {
         return Err("`attackerPart` states a trigger and none is named".to_owned());
     }
     Ok(row)
