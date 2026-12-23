@@ -34,6 +34,7 @@
 #include "core/layout/layout_job.h"   /* the line box record of the job whose activation holds the thread */
 #include "core/layout/layout_text_control.h"
 #include "core/layout/layout_unit.h"
+#include "core/dom/pseudo_element.h"
 #include "core/layout/line_box.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
@@ -41,6 +42,7 @@
 #include "core/layout/table_box.h"
 #include "core/layout/table_grid.h"
 #include "core/layout/table_width.h"
+#include "core/layout/table_wrapper.h"
 #include "core/layout/text_run.h"
 #include "core/layout/used_value.h"
 #include "core/timing/thread_work.h"   /* the residency span a paid fill is re-derived in */
@@ -1709,12 +1711,12 @@ static bool lb_fill_bands_ask(LbFill *f)
     for (i = 0; i < k; i++) {
         lxb_dom_element_t *fcb = block_flow_static_position_containing_block(v[i]);
         FlowFloatBox fb;
-        const lxb_dom_node_t *x;
+        lxb_dom_element_t *x;
         bool open = false;
 
         if (flow_placement_float_box_peek(v[i], &fb) || flow_placement_bfc_frame_peek(fcb, &unused)) continue;
-        for (x = sn; x != NULL; x = flat_tree_parent(x))
-            if (x == lxb_dom_interface_node(fcb)) open = true;
+        for (x = f->style; x != NULL; x = box_tree_parent(box_tree_child_of_node(lxb_dom_interface_node(x))))
+            if (x == fcb) open = true;
         if (!open) continue;
         /* The edge is open because the margins escape to this run; an existing line box resolves them. */
         if (!f->escape_resolved && lb_run_has_line_box(&f->m) &&
@@ -2974,6 +2976,7 @@ size_t line_box_glyphs(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvaila
 typedef struct {
     BlockFlowRun run;        /* the content of one of §9.2.1.1's boxes — block_flow.h's own range */
     CssPx origin_x, origin_y;/* that box's content origin inside the container, block_flow.h's own offsets */
+    CssPx height;            /* its extent on §9.4.1's stack; read between two of §9.2.1.1's boxes only */
     LineBoxAvailableWidth avail; /* its line box width: derived from `style` for §9.2.1.1's boxes, which fill
                                     its content box; stated for an anonymous cell, which does not */
 } LbBox;
@@ -2989,7 +2992,7 @@ typedef struct {
    member asking for a position or extent, from §7's scroll algorithms, a Range's client rects,
    IntersectionObserver's update and the rendering step, so an abort names its box rather than a call site: a
    caller's `__FILE__`/`__LINE__` would arrive through forwarding functions (`sa_inline_box_edge`,
-   `flow_inline_fragment_rects`) and still not say which box has no rule, while every remedy below names a
+   `flow_inline_box_rects`) and still not say which box has no rule, while every remedy below names a
    `display` and a container, as core/layout/used_value.c's `DFAILF`s do.
    It writes into a caller-owned buffer because a local name is a length and pointer with no terminator. A
    NULL element and a nameless one are different answers. It is total, as core/layout/box_subject.h explains:
@@ -3067,8 +3070,12 @@ static bool lb_inside(lxb_dom_element_t *el, lxb_dom_node_t *n)
 {
     lxb_dom_node_t *box = lxb_dom_interface_node(el);
 
-    for (n = n == NULL ? NULL : flat_tree_parent(n); n != NULL; n = flat_tree_parent(n))
+    while (n != NULL) {
+        lxb_dom_element_t *p = box_tree_parent(box_tree_child_of_node(n));
+
+        n = p != NULL ? lxb_dom_interface_node(p) : NULL;
         if (n == box) return true;
+    }
     return false;
 }
 
@@ -3177,6 +3184,7 @@ static bool lb_anon_run(lxb_dom_element_t *container, lxb_dom_node_t *child, LbC
             ctx->box[found].run = v[i].run;
             ctx->box[found].origin_x = v[i].content_x;
             ctx->box[found].origin_y = v[i].content_y;
+            ctx->box[found].height = v[i].height;
             ctx->box[found].avail = line_box_available_width_derived();
             found++;
         }
@@ -3225,57 +3233,6 @@ static bool lb_anon_run(lxb_dom_element_t *container, lxb_dom_node_t *child, LbC
     return true;
 }
 
-/* The context of CSS 2.1 §17.2.1's anonymous cell holding member `child` of table part `part`'s sequence (a table,
-   row group or row that does not wrap it in a cell of its own): the cell's one §9.4.2 context over its range
-   (core/layout/block_flow.h's `block_flow_anonymous_cell_run`), styled by `part`, whose line box width is the
-   cell's used content width (core/layout/table_width.h). Its origin is the cell's content box less `part`'s
-   content origin, so a caller adding `part`'s (`flow_content_origin_ask`) reaches the cell. False ("not yet")
-   when the table's layout or an origin was deferred; `*ctx` is then unwritten. */
-static bool lb_anonymous_cell_context(lxb_dom_element_t *part, lxb_dom_node_t *child, LbContext *ctx)
-{
-    TableRef table;
-    TableGrid grid;
-    TableUsedWidths widths;
-    const TableGridCell *cell;
-    FlowPoint at, content;
-    CssPx unused;
-    char pbuf[160];
-
-    if (table_box_kind_generates_table_box(table_box_kind(css_computed_display(part)))) {
-        table = table_ref_of_element(part);
-        if (!table_box_ask(table)) return false;
-    } else if (!table_box_table_of_ask(part, &table)) {
-        return false;
-    }
-    if (!used_value_table_border_box_ask(table, false, &unused) || !flow_content_origin_ask(part, &content))
-        return false;
-    table_grid_build(table, &grid);
-    cell = table_grid_anonymous_cell_holding(&grid, part, box_tree_member_at(child));
-    if (cell == NULL) {
-        table_grid_release(&grid);
-        DFAILF("%s: a box on a line in its sequence is in no anonymous cell of its table's grid; §17.2.1's box "
-               "generation and §17.5's grid have come apart", box_subject(part, pbuf, sizeof pbuf));
-        return false;
-    }
-    if (!flow_anonymous_cell_origin_ask(table, cell, &at)) {
-        table_grid_release(&grid);
-        return false;
-    }
-    table_widths(table, &grid, &widths);
-    ctx->style = part;
-    ctx->box = layout_job_scratch_alloc(sizeof *ctx->box);
-    CHECK(ctx->box != NULL, "out of memory naming the one inline formatting context of an anonymous cell");
-    ctx->box[0].run = block_flow_anonymous_cell_run(&cell->box);
-    ctx->box[0].origin_x = css_px_sub(at.x, content.x);
-    ctx->box[0].origin_y = css_px_sub(at.y, content.y);
-    ctx->box[0].avail =
-        line_box_available_width_stated(table_anonymous_cell_used_content_width(table, &widths, cell));
-    ctx->n = 1;
-    table_widths_release(&widths);
-    table_grid_release(&grid);
-    return true;
-}
-
 /* Whether `text` is in the child text sequence of `container` that `first` begins. */
 static bool lb_text_sequence_holds(lxb_dom_element_t *container, lxb_dom_node_t *first, const lxb_dom_node_t *text)
 {
@@ -3296,6 +3253,7 @@ static void lb_anonymous_item_box(lxb_dom_element_t *container, lxb_dom_node_t *
     ctx->box[0].run = flex_item_text_sequence_run(container, first);
     ctx->box[0].origin_x = x;
     ctx->box[0].origin_y = y;
+    ctx->box[0].height = css_px(0.0);
     ctx->box[0].avail = line_box_available_width_stated(w);
     ctx->n = 1;
 }
@@ -3380,11 +3338,13 @@ static bool lb_establishing_context(lxb_dom_node_t *subject, LbContext *out)
         bool step_over = inline_box || css_display_spells(d, CSS_KEYWORD_CONTENTS);
 
         /* A table, row group or row puts a box it does not wrap in CSS 2.1 §17.2.1's anonymous cell, the
-           nearest block container, whose context is its own. */
+           nearest block container. */
         if (!container && !step_over && table_box_kind_is_tabular_container(table_box_kind(d))) {
-            if (!lb_anonymous_cell_context(anc, child, &ctx)) return false;
-            *out = ctx;
-            return true;
+            if (!box_tree_parent_ask(box_tree_child_of_node(child))) return false;
+            anc = box_tree_parent(box_tree_child_of_node(child));
+            container = true;
+            DCHECK(pseudo_element_anonymous_cell(anc) != NULL,
+                   "a box on a line is in a table part's sequence and in no anonymous cell of it");
         }
         if (subject->type == LXB_DOM_NODE_TYPE_TEXT &&
             (flex_item_display_is_flex_container(d) || css_display_spells(d, CSS_KEYWORD_GRID) ||
@@ -3425,6 +3385,7 @@ static bool lb_establishing_context(lxb_dom_node_t *subject, LbContext *out)
                 ctx.box[0].run.end = NULL;
                 ctx.box[0].origin_x = css_px(0.0);
                 ctx.box[0].origin_y = css_px(0.0);
+                ctx.box[0].height = css_px(0.0);
                 ctx.box[0].avail = line_box_available_width_derived();
                 ctx.n = 1;
                 *out = ctx;
@@ -3571,8 +3532,33 @@ static bool lb_break_item(const TextRunMeasure *m, lxb_dom_element_t *el, size_t
     return false;
 }
 
-bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **establishing,
-                                   LineBoxFragment **out, size_t *count)
+/* One block-axis edge of the block-level boxes between `above` and `below`, two of §9.2.1.1's boxes that follow one
+   another in an inline box's fragments: the border edge of the box at `at`, its first or (`far`) its last. An anonymous
+   table's box reaches the neighbouring anonymous box. False ("not yet") when its place or extent was deferred. */
+static bool lb_breaking_edge_ask(lxb_dom_node_t *at, const LbBox *above, const LbBox *below, bool far, CssPx *out)
+{
+    lxb_dom_element_t *box;
+    CssPx top, height;
+
+    if (at->type != LXB_DOM_NODE_TYPE_ELEMENT || box_tree_child_is_generated(box_tree_member_at(at))) {
+        *out = far ? below->origin_y : css_px_add(above->origin_y, above->height);
+        return true;
+    }
+    box = lxb_dom_interface_element(at);
+    if (!block_flow_child_top_ask(box, &top)) return false;
+    *out = top;
+    if (!far) return true;
+    if (!(table_wrapper_generates(css_computed_display(box)) ? block_flow_table_wrapper_height_ask(box, &height)
+                                                             : used_value_border_edge_ask(box, true, &height)))
+        return false;
+    *out = css_px_add(top, height);
+    return true;
+}
+
+/* The fragments of `line_box_inline_fragments_ask`, with those of the anonymous block boxes `line_box_inline_boxes_ask`
+   adds when `boxes`. */
+static bool lb_inline_fragments_ask(lxb_dom_element_t *el, bool boxes, lxb_dom_element_t **establishing,
+                                    LineBoxFragment **out, size_t *count)
 {
     LbFill *f;
     const LbLineFacts *facts;
@@ -3586,8 +3572,8 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
     /* §10.8.1's split of this box's margin box at its own baseline, zero for a box the section gives no
        baseline, so the atomic composition below is one arithmetic over both shapes. */
     CssPx below = css_px(0.0);
-    size_t n, i, b, nf = 0;
-    bool atomic, brk;
+    size_t n, i, b, nf = 0, prev = 0;
+    bool atomic, brk, any = false;
     /* The element whose font and baseline the fragment has: a phrasing break is text of its parent. */
     lxb_dom_element_t *content = el;
 
@@ -3720,10 +3706,26 @@ bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **es
         if (!present) continue;
         /* One entry per line of this box, appended to the earlier boxes' fragments; `nf + n` is an upper
            bound, so the array is grown to it rather than counted twice. */
-        frags = layout_job_scratch_realloc(frags, (nf + n) * sizeof *frags);
+        frags = layout_job_scratch_realloc(frags, (nf + n + 1) * sizeof *frags);
         CHECK(frags != NULL, "out of memory reporting CSSOM VIEW §6's box fragments. There is one entry per line "
                              "box of one formatting context and the fragments are a subset of them, so a failure "
                              "here is the physical floor");
+        if (boxes && any) {
+            LineBoxFragment *between = &frags[nf++];
+
+            between->inline_start = css_px(0.0);
+            if (!used_value_content_ask(style, false, &between->inline_end) ||
+                !lb_breaking_edge_ask(ctx.box[prev].run.end, &ctx.box[prev], &ctx.box[b], false, &between->block_start) ||
+                !lb_breaking_edge_ask(ctx.box[b].run.after, &ctx.box[prev], &ctx.box[b], true, &between->block_end)) {
+                layout_job_scratch_free(frags);
+                layout_job_scratch_free(ctx.box);
+                return false;
+            }
+        }
+        any = true;
+        prev = b;
+        f = lb_layout(style, ctx.box[b].run, ctx.box[b].avail);
+        lines = f->lines;
         facts = lb_fill_facts(f, style);
         for (i = 0; i < n; i++) {
             LbExtent e = facts[i].e;
@@ -4003,7 +4005,7 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
         frags = layout_job_scratch_alloc(sizeof *frags);
         CHECK(frags != NULL, "out of memory reporting CSSOM View §9's caret rectangle");
         frags[nf++] = lb_text_fragment(f, style, &ctx, cb, facts, cl, ci, ci,
-                                       lxb_dom_interface_element(text->parent));
+                                       box_tree_text_style(text));
     }
     layout_job_scratch_free(ctx.box);
     *establishing = style;
@@ -4112,6 +4114,18 @@ bool line_box_characters_ask(const lxb_dom_node_t *subject, lxb_dom_element_t **
     layout_job_scratch_free(ctx.box);
     *establishing = ctx.style;
     return true;
+}
+
+bool line_box_inline_fragments_ask(lxb_dom_element_t *el, lxb_dom_element_t **establishing,
+                                   LineBoxFragment **out, size_t *count)
+{
+    return lb_inline_fragments_ask(el, false, establishing, out, count);
+}
+
+bool line_box_inline_boxes_ask(lxb_dom_element_t *el, lxb_dom_element_t **establishing, LineBoxFragment **out,
+                               size_t *count)
+{
+    return lb_inline_fragments_ask(el, true, establishing, out, count);
 }
 
 size_t line_box_inline_fragments(lxb_dom_element_t *el, lxb_dom_element_t **establishing,

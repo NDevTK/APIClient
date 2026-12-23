@@ -14,6 +14,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/replaced_element.h"
+#include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_column_box.h"
 #include "core/layout/layout_job.h"
@@ -204,7 +205,13 @@ static bool po_offers_content(lxb_dom_element_t *el)
 {
     TableBoxKind k = table_box_kind(css_computed_display(el));
 
-    if (table_box_kind_is_tabular_container(k)) return table_box_holds_anonymous_cell(el);
+    if (table_box_kind_is_tabular_container(k)) {
+        lxb_dom_element_t **cells;
+        size_t n = table_box_anonymous_cells(el, &cells);
+
+        layout_job_scratch_free(cells);
+        return n != 0;
+    }
     return !table_box_kind_is_internal(k) || k == TABLE_BOX_CELL;
 }
 
@@ -373,7 +380,8 @@ typedef enum {
     PO_TABLE_ROW_GROUPS,       /* item 4 */
     PO_TABLE_ROWS,             /* item 5 */
     PO_TABLE_CELLS,            /* item 6 */
-    PO_TABLE_BORDERS,          /* item 7 */
+    PO_TABLE_BORDERS,          /* item 7, the table's own or every collapsed one */
+    PO_TABLE_CELL_BORDERS,     /* item 7, each cell's of the separated model */
     PO_TABLE_DONE
 } PoTablePhase;
 
@@ -583,12 +591,24 @@ static bool po_table_next(PoFrame *t, PaintStep *step, lxb_dom_element_t **el)
             t->tphase = PO_TABLE_BORDERS;
             break;
         case PO_TABLE_BORDERS:
-            /* Item 7, offered whole — see paint_order.h's residual. */
-            t->tphase = PO_TABLE_DONE;
+            t->c = 0;
+            t->j = 0;
+            t->tphase = table_border_collapse_selected(t->tref) ? PO_TABLE_DONE : PO_TABLE_CELL_BORDERS;
             if (t->tref.element == NULL) break;
             *step = PAINT_STEP_TABLE_BORDERS;
             *el = t->el;
             return true;
+        case PO_TABLE_CELL_BORDERS:
+            while (t->c < t->nrows) {
+                if (t->j >= t->rows[t->c].ncells) { t->c++; t->j = 0; continue; }
+                box = t->rows[t->c].cells[t->j++].element;
+                if (box == NULL || !po_table_level(t, box)) continue;
+                *step = PAINT_STEP_TABLE_BORDERS;
+                *el = box;
+                return true;
+            }
+            t->tphase = PO_TABLE_DONE;
+            break;
         case PO_TABLE_DONE:
             return false;
         }

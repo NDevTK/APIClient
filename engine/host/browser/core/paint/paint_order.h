@@ -150,10 +150,8 @@ typedef enum {
        ink vocabulary's, over a grid, and a consumer that painted one of these four at the offered element's
        own box would put ink where CSS 2.1 §17.5.1 does not. That is not a gap in the offer; it is the same line
        this header draws at its top between an ENUMERATION, which is order, and a MARK, which is not. */
-    /* item 7 — "all table borders (in tree order for separated borders)", offered ONCE carrying the TABLE
-       element. It is the item WHOLE and not the table's own border: the borders of the table and of every
-       internal box inside it are one item of CSS 2.1 §E.2's list, laid after all six background levels. Which boxes
-       and in what order is the residual at the foot of this header. */
+    /* item 7 — "all table borders (in tree order for separated borders)": the table, whose own border it is under CSS 2.1
+       §17.6.1 and every border of the table under §17.6.2, then under §17.6.1 each cell, whose own border it is. */
     PAINT_STEP_TABLE_BORDERS,
     PAINT_STEP_INLINE_LINE_BOXES, /* CSS 2.1 §E.2 step 6   — the line boxes an inline stacking context is in */
     PAINT_STEP_REPLACED_CONTENT,  /* CSS 2.1 §E.2 step 7.1 — a block-level replaced element's content, atomically */
@@ -274,25 +272,9 @@ PaintInlineKind paint_order_inline_kind(lxb_dom_element_t *el);
    entries, which is not a state a diff can reach — so it goes instead when the line-box clauses above land and
    this whole block is rewritten around what they turn out to have got wrong.
 
-   NAMED RESIDUAL — CSS 2.1 §E.2's TABLE ARM ITEM 7, WHOSE ORDER CSS 2.1 STATES FOR ONE BORDER MODEL AND NOT THE OTHER.
-   WHAT IS NOT COVERED: `PAINT_STEP_TABLE_BORDERS` is offered ONCE, carrying the table element, and the boxes
-   whose borders that item covers are not enumerated. CSS 2.1 §E.2's item is "all table borders (in tree order for
-   separated borders)", so the item is every border of the table and of every internal box inside it, and the
-   parenthesis states an order for the SEPARATED model only. CSS 2.1 §17.6.2 "The collapsing border model" resolves
-   which border WINS at each edge and states no painting order over the boxes, so for a collapsing table
-   CSS 2.1 states no order here at all and this component may not invent one.
-   WHAT THE NEXT DIFF BUILDS: the separated-model half, which is the half CSS 2.1 answers — a tree-order walk of
-   the table's own subtree, which is `po_next` and needs no new walker, gated on the computed `border-collapse`
-   being `separate`. The collapsing half is a SECOND diff and its first question is whether CSS 2.1 §17.6.2's
-   conflict resolution, which core/layout/table_border_collapse.h already runs, leaves an order over EDGES
-   rather than over boxes — in which case item 7 for a collapsing table is not an enumeration of boxes and this
-   residual is asking the wrong question of it.
-   HOW ITS ABSENCE WOULD BE OBSERVED: a consumer that lays every border of one offer before taking the next
-   draws a table with `border-collapse: separate` in whatever order it reaches the boxes, so two cells whose
-   borders touch draw in an order no rule fixed — visible where the two borders differ in colour or width, and
-   never as a crash.
-   RETIREMENT: this record loses its first clause when the separated-model walk lands and goes when
-   `PAINT_STEP_TABLE_BORDERS` names a box rather than the table.
+   Named residual. Not covered: item 7 of an anonymous table in the collapsing model, which has no element to be offered as.
+   Next diff builds: the table arm offering a TableRef. Absence shows as: `display: table-cell` boxes with no table ancestor under
+   `border-collapse: collapse` drawn without borders.
 
    NAMED RESIDUAL — A TABLE BOX CSS 2.1 §17.2.1 "Anonymous table objects" GENERATES HAS NO ELEMENT TO BE OFFERED AS.
    WHAT IS NOT COVERED: the table arm is reached from an ELEMENT whose computed `display` generates a table

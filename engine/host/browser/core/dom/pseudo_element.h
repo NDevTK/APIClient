@@ -11,7 +11,11 @@
  *
  * SVG 2 §5.5.1 The use-element shadow tree's instance of a referenced element is the same record with `corresponding`
  * set: a style subject that takes the attributes of the element it copies and the rules that match it inside that tree,
- * and inherits from `originating`, the use element or the instance it stands in. */
+ * and inherits from `originating`, the use element or the instance it stands in.
+ *
+ * CSS 2.1 §17.2.1 "Anonymous table objects"' anonymous table cell is the same record with `cell_first` set: a box no rule
+ * names, whose inherited properties are its container's and whose others are initial but `display: table-cell`. Its content
+ * is a run of its container's members (core/layout/box_tree.h). */
 #ifndef ENGINE_HOST_BROWSER_CORE_DOM_PSEUDO_ELEMENT_H
 #define ENGINE_HOST_BROWSER_CORE_DOM_PSEUDO_ELEMENT_H
 
@@ -26,9 +30,13 @@
 typedef struct PseudoElement {
     lxb_html_element_t                   element;       /* first: an lxb_dom_element_t * names the record */
     lxb_dom_element_t                   *originating;   /* borrowed; a source-document element, or an instance's parent */
-    lxb_css_selector_pseudo_element_id_t id;            /* __UNDEF for an instance */
+    lxb_css_selector_pseudo_element_id_t id;            /* __UNDEF for an instance and an anonymous cell */
     lxb_dom_element_t                   *corresponding; /* borrowed; the element an instance copies, else NULL */
     lxb_dom_element_t                   *tree_root;     /* borrowed; the element the root of its shadow tree copies */
+    lxb_dom_node_t                      *cell_first;    /* borrowed; the node of an anonymous cell's first member, else NULL */
+    int                                  cell_kind;     /* that member's kind (core/layout/box_tree.h's BoxTreeMember) */
+    lxb_dom_node_t                      *cell_seen;     /* borrowed; the member last found in the cell's run, NULL before one, */
+    int                                  cell_seen_kind;   /* and its kind, where the next search back for the run ends */
     struct PseudoElement                *next;          /* the record's next pseudo-element of `originating` */
     lxb_char_t                          *text;          /* owned; core/layout/generated_content.h's, once built */
     size_t                               text_len;
@@ -40,9 +48,12 @@ PseudoElement *pseudo_element_create(lxb_dom_element_t *originating, lxb_css_sel
 /* A record for the instance of `corresponding` under `parent`: a use element (or its instance), whose tree's root it then is,
    or the instance of `corresponding`'s own parent. The caller owns it. */
 PseudoElement *pseudo_element_create_instance(lxb_dom_element_t *corresponding, lxb_dom_element_t *parent);
+/* A record for the anonymous cell of `container`, a table, row group or row box, whose content opens at the member `first` of
+   kind `kind`. The caller owns it. */
+PseudoElement *pseudo_element_create_anonymous_cell(lxb_dom_element_t *container, lxb_dom_node_t *first, int kind);
 void pseudo_element_destroy(PseudoElement *pe);
 
-/* The pseudo-element or instance `el` stands for, or NULL for an element of a document. */
+/* The pseudo-element, instance or anonymous cell `el` stands for, or NULL for an element of a document. */
 static inline PseudoElement *pseudo_element_from(const lxb_dom_element_t *el)
 {
     PseudoElement *pe;
@@ -50,12 +61,20 @@ static inline PseudoElement *pseudo_element_from(const lxb_dom_element_t *el)
     if (el->node.local_name != LXB_TAG__UNDEF) return NULL;
     pe = (PseudoElement *)el;
     DCHECK(pe->originating != NULL &&
-               (pe->corresponding != NULL ? pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF
+               (pe->corresponding != NULL || pe->cell_first != NULL ? pe->id == LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF
                                           : pe->originating->node.local_name != LXB_TAG__UNDEF &&
                                                 pe->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF),
            "an element with no local name is not a pseudo-element record with a source-document originating "
            "element: something other than pseudo_element_create made an element no tag names");
     return pe;
+}
+
+/* The anonymous cell `el` is, or NULL. */
+static inline PseudoElement *pseudo_element_anonymous_cell(const lxb_dom_element_t *el)
+{
+    PseudoElement *pe = pseudo_element_from(el);
+
+    return pe != NULL && pe->cell_first != NULL ? pe : NULL;
 }
 
 #endif

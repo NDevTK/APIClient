@@ -362,6 +362,31 @@ static bool sa_anon_block_box_fold(lxb_dom_element_t *b, size_t i, bool vertical
     return true;
 }
 
+static bool sa_is_table_part(lxb_dom_element_t *el)
+{
+    return table_box_kind_is_tabular_container(table_box_kind(css_computed_display(el)));
+}
+
+/* The line boxes and anonymous block boxes of each anonymous cell of table part `part` (CSS 2.1 §17.2.1) folded in, as a
+   block container's own are. */
+static bool sa_anon_cells_fold(lxb_dom_element_t *part, bool vertical, bool ending_at_hi, CssPx *best)
+{
+    lxb_dom_element_t **cells;
+    size_t n, i, k;
+    bool ready = box_tree_children_style_ask(part), context, last;
+
+    if (!ready) return false;
+    n = table_box_anonymous_cells(part, &cells);
+    for (i = 0; i < n && ready; i++) {
+        ready = block_flow_establishes_inline_context_ask(cells[i], &context) &&
+                (!context || sa_inline_context_extreme(cells[i], vertical, ending_at_hi, best));
+        for (k = 0, last = context; ready && !last; k++)
+            ready = sa_anon_block_box_fold(cells[i], k, vertical, ending_at_hi, best, &last);
+    }
+    layout_job_scratch_free(cells);
+    return ready;
+}
+
 /* css-flexbox-1 §4's anonymous flex items of flex container `c` folded in: "each child text sequence is
    wrapped in an anonymous block container flex item", a descendant's box with no element to place. Each one's
    border box is folded (its margins, border and padding are zero, so it is its margin box), then the line boxes
@@ -572,6 +597,7 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
                     if (flex_item_display_is_flex_container(css_computed_display(d)) &&
                         !sa_anon_flex_items_fold(d, w->vertical, w->ending_at_hi, &w->best))
                         return false;
+                    if (sa_is_table_part(d) && !sa_anon_cells_fold(d, w->vertical, w->ending_at_hi, &w->best)) return false;
                     if (sa_is_grid_container(d) &&
                         !sa_anon_grid_items_fold(d, w->vertical, w->ending_at_hi, &w->best))
                         return false;
@@ -604,14 +630,14 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
            run of inline-level children in a box of its own. So the parent being a block container IS the
            guarantee — the run is either on the element's own context or inside one of its anonymous block
            boxes, and both were folded when the walk reached it. A flex or grid container's run is in one of
-           its anonymous items, folded at the container (sa_anon_flex_items_fold, sa_anon_grid_items_fold). */
+           its anonymous items, and a table part's in one of its anonymous cells, folded at the container
+           (sa_anon_flex_items_fold, sa_anon_grid_items_fold, sa_anon_cells_fold). */
         if (block_flow_text_child_generates_box(n) && !sa_is_block_container(parent) &&
-            !sa_is_non_replaced_inline(parent) && !sa_is_grid_container(parent) &&
+            !sa_is_non_replaced_inline(parent) && !sa_is_grid_container(parent) && !sa_is_table_part(parent) &&
             !flex_item_display_is_flex_container(css_computed_display(parent)))
             DFAILF("text run's parent %s, walk root %s: CSSOM View §2's scrolling area takes the extreme over \"all of "
                    "the element's descendants' boxes\", and this run's box is on the line boxes of a context not folded: "
-                   "a `contents` parent's run is on its box parent's (css-display-3 §2.5's splice), and a table part's is "
-                   "in CSS 2.1 §17.2.1's anonymous cell. BUILD the fold of that context where the walk reaches the box "
+                   "a `contents` parent's run is on its box parent's (css-display-3 §2.5's splice). BUILD the fold of that context where the walk reaches the box "
                    "that establishes it",
                   box_subject(parent, pbuf, sizeof pbuf), box_subject(w->root, wbuf, sizeof wbuf));
     }
