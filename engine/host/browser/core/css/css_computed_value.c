@@ -1857,6 +1857,21 @@ static char *computed_text_align(lxb_dom_element_t *el, const char *name, char *
     char *inherited;
     bool start, rtl;
 
+    /* A table lets none of the -webkit- values, which place blocks, into it, and a `th` is centred where its parent has
+       the initial value (Chrome 159.0.8154.112, fixture/tablehints.h). */
+    if (strncmp(spec, "-webkit-", 8) == 0 && lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_TABLE)) {
+        free(spec);
+        return css_cv_strdup("start");
+    }
+    if (css_cv_is(spec, "-internal-center")) {
+        const char *held;
+
+        free(spec);
+        parent = css_parent_element(el);
+        held = parent != NULL ? css_computed_style_held(parent, css_property_id_of(name)).text : "start";
+        DCHECK(held != NULL, "a `th` found no computed `text-align` on its parent element");
+        return css_cv_strdup(css_cv_is(held, "start") ? "center" : held);
+    }
     if (css_cv_is(spec, "-webkit-auto")) {
         free(spec);
         return css_cv_strdup("start");
@@ -5362,10 +5377,9 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         return out;
     }
     case CSS_RESOLVED_BORDER_SPACING: {
-        /* §9 makes this property's resolved value its COMPUTED value, and CSS 2.1 §17.6.1 "The separated
-           borders model" makes that "two absolute lengths" — so §6.7.2 serializes both, in §17.6.1's own order
-           (horizontal first), which is the order the `Value:` line is read in and the order every user agent
-           reports. The computed value is asked for AS ONE rather than re-derived from the cascade here, for
+        /* §9 makes this property's resolved value its computed value, CSS 2.1 §17.6.1 "The separated borders model"'s
+           "two absolute lengths", the horizontal first, and one where the two are the same (Chrome 159.0.8154.112).
+           The computed value is asked for AS ONE rather than re-derived from the cascade here, for
            the same reason the transform arm above does: §17.6.1's derivation absolutizes, and a resolved value
            built from the SPECIFIED value would report a `1em` spacing as `1em`. */
         CssBorderSpacing bs = css_computed_border_spacing(el);
@@ -5377,7 +5391,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         both = lexbor_malloc(n);
         CHECK(both != NULL, "cssom: OOM serializing a `border-spacing` — a dropped half would report one "
                             "spacing where CSS 2.1 §17.6.1 defines two");
-        snprintf(both, n, "%s %s", h, v);
+        snprintf(both, n, strcmp(h, v) ? "%s %s" : "%s", h, v);
         free(h);
         free(v);
         /* THE STRING IS A FUNCTION OF BOTH LENGTHS' FACTS AND THE SEAM TAKES ONE SET, which is why this is a

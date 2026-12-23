@@ -2706,6 +2706,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
 #include "fixture/gentext.h"
+#include "fixture/parsenum.h"
 #include "fixture/gridtext.h"
 #include "fixture/flextext.h"
 #include "fixture/pointerevents.h"
@@ -2758,6 +2759,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
 #include "fixture/docreferrer.h"
+#include "fixture/tablehints.h"
+#include "fixture/flowhints.h"
+#include "fixture/embeddedhints.h"
+#include "fixture/quirkhints.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3582,6 +3587,7 @@ TF_DOCS[] = {
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
     { "gentext", HTML_GENTEXT },
+    { "parsenum", HTML_PARSENUM },
     { "gridtext", HTML_GRIDTEXT },
     { "flextext", HTML_FLEXTEXT },
     { "pointerevents", HTML_POINTEREVENTS },
@@ -3637,6 +3643,10 @@ TF_DOCS[] = {
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
     { "docreferrer", HTML_DOCREFERRER },
+    { "tablehints", HTML_TABLEHINTS },
+    { "flowhints", HTML_FLOWHINTS },
+    { "embeddedhints", HTML_EMBEDDEDHINTS },
+    { "quirkhints", HTML_QUIRKHINTS },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
