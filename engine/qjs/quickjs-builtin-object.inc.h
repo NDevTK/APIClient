@@ -2416,7 +2416,27 @@ static int js_freeze_ordinary(JSContext *ctx, JSValueConst obj)
 static JSValue js_object_is(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
-    return js_bool(js_same_value(ctx, argv[0], argv[1]));
+    JSValue u;
+
+    if (js_value_is_concolic(argv[0]) && js_value_is_concolic(argv[1]) &&
+        JS_VALUE_GET_PTR(argv[0]) == JS_VALUE_GET_PTR(argv[1]))
+        return js_unknown_decides(JS_TRUE);
+    /* §7.2.9 SameValue ( x, y ) parts from §7.2.14 IsStrictlyEqual ( x, y ) at two Numbers alone, NaN and the zeros:
+       beside a value that is neither, the question is `===`'s, and its holding arm determines the unknown. */
+    for (int i = 0; i < 2; i++) {
+        double d = 1.0;
+        JSValue pair[2];
+
+        if (!js_value_is_concolic(argv[i]) || js_value_is_concolic(argv[1 - i])) continue;
+        if (JS_IsNumber(argv[1 - i]) && JS_ToFloat64(ctx, &d, argv[1 - i])) return JS_EXCEPTION;
+        if (isnan(d) || d == 0) continue;
+        pair[0] = js_dup(argv[0]);
+        pair[1] = js_dup(argv[1]);
+        g_concolic.cmp(ctx, pair + 2, false, JS_CONCOLIC_EQ_STRICT);
+        return js_unknown_decides(pair[0]);
+    }
+    u = js_concolic_predicate(ctx, js_object_is, "Object.is", JS_LANG_TYPE_ALL, 2, argv);
+    return JS_IsUninitialized(u) ? js_bool(js_same_value(ctx, argv[0], argv[1])) : u;
 }
 
 /* DELETED: JS_SpeciesConstructor. 7.3.22's two reads are step_speciesctor_run, and %TypedArray%.prototype.slice

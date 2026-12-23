@@ -668,7 +668,9 @@ static const JSCFunctionListEntry js_error_proto_funcs[] = {
 static JSValue js_error_isError(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
-    return js_bool(JS_IsError(argv[0]));
+    JSValue u = js_concolic_predicate(ctx, js_error_isError, "Error.isError", JS_LANG_TYPE_OBJECT, 1, argv);
+
+    return JS_IsUninitialized(u) ? js_bool(JS_IsError(argv[0])) : u;
 }
 
 /* proposal-error-capturestacktrace §20.5.2.1 Error.captureStackTrace ( O [ , limit ] ), under its data-property

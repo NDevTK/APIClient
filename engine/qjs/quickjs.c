@@ -16727,11 +16727,20 @@ static JSValue js_concolic_real(JSContext *ctx, JSValue real)
     return JS_EXAMPLE_STATED(JS_EXAMPLE_THREW);
 }
 
+/* `answer`, a built-in's over an unknown argument, derived from it or decided by its domain (js_plain_answer_check):
+   a candidate's run is answered the bytes delivered, plain, by every derivation. */
+#if APICLIENT_DEV
+JS_STATIC_ACTIVATION static bool js_unknown_decided;
+static JSValue js_unknown_decides(JSValue answer) { js_unknown_decided = true; return answer; }
+#else
+static JSValue js_unknown_decides(JSValue answer) { return answer; }
+#endif
+
 static JSValue js_concolic_derive(JSContext *ctx, JSValueConst v, const char *op, JSValue real)
 {
     real = js_concolic_real(ctx, real);
     if (!js_value_is_concolic(v)) { JS_FreeValue(ctx, real); return JS_UNINITIALIZED; }
-    return g_concolic.builtin(ctx, v, op, real);
+    return js_unknown_decides(g_concolic.builtin(ctx, v, op, real));
 }
 
 /* The operand's example when it is a STRING — what a builtin whose real operation takes a string needs. */
@@ -75025,6 +75034,43 @@ static JSValue js_global_queueMicrotask(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+/* A built-in's yes-or-no question over `n` values, one or more of them unknown: an unknown Boolean under the name
+   `op`, whose example is the question asked of the examples, so a branch over it forks. `may` is the set of types
+   (JS_LANG_TYPE_*) some value of which it answers true for, and an operand that can be of none of them decides it.
+   JS_UNINITIALIZED where no operand is unknown.
+   Named residual. Not covered: what an arm of that branch says of the operand (`Number.isInteger(x)` holding makes
+   `x` a Number). Next diff builds: the predicate's type set filed on the operand where its branch is taken
+   (JSConcolicHooks.type_facet). Absence shows as: a world that took the true arm forking again at
+   `typeof x === "number"`. */
+typedef JSValue JSPredicate(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+static JSValue js_concolic_predicate(JSContext *ctx, JSPredicate *test, const char *op, unsigned may, int n,
+                                     JSValueConst *argv)
+{
+    JSValue ex[2], real = JS_UNDEFINED, r;
+    int unknown = 0, held = 0;
+
+    DCHECK(n == 1 || n == 2, "a predicate over neither one value nor two");
+    for (int i = 0; i < n; i++) {
+        ex[i] = JS_UNDEFINED;
+        if (!js_value_is_concolic(argv[i])) continue;
+        unknown++;
+        if (!(g_concolic.lang_types(argv[i]) & may)) return js_unknown_decides(JS_FALSE);
+    }
+    if (!unknown) return JS_UNINITIALIZED;
+    for (int i = 0; i < n; i++) {
+        ex[i] = js_value_is_concolic(argv[i]) ? js_concolic_operand(ctx, argv[i]) : js_dup(argv[i]);
+        held += js_concolic_held(argv[i]);
+    }
+    if (held == unknown) {
+        real = js_concolic_real(ctx, test(ctx, JS_UNDEFINED, n, (JSValueConst *)ex));
+        DCHECK(JS_IsBool(real), "a predicate answered its examples with no Boolean");
+    }
+    for (int i = 0; i < n; i++) JS_FreeValue(ctx, ex[i]);
+    r = g_concolic.derived(ctx, op, argv, n, real);
+    if (js_value_is_concolic(r)) g_concolic.result_types(ctx, r, JS_LANG_TYPE_BOOLEAN);
+    return js_unknown_decides(r);
+}
+
 #include "quickjs-builtin-object.inc.h"
 #include "quickjs-builtin-function.inc.h"
 #include "quickjs-builtin-error.inc.h"
@@ -77265,7 +77311,7 @@ static JSValue js_array_isArray(JSContext *ctx, JSValueConst this_val,
 
     /* 23.1.2.2 step 1 over an unknown argument: IsArray is the solver's question (g_concolic.is_array). */
     if (js_value_is_concolic(argv[0]))
-        return g_concolic.is_array(ctx, argv[0]);
+        return js_unknown_decides(g_concolic.is_array(ctx, argv[0]));
     ret = js_is_array(ctx, argv[0]);
     if (ret < 0)
         return JS_EXCEPTION;

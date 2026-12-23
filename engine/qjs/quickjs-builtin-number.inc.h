@@ -131,6 +131,9 @@ static JSValue js_number_isNaN(JSContext *ctx, JSValueConst this_val,
                                int argc, JSValueConst *argv)
 {
     double d;
+    JSValue u = js_concolic_predicate(ctx, js_number_isNaN, "Number.isNaN", JS_LANG_TYPE_NUMBER, 1, argv);
+
+    if (!JS_IsUninitialized(u)) return u;
     if (!JS_IsNumber(argv[0]))
         return JS_FALSE;
     if (unlikely(JS_ToFloat64(ctx, &d, argv[0])))   /* a Number: reads the value, runs nothing */
@@ -142,6 +145,9 @@ static JSValue js_number_isFinite(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv)
 {
     double d;
+    JSValue u = js_concolic_predicate(ctx, js_number_isFinite, "Number.isFinite", JS_LANG_TYPE_NUMBER, 1, argv);
+
+    if (!JS_IsUninitialized(u)) return u;
     if (!JS_IsNumber(argv[0]))
         return JS_FALSE;
     if (unlikely(JS_ToFloat64(ctx, &d, argv[0])))
@@ -153,6 +159,9 @@ static JSValue js_number_isInteger(JSContext *ctx, JSValueConst this_val,
                                    int argc, JSValueConst *argv)
 {
     int ret;
+    JSValue u = js_concolic_predicate(ctx, js_number_isInteger, "Number.isInteger", JS_LANG_TYPE_NUMBER, 1, argv);
+
+    if (!JS_IsUninitialized(u)) return u;
     ret = JS_NumberIsInteger(ctx, argv[0]);
     if (ret < 0)
         return JS_EXCEPTION;
@@ -164,6 +173,10 @@ static JSValue js_number_isSafeInteger(JSContext *ctx, JSValueConst this_val,
                                        int argc, JSValueConst *argv)
 {
     double d;
+    JSValue u = js_concolic_predicate(ctx, js_number_isSafeInteger, "Number.isSafeInteger", JS_LANG_TYPE_NUMBER, 1,
+                                      argv);
+
+    if (!JS_IsUninitialized(u)) return u;
     if (!JS_IsNumber(argv[0]))
         return JS_FALSE;
     if (unlikely(JS_ToFloat64(ctx, &d, argv[0])))

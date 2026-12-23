@@ -1,3 +1,43 @@
+#if APICLIENT_DEV
+/* A built-in handed an unknown among its `n` declared arguments answers no plain primitive: the answer rests on what
+   the argument is, so it is derived from it (js_concolic_derive, js_concolic_predicate), and is plain only where the
+   argument's domain decides it, which the built-in says by raising js_unknown_decided before it returns.
+   Named residual. Not covered: Map, Set and their weak forms, whose has and delete answer an unknown key by its
+   identity, and get beside them, which answers undefined. Next diff builds: the search of the records as a step
+   machine that asks each one §7.2.10 SameValueZero ( x, y ) of the key, as the Array searches do. Absence shows as:
+   `new Map([["/", f]]).get(location.pathname)` undefined on the path `/`. */
+static JSValue js_map_has(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic);
+static JSValue js_map_delete(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic);
+static void js_plain_answer_check(JSContext *ctx, JSValueConst func_obj, int n, JSValueConst *argv, JSValueConst answer)
+{
+    const JSObject *p = JS_VALUE_GET_OBJ(func_obj);
+    const bool decided = js_unknown_decided;
+    int unknown = 0;
+
+    js_unknown_decided = false;
+    if (decided || !(JS_IsBool(answer) || JS_IsNumber(answer) || JS_IsString(answer) || JS_IsBigInt(answer)) ||
+        (p->u.cfunc.cproto == JS_CFUNC_generic_magic && (p->u.cfunc.c_function.generic_magic == js_map_has ||
+                                                         p->u.cfunc.c_function.generic_magic == js_map_delete)))
+        return;
+    for (int i = 0; i < n; i++)
+        if (js_value_is_concolic(argv[i])) unknown++;
+    if (unknown) {
+        JSProperty *pr;
+        JSShapeProperty *prs = find_own_property(&pr, (JSObject *)p, JS_ATOM_name);
+        const char *s = prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_NORMAL && JS_IsString(pr->u.value)
+                      ? JS_ToCString(ctx, pr->u.value) : NULL;
+        char name[96];
+
+        snprintf(name, sizeof name, "%s", s ? s : "(a function with no name)");
+        JS_FreeCString(ctx, s);
+        DCHECKF(!unknown,
+                "the built-in %s answered %d unknown arguments with a plain primitive — a wrong concrete answer, which no "
+                "branch over it can take back. Derive the answer from the arguments, or decide it by their domain",
+                name, unknown);
+    }
+}
+#endif
+
 static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
                                   JSValueConst this_obj,
                                   int argc, JSValueConst *argv, int flags)
@@ -233,6 +273,10 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
     }
     if (unlikely(p->u.cfunc.no_user_code))
         js_no_user_code_leave();
+#if APICLIENT_DEV
+    if (cproto == JS_CFUNC_generic || cproto == JS_CFUNC_generic_magic)
+        js_plain_answer_check(ctx, func_obj, arg_count, arg_buf, ret_val);
+#endif
 
     rt->current_stack_frame = sf->prev_frame;
     return ret_val;
