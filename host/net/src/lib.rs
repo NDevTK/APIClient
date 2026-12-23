@@ -27,7 +27,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump, Waker};
-use apiclient_sandbox::{END_GRACE, Exit, Refused, Role, Sandboxed, Spec};
+use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec};
 
 use apiclient_net_stack::base::auth::AuthCredentials;
 use apiclient_net_stack::base::host_port_pair::HostPortPair;
@@ -242,6 +242,7 @@ impl NetProcess {
             env: &[],
             read: &[],
             channel: child_end,
+            priority: Priority::UserBlocking,
         })?;
         let peer = pump.add(child, chan);
         peer.send(
