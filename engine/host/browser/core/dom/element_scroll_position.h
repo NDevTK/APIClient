@@ -32,8 +32,10 @@ double element_scroll_position(lxb_dom_element_t *el, bool vertical);
 void element_scroll_position_set(JSContext *ctx, lxb_dom_element_t *el, double x, double y);
 
 /* The displacement of `el`'s own box by the scroll containers above it: the sum of the positions of each scroll
-   container its containing block chain passes through, which a client coordinate subtracts. A `position: fixed`
-   box's chain ends at the viewport, so nothing above it displaces it. */
-void element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, double *dy);
+   container its containing block chain passes through, which a client coordinate subtracts. The answer is whether the
+   window's scroll displaces it too: true where the chain ends at the initial containing block, false where it ends at
+   the viewport, a `position: fixed` box's containing block (css-position-3 §2.1 "Containing Blocks of Positioned
+   Boxes"), which core/layout/flow_position.h places where the viewport stands before any scroll. */
+bool element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, double *dy);
 
 #endif

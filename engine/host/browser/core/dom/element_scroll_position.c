@@ -80,7 +80,7 @@ void element_scroll_position_set(JSContext *ctx, lxb_dom_element_t *el, double x
     visual_update_element_ink_changed(el);
 }
 
-void element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, double *dy)
+bool element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, double *dy)
 {
     lxb_dom_element_t *c = el;
 
@@ -88,16 +88,14 @@ void element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, dou
                                                    "nowhere");
     *dx = 0.0;
     *dy = 0.0;
-    /* CSS 2.1 §10.1's chain, link by link. A fixed box's containing block is the viewport, which no element
-       scrolls; every other link is an element or the initial containing block (NULL), where the chain ends. */
-    while (!css_computed_keyword_is(c, "position", CSS_KEYWORD_FIXED)) {
-        UsedValueCbLink link = used_value_containing_block_link(c);
-
-        c = link.element;
-        if (c == NULL) return;
+    /* CSS 2.1 §10.1's chain, link by link: each is an element, or the initial containing block (NULL), where it ends. */
+    while (!used_value_fixed_to_viewport(c)) {
+        c = used_value_containing_block_link(c).element;
+        if (c == NULL) return true;
         if (scroll_container_is(c)) {
             *dx += element_scroll_position(c, false);
             *dy += element_scroll_position(c, true);
         }
     }
+    return false;
 }

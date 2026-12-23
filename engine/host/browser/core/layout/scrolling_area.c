@@ -121,9 +121,8 @@ static bool sa_excluded(lxb_dom_element_t *el, lxb_dom_element_t *descendant)
     lxb_dom_element_t *cb;
     const lxb_dom_node_t *cbn, *a;
 
-    /* §10.1's third case, a `position: fixed` box's containing block, is the viewport: no element's box, and
-       one that does not move when this element scrolls, so the box is in the viewport's area as below. */
-    if (css_computed_keyword_is(descendant, "position", CSS_KEYWORD_FIXED)) return true;
+    /* A box the viewport holds does not move when this element scrolls. */
+    if (used_value_fixed_to_viewport(descendant)) return true;
     cb = used_value_containing_block_link(descendant).element;
     /* §10.1's initial containing block, the root element's and that of an absolutely positioned box with no
        positioned ancestor, is no element's box, so §2's clause neither includes nor excludes a box laid out
@@ -150,7 +149,7 @@ static bool sa_clipped(lxb_dom_element_t *root, lxb_dom_element_t *d, bool verti
     const lxb_dom_node_t *rn = lxb_dom_interface_node(root), *a;
     lxb_dom_element_t *c = d;
 
-    while (!css_computed_keyword_is(c, "position", CSS_KEYWORD_FIXED)) {
+    while (!used_value_fixed_to_viewport(c)) {
         c = used_value_containing_block_link(c).element;
         if (c == NULL || c == root) return false;
         for (a = flat_tree_parent(rn); a != NULL; a = flat_tree_parent(a))
@@ -548,12 +547,15 @@ static bool sa_walk_fold(ScrollingAreaWalk *w)
     if (n->type == LXB_DOM_NODE_TYPE_ELEMENT && descend) {
         lxb_dom_element_t *d = lxb_dom_interface_element(n);
 
-        if (element_view_has_box(n) && w->stage == SA_STAGE_EDGE && n != root && w->exclude_under != NULL &&
-            sa_excluded(w->exclude_under, d)) {
+        if (element_view_has_box(n) && w->stage == SA_STAGE_EDGE && n != root &&
+            (w->exclude_under != NULL ? sa_excluded(w->exclude_under, d) : used_value_fixed_to_viewport(d))) {
             /* An excluded box takes its subtree with it: css-overflow-3 §3.3 "Calculating the Scrollable Overflow
                Area" folds into a box's area "the border boxes of all boxes for which it is the containing block"
                and "the scrollable overflow rectangles of all of the above boxes", so what lies inside an excluded
-               box reaches the scrollable overflow of its containing block, which is above this element. */
+               box reaches the scrollable overflow of its containing block, which is above this element. A box the
+               viewport holds is in neither column: CSSOM VIEW §2's row for a viewport names every descendant's box,
+               and Chrome 159.0.8154.112 leaves out one placed past the document's end, which no scroll brings into
+               view. */
             descend = false;
         } else if (element_view_has_box(n)) {
             bool last = false;
