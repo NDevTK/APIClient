@@ -90,15 +90,11 @@ typedef struct {
     int site_kind;                  /* the kind of that code site (FLOW_SITE_*, 0 keyless); no term reads it */
 } FlowWeightOperands;
 
-/* What a fork costs, in engine work (docs/scheduler-policy.md states how it was read). It is on no path's clock: a path
-   that replays the decision makes no world. */
-#define FLOW_FORK_WORK 64
-/* A member's date, as the order's last word reads it: its path's length at the last fork that made it or that it made
-   above, and the count of births below, which makes it one member's. The length is the path's work and FLOW_FORK_WORK a
-   decision, since a loop inside the engine runs in a unit or two a pass and makes several worlds in each. So of two
-   members the order ranks level the one a shorter path reaches goes first, whichever share ran its parent sooner, and
-   the two arms of a fork are dated alike: a loop over an unknown length forks at every pass, and the arm that goes round
-   again would otherwise keep the date it entered the loop at and run every pass before a shorter path's first step. */
+/* A member's date, as the order's last word reads it: its path's work at the last fork that made it or that it made
+   above, and the count of births below, which makes it one member's. So of two members the order ranks level the one a
+   shorter path reaches goes first, whichever share ran its parent sooner, and the two arms of a fork are dated alike:
+   a loop over an unknown length forks at every pass, and the arm that goes round again would otherwise keep the date
+   it entered the loop at and run every pass before a shorter path's first step. */
 __extension__ typedef unsigned __int128 FlowBirth __attribute__((aligned(8)));
 
 /* A node of one of the order's leftist max-heaps (flow.c's flow_ix_* banner), embedded in the record it orders so
