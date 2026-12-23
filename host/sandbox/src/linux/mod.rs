@@ -1,6 +1,7 @@
 //! The Linux backend. A sandboxed program holds its channel on descriptor 3 (and, for the network role, the
-//! spawner's stderr on 2) and nothing else; `policy.rs` states each role's grants and seccomp allowlist.
+//! spawner's stderr on 2, and for an engine's its code on 4) and nothing else; `policy.rs` states each role's grants and seccomp allowlist.
 
+mod code_file;
 pub mod landlock;
 mod lockdown;
 pub(crate) mod platform;
@@ -12,10 +13,12 @@ pub(crate) use crate::unix_local_socket as local_socket;
 pub(crate) use crate::unix_socket as socket;
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
+pub(crate) use code_file::CodeFile;
 pub(crate) use pump::{Pump, Waker};
 pub(crate) use spawn::{Process, enter_reaper_if_requested};
 
@@ -43,11 +46,12 @@ pub fn no_new_privs() {
     );
 }
 
-/// The descriptors `role`'s program holds: its channel, and the spawner's stderr for the network process,
-/// whose records the zone does not relay.
-fn kept(role: Role) -> &'static [RawFd] {
+/// The descriptors `role`'s program holds: its channel, the spawner's stderr for the network process, whose records the
+/// zone does not relay, and an engine's code where its spawner has some.
+fn kept(role: Role, code: bool) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
+        Role::Engine | Role::Chrome if code => &[CHANNEL_FD, code_file::CODE_FD],
         Role::Engine | Role::Chrome => &[CHANNEL_FD],
     }
 }
@@ -78,8 +82,15 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     // `spec.read` is granted by the program's own lockdown, which names the same files to Landlock.
     let chan = spec.channel.0;
     let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
-    if kept(spec.role).contains(&STDERR_FD) {
+    if kept(spec.role, false).contains(&STDERR_FD) {
         fds.push((STDERR_FD, STDERR_FD));
+    }
+    if let Some(c) = spec.code {
+        assert!(
+            spec.role != Role::Network,
+            "the network role maps no code of its spawner's"
+        );
+        fds.push((c.0.fd(), code_file::CODE_FD));
     }
     let args: Vec<&OsStr> = spec.args.to_vec();
     Ok(Process::spawn(&spawn::Launch {
@@ -136,16 +147,18 @@ pub(crate) fn spawn_unconfined(spec: crate::Spec<'_>) -> Process {
     )
 }
 
-pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
+pub(crate) fn lockdown(role: Role, read: &[&Path]) -> (UnixStream, Option<File>) {
+    let code = role != Role::Network && code_file::is_placed();
     lockdown::lockdown(
-        kept(role),
+        kept(role, code),
         &landlock::Grants {
             read,
             tcp_connect: false,
         },
     );
     // SAFETY: lockdown checked descriptor 3 is open and placed by the spawner; this is its one owner.
-    unsafe { UnixStream::from_raw_fd(CHANNEL_FD) }
+    let channel = unsafe { UnixStream::from_raw_fd(CHANNEL_FD) };
+    (channel, code.then(code_file::placed))
 }
 
 pub(crate) fn seal(role: Role) {

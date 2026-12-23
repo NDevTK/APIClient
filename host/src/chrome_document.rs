@@ -186,6 +186,7 @@ fn found(solver: Solver, n: usize) -> String {
         Solver::Page => ("Page working", "nothing found"),
         Solver::Done => ("Done", "nothing found"),
         Solver::Stopped => ("Stopped", "nothing found"),
+        Solver::Paused => ("Paused", "nothing found"),
     };
     match n {
         0 => format!("{now} \u{B7} {none}"),
