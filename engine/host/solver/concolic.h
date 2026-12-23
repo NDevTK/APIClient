@@ -1008,6 +1008,10 @@ void        concolic_declare_source_precondition(const char *component, const ch
    hold. */
 void        concolic_declare_source_state(const char *component, const char *src, SourcePreconditionKind kind,
                                           const char *refuses);
+/* The claimant of state rows it declares as a page reads them (a storage item of any key): `claim` declares the row of
+   the source `src` where it is one of its own. A world built from a record delivers at the state before its page has
+   read it, so the row is claimed where the delivery is installed. NULL gives the claim back. */
+void        concolic_set_state_claimant(void (*claim)(const char *src));
 /* As concolic_declare_source_precondition, for state whose value the observed world holds (a reply's bytes, which
    a server answered): a sink over it is that precondition's result (concolic_source_precondition), and an arm
    against its example takes nothing as present, so it is no input a witness lists (concolic_root_assumable_any),

@@ -195,6 +195,22 @@ static bool st_type_is_local(JSContext *ctx, JSValueConst slots)
     return local;
 }
 
+/* Declares the item source `src` (`localStorage["k"]`), once; any other source is not this component's. Not an
+   attacker source: only script of this origin writes this area, so a finding rooted here is labelled with that
+   precondition rather than reported as a delivery. The key is absent from the observed area and `null` is that absence,
+   so an arm against the example takes the key as present (an assumption). */
+static void st_item_claim(const char *src)
+{
+    static const char HEAD[] = "localStorage[\"";
+    size_t n = strlen(src);
+
+    if (n < sizeof HEAD + 1 || strncmp(src, HEAD, sizeof HEAD - 1) || strcmp(src + n - 2, "\"]") ||
+        concolic_source_precondition_declared_by("storage", src))
+        return;
+    concolic_declare_source_state("storage", src, SRC_PRE_SAME_ORIGIN_STORE, NULL);
+    concolic_source_precondition_absent("storage", src);
+}
+
 /* WHAT A KEY THIS MAP DOES NOT HOLD READS AS — §12.2.1's getItem step 1, "If this's map[key] does not exist,
  * then return null", answered as the SOURCE it is rather than as a fact about the program.
  *
@@ -263,13 +279,7 @@ static JSValue st_absent_value(JSContext *ctx, JSValueConst slots, JSAtom key)
     snprintf(src, (size_t)n + 1, "localStorage[\"%s\"]", k);
     snprintf(shape, (size_t)n + 3, "{%s}", src);
     JS_FreeCString(ctx, k);
-    /* Not an attacker source: only script of this origin writes this area, so a finding rooted here is labelled
-       with that precondition rather than reported as a delivery. The key is absent from the observed area and
-       `null` is that absence, so an arm against the example takes the key as present (an assumption). */
-    if (!concolic_source_precondition_declared_by("storage", src)) {
-        concolic_declare_source_state("storage", src, SRC_PRE_SAME_ORIGIN_STORE, NULL);
-        concolic_source_precondition_absent("storage", src);
-    }
+    st_item_claim(src);
     /* §12.2.1's `getter DOMString? getItem(DOMString key)`: a prior session's value is a String or null in every
        world. */
     r = concolic_source_wrap(ctx, shape, src, idl_member_types("Storage", "getItem"), JS_NULL);
@@ -982,6 +992,7 @@ void storage_init(JSContext *ctx)
     JSClassDef d = { "Storage", NULL, NULL, NULL, &STORAGE_EXOTIC };
 
     DCHECK(!g_ready, "storage_init ran twice — the interface is declared once per AGENT");
+    concolic_set_state_claimant(st_item_claim);
     g_key = JS_NewPrivateSymbol(ctx, "storageSlots");
     CHECK(!JS_IsException(g_key), "the Storage slot key could not be allocated");
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
@@ -1006,7 +1017,8 @@ void storage_init(JSContext *ctx)
 void storage_free(JSRuntime *rt)
 {
     if (!g_ready) return;
-    concolic_undeclare_sources("storage");   /* the precondition rows st_absent_value declared */
+    concolic_set_state_claimant(NULL);
+    concolic_undeclare_sources("storage");   /* the state rows st_item_claim declared */
     JS_FreeValueRT(rt, g_key);   /* the prototypes are the REALMS' — each is released with its context */
     g_key = JS_UNDEFINED;
     g_class = 0;

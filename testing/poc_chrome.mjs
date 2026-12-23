@@ -2,8 +2,8 @@
 //
 // Usage: node testing/poc_chrome.mjs <chrome> <out.json> [--all] [--only <substring>] <result file or directory>...
 //   A result is an analysis's result document, `*.result.json.gz` or `.json`; a directory is searched for them.
-//   Without --all, one finding stands for each group a page has with one sink, source kind and fire; the rest are
-//   counted, never reported as opened. Only the hosts of HOSTS are opened: a check never sends to a live site.
+//   Without --all, one finding stands for each group a page has with one sink, source and fire, where two messages of
+//   one listener or two elements of one list are one source; the rest are counted, never reported as opened. Only the hosts of HOSTS are opened: a check never sends to a live site.
 "use strict";
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -49,6 +49,9 @@ function resultFiles(path) {
   });
 }
 
+// A source without the ordinal of the message or the list element it was read from.
+const sourceName = (s) => s.replace(/:[0-9a-f]{16}/g, '').replace(/\)\.\d+/g, ').*');
+
 // The proven findings of every result, each with its page, and how many more stand in its group.
 function findings(o) {
   const out = [];
@@ -65,7 +68,7 @@ function findings(o) {
     for (const s of result.securitySinks) {
       if (!('poc' in s)) continue;
       const key = o.all ? s.identity + out.length + groups.size
-                        : [s.sink, s.delivery ?? s.precondition, s.firesOn].join(' ');
+                        : [s.sink, sourceName(s.source), s.firesOn].join(' ');
       const had = groups.get(key);
       if (had) had.more++;
       else groups.set(key, { page, finding: s, more: 0 });

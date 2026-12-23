@@ -4990,6 +4990,31 @@ void concolic_declare_source_state(const char *component, const char *src, Sourc
     precondition_declare(component, src, kind, 0);
 }
 
+static void (*g_state_claim)(const char *src);
+
+void concolic_set_state_claimant(void (*claim)(const char *src))
+{
+    DCHECK(!claim || !g_state_claim, "a second component registered as the claimant of state rows");
+    g_state_claim = claim;
+}
+
+/* The members of `root` no component has declared, offered to the claimant of the rows a page's read declares. */
+static void state_rows_claim(const char *root)
+{
+    const char *p;
+    size_t n;
+
+    for (int i = 0; g_state_claim && root_member(root, i, &p, &n); i++) {
+        char *src;
+
+        if (src_row(p, n) >= 0) continue;
+        src = reclaim_strndup(p, n);
+        CHECK(src, "concolic: OOM claiming a state's row");
+        g_state_claim(src);
+        free(src);
+    }
+}
+
 void concolic_declare_observed_precondition(const char *component, const char *src, SourcePreconditionKind kind)
 {
     precondition_declare(component, src, kind, 1);
@@ -6573,6 +6598,7 @@ void concolic_set_candidate(const char *src, const char *root, const char *paylo
     free(g_cand_src); free(g_cand_payload); free(g_cand_at); free(g_cand_bytes); free(g_cand_root);
     g_cand_src = g_cand_payload = g_cand_at = g_cand_bytes = g_cand_root = NULL;
     DCHECK(!!src == !!payload, "an @S substitution was installed with an identity and no payload, or the reverse");
+    if (src) state_rows_claim(root);
     if (src && root) {
         g_cand_root = reclaim_strdup(root);
         CHECK(g_cand_root != NULL, "concolic: OOM installing an @S candidate's root");
@@ -7027,6 +7053,7 @@ void concolic_set_gates(char *const *srcs, char *const *vals, char *const *heads
     g_gbase_bytes = reclaim_malloc((size_t)n * sizeof *g_gbase_bytes);
     CHECK(g_gate_src && g_gate_val && g_gbase_src && g_gbase_bytes, "concolic: OOM installing a flow's gates");
     for (int i = 0; i < n; i++) {
+        state_rows_claim(srcs[i]);
         g_gate_src[i] = reclaim_strdup(srcs[i]);
         g_gate_val[i] = reclaim_strdup(vals[i]);
         CHECK(g_gate_src[i] && g_gate_val[i], "concolic: OOM installing a flow's gate");
@@ -10918,6 +10945,7 @@ void concolic_declare_source_chain(const char *chain)
         DCHECK(f[3] && (!strcmp(f[0], "k") || !strcmp(f[0], "j") || !strcmp(f[0], "n")),
                "a parked row chain holds a malformed row");
         if (!f[3]) continue;
+        state_rows_claim(f[2]);
         if (!strcmp(f[0], "k")) concolic_declare_keyed_source(f[1], f[2], f[3]);
         else if (!strcmp(f[0], "j")) concolic_declare_json_source(f[1], f[2], f[3]);
         else concolic_declare_named_source(f[1], f[2], f[3]);
