@@ -2143,11 +2143,11 @@ static bool cssd_pseudo_is_boxed(lxb_css_selector_pseudo_element_id_t id)
 
 /* The element whose rules style `subject`, the pseudo-element of it they name or __UNDEF, and for a use element's instance the
    root of the tree it is matched in: a pseudo-element's rules are matched on its originating element, and an instance's on the
-   element it copies, inside its tree. No rule styles an anonymous cell, whose tree is its container's. */
+   element it copies, inside its tree. No rule styles an anonymous box, whose tree is its parent's. */
 static lxb_dom_element_t *cssd_match_origin(lxb_dom_element_t *subject, lxb_css_selector_pseudo_element_id_t *pseudo,
                                             const lxb_dom_node_t **tree_root)
 {
-    const PseudoElement *pe = pseudo_element_anonymous_cell(subject);
+    const PseudoElement *pe = pseudo_element_anonymous(subject);
 
     if (pe != NULL) subject = pe->originating;
     pe = pseudo_element_from(subject);
@@ -2240,7 +2240,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     const bool element = pseudo_element_from(subject) == NULL;
     uint32_t nscopes;
     const CssMatchScope *scopes = css_match_result_scopes(m, &nscopes);
-    const uint32_t matched = pseudo_element_anonymous_cell(subject) != NULL ? 0 : nscopes;
+    const uint32_t matched = pseudo_element_anonymous(subject) != NULL ? 0 : nscopes;
     CssMatchPosition *at = css_match_result_position(m);
     uint64_t tested = 0, declared = 0, steps = at->begun ? 0 : THREAD_WORK_SELECTOR_STEPS_PER_ELEMENT;
     bool closed = false, collecting = false, parked;
@@ -4935,7 +4935,7 @@ static CssAuthorSheets *cssd_author_sheets(lxb_dom_node_t *root, bool rests)
    no tree, or that of the element an instance copies (core/dom/pseudo_element.h). */
 static lxb_dom_node_t *cssd_subject_root(lxb_dom_element_t *el)
 {
-    const PseudoElement *pe = pseudo_element_anonymous_cell(el);
+    const PseudoElement *pe = pseudo_element_anonymous(el);
 
     if (pe != NULL) el = pe->originating;
     pe = pseudo_element_from(el);
@@ -5192,8 +5192,9 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
        Named residual. Not covered: the UA origin's pseudo-element rules other than UA_PSEUDO's (::backdrop and
        ::placeholder). Next diff: their rows in UA_PSEUDO. Its
        absence shows as a pseudo-element's UA-declared property answering its inherited or initial value. */
-    if (pseudo_element_anonymous_cell(el) != NULL) {
-        css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, ++seq, 0, "table-cell");
+    if (pseudo_element_anonymous(el) != NULL) {
+        if (pseudo_element_anonymous_cell(el) != NULL)
+            css_cascaded_style_add_held(s, "display", CSS_ORIGIN_UA, false, false, NULL, 0, ++seq, 0, "table-cell");
     } else if (pseudo_element_from(el) != NULL && pseudo_element_from(el)->corresponding == NULL) {
         cssd_ua_pseudo_collect(el, s, ++seq);
     } else {
@@ -5457,6 +5458,11 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name)
     const char *v = cssom_cascaded_borrowed(el, name);
 
     return v != NULL ? cssd_strdup(v) : NULL;
+}
+
+bool cssom_cascaded_next(lxb_dom_element_t *el, uint32_t *at, const char **name)
+{
+    return css_cascaded_style_next(cssd_cascaded_style_of(el), at, name);
 }
 
 const char *cssom_cascaded_sheet(lxb_dom_element_t *el, const char *name)

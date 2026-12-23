@@ -151,6 +151,10 @@ lxb_dom_element_t *css_cascade_pass_instance(lxb_dom_element_t *corresponding, l
 /* The anonymous cell of `container` whose content opens at the member `first` of kind `kind` (core/dom/pseudo_element.h), one
    record per cell held as those are. */
 lxb_dom_element_t *css_cascade_pass_anonymous_cell(lxb_dom_element_t *container, lxb_dom_node_t *first, int kind);
+/* The anonymous box of `el` that declares nothing (core/dom/pseudo_element.h), held as those are: its computed value of a
+   property that is not inherited is the property's initial value computed (css-cascade-5 §7.1 "Initial Values"), Blink's
+   ComputedStyle::GetInitialStyle. No rule is matched for it, so its style is charged to no path. */
+lxb_dom_element_t *css_cascade_pass_initial_box(lxb_dom_element_t *el);
 /* The held cell of `container` whose first or last found member (core/dom/pseudo_element.h's `cell_seen`) is `member`, or
    NULL. */
 struct PseudoElement *css_cascade_pass_anonymous_cell_known(lxb_dom_element_t *container, const lxb_dom_node_t *member, int kind);

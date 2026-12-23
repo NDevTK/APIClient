@@ -49,6 +49,9 @@ static const char *const INTERPOLABLE[] = {
     "z-index", "zoom",
 };
 
+_Static_assert(sizeof INTERPOLABLE / sizeof INTERPOLABLE[0] <= 64 * CSS_INTERPOLATION_WORDS,
+               "a set of the interpolable properties does not hold every one: raise CSS_INTERPOLATION_WORDS");
+
 /* The interpolation type of a property: which computed values it holds and how a pair combines. */
 typedef enum {
     CI_NONE = 0,     /* not interpolable */
