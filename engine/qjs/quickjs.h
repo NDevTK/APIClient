@@ -3457,6 +3457,10 @@ typedef struct JSConcolicHooks {
     /* §7.2.2 IsArray ( argument ) over an unknown `v`, for the same reason: the class test answers false for
        the cell. Returns a Boolean, or an unknown Boolean derived from `v`. */
     JSValue (*is_array)(JSContext *ctx, JSValueConst v);
+    /* §20.1.3.6 Object.prototype.toString over an unknown `v`: the unknown String `[object Tag]`, whose equality with a
+       tag is a question about v's type as a typeof's is. `text` (consumed) is the algorithm's answer over v's example,
+       JS_UNDEFINED for none. */
+    JSValue (*type_tag)(JSContext *ctx, JSValueConst v, JSValue text);
     /* §25.5.2 JSON.parse ( text [ , reviver ] ) over an unknown text with no callable reviver: step 4 returns
        ParseJSON's own value. The host mints it from `text` with `value` (consumed) as its example: a concolic
        that is a JSON value, and that names the JSON text a delivery at `text`'s source composes. */
@@ -3600,6 +3604,9 @@ typedef struct JSConcolicHooks {
        `example` (consumed) is the builtin's real answer over the subject's example, JS_UNDEFINED for none. */
     JSValue (*predicate)(JSContext *ctx, JSValueConst subject, const char *op, const char *const *args, int n,
                          JSValueConst at, JSValue example);
+    /* `r`, a predicate a builtin answered over the unknown `subject`, is truthy only where the subject is of one of
+       `lang_types` (JS_LANG_TYPE_*): a branch that takes the true arm narrows the subject to them. */
+    void (*true_only_of)(JSValueConst r, JSValueConst subject, unsigned lang_types);
     /* `r`, an unknown a builtin answered over the unknown `subject`, is truthy in exactly the worlds where the
        compiled RegExp program `bc` (`len` bytes, header included) matches the subject from some index, or,
        where `from_index`, matches it from an index the page chose (a global program's lastIndex), which still
@@ -3740,8 +3747,8 @@ typedef struct JSConcolicHooks {
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
     X(string_length_reached) X(json_parse) X(member_never_callable) X(link_enumerates_nothing) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
-    X(builtin) X(predicate) X(match_program) X(lead) X(own_key_mint) X(base_nullish) X(global_bound) X(global_unbound) X(key_owner) \
-    X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array) X(add) X(cmp) X(rel)     \
+    X(builtin) X(predicate) X(true_only_of) X(match_program) X(lead) X(own_key_mint) X(base_nullish) X(global_bound) X(global_unbound) X(key_owner) \
+    X(key_environment) X(lang_types) X(chain_holds) X(type_of) X(to_bool) X(is_array) X(type_tag) X(add) X(cmp) X(rel)     \
     X(arith) X(key_name) X(own_keys_pred) X(key_read) X(example_held)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
