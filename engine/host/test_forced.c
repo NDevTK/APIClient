@@ -2764,6 +2764,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/cellpercent.h"
+#include "fixture/xheight.h"
 #include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
@@ -3732,6 +3733,7 @@ TF_DOCS[] = {
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "cellpercent", HTML_CELLPERCENT },
+    { "xheight", HTML_XHEIGHT },
     { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
