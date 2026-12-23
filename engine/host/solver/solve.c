@@ -1436,6 +1436,28 @@ static const SinkClass *sink_class(int sink) {
 }
 static const char *sink_name(int sink) { return sink_class(sink)->name; }
 
+static int write_site_same(SolveWriteSite a, SolveWriteSite b) { return a.frames == b.frames && a.path == b.path; }
+
+/* Whether `src` is of the sequence `id` names (concolic_source_sequence). */
+static int same_sequence(const char *src, const char *id) {
+    char *other = concolic_source_sequence(src);
+    int same = !strcmp(other, id);
+
+    free(other);
+    return same;
+}
+
+/* Of two sources of one sequence, whether `src` is no earlier than `other`: of two elements of a list, the one at the
+   higher index. */
+static int sequence_later(const char *src, const char *other) {
+    size_t i = 0;
+
+    while (src[i] && src[i] == other[i]) i++;
+    while (i && src[i - 1] >= '0' && src[i - 1] <= '9') i--;
+    if (src[i] < '0' || src[i] > '9' || other[i] < '0' || other[i] > '9') return 1;
+    return strtoul(src + i, NULL, 10) >= strtoul(other + i, NULL, 10);
+}
+
 /* The identity of a search (NOVELTY_SINK) or of its fired finding (NOVELTY_FINDING): the class and the name the
    product knows the source by (concolic_source_identity). `sink_search` and record_sink's store are keyed by the
    injection source, which is finer: each event of one sequence is its own unknown, injected at its own read. So
@@ -1456,16 +1478,20 @@ static NoveltyId finding_identity(const Finding *f) {
 static int identity_held_elsewhere(int findings, int sink, const char *src, const void *self) {
     const char *id = concolic_source_identity(src);
     int n = findings ? g_sinks_n : g_pending_n;
+    char *seq = findings ? NULL : concolic_source_sequence(src);
+    int held = 0;
 
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; !held && i < n; i++) {
         const void *at = findings ? (const void *)&g_sinks[i] : (const void *)&g_pending[i];
         int cls = findings ? g_sinks[i].cls : g_pending[i].sink;
         const char *other = findings ? g_sinks[i].source : g_pending[i].src;
 
         if (at == self || cls != sink || (!findings && !g_pending[i].opened)) continue;
-        if (!strcmp(concolic_source_identity(other), id)) return 1;
+        held = !strcmp(concolic_source_identity(other), id) ||
+               (seq && write_site_same(g_pending[i].at, ((const Cand *)self)->at) && same_sequence(other, seq));
     }
-    return 0;
+    free(seq);
+    return held;
 }
 
 /* The class of a candidate flow's marker target (`fire.sink`). The flow holds this table's own name pointer, so the binding is
@@ -2898,15 +2924,7 @@ static void cosource_learn(void *ud, const char *src) {
    write, whichever event reached them first. It is one while that search has a run to come or has fired; once it is over
    with nothing fired, a later event's path is another way to the write, and opens the next search. The elements of a
    list a String was split into are such a sequence (concolic_source_sequence): a page's loop over the cookies hands each
-   to one sink. */
-static int same_sequence(const char *src, const char *id) {
-    char *other = concolic_source_sequence(src);
-    int same = !strcmp(other, id);
-
-    free(other);
-    return same;
-}
-
+   to one sink, and an earlier one opens its own, since a value that holds it alone is the shortest that gets there. */
 static int sighting_of_search(const char *src, int sink, SolveWriteSite at) {
     char *id = concolic_source_sequence(src);
     int sighting = 0;
@@ -2914,14 +2932,14 @@ static int sighting_of_search(const char *src, int sink, SolveWriteSite at) {
     for (int i = 0; !sighting && i < g_sinks_n; i++) {
         const SolveWriteSite w = g_pending[g_sinks[i].search].at;
 
-        sighting = g_sinks[i].cls == sink && w.frames == at.frames && w.path == at.path &&
-                   strcmp(g_sinks[i].source, src) && same_sequence(g_sinks[i].source, id);
+        sighting = g_sinks[i].cls == sink && write_site_same(w, at) && strcmp(g_sinks[i].source, src) &&
+                   same_sequence(g_sinks[i].source, id);
     }
     for (int i = 0; !sighting && i < g_pending_n; i++) {
         const Cand *e = &g_pending[i];
 
-        if (e->sink != sink || !e->opened || e->at.frames != at.frames || e->at.path != at.path || !strcmp(e->src, src) ||
-            !same_sequence(e->src, id))
+        if (e->sink != sink || !e->opened || !write_site_same(e->at, at) || !strcmp(e->src, src) ||
+            !same_sequence(e->src, id) || !sequence_later(src, e->src))
             continue;
         sighting = search_pending(e) || e->compose_tag || cand_live(e) > 0;
     }
